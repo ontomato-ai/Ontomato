@@ -447,7 +447,7 @@ it.each([
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init: NonNullable<Parameters<typeof fetch>[1]>) => init.method === "GET"
     ? Response.json({
       id: uuid(9), name: "Inventory analyst", description: "", icon: null, enabled: true,
-      executionUserId: null, modelSelection: { modelId: null }, skills: [], systemPrompt: "",
+      executionUserId: null, applicationId: "agents", modelSelection: { modelId: null }, skills: [], systemPrompt: "",
     })
     : Response.json({ error: { code, message: "Owner response" }, correlationId: "test" }, { status })));
   expect(await executeLiveAction(input)).toMatchObject({

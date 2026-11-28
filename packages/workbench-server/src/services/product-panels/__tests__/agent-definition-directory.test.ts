@@ -42,10 +42,10 @@ const retrievalId = RETRIEVAL_AGENT_ID;
 const systemIds = [builderId, DIAGNOSIS_AGENT_ID, retrievalId];
 const modelSelection = { modelId: "chat-model" };
 const retrieval = { id: retrievalId, kind: "retrieval", name: "Data retrieval", modelSelection };
-const builder = { id: builderId, domain_id: owner.domainId, owner_id: null, kind: "app-builder", model_selection: modelSelection };
-const diagnosis = { id: DIAGNOSIS_AGENT_ID, domain_id: owner.domainId, owner_id: null, kind: "ops-diagnosis", model_selection: modelSelection };
-const preset = { id: presetId, domain_id: owner.domainId, owner_id: null, name: "Preset", description: "", enabled: true, kind: "regular", icon: '{"key":"Sparkles","color":"#EEF7FF"}' };
-const custom = { id: customId, domain_id: owner.domainId, owner_id: "original-author", name: "Custom", description: "", enabled: false, kind: customId, icon: null };
+const builder = { id: builderId, domain_id: owner.domainId, owner_id: null, kind: "app-builder", application_id: "app-builder", model_selection: modelSelection };
+const diagnosis = { id: DIAGNOSIS_AGENT_ID, domain_id: owner.domainId, owner_id: null, kind: "ops-diagnosis", application_id: "operations", model_selection: modelSelection };
+const preset = { id: presetId, domain_id: owner.domainId, owner_id: null, name: "Preset", description: "", enabled: true, kind: "regular", application_id: "agents", icon: '{"key":"Sparkles","color":"#EEF7FF"}' };
+const custom = { id: customId, domain_id: owner.domainId, owner_id: "original-author", name: "Custom", description: "", enabled: false, kind: customId, application_id: "agents", icon: null };
 const fetchOwner = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>();
 const target = (primaryKey: string) => ({ kind: "object" as const, objectType: AGENT_DEFINITION, primaryKey });
 const [save, remove, grant, revoke, share] = agentDefinitionOperations;
@@ -102,6 +102,10 @@ beforeEach(() => {
   retrievalWrite.mockImplementation(() => Response.json({ success: true, data: retrieval }));
   fetchOwner.mockImplementation(async (url, init) => {
     const path = new URL(String(url)).pathname;
+    if (path.startsWith("/platform/applications/catalogue/")) {
+      const applicationId = decodeURIComponent(path.split("/").at(-1)!);
+      return Response.json({ success: true, data: { id: applicationId, names: { en: `${applicationId} application` } } });
+    }
     if (path === retrievalPath && init?.method === "GET") return retrievalRead();
     if (path === retrievalPath && init?.method === "PUT") return retrievalWrite();
     if (path === "/authorization/objects/decide-batch") {
@@ -191,10 +195,11 @@ it("shows all system definitions with editable models in the administrator setti
     .toEqual(expect.arrayContaining(systemIds.map(id => [id, true])));
   expect(mocks.summaries).toHaveBeenCalledWith(owner.domainId, scopes.VIEW, { includeSystem: true, editRange: scopes.EDIT });
   mocks.opsDiagnosis.mockClear();
+  const catalogueReads = fetchOwner.mock.calls.length;
   const restricted = await directory.listFromBatch({ VIEW: range(customId), EDIT: range() }, { retriever: null });
   expect(restricted.map(row => row.primaryKey)).toEqual([customId]);
   expect(mocks.opsDiagnosis).not.toHaveBeenCalled();
-  expect(fetchOwner).not.toHaveBeenCalled();
+  expect(fetchOwner).toHaveBeenCalledTimes(catalogueReads);
 });
 
 it.each(systemIds)("checks view and edit separately for system agent %s", async id => {
@@ -315,6 +320,7 @@ it("keeps the history-preservation notice in the delete confirmation impact", as
     classNames: [],
     enabledMcpServiceIds: [],
     executionUserId: null,
+    applicationId: "agents",
     sortOrder: 0,
   }));
   const impact = await remove.inspectImpact!.inspect(host, [{ target: target(customId), input: {} }]);

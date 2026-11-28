@@ -1143,7 +1143,7 @@ function createPanelChatHost(
 
 /** The conversations a candidate preview opens are the preview's: every run in them runs as the preview. */
 function previewPanelChatHost(): PanelChatHost {
-  return createPanelChatHost(undefined, undefined, () => createPreviewAssistantClient());
+  return createPanelChatHost(undefined, undefined, undefined, () => createPreviewAssistantClient());
 }
 
 /**

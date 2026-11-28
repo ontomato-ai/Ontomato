@@ -1009,16 +1009,16 @@ describe("platform-ontology composite query", () => {
     const range = { fixed: false, all: false, authorId: null, objectIds: ["admitted", "legacy", "direct", "builder", "unset"] };
     pgQueryMock.mockImplementation(async (sql: string, [domain, allowed, selected]: [string, string | string[], string[]?]) => {
       expect(domain).toBe(owner.domainId);
-      expect(sql).toContain("domain_id=$1 AND kind NOT IN ('app-builder','ops-diagnosis')");
+      expect(sql).toContain("domain_id=$1");
       expect(sql).not.toMatch(/a\.skills|system_prompt/);
       if (sql.startsWith("SELECT execution_user_id ")) {
         expect(sql).toContain(" AND id::text=$2");
-        return { rows: rows.filter(row => row.kind === "custom" && row.id === allowed)
+        return { rows: rows.filter(row => row.id === allowed)
           .map(({ execution_user_id }) => ({ execution_user_id })) };
       }
       expect(allowed).toEqual(range.objectIds);
       expect(sql).toContain("a.id::text = ANY($2::text[])");
-      const matching = rows.filter(row => range.objectIds.includes(row.id) && row.kind === "custom");
+      const matching = rows.filter(row => range.objectIds.includes(row.id));
       if (sql.includes("AND a.execution_user_id = ANY($3::text[])")) {
         return { rows: matching.filter(row => row.execution_user_id !== null && selected!.includes(row.execution_user_id)) };
       }
@@ -1064,8 +1064,15 @@ describe("platform-ontology composite query", () => {
       ...outgoing.facts.slice(0, 2),
     ]);
     expect(await graph(incoming, [alice, scope, shared])).toMatchObject({
-      node: { label: "Alice" }, neighbors: [{ className: AGENT_DEFINITION, primaryKey: "admitted", label: "admitted name" }],
-      edges: [{ relationKind, direction: "incoming", from: { primaryKey: "admitted" }, to: { primaryKey: "user-1" } }],
+      node: { label: "Alice" },
+      neighbors: [
+        { className: AGENT_DEFINITION, primaryKey: "admitted", label: "admitted name" },
+        { className: AGENT_DEFINITION, primaryKey: "builder", label: "builder name" },
+      ],
+      edges: [
+        { relationKind, direction: "incoming", from: { primaryKey: "admitted" }, to: { primaryKey: "user-1" } },
+        { relationKind, direction: "incoming", from: { primaryKey: "builder" }, to: { primaryKey: "user-1" } },
+      ],
     });
     expect(await graph(incoming, [alice, { status: "forbidden", error: "Agent VIEW refused" }, shared])).toMatchObject({
       relations: [{ relationKind, status: "refused", edgeCount: 0 }],

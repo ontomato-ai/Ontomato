@@ -186,7 +186,7 @@ function parseDraft(target: PanelFormRequest["target"], current: CurrentValues, 
     : parseAgentDefinitionForm(submitted);
 }
 
-function storedFormValues({ id: _id, sortOrder: _sortOrder, ...values }: AssistantAgentDefinition): CurrentValues {
+function storedFormValues({ id: _id, sortOrder: _sortOrder, applicationId: _applicationId, ...values }: AssistantAgentDefinition): CurrentValues {
   return values;
 }
 

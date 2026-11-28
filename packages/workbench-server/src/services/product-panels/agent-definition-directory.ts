@@ -30,7 +30,9 @@ import { agentObject, allowedAgents } from "../assistant/authorization";
 import { ownerEnvelopeSchema } from "./data-query-operations";
 import { operationHost } from "./operation-host";
 import { formParams, type PanelReadSelection } from "./registered-data-read";
-import { applicationDetail, localizedText } from "./page-discovery";
+import { localizedText } from "./localized-text";
+import { config } from "../../config/application";
+import { backendGet, buildBackendHeaders } from "../../utils/backend-client";
 import { localReadRegistration, ownerReadRegistration, type RegisteredDataReadRegistration } from "./registered-data-read";
 
 const retrievalPath = `${DATA_QUERY_GATEWAY}/ontology/ai/agent-models`;
@@ -187,6 +189,25 @@ function visibleAgentMcpUsage(
 
 type FormInputs = Pick<PanelFormRequest, "values" | "changedField">;
 
+const catalogueApplicationSchema = z.object({
+  success: z.literal(true),
+  data: z.object({
+    id: z.string().min(1),
+    names: z.record(z.string(), z.string()).optional(),
+  }).passthrough(),
+}).passthrough();
+
+/** The management catalogue owns application names for management views; the agent directory resolves ids there. */
+async function catalogueApplicationName(applicationId: string, viewer: AssistantCredentials) {
+  const response = await backendGet(
+    "agent-definition-application",
+    `${config.dataQuery.baseUrl}/platform/applications/catalogue/${encodeURIComponent(applicationId)}`,
+    { headers: buildBackendHeaders(viewer.token, undefined, viewer.locale, viewer.apiKey), retries: 1 },
+  );
+  const { data } = catalogueApplicationSchema.parse(JSON.parse(response.text));
+  return localizedText(data.names, viewer.locale) ?? applicationId;
+}
+
 export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: AssistantCredentials) {
   const systems = createSystemAgentOwners(owner, viewer);
   const applicationNames = new Map<string, Promise<string>>();
@@ -194,8 +215,7 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     if (applicationId === null) return Promise.resolve(tForLocale(viewer.locale, "panels.agentDefinition.systemLevel"));
     let pending = applicationNames.get(applicationId);
     if (!pending) {
-      pending = applicationDetail(applicationId, viewer)
-        .then(application => localizedText(application.names, viewer.locale) ?? applicationId);
+      pending = catalogueApplicationName(applicationId, viewer);
       applicationNames.set(applicationId, pending);
     }
     return pending;

@@ -19,9 +19,9 @@ import BusinessWorkbench from "../components/BusinessWorkbench.vue";
  */
 const i18n = workbenchI18n();
 const agents = vi.hoisted(() => [
-  { id: "11111111-1111-4111-8111-111111111111", name: "Sales", description: "", icon: null, enabled: true },
-  { id: "22222222-2222-4222-8222-222222222222", name: "Retired", description: "", icon: null, enabled: false },
-  { id: "55555555-5555-4555-8555-555555555555", name: "Operations diagnosis", description: "", icon: "wrench", enabled: true, kind: "ops-diagnosis" },
+  { id: "11111111-1111-4111-8111-111111111111", name: "Sales", description: "", icon: null, enabled: true, applicationId: "agents" },
+  { id: "22222222-2222-4222-8222-222222222222", name: "Retired", description: "", icon: null, enabled: false, applicationId: "agents" },
+  { id: "55555555-5555-4555-8555-555555555555", name: "Operations diagnosis", description: "", icon: "wrench", enabled: true, kind: "test-agent", applicationId: "agents" },
 ]);
 const [sales, retired, opsDiagnosis] = agents;
 const sent = vi.hoisted(() => [] as string[]);
@@ -36,6 +36,7 @@ const fillScheduleDraft = vi.hoisted(() => vi.fn(async () => ({ ok: true as cons
 const filled = vi.hoisted(() => [] as string[]);
 const directory = vi.hoisted(() => ({
   listAgents: async () => agents,
+  sessionAgent: agents[0].id,
 }));
 
 vi.mock("@ontomato/agent-shell-ui", async (importOriginal) => {
@@ -77,6 +78,7 @@ vi.mock("../assistant-host", () => ({
   createAssistantClient: () => ({
     listAgents: () => directory.listAgents(),
     listSessions: async () => ({ sessions: [], nextCursor: null }),
+    readHistory: async (sessionId: string) => ({ session: { id: sessionId, agentId: directory.sessionAgent, title: "", createdAt: "", updatedAt: "", latestRun: null }, messages: [], pendingQuestions: [], runs: [], latestRun: null, page: {} }),
   }),
   createAssistantFeedback: () => ({}),
   createPanelOperationSettings: () => ({ read: async () => null }),
@@ -105,6 +107,7 @@ afterEach(() => {
   fillScheduleDraft.mockClear();
   readAnalysisPage.mockReset().mockImplementation(async () => analysisResponse);
   directory.listAgents = async () => agents;
+  directory.sessionAgent = agents[0].id;
   vi.restoreAllMocks();
 });
 
@@ -419,6 +422,22 @@ describe("a link to one agent", () => {
     expect(router.currentRoute.value.query).toEqual({});
   });
 
+  it("reopens a session-only link after admitting its agents-platform owner", async () => {
+    const session = "44444444-4444-4444-8444-444444444444";
+    const { shell } = await openChat({ sessionId: session });
+    await vi.waitFor(() => expect(shell.props("sessionId")).toBe(session));
+    expect(shell.props("agentId")).toBe(sales!.id);
+  });
+
+  it("refuses a session-only link owned by another application's agent before opening it", async () => {
+    const session = "44444444-4444-4444-8444-444444444444";
+    directory.sessionAgent = "99999999-9999-4999-8999-999999999999";
+    const error = vi.spyOn(ElMessage, "error");
+    const { shell } = await openChat({ sessionId: session });
+    await vi.waitFor(() => expect(error).toHaveBeenCalledWith(i18n.global.t("assistant.sessionOtherApplication")));
+    expect(shell.props("sessionId") ?? null).toBeNull();
+  });
+
   it.each([
     ["disabled", retired!.id],
     ["deleted", "33333333-3333-4333-8333-333333333333"],
@@ -436,7 +455,7 @@ describe("a link to one agent", () => {
 
   it("selects an agent by kind and prefills the composer without sending", async () => {
     const { router, shell } = await openChat({
-      agentKind: "ops-diagnosis",
+      agentKind: "test-agent",
       prefill: "Diagnose this Turn (sessionId: s-1, runId: r-1).",
     });
     expect(shell.props("agentId")).toBe(opsDiagnosis!.id);
@@ -452,7 +471,7 @@ describe("a link to one agent", () => {
 
     await router.push({
       path: platformRoutes.chat.path,
-      query: { agentKind: "ops-diagnosis", prefill: "Diagnose this Turn (sessionId: s-2, runId: r-2)." },
+      query: { agentKind: "test-agent", prefill: "Diagnose this Turn (sessionId: s-2, runId: r-2)." },
     });
     for (let index = 0; index < 3; index += 1) await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -470,7 +489,7 @@ describe("a link to one agent", () => {
     const { router, shell } = await openChat({});
     await router.push({
       path: platformRoutes.chat.path,
-      query: { agentKind: "ops-diagnosis", prefill: "Diagnose this Turn (sessionId: s-3, runId: r-3)." },
+      query: { agentKind: "test-agent", prefill: "Diagnose this Turn (sessionId: s-3, runId: r-3)." },
     });
     await flush();
 
@@ -525,7 +544,7 @@ describe("a link to one agent", () => {
     const { router, shell } = await openChat({});
     await router.push({
       path: platformRoutes.chat.path,
-      query: { agentKind: "ops-diagnosis", prefill: "Draft preserved" },
+      query: { agentKind: "test-agent", prefill: "Draft preserved" },
     });
     await flush();
 
@@ -549,7 +568,7 @@ describe("a link to one agent", () => {
     const { router } = await openChat({});
     await router.push({
       path: platformRoutes.chat.path,
-      query: { agentKind: "ops-diagnosis", prefill: "Keep my draft" },
+      query: { agentKind: "test-agent", prefill: "Keep my draft" },
     });
     await flush();
 
@@ -572,7 +591,7 @@ describe("a link to one agent", () => {
     const { router, shell } = await openChat({});
     await router.push({
       path: platformRoutes.chat.path,
-      query: { agentKind: "ops-diagnosis", prefill: "First link" },
+      query: { agentKind: "test-agent", prefill: "First link" },
     });
     await router.push({
       path: platformRoutes.chat.path,
@@ -608,7 +627,7 @@ describe("a link to one agent", () => {
 
     await router.push({
       path: platformRoutes.chat.path,
-      query: { agentKind: "ops-diagnosis", prefill: "Recovered link" },
+      query: { agentKind: "test-agent", prefill: "Recovered link" },
     });
     await flush(6);
 

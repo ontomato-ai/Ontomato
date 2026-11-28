@@ -5,7 +5,7 @@ import { agentDefinitionsApi } from "../api";
 vi.mock("../../../utils/api", () => ({ nodeApiGet: vi.fn() }));
 
 it("returns the requested page and leaves its continuation to the caller", async () => {
-  const agents = [{ id: "11111111-1111-4111-8111-111111111111", name: "Agent", description: "", icon: null, enabled: true }];
+  const agents = [{ id: "11111111-1111-4111-8111-111111111111", name: "Agent", description: "", icon: null, enabled: true, applicationId: "agents" }];
   const page = { agents, nextCursor: "more+rows" };
   vi.mocked(nodeApiGet).mockResolvedValueOnce(page);
 

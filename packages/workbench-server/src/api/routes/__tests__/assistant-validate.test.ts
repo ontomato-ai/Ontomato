@@ -90,14 +90,14 @@ it("validates the full creation form without preparing a Key or touching storage
   expect(mocks.prepare).not.toHaveBeenCalled();
 });
 it("loads the actual stored reference and preserves it when the update omits the field", async () => {
-  mocks.agent.mockResolvedValue({ kind: "custom", execution_user_id: "selected", skills: [] });
+  mocks.agent.mockResolvedValue({ kind: "custom", application_id: "agents", execution_user_id: "selected", skills: [] });
   const request = await app();
   expect((await request({ target: { ...createDraftTarget, id: "8f5df4a4-e30b-48cb-831a-33b759144f76" }, form })).status).toBe(204);
   expect(mocks.setting).toHaveBeenCalledWith(expect.anything(), "selected", "selected", expect.anything());
   expect(mocks.prepare).not.toHaveBeenCalled();
 });
 it("cannot forge the old reference or bypass a setting rejection", async () => {
-  mocks.agent.mockResolvedValue({ kind: "custom", execution_user_id: "selected", skills: [] });
+  mocks.agent.mockResolvedValue({ kind: "custom", application_id: "agents", execution_user_id: "selected", skills: [] });
   mocks.setting.mockRejectedValue(new HttpError(403, "Denied", "FORBIDDEN"));
   const request = await app();
   expect((await request({ target: { ...createDraftTarget, id: "8f5df4a4-e30b-48cb-831a-33b759144f76" }, form: { ...form, executionUserId: "other" } })).status).toBe(403);
@@ -177,7 +177,7 @@ it("opens a stored definition and checks execution permissions concurrently", as
   }
   mocks.options.mockImplementation(() => read({ canSetExecutionUser: false, users: [] }));
   mocks.agent.mockImplementation(() => read({
-    id, kind: "custom", name: "Stored assistant", description: "Stored", icon: "old icon", enabled: false,
+    id, kind: "custom", application_id: "agents", name: "Stored assistant", description: "Stored", icon: "old icon", enabled: false,
     class_names: ["Customer"], enabled_mcp_service_ids: [id], sort_order: 13, system_prompt: "Explore",
     skills: [{ name: "report", namespace: { kind: "domain", domainId: "domain" } }],
     model_selection: { modelId: "test/chat" }, execution_user_id: "operator",
@@ -209,7 +209,7 @@ it("opens a stored definition and checks execution permissions concurrently", as
 it("fills a partial edit draft from the stored definition without treating omitted fields as submitted", async () => {
   const skill = { name: "stored-page-skill", namespace: { kind: "domain", domainId: "domain" } };
   mocks.agent.mockResolvedValue({
-    id, kind: "custom", name: "Stored assistant", description: "Keep this", icon: "kept icon", enabled: false,
+    id, kind: "custom", application_id: "agents", name: "Stored assistant", description: "Keep this", icon: "kept icon", enabled: false,
     class_names: ["Customer"], enabled_mcp_service_ids: [id], sort_order: 13, system_prompt: "Before",
     skills: [skill], model_selection: { modelId: "test/chat" }, execution_user_id: "operator",
   });
@@ -246,7 +246,7 @@ it("projects stored form skills through the current caller's skill view without 
   mocks.visibleSkills.mockReturnValue([]);
   mocks.options.mockResolvedValue({ canSetExecutionUser: false, users: [] });
   mocks.agent.mockResolvedValue({
-    id, kind: "custom", name: "Stored assistant", description: "", icon: null, enabled: true,
+    id, kind: "custom", application_id: "agents", name: "Stored assistant", description: "", icon: null, enabled: true,
     class_names: [], enabled_mcp_service_ids: [], sort_order: 0, system_prompt: "Before",
     skills: [skill], model_selection: { modelId: null }, execution_user_id: null,
   });
@@ -266,7 +266,7 @@ it("opens a view-only object form without menu permission and refuses edit valid
   mocks.canEdit.mockResolvedValue(false);
   mocks.options.mockResolvedValue({ canSetExecutionUser: true, users: [] });
   mocks.agent.mockResolvedValue({
-    id, kind: "custom", name: "Read-only assistant", description: "", icon: null, enabled: true,
+    id, kind: "custom", application_id: "agents", name: "Read-only assistant", description: "", icon: null, enabled: true,
     class_names: [], enabled_mcp_service_ids: [], sort_order: 0, system_prompt: "",
     skills: [], model_selection: { modelId: null }, execution_user_id: null,
   });

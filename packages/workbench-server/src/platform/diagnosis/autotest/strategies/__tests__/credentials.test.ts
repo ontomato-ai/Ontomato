@@ -12,7 +12,7 @@ it.each(["apiKey", "token"] as const)("propagates the verified %s through listin
   const calls: { url: string; headers: Record<string, string> }[] = [];
   const fetch = vi.fn(async (url: string, init: { headers: Record<string, string>; method?: string }) => {
     calls.push({ url, headers: init.headers });
-    if (url.endsWith("/agents")) return new Response(JSON.stringify({ agents: [{ id: randomUUID(), name: "Assistant", description: "", icon: null, enabled: true }] }));
+    if (url.endsWith("/agents")) return new Response(JSON.stringify({ agents: [{ id: randomUUID(), name: "Assistant", description: "", icon: null, enabled: true, applicationId: "agents" }] }));
     if (url.endsWith("/runs") && init.method === "POST") abort.abort();
     return new Response("{}");
   });
@@ -39,7 +39,7 @@ it("uses the settled chain's final reply and its finish time", async () => {
   vi.stubGlobal("fetch", async (url: string, init: { method: string; headers: Record<string, string> }) => {
     const segments = new URL(url).pathname.split("/");
     if (url.endsWith("/agents")) {
-      return Response.json({ agents: [{ id: agentId, name: "Assistant", description: "", icon: null, enabled: true }] });
+      return Response.json({ agents: [{ id: agentId, name: "Assistant", description: "", icon: null, enabled: true, applicationId: "agents" }] });
     }
     if (url.endsWith("/runs") && init.method === "POST") {
       rootRunId = init.headers["Idempotency-Key"];

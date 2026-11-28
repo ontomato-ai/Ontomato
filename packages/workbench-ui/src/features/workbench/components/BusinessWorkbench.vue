@@ -319,14 +319,53 @@ const inPanelApplication = computed(() => display.page.value?.featureId === PANE
  * The open conversation. The address carries it while the settings are shown, so leaving them (or reloading) returns to
  * the conversation the reader came from instead of to a blank one.
  */
-const conversationId = ref<string | null>(
-  !requestedAgent() && typeof route.query.sessionId === "string" ? route.query.sessionId : null,
-);
+const conversationId = ref<string | null>(null);
+let linkedSessionAdmission = 0;
+
+/** The session's owning agent, read before the address is allowed to open the conversation here. */
+async function linkedSessionAgent(sessionId: string) {
+  return (await client.readHistory(sessionId)).session.agentId;
+}
+
+/** Whether an agent id is part of the agents platform directory, independent of a page's narrowed candidates. */
+async function inAgentsPlatform(agentId: string) {
+  return (await client.listAgents()).some(agent => agent.id === agentId);
+}
+
+/**
+ * A session-only address is admitted before anything is shown: a conversation owned by another application's agent
+ * never reaches the shell, so it cannot blank, redirect, or load half way.
+ */
+async function admitLinkedSession(id: string) {
+  const admission = ++linkedSessionAdmission;
+  if (!(await agentsKnown())) return;
+  const ownerAgent = await linkedSessionAgent(id);
+  if (unmounted.value || admission !== linkedSessionAdmission) return;
+  if (!(await inAgentsPlatform(ownerAgent))) {
+    if (unmounted.value || admission !== linkedSessionAdmission) return;
+    ElMessage.error(t("assistant.sessionOtherApplication"));
+    return;
+  }
+  nav.adoptAgent(ownerAgent);
+  conversationId.value = id;
+}
+
+function openLinkedSession(id: string) {
+  void admitLinkedSession(id).catch((error) => {
+    if (!unmounted.value) ElMessage.error(error instanceof Error ? error.message : String(error));
+  });
+}
+
 watch(
   () => route.query.sessionId,
   (id, previous) => {
-    if (typeof id === "string" && id !== conversationId.value) conversationId.value = id;
-    else if (props.internalPages && id == null && typeof previous === "string") conversationId.value = null;
+    if (requestedAgent() || requestedAgentKind()) return;
+    if (typeof id === "string" && id !== conversationId.value) {
+      openLinkedSession(id);
+    } else if (props.internalPages && id == null && typeof previous === "string") {
+      linkedSessionAdmission += 1;
+      conversationId.value = null;
+    }
   },
 );
 const shell = ref<InstanceType<typeof AgentShell> | null>(null);
@@ -757,16 +796,25 @@ async function openRequestedAgent() {
   const ready = page ? await pageKnown() : await agentsKnown();
   if (stale()) return;
   if (!ready) return giveBack(draft);
+  if (session) {
+    let ownerAgent: string;
+    try {
+      ownerAgent = await linkedSessionAgent(session);
+    } catch (error) {
+      ElMessage.error(error instanceof Error ? error.message : String(error));
+      return giveBack(draft);
+    }
+    if (stale()) return;
+    if (!(await inAgentsPlatform(ownerAgent))) {
+      ElMessage.error(t("assistant.sessionOtherApplication"));
+      return giveBack(draft);
+    }
+  }
   const matched = id
     ? nav.agents.value.find((agent) => agent.id === id && agent.enabled)
     : nav.agents.value.find((agent) => agent.kind === kind && agent.enabled);
   if (!matched) {
-    let otherApplication = false;
-    if (session) {
-      const history = await client.readHistory(session);
-      otherApplication = !nav.agents.value.some(agent => agent.id === history.session.agentId);
-    }
-    ElMessage.error(t(otherApplication ? "assistant.sessionOtherApplication" : "assistant.agentUnavailable"));
+    ElMessage.error(t("assistant.agentUnavailable"));
     return giveBack(draft);
   }
   const targetId = matched.id;
@@ -956,6 +1004,8 @@ onMounted(async () => {
   }
   // The column shows the list, so the agent platform loads it; the conversation only reads the state.
   await nav.loadAgents().then(openRequestedAgent, (error) => ElMessage.error(error instanceof Error ? error.message : String(error)));
+  const linkedSession = queryText(route.query.sessionId);
+  if (!requestedAgent() && !requestedAgentKind() && linkedSession && linkedSession !== conversationId.value) openLinkedSession(linkedSession);
   await nav.loadSessions();
 });
 

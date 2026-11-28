@@ -723,7 +723,7 @@ it("uses only the admitted personal owner and directory facts for the workspace 
   const panelId = "hidden-home";
   const channelAgents = vi.spyOn(assistantStore, "channelAgents").mockResolvedValue([id, hiddenId].map(agentId => ({
     id: agentId, domain_id: viewer.domainId, owner_id: "other", kind: "custom", name: "Directory agent",
-    description: "", enabled: true, icon: null,
+    description: "", enabled: true, icon: null, application_id: "agents",
   } as Awaited<ReturnType<typeof assistantStore.channelAgents>>[number])));
   const ownedSessions = vi.spyOn(assistantStore, "ownedSessionsByIds").mockResolvedValue(new Map());
   const homePanelId = vi.spyOn(platformHomeStore, "homePanelId").mockResolvedValue(panelId);
@@ -820,7 +820,7 @@ it("reads registered gallery sources by category and preserves favorites orderin
   const channelAgents = vi.spyOn(assistantStore, "channelAgents").mockResolvedValue(
     [allowed, denied, disabled, foreign].map(id => ({
       id, domain_id: id === foreign ? "elsewhere" : viewer.domainId, owner_id: "author",
-      kind: "test-agent", name: "Visible analyst", description: "", enabled: id !== disabled, icon: null,
+      kind: "test-agent", name: "Visible analyst", description: "", enabled: id !== disabled, icon: null, application_id: "agents",
     } as Awaited<ReturnType<typeof assistantStore.channelAgents>>[number])),
   );
   const app = (id: string, rail: string, category: string, name: string) => ({
@@ -914,7 +914,11 @@ it("keeps agent directory scopes and exact record grants in the registered batch
   const summaries = vi.spyOn(assistantStore, "agentDefinitionSummaries").mockResolvedValue([
     { ...agent(readOnlyId), sort_order: 0, editable: false },
   ]);
-  const fetch = vi.fn();
+  const fetch = vi.fn(async (url: string) => {
+    const path = new URL(String(url), "http://owner.test").pathname;
+    if (!path.startsWith("/platform/applications/catalogue/")) throw new Error(`Unexpected owner request: ${path}`);
+    return Response.json({ success: true, data: { id: "agents", names: { en: "Agents" } } });
+  });
   vi.stubGlobal("fetch", fetch);
   const range = (...objectIds: string[]) => ({ fixed: false, all: false, authorId: null, objectIds });
   const AGENT = { VIEW: range(readOnlyId), EDIT: range() };
@@ -966,7 +970,7 @@ it("keeps agent directory scopes and exact record grants in the registered batch
     expect(summaries).toHaveBeenCalledWith(viewer.domainId, AGENT.VIEW, { includeSystem: true, editRange: AGENT.EDIT });
     expect(mocks.locate).toHaveBeenCalledOnce();
     expect(mocks.read).toHaveBeenCalledOnce();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/platform/applications/catalogue/agents"), expect.anything());
   } finally {
     stored.mockRestore();
     summaries.mockRestore();
@@ -4300,7 +4304,7 @@ it("reads external MCP services using only the batch management approval and AGE
 
   const query = vi.fn(async (sql: string, values: unknown[]) => {
     expect(sql).toContain("a.enabled_mcp_service_ids");
-    expect(sql).toContain("WHERE domain_id=$1 AND kind NOT IN ('app-builder','ops-diagnosis')");
+    expect(sql).toContain("WHERE domain_id=$1");
     expect(values[0]).toBe(viewer.domainId);
     if (values.length === 1) {
       expect(sql).toContain("AND FALSE");
