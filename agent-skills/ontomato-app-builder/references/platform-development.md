@@ -13,6 +13,11 @@ owner form and operation button.
 
 1. At the business owner, identify the existing read or action and its request identity, permission and result.
 2. Declare the stable type and read name, target source, required parameters, accepted input types and result shape.
+   Bind the actual result contract in the owner's read declaration. The type table derives the result reference,
+   schema and meaning from these bindings. Reuse an SDK contract such as `panelRecordQuery` for generic rows.
+   For specialized data, name the owner's reference in the component declaration, for example
+   `content: { results: ["platform:Action/AnnotatedCode"], required: true }`. A transparent port that passes
+   the bound value through uses `results: "fromBinding"`. An old specialized short name is rejected with its replacement.
    The platform resolves the actual placement and passes the viewer identity to the owner. Return the owner's
    read state and field errors in the shared result shape. When introducing a new fixed read parameter name, also add it
    to `PanelData.data["*"].runtimeParams` in `packages/apps-sdk/src/catalogue.ts` so `component-catalogue.node-test.mjs`
