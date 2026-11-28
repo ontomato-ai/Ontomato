@@ -10,7 +10,7 @@ import { productPanelNestedReadResponseSchema, type ProductPanelNestedReadReques
 import { productPanelInputSchema, registerProductPanelRequestSchema, registerProductProjectionRequestSchema } from "@ontomato/contracts/product-panels";
 import type { EntryDependency } from "@ontomato/contracts/entry-dependencies";
 import type { PanelConversationEntry } from "@ontomato/contracts/panel-conversation-entry";
-import { METRIC_VIEW, PRODUCT_PROJECTION, SKILL } from "@ontomato/contracts/platform-object-types";
+import { CLEAR_OBJECT_DETAIL_PANEL, METRIC_VIEW, PRODUCT_PROJECTION, SKILL } from "@ontomato/contracts/platform-object-types";
 import type { PoolClient } from "pg";
 import { objectDecisions } from "../../../__tests__/fixtures/agent-object-decisions";
 import type { ObjectDecisionRequest } from "../../product-governance/authorization";
@@ -50,9 +50,10 @@ let rows: Map<string, CurrentProductRow>;
 let dependencies: Map<string, EntryDependency[]>;
 let boundDependencies: Awaited<ReturnType<typeof readBoundEntryDependencies>>;
 let agentDomains: Map<string, string>;
-const projection = () => registerProductProjectionRequestSchema.parse({ name: "Task summary", description: "", visibility: "domain", revision: 0,
+const projectionInput = { name: "Task summary", description: "", visibility: "domain",
   componentId: "@ontomato/sdk:ObjectSummary", inputs: { task: { kind: "object", objectType: "platform:Trigger" } },
-  data: { record: { source: { object: { input: "task" } }, read: "record", params: {} } }, outputs: {}, config: { fields: ["name"] } });
+  data: { record: { source: { object: { input: "task" } }, read: "record", params: {} } }, outputs: {}, config: { fields: ["name"] } };
+const projection = () => registerProductProjectionRequestSchema.parse({ ...projectionInput, revision: 0 });
 const panel = () => registerProductPanelRequestSchema.parse({ name: "Tasks", description: "", visibility: "domain", revision: 0,
   content: { html: "<main></main>", module: "throw new Error('Node must never execute this module')", recipes: "Choose a test task." },
   manifest: { state: { selectedTask: { type: { kind: "object", objectType: "platform:Trigger" } } },
@@ -60,6 +61,77 @@ const panel = () => registerProductPanelRequestSchema.parse({ name: "Tasks", des
 async function seedProjection() {
   return saveCurrentProjection(owner, credentials, "x", projection());
 }
+
+const descriptionEntrance = { applicationId: "app", useId: "entry", path: "/app/entry", names: { en: "Tasks" } };
+
+function seedDescriptionCandidates() {
+  const stateValue = (primaryKey: string) => ({ className: PRODUCT_PROJECTION, primaryKey });
+  const state = { type: { kind: "object", objectType: PRODUCT_PROJECTION } };
+  const { revision: _revision, ...definition } = panel();
+  const candidates = { projectionIds: ["shared-view", "other-view", "private-view"] };
+  const member = (fromState: string) => ({ target: { fromState, candidates }, inputs: definition.manifest.members.summary.inputs });
+  const store = (key: string, id: string, definition: Record<string, unknown>) => rows.set(key, {
+    id, definition, domainId: owner.domainId, ownerId: owner.userId, revision: 1, createdAt: new Date(0), updatedAt: new Date(0),
+  });
+  store("panel:p", "p", { ...definition, manifest: {
+    state: { ...definition.manifest.state, choice: { ...state, default: stateValue("private-view") }, alternateChoice: state },
+    members: {
+      fixed: { ...definition.manifest.members.summary, target: { projectionId: "shared-view" } },
+      selected: member("choice"),
+      alternate: member("alternateChoice"),
+      open: { target: { fromState: "choice", candidates: { rule: "usable" } } },
+      slot: { target: { projectionId: "shared-view" } },
+    },
+  } });
+  for (const id of ["shared-view", "other-view", "private-view"]) {
+    const operations = id === "shared-view" ? {
+      clear: { operation: { kind: "PlatformOperation", id: CLEAR_OBJECT_DETAIL_PANEL } },
+    } : undefined;
+    store(`projection:${id}`, id, {
+      ...projectionInput, name: id, data: { [`record-${id}`]: projectionInput.data.record }, operations,
+    });
+  }
+  return async () => {
+    const { generatePanelPageDescription } = await import("../skill-package");
+    return generatePanelPageDescription(owner, credentials, "p", descriptionEntrance);
+  };
+}
+
+it("describes explicit USE-admitted candidates once and does not disclose a denied state default", async () => {
+  const generate = seedDescriptionCandidates();
+  const decisions: ObjectDecisionRequest[] = [];
+  mocks.decide.mockImplementation((request: ObjectDecisionRequest) => {
+    decisions.push(request);
+    return "create" in request || request.target.id !== "private-view";
+  });
+
+  const result = await generate();
+  expect(result).toContain("record-other-view");
+  expect(result.match(/record-shared-view/g)).toHaveLength(1);
+  expect(result.match(new RegExp(CLEAR_OBJECT_DETAIL_PANEL.replaceAll(".", "\\."), "g"))).toHaveLength(1);
+  expect(result).toContain("fixed.clear");
+  expect(result).not.toContain("selected.clear");
+  expect(result).not.toContain("alternate.clear");
+  expect(result).not.toContain("private-view");
+  expect(result).toMatch(/- `open`[^\n]*`choice`/);
+  expect(result).toMatch(/- `slot`[^\n]*inputs\.task[^\n]*className:\s*"platform:Trigger"[^\n]*primaryKey/);
+  expect(result).not.toMatch(/- `fixed`[^\n]*inputs\.task/);
+  expect(decisions).toContainEqual(expect.objectContaining({ verb: "USE", target: expect.objectContaining({ id: "private-view" }) }));
+  expect(decisions.filter(request => "target" in request && request.target.id === "shared-view")).toHaveLength(1);
+});
+
+it("propagates a candidate lookup failure and preserves a fixed projection refusal", async () => {
+  const generate = seedDescriptionCandidates();
+  const failure = new Error("authorization unavailable");
+  mocks.decide.mockImplementation((request: ObjectDecisionRequest) => {
+    if ("target" in request && request.target.id === "other-view") throw failure;
+    return true;
+  });
+  await expect(generate()).rejects.toBe(failure);
+
+  mocks.decide.mockImplementation((request: ObjectDecisionRequest) => "create" in request || request.target.id !== "shared-view");
+  await expect(generate()).rejects.toMatchObject({ status: 403, code: "OBJECT_FORBIDDEN" });
+});
 
 let runtimeRoot: string;
 beforeAll(async () => {
