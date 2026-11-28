@@ -144,10 +144,10 @@ afterEach(async () => {
   unmount?.();
   unmount = undefined;
   useApplicationCatalog().applications.value = [];
+  await leaveFrame();
   await reportVisibility("visible");
   if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility);
   else Reflect.deleteProperty(document, "visibilityState");
-  await leaveFrame();
   vi.restoreAllMocks();
 });
 
@@ -235,13 +235,13 @@ it("restores both log positions after hiding and keeps the paused column paused"
     expect(current?.reads.map(read => [read.runtimeParams?.source, read.position])).toEqual([["ontomato", 14], ["backend", 13]]);
     return current!;
   });
-  expect(button(right, "common.resume")).toBeDefined();
+  expect(button(right, "common.continue")).toBeDefined();
   resumed.append("backend", 15, ["right after showing"]);
   resumed.append("ontomato", 16, ["left after showing"]);
   await vi.waitFor(() => expect(left.textContent).toContain("left after showing"));
   expect(left.textContent).toContain("left before hiding");
   expect(lines(right).map(line => line.textContent)).toEqual(["[INFO] [backend] right before hiding"]);
-  await click(right, "common.resume");
+  await click(right, "common.continue");
   resumed.append("backend", 17, ["right after resuming"]);
   await vi.waitFor(() => expect(lines(right).map(line => line.textContent)).toEqual([
     "[INFO] [backend] right before hiding", "[INFO] [backend] right after resuming",
