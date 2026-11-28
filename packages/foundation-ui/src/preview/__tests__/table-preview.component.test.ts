@@ -144,3 +144,20 @@ it("exposes hover titles by default and supports wrap, height, maxHeight, and em
     wrapped.unmount();
   }
 });
+
+it("can keep a gallery table at its measured width", async () => {
+  const table = jsonTable({
+    columns: [{ key: "name", label: "Name" }, { key: "photos", label: "Photos" }],
+    rows: [{ name: "A", photos: "image" }],
+  })!;
+  const wrapper = mount(TablePreview, {
+    props: { table, fitContent: true },
+    global: { plugins: [ElementPlus] },
+  });
+  try {
+    await flushPromises();
+    expect(wrapper.find(".table-preview").classes()).toContain("fit-content");
+  } finally {
+    wrapper.unmount();
+  }
+});

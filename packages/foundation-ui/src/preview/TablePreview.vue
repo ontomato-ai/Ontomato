@@ -28,6 +28,8 @@ const props = withDefaults(
     emptyText?: string;
     /** Wrap long cell text across multiple lines instead of single-line ellipsis with hover title. */
     wrap?: boolean;
+    /** Keep attachment-heavy result tables at their measured column width instead of stretching the final column. */
+    fitContent?: boolean;
   }>(),
   {
     wrap: false,
@@ -162,7 +164,7 @@ function headerClass(column: number) {
 </script>
 
 <template>
-  <div class="table-preview" :class="{ 'is-wrap': wrap }" :style="rootStyle">
+  <div class="table-preview" :class="{ 'is-wrap': wrap, 'fit-content': fitContent }" :style="rootStyle">
     <div class="table-preview-scroll" :style="scrollStyle">
       <table
         class="table-preview-table"
@@ -277,6 +279,25 @@ function headerClass(column: number) {
   font-size: var(--text-sm, 13px);
   line-height: var(--leading-sm, 20px);
   font-variant-numeric: tabular-nums;
+}
+
+/* Attachment cells often contain a small image gallery. A full-width table makes its final column absorb all spare
+   space, leaving a conspicuous empty strip after the gallery. Keep that table at its measured column widths. */
+.table-preview.fit-content {
+  flex: 0 1 auto;
+  width: max-content;
+  max-width: 100%;
+}
+
+.table-preview.fit-content .table-preview-scroll {
+  flex: 0 1 auto;
+  width: max-content;
+  max-width: 100%;
+}
+
+.table-preview.fit-content .table-preview-table {
+  width: max-content;
+  max-width: 100%;
 }
 
 .table-preview-table.is-single {
