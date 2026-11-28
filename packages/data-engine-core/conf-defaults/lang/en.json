@@ -604,6 +604,66 @@
     "value": "Deleted business knowledge"
   },
   {
+    "key": "AuditLog.business.analysis",
+    "value": "Analysis Mgmt"
+  },
+  {
+    "key": "AuditLog.business.example",
+    "value": "Example Base"
+  },
+  {
+    "key": "AuditLog.business.glossary",
+    "value": "Glossary"
+  },
+  {
+    "key": "AuditLog.business.knowledge",
+    "value": "Knowledge Base"
+  },
+  {
+    "key": "AuditLog.field.business",
+    "value": "Business category"
+  },
+  {
+    "key": "AuditLog.field.byAi",
+    "value": "AI operation"
+  },
+  {
+    "key": "AuditLog.field.description",
+    "value": "Description"
+  },
+  {
+    "key": "AuditLog.field.operateTime",
+    "value": "Operation time"
+  },
+  {
+    "key": "AuditLog.field.operation",
+    "value": "Operation"
+  },
+  {
+    "key": "AuditLog.field.parameters",
+    "value": "Parameters"
+  },
+  {
+    "key": "AuditLog.field.userId",
+    "value": "User ID"
+  },
+  {
+    "key": "AuditLog.field.userName",
+    "value": "Operator"
+  },
+  {
+    "key": "AuditLog.operation.add",
+    "value": "Add"
+  },
+  {
+    "key": "AuditLog.operation.delete",
+    "value": "Delete"
+  },
+  {
+    "key": "AuditLog.operation.modify",
+    "value": "Modify"
+  },
+  {
     "key": "Action.notGenerated",
     "value": "Action not generated"
   },
