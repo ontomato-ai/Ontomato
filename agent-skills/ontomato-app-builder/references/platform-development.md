@@ -13,6 +13,11 @@ owner form and operation button.
 
 1. At the business owner, identify the existing read or action and its request identity, permission and result.
 2. Declare the stable type and read name, target source, required parameters, accepted input types and result shape.
+   Bind the actual result contract in the owner's read declaration. The type table derives the result reference,
+   schema and meaning from these bindings. Reuse an SDK contract such as `panelRecordQuery` for generic rows.
+   For specialized data, name the owner's reference in the component declaration, for example
+   `content: { results: ["platform:Action/AnnotatedCode"], required: true }`. A transparent port that passes
+   the bound value through uses `results: "fromBinding"`. An old specialized short name is rejected with its replacement.
    The platform resolves the actual placement and passes the viewer identity to the owner. Return the owner's
    read state and field errors in the shared result shape. When introducing a new fixed read parameter name, also add it
    to `PanelData.data["*"].runtimeParams` in `packages/apps-sdk/src/catalogue.ts` so `component-catalogue.node-test.mjs`
@@ -138,7 +143,7 @@ For a new official component:
 
 1. Expose the component through the SDK public entry, register its template name, and add its catalogue declaration.
    Give it a package-qualified ID for projection registration and declare each accepted datum, input and operation.
-2. For a new public read result such as `annotatedCode`, register its schema with the read contract and update the
+2. For a new public read result such as `platform:Action/AnnotatedCode`, register its schema with the read contract and update the
    catalogue entries and catalogue test fixtures that enumerate supported result IDs.
 3. Document configuration in the component's `defineProps` JSDoc and declare events and slots on the component.
    The SDK build generates catalogue configuration and component docs from those declarations. For each read-only

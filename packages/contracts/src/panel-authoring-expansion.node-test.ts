@@ -215,7 +215,7 @@ test("a required read parameter can come from the component's declared runtime v
   });
   assert("component" in member);
   const graph = (runtimeParams: string[]) => buildComponent("Graph", {
-    data: { "*": { results: ["panelGraphNeighbors"], required: false, runtimeParams } },
+    data: { "*": { results: ["platform:OntologyGraph/Neighbors"], required: false, runtimeParams } },
   });
   assert.deepEqual(expandPanelAuthoringMember("graph", member, {
     state, typeTable: table, components: [graph(["node"])],
@@ -232,7 +232,7 @@ test("ObjectRelations specializes education state and resolves the customer rela
   const refs = { kind: "list", items: { kind: "object", objectType: "SchoolRelationKind" } };
   const anyObject = { kind: "object", objectType: "@any" };
   const component = buildComponent("ObjectRelations", {
-    data: { neighbors: { results: ["panelRelationNeighbors"], required: true, runtimeParams: ["node"] } },
+    data: { neighbors: { results: ["platform:Relationship/Neighbors"], required: true, runtimeParams: ["node"] } },
     inputs: { selected: anyObject, visibleRelationKinds: ids },
     outputs: { selected: anyObject, start: anyObject, visibleRelationKinds: ids },
   });
@@ -581,7 +581,7 @@ test("customer ObjectType expands standard form/createForm, cross-member operati
     buildComponent("ObjectRefCard", {
       role: "presentation",
       meaning: "Reference card",
-      data: { record: { results: ["panelRecord"], required: false }, result: { results: ["metricOutput"], required: false } },
+      data: { record: { results: ["panelRecord"], required: false }, result: { results: ["platform:MetricView/Output"], required: false } },
       outputs: {
         navigate: {
           kind: "object-union",
@@ -1460,7 +1460,7 @@ test("InstanceGraph accepts customer Relationship.neighbors via capability decla
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "Relationship:*"],
     data: {
       neighbors: {
-        results: ["panelGraphNeighbors", "panelRelationNeighbors"],
+        results: ["platform:OntologyGraph/Neighbors", "platform:Relationship/Neighbors"],
         required: true,
         runtimeParams: ["node", "layers", "relationKinds", "targetClass", "direction", "limit", "offset"],
       },

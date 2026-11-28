@@ -19,7 +19,7 @@ import { noOperations } from "./panel-frame";
 
 /*
  * Official SDK general display components (TypedValue, RecordTemplate, InfoBanner, ObjectRefCard, MetricCard):
- * - Projection-bound rendering from `panelRecord`, `metricOutput` (`result` table), `panelRecordList`/`panelRecordQuery`,
+ * - Projection-bound rendering from `panelRecord`, `platform:MetricView/Output` (`result` table), `panelRecordList`/`panelRecordQuery`,
  *   without duplicating reads or computing business logic.
  * - Standalone / slot rendering with direct props, localized copy, reference navigation, and loading/empty/forbidden/error states.
  */

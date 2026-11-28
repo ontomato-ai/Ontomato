@@ -24,7 +24,7 @@ import { displayFieldText, rawRecordField } from "./record-field";
 /**
  * Displays one or more statistical metric cards (label + tabular numeral + optional unit, supporting description, and
  * semantic tone) for ontology headers, dashboards, and catalog summaries. Directly consumes a MetricView's `result`
- * (`metricOutput`) table — extracting a scalar or named column from the first (or `rowIndex`) row — as well as a single
+ * (`platform:MetricView/Output`) table — extracting a scalar or named column from the first (or `rowIndex`) row — as well as a single
  * `record` (`panelRecord`), `rows` (`panelRecordList` / `panelRecordQuery`), or
  * standalone `value`/`items` props. Pure presentation: business aggregations belong in a MetricView or owner read.
  */
@@ -38,7 +38,7 @@ const props = withDefaults(
     value?: string | number | null;
     /** Column key on a bound metric `result` (defaults to the first column) or field key on a bound `record`. */
     field?: string;
-    /** Zero-based row index when reading from a bound metric `result` (`metricOutput`) table. Defaults to `0`. */
+    /** Zero-based row index when reading from a bound metric `result` (`platform:MetricView/Output`) table. Defaults to `0`. */
     rowIndex?: number;
     /** Fallback unit suffix shown beside the numeral (for example `"%"`, `"ms"`). */
     unit?: string;

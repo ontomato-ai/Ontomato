@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import pg from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { customerRelationReads } from "@ontomato/contracts/platform-object-types";
 import { appsSdkComponentCatalogSchema } from "@ontomato/contracts/apps-sdk";
 import { domainApplicationIconKeys } from "@ontomato/contracts/application-icons";
 import { DOMAIN_COMPONENTS_PATH, domainComponentResponseSchema } from "@ontomato/contracts/domain-components";
@@ -516,13 +517,18 @@ it("reads the authoritative operation type table while isolating stale published
   expect(objectTypes["platform:Trigger"].operations).toContainEqual(expect.objectContaining({
     id: "triggers.runNow", target: { source: "input", input: "task" }, batch: false, effect: "write",
   }));
-  const usedResults = new Set(Object.values(objectTypes).flatMap(entry => Object.values(entry.reads ?? {}).map(read => read.result)));
+  // Customer relationship reads are available to the author independently of the domain's object type list.
+  const reads = [...Object.values(objectTypes).flatMap(entry => Object.values(entry.reads ?? {})), ...Object.values(customerRelationReads)];
+  const usedResults = new Set(reads.map(read => read.result));
   expect(new Set(Object.keys(table.resultSchemas))).toEqual(usedResults);
+  expect(table.resultSchemas[customerRelationReads.neighbors.result]).toMatchObject({
+    properties: { relations: { items: { required: expect.arrayContaining(["truncated"]) } } },
+  });
   expect(table.resultSchemas.panelRecordQuery).toMatchObject({ properties: { rows: { type: "array" } } });
   expect(table.resultSchemas.panelRecord).toMatchObject({ properties: { primaryKey: { type: "string" } } });
-  expect(table.resultSchemas.actionDefinition).toMatchObject({ properties: { effects: { type: "array" } } });
-  expect(table.resultSchemas.actionExplanation).toMatchObject({ properties: { codeSegments: { type: "array" } } });
-  expect(table.resultSchemas.sdkComponentDefinition).toMatchObject({ properties: { componentId: { type: "string" } } });
+  expect(table.resultSchemas["platform:Action/Definition"]).toMatchObject({ properties: { effects: { type: "array" } } });
+  expect(table.resultSchemas["platform:Action/Explanation"]).toMatchObject({ properties: { codeSegments: { type: "array" } } });
+  expect(table.resultSchemas["platform:SDKComponent/Definition"]).toMatchObject({ properties: { componentId: { type: "string" } } });
   const customerReads = {
     query: { source: "type", parameterMode: "fixed", params: { search: "keyword", page: "page", size: "size", filters: "recordFilters", sort: "recordSort" }, result: "panelRecordQuery" },
     record: { source: "object", parameterMode: "fixed", params: {}, result: "panelRecord" },

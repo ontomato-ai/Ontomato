@@ -1,19 +1,21 @@
 import { panelOverlayContainerKey, type DirectPanelRun } from "@ontomato/platform-shell";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createApp, defineComponent, h, ref, resolveComponent, type App, type Ref } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
-import { definePanel, type PanelManifest, type PanelOperationCall } from "@ontomato/contracts/panel-manifest";
+import { definePanel, panelObjectRefSchema, type PanelManifest, type PanelOperationCall } from "@ontomato/contracts/panel-manifest";
 import type { PanelHumanOperationPreparation } from "@ontomato/contracts/panel-agent";
 import { formFieldPointer } from "@ontomato/contracts/form-fields";
-import type { PanelFormDescription, PanelFormSaveInput, PanelRecord } from "@ontomato/contracts/panel-projection";
+import { directOwnerRead, panelReadParameterSchemas, type PanelFormDescription, type PanelFormSaveInput, type PanelRecord } from "@ontomato/contracts/panel-projection";
 import { TRIGGER } from "@ontomato/contracts/platform-object-types";
 import {
   PANEL_PERSONAL_STATE_PATH,
   PANEL_PERSONAL_STATE_READ_PATH,
   panelUsePath,
+  productPanelReadRequestSchema,
+  productPanelReadResponseSchema,
   type PanelHostMessage,
   type PanelPersonalStateReadRequest,
   type PanelPersonalStateWriteRequest,
@@ -371,26 +373,56 @@ export function sentPanelReadItems(sent: readonly Sent[]) {
   return sent.filter(isPanelDataRead).flatMap(panelReadItems);
 }
 
+/** Answer the network read for a top-level member using the result schema its projection resolves. */
+export function frameDatum(request: Sent, member: string, projection: ProductProjection) {
+  if (request.method !== "POST" || request.path !== panelReadPath) return;
+  const read = productPanelReadRequestSchema.parse(request.body);
+  if (!("dataName" in read) || read.memberPath.at(-1)!.member !== member) return;
+  expect(request.credential).toBe(READER);
+  expect(read.source.kind).toBe("registered");
+  expect(read.memberPath).toEqual([{ member }]);
+  const { result } = directOwnerRead(projection, projection.data[read.dataName]!)!;
+  return {
+    ...read,
+    ready(value: unknown) {
+      const payload = result.schema.parse(value);
+      const answer = result.empty?.(payload) ? { status: "empty" } : { status: "ready", value: payload };
+      return Response.json(productPanelReadResponseSchema.parse(answer));
+    },
+  };
+}
+
+/** ObjectForm sends an authored target and form values on their declared input or runtime port. */
+export function frameForm(request: Sent, member: string, projection: ProductProjection) {
+  const read = frameDatum(request, member, projection);
+  if (!read) return;
+  const target = read.dataName === "createForm"
+    ? { kind: "draft" as const }
+    : { kind: "object" as const, ...panelObjectRefSchema.parse(read.inputs.agent) };
+  const values = panelReadParameterSchemas.panelFormValues.optional().parse(read.inputs.values ?? read.runtimeParams?.values);
+  const changedField = panelReadParameterSchemas.changedField.optional().parse(read.inputs.changedField ?? read.runtimeParams?.changedField) ?? null;
+  return { ...read, target, values, changedField };
+}
+
 export function answerSkillPickerRead(
   request: Sent,
+  projection: ProductProjection,
   agentTargets: readonly string[],
   catalogue: readonly { skill: RuntimeSkillRef; label: string }[],
 ): Response | undefined {
-  if (request.path !== panelReadPath) return;
-  const { dataName, inputs, runtimeParams } = request.body as {
-    dataName: string; inputs: { agentTarget: string }; runtimeParams?: { values?: unknown[] };
-  };
-  if (dataName !== "options" && dataName !== "selected") return;
-  if (!agentTargets.includes(inputs.agentTarget)) throw new Error("Skill picker read has the wrong agent target");
+  const read = frameDatum(request, "skills", projection);
+  if (!read) return;
+  const { dataName, inputs, runtimeParams } = read;
+  expect(agentTargets).toContain(inputs.agentTarget);
   const options = catalogue.map(({ skill, label }) => ({ primaryKey: runtimeSkillKey(skill), value: skill, label }));
-  if (dataName === "options") return Response.json({ status: "ready", value: { options } });
-  const selected = runtimeParams!.values!.map(value => {
+  if (dataName === "options") return read.ready({ options });
+  const selected = panelReadParameterSchemas.optionValues.parse(runtimeParams?.values).map(value => {
     const skill = runtimeSkillRefSchema.parse(value);
     const primaryKey = runtimeSkillKey(skill);
     return options.find(option => option.primaryKey === primaryKey) ??
       { primaryKey, value: skill, label: "Unavailable skill", unavailable: { reason: "This skill is not available to you." } };
   });
-  return Response.json({ status: "ready", value: { options: selected } });
+  return read.ready({ options: selected });
 }
 
 export function installPlatform(answer: (request: Sent) => Response | Promise<Response>, router: Router = createRouter({ history: createMemoryHistory(), routes: [] })) {

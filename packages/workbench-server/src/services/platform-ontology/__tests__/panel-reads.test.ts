@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { panelReadResultSchemas } from "@ontomato/contracts/panel-operations";
 import {
+  platformOntologyCountsResponseSchema, platformOntologyNeighborsResponseSchema, platformOntologyStartResponseSchema,
+} from "@ontomato/contracts/platform-ontology-data";
+import {
   directProjectionPortsSchema,
   panelReadParameterSchemas,
   validateDirectProjection,
@@ -246,11 +249,11 @@ describe("createPlatformOntologyReadAdapter", () => {
     const { seenRequests } = stubOwnerHttp();
     const reads = createPlatformOntologyReadAdapter(owner, viewer, "Alice");
 
-    const counts = panelReadResultSchemas.panelGraphCounts.parse(await reads.counts());
+    const counts = platformOntologyCountsResponseSchema.parse(await reads.counts());
     expect(counts.counts.find((c) => c.type === OBJECT_TYPE)).toMatchObject({ status: "ok", count: 2 });
     expect(counts.counts.find((c) => c.type === ACTION)).toMatchObject({ status: "ok", count: 3 });
 
-    const start = panelReadResultSchemas.panelGraphStart.parse(await reads.start());
+    const start = platformOntologyStartResponseSchema.parse(await reads.start());
     expect(start).toEqual({
       node: { className: USER, primaryKey: "user-1", label: "Alice", layer: "governance" },
     });
@@ -259,7 +262,7 @@ describe("createPlatformOntologyReadAdapter", () => {
     const relationKindsParam = panelReadParameterSchemas.relationKinds.parse(["user.holds-role"]);
     const layersParam = panelReadParameterSchemas.layers.parse(["governance", "capability"]);
 
-    const neighbors = panelReadResultSchemas.panelGraphNeighbors.parse(
+    const neighbors = platformOntologyNeighborsResponseSchema.parse(
       await reads.neighbors({
         node: nodeParam,
         relationKinds: relationKindsParam,
@@ -285,7 +288,7 @@ describe("createPlatformOntologyReadAdapter", () => {
     });
     const reads = createPlatformOntologyReadAdapter(owner, viewer, "Authenticated Admin");
 
-    const start = panelReadResultSchemas.panelGraphStart.parse(await reads.start());
+    const start = platformOntologyStartResponseSchema.parse(await reads.start());
     expect(start).toEqual({
       node: {
         className: USER,
@@ -715,8 +718,8 @@ describe("platform ontology catalogue reads", () => {
       relationKinds: ["permission-policy.can-execute-action"],
       direction: "incoming" as const, targetClass: PERMISSION_POLICY, limit: 1,
     };
-    const first = panelReadResultSchemas.panelGraphNeighbors.parse(await reads.neighbors(params));
-    const second = panelReadResultSchemas.panelGraphNeighbors.parse(await reads.neighbors({ ...params, offset: first.nextOffset! }));
+    const first = platformOntologyNeighborsResponseSchema.parse(await reads.neighbors(params));
+    const second = platformOntologyNeighborsResponseSchema.parse(await reads.neighbors({ ...params, offset: first.nextOffset! }));
     expect(first.nextOffset).toBe(1);
     expect(second.nextOffset).toBeNull();
     expect(second.total).toBe(2);

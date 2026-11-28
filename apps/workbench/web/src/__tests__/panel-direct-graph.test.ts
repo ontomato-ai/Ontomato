@@ -287,47 +287,57 @@ it("draws direct RecordGraph in a direct panel via PanelMember with member.formF
 });
 
 it("draws direct RecordGraph in a frame via frameMemberData and edits the paired form field using config.edgeEnds", async () => {
-  const { registerPlatformObjectAdapter } = await import("../../../../../packages/apps-sdk/src/panel/platform-objects");
   const { createPanelInstance } = await import("../../../../../packages/apps-sdk/src/panel/instance");
   const { panelContextKey } = await import("../../../../../packages/apps-sdk/src/panel/context");
   const { default: Projection } = await import("../../../../../packages/apps-sdk/src/panel/Projection.vue");
 
-  registerPlatformObjectAdapter({
-    objectType: AGENT_DEFINITION,
-    forms: {
-      describe: async () => ({
-        fields: [
-          {
-            path: "/classNames",
-            label: "Data scope",
-            help: "Empty means all classes",
-            control: { kind: "string-array" as const },
-            valueSchema: {},
-            required: false,
-            readOnly: false,
-          },
-        ],
+  const agent = { className: AGENT_DEFINITION, primaryKey: "ad4c9a59-bab6-4373-bfcf-198d3230e851" };
+  const readPanelData = vi.fn(async (request: Read) => {
+    const member = request.memberPath[0]!.member;
+    if (member === "definition" && request.operations) {
+      return ready({
+        save: {
+          kind: "form.save",
+          handlerRef: `${AGENT_DEFINITION}.save`,
+          label: "Save",
+          effect: "write",
+          target: { source: "input", input: "agent" },
+          inputSchema: {},
+          resultSchema: {},
+          batch: false,
+        },
+      });
+    }
+    if (member === "definition" && request.dataName === "form") {
+      return ready({
+        fields: [{
+          path: "/classNames",
+          label: "Data scope",
+          help: "Empty means all classes",
+          control: { kind: "reference", objectType: OBJECT_TYPE, multiple: true, relatedObjectTypes: [RELATIONSHIP] },
+          valueSchema: { type: "array", items: { type: "string" } },
+          required: false,
+          readOnly: false,
+        }],
         values: { classNames: ["Customer"] },
         errors: [],
-        save: { method: "PUT" as const, path: "/agents/:id", bodySchema: {} },
-      }),
-      save: vi.fn(async () => ({ primaryKey: "agent-1", label: "Agent", fields: {} })),
-    },
-  });
-  registerPlatformObjectAdapter({
-    objectType: OBJECT_TYPE,
-    list: async () => [
-      { primaryKey: "Customer", label: "Customer", fields: {} },
-      { primaryKey: "Order", label: "Order", fields: {} },
-      { primaryKey: "Invoice", label: "Invoice", fields: {} },
-    ],
-  });
-  registerPlatformObjectAdapter({
-    objectType: RELATIONSHIP,
-    list: async () => [
-      { primaryKey: "rel-1", label: "places", fields: { fromclass: "Customer", toclass: "Order" } },
-      { primaryKey: "rel-2", label: "billed-by", fields: { fromclass: "Order", toclass: "Invoice" } },
-    ],
+        save: { method: "PUT", path: `/assistant/agents/${agent.primaryKey}`, bodySchema: {} },
+      });
+    }
+    if (member === "scope" && request.dataName === "nodes") {
+      return ready([
+        { primaryKey: "Customer", label: "Customer", fields: {} },
+        { primaryKey: "Order", label: "Order", fields: {} },
+        { primaryKey: "Invoice", label: "Invoice", fields: {} },
+      ]);
+    }
+    if (member === "scope" && request.dataName === "edges") {
+      return ready([
+        { primaryKey: "rel-1", label: "places", fields: { fromclass: "Customer", toclass: "Order" } },
+        { primaryKey: "rel-2", label: "billed-by", fields: { fromclass: "Order", toclass: "Invoice" } },
+      ]);
+    }
+    throw new Error(`Unexpected member read: ${JSON.stringify(request)}`);
   });
 
   const projections: Record<string, ProductProjection> = {
@@ -370,7 +380,7 @@ it("draws direct RecordGraph in a frame via frameMemberData and edits the paired
     pageKey: "agent-settings",
     url: () => "/agents",
     label: () => "Agents",
-    initial: { selectedAgent: { className: AGENT_DEFINITION, primaryKey: "agent-1" } },
+    initial: { selectedAgent: agent },
     ...noOperations,
     readProjection: async (id) => projections[id]!,
   });
@@ -391,23 +401,7 @@ it("draws direct RecordGraph in a frame via frameMemberData and edits the paired
         resources: async () => {},
         expandPageComposer: async () => {},
         notify: () => { throw new Error("This test tells the reader nothing"); },
-        readPanelData: async (request) => {
-          if (request.operations) {
-            return ready({
-              save: {
-                kind: "form.save",
-                handlerRef: `${AGENT_DEFINITION}.save`,
-                label: "Save",
-                effect: "write",
-                target: { source: "input", input: "agent" },
-                inputSchema: {},
-                resultSchema: {},
-                batch: false,
-              },
-            });
-          }
-          throw new Error("This test reads no member data through the platform");
-        },
+        readPanelData,
         navigate: async () => { throw new Error("This test opens no address"); },
         navigateBack: async () => { throw new Error("This test opens no address"); },
         // A frame panel's own frame is not an application's frame: no current entry, no menu.
@@ -430,6 +424,9 @@ it("draws direct RecordGraph in a frame via frameMemberData and edits the paired
     if (!button || button.disabled) throw new Error("RecordGraph adjacent button is not ready");
     return button;
   });
+  expect(readPanelData).toHaveBeenCalledWith({ memberPath: [{ member: "definition" }], dataName: "form", inputs: { agent } });
+  expect(readPanelData).toHaveBeenCalledWith({ memberPath: [{ member: "scope" }], dataName: "nodes", inputs: {} });
+  expect(readPanelData).toHaveBeenCalledWith({ memberPath: [{ member: "scope" }], dataName: "edges", inputs: {} });
   expect(adjacentBtn.textContent).toContain("1");
   expect(element.querySelectorAll(".sdk-object-graph svg [data-node-id]")).toHaveLength(3);
 
@@ -984,44 +981,33 @@ it("syncs string relation kinds from education panel state to ObjectRelations an
   expect(element.querySelector(group)).not.toBeNull();
 });
 
-it("draws direct InstanceGraph and ObjectRelations in a frame via frameMemberData and platformOntologyAdapters", async () => {
-  const { registerPlatformObjectAdapter } = await import("../../../../../packages/apps-sdk/src/panel/platform-objects");
-  const { platformOntologyAdapters } = await import("../../../../../packages/apps-sdk/src/panel/platform-ontology");
+it("draws direct InstanceGraph and ObjectRelations in a frame through the registered frame member reads", async () => {
   const { createPanelInstance } = await import("../../../../../packages/apps-sdk/src/panel/instance");
   const { panelContextKey } = await import("../../../../../packages/apps-sdk/src/panel/context");
   const { default: Projection } = await import("../../../../../packages/apps-sdk/src/panel/Projection.vue");
 
-  const actionNode = { className: ACTION, primaryKey: "act-1", label: "Approve Order", layer: "capability" as const };
-  const userNode = { className: USER, primaryKey: "u-1", label: "Alice", layer: "governance" as const };
-
-  const requests: string[] = [];
-  const jsonResponse = (body: unknown) =>
-    new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
-  const adapters = platformOntologyAdapters({
-    request: async (path, init) => {
-      requests.push(`${init?.method ?? "GET"} ${path}`);
-      if (path === "/platform-ontology/start") return jsonResponse({ node: actionNode });
-      if (path === "/platform-ontology/neighbors") {
-        return jsonResponse({
-          node: actionNode,
-          neighbors: [userNode],
-          edges: [
-            {
-              id: "e-frame-1",
-              relationKind: "action.hasOwner",
-              from: { className: ACTION, primaryKey: "act-1" },
-              to: { className: USER, primaryKey: "u-1" },
-              direction: "outgoing",
-              derived: false,
-            },
-          ],
-          relations: [{ relationKind: "action.hasOwner", status: "ok", edgeCount: 1 }],
-        });
-      }
-      throw new Error(`Unexpected ontology request ${path}`);
-    },
+  const agent = { className: AGENT_DEFINITION, primaryKey: "ad4c9a59-bab6-4373-bfcf-198d3230e851" };
+  const user = { className: USER, primaryKey: "u-1" };
+  const agentNode = { ...agent, label: "Order agent", layer: "capability" };
+  const userNode = { ...user, label: "Alice", layer: "governance" };
+  const relationKind = "agent.executes-as-user";
+  const readPanelData = vi.fn(async (request: Read) => {
+    const member = request.memberPath[0]!.member;
+    if (member === "graph" && request.dataName === "start") return ready({ node: userNode });
+    if (request.dataName === "neighbors" && (member === "graph" || member === "relations")) {
+      const fromUser = member === "graph";
+      return ready({
+        node: fromUser ? userNode : agentNode,
+        neighbors: [fromUser ? agentNode : userNode],
+        edges: [{
+          id: "e-frame-1", relationKind, from: agent, to: user,
+          direction: fromUser ? "incoming" : "outgoing", derived: false,
+        }],
+        relations: [{ relationKind, status: "ok", edgeCount: 1 }],
+      });
+    }
+    throw new Error(`Unexpected member read: ${JSON.stringify(request)}`);
   });
-  for (const adapter of adapters) registerPlatformObjectAdapter(adapter);
 
   const projections: Record<string, ProductProjection> = {
     "capability-graph": {
@@ -1106,7 +1092,7 @@ it("draws direct InstanceGraph and ObjectRelations in a frame via frameMemberDat
         t: (key: string) => key,
         resources: async () => {},
         expandPageComposer: async () => {},
-        notify: () => { throw new Error("This test tells the reader nothing"); }, readPanelData: async () => { throw new Error("This test reads no member data through the platform"); }, navigate: async () => { throw new Error("This test opens no address"); }, navigateBack: async () => { throw new Error("This test opens no address"); },
+        notify: () => { throw new Error("This test tells the reader nothing"); }, readPanelData, navigate: async () => { throw new Error("This test opens no address"); }, navigateBack: async () => { throw new Error("This test opens no address"); },
         // A frame panel's own frame is not an application's frame: no current entry, no menu.
         currentEntry: computed(() => null), entryMenu: computed(() => null), currentUser: computed(() => null), hasLocalDraft: () => false,
       });
@@ -1125,15 +1111,25 @@ it("draws direct InstanceGraph and ObjectRelations in a frame via frameMemberDat
   await vi.waitFor(() => expect(canvasRecorder.nodes).toHaveLength(2));
   expect(element.querySelector(".sdk-object-relations-prompt")).not.toBeNull();
 
-  // Selecting the action node in the graph updates panel state and feeds ObjectRelations.
-  canvasRecorder.emitSelect?.([encodeGraphNodeId(actionNode)]);
+  expect(readPanelData).toHaveBeenCalledWith(expect.objectContaining({
+    memberPath: [{ member: "graph" }], dataName: "start",
+  }));
+  expect(readPanelData).toHaveBeenCalledWith(expect.objectContaining({
+    memberPath: [{ member: "graph" }], dataName: "neighbors",
+    inputs: expect.objectContaining({ node: user }),
+  }));
+  expect(readPanelData.mock.calls.some(([request]) => request.memberPath[0]!.member === "relations")).toBe(false);
+
+  // Selection binds the agent identity to ObjectRelations.
+  canvasRecorder.emitSelect?.([encodeGraphNodeId(agentNode)]);
   await vi.waitFor(() => expect(element.querySelector(".sdk-object-relations-peer-name")?.textContent).toBe("Alice"));
-  expect(requests).toContain("GET /platform-ontology/start");
-  expect(requests).toContain("POST /platform-ontology/neighbors");
+  expect(readPanelData).toHaveBeenCalledWith({
+    memberPath: [{ member: "relations" }], dataName: "neighbors", inputs: { selected: agent },
+  });
 
   // Clicking a peer in ObjectRelations moves selection.
   element.querySelector<HTMLButtonElement>(".sdk-object-relations-peer")!.click();
-  await vi.waitFor(() => expect(instance.state.values.value.selected).toEqual({ className: USER, primaryKey: "u-1" }));
+  await vi.waitFor(() => expect(instance.state.values.value.selected).toEqual(user));
 });
 
 it("keeps newly discovered layers visible when InstanceGraph expands without declared layers", async () => {

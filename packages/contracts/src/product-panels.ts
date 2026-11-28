@@ -1,27 +1,46 @@
+import {
+  id, path, applicationPanelUsePathSchema, productNameSchema, editableDefinitionFields,
+  applicationPanelUseSchema, type ApplicationPanelUse, type BuiltinNativeEntry,
+  type FrameConversationEntry, panelApplicationEntryUseSchema, applicationMenuEntrySchema,
+  type ApplicationMenuEntry, applicationEntryMenuSchema, applicationDeliverySchema,
+  applicationEntrySettings, productProjectionUsedBySchema, productPanelUsedBySchema,
+} from "./product-catalogue-values";
 import { z } from "zod";
 import { objectPublicationAccessSchema } from "./object-publication";
 import { domainComponentIdSchema, domainComponentRuntimeSchema } from "./domain-component-runtime";
-import { defaultAgentSchema } from "./default-agent";
-import { panelConversationEntrySchema } from "./panel-conversation-entry";
 import { runtimeSkillRefSchema } from "./agent-runtime-skills";
 import {
-  panelChildObjectIdentitySchema, panelFormTargetSchema, panelManifestSchema, panelMemberPathSegmentSchema, panelMessageKeySchema,
+  panelChildObjectIdentitySchema, panelFormTargetSchema, panelManifestSchema, panelMessageKeySchema,
   panelObjectRefSchema, panelThemeOverridesSchema,
 } from "./panel-manifest";
 import {
   directProjectionPortsSchema, directReadDeclaration, panelReadParameterId, validateDirectProjection,
   type DirectProjectionPorts,
 } from "./panel-projection";
-import { METRIC_VIEW, platformObjectTypes } from "./platform-object-types";
+import { METRIC_VIEW, platformObjectTypes, platformOperationOwners } from "./platform-object-types";
 import { applicationMetadataSchema } from "./application-metadata";
 import { domainApplicationIconSchema } from "./application-icons";
 import { pageSkillContextSchema } from "./page-context";
-import { runtimeJsonValueSchema, type RuntimeJsonValue } from "./agent-runtime-values";
+import { type RuntimeJsonValue } from "./agent-runtime-values";
 import { dashboardCardRequestSchema, dashboardChartFileSchema } from "./dashboard";
+import { productCatalogCursorSchema } from "./product-catalog-query";
+import {
+  builtinProductIdSchema, domainProductIdParamsSchema, domainProductIdSchema, isDomainComponentId,
+} from "./product-record-id";
+export {
+  applicationPanelUsePathSchema, productVisibilitySchema, type ProductVisibility,
+  applicationPanelInputsSchema, type ApplicationPanelInputs, applicationPanelPageComposerSchema,
+  type ApplicationPanelPageComposer, applicationPanelUseSchema, type ApplicationPanelUse,
+  builtinNativeEntrySchema, type BuiltinNativeEntry, frameConversationEntrySchema,
+  type FrameConversationEntry, panelApplicationEntryUseSchema, applicationMenuEntrySchema,
+  type ApplicationMenuEntry, applicationEntryMenuSchema, type ApplicationEntryMenu,
+  applicationDeliverySchema, type ApplicationDelivery, productProjectionUsedBySchema,
+  productPanelUsedBySchema, type ProductProjectionUsedBy, type ProductPanelUsedBy,
+  applicationPanelUsesResponseSchema, type ApplicationPanelUsesResponse,
+  applicationPanelUsesManagementSchema, type ApplicationPanelUsesManagement,
+} from "./product-catalogue-values";
 export { chartProjectionTemplateSchema } from "./dashboard";
 export { ontologyElementRefSchema, type OntologyElementRef } from "./ontology-element-ref";
-import { objectDetailUsedByResponseSchema } from "./object-detail";
-import { productCatalogCursorSchema } from "./product-catalog-query";
 export {
   productCatalogQuerySchema,
   productProjectionCatalogQuerySchema,
@@ -30,32 +49,10 @@ export {
   type ProductCatalogQuery,
   type ProductProjectionCatalogQuery,
 } from "./product-catalog-query";
-import { builtinProductIdSchema, domainProductIdParamsSchema, domainProductIdSchema, isDomainComponentId, productCurrentIdParamsSchema } from "./product-record-id";
 export {
   BUILTIN_PRODUCT_ID_PREFIX, builtinProductIdSchema, domainProductIdParamsSchema, domainProductIdSchema,
   isBuiltinProductId, productCurrentIdParamsSchema,
 } from "./product-record-id";
-
-const id = productCurrentIdParamsSchema.shape.id;
-const path = z.string().regex(/^\/(?!\/)/);
-
-/** The Java-owned canonical site route, before any instance state or draft query is added. */
-export const applicationPanelUsePathSchema = path.pipe(z.string().refine((value) => {
-  if (/[?#\\\s\p{Cc}]|%(?:2f|5c|(?![0-9a-f]{2}))/iu.test(value)) return false;
-  return new URL(value, "https://panel.invalid").pathname === value &&
-    (value === "/" || value.slice(1).split("/").every(Boolean));
-}, "Expected a canonical site path without query or fragment"));
-
-const productNameSchema = z.string().trim().min(1).max(200);
-export const productVisibilitySchema = z.enum(["private", "domain", "platform"]);
-export type ProductVisibility = z.infer<typeof productVisibilitySchema>;
-
-const editableDefinitionFields = {
-  name: productNameSchema,
-  description: z.string().max(2000),
-  /** Initial sharing on creation; subsequent Grant changes use the existing governance API. */
-  visibility: productVisibilitySchema.exclude(["platform"]),
-};
 
 const currentRecordFields = {
   /** Compare on save only; this does not identify a retained or published definition. */
@@ -275,84 +272,8 @@ export function productPanelDisplayName(panel: Pick<ProductPanel, "name" | "cont
     || panel.name;
 }
 
-/** Values wired into a content panel's public fields by its application entry. */
-export const applicationPanelInputsSchema = z.record(id, z.union([
-  z.object({ frameState: id }).strict(),
-  z.object({ literal: runtimeJsonValueSchema }).strict(),
-]));
-export type ApplicationPanelInputs = z.infer<typeof applicationPanelInputsSchema>;
-
-/** Whether an application panel entry renders the platform's bottom page composer. Defaults to `"bottom"`. */
-export const applicationPanelPageComposerSchema = z.enum(["bottom", "none"]);
-export type ApplicationPanelPageComposer = z.infer<typeof applicationPanelPageComposerSchema>;
-
-/** Owned by Java ApplicationCatalog; shared panels contain none of these entry facts. */
-export const applicationPanelUseSchema = z.object({
-  id,
-  pageKey: id,
-  panelId: id,
-  path: applicationPanelUsePathSchema,
-  defaultAgent: defaultAgentSchema.optional(),
-  names: applicationMetadataSchema.shape.names,
-  /** Included in the application menu unless explicitly set to false. */
-  inMenu: z.boolean().optional(),
-  /** Optional page heading text, independent of whether the entry is in the menu. */
-  descriptions: z.record(z.string().refine(text => text.trim().length > 0, "Expected a nonblank description"))
-    .refine(text => Object.keys(text).length > 0, "At least one localized description is required").optional(),
-  /** Optional curated icon key rendered beside this entry in the application menu. */
-  icon: z.string().refine(text => text.trim().length > 0, "Expected a nonblank icon").optional(),
-  inputs: applicationPanelInputsSchema.optional(),
-  groupKey: applicationMetadataSchema.shape.groups.element.shape.key.optional(),
-  /** Suppresses the host's bottom floating PageComposer when set to `"none"` (e.g. page renders an inline composer). */
-  pageComposer: applicationPanelPageComposerSchema.optional(),
-}).strict();
-export type ApplicationPanelUse = z.infer<typeof applicationPanelUseSchema>;
-
 /** An entry shipped by the platform must point to a panel shipped by the platform. */
 export const builtinApplicationPanelUseSchema = applicationPanelUseSchema.extend({ panelId: builtinProductIdSchema });
-
-/**
- * A built-in native page entry inside a platform application's entry table (read-only / built-in declarations only).
- * Domain applications cannot declare native entries; explicit `kind: "native"` prevents an omitted `panelId` from
- * silently bypassing panel validation, and forbids panel-only fields (`panelId`, `inputs`, `defaultAgent`).
- */
-export const builtinNativeEntrySchema = z.object({
-  id,
-  pageKey: id,
-  kind: z.literal("native"),
-  path: applicationPanelUsePathSchema,
-  names: applicationPanelUseSchema.shape.names,
-  inMenu: applicationPanelUseSchema.shape.inMenu,
-  descriptions: applicationPanelUseSchema.shape.descriptions,
-  icon: applicationPanelUseSchema.shape.icon,
-  groupKey: applicationPanelUseSchema.shape.groupKey,
-}).strict();
-export type BuiltinNativeEntry = z.infer<typeof builtinNativeEntrySchema>;
-
-export const frameConversationEntrySchema = builtinNativeEntrySchema.extend({
-  kind: z.literal("frame-conversation"),
-});
-export type FrameConversationEntry = z.infer<typeof frameConversationEntrySchema>;
-
-export const panelApplicationEntryUseSchema =
-  z.unknown().transform((value, ctx): ApplicationPanelUse | FrameConversationEntry => {
-    const entry = value && typeof value === "object" ? value as { id?: unknown; kind?: unknown } : undefined;
-    const target = entry?.kind === "frame-conversation"
-      ? frameConversationEntrySchema
-      : applicationPanelUseSchema;
-    const parsed = target.safeParse(value);
-    if (parsed.success) return parsed.data;
-    for (const issue of parsed.error.issues) {
-      ctx.addIssue(issue.path[0] === "names" && typeof entry?.id === "string"
-        ? { ...issue, message: `Panel entry ${entry.id} names: ${issue.message}` }
-        : issue);
-    }
-    return z.NEVER;
-  });
-
-/** Entry table item exposed by the catalog and frame menu. */
-export const applicationMenuEntrySchema = z.union([applicationPanelUseSchema, frameConversationEntrySchema, builtinNativeEntrySchema]);
-export type ApplicationMenuEntry = z.infer<typeof applicationMenuEntrySchema>;
 
 export function isNativeApplicationEntry(entry: ApplicationMenuEntry): entry is BuiltinNativeEntry {
   return "kind" in entry && entry.kind === "native";
@@ -374,13 +295,6 @@ export const applicationEntryResolutionQuerySchema = z.union([
   panelUseRefSchema,
 ]);
 export type ApplicationEntryResolutionQuery = z.infer<typeof applicationEntryResolutionQuerySchema>;
-export const applicationEntryMenuSchema = z.object({
-  singleEntry: z.boolean(),
-  names: applicationMetadataSchema.shape.names.optional(),
-  groups: applicationMetadataSchema.shape.groups,
-  panelUses: z.array(applicationMenuEntrySchema),
-}).strict();
-export type ApplicationEntryMenu = z.infer<typeof applicationEntryMenuSchema>;
 
 export const applicationEntryResolutionSchema = z.object({
   applicationId: id,
@@ -416,21 +330,6 @@ export function applicationFrameContextOf({ applicationId, use, menu }: Applicat
 /** Origin of reads on a frame's own members. Resolve the granted frame from the application use. */
 export const applicationFrameSourceSchema = panelUseRefSchema.extend({ kind: z.literal("frame") });
 export type ApplicationFrameSource = z.infer<typeof applicationFrameSourceSchema>;
-
-export const applicationDeliverySchema = z.object({
-  panels: z.array(id),
-  projections: z.array(id),
-  packages: z.array(id),
-  agents: z.array(id),
-  skills: z.array(runtimeSkillRefSchema),
-}).strict();
-export type ApplicationDelivery = z.infer<typeof applicationDeliverySchema>;
-
-const applicationEntrySettings = {
-  framePanelId: id.optional(),
-  theme: panelThemeOverridesSchema.optional(),
-  delivery: applicationDeliverySchema.optional(),
-};
 
 export const APPLICATION_PANEL_REFERENCES_PATH = "/internal/product-panels/validate-references";
 /** The platform service authenticates the Java caller. The independently authenticated registrant must match this header. */
@@ -594,13 +493,6 @@ const projectionSummaryFields = {
   objectTypes: z.array(z.string().min(1)).optional(),
 };
 
-const platformOperationOwners = new Map<string, string>();
-for (const [typeId, declaration] of Object.entries(platformObjectTypes)) {
-  for (const operationId of declaration.operations ?? []) {
-    platformOperationOwners.set(operationId, typeId);
-  }
-}
-
 /** Platform operation IDs owned by the given platform object type, used when matching operation-bound projections. */
 export function platformOperationsOwnedByType(objectType: string): string[] {
   const entry = Object.hasOwn(platformObjectTypes, objectType) ? platformObjectTypes[objectType] : undefined;
@@ -753,25 +645,8 @@ export const deleteProductPanelResponseSchema = deleteProductCurrentResponseSche
 export const copyProductCurrentRequestSchema = domainProductIdParamsSchema.extend({
   name: editableDefinitionFields.name,
 });
-
-/** Visible references include names. Hidden panels contribute only to the count. */
-export const productProjectionUsedBySchema = z.object({
-  panels: z.array(z.object({ id, name: editableDefinitionFields.name }).strict()),
-  hiddenCount: z.number().int().nonnegative(),
-}).strict();
 /** A guarded update is allowed only while this panel is the projection's sole user. */
 export const PROJECTION_REUSE_PANEL_HEADER = "X-Ontomato-Projection-Reuse-Panel";
-export const productPanelUsedBySchema = productProjectionUsedBySchema.extend({
-  applicationEntries: z.array(z.object({
-    applicationId: id,
-    applicationName: z.string(),
-    entryId: applicationPanelUseSchema.shape.id,
-    path: applicationPanelUsePathSchema,
-  }).strict()),
-  classNames: objectDetailUsedByResponseSchema.shape.classNames,
-}).strict();
-export type ProductProjectionUsedBy = z.infer<typeof productProjectionUsedBySchema>;
-export type ProductPanelUsedBy = z.infer<typeof productPanelUsedBySchema>;
 
 export const PRODUCT_IN_USE = "PRODUCT_IN_USE";
 const productInUseErrorSchema = z.object({
@@ -785,6 +660,15 @@ export const productProjectionInUseErrorSchema = productInUseErrorSchema.extend(
 export const productPanelInUseErrorSchema = productInUseErrorSchema.extend({
   details: productPanelUsedBySchema,
 });
+
+
+/** Diagnostic-only rewrite guidance for member-read shapes retired from the 5.0 development line. */
+export const retiredProductReadResultGuidance = {
+  productProjectionList: "productProjectionList has retired from member reads; bind the projection catalogue's query read and consume panelRecordQuery. The catalogue API keeps its own complete summary contract.",
+  productPanelList: "productPanelList has retired from member reads; bind the panel catalogue's query read and consume panelRecordQuery. The catalogue API keeps unavailable items outside visible rows.",
+  productProjectionRecord: "productProjectionRecord has retired from member reads; bind the projection record read and consume panelRecord. Full projection definitions remain the projection owner's editing contract.",
+  productPanelRecord: "productPanelRecord has retired from member reads; bind the panel record read and consume panelRecord. Full panel definitions remain the panel owner's editing contract.",
+} as const;
 
 /** Java GET/PUT /platform/applications/:applicationId/panel-uses. */
 export const applicationPanelUsesParamsSchema = z.object({ applicationId: id }).strict();
@@ -805,23 +689,6 @@ export const registerApplicationPanelUsesRequestSchema = z.object({
   ...applicationEntrySettings,
 }).strict();
 export type RegisterApplicationPanelUsesRequest = z.infer<typeof registerApplicationPanelUsesRequestSchema>;
-
-/** Current Java-owned entry and use relations; Java owns their access checks. */
-export const applicationPanelUsesResponseSchema = z.object({
-  applicationId: id,
-  entry: z.object({ path, renderer: id, home: path.optional(), entryKey: id.optional() }).strict(),
-  panelUses: z.array(applicationMenuEntrySchema),
-}).strict();
-export type ApplicationPanelUsesResponse = z.infer<typeof applicationPanelUsesResponseSchema>;
-
-/** A maintenance read is the full declaration and uses, independent of the viewer's visible menu. */
-export const applicationPanelUsesManagementSchema = applicationPanelUsesResponseSchema.extend({
-  panelUses: z.array(panelApplicationEntryUseSchema),
-  declaration: applicationMetadataSchema,
-  allowStandalone: z.boolean().optional(),
-  ...applicationEntrySettings,
-});
-export type ApplicationPanelUsesManagement = z.infer<typeof applicationPanelUsesManagementSchema>;
 
 /** Internal product subscription branch; readers reload the ID from its current owner. */
 export const productDefinitionChangedEventSchema = z.object({

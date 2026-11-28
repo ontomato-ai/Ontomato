@@ -8,8 +8,8 @@ import type { PlatformRequests } from "../../../../../packages/apps-sdk/src/pane
 import { dashboardCardAdapters } from "../../../../../packages/apps-sdk/src/panel/metric-chart";
 import { platformPanelHost } from "../../../../../packages/platform-web/src/panel-host";
 import {
-  ignoreChanges, inside, installPlatform, leaveFrame, nothingAt, panelFrame, panelOf, panelRecord, panelUse, registered,
-  writePanelDocument, type Sent as PlatformSent,
+  frameDatum, ignoreChanges, inside, installPlatform, leaveFrame, nothingAt, panelFrame, panelOf, panelRecord, panelUse, registered,
+  sentPanelReadItems, writePanelDocument, type Sent as PlatformSent,
 } from "./panel-frame";
 
 // The platform's ECharts instance is the chart element's own; here it shows what it was asked to draw.
@@ -128,7 +128,8 @@ it("draws a chart a coded panel places through the platform's bridge, as the rea
       },
     },
   };
-  expect(productProjectionResponseSchema.parse(answered)).toEqual(answered);
+  const { projection } = productProjectionResponseSchema.parse(answered);
+  expect({ projection }).toEqual(answered);
   const panel = panelRecord("panel-charts", "Charts", definePanel({
     state: { customer: { type: { kind: "object", objectType: "Customer" }, deepLink: true } },
     members: { revenue: { target: { projectionId: chart.id }, inputs: { customer: { state: "customer" } } } },
@@ -136,9 +137,9 @@ it("draws a chart a coded panel places through the platform's bridge, as the rea
   const use = panelUse("use-charts", "charts", panel.id, "/applications/app-charts/charts");
   const sent = installPlatform((request: PlatformSent) => {
     if (request.path === `/api/product-projections/${chart.id}`) return Response.json(answered);
-    if (request.path === `/api/product-projections/${chart.id}/chart-source`) return Response.json({ chartFile, parameters: cardParameters });
-    if (request.path === "/api/data-query/ontology/query/metrics/describe") return Response.json(description);
-    if (request.path === "/api/data-query/ontology/query/metrics/execute") return Response.json(output);
+    const read = frameDatum(request, "revenue", projection);
+    if (read?.dataName === "template") return read.ready({ chartFile, parameters: cardParameters });
+    if (read?.dataName === "result") return read.ready(output);
     return nothingAt(request);
   });
   const frame = panelFrame();
@@ -148,7 +149,12 @@ it("draws a chart a coded panel places through the platform's bridge, as the rea
   const { mountPanel } = await import("../../../../../packages/apps-sdk/src/panel/mount");
   await mountPanel(panelOf("revenue"));
   await vi.waitFor(() => expect(JSON.parse(document.querySelector("#app .drawn")?.getAttribute("data-rows") ?? "null")).toEqual(output.rows), { timeout: 5000 });
-  // Every request the frame made was one its chart admits; the run is the chart's MetricView, with the panel's customer.
-  const execute = sent.find((request) => request.path.endsWith("/metrics/execute"))!;
-  expect(execute.body).toEqual({ id: chart.metricId, revision: "7", parameters: { ...cardParameters, customer: "c-9" } });
+  // This network boundary selects the registered chart's owner reads and passes the reader's authored customer.
+  const reads = sentPanelReadItems(sent).flatMap(request => frameDatum(request, "revenue", projection) ?? []);
+  expect(reads.map(read => read.dataName).sort()).toEqual(["result", "template"]);
+  expect(reads.find(read => read.dataName === "result")).toMatchObject({
+    source: { kind: "registered", applicationId: "app-charts", useId: use.id },
+    memberPath: [{ member: "revenue" }],
+    inputs: { customer: { className: "Customer", primaryKey: "c-9" } },
+  });
 });

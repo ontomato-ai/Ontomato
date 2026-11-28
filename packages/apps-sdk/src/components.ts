@@ -42,7 +42,7 @@ export interface ComponentMetadata {
    * an empty table to say so.
    */
   readonly data?: Readonly<Record<string, {
-    readonly results: readonly PanelReadResultId[];
+    readonly results: readonly PanelReadResultId[] | "fromBinding";
     readonly required: boolean;
     /** The read parameters it gives itself at run time, beside what the projection maps. */
     readonly runtimeParams?: readonly string[];

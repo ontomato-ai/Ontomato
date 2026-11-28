@@ -3,10 +3,10 @@ import { appsSdkComponentDatum } from "@ontomato/contracts/apps-sdk";
 import { z } from "zod";
 import type { ProductPanelReadRequest, ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import { matchesDirectPanelValue, panelObjectRefSchema } from "@ontomato/contracts/panel-manifest";
-import { panelReadResultSchemas } from "@ontomato/contracts/panel-operations";
+import type { PanelReadResultShape } from "@ontomato/contracts/panel-read-results";
 import {
   authoredReadParameterSource, directReadDeclaration, panelReadParameterId, panelReadParameterSchemas, readParameterUsesStateField,
-  type DirectProjectionData, type PanelRecord, type PanelRecordQuery,
+  type DirectProjectionData,
 } from "@ontomato/contracts/panel-projection";
 import type { PlatformReadDeclaration } from "@ontomato/contracts/platform-object-types";
 import type { ProductPanel, ProductProjection } from "@ontomato/contracts/product-panels";
@@ -157,10 +157,6 @@ function readSelection({ source, read }: DirectProjectionData, inputs: ReadInput
   return { kind: className.startsWith("platform:") ? "platform" : "customer", typeId: className, method: read, primaryKey };
 }
 
-export type ProjectionDataReadOutcome =
-  | (Extract<ProductPanelReadResponse, { status: "ready" }> & { declaration: PlatformReadDeclaration })
-  | { status: "empty"; declaration: PlatformReadDeclaration };
-
 type ReadPlacement = { member: ReadMember; projection: ProductProjection; slot: string };
 
 export async function prepareProjectionDataRead(
@@ -192,29 +188,12 @@ export async function prepareProjectionDataRead(
   return { declaration, inputs, params, selection: readSelection(data, inputs) };
 }
 
-export async function projectionDataReadOutcome(
-  declaration: PlatformReadDeclaration, result: unknown, render: (value: unknown) => unknown | Promise<unknown> = value => value,
-): Promise<ProjectionDataReadOutcome> {
+/** Validate the data owner's answer once, using the shape resolved from the requested read. */
+export function projectionDataReadOutcome(resultShape: PanelReadResultShape, result: unknown): ProductPanelReadResponse {
   const { value, directive } = unwrapReadDirective(result);
-  const payload = await render(value);
-  const rereadAfterMs = directive?.rereadAfterMs;
-  if (declaration.result === "panelRecordList") {
-    const value = panelReadResultSchemas.panelRecordList.parse(payload);
-    return value.length || rereadAfterMs !== undefined
-      ? { status: "ready", value, declaration, ...directive }
-      : { status: "empty", declaration };
-  }
-  if (declaration.result === "metricOutput") {
-    const value = panelReadResultSchemas.metricOutput.parse(payload);
-    if (!value.rows.length && !value.truncation && rereadAfterMs === undefined) return { status: "empty", declaration };
-    return { status: "ready", value, declaration, ...directive };
-  }
-  return {
-    status: "ready",
-    value: panelReadResultSchemas[declaration.result].parse(payload) as Extract<ProductPanelReadResponse, { status: "ready" }>["value"],
-    declaration,
-    ...directive,
-  };
+  const readyValue = resultShape.schema.parse(value) as Extract<ProductPanelReadResponse, { status: "ready" }>["value"];
+  if (resultShape.empty?.(readyValue) && directive?.rereadAfterMs === undefined) return { status: "empty" };
+  return { status: "ready", value: readyValue, ...directive };
 }
 
 /** The record type a list's rows fall back to when a row names none: the read's declared row type, else its source's. */

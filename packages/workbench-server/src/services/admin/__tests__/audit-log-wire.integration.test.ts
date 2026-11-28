@@ -13,7 +13,7 @@ it("accepts both Java audit replies under the declared read contracts", () => {
   expect(answers.map(answer => answer.name).sort()).toEqual(Object.keys(reads).sort());
   const payloads = new Map(answers.map(({ type, name, payload }) => {
     expect(type).toBe(AUDIT_LOG);
-    return [name, panelReadResultSchemas[reads[name].result].parse(payload)];
+    return [name, panelReadResultSchemas[reads[name].result as keyof typeof panelReadResultSchemas].parse(payload)];
   }));
   const page = payloads.get("query") as PanelRecordQuery;
   const detail = payloads.get("record") as PanelRecord;

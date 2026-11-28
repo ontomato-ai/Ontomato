@@ -1,15 +1,9 @@
 import { computed, onScopeDispose, shallowRef, watch } from "vue";
 import { documentVisible, onDocumentVisibility } from "@ontomato/foundation-ui/visibility";
-import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
-import type { PanelFormTarget } from "@ontomato/contracts/panel-manifest";
-import { panelReadResultSchemas } from "@ontomato/contracts/panel-operations";
 import { directReadDeclaration, type DirectProjectionData } from "@ontomato/contracts/panel-projection";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
 import { awaitsInputs, memberReadKey, paramValues, readMemberDatum, runValues, type MemberData, type PanelReadPort, type MemberDataState, type MemberInputs, type MemberReadyData } from "./direct";
 import type { PanelInstance } from "./instance";
-import { adapterPart, registeredPlatformObjects, type PlatformGraphNeighborsQuery, type PlatformObjectRecord } from "./platform-objects";
-
-type PanelObjectValue = NonNullable<ReturnType<typeof stateObject>>;
 import { stateObject, type PanelFieldValue } from "./state";
 
 /*
@@ -21,42 +15,12 @@ import { stateObject, type PanelFieldValue } from "./state";
  * cannot answer rejects; a shown datum says why.
  */
 
-/** The graph reads of a type's module. */
-const graphOf = (type: string) => adapterPart(type, "graph");
 
 /** The object a datum is read from, given the member's inputs. */
 function objectOf(data: DirectProjectionData, inputs: MemberInputs) {
   if (!("object" in data.source)) return null;
   const object = data.source.object;
   return stateObject(("literal" in object ? object.literal : inputs[object.input]) as PanelFieldValue | undefined);
-}
-
-/** What a record read declares of a module's record: the owner's identity, label, fields and their names. */
-function panelRecord({ primaryKey, className, label, subtitle, fields, fieldLabels, tones, tags, highlights }: PlatformObjectRecord) {
-  return {
-    primaryKey,
-    ...(className === undefined ? {} : { className }),
-    label,
-    ...(subtitle === undefined ? {} : { subtitle }),
-    fields,
-    ...(fieldLabels === undefined ? {} : { fieldLabels }),
-    ...(tones === undefined ? {} : { tones }),
-    ...(tags === undefined ? {} : { tags }),
-    ...(highlights === undefined ? {} : { highlights }),
-  };
-}
-
-/** The form a type's module describes: an object's, or the type's create form (a draft) when the datum reads the type. */
-function formOf(data: DirectProjectionData, object: PanelObjectValue | null, params: Record<string, unknown>) {
-  const target: PanelFormTarget = object
-    ? { kind: "object", objectType: object.className, primaryKey: object.primaryKey }
-    : { kind: "draft" };
-  const objectType = object ? object.className : (data.source as { type: { id: string } }).type.id;
-  return adapterPart(objectType, "forms").describe({
-    target,
-    ...(params.values === undefined || params.values === null ? {} : { values: params.values as Record<string, RuntimeJsonValue> }),
-    changedField: (params.changedField ?? null) as string | null,
-  });
 }
 
 export function frameMemberData(
@@ -76,73 +40,7 @@ export function frameMemberData(
     const declaration = directReadDeclaration(projection, data);
     if (!declaration) throw new Error(`No owner registers the read '${data.read}' that datum '${name}' names`);
     if (awaitsInputs(projection, data, placement, values, ownRun)) return { status: "awaiting" };
-    const object = objectOf(data, values);
-    const params = paramValues(projection, data, placement, values, ownRun);
-    const type = "type" in data.source ? data.source.type.id : object?.className;
-    // A type this release has no resource module for is read where a directly rendered panel reads it: through the
-    // platform's read entry, from its owner's one adapter. A type moves there when its page does and its module goes.
-    if (type !== undefined && !registeredPlatformObjects().includes(type))
-      return readMemberDatum(read, projection, [{ member: slot }], placement, name, values, ownRun);
-    let value: unknown;
-    switch (declaration.result) {
-      case "panelRecordList":
-        value = (await adapterPart(type!, "list")()).map(panelRecord);
-        break;
-      case "panelRecord":
-        value = panelRecord(await adapterPart(object!.className, "read")(object!.primaryKey));
-        break;
-      case "panelFormDescription":
-        value = await formOf(data, object, params);
-        break;
-      case "panelOptionList": {
-        const options = adapterPart(type!, "options");
-        value = data.read === "resolve"
-          ? { options: await options.resolve(params.values as RuntimeJsonValue[]) }
-          : await options.list({
-            ...(params.keyword ? { keyword: params.keyword as string } : {}),
-            ...(params.page ? { page: params.page as { number: number; size: number } } : {}),
-          });
-        break;
-      }
-      case "panelGraphCounts":
-        value = { counts: await graphOf(type!).counts!() };
-        break;
-      case "panelGraphStart":
-        value = { node: await graphOf(type!).start!() };
-        break;
-      case "panelGraphOverview":
-        value = await graphOf(type!).overview!();
-        break;
-      case "panelGraphConnections":
-        value = await graphOf(type!).connections!({
-          version: params.version as string,
-          ...(params.sampleToken ? { sampleToken: params.sampleToken as string } : {}),
-        });
-        break;
-      case "panelGraphNeighbors":
-        value = await graphOf(type!).neighbors({
-          node: params.node as unknown as PanelObjectValue,
-          ...(params.relationKinds ? { relationKinds: params.relationKinds as string[] } : {}),
-          ...(params.layers ? { layers: params.layers as PlatformGraphNeighborsQuery["layers"] } : {}),
-          ...(params.targetClass ? { targetClass: params.targetClass as string } : {}),
-          ...(params.direction ? { direction: params.direction as PlatformGraphNeighborsQuery["direction"] } : {}),
-          ...(typeof params.limit === "number" ? { limit: params.limit } : {}),
-          ...(typeof params.offset === "number" ? { offset: params.offset } : {}),
-        });
-        break;
-      case "chartTemplate":
-      case "metricOutput": {
-        // A frame reaches a chart's source only through the registered chart projection it read.
-        if (!("metricId" in projection))
-          throw new Error(`Only a registered chart reads '${data.read}' in a panel's frame`);
-        const metric = adapterPart(object!.className, "metric");
-        value = declaration.result === "chartTemplate"
-          ? await metric.template(projection)
-          : await metric.result(projection, params as Record<string, RuntimeJsonValue>);
-        break;
-      }
-    }
-    return { status: "ready", value: panelReadResultSchemas[declaration.result].parse(value) as RuntimeJsonValue };
+    return readMemberDatum(read, projection, [{ member: slot }], placement, name, values, ownRun);
   }
 
   return {

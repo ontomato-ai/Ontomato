@@ -4,20 +4,13 @@ import { BUSINESS_KNOWLEDGE, TRIGGER, SKILL } from "@ontomato/contracts/platform
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import { frameMemberData } from "../../../../../packages/apps-sdk/src/panel/frame-member";
 import { createPanelInstance } from "../../../../../packages/apps-sdk/src/panel/instance";
-import { registerPlatformObjectAdapter } from "../../../../../packages/apps-sdk/src/panel/platform-objects";
 import { readPanelData } from "../../../../../packages/apps-sdk/src/panel/platform-requests";
-import { noOperations } from "./panel-frame";
+import { noOperations, triggerRecord } from "./panel-frame";
 import type { PanelMemberReadRequest } from "../../../../../packages/apps-sdk/src/panel/direct";
 
 /*
- * A code panel's member reads its data where a directly rendered one does (big main's ruling, 2026-11-20): through the
- * platform's read entry, from the owner's one adapter in Node. A type this release still has a resource module for keeps
- * reading through it until its page moves and the module goes; one it has none for (business knowledge) reads through
- * the platform already. The frame sends the member, the datum and its values over its request path, and never says
- * which panel it is: the host fills that in.
- *
- * What this rules out: a frame that cannot read a type whose owner has only a Node adapter; a frame that names its own
- * source; a type with a module of its own read twice, both ways.
+ * Frame member reads use the same owner-registered read entry as direct panels.
+ * The frame supplies the member, datum and values. The host supplies the source.
  */
 
 const record = { domainId: "d", ownerId: "o", revision: 1, createdAt: "", updatedAt: "", editable: false, visibility: "domain" as const, description: "" };
@@ -59,7 +52,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it("reads a type with no resource module through the platform's read entry, over the frame's request path", async () => {
+it("sends the named knowledge read and its inputs over the frame request path", async () => {
   const sent: { path: string; service: string; body: unknown }[] = [];
   const requests = {
     async request(path: string, init: { body?: unknown }, service: "" | "/data-query") {
@@ -80,12 +73,13 @@ it("reads a type with no resource module through the platform's read entry, over
   }]);
 });
 
-it("keeps reading a type through its resource module while the module is there, and reads nothing through the platform", async () => {
-  registerPlatformObjectAdapter({ objectType: TRIGGER, list: async () => [{ primaryKey: "t-1", label: "Nightly", fields: {} }] });
-  const read = vi.fn(async () => { throw new Error("A type with a module reads through it"); });
+it("reads the trigger list through the frame member port", async () => {
+  const read = vi.fn(async (_request: PanelMemberReadRequest) => ({
+    status: "ready" as const, value: [triggerRecord],
+  }));
   const data = frameMemberData(tasks, "tasks", instance(), () => ({}), read);
-  expect(await data.read("rows", {})).toEqual({ status: "ready", value: [{ primaryKey: "t-1", label: "Nightly", fields: {} }] });
-  expect(read).not.toHaveBeenCalled();
+  expect(await data.read("rows", {})).toEqual({ status: "ready", value: [triggerRecord] });
+  expect(read.mock.calls).toEqual([[{ memberPath: [{ member: "tasks" }], dataName: "rows", inputs: {} }]]);
 });
 
 it("resolves held skills in order through the owner using the bound agent target", async () => {

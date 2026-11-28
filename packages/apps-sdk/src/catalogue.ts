@@ -561,8 +561,8 @@ export const components: readonly ComponentMetadata[] = [
     bindsElement: ["MetricView:*"],
     // The chart file and the output it is filled with: drawn once both are read.
     data: {
-      template: { results: ["chartTemplate"], required: true },
-      result: { results: ["metricOutput"], required: true },
+      template: { results: ["platform:DashboardCard/ChartTemplate"], required: true },
+      result: { results: ["platform:MetricView/Output"], required: true },
     },
     configProps: [
       "title", "fileOverride", "metricOverride", "viewMode", "allowViewToggle", "allowZoom", "zoomed",
@@ -604,13 +604,13 @@ export const components: readonly ComponentMetadata[] = [
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "Relationship:*"],
     // Expanding from a node is what the graph does; optional overview, deferred connections, counts, and start reads activate when a placement supplies them.
     data: {
-      counts: { results: ["panelGraphCounts"], required: false },
-      start: { results: ["panelGraphStart"], required: false },
-      overview: { results: ["panelGraphOverview"], required: false },
-      connections: { results: ["panelGraphConnections"], required: false, runtimeParams: ["version", "sampleToken"] },
+      counts: { results: ["platform:OntologyGraph/Counts"], required: false },
+      start: { results: ["platform:OntologyGraph/Start"], required: false },
+      overview: { results: ["platform:OntologyGraph/Overview"], required: false },
+      connections: { results: ["platform:OntologyGraph/Connections"], required: false, runtimeParams: ["version", "sampleToken"] },
       // The node the reader expands, plus optional layers, relation kinds, target group, direction, and paging parameters.
       neighbors: {
-        results: ["panelGraphNeighbors", "panelRelationNeighbors"],
+        results: ["platform:OntologyGraph/Neighbors", "platform:Relationship/Neighbors"],
         required: true,
         runtimeParams: ["node", "layers", "relationKinds", "targetClass", "direction", "limit", "offset"],
       },
@@ -675,7 +675,7 @@ export const components: readonly ComponentMetadata[] = [
     effects: "Reads the bound graph source's one-hop neighbors as the reader; writes only the panel's own selection, start, and visible relation kinds state.",
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "Relationship:*"],
     // The node a reader moved to, when no state the author bound holds it.
-    data: { neighbors: { results: ["panelGraphNeighbors", "panelRelationNeighbors"], required: true, runtimeParams: ["node"] } },
+    data: { neighbors: { results: ["platform:OntologyGraph/Neighbors", "platform:Relationship/Neighbors"], required: true, runtimeParams: ["node"] } },
     inputs: {
       selected: { kind: "object", objectType: "@any" },
       visibleRelationKinds: { kind: "list", items: { kind: "scalar", type: "string" } },
@@ -767,7 +767,7 @@ export const components: readonly ComponentMetadata[] = [
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "MetricView:*"],
     data: {
       record: { results: ["panelRecord"], required: false },
-      result: { results: ["metricOutput"], required: false },
+      result: { results: ["platform:MetricView/Output"], required: false },
     },
     configProps: [
       "value", "field", "rowIndex", "kind", "tone", "valueMap", "unit", "numberFormat", "separator", "listStyle",
@@ -786,7 +786,7 @@ export const components: readonly ComponentMetadata[] = [
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "MetricView:*"],
     data: {
       record: { results: ["panelRecord"], required: false },
-      result: { results: ["metricOutput"], required: false },
+      result: { results: ["platform:MetricView/Output"], required: false },
     },
     configProps: [
       "template", "templateKey", "values", "rowIndex", "fieldFormats", "emptyPlaceholder", "emptyText", "emptyKey",
@@ -805,7 +805,7 @@ export const components: readonly ComponentMetadata[] = [
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "MetricView:*"],
     data: {
       record: { results: ["panelRecord"], required: false },
-      result: { results: ["metricOutput"], required: false },
+      result: { results: ["platform:MetricView/Output"], required: false },
     },
     configProps: [
       "tone", "toneField", "valueMap", "icon", "title", "titleKey", "text", "textKey", "field", "template",
@@ -824,7 +824,7 @@ export const components: readonly ComponentMetadata[] = [
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "MetricView:*"],
     data: {
       record: { results: ["panelRecord"], required: false },
-      result: { results: ["metricOutput"], required: false },
+      result: { results: ["platform:MetricView/Output"], required: false },
     },
     outputs: {
       navigate: {
@@ -850,7 +850,7 @@ export const components: readonly ComponentMetadata[] = [
     effects: "Reads the bound MetricView `result`, `record`, `rows`, or `objects` datum as the reader when declared; writes nothing.",
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "MetricView:*"],
     data: {
-      result: { results: ["metricOutput"], required: false },
+      result: { results: ["platform:MetricView/Output"], required: false },
       record: { results: ["panelRecord"], required: false },
       rows: { results: ["panelRecordList", "panelRecordQuery"], required: false },
     },
@@ -953,7 +953,7 @@ export const components: readonly ComponentMetadata[] = [
     effects: "Reads the bound object's annotatedCode datum as the reader; writes only the panel's own segment selection state and read-only outputs.",
     bindsElement: ["PlatformObjectType:*"],
     data: {
-      content: { results: ["annotatedCode"], required: true },
+      content: { results: ["platform:Action/AnnotatedCode"], required: true },
     },
     inputs: {
       currentCode: { kind: "scalar", type: "string" },
@@ -1157,20 +1157,12 @@ export const components: readonly ComponentMetadata[] = [
     group: "action",
     meaning:
       "Draws nothing: it is a projection member that exists only so a panel can declare the operations it runs from code; never use it to read or render business fields.\n\n- Its operations are reached through `usePanelOperation`, which registers a mounted page action by default; a background flow passes `{ entry: false }` and gets no entry.\n- It reads whatever datum the placement names, under the author's own name and with any read result, and the read's own signature still bounds what may be given to it.\n- For business fields, use an official component, configure it, or write one for that slot.",
-    // Any datum the projection names, under the author's own name, with any read result and the run-time values the
-    // other components give; the read's own signature still bounds them. The catalogue test keeps these lists whole.
+    // Any datum the projection names, under the author's own name; the actual binding supplies its result shape and
+    // the read's own signature still bounds the run-time values the other components give.
     data: {
       "*": {
-        results: [
-          "panelRecordList", "panelRecord", "panelRecordQuery", "panelGroupCounts", "panelApplicationMenu",
-          "productProjectionList", "productPanelList", "productProjectionRecord", "productPanelRecord", "productProjectionUsedBy",
-          "productPanelUsedBy", "productPanelMembers", "productObjectAccess", "agentObjectAccess", "applicationEntries",
-          "panelFormDescription", "panelOperationDescriptor", "panelOptionList", "panelGraphConnections",
-          "panelGraphCounts", "panelGraphOverview", "panelGraphStart", "panelGraphNeighbors",
-          "panelRelationNeighbors", "chartTemplate", "metricOutput",
-          "sdkComponentDefinition", "actionDefinition", "actionExplanation", "annotatedCode",
-          "scheduledTaskRunPage", "scheduledTaskRun",
-        ],
+        results: "fromBinding",
+
         required: false,
         // What another component gives itself, and every parameter an owner's read declares in a fixed signature: the
         // page's own code may give any of them (a datum read for a class takes `className`).

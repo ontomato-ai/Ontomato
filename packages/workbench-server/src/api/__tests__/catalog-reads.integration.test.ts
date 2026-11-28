@@ -15,7 +15,9 @@ import { APPLICATION, PRODUCT_PANEL, PRODUCT_PROJECTION } from "@ontomato/contra
 import { productPanelReadResponseSchema } from "@ontomato/contracts/panel-host";
 import { writeBundledAppSdkFixture } from "../../__tests__/fixtures/bundled-app-sdk";
 import { mountCurrentProductDecisions } from "../../__tests__/fixtures/product-grant-check";
+import { z } from "zod";
 import { panelReadResultSchemas } from "@ontomato/contracts/panel-operations";
+import { panelManifestSchema } from "@ontomato/contracts/panel-manifest";
 import { ensurePanelOperationsSchema } from "../../infrastructure/postgres-migrations/20261118-panel-operations/schema";
 import { ensureDomainComponentsSchema } from "../../infrastructure/postgres-migrations/20261122-domain-components/schema";
 import { ensureProductPanelsSchema } from "../../infrastructure/postgres-migrations/20261118-product-panels/schema";
@@ -271,7 +273,7 @@ it("keeps members and editable form values with their current authorized panel",
     label: "Alpha directory",
     outputs: { canEdit: true, canGrant: true, canDelete: true, isBuiltin: false, revision: 1 },
   });
-  expect(panelReadResultSchemas.productPanelMembers.parse(await adapter.members("one"))).toEqual(manifest.members);
+  expect(z.record(panelManifestSchema.innerType().shape.members).readonly().parse(await adapter.members("one"))).toEqual(manifest.members);
   const sourceFiles = panelReadResultSchemas.panelRecordList.parse(await adapter.sourceFiles("one"));
   expect(sourceFiles.map(file => file.primaryKey)).toContain("panel.html");
   const htmlFile = panelReadResultSchemas.panelRecord.parse(await adapter.sourceFile("one", "panel.html"));

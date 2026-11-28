@@ -11,6 +11,14 @@ const TSX_LOADER = join(ROOT, "packages/contracts/node_modules/tsx/dist/loader.m
 const PANEL_CHECK_URL = pathToFileURL(join(ROOT, "agent-skills/ontomato-app-builder/scripts/panel-check.mjs")).href;
 const CONTRACTS_CHECK_URL = pathToFileURL(join(ROOT, "packages/contracts/src/panel-check.ts")).href;
 
+// The author type-table fixture exposes the same schema as the metric owner's read.
+const metricShapeFixture = `
+  import { platformReadResultShapes } from ${JSON.stringify(new URL("../packages/contracts/src/platform-object-types.ts", import.meta.url).href)};
+  import { cachedZodToJsonSchema } from ${JSON.stringify(new URL("../packages/workbench-server/src/utils/zod-json-schema.ts", import.meta.url).href)};
+  const metric = platformReadResultShapes.get(checks.platformObjectTypes["platform:MetricView"].reads.result.result);
+  const resultSchemas = { [metric.id]: cachedZodToJsonSchema(metric.schema, { effectStrategy: "input" }) };
+`;
+
 function runCheck(kind, directory) {
   const script = kind === "builtin"
     ? `import * as checks from ${JSON.stringify(CONTRACTS_CHECK_URL)};
@@ -566,15 +574,17 @@ test("checkPanelWorkspace accepts official display components bound to metricOut
     const catalogue = {
       version: "1.0.0",
       components: [
-        { componentId: "MetricCard", module: "@ontomato/sdk/base", exportName: "MetricCard", role: "presentation", meaning: "Metric card", data: { result: { results: ["metricOutput"], required: false } }, config: [{ name: "field", type: "string", description: "Value field", required: false }, { name: "unit", type: "string", description: "Unit", required: false }], ports: { props: [], events: [], slots: [] } },
-        { componentId: "TypedValue", module: "@ontomato/sdk/base", exportName: "TypedValue", role: "presentation", meaning: "Typed value", data: { record: { results: ["panelRecord"], required: false }, result: { results: ["metricOutput"], required: false } }, config: [{ name: "field", type: "string", description: "Value field", required: false }, { name: "kind", type: "string", description: "Value kind", required: false }], ports: { props: [], events: [], slots: [] } },
-        { componentId: "RecordTemplate", module: "@ontomato/sdk/base", exportName: "RecordTemplate", role: "presentation", meaning: "Record template", data: { record: { results: ["panelRecord"], required: false }, result: { results: ["metricOutput"], required: false } }, config: [{ name: "template", type: "string", description: "Sentence template", required: false }], ports: { props: [], events: [], slots: [] } },
-        { componentId: "InfoBanner", module: "@ontomato/sdk/base", exportName: "InfoBanner", role: "presentation", meaning: "Info banner", data: { record: { results: ["panelRecord"], required: false }, result: { results: ["metricOutput"], required: false } }, config: [{ name: "tone", type: "string", description: "Tone", required: false }, { name: "field", type: "string", description: "Text field", required: false }], ports: { props: [], events: [], slots: [] } },
-        { componentId: "ObjectRefCard", module: "@ontomato/sdk/base", exportName: "ObjectRefCard", role: "presentation", meaning: "Object ref card", data: { record: { results: ["panelRecord"], required: false }, result: { results: ["metricOutput"], required: false } }, config: [{ name: "field", type: "string", description: "Reference field", required: false }, { name: "caption", type: "string", description: "Caption", required: false }], ports: { props: [], events: [], slots: [] } },
+        { componentId: "MetricCard", module: "@ontomato/sdk/base", exportName: "MetricCard", role: "presentation", meaning: "Metric card", data: { result: { results: ["platform:MetricView/Output"], required: false } }, config: [{ name: "field", type: "string", description: "Value field", required: false }, { name: "unit", type: "string", description: "Unit", required: false }], ports: { props: [], events: [], slots: [] } },
+        { componentId: "TypedValue", module: "@ontomato/sdk/base", exportName: "TypedValue", role: "presentation", meaning: "Typed value", data: { record: { results: ["panelRecord"], required: false }, result: { results: ["platform:MetricView/Output"], required: false } }, config: [{ name: "field", type: "string", description: "Value field", required: false }, { name: "kind", type: "string", description: "Value kind", required: false }], ports: { props: [], events: [], slots: [] } },
+        { componentId: "RecordTemplate", module: "@ontomato/sdk/base", exportName: "RecordTemplate", role: "presentation", meaning: "Record template", data: { record: { results: ["panelRecord"], required: false }, result: { results: ["platform:MetricView/Output"], required: false } }, config: [{ name: "template", type: "string", description: "Sentence template", required: false }], ports: { props: [], events: [], slots: [] } },
+        { componentId: "InfoBanner", module: "@ontomato/sdk/base", exportName: "InfoBanner", role: "presentation", meaning: "Info banner", data: { record: { results: ["panelRecord"], required: false }, result: { results: ["platform:MetricView/Output"], required: false } }, config: [{ name: "tone", type: "string", description: "Tone", required: false }, { name: "field", type: "string", description: "Text field", required: false }], ports: { props: [], events: [], slots: [] } },
+        { componentId: "ObjectRefCard", module: "@ontomato/sdk/base", exportName: "ObjectRefCard", role: "presentation", meaning: "Object ref card", data: { record: { results: ["panelRecord"], required: false }, result: { results: ["platform:MetricView/Output"], required: false } }, config: [{ name: "field", type: "string", description: "Reference field", required: false }, { name: "caption", type: "string", description: "Caption", required: false }], ports: { props: [], events: [], slots: [] } },
         { componentId: "ObjectForm", module: "@ontomato/sdk/base", exportName: "ObjectForm", role: "control", meaning: "Object form", data: { form: { results: ["panelFormDescription"], required: false, runtimeParams: ["values", "changedField"] } }, config: [{ name: "presentation", type: "string", description: "Form presentation", required: false }, { name: "cardColumns", type: "number", description: "Card columns", required: false }, { name: "groups", type: "array", description: "Field groups", required: false }], ports: { props: [], events: [], slots: [] } },
       ],
     };
+    ${metricShapeFixture}
     const typeTable = {
+      resultSchemas,
       objectTypes: {
         "platform:MetricView": { reads: checks.platformObjectTypes["platform:MetricView"].reads, operations: [] },
         "platform:Relationship": {
@@ -846,7 +856,7 @@ test("checkPanelWorkspace rejects config keys the SDK catalogue does not publish
 
   const metricCard = (config) => ({
     componentId: "MetricCard", module: "@ontomato/sdk/base", exportName: "MetricCard", role: "presentation",
-    meaning: "Metric card", data: { result: { results: ["metricOutput"], required: false } },
+    meaning: "Metric card", data: { result: { results: ["platform:MetricView/Output"], required: false } },
     ...(config === undefined ? {} : { config }),
     ports: { props: [], events: [], slots: [] },
   });
@@ -854,7 +864,9 @@ test("checkPanelWorkspace rejects config keys the SDK catalogue does not publish
   const runWorkspace = (components) => execFileSync(process.execPath, ["--import", TSX_LOADER, "--input-type=module", "-e", `
     import * as checks from ${JSON.stringify(CONTRACTS_CHECK_URL)};
     import { checkPanelWorkspace } from ${JSON.stringify(PANEL_CHECK_URL)};
+    ${metricShapeFixture}
     const typeTable = {
+      resultSchemas,
       objectTypes: {
         "platform:MetricView": { reads: checks.platformObjectTypes["platform:MetricView"].reads },
         "platform:BusinessKnowledge": { reads: checks.platformObjectTypes["platform:BusinessKnowledge"].reads },

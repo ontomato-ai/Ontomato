@@ -38,7 +38,7 @@ const props = withDefaults(
     record?: PlatformObjectRecord | null;
     /** Direct key-value map (such as a metric row or slot payload) when used standalone without a bound datum. */
     values?: Readonly<Record<string, unknown>> | null;
-    /** Zero-based row index when reading from a bound metric `result` (`metricOutput`) table. Defaults to `0`. */
+    /** Zero-based row index when reading from a bound metric `result` (`platform:MetricView/Output`) table. Defaults to `0`. */
     rowIndex?: number;
     /** Optional per-placeholder formatting overrides (kind, tone, unit, numberFormat, separator, listStyle). */
     fieldFormats?: Readonly<Record<string, TypedFieldFormat>>;

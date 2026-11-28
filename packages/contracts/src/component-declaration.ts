@@ -13,7 +13,7 @@ const componentPropSchema = componentPortSchema.extend({
 export const componentConfigSchema = z.array(componentPropSchema);
 /** Use named entries, or a single optional "*" entry for all datum names declared by a projection. */
 export const componentDataSchema = <Result extends z.ZodTypeAny>(result: Result) => z.record(name, z.object({
-  results: z.array(result).min(1),
+  results: result,
   required: z.boolean(),
   /** Read parameters this component can supply for this datum at runtime. */
   runtimeParams: z.array(name).optional(),

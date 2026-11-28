@@ -4,12 +4,12 @@ import { nextTick } from "vue";
 import { EditorView } from "../../../../../packages/foundation-ui/node_modules/@codemirror/view";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
-import type { PanelFormDescription, PanelFormRequest, PanelFormValues } from "@ontomato/contracts/panel-projection";
+import type { PanelFormDescription, PanelFormValues } from "@ontomato/contracts/panel-projection";
 import { AGENT_DEFINITION } from "@ontomato/contracts/platform-object-types";
 import type { PanelOperationOutcome } from "@ontomato/contracts/panel-agent";
 import { platformPanelHost } from "../../../../../packages/platform-web/src/panel-host";
-import { confirmDiscard, formSaveCalls, humanIntents, ignoreChanges,
-  inside, installPlatform, leaveFrame, nothingAt, panelFrame, panelOf, panelRecord, panelUse, registered, writePanelDocument, type Sent,
+import { confirmDiscard, frameForm, formSaveCalls, humanIntents, ignoreChanges,
+  inside, installPlatform, leaveFrame, nothingAt, panelFrame, panelOf, panelRecord, panelUse, registered, sentPanelReadItems, writePanelDocument, type Sent,
 } from "./panel-frame";
 
 /*
@@ -95,16 +95,16 @@ const manifest = definePanel({
 const panel = panelRecord("panel-form-controls", "Form controls", manifest);
 const use = panelUse("use-form-controls", "form-controls", panel.id, "/ontology/agents");
 
-const formPath = "/api/assistant/agent-definitions/form";
 async function open(outcome: PanelOperationOutcome = { kind: "success", data: {} }, held: PanelFormValues = stored,
-  refresh?: (read: Pick<PanelFormRequest, "values" | "changedField">) => Response | Promise<Response>) {
+  refresh?: (read: NonNullable<ReturnType<typeof frameForm>>) => Response | Promise<Response>) {
   const intents = humanIntents(() => outcome, { source: "input", input: "agent" });
   const sent = installPlatform((request: Sent) => {
     if (request.path === `/api/product-projections/${projection.id}`) return Response.json({ projection });
-    if (request.path === formPath) {
-      const read = request.body as Pick<PanelFormRequest, "values" | "changedField">;
+    const read = frameForm(request, "definition", projection);
+    if (read) {
+      expect(read.target).toEqual({ kind: "object", className: AGENT_DEFINITION, primaryKey: ID });
       if (read.changedField && refresh) return refresh(read);
-      return Response.json({ fields, values: read.values ?? held, errors: [], save });
+      return read.ready({ fields, values: read.values ?? held, errors: [], save });
     }
     return intents(request) ?? nothingAt(request);
   });
@@ -198,9 +198,9 @@ it("keeps acknowledged fields out of the next submission and discards only unsav
 it("asks the owner again with a row field's absolute path when it refreshes the form", async () => {
   const { context, sent } = await open();
   context.instance.forms.handle("definition")!.set("/parameters/1/type", "string");
-  const reads = () => sent.filter((request) => request.path === formPath);
+  const reads = () => sentPanelReadItems(sent).flatMap(request => frameForm(request, "definition", projection) ?? []);
   await vi.waitFor(() => expect(reads()).toHaveLength(2));
-  expect(reads()[1]!.body).toMatchObject({ changedField: "/parameters/1/type" });
+  expect(reads()[1]!.inputs).toMatchObject({ changedField: "/parameters/1/type" });
 });
 
 it("shows a plain choice's description and unavailable reason in the open list", async () => {
@@ -216,8 +216,8 @@ it("shows a plain choice's description and unavailable reason in the open list",
 it("waits to save during a form reread, and retries a failure with the reader's changes", async () => {
   let finish!: (response: Response) => void;
   const pending = new Promise<Response>(resolve => { finish = resolve; });
-  const refresh = vi.fn((read: Pick<PanelFormRequest, "values" | "changedField">): Response | Promise<Response> =>
-    Response.json({ fields, values: read.values, errors: [], save })).mockReturnValueOnce(pending);
+  const refresh = vi.fn((read: NonNullable<ReturnType<typeof frameForm>>): Response | Promise<Response> =>
+    read.ready({ fields, values: read.values, errors: [], save })).mockReturnValueOnce(pending);
   const { context, sent } = await open(undefined, undefined, refresh);
   type("/name", "Keep this name");
   context.instance.forms.handle("definition")!.set("/parameters/1/type", "string");
@@ -225,7 +225,7 @@ it("waits to save during a form reread, and retries a failure with the reader's 
   expect(document.querySelector<HTMLButtonElement>(".sdk-owner-form-actions button:last-of-type")?.disabled).toBe(true);
   await expect(context.instance.forms.submit("definition")).rejects.toThrow("Loading");
   expect(submitted(sent)).toEqual([]);
-  finish(Response.json({ error: { message: "The form did not answer" } }, { status: 503 }));
+  finish(Response.json({ status: "error", message: "The form did not answer" }));
   const retry = await vi.waitFor(() => {
     const control = [...document.querySelectorAll<HTMLButtonElement>("#app button")].find(button => button.textContent?.trim() === "Retry");
     expect(control).toBeDefined();

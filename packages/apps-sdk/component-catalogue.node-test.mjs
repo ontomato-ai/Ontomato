@@ -23,12 +23,6 @@ import { checkCatalogue, resolveDeclaredConfig } from "./reference.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 /** The read results the contracts register, as the platform reads them. */
-function registeredResults() {
-  const loader = join(HERE, "../contracts/node_modules/tsx/dist/loader.mjs");
-  const source = `import { panelReadResultSchemas } from ${JSON.stringify(join(HERE, "../contracts/src/panel-operations.ts"))};`
-    + "console.log(JSON.stringify(Object.keys(panelReadResultSchemas)));";
-  return JSON.parse(execFileSync(process.execPath, ["--import", loader, "--input-type=module", "-e", source], { encoding: "utf8" }));
-}
 /** Every parameter name an owner's read declares, platform or customer ontology. */
 function declaredReadParameters() {
   const loader = join(HERE, "../contracts/node_modules/tsx/dist/loader.mjs");
@@ -47,12 +41,12 @@ const DECLARED_DATA = {
   ObjectSummary: { record: ["panelRecord"] },
   ObjectTitle: { record: ["panelRecord"] },
   ObjectHeader: { record: ["panelRecord"] },
-  TypedValue: { record: ["panelRecord"], result: ["metricOutput"] },
-  RecordTemplate: { record: ["panelRecord"], result: ["metricOutput"] },
-  InfoBanner: { record: ["panelRecord"], result: ["metricOutput"] },
-  ObjectRefCard: { record: ["panelRecord"], result: ["metricOutput"] },
+  TypedValue: { record: ["panelRecord"], result: ["platform:MetricView/Output"] },
+  RecordTemplate: { record: ["panelRecord"], result: ["platform:MetricView/Output"] },
+  InfoBanner: { record: ["panelRecord"], result: ["platform:MetricView/Output"] },
+  ObjectRefCard: { record: ["panelRecord"], result: ["platform:MetricView/Output"] },
   MetricCard: {
-    result: ["metricOutput"],
+    result: ["platform:MetricView/Output"],
     record: ["panelRecord"],
     rows: ["panelRecordList", "panelRecordQuery"],
   },
@@ -70,14 +64,14 @@ const DECLARED_DATA = {
   },
   RecordGraph: { nodes: ["panelRecordList", "panelRecordQuery"], edges: ["panelRecordList", "panelRecordQuery"] },
   InstanceGraph: {
-    counts: ["panelGraphCounts"],
-    start: ["panelGraphStart"],
-    overview: ["panelGraphOverview"],
-    connections: ["panelGraphConnections"],
-    neighbors: ["panelGraphNeighbors", "panelRelationNeighbors"],
+    counts: ["platform:OntologyGraph/Counts"],
+    start: ["platform:OntologyGraph/Start"],
+    overview: ["platform:OntologyGraph/Overview"],
+    connections: ["platform:OntologyGraph/Connections"],
+    neighbors: ["platform:OntologyGraph/Neighbors", "platform:Relationship/Neighbors"],
   },
-  ObjectRelations: { neighbors: ["panelGraphNeighbors", "panelRelationNeighbors"] },
-  MetricChart: { template: ["chartTemplate"], result: ["metricOutput"] },
+  ObjectRelations: { neighbors: ["platform:OntologyGraph/Neighbors", "platform:Relationship/Neighbors"] },
+  MetricChart: { template: ["platform:DashboardCard/ChartTemplate"], result: ["platform:MetricView/Output"] },
   SegmentedControl: { counts: ["panelGroupCounts"] },
   // Readable as a member it reads nothing; an empty table says so, and Node registers it on that declaration.
   ConversationEntry: {},
@@ -86,7 +80,7 @@ const DECLARED_DATA = {
   AppPreview: {},
   ObjectTree: { files: ["panelRecordList", "panelRecordQuery"], rows: ["panelRecordList", "panelRecordQuery"] },
   ObjectTextReader: { sources: ["panelRecordList"], page: ["panelRecordQuery"], record: ["panelRecord"] },
-  AnnotatedCode: { content: ["annotatedCode"] },
+  AnnotatedCode: { content: ["platform:Action/AnnotatedCode"] },
 };
 
 test("the built SDK's components.json is the catalogue its contract declares", (t) => {
@@ -103,6 +97,7 @@ test("the built SDK's components.json is the catalogue its contract declares", (
   // The release's own Node modules are where the platform reads this shape from; the check module carries the schema.
   return import(pathToFileURL(join(out, version, "node/panel-check.mjs")).href).then(async ({
     applicationIconKeys, appsSdkComponentCatalogSchema, appsSdkReleaseManifestSchema, panelModuleImports,
+    panelComponentAcceptsResult, panelComponentResultsSchema,
   }) => {
     await t.test("the release uses runtime prop names for configuration", (configTest) => {
       for (const component of written.components) {
@@ -233,7 +228,7 @@ test("the built SDK's components.json is the catalogue its contract declares", (
         export const components = [defineComponentMeta({
           componentId: "Badge", module: ${JSON.stringify(pkg)}, exportName: "Badge",
           role: "presentation", meaning: "Shows one caption.",
-          data: { rows: { results: ["panelRecordList"], required: true } },
+          data: { rows: { results: ["metricOutput"], required: true } },
         })];
       `);
       write("dist/entry.mjs", "export const Badge = {};");
@@ -244,20 +239,38 @@ test("the built SDK's components.json is the catalogue its contract declares", (
       assert.equal(badge.componentId, pkg + ":Badge");
       assert.ok(badge.ports.props.some(prop => prop.name === "caption" && prop.required && prop.type === "string"));
 
-      json("panel/registration.json", { panels: [{ id: "example", mode: "create",
-        input: { name: "Badge", description: "", visibility: "domain" } }] });
-      const objectType = "platform:Trigger";
+      json("panel/registration.json", {
+        panels: [{ id: "example", mode: "create",
+          input: { name: "Badge", description: "", visibility: "domain" } }],
+        projections: [{ id: "badge-projection", mode: "create", input: {
+          name: "Badge", description: "", visibility: "domain", componentId: badge.componentId,
+          inputs: { metric: { kind: "object", objectType: "platform:MetricView" } }, outputs: {}, config: { caption: "Ready" },
+          data: { rows: { source: { object: { input: "metric" } }, read: "result", params: {} } },
+        } }],
+      });
       json("panel/panel.json", { manifest: { state: {},
-        members: { badge: { component: badge.componentId, type: objectType,
-          data: { rows: "list" }, config: { caption: "Ready" } } } } });
+        members: { badge: { target: { projectionId: "badge-projection" } } } } });
       write("panel/panel.html", '<div id="app"><projection slot="badge"></projection></div>');
       write("panel/panel.mjs", 'import { mountPanel } from "@ontomato/sdk/panel";\nawait mountPanel({});\n');
-      json("types.json", { objectTypes: {
-        [objectType]: { reads: { list: { source: "type", parameterMode: "fixed", params: {}, result: "panelRecordList" } },
-          operations: [] },
-      }, resultSchemas: { panelRecordList: { type: "array" } } });
+      json("types.json", { objectTypes: {}, resultSchemas: {
+        "platform:MetricView/Output": { type: "object", "x-ontomato-replaces": ["metricOutput"] },
+      } });
       const cli = join(HERE, "../../agent-skills/ontomato-app-builder/scripts/ontomato.mjs");
-      const checked = exec([cli, "panel", "check", "panel", "--sdk-dir", sdk, "--component-package", author, "--type-table", "types.json"]);
+      const checkArgs = [cli, "panel", "check", "panel", "--sdk-dir", sdk, "--component-package", author, "--type-table", "types.json"];
+      assert.throws(() => exec(checkArgs), (error) => {
+        assert.match(error.stderr, /data\.rows\.results entry 'metricOutput'.*platform:MetricView\/Output/u);
+        return true;
+      });
+      write("src/catalogue.ts", `
+        import { defineComponentMeta } from "@ontomato/sdk/panel";
+        export const components = [defineComponentMeta({
+          componentId: "Badge", module: ${JSON.stringify(pkg)}, exportName: "Badge",
+          role: "presentation", meaning: "Shows one caption.",
+          data: { rows: { results: ["platform:MetricView/Output"], required: true } },
+        })];
+      `);
+      exec([generator, ".", "--catalogue", "src/catalogue.ts", "--tsconfig", "tsconfig.json", "--source", pkg + "=src/entry.ts"]);
+      const checked = exec(checkArgs);
       assert.deepEqual(JSON.parse(checked), { status: "valid", version, typeTableChecked: true, unchecked: [] });
     });
 
@@ -305,9 +318,16 @@ test("the built SDK's components.json is the catalogue its contract declares", (
     const panelData = declared.get("PanelData");
     assert.deepEqual(Object.keys(panelData.data), ["*"]);
     assert.equal(panelData.data["*"].required, false);
-    // Every read result an owner can register, and every run-time value another component gives itself.
-    // A page's own code may give an owner's declared parameter no component gives.
-    assert.deepEqual([...panelData.data["*"].results].sort(), [...registeredResults()].sort());
+    // The transparent member adopts whatever result its actual binding declares; the release's one parser makes it
+    // an exclusive string and the release's one pairing helper performs the nominal match.
+    assert.equal(panelData.data["*"].results, "fromBinding");
+    assert.equal(panelComponentResultsSchema.safeParse("fromBinding").success, true);
+    assert.equal(panelComponentResultsSchema.safeParse(["fromBinding"]).success, false);
+    assert.equal(panelComponentResultsSchema.safeParse(["panelRecord", "fromBinding"]).success, false);
+    assert.equal(panelComponentResultsSchema.safeParse(["panelRecord"]).success, true);
+    assert.equal(panelComponentAcceptsResult("fromBinding", "platform:MetricView/Output"), true);
+    assert.equal(panelComponentAcceptsResult(["panelRecord"], "panelRecord"), true);
+    assert.equal(panelComponentAcceptsResult(["panelRecord"], "panelRecordList"), false);
     const given = new Set(catalogue.components.filter(({ componentId }) => componentId !== panelData.componentId)
       .flatMap((component) => Object.values(component.data ?? {}).flatMap((datum) => datum.runtimeParams ?? [])));
     for (const param of given) assert.ok(panelData.data["*"].runtimeParams.includes(param), `PanelData takes ${param}`);

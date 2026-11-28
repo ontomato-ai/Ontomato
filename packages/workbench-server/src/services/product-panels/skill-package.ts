@@ -3,7 +3,7 @@ import { z } from "zod";
 import { skillCatalogDiagnosticsSchema } from "@ontomato/contracts/skills";
 import { panelManifestSchema, panelOperationId } from "@ontomato/contracts/panel-manifest";
 import type { PanelOperationDeclaration } from "@ontomato/contracts/panel-operations";
-import { declaredCustomerFormSaveName, directReadDeclaration, projectionOperationIsRowScoped, projectionReadReference } from "@ontomato/contracts/panel-projection";
+import { declaredCustomerFormSaveName, directOwnerRead, projectionOperationIsRowScoped, projectionReadReference } from "@ontomato/contracts/panel-projection";
 import {
   builtinProductPanelInputSchema, builtinProductProjectionInputSchema, productPanelInputSchema, productProjectionInputSchema,
   type BuiltinProductPanelInput, type BuiltinProductProjectionInput,
@@ -174,12 +174,15 @@ function describePanel(
     if (!component)
       throw new SkillSourceRecordError({ resourceId: projectionId, title: panel.name, field: "componentId", reason: "component_missing" });
     const data = Object.fromEntries(Object.entries(projection.data).map(([key, read]) => {
-      const readDeclaration = directReadDeclaration(projection, read);
+      const readDeclaration = directOwnerRead(projection, read);
       if (!readDeclaration) {
         const field = safeField(["data", key, "read"]);
         throw new SkillSourceRecordError({ resourceId: projectionId, title: panel.name, field, reason: "invalid_definition" });
       }
-      return [key, { ...read, result: readDeclaration.result }];
+      const target = projectionReadReference(projection, read.source)!;
+      const result = readDeclaration.result;
+      const meaning = [readDeclaration.meaning, result.meaning].filter(Boolean).join(" ");
+      return [key, { ...read, read: `${target.id}.${read.read}`, result: result.id, meaning }];
     }));
     const boundOps = boundProjectionOperations(projection);
     const customerForms = customerFormSaveModes(projection, actions);
@@ -187,7 +190,7 @@ function describePanel(
     const inputLinks = inputLinkDescriptions(declaration.inputs);
     return [{
       text: `- ${member} — ${projection.name} (${projectionId}), ${projection.componentId}.${detail ? ` ${detail}` : ""}${inputLinks.length ? ` Input links: ${inputLinks.join(", ")}.` : ""}`,
-      reads: Object.entries(data).map(([dataName, { read, result }]) => ({ member, dataName, read, result })),
+      reads: Object.entries(data).map(([dataName, { read, result, meaning }]) => ({ member, dataName, read, result, meaning })),
       operations: boundOps.flatMap(bound => {
         if (!bound.owner && bound.binding.operation.kind === "PlatformOperation") {
           const field = safeField(["operations", bound.name]);
@@ -332,7 +335,7 @@ function describeOperation({ id, label, binding, owner, rowScoped, customerForm 
   return `${summary} Fill the mounted form, then invoke \`page_action({ operation: "${id}" })\` to save it.`;
 }
 
-function describeReads(reads: readonly { member: string; dataName: string; read: string; result: string }[], hasPlacedMembers: boolean): string {
+function describeReads(reads: readonly { member: string; dataName: string; read: string; result: string; meaning?: string }[], hasPlacedMembers: boolean): string {
   if (!reads.length && !hasPlacedMembers) return "";
   return [
     "### Read current data",
@@ -342,8 +345,8 @@ function describeReads(reads: readonly { member: string; dataName: string; read:
     ...(hasPlacedMembers ? [
       "A selection's `memberPath` identifies the child panel that supplied it. To inspect the mounted child's declared state and members, POST `{source,memberPath}` to `$ONTOMATO_PANEL_OPERATIONS_URL/nested` with the same callback headers.",
     ] : []),
-    ...reads.map(({ member, dataName, read, result }) =>
-      `- Member \`${member}\`, dataName \`${dataName}\` — ${read} returns \`${result}\`.`),
+    ...reads.map(({ member, dataName, read, result, meaning }) =>
+      `- Member \`${member}\`, dataName \`${dataName}\` — ${read} returns \`${result}\`${meaning ? `: ${meaning}` : ""}`),
   ].join("\n");
 }
 

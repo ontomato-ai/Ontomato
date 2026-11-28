@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createApp, h, nextTick } from "vue";
+import { createApp, defineComponent, h, nextTick } from "vue";
 import { createI18n } from "vue-i18n";
 import ElementPlus from "element-plus";
 import publicEn from "@ontomato/workbench-ui/locales/en";
@@ -9,6 +9,7 @@ import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import type { PanelHumanOperationPreparation } from "@ontomato/contracts/panel-agent";
 import { METRIC_VIEW, OBJECT_TYPE, RELATIONSHIP } from "@ontomato/contracts/platform-object-types";
 import { createDirectPanelInstance, type PanelMemberReadRequest } from "../../../../../packages/apps-sdk/src/panel/direct";
+import { useMemberData } from "../../../../../packages/apps-sdk/src/panel/member";
 import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.vue";
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
 import { noOperations } from "./panel-frame";
@@ -23,9 +24,10 @@ const ready = (value: unknown): ProductPanelReadResponse => ({ status: "ready", 
 function mountDirect(
   manifest: DirectPanelManifest,
   projections: Record<string, DirectProjection>,
-  answer: (request: PanelMemberReadRequest) => ProductPanelReadResponse | Promise<ProductPanelReadResponse>,
+  answer: (request: PanelMemberReadRequest, independent?: true) => ProductPanelReadResponse | Promise<ProductPanelReadResponse>,
   initial: Record<string, unknown> = {},
   memberKeys = Object.keys(manifest.members),
+  loadDomainComponent?: Parameters<typeof createDirectPanelInstance>[1]["loadDomainComponent"],
 ) {
   const reads: PanelMemberReadRequest[] = [];
   const prepared: [string, unknown][] = [];
@@ -35,6 +37,7 @@ function mountDirect(
     return { intentId: "5f0c1a2e-6a0b-4f8e-9a51-0c6f3e2b1d99", operationId, label: operationId, confirmation: { kind: "none" } };
   });
   const instance = createDirectPanelInstance(manifest, {
+    loadDomainComponent,
     readComponentPackage: noOperations.readComponentPackage,
     pageKey: "spec-gaps",
     url: () => "/spec-gaps",
@@ -54,9 +57,9 @@ function mountDirect(
       return result;
     },
     readProjection: async (id) => projections[id]!,
-    read: async (request) => {
+    read: async (request, independent) => {
       reads.push(request);
-      return answer(request);
+      return answer(request, independent);
     },
   });
   const element = document.createElement("div");
@@ -369,6 +372,54 @@ it("writes ObjectRefCard's declared navigate output port to panel state on click
   }));
   unmount();
 });
+
+it.each(["@ontomato/sdk:PanelData", "domain-component:metric-reader"])(
+  "preserves the metric owner's queue and reread policy for %s",
+  async componentId => {
+    const projection: DirectProjection = {
+      ...baseRecord, id: "metric-reader", name: "Metric reader", componentId, inputs: {}, outputs: {}, config: {},
+      data: { current: { read: "result", source: { object: { literal: { className: METRIC_VIEW, primaryKey: "example" } } }, params: {} } },
+    };
+    const manifest: DirectPanelManifest = { state: {}, members: { sample: { target: { projectionId: projection.id } } } };
+    const queued: (true | undefined)[] = [];
+    let sources: string[] | undefined = ["Invoice"];
+    let current: () => unknown;
+    const app = mountDirect(manifest, { [projection.id]: projection }, (request, independent) => {
+      if (request.operations) return ready({});
+      queued.push(independent);
+      return ready({ columns: [{ key: "n", label: "n", type: "number" }], rows: [{ n: queued.length }], truncation: null,
+        ...(sources && { sourceObjectTypes: sources }) });
+    }, {}, ["sample"], async () => defineComponent({
+      setup() {
+        const data = useMemberData("current");
+        current = () => data.value;
+        return () => h("span", data.value.status);
+      },
+    }));
+    try {
+      if (componentId === "@ontomato/sdk:PanelData") {
+        const member = await app.instance.memberContext("sample");
+        const data = member.data.use("current");
+        current = () => data.value;
+        await vi.waitFor(() => expect(data.value.status).toBe("ready"));
+      } else {
+        await vi.waitFor(() => expect(app.element.textContent).toContain("ready"));
+      }
+      expect(queued).toEqual([true]);
+      const change = (type: string) => app.instance.refresh({ objects: [], objectTypes: [type] });
+      change("User");
+      expect(queued).toEqual([true]);
+      sources = undefined;
+      change("Invoice");
+      await vi.waitFor(() => expect(queued).toEqual([true, true]));
+      await vi.waitFor(() => expect(current()).toMatchObject({ status: "ready", value: { rows: [{ n: 2 }] } }));
+      change("User");
+      await vi.waitFor(() => expect(queued).toEqual([true, true, true]));
+    } finally {
+      app.unmount();
+    }
+  },
+);
 
 it("refreshes metric-bound projections whose sourceObjectTypes overlap affected types without over-rereading unrelated metrics", async () => {
   const projections: Record<string, DirectProjection> = {

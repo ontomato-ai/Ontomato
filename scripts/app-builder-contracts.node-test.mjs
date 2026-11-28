@@ -202,7 +202,10 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
     { componentId: "MetricChart", data: {} },
     { componentId: "AgentChat", data: {}, inputs: { sessionId: { kind: "scalar", type: "string" } }, outputs: { sessionId: { kind: "scalar", type: "string" } } },
   ] };
+  const checksUrl = new URL("../packages/contracts/src/panel-check.ts", import.meta.url);
+  const loader = new URL("../packages/contracts/node_modules/tsx/dist/loader.mjs", import.meta.url);
   const checkModule = `
+    export { panelComponentResultsSchema, panelComponentAcceptsResult, sdkGenericPanelReadResultIds } from ${JSON.stringify(checksUrl.href)};
     const ok = data => ({ success: true, data });
     const invalid = issues => ({ success: false, error: { issues } });
     const parse = value => value;
@@ -416,7 +419,7 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   const directory = await mkdtemp(join(tmpdir(), "ontomato-panel-check-"));
-  const run = (...args) => promisify(execFile)(process.execPath, ["agent-skills/ontomato-app-builder/scripts/ontomato.mjs", ...args, "--workspace", workspaceId], {
+  const run = (...args) => promisify(execFile)(process.execPath, ["--import", loader.href, "agent-skills/ontomato-app-builder/scripts/ontomato.mjs", ...args, "--workspace", workspaceId], {
     env: { ...process.env, ONTOMATO_WORKBENCH_URL: base, ONTOMATO_ONTOLOGY_URL: base + "/owner",
       ONTOMATO_API_KEY: "author-key" },
   });

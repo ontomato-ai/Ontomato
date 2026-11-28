@@ -2,12 +2,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
-import type { PanelFormDescription, PanelFormSaveInput, PanelFormValues } from "@ontomato/contracts/panel-projection";
+import { panelReadParameterSchemas, type PanelFormDescription, type PanelFormSaveInput, type PanelFormValues } from "@ontomato/contracts/panel-projection";
 import { AGENT_DEFINITION, MODEL_OPTION, OBJECT_TYPE, RELATIONSHIP, SKILL } from "@ontomato/contracts/panel-client-requests";
 import { PANEL_HOST_CHANNEL } from "@ontomato/contracts/panel-host";
 import { platformPanelHost } from "../../../../../packages/platform-web/src/panel-host";
-import { answerSkillPickerRead, confirmDiscard, formSaveCalls, humanIntents, ignoreChanges,
-  inside, installPlatform, leaveFrame, nothingAt, panelFrame, panelRecord, panelUse, panelWithSlots, registered, writePanelDocument, type Sent,
+import { answerSkillPickerRead, confirmDiscard, frameDatum, frameForm, formSaveCalls, humanIntents, ignoreChanges,
+  inside, installPlatform, leaveFrame, nothingAt, panelFrame, panelRecord, panelUse, panelWithSlots, registered, sentPanelReadItems, writePanelDocument, type Sent,
 } from "./panel-frame";
 
 /*
@@ -121,43 +121,46 @@ const panel = panelRecord("panel-agent-settings", "Agent settings", manifest, {
 });
 const use = panelUse("use-agent-settings", "agent-settings", panel.id, "/ontology/agents");
 
-/** A definition as the definitions service returns it. */
-const definition = (id: string, values: PanelFormValues) => ({ id, sortOrder: 0, ...values });
+const modelOptions = [
+  { primaryKey: "@default", value: null, label: "Follow domain default (gpt-4o-mini)" },
+  ...["gpt-4o", "gpt-4o-mini"].map(name => ({ primaryKey: name, value: name, label: name })),
+];
 
-/** The owner, as the definitions service, the skill catalogue and the metadata read answer. */
+/** The agent, reference and graph owners' results as returned by the member bridge. */
 function owner(request: Sent, valuesById: ReadonlyMap<string, PanelFormValues>): Response | undefined {
   const projected = /^\/api\/product-projections\/(.+)$/.exec(request.path);
   if (projected) return Response.json({ projection: projections[projected[1]!] });
-  if (request.path === "/api/assistant/agent-definitions/form") {
-    const { target, values, changedField } = request.body as {
-      target: { kind: "draft" } | { kind: "object"; primaryKey: string };
-      values?: PanelFormValues;
-      changedField: string | null;
-    };
-    const create = target.kind === "draft";
-    const base = create ? defaults : valuesById.get(target.primaryKey)!;
+  const form = frameForm(request, "definition", projections["agent-definition-form"]!);
+  if (form) {
+    const { target, values, changedField } = form;
+    const base = target.kind === "draft" ? defaults : valuesById.get(target.primaryKey)!;
     if (values && changedField === null && values.executionUserId !== base.executionUserId)
-      return Response.json({ error: { message: "You may not change who the agent runs as" }, details: { fields: [
-        { field: "/executionUserId", code: "target_unavailable", message: "Only a domain governance administrator changes it" },
-      ] } }, { status: 422 });
+      return form.ready({ fields, values, revision, save, errors: [
+        { field: "/executionUserId", code: "invalid_option", message: "Only a domain governance administrator changes it" },
+      ] });
     const shown = values ? { ...values, name: String(values.name).trim() } : base;
-    return Response.json({ fields, values: shown, revision, errors: [], save });
+    return form.ready({ fields, values: shown, revision, errors: [], save });
   }
-  const agent = /^\/api\/assistant\/agent-definitions\/([^/]+)$/.exec(request.path);
-  if (agent && request.method === "GET") return Response.json(definition(agent[1]!, valuesById.get(agent[1]!)!));
-  const skills = answerSkillPickerRead(request, [AGENT, CREATED], [{ skill: sql, label: "SQL" }, { skill: chart, label: "Charts" }]);
+  const skills = answerSkillPickerRead(request, projections["agent-skill-choice"]!, [AGENT, CREATED], [{ skill: sql, label: "SQL" }, { skill: chart, label: "Charts" }]);
   if (skills) return skills;
-  if (request.path === "/api/data-query/model-options")
-    return Response.json({ data: {
-      models: [{ name: "gpt-4o", type: "chat" }, { name: "gpt-4o-mini", type: "chat" }],
-      defaultModel: "gpt-4o-mini", embeddingModel: null,
-    } });
-  if (request.path === "/api/data-query/admin/getMetas")
-    return Response.json({ success: true, data: {
-      classDef: [{ className: "Order", showName: "Orders" }, { className: "Customer", showName: "Customers" }, { className: "Invoice", showName: "Invoices" }],
-      relationship_rule: { "rel-1": { fromclass: "Order", toclass: "Customer" } },
-    } });
-  return undefined;
+
+  const model = frameDatum(request, "model", projections["agent-model-choice"]!);
+  if (model) {
+    const options = model.dataName === "options" ? modelOptions
+      : panelReadParameterSchemas.optionValues.parse(model.inputs.values ?? model.runtimeParams?.values)
+        .map(value => modelOptions.find(option => option.value === value)!);
+    return model.ready({ options });
+  }
+
+  const scope = frameDatum(request, "scope", projections["agent-data-scope"]!);
+  if (scope?.dataName === "nodes") return scope.ready([
+    { primaryKey: "Order", label: "Orders", fields: { className: "Order", showName: "Orders" } },
+    { primaryKey: "Customer", label: "Customers", fields: { className: "Customer", showName: "Customers" } },
+    { primaryKey: "Invoice", label: "Invoices", fields: { className: "Invoice", showName: "Invoices" } },
+  ]);
+  if (scope?.dataName === "edges") return scope.ready([
+    { primaryKey: "rel-1", label: "rel-1", fields: { fromclass: "Order", toclass: "Customer" } },
+  ]);
 }
 
 function ownerForInstance() {
@@ -173,8 +176,6 @@ function ownerForInstance() {
   }, { source: "input", input: "agent" }, { creates: true });
   return (request: Sent) => intents(request) ?? owner(request, valuesById);
 }
-
-const formMembers = ["definition", "skills", "model"];
 
 async function open(
   address: string,
@@ -231,8 +232,19 @@ it("edits the owner's JSON through one form, with the skill picker and the data 
   expect(node("Order").classList.contains("selected")).toBe(true);
   expect(node("Customer").classList.contains("accent")).toBe(true);
   expect(context.instance.dirty()).toBe(false);
-  // Classes and relationships came from one metadata read.
-  expect(sent.filter((request) => request.path === "/api/data-query/admin/getMetas")).toHaveLength(1);
+  // The frame asks for two owner facts separately: one read for object types and one for relationship edges.
+  const scopeRequests = sent.flatMap(request => {
+    const dataNames = sentPanelReadItems([request]).flatMap(item => {
+      const read = frameDatum(item, "scope", projections["agent-data-scope"]!);
+      return read ? [read.dataName] : [];
+    });
+    return dataNames.length ? [{ path: request.path, dataNames: dataNames.sort() }] : [];
+  });
+  expect(scopeRequests).toHaveLength(2);
+  expect(scopeRequests).toEqual(expect.arrayContaining([
+    { path: "/api/product-panels/read", dataNames: ["nodes"] },
+    { path: "/api/product-panels/read", dataNames: ["edges"] },
+  ]));
 
   node("Invoice").dispatchEvent(new MouseEvent("click", { bubbles: true }));
   await vi.waitFor(() => expect(node("Invoice").classList.contains("selected")).toBe(true));
@@ -255,8 +267,8 @@ it("edits the owner's JSON through one form, with the skill picker and the data 
 it("creates with the owner's defaults, and moves the panel onto the agent the owner created", async () => {
   const { context, sent } = await open("/ontology/agents", {});
   await vi.waitFor(() => expect(fieldItem("/name")?.querySelector("input")).toBeTruthy(), { timeout: 5000 });
-  expect(sent.find((request) => request.path === "/api/assistant/agent-definitions/form")?.body)
-    .toEqual({ target: { kind: "draft" }, changedField: null });
+  const form = sentPanelReadItems(sent).flatMap(request => frameForm(request, "definition", projections["agent-definition-form"]!) ?? [])[0];
+  expect(form).toMatchObject({ dataName: "createForm", inputs: {}, target: { kind: "draft" }, changedField: null });
   expect(fieldItem("/enabled")?.querySelector(".el-switch")?.classList.contains("is-checked")).toBe(true);
   const input = fieldItem("/name")!.querySelector("input")!;
   input.value = "Planner";
@@ -354,7 +366,7 @@ it("fills editable fields live in the form and its field projections, marked and
 
 it("shows a localized reason for a stored skill no longer in the catalogue", async () => {
   const { context } = await open("/ontology/agents", { selectedAgent: { className: AGENT_DEFINITION, primaryKey: AGENT } },
-    { override: (request) => answerSkillPickerRead(request, [AGENT], []) });
+    { override: (request) => answerSkillPickerRead(request, projections["agent-skill-choice"]!, [AGENT], []) });
   await vi.waitFor(() => expect(fieldItem("/skills")?.textContent).toContain("Unavailable skill"));
   fieldItem("/skills")!.querySelector<HTMLElement>(".el-select__wrapper")!.click();
   await vi.waitFor(() => {

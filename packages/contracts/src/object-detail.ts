@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { panelObjectRefSchema } from "./panel-manifest";
+import { panelObjectRefSchema } from "./panel-object-ref";
 import { productCurrentIdParamsSchema } from "./product-record-id";
 
 const className = panelObjectRefSchema.shape.className;

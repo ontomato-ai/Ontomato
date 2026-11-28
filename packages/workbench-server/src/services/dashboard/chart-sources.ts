@@ -1,6 +1,6 @@
 import type { ChartProjectionSource } from "@ontomato/contracts/product-panels";
 import {
-  parseDashboardCardPrimaryKey, type DashboardChartEntry, type DashboardDetail, type DashboardMetricReference,
+  parseDashboardCardPrimaryKey, type DashboardChartEntry, type DashboardDetail,
 } from "@ontomato/contracts/dashboard";
 import type { PoolClient } from "pg";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
@@ -102,8 +102,4 @@ export function createDashboardCardReadSource(owner: DashboardOwner) {
       return card;
     },
   };
-}
-
-export function dashboardCardMetricQuery(card: { query: DashboardMetricReference }, parameters: DashboardMetricReference["parameters"]) {
-  return { ...card.query, parameters: { ...card.query.parameters, ...parameters } };
 }

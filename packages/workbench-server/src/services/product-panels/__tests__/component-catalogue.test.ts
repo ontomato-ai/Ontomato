@@ -310,6 +310,42 @@ it("lists components in canonical purpose group order with summary attributes an
   ]);
 });
 
+
+it("reports retired and unknown result references of a persisted domain component with the owner correction", async () => {
+  const componentId = "domain-component:00000000-0000-0000-0000-000000000010";
+  const source = { template: "<div>persisted</div>" };
+  const declaration = {
+    componentId,
+    role: "presentation",
+    meaning: "Persisted component",
+    data: { output: { results: ["metricOutput"], required: false } },
+    ports: { props: [], slots: [], events: [] },
+  };
+  componentAccess.resolve.mockResolvedValue({
+    id: componentId, domainId: owner.domainId, ownerId: null, revision: 1, createdAt: new Date(), updatedAt: new Date(),
+    definition: { domainId: owner.domainId, revision: 1, source, declaration },
+  });
+  componentAccess.decide.mockResolvedValue([{ allowed: true }]);
+  const projection = productProjectionSchema.parse({
+    componentId, id: "persisted-projection", domainId: owner.domainId, ownerId: "projection-author", revision: 1, editable: false,
+    name: "Projection", description: "", visibility: "domain", inputs: {}, outputs: {}, data: {}, config: {},
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  });
+  const scope = { domainId: owner.domainId, credentials: { token: "allowed" } };
+
+  await expect(validateProjectionComponent("persisted-projection", projection, undefined, scope)).rejects.toMatchObject({
+    status: 400, code: "PANEL_READ_RESULT_UNDECLARED",
+  });
+  await expect(validateProjectionComponent("persisted-projection", projection, undefined, scope)).rejects.toThrow(
+    /data\.output\.results entry 'metricOutput'.*platform:MetricView\/Output/u,
+  );
+
+  declaration.data.output.results = ["platform:MetricView/Missing"];
+  await expect(validateProjectionComponent("persisted-projection", projection, undefined, scope)).rejects.toThrow(
+    /data\.output\.results references undeclared result 'platform:MetricView\/Missing'/u,
+  );
+});
+
 it("checks component use for each viewer before returning source, including a cached projection", async () => {
   const componentId = "domain-component:00000000-0000-0000-0000-000000000001";
   const source = { template: "<div>private source</div>" };

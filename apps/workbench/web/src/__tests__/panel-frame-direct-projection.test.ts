@@ -6,15 +6,15 @@ import publicEn from "@ontomato/workbench-ui/locales/en";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
 import { TRIGGER } from "@ontomato/contracts/panel-client-requests";
-import { noOperations } from "./panel-frame";
+import { noOperations, task } from "./panel-frame";
+import { scheduledTaskSaveDescription } from "../../../../../packages/platform-schedules/src/panel-operations";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import type { PanelMemberReadRequest } from "../../../../../packages/apps-sdk/src/panel/direct";
 
 /*
  * A declared (direct) projection placed in an older code panel's frame through `<Projection>` — the pilot's summary and
  * form, shared by the direct panel P and the frame panel Q. Its components read the same named data as in the platform's
- * document, here through this version's resource module for the task, and run the same operations through the
- * coordinator.
+ * document through the member read port, and run the same operations through the coordinator.
  *
  * The mistakes these catch: a frame that cannot draw a declared projection at all; a component in a frame sending its
  * own request beside the member data; a run that does not reach the coordinator.
@@ -42,10 +42,10 @@ const panel = definePanel({
   },
 });
 const description = {
-  fields: [{ path: "/name", label: "Name", control: { kind: "text" as const }, valueSchema: {}, required: false, readOnly: false }],
-  values: { name: "Nightly" }, revision: 2,
+  fields: [{ path: "/task/title", label: "Title", control: { kind: "text" as const }, valueSchema: {}, required: false, readOnly: false }],
+  values: { task: { title: task.title } }, revision: task.revision,
   errors: [],
-  save: { method: "PUT" as const, path: "/tasks/:id", bodySchema: {} },
+  save: scheduledTaskSaveDescription(task.id),
 };
 const runNow = { kind: "action", handlerRef: "triggers.runNow", label: "Run now", effect: "write", target: { source: "input", input: "task" }, inputSchema: {}, resultSchema: {}, batch: false };
 const save = { kind: "form.save", handlerRef: `${TRIGGER}.save`, label: "Save", effect: "write", target: { source: "input", input: "task" }, inputSchema: {}, resultSchema: {}, batch: false };
@@ -55,22 +55,22 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it("draws a declared projection in a frame from this version's task module, and runs its operation through the coordinator", async () => {
-  const { registerPlatformObjectAdapter } = await import("../../../../../packages/apps-sdk/src/panel/platform-objects");
+it("draws a declared projection in a frame through the trigger form read, and runs its operation through the coordinator", async () => {
   const { createPanelInstance } = await import("../../../../../packages/apps-sdk/src/panel/instance");
   const { panelContextKey } = await import("../../../../../packages/apps-sdk/src/panel/context");
   const { default: Projection } = await import("../../../../../packages/apps-sdk/src/panel/Projection.vue");
-  const describe = vi.fn(async () => description);
-  registerPlatformObjectAdapter({ objectType: TRIGGER, forms: { describe, save: vi.fn() } });
   const prepared: unknown[] = [];
-  // Each member's operations as their owners admit them, read through the platform; its data, through the task module.
   const readPanelData = vi.fn(async (request: PanelMemberReadRequest): Promise<ProductPanelReadResponse> => {
-    if (!request.operations) throw new Error("This test reads no member data through the platform");
-    return { status: "ready", value: (request.memberPath[0]!.member === "run" ? { runNow } : { save }) as never };
+    const member = request.memberPath[0]!.member;
+    if (request.operations && member === "run") return { status: "ready", value: { runNow } };
+    if (request.operations && member === "form") return { status: "ready", value: { save } };
+    if (member === "form" && request.dataName === "form") return { status: "ready", value: description };
+    throw new Error(`Unexpected member read: ${JSON.stringify(request)}`);
   });
+  const taskRef = { className: TRIGGER, primaryKey: task.id };
   const instance = createPanelInstance(panel, {
     text: (key) => key, pageKey: "tasks", url: () => "/tasks", label: () => "Tasks",
-    initial: { selectedTask: { className: TRIGGER, primaryKey: "t-1" } },
+    initial: { selectedTask: taskRef },
     operations: {
       ...noOperations.operations,
       prepare: async (operationId, invocation) => {
@@ -98,8 +98,8 @@ it("draws a declared projection in a frame from this version's task module, and 
   document.body.append(element);
   app.use(createI18n({ legacy: false, locale: "en", messages: { en: publicEn } })).use(ElementPlus).mount(element);
 
-  await vi.waitFor(() => expect(element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.value).toBe("Nightly"));
-  expect(describe).toHaveBeenCalledWith({ target: { kind: "object", objectType: TRIGGER, primaryKey: "t-1" }, changedField: null });
+  await vi.waitFor(() => expect(element.querySelector<HTMLInputElement>('[data-field="/task/title"] input')?.value).toBe(task.title));
+  expect(readPanelData).toHaveBeenCalledWith({ memberPath: [{ member: "form" }], dataName: "form", inputs: { task: taskRef } });
   const button = await vi.waitFor(() => {
     const found = element.querySelector<HTMLButtonElement>(".sdk-operation-button button");
     if (!found || found.disabled) throw new Error("The button is not ready");
@@ -107,7 +107,7 @@ it("draws a declared projection in a frame from this version's task module, and 
   });
   expect(button.textContent?.trim()).toBe("Run now");
   button.click();
-  expect(readPanelData).toHaveBeenCalledWith({ memberPath: [{ member: "run" }], operations: true, inputs: { task: { className: TRIGGER, primaryKey: "t-1" } } });
-  await vi.waitFor(() => expect(prepared).toEqual([["run.runNow", { call: { target: { kind: "object", objectType: TRIGGER, primaryKey: "t-1" }, input: {} } }]]));
+  expect(readPanelData).toHaveBeenCalledWith({ memberPath: [{ member: "run" }], operations: true, inputs: { task: taskRef } });
+  await vi.waitFor(() => expect(prepared).toEqual([["run.runNow", { call: { target: { kind: "object", objectType: TRIGGER, primaryKey: task.id }, input: {} } }]]));
   app.unmount();
 });
