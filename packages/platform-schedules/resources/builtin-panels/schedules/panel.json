@@ -6,7 +6,8 @@
           "kind": "scalar",
           "type": "string"
         },
-        "deepLink": true
+        "deepLink": true,
+        "external": true
       },
       "status": {
         "type": {
@@ -37,24 +38,30 @@
       },
       "workspaceCompose": {
         "type": { "kind": "scalar", "type": "string" },
-        "deepLink": true
+        "deepLink": true,
+        "external": true
       },
       "workspace": {
         "type": { "kind": "scalar", "type": "string" },
-        "deepLink": true
+        "deepLink": true,
+        "external": true
       },
       "workspaceAgent": {
         "type": { "kind": "scalar", "type": "string" },
-        "deepLink": true
+        "deepLink": true,
+        "external": true
       },
       "initialValues": {
-        "type": { "kind": "json" }
+        "type": { "kind": "json" },
+        "external": true
       },
       "createdTask": {
-        "type": { "kind": "object", "objectType": "platform:Trigger" }
+        "type": { "kind": "object", "objectType": "platform:Trigger" },
+        "external": true
       },
       "createCancelled": {
-        "type": { "kind": "scalar", "type": "boolean" }
+        "type": { "kind": "scalar", "type": "boolean" },
+        "external": true
       },
       "newTask": {
         "type": {

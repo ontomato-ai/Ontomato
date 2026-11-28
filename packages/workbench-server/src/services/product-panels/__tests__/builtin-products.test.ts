@@ -42,6 +42,52 @@ beforeAll(() => {
 });
 
 describe("readBuiltinProducts", () => {
+  it("accepts the conversation workbench bindings to the shipped schedules panel", async () => {
+    const { readBuiltinProducts } = await import("../builtin-products");
+    const schedulesRoot = path.resolve(__dirname, "../../../../../platform-schedules/resources/builtin-panels");
+    const bundle = await mkdtemp(path.join(tmpdir(), "builtin-schedules-"));
+    const parent = path.join(bundle, "conversation-workbench");
+    try {
+      await mkdir(parent);
+      for (const directory of ["schedules", "scheduled-task-run-detail"]) {
+        await symlink(path.join(schedulesRoot, directory), path.join(bundle, directory));
+      }
+      await writeFile(path.join(bundle, "index.json"), JSON.stringify(["conversation-workbench", "schedules", "scheduled-task-run-detail"]));
+      await writeFile(path.join(parent, "registration.json"), JSON.stringify({
+        panels: [{ id: "builtin-product-conversation-workbench", input: { name: "Conversation workbench", description: "" } }],
+      }));
+      await writeFile(path.join(parent, "panel.html"), "<main><panel-part name=\"schedules\"></panel-part></main>");
+      await writeFile(path.join(parent, "panel.json"), JSON.stringify({ manifest: {
+        state: {
+          agent: { type: { kind: "scalar", type: "string" } },
+          scheduleCompose: { type: { kind: "scalar", type: "string" } },
+          scheduleValues: { type: { kind: "json" } },
+          createdTask: { type: { kind: "object", objectType: "platform:Trigger" } },
+          createCancelled: { type: { kind: "scalar", type: "boolean" } },
+        },
+        members: { schedules: {
+          target: { panelId: "builtin-product-scheduled-tasks" },
+          inputs: {
+            workspace: { literal: "agent" },
+            app: { literal: "agents" },
+            workspaceAgent: { state: "agent" },
+            workspaceCompose: { state: "scheduleCompose" },
+            initialValues: { state: "scheduleValues" },
+          },
+          outputs: {
+            workspaceCompose: { state: "scheduleCompose" },
+            createdTask: { state: "createdTask" },
+            createCancelled: { state: "createCancelled" },
+          },
+        } },
+      } }));
+
+      await expect(readBuiltinProducts(bundle)).resolves.toBeDefined();
+    } finally {
+      await rm(bundle, { recursive: true, force: true });
+    }
+  });
+
   it("loads short and formal candidates from their owner directory before checking references", async () => {
     const { readBuiltinProducts, registerBuiltinProducts } = await import("../builtin-products");
     const bundle = await mkdtemp(path.join(tmpdir(), "builtin-candidates-"));
