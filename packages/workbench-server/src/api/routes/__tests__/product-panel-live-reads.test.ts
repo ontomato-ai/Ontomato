@@ -1,0 +1,236 @@
+import { EventEmitter } from "node:events";
+import { tmpdir } from "node:os";
+import type { Request, RequestHandler, Response } from "express";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import {
+  PANEL_LIVE_READS_PATH,
+  productPanelLiveReadFrameSchema,
+  type ProductPanelLiveReadItem,
+} from "@ontomato/contracts/panel-host";
+import type { ParsedLogRecord, ParsedLogSource } from "@ontomato/contracts/observe";
+import { SERVICE_LOG } from "@ontomato/contracts/platform-object-types";
+import { workbenchManagement } from "@ontomato/contracts/workbench-management";
+import { installContentLayout } from "../../../content/layout";
+import { configureI18n } from "../../../i18n";
+import { en, enLocaleMeta } from "../../../i18n/locales/en";
+import type { JavaPanelRead } from "../../../services/product-panels/java-panel-reads";
+import { HttpError } from "../../../utils/errors";
+
+const mocks = vi.hoisted(() => ({ post: vi.fn(), query: vi.fn(), subscribe: vi.fn() }));
+vi.mock("../../../utils/backend-client", async original => ({
+  ...await original<typeof import("../../../utils/backend-client")>(), backendPost: mocks.post,
+}));
+vi.mock("../../../infrastructure/postgres", async original => ({
+  ...await original<typeof import("../../../infrastructure/postgres")>(), getPostgresPool: () => ({ query: mocks.query }),
+}));
+vi.mock("../../../platform/diagnosis/observe/live-logs", () => ({ subscribeLiveLogs: mocks.subscribe }));
+
+const reader = { userId: "reader", domainId: "domain-a" };
+const source = { kind: "frame", applicationId: "operations", useId: "live-logs" } as const;
+const panelId = "live-log-panel";
+const projections = {
+  workbench: { id: "workbench-log-column", source: "ontomato" },
+  backend: { id: "backend-log-column", source: "backend" },
+} as const;
+const reads: ProductPanelLiveReadItem[] = [
+  { source, memberPath: [{ member: "workbench" }], dataName: "lines", inputs: {}, position: 20 },
+  { source, memberPath: [{ member: "backend" }], dataName: "lines", inputs: {} },
+];
+const authenticate = vi.fn<Parameters<RequestHandler>, void>();
+let router: ReturnType<typeof import("../product-panel-data").createProductPanelReadRouter>;
+
+beforeAll(async () => {
+  configureI18n({
+    defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false,
+    packs: { en: { ...enLocaleMeta, messages: en } },
+  });
+  installContentLayout({ runtimeRoot: tmpdir(), publicSkillsRoot: tmpdir(), prompts: [], knowledgeRoot: tmpdir(), runtimeResources: [] });
+  router = (await import("../product-panel-data")).createProductPanelReadRouter(authenticate);
+});
+
+const streams: { disconnect: () => void }[] = [];
+
+function postReads() {
+  const headers = { tk: "reader-token" };
+  const req = Object.assign(new EventEmitter(), {
+    method: "POST", url: PANEL_LIVE_READS_PATH, path: PANEL_LIVE_READS_PATH,
+    body: { reads }, query: {}, headers, protocol: "https",
+    header: (name: string) => headers[name as keyof typeof headers],
+  }) as unknown as Request;
+  const chunks: string[] = [];
+  const responseHeaders = new Map<string, string>();
+  const next = vi.fn();
+  const res = {
+    writableEnded: false,
+    setHeader(name: string, value: string) { responseHeaders.set(name, value); },
+    write(data: string) { chunks.push(data); },
+    end() { this.writableEnded = true; },
+  };
+  router(req, res as unknown as Response, next);
+  const stream = {
+    disconnect: () => req.emit("close"),
+    responseHeaders,
+    next,
+    frames: () => chunks.join("").split("\n")
+      .filter(line => line.startsWith("data: "))
+      .map(line => JSON.parse(line.slice(6)))
+      .filter(data => data.ok !== true)
+      .map(data => productPanelLiveReadFrameSchema.parse(data)),
+  };
+  streams.push(stream);
+  return stream;
+}
+
+const heartbeatMs = 15_000;
+let deniedProjection: string | undefined;
+let logsPermission: boolean;
+const admissions: JavaPanelRead[][] = [];
+const permissionChecks: unknown[] = [];
+const tails = new Map<ParsedLogSource, {
+  emit: (seq: number, record: ParsedLogRecord) => void;
+  close: ReturnType<typeof vi.fn>;
+}>();
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.useFakeTimers();
+  vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "reader-fixture");
+  deniedProjection = undefined;
+  logsPermission = true;
+  admissions.length = 0;
+  permissionChecks.length = 0;
+  tails.clear();
+
+  mocks.post.mockImplementation(async (_endpoint, url: string, body, options) => {
+    expect(options.headers.tk).toBe("reader-token");
+    if (url.endsWith("/internal/workbench-management/require")) {
+      permissionChecks.push(body);
+      if (!logsPermission) throw new HttpError(403, "Log access revoked");
+      return { status: 204, text: "" };
+    }
+    if (!url.endsWith("/internal/workbench-panel-reads")) throw new Error(`Unexpected backend request: ${url}`);
+    if (body.kind === "locate") return { text: JSON.stringify({ viewer: reader, entries: [{
+      kind: "ready", entry: {
+        applicationId: source.applicationId, framePanelId: panelId,
+        use: { id: source.useId, names: { en: "Live Logs" }, pageKey: "logs", panelId, path: "/operations/logs" },
+      },
+    }] }) };
+    if (body.kind !== "read") throw new Error(`Unexpected panel read request: ${body.kind}`);
+    const batch = body.reads as JavaPanelRead[];
+    admissions.push(batch);
+    return { text: JSON.stringify({ viewer: reader, results: batch.map(read =>
+      deniedProjection && read.uses.some(use => use.target.id === deniedProjection)
+        ? { status: "forbidden", error: "Projection access denied" }
+        : { status: "ready" }) }) };
+  });
+
+  const time = new Date("2026-11-29T00:00:00Z");
+  const base = { name: "Logs", description: "", visibility: "domain", revision: 1, createdAt: time, updatedAt: time };
+  mocks.query.mockImplementation(async (_sql, [domainId, selected]: [string, string | string[]]) => {
+    const ids = typeof selected === "string" ? [selected] : selected;
+    if (ids.includes(panelId)) return { rows: [{
+      ...base, id: panelId, domainId, ownerId: "author", definition: {
+        ...base, content: { html: "<div></div>" },
+        manifest: { state: {}, members: Object.fromEntries(Object.entries(projections).map(([member, { id }]) =>
+          [member, { target: { projectionId: id } }])) },
+      },
+    }] };
+    return { rows: Object.values(projections).filter(projection => ids.includes(projection.id)).map(projection => ({
+      ...base, id: projection.id, domainId, ownerId: "author", definition: {
+        ...base, componentId: "@ontomato/sdk:ServiceLogColumn", config: {}, inputs: {}, outputs: {},
+        data: { lines: {
+          source: { type: { kind: "PlatformObjectType", id: SERVICE_LOG } },
+          read: "lines", params: { source: { literal: projection.source } },
+        } },
+      },
+    })) };
+  });
+  mocks.subscribe.mockImplementation((_id, filter, emit) => {
+    const close = vi.fn();
+    tails.set(filter.source[0], { emit, close });
+    return close;
+  });
+});
+
+afterEach(() => {
+  for (const stream of streams.splice(0)) stream.disconnect();
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
+
+it("rechecks placement and owner access on fixed heartbeats and closes only the refused source", async () => {
+  const stream = postReads();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(stream.next).not.toHaveBeenCalled();
+  expect(stream.responseHeaders.get("Content-Type")).toBe("text/event-stream");
+  expect(mocks.subscribe).toHaveBeenCalledTimes(2);
+  expect(mocks.subscribe).toHaveBeenCalledWith(expect.any(String), { source: ["ontomato"], sinceSeq: 20 },
+    expect.any(Function), expect.any(Function), { token: "reader-token" });
+  expect(admissions).toHaveLength(1);
+  expect(admissions[0]).toHaveLength(2);
+  expect(admissions[0]!.every(item => !item.call)).toBe(true);
+  const managementCheck = { operationId: workbenchManagement.opsLogsRead.id, domainId: reader.domainId };
+  expect(permissionChecks).toEqual([managementCheck, managementCheck]);
+
+  const workbench = tails.get("ontomato")!;
+  const backend = tails.get("backend")!;
+  deniedProjection = projections.workbench.id;
+  await vi.advanceTimersByTimeAsync(5000);
+  const line = { source: "ontomato", message: "Buffered output" } as const;
+  workbench.emit(21, line);
+  workbench.emit(22, { ...line, message: "More output" });
+  await vi.advanceTimersByTimeAsync(heartbeatMs - 5001);
+  expect(stream.frames().map(frame => frame.kind)).toEqual(["append", "append"]);
+  expect(admissions).toHaveLength(1);
+  expect(permissionChecks).toHaveLength(2);
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(stream.frames()).toEqual([
+    { kind: "append", index: 0, items: [line], position: 21 },
+    { kind: "append", index: 0, items: [{ ...line, message: "More output" }], position: 22 },
+    { kind: "status", index: 0, response: { status: "forbidden", reason: "Projection access denied" } },
+    { kind: "heartbeat", at: expect.any(Number) },
+  ]);
+  expect(workbench.close).toHaveBeenCalledTimes(1);
+  expect(backend.close).not.toHaveBeenCalled();
+  expect(permissionChecks).toEqual([managementCheck, managementCheck, managementCheck]);
+
+  const peerLine = { source: "backend", message: "Peer still streaming" } as const;
+  backend.emit(40, peerLine);
+  expect(stream.frames().at(-1)).toEqual({ kind: "append", index: 1, items: [peerLine], position: 40 });
+
+  // The owner also revokes access while the remaining source is idle.
+  logsPermission = false;
+  await vi.advanceTimersByTimeAsync(heartbeatMs);
+  expect(stream.frames().slice(-2)).toEqual([
+    { kind: "status", index: 1, response: { status: "forbidden", reason: "Log access revoked" } },
+    { kind: "heartbeat", at: expect.any(Number) },
+  ]);
+  expect(admissions).toHaveLength(3);
+  expect(permissionChecks).toEqual(Array(4).fill(managementCheck));
+  expect(backend.close).toHaveBeenCalledTimes(1);
+  expect(workbench.close).toHaveBeenCalledTimes(1);
+  expect(mocks.subscribe).toHaveBeenCalledTimes(2);
+  expect(stream.next).not.toHaveBeenCalled();
+});
+
+it("returns placement refusal and owner open failure at their indices without opening either source again", async () => {
+  deniedProjection = projections.workbench.id;
+  mocks.subscribe.mockImplementationOnce(() => { throw new Error("Backend log source unavailable"); });
+  const stream = postReads();
+  await vi.advanceTimersByTimeAsync(0);
+
+  const statuses = [
+    { kind: "status", index: 0, response: { status: "forbidden", reason: "Projection access denied" } },
+    { kind: "status", index: 1, response: { status: "error", message: "Backend log source unavailable" } },
+  ];
+  expect(stream.frames()).toEqual(statuses);
+  expect(mocks.subscribe).toHaveBeenCalledTimes(1);
+  expect(mocks.subscribe).toHaveBeenCalledWith(expect.any(String), { source: ["backend"] },
+    expect.any(Function), expect.any(Function), { token: "reader-token" });
+
+  await vi.advanceTimersByTimeAsync(heartbeatMs);
+  expect(stream.frames().filter(frame => frame.kind === "status")).toEqual(statuses);
+  expect(mocks.subscribe).toHaveBeenCalledTimes(1);
+  expect(stream.next).not.toHaveBeenCalled();
+});
