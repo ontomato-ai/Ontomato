@@ -56,6 +56,11 @@
               "width": 120
             },
             {
+              "key": "applicationName",
+              "labelKey": "col.application",
+              "width": 140
+            },
+            {
               "key": "enabled",
               "labelKey": "col.enabled",
               "kind": "tag",
@@ -105,6 +110,7 @@
         "search.placeholder": "Search agents by name, category or description",
         "col.name": "Name",
         "col.category": "Category",
+        "col.application": "Application",
         "col.enabled": "Status",
         "col.description": "Description",
         "col.emptyDash": "-"
@@ -123,6 +129,7 @@
         "search.placeholder": "按名称、分类或说明搜索智能体",
         "col.name": "名称",
         "col.category": "分类",
+        "col.application": "所属应用",
         "col.enabled": "状态",
         "col.description": "说明",
         "col.emptyDash": "-"
@@ -141,6 +148,7 @@
         "search.placeholder": "依名稱、分類或說明搜尋智慧體",
         "col.name": "名稱",
         "col.category": "分類",
+        "col.application": "所屬應用",
         "col.enabled": "狀態",
         "col.description": "說明",
         "col.emptyDash": "-"
@@ -159,6 +167,7 @@
         "search.placeholder": "名前・分類・説明でエージェントを検索",
         "col.name": "名前",
         "col.category": "分類",
+        "col.application": "所属アプリ",
         "col.enabled": "状態",
         "col.description": "説明",
         "col.emptyDash": "-"
@@ -177,6 +186,7 @@
         "search.placeholder": "ابحث عن الوكلاء بالاسم أو الفئة أو الوصف",
         "col.name": "الاسم",
         "col.category": "الفئة",
+        "col.application": "التطبيق",
         "col.enabled": "الحالة",
         "col.description": "الوصف",
         "col.emptyDash": "-"
@@ -195,6 +205,7 @@
         "search.placeholder": "Rechercher par nom, catégorie ou description",
         "col.name": "Nom",
         "col.category": "Catégorie",
+        "col.application": "Application",
         "col.enabled": "Statut",
         "col.description": "Description",
         "col.emptyDash": "-"
@@ -213,6 +224,7 @@
         "search.placeholder": "Agenten nach Name, Kategorie oder Beschreibung suchen",
         "col.name": "Name",
         "col.category": "Kategorie",
+        "col.application": "Anwendung",
         "col.enabled": "Status",
         "col.description": "Beschreibung",
         "col.emptyDash": "-"
@@ -231,6 +243,7 @@
         "search.placeholder": "Cerca agenti per nome, categoria o descrizione",
         "col.name": "Nome",
         "col.category": "Categoria",
+        "col.application": "Applicazione",
         "col.enabled": "Stato",
         "col.description": "Descrizione",
         "col.emptyDash": "-"
