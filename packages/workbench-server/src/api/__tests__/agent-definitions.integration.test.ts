@@ -83,7 +83,7 @@ describe("agent definitions on PostgreSQL", () => {
       id uuid PRIMARY KEY, domain_id text, kind text, name text, description text, enabled boolean,
       system_prompt text, engine text NOT NULL DEFAULT 'pi', model_selection jsonb, skills jsonb, icon text, class_names jsonb,
       enabled_mcp_service_ids jsonb, sort_order integer, execution_user_id text, model_reference_migrated boolean,
-      owner_id text)`);
+      owner_id text, application_id text NOT NULL DEFAULT 'agents')`);
     await state.pool.query(`CREATE TABLE "${state.schema}".ops_diagnosis_settings (domain_id text PRIMARY KEY, model_selection jsonb NOT NULL, model_reference_migrated boolean)`);
     await state.pool.query(`CREATE TABLE "${state.schema}".skill_writes (agent_id uuid);
       CREATE FUNCTION "${state.schema}".record_skill_write() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -137,24 +137,24 @@ describe("agent definitions on PostgreSQL", () => {
     const [author, granted, hidden, foreign, builder, diagnosis, after] = ids;
     viewedKeys = [granted, foreign, builder, diagnosis];
     const samples = [
-      [author, owner.domainId, "author", owner.userId, 0],
-      [granted, owner.domainId, "granted", null, 0],
-      [hidden, owner.domainId, "hidden", "another", 0],
-      [foreign, "foreign-domain", "foreign", owner.userId, 0],
-      [builder, owner.domainId, "app-builder", owner.userId, 0],
-      [diagnosis, owner.domainId, "ops-diagnosis", owner.userId, 0],
-      [after, owner.domainId, "later", owner.userId, 1],
+      [author, owner.domainId, "author", owner.userId, 0, "agents"],
+      [granted, owner.domainId, "granted", null, 0, "agents"],
+      [hidden, owner.domainId, "hidden", "another", 0, "agents"],
+      [foreign, "foreign-domain", "foreign", owner.userId, 0, "agents"],
+      [builder, owner.domainId, "app-builder", owner.userId, 0, "app-builder"],
+      [diagnosis, owner.domainId, "ops-diagnosis", owner.userId, 0, "operations"],
+      [after, owner.domainId, "later", owner.userId, 1, "agents"],
     ];
     for (const sample of samples)
       await state.pool!.query(`INSERT INTO "${state.schema}".assistant_agents
-        (id,domain_id,kind,owner_id,sort_order,name,description,enabled,system_prompt,skills,execution_user_id)
-        VALUES ($1,$2,$3,$4,$5,'Same name','Summary',false,'Hidden prompt',$6,'hidden-user')`, [...sample, JSON.stringify([savedSkill])]);
+        (id,domain_id,kind,owner_id,sort_order,application_id,name,description,enabled,system_prompt,skills,execution_user_id)
+        VALUES ($1,$2,$3,$4,$5,$6,'Same name','Summary',false,'Hidden prompt',$7,'hidden-user')`, [...sample, JSON.stringify([savedSkill])]);
     state.skillView.mockClear();
     authorization.post.mockClear();
     const first = await fetch(`${base}?limit=1`);
     expect(first.status).toBe(200);
     const page = assistantAgentDefinitionListSchema.parse(await first.json());
-    expect(page.agents).toEqual([{ id: author, name: "Same name", description: "Summary", enabled: false, icon: null }]);
+    expect(page.agents).toEqual([{ id: author, name: "Same name", description: "Summary", enabled: false, icon: null, applicationId: "agents" }]);
     expect(page.nextCursor).not.toBeNull();
     const next = await fetch(`${base}?limit=2&cursor=${encodeURIComponent(page.nextCursor!)}`);
     expect(next.status).toBe(200);

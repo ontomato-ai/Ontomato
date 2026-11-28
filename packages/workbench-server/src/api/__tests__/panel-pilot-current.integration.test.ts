@@ -629,12 +629,16 @@ beforeAll(async () => {
       }],
     });
   });
+  app.get("/platform/applications/catalogue/agents", (req, res) => {
+    expect(req.header("tk")).toBe("pilot-reader");
+    res.json({ success: true, data: { id: "agents", names: { en: "Agents", "zh-CN": "智能体平台" } } });
+  });
   app.get(`/ontology/ai/agent-models/${RETRIEVAL_AGENT_ID}`, (req, res) => {
     expect(req.header("tk")).toBe("pilot-reader");
     res.json({
       success: true,
       data: {
-        id: RETRIEVAL_AGENT_ID, kind: "retrieval", name: "Data retrieval", modelSelection: { modelId: null }, editable: false,
+        id: RETRIEVAL_AGENT_ID, kind: "retrieval", name: "Data retrieval", applicationId: null, modelSelection: { modelId: null }, editable: false,
       },
     });
   });
@@ -1245,13 +1249,13 @@ it("reads agent settings and reference options with the panel viewer", async () 
     status: "ready", value: { save: { kind: "form.save", target: { source: "draft", slot: "definition" } } },
   });
   const disabled = { primaryKey: agentId, label: "Inventory analyst",
-    fields: { name: "Inventory analyst", description: "Inventory summary", icon: "", agentTitle: ["Inventory analyst", ""], enabled: "Disabled", category: "Custom" }, tones: { enabled: "default" } };
+    fields: { name: "Inventory analyst", description: "Inventory summary", icon: "", agentTitle: ["Inventory analyst", ""], enabled: "Disabled", category: "Custom", applicationName: "Agents" }, tones: { enabled: "default" } };
   expect(await ready("agents", "rows")).toEqual(expect.arrayContaining([
     expect.objectContaining(disabled),
     expect.objectContaining({ primaryKey: RETRIEVAL_AGENT_ID, outputs: expect.objectContaining({ canEdit: false }) }),
   ]));
   expect(await ready("summary", "record", { agent })).toMatchObject({
-    ...disabled, fieldLabels: { description: "Description", enabled: "Enabled", category: "Category" },
+    ...disabled, fieldLabels: { description: "Description", enabled: "Enabled", category: "Category", applicationName: "Application" },
   });
   const setEnabled = (enabled: boolean) => state.pool!.query(
     `UPDATE "${state.schema}".assistant_agents SET enabled=$2 WHERE id=$1`, [agentId, enabled],

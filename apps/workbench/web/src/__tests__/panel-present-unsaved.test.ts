@@ -13,7 +13,7 @@ import { SESSION, noticeStreamDouble } from "../../../../../packages/workbench-u
 import { liveFormScenario, installPlatform, leaveFrame } from "./panel-frame";
 import type { PresentationFrame } from "@ontomato/contracts/agent-presentation";
 
-const agent = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Assistant", description: "", icon: null, enabled: true };
+const agent = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Assistant", description: "", icon: null, enabled: true, applicationId: "agents" };
 const host = vi.hoisted(() => ({ stream: null as unknown as ReturnType<typeof noticeStreamDouble> }));
 vi.mock("../../../../../packages/workbench-ui/src/features/workbench/api", () => ({ getWorkbenchAppearance: async () => null }));
 vi.mock("@ontomato/foundation-ui/code", () => ({

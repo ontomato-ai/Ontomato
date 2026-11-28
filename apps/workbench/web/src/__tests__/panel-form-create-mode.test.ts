@@ -51,7 +51,7 @@ const manifest = definePanel({
 const panel = panelRecord("panel-create-mode", "Agents", manifest);
 const use = panelUse("use-create-mode", "create-mode", panel.id, "/ontology/agents");
 
-const summary = (id: string, name: string) => ({ id, name, description: "", icon: null, enabled: true });
+const summary = (id: string, name: string) => ({ id, name, description: "", icon: null, enabled: true, applicationId: "agents" });
 
 async function open(state: Record<string, unknown>, held?: Promise<void>) {
   const agents = [summary(FIRST, "Revenue"), summary(SECOND, "Churn")];

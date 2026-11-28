@@ -37,7 +37,7 @@ const resetShell = isolateShellPerTest();
  * workbench's appearance, and the app builder's agent without any workspace. Every other address answers the data
  * engine's envelope with nothing in it.
  */
-const AGENT = { id: "6a1f3c52-2d0e-4c1b-9a57-0f0e7c2a9b11", name: "analysis", description: "", icon: null, enabled: true };
+const AGENT = { id: "6a1f3c52-2d0e-4c1b-9a57-0f0e7c2a9b11", name: "analysis", description: "", icon: null, enabled: true, applicationId: "agents" };
 const NODE_ANSWERS: Readonly<Record<string, unknown>> = {
   "GET /assistant/agents": agentHostAgentListSchema.parse({ agents: [AGENT] }),
   "GET /assistant/sessions": agentHostSessionPageSchema.parse({ sessions: [], nextCursor: null }),
