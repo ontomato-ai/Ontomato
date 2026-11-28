@@ -6,7 +6,7 @@ import type { PanelFormSaveInput } from "@ontomato/contracts/panel-projection";
 import { AGENT_DEFINITION } from "@ontomato/contracts/platform-object-types";
 import { platformPanelHost } from "../../../../../packages/platform-web/src/panel-host";
 import {
-  formSaveCalls, humanIntents, ignoreChanges, inside, installPlatform, leaveFrame, nothingAt, panelFrame, panelOf, panelRecord, panelUse, registered, writePanelDocument, type Sent,
+  frameForm, formSaveCalls, humanIntents, ignoreChanges, inside, installPlatform, leaveFrame, nothingAt, panelFrame, panelOf, panelRecord, panelUse, registered, sentPanelReadItems, writePanelDocument, type Sent,
 } from "./panel-frame";
 
 /*
@@ -24,7 +24,6 @@ const SECOND = "0b6f6a62-4f0a-4c5e-9d4f-2f1f8a0c1a02";
 const CREATED = "0b6f6a62-4f0a-4c5e-9d4f-2f1f8a0c1a03";
 const listPath = "/api/assistant/agent-definitions";
 const listCursor = "opaque+cursor/&2";
-const formPath = `${listPath}/form`;
 const revision = 7;
 const fields = [{ path: "/name", label: "Name", control: { kind: "text" }, valueSchema: { type: "string" }, required: true, readOnly: false }];
 const agent = { kind: "object", objectType: AGENT_DEFINITION } as const;
@@ -72,13 +71,14 @@ async function open(state: Record<string, unknown>, held?: Promise<void>) {
       expect(cursor).toBe(listCursor);
       return Response.json({ agents: agents.slice(1), nextCursor: null });
     }
-    if (request.path === formPath) {
-      const { target } = request.body as { target: { kind: string; primaryKey?: string } };
+    const read = frameForm(request, "form", projections["agent-form"]!);
+    if (read) {
+      const { target } = read;
       const name = target.kind === "draft" ? "" : agents.find((agent) => agent.id === target.primaryKey)!.name;
       const save = target.kind === "draft"
         ? { method: "POST", path: "/assistant/agent-definitions", bodySchema: {} }
         : { method: "PUT", path: "/assistant/agent-definitions/:id", bodySchema: {} };
-      return Response.json({ fields, values: { name }, revision, errors: [], save });
+      return read.ready({ fields, values: { name }, revision, errors: [], save });
     }
     // The owner's description of what the form can do may still be on its way.
     if (held && request.path === "/api/product-panels/read" && (request.body as { operations?: true }).operations)
@@ -95,8 +95,12 @@ async function open(state: Record<string, unknown>, held?: Promise<void>) {
 }
 
 const name = () => document.querySelector<HTMLInputElement>('#app [data-field="/name"] input');
-const formReads = (sent: Sent[]) => sent.filter((request) => request.path === formPath)
-  .map((request) => (request.body as { target: { kind: string; primaryKey?: string } }).target);
+const formReads = (sent: Sent[]) => sentPanelReadItems(sent).flatMap(request => {
+  const read = frameForm(request, "form", projections["agent-form"]!);
+  if (!read) return [];
+  const { target } = read;
+  return [target.kind === "draft" ? target : { kind: target.kind, objectType: target.className, primaryKey: target.primaryKey }];
+});
 
 afterEach(() => {
   leaveFrame();

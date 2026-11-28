@@ -6,7 +6,7 @@ import type { PanelFormDescription, PanelFormValues } from "@ontomato/contracts/
 import { AGENT_DEFINITION, SKILL } from "@ontomato/contracts/platform-object-types";
 import { platformPanelHost } from "../../../../../packages/platform-web/src/panel-host";
 import {
-  answerSkillPickerRead, humanIntents, ignoreChanges, inside, installPlatform, leaveFrame, nothingAt, panelFrame, panelRecord, panelUse, panelWithSlots, registered, writePanelDocument, type Sent,
+  answerSkillPickerRead, frameForm, humanIntents, ignoreChanges, inside, installPlatform, leaveFrame, nothingAt, panelFrame, panelRecord, panelUse, panelWithSlots, registered, writePanelDocument, type Sent,
 } from "./panel-frame";
 
 /*
@@ -105,11 +105,9 @@ async function open(slots: string[], shown = panel) {
   const sent = installPlatform((request: Sent) => {
     const projected = /^\/api\/product-projections\/(.+)$/.exec(request.path);
     if (projected) return Response.json({ projection: projections[projected[1]!] });
-    if (request.path === "/api/assistant/agent-definitions/form") {
-      const { values } = request.body as { values?: PanelFormValues };
-      return Response.json({ fields, values: values ?? stored, errors: [], save });
-    }
-    return intents(request) ?? answerSkillPickerRead(request, [ID], [
+    const read = frameForm(request, "definition", projections["agent-form"]!);
+    if (read) return read.ready({ fields, values: read.values ?? stored, errors: [], save });
+    return intents(request) ?? answerSkillPickerRead(request, projections["parameter-skills"]!, [ID], [
       { skill: sql, label: "SQL" }, { skill: chart, label: "Charts" }, { skill: review, label: "Review" },
     ]) ?? nothingAt(request);
   });

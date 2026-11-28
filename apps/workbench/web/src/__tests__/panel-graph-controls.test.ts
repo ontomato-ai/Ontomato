@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
-import { definePanel } from "@ontomato/contracts/panel-manifest";
+import { definePanel, panelObjectRefSchema } from "@ontomato/contracts/panel-manifest";
 import {
   ACTION,
   ONTOLOGY_TYPE,
@@ -11,7 +11,7 @@ import {
 } from "@ontomato/contracts/platform-object-types";
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import { platformPanelHost } from "../../../../../packages/platform-web/src/panel-host";
-import { ignoreChanges,
+import { frameDatum, ignoreChanges,
   inside,
   installPlatform,
   leaveFrame,
@@ -95,11 +95,12 @@ it("renders ObjectRelations grouped by relation kind with distinct statuses and 
 
   const neighborCalls: Array<{ className: string; primaryKey: string }> = [];
   installPlatform(hostWith([relProj], (request) => {
-    if (request.path !== "/api/platform-ontology/neighbors") return undefined;
-    const { node } = request.body as { node: { className: string; primaryKey: string } };
+    const read = frameDatum(request, "relations", relProj);
+    if (!read) return;
+    const node = panelObjectRefSchema.parse(read.inputs.selected);
     neighborCalls.push({ ...node });
     if (node.className === USER && node.primaryKey === "u-1") {
-      return Response.json({
+      return read.ready({
         node: { className: USER, primaryKey: "u-1", label: "Alice", layer: "governance" },
         neighbors: [
           { className: ROLE, primaryKey: "r-admin", label: "Platform Admin", layer: "governance" },
@@ -133,7 +134,7 @@ it("renders ObjectRelations grouped by relation kind with distinct statuses and 
         ],
       });
     }
-    return Response.json({
+    return read.ready({
       node: { className: node.className, primaryKey: node.primaryKey, label: "Deploy Release", layer: "capability" },
       neighbors: [{ className: USER, primaryKey: "u-1", label: "Alice", layer: "governance" }],
       edges: [
@@ -364,10 +365,11 @@ it("supports ObjectRelations summary, empty-group collapsing, edge bindings, rel
   };
 
   installPlatform(hostWith([relationsProj], (request) => {
-    if (request.path !== "/api/platform-ontology/neighbors") return undefined;
-    const { node } = request.body as { node: { className: string; primaryKey: string } };
+    const read = frameDatum(request, "relations", relationsProj);
+    if (!read) return;
+    const node = panelObjectRefSchema.parse(read.inputs.selected);
     const payload = responses[`${node.className}:${node.primaryKey}`];
-    return payload ? Response.json(payload) : undefined;
+    return payload ? read.ready(payload) : undefined;
   }));
   const frame = panelFrame();
   platformPanelHost("app-test", use, ignoreChanges).frame(frame, registered("app-test", use, panel), true);

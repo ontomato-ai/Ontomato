@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { defineComponent, h, nextTick } from "vue";
-import { definePanel } from "@ontomato/contracts/panel-manifest";
+import { definePanel, panelObjectRefSchema } from "@ontomato/contracts/panel-manifest";
 import {
   ACTION,
   OBJECT_TYPE,
@@ -13,7 +13,7 @@ import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import type { GraphCanvasEdge, GraphCanvasNode, GraphCanvasPoint } from "@ontomato/foundation-ui/graph/g6";
 import { platformPanelHost } from "../../../../../packages/platform-web/src/panel-host";
 import {
-  ignoreChanges,
+  frameDatum, ignoreChanges,
   inside,
   installPlatform,
   leaveFrame,
@@ -279,16 +279,19 @@ it("runs instance mode with default start, incremental neighbor expand, full obj
 
   const neighborCalls: Array<{ className: string; primaryKey: string }> = [];
   installPlatform(hostWith(projections, (request) => {
-    if (request.path === "/api/platform-ontology/start") {
-      return Response.json({
+    const read = frameDatum(request, "graph", projections["cap-graph"]!);
+    if (!read) return;
+    if (read.dataName === "counts") return read.ready({ counts: [] });
+    if (read.dataName === "start") {
+      return read.ready({
         node: { className: USER, primaryKey: "u-1", label: "Alice", layer: "governance" },
       });
     }
-    if (request.path === "/api/platform-ontology/neighbors") {
-      const { node } = request.body as { node: { className: string; primaryKey: string } };
+    if (read.dataName === "neighbors") {
+      const node = panelObjectRefSchema.parse(read.inputs.node);
       neighborCalls.push(node);
       if (node.className === USER && node.primaryKey === "u-1") {
-        return Response.json({
+        return read.ready({
           node: { className: USER, primaryKey: "u-1", label: "Alice", layer: "governance" },
           neighbors: [
             { className: ROLE, primaryKey: "r-admin", label: "Admin", layer: "governance" },
@@ -306,7 +309,7 @@ it("runs instance mode with default start, incremental neighbor expand, full obj
           relations: [{ relationKind: "user.holds-role", status: "ok", edgeCount: 1 }],
         });
       }
-      return Response.json({
+      return read.ready({
         node: { className: ROLE, primaryKey: "r-admin", label: "Admin", layer: "governance" },
         neighbors: [
           { className: ACTION, primaryKey: "act-approve", label: "Approve Order", layer: "capability" },
@@ -453,15 +456,18 @@ it("separates no-neighbors, owner-refused and read-failed states without collaps
 
   let scenario: "no-neighbors" | "refused" | "failed-and-refused" = "no-neighbors";
   installPlatform(hostWith(projections, (request) => {
-    if (request.path === "/api/platform-ontology/start") {
-      return Response.json({
+    const read = frameDatum(request, "graph", projections["cap-graph"]!);
+    if (!read) return;
+    if (read.dataName === "counts") return read.ready({ counts: [] });
+    if (read.dataName === "start") {
+      return read.ready({
         node: { className: USER, primaryKey: "u-oss", label: "admin", layer: "governance" },
       });
     }
-    if (request.path === "/api/platform-ontology/neighbors") {
-      const { node } = request.body as { node: { className: string; primaryKey: string } };
+    if (read.dataName === "neighbors") {
+      const node = panelObjectRefSchema.parse(read.inputs.node);
       if (scenario === "no-neighbors") {
-        return Response.json({
+        return read.ready({
           node: { className: node.className, primaryKey: node.primaryKey, label: "admin", layer: "governance" },
           neighbors: [],
           edges: [],
@@ -469,14 +475,14 @@ it("separates no-neighbors, owner-refused and read-failed states without collaps
         });
       }
       if (scenario === "refused") {
-        return Response.json({
+        return read.ready({
           node: { className: node.className, primaryKey: node.primaryKey, label: "Bob", layer: "governance" },
           neighbors: [],
           edges: [],
           relations: [{ relationKind: "user.holds-role", status: "refused", edgeCount: 0, reason: "403 Forbidden" }],
         });
       }
-      return Response.json({
+      return read.ready({
         node: { className: node.className, primaryKey: node.primaryKey, label: "Carol", layer: "governance" },
         neighbors: [],
         edges: [],
@@ -540,11 +546,14 @@ it("fits the view when the canvas first appears, so a graph shown after an empty
   panel.content.html = `<div id="app"><Projection slot="graph"></Projection></div>`;
   const use = panelUse("use-cap-single", "cap-map-single", panel.id, "/ontology/assets/capability-map");
   installPlatform(hostWith(projections, (request) => {
-    if (request.path === "/api/platform-ontology/start")
-      return Response.json({ node: { className: USER, primaryKey: "u-oss", label: "admin", layer: "governance" } });
-    if (request.path === "/api/platform-ontology/neighbors") {
-      const { node } = request.body as { node: { className: string; primaryKey: string } };
-      return Response.json({
+    const read = frameDatum(request, "graph", projections["cap-graph"]!);
+    if (!read) return;
+    if (read.dataName === "counts") return read.ready({ counts: [] });
+    if (read.dataName === "start")
+      return read.ready({ node: { className: USER, primaryKey: "u-oss", label: "admin", layer: "governance" } });
+    if (read.dataName === "neighbors") {
+      const node = panelObjectRefSchema.parse(read.inputs.node);
+      return read.ready({
         node: { className: node.className, primaryKey: node.primaryKey, label: "admin", layer: "governance" },
         neighbors: [], edges: [], relations: [{ relationKind: "user.holds-role", status: "ok", edgeCount: 0 }],
       });
