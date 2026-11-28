@@ -232,13 +232,13 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     icon: agent.icon,
   }, isPresetAgentKind(agent.kind) ? "preset" : "custom", viewer.locale, canEdit, domainShared,
     await applicationLabel(agent.application_id));
-  const systemRecord = async (agent: SystemAgent, applicationId: string | null, canEdit: boolean, domainShared?: boolean) =>
+  const systemRecord = async (agent: SystemAgent, canEdit: boolean, domainShared?: boolean) =>
     agentDefinitionRecord({ ...agent, enabled: true }, "system", viewer.locale, canEdit, domainShared,
-      await applicationLabel(applicationId));
+      await applicationLabel(agent.applicationId));
 
   async function localRecord(agent: Parameters<typeof storedRecord>[0], canEdit: boolean, domainShared?: boolean) {
     const source = isAppBuilderKind(agent.kind) ? systems.builder : isOpsDiagnosisKind(agent.kind) ? systems.diagnosis : undefined;
-    return source ? source.read().then(definition => systemRecord(definition, definition.applicationId, canEdit, domainShared))
+    return source ? source.read().then(definition => systemRecord(definition, canEdit, domainShared))
       : storedRecord(agent, canEdit, domainShared);
   }
 
@@ -246,7 +246,7 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     const agents = await assistantStore.agentDefinitionSummaries(owner.domainId, VIEW, { includeSystem: true, editRange: EDIT });
     const local = await Promise.all(agents.map(agent => localRecord(agent, agent.editable)));
     const retriever = await readRetriever();
-    return retriever ? [...local, await systemRecord(retriever, retriever.applicationId, retriever.editable === true)] : local;
+    return retriever ? [...local, await systemRecord(retriever, retriever.editable === true)] : local;
   }
 
   const countLocal = (view: ObjectVisibilityRange) =>
@@ -346,7 +346,7 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     },
     retrievalRecordFromBatch(payload: unknown) {
       const { retriever, shared } = retrievalRecordFactsSchema.parse(payload);
-      return systemRecord(retrievalDefinition(retriever, viewer.locale), null, retriever.editable, shared);
+      return systemRecord(retrievalDefinition(retriever, viewer.locale), retriever.editable, shared);
     },
     async count() {
       const [total, retriever] = await Promise.all([
@@ -364,7 +364,7 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
       if (primaryKey === RETRIEVAL_AGENT_ID) {
         const retriever = await systems.retrieval.read();
         const shared = retriever.editable ? (await grants(primaryKey)).shared : undefined;
-        return systemRecord(retriever, null, retriever.editable === true, shared);
+        return systemRecord(retriever, retriever.editable === true, shared);
       }
       const { agent, object, canEdit } = await viewLocal(primaryKey);
       const shared = canEdit ? (await readAgentAccess(object, viewer)).shared : undefined;
