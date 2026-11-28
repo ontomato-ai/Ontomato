@@ -1,14 +1,13 @@
 import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
-import { dashboardMetricOutputSchema, type DashboardMetricReference } from "@ontomato/contracts/dashboard";
+import { dashboardCardMetricParameters, dashboardMetricOutputSchema, metricResultParameters, type DashboardMetricReference } from "@ontomato/contracts/dashboard";
 import { DASHBOARD_CARD, METRIC_VIEW } from "@ontomato/contracts/platform-object-types";
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import type { ProductOwner } from "../product-governance/service-authentication";
-import { metricResultParameters } from "../metric-function/result-read";
 import { requireChartReadRegistration } from "../product-panels/chart-sources";
 import type { prepareProjectionDataRead } from "../product-panels/data-reads";
 import type { JavaPanelRead } from "../product-panels/java-panel-reads";
 import { ownerReadRegistration, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
-import { createDashboardCardReadSource, dashboardCardMetricQuery } from "./chart-sources";
+import { createDashboardCardReadSource } from "./chart-sources";
 import { requireMatchingOutput } from "./metric-data";
 import { prepareDashboardCardMetadataRead } from "./panel-reads";
 
@@ -46,7 +45,7 @@ export async function preparePanelMetricQuery(
   const parameters = runtimeJsonObjectSchema.parse(params);
   const card = await (registration ? source.registeredCard(key, registration) : source.ownedCard(key));
   return {
-    call: metricCall(dashboardCardMetricQuery(card, parameters)),
+    call: metricCall({ metricId: card.query.metricId, parameters: dashboardCardMetricParameters(card.query.parameters, parameters) }),
     present(payload) {
       const output = dashboardMetricOutputSchema.parse(payload);
       if (!registration) requireMatchingOutput(card, output);

@@ -14,7 +14,6 @@ import { backendPost, buildBackendHeaders } from "../../utils/backend-client";
 import { HttpError } from "../../utils/errors";
 import { ownerEnvelopeSchema, ownerWriteFailure } from "../product-panels/data-query-operations";
 import type { ProductOwner } from "../product-governance/service-authentication";
-import { metricResultParameters } from "./result-read";
 
 /*
  * The metric and function owners' named reads for a panel, each read as the viewer. Both catalogues query the owner's

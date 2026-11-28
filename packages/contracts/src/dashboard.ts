@@ -2,7 +2,8 @@ import { z } from "zod";
 import { storedChartFileSchema } from "./chart-data";
 import { chartDisplaySchema } from "./chart-data/display";
 import { chartInputs, type ChartInputRoles } from "./chart-data/inputs";
-import { runtimeJsonObjectSchema, runtimeJsonValueSchema } from "./agent-runtime-values";
+import { panelObjectRefSchema } from "./panel-object-ref";
+import { runtimeJsonObjectSchema, runtimeJsonValueSchema, type RuntimeJsonValue } from "./agent-runtime-values";
 import { formFieldSchema, formFieldErrorSchema, formValuesSchema } from "./form-fields";
 
 const dashboardChartTypes = [
@@ -15,6 +16,22 @@ export const dashboardChartInputs: Record<string, ChartInputRoles> = Object.from
 const text = z.string().min(1);
 export const dashboardLayoutSchema = z.object({ colSpan: z.number().optional(), rowSpan: z.number().optional() }).strict();
 export type DashboardLayout = z.infer<typeof dashboardLayoutSchema>;
+/**A selected object fills a metric parameter with its primary key, and a list keeps the order of its values. */
+export function metricResultParameters(params: Readonly<Record<string, RuntimeJsonValue>>) {
+  function parameterValue(value: RuntimeJsonValue): RuntimeJsonValue {
+    if (Array.isArray(value)) return value.map(parameterValue);
+    const object = panelObjectRefSchema.safeParse(value);
+    return object.success ? object.data.primaryKey : value;
+  }
+  return Object.fromEntries(Object.entries(params).map(([name, value]) => [name, parameterValue(value)]));
+}
+
+/** Bound inputs override the saved card parameters only when the reader supplies a value. */
+export function dashboardCardMetricParameters(saved: Record<string, RuntimeJsonValue>, bound: Record<string, RuntimeJsonValue>) {
+  const overrides = Object.fromEntries(Object.entries(bound).filter(([, value]) => value !== null));
+  return { ...saved, ...metricResultParameters(overrides) };
+}
+
 export const dashboardMetricReferenceSchema = z.object({
   kind: z.literal("metric"), metricId: text, parameters: runtimeJsonObjectSchema,
 }).strict();

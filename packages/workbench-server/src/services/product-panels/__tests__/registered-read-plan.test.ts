@@ -648,7 +648,7 @@ it("locates favorite card placements without data calls and reads each preview f
     id: "followed", ownerId: viewer.userId, name: "Dashboard",
     groups: [{
       metrics: [{ id: "kpi", name: "KPI", query: { metricId: "scalar", parameters: {} }, valueField: "total" }],
-      charts: [{ id: "trend", name: "Trend", query: { metricId: "timeseries", parameters: {} }, chartFile: {
+      charts: [{ id: "trend", name: "Trend", query: { metricId: "timeseries", parameters: { region: "west", year: 2025 } }, chartFile: {
         name: "trend.chart.json", content: {
           dataset: [{ id: "metric", dimensions: ["day", "total"], source: [] }],
           series: [{ id: "plot", type: "line", datasetId: "metric", encode: { x: "day", y: "total" } }],
@@ -705,7 +705,12 @@ it("locates favorite card placements without data calls and reads each preview f
     mocks.resolve.mockImplementationOnce(placement);
     mocks.dashboard.mockResolvedValueOnce(board);
     mocks.prepare.mockResolvedValueOnce({
-      declaration: { result }, params: {},
+      declaration: { result },
+      params: method === "result" && card === "trend" ? {
+        customer: { className: "Customer", primaryKey: "c-9" },
+        selection: [{ className: "Customer", primaryKey: "c-3" }, { className: "Customer", primaryKey: "c-2" }],
+        region: null, year: 2026,
+      } : {},
       selection: { typeId: DASHBOARD_CARD, method, primaryKey: key(card) },
     });
   }
@@ -723,7 +728,7 @@ it("locates favorite card placements without data calls and reads each preview f
   ]);
   expect(mocks.read.mock.lastCall![1].map(({ call }: { call?: unknown }) => call)).toEqual([
     undefined,
-    { type: METRIC_VIEW, name: "result", parameters: { primaryKey: "timeseries", parameters: {} } },
+    { type: METRIC_VIEW, name: "result", parameters: { primaryKey: "timeseries", parameters: { customer: "c-9", selection: ["c-3", "c-2"], region: "west", year: 2026 } } },
     { type: METRIC_VIEW, name: "result", parameters: { primaryKey: "scalar", parameters: {} } },
   ]);
   expect(fetch).not.toHaveBeenCalled();
