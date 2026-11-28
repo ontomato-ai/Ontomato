@@ -4,7 +4,7 @@ import { definePanel } from "@ontomato/contracts/panel-manifest";
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import { panelReadParameterSchemas, type PanelFormDescription, type PanelFormSaveInput, type PanelFormValues } from "@ontomato/contracts/panel-projection";
 import { AGENT_DEFINITION, MODEL_OPTION, OBJECT_TYPE, RELATIONSHIP, SKILL } from "@ontomato/contracts/panel-client-requests";
-import { PANEL_HOST_CHANNEL, PANEL_READ_BATCH_PATH } from "@ontomato/contracts/panel-host";
+import { PANEL_HOST_CHANNEL } from "@ontomato/contracts/panel-host";
 import { platformPanelHost } from "../../../../../packages/platform-web/src/panel-host";
 import { answerSkillPickerRead, confirmDiscard, frameDatum, frameForm, formSaveCalls, humanIntents, ignoreChanges,
   inside, installPlatform, leaveFrame, nothingAt, panelFrame, panelRecord, panelUse, panelWithSlots, registered, sentPanelReadItems, writePanelDocument, type Sent,
@@ -232,7 +232,7 @@ it("edits the owner's JSON through one form, with the skill picker and the data 
   expect(node("Order").classList.contains("selected")).toBe(true);
   expect(node("Customer").classList.contains("accent")).toBe(true);
   expect(context.instance.dirty()).toBe(false);
-  // One network batch carries two owner facts: ObjectType.list for nodes and Relationship.list for edges.
+  // The frame asks for two owner facts separately: one read for object types and one for relationship edges.
   const scopeRequests = sent.flatMap(request => {
     const dataNames = sentPanelReadItems([request]).flatMap(item => {
       const read = frameDatum(item, "scope", projections["agent-data-scope"]!);
@@ -240,7 +240,11 @@ it("edits the owner's JSON through one form, with the skill picker and the data 
     });
     return dataNames.length ? [{ path: request.path, dataNames: dataNames.sort() }] : [];
   });
-  expect(scopeRequests).toEqual([{ path: `/api${PANEL_READ_BATCH_PATH}`, dataNames: ["edges", "nodes"] }]);
+  expect(scopeRequests).toHaveLength(2);
+  expect(scopeRequests).toEqual(expect.arrayContaining([
+    { path: "/api/product-panels/read", dataNames: ["nodes"] },
+    { path: "/api/product-panels/read", dataNames: ["edges"] },
+  ]));
 
   node("Invoice").dispatchEvent(new MouseEvent("click", { bubbles: true }));
   await vi.waitFor(() => expect(node("Invoice").classList.contains("selected")).toBe(true));
