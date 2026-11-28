@@ -304,7 +304,7 @@ function headerClass(column: number) {
 }
 
 .table-preview-td {
-  padding: 10px var(--spacing-md, 16px);
+  padding: 9px var(--spacing-md, 16px);
   border-bottom: 1px solid var(--el-border-color-lighter);
   vertical-align: middle;
 }

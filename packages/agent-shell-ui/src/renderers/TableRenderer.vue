@@ -88,7 +88,7 @@ watch(() => props.artifact.id, () => {
       <TablePreview
         :table="table"
         :page-size="pageSize"
-        :max-height="presentation === 'inline' ? 360 : undefined"
+        :max-height="presentation === 'inline' ? 380 : undefined"
         :arrange="arrange"
       >
         <template #cell="{ text: cellText, rowIndex }">
