@@ -17,6 +17,7 @@ import type { ProductOwner } from "../product-governance/service-authentication"
 import { requireAllowed, requireObject, retireObject, writeFirstPublication } from "../product-governance/authorization";
 import { currentDefinition, currentDefinitionAccess } from "../product-panels/access";
 import { declarationChanges, findComponentUsers } from "../product-panels/component-users";
+import { validateComponentResultReferences } from "../product-panels/component-catalogue";
 import { productReferenceKey } from "../product-panels/references";
 import { domainComponentRecord, findDomainComponent, listVisibleDomainComponents } from "./store";
 
@@ -54,6 +55,7 @@ export async function registerDomainComponent(
   const { publicationAccess, ...definition } = request;
   const id = definition.declaration.componentId ?? DOMAIN_COMPONENT_PREFIX + randomUUID();
   const input = { ...definition, declaration: { ...definition.declaration, componentId: id } };
+  if (input.declaration.data) validateComponentResultReferences(id, input.declaration.data);
   await checkDomainComponentSource(input);
   return transaction(async client => {
     await lockProducts(client, owner);
@@ -127,6 +129,7 @@ export async function updateDomainComponent(
 ) {
   if (input.declaration.componentId !== id)
     throw new HttpError(400, "field 'declaration.componentId' must match the component being updated", "INVALID_REQUEST");
+  if (input.declaration.data) validateComponentResultReferences(id, input.declaration.data);
   await checkDomainComponentSource(input);
   return transaction(async client => {
     const current = domainComponentRecord(await currentForChange(client, owner, credentials, id, revision), true);

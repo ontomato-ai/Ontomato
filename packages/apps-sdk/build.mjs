@@ -87,6 +87,7 @@ const CHECK_EXPORTS = [
   "panelRecordItemKey", "matchPanelRecordItemKey",
   "registerProductPanelRequestSchema", "registerProductProjectionRequestSchema", "directReadDeclaration", "platformObjectTypes",
   "panelReadParameterSchemas", "panelReadResultSchemas", "appsSdkComponentCatalogSchema",
+  "panelComponentAcceptsResult", "panelComponentResultsSchema", "sdkGenericPanelReadResultIds",
   "appsSdkUiPrimitiveEntrySchema", "appsSdkUiDirectiveEntrySchema", "appsSdkThemeTokenEntrySchema",
   "panelAuthoringManifestSchema", "panelAuthoringMemberSchema", "expandPanelAuthoringMember", "bindPanelAuthoringChart",
   "CHART_PROJECTION_SOURCES_PATH", "chartProjectionLookupResponseSchema", "registerChartProjectionResponseSchema",

@@ -346,7 +346,7 @@ export async function readSdkComponentDataRows(
       required: datum.required ? word("yes") : word("no"),
     },
     tags: {
-      results: [...datum.results],
+      results: datum.results === PANEL_RESULT_FROM_BINDING ? [PANEL_RESULT_FROM_BINDING] : [...datum.results],
       ...(datum.runtimeParams?.length ? { runtimeParams: [...datum.runtimeParams] } : {}),
     },
     tones: {
@@ -582,13 +582,13 @@ function resultReferenceDiagnostics() {
   return { known, corrections };
 }
 
-function validateComponentResultReferences(
-  projectionId: string, componentId: string, data: NonNullable<ComponentDeclaration["data"]>,
-  { known, corrections }: ReturnType<typeof resultReferenceDiagnostics>,
+export function validateComponentResultReferences(
+  componentId: string, data: NonNullable<ComponentDeclaration["data"]>,
+  { known, corrections }: ReturnType<typeof resultReferenceDiagnostics> = resultReferenceDiagnostics(),
 ) {
   for (const [datum, declaration] of Object.entries(data)) {
+    if (declaration.results === PANEL_RESULT_FROM_BINDING) continue;
     for (const result of declaration.results) {
-      if (result === PANEL_RESULT_FROM_BINDING) continue;
       const correction = corrections.get(result);
       if (correction) {
         throw new HttpError(400, `Component '${componentId}', data.${datum}.results entry '${result}' is invalid: ${correction}`, "PANEL_READ_RESULT_UNDECLARED");
@@ -641,7 +641,7 @@ export async function validateProjectionComponent(
     if (declaration.required && !Object.hasOwn(projection.data, name))
       throw new HttpError(400, `Projection '${id}', field 'data.${name}' is required by component '${projection.componentId}'`, "PANEL_COMPONENT_DATA_REQUIRED");
   }
-  validateComponentResultReferences(id, projection.componentId, data, resultReferenceDiagnostics());
+  validateComponentResultReferences(projection.componentId, data);
   const reads = Object.entries(projection.data);
   for (const [name, read] of reads) {
     const declaration = appsSdkComponentDatum(data, name);
@@ -652,7 +652,7 @@ export async function validateProjectionComponent(
       throw new HttpError(400, `Projection '${id}', field 'data.${name}' has no declared result schema`, "PANEL_READ_RESULT_UNDECLARED");
     const { results } = declaration;
     if (!panelComponentAcceptsResult(results, result))
-      throw new HttpError(400, `Projection '${id}', field 'data.${name}' returns '${result}'; component '${projection.componentId}' accepts ${results.join(", ")}`, "PANEL_COMPONENT_DATA_RESULT_MISMATCH");
+      throw new HttpError(400, `Projection '${id}', field 'data.${name}' returns '${result}'; component '${projection.componentId}' accepts ${results === PANEL_RESULT_FROM_BINDING ? "the actual binding result" : results.join(", ")}`, "PANEL_COMPONENT_DATA_RESULT_MISMATCH");
   }
   if (rendering && dependency !== undefined) renderValidation.set(projection.data, { dependency, runtime });
   return runtime;

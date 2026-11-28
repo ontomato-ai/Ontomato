@@ -97,6 +97,7 @@ test("the built SDK's components.json is the catalogue its contract declares", (
   // The release's own Node modules are where the platform reads this shape from; the check module carries the schema.
   return import(pathToFileURL(join(out, version, "node/panel-check.mjs")).href).then(async ({
     applicationIconKeys, appsSdkComponentCatalogSchema, appsSdkReleaseManifestSchema, panelModuleImports,
+    panelComponentAcceptsResult, panelComponentResultsSchema,
   }) => {
     await t.test("the release uses runtime prop names for configuration", (configTest) => {
       for (const component of written.components) {
@@ -227,7 +228,7 @@ test("the built SDK's components.json is the catalogue its contract declares", (
         export const components = [defineComponentMeta({
           componentId: "Badge", module: ${JSON.stringify(pkg)}, exportName: "Badge",
           role: "presentation", meaning: "Shows one caption.",
-          data: { rows: { results: ["panelRecordList"], required: true } },
+          data: { rows: { results: ["metricOutput"], required: true } },
         })];
       `);
       write("dist/entry.mjs", "export const Badge = {};");
@@ -238,20 +239,38 @@ test("the built SDK's components.json is the catalogue its contract declares", (
       assert.equal(badge.componentId, pkg + ":Badge");
       assert.ok(badge.ports.props.some(prop => prop.name === "caption" && prop.required && prop.type === "string"));
 
-      json("panel/registration.json", { panels: [{ id: "example", mode: "create",
-        input: { name: "Badge", description: "", visibility: "domain" } }] });
-      const objectType = "platform:Trigger";
+      json("panel/registration.json", {
+        panels: [{ id: "example", mode: "create",
+          input: { name: "Badge", description: "", visibility: "domain" } }],
+        projections: [{ id: "badge-projection", mode: "create", input: {
+          name: "Badge", description: "", visibility: "domain", componentId: badge.componentId,
+          inputs: { metric: { kind: "object", objectType: "platform:MetricView" } }, outputs: {}, config: { caption: "Ready" },
+          data: { rows: { source: { object: { input: "metric" } }, read: "result", params: {} } },
+        } }],
+      });
       json("panel/panel.json", { manifest: { state: {},
-        members: { badge: { component: badge.componentId, type: objectType,
-          data: { rows: "list" }, config: { caption: "Ready" } } } } });
+        members: { badge: { target: { projectionId: "badge-projection" } } } } });
       write("panel/panel.html", '<div id="app"><projection slot="badge"></projection></div>');
       write("panel/panel.mjs", 'import { mountPanel } from "@ontomato/sdk/panel";\nawait mountPanel({});\n');
-      json("types.json", { objectTypes: {
-        [objectType]: { reads: { list: { source: "type", parameterMode: "fixed", params: {}, result: "panelRecordList" } },
-          operations: [] },
-      }, resultSchemas: { panelRecordList: { type: "array" } } });
+      json("types.json", { objectTypes: {}, resultSchemas: {
+        "platform:MetricView/Output": { type: "object", "x-ontomato-replaces": ["metricOutput"] },
+      } });
       const cli = join(HERE, "../../agent-skills/ontomato-app-builder/scripts/ontomato.mjs");
-      const checked = exec([cli, "panel", "check", "panel", "--sdk-dir", sdk, "--component-package", author, "--type-table", "types.json"]);
+      const checkArgs = [cli, "panel", "check", "panel", "--sdk-dir", sdk, "--component-package", author, "--type-table", "types.json"];
+      assert.throws(() => exec(checkArgs), (error) => {
+        assert.match(error.stderr, /data\.rows\.results entry 'metricOutput'.*platform:MetricView\/Output/u);
+        return true;
+      });
+      write("src/catalogue.ts", `
+        import { defineComponentMeta } from "@ontomato/sdk/panel";
+        export const components = [defineComponentMeta({
+          componentId: "Badge", module: ${JSON.stringify(pkg)}, exportName: "Badge",
+          role: "presentation", meaning: "Shows one caption.",
+          data: { rows: { results: ["platform:MetricView/Output"], required: true } },
+        })];
+      `);
+      exec([generator, ".", "--catalogue", "src/catalogue.ts", "--tsconfig", "tsconfig.json", "--source", pkg + "=src/entry.ts"]);
+      const checked = exec(checkArgs);
       assert.deepEqual(JSON.parse(checked), { status: "valid", version, typeTableChecked: true, unchecked: [] });
     });
 
@@ -299,8 +318,16 @@ test("the built SDK's components.json is the catalogue its contract declares", (
     const panelData = declared.get("PanelData");
     assert.deepEqual(Object.keys(panelData.data), ["*"]);
     assert.equal(panelData.data["*"].required, false);
-    // The transparent member adopts whatever result its actual binding declares.
-    assert.deepEqual(panelData.data["*"].results, ["fromBinding"]);
+    // The transparent member adopts whatever result its actual binding declares; the release's one parser makes it
+    // an exclusive string and the release's one pairing helper performs the nominal match.
+    assert.equal(panelData.data["*"].results, "fromBinding");
+    assert.equal(panelComponentResultsSchema.safeParse("fromBinding").success, true);
+    assert.equal(panelComponentResultsSchema.safeParse(["fromBinding"]).success, false);
+    assert.equal(panelComponentResultsSchema.safeParse(["panelRecord", "fromBinding"]).success, false);
+    assert.equal(panelComponentResultsSchema.safeParse(["panelRecord"]).success, true);
+    assert.equal(panelComponentAcceptsResult("fromBinding", "platform:MetricView/Output"), true);
+    assert.equal(panelComponentAcceptsResult(["panelRecord"], "panelRecord"), true);
+    assert.equal(panelComponentAcceptsResult(["panelRecord"], "panelRecordList"), false);
     const given = new Set(catalogue.components.filter(({ componentId }) => componentId !== panelData.componentId)
       .flatMap((component) => Object.values(component.data ?? {}).flatMap((datum) => datum.runtimeParams ?? [])));
     for (const param of given) assert.ok(panelData.data["*"].runtimeParams.includes(param), `PanelData takes ${param}`);

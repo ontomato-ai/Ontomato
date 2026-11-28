@@ -1161,7 +1161,7 @@ export const components: readonly ComponentMetadata[] = [
     // the read's own signature still bounds the run-time values the other components give.
     data: {
       "*": {
-        results: ["fromBinding"],
+        results: "fromBinding",
 
         required: false,
         // What another component gives itself, and every parameter an owner's read declares in a fixed signature: the

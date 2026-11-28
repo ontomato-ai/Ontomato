@@ -363,12 +363,16 @@ function resultReferenceDiagnostics(typeTable, genericIds) {
   return { known, corrections };
 }
 
-function checkComponentResultReferences(projectionId, component, typeTable, genericIds) {
+function checkComponentResultReferences(projectionId, component, checks, typeTable, genericIds) {
   if (!typeTable || !component.data) return;
   const { known, corrections } = resultReferenceDiagnostics(typeTable, genericIds);
   for (const [datum, declaration] of Object.entries(component.data)) {
-    for (const result of declaration.results ?? []) {
-      if (result === "fromBinding") continue;
+    const parsed = checks.panelComponentResultsSchema.safeParse(declaration.results);
+    if (!parsed.success) {
+      throw new Error(`projection ${projectionId}: component ${component.componentId} data.${datum}.results: ${parsed.error.issues[0].message}`);
+    }
+    if (parsed.data === "fromBinding") continue;
+    for (const result of parsed.data) {
       const correction = corrections.get(result);
       if (correction) throw new Error(`projection ${projectionId}: component ${component.componentId} data.${datum}.results entry '${result}' is invalid: ${correction}`);
       if (!known.has(result)) throw new Error(`projection ${projectionId}: component ${component.componentId} data.${datum}.results references undeclared result '${result}'`);
@@ -388,13 +392,14 @@ function checkProjectionData(id, projection, component, checks, typeTable, gener
       throw new Error(`projection ${id}: data.${name} is required by ${projection.componentId}`);
     }
   }
-  checkComponentResultReferences(id, component, typeTable, genericIds);
+  checkComponentResultReferences(id, component, checks, typeTable, genericIds);
   for (const [name, read] of Object.entries(projectionData)) {
     const datum = checks.appsSdkComponentDatum(data, name);
     if (!datum) throw new Error(`projection ${id}: data.${name} is not declared by ${projection.componentId}`);
     const { result } = checks.directReadDeclaration(projection, read);
-    if (!(datum.results.includes(result) || datum.results.includes("fromBinding"))) {
-      throw new Error(`projection ${id}: data.${name} returns '${result}'. ${projection.componentId} accepts ${datum.results.join(", ")}`);
+    if (!checks.panelComponentAcceptsResult(datum.results, result)) {
+      const accepted = datum.results === "fromBinding" ? "the actual binding result" : datum.results.join(", ");
+      throw new Error(`projection ${id}: data.${name} returns '${result}'. ${projection.componentId} accepts ${accepted}`);
     }
   }
 }

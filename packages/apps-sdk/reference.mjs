@@ -402,7 +402,8 @@ export function componentPageMarkdown(version, component, typeDefinitions = new 
     lines.push("Data it reads (the projection's `data.<name>`, each an owner's read; its parameters are the read's signature):", "");
     for (const [name, datum] of Object.entries(component.data)) {
       const given = datum.runtimeParams?.length ? `; the component gives \`${datum.runtimeParams.join("`, `")}\` itself unless the placement binds them` : "";
-      lines.push(`- ${name === "*" ? "any name you choose" : `\`${name}\``}: ${datum.results.join(" or ")}${datum.required ? ", required" : ""}${given}`);
+      const accepted = datum.results === "fromBinding" ? "the actual binding result" : datum.results.join(" or ");
+      lines.push(`- ${name === "*" ? "any name you choose" : `\`${name}\``}: ${accepted}${datum.required ? ", required" : ""}${given}`);
     }
     lines.push("");
   }
