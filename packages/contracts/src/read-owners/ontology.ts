@@ -53,12 +53,12 @@ const ontologyGraphNeighborsShape = {
 
 const ontologyGraphOverviewShape = {
   id: "platform:OntologyGraph/Overview", schema: panelGraphOverviewSchema, replaces: ["panelGraphOverview"],
-  meaning: "The graph owner's overview: grouped nodes, edges, sample facts and truncation that must be interpreted together.",
+  meaning: "A READY overview carries the graph version and sampleToken for its sampled nodes. nodeCount is the total instance count; nodes.length is the sample size. A missing or null edgeCount does not indicate zero edges.",
 } as const;
 
 const ontologyGraphConnectionsShape = {
   id: "platform:OntologyGraph/Connections", schema: panelGraphConnectionsSchema, replaces: ["panelGraphConnections"],
-  meaning: "The graph owner's sampled connections for one graph version and sample token, including edge and relation state.",
+  meaning: "Edges and truncation for the sampled nodes, with per-relation state when provided.",
 } as const;
 
 const relationshipNeighborsShape = {
@@ -89,6 +89,7 @@ export const ontologyModelTypes: Readonly<Record<string, OwnerObjectDeclaration>
       instanceGraphOverview: { source: "type", parameterMode: "fixed", params: {}, result: ontologyGraphOverviewShape },
       instanceGraphConnections: {
         source: "type", parameterMode: "fixed", params: { version: "keyword", sampleToken: "keyword" },
+        meaning: "Read instanceGraphOverview first through the same projection selection. From its READY value, copy version to runtimeParams.version and sampleToken, when present, to runtimeParams.sampleToken on the read request. version is required. Without a token the owner uses its cached sample for that version and reader scope; for an expired or changed sample, read the overview again.",
         requiredParams: ["version"], result: ontologyGraphConnectionsShape,
       },
       instanceGraphStatistics: { source: "type", parameterMode: "fixed", params: {}, result: ontologyGraphCountsShape },
