@@ -43,7 +43,7 @@ installWorkbenchI18n({
 const reports = vi.hoisted(() => ({ dirty: false, nativeDirty: false, leave: false, asked: 0 }));
 /** The host's notice stream this page's feed reads, and every message the conversation sent. */
 const host = vi.hoisted(() => ({ stream: null as unknown as ReturnType<typeof noticeStreamDouble>, inputs: [] as AgentHostSendRequest[] }));
-const agent = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Assistant", description: "", icon: null, enabled: true };
+const agent = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Assistant", description: "", icon: null, enabled: true, applicationId: "agents" };
 
 /**
  * A page beside the conversation that reports to its display: unsaved changes (as a panel does), its own state, and a

@@ -55,7 +55,7 @@ function createClient(options?: { onTasksSubscribe?: (emit: (frame: AgentTasksFr
   const send = vi.fn<Parameters<AgentHostClient["send"]>, ReturnType<AgentHostClient["send"]>>();
   const readRun = vi.fn<Parameters<AgentHostClient["readRun"]>, ReturnType<AgentHostClient["readRun"]>>();
   const readHistory = vi.fn<Parameters<AgentHostClient["readHistory"]>, ReturnType<AgentHostClient["readHistory"]>>().mockResolvedValue({
-    session: { id: sessionId, agentId: "agent-1", title: "Scheduled", createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(), latestRun: null },
+    session: { id: sessionId, agentId: "agent-1", applicationId: "agents", title: "Scheduled", createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(), latestRun: null },
     messages: [],
     runs: [],
     latestRun: null,
@@ -107,7 +107,7 @@ function mountShell(client: AgentHostClient) {
         h(ShellConversation, {
           items: conversation.items.value,
           sessionId: conversation.state.sessionId,
-          agent: { id: "agent-1", name: "Analyst", description: "", icon: null, enabled: true },
+          agent: { id: "agent-1", name: "Analyst", description: "", icon: null, enabled: true, applicationId: "agents" },
           loading: conversation.loading.value,
           loadError: conversation.loadError.value,
           hasOlder: Boolean(conversation.olderCursor.value),
@@ -312,7 +312,7 @@ it("keeps task updates connected throughout a steer POST", async () => {
 it("projects server-reported queuedRuns on session open and clears when the task stream removes them", async () => {
   const { client, readHistory, emitTasks } = createClient();
   readHistory.mockResolvedValueOnce({
-    session: { id: sessionId, agentId: "agent-1", title: "Scheduled", createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(), latestRun: null },
+    session: { id: sessionId, agentId: "agent-1", applicationId: "agents", title: "Scheduled", createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(), latestRun: null },
     messages: [
       {
         id: firstInputId,

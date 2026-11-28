@@ -66,7 +66,7 @@ it("hides a delegated agent's model-directed question across live, history, and 
 
   const history = emptyConversation();
   applyHistoryPage(history, {
-    session: { id: sessionId, agentId: "regular", title: "Session", createdAt: new Date(0).toISOString(), updatedAt: new Date(1).toISOString(), latestRun: null },
+    session: { id: sessionId, agentId: "regular", applicationId: "agents", title: "Session", createdAt: new Date(0).toISOString(), updatedAt: new Date(1).toISOString(), latestRun: null },
     messages: [{ ...internalQuestion, runId, contextSeq: 1 }],
     runs: [],
     latestRun: null,

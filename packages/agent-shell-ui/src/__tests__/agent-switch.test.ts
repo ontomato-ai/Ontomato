@@ -25,7 +25,7 @@ const assistant = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const analyst = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const runId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const session: AgentHostSession = {
-  id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", agentId: assistant, title: "Earlier", origin: "user",
+  id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", agentId: assistant, applicationId: "agents", title: "Earlier", origin: "user",
   createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(), latestRun: null,
 };
 
@@ -68,14 +68,14 @@ function deferred<T>() {
 }
 
 function makeSession(id: string, agentId: string): AgentHostSession {
-  return { id, agentId, title: "", origin: "user", createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(), latestRun: null };
+  return { id, agentId, applicationId: "agents", title: "", origin: "user", createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(), latestRun: null };
 }
 
 function makeClient(overrides: Partial<AgentHostClient> = {}): AgentHostClient {
   return {
     listAgents: vi.fn().mockResolvedValue([
-      { id: assistant, name: "Assistant", description: "", icon: null, enabled: true },
-      { id: analyst, name: "Analyst", description: "", icon: null, enabled: true },
+      { id: assistant, name: "Assistant", description: "", icon: null, enabled: true, applicationId: "agents" },
+      { id: analyst, name: "Analyst", description: "", icon: null, enabled: true, applicationId: "agents" },
     ]),
     listSessions: vi.fn().mockResolvedValue({ sessions: [session], nextCursor: null }),
     readHistory: vi.fn().mockResolvedValue({

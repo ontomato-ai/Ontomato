@@ -19,8 +19,8 @@ import en from "../../../workbench-ui/src/locales/en";
  */
 
 const i18n = createI18n({ legacy: false, locale: "en", messages: { en } });
-const regular: AgentHostAgent = { id: "agent-regular", name: "Regular assistant", description: "", icon: null, enabled: true };
-const governor: AgentHostAgent = { id: "agent-governance", name: "Governance", description: "", icon: null, enabled: true };
+const regular: AgentHostAgent = { id: "agent-regular", name: "Regular assistant", description: "", icon: null, enabled: true, applicationId: "agents" };
+const governor: AgentHostAgent = { id: "agent-governance", name: "Governance", description: "", icon: null, enabled: true, applicationId: "agents" };
 
 const projection: ProductProjection = {
   id: "proj-composer",

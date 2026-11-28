@@ -34,7 +34,7 @@ const runView = (id: string, status: "running" | "stopped" = "running") => ({
 function history(run: string, seq: number, status: "running" | "stopped" = "running"): AgentHostSessionHistory {
   return {
     session: {
-      id: session, agentId: "55555555-5555-4555-8555-555555555555", title: "", createdAt: at, updatedAt: at,
+      id: session, agentId: "55555555-5555-4555-8555-555555555555", applicationId: "agents", title: "", createdAt: at, updatedAt: at,
       latestRun: { id: run, status, stopReason: runView(run, status).stopReason },
     },
     messages: [],

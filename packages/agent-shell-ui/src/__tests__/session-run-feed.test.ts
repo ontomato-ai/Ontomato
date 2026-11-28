@@ -17,7 +17,7 @@ const c = "33333333-3333-4333-8333-333333333333";
 const runId = "99999999-9999-4999-8999-999999999999";
 const runOf = (status: "running" | "stopped" = "running") => ({ id: runId, status, stopReason: null });
 const row = (id: string, latestRun: AgentHostSession["latestRun"] = null): AgentHostSession => ({
-  id, agentId: a, title: id, origin: "user", createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(), latestRun,
+  id, agentId: a, applicationId: "agents", title: id, origin: "user", createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(), latestRun,
 });
 
 /** A port whose reads resolve when the test says so, so a late snapshot can be applied deliberately. */

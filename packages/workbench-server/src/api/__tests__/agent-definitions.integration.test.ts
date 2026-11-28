@@ -446,8 +446,8 @@ describe("agent definitions on PostgreSQL", () => {
 
   it("filters reference candidates with the definition's read permission and visibility rule", async () => {
     const readable = randomUUID(), builder = randomUUID(), foreign = randomUUID();
-    await state.pool!.query(`INSERT INTO "${state.schema}".assistant_agents (id, domain_id, kind)
-      VALUES ($1,$2,'custom'), ($3,$2,'app-builder'), ($4,'foreign','custom')`,
+    await state.pool!.query(`INSERT INTO "${state.schema}".assistant_agents (id, domain_id, kind, application_id)
+      VALUES ($1,$2,'custom','agents'), ($3,$2,'app-builder','app-builder'), ($4,'foreign','custom','agents')`,
       [readable, owner.domainId, builder, foreign]);
     await state.pool!.query(`UPDATE "${state.schema}".assistant_agents SET owner_id=$2 WHERE id=$1`, [readable, owner.userId]);
     authorization.post.mockClear();

@@ -194,7 +194,7 @@ export async function saveAgentDefinitionSnapshot(
 
       let input: AssistantAgentUpdateInput;
       if ("submittedFields" in update) {
-        const { id: _id, sortOrder: _sortOrder, ...stored } = current;
+        const { id: _id, sortOrder: _sortOrder, applicationId: _applicationId, ...stored } = current;
         const values = applySubmittedFields(stored, update.values, update.submittedFields);
         if (!changed("skills")) delete values.skills;
         input = parseAgentDefinitionUpdateForm(values);

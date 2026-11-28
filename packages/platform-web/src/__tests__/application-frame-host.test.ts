@@ -340,7 +340,7 @@ async function mountPlatformShell(initialPath: string) {
       const framed = provideApplicationFrame();
       provide(pageCounterKey, {
         agents: async () => [],
-        pageAgents: async () => ({ agents: [{ id: "agent", name: "Agent", description: "", enabled: true, icon: null }] }),
+        pageAgents: async () => ({ agents: [{ id: "agent", name: "Agent", description: "", enabled: true, icon: null, applicationId: "agents" }] }),
         preferredAgentId: ref(null), ask: vi.fn(),
       });
       return () => h(PlatformLayout, {

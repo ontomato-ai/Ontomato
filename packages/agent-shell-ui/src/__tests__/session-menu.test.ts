@@ -9,7 +9,7 @@ it("offers rename and confirmed delete from the recent conversation menu", async
   const app = createApp({ render: () => h(ShellNavBody, {
     title: "Agent", workbench: { id: "agents", label: "Agent", features: [] },
     agents: [], agentId: null, sessionsState: "ready", hasMore: false, sessionId: null, featureId: null,
-    sessions: [{ id: "session", agentId: "agent", title: "Before", createdAt: "", updatedAt: "", latestRun: null }],
+    sessions: [{ id: "session", agentId: "agent", applicationId: "agents", title: "Before", createdAt: "", updatedAt: "", latestRun: null }],
     labels: { more: "More", renameSession: "Rename", deleteSession: "Delete", deleteConfirm: "Delete?", cancel: "Cancel" } as ShellLabels,
     onRenameSession: rename, onDeleteSession: remove,
   }) });

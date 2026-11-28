@@ -11,7 +11,7 @@ const served = "22222222-2222-4222-8222-222222222222";
 function port(agents: { id: string; enabled: boolean }[]): AgentHostClient {
   return {
     listAgents: async () =>
-      agents.map((agent) => ({ id: agent.id, name: agent.id, description: "", icon: null, enabled: agent.enabled })),
+      agents.map((agent) => ({ id: agent.id, name: agent.id, description: "", icon: null, enabled: agent.enabled, applicationId: "agents" })),
     listSessions: async () => ({ sessions: [], nextCursor: null }),
     deleteSession: vi.fn(),
   } as unknown as AgentHostClient;
@@ -38,7 +38,7 @@ describe("first agent read", () => {
     client.renameSession = vi.fn().mockResolvedValue(undefined);
     const selected = ref<string | null>(served);
     const state = useAgentNav({ client: () => client, agentId: () => remembered, setAgentId: () => {}, sessionId: () => selected.value, setSessionId: id => { selected.value = id; } });
-    state.sessions.value = [{ id: served, agentId: remembered, title: "Before", latestRun: null, createdAt: "", updatedAt: "" }];
+    state.sessions.value = [{ id: served, agentId: remembered, applicationId: "agents", title: "Before", latestRun: null, createdAt: "", updatedAt: "" }];
     await state.renameSession(served, "After");
     expect(client.renameSession).toHaveBeenCalledWith(served, "After");
     expect(state.sessions.value[0].title).toBe("After");
@@ -98,7 +98,7 @@ describe("first agent read", () => {
 describe("promoting a conversation", () => {
   const running = { id: "77777777-7777-4777-8777-777777777777", status: "running" as const, stopReason: null };
   const listed = (id: string, title: string, latestRun: AgentHostSession["latestRun"] = null): AgentHostSession => ({
-    id, agentId: remembered, title, origin: "user", createdAt: "", updatedAt: "", latestRun,
+    id, agentId: remembered, applicationId: "agents", title, origin: "user", createdAt: "", updatedAt: "", latestRun,
   });
 
   it("fills an empty title and moves the row it already has to the top with its run state", () => {

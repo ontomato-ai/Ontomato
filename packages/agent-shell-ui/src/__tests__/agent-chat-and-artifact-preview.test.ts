@@ -45,12 +45,13 @@ function makeClient(overrides: Partial<AgentHostClient> = {}): AgentHostClient {
     createSession: vi.fn(async () => ({
       id: "sess-1",
       agentId: "agent-a",
+      applicationId: "agents",
       title: "New chat",
       createdAt: "2026-11-28T00:00:00.000Z",
       updatedAt: "2026-11-28T00:00:00.000Z",
     })),
     readHistory: vi.fn(async (id: string) => ({
-      session: { id, agentId: "agent-a", title: "Session title", origin: "user" },
+      session: { id, agentId: "agent-a", applicationId: "agents", title: "Session title", origin: "user" },
       page: { messageSeq: 0, olderCursor: null },
       runs: [],
       messages: [],
@@ -348,6 +349,7 @@ describe("AgentChat Pack A enhancements", () => {
         session: {
           id,
           agentId: "agent-b",
+          applicationId: "agents",
           title: "Cross-agent analysis",
           origin: "user" as const,
           createdAt: "2026-11-28T00:00:00.000Z",
@@ -496,6 +498,7 @@ describe("AgentChat Pack A enhancements", () => {
         session: {
           id,
           agentId: "agent-a",
+          applicationId: "agents",
           title: "Commit chat",
           workspaceId: "ws-1",
           createdAt: "2026-11-28T00:00:00.000Z",

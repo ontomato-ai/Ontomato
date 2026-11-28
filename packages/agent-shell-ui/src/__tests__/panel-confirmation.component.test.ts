@@ -25,8 +25,8 @@ const questionId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const answerId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 const at = new Date(0).toISOString();
 
-const agent = { id: agentId, name: "Assistant", description: "", icon: null, enabled: true };
-const session = { id: sessionId, agentId, title: "Run the inspection", origin: "user" as const, createdAt: at, updatedAt: at, latestRun: { id: rootRunId, status: "stopped" as const, stopReason: "stop" as const } };
+const agent = { id: agentId, name: "Assistant", description: "", icon: null, enabled: true, applicationId: "agents" };
+const session = { id: sessionId, agentId, applicationId: "agents", title: "Run the inspection", origin: "user" as const, createdAt: at, updatedAt: at, latestRun: { id: rootRunId, status: "stopped" as const, stopReason: "stop" as const } };
 /** The question the operation coordinator sends: option 0 does not run the call and is the default, option 1 runs it. */
 const confirmation: AgentPendingQuestion = {
   requestId: questionId,

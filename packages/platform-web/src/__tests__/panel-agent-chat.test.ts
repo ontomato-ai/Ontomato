@@ -35,6 +35,7 @@ const REGULAR_AGENT: AgentHostAgent = {
   description: "General",
   icon: null,
   enabled: true,
+  applicationId: "agents",
   kind: "regular",
 };
 
@@ -44,6 +45,7 @@ const DEPT_AGENT: AgentHostAgent = {
   description: "Department Q&A",
   icon: null,
   enabled: true,
+  applicationId: "agents",
 };
 
 function makeClient(agents: AgentHostAgent[]): AgentHostClient {

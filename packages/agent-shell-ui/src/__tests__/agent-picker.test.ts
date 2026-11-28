@@ -15,7 +15,7 @@ it("keeps the agent picker mounted while the initial list arrives", async () => 
     const trigger = root.querySelector<HTMLButtonElement>(".switch-trigger")!;
     expect(trigger.disabled).toBe(true);
     expect(trigger.textContent).toContain("Select agent");
-    agents.value = [{ id: "agent", name: "Sales analyst", description: "", icon: null, enabled: true }];
+    agents.value = [{ id: "agent", name: "Sales analyst", description: "", icon: null, enabled: true, applicationId: "agents" }];
     await nextTick();
     expect(root.querySelector(".switch-trigger")).toBe(trigger);
     expect(trigger.disabled).toBe(false);
@@ -31,7 +31,7 @@ it("keeps the agent picker mounted while the initial list arrives", async () => 
  * bottom edge and show a single item. It opens downwards while there is room, and upwards when there is not.
  */
 async function openAt(bottom: number) {
-  const agents: AgentHostAgent[] = ["one", "two", "three"].map((id) => ({ id, name: id, description: "", icon: null, enabled: true }));
+  const agents: AgentHostAgent[] = ["one", "two", "three"].map((id) => ({ id, name: id, description: "", icon: null, enabled: true, applicationId: "agents" }));
   const root = document.createElement("div");
   document.body.append(root);
   const app = createApp({ render: () => h(AgentPicker, { variant: "pill", agents, agentId: "one", label: "Select agent" }) });
