@@ -11,6 +11,14 @@ const TSX_LOADER = join(ROOT, "packages/contracts/node_modules/tsx/dist/loader.m
 const PANEL_CHECK_URL = pathToFileURL(join(ROOT, "agent-skills/ontomato-app-builder/scripts/panel-check.mjs")).href;
 const CONTRACTS_CHECK_URL = pathToFileURL(join(ROOT, "packages/contracts/src/panel-check.ts")).href;
 
+// The author type-table fixture exposes the same schema as the metric owner's read.
+const metricShapeFixture = `
+  import { platformReadResultShapes } from ${JSON.stringify(new URL("../packages/contracts/src/platform-object-types.ts", import.meta.url).href)};
+  import { cachedZodToJsonSchema } from ${JSON.stringify(new URL("../packages/workbench-server/src/utils/zod-json-schema.ts", import.meta.url).href)};
+  const metric = platformReadResultShapes.get(checks.platformObjectTypes["platform:MetricView"].reads.result.result);
+  const resultSchemas = { [metric.id]: cachedZodToJsonSchema(metric.schema, { effectStrategy: "input" }) };
+`;
+
 function runCheck(kind, directory) {
   const script = kind === "builtin"
     ? `import * as checks from ${JSON.stringify(CONTRACTS_CHECK_URL)};
@@ -574,7 +582,9 @@ test("checkPanelWorkspace accepts official display components bound to metricOut
         { componentId: "ObjectForm", module: "@ontomato/sdk/base", exportName: "ObjectForm", role: "control", meaning: "Object form", data: { form: { results: ["panelFormDescription"], required: false, runtimeParams: ["values", "changedField"] } }, config: [{ name: "presentation", type: "string", description: "Form presentation", required: false }, { name: "cardColumns", type: "number", description: "Card columns", required: false }, { name: "groups", type: "array", description: "Field groups", required: false }], ports: { props: [], events: [], slots: [] } },
       ],
     };
+    ${metricShapeFixture}
     const typeTable = {
+      resultSchemas,
       objectTypes: {
         "platform:MetricView": { reads: checks.platformObjectTypes["platform:MetricView"].reads, operations: [] },
         "platform:Relationship": {
@@ -854,7 +864,9 @@ test("checkPanelWorkspace rejects config keys the SDK catalogue does not publish
   const runWorkspace = (components) => execFileSync(process.execPath, ["--import", TSX_LOADER, "--input-type=module", "-e", `
     import * as checks from ${JSON.stringify(CONTRACTS_CHECK_URL)};
     import { checkPanelWorkspace } from ${JSON.stringify(PANEL_CHECK_URL)};
+    ${metricShapeFixture}
     const typeTable = {
+      resultSchemas,
       objectTypes: {
         "platform:MetricView": { reads: checks.platformObjectTypes["platform:MetricView"].reads },
         "platform:BusinessKnowledge": { reads: checks.platformObjectTypes["platform:BusinessKnowledge"].reads },
