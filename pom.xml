@@ -195,6 +195,7 @@
                                 <include>**/EsWriteWhereTest.java</include>
 
                                 <include>**/ServiceLogContractTest.java</include>
+                                <include>**/AuditLogPanelContractTest.java</include>
                                 <include>**/ServiceLogJdbcTest.java</include>
                                 <include>**/OntologyRetrievalContractTest.java</include>
                                 <include>**/OntologyGenerationContractTest.java</include>

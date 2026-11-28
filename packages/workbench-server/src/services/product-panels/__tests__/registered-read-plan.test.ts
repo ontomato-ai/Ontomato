@@ -2254,10 +2254,8 @@ it("presents registered autotest list operations only for admitted rows, includi
 });
 
 it("presents registered audit and settings facts without extra owner requests", async () => {
-  const audit = {
-    id: "audit-1", bussiness: "BKNOWLEDGE", operation: "ADD", description: "Updated knowledge",
-    paramter: '{"source":"detail"}', userName: "Alice", operateTime: 0,
-  };
+  const audit = { primaryKey: "audit-1", label: "Updated knowledge", fields: { userName: "Alice" } };
+  const parameters = '{"source":"detail"}';
   const settings = {
     knowledgeMaxResult: 10, dslCookerTimeout: 90000, lang: "en", languages: ["en", "ja"],
     fields: {
@@ -2270,11 +2268,11 @@ it("presents registered audit and settings facts without extra owner requests", 
   const cases = [
     {
       typeId: AUDIT_LOG, method: "query", params: { page, business: "BKNOWLEDGE", operation: "ADD" },
-      result: "panelRecordQuery", response: { status: "ready", payload: { data: [audit], totalRows: 21, totalPages: 2, pageNum: 2 } },
+      result: "panelRecordQuery", response: { status: "ready", payload: { rows: [audit], total: 21 } },
     },
     {
-      typeId: AUDIT_LOG, method: "record", primaryKey: audit.id, params: {},
-      result: "panelRecord", response: { status: "ready", payload: audit },
+      typeId: AUDIT_LOG, method: "record", primaryKey: audit.primaryKey, params: {},
+      result: "panelRecord", response: { status: "ready", payload: { ...audit, fields: { ...audit.fields, parameters } } },
     },
     {
       typeId: AUDIT_LOG, method: "record", primaryKey: "missing", params: {},
@@ -2310,8 +2308,8 @@ it("presents registered audit and settings facts without extra owner requests", 
   const replies = await runPreparedDataReads(credentials, prepared);
   const generalRecord = { primaryKey: "general", fields: { dslCookerTimeoutSeconds: "90", lang: "English" } };
   expect(replies).toMatchObject([
-    { status: "ready", value: { rows: [{ primaryKey: audit.id, fields: { userName: "Alice" } }], total: 21 } },
-    { status: "ready", value: { primaryKey: audit.id, fields: { parameters: audit.paramter } } },
+    { status: "ready", value: { rows: [{ primaryKey: audit.primaryKey, fields: { userName: "Alice" } }], total: 21 } },
+    { status: "ready", value: { primaryKey: audit.primaryKey, fields: { parameters } } },
     { status: "error", code: "NOT_FOUND", message: "Audit log not found" },
     { status: "ready", value: [generalRecord] },
     { status: "ready", value: generalRecord },
