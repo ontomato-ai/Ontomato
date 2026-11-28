@@ -1,5 +1,5 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { defineComponent, h } from "vue";
+import { defineComponent, h, ref } from "vue";
 import { createI18n } from "vue-i18n";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -23,6 +23,8 @@ import ConversationEntry from "../../../apps-sdk/src/base/ConversationEntry.vue"
 import AgentArtifactPreview from "../../../apps-sdk/src/chat/AgentArtifactPreview.vue";
 import AgentChat from "../../../apps-sdk/src/chat/AgentChat.vue";
 import { panelContextKey, projectionKey, type PanelContext } from "../../../apps-sdk/src/panel/context";
+import type { DirectPanelMount } from "../../../apps-sdk/src/panel/direct-mount";
+import { panelModuleFor } from "../../../apps-sdk/src/panel/direct-run";
 import { panelMemberKey, type PanelMemberContext } from "../../../apps-sdk/src/panel/member";
 
 const i18n = createI18n({ legacy: false, locale: "en", messages: { en } });
@@ -245,6 +247,54 @@ function mountProjectionChat(options: {
 }
 
 describe("AgentChat projection member", () => {
+  it("lets a direct panel request an artifact action through its projection ref in the current session", async () => {
+    const client = makeClient([REGULAR_AGENT]);
+    const projection = makeProjection({ kind: "id", id: REGULAR_AGENT.id });
+    const sessionId = ref("sess-original");
+    type ChatApi = Pick<InstanceType<typeof AgentChat>, "session" | "busy" | "requestArtifactAction">;
+    const chat = ref<{ component: ChatApi | null } | null>(null);
+    const element = document.createElement("div");
+    let directMount!: DirectPanelMount;
+    const unexpected = () => { throw new Error("This panel only uses the chat host"); };
+    const sdk = panelModuleFor({
+      element,
+      template: '<projection slot="chat" ref="chat" :values="{ sessionId }"></projection>',
+      manifest: { state: {}, members: { chat: { target: { projectionId: projection.id } } } },
+      run: {
+        pageKey: "report", url: () => "/report", label: () => "Report", initial: {},
+        state: () => {}, context: () => {}, operations: () => {}, dirty: () => {},
+        failed: (reason) => { throw reason; },
+      },
+      install(app) {
+        app.use(i18n);
+        app.provide(panelChatHostKey, { client: () => client });
+      },
+      mounted: (mount) => { directMount = mount; },
+      readProjection: async () => ({ projection }),
+      requests: { request: unexpected },
+      read: unexpected,
+      confirmOperation: unexpected,
+      expandPageComposer: unexpected,
+      navigate: unexpected,
+      nested: unexpected,
+      use: null, messages: {}, locale: ref("en"), defaultLocale: "en",
+    });
+
+    await sdk.mountPanel({ setup: () => ({ chat, sessionId }) });
+    try {
+      await vi.waitFor(() => expect(chat.value?.component?.session?.id).toBe("sess-original"));
+      sessionId.value = "sess-created-1";
+      await vi.waitFor(() => expect(chat.value?.component?.session?.id).toBe("sess-created-1"));
+      expect(chat.value!.component!.busy).toBe(false);
+
+      const message = "Generate PPT from outputs/report.md";
+      await chat.value!.component!.requestArtifactAction(message);
+      expect(client.send).toHaveBeenCalledWith("sess-created-1", { message });
+    } finally {
+      directMount.dispose();
+    }
+  });
+
   it("resolves a declared agent ID through the platform client, syncs sessionId, claims composer, and resets on New chat", async () => {
     const release = vi.fn();
     const claimComposer = vi.fn(() => release);
