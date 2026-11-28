@@ -37,18 +37,11 @@ const workbenchRequest: AgentHostClientOptions["request"] = (path, init) =>
  */
 export function createAssistantClient(
   request: AgentHostClientOptions["request"] = workbenchRequest,
-  { applicationId, workspaceIdForAgent }: Pick<AgentHostClientOptions, "workspaceIdForAgent"> & { applicationId?: string } = {},
+  { applicationId, workspaceIdForAgent }: Pick<AgentHostClientOptions, "workspaceIdForAgent" | "applicationId"> = {},
 ) {
   return createAgentHostClient({
-    request: (path, init) => {
-      if (applicationId && (path === "/agents" || path.startsWith("/agents?"))) {
-        const [pathname, search] = path.split("?");
-        const query = new URLSearchParams(search);
-        query.set("applicationId", applicationId);
-        return request(`${PREFIX}${pathname}?${query}`, init);
-      }
-      return request(`${PREFIX}${path}`, init);
-    },
+    request: (path, init) => request(`${PREFIX}${path}`, init),
+    applicationId,
     workspaceIdForAgent,
     tasks: true,
   });

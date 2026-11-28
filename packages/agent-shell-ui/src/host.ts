@@ -162,6 +162,8 @@ export interface AgentHostClientOptions {
   workspace?: AgentHostWorkspaceScope;
   /** The host may select a workspace for the next conversation without scoping its history list. */
   workspaceIdForAgent?(agentId: string): string | undefined;
+  /** The host application whose own agents join the agents platform's in the plain list. */
+  applicationId?: string;
   /** The host serves the task routes under each conversation (`/sessions/:id/tasks...`). */
   tasks?: boolean;
 }
@@ -288,7 +290,8 @@ export function createAgentHostClient(options: AgentHostClientOptions): AgentHos
     ...(options.tasks ? { tasks } : {}),
     sessionRuns,
     async listAgents() {
-      const agents = (await json<AgentHostAgentList>("/agents")).agents;
+      const path = options.applicationId ? `/agents?${query({ applicationId: options.applicationId })}` : "/agents";
+      const agents = (await json<AgentHostAgentList>(path)).agents;
       return options.agents ? options.agents(agents) : agents;
     },
     async listPageAgents(page) {
