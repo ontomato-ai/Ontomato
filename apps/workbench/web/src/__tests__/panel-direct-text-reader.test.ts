@@ -7,18 +7,22 @@ import { definePanel } from "@ontomato/contracts/panel-manifest";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
-import { SKILL } from "@ontomato/contracts/platform-object-types";
+import { APPLICATION, SKILL } from "@ontomato/contracts/platform-object-types";
 
 vi.mock("@ontomato/contracts/panel-projection", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@ontomato/contracts/panel-projection")>();
   return {
     ...actual,
     directReadDeclaration(projection: Parameters<typeof actual.directReadDeclaration>[0], data: Parameters<typeof actual.directReadDeclaration>[1]) {
-      if (data.read === "sources")
-        return { source: "object", parameterMode: "fixed", params: {}, result: "panelRecordList" } as const;
-      if (data.read === "sourcePage")
-        return { source: "object", parameterMode: "fixed", params: { source: "keyword", cursor: "cursor" }, requiredParams: ["source"], result: "panelRecordQuery" } as const;
-      return actual.directReadDeclaration(projection, data);
+      const declaration = actual.directReadDeclaration(projection, data);
+      if (data.read === "sourceCommits" && declaration?.parameterMode === "fixed") {
+        return {
+          ...declaration,
+          params: { source: "keyword", ...declaration.params },
+          requiredParams: ["source", ...declaration.requiredParams ?? []],
+        } as const;
+      }
+      return declaration;
     },
   };
 });
@@ -29,9 +33,9 @@ import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text
 import { noOperations } from "./panel-frame";
 
 /*
- * An object's text read only in a panel the platform runs (the line's main control, 2026-11-21): a governance record's
- * sources read page by page through the owner's reads — chips from `sources`, the chosen source's text from `page`, the
- * next page by its cursor — and a skill file's whole text from `record`, its line breaks kept. Every read goes through
+ * An object's text read only in a panel the platform runs (the line's main control, 2026-11-21): its sources read page by page
+ * through the owner's reads — chips from `sources`, the chosen source's text from `page`, the next page by its cursor —
+ * and a skill file's whole text from `record`, its line breaks kept. Every read goes through
  * the platform's one read entry; the chosen source and the cursor are the reader's own run-time values.
  *
  * What this rules out: a reader that reads through the old frame's resource modules (it had none here, and drew
@@ -40,7 +44,7 @@ import { noOperations } from "./panel-frame";
 
 const base = { domainId: "d", ownerId: "o", revision: 1, createdAt: "", updatedAt: "", editable: false, visibility: "domain" as const, description: "" };
 const recordOf = (input: string) => ({ object: { input } });
-const documentRef = { className: "Document", primaryKey: "doc-1" };
+const applicationRef = { className: APPLICATION, primaryKey: "app-1" };
 
 function mount(projection: DirectProjection, inputs: Record<string, RuntimeJsonValue>, answer: (request: PanelMemberReadRequest) => ProductPanelReadResponse) {
   const reads: PanelMemberReadRequest[] = [];
@@ -69,13 +73,13 @@ afterEach(() => {
 it("reads a record's sources page by page through the owner's reads", async () => {
   const projection: DirectProjection = {
     ...base, id: "sources", name: "Sources", componentId: "@ontomato/sdk:ObjectTextReader",
-    inputs: { record: { kind: "object", objectType: "Document" } }, outputs: {}, config: {},
+    inputs: { record: { kind: "object", objectType: APPLICATION } }, outputs: {}, config: {},
     data: {
-      sources: { source: recordOf("record"), read: "sources", params: {} },
-      page: { source: recordOf("record"), read: "sourcePage", params: {} },
+      sources: { source: recordOf("record"), read: "sourceFiles", params: {} },
+      page: { source: recordOf("record"), read: "sourceCommits", params: {} },
     },
   };
-  const { element, reads } = mount(projection, { record: documentRef }, (request) => {
+  const { element, reads } = mount(projection, { record: applicationRef }, (request) => {
     if (request.dataName === "sources")
       return { status: "ready", value: [{ primaryKey: "s-1", label: "Policy memo", fields: { kind: "Document", target: "memo", excerpt: "…" } }] as never };
     const cursor = request.runtimeParams?.cursor;
@@ -91,7 +95,7 @@ it("reads a record's sources page by page through the owner's reads", async () =
   });
   chip.click();
   await vi.waitFor(() => expect(element.querySelector(".fui-segmented-reader-segment")?.textContent).toBe("First part."));
-  expect(reads().at(-1)).toMatchObject({ dataName: "page", inputs: { record: documentRef }, runtimeParams: { source: "s-1" } });
+  expect(reads().at(-1)).toMatchObject({ dataName: "page", inputs: { record: applicationRef }, runtimeParams: { source: "s-1" } });
 
   element.querySelector<HTMLButtonElement>(".fui-segmented-reader-more")!.click();
   await vi.waitFor(() => expect(element.querySelector(".fui-segmented-reader-segment")?.textContent).toBe("Second part."));
@@ -255,15 +259,15 @@ it("renders unified diffs with file summary, per-file cards, line numbers, binar
 it("opens the source the page writes, in the reader its anchor names, and reads its first page", async () => {
   const reader = (id: string, anchor: string): DirectProjection => ({
     ...base, id, name: id, componentId: "@ontomato/sdk:ObjectTextReader",
-    inputs: { record: { kind: "object", objectType: "Document" } },
+    inputs: { record: { kind: "object", objectType: APPLICATION } },
     outputs: { activeSourceId: { kind: "scalar", type: "string" }, activeAnchor: { kind: "scalar", type: "string" } }, config: { anchor },
     data: {
-      sources: { source: recordOf("record"), read: "sources", params: {} },
-      page: { source: recordOf("record"), read: "sourcePage", params: {} },
+      sources: { source: recordOf("record"), read: "sourceFiles", params: {} },
+      page: { source: recordOf("record"), read: "sourceCommits", params: {} },
     },
   });
   const projections: Record<string, DirectProjection> = { "issue-sources": reader("issue-sources", "issue"), "all-sources": reader("all-sources", "all") };
-  const shared = { record: { literal: documentRef } };
+  const shared = { record: { literal: applicationRef } };
   const opened = { activeSourceId: { state: "openSource" }, activeAnchor: { state: "openReader" } };
   const reads: PanelMemberReadRequest[] = [];
   const instance = createDirectPanelInstance(definePanel({

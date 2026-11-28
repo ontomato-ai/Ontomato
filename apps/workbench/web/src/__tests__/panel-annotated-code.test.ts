@@ -8,22 +8,7 @@ import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values"
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
-
-vi.mock("@ontomato/contracts/panel-projection", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@ontomato/contracts/panel-projection")>();
-  return {
-    ...actual,
-    directReadDeclaration(
-      projection: Parameters<typeof actual.directReadDeclaration>[0],
-      data: Parameters<typeof actual.directReadDeclaration>[1],
-    ) {
-      if (data.read === "annotatedContent") {
-        return { source: "object", parameterMode: "fixed", params: {}, result: "platform:Action/AnnotatedCode" } as const;
-      }
-      return actual.directReadDeclaration(projection, data);
-    },
-  };
-});
+import { ACTION } from "@ontomato/contracts/platform-object-types";
 
 import { createDirectPanelInstance, type PanelMemberReadRequest } from "../../../../../packages/apps-sdk/src/panel/direct";
 import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.vue";
@@ -41,7 +26,7 @@ const base = {
   description: "",
 };
 
-const sampleRef = { className: "Script", primaryKey: "script-1" };
+const sampleRef = { className: ACTION, primaryKey: "action-1" };
 
 const samplePayload: AnnotatedCode = {
   code: [
@@ -149,14 +134,14 @@ function mountAnnotatedCode(options: MountOptions) {
     name: "Annotated code",
     componentId: "@ontomato/sdk:AnnotatedCode",
     inputs: {
-      target: { kind: "object", objectType: "Script" },
+      target: { kind: "object", objectType: ACTION },
       ...(options.memberInputs?.currentCode ? { currentCode: { kind: "scalar", type: "string" } } : {}),
       ...(options.memberInputs?.activeSegmentId ? { activeSegmentId: { kind: "scalar", type: "string" } } : {}),
     },
     outputs: options.memberOutputs?.activeSegmentId ? { activeSegmentId: { kind: "scalar", type: "string" } } : {},
     config: options.config ?? {},
     data: {
-      content: { source: { object: { input: "target" } }, read: "annotatedContent", params: {} },
+      content: { source: { object: { input: "target" } }, read: "annotatedExplanation", params: {} },
     },
   };
 
@@ -270,7 +255,7 @@ describe("AnnotatedCode", () => {
 
     // Awaiting state when the required target object is not selected yet.
     const awaiting = mountAnnotatedCode({
-      state: { targetObj: { type: { kind: "object", objectType: "Script" } } },
+      state: { targetObj: { type: { kind: "object", objectType: ACTION } } },
       memberInputs: { target: { state: "targetObj" } },
       answer: () => ({ status: "ready", value: samplePayload as never }),
     });
