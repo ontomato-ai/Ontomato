@@ -2,14 +2,18 @@ import { z } from "zod";
 import { runtimeJsonObjectSchema, runtimeJsonValueSchema, runtimeKeySchema } from "./agent-runtime-values";
 import { panelDownloadReceiptSchema } from "./panel-download";
 import { panelUploadDeclarationSchema } from "./panel-upload";
-import { panelFormTargetSchema, panelObjectIdentitySchema, panelObjectRefSchema, panelOperationCallSchema, panelOperationIdSchema, panelOperationUnavailableSchema } from "./panel-manifest";
 import {
-  panelFieldToneSchema, panelFormDescriptionSchema, panelFormValuesSchema, panelGroupCountsSchema, panelOperationTargetTypesSchema,
-  panelOptionListSchema, panelRecordListSchema, panelRecordQuerySchema, panelRecordSchema,
-  type PanelOperationTargetTypes,
-} from "./panel-projection";
-export { panelOperationTargetTypesSchema, type PanelOperationTargetTypes };
+  panelFormTargetSchema, panelObjectIdentitySchema, panelOperationCallSchema, panelOperationIdSchema,
+  panelOperationUnavailableSchema,
+} from "./panel-member-values";
+import { panelObjectRefSchema } from "./panel-object-ref";
+import {
+  panelFieldToneSchema, panelFormDescriptionSchema, panelFormValuesSchema, panelGroupCountsSchema,
+  panelOperationTargetTypesSchema, panelOptionListSchema, panelRecordListSchema, panelRecordQuerySchema,
+  panelRecordSchema, type PanelOperationTargetTypes,
+} from "./panel-read-values";
 import { panelReadResultReferenceSchema } from "./panel-read-results";
+export { panelOperationTargetTypesSchema, type PanelOperationTargetTypes };
 
 const inputTarget = z.object({ source: z.literal("input"), input: runtimeKeySchema }).strict();
 const draftTarget = z.object({ source: z.literal("draft") }).strict();
@@ -124,11 +128,21 @@ export const sdkGenericPanelReadResultShapes = {
     meaning: "A page of owner-supplied selectable options with values, labels, unavailable reasons, optional total and diagnostics.",
   },
 } as const;
+export type SdkGenericPanelReadResultId = keyof typeof sdkGenericPanelReadResultShapes;
+export const sdkGenericPanelReadResultIds = Object.keys(sdkGenericPanelReadResultShapes) as readonly SdkGenericPanelReadResultId[];
+
+export function isSdkGenericPanelReadResult(value: string): value is SdkGenericPanelReadResultId {
+  return Object.hasOwn(sdkGenericPanelReadResultShapes, value);
+}
+
 export const panelReadResultSchemas = Object.fromEntries(Object.entries(sdkGenericPanelReadResultShapes).map(([id, shape]) => [id, shape.schema])) as {
   readonly [Id in keyof typeof sdkGenericPanelReadResultShapes]: typeof sdkGenericPanelReadResultShapes[Id]["schema"]
 };
 
-export const panelReadResultIdSchema = panelReadResultReferenceSchema;
+export const panelReadResultIdSchema = panelReadResultReferenceSchema.refine(
+  ref => isSdkGenericPanelReadResult(ref) || ref.includes("/"),
+  "Expected a generic SDK result or an owner-qualified result reference",
+);
 
 /** A read-only trial takes the current form values plus the execution parameter values. */
 export const panelReadOperationInputSchema = z.object({

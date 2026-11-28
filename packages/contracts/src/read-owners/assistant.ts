@@ -1,0 +1,90 @@
+import { agentObjectAccessSchema } from "../object-policy-access";
+import { sdkGenericPanelReadResultShapes as sdkResults } from "../panel-operations";
+import {
+  AGENT_DEFINITION, AGENT_SESSION, DELETE_AGENT, DELETE_AGENT_SESSION, RENAME_AGENT_SESSION,
+} from "../platform-object-identifiers";
+import {
+  catalogueRecord, countRead, definitionFormParams, describeType, type OwnerObjectDeclaration,
+} from "../platform-read-declarations";
+
+const agentSessionOutputs = {
+  openPath: { kind: "scalar", type: "string" },
+  favorited: { kind: "scalar", type: "boolean" },
+} as const;
+
+const agentAuthorizationObjectAccessShape = {
+  id: "platform:AgentAuthorization/ObjectAccess", schema: agentObjectAccessSchema, replaces: ["agentObjectAccess"],
+  meaning: "The agent authorization owner's access facts: whether the object is shared and each policy grant with its level.",
+} as const;
+
+export const agentDefinitionTypes: Readonly<Record<string, OwnerObjectDeclaration>> = {
+  [AGENT_DEFINITION]: {
+    ...describeType("agentDefinition", "product"),
+    reads: {
+      count: countRead,
+      list: {
+        source: "type", parameterMode: "fixed",
+        params: { applicationId: "keyword" }, result: sdkResults.panelRecordList,
+        outputs: { applicationId: { kind: "scalar", type: "string" } },
+      },
+      available: {
+        source: "type", parameterMode: "fixed",
+        params: { search: "keyword", favoritesOnly: "favoritesOnly" },
+        result: sdkResults.panelRecordList,
+        outputs: {
+          openPath: { kind: "scalar", type: "string" },
+          applicationId: { kind: "scalar", type: "string" },
+        },
+      },
+      record: {
+        ...catalogueRecord, result: sdkResults.panelRecord,
+        outputs: {
+          category: { kind: "scalar", type: "string" },
+          canEdit: { kind: "scalar", type: "boolean" },
+          canGrant: { kind: "scalar", type: "boolean" },
+          domainShared: { kind: "scalar", type: "boolean" },
+          applicationId: { kind: "scalar", type: "string" },
+        },
+      },
+      grants: { ...catalogueRecord, result: agentAuthorizationObjectAccessShape },
+      grantRows: { ...catalogueRecord, result: sdkResults.panelRecordList },
+      form: { source: "object", parameterMode: "fixed", params: definitionFormParams, result: sdkResults.panelFormDescription },
+      createForm: { source: "type", parameterMode: "fixed", params: definitionFormParams, result: sdkResults.panelFormDescription },
+    },
+    operations: [`${AGENT_DEFINITION}.save`, DELETE_AGENT, "agents.grant", "agents.revoke", "agents.share"],
+  },
+};
+
+export const agentSessionTypes: Readonly<Record<string, OwnerObjectDeclaration>> = {
+  [AGENT_SESSION]: {
+    ...describeType("agentSession"),
+    reads: {
+      tasks: {
+        source: "type",
+        parameterMode: "fixed",
+        params: {
+          search: "keyword", limit: "size", cursor: "cursor", agentId: "agentId",
+          agentIds: "agentIds", agentKinds: "agentKinds", origins: "sessionOrigins", workspaceId: "sessionWorkspace",
+        },
+        result: sdkResults.panelRecordQuery,
+        rowType: AGENT_SESSION,
+        outputs: agentSessionOutputs,
+      },
+      list: {
+        source: "type",
+        parameterMode: "fixed",
+        params: { search: "keyword", limit: "size", agentKind: "agentKind", agentId: "agentId" },
+        result: sdkResults.panelRecordList,
+        outputs: agentSessionOutputs,
+      },
+      record: {
+        source: "object",
+        parameterMode: "fixed",
+        params: {},
+        result: sdkResults.panelRecord,
+        outputs: agentSessionOutputs,
+      },
+    },
+    operations: [RENAME_AGENT_SESSION, DELETE_AGENT_SESSION],
+  },
+};

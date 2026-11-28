@@ -6,9 +6,8 @@ import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values"
 import type { PanelManifest, PanelMemberPath } from "@ontomato/contracts/panel-manifest";
 import { OBJECT_TYPE, PRODUCT_PANEL, PRODUCT_PROJECTION } from "@ontomato/contracts/platform-object-types";
 import type { AppMenuGroup, DirectPanelRun } from "@ontomato/platform-shell";
-import { panelOperationAffectedSchema, panelReadResultSchemas, type PanelCompletedOperation } from "@ontomato/contracts/panel-operations";
-import { isSdkGenericPanelReadResult } from "@ontomato/contracts/panel-read-results";
-import { authoredReadParameterSource, directObjectSourceType, directReadDeclaration, readParameterUsesStateField, type DirectProjectionData } from "@ontomato/contracts/panel-projection";
+import { panelOperationAffectedSchema, type PanelCompletedOperation } from "@ontomato/contracts/panel-operations";
+import { authoredReadParameterSource, directObjectSourceType, directReadDeclaration, directOwnerRead, readParameterUsesStateField, type DirectProjectionData } from "@ontomato/contracts/panel-projection";
 import type { ApplicationEntryMenu, CurrentApplicationEntry, DirectProjection } from "@ontomato/contracts/product-panels";
 import type { PanelCurrentUser, PanelDataState, ProductPanelNestedReadRequest, ProductPanelReadRequest, ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import { isDomainComponentId } from "@ontomato/contracts/product-record-id";
@@ -390,12 +389,12 @@ export async function readMemberDatum(
   // A read the platform answered with a failure (unavailable, refused before the owner) is this datum's failure, with the
   // platform's reason; one it never answered (the request reached nothing) is unreachable. The member shows either where
   // its data would be.
-  const declaration = directReadDeclaration(projection, data);
+  const owner = directOwnerRead(projection, data);
   const request: PanelMemberReadRequest = {
     memberPath, dataName: name, inputs: authored,
     ...(Object.keys(runtime).length ? { runtimeParams: runtime } : {}),
   };
-  const pending = declaration?.result === "platform:MetricView/Output" ? read(request, true) : read(request);
+  const pending = owner?.independent ? read(request, true) : read(request);
   const result: MemberDataState = await pending.catch((reason: unknown) => {
     const code = reason && typeof reason === "object" && typeof (reason as { code?: unknown }).code === "string"
       ? (reason as { code: string }).code
@@ -412,10 +411,8 @@ export async function readMemberDatum(
   });
   if (result.status !== "ready") return result;
   // The host's answer is checked against the result the owner registered for this read.
-  if (!declaration) throw new Error(`No owner registers the read '${data.read}' that datum '${name}' names`);
-  const value = isSdkGenericPanelReadResult(declaration.result)
-    ? panelReadResultSchemas[declaration.result as keyof typeof panelReadResultSchemas].parse(result.value) as RuntimeJsonValue
-    : result.value;
+  if (!owner) throw new Error(`No owner registers the read '${data.read}' that datum '${name}' names`);
+  const value = owner.result.schema.parse(result.value) as RuntimeJsonValue;
   return {
     status: "ready",
     value,
@@ -525,8 +522,7 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
   const shown = new Set<{
     data: DirectProjectionData;
     inputs: () => MemberInputs;
-    isMetricOutput: boolean;
-    sourceObjectTypes: () => readonly string[] | undefined;
+    rereadsFor(changedTypes: ReadonlySet<string>): boolean;
     reread(): Promise<void>;
     pauseReread(): void;
     resumeReread(): void;
@@ -869,9 +865,8 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
           const loadedTargetKey = shallowRef<string | null>(null);
           let sequence = 0;
           const entryData = projection.data[name]!;
-          const declaration = directReadDeclaration(projection, entryData);
+          const declaration = directOwnerRead(projection, entryData);
           const declaredReadOutputs = !scoped && declaration?.outputs ? Object.entries(declaration.outputs) : [];
-          const isMetricOutput = declaration?.result === "platform:MetricView/Output";
           const isObjectDatum = "object" in entryData.source;
           const requiredParams = declaration?.parameterMode === "fixed" ? declaration.requiredParams ?? [] : [];
           const hasTarget = isObjectDatum || requiredParams.length > 0;
@@ -884,13 +879,13 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
           };
           let lastTargetKey: string | null = null;
           let lastReady: MemberReadyData | undefined;
-          let metricSourceObjectTypes: readonly string[] | undefined;
+          // The ready answer supplies both reasons to reread: elapsed time and a change to its source types.
+          const refresh: { afterMs?: number; sourceTypes?: readonly string[] } = {};
           const snapshotReady = (ready: Extract<MemberDataState, { status: "ready" }>): MemberReadyData =>
             ready.rowOperations !== undefined
               ? { status: "ready", value: ready.value, rowOperations: ready.rowOperations }
               : { status: "ready", value: ready.value };
           let rereadTimer: ReturnType<typeof setTimeout> | null = null;
-          let pendingRereadAfterMs: number | undefined;
           let datumDisposed = false;
           const isDocumentVisible = () => (typeof document === "undefined" ? true : documentVisible());
           const clearRereadTimer = () => {
@@ -935,30 +930,25 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
             // An answer for an earlier read (an earlier selection) is dropped once a later read was asked for.
             return answer(name, inputs(), ownForDatum(), ignoreImplicitParams).then((result) => {
               if (datumDisposed || reading !== sequence) return;
-              if (isMetricOutput && result.status === "ready" && result.value && typeof result.value === "object" && !Array.isArray(result.value)) {
-                const rawTypes = (result.value as { sourceObjectTypes?: unknown }).sourceObjectTypes;
-                if (Array.isArray(rawTypes) && rawTypes.every((item): item is string => typeof item === "string")) {
-                  metricSourceObjectTypes = rawTypes;
-                }
-              }
               loadedTargetKey.value = nextTargetKey;
               if (result.status === "ready") {
                 lastReady = snapshotReady(result);
                 state.value = result;
+                refresh.sourceTypes = declaration?.rereadOnObjectTypes?.(result.value);
                 if (result.rereadAfterMs !== undefined) {
-                  pendingRereadAfterMs = result.rereadAfterMs;
+                  refresh.afterMs = result.rereadAfterMs;
                   scheduleReread(result.rereadAfterMs);
                 } else {
-                  pendingRereadAfterMs = undefined;
+                  refresh.afterMs = undefined;
                   clearRereadTimer();
                 }
               } else if (result.status === "error") {
-                pendingRereadAfterMs = undefined;
+                refresh.afterMs = undefined;
                 clearRereadTimer();
                 // A failure is read again on request, and keeps the same target's last ready answer beside the reason.
                 state.value = withMemberReadRetry(result, lastReady, () => { void reread(); });
               } else {
-                pendingRereadAfterMs = undefined;
+                refresh.afterMs = undefined;
                 clearRereadTimer();
                 // Losing permission (`forbidden`), `empty`, or `awaiting` clears any previous answer immediately.
                 lastReady = undefined;
@@ -970,20 +960,22 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
             clearRereadTimer();
           };
           const resumeReread = () => {
-            if (datumDisposed || !active || pendingRereadAfterMs === undefined || !isDocumentVisible()) return;
+            if (datumDisposed || !active || refresh.afterMs === undefined || !isDocumentVisible()) return;
             reread();
           };
           const stopVisibility = typeof document !== "undefined"
             ? onDocumentVisibility((visible) => {
                 if (!visible) clearRereadTimer();
-                else if (active && pendingRereadAfterMs !== undefined && !datumDisposed) reread();
+                else if (active && refresh.afterMs !== undefined && !datumDisposed) reread();
               })
             : undefined;
           const entry = {
             data: entryData,
             inputs,
-            isMetricOutput,
-            sourceObjectTypes: () => metricSourceObjectTypes,
+            rereadsFor(changedTypes: ReadonlySet<string>) {
+              return !!declaration?.rereadOnObjectTypes && changedTypes.size > 0
+                && (refresh.sourceTypes === undefined || refresh.sourceTypes.some(type => changedTypes.has(type)));
+            },
             reread,
             pauseReread,
             resumeReread,
@@ -997,7 +989,7 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
           namedReaders.add(reread);
           watch(() => memberReadKey(projection, entry.data, placement, inputs(), ownForDatum(), ignoreImplicitParams), () => {
             clearRereadTimer();
-            if (!active) pendingRereadAfterMs = undefined;
+            if (!active) refresh.afterMs = undefined;
             reread();
           }, { immediate: true });
           const effectiveState = computed<MemberDataState>(() => {
@@ -1036,7 +1028,7 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
           }
           onScopeDispose(() => {
             datumDisposed = true;
-            pendingRereadAfterMs = undefined;
+            refresh.afterMs = undefined;
             clearRereadTimer();
             stopVisibility?.();
             shown.delete(entry);
@@ -1083,17 +1075,14 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
         ...affected.objects.map((changed) => changed.objectType),
         ...(affected.removed?.map((removed) => removed.objectType) ?? []),
       ]);
-      for (const { data, inputs, isMetricOutput, sourceObjectTypes, reread } of shown) {
+      for (const { data, inputs, rereadsFor, reread } of shown) {
         const object = stateObject(sourceObject(data, inputs()));
         if (object && affected.objects.some((changed) => changed.objectType === object.className && changed.primaryKey === object.primaryKey)) {
           reread();
         } else if ("type" in data.source && affected.objectTypes.includes(data.source.type.id)) {
           reread();
-        } else if (isMetricOutput && affectedTypes.size > 0) {
-          const dependencies = sourceObjectTypes();
-          if (dependencies === undefined || dependencies.some((type) => affectedTypes.has(type))) {
-            reread();
-          }
+        } else if (rereadsFor(affectedTypes)) {
+          reread();
         }
       }
       if (affectedTypes.size > 0) {

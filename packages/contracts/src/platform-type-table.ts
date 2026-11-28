@@ -17,6 +17,7 @@ function typeReadDeclarationSchema<ResultId extends string>(result: z.ZodType<Re
   const readDeclaration = {
     source: z.enum(["type", "object"]),
     result,
+    meaning: z.string().min(1).optional(),
     rowType: runtimeKeySchema.optional(),
     outputs: z.record(runtimeKeySchema, panelReadOutputTypeSchema).optional(),
   };

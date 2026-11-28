@@ -1,6 +1,6 @@
 import type { PanelMember } from "@ontomato/contracts/panel-manifest";
 import { formatOperationTargetTypes, projectionOperationTargetMatches } from "@ontomato/contracts/panel-projection";
-import { customerOntologyReads, customerRelationReads, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
+import { customerOntologyReads, customerRelationReads, platformObjectTypes, platformReadResultShapes } from "@ontomato/contracts/platform-object-types";
 import { platformTypeTableResponseSchema, type PlatformTypeTableOperation } from "@ontomato/contracts/platform-type-table";
 import { retiredProductReadResultGuidance, type ProductProjectionInput } from "@ontomato/contracts/product-panels";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
@@ -9,7 +9,6 @@ import { createOntologyModelReadAdapter } from "../ontology-model/model-reads";
 import { HttpError } from "../../utils/errors";
 import { cachedZodToJsonSchema } from "../../utils/zod-json-schema";
 import type { ProductOwner } from "../product-governance/service-authentication";
-import { panelReadResultShapeById } from "./read-result-shape-catalogue";
 import { registeredPanelOperation } from "./server-operations";
 import { allowsOperationDraft, boundProjectionOperations } from "./operation-bindings";
 
@@ -60,13 +59,13 @@ export async function readPanelTypeTable(owner: ProductOwner, viewer: AssistantC
   }
   const resultShapes = new Map<string, import("@ontomato/contracts/panel-read-results").PanelReadResultShape>();
   for (const read of Object.values(customerRelationReads)) {
-    const shape = panelReadResultShapeById(read.result);
+    const shape = platformReadResultShapes.get(read.result);
     if (shape) resultShapes.set(shape.id, shape);
   }
   for (const [typeId, entry] of objectTypes) {
     for (const [method, read] of Object.entries(entry.reads ?? {})) {
       if (resultShapes.has(read.result)) continue;
-      const shape = panelReadResultShapeById(read.result);
+      const shape = platformReadResultShapes.get(read.result);
       if (!shape) throw new HttpError(500, `Read result '${read.result}' for ${typeId}.${method} has no owner-declared shape`, "PANEL_READ_RESULT_UNDECLARED");
       resultShapes.set(read.result, shape);
     }

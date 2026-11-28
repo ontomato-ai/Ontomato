@@ -3,7 +3,7 @@ import { z } from "zod";
 import { skillCatalogDiagnosticsSchema } from "@ontomato/contracts/skills";
 import { panelManifestSchema, panelOperationId } from "@ontomato/contracts/panel-manifest";
 import type { PanelOperationDeclaration } from "@ontomato/contracts/panel-operations";
-import { declaredCustomerFormSaveName, directReadDeclaration, projectionOperationIsRowScoped, projectionReadReference } from "@ontomato/contracts/panel-projection";
+import { declaredCustomerFormSaveName, directOwnerRead, projectionOperationIsRowScoped, projectionReadReference } from "@ontomato/contracts/panel-projection";
 import {
   builtinProductPanelInputSchema, builtinProductProjectionInputSchema, productPanelInputSchema, productProjectionInputSchema,
   type BuiltinProductPanelInput, type BuiltinProductProjectionInput,
@@ -20,7 +20,6 @@ import { boundProjectionOperations, type BoundProjectionOperation } from "./oper
 import { panelServerOperationLabel } from "./server-operations";
 import { requireCurrentProduct } from "./current";
 import { inputLinkDescriptions, operationInputSuffix } from "./page-description-format";
-import { contributedPanelReadResultShapes } from "./read-result-shape-catalogue";
 import type { AssistantOwner } from "../assistant/store";
 
 type ComponentCatalogue = ReadonlyMap<string, ComponentDeclaration>;
@@ -123,8 +122,7 @@ export async function generatePanelPageDescription(
   ] as const));
   const components = new Map<string, ComponentDeclaration>(sdk.components);
   for (const [id, component] of installed) if (component) components.set(id, component);
-  const shapeMeanings = new Map(contributedPanelReadResultShapes.map(shape => [shape.id, shape.meaning]));
-  const description = describePanel(panel, new Map(entries), components, locale, actions, shapeMeanings);
+  const description = describePanel(panel, new Map(entries), components, locale, actions);
   const fixed = new Set(entryInputKeys.filter(key => Object.hasOwn(description.state, key)));
   const scoped = { ...description, state: Object.fromEntries(Object.entries(description.state).filter(([key]) => !fixed.has(key))) };
   return describeSkill(scoped, [entrance], locale);
@@ -166,7 +164,6 @@ function customerFormSaveModes(
 function describePanel(
   panel: PanelDefinition, records: ReadonlyMap<string, ProjectionDefinition>, components: ComponentCatalogue,
   locale: string, actions: ReadonlyMap<string, ActionCatalogEntry> | undefined,
-  shapeMeanings: ReadonlyMap<string, string> = new Map(),
 ) {
   const { manifest } = panel;
   const projections = Object.entries(manifest.members).flatMap(([member, declaration]) => {
@@ -177,12 +174,15 @@ function describePanel(
     if (!component)
       throw new SkillSourceRecordError({ resourceId: projectionId, title: panel.name, field: "componentId", reason: "component_missing" });
     const data = Object.fromEntries(Object.entries(projection.data).map(([key, read]) => {
-      const readDeclaration = directReadDeclaration(projection, read);
+      const readDeclaration = directOwnerRead(projection, read);
       if (!readDeclaration) {
         const field = safeField(["data", key, "read"]);
         throw new SkillSourceRecordError({ resourceId: projectionId, title: panel.name, field, reason: "invalid_definition" });
       }
-      return [key, { ...read, result: readDeclaration.result }];
+      const target = projectionReadReference(projection, read.source)!;
+      const result = readDeclaration.result;
+      const meaning = [readDeclaration.meaning, result.meaning].filter(Boolean).join(" ");
+      return [key, { ...read, read: `${target.id}.${read.read}`, result: result.id, meaning }];
     }));
     const boundOps = boundProjectionOperations(projection);
     const customerForms = customerFormSaveModes(projection, actions);
@@ -190,7 +190,7 @@ function describePanel(
     const inputLinks = inputLinkDescriptions(declaration.inputs);
     return [{
       text: `- ${member} — ${projection.name} (${projectionId}), ${projection.componentId}.${detail ? ` ${detail}` : ""}${inputLinks.length ? ` Input links: ${inputLinks.join(", ")}.` : ""}`,
-      reads: Object.entries(data).map(([dataName, { read, result }]) => ({ member, dataName, read, result, meaning: shapeMeanings.get(result) })),
+      reads: Object.entries(data).map(([dataName, { read, result, meaning }]) => ({ member, dataName, read, result, meaning })),
       operations: boundOps.flatMap(bound => {
         if (!bound.owner && bound.binding.operation.kind === "PlatformOperation") {
           const field = safeField(["operations", bound.name]);

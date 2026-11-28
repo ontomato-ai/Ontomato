@@ -4,7 +4,6 @@ import { z } from "zod";
 import type { ProductPanelReadRequest, ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import { matchesDirectPanelValue, panelObjectRefSchema } from "@ontomato/contracts/panel-manifest";
 import type { PanelReadResultShape } from "@ontomato/contracts/panel-read-results";
-import { panelReadResultShapeById } from "./read-result-shape-catalogue";
 import {
   authoredReadParameterSource, directReadDeclaration, panelReadParameterId, panelReadParameterSchemas, readParameterUsesStateField,
   type DirectProjectionData,
@@ -158,10 +157,6 @@ function readSelection({ source, read }: DirectProjectionData, inputs: ReadInput
   return { kind: className.startsWith("platform:") ? "platform" : "customer", typeId: className, method: read, primaryKey };
 }
 
-export type ProjectionDataReadOutcome =
-  | (Extract<ProductPanelReadResponse, { status: "ready" }> & { declaration: PlatformReadDeclaration })
-  | { status: "empty"; declaration: PlatformReadDeclaration };
-
 type ReadPlacement = { member: ReadMember; projection: ProductProjection; slot: string };
 
 export async function prepareProjectionDataRead(
@@ -193,23 +188,12 @@ export async function prepareProjectionDataRead(
   return { declaration, inputs, params, selection: readSelection(data, inputs) };
 }
 
-export function ownerPanelReadResultShape(result: string): PanelReadResultShape | undefined {
-  return panelReadResultShapeById(result);
-}
-
-export async function projectionDataReadOutcome(
-  declaration: PlatformReadDeclaration, result: unknown, render: (value: unknown) => unknown | Promise<unknown> = value => value,
-  resultShape: PanelReadResultShape | undefined = ownerPanelReadResultShape(declaration.result),
-): Promise<ProjectionDataReadOutcome> {
+/** Validate the data owner's answer once, using the shape resolved from the requested read. */
+export function projectionDataReadOutcome(resultShape: PanelReadResultShape, result: unknown): ProductPanelReadResponse {
   const { value, directive } = unwrapReadDirective(result);
-  const payload = await render(value);
-  const rereadAfterMs = directive?.rereadAfterMs;
-  if (!resultShape || resultShape.id !== declaration.result) {
-    throw new HttpError(422, `Read result '${declaration.result}' has no owner-declared shape`, "PANEL_READ_RESULT_UNDECLARED");
-  }
-  const readyValue = resultShape.schema.parse(payload) as Extract<ProductPanelReadResponse, { status: "ready" }>["value"];
-  if (resultShape.empty?.(readyValue) && rereadAfterMs === undefined) return { status: "empty", declaration };
-  return { status: "ready", value: readyValue, declaration, ...directive };
+  const readyValue = resultShape.schema.parse(value) as Extract<ProductPanelReadResponse, { status: "ready" }>["value"];
+  if (resultShape.empty?.(readyValue) && directive?.rereadAfterMs === undefined) return { status: "empty" };
+  return { status: "ready", value: readyValue, ...directive };
 }
 
 /** The record type a list's rows fall back to when a row names none: the read's declared row type, else its source's. */

@@ -133,6 +133,22 @@ const entry = {
   },
 };
 
+it("delivers a newly contributed result using only its owner's read declaration", async () => {
+  const { assembleReadOwners } = await import("@ontomato/contracts/platform-object-types");
+  const { projectionDataReadOutcome } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
+  const { z } = await import("zod");
+  const shape = { id: "example:Station/Reading", meaning: "The station temperature, in Celsius.", schema: z.object({ celsius: z.number() }).strict() };
+  const catalogue = assembleReadOwners({
+    "example:Station": { reads: { latest: { source: "object", parameterMode: "fixed", params: {}, result: shape } } },
+  }, {}, {});
+  const ref = catalogue.platformObjectTypes["example:Station"].reads!.latest.result;
+  expect(ref).toBe(shape.id);
+  const selected = catalogue.platformReadResultShapes.get(ref)!;
+  expect(selected).toBe(catalogue.readOwnerDeclaration("PlatformObjectType", "example:Station", "latest")!.result);
+  expect(projectionDataReadOutcome(selected, { celsius: 18 })).toEqual({ status: "ready", value: { celsius: 18 } });
+  expect(() => projectionDataReadOutcome(selected, { celsius: "eighteen" })).toThrow();
+});
+
 it("does not prepare a placement until the identity owner has accepted the request", async () => {
   mocks.locate.mockRejectedValueOnce(new Error("Invalid credential"));
   await expect(prepareRegisteredDataReads(credentials, [request])).rejects.toThrow("Invalid credential");

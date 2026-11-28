@@ -1,43 +1,39 @@
 import { z } from "zod";
 
-/** The seven cross-business result protocols owned by the SDK generic layer. */
-export const sdkGenericPanelReadResultIds = [
-  "panelRecord",
-  "panelRecordList",
-  "panelRecordQuery",
-  "panelGroupCounts",
-  "panelFormDescription",
-  "panelOptionList",
-  "panelOperationDescriptor",
-] as const;
-export type SdkGenericPanelReadResultId = typeof sdkGenericPanelReadResultIds[number];
-
-const genericIds = new Set<string>(sdkGenericPanelReadResultIds);
+const simpleReference = /^[A-Za-z][A-Za-z0-9_-]*$/u;
 const qualifiedReference = /^[A-Za-z][A-Za-z0-9_.-]*(?::[A-Za-z][A-Za-z0-9_.-]*)?\/[A-Za-z][A-Za-z0-9_-]*$/u;
 
-/** A result reference is nominal: either one of the SDK's seven generic protocols or an owner-qualified shape. */
+/**
+ * The syntactic form of a result reference. Whether a simple name is one of the SDK generic protocols, and whether a
+ * qualified name exists, is checked against the read declarations so a retired or unknown value can receive its owner's
+ * correction instead of an early syntax error.
+ */
 export const panelReadResultReferenceSchema = z.string().min(1).max(300).superRefine((value, ctx) => {
-  if (genericIds.has(value) || qualifiedReference.test(value)) return;
+  if (value === PANEL_RESULT_FROM_BINDING) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Use results: "fromBinding" alone for a transparent data port' });
+    return;
+  }
+  if (simpleReference.test(value) || qualifiedReference.test(value)) return;
   ctx.addIssue({
     code: z.ZodIssueCode.custom,
-    message: `Expected one of the SDK generic result protocols (${sdkGenericPanelReadResultIds.join(", ")}) or an owner-qualified reference such as 'platform:Action/AnnotatedCode'`,
+    message: "Expected an SDK generic result protocol or an owner-qualified reference in the form 'owner/Shape'",
   });
 });
 export type PanelReadResultReference = z.infer<typeof panelReadResultReferenceSchema>;
 
 /** Transparent data ports adopt the shape of the projection's actual binding instead of naming one themselves. */
 export const PANEL_RESULT_FROM_BINDING = "fromBinding";
-export const panelComponentResultReferenceSchema = z.union([
-  panelReadResultReferenceSchema,
+/**
+ * Ordinary data ports list every accepted result reference. A transparent port is the string `fromBinding` alone;
+ * it is never one entry in that list and cannot be mixed with explicit references.
+ */
+export const panelComponentResultsSchema = z.union([
+  z.array(panelReadResultReferenceSchema).min(1),
   z.literal(PANEL_RESULT_FROM_BINDING),
 ]);
-export type PanelComponentResultReference = z.infer<typeof panelComponentResultReferenceSchema>;
+export type PanelComponentResults = z.infer<typeof panelComponentResultsSchema>;
 
-export function isSdkGenericPanelReadResult(value: string): value is SdkGenericPanelReadResultId {
-  return genericIds.has(value);
-}
-
-/** Internal owner declaration of one transportable result shape. It is never a registry entry by itself. */
+/** Internal owner declaration of one transportable result shape. It is published by the read that promises this result. */
 export interface PanelReadResultShape<Schema extends z.ZodTypeAny = z.ZodTypeAny> {
   readonly id: string;
   readonly schema: Schema;
@@ -49,7 +45,7 @@ export interface PanelReadResultShape<Schema extends z.ZodTypeAny = z.ZodTypeAny
   readonly empty?: (value: z.infer<Schema>) => boolean;
 }
 
-/** Nominal pairing: a port accepts the read's exact reference, or a transparent port adopts the actual binding. */
-export function panelComponentAcceptsResult(results: readonly string[], result: string): boolean {
-  return results.includes(result) || results.includes(PANEL_RESULT_FROM_BINDING);
+/** Nominal pairing: explicit ports accept the read's exact reference; a transparent port adopts the actual binding. */
+export function panelComponentAcceptsResult(results: PanelComponentResults | readonly string[], result: string): boolean {
+  return results === PANEL_RESULT_FROM_BINDING || results.includes(result);
 }

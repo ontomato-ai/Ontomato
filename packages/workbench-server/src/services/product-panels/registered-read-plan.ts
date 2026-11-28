@@ -1,6 +1,6 @@
+import { platformReadResultShapes } from "@ontomato/contracts/platform-object-types";
 import type { ProductPanelReadRequest, ProductPanelReadResponse, ProductPanelReadSource } from "@ontomato/contracts/panel-host";
 import type { PanelRecord, PanelRecordQuery } from "@ontomato/contracts/panel-projection";
-import type { PlatformReadDeclaration } from "@ontomato/contracts/platform-object-types";
 import { ZodError } from "zod";
 import type { AssistantCredentials } from "../../utils/assistant-credentials";
 import { HttpError } from "../../utils/errors";
@@ -9,7 +9,7 @@ import { createLogger } from "../../logging/logger";
 import { personalEntry, withPanelReadRegistration } from "./application-use";
 import {
   effectiveInputs, panelMemberReadRefusal, panelReadUseCollector, prepareProjectionDataRead, projectionDataReadOutcome, resolveReadMember,
-  rowFallbackClassName, ownerPanelReadResultShape,
+  rowFallbackClassName,
 } from "./data-reads";
 import { locateViaJava, readViaJava, type JavaDirectPanelRead, type JavaPanelLocateRef, type JavaPanelRead } from "./java-panel-reads";
 import { PanelReadBatchCache } from "./member-path";
@@ -126,7 +126,7 @@ export async function prepareRegisteredDataReads(
         request.runtimeParams, "component" in resolved ? resolved.component : undefined);
       const { selection, params, inputs, declaration } = prepared;
       const registration = registrationFor(selection);
-      const resultShape = ownerPanelReadResultShape(declaration.result);
+      const resultShape = platformReadResultShapes.get(declaration.result);
       if (!resultShape) {
         return { ok: false as const, result: { status: "error" as const, message: `Read result '${declaration.result}' has no owner-declared shape`, code: "PANEL_READ_RESULT_UNDECLARED" }, read: path() };
       }
@@ -151,11 +151,6 @@ export async function prepareRegisteredDataReads(
     }
   }));
   return { viewer, plans, cache };
-}
-
-async function presentReadOutcome(declaration: PlatformReadDeclaration, payload: unknown, resultShape: import("@ontomato/contracts/panel-read-results").PanelReadResultShape) {
-  const { declaration: _declaration, ...answer } = await projectionDataReadOutcome(declaration, payload, undefined, resultShape);
-  return answer;
 }
 
 function presentationFailure(error: unknown): ProductPanelReadResponse {
@@ -200,8 +195,8 @@ export async function runPreparedDataReads(
       }
       const dataResults = readResults.slice(0, plan.dataPlan.reads.length);
       const payload = await plan.dataPlan.present(dataResults, { ...plan.readContext, ...(batch && { javaViewer: batch.viewer }) });
-      const { declaration } = plan.prepared;
-      const answer = await presentReadOutcome(declaration, payload, plan.prepared.resultShape);
+      const { declaration, resultShape } = plan.prepared;
+      const answer = projectionDataReadOutcome(resultShape, payload);
       if (answer.status !== "ready" || !plan.rows) return answer;
       const rows = declaration.result === "panelRecordList" ? answer.value as PanelRecord[] : (answer.value as PanelRecordQuery).rows;
       const rowOperations = await plan.rows.present(readResults.slice(plan.dataPlan.reads.length), rows, plan.rows.rowType,

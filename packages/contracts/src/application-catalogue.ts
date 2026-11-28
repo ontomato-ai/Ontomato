@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { applicationMetadataSchema } from "./application-metadata";
-import { panelFormRequestSchema } from "./panel-projection";
+import { panelFormRequestSchema } from "./panel-read-values";
 import { applicationFormSectionSchema } from "./product-catalog-query";
 import { productCurrentIdParamsSchema } from "./product-record-id";
-import {
-  applicationPanelUsesManagementSchema, applicationPanelUsesResponseSchema, registerApplicationPanelUsesRequestSchema,
-} from "./product-panels";
+import { applicationCatalogueEntriesSchema, applicationPanelUsesManagementSchema } from "./product-catalogue-values";
+import { registerApplicationPanelUsesRequestSchema } from "./product-panels";
+
+export { applicationCatalogueEntriesSchema } from "./product-catalogue-values";
 
 const summary = applicationMetadataSchema.pick({ names: true, descriptions: true, icon: true }).extend({
   id: productCurrentIdParamsSchema.shape.id,
@@ -23,19 +24,6 @@ export const applicationCatalogueQueryResultSchema = z.object({
   total: z.number().int().nonnegative().optional(),
   nextCursor: z.string().optional(),
 }).strict();
-
-const panelUseEntry = applicationPanelUsesResponseSchema.shape.entry.shape;
-const applicationCatalogueEntrySchema = z.object({
-  path: panelUseEntry.path,
-  renderer: panelUseEntry.renderer.optional(),
-  home: panelUseEntry.home,
-  entryKey: panelUseEntry.entryKey,
-}).strict();
-
-export const applicationCatalogueEntriesSchema = applicationPanelUsesResponseSchema.extend({
-  entry: applicationCatalogueEntrySchema,
-  groups: applicationMetadataSchema.shape.groups.optional(),
-}).merge(applicationPanelUsesManagementSchema.pick({ framePanelId: true, theme: true }).partial());
 
 export const applicationCatalogueRecordSchema = summary
   .merge(applicationCatalogueEntriesSchema.pick({ entry: true, panelUses: true }))
