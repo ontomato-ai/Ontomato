@@ -76,8 +76,7 @@ test("annotatedCodeSchema accepts nested children, structured detail refs, tones
 
   const parsed = annotatedCodeSchema.parse(payload);
   assert.deepEqual(parsed, payload);
-  assert.equal(panelReadResultIdSchema.parse("annotatedCode"), "annotatedCode");
-  assert.deepEqual(panelReadResultSchemas.annotatedCode.parse(payload), payload);
+  assert.equal(panelReadResultIdSchema.parse("platform:Action/AnnotatedCode"), "platform:Action/AnnotatedCode");
 
   const withLanguage = annotatedCodeSchema.parse({ ...payload, language: "python" });
   assert.equal(withLanguage.language, "python");

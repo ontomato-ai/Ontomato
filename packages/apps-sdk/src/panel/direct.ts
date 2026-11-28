@@ -7,6 +7,7 @@ import type { PanelManifest, PanelMemberPath } from "@ontomato/contracts/panel-m
 import { OBJECT_TYPE, PRODUCT_PANEL, PRODUCT_PROJECTION } from "@ontomato/contracts/platform-object-types";
 import type { AppMenuGroup, DirectPanelRun } from "@ontomato/platform-shell";
 import { panelOperationAffectedSchema, panelReadResultSchemas, type PanelCompletedOperation } from "@ontomato/contracts/panel-operations";
+import { isSdkGenericPanelReadResult } from "@ontomato/contracts/panel-read-results";
 import { authoredReadParameterSource, directObjectSourceType, directReadDeclaration, readParameterUsesStateField, type DirectProjectionData } from "@ontomato/contracts/panel-projection";
 import type { ApplicationEntryMenu, CurrentApplicationEntry, DirectProjection } from "@ontomato/contracts/product-panels";
 import type { PanelCurrentUser, PanelDataState, ProductPanelNestedReadRequest, ProductPanelReadRequest, ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
@@ -394,7 +395,7 @@ export async function readMemberDatum(
     memberPath, dataName: name, inputs: authored,
     ...(Object.keys(runtime).length ? { runtimeParams: runtime } : {}),
   };
-  const pending = declaration?.result === "metricOutput" ? read(request, true) : read(request);
+  const pending = declaration?.result === "platform:MetricView/Output" ? read(request, true) : read(request);
   const result: MemberDataState = await pending.catch((reason: unknown) => {
     const code = reason && typeof reason === "object" && typeof (reason as { code?: unknown }).code === "string"
       ? (reason as { code: string }).code
@@ -412,9 +413,12 @@ export async function readMemberDatum(
   if (result.status !== "ready") return result;
   // The host's answer is checked against the result the owner registered for this read.
   if (!declaration) throw new Error(`No owner registers the read '${data.read}' that datum '${name}' names`);
+  const value = isSdkGenericPanelReadResult(declaration.result)
+    ? panelReadResultSchemas[declaration.result as keyof typeof panelReadResultSchemas].parse(result.value) as RuntimeJsonValue
+    : result.value;
   return {
     status: "ready",
-    value: panelReadResultSchemas[declaration.result].parse(result.value) as RuntimeJsonValue,
+    value,
     ...(result.rereadAfterMs !== undefined ? { rereadAfterMs: result.rereadAfterMs } : {}),
     ...(result.rowOperations ? { rowOperations: result.rowOperations } : {}),
   };
@@ -867,7 +871,7 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
           const entryData = projection.data[name]!;
           const declaration = directReadDeclaration(projection, entryData);
           const declaredReadOutputs = !scoped && declaration?.outputs ? Object.entries(declaration.outputs) : [];
-          const isMetricOutput = declaration?.result === "metricOutput";
+          const isMetricOutput = declaration?.result === "platform:MetricView/Output";
           const isObjectDatum = "object" in entryData.source;
           const requiredParams = declaration?.parameterMode === "fixed" ? declaration.requiredParams ?? [] : [];
           const hasTarget = isObjectDatum || requiredParams.length > 0;

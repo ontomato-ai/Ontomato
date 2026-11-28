@@ -19,14 +19,16 @@ import {
 import type { DirectPanelPortType } from "@ontomato/contracts/panel-manifest";
 import { directReadDeclaration, type PanelRecord } from "@ontomato/contracts/panel-projection";
 import { panelReadResultIdSchema } from "@ontomato/contracts/panel-operations";
+import { PANEL_RESULT_FROM_BINDING, panelComponentAcceptsResult } from "@ontomato/contracts/panel-read-results";
 import { SDK_COMPONENT } from "@ontomato/contracts/platform-object-types";
-import type { BuiltinProductProjectionInput, ProductProjectionInput } from "@ontomato/contracts/product-panels";
+import { retiredProductReadResultGuidance, type BuiltinProductProjectionInput, type ProductProjectionInput } from "@ontomato/contracts/product-panels";
 import { tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
 import { readCurrentAppSdkComponents } from "../app-builder/sdk";
 import { listComponentPackages, readComponentPackage } from "../component-packages/store";
 import { requireAllowed } from "../product-governance/authorization";
 import { currentDefinitionAccess, definitionVisibleInRange, requireCurrentDefinitionUse, type DefinitionVisibilityRange } from "./access";
+import { contributedPanelReadResultShapes } from "./read-result-shape-catalogue";
 
 export type ComponentScope = {
   domainId: string | null;
@@ -567,6 +569,37 @@ export async function readPanelDomainComponents(
 type RenderDependency = string | ComponentDeclaration;
 const renderValidation = new WeakMap<object, { dependency: RenderDependency; runtime: DomainComponentRuntime | undefined }>();
 
+
+function resultReferenceDiagnostics() {
+  const known = new Set<string>(contributedPanelReadResultShapes.map(shape => shape.id));
+  const corrections = new Map<string, string>();
+  for (const shape of contributedPanelReadResultShapes) {
+    for (const retired of shape.replaces ?? []) {
+      corrections.set(retired, `'${retired}' has been retired; use '${shape.id}' and register the component again`);
+    }
+  }
+  for (const [retired, guidance] of Object.entries(retiredProductReadResultGuidance)) corrections.set(retired, guidance);
+  return { known, corrections };
+}
+
+function validateComponentResultReferences(
+  projectionId: string, componentId: string, data: NonNullable<ComponentDeclaration["data"]>,
+  { known, corrections }: ReturnType<typeof resultReferenceDiagnostics>,
+) {
+  for (const [datum, declaration] of Object.entries(data)) {
+    for (const result of declaration.results) {
+      if (result === PANEL_RESULT_FROM_BINDING) continue;
+      const correction = corrections.get(result);
+      if (correction) {
+        throw new HttpError(400, `Component '${componentId}', data.${datum}.results entry '${result}' is invalid: ${correction}`, "PANEL_READ_RESULT_UNDECLARED");
+      }
+      if (!known.has(result)) {
+        throw new HttpError(400, `Component '${componentId}', data.${datum}.results references undeclared result '${result}'`, "PANEL_READ_RESULT_UNDECLARED");
+      }
+    }
+  }
+}
+
 export async function validateProjectionComponent(
   id: string, projection: ProductProjectionInput | BuiltinProductProjectionInput, readCatalogue = readPanelComponentCatalogue,
   scope?: ComponentScope,
@@ -608,6 +641,7 @@ export async function validateProjectionComponent(
     if (declaration.required && !Object.hasOwn(projection.data, name))
       throw new HttpError(400, `Projection '${id}', field 'data.${name}' is required by component '${projection.componentId}'`, "PANEL_COMPONENT_DATA_REQUIRED");
   }
+  validateComponentResultReferences(id, projection.componentId, data, resultReferenceDiagnostics());
   const reads = Object.entries(projection.data);
   for (const [name, read] of reads) {
     const declaration = appsSdkComponentDatum(data, name);
@@ -617,7 +651,7 @@ export async function validateProjectionComponent(
     if (!panelReadResultIdSchema.safeParse(result).success)
       throw new HttpError(400, `Projection '${id}', field 'data.${name}' has no declared result schema`, "PANEL_READ_RESULT_UNDECLARED");
     const { results } = declaration;
-    if (!results.includes(result))
+    if (!panelComponentAcceptsResult(results, result))
       throw new HttpError(400, `Projection '${id}', field 'data.${name}' returns '${result}'; component '${projection.componentId}' accepts ${results.join(", ")}`, "PANEL_COMPONENT_DATA_RESULT_MISMATCH");
   }
   if (rendering && dependency !== undefined) renderValidation.set(projection.data, { dependency, runtime });

@@ -5,27 +5,11 @@ import { panelUploadDeclarationSchema } from "./panel-upload";
 import { panelFormTargetSchema, panelObjectIdentitySchema, panelObjectRefSchema, panelOperationCallSchema, panelOperationIdSchema, panelOperationUnavailableSchema } from "./panel-manifest";
 import {
   panelFieldToneSchema, panelFormDescriptionSchema, panelFormValuesSchema, panelGroupCountsSchema, panelOperationTargetTypesSchema,
-  panelOptionListSchema, panelRecordListSchema, panelRecordQuerySchema, panelRecordSchema, panelRelationNeighborsSchema,
+  panelOptionListSchema, panelRecordListSchema, panelRecordQuerySchema, panelRecordSchema,
   type PanelOperationTargetTypes,
 } from "./panel-projection";
 export { panelOperationTargetTypesSchema, type PanelOperationTargetTypes };
-import { actionDefinitionSchema, actionExplanationSchema } from "./action-panel";
-import { annotatedCodeSchema } from "./annotated-code";
-import { chartProjectionTemplateSchema, dashboardMetricOutputSchema } from "./dashboard";
-import { productComponentDefinitionSchema } from "./apps-sdk";
-import {
-  applicationEntryMenuSchema, currentPanelRecordSchema, currentProjectionRecordSchema,
-  productPanelListResponseSchema, productPanelUsedBySchema, productProjectionListResponseSchema, productProjectionUsedBySchema,
-} from "./product-panels";
-import { applicationCatalogueEntriesSchema } from "./application-catalogue";
-import { panelManifestSchema } from "./panel-manifest";
-import {
-  panelGraphConnectionsSchema, panelGraphOverviewSchema, platformOntologyCountsResponseSchema, platformOntologyNeighborsResponseSchema,
-  platformOntologyStartResponseSchema,
-} from "./platform-ontology-data";
-import { platformTaskRunPageSchema, platformTaskRunSchema } from "./platform-schedules";
-import { agentObjectAccessSchema, productObjectAccessSchema } from "./object-policy-access";
-import type { PanelReadResultId } from "./platform-object-types";
+import { panelReadResultReferenceSchema } from "./panel-read-results";
 
 const inputTarget = z.object({ source: z.literal("input"), input: runtimeKeySchema }).strict();
 const draftTarget = z.object({ source: z.literal("draft") }).strict();
@@ -108,49 +92,43 @@ export const panelReadOperationDescriptorSchema = panelOwnerOperationDescriptorS
   batch: z.literal(false),
 });
 
-const sdkComponentDefinitionSchema: z.ZodType<z.infer<typeof runtimeJsonObjectSchema>> =
-  z.lazy(() => productComponentDefinitionSchema);
-
-/** Result schema identifiers used by the registered read declarations. */
-export const panelReadResultSchemas = {
-  panelRecordList: panelRecordListSchema,
-  panelRecord: panelRecordSchema,
-  panelRecordQuery: panelRecordQuerySchema,
-  panelGroupCounts: panelGroupCountsSchema,
-  panelApplicationMenu: applicationEntryMenuSchema,
-  productProjectionList: productProjectionListResponseSchema,
-  productPanelList: productPanelListResponseSchema,
-  productProjectionRecord: currentProjectionRecordSchema,
-  productPanelRecord: currentPanelRecordSchema,
-  productProjectionUsedBy: productProjectionUsedBySchema,
-  productPanelUsedBy: productPanelUsedBySchema,
-  productPanelMembers: panelManifestSchema.innerType().shape.members,
-  productObjectAccess: productObjectAccessSchema,
-  agentObjectAccess: agentObjectAccessSchema,
-  applicationEntries: applicationCatalogueEntriesSchema,
-  panelFormDescription: panelFormDescriptionSchema,
-  scheduledTaskRunPage: platformTaskRunPageSchema,
-  scheduledTaskRun: platformTaskRunSchema,
-  panelOperationDescriptor: panelOwnerOperationDescriptorSchema,
-  panelOptionList: panelOptionListSchema,
-  panelGraphConnections: panelGraphConnectionsSchema,
-  panelGraphOverview: panelGraphOverviewSchema,
-  panelGraphCounts: platformOntologyCountsResponseSchema,
-  panelGraphStart: platformOntologyStartResponseSchema,
-  panelGraphNeighbors: platformOntologyNeighborsResponseSchema,
-  panelRelationNeighbors: panelRelationNeighborsSchema,
-  chartTemplate: chartProjectionTemplateSchema,
-  metricOutput: dashboardMetricOutputSchema,
-  sdkComponentDefinition: sdkComponentDefinitionSchema,
-  actionDefinition: actionDefinitionSchema,
-  actionExplanation: actionExplanationSchema,
-  annotatedCode: annotatedCodeSchema,
+/** The seven cross-business result protocols contributed by the SDK generic layer. */
+export const sdkGenericPanelReadResultShapes = {
+  panelRecord: {
+    id: "panelRecord", schema: panelRecordSchema,
+    meaning: "One identified record with a label, owner-supplied fields and display metadata; omitted fields are absent, not null.",
+  },
+  panelRecordList: {
+    id: "panelRecordList", schema: panelRecordListSchema,
+    meaning: "A complete list of identified records in owner order.",
+    empty: (value: unknown) => Array.isArray(value) && value.length === 0,
+  },
+  panelRecordQuery: {
+    id: "panelRecordQuery", schema: panelRecordQuerySchema,
+    meaning: "One page of identified records with owner-supplied labels, optional total, continuation cursor and truncation notices.",
+  },
+  panelGroupCounts: {
+    id: "panelGroupCounts", schema: panelGroupCountsSchema,
+    meaning: "Owner-ordered group keys, display labels and non-negative counts.",
+  },
+  panelFormDescription: {
+    id: "panelFormDescription", schema: panelFormDescriptionSchema,
+    meaning: "An owner-described editable form: fields, controls, current values, validation and save semantics.",
+  },
+  panelOperationDescriptor: {
+    id: "panelOperationDescriptor", schema: panelOwnerOperationDescriptorSchema,
+    meaning: "The owner-admitted description of one operation a panel may invoke, including input, target, result and unavailability.",
+  },
+  panelOptionList: {
+    id: "panelOptionList", schema: panelOptionListSchema,
+    meaning: "A page of owner-supplied selectable options with values, labels, unavailable reasons, optional total and diagnostics.",
+  },
+} as const;
+export const panelReadResultSchemas = Object.fromEntries(Object.entries(sdkGenericPanelReadResultShapes).map(([id, shape]) => [id, shape.schema])) as {
+  readonly [Id in keyof typeof sdkGenericPanelReadResultShapes]: typeof sdkGenericPanelReadResultShapes[Id]["schema"]
 };
 
-export const panelReadResultIdSchema = z.custom<PanelReadResultId>(
-  value => typeof value === "string" && Object.hasOwn(panelReadResultSchemas, value),
-  "Expected a registered panel read result ID",
-);
+export const panelReadResultIdSchema = panelReadResultReferenceSchema;
 
 /** A read-only trial takes the current form values plus the execution parameter values. */
 export const panelReadOperationInputSchema = z.object({

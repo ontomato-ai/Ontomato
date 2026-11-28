@@ -350,7 +350,33 @@ function checkOperations(id, projection, typeTable, placements, state, checks) {
   }
 }
 
-function checkProjectionData(id, projection, component, checks) {
+
+function resultReferenceDiagnostics(typeTable, genericIds) {
+  const corrections = new Map(Object.entries(typeTable?.retiredResultGuidance ?? {}));
+  const known = new Set(Object.keys(typeTable?.resultSchemas ?? {}));
+  for (const id of genericIds) known.add(id);
+  for (const [reference, schema] of Object.entries(typeTable?.resultSchemas ?? {})) {
+    for (const retired of schema?.["x-ontomato-replaces"] ?? []) {
+      corrections.set(retired, `'${retired}' has been retired; use '${reference}' and register the component again`);
+    }
+  }
+  return { known, corrections };
+}
+
+function checkComponentResultReferences(projectionId, component, typeTable, genericIds) {
+  if (!typeTable || !component.data) return;
+  const { known, corrections } = resultReferenceDiagnostics(typeTable, genericIds);
+  for (const [datum, declaration] of Object.entries(component.data)) {
+    for (const result of declaration.results ?? []) {
+      if (result === "fromBinding") continue;
+      const correction = corrections.get(result);
+      if (correction) throw new Error(`projection ${projectionId}: component ${component.componentId} data.${datum}.results entry '${result}' is invalid: ${correction}`);
+      if (!known.has(result)) throw new Error(`projection ${projectionId}: component ${component.componentId} data.${datum}.results references undeclared result '${result}'`);
+    }
+  }
+}
+
+function checkProjectionData(id, projection, component, checks, typeTable, genericIds) {
   const projectionData = projection.data ?? {};
   const { data } = component;
   if (data === undefined) {
@@ -362,11 +388,12 @@ function checkProjectionData(id, projection, component, checks) {
       throw new Error(`projection ${id}: data.${name} is required by ${projection.componentId}`);
     }
   }
+  checkComponentResultReferences(id, component, typeTable, genericIds);
   for (const [name, read] of Object.entries(projectionData)) {
     const datum = checks.appsSdkComponentDatum(data, name);
     if (!datum) throw new Error(`projection ${id}: data.${name} is not declared by ${projection.componentId}`);
     const { result } = checks.directReadDeclaration(projection, read);
-    if (!datum.results.includes(result)) {
+    if (!(datum.results.includes(result) || datum.results.includes("fromBinding"))) {
       throw new Error(`projection ${id}: data.${name} returns '${result}'. ${projection.componentId} accepts ${datum.results.join(", ")}`);
     }
   }
@@ -656,7 +683,7 @@ async function checkWorkspacePanel(workspace, applications, records, {
       if (!component) {
         throw new Error(`${descriptorFile}: projection ${id} uses unavailable component ${record.componentId}`);
       }
-      checkProjectionData(id, record, component, checks);
+      checkProjectionData(id, record, component, checks, typeTable, checks.sdkGenericPanelReadResultIds ?? []);
       // A domain component is the author's own; only a component the SDK publishes has a documentation list to hold to.
       if (!domainComponentId(record.componentId)) checkProjectionConfig(id, record, component);
       if (typeTable) checkOperations(id, record, typeTable, placements.get(id), manifest.state, checks);

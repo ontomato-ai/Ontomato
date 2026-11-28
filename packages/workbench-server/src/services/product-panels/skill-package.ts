@@ -20,6 +20,7 @@ import { boundProjectionOperations, type BoundProjectionOperation } from "./oper
 import { panelServerOperationLabel } from "./server-operations";
 import { requireCurrentProduct } from "./current";
 import { inputLinkDescriptions, operationInputSuffix } from "./page-description-format";
+import { contributedPanelReadResultShapes } from "./read-result-shape-catalogue";
 import type { AssistantOwner } from "../assistant/store";
 
 type ComponentCatalogue = ReadonlyMap<string, ComponentDeclaration>;
@@ -122,7 +123,8 @@ export async function generatePanelPageDescription(
   ] as const));
   const components = new Map<string, ComponentDeclaration>(sdk.components);
   for (const [id, component] of installed) if (component) components.set(id, component);
-  const description = describePanel(panel, new Map(entries), components, locale, actions);
+  const shapeMeanings = new Map(contributedPanelReadResultShapes.map(shape => [shape.id, shape.meaning]));
+  const description = describePanel(panel, new Map(entries), components, locale, actions, shapeMeanings);
   const fixed = new Set(entryInputKeys.filter(key => Object.hasOwn(description.state, key)));
   const scoped = { ...description, state: Object.fromEntries(Object.entries(description.state).filter(([key]) => !fixed.has(key))) };
   return describeSkill(scoped, [entrance], locale);
@@ -164,6 +166,7 @@ function customerFormSaveModes(
 function describePanel(
   panel: PanelDefinition, records: ReadonlyMap<string, ProjectionDefinition>, components: ComponentCatalogue,
   locale: string, actions: ReadonlyMap<string, ActionCatalogEntry> | undefined,
+  shapeMeanings: ReadonlyMap<string, string> = new Map(),
 ) {
   const { manifest } = panel;
   const projections = Object.entries(manifest.members).flatMap(([member, declaration]) => {
@@ -187,7 +190,7 @@ function describePanel(
     const inputLinks = inputLinkDescriptions(declaration.inputs);
     return [{
       text: `- ${member} — ${projection.name} (${projectionId}), ${projection.componentId}.${detail ? ` ${detail}` : ""}${inputLinks.length ? ` Input links: ${inputLinks.join(", ")}.` : ""}`,
-      reads: Object.entries(data).map(([dataName, { read, result }]) => ({ member, dataName, read, result })),
+      reads: Object.entries(data).map(([dataName, { read, result }]) => ({ member, dataName, read, result, meaning: shapeMeanings.get(result) })),
       operations: boundOps.flatMap(bound => {
         if (!bound.owner && bound.binding.operation.kind === "PlatformOperation") {
           const field = safeField(["operations", bound.name]);
@@ -332,7 +335,7 @@ function describeOperation({ id, label, binding, owner, rowScoped, customerForm 
   return `${summary} Fill the mounted form, then invoke \`page_action({ operation: "${id}" })\` to save it.`;
 }
 
-function describeReads(reads: readonly { member: string; dataName: string; read: string; result: string }[], hasPlacedMembers: boolean): string {
+function describeReads(reads: readonly { member: string; dataName: string; read: string; result: string; meaning?: string }[], hasPlacedMembers: boolean): string {
   if (!reads.length && !hasPlacedMembers) return "";
   return [
     "### Read current data",
@@ -342,8 +345,8 @@ function describeReads(reads: readonly { member: string; dataName: string; read:
     ...(hasPlacedMembers ? [
       "A selection's `memberPath` identifies the child panel that supplied it. To inspect the mounted child's declared state and members, POST `{source,memberPath}` to `$ONTOMATO_PANEL_OPERATIONS_URL/nested` with the same callback headers.",
     ] : []),
-    ...reads.map(({ member, dataName, read, result }) =>
-      `- Member \`${member}\`, dataName \`${dataName}\` — ${read} returns \`${result}\`.`),
+    ...reads.map(({ member, dataName, read, result, meaning }) =>
+      `- Member \`${member}\`, dataName \`${dataName}\` — ${read} returns \`${result}\`${meaning ? `: ${meaning}` : ""}`),
   ].join("\n");
 }
 

@@ -521,7 +521,7 @@ it("preserves browser error replies for missing owner records and metric executi
     selection: { typeId, method: "record", primaryKey: "removed" }, params: {}, declaration: { result: "panelRecord" },
   });
   const metric = {
-    selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "metric" }, params: {}, declaration: { result: "metricOutput" },
+    selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "metric" }, params: {}, declaration: { result: "platform:MetricView/Output" },
   };
   const reads = [record(TRIGGER), record(METRIC_VIEW), record(FUNCTION), metric, metric, metric, metric, metric];
   const error = (code: string, message: string) => ({ status: "error", code, error: message });
@@ -572,7 +572,7 @@ it("presents both Action explanation reads from the registered record fact", asy
     payload: { id: primaryKey, name: definition.name, definition, codeHash, explanationVersion, function: { code }, codeSegments },
   };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
-  for (const [method, result] of [["definition", "actionDefinition"], ["explanation", "actionExplanation"]]) {
+  for (const [method, result] of [["definition", "platform:Action/Definition"], ["explanation", "platform:Action/Explanation"]]) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
     mocks.prepare.mockResolvedValueOnce({ selection: { typeId: ACTION, method, primaryKey }, params: {}, declaration: { result } });
   }
@@ -591,11 +591,11 @@ it("presents both Action explanation reads from the registered record fact", asy
 
 it("keeps chart input and metric output errors on their own items after placement authorization", async () => {
   const malformedCard = {
-    declaration: { result: "chartTemplate" }, params: {},
+    declaration: { result: "platform:DashboardCard/ChartTemplate" }, params: {},
     selection: { typeId: DASHBOARD_CARD, method: "chartTemplate", primaryKey: "%/card" },
   };
   const metric = {
-    declaration: { result: "metricOutput" }, params: {},
+    declaration: { result: "platform:MetricView/Output" }, params: {},
     selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "metric" },
   };
   const output = { rows: [{ value: 1 }], columns: [{ key: "value", label: "Value", type: null }], truncation: null };
@@ -680,9 +680,9 @@ it("locates favorite card placements without data calls and reads each preview f
 
   const output = { rows: [{ total: 7 }], columns: [{ key: "total", label: "Total", type: null }], truncation: null };
   const previews = [
-    { method: "chartTemplate", card: "trend", result: "chartTemplate" },
-    { method: "result", card: "trend", result: "metricOutput" },
-    { method: "result", card: "kpi", result: "metricOutput" },
+    { method: "chartTemplate", card: "trend", result: "platform:DashboardCard/ChartTemplate" },
+    { method: "result", card: "trend", result: "platform:MetricView/Output" },
+    { method: "result", card: "kpi", result: "platform:MetricView/Output" },
   ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const { method, card, result } of previews) {
@@ -3173,7 +3173,7 @@ it("keeps application entries and a masked missing application as separate batch
   for (const id of [primaryKey, missing]) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
     mocks.prepare.mockResolvedValueOnce({
-      declaration: { result: "applicationEntries" },
+      declaration: { result: "platform:ApplicationCatalogue/Entries" },
       selection: { typeId: APPLICATION, method: "entries", primaryKey: id },
       params: {},
     });
@@ -4426,7 +4426,7 @@ it("reads SDK releases and current domain components with only the returned COMP
   const response = (use: typeof range) => ({ status: "ready", visibility: { COMPONENT: { USE: use } } });
   const cases = [
     { method: "catalogue", params: { search: " MATCH " }, result: "panelRecordList", response: response(range) },
-    { method: "definition", primaryKey: released, params: {}, result: "sdkComponentDefinition", response: response({ ...range, fixed: false }) },
+    { method: "definition", primaryKey: released, params: {}, result: "platform:SDKComponent/Definition", response: response({ ...range, fixed: false }) },
     { method: "record", primaryKey: allowed, params: {}, result: "panelRecord", response: response(range) },
     ...["dataRows", "configRows", "inputRows", "outputRows", "operationRows"].map(method => ({
       method, primaryKey: authored, params: {}, result: "panelRecordList", response: response(range),
@@ -4806,7 +4806,7 @@ it("reads customer relationship neighbors in one owner call after locating the p
   };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
-  mocks.prepare.mockResolvedValueOnce({ selection, params, declaration: { result: "panelRelationNeighbors" } });
+  mocks.prepare.mockResolvedValueOnce({ selection, params, declaration: { result: "platform:Relationship/Neighbors" } });
   mocks.read.mockResolvedValueOnce({ viewer, results: [{ status: "ready", payload }] });
   const prepared = await prepareRegisteredDataReads(credentials, [request]);
   expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([{
@@ -4935,7 +4935,7 @@ it("keeps data-browser instance paths, type labels and owner read states in the 
   });
   const instances = plan("instances", { className: object.className }, "panelRecordQuery");
   const record = plan("instanceRecord", { object }, "panelRecord");
-  const neighbors = plan("instanceNeighbors", { node: object, targetClass: "Department", direction: "outgoing", limit: 5 }, "panelGraphNeighbors");
+  const neighbors = plan("instanceNeighbors", { node: object, targetClass: "Department", direction: "outgoing", limit: 5 }, "platform:OntologyGraph/Neighbors");
   const recordAnswer = (answer: object) => ({ status: "ready", payload: { record: { attributes, answer }, type } });
   const preparedReads = [instances, record, neighbors, instances, record, record];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
@@ -4997,16 +4997,16 @@ it("presents the five registered business graph reads with the owner's sample, v
   });
   const searchParams = { search: "ave", className: "Person", version: sample.version };
   const reads = [
-    ["instanceGraphOverview", "panelGraphOverview", {}, overview],
-    ["instanceGraphConnections", "panelGraphConnections", sample, connections],
-    ["instanceGraphStatistics", "panelGraphCounts", {}, ready({ classes: [group] })],
+    ["instanceGraphOverview", "platform:OntologyGraph/Overview", {}, overview],
+    ["instanceGraphConnections", "platform:OntologyGraph/Connections", sample, connections],
+    ["instanceGraphStatistics", "platform:OntologyGraph/Counts", {}, ready({ classes: [group] })],
     ["instanceGraphClasses", "panelRecordList", {}, overview],
     ["instanceGraphSearch", "panelRecordQuery", searchParams, ready({ nodes: [rawNode], total: 3, hasMore: true })],
-    ["instanceGraphConnections", "panelGraphConnections", { version: "old" }, refused("GRAPH_VERSION_CHANGED")],
-    ["instanceGraphConnections", "panelGraphConnections", sample, refused("GRAPH_SAMPLE_EXPIRED")],
-    ["instanceGraphOverview", "panelGraphOverview", {}, notReady("GENERATING")],
+    ["instanceGraphConnections", "platform:OntologyGraph/Connections", { version: "old" }, refused("GRAPH_VERSION_CHANGED")],
+    ["instanceGraphConnections", "platform:OntologyGraph/Connections", sample, refused("GRAPH_SAMPLE_EXPIRED")],
+    ["instanceGraphOverview", "platform:OntologyGraph/Overview", {}, notReady("GENERATING")],
     ["instanceGraphClasses", "panelRecordList", {}, notReady("NOT_GENERATED")],
-    ["instanceGraphStatistics", "panelGraphCounts", {}, notReady("GENERATING")],
+    ["instanceGraphStatistics", "platform:OntologyGraph/Counts", {}, notReady("GENERATING")],
   ] as const;
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const [method, result, params] of reads) {
@@ -5194,7 +5194,7 @@ it("starts the platform graph with the directory's own member label or the secon
       return { inputs: {}, projection: {} };
     });
     mocks.prepare.mockResolvedValueOnce({
-      declaration: { result: "panelGraphStart" }, selection: { typeId: ONTOLOGY_TYPE, method: "start" }, params: {},
+      declaration: { result: "platform:OntologyGraph/Start" }, selection: { typeId: ONTOLOGY_TYPE, method: "start" }, params: {},
     });
   }
   mocks.read.mockResolvedValueOnce({ viewer: { ...viewer, userName: "Verified name" }, results: [
@@ -5250,7 +5250,7 @@ it("uses the built-in graph search class picker declaration and shares the owner
     mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, member, projection }).mockResolvedValueOnce({ inputs: {}, projection: {} });
     mocks.prepare.mockImplementationOnce(prepareProjectionDataRead).mockResolvedValueOnce({
-      declaration: { result: "panelGraphStart" }, selection: { kind: "platform", typeId: ONTOLOGY_TYPE, method: "start" }, params: {},
+      declaration: { result: "platform:OntologyGraph/Start" }, selection: { kind: "platform", typeId: ONTOLOGY_TYPE, method: "start" }, params: {},
     });
     mocks.read.mockImplementationOnce(async (_actor, reads: readonly JavaPanelRead[]) => ({
       viewer: { ...viewer, userName: "Current reader" },

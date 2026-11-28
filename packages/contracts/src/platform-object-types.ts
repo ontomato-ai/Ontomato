@@ -66,7 +66,7 @@ export const ONTOLOGY_RELATION_KIND = "platform:OntologyRelationKind";
 export const platformOntologyLayers = ["fact", "capability", "governance", "product"] as const;
 
 export type PanelReadParameterId = keyof typeof import("./panel-projection").panelReadParameterSchemas;
-export type PanelReadResultId = keyof typeof import("./panel-operations").panelReadResultSchemas;
+export type PanelReadResultId = import("./panel-read-results").PanelReadResultReference;
 
 type PanelReadSignature =
   | { parameterMode: "fixed"; params: Readonly<Record<string, PanelReadParameterId>>; requiredParams?: readonly string[] }
@@ -342,10 +342,10 @@ export const platformObjectTypes: Readonly<Record<string, PlatformObjectTypeDecl
       createForm: { source: "type", parameterMode: "fixed", params: { ...definitionFormParams, defaultAppId: "keyword", defaultAgentId: "keyword" }, result: "panelFormDescription" },
       memberOptions: { source: "type", parameterMode: "fixed", params: { keyword: "keyword", page: "page" }, result: "panelOptionList" },
       memberResolve: { source: "type", parameterMode: "fixed", params: { values: "optionValues" }, requiredParams: ["values"], result: "panelOptionList" },
-      runs: { source: "object", parameterMode: "fixed", params: { cursor: "cursor" }, result: "scheduledTaskRunPage" },
+      runs: { source: "object", parameterMode: "fixed", params: { cursor: "cursor" }, result: "platform:Trigger/TaskRunPage" },
       run: {
         source: "object", parameterMode: "fixed", params: { runId: "scheduledRunId" },
-        requiredParams: ["runId"], result: "scheduledTaskRun",
+        requiredParams: ["runId"], result: "platform:Trigger/TaskRun",
       },
       runRecords: { source: "object", parameterMode: "fixed", params: { cursor: "cursor" }, result: "panelRecordQuery" },
       runRecord: {
@@ -406,14 +406,14 @@ export const platformObjectTypes: Readonly<Record<string, PlatformObjectTypeDecl
         source: "type", parameterMode: "fixed",
         params: { node: "graphNode", relationKinds: "relationKinds", targetClass: "className", direction: "neighborDirection",
           limit: "neighborsLimit", offset: "nonNegativeInt" },
-        requiredParams: ["node"], result: "panelGraphNeighbors",
+        requiredParams: ["node"], result: "platform:OntologyGraph/Neighbors",
       },
-      instanceGraphOverview: { source: "type", parameterMode: "fixed", params: {}, result: "panelGraphOverview" },
+      instanceGraphOverview: { source: "type", parameterMode: "fixed", params: {}, result: "platform:OntologyGraph/Overview" },
       instanceGraphConnections: {
         source: "type", parameterMode: "fixed", params: { version: "keyword", sampleToken: "keyword" },
-        requiredParams: ["version"], result: "panelGraphConnections",
+        requiredParams: ["version"], result: "platform:OntologyGraph/Connections",
       },
-      instanceGraphStatistics: { source: "type", parameterMode: "fixed", params: {}, result: "panelGraphCounts" },
+      instanceGraphStatistics: { source: "type", parameterMode: "fixed", params: {}, result: "platform:OntologyGraph/Counts" },
       instanceGraphClasses: { source: "type", parameterMode: "fixed", params: {}, result: "panelRecordList" },
       instanceGraphSearch: {
         source: "type", parameterMode: "fixed",
@@ -496,7 +496,7 @@ export const platformObjectTypes: Readonly<Record<string, PlatformObjectTypeDecl
         result: "panelRecordQuery",
       },
       ...modelReads,
-      result: { source: "object", parameterMode: "owner", parameter: "ontologyParameter", result: "metricOutput" },
+      result: { source: "object", parameterMode: "owner", parameter: "ontologyParameter", result: "platform:MetricView/Output" },
     },
     operations: [`${METRIC_VIEW}.save`, SET_METRIC_VIEW_STATUS, DELETE_METRIC_VIEW, TEST_METRIC_VIEW, TEST_EXECUTE_METRIC_VIEW],
   },
@@ -547,8 +547,8 @@ export const platformObjectTypes: Readonly<Record<string, PlatformObjectTypeDecl
     ...describeType("dashboardCard"),
     parentKeyType: DASHBOARD,
     reads: {
-      chartTemplate: { source: "object", parameterMode: "fixed", params: {}, result: "chartTemplate" },
-      result: { source: "object", parameterMode: "owner", parameter: "ontologyParameter", result: "metricOutput" },
+      chartTemplate: { source: "object", parameterMode: "fixed", params: {}, result: "platform:DashboardCard/ChartTemplate" },
+      result: { source: "object", parameterMode: "owner", parameter: "ontologyParameter", result: "platform:MetricView/Output" },
       record: {
         source: "object", parameterMode: "fixed", params: {}, result: "panelRecord",
         outputs: {
@@ -593,13 +593,13 @@ export const platformObjectTypes: Readonly<Record<string, PlatformObjectTypeDecl
       trialSummary: { source: "object", parameterMode: "fixed", params: {}, result: "panelRecord", outputs: actionTrialOutputs },
       form: { source: "object", parameterMode: "fixed", params: definitionFormParams, result: "panelFormDescription" },
       createForm: { source: "type", parameterMode: "fixed", params: definitionFormParams, result: "panelFormDescription" },
-      definition: { source: "object", parameterMode: "fixed", params: {}, result: "actionDefinition" },
-      explanation: { source: "object", parameterMode: "fixed", params: {}, result: "actionExplanation" },
+      definition: { source: "object", parameterMode: "fixed", params: {}, result: "platform:Action/Definition" },
+      explanation: { source: "object", parameterMode: "fixed", params: {}, result: "platform:Action/Explanation" },
       derivedSummary: { source: "object", parameterMode: "fixed", params: {}, result: "panelRecord" },
       derivedEffects: { source: "object", parameterMode: "fixed", params: {}, result: "panelRecordList" },
       derivedParameters: { source: "object", parameterMode: "fixed", params: {}, result: "panelRecordList" },
       derivedConditions: { source: "object", parameterMode: "fixed", params: {}, result: "panelRecordList" },
-      annotatedExplanation: { source: "object", parameterMode: "fixed", params: {}, result: "annotatedCode" },
+      annotatedExplanation: { source: "object", parameterMode: "fixed", params: {}, result: "platform:Action/AnnotatedCode" },
       sandboxCapability: {
         source: "type", parameterMode: "fixed", params: {}, result: "panelRecord",
         outputs: {
@@ -788,7 +788,7 @@ export const platformObjectTypes: Readonly<Record<string, PlatformObjectTypeDecl
     reads: {
       count: countRead,
       catalogue: { source: "type", parameterMode: "fixed", params: { search: "keyword" }, result: "panelRecordList" },
-      definition: { source: "object", parameterMode: "fixed", params: {}, result: "sdkComponentDefinition" },
+      definition: { source: "object", parameterMode: "fixed", params: {}, result: "platform:SDKComponent/Definition" },
       record: { source: "object", parameterMode: "fixed", params: {}, result: "panelRecord" },
       dataRows: { source: "object", parameterMode: "fixed", params: {}, result: "panelRecordList" },
       configRows: { source: "object", parameterMode: "fixed", params: {}, result: "panelRecordList" },
@@ -828,10 +828,10 @@ export const platformObjectTypes: Readonly<Record<string, PlatformObjectTypeDecl
           hiddenUsedByCount: { kind: "scalar", type: "number" },
         },
       },
-      usedBy: { ...catalogueRecord, result: "productProjectionUsedBy" },
+      usedBy: { ...catalogueRecord, result: "platform:ProductProjection/UsedBy" },
       usedByRows: { ...catalogueRecord, result: "panelRecordList", rowType: PRODUCT_PANEL },
       referenceGraph: { ...catalogueRecord, result: "panelRecord" },
-      grants: { ...catalogueRecord, result: "productObjectAccess" },
+      grants: { ...catalogueRecord, result: "platform:ProductAuthorization/ObjectAccess" },
       grantRows: { ...catalogueRecord, result: "panelRecordList" },
       dataRows: { ...catalogueRecord, result: "panelRecordList" },
       configRows: { ...catalogueRecord, result: "panelRecordList" },
@@ -864,12 +864,12 @@ export const platformObjectTypes: Readonly<Record<string, PlatformObjectTypeDecl
           unavailableReason: { kind: "scalar", type: "string" },
         },
       },
-      usedBy: { ...catalogueRecord, result: "productPanelUsedBy" },
+      usedBy: { ...catalogueRecord, result: "platform:ProductPanel/UsedBy" },
       usedByRows: { ...catalogueRecord, result: "panelRecordList" },
       referenceGraph: { ...catalogueRecord, result: "panelRecord" },
-      grants: { ...catalogueRecord, result: "productObjectAccess" },
+      grants: { ...catalogueRecord, result: "platform:ProductAuthorization/ObjectAccess" },
       grantRows: { ...catalogueRecord, result: "panelRecordList" },
-      members: { ...catalogueRecord, result: "productPanelMembers" },
+      members: { ...catalogueRecord, result: "platform:ProductPanel/Members" },
       memberRows: { ...catalogueRecord, result: "panelRecordList" },
       sourceFiles: { ...catalogueRecord, result: "panelRecordList" },
       sourceFile: {
@@ -913,7 +913,7 @@ export const platformObjectTypes: Readonly<Record<string, PlatformObjectTypeDecl
           openPath: { kind: "scalar", type: "string" },
         },
       },
-      entries: { ...catalogueRecord, result: "applicationEntries" },
+      entries: { ...catalogueRecord, result: "platform:ApplicationCatalogue/Entries" },
       entryRows: { ...catalogueRecord, result: "panelRecordList" },
       usedPanels: { ...catalogueRecord, result: "panelRecordList", rowType: PRODUCT_PANEL },
       referenceGraph: { ...catalogueRecord, result: "panelRecord" },
@@ -1027,7 +1027,7 @@ export const platformObjectTypes: Readonly<Record<string, PlatformObjectTypeDecl
   },
   [APPLICATION_PANEL_USE]: {
     ...describeType("applicationPanelUse"),
-    reads: { visible: { source: "type", parameterMode: "fixed", params: {}, result: "panelApplicationMenu" } },
+    reads: { visible: { source: "type", parameterMode: "fixed", params: {}, result: "platform:ApplicationCatalogue/Menu" } },
   },
   [AGENT_DEFINITION]: {
     ...describeType("agentDefinition", "product"),
@@ -1060,7 +1060,7 @@ export const platformObjectTypes: Readonly<Record<string, PlatformObjectTypeDecl
           applicationId: { kind: "scalar", type: "string" },
         },
       },
-      grants: { ...catalogueRecord, result: "agentObjectAccess" },
+      grants: { ...catalogueRecord, result: "platform:AgentAuthorization/ObjectAccess" },
       grantRows: { ...catalogueRecord, result: "panelRecordList" },
       form: { source: "object", parameterMode: "fixed", params: definitionFormParams, result: "panelFormDescription" },
       createForm: { source: "type", parameterMode: "fixed", params: definitionFormParams, result: "panelFormDescription" },
@@ -1071,15 +1071,15 @@ export const platformObjectTypes: Readonly<Record<string, PlatformObjectTypeDecl
     ...describeType("ontologyType"),
     reads: {
       count: countRead,
-      counts: { ...metadataList.list, result: "panelGraphCounts" },
+      counts: { ...metadataList.list, result: "platform:OntologyGraph/Counts" },
       countRows: metadataList.list,
-      start: { source: "type", parameterMode: "fixed", params: {}, result: "panelGraphStart" },
+      start: { source: "type", parameterMode: "fixed", params: {}, result: "platform:OntologyGraph/Start" },
       neighbors: {
         source: "type", parameterMode: "fixed", params: {
           node: "graphNode", relationKinds: "relationKinds", layers: "layers", targetClass: "className",
           direction: "neighborDirection", limit: "neighborsLimit", offset: "nonNegativeInt",
         },
-        requiredParams: ["node"], result: "panelGraphNeighbors",
+        requiredParams: ["node"], result: "platform:OntologyGraph/Neighbors",
       },
       ...metadataList,
       graphNodes: metadataList.list,
@@ -1448,7 +1448,7 @@ export const customerOntologyReads: Readonly<Record<string, PlatformReadDeclarat
 export const customerRelationReads: Readonly<Record<string, PlatformReadDeclaration>> = {
   neighbors: {
     source: "type", parameterMode: "fixed", params: { node: "graphNode", relationKinds: "relationKinds", limit: "neighborsLimit", offset: "nonNegativeInt" },
-    requiredParams: ["node"], result: "panelRelationNeighbors",
+    requiredParams: ["node"], result: "platform:Relationship/Neighbors",
   },
 };
 export function platformHasChildCollection(parentType: string, collection: string): boolean {

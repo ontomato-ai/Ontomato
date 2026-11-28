@@ -138,7 +138,7 @@ For a new official component:
 
 1. Expose the component through the SDK public entry, register its template name, and add its catalogue declaration.
    Give it a package-qualified ID for projection registration and declare each accepted datum, input and operation.
-2. For a new public read result such as `annotatedCode`, register its schema with the read contract and update the
+2. For a new public read result such as `platform:Action/AnnotatedCode`, register its schema with the read contract and update the
    catalogue entries and catalogue test fixtures that enumerate supported result IDs.
 3. Document configuration in the component's `defineProps` JSDoc and declare events and slots on the component.
    The SDK build generates catalogue configuration and component docs from those declarations. For each read-only

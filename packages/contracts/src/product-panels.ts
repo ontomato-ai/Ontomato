@@ -786,6 +786,15 @@ export const productPanelInUseErrorSchema = productInUseErrorSchema.extend({
   details: productPanelUsedBySchema,
 });
 
+
+/** Diagnostic-only rewrite guidance for member-read shapes retired from the 5.0 development line. */
+export const retiredProductReadResultGuidance = {
+  productProjectionList: "productProjectionList has retired from member reads; bind the projection catalogue's query read and consume panelRecordQuery. The catalogue API keeps its own complete summary contract.",
+  productPanelList: "productPanelList has retired from member reads; bind the panel catalogue's query read and consume panelRecordQuery. The catalogue API keeps unavailable items outside visible rows.",
+  productProjectionRecord: "productProjectionRecord has retired from member reads; bind the projection record read and consume panelRecord. Full projection definitions remain the projection owner's editing contract.",
+  productPanelRecord: "productPanelRecord has retired from member reads; bind the panel record read and consume panelRecord. Full panel definitions remain the panel owner's editing contract.",
+} as const;
+
 /** Java GET/PUT /platform/applications/:applicationId/panel-uses. */
 export const applicationPanelUsesParamsSchema = z.object({ applicationId: id }).strict();
 

@@ -90,7 +90,7 @@ export interface MetricColumnMeta {
   readonly type: string | null;
 }
 
-/** Cell extracted from a `DashboardMetricOutput` (`metricOutput`) datum. */
+/** Cell extracted from a `DashboardMetricOutput` (`platform:MetricView/Output`) datum. */
 export interface ResolvedMetricCell {
   readonly column: MetricColumnMeta | null;
   readonly value: RuntimeJsonValue | undefined;

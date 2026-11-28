@@ -1114,7 +1114,7 @@ it("registers and reads an author-named datum through the SDK catalogue wildcard
     components: [...catalogue.components, {
       componentId: "Data", module: "@ontomato/sdk/base", exportName: "Data", role: "presentation",
       meaning: "Supplies author-named data to the panel.", ports: { props: [], events: [], slots: [] },
-      data: { "*": { results: ["panelGraphNeighbors"], required: false, runtimeParams: ["node", "page"] } },
+      data: { "*": { results: ["platform:OntologyGraph/Neighbors"], required: false, runtimeParams: ["node", "page"] } },
     }],
   }));
 
@@ -1659,7 +1659,7 @@ async function withMetricProjection(
   const catalogue = appsSdkComponentCatalogSchema.parse(JSON.parse(installed));
   await writeFile(cataloguePath, JSON.stringify({
     ...catalogue, components: catalogue.components.map(component => component.componentId === "MetricViewData"
-      ? { ...component, data: { result: { results: ["metricOutput"], required: true } } } : component),
+      ? { ...component, data: { result: { results: ["platform:MetricView/Output"], required: true } } } : component),
   }));
   try {
     const read = await ownerReadPanel(family, {

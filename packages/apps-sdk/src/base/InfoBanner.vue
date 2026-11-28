@@ -26,7 +26,7 @@ type BannerTone = "info" | "success" | "warning" | "danger";
 /**
  * Standardized informational, reminder, warning, success, or danger callout banner (for example relationship detail
  * guidance cards or read-only explanations). Supports static or localized copy, custom slot content, or binding to a
- * projection's `record` (`panelRecord`) or metric `result` (`metricOutput`) datum via `field` or a fixed `{fieldKey}`
+ * projection's `record` (`panelRecord`) or metric `result` (`platform:MetricView/Output`) datum via `field` or a fixed `{fieldKey}`
  * `template` (with no calculation or conditional branching).
  */
 const props = withDefaults(
@@ -55,7 +55,7 @@ const props = withDefaults(
     templateKey?: string;
     /** Optional per-placeholder formatting overrides (including `valueMap`) passed to `RecordTemplate`. */
     fieldFormats?: Readonly<Record<string, TypedFieldFormat>>;
-    /** Zero-based row index when reading from a bound metric `result` (`metricOutput`) table. Defaults to `0`. */
+    /** Zero-based row index when reading from a bound metric `result` (`platform:MetricView/Output`) table. Defaults to `0`. */
     rowIndex?: number;
     /** Tighter padding for dense sidebars and narrow detail cards. Defaults to `false`. */
     compact?: boolean;

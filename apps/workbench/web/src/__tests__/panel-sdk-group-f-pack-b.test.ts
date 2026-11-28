@@ -19,7 +19,7 @@ vi.mock("@ontomato/contracts/panel-projection", async (importOriginal) => {
       data: Parameters<typeof actual.directReadDeclaration>[1],
     ) {
       if (data.read === "annotatedContent") {
-        return { source: "object", parameterMode: "fixed", params: {}, result: "annotatedCode" } as const;
+        return { source: "object", parameterMode: "fixed", params: {}, result: "platform:Action/AnnotatedCode" } as const;
       }
       return actual.directReadDeclaration(projection, data);
     },

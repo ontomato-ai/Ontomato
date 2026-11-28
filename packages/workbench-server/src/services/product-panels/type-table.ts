@@ -1,15 +1,15 @@
 import type { PanelMember } from "@ontomato/contracts/panel-manifest";
 import { formatOperationTargetTypes, projectionOperationTargetMatches } from "@ontomato/contracts/panel-projection";
-import { customerOntologyReads, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
-import { panelReadResultSchemas } from "@ontomato/contracts/panel-operations";
+import { customerOntologyReads, customerRelationReads, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
 import { platformTypeTableResponseSchema, type PlatformTypeTableOperation } from "@ontomato/contracts/platform-type-table";
-import type { ProductProjectionInput } from "@ontomato/contracts/product-panels";
+import { retiredProductReadResultGuidance, type ProductProjectionInput } from "@ontomato/contracts/product-panels";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { createActionReadAdapter } from "../action/panel-reads";
 import { createOntologyModelReadAdapter } from "../ontology-model/model-reads";
 import { HttpError } from "../../utils/errors";
 import { cachedZodToJsonSchema } from "../../utils/zod-json-schema";
 import type { ProductOwner } from "../product-governance/service-authentication";
+import { panelReadResultShapeById } from "./read-result-shape-catalogue";
 import { registeredPanelOperation } from "./server-operations";
 import { allowsOperationDraft, boundProjectionOperations } from "./operation-bindings";
 
@@ -58,12 +58,29 @@ export async function readPanelTypeTable(owner: ProductOwner, viewer: AssistantC
     if (entry) (entry.operations ??= []).push(declaration);
     else objectTypes.set(className, { reads: undefined, operations: [declaration] });
   }
-  const resultIds = new Set([...objectTypes.values()].flatMap(entry => Object.values(entry.reads ?? {}).map(read => read.result)));
-  const resultSchemas = Object.fromEntries([...resultIds].map(id => [id, cachedZodToJsonSchema(panelReadResultSchemas[id])]));
+  const resultShapes = new Map<string, import("@ontomato/contracts/panel-read-results").PanelReadResultShape>();
+  for (const read of Object.values(customerRelationReads)) {
+    const shape = panelReadResultShapeById(read.result);
+    if (shape) resultShapes.set(shape.id, shape);
+  }
+  for (const [typeId, entry] of objectTypes) {
+    for (const [method, read] of Object.entries(entry.reads ?? {})) {
+      if (resultShapes.has(read.result)) continue;
+      const shape = panelReadResultShapeById(read.result);
+      if (!shape) throw new HttpError(500, `Read result '${read.result}' for ${typeId}.${method} has no owner-declared shape`, "PANEL_READ_RESULT_UNDECLARED");
+      resultShapes.set(read.result, shape);
+    }
+  }
+  const resultSchemas = Object.fromEntries([...resultShapes].map(([id, shape]) => [id, {
+    ...cachedZodToJsonSchema(shape.schema, { effectStrategy: "input" }),
+    description: shape.meaning,
+    ...(shape.replaces?.length && { "x-ontomato-replaces": [...shape.replaces] }),
+  }]));
   return platformTypeTableResponseSchema.parse({
     objectTypes: Object.fromEntries(objectTypes),
     ...(untargetedOperations.length > 0 && { operations: untargetedOperations }),
     resultSchemas,
+    retiredResultGuidance: retiredProductReadResultGuidance,
     ...(unavailableActions.length > 0 && { unavailableActions }),
     ...("unavailable" in catalogue && { customerTypesUnavailable: catalogue.unavailable }),
   });

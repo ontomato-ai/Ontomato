@@ -27,7 +27,7 @@ import { listCurrentProductNames, readScopedPanelNames, readScopedPanels, readSc
 import { readCurrentPanel } from "./current";
 import { assetGraphNode, createAssetGraph, panelGraphMembers } from "./asset-graph";
 import type { PanelReadRanges, PanelReadVisibility } from "./java-panel-reads";
-import { localReadRegistration, ownerReadRegistration, readyPayload, renderReadPayload, type RegisteredDataReadRegistration, type RegisteredLocalDataRead } from "./registered-data-read";
+import { defaultReadRegistration, localReadRegistration, ownerReadRegistration, readyPayload, renderReadPayload, type RegisteredDataReadRegistration, type RegisteredLocalDataRead } from "./registered-data-read";
 import type { PanelReadSelection } from "./registered-data-read";
 
 const applicationPath = "/platform/applications";
@@ -775,6 +775,8 @@ function applicationRegisteredLocalRead(
 }
 
 export const applicationCatalogueDataReadRegistrations: RegisteredDataReadRegistration[] = [
+  defaultReadRegistration(APPLICATION, "entries"),
+  defaultReadRegistration(APPLICATION_PANEL_USE, "visible"),
   ...(["form", "createForm"] as const).map(method =>
     ownerReadRegistration(APPLICATION, method, ({ selection, params, owner, credentials }) =>
       prepareApplicationPanelFormRead(selection, params, owner.domainId, credentials.locale))),

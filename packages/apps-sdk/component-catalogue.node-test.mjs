@@ -23,12 +23,6 @@ import { checkCatalogue, resolveDeclaredConfig } from "./reference.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 /** The read results the contracts register, as the platform reads them. */
-function registeredResults() {
-  const loader = join(HERE, "../contracts/node_modules/tsx/dist/loader.mjs");
-  const source = `import { panelReadResultSchemas } from ${JSON.stringify(join(HERE, "../contracts/src/panel-operations.ts"))};`
-    + "console.log(JSON.stringify(Object.keys(panelReadResultSchemas)));";
-  return JSON.parse(execFileSync(process.execPath, ["--import", loader, "--input-type=module", "-e", source], { encoding: "utf8" }));
-}
 /** Every parameter name an owner's read declares, platform or customer ontology. */
 function declaredReadParameters() {
   const loader = join(HERE, "../contracts/node_modules/tsx/dist/loader.mjs");
@@ -47,12 +41,12 @@ const DECLARED_DATA = {
   ObjectSummary: { record: ["panelRecord"] },
   ObjectTitle: { record: ["panelRecord"] },
   ObjectHeader: { record: ["panelRecord"] },
-  TypedValue: { record: ["panelRecord"], result: ["metricOutput"] },
-  RecordTemplate: { record: ["panelRecord"], result: ["metricOutput"] },
-  InfoBanner: { record: ["panelRecord"], result: ["metricOutput"] },
-  ObjectRefCard: { record: ["panelRecord"], result: ["metricOutput"] },
+  TypedValue: { record: ["panelRecord"], result: ["platform:MetricView/Output"] },
+  RecordTemplate: { record: ["panelRecord"], result: ["platform:MetricView/Output"] },
+  InfoBanner: { record: ["panelRecord"], result: ["platform:MetricView/Output"] },
+  ObjectRefCard: { record: ["panelRecord"], result: ["platform:MetricView/Output"] },
   MetricCard: {
-    result: ["metricOutput"],
+    result: ["platform:MetricView/Output"],
     record: ["panelRecord"],
     rows: ["panelRecordList", "panelRecordQuery"],
   },
@@ -70,14 +64,14 @@ const DECLARED_DATA = {
   },
   RecordGraph: { nodes: ["panelRecordList", "panelRecordQuery"], edges: ["panelRecordList", "panelRecordQuery"] },
   InstanceGraph: {
-    counts: ["panelGraphCounts"],
-    start: ["panelGraphStart"],
-    overview: ["panelGraphOverview"],
-    connections: ["panelGraphConnections"],
-    neighbors: ["panelGraphNeighbors", "panelRelationNeighbors"],
+    counts: ["platform:OntologyGraph/Counts"],
+    start: ["platform:OntologyGraph/Start"],
+    overview: ["platform:OntologyGraph/Overview"],
+    connections: ["platform:OntologyGraph/Connections"],
+    neighbors: ["platform:OntologyGraph/Neighbors", "platform:Relationship/Neighbors"],
   },
-  ObjectRelations: { neighbors: ["panelGraphNeighbors", "panelRelationNeighbors"] },
-  MetricChart: { template: ["chartTemplate"], result: ["metricOutput"] },
+  ObjectRelations: { neighbors: ["platform:OntologyGraph/Neighbors", "platform:Relationship/Neighbors"] },
+  MetricChart: { template: ["platform:DashboardCard/ChartTemplate"], result: ["platform:MetricView/Output"] },
   SegmentedControl: { counts: ["panelGroupCounts"] },
   // Readable as a member it reads nothing; an empty table says so, and Node registers it on that declaration.
   ConversationEntry: {},
@@ -86,7 +80,7 @@ const DECLARED_DATA = {
   AppPreview: {},
   ObjectTree: { files: ["panelRecordList", "panelRecordQuery"], rows: ["panelRecordList", "panelRecordQuery"] },
   ObjectTextReader: { sources: ["panelRecordList"], page: ["panelRecordQuery"], record: ["panelRecord"] },
-  AnnotatedCode: { content: ["annotatedCode"] },
+  AnnotatedCode: { content: ["platform:Action/AnnotatedCode"] },
 };
 
 test("the built SDK's components.json is the catalogue its contract declares", (t) => {
@@ -305,9 +299,8 @@ test("the built SDK's components.json is the catalogue its contract declares", (
     const panelData = declared.get("PanelData");
     assert.deepEqual(Object.keys(panelData.data), ["*"]);
     assert.equal(panelData.data["*"].required, false);
-    // Every read result an owner can register, and every run-time value another component gives itself.
-    // A page's own code may give an owner's declared parameter no component gives.
-    assert.deepEqual([...panelData.data["*"].results].sort(), [...registeredResults()].sort());
+    // The transparent member adopts whatever result its actual binding declares.
+    assert.deepEqual(panelData.data["*"].results, ["fromBinding"]);
     const given = new Set(catalogue.components.filter(({ componentId }) => componentId !== panelData.componentId)
       .flatMap((component) => Object.values(component.data ?? {}).flatMap((datum) => datum.runtimeParams ?? [])));
     for (const param of given) assert.ok(panelData.data["*"].runtimeParams.includes(param), `PanelData takes ${param}`);

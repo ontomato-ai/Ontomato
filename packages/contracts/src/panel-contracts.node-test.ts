@@ -2356,6 +2356,37 @@ test("a read-only trial carries the current draft and parameters without a write
   );
 });
 
+test("read result references keep the seven generic protocols, exact nominal pairing, and transparent binding semantics", async () => {
+  const { panelReadResultSchemas, sdkGenericPanelReadResultShapes } = await import("./panel-operations");
+  const {
+    PANEL_RESULT_FROM_BINDING, panelComponentAcceptsResult, panelComponentResultReferenceSchema,
+    panelReadResultReferenceSchema, sdkGenericPanelReadResultIds,
+  } = await import("./panel-read-results");
+  assert.deepEqual([...sdkGenericPanelReadResultIds].sort(), [
+    "panelFormDescription", "panelGroupCounts", "panelOperationDescriptor", "panelOptionList",
+    "panelRecord", "panelRecordList", "panelRecordQuery",
+  ]);
+  assert.deepEqual(Object.keys(panelReadResultSchemas).sort(), [...sdkGenericPanelReadResultIds].sort());
+  assert.deepEqual(Object.keys(sdkGenericPanelReadResultShapes).sort(), [...sdkGenericPanelReadResultIds].sort());
+  for (const id of sdkGenericPanelReadResultIds) assert.equal(panelReadResultReferenceSchema.safeParse(id).success, true);
+  for (const qualified of [
+    "platform:Action/AnnotatedCode",
+    "platform:MetricView/Output",
+    "platform:OntologyGraph/Start",
+  ]) assert.equal(panelReadResultReferenceSchema.safeParse(qualified).success, true);
+  for (const retired of ["metricOutput", "actionDefinition", "panelGraphStart", "productPanelRecord"]) {
+    const parsed = panelReadResultReferenceSchema.safeParse(retired);
+    assert.equal(parsed.success, false);
+    assert.match(parsed.error.issues[0]!.message, /owner-qualified/);
+  }
+  assert.equal(panelComponentResultReferenceSchema.safeParse(PANEL_RESULT_FROM_BINDING).success, true);
+  assert.equal(panelReadResultReferenceSchema.safeParse(PANEL_RESULT_FROM_BINDING).success, false);
+  assert.equal(panelComponentAcceptsResult(["panelRecord"], "panelRecord"), true);
+  assert.equal(panelComponentAcceptsResult(["panelRecord"], "panelRecordList"), false);
+  assert.equal(panelComponentAcceptsResult([PANEL_RESULT_FROM_BINDING], "platform:Action/Definition"), true);
+  assert.equal(panelComponentAcceptsResult([], PANEL_RESULT_FROM_BINDING), false);
+});
+
 test("the author type table and live descriptions share operation declarations", async () => {
   const { panelOperationDeclarationSchema, describePanelOperationFromDeclaration, panelReadResultSchemas } = await import("./panel-operations");
   const { platformTypeTableResponseSchema } = await import("./platform-type-table");
@@ -2367,7 +2398,9 @@ test("the author type table and live descriptions share operation declarations",
   });
   const reads = platformObjectTypes[TRIGGER].reads!;
   const resultIds = new Set(Object.values(reads).map(read => read.result));
-  const resultSchemas = Object.fromEntries([...resultIds].map(id => [id, zodToJsonSchema(panelReadResultSchemas[id])]));
+  const { platformTaskRunPageSchema, platformTaskRunSchema } = await import("./platform-schedules");
+  const ownerSchemas = { "platform:Trigger/TaskRunPage": platformTaskRunPageSchema, "platform:Trigger/TaskRun": platformTaskRunSchema };
+  const resultSchemas = Object.fromEntries([...resultIds].map(id => [id, zodToJsonSchema(panelReadResultSchemas[id as keyof typeof panelReadResultSchemas] ?? ownerSchemas[id as keyof typeof ownerSchemas])]));
   const table = { objectTypes: { [TRIGGER]: { reads, operations: [run, save] } }, resultSchemas };
   assert.deepEqual(platformTypeTableResponseSchema.parse(table), table);
   const { panelFormDescription: _form, ...incomplete } = resultSchemas;

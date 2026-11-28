@@ -24,7 +24,7 @@ const KNOWN_ICONS = new Set<string>(applicationIconKeys);
  * Displays a compact object reference card — leading icon or monogram, optional role caption (such as "Source" or
  * "Target"), localized primary name, secondary monospace API name / identifier, and optional status badge — clickable
  * to navigate to that object's detail entry. Reads a reference field (`field`) or the bound object itself from its
- * `record` (`panelRecord`) or metric `result` (`metricOutput`) datum, or accepts a direct `reference` / `record` prop
+ * `record` (`panelRecord`) or metric `result` (`platform:MetricView/Output`) datum, or accepts a direct `reference` / `record` prop
  * standalone or inside a slot. Directly composes blocks such as a relationship's "Source card → Target card".
  *
  * One display reads once: a `reference` or `record` handed by a parent is drawn alone and no datum is read; `null` says
@@ -64,7 +64,7 @@ const props = withDefaults(
     classNameField?: string;
     /** Fallback target `className` when reading a flat primary key from a metric `result` row. */
     targetClassName?: string;
-    /** Zero-based row index when reading from a bound metric `result` (`metricOutput`) table. Defaults to `0`. */
+    /** Zero-based row index when reading from a bound metric `result` (`platform:MetricView/Output`) table. Defaults to `0`. */
     rowIndex?: number;
     /** Visual presentation: `"card"` (default bordered reference card) or `"button"` (action button navigating to the referenced object). */
     appearance?: "card" | "button";

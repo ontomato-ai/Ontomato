@@ -9,7 +9,7 @@ import { createLogger } from "../../logging/logger";
 import { personalEntry, withPanelReadRegistration } from "./application-use";
 import {
   effectiveInputs, panelMemberReadRefusal, panelReadUseCollector, prepareProjectionDataRead, projectionDataReadOutcome, resolveReadMember,
-  rowFallbackClassName,
+  rowFallbackClassName, ownerPanelReadResultShape,
 } from "./data-reads";
 import { locateViaJava, readViaJava, type JavaDirectPanelRead, type JavaPanelLocateRef, type JavaPanelRead } from "./java-panel-reads";
 import { PanelReadBatchCache } from "./member-path";
@@ -126,6 +126,10 @@ export async function prepareRegisteredDataReads(
         request.runtimeParams, "component" in resolved ? resolved.component : undefined);
       const { selection, params, inputs, declaration } = prepared;
       const registration = registrationFor(selection);
+      const resultShape = ownerPanelReadResultShape(declaration.result);
+      if (!resultShape) {
+        return { ok: false as const, result: { status: "error" as const, message: `Read result '${declaration.result}' has no owner-declared shape`, code: "PANEL_READ_RESULT_UNDECLARED" }, read: path() };
+      }
       const rows = declaration.result === "panelRecordList" || declaration.result === "panelRecordQuery"
         ? await planRowOperations(boundProjectionOperations(placement.projection), inputs,
           { owner: viewer, credentials, locale: credentials.locale }, registration?.carries ?? [])
@@ -138,7 +142,7 @@ export async function prepareRegisteredDataReads(
       const admittedPath = path();
       const readItems = [...dataPlan.reads, ...rows?.reads ?? []].map(item => ({ ...admittedPath, ...javaReadItem(item) }));
       return {
-        ok: true as const, kind: "data" as const, reads: readItems, dataPlan, prepared, readContext,
+        ok: true as const, kind: "data" as const, reads: readItems, dataPlan, prepared: { ...prepared, resultShape }, readContext,
         rows: rows && { ...rows, rowType: rowFallbackClassName(placement.projection, request.dataName, declaration) },
       };
     } catch (error) {
@@ -149,8 +153,8 @@ export async function prepareRegisteredDataReads(
   return { viewer, plans, cache };
 }
 
-async function presentReadOutcome(declaration: PlatformReadDeclaration, payload: unknown) {
-  const { declaration: _declaration, ...answer } = await projectionDataReadOutcome(declaration, payload);
+async function presentReadOutcome(declaration: PlatformReadDeclaration, payload: unknown, resultShape: import("@ontomato/contracts/panel-read-results").PanelReadResultShape) {
+  const { declaration: _declaration, ...answer } = await projectionDataReadOutcome(declaration, payload, undefined, resultShape);
   return answer;
 }
 
@@ -197,7 +201,7 @@ export async function runPreparedDataReads(
       const dataResults = readResults.slice(0, plan.dataPlan.reads.length);
       const payload = await plan.dataPlan.present(dataResults, { ...plan.readContext, ...(batch && { javaViewer: batch.viewer }) });
       const { declaration } = plan.prepared;
-      const answer = await presentReadOutcome(declaration, payload);
+      const answer = await presentReadOutcome(declaration, payload, plan.prepared.resultShape);
       if (answer.status !== "ready" || !plan.rows) return answer;
       const rows = declaration.result === "panelRecordList" ? answer.value as PanelRecord[] : (answer.value as PanelRecordQuery).rows;
       const rowOperations = await plan.rows.present(readResults.slice(plan.dataPlan.reads.length), rows, plan.rows.rowType,

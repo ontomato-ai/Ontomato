@@ -3,10 +3,11 @@ import { appsSdkComponentDatum } from "@ontomato/contracts/apps-sdk";
 import { z } from "zod";
 import type { ProductPanelReadRequest, ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import { matchesDirectPanelValue, panelObjectRefSchema } from "@ontomato/contracts/panel-manifest";
-import { panelReadResultSchemas } from "@ontomato/contracts/panel-operations";
+import type { PanelReadResultShape } from "@ontomato/contracts/panel-read-results";
+import { panelReadResultShapeById } from "./read-result-shape-catalogue";
 import {
   authoredReadParameterSource, directReadDeclaration, panelReadParameterId, panelReadParameterSchemas, readParameterUsesStateField,
-  type DirectProjectionData, type PanelRecord, type PanelRecordQuery,
+  type DirectProjectionData,
 } from "@ontomato/contracts/panel-projection";
 import type { PlatformReadDeclaration } from "@ontomato/contracts/platform-object-types";
 import type { ProductPanel, ProductProjection } from "@ontomato/contracts/product-panels";
@@ -192,29 +193,23 @@ export async function prepareProjectionDataRead(
   return { declaration, inputs, params, selection: readSelection(data, inputs) };
 }
 
+export function ownerPanelReadResultShape(result: string): PanelReadResultShape | undefined {
+  return panelReadResultShapeById(result);
+}
+
 export async function projectionDataReadOutcome(
   declaration: PlatformReadDeclaration, result: unknown, render: (value: unknown) => unknown | Promise<unknown> = value => value,
+  resultShape: PanelReadResultShape | undefined = ownerPanelReadResultShape(declaration.result),
 ): Promise<ProjectionDataReadOutcome> {
   const { value, directive } = unwrapReadDirective(result);
   const payload = await render(value);
   const rereadAfterMs = directive?.rereadAfterMs;
-  if (declaration.result === "panelRecordList") {
-    const value = panelReadResultSchemas.panelRecordList.parse(payload);
-    return value.length || rereadAfterMs !== undefined
-      ? { status: "ready", value, declaration, ...directive }
-      : { status: "empty", declaration };
+  if (!resultShape || resultShape.id !== declaration.result) {
+    throw new HttpError(422, `Read result '${declaration.result}' has no owner-declared shape`, "PANEL_READ_RESULT_UNDECLARED");
   }
-  if (declaration.result === "metricOutput") {
-    const value = panelReadResultSchemas.metricOutput.parse(payload);
-    if (!value.rows.length && !value.truncation && rereadAfterMs === undefined) return { status: "empty", declaration };
-    return { status: "ready", value, declaration, ...directive };
-  }
-  return {
-    status: "ready",
-    value: panelReadResultSchemas[declaration.result].parse(payload) as Extract<ProductPanelReadResponse, { status: "ready" }>["value"],
-    declaration,
-    ...directive,
-  };
+  const readyValue = resultShape.schema.parse(payload) as Extract<ProductPanelReadResponse, { status: "ready" }>["value"];
+  if (resultShape.empty?.(readyValue) && rereadAfterMs === undefined) return { status: "empty", declaration };
+  return { status: "ready", value: readyValue, declaration, ...directive };
 }
 
 /** The record type a list's rows fall back to when a row names none: the read's declared row type, else its source's. */

@@ -74,6 +74,8 @@ export const platformTypeTableResponseSchema = z.object({
   operations: z.array(z.lazy(() => platformTypeTableOperationSchema)).optional(),
   /** Standalone JSON Schemas for the distinct result IDs referenced by the returned reads. */
   resultSchemas: z.record(z.lazy(() => panelReadResultIdSchema), runtimeJsonObjectSchema),
+  /** Diagnostic-only rewrite text for retired short names; never valid result references. */
+  retiredResultGuidance: z.record(z.string().min(1), z.string().min(1)).optional(),
   /** Broken published actions have no executable declaration. A missing target has no object type. */
   unavailableActions: z.array(unavailableObjectActionSchema).optional(),
   /** The owner refused the class catalogue without returning class identities. */

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { directPanelPortTypeSchema } from "./panel-manifest";
-import { panelReadResultIdSchema } from "./panel-operations";
+import { panelComponentResultReferenceSchema } from "./panel-read-results";
 import { directProjectionInputTypeSchema, panelLocalOperationNameSchema } from "./panel-projection";
 import {
   APPS_SDK_COMPONENT_GROUPS,
@@ -54,7 +54,7 @@ export const appsSdkCurrentSchema = appsSdkBuildSchema.extend({
 }).strict();
 export type AppsSdkCurrent = z.infer<typeof appsSdkCurrentSchema>;
 
-export const appsSdkComponentDataSchema = componentDataSchema(z.lazy(() => panelReadResultIdSchema));
+export const appsSdkComponentDataSchema = componentDataSchema(z.lazy(() => panelComponentResultReferenceSchema));
 export type AppsSdkComponentData = z.infer<typeof appsSdkComponentDataSchema>;
 
 export function appsSdkComponentDatum(data: AppsSdkComponentData | undefined, datum: string) {

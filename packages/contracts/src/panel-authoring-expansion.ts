@@ -1,3 +1,4 @@
+import { panelComponentAcceptsResult } from "./panel-read-results";
 import { appsSdkComponentDatum, type AppsSdkComponentCatalogEntry } from "./apps-sdk";
 import type { ComponentDeclaration } from "./component-declaration";
 import { dashboardCardPrimaryKey } from "./dashboard";
@@ -213,7 +214,7 @@ export function expandPanelAuthoringMember(
     const readType = declaredType ?? typeId ?? fail(`${path}.type`, "Declare the datum's owner type");
     // Relationship identities are resolved by the domain owner at registration.
     const datumDecl = appsSdkComponentDatum(componentData, name);
-    const relationship = datumDecl?.results.includes("panelRelationNeighbors") === true && declaredType !== undefined
+    const relationship = declaredType !== undefined
       && !declaredType.startsWith("platform:") && Object.hasOwn(customerRelationReads, read);
     if (!relationship && !Object.hasOwn(objectTypes, readType))
       fail(`${path}.type`, `Type '${readType}' is absent from the author type table`);
@@ -223,7 +224,7 @@ export function expandPanelAuthoringMember(
     dataTypes.set(name, readType);
     dataRowTypes.set(name, declaration.rowType ?? readType);
     const datum = datumDecl ?? fail(path, "The component does not declare this datum");
-    if (!datum.results.includes(declaration.result))
+    if (!panelComponentAcceptsResult(datum.results, declaration.result))
       fail(path, `The component does not accept result '${declaration.result}' for this datum`);
     let source: DirectProjectionData["source"];
     if (declaration.source === "type") {

@@ -243,7 +243,7 @@ test("declares typed catalogue reads that reuse the current product records and 
   const { APPLICATION, PRODUCT_PANEL, PRODUCT_PROJECTION, platformObjectTypes } = await import("./platform-object-types");
   const { panelReadResultSchemas } = await import("./panel-operations");
   const { panelReadParameterSchemas } = await import("./panel-projection");
-  const { currentPanelRecordSchema, currentProjectionRecordSchema } = await import("./product-panels");
+  const { currentProjectionRecordSchema } = await import("./product-panels");
 
   assert.equal(platformObjectTypes[PRODUCT_PROJECTION].reads?.query.result, "panelRecordQuery");
   assert.equal(platformObjectTypes[PRODUCT_PROJECTION].reads?.record.result, "panelRecord");
@@ -257,7 +257,7 @@ test("declares typed catalogue reads that reuse the current product records and 
   assert.equal(platformObjectTypes[PRODUCT_PROJECTION].reads?.operationRows.result, "panelRecordList");
   assert.equal(platformObjectTypes[PRODUCT_PANEL].reads?.query.result, "panelRecordQuery");
   assert.equal(platformObjectTypes[PRODUCT_PANEL].reads?.record.result, "panelRecord");
-  assert.equal(platformObjectTypes[PRODUCT_PANEL].reads?.usedBy.result, "productPanelUsedBy");
+  assert.equal(platformObjectTypes[PRODUCT_PANEL].reads?.usedBy.result, "platform:ProductPanel/UsedBy");
   assert.equal(platformObjectTypes[PRODUCT_PANEL].reads?.usedByRows.result, "panelRecordList");
   assert.equal(platformObjectTypes[PRODUCT_PANEL].reads?.grantRows.result, "panelRecordList");
   assert.equal(platformObjectTypes[PRODUCT_PANEL].reads?.memberRows.result, "panelRecordList");
@@ -266,11 +266,9 @@ test("declares typed catalogue reads that reuse the current product records and 
   assert.equal(platformObjectTypes[APPLICATION].reads?.form.result, "panelFormDescription");
   assert.equal(platformObjectTypes[APPLICATION].reads?.query.result, "panelRecordQuery");
   assert.equal(platformObjectTypes[APPLICATION].reads?.record.result, "panelRecord");
-  assert.equal(platformObjectTypes[APPLICATION].reads?.entries.result, "applicationEntries");
+  assert.equal(platformObjectTypes[APPLICATION].reads?.entries.result, "platform:ApplicationCatalogue/Entries");
   assert.equal(Object.hasOwn(panelReadResultSchemas, "applicationCatalogue"), false);
   assert.equal(Object.hasOwn(panelReadResultSchemas, "applicationRecord"), false);
-  assert.equal(panelReadResultSchemas.productProjectionRecord, currentProjectionRecordSchema);
-  assert.equal(panelReadResultSchemas.productPanelRecord, currentPanelRecordSchema);
   assert.equal(panelReadParameterSchemas.productScope.safeParse("mine").success, true);
   assert.equal(panelReadParameterSchemas.productScope.safeParse("maintainable").success, false);
   assert.equal(panelReadParameterSchemas.applicationScope.safeParse("maintainable").success, true);
@@ -430,10 +428,11 @@ test("declares grant reads for both resource classes and a panel-only template f
 
   for (const type of [PRODUCT_PANEL, PRODUCT_PROJECTION]) {
     assert.deepEqual(platformObjectTypes[type].reads?.grants,
-      { source: "object", parameterMode: "fixed", params: {}, result: "productObjectAccess" });
+      { source: "object", parameterMode: "fixed", params: {}, result: "platform:ProductAuthorization/ObjectAccess" });
   }
   const access = { grants: [{ policyId: "edit-policy", name: "Editors", verb: "EDIT" }], shared: false };
-  assert.deepEqual(panelReadResultSchemas.productObjectAccess.parse(access), access);
+  const { productObjectAccessSchema } = await import("./object-policy-access");
+  assert.deepEqual(productObjectAccessSchema.parse(access), access);
   const panelQuery = platformObjectTypes[PRODUCT_PANEL].reads?.query;
   assert.equal(panelQuery?.parameterMode === "fixed" && panelQuery.params.template, "productTemplate");
   assert.equal(panelReadParameterSchemas.productTemplate.safeParse(true).success, true);
