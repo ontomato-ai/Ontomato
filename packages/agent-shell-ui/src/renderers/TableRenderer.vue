@@ -59,6 +59,7 @@ const parsed = computed<Parsed>(() => {
 });
 const table = computed(() => parsed.value.table);
 const rowGalleries = computed(() => table.value?.rows.map(row => row.flatMap(cellAttachments).filter(item => item.kind === "image")) ?? []);
+const hasImageCells = computed(() => rowGalleries.value.some(gallery => gallery.length > 0));
 function displayDate(text: string | undefined): string | null {
   if (!parsed.value.dataset || !text) return null;
   const match = /^(\d{4}-\d{2}-\d{2})T((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)(\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/.exec(text);
@@ -90,6 +91,7 @@ watch(() => props.artifact.id, () => {
         :page-size="pageSize"
         :max-height="presentation === 'inline' ? 380 : undefined"
         :arrange="arrange"
+        :fit-content="hasImageCells"
       >
         <template #cell="{ text: cellText, rowIndex }">
           <span v-if="displayDate(cellText)" :title="cellText">{{ displayDate(cellText) }}</span>
