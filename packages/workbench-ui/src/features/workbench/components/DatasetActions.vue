@@ -26,7 +26,7 @@ onMounted(async () => {
 <template>
   <template v-if="source">
     <button type="button" class="dataset-action" :title="t('assistant.adjustScope')" :aria-label="t('assistant.adjustScope')" @click="adjusting = true">
-      <SlidersHorizontal :size="15" />
+      <SlidersHorizontal :size="14" />
     </button>
     <AnalysisScopeDialog v-model="adjusting" :artifact="artifact" :title="title" />
     <button
@@ -36,7 +36,7 @@ onMounted(async () => {
       :aria-label="t('assistant.addToDashboard')"
       @click="adding = true"
     >
-      <LayoutDashboard :size="15" />
+      <LayoutDashboard :size="14" />
     </button>
     <AddDatasetDialog
       v-model="adding"
@@ -52,11 +52,11 @@ onMounted(async () => {
 .dataset-action {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   flex-shrink: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 6px;
   background: transparent;
   color: var(--el-text-color-secondary);
   cursor: pointer;

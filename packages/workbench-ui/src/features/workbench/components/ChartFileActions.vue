@@ -21,7 +21,7 @@ const adding = ref(false);
       :aria-label="t('assistant.addToDashboard')"
       @click="adding = true"
     >
-      <LayoutDashboard :size="15" />
+      <LayoutDashboard :size="14" />
     </button>
     <AddChartFileDialog
       v-model="adding"
@@ -39,11 +39,11 @@ const adding = ref(false);
 .chart-action {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   flex-shrink: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 6px;
   background: transparent;
   color: var(--el-text-color-secondary);
   cursor: pointer;
