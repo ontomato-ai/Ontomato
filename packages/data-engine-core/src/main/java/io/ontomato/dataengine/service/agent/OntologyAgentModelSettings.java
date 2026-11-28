@@ -47,7 +47,7 @@ public class OntologyAgentModelSettings {
 
   private JSONObject view(String domain, Agent agent) {
     return JSONObject.of("id", agent.id(), "kind", agent.kind(), "name", agent.name(),
-        "modelSelection", JSONObject.of("modelId", modelId(domain, agent.id())));
+        "applicationId", null, "modelSelection", JSONObject.of("modelId", modelId(domain, agent.id())));
   }
 
   public JSONObject list(String domain, boolean retrieverVisible) {

@@ -73,18 +73,18 @@ export interface AgentRow {
   class_names: string[];
   enabled_mcp_service_ids: string[];
   sort_order: number;
+  application_id: string;
 }
 const db = () => getPostgresPool();
-const agentDefinitionScope = "domain_id=$1 AND kind NOT IN ('app-builder','ops-diagnosis')";
 const agentDefinitionColumns = { ownerId: "a.owner_id", id: "a.id::text" };
 
 function agentDefinitionVisibility(domainId: string, view: ObjectVisibilityRange, includeSystem: boolean) {
   const values: unknown[] = [domainId];
-  const kinds = includeSystem ? "domain_id=$1" : agentDefinitionScope;
-  return { where: `${kinds} AND ${objectVisibilitySql(view, agentDefinitionColumns, values)}`, values };
+  const ownership = includeSystem ? "domain_id=$1" : "domain_id=$1 AND a.application_id='agents'";
+  return { where: `${ownership} AND ${objectVisibilitySql(view, agentDefinitionColumns, values)}`, values };
 }
 
-export type AgentDefinitionSummaryRow = Pick<AgentRow, "id" | "name" | "description" | "icon" | "enabled" | "kind" | "sort_order"> & {
+export type AgentDefinitionSummaryRow = Pick<AgentRow, "id" | "name" | "description" | "icon" | "enabled" | "kind" | "sort_order" | "application_id"> & {
   editable: boolean;
 };
 
@@ -105,7 +105,7 @@ export const assistantStore = {
       `AND (a.sort_order,a.name,a.id) > ($${values.push(after.sortOrder)},$${values.push(after.name)},$${values.push(after.id)})`;
     const pageSize = limit === undefined ? "" : `LIMIT $${values.push(limit)}`;
     const { rows } = await db().query<AgentDefinitionSummaryRow>(
-      `SELECT a.id,a.kind,a.name,a.description,a.icon,a.enabled,a.sort_order,${editable} AS editable
+      `SELECT a.id,a.kind,a.name,a.description,a.icon,a.enabled,a.sort_order,a.application_id,${editable} AS editable
        FROM ${table("assistant_agents")} AS a WHERE ${where} ${selected} ${continuation}
        ORDER BY a.sort_order,a.name,a.id ${pageSize}`, values,
     );
@@ -113,7 +113,7 @@ export const assistantStore = {
   },
   async agentDefinitionExecutionUserId(domainId: string, agentId: string): Promise<string | null> {
     const { rows: [agent] } = await db().query<Pick<AgentRow, "execution_user_id">>(
-      `SELECT execution_user_id FROM ${table("assistant_agents")} WHERE ${agentDefinitionScope} AND id::text=$2`,
+      `SELECT execution_user_id FROM ${table("assistant_agents")} WHERE domain_id=$1 AND id::text=$2`,
       [domainId, agentId],
     );
     return agent?.execution_user_id ?? null;
@@ -121,7 +121,8 @@ export const assistantStore = {
   async agentDefinitionRelationRows<F extends "skills" | "execution_user_id" | "enabled_mcp_service_ids">(
     domainId: string, view: ObjectVisibilityRange, field: F, agentId?: string, executionUserIds?: readonly string[],
   ) {
-    const { where, values } = agentDefinitionVisibility(domainId, view, false);
+    const values: unknown[] = [domainId];
+    const where = `domain_id=$1 AND ${objectVisibilitySql(view, agentDefinitionColumns, values)}`;
     const agent = agentId === undefined ? "" : `AND a.id::text = $${values.push(agentId)}`;
     const executionUsers = executionUserIds === undefined ? "" : `AND a.execution_user_id = ANY($${values.push(executionUserIds)}::text[])`;
     const { rows } = await db().query<Pick<AgentRow, "id" | "kind" | "name" | F>>(
@@ -140,7 +141,7 @@ export const assistantStore = {
   async agents(domainId: string): Promise<AgentRow[]> {
     return (
       await db().query(
-        `SELECT * FROM ${table("assistant_agents")} WHERE ${agentDefinitionScope} ORDER BY sort_order,name,id`,
+        `SELECT * FROM ${table("assistant_agents")} WHERE domain_id=$1 AND application_id='agents' ORDER BY sort_order,name,id`,
         [domainId],
       )
     ).rows;

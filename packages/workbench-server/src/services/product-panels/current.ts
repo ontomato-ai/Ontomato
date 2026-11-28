@@ -363,11 +363,9 @@ async function validateApplicationReferences(client: PoolClient,
     const { defaultAgent } = use;
     if (!defaultAgent || domainId === null) continue;
     if (!definitions) {
-      const stored = await assistantStore.agents(domainId);
-      const diagnosis = await assistantStore.opsDiagnosis?.(domainId);
-      definitions = diagnosis ? [...stored, diagnosis] : stored;
+      definitions = await assistantStore.channelAgents(domainId);
     }
-    const unavailable = (reason: "missing" | "disabled" | "missingSkill") => new HttpError(
+    const unavailable = (reason: "missing" | "disabled" | "missingSkill" | "wrongApplication") => new HttpError(
       409,
       tForLocale(locale, `panels.productCatalog.defaultAgent.${reason}`),
       "PAGE_DEFAULT_AGENT_UNAVAILABLE",
@@ -375,6 +373,7 @@ async function validateApplicationReferences(client: PoolClient,
     );
     const choice = resolveDefaultAgent(definitions, defaultAgent);
     if ("reason" in choice) throw unavailable(choice.reason);
+    if (choice.agent.application_id !== "agents") throw unavailable("wrongApplication");
 
     const key = runtimeSkillKey(PAGE_OPERATOR_SKILL);
     if (!configuredAssistantSkills(choice.agent).some(skill => runtimeSkillKey(skill) === key))

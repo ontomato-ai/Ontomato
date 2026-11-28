@@ -85,7 +85,7 @@ export const diagnosisService: AgentHostService<[AssistantCredentials]> & { agen
     const agent = await assistantStore.opsDiagnosis(owner.domainId);
     if (!agent || !await agentAllowed(agent, "USE", credentials)) return { agents: [] };
     const zh = credentials.locale?.startsWith("zh");
-    return { agents: [{ id: DIAGNOSIS_AGENT_ID, name: zh ? "运维诊断" : "Operations diagnosis", description: zh ? "只读取证与故障诊断" : "Read evidence and diagnose faults", icon: "wrench", enabled: true }] };
+    return { agents: [{ id: DIAGNOSIS_AGENT_ID, name: zh ? "运维诊断" : "Operations diagnosis", description: zh ? "只读取证与故障诊断" : "Read evidence and diagnose faults", icon: "wrench", enabled: true, applicationId: "operations" }] };
   },
   async create(id, owner, input, credentials) {
     if (input.agentId !== DIAGNOSIS_AGENT_ID) throw missing();

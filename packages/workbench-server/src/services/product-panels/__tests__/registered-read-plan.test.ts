@@ -905,7 +905,7 @@ it("keeps agent directory scopes and exact record grants in the registered batch
   const [editableId, readOnlyId, deniedId, missingId] = [1, 2, 3, 4].map(value => `10000000-0000-4000-8000-00000000000${value}`);
   const agent = (id: string) => ({
     id, domain_id: viewer.domainId, owner_id: `author-${id.at(-1)}`, kind: "custom", name: "Directory agent",
-    description: "", enabled: true, icon: null,
+    description: "", enabled: true, icon: null, application_id: "agents",
   });
   const stored = vi.spyOn(assistantStore, "agent").mockImplementation(async id => {
     if (id === missingId) throw new HttpError(404, "Agent not found", "NOT_FOUND");
@@ -1046,7 +1046,7 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
     id: primaryKey, domain_id: viewer.domainId, owner_id: "stored-owner",
     kind: "custom", name: "Inventory analyst", description: "", icon: null, enabled: false, engine: "pi",
     model_selection: { modelId: null }, execution_user_id: null, system_prompt: "", sort_order: 0,
-    skills: [visible, hidden], class_names: [], enabled_mcp_service_ids: [],
+    skills: [visible, hidden], class_names: [], enabled_mcp_service_ids: [], application_id: "agents",
   } as Awaited<ReturnType<typeof assistantStore.agent>>);
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);

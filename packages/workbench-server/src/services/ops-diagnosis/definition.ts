@@ -9,6 +9,7 @@ export const OPS_DIAGNOSIS_SKILL: RuntimeSkillRef = {
 };
 export const OPS_DIAGNOSIS = {
   kind: OPS_DIAGNOSIS_KIND,
+  applicationId: "operations",
   name: "Operations diagnosis",
   description: "Read evidence and diagnose faults",
   icon: "wrench",

@@ -24,7 +24,7 @@ const { listAssistantAgents } = await import("../agents");
 const owner = { domainId: "domain", userId: "user" };
 const credentials = { token: "token", locale: "en" };
 const skill = (name: string): RuntimeSkillRef => ({ namespace: { kind: "provider", provider: "workbench" }, name });
-const row = (id: string, kind: string, skills: RuntimeSkillRef[], enabled = true): AgentRow => ({
+const row = (id: string, kind: string, skills: RuntimeSkillRef[], enabled = true, applicationId = "agents"): AgentRow => ({
   id,
   domain_id: owner.domainId,
   kind,
@@ -41,6 +41,7 @@ const row = (id: string, kind: string, skills: RuntimeSkillRef[], enabled = true
   owner_id: null,
   engine: "pi",
   execution_user_id: null,
+  application_id: applicationId,
 } as AgentRow);
 
 const regular = row("11111111-1111-4111-8111-111111111111", "regular", [PAGE_OPERATOR_SKILL]);
@@ -49,7 +50,8 @@ const governance = row("33333333-3333-4333-8333-333333333333", "knowledge-govern
 const custom = row("44444444-4444-4444-8444-444444444444", "custom", [PAGE_OPERATOR_SKILL]);
 const disabled = row("55555555-5555-4555-8555-555555555555", "custom", [PAGE_OPERATOR_SKILL], false);
 const withoutOperator = row("66666666-6666-4666-8666-666666666666", "custom", [skill("assistant-report")]);
-const rows = [regular, analysis, governance, custom, disabled, withoutOperator];
+const appBuilder = row("77777777-7777-4777-8777-777777777777", "app-builder", [PAGE_OPERATOR_SKILL], true, "app-builder");
+const rows = [regular, analysis, governance, custom, disabled, withoutOperator, appBuilder];
 
 function entry(defaultAgent?: unknown) {
   mocks.requirePanelEntry.mockResolvedValue({
@@ -72,6 +74,14 @@ it("offers only enabled agents that explicitly carry the page operator and falls
   expect(mocks.requirePanelEntry).toHaveBeenCalledWith(credentials, { applicationId: "app", useId: "entry" }, owner);
   expect(result.agents.map(agent => agent.id)).toEqual([regular.id, governance.id, custom.id]);
   expect(result.defaultAgentId).toBe(regular.id);
+});
+
+it("keeps agents owned by another application out of page candidates", async () => {
+  const result = await listAssistantAgents(owner, credentials, {
+    applicationId: "app", entryKey: "entry", pageKey: "page",
+  });
+
+  expect(result.agents.map(agent => agent.id)).not.toContain(appBuilder.id);
 });
 
 it("uses the entry's registered preset default when that preset is a valid candidate", async () => {

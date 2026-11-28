@@ -81,14 +81,14 @@ public class OntologyAgentHost {
     var agents = new JSONArray();
     if (retrieval.canUse(caller)) {
       agents.add(labels.localize(RETRIEVER, JSONObject.of("id", RETRIEVER, "name", "Data retrieval",
-          "description", "Answer a data question using the ontology", "icon", null, "enabled", true), language));
+          "description", "Answer a data question using the ontology", "icon", null, "enabled", true, "applicationId", null), language));
     }
     var subject = authorization.resolveSubject(
         new VerifiedIdentity(caller.domainId(), caller.userId(), CredentialLimit.UNRESTRICTED));
     if (authorization.decide(subject, new Create(Kind.ACTION)).allowed()) {
       agents.add(labels.localize(ActionCreationService.AGENT, JSONObject.of("id", ActionCreationService.AGENT,
           "name", "Action creation", "description", "Describe a write action in conversation; the agent drafts and tests it",
-          "icon", null, "enabled", true), language));
+          "icon", null, "enabled", true, "applicationId", null), language));
     }
     return JSONObject.of("agents", agents);
   }

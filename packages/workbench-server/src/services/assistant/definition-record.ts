@@ -8,6 +8,7 @@ export function agentDefinitionRecord(
   locale: string | undefined,
   canEdit: boolean,
   domainShared?: boolean,
+  applicationName?: string,
 ): PanelRecord {
   return {
     primaryKey: id,
@@ -18,6 +19,7 @@ export function agentDefinitionRecord(
       agentTitle: [name, icon ?? ""],
       enabled: tForLocale(locale, enabled ? "panels.agentForm.enabledOn" : "panels.agentForm.enabledOff"),
       category: tForLocale(locale, `panels.agentDefinition.category.${category}`),
+      ...(applicationName !== undefined && { applicationName }),
       ...(domainShared !== undefined && { domainShared }),
     },
     fieldLabels: {
@@ -25,6 +27,7 @@ export function agentDefinitionRecord(
       description: tForLocale(locale, "panels.agentForm.description"),
       enabled: tForLocale(locale, "panels.agentForm.enabled"),
       category: tForLocale(locale, "panels.agentDefinition.category"),
+      ...(applicationName !== undefined && { applicationName: tForLocale(locale, "panels.agentDefinition.application") }),
     },
     outputs: { category, canEdit, canGrant: canEdit, ...(domainShared !== undefined && { domainShared }) },
     tones: { enabled: enabled ? "success" : "default" },

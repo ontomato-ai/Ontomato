@@ -838,6 +838,7 @@ export default {
   "assistant": {
     "conversationHistory": "Conversation history",
     "agentUnavailable": "This agent is not available",
+    "sessionOtherApplication": "This conversation belongs to another application",
     "newConversation": "New chat",
     "agent": "Agent",
     "sessions": "Recent",

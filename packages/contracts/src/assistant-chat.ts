@@ -27,7 +27,7 @@ export const assistantAgentDefinitionSchema = agentHostAgentSchema.omit({ worksp
   systemPrompt: z.string(),
 });
 export const assistantAgentDefinitionSummarySchema = agentHostAgentSchema.pick({
-  id: true, name: true, description: true, icon: true, enabled: true,
+  id: true, name: true, description: true, icon: true, enabled: true, applicationId: true,
 });
 export type AssistantAgentDefinitionSummary = z.infer<typeof assistantAgentDefinitionSummarySchema>;
 export const assistantAgentDefinitionPageQuerySchema = z.object({
@@ -72,6 +72,7 @@ export type AgentPublicationAccess = z.infer<typeof agentPublicationAccessSchema
 export const assistantAgentInputSchema = assistantAgentDefinitionSchema
   .omit({
     id: true,
+    applicationId: true,
   })
   .extend({
     name: assistantAgentDefinitionSchema.shape.name.trim().min(1),

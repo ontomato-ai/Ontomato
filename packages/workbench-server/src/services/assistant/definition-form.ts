@@ -19,7 +19,7 @@ import { readAssistantSkillView } from "./skills";
 import { readExecutionOptions } from "./execution-setting";
 import type { AssistantOwner } from "./store";
 
-type CurrentValues = Omit<AssistantAgentDefinition, "id" | "sortOrder">;
+type CurrentValues = Omit<AssistantAgentDefinition, "id" | "sortOrder" | "applicationId">;
 const initialValues: CurrentValues = {
   name: "", description: "", icon: null, enabled: true, systemPrompt: "",
   ...assistantAgentInputSchema.pick({ engine: true, modelSelection: true, classNames: true, enabledMcpServiceIds: true }).parse({}),

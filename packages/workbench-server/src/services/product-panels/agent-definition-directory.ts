@@ -30,6 +30,7 @@ import { agentObject, allowedAgents } from "../assistant/authorization";
 import { ownerEnvelopeSchema } from "./data-query-operations";
 import { operationHost } from "./operation-host";
 import { formParams, type PanelReadSelection } from "./registered-data-read";
+import { applicationDetail, localizedText } from "./page-discovery";
 import { localReadRegistration, ownerReadRegistration, type RegisteredDataReadRegistration } from "./registered-data-read";
 
 const retrievalPath = `${DATA_QUERY_GATEWAY}/ontology/ai/agent-models`;
@@ -160,8 +161,7 @@ export async function readVisibleAgentMcpUsages(
   owner: AssistantOwner,
   viewer: AssistantCredentials,
 ): Promise<VisibleAgentMcpUsage> {
-  const agents = (await assistantStore.channelAgents(owner.domainId))
-    .filter(agent => !isAppBuilderKind(agent.kind) && !isOpsDiagnosisKind(agent.kind));
+  const agents = await assistantStore.channelAgents(owner.domainId);
   return visibleAgentMcpUsage(await allowedAgents(agents, "VIEW", viewer), viewer.locale);
 }
 
@@ -189,9 +189,20 @@ type FormInputs = Pick<PanelFormRequest, "values" | "changedField">;
 
 export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: AssistantCredentials) {
   const systems = createSystemAgentOwners(owner, viewer);
+  const applicationNames = new Map<string, Promise<string>>();
+  const applicationLabel = (applicationId: string | null) => {
+    if (applicationId === null) return Promise.resolve(tForLocale(viewer.locale, "panels.agentDefinition.systemLevel"));
+    let pending = applicationNames.get(applicationId);
+    if (!pending) {
+      pending = applicationDetail(applicationId, viewer)
+        .then(application => localizedText(application.names, viewer.locale) ?? applicationId);
+      applicationNames.set(applicationId, pending);
+    }
+    return pending;
+  };
   const word = (key: string) => tForLocale(viewer.locale, `panels.productCatalog.${key}`);
   const catalogueWord = (key: string) => word(`application.${key}`);
-  const storedRecord = (agent: Pick<AgentRow, "id" | "kind" | "name" | "description" | "enabled" | "icon">,
+  const storedRecord = async (agent: Pick<AgentRow, "id" | "kind" | "name" | "description" | "enabled" | "icon" | "application_id">,
     canEdit: boolean, domainShared?: boolean,
   ) => agentDefinitionRecord({
     id: agent.id,
@@ -199,13 +210,15 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     description: assistantDescription(agent, viewer.locale),
     enabled: agent.enabled,
     icon: agent.icon,
-  }, isPresetAgentKind(agent.kind) ? "preset" : "custom", viewer.locale, canEdit, domainShared);
-  const systemRecord = (agent: SystemAgent, canEdit: boolean, domainShared?: boolean) =>
-    agentDefinitionRecord({ ...agent, enabled: true }, "system", viewer.locale, canEdit, domainShared);
+  }, isPresetAgentKind(agent.kind) ? "preset" : "custom", viewer.locale, canEdit, domainShared,
+    await applicationLabel(agent.application_id));
+  const systemRecord = async (agent: SystemAgent, applicationId: string | null, canEdit: boolean, domainShared?: boolean) =>
+    agentDefinitionRecord({ ...agent, enabled: true }, "system", viewer.locale, canEdit, domainShared,
+      await applicationLabel(applicationId));
 
-  function localRecord(agent: Parameters<typeof storedRecord>[0], canEdit: boolean, domainShared?: boolean) {
+  async function localRecord(agent: Parameters<typeof storedRecord>[0], canEdit: boolean, domainShared?: boolean) {
     const source = isAppBuilderKind(agent.kind) ? systems.builder : isOpsDiagnosisKind(agent.kind) ? systems.diagnosis : undefined;
-    return source ? source.read().then(definition => systemRecord(definition, canEdit, domainShared))
+    return source ? source.read().then(definition => systemRecord(definition, agent.application_id, canEdit, domainShared))
       : storedRecord(agent, canEdit, domainShared);
   }
 
@@ -213,7 +226,7 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     const agents = await assistantStore.agentDefinitionSummaries(owner.domainId, VIEW, { includeSystem: true, editRange: EDIT });
     const local = await Promise.all(agents.map(agent => localRecord(agent, agent.editable)));
     const retriever = await readRetriever();
-    return retriever ? [...local, systemRecord(retriever, retriever.editable === true)] : local;
+    return retriever ? [...local, await systemRecord(retriever, null, retriever.editable === true)] : local;
   }
 
   const countLocal = (view: ObjectVisibilityRange) =>
@@ -313,7 +326,7 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     },
     retrievalRecordFromBatch(payload: unknown) {
       const { retriever, shared } = retrievalRecordFactsSchema.parse(payload);
-      return systemRecord(retrievalDefinition(retriever, viewer.locale), retriever.editable, shared);
+      return systemRecord(retrievalDefinition(retriever, viewer.locale), null, retriever.editable, shared);
     },
     async count() {
       const [total, retriever] = await Promise.all([
@@ -331,7 +344,7 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
       if (primaryKey === RETRIEVAL_AGENT_ID) {
         const retriever = await systems.retrieval.read();
         const shared = retriever.editable ? (await grants(primaryKey)).shared : undefined;
-        return systemRecord(retriever, retriever.editable === true, shared);
+        return systemRecord(retriever, null, retriever.editable === true, shared);
       }
       const { agent, object, canEdit } = await viewLocal(primaryKey);
       const shared = canEdit ? (await readAgentAccess(object, viewer)).shared : undefined;

@@ -37,14 +37,14 @@ const workbenchRequest: AgentHostClientOptions["request"] = (path, init) =>
  */
 export function createAssistantClient(
   request: AgentHostClientOptions["request"] = workbenchRequest,
-  { excludeGovernance = false, workspaceIdForAgent }: Pick<AgentHostClientOptions, "workspaceIdForAgent"> & { excludeGovernance?: boolean } = {},
+  { applicationId, workspaceIdForAgent }: Pick<AgentHostClientOptions, "workspaceIdForAgent"> & { applicationId?: string } = {},
 ) {
   return createAgentHostClient({
     request: (path, init) => {
-      if (excludeGovernance && (path === "/agents" || path.startsWith("/agents?"))) {
+      if (applicationId && (path === "/agents" || path.startsWith("/agents?"))) {
         const [pathname, search] = path.split("?");
         const query = new URLSearchParams(search);
-        query.set("excludePreset", "knowledge-governance");
+        query.set("applicationId", applicationId);
         return request(`${PREFIX}${pathname}?${query}`, init);
       }
       return request(`${PREFIX}${path}`, init);

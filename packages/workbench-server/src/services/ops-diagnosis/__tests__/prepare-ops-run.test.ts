@@ -47,6 +47,7 @@ const agent: AgentRow = {
   class_names: [],
   enabled_mcp_service_ids: [],
   sort_order: 3,
+  application_id: "operations",
 };
 const session: SessionRow = {
   id: sessionId,

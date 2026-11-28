@@ -336,7 +336,6 @@ export const workbenchApplications: BuiltinApplication[] = [
         "pageKey": "ops-turn-evidence",
         "panelId": "builtin-product-ops-turn-evidence",
         "path": "/ops/turn",
-        "defaultAgent": { "kind": "preset", "agentKind": "ops-diagnosis" },
         "icon": "file-search",
         "names": {
           "en": "Turn evidence",
@@ -379,7 +378,6 @@ export const workbenchApplications: BuiltinApplication[] = [
         "panelId": "builtin-product-ops-autotest-results",
         "path": "/ops/results",
         "groupKey": "autotest",
-        "defaultAgent": { "kind": "preset", "agentKind": "ops-diagnosis" },
         "icon": "flask-conical",
         "inputs": { "caseDetailPath": { "literal": "/ops/autotest/case" } },
         "names": {
@@ -413,14 +411,12 @@ export const workbenchApplications: BuiltinApplication[] = [
         "panelId": "builtin-product-ops-autotest-case-artifact",
         "path": "/ops/autotest/case",
         "groupKey": "autotest",
-        "defaultAgent": { "kind": "preset", "agentKind": "ops-diagnosis" }
       }, {
         "id": "ops-autotest-cases",
         "pageKey": "ops-autotest-cases",
         "panelId": "builtin-product-ops-autotest-cases",
         "path": "/ops/cases",
         "groupKey": "autotest",
-        "defaultAgent": { "kind": "preset", "agentKind": "ops-diagnosis" },
         "icon": "flask-conical",
         "names": {
           "en": "Test cases",
@@ -461,7 +457,6 @@ export const workbenchApplications: BuiltinApplication[] = [
         "pageKey": "ops-dsl-console",
         "panelId": "builtin-product-ops-dsl-console",
         "path": "/ops/dsl",
-        "defaultAgent": { "kind": "preset", "agentKind": "ops-diagnosis" },
         "icon": "square-terminal",
         "names": {
           "en": "DSL execution",
@@ -482,7 +477,6 @@ export const workbenchApplications: BuiltinApplication[] = [
         "pageKey": "ops-knowledge",
         "panelId": "builtin-product-ops-knowledge",
         "path": "/ops/knowledge",
-        "defaultAgent": { "kind": "preset", "agentKind": "ops-diagnosis" },
         "icon": "book-open",
         "names": {
           "en": "Operations knowledge",
@@ -563,8 +557,7 @@ export const workbenchApplications: BuiltinApplication[] = [
           "pageKey": "app-builder",
           "panelId": "builtin-product-app-builder",
           "path": "/app-builder",
-          "defaultAgent": { "kind": "preset", "agentKind": "app-builder" },
-          "icon": "builder",
+            "icon": "builder",
           "pageComposer": "none",
           "names": {
             "en": "App builder",

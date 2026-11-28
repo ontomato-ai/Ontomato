@@ -36,8 +36,6 @@ import { isPresetAgentKind } from "./preset-definitions";
 import { withDomainSkills } from "../skills/operations";
 import { effectiveSystemPrompt, storedSystemPrompt } from "./prompts";
 import { assistantName, assistantDescription } from "./labels";
-import {isAppBuilderKind} from '../app-builder/definition';
-import { isOpsDiagnosisKind } from "../ops-diagnosis/definition";
 import {transaction} from '../../infrastructure/postgres-transaction';
 import { validateExecutionSetting, prepareExecutionSetting } from "./execution-setting";
 import { type DefinitionVisibilityRange } from "../product-panels/access";
@@ -49,6 +47,7 @@ export const agentDefinitionFromRow = (a: AgentRow, locale?: string) =>
     description: assistantDescription(a, locale),
     icon: a.icon ?? null,
     enabled: a.enabled,
+    applicationId: a.application_id,
     engine: a.engine,
     modelSelection: a.model_selection,
     skills: a.skills,
@@ -57,7 +56,7 @@ export const agentDefinitionFromRow = (a: AgentRow, locale?: string) =>
     sortOrder: a.sort_order,
     systemPrompt: effectiveSystemPrompt(a, locale),
   });
-const isReadableDefinition = (kind: string) => !isAppBuilderKind(kind) && !isOpsDiagnosisKind(kind);
+const isReadableDefinition = (agent: Pick<AgentRow, "application_id">) => agent.application_id === "agents";
 
 export async function filterReadableAgentDefinitions(
   owner: AssistantOwner, credentials: AssistantCredentials, ids: readonly string[],
@@ -66,13 +65,13 @@ export async function filterReadableAgentDefinitions(
     `SELECT * FROM ${t("assistant_agents")} WHERE domain_id=$1 AND id=ANY($2::uuid[])`,
     [owner.domainId, ids],
   );
-  const visible = await allowedAgents(rows.filter(agent => isReadableDefinition(agent.kind)), "VIEW", credentials);
+  const visible = await allowedAgents(rows.filter(isReadableDefinition), "VIEW", credentials);
   return new Set(visible.map(agent => agent.id));
 }
 
 export async function readAgentDefinitionRow(id: string, owner: AssistantOwner, client?: Parameters<typeof assistantStore.agent>[2]) {
   const agent = await assistantStore.agent(id, owner, client);
-  if (!isReadableDefinition(agent.kind)) throw new HttpError(404, "Agent definition not found", "NOT_FOUND");
+  if (!isReadableDefinition(agent)) throw new HttpError(404, "Agent definition not found", "NOT_FOUND");
   return agent;
 }
 
@@ -262,12 +261,12 @@ export async function createAgentDefinitionSnapshot(
         `SELECT * FROM ${t("assistant_agents")} WHERE id=$1`, [id],
       );
       if (existing) {
-        if (existing.domain_id !== owner.domainId || existing.owner_id !== owner.userId || !isReadableDefinition(existing.kind))
+        if (existing.domain_id !== owner.domainId || existing.owner_id !== owner.userId || !isReadableDefinition(existing))
           throw new HttpError(409, "Idempotency key reused", "IDEMPOTENCY_CONFLICT");
         const actual = agentDefinitionFromRow(existing);
         const { publicationAccess: _publicationAccess, ...definitionInput } = input;
         const expected = assistantAgentDefinitionSchema
-          .omit({ id: true })
+          .omit({ id: true, applicationId: true })
           .parse({ ...definitionInput, executionUserId, skills });
         const same = (Object.keys(expected) as (keyof typeof expected)[]).every(
           (key) => JSON.stringify(actual[key]) === JSON.stringify(expected[key]),
@@ -329,7 +328,7 @@ export async function listAgentDefinitions(
   return {
     agents: rows.slice(0, limit).map(agent => ({
       id: agent.id, name: assistantName(agent, credentials.locale), description: assistantDescription(agent, credentials.locale),
-      icon: agent.icon, enabled: agent.enabled,
+      icon: agent.icon, enabled: agent.enabled, applicationId: agent.application_id,
     })),
     nextCursor: rows.length <= limit ? null : Buffer.from(JSON.stringify({
       sortOrder: last.sort_order, name: last.name, id: last.id,

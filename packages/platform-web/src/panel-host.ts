@@ -281,7 +281,7 @@ export function platformPanelHost(
   /** Bundled content panel definition returned with the opening response, consumed once on initial mount. */
   initialPanel?: ProductPanelResponse | null,
 ): PanelHostPort<Extract<PanelHostSource | DirectPanelHostSource, { kind: "registered" }>> {
-  const panelChatHost = createPanelChatHost(use.defaultAgent, { claimComposer, display });
+  const panelChatHost = createPanelChatHost(applicationId, use.defaultAgent, { claimComposer, display });
   const shown: PanelUseRef = { applicationId, useId: use.id };
   const personalSource = { kind: "registered", ...shown } as const;
   const query = new URLSearchParams({ includeProjections: "1" });
@@ -470,7 +470,7 @@ export function framePanelHost(
   const frameSource: PanelReadSource = { kind: "frame", applicationId, useId: use.id } as PanelReadSource;
   const query = new URLSearchParams({ applicationId, useId: use.id, source: "frame" });
   const sourceQuery = new URLSearchParams({ applicationId, useId: use.id, source: "frame", includeProjections: "1" });
-  const panelChatHost = createPanelChatHost(isApplicationPanelUse(use) ? use.defaultAgent : undefined, chat);
+  const panelChatHost = createPanelChatHost(applicationId, isApplicationPanelUse(use) ? use.defaultAgent : undefined, chat);
   const cacheKey = framePanelCacheKey(applicationId, framePanelId);
   let readInitialFrame = initialFrame;
   let lastPanel: ProductPanel | undefined;
@@ -585,7 +585,7 @@ export function builtinFramePanelHost(
     path: `/${applicationId}`,
     names: { en: frameTitle },
   };
-  const panelChatHost = createPanelChatHost(undefined, chat);
+  const panelChatHost = createPanelChatHost(applicationId, undefined, chat);
   const shown: PanelUseRef = { applicationId, useId: placeholderUse.id };
   const sourceQuery = new URLSearchParams({ includeProjections: "1" });
   const cacheKey = framePanelCacheKey(applicationId, framePanelId);
@@ -1127,13 +1127,14 @@ function warmTemplateCompiler() {
 }
 
 function createPanelChatHost(
+  applicationId: string | undefined,
   defaultAgent?: ApplicationPanelUse["defaultAgent"],
   options?: Pick<PanelChatHost, "claimComposer" | "display">,
-  newClient: () => ReturnType<typeof createAssistantClient> = createAssistantClient,
+  newClient: (applicationId?: string) => ReturnType<typeof createAssistantClient> = (applicationId) => createAssistantClient(undefined, { applicationId }),
 ): PanelChatHost {
   let client: ReturnType<typeof createAssistantClient> | null = null;
   return {
-    client: () => (client ??= newClient()),
+    client: () => (client ??= newClient(applicationId)),
     ...(defaultAgent ? { defaultAgent } : {}),
     claimComposer: options?.claimComposer,
     display: options?.display,
@@ -1142,7 +1143,7 @@ function createPanelChatHost(
 
 /** The conversations a candidate preview opens are the preview's: every run in them runs as the preview. */
 function previewPanelChatHost(): PanelChatHost {
-  return createPanelChatHost(undefined, undefined, createPreviewAssistantClient);
+  return createPanelChatHost(undefined, undefined, () => createPreviewAssistantClient());
 }
 
 /**
@@ -1162,7 +1163,7 @@ async function mountCoded(
   const language = workbenchLanguage();
   await useTemplateCompiler();
   let mounted: PanelRunMount | undefined;
-  const chatHost = { ...(panelChatHost ?? createPanelChatHost()), shown: options.run.shown };
+  const chatHost = { ...(panelChatHost ?? createPanelChatHost(undefined)), shown: options.run.shown };
   const panelSdk = panelModuleFor({
     ...options,
     loadDomainComponent,

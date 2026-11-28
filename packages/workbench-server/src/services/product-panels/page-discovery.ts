@@ -47,12 +47,12 @@ async function navigationApplications(credentials: AssistantCredentials) {
   return data;
 }
 
-async function applicationDetail(applicationId: string, credentials: AssistantCredentials) {
+export async function applicationDetail(applicationId: string, credentials: AssistantCredentials) {
   const { data } = await javaGet("page-catalog-application", `/platform/applications/${encodeURIComponent(applicationId)}`, credentials, detailResponseSchema);
   return data;
 }
 
-function localizedText(values: Record<string, string> | undefined, locale?: string) {
+export function localizedText(values: Record<string, string> | undefined, locale?: string) {
   if (!values) return undefined;
   const language = locale?.split("-")[0];
   return (locale && values[locale]) || (language && values[language]) || values.en || Object.values(values)[0];

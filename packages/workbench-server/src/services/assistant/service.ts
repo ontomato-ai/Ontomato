@@ -15,7 +15,6 @@ import { prepareAnalystRun } from "./prepare";
 import { prepareAppBuilderRun } from "../app-builder/prepare";
 import { visibilityReader } from "../agent-host/presentation";
 import {isAppBuilderKind} from '../app-builder/definition';
-import { presetAgents } from "./preset-definitions";
 import { isOpsDiagnosisKind } from "../ops-diagnosis/definition";
 import { prepareOpsDiagnosisRun } from "../ops-diagnosis/prepare";
 import type { SessionHistoryQuery } from "@ontomato/contracts/session-history";
@@ -60,9 +59,8 @@ const db = () => getPostgresPool(),
   RECONCILE_PAGE = 200;
 export { publicSnapshot } from "../../platform/agent-runtime/projection";
 import { publicHistoryRuns, publicMessages, publicSnapshot, publicRun, runStatusView } from "../../platform/agent-runtime/projection";
-// DataAgent includes its built-in data assistants as well as custom analysis agents.
-const nonAnalysisAgentKinds = presetAgents.map(preset => preset.kind)
-  .filter(kind => kind !== "regular" && kind !== "analysis");
+// Analysis tasks are agents-platform conversations, except knowledge-governance reviews with their own lifecycle.
+const nonAnalysisAgentKinds = ["knowledge-governance"];
 type LatestRun = Parameters<typeof runStatusView>[0];
 const sessionView = (s: SessionRow, latestRun: LatestRun | null) =>
   agentHostSessionSchema.parse({
@@ -151,7 +149,7 @@ export const assistantService = {
     const rows = (
       await db().query(
         `SELECT s.* FROM ${table("assistant_sessions")} s WHERE s.domain_id=$1 AND s.owner_id=$2 AND ($3::uuid IS NULL OR s.agent_id=$3) AND ($7::uuid IS NULL OR s.workspace_id=$7) AND ($4::timestamptz IS NULL OR (s.updated_at,s.id)<($4,$5::uuid))
-         AND (NOT $8::boolean OR (s.workspace_id IS NULL AND EXISTS (SELECT 1 FROM ${table("assistant_agents")} a WHERE a.id=s.agent_id AND a.domain_id=s.domain_id AND a.kind <> ALL($9::text[]))))
+         AND (NOT $8::boolean OR (s.workspace_id IS NULL AND EXISTS (SELECT 1 FROM ${table("assistant_agents")} a WHERE a.id=s.agent_id AND a.domain_id=s.domain_id AND a.application_id='agents' AND a.kind <> ALL($9::text[]))))
          ORDER BY s.updated_at DESC,s.id DESC LIMIT $6`,
         [
           owner.domainId,

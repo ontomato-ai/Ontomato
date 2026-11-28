@@ -70,7 +70,7 @@ const { t, locale } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const client = createAssistantClient(undefined, {
-  excludeGovernance: Boolean(props.internalPages),
+  applicationId: "agents",
 });
 const feedback = createAssistantFeedback();
 const panelOperations = createPanelOperationSettings();
@@ -524,7 +524,7 @@ const scheduleAgentNames = computed(() => nav.agentsState.value === "ready"
   : undefined);
 const scheduleAgent = computed(() => nav.agents.value.find((agent) => agent.id === agentId.value));
 function isSchedulableAgent(agent: typeof scheduleAgent.value) {
-  return Boolean(agent?.enabled && agent.kind !== "app-builder" && agent.kind !== "ops-diagnosis");
+  return Boolean(agent?.enabled && agent.applicationId === "agents");
 }
 const canScheduleAgent = computed(() => isSchedulableAgent(scheduleAgent.value));
 
@@ -761,7 +761,12 @@ async function openRequestedAgent() {
     ? nav.agents.value.find((agent) => agent.id === id && agent.enabled)
     : nav.agents.value.find((agent) => agent.kind === kind && agent.enabled);
   if (!matched) {
-    ElMessage.error(t("assistant.agentUnavailable"));
+    let otherApplication = false;
+    if (session) {
+      const history = await client.readHistory(session);
+      otherApplication = !nav.agents.value.some(agent => agent.id === history.session.agentId);
+    }
+    ElMessage.error(t(otherApplication ? "assistant.sessionOtherApplication" : "assistant.agentUnavailable"));
     return giveBack(draft);
   }
   const targetId = matched.id;

@@ -61,9 +61,7 @@ function wrapDefinitionWrite(write: (req: Request, res: Response) => Promise<voi
 }
 router.get("/agents", wrap(async (req, res) => {
   const c = context(req);
-  const { excludePreset, ...query } = req.query;
-  const excluded = z.literal("knowledge-governance").optional().parse(excludePreset);
-  res.json(await assistantService.agents(c.owner, c.credentials, assistantAgentsQuerySchema.parse(query), excluded));
+  res.json(await assistantService.agents(c.owner, c.credentials, assistantAgentsQuerySchema.parse(req.query)));
 }));
 router.get("/analysis-sessions", wrap(async (req, res) => {
   const query = agentHostSessionPageQuerySchema.parse(req.query);
