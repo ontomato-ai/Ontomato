@@ -1032,13 +1032,22 @@ export const platformObjectTypes: Readonly<Record<string, PlatformObjectTypeDecl
   [AGENT_DEFINITION]: {
     ...describeType("agentDefinition", "product"),
     reads: {
-      ...metadataList, count: countRead,
+      count: countRead,
+      list: {
+        source: "type", parameterMode: "fixed",
+        params: { applicationId: "keyword" },
+        result: "panelRecordList",
+        outputs: {
+          applicationId: { kind: "scalar", type: "string" },
+        },
+      },
       available: {
         source: "type", parameterMode: "fixed",
         params: { search: "keyword", favoritesOnly: "favoritesOnly" },
         result: "panelRecordList",
         outputs: {
           openPath: { kind: "scalar", type: "string" },
+          applicationId: { kind: "scalar", type: "string" },
         },
       },
       record: {
@@ -1048,6 +1057,7 @@ export const platformObjectTypes: Readonly<Record<string, PlatformObjectTypeDecl
           canEdit: { kind: "scalar", type: "boolean" },
           canGrant: { kind: "scalar", type: "boolean" },
           domainShared: { kind: "scalar", type: "boolean" },
+          applicationId: { kind: "scalar", type: "string" },
         },
       },
       grants: { ...catalogueRecord, result: "agentObjectAccess" },

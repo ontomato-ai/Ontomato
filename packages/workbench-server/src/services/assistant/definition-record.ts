@@ -3,7 +3,7 @@ import type { PanelRecord } from "@ontomato/contracts/panel-projection";
 import { tForLocale } from "../../i18n";
 
 export function agentDefinitionRecord(
-  { id, name, description, enabled, icon }: { id: string; name: string; description: string; enabled: boolean; icon?: string | null },
+  { id, name, description, enabled, icon, applicationId }: { id: string; name: string; description: string; enabled: boolean; icon?: string | null; applicationId: string | null },
   category: AgentDefinitionCategory,
   locale: string | undefined,
   canEdit: boolean,
@@ -29,7 +29,7 @@ export function agentDefinitionRecord(
       category: tForLocale(locale, "panels.agentDefinition.category"),
       ...(applicationName !== undefined && { applicationName: tForLocale(locale, "panels.agentDefinition.application") }),
     },
-    outputs: { category, canEdit, canGrant: canEdit, ...(domainShared !== undefined && { domainShared }) },
+    outputs: { category, canEdit, canGrant: canEdit, applicationId, ...(domainShared !== undefined && { domainShared }) },
     tones: { enabled: enabled ? "success" : "default" },
   };
 }

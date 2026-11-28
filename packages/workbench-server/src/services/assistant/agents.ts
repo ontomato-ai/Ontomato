@@ -33,8 +33,10 @@ async function readAssistantAgents(
 ) {
   const admitted = await admit(await assistantStore.channelAgents(owner.domainId));
   // A page composer always belongs to the agents platform; an application host names its own application explicitly.
+  // An application's conversation components offer the agents of two owners: the application itself and the agents
+  // platform; agents of other applications and system-level agents never become conversation candidates here.
   const applicationId = "pageKey" in query ? AGENTS_APPLICATION : "applicationId" in query ? query.applicationId : AGENTS_APPLICATION;
-  const definitions = admitted.filter(agent => agent.application_id === applicationId);
+  const definitions = admitted.filter(agent => agent.application_id === applicationId || agent.application_id === AGENTS_APPLICATION);
   const builder = definitions.find(agent => isAppBuilderKind(agent.kind));
   const summary = (agent: AgentRow) => ({
     id: agent.id, name: assistantName(agent, credentials.locale), description: assistantDescription(agent, credentials.locale),

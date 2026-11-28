@@ -230,6 +230,7 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     description: assistantDescription(agent, viewer.locale),
     enabled: agent.enabled,
     icon: agent.icon,
+    applicationId: agent.application_id,
   }, isPresetAgentKind(agent.kind) ? "preset" : "custom", viewer.locale, canEdit, domainShared,
     await applicationLabel(agent.application_id));
   const systemRecord = async (agent: SystemAgent, canEdit: boolean, domainShared?: boolean) =>
@@ -242,10 +243,11 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
       : storedRecord(agent, canEdit, domainShared);
   }
 
-  async function listInRanges({ VIEW, EDIT }: Record<"VIEW" | "EDIT", ObjectVisibilityRange>, readRetriever: () => Promise<SystemAgent | undefined>) {
+  async function listInRanges({ VIEW, EDIT }: Record<"VIEW" | "EDIT", ObjectVisibilityRange>, readRetriever: () => Promise<SystemAgent | undefined>, applicationId?: string) {
     const agents = await assistantStore.agentDefinitionSummaries(owner.domainId, VIEW, { includeSystem: true, editRange: EDIT });
-    const local = await Promise.all(agents.map(agent => localRecord(agent, agent.editable)));
-    const retriever = await readRetriever();
+    const owned = applicationId === undefined ? agents : agents.filter(agent => agent.application_id === applicationId);
+    const local = await Promise.all(owned.map(agent => localRecord(agent, agent.editable)));
+    const retriever = applicationId === undefined ? await readRetriever() : undefined;
     return retriever ? [...local, await systemRecord(retriever, retriever.editable === true)] : local;
   }
 
@@ -329,16 +331,17 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
           },
           outputs: {
             openPath: `/agents/chat?agentId=${encodeURIComponent(agent.id)}`,
+            applicationId: agent.applicationId,
           },
         }];
       });
     },
-    async list() {
-      return listInRanges(await readObjectRanges("AGENT", ["VIEW", "EDIT"], viewer), viewRetrieval);
+    async list(params: { applicationId?: string } = {}) {
+      return listInRanges(await readObjectRanges("AGENT", ["VIEW", "EDIT"], viewer), viewRetrieval, params.applicationId);
     },
-    listFromBatch(ranges: Record<"VIEW" | "EDIT", ObjectVisibilityRange>, payload: unknown) {
+    listFromBatch(ranges: Record<"VIEW" | "EDIT", ObjectVisibilityRange>, payload: unknown, params: { applicationId?: string } = {}) {
       const { retriever } = agentListFactsSchema.parse(payload);
-      return listInRanges(ranges, async () => retriever ? retrievalDefinition(retriever, viewer.locale) : undefined);
+      return listInRanges(ranges, async () => retriever ? retrievalDefinition(retriever, viewer.locale) : undefined, params.applicationId);
     },
     localRecordFromBatch(agent: AgentRow, payload: unknown) {
       const { editable, shared } = localRecordFactsSchema.parse(payload);
@@ -485,7 +488,7 @@ export const agentDefinitionDataReadRegistrations: RegisteredDataReadRegistratio
   localReadRegistration(AGENT_DEFINITION, "list", {
     visibility: [{ kind: "AGENT", verbs: ["VIEW", "EDIT"] }],
     readJavaFacts: true,
-    read: (owner, ranges, facts, credentials) =>
-      createAgentDefinitionDirectory(owner, credentials).listFromBatch(ranges!.AGENT, facts),
+    read: (owner, ranges, facts, credentials, _key, params) =>
+      createAgentDefinitionDirectory(owner, credentials).listFromBatch(ranges!.AGENT, facts, params),
   }),
 ];

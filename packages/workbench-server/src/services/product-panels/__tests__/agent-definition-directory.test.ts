@@ -209,7 +209,8 @@ it.each(systemIds)("checks view and edit separately for system agent %s", async 
   retrievalRead.mockImplementation(() => Response.json({ success: true, data: { ...retrieval, editable: false } }));
   retrievalWrite.mockImplementation(() => Response.json({ success: false, code: 403 }, { status: 403 }));
   const record = await directory.record(id);
-  expect(record.outputs).toEqual({ category: "system", canEdit: false, canGrant: false });
+  const expectedApplicationId = id === builderId ? "app-builder" : id === DIAGNOSIS_AGENT_ID ? "operations" : null;
+  expect(record.outputs).toEqual({ category: "system", canEdit: false, canGrant: false, applicationId: expectedApplicationId });
   expect(record.fields?.domainShared).toBeUndefined();
   expect(rpcBodies("agent-access")).toEqual([]);
   const form = await directory.form(id, { changedField: null });
