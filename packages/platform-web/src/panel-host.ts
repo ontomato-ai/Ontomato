@@ -1202,8 +1202,15 @@ async function mountCoded(
  */
 export async function resolveApplicationEntry(query: ApplicationEntryResolutionQuery): Promise<ApplicationOpenResponse> {
   const search = new URLSearchParams(applicationEntryResolutionQuerySchema.parse(query) as Record<string, string>);
-  const answer = await json(`/api/product-panels/application-entry?${search}`);
-  return applicationOpenResponseSchema.parse(answer);
+  try {
+    const answer = await json(`/api/product-panels/application-entry?${search}`);
+    return applicationOpenResponseSchema.parse(answer);
+  } catch (error) {
+    if (error instanceof ApiRequestError && error.status === 403) {
+      throw new ApiRequestError(workbenchI18n().global.t("platform.pageAccessDenied"), error.status, error.payload);
+    }
+    throw error;
+  }
 }
 
 /**
