@@ -124,7 +124,6 @@ it("isolates a throwing consumer and a malformed indexed frame from a healthy me
     { kind: "value", index: 2, response: available, position: "working" },
     { kind: "append", index: 0, items: ["do not deliver"], position: 4 },
     { kind: "append", index: 1, items: ["do not deliver"], position: 5 },
-    { kind: "status", index: 2, response: failure },
   );
   await vi.advanceTimersByTimeAsync(sseReconnectDelay(0));
 
@@ -139,6 +138,11 @@ it("isolates a throwing consumer and a malformed indexed frame from a healthy me
     status: "error", code: "PANEL_LIVE_READ_DELIVERY_INVALID",
   }));
   expect(healthy.value).toHaveBeenCalledWith(available, "working");
+  expect(healthy.end).not.toHaveBeenCalled();
+  expect(request).toHaveBeenCalledTimes(1);
+
+  wire.send({ kind: "status", index: 2, response: failure });
+  await vi.advanceTimersByTimeAsync(sseReconnectDelay(0));
   expect(healthy.end).toHaveBeenCalledTimes(1);
   expect(healthy.end).toHaveBeenCalledWith(failure);
   expect(request).toHaveBeenCalledTimes(1);
@@ -146,8 +150,11 @@ it("isolates a throwing consumer and a malformed indexed frame from a healthy me
 
 it("keeps the peer on the same connection when a refused member's end callback throws", async () => {
   const wire = eventStream();
+  const endFailure = new Error("Member teardown failed");
+  const reportError = vi.fn();
   const refused = observe(member("refused", "lines"), {
-    end: vi.fn(() => { throw new Error("Member teardown failed"); }),
+    end: vi.fn(() => { throw endFailure; }),
+    reportError,
   });
   const peer = observe(member("peer", "lines"));
   await flush();
@@ -156,6 +163,7 @@ it("keeps the peer on the same connection when a refused member's end callback t
   wire.send(
     { kind: "status", index: 0, response: forbidden },
     { kind: "append", index: 1, items: ["peer line"], position: 9 },
+    { kind: "status", index: 0, response: forbidden },
   );
   await vi.advanceTimersByTimeAsync(sseReconnectDelay(0));
 
@@ -164,6 +172,7 @@ it("keeps the peer on the same connection when a refused member's end callback t
   expect(peer.append).toHaveBeenCalledWith(["peer line"], 9, undefined);
   expect(peer.end).not.toHaveBeenCalled();
   expect(request).toHaveBeenCalledTimes(1);
+  expect(reportError.mock.calls).toEqual([[endFailure]]);
 });
 
 it("ends an HTTP refusal without retrying to open the page stream", async () => {
