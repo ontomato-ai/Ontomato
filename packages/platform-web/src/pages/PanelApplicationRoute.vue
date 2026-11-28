@@ -355,9 +355,11 @@ async function requestEntryResolution(
   } catch (error) {
     if (unmounted || epoch !== resolveEpoch || props.applicationId !== applicationId || entryPath.value !== path) return;
     revokeEntry(path);
-    if (!(error instanceof ApiRequestError) || (error.status !== 403 && error.status !== 404)) {
+    if (!(error instanceof ApiRequestError) || error.status !== 404) {
       failure.value = error instanceof Error ? error.message : String(error);
       emit("display-loaded", panelUnavailable(error));
+    } else {
+      failure.value = "";
     }
   }
 }
@@ -544,6 +546,7 @@ if (props.navigate) {
 /** An address that names no use relation the reader may open is a page that cannot load, and its receipt says so. */
 const missing = computed(() =>
   !verifying.value
+  && !failure.value
   && !(isHomeMainEntry.value && (homePanelStatus.value === "loading" || homePanelStatus.value === "unavailable"))
   && !use.value
   && !frameConversation.value

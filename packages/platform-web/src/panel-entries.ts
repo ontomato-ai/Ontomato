@@ -90,7 +90,7 @@ export async function readAndServePanelEntries(router: Router, address?: string)
       serveOpenedEntry(router, resolved);
       return resolved;
     } catch (error) {
-      if (error instanceof ApiRequestError && (error.status === 403 || error.status === 404)) return null;
+      if (error instanceof ApiRequestError && error.status === 404) return null;
       throw error;
     }
   }
@@ -123,7 +123,7 @@ export function panelEntryGuard(router: Router): NavigationGuard {
     try {
       resolved = await resolveApplicationEntry({ path: to.path });
     } catch (error) {
-      if (error instanceof ApiRequestError && (error.status === 403 || error.status === 404)) {
+      if (error instanceof ApiRequestError && error.status === 404) {
         clearEntryResolutionFailure(to.path);
       } else {
         noteEntryResolutionFailure(to.path, error);
