@@ -31,7 +31,7 @@ import {
 } from "@ontomato/contracts/panel-host";
 import {
   candidateProjectionIds,
-  matchesDirectPanelValue,
+  normalizeExternalPanelStatePatch,
   normalizePanelDeepLinkState,
   panelStateValueSchema,
   type PanelObjectIdentity,
@@ -287,9 +287,15 @@ export interface PanelInstanceView {
   refresh(target: PanelObjectIdentity | null, affected?: PanelOperationAffected, operation?: PanelCompletedOperation): void;
   /** A person clicked one of those operations: the instance runs it, and the promise settles with its answer. */
   invoke(id: string, input?: Readonly<Record<string, unknown>>): Promise<unknown>;
-  /** Validates a public state patch against the currently loaded panel manifest without mutating state. */
-  validateState(patch: Readonly<Record<string, RuntimeJsonValue>>): void;
-  /** Applies a live patch to any declared public state fields in place (no reload, no business writes). */
+  /**
+   * Validates a public state patch against the currently loaded panel manifest without mutating state and returns its
+   * canonical runtime values. `address` is the target address whose restored state scopes parent-scoped shorthand.
+   */
+  validateState(
+    patch: Readonly<Record<string, RuntimeJsonValue>>,
+    address?: string,
+  ): Readonly<Record<string, RuntimeJsonValue>>;
+  /** Applies a valid live patch to declared public state in place; an invalid patch is dropped as a whole. */
   applyState(patch: Readonly<Record<string, RuntimeJsonValue>>): void;
   /** Returns the dirty forms whose bound inputs would be changed by the proposed address and/or state patch. */
   blockedForms(next: { address: string; state?: Readonly<Record<string, RuntimeJsonValue>> }): readonly BlockedUnsavedForm[];
@@ -426,8 +432,8 @@ export interface PanelInstanceOptions {
   initial: () => Record<string, unknown>;
   /** State values supplied by the application entry. */
   entryInputs?: () => Readonly<Record<string, RuntimeJsonValue>> | undefined;
-  /** Optional initial live state patch (covering all declared public state, not only deepLink) for a newly opened panel. */
-  liveState?: () => Readonly<Record<string, RuntimeJsonValue>> | null;
+  /** Ordered initial live state patches (covering all declared public state, not only deepLink) for a newly opened panel. */
+  liveState?: () => readonly Readonly<Record<string, RuntimeJsonValue>>[] | null;
   /** Entry-wired state field names that cannot be overridden by live state patches. */
   wired?: () => readonly string[];
   /**
@@ -511,7 +517,7 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   let frameAddress = "";
   let adoptedExternalAddress = "";
   let pendingDirectAddress: string | null = null;
-  let pendingLiveState: Readonly<Record<string, RuntimeJsonValue>> | null = null;
+  let pendingLiveState: Readonly<Record<string, RuntimeJsonValue>>[] = [];
   let appliedExternalEntry: PanelHostState = {};
   let registration: PanelFrameRegistration | undefined;
   /** Whether the frame may ask the platform for anything: not while its page is kept out of view, nor until it is checked. */
@@ -622,22 +628,32 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   function validatePublicStatePatch(
     panel: HostedPanelSource["panel"],
     patch: Readonly<Record<string, RuntimeJsonValue>>,
-  ): Record<string, RuntimeJsonValue> {
+    baseState: Readonly<Record<string, unknown>> = {},
+  ): { ok: true; value: Record<string, RuntimeJsonValue> } | { ok: false; message: string } {
     const wired = new Set(options.wired?.() ?? []);
-    const validated: Record<string, RuntimeJsonValue> = {};
-    for (const [name, value] of Object.entries(patch)) {
+    for (const name of Object.keys(patch)) {
       if (wired.has(name)) {
-        throw new Error(`Panel state '${name}' is fixed by the entry and cannot be changed`);
+        return { ok: false, message: `Panel state '${name}' is fixed by the entry and cannot be changed` };
       }
-      const field = panel.manifest.state[name];
-      if (!field) throw new Error(`Panel state has no declared public field '${name}'`);
-      const parsed = panelStateValueSchema.parse(value);
-      if (!matchesDirectPanelValue(field.type, parsed)) {
-        throw new TypeError(`Panel state '${name}' holds no ${JSON.stringify(field.type)} value`);
-      }
-      validated[name] = parsed as RuntimeJsonValue;
     }
-    return validated;
+    const normalized = normalizeExternalPanelStatePatch(panel.manifest, patch, baseState, { unavailableFields: [...wired] });
+    return normalized.ok ? { ok: true, value: normalized.value } : { ok: false, message: normalized.message };
+  }
+
+  function mergeValidPublicStatePatches(
+    panel: HostedPanelSource["panel"],
+    baseState: Readonly<Record<string, unknown>>,
+    patches: readonly Readonly<Record<string, RuntimeJsonValue>>[],
+  ): { state: PanelHostState; applied: boolean } {
+    const merged: Record<string, unknown> = { ...baseState };
+    let applied = false;
+    for (const patch of patches) {
+      const validated = validatePublicStatePatch(panel, patch, merged);
+      if (!validated.ok) continue;
+      Object.assign(merged, validated.value);
+      applied = true;
+    }
+    return { state: merged as PanelHostState, applied };
   }
 
   /**
@@ -646,10 +662,12 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
    * A source adopted while the module ran replaces it: the mount that comes back late is let go.
    */
   async function adoptCoded(next: HostedPanelSource, requested: PanelHostState, requestedAddress: string) {
-    const initialLive = pendingLiveState ?? options.liveState?.() ?? null;
-    pendingLiveState = null;
-    const livePatch = initialLive ? validatePublicStatePatch(next.panel, initialLive) : null;
-    const mergedInitial: PanelHostState = livePatch ? { ...requested, ...livePatch } : requested;
+    const initialLive = pendingLiveState.length
+      ? pendingLiveState.splice(0)
+      : [...(options.liveState?.() ?? [])];
+    const mergedLive = mergeValidPublicStatePatches(next.panel, requested, initialLive);
+    const livePatch = mergedLive.applied;
+    const mergedInitial: PanelHostState = mergedLive.state;
     const deepLinkInitial: PanelHostState = Object.fromEntries(
       Object.entries(mergedInitial).filter(([name]) => next.panel.manifest.state[name]?.deepLink),
     );
@@ -686,11 +704,15 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
       pendingDirectAddress = null;
       mount.address(nextAddress);
     }
-    if (pendingLiveState !== null) {
-      const lateLive = pendingLiveState;
-      pendingLiveState = null;
-      const lateValidated = validatePublicStatePatch(next.panel, lateLive);
-      mount.setState?.(lateValidated);
+    if (pendingLiveState.length) {
+      const lateLive = pendingLiveState.splice(0);
+      let base = mount.publicState();
+      for (const patch of lateLive) {
+        const validated = validatePublicStatePatch(next.panel, patch, base);
+        if (!validated.ok) continue;
+        mount.setState?.(validated.value);
+        base = { ...base, ...validated.value };
+      }
     }
     syncExternalEntryState();
   }
@@ -1103,11 +1125,30 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     else pendingDirectAddress = next;
   }
 
-  function validateState(patch: Readonly<Record<string, RuntimeJsonValue>>) {
-    if (!Object.keys(patch).length) return;
+  function presentationBaseState(
+    manifest: HostedPanelSource["panel"]["manifest"],
+    current: Readonly<Record<string, RuntimeJsonValue>>,
+    targetAddress: string,
+  ): Record<string, RuntimeJsonValue> {
+    const wired = new Set(options.wired?.() ?? []);
+    const restored = restoredPanelAddressState(targetAddress, manifest);
+    for (const name of wired) delete restored[name];
+    return { ...current, ...restored };
+  }
+
+  function validateState(
+    patch: Readonly<Record<string, RuntimeJsonValue>>,
+    targetAddress?: string,
+  ): Readonly<Record<string, RuntimeJsonValue>> {
+    if (!Object.keys(patch).length) return {};
     if (source.value) {
-      validatePublicStatePatch(source.value.panel, patch);
-      return;
+      const current = direct.value?.mount.publicState() ?? state.value;
+      const base = targetAddress === undefined
+        ? current
+        : presentationBaseState(source.value.panel.manifest, current, targetAddress);
+      const normalized = validatePublicStatePatch(source.value.panel, patch, base);
+      if (!normalized.ok) throw new TypeError(normalized.message);
+      return normalized.value;
     }
     for (const [name, value] of Object.entries(patch)) {
       const parsed = panelStateValueSchema.safeParse(value);
@@ -1115,6 +1156,7 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
         throw new TypeError(`Invalid value for state '${name}': ${parsed.error.issues[0]?.message ?? "invalid type"}`);
       }
     }
+    return { ...patch };
   }
 
   function presentationPatch(
@@ -1123,10 +1165,15 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     current: Readonly<Record<string, RuntimeJsonValue>>,
   ) {
     const wired = new Set(options.wired?.() ?? []);
-    const addressed = next.address !== address.value && presentationAppliesAddress(
+    const restored = next.address !== address.value && presentationAppliesAddress(
       address.value, next.address, next.state !== undefined && Object.keys(next.state).length > 0,
     ) ? restoredPanelAddressState(next.address, manifest) : {};
-    return Object.fromEntries(Object.entries({ ...addressed, ...next.state }).filter(([name, value]) =>
+    const addressed = Object.fromEntries(Object.entries(restored).filter(([name]) => !wired.has(name)));
+    const base = { ...current, ...addressed };
+    const normalized = next.state ? normalizeExternalPanelStatePatch(manifest, next.state, base) : null;
+    if (normalized && !normalized.ok) throw new TypeError(normalized.message);
+    const live = normalized?.ok ? normalized.value : {};
+    return Object.fromEntries(Object.entries({ ...addressed, ...live }).filter(([name, value]) =>
       Object.hasOwn(manifest.state, name) && !wired.has(name)
       && JSON.stringify(current[name]) !== JSON.stringify(value)));
   }
@@ -1174,7 +1221,10 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   function presentationAddress(next: string, patch: Readonly<Record<string, RuntimeJsonValue>>): string {
     if (!dirty.value || !source.value) return next;
     const { manifest } = source.value.panel;
-    const overrides = Object.entries(patch).filter(([name]) => manifest.state[name]?.deepLink);
+    const current = direct.value?.mount.publicState() ?? state.value;
+    const normalized = normalizeExternalPanelStatePatch(manifest, patch, presentationBaseState(manifest, current, next));
+    if (!normalized.ok) throw new TypeError(normalized.message);
+    const overrides = Object.entries(normalized.value).filter(([name]) => manifest.state[name]?.deepLink);
     if (overrides.length === 0) return next;
     const hashAt = next.indexOf("#");
     const path = hashAt === -1 ? next : next.slice(0, hashAt);
@@ -1185,14 +1235,15 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   function applyState(patch: Readonly<Record<string, RuntimeJsonValue>>) {
     if (!Object.keys(patch).length) return;
     if (!source.value || !direct.value) {
-      pendingLiveState = { ...(pendingLiveState ?? {}), ...patch };
+      pendingLiveState.push({ ...patch });
       return;
     }
-    const validated = validatePublicStatePatch(source.value.panel, patch);
+    const validated = validatePublicStatePatch(source.value.panel, patch, direct.value.mount.publicState());
+    if (!validated.ok) return;
     if (!direct.value.mount.setState) {
       throw new Error("This panel mount does not support live state updates");
     }
-    direct.value.mount.setState(validated);
+    direct.value.mount.setState(validated.value);
   }
 
   function reportFrameFailure(failure: NonNullable<DisplayLoad["error"]>) {

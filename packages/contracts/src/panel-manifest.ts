@@ -461,6 +461,113 @@ export function normalizeExternalPanelValue(
   }
 }
 
+/** The concise external form one declared state field accepts, for one-line rejection messages. */
+export function externalPanelValueExpectation(type: DirectPanelPortType): string {
+  switch (type.kind) {
+    case "object":
+      return type.objectType === "@any"
+        ? "an object reference such as 'platform:ObjectType~celestial_body'"
+        : `an object reference of type ${type.objectType}, written as '<primaryKey>' or '${type.objectType}~<primaryKey>'`;
+    case "object-union": {
+      const allowed = objectUnionTypes(type);
+      const example = allowed[0] ?? "platform:ObjectType";
+      return `an object reference written as '<className>~<primaryKey>' (for example '${example}~celestial_body'; allowed types: ${allowed.join(", ")})`;
+    }
+    case "child-object":
+      return `a child object reference in collection '${type.collection}', written as '<parentKey>~<primaryKey>'`;
+    case "list":
+      return `a list whose items are ${externalPanelValueExpectation(type.items)}`;
+    case "scalar":
+      if (type.type === "string") return "a string";
+      if (type.type === "number") return "a number or a numeric string";
+      if (type.type === "boolean") return "a boolean, 'true', or 'false'";
+      return "a date string such as '2026-01-31'";
+    case "json":
+      return "a JSON value of the declared shape";
+    case "placement":
+      return "a placement object of the declared shape";
+    case "grid-layout":
+      return "a grid layout object of the declared shape";
+  }
+}
+
+function normalizeExternalPanelStateValues(
+  manifest: Pick<PanelManifest, "state">,
+  patch: Readonly<Record<string, unknown>>,
+  baseState: Readonly<Record<string, unknown>>,
+  options: {
+    readonly deepLinkOnly: boolean;
+    readonly atomic: boolean;
+    readonly unavailableFields?: readonly string[];
+  },
+): {
+  value: Record<string, PanelDeepLinkStateValue>;
+  error?: { name: string; message: string };
+} {
+  const result: Record<string, PanelDeepLinkStateValue> = {};
+  const deferred: [string, unknown, PanelStateField][] = [];
+  const reject = (name: string, type: DirectPanelPortType) => ({
+    value: result,
+    error: {
+      name,
+      message: `Invalid value for state '${name}': expected ${externalPanelValueExpectation(type)}`,
+    },
+  });
+  for (const [name, value] of Object.entries(patch)) {
+    const field = Object.hasOwn(manifest.state, name) ? manifest.state[name] : undefined;
+    if (!field) {
+      if (options.deepLinkOnly) continue;
+      const declared = Object.keys(manifest.state).filter(candidate => !options.unavailableFields?.includes(candidate));
+      const available = declared.length ? `; declared public state fields: ${declared.join(", ")}` : "";
+      return {
+        value: result,
+        error: { name, message: `Panel state has no declared public field '${name}'${available}` },
+      };
+    }
+    if (options.deepLinkOnly && !field.deepLink) continue;
+    if (parentScopedObjectType(field.type) !== undefined) {
+      deferred.push([name, value, field]);
+      continue;
+    }
+    const normalized = normalizeExternalPanelValue(field.type, value);
+    if (!normalized.ok) {
+      if (!options.atomic) continue;
+      return reject(name, field.type);
+    }
+    result[name] = normalized.value;
+  }
+  for (const [name, value, field] of deferred) {
+    const siblingParentKey = resolveSiblingParentKey(manifest, field.type, { ...baseState, ...result });
+    const normalized = normalizeExternalPanelValue(field.type, value, siblingParentKey);
+    if (!normalized.ok) {
+      if (!options.atomic) continue;
+      return reject(name, field.type);
+    }
+    result[name] = normalized.value;
+  }
+  return { value: result };
+}
+
+/**
+ * Normalizes an externally supplied public state patch against a manifest. The patch is atomic: one invalid field
+ * rejects the whole patch, and parent-scoped shorthand resolves against the normalized patch over the current state.
+ */
+export function normalizeExternalPanelStatePatch(
+  manifest: Pick<PanelManifest, "state">,
+  patch: Readonly<Record<string, unknown>>,
+  baseState: Readonly<Record<string, unknown>> = {},
+  options: { readonly unavailableFields?: readonly string[] } = {},
+): { ok: true; value: Record<string, PanelDeepLinkStateValue> } | { ok: false; name: string; message: string } {
+  const normalized = normalizeExternalPanelStateValues(manifest, patch, baseState, {
+    deepLinkOnly: false,
+    atomic: true,
+    unavailableFields: options.unavailableFields,
+  });
+  return normalized.error
+    ? { ok: false, name: normalized.error.name, message: normalized.error.message }
+    : { ok: true, value: normalized.value };
+}
+
 /** Resolve the sibling parent primary key for a parent-scoped field from normalized state or manifest defaults. */
 export function resolveSiblingParentKey(
   manifest: Pick<PanelManifest, "state"> | undefined,
@@ -487,24 +594,7 @@ export function normalizePanelDeepLinkState(
   manifest: Pick<PanelManifest, "state">,
   raw: Readonly<Record<string, unknown>>,
 ): Record<string, PanelDeepLinkStateValue> {
-  const result: Record<string, PanelDeepLinkStateValue> = {};
-  const deferred: [string, unknown, PanelStateField][] = [];
-  for (const [name, value] of Object.entries(raw)) {
-    const field = manifest.state[name];
-    if (!field?.deepLink) continue;
-    if (parentScopedObjectType(field.type) !== undefined) {
-      deferred.push([name, value, field]);
-      continue;
-    }
-    const normalized = normalizeExternalPanelValue(field.type, value);
-    if (normalized.ok) result[name] = normalized.value;
-  }
-  for (const [name, value, field] of deferred) {
-    const siblingParentKey = resolveSiblingParentKey(manifest, field.type, result);
-    const normalized = normalizeExternalPanelValue(field.type, value, siblingParentKey);
-    if (normalized.ok) result[name] = normalized.value;
-  }
-  return result;
+  return normalizeExternalPanelStateValues(manifest, raw, {}, { deepLinkOnly: true, atomic: false }).value;
 }
 
 /** A connection is valid when every value of its source type can go into the exposed target field. */

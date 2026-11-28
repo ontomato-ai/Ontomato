@@ -712,7 +712,7 @@ describe("the panel host", () => {
       label: (source) => source.kind === "registered" ? source.panel.name : "",
       address: () => "/applications/app-a/a/schedules",
       initial: () => ({}),
-      liveState: () => ({ search: "daily", selectedTask: { className: SCHEDULED_TASK, primaryKey: "task-9" } }),
+      liveState: () => [{ search: "daily", selectedTask: { className: SCHEDULED_TASK, primaryKey: "task-9" } }],
     }))!;
     await a.ready;
     const started = port.started("use-a");
@@ -729,8 +729,139 @@ describe("the panel host", () => {
     a.applyState({ search: "hourly" });
     expect(a.direct.value).toBe(mountedDirect);
     expect(started.statePatches).toEqual([{ search: "hourly" }]);
-    expect(() => a.applyState({ undeclared: "x" })).toThrow(/no declared public field/);
-    expect(() => a.applyState({ search: 42 })).toThrow(/holds no/);
+    expect(() => a.validateState({ undeclared: "x" })).toThrow(/no declared public field/);
+    expect(() => a.validateState({ search: 42 })).toThrow(/Invalid value for state 'search': expected a string/);
+    a.applyState({ undeclared: "x", search: 42 });
+    expect(started.statePatches).toEqual([{ search: "hourly" }]);
+    scope.stop();
+  });
+
+  it("normalizes flat external object state, rejects an invalid pre-mount patch without poisoning the page, and accepts a later valid patch", async () => {
+    const objectStatePanel = definePanel({
+      state: {
+        selectedClass: { type: { kind: "object", objectType: "platform:ObjectType" }, deepLink: true },
+        chosen: { type: { kind: "object-union", objectTypes: ["platform:ObjectType", "platform:Action"] }, deepLink: true },
+      },
+      members: {},
+    });
+    const panels = new Map([["panel-objects", record("panel-objects", "Objects", objectStatePanel)]]);
+    const port = platform({ panels, uses: [useRelation("use-a", "objects", "panel-objects", "/a/objects")] });
+    const scope = effectScope();
+    const a = scope.run(() => usePanelInstance(port.port("use-a"), {
+      labels,
+      label: () => "Objects",
+      address: () => "/applications/app-a/a/objects",
+      initial: () => ({}),
+      liveState: () => [{ selectedClass: "platform:ObjectType~celestial_body", chosen: "badly-formed" }],
+    }))!;
+    await a.ready;
+
+    // The whole invalid patch is dropped, but the page still mounts and reports ready.
+    expect(a.displayLoad.value).toEqual({ status: "ready" });
+    const started = port.started("use-a");
+    expect(started.run.initial).toEqual({});
+    expect(started.statePatches).toEqual([]);
+    expect(() => a.validateState({ selectedClass: "platform:ObjectType~celestial_body", chosen: "badly-formed" }))
+      .toThrow(/Invalid value for state 'chosen': expected an object reference/);
+
+    // A later valid patch uses the same mounted instance and normalizes both external string forms.
+    const mountedDirect = a.direct.value;
+    a.applyState({ selectedClass: "celestial_body", chosen: "platform:Action~act-1" });
+    expect(a.direct.value).toBe(mountedDirect);
+    expect(started.statePatches).toEqual([{
+      selectedClass: { className: "platform:ObjectType", primaryKey: "celestial_body" },
+      chosen: { className: "platform:Action", primaryKey: "act-1" },
+    }]);
+    scope.stop();
+  });
+
+  it("keeps pre-mount live patches atomic in order so a bad package cannot discard a later valid package", async () => {
+    const objectStatePanel = definePanel({
+      state: {
+        selectedClass: { type: { kind: "object", objectType: "platform:ObjectType" }, deepLink: true },
+        chosen: { type: { kind: "object-union", objectTypes: ["platform:ObjectType", "platform:Action"] }, deepLink: true },
+      },
+      members: {},
+    });
+    const panels = new Map([["panel-objects", record("panel-objects", "Objects", objectStatePanel)]]);
+    const port = platform({ panels, uses: [useRelation("use-a", "objects", "panel-objects", "/a/objects")] });
+    const scope = effectScope();
+    const a = scope.run(() => usePanelInstance(port.port("use-a"), {
+      labels,
+      label: () => "Objects",
+      address: () => "/applications/app-a/a/objects",
+      initial: () => ({}),
+    }))!;
+
+    a.applyState({ chosen: "badly-formed" });
+    a.applyState({ selectedClass: "celestial_body" });
+    await a.ready;
+
+    expect(port.started("use-a").run.initial).toEqual({
+      selectedClass: { className: "platform:ObjectType", primaryKey: "celestial_body" },
+    });
+    expect(a.displayLoad.value).toEqual({ status: "ready" });
+    scope.stop();
+  });
+
+  it("resolves a parent-scoped live patch against the target address consistently", async () => {
+    const dashboardPanel = definePanel({
+      state: {
+        dashboardId: { type: { kind: "object", objectType: "platform:Dashboard" }, deepLink: true },
+        cardId: { type: { kind: "object", objectType: "platform:DashboardCard" }, deepLink: true },
+      },
+      members: {},
+    });
+    const panels = new Map([["panel-dashboard", record("panel-dashboard", "Dashboard", dashboardPanel)]]);
+    const port = platform({ panels, uses: [useRelation("use-a", "dashboard", "panel-dashboard", "/a/dashboard")] });
+    const checkedPatches: Record<string, unknown>[] = [];
+    const basePort = port.port("use-a");
+    const wrappedPort: PanelHostPort = {
+      ...basePort,
+      async coded(source, run, target) {
+        const mount = await basePort.coded(source, run, target);
+        return {
+          ...mount,
+          async checkAgentStateChange(patch) {
+            checkedPatches.push({ ...patch });
+            return { ok: true as const };
+          },
+        };
+      },
+    };
+    const currentAddress = "/applications/app-a/a/dashboard?dashboardId=dash-1&cardId=card-1";
+    const scope = effectScope();
+    const a = scope.run(() => usePanelInstance(wrappedPort, {
+      labels,
+      label: () => "Dashboard",
+      address: () => currentAddress,
+      initial: () => panelAddressState(currentAddress, dashboardPanel),
+    }))!;
+    await a.ready;
+
+    const targetAddress = "/applications/app-a/a/dashboard?dashboardId=dash-2";
+    const normalized = a.validateState({ cardId: "card-2" }, targetAddress);
+    expect(normalized).toEqual({
+      cardId: { className: "platform:DashboardCard", primaryKey: "dash-2/card-2" },
+    });
+
+    port.started("use-a").run.dirty(true);
+    const written = a.presentationAddress(targetAddress, normalized);
+    expect(written).toContain("dashboardId=dash-2");
+    expect(written).toContain("cardId=card-2");
+    expect(written).not.toContain("dash-1%2Fcard-2");
+
+    await expect(a.guardAgentPresentation({ address: targetAddress, state: normalized })).resolves.toEqual({ ok: true });
+    expect(checkedPatches).toHaveLength(1);
+    expect(checkedPatches[0]).toMatchObject({
+      dashboardId: { className: "platform:Dashboard", primaryKey: "dash-2" },
+      cardId: { className: "platform:DashboardCard", primaryKey: "dash-2/card-2" },
+    });
+
+    const rawPatch = { cardId: "card-2" };
+    expect(a.presentationAddress(targetAddress, rawPatch)).toBe(written);
+    await expect(a.guardAgentPresentation({ address: targetAddress, state: rawPatch })).resolves.toEqual({ ok: true });
+    expect(checkedPatches[1]).toEqual(checkedPatches[0]);
     scope.stop();
   });
 

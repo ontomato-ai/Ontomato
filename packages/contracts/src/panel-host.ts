@@ -3,10 +3,10 @@ import { runtimeJsonObjectSchema, runtimeJsonValueSchema } from "./agent-runtime
 import { pageContextSchema } from "./page-context";
 import { panelUseRefSchema } from "./panel-agent";
 import {
-  normalizePanelDeepLinkState, normalizeExternalPanelValue, panelChildObjectIdentitySchema,
+  normalizePanelDeepLinkState, normalizeExternalPanelStatePatch, panelChildObjectIdentitySchema,
   panelMemberPathSchema, panelMemberPathSegmentSchema,
   panelObjectIdentitySchema, panelObjectRefSchema, panelOpenRequestSchema, panelOperationSchema,
-  panelOperationUnavailableSchema, parentScopedObjectType, resolveSiblingParentKey,
+  panelOperationUnavailableSchema, resolveSiblingParentKey,
   type DirectPanelPortType, type PanelDeepLinkStateValue,
   type PanelManifest, type PanelObjectIdentity, type PanelStateField,
 } from "./panel-manifest";
@@ -574,32 +574,19 @@ export function validateApplicationPanelAddressState(
   manifest: Pick<PanelManifest, "state"> | undefined,
   controlled: readonly string[] = [],
 ): PanelAddressState {
-  const result: PanelAddressState = {};
-  const deferred: [string, PanelDeepLinkStateValue, PanelStateField][] = [];
+  const input: PanelAddressState = {};
   for (const [name, value] of Object.entries(values)) {
     if (controlled.includes(name)) continue;
     const fields = manifest?.state;
     const field = fields && Object.hasOwn(fields, name) ? fields[name] : undefined;
     if (!field?.deepLink) throw new Error(`Panel address field '${section}.${name}' is not declared for deep linking`);
-    if (parentScopedObjectType(field.type) !== undefined) {
-      deferred.push([name, value, field]);
-      continue;
-    }
-    const normalized = normalizeExternalPanelValue(field.type, value);
-    if (!normalized.ok) {
-      throw new Error(`Panel address field '${section}.${name}' does not match its declared type`);
-    }
-    result[name] = normalized.value;
+    input[name] = value;
   }
-  for (const [name, value, field] of deferred) {
-    const siblingParentKey = resolveSiblingParentKey(manifest, field.type, result);
-    const normalized = normalizeExternalPanelValue(field.type, value, siblingParentKey);
-    if (!normalized.ok) {
-      throw new Error(`Panel address field '${section}.${name}' does not match its declared type`);
-    }
-    result[name] = normalized.value;
+  const normalized = normalizeExternalPanelStatePatch(manifest ?? { state: {} }, input);
+  if (!normalized.ok) {
+    throw new Error(`Panel address field '${section}.${normalized.name}' does not match its declared type`);
   }
-  return result;
+  return normalized.value;
 }
 
 /** The route owned by the application use. */

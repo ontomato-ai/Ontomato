@@ -273,6 +273,142 @@ describe("live agent page control (requirement-64995244)", () => {
     expect(writtenText(`What is shown here?\n\n${line}`, prompts)).toBe("What is shown here?");
   });
 
+  it("waits for a same-instance controller to validate a rejected patch without resetting visible state", async () => {
+    const { display, serialized } = setup({ readinessTimeoutMs: 300 });
+    await display.present(frame({ kind: "page", address: "/actions?tab=entries" }));
+    expect(display.page.value?.address).toBe("/actions?tab=entries");
+    const writesBefore = serialized.length;
+    display.loaded({ status: "loading" });
+
+    const applyState = vi.fn();
+    const guardAgentPresentation = vi.fn(async () => ({ ok: false as const, blockedForms: [] }));
+    let panelLoading = true;
+    let mountId: string | undefined;
+    let validatedWhileLoading = false;
+    const receiptPromise = display.present(frame({
+      kind: "page",
+      address: "/actions",
+      state: { tab: "details", creating: "not-a-boolean" },
+    }));
+    setTimeout(() => {
+      display.registerPageController("/actions", {
+        validateState(patch) {
+          validatedWhileLoading ||= panelLoading;
+          if (Object.hasOwn(patch, "creating")) {
+            throw new TypeError("Invalid value for state 'creating': expected a boolean, 'true', or 'false'");
+          }
+          return patch;
+        },
+        isLoading: () => panelLoading,
+        snapshotMeta: () => (mountId ? { mountId } : {}),
+        applyState,
+        guardAgentPresentation,
+      });
+      display.loaded({ status: "ready" });
+    }, 20);
+    setTimeout(() => {
+      mountId = "mount-1";
+    }, 30);
+    setTimeout(() => {
+      panelLoading = false;
+    }, 80);
+
+    const receipt = await receiptPromise;
+    expect(receipt).toMatchObject({
+      status: "opened",
+      reason: "target_selected",
+      error: { code: "invalid_state" },
+    });
+    expect(validatedWhileLoading).toBe(false);
+    expect(applyState).not.toHaveBeenCalled();
+    expect(guardAgentPresentation).not.toHaveBeenCalled();
+    expect(display.page.value?.address).toBe("/actions?tab=entries");
+    expect(serialized).toHaveLength(writesBefore);
+  });
+
+  it("does not overwrite user navigation when a same-instance present goes stale while waiting", async () => {
+    const { display, serialized } = setup({ readinessTimeoutMs: 250 });
+    await display.present(frame({ kind: "page", address: "/actions?tab=entries" }));
+    const applyState = vi.fn();
+    const validateState = vi.fn((patch: Readonly<Record<string, RuntimeJsonValue>>) => patch);
+    display.registerPageController("/actions", {
+      validateState,
+      isLoading: () => true,
+      applyState,
+    });
+    const writesBefore = serialized.length;
+
+    const receiptPromise = display.present(frame({
+      kind: "page",
+      address: "/actions",
+      state: { tab: "details" },
+    }));
+    setTimeout(() => display.follow("/graph", "side"), 20);
+
+    const receipt = await receiptPromise;
+    expect(receipt).toMatchObject({
+      status: "not_opened",
+      reason: "superseded",
+      current: { target: { kind: "page", url: "/graph" } },
+    });
+    expect(presentationResultSchema.safeParse(receipt).success).toBe(true);
+    expect(display.page.value?.instance).toBe("/graph");
+    expect(validateState).not.toHaveBeenCalled();
+    expect(applyState).not.toHaveBeenCalled();
+    expect(serialized).toHaveLength(writesBefore);
+  });
+
+  it("returns inactive and load-error wait outcomes without validating or applying the same-instance patch", async () => {
+    const { display } = setup({ readinessTimeoutMs: 250 });
+    await display.present(frame({ kind: "page", address: "/actions" }));
+    const applyState = vi.fn();
+    const validateState = vi.fn((patch: Readonly<Record<string, RuntimeJsonValue>>) => patch);
+    display.registerPageController("/actions", {
+      validateState,
+      isLoading: () => true,
+      applyState,
+    });
+
+    let active = true;
+    const inactivePromise = display.present(
+      frame({ kind: "page", address: "/actions", state: { tab: "details" } }),
+      () => (active ? null : "not_viewing_session"),
+    );
+    setTimeout(() => { active = false; }, 20);
+    await expect(inactivePromise).resolves.toEqual({
+      status: "not_opened",
+      reason: "not_viewing_session",
+      current: { known: false, reason: "not_viewing_session" },
+    });
+
+    const loadError = { code: "PANEL_LOAD_FAILED", message: "Panel source failed" };
+    const errorPromise = display.present(frame({ kind: "page", address: "/actions", state: { tab: "details" } }));
+    setTimeout(() => display.loaded({ status: "error", error: loadError }), 20);
+    await expect(errorPromise).resolves.toMatchObject({
+      status: "opened",
+      reason: "load_error",
+      current: { load: { status: "error", error: loadError } },
+    });
+    expect(validateState).not.toHaveBeenCalled();
+    expect(applyState).not.toHaveBeenCalled();
+  });
+
+  it("keeps deferred state patches separate so one invalid package cannot discard a later valid package", async () => {
+    const { display } = setup({ readinessTimeoutMs: 20 });
+    await display.present(frame({ kind: "page", address: "/actions" }));
+    await display.present(frame({ kind: "page", address: "/actions", state: { chosen: "badly-formed" } }));
+    await display.present(frame({ kind: "page", address: "/actions", state: { tab: "entries" } }));
+
+    const applied: Readonly<Record<string, RuntimeJsonValue>>[] = [];
+    const unregister = display.registerPageController("/actions", {
+      applyState(patch) {
+        applied.push({ ...patch });
+      },
+    });
+    expect(applied).toEqual([{ chosen: "badly-formed" }, { tab: "entries" }]);
+    unregister();
+  });
+
   it("defers state patches when no page controller is mounted yet instead of writing non-deepLink state into the URL", async () => {
     const { display, serialized } = setup();
     // Open the page first without registering a page controller yet (e.g. while the panel component is mounting).
@@ -842,7 +978,7 @@ describe("live agent page control (requirement-64995244)", () => {
     unregister();
   });
 
-  it("validates state before mutating URL or selection when present carries query + invalid state (C2 review II.2)", async () => {
+  it("opens a query-string target while dropping an invalid state patch as a whole", async () => {
     const { display, serialized } = setup();
     await display.present(frame({ kind: "page", address: "/ontology/panels?selected=panel-a" }));
     expect(display.page.value?.address).toBe("/ontology/panels?selected=panel-a");
@@ -856,6 +992,7 @@ describe("live agent page control (requirement-64995244)", () => {
             throw new Error(`Panel state has no declared public field '${key}'`);
           }
         }
+        return patch;
       },
       applyState,
     });
@@ -867,12 +1004,13 @@ describe("live agent page control (requirement-64995244)", () => {
     }));
 
     expect(rejected).toMatchObject({
-      status: "not_opened",
-      reason: "unsupported_target",
+      status: "opened",
+      reason: "target_selected",
       error: { code: "invalid_state" },
     });
-    expect(display.page.value?.address).toBe("/ontology/panels?selected=panel-a");
-    expect(serialized).toHaveLength(serializedCountBefore);
+    expect(presentationResultSchema.safeParse(rejected).success).toBe(true);
+    expect(display.page.value?.address).toBe("/ontology/panels?selected=panel-b");
+    expect(serialized).toHaveLength(serializedCountBefore + 1);
     expect(applyState).not.toHaveBeenCalled();
     unregister();
   });

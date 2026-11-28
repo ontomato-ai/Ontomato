@@ -100,13 +100,12 @@ type ShownInstance = Pick<PanelInstanceView, "refresh" | "validateState" | "appl
 const host = shallowRef<ShownInstance | null>(null);
 /** Enclosing single outer frame host at full page; null beside a conversation (`props.navigate`). */
 const outerFrame = props.navigate ? null : inject(applicationFrameHostKey, null);
-let pendingControllerState: Record<string, RuntimeJsonValue> | null = null;
+let pendingControllerState: Record<string, RuntimeJsonValue>[] = [];
 watch(host, (nextHost) => {
-  if (!nextHost || !pendingControllerState) return;
-  const patch = pendingControllerState;
-  pendingControllerState = null;
+  if (!nextHost || !pendingControllerState.length) return;
+  const patches = pendingControllerState.splice(0);
   try {
-    nextHost.applyState(patch);
+    for (const patch of patches) nextHost.applyState(patch);
   } catch (error) {
     emit("display-loaded", panelUnavailable(error));
   }
@@ -127,12 +126,12 @@ const pageController: DisplayPageController = {
   presentationAddress(address, patch) {
     return host.value?.presentationAddress(address, patch) ?? address;
   },
-  validateState(patch) {
-    host.value?.validateState(patch);
+  validateState(patch, address) {
+    return host.value?.validateState(patch, address) ?? { ...patch };
   },
   applyState(patch) {
     if (!host.value) {
-      pendingControllerState = { ...(pendingControllerState ?? {}), ...patch };
+      pendingControllerState.push({ ...patch });
       return;
     }
     host.value.applyState(patch);
@@ -172,7 +171,7 @@ const pageController: DisplayPageController = {
 if (props.registerPageController) {
   const unregister = props.registerPageController(pageController);
   onBeforeUnmount(() => {
-    pendingControllerState = null;
+    pendingControllerState = [];
     unregister();
   });
 }
@@ -395,7 +394,7 @@ watch(() => props.applicationId, (_next, previous) => {
   deniedPath.value = null;
   clearTransition();
   if (previous !== undefined) {
-    pendingControllerState = null;
+    pendingControllerState = [];
   }
   emit("display-loaded", { status: "loading" });
 }, { immediate: true, flush: "sync" });
@@ -939,10 +938,10 @@ function stateOf(page: KeptPage) {
 
 const frameLiveStatePatch = computed(() => {
   const update = outerFrame?.liveState?.value;
-  return update && update.instance === entryPath.value ? update.patch : null;
+  return update && update.instance === entryPath.value ? update.patches : null;
 });
 const liveStatePatch = computed(() =>
-  props.liveState && props.liveState.instance === openedPath.value ? props.liveState.patch : null,
+  props.liveState && props.liveState.instance === openedPath.value ? props.liveState.patches : null,
 );
 
 function setPageHost(page: KeptPage, controller: ShownInstance | null) {

@@ -63,17 +63,24 @@ export type DisplayPageAdmissionResult =
   | { ok: true; openedEntry?: ApplicationOpenResponse }
   | { ok: false; reason: "forbidden" | "not_found" | "unsupported_target" | "outside_embedded_host"; error?: { code: string; message: string } };
 
-/** Live state patch handed to a newly opened panel instance (covering all declared public state fields). */
+/** Ordered live state patches handed to a newly opened panel instance (covering all declared public state fields). */
 export interface DisplayStateUpdate {
   readonly seq: number;
   readonly instance: string;
-  readonly patch: Readonly<Record<string, RuntimeJsonValue>>;
+  readonly patches: readonly Readonly<Record<string, RuntimeJsonValue>>[];
 }
 
 /** In-place controls exposed by a currently mounted panel page to its display controller. */
 export interface DisplayPageController {
-  /** Validates a public state patch against the currently mounted page before any URL or state mutation. */
-  validateState?(patch: Readonly<Record<string, RuntimeJsonValue>>): void;
+  /**
+   * Validates a public state patch against the currently mounted page before any URL or state mutation and returns its
+   * canonical runtime values. `address` is the target address whose restored state scopes parent-scoped shorthand.
+   */
+  validateState?(
+    patch: Readonly<Record<string, RuntimeJsonValue>>,
+    address?: string,
+  ): Readonly<Record<string, RuntimeJsonValue>>;
+  /** Applies a valid public state patch; an invalid patch is dropped as a whole. */
   applyState(patch: Readonly<Record<string, RuntimeJsonValue>>): void;
   /** Returns the dirty forms whose bound inputs would be changed by the proposed address/state. */
   blockedForms?(next: { address: string; state?: Readonly<Record<string, RuntimeJsonValue>> }): readonly BlockedUnsavedForm[];
@@ -188,7 +195,7 @@ export function useConversationDisplay(host: ConversationDisplayHost) {
   const liveState = shallowRef<DisplayStateUpdate | null>(null);
   const controllers = new Map<string, DisplayPageController>();
   const controllersRevision = shallowRef(0);
-  const pendingStates = new Map<string, Record<string, RuntimeJsonValue>>();
+  const pendingStates = new Map<string, Record<string, RuntimeJsonValue>[]>();
   const readinessTimeoutMs = host.readinessTimeoutMs ?? 5000;
   const pageInstanceId = shallowRef<string | null>(host.initial ? randomId() : null);
   let controllerMountedForCurrentPage = false;
@@ -387,6 +394,44 @@ export function useConversationDisplay(host: ConversationDisplayHost) {
     return { ok: true };
   }
 
+  function statePatchError(error: unknown): { code: string; message: string } {
+    return { code: "invalid_state", message: error instanceof Error ? error.message : String(error) };
+  }
+
+  function validateControllerState(
+    controller: DisplayPageController | null | undefined,
+    patch: Readonly<Record<string, RuntimeJsonValue>>,
+    address?: string,
+  ):
+    | { readonly ok: true; readonly state: Record<string, RuntimeJsonValue> }
+    | { readonly ok: false; readonly error: { code: string; message: string } } {
+    if (!controller?.validateState) return { ok: true, state: { ...patch } };
+    try {
+      return { ok: true, state: { ...controller.validateState(patch, address) } };
+    } catch (error) {
+      return { ok: false, error: statePatchError(error) };
+    }
+  }
+
+  function bufferStatePatch(instance: string, patch: Readonly<Record<string, RuntimeJsonValue>>) {
+    const pending = [...(pendingStates.get(instance) ?? []), { ...patch }];
+    pendingStates.set(instance, pending);
+    liveState.value = {
+      seq: (liveState.value?.seq ?? 0) + 1,
+      instance,
+      patches: pending.map(entry => ({ ...entry })),
+    };
+  }
+
+  function openedPageResult(
+    shownNow: Selected,
+    stateError?: { code: string; message: string },
+  ): DisplayPresentationResult {
+    return shownNow.load.status === "error"
+      ? { status: "opened", reason: "load_error", current: shownNow, ...(shownNow.load.error ? { error: shownNow.load.error } : {}) }
+      : { status: "opened", reason: "target_selected", current: shownNow, ...(stateError ? { error: stateError } : {}) };
+  }
+
   async function waitForLoadSettle(targetPage: DisplayPage, timeoutMs = 5000): Promise<void> {
     // A panel can report its canonical address while the same instance is still loading.
     const isLoadingTarget = () => load.value.status === "loading" && page.value?.instance === targetPage.instance;
@@ -436,23 +481,41 @@ export function useConversationDisplay(host: ConversationDisplayHost) {
     | { readonly ok: false; readonly kind: "stale" }
     | { readonly ok: false; readonly kind: "load_error"; readonly error?: { code: string; message: string } }
   > {
+    const startBasePageInstanceId = pageInstanceId.value;
+    const startMountId = controllers.get(targetInstance)?.snapshotMeta?.()?.mountId;
+    let acceptedInitialMountId = startMountId;
     await nextTick();
     while (true) {
       const inactive = verifyActive?.() ?? null;
       if (inactive) return { ok: false, kind: "inactive", reason: inactive };
       const currentTarget = shown.value.target;
+      const controller = controllers.get(targetInstance) ?? null;
+      const currentMountId = controller?.snapshotMeta?.()?.mountId;
+      // A controller can appear while its mount is still being created. That first mount completing the identity is
+      // not a remount; a later mountId change is.
+      if (
+        startMountId === undefined
+        && pageInstanceId.value === startBasePageInstanceId
+        && currentMountId !== undefined
+      ) {
+        acceptedInitialMountId ??= currentMountId;
+      }
+      const initialMountAppeared =
+        startMountId === undefined
+        && acceptedInitialMountId !== undefined
+        && pageInstanceId.value === startBasePageInstanceId
+        && currentMountId === acceptedInitialMountId;
       if (
         !currentTarget
         || currentTarget.kind !== "page"
         || currentTarget.instance !== targetInstance
-        || effectivePageInstanceId(targetInstance) !== startPageInstanceId
+        || (effectivePageInstanceId(targetInstance) !== startPageInstanceId && !initialMountAppeared)
       ) {
         return { ok: false, kind: "stale" };
       }
       if (load.value.status === "error") {
         return { ok: false, kind: "load_error", ...(load.value.error ? { error: load.value.error } : {}) };
       }
-      const controller = controllers.get(targetInstance) ?? null;
       if (controller && load.value.status !== "loading" && !controller.isLoading?.()) {
         return { ok: true, controller };
       }
@@ -763,11 +826,11 @@ export function useConversationDisplay(host: ConversationDisplayHost) {
       controllers.set(instance, controller);
       controllersRevision.value += 1;
       const pending = pendingStates.get(instance);
-      if (pending) {
+      if (pending?.length) {
         pendingStates.delete(instance);
         if (liveState.value?.instance === instance) liveState.value = null;
         try {
-          controller.applyState(pending);
+          for (const patch of pending) controller.applyState(patch);
         } catch (error) {
           load.value = {
             status: "error",
@@ -862,7 +925,7 @@ export function useConversationDisplay(host: ConversationDisplayHost) {
               error: { code: "NO_PAGE_SHOWN", message: "No page is currently open beside the conversation." },
             };
           }
-          const startPageInstanceId = effectivePageInstanceId(currentTarget.instance);
+          let startPageInstanceId = effectivePageInstanceId(currentTarget.instance);
           if (
             frame.target.expectedPageInstanceId !== undefined
             && frame.target.expectedPageInstanceId !== startPageInstanceId
@@ -901,6 +964,7 @@ export function useConversationDisplay(host: ConversationDisplayHost) {
               error: waited.error ?? { code: "LOAD_ERROR", message: "The page failed to load." },
             };
           }
+          startPageInstanceId = effectivePageInstanceId(currentTarget.instance);
           const controller = waited.controller;
           if (!controller?.executeAction) {
             return {
@@ -977,7 +1041,7 @@ export function useConversationDisplay(host: ConversationDisplayHost) {
               error: { code: "NO_PAGE_SHOWN", message: "No page is currently open beside the conversation." },
             };
           }
-          const startPageInstanceId = effectivePageInstanceId(currentTarget.instance);
+          let startPageInstanceId = effectivePageInstanceId(currentTarget.instance);
           if (
             frame.target.expectedPageInstanceId !== undefined
             && frame.target.expectedPageInstanceId !== startPageInstanceId
@@ -1015,6 +1079,7 @@ export function useConversationDisplay(host: ConversationDisplayHost) {
               error: waited.error ?? { code: "LOAD_ERROR", message: "The page failed to load." },
             };
           }
+          startPageInstanceId = effectivePageInstanceId(currentTarget.instance);
           const controller = waited.controller;
           if (!controller?.fillForm) {
             return {
@@ -1163,66 +1228,77 @@ export function useConversationDisplay(host: ConversationDisplayHost) {
         // Preserve the user's chosen side-by-side or full-page layout; open side-by-side when no page is open.
         const nextView: DisplayView = current.target?.kind === "page" ? current.view : "side";
 
+        let stateError: { code: string; message: string } | undefined;
         if (sameInstance && currentPage) {
-          const controller = controllers.get(resolved.instance);
-          const next = { address: resolved.address, state: rawState };
-          const hasStatePatch = rawState !== undefined && Object.keys(rawState).length > 0;
+          let controller = controllers.get(resolved.instance);
+          let effectiveState: Record<string, RuntimeJsonValue> | undefined;
           const basePathOf = (value: string) => value.split(/[?#]/, 1)[0]!;
           const sameBasePath = basePathOf(resolved.address) === basePathOf(currentPage.address);
-          // Validate the live state patch BEFORE checking dirty forms or mutating the browser address so an invalid
-          // state field or value type leaves the current URL and selection completely untouched.
-          if (hasStatePatch && controller?.validateState && sameBasePath) {
-            try {
-              controller.validateState(rawState);
-            } catch (error) {
-              return notOpened("unsupported_target", {
-                code: "invalid_state",
-                message: error instanceof Error ? error.message : String(error),
-              });
-            }
-          }
-          if (controller?.guardAgentPresentation) {
-            const check = await controller.guardAgentPresentation(next);
-            if (!check.ok) return blockedUnsaved(check.blockedForms);
-          } else if (controller?.blocksNavigation?.(next)) {
-            return blockedUnsaved(controller.blockedForms?.(next));
-          }
-          if (presentationAppliesAddress(currentPage.address, resolved.address, hasStatePatch)) {
-            // Apply an explicit address with its live overrides so a mounted component never sees a superseded value.
-            const address = hasStatePatch && sameBasePath
-              ? controller?.presentationAddress?.(resolved.address, rawState) ?? resolved.address
-              : resolved.address;
-            if (address !== currentPage.address || !current.restorable || current.view !== nextView) {
-              const addressTarget: DisplayTarget = { kind: "page", ...resolved, address };
-              commit({ target: addressTarget, view: nextView, restorable: true });
-              const opened = await write(addressTarget, nextView, "replace");
-              if (host.embedded && !opened) {
-                commit(current);
-                return notOpened("forbidden");
+          const hasRawStatePatch = rawState !== undefined && Object.keys(rawState).length > 0;
+          // The original request decides whether the address itself navigates. A rejected patch must not turn a bare
+          // same-page address into a reset to defaults.
+          const addressApplies = presentationAppliesAddress(currentPage.address, resolved.address, hasRawStatePatch);
+          if (hasRawStatePatch && rawState) {
+            const waited = await waitForPageController(
+              resolved.instance,
+              effectivePageInstanceId(resolved.instance),
+              Date.now() + readinessTimeoutMs,
+              verifyActive,
+            );
+            if (!waited.ok) {
+              if (waited.kind === "inactive") {
+                return {
+                  status: "not_opened",
+                  reason: waited.reason,
+                  current: { known: false, reason: waited.reason },
+                };
               }
-              if (hasStatePatch) await nextTick();
+              if (waited.kind === "stale") return notOpened("superseded");
+              return openedPageResult(selected());
+            }
+            controller = waited.controller ?? controller;
+            const validated = validateControllerState(
+              controller,
+              rawState,
+              addressApplies ? resolved.address : undefined,
+            );
+            if (validated.ok) effectiveState = validated.state;
+            else stateError = validated.error;
+          }
+          const next = { address: resolved.address, ...(effectiveState ? { state: effectiveState } : {}) };
+          const hasStatePatch = effectiveState !== undefined && Object.keys(effectiveState).length > 0;
+          const preserveRejectedState = stateError !== undefined && hasRawStatePatch && !addressApplies;
+          if (!preserveRejectedState) {
+            if (controller?.guardAgentPresentation) {
+              const check = await controller.guardAgentPresentation(next);
+              if (!check.ok) return blockedUnsaved(check.blockedForms);
+            } else if (controller?.blocksNavigation?.(next)) {
+              return blockedUnsaved(controller.blockedForms?.(next));
+            }
+            if (addressApplies) {
+              // Apply an explicit address with its live overrides so a mounted component never sees a superseded value.
+              const address = hasStatePatch && sameBasePath && effectiveState
+                ? controller?.presentationAddress?.(resolved.address, effectiveState) ?? resolved.address
+                : resolved.address;
+              if (address !== currentPage.address || !current.restorable || current.view !== nextView) {
+                const addressTarget: DisplayTarget = { kind: "page", ...resolved, address };
+                commit({ target: addressTarget, view: nextView, restorable: true });
+                const opened = await write(addressTarget, nextView, "replace");
+                if (host.embedded && !opened) {
+                  commit(current);
+                  return notOpened("forbidden");
+                }
+                if (hasStatePatch) await nextTick();
+              }
             }
           }
-          if (hasStatePatch) {
+          if (hasStatePatch && effectiveState) {
             if (controller) {
-              try {
-                controller.applyState(rawState);
-              } catch (error) {
-                return notOpened("unsupported_target", {
-                  code: "invalid_state",
-                  message: error instanceof Error ? error.message : String(error),
-                });
-              }
+              controller.applyState(effectiveState);
             } else {
               // Never splice raw state into the URL without the panel manifest: buffer it until the page controller
               // mounts so non-deepLink fields never leak into the address bar and still apply once mounted.
-              const merged = { ...(pendingStates.get(resolved.instance) ?? {}), ...rawState };
-              pendingStates.set(resolved.instance, merged);
-              liveState.value = {
-                seq: (liveState.value?.seq ?? 0) + 1,
-                instance: resolved.instance,
-                patch: merged,
-              };
+              bufferStatePatch(resolved.instance, effectiveState);
             }
           }
           await nextTick();
@@ -1236,13 +1312,7 @@ export function useConversationDisplay(host: ConversationDisplayHost) {
           }
         } else {
           if (rawState !== undefined && Object.keys(rawState).length > 0) {
-            const patch = { ...rawState };
-            pendingStates.set(resolved.instance, patch);
-            liveState.value = {
-              seq: (liveState.value?.seq ?? 0) + 1,
-              instance: resolved.instance,
-              patch,
-            };
+            bufferStatePatch(resolved.instance, rawState);
           } else {
             pendingStates.delete(resolved.instance);
             liveState.value = null;
@@ -1254,12 +1324,22 @@ export function useConversationDisplay(host: ConversationDisplayHost) {
             return notOpened("forbidden");
           }
           await waitForLoadSettle(nextTarget);
+          if (rawState !== undefined && Object.keys(rawState).length > 0) {
+            const waited = await waitForPageController(
+              resolved.instance,
+              effectivePageInstanceId(resolved.instance),
+              Date.now() + readinessTimeoutMs,
+              verifyActive,
+            );
+            if (waited.ok && waited.controller) {
+              const validated = validateControllerState(waited.controller, rawState, resolved.address);
+              if (!validated.ok) stateError = validated.error;
+            }
+          }
         }
 
         const shownNow = selected();
-        return shownNow.load.status === "error"
-          ? { status: "opened", reason: "load_error", current: shownNow, ...(shownNow.load.error ? { error: shownNow.load.error } : {}) }
-          : { status: "opened", reason: "target_selected", current: shownNow };
+        return openedPageResult(shownNow, stateError);
       });
       if (frame.target.kind === "page_action" || frame.target.kind === "fill_form") {
         inFlightPageActions.add(run);

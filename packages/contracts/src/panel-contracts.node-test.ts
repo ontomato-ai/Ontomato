@@ -4402,3 +4402,96 @@ test("ObjectList rowActions align conversation fields with PanelConversationEntr
     false,
   );
 });
+
+test("external panel state patches normalize flat object forms atomically and describe the expected form", async () => {
+  const { normalizeExternalPanelStatePatch } = await import("./panel-manifest");
+  const manifest = {
+    state: {
+      selectedClass: {
+        type: { kind: "object" as const, objectType: "platform:ObjectType" },
+        deepLink: true, personal: false, external: false,
+      },
+      chosen: {
+        type: { kind: "object-union" as const, objectTypes: ["platform:ObjectType", "platform:Action"] as [string, string] },
+        deepLink: true, personal: false, external: false,
+      },
+      limit: {
+        type: { kind: "scalar" as const, type: "number" as const },
+        deepLink: true, personal: false, external: false,
+      },
+    },
+  };
+  assert.deepEqual(
+    normalizeExternalPanelStatePatch(manifest, {
+      selectedClass: "celestial_body",
+      chosen: "platform:Action~act-1",
+    }),
+    {
+      ok: true,
+      value: {
+        selectedClass: { className: "platform:ObjectType", primaryKey: "celestial_body" },
+        chosen: { className: "platform:Action", primaryKey: "act-1" },
+      },
+    },
+  );
+
+  const scopedManifest = {
+    state: {
+      dashboardId: {
+        type: { kind: "object" as const, objectType: "platform:Dashboard" },
+        deepLink: true, personal: false, external: false,
+      },
+      cardId: {
+        type: { kind: "object" as const, objectType: "platform:DashboardCard" },
+        deepLink: true, personal: false, external: false,
+      },
+    },
+  };
+  assert.deepEqual(
+    normalizeExternalPanelStatePatch(scopedManifest, { dashboardId: "dash-1", cardId: "card-1" }),
+    {
+      ok: true,
+      value: {
+        dashboardId: { className: "platform:Dashboard", primaryKey: "dash-1" },
+        cardId: { className: "platform:DashboardCard", primaryKey: dashboardCardPrimaryKey({ dashboardId: "dash-1", cardId: "card-1" }) },
+      },
+    },
+  );
+  assert.deepEqual(
+    normalizeExternalPanelStatePatch(
+      scopedManifest,
+      { cardId: "card-2" },
+      { dashboardId: { className: "platform:Dashboard", primaryKey: "dash-1" } },
+    ),
+    {
+      ok: true,
+      value: {
+        cardId: { className: "platform:DashboardCard", primaryKey: dashboardCardPrimaryKey({ dashboardId: "dash-1", cardId: "card-2" }) },
+      },
+    },
+  );
+
+  const rejected = normalizeExternalPanelStatePatch(manifest, { selectedClass: "celestial_body", limit: "many" });
+  assert.equal(rejected.ok, false);
+  if (!rejected.ok) {
+    assert.match(rejected.message, /Invalid value for state 'limit': expected a number/);
+    assert.doesNotMatch(rejected.message, /\{"kind"/);
+    assert.doesNotMatch(rejected.message, /\n/);
+  }
+
+  const undeclared = normalizeExternalPanelStatePatch(manifest, { missing: "x" });
+  assert.equal(undeclared.ok, false);
+  if (!undeclared.ok) {
+    assert.match(undeclared.message, /no declared public field 'missing'/);
+    assert.match(undeclared.message, /selectedClass/);
+    assert.match(undeclared.message, /chosen/);
+    assert.match(undeclared.message, /limit/);
+    assert.doesNotMatch(undeclared.message, /\n/);
+  }
+
+  const prototypeKey = normalizeExternalPanelStatePatch(manifest, { constructor: "x" });
+  assert.equal(prototypeKey.ok, false);
+  if (!prototypeKey.ok) {
+    assert.match(prototypeKey.message, /no declared public field 'constructor'/);
+  }
+});

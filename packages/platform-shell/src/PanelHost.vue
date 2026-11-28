@@ -35,8 +35,8 @@ const props = withDefaults(defineProps<{
   initial?: Record<string, unknown>;
   /** State values supplied by the application entry. */
   entryInputs?: Readonly<Record<string, RuntimeJsonValue>>;
-  /** Pending live state patch (including non-deepLink declared public state) for a newly mounted panel. */
-  liveState?: Readonly<Record<string, RuntimeJsonValue>> | null;
+  /** Ordered pending live state patches (including non-deepLink declared public state) for a newly mounted panel. */
+  liveState?: readonly Readonly<Record<string, RuntimeJsonValue>>[] | null;
   /** The title drawn above the frame; absent when the frame is the whole surface. */
   title?: string;
   /** What the host says to the reader, in the platform's language. */
