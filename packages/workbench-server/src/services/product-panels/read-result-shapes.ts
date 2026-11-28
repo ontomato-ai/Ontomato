@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { applicationCatalogueEntriesSchema } from "@ontomato/contracts/application-catalogue";
 import { productComponentDefinitionSchema } from "@ontomato/contracts/apps-sdk";
 import { panelManifestSchema } from "@ontomato/contracts/panel-manifest";
@@ -7,8 +6,6 @@ import {
   applicationEntryMenuSchema, productPanelUsedBySchema, productProjectionUsedBySchema,
 } from "@ontomato/contracts/product-panels";
 import type { PanelReadResultShape } from "@ontomato/contracts/panel-read-results";
-
-const productPanelMembersSchema = z.record(panelManifestSchema.innerType().shape.members).readonly();
 
 export const productReadResultShapes: readonly PanelReadResultShape[] = [
   {
@@ -28,7 +25,7 @@ export const productReadResultShapes: readonly PanelReadResultShape[] = [
     meaning: "The product panel owner's usage facts: visible panel users, hidden count, application entries and object types that reference the panel.",
   },
   {
-    id: "platform:ProductPanel/Members", schema: productPanelMembersSchema, replaces: ["productPanelMembers"],
+    id: "platform:ProductPanel/Members", schema: panelManifestSchema.innerType().shape.members, replaces: ["productPanelMembers"],
     meaning: "The product panel owner's member manifest indexed by member name, preserving member positions and placement facts.",
   },
   {

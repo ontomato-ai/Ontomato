@@ -2662,6 +2662,7 @@ it("reads registered product panel and projection contents with their original v
     })),
     { typeId: PRODUCT_PROJECTION, method: "configRows", key: "projection-hidden", result: "panelRecordList" },
     { typeId: PRODUCT_PROJECTION, method: "usedByRows", key: proj.id, result: "panelRecordList" },
+    { typeId: PRODUCT_PANEL, method: "members", key: parent.id, result: "platform:ProductPanel/Members" },
     { typeId: PRODUCT_PROJECTION, method: "referenceGraph", key: proj.id, result: "panelRecord" },
   ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
@@ -2686,6 +2687,11 @@ it("reads registered product panel and projection contents with their original v
       ...["rows", "keyword", "count", "layout"].map(primaryKey => ({ status: "ready", value: [{ primaryKey }] })),
       { status: "forbidden" },
       { status: "ready", value: [{ primaryKey: parent.id }] },
+      { status: "ready", value: {
+        visible: { target: { projectionId: proj.id } },
+        hidden: { target: { projectionId: "projection-hidden" } },
+        child: { target: { panelId: editable.id } },
+      } },
       { status: "ready", value: { fields: { graph: { value: { edges: expect.arrayContaining([
         expect.objectContaining({ source: "asset:" + parent.id, target: "asset:" + proj.id, relation: "contains" }),
       ]) } } } } },
