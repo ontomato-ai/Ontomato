@@ -171,7 +171,7 @@ export type ModelOptions = z.output<typeof modelOptionsSchema>;
 
 /** The ontology host owns its agent catalog and selections, outside runtime model settings. */
 export const ontologyAgentModelSchema = z.object({
-  id: z.string().uuid(), kind: z.string().min(1), name: z.string().min(1), modelSelection: modelSelectionSchema,
+  id: z.string().uuid(), kind: z.string().min(1), name: z.string().min(1), applicationId: z.string().nullable(), modelSelection: modelSelectionSchema,
 }).strict();
 export const ontologyAgentModelsSchema = z.object({ agents: z.array(ontologyAgentModelSchema) }).strict();
 export const ontologyAgentModelWriteSchema = z.object({ modelSelection: modelSelectionSchema }).strict();

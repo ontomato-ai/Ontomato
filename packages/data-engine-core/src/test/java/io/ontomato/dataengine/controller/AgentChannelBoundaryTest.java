@@ -87,6 +87,31 @@ class AgentChannelBoundaryTest {
     verify(directory).list(actor,"a","en",null);
   }
 
+
+  @Test void ontologyProviderListContainsNoApplicationOwnershipAndDoesNotFilterByIt() throws Exception {
+    var user=mock(io.ontomato.dataengine.core.bean.User.class);
+    when(user.getId()).thenReturn("user");
+    when(user.getDomainId()).thenReturn("a");
+    var actor=JSONObject.of("id",RUN,"domainId","a");
+    var restored=new AgentCaller.Actor(RUN,user,System.currentTimeMillis()+60000);
+    when(callers.restore(actor,"a")).thenReturn(restored);
+    when(callers.executionUser(restored,null)).thenReturn(user);
+    var subject=mock(io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext.class);
+    when(retrieverAccess.subject(any())).thenReturn(subject);
+    when(retrieverAccess.decide(subject,Verb.USE)).thenReturn(new Decision(true,null,null));
+    var actions=mock(ActionCreationService.class);
+    var labels=mock(OntologyAgentLabels.class);
+    when(labels.localize(anyString(),any(JSONObject.class),eq("en"))).thenAnswer(call -> call.getArgument(1));
+    var realDirectory=new AgentDirectory(callers,actions,labels,retrieverAccess);
+    var controller=new AgentChannelController(callers,realDirectory,store,mock(AgentRuntimeClient.class),mock(WorkbenchServiceAuthentication.class),mock(OntologyRetrievalService.class),mock(RetrievalTasks.class),actions,mock(OntologyGenerationService.class),mock(OntologyAgentAccess.class));
+    var http=MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new OntologyAgentErrors((language, key) -> key)).setMessageConverters(new MappingJackson2HttpMessageConverter()).build();
+    var result=http.perform(post("/platform/agent-channel/list").header("X-Domain-Id","a").contentType(MediaType.APPLICATION_JSON)
+      .content(JSONObject.of("providerId","ontology","actor",actor,"language","en").toJSONString())).andExpect(status().isOk()).andReturn();
+    var agents=JSONObject.parseObject(result.getResponse().getContentAsString()).getJSONArray("agents");
+    assertEquals(2,agents.size());
+    for(int index=0;index<agents.size();index++) assertFalse(agents.getJSONObject(index).containsKey("applicationId"));
+  }
+
   @Test void executionRestoreRequiresTheOriginalCredentialInsteadOfRecoveringAnInternalKey() {
     var jdbc=mock(org.springframework.jdbc.core.JdbcTemplate.class);
     var identities=mock(io.ontomato.dataengine.schedules.ScheduleIdentity.class);

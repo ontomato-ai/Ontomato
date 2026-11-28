@@ -24,14 +24,13 @@ public class AgentDirectory {
       agents.add(JSONObject.of(
           "ref", OntologyAgentStore.retrieverRef(),
           "name", "Data retrieval",
-          "description", "Answer data questions with retrieval results",
-          "applicationId", null
+          "description", "Answer data questions with retrieval results"
       ));
     }
     try {
       callers.requireQueryUser(executor);
       actions.authorize(executionOwner);
-      agents.add(JSONObject.of("ref",JSONObject.of("providerId","ontology","agentId",ActionCreationService.AGENT),"name","Action creation","description","Draft and test an action","applicationId",null));
+      agents.add(JSONObject.of("ref",JSONObject.of("providerId","ontology","agentId",ActionCreationService.AGENT),"name","Action creation","description","Draft and test an action"));
     } catch(org.springframework.web.server.ResponseStatusException denied) { if(denied.getStatusCode().value()!=403) throw denied; }
     for(int index=0;index<agents.size();index++) {
       var entry=agents.getJSONObject(index);

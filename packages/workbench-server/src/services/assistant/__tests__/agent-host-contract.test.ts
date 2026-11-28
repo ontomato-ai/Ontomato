@@ -14,13 +14,19 @@ describe("session row projection", () => {
     expect(view).toMatchObject({ id: "11111111-1111-4111-8111-111111111111", status: "stopped", stopReason: "stop" });
     expect(view).not.toHaveProperty("errorMessage");
     expect(view).not.toHaveProperty("workspaceCommit");
+    const session = {
+      id: "11111111-1111-4111-8111-111111111111",
+      agentId: "22222222-2222-4222-8222-222222222222",
+      applicationId: "agents",
+      title: "Session",
+      createdAt: "2026-10-30T00:00:00.000Z",
+      updatedAt: "2026-10-30T00:00:00.000Z",
+      latestRun: view,
+    };
+    expect(agentHostSessionSchema.parse(session)).toMatchObject({ applicationId: "agents" });
     expect(() =>
       agentHostSessionSchema.parse({
-        id: "11111111-1111-4111-8111-111111111111",
-        agentId: "22222222-2222-4222-8222-222222222222",
-        title: "Session",
-        createdAt: "2026-10-30T00:00:00.000Z",
-        updatedAt: "2026-10-30T00:00:00.000Z",
+        ...session,
         latestRun: { ...view, errorMessage: null, workspaceCommit: null },
       }),
     ).toThrow();

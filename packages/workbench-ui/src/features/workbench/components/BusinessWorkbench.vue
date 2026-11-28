@@ -322,14 +322,9 @@ const inPanelApplication = computed(() => display.page.value?.featureId === PANE
 const conversationId = ref<string | null>(null);
 let linkedSessionAdmission = 0;
 
-/** The session's owning agent, read before the address is allowed to open the conversation here. */
-async function linkedSessionAgent(sessionId: string) {
-  return (await client.readHistory(sessionId)).session.agentId;
-}
-
-/** Whether an agent id is part of the agents platform directory, independent of a page's narrowed candidates. */
-async function inAgentsPlatform(agentId: string) {
-  return (await client.listAgents()).some(agent => agent.id === agentId);
+/** The session ownership fact, read before the address is allowed to open the conversation here. */
+async function linkedSession(sessionId: string) {
+  return (await client.readHistory(sessionId)).session;
 }
 
 /**
@@ -339,14 +334,14 @@ async function inAgentsPlatform(agentId: string) {
 async function admitLinkedSession(id: string) {
   const admission = ++linkedSessionAdmission;
   if (!(await agentsKnown())) return;
-  const ownerAgent = await linkedSessionAgent(id);
+  const linked = await linkedSession(id);
   if (unmounted.value || admission !== linkedSessionAdmission) return;
-  if (!(await inAgentsPlatform(ownerAgent))) {
+  if (linked.applicationId !== "agents") {
     if (unmounted.value || admission !== linkedSessionAdmission) return;
     ElMessage.error(t("assistant.sessionOtherApplication"));
     return;
   }
-  nav.adoptAgent(ownerAgent);
+  nav.adoptAgent(linked.agentId);
   conversationId.value = id;
 }
 
@@ -797,15 +792,15 @@ async function openRequestedAgent() {
   if (stale()) return;
   if (!ready) return giveBack(draft);
   if (session) {
-    let ownerAgent: string;
+    let linked: Awaited<ReturnType<typeof linkedSession>>;
     try {
-      ownerAgent = await linkedSessionAgent(session);
+      linked = await linkedSession(session);
     } catch (error) {
       ElMessage.error(error instanceof Error ? error.message : String(error));
       return giveBack(draft);
     }
     if (stale()) return;
-    if (!(await inAgentsPlatform(ownerAgent))) {
+    if (linked.applicationId !== "agents") {
       ElMessage.error(t("assistant.sessionOtherApplication"));
       return giveBack(draft);
     }

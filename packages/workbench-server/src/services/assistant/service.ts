@@ -66,6 +66,7 @@ const sessionView = (s: SessionRow, latestRun: LatestRun | null) =>
   agentHostSessionSchema.parse({
     id: s.id,
     agentId: s.agent_id,
+    applicationId: s.application_id,
     title: s.title,
     workspaceId: s.workspace_id,
     createdAt: new Date(s.created_at).toISOString(),
@@ -148,8 +149,8 @@ export const assistantService = {
       throw new HttpError(400, "Cursor filters differ");
     const rows = (
       await db().query(
-        `SELECT s.* FROM ${table("assistant_sessions")} s WHERE s.domain_id=$1 AND s.owner_id=$2 AND ($3::uuid IS NULL OR s.agent_id=$3) AND ($7::uuid IS NULL OR s.workspace_id=$7) AND ($4::timestamptz IS NULL OR (s.updated_at,s.id)<($4,$5::uuid))
-         AND (NOT $8::boolean OR (s.workspace_id IS NULL AND EXISTS (SELECT 1 FROM ${table("assistant_agents")} a WHERE a.id=s.agent_id AND a.domain_id=s.domain_id AND a.application_id='agents' AND a.kind <> ALL($9::text[]))))
+        `SELECT s.*, a.application_id FROM ${table("assistant_sessions")} s LEFT JOIN ${table("assistant_agents")} a ON a.id=s.agent_id AND a.domain_id=s.domain_id WHERE s.domain_id=$1 AND s.owner_id=$2 AND ($3::uuid IS NULL OR s.agent_id=$3) AND ($7::uuid IS NULL OR s.workspace_id=$7) AND ($4::timestamptz IS NULL OR (s.updated_at,s.id)<($4,$5::uuid))
+         AND (NOT $8::boolean OR (s.workspace_id IS NULL AND EXISTS (SELECT 1 FROM ${table("assistant_agents")} a2 WHERE a2.id=s.agent_id AND a2.domain_id=s.domain_id AND a2.application_id='agents' AND a2.kind <> ALL($9::text[]))))
          ORDER BY s.updated_at DESC,s.id DESC LIMIT $6`,
         [
           owner.domainId,

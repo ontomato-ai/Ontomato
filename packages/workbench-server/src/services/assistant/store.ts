@@ -28,6 +28,7 @@ export interface SessionRow {
   title: string;
   origin: NonNullable<AgentHostSession["origin"]>;
   latest_run_id: string | null;
+  application_id: string | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -190,7 +191,7 @@ export const assistantStore = {
     c: pg.Pool | pg.PoolClient = db(),
   ): Promise<SessionRow> {
     const r = await c.query(
-      `SELECT * FROM ${table("assistant_sessions")} WHERE id=$1 AND domain_id=$2 AND owner_id=$3`,
+      `SELECT s.*, a.application_id FROM ${table("assistant_sessions")} s LEFT JOIN ${table("assistant_agents")} a ON a.id=s.agent_id AND a.domain_id=s.domain_id WHERE s.id=$1 AND s.domain_id=$2 AND s.owner_id=$3`,
       [id, owner.domainId, owner.userId],
     );
     if (!r.rowCount)
@@ -208,7 +209,7 @@ export const assistantStore = {
   },
   async domainSession(id: string, domainId: string): Promise<SessionRow> {
     const r = await db().query(
-      `SELECT * FROM ${table("assistant_sessions")} WHERE id=$1 AND domain_id=$2`,
+      `SELECT s.*, a.application_id FROM ${table("assistant_sessions")} s LEFT JOIN ${table("assistant_agents")} a ON a.id=s.agent_id AND a.domain_id=s.domain_id WHERE s.id=$1 AND s.domain_id=$2`,
       [id, domainId],
     );
     if (!r.rowCount)
@@ -263,7 +264,7 @@ export const assistantStore = {
       agentKind: string | null;
       cursorUpdatedAt: string;
     }>(
-      `SELECT s.*, a.name AS "agentName", a.kind AS "agentKind",
+      `SELECT s.*, a.application_id, a.name AS "agentName", a.kind AS "agentKind",
               to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "cursorUpdatedAt"
        FROM ${table("assistant_sessions")} s
        LEFT JOIN ${table("assistant_agents")} a ON a.id = s.agent_id AND a.domain_id = s.domain_id

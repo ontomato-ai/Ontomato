@@ -53,7 +53,7 @@ export async function readableDiagnosisSessions(owner: AgentHostOwner, ids: stri
 }
 type LatestRun = Parameters<typeof runStatusView>[0];
 const view = (s: Session, latest: LatestRun | null) => ({
-  id: s.id, agentId: DIAGNOSIS_AGENT_ID, title: s.title,
+  id: s.id, agentId: DIAGNOSIS_AGENT_ID, applicationId: "operations", title: s.title,
   createdAt: new Date(s.created_at).toISOString(), updatedAt: new Date(s.updated_at).toISOString(),
   latestRun: latest ? runStatusView(latest) : null,
 });

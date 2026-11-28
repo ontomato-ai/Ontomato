@@ -557,7 +557,7 @@ export const workbenchApplications: BuiltinApplication[] = [
           "pageKey": "app-builder",
           "panelId": "builtin-product-app-builder",
           "path": "/app-builder",
-            "icon": "builder",
+          "icon": "builder",
           "pageComposer": "none",
           "names": {
             "en": "App builder",

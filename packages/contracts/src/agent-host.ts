@@ -117,6 +117,7 @@ export const agentHostSessionSchema = z
   .object({
     id: runtimeIdSchema,
     agentId: runtimeIdSchema,
+    applicationId: z.string().nullable(),
     title: z.string(),
     workspaceId: runtimeIdSchema.nullable().optional(),
     createdAt: runtimeTimestampSchema,

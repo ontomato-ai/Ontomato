@@ -37,6 +37,7 @@ const filled = vi.hoisted(() => [] as string[]);
 const directory = vi.hoisted(() => ({
   listAgents: async () => agents,
   sessionAgent: agents[0].id,
+  sessionApplication: "agents" as string | null,
 }));
 
 vi.mock("@ontomato/agent-shell-ui", async (importOriginal) => {
@@ -78,7 +79,7 @@ vi.mock("../assistant-host", () => ({
   createAssistantClient: () => ({
     listAgents: () => directory.listAgents(),
     listSessions: async () => ({ sessions: [], nextCursor: null }),
-    readHistory: async (sessionId: string) => ({ session: { id: sessionId, agentId: directory.sessionAgent, title: "", createdAt: "", updatedAt: "", latestRun: null }, messages: [], pendingQuestions: [], runs: [], latestRun: null, page: {} }),
+    readHistory: async (sessionId: string) => ({ session: { id: sessionId, agentId: directory.sessionAgent, applicationId: directory.sessionApplication, title: "", createdAt: "", updatedAt: "", latestRun: null }, messages: [], pendingQuestions: [], runs: [], latestRun: null, page: {} }),
   }),
   createAssistantFeedback: () => ({}),
   createPanelOperationSettings: () => ({ read: async () => null }),
@@ -108,6 +109,7 @@ afterEach(() => {
   readAnalysisPage.mockReset().mockImplementation(async () => analysisResponse);
   directory.listAgents = async () => agents;
   directory.sessionAgent = agents[0].id;
+  directory.sessionApplication = "agents";
   vi.restoreAllMocks();
 });
 
@@ -185,7 +187,7 @@ async function openChat(query: Record<string, string>, standalone = false) {
 it("keeps failed and cancelled analyses out of the completed group across pages", async () => {
   function session(index: number, title: string, latestRun: AgentHostSession["latestRun"]) {
     const date = "2026-11-28T00:00:00.000Z";
-    return { id: `44444444-4444-4444-8444-44444444444${index}`, agentId: sales!.id, createdAt: date, updatedAt: date, title, latestRun };
+    return { id: `44444444-4444-4444-8444-44444444444${index}`, agentId: sales!.id, applicationId: "agents", createdAt: date, updatedAt: date, title, latestRun };
   }
   const run = { id: resultSession, status: "stopped" as const };
   analysisResponse.sessions = [session(1, "Finished analysis", { ...run, stopReason: "stop" })];
@@ -320,7 +322,7 @@ it.each([false, true])("opens a schedule from all tasks and returns after its ru
     content: { agentId: retired!.id, instruction: "Review" },
   }];
   const session = {
-    agentId: sales!.id, latestRun: null,
+    agentId: sales!.id, applicationId: "agents", latestRun: null,
     createdAt: "2026-11-28T00:00:00.000Z", updatedAt: "2026-11-28T00:00:00.000Z",
   };
   const manualSession = "77777777-7777-4777-8777-777777777777";
@@ -367,7 +369,7 @@ it.each([false, true])("opens a schedule from all tasks and returns after its ru
 
 it("keeps the current history page and retries the same cursor after loading more fails", async () => {
   const first = {
-    id: resultSession, agentId: sales!.id, title: "Recent analysis",
+    id: resultSession, agentId: sales!.id, applicationId: "agents", title: "Recent analysis",
     createdAt: "2026-11-28T00:00:00.000Z", updatedAt: "2026-11-28T00:00:00.000Z",
     latestRun: null,
   };
@@ -432,6 +434,7 @@ describe("a link to one agent", () => {
   it("refuses a session-only link owned by another application's agent before opening it", async () => {
     const session = "44444444-4444-4444-8444-444444444444";
     directory.sessionAgent = "99999999-9999-4999-8999-999999999999";
+    directory.sessionApplication = "operations";
     const error = vi.spyOn(ElMessage, "error");
     const { shell } = await openChat({ sessionId: session });
     await vi.waitFor(() => expect(error).toHaveBeenCalledWith(i18n.global.t("assistant.sessionOtherApplication")));

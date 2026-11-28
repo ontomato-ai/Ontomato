@@ -132,6 +132,8 @@ public class OntologyAgentHost {
         row.getString("id"),
         "agentId",
         row.getString("agent_id"),
+        "applicationId",
+        null,
         "title",
         row.getString("title"),
         "createdAt",

@@ -52,7 +52,7 @@ const actor = {
 };
 
 let storedSettings: ModelSettingsData;
-let storedAgents: { id: string; kind: string; name: string; modelSelection: { modelId: string | null } }[];
+let storedAgents: { id: string; kind: string; name: string; applicationId: string | null; modelSelection: { modelId: string | null } }[];
 let storedRebuild: Record<string, unknown>;
 let savedBodies: unknown[];
 let savedAgentModels: Array<{ id: string; body: unknown }>;
@@ -143,11 +143,11 @@ beforeEach(() => {
     embeddingModel: "embed-3",
   };
   storedAgents = [
-    { id: "11111111-1111-4111-8111-111111111111", kind: "quality", name: "Question quality check", modelSelection: { modelId: "gpt-4o" } },
-    { id: "22222222-2222-4222-8222-222222222222", kind: "describe", name: "Program description", modelSelection: { modelId: null } },
-    { id: "33333333-3333-4333-8333-333333333333", kind: "explain", name: "Action explanation", modelSelection: { modelId: null } },
-    { id: "44444444-4444-4444-8444-444444444444", kind: "metric", name: "Metric crystallization", modelSelection: { modelId: null } },
-    { id: "dd3b91b9-9214-4aa6-9937-fb07fd37b232", kind: "retrieval", name: "Data retrieval", modelSelection: { modelId: "gpt-4o" } },
+    { id: "11111111-1111-4111-8111-111111111111", kind: "quality", applicationId: null, name: "Question quality check", modelSelection: { modelId: "gpt-4o" } },
+    { id: "22222222-2222-4222-8222-222222222222", kind: "describe", applicationId: null, name: "Program description", modelSelection: { modelId: null } },
+    { id: "33333333-3333-4333-8333-333333333333", kind: "explain", applicationId: null, name: "Action explanation", modelSelection: { modelId: null } },
+    { id: "44444444-4444-4444-8444-444444444444", kind: "metric", applicationId: null, name: "Metric crystallization", modelSelection: { modelId: null } },
+    { id: "dd3b91b9-9214-4aa6-9937-fb07fd37b232", kind: "retrieval", applicationId: null, name: "Data retrieval", modelSelection: { modelId: "gpt-4o" } },
   ];
   storedRebuild = { configured: true, state: "PENDING", total: 10, done: 0, error: null };
 

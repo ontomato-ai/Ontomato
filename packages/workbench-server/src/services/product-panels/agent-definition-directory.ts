@@ -37,7 +37,7 @@ import { localReadRegistration, ownerReadRegistration, type RegisteredDataReadRe
 
 const retrievalPath = `${DATA_QUERY_GATEWAY}/ontology/ai/agent-models`;
 export const systemFormValues = modelSelectionWrite.extend({ name: z.string().optional(), description: z.string().optional() });
-type SystemAgent = { id: string; name: string; description: string; modelSelection: ModelSelection; editable?: boolean };
+type SystemAgent = { id: string; name: string; description: string; applicationId: string | null; modelSelection: ModelSelection; editable?: boolean };
 type SystemOwner = {
   read(): Promise<SystemAgent>;
   save(id: string, selection: ModelSelection): Promise<{ modelSelection: ModelSelection }>;
@@ -51,9 +51,9 @@ const localFormFactsSchema = agentFormExecutionFactsSchema.extend({ editable: z.
 const retrievalFormFactsSchema = z.object({ retriever: retrieverFactsSchema });
 const retrievalRecordFactsSchema = z.object({ retriever: retrieverFactsSchema, shared: z.boolean().optional() });
 
-function retrievalDefinition({ id, modelSelection, editable }: z.infer<typeof retrieverFactsSchema>, locale?: string) {
+function retrievalDefinition({ id, applicationId, modelSelection, editable }: z.infer<typeof retrieverFactsSchema>, locale?: string) {
   return {
-    id, modelSelection, editable,
+    id, applicationId, modelSelection, editable,
     name: tForLocale(locale, "panels.agentDefinition.retrievalName"),
     description: tForLocale(locale, "panels.agentDefinition.retrievalDescription"),
   };
@@ -238,7 +238,7 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
 
   async function localRecord(agent: Parameters<typeof storedRecord>[0], canEdit: boolean, domainShared?: boolean) {
     const source = isAppBuilderKind(agent.kind) ? systems.builder : isOpsDiagnosisKind(agent.kind) ? systems.diagnosis : undefined;
-    return source ? source.read().then(definition => systemRecord(definition, agent.application_id, canEdit, domainShared))
+    return source ? source.read().then(definition => systemRecord(definition, definition.applicationId, canEdit, domainShared))
       : storedRecord(agent, canEdit, domainShared);
   }
 
@@ -246,7 +246,7 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     const agents = await assistantStore.agentDefinitionSummaries(owner.domainId, VIEW, { includeSystem: true, editRange: EDIT });
     const local = await Promise.all(agents.map(agent => localRecord(agent, agent.editable)));
     const retriever = await readRetriever();
-    return retriever ? [...local, await systemRecord(retriever, null, retriever.editable === true)] : local;
+    return retriever ? [...local, await systemRecord(retriever, retriever.applicationId, retriever.editable === true)] : local;
   }
 
   const countLocal = (view: ObjectVisibilityRange) =>

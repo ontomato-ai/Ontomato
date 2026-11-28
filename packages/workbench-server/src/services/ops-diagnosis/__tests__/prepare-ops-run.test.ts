@@ -59,6 +59,7 @@ const session: SessionRow = {
   title: "",
   origin: "user",
   latest_run_id: null,
+  application_id: "operations",
   created_at: new Date(),
   updated_at: new Date(),
 };

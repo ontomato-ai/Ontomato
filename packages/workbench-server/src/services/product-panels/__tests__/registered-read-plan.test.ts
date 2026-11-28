@@ -941,7 +941,7 @@ it("keeps agent directory scopes and exact record grants in the registered batch
       { status: "forbidden", error: "Agent VIEW required" },
       { status: "ready" },
       { status: "ready", payload: { retriever: {
-        id: RETRIEVAL_AGENT_ID, kind: "retrieval", name: "Retriever", modelSelection: { modelId: "chat" }, editable: true,
+        id: RETRIEVAL_AGENT_ID, kind: "retrieval", name: "Retriever", applicationId: null, modelSelection: { modelId: "chat" }, editable: true,
       }, shared: false } },
     ] };
   });
@@ -1070,7 +1070,7 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
   mocks.read.mockResolvedValueOnce({ viewer, results: [
     { status: "ready", payload: { editable: false, canSetExecutionUser: false } },
     { status: "ready", payload: { retriever: {
-      id: RETRIEVAL_AGENT_ID, kind: "retrieval", name: "retriever", modelSelection: { modelId: null }, editable: false,
+      id: RETRIEVAL_AGENT_ID, kind: "retrieval", name: "retriever", applicationId: null, modelSelection: { modelId: null }, editable: false,
     } } },
     { status: "ready", payload: { canSetExecutionUser: true } },
     { status: "forbidden", error: "View revoked" },
@@ -1602,7 +1602,7 @@ it("presents model usages and the usage draft from both authorized settings fact
     defaultModel: "chat", embeddingModel: "embed",
   };
   const facts = { settings, agentModels: { agents: [
-    { id: agentId, kind: "quality", name: "Quality", modelSelection: { modelId: "chat" } },
+    { id: agentId, kind: "quality", name: "Quality", applicationId: null, modelSelection: { modelId: "chat" } },
   ] } };
   const usages = { typeId: MODEL_CONNECTION, method: "usages", primaryKey: "primary" };
   const form = { typeId: MODEL_USAGE, method: "form", primaryKey: "domain" };

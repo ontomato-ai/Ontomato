@@ -39,7 +39,7 @@ beforeEach(() => {
     if (sql.includes("INSERT INTO assistant_sessions")) {
       persisted = {
         id: sessionId, domain_id: owner.domainId, owner_id: owner.userId, agent_id: agentId, workspace_id: params[5],
-        title: "", origin: "user", latest_run_id: null, created_at: now, updated_at: now,
+        title: "", origin: "user", latest_run_id: null, application_id: "app-builder", created_at: now, updated_at: now,
       } as SessionRow;
       return { rowCount: 1 };
     }

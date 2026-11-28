@@ -202,6 +202,23 @@ class ModelSettingsControllerTest {
         .andExpect(status().isOk()).andExpect(jsonPath("$.data.editable").value(true));
   }
 
+
+  @Test void mvcModelReadExposesSystemLevelApplicationIdAsJsonNull() throws Exception {
+    identity();
+    when(jdbc.queryForList(anyString(), eq("verified-domain"), eq(OntologyAgentStore.RETRIEVER)))
+        .thenReturn(java.util.List.of(java.util.Map.of("model_selection", "{\"modelId\":null}")));
+    permit(Verb.VIEW, true);
+    permit(Verb.EDIT, false);
+    var service = new OntologyAgentModelSettings(jdbc, runtime);
+    var mvc = MockMvcBuilders.standaloneSetup(new ModelSettingsController(runtime, access, service, retrieverAccess, management))
+        .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter()).build();
+    var result = mvc.perform(get("/ontology/ai/agent-models/" + OntologyAgentStore.RETRIEVER))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.applicationId").value(org.hamcrest.Matchers.nullValue()))
+        .andReturn();
+    assertTrue(result.getResponse().getContentAsString().contains("\"applicationId\":null"), result.getResponse().getContentAsString());
+  }
+
   @Test void panelCountContributesOnlyTheVisibleRetrieverWithoutReadingItsModelSettings() {
     var read = controller.agentDefinitionPanelCount();
     permit(Verb.VIEW, false);
