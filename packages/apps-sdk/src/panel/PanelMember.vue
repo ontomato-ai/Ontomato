@@ -158,7 +158,12 @@ function refresh() {
   loaded.value?.member.data.refresh?.();
 }
 
-defineExpose({ refresh });
+defineExpose({
+  refresh,
+  get component() {
+    return innerRef.value;
+  },
+});
 </script>
 
 <template>
