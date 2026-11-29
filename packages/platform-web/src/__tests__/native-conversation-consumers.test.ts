@@ -442,6 +442,31 @@ it("shares the carried page between full and central sends in the same selected 
   expect(suite.dispatches("chat.createSession")).toEqual([]);
 });
 
+it("keeps the same pending question and edited answer when entering and leaving the host dock", async () => {
+  const suite = await mountConsumer();
+  await vi.waitFor(() => expect(suite.list().map(entry => entry.text())).toEqual(["Earlier chat"]));
+  suite.questions.set(known, [{ requestId: suite.questionId,
+    source: { session: { providerId: "workbench", sessionId: known }, runId: randomUUID() },
+    message: "Which figures should I use?", defaultAssumption: "All figures" }]);
+  await suite.app.get(".session-open").trigger("click");
+  const center = suite.center();
+  await vi.waitFor(() => expect(center.find(".questions-toggle").exists()).toBe(true));
+  if (!center.find(".questions-body").exists()) await center.get(".questions-toggle").trigger("click");
+  const selector = ".question-option.other input";
+  const editor = center.get<HTMLInputElement>(selector);
+  const answer = "Only include the revised figures";
+  await editor.setValue(answer);
+
+  await suite.fullPage();
+  await vi.waitFor(() => expect(suite.app.get(".pane-dock").get(selector).element).toBe(editor.element));
+  expect(editor.element.value).toBe(answer);
+  await suite.app.get(".pane-layout").trigger("click");
+  await vi.waitFor(() => expect(center.get(selector).element).toBe(editor.element));
+  expect(editor.element.value).toBe(answer);
+  expect(suite.app.findAll(".questions-body")).toHaveLength(1);
+  expect(suite.dispatches("chat.answer")).toEqual([]);
+});
+
 it.each(["Inspect", "Decline"] as const)("answers a live prepared page action from the full page (%s)", async choice => {
   const suite = await mountConsumer();
   await vi.waitFor(() => expect(suite.input().element.disabled).toBe(false));
@@ -460,8 +485,26 @@ it.each(["Inspect", "Decline"] as const)("answers a live prepared page action fr
   const dock = suite.app.get(".pane-dock");
   await vi.waitFor(() => expect(dock.find(".questions-toggle").exists()).toBe(true));
   if (!dock.find(".questions-body").exists()) await dock.get(".questions-toggle").trigger("click");
+  const form = dock.get(".questions-body").element;
   await dock.findAll(".question-option").find(option => option.text().includes(choice))!.trigger("click");
+
+  let finishInspection!: () => void;
+  if (choice === "Inspect") {
+    const pending = new Promise<void>(resolve => { finishInspection = resolve; });
+    const inspect = suite.inspect.getMockImplementation()!;
+    suite.inspect.mockImplementationOnce(async () => { await pending; return inspect(); });
+  }
   await dock.get(".questions-body").trigger("submit");
+  if (choice === "Inspect") {
+    try {
+      await vi.waitFor(() => expect(suite.inspect).toHaveBeenCalledTimes(1));
+      await suite.display().setView("side");
+      await vi.waitFor(() => expect(suite.center().get(".questions-body").element).toBe(form));
+      expect(suite.actions().filter(action => action.descriptor.operationId === "chat.answer")).toHaveLength(0);
+    } finally {
+      finishInspection();
+    }
+  }
   const expected = choice === "Inspect" ? { message: `Inspect [intent=${suite.pageIntent}: executed - Inspected]`, selectedOption: 1 }
     : { message: "Decline", selectedOption: 0 };
   await vi.waitFor(() => expect(suite.actions().filter(action => action.descriptor.operationId === "chat.answer")).toMatchObject([
@@ -470,7 +513,7 @@ it.each(["Inspect", "Decline"] as const)("answers a live prepared page action fr
   expect(suite.inspect).toHaveBeenCalledTimes(choice === "Inspect" ? 1 : 0);
   expect(suite.cancel).toHaveBeenCalledTimes(choice === "Decline" ? 1 : 0);
   if (choice === "Decline") expect(suite.cancel).toHaveBeenCalledWith(expect.objectContaining({ code: "USER_CANCELLED" }));
-  await vi.waitFor(() => expect(dock.find(".questions-toggle").exists()).toBe(false));
+  await vi.waitFor(() => expect(suite.app.find(".questions-toggle").exists()).toBe(false));
   expect(suite.dispatches("chat.send")).toEqual([]);
 });
 
