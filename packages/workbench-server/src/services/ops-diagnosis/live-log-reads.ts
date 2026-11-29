@@ -21,13 +21,14 @@ async function openLiveLogRead(
   sink: RegisteredContinuousReadSink,
 ) {
   const filter = filterFromParams(context.params);
-  let last = position === undefined ? filter.sinceSeq : Number(position);
+  const resumePosition = position ?? filter.sinceSeq;
   return subscribeLiveLogs(
     `panel-${context.owner.userId ?? "reader"}-${Date.now()}`,
-    { ...filter, ...(last !== undefined ? { sinceSeq: last } : {}) },
-    (seq, record: ParsedLogRecord, gap) => {
-      last = Math.max(last ?? -1, seq);
-      sink.append([record], seq, gap);
+    { ...filter, ...(resumePosition !== undefined ? { sinceSeq: Number(resumePosition) } : {}) },
+    (seq, record: ParsedLogRecord) => {
+      // The source only reports a retention gap when resuming from a position.
+      const gap = seq === -1;
+      sink.append([record], gap ? resumePosition! : seq, gap);
     },
     () => sink.end({ status: "error", message: "Live log source ended" }),
     { token: context.credentials.token },
