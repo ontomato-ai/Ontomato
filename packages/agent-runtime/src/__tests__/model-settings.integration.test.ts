@@ -5,6 +5,8 @@ import { RuntimeStore } from "../store";
 import { RuntimeModelSettings } from "../model-settings";
 import { litellmEntry } from "../model";
 import { emptyModelSettings } from "../model-migration";
+import { ModelGatewayClient } from "../gateway-client";
+import { describeModelReasoning } from "../model-reasoning";
 import { sealModelKey } from "@ontomato/contracts/model-key-seal";
 const database = process.env.RUNTIME_TEST_DATABASE_URL;
 if (!database) throw new Error("Set RUNTIME_TEST_DATABASE_URL to a disposable PostgreSQL database");
@@ -60,6 +62,42 @@ describe("persisted domain model settings and upgrade", () => {
     });
     expect(lease.litellm_params.extra_headers).toEqual(model.extraHeaders);
     await expect(models.resolve("directory", "stale")).rejects.toMatchObject({ code: "MODEL_REASONING_WIRE_UNAVAILABLE" });
+  });
+  it("shows the saved DeepSeek capability override and keeps incompatible Kimi levels visible in preview", async () => {
+    const moonshot = describeModelReasoning("moonshot", undefined, "kimi-k3");
+    const wire = moonshot.wireOptions.find(option => option.provider === "moonshot" && option.fields.includes("reasoning_effort"))!;
+    const flash = { type: "chat" as const, model: "deepseek-v4-flash", connection: "deepseek" };
+    const config = { ...emptyModelSettings(),
+      connections: {
+        deepseek: { provider: "deepseek" as const, apiKey: "model-key" },
+        azure: { provider: "azure" as const, apiKey: "model-key", apiBase: "https://deployment.test" },
+      },
+      models: { flash, kimi: { type: "chat" as const, model: "kimi-k3", connection: "azure",
+        overrides: { reasoningWire: wire.ref } } },
+    };
+    await models.save("catalog-disagreement", config);
+    expect((await models.resolve("catalog-disagreement", "flash")).supportsVision).toBe(false);
+    await models.save("catalog-disagreement", { ...config, models: {
+      ...config.models, flash: { ...flash, overrides: { capabilities: ["reasoning", "vision"] } },
+    } });
+    const read = await models.get("catalog-disagreement");
+    expect(read.descriptions?.flash?.directoryCapabilities).not.toContain("vision");
+    expect(read.descriptions?.flash?.capabilities).toContain("vision");
+    expect(read.models.flash).toMatchObject({ overrides: { capabilities: ["reasoning", "vision"] } });
+    expect((await models.resolve("catalog-disagreement", "flash")).supportsVision).toBe(true);
+
+    const gateway = new ModelGatewayClient("http://unused.test", "http://unused.test");
+    gateway.preview = async (entry) => {
+      const plan = entry.model_info.reasoning_plan!["openai-chat-completions"]!;
+      if ("error" in plan || plan.kind === "omit") throw new Error("Expected an encodable Chat level");
+      return { selected: plan.selected, actual: plan.actual };
+    };
+    const { preview } = await models.describeDraft("catalog-disagreement",
+      { target: { kind: "model", name: "kimi" }, preview: true }, gateway, new AbortController().signal);
+    expect(preview).toContainEqual({
+      endpoint: "openai-responses", selected: "none", actual: null,
+      error: "openai-responses cannot express reasoning level none",
+    });
   });
   it("upgrades once, exposes the mapping, and acknowledges repeated Java imports without overwriting edits", async () => {
     const legacy = { models: [{ name: "main", modelName: "chat", baseUrl: "https://gateway/v1",

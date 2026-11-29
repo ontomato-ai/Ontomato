@@ -257,24 +257,6 @@ class GatewayEgressTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["vendor_metadata"], ["extra"])
         self.assertTrue(controls.keys().isdisjoint(body))
 
-    async def test_control_replacement_keeps_the_token_and_updates_only_subsequent_calls(self):
-        lease = self.lease("openai/gpt-5", additional={"marker": "old"})
-        path = f"/leases/{lease.id}"
-        body = {"models": {"public": {
-            "litellm_params": {"model": "openai/gpt-5", "api_key": "fixture-key", "max_retries": 0,
-                              "extra_headers": {"x-model": "updated"}},
-            "model_info": {"additional_request_parameters": {"marker": "new"}},
-        }}}
-        denied = await self.client.put(path, headers={"Authorization": f"Bearer {lease.token}"}, json=body)
-        self.assertEqual(denied.status_code, 404)
-        self.assertEqual((await self.call(lease)).status_code, 200)
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app(CONTROL, self.store)),
-                                     base_url="http://control.test") as client:
-            self.assertEqual((await client.put(path, json=body)).status_code, 204)
-        self.assertEqual((await self.call(lease)).status_code, 200)
-        self.assertEqual([item[1]["marker"] for item in self.upstream], ["old", "new"])
-        self.assertEqual(self.upstream[1][0].headers["x-model"], "updated")
-
     async def test_bypassed_client_errors_before_the_post(self):
         lease = self.lease("openai/gpt-5", additional={"test_marker": "must-send"}, timeout=17)
         with patch.object(egress, "attach", side_effect=lambda client: client):
@@ -399,3 +381,39 @@ class GatewayEgressTest(unittest.IsolatedAsyncioTestCase):
         actual = self.upstream[-1][1]
         self.assertEqual(actual["thinking"]["budget_tokens"], 699)
         self.assertEqual(actual["test_nested"], {"keep": [None]})
+
+    async def test_control_replacement_keeps_the_token_and_updates_only_subsequent_calls(self):
+        lease = self.lease("openai/gpt-5", additional={"marker": "old"})
+        path = f"/leases/{lease.id}"
+        body = {"models": {"public": {
+            "litellm_params": {"model": "openai/gpt-5", "api_key": "fixture-key", "max_retries": 0,
+                              "extra_headers": {"x-model": "updated"}},
+            "model_info": {"additional_request_parameters": {"marker": "new"}},
+        }}}
+        denied = await self.client.put(path, headers={"Authorization": f"Bearer {lease.token}"}, json=body)
+        self.assertEqual(denied.status_code, 404)
+        self.assertEqual((await self.call(lease)).status_code, 200)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app(CONTROL, self.store)),
+                                     base_url="http://control.test") as client:
+            self.assertEqual((await client.put(path, json=body)).status_code, 204)
+        self.assertEqual((await self.call(lease)).status_code, 200)
+        self.assertEqual([item[1]["marker"] for item in self.upstream], ["old", "new"])
+        self.assertEqual(self.upstream[1][0].headers["x-model"], "updated")
+
+    async def test_kimi_off_wire_and_unavailable_responses_level(self):
+        lease = self.lease("moonshot/kimi-k3", plan={CHAT: {
+            "kind": "wire", "selected": "none", "actual": "none",
+            "mode": {"operations": [{"target": "reasoning_effort", "value": {"source": "literal", "value": "none"}}]},
+        }})
+        self.assertEqual((await self.call(lease)).status_code, 200)
+        self.assertEqual(self.upstream[0][1]["reasoning_effort"], "none")
+
+        reason = "openai-responses cannot express reasoning level none"
+        unsupported = self.lease("azure/kimi-k3", api_base="https://deployment.test",
+                                 plan={RESPONSES: {"selected": "none", "actual": None, "error": reason}})
+        with self.assertLogs("gateway", level="INFO") as logs:
+            rejected = await self.call(unsupported, "responses")
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn(reason, rejected.text)
+        self.assertTrue(any("selected none, sending no request" in line for line in logs.output))
+        self.assertEqual(len(self.upstream), 1)

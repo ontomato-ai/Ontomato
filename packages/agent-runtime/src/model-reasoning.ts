@@ -1,12 +1,11 @@
 import type { ModelProvider } from "@ontomato/contracts/model-settings";
 import {
-  compatibleProvider, getWire, httpMode, listWires, lookupModel,
-  type Capability, type Endpoint, type WireRef,
+  compatibleProvider, getWire, listWires, lookupModel, reasoningLevels,
+  type Capability, type Endpoint, type ReasoningLevel, type WireMode, type WireRef,
 } from "@ontomato/model-directory";
 
 const strengths = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
-const productLevels = ["none", ...strengths] as const;
-export type ReasoningLevel = typeof productLevels[number];
+export type { ReasoningLevel };
 export type ReasoningSelection = "default" | ReasoningLevel;
 
 export interface ModelReasoningOverrides {
@@ -15,12 +14,11 @@ export interface ModelReasoningOverrides {
   reasoningLevels?: ReasoningLevel[];
 }
 
-type WireMode = NonNullable<ReturnType<typeof httpMode>>;
 type EndpointPlan =
   | { kind: "omit" }
   | { kind: "standard"; selected: ReasoningLevel; actual: ReasoningLevel; levels: ReasoningLevel[] }
   | { kind: "wire"; selected: ReasoningLevel; actual: ReasoningLevel; mode: WireMode }
-  | { error: string };
+  | { selected: ReasoningLevel; actual: null; error: string };
 export type ReasoningPlan = Partial<Record<Endpoint, EndpointPlan>>;
 
 const providerIds = { azure: "azure-openai", bigmodel: "zhipu", volcengine: "doubao" } as const;
@@ -81,31 +79,26 @@ export function describeModelReasoning(
     ? new MissingReasoningWire(overrides.reasoningWire) : undefined;
 
   const endpointDetails = reachable.map(endpoint => {
-    const baseline = directory.endpoint(endpoint);
-    const controls = baseline.support.controls ?? [];
+    const baseline = directory.endpoints[endpoint];
+    const { controls } = baseline;
     const effort = controls.find(control => control.kind === "effort");
     const budget = controls.find(control => control.kind === "budget");
     const toggle = controls.some(control => control.kind === "toggle");
-    const endpointWire = manual
-      ? (manual.endpoints.includes(endpoint) ? manual.wire : undefined)
-      : baseline.wire;
-    const off = httpMode(endpoint, endpointWire?.off);
-    const mapped = httpMode(endpoint, endpointWire?.effort);
-    const mode = mapped && "budget" in mapped && mapped.budget && budget
+    const endpointWire = manual ? manual.byEndpoint[endpoint] : baseline.wire;
+    const off = endpointWire?.off;
+    const mapped = endpointWire?.effort;
+    const mode = mapped?.budget && budget
       ? { ...mapped, budget: { ...mapped.budget, min: Math.max(mapped.budget.min ?? 0, budget.min), max: budget.max } }
       : mapped;
     const canSetEffort = mode?.operations.some(operation => operation.value.source === "effort"
       || operation.value.source === "budget");
-    const directoryLevels = productLevels.filter(level => level === "none"
-      ? Boolean(off && (effort?.values.includes("none") || toggle))
-      : Boolean(canSetEffort && (effort?.values.includes(level) || (!effort && budget && mode?.operations
-        .some(operation => operation.value.source === "budget")))));
+    const directoryLevels = reasoningLevels.filter(level => level === "none"
+      ? Boolean(effort?.values.includes("none") || toggle)
+      : Boolean(effort?.values.includes(level) || (!effort && budget && baseline.wire.effort?.operations
+        .some(operation => operation.value.source === "budget"))));
+    const requestedLevels = overrides.reasoningLevels ?? directoryLevels;
     const levels = !wireError && capabilities.includes("reasoning")
-      ? productLevels.filter(level => {
-        if (overrides.reasoningLevels === undefined) return directoryLevels.includes(level);
-        if (!overrides.reasoningLevels.includes(level)) return false;
-        return level === "none" ? Boolean(off) : Boolean(canSetEffort);
-      })
+      ? reasoningLevels.filter(level => requestedLevels.includes(level) && (level === "none" ? off : canSetEffort))
       : [];
     return { endpoint, directoryLevels, levels, off, mode };
   });
@@ -115,7 +108,7 @@ export function describeModelReasoning(
     directoryCapabilities: directory.capabilities, capabilities, overrides, wireError,
     wireOptions: listWires(reachable),
     endpoints: endpointDetails,
-    levels: productLevels.filter(level => endpointDetails.some(row => row.levels.includes(level))),
+    levels: reasoningLevels.filter(level => endpointDetails.some(row => row.levels.includes(level))),
   };
 }
 
@@ -133,7 +126,7 @@ export function resolveModelReasoning(
     }
     const actual = closest(selected, levels);
     if (!actual) {
-      reasoning_plan[endpoint] = { error: `${endpoint} cannot express reasoning level ${selected}` };
+      reasoning_plan[endpoint] = { selected, actual: null, error: `${endpoint} cannot express reasoning level ${selected}` };
       continue;
     }
     const selectedMode = (actual === "none" ? off : mode)!;

@@ -191,6 +191,7 @@ def prepare(model: Model, body: dict, api: str) -> tuple[dict, Call]:
             endpoint = "openai-responses"
         plan = info["reasoning_plan"][endpoint]
         if "error" in plan:
+            log.info("%s: selected %s, sending no request", endpoint, plan["selected"])
             raise GatewayError(400, plan["error"])
         if plan["kind"] != "omit" and plan["selected"] != plan["actual"]:
             log.info("%s: selected %s, sending %s", endpoint, plan["selected"], plan["actual"])

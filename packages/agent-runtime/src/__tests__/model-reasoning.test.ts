@@ -23,6 +23,32 @@ describe("offline model reasoning", () => {
     expect(otherPath.match).not.toBe("exact");
   });
 
+  it("uses the DeepSeek V4 Flash catalog capability and applies the administrator override", () => {
+    const baseline = describeModelReasoning("deepseek", undefined, "deepseek-v4-flash");
+    expect(baseline.match).toBe("exact");
+    expect(baseline.capabilities).not.toContain("vision");
+    const overridden = describeModelReasoning("deepseek", undefined, "deepseek-v4-flash", {
+      capabilities: [...baseline.directoryCapabilities, "vision"],
+    });
+    expect(overridden.directoryCapabilities).not.toContain("vision");
+    expect(overridden.capabilities).toContain("vision");
+  });
+
+  it("keeps Kimi K3 off where it can be encoded and rejects it on an incompatible endpoint", () => {
+    const model = "kimi-k3";
+    const moonshot = resolveModelReasoning("moonshot", undefined, model, {}, "none");
+    expect(moonshot.reasoning_plan[chat]).toMatchObject({
+      kind: "wire", selected: "none", actual: "none",
+      mode: { operations: [{ target: "reasoning_effort", value: { source: "literal", value: "none" } }] },
+    });
+    const wire = moonshot.wireOptions.find(option => option.provider === "moonshot" && option.fields.includes("reasoning_effort"))!;
+    const routed = resolveModelReasoning("azure", "https://deployment.test", model, { reasoningWire: wire.ref }, "none");
+    expect(routed.endpoints.find(endpoint => endpoint.endpoint === responses)?.directoryLevels).toContain("none");
+    expect(routed.reasoning_plan[responses]).toEqual({
+      selected: "none", actual: null, error: "openai-responses cannot express reasoning level none",
+    });
+  });
+
   it("takes the union of endpoint levels and rounds equal distances down", () => {
     const union = resolveModelReasoning("bigmodel", undefined, "glm-5-2", {}, "low");
     expect(union.levels).toContain("low");

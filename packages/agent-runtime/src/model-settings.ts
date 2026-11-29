@@ -109,12 +109,15 @@ export class RuntimeModelSettings {
     if (!preview || description.wireError) return { description, preview: [] };
 
     const rows = [];
-    const selections: ReasoningSelection[] = ["default", ...description.levels];
+    const requested = model.overrides?.reasoningLevels ?? description.endpoints.flatMap(endpoint => endpoint.directoryLevels);
+    const selections: ReasoningSelection[] = description.capabilities.includes("reasoning")
+      ? ["default", ...new Set(requested)]
+      : ["default"];
     for (const selected of selections) {
       const entry = litellmEntry(resolvedModel(model.model, connectionName, safeConnection, model, selected));
       for (const [endpoint, plan] of Object.entries(entry.model_info.reasoning_plan!)) {
         if ("error" in plan) {
-          rows.push({ endpoint, selected, actual: null, error: plan.error });
+          rows.push({ endpoint, ...plan });
         } else if (plan.kind === "omit" && !Object.keys(model.additionalRequestParameters ?? {}).length) {
           rows.push({ endpoint, selected, actual: null, before: {}, after: {} });
         } else {

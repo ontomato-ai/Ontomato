@@ -1599,10 +1599,10 @@ it("presents an owned card's saved metric facts in one batch and keeps refusal d
 });
 
 it("presents registered model settings from masked owner facts and describes the changed model draft", async () => {
-  const connection = { provider: "openai", apiKey: "******1234" };
+  const connection = { provider: "deepseek", apiKey: "******1234" };
   const settings = {
     connections: { primary: connection },
-    models: { chat: { connection: "primary", model: "upstream-chat", type: "chat" } },
+    models: { chat: { connection: "primary", model: "deepseek-v4-flash", type: "chat" } },
     defaultModel: "chat", embeddingModel: null,
   };
   const connectionTarget = { typeId: MODEL_CONNECTION, primaryKey: "primary" };
@@ -1615,7 +1615,7 @@ it("presents registered model settings from masked owner facts and describes the
     { selection: { ...connectionTarget, method: "createModelForm" }, result: "panelFormDescription", values: { type: "embedding" } },
     { selection: { ...connectionTarget, method: "models" }, result: "panelRecordList" },
     { selection: { ...modelTarget, method: "record" }, result: "panelRecord" },
-    { selection: { ...modelTarget, method: "form" }, result: "panelFormDescription", values: { type: "chat", model: "draft-upstream" } },
+    { selection: { ...modelTarget, method: "form" }, result: "panelFormDescription", values: { type: "chat", model: "deepseek-v4-flash", capabilities: ["reasoning", "vision"] } },
     { selection: { ...modelTarget, method: "record", primaryKey: "missing" }, result: "panelRecord" },
     { selection: { ...connectionTarget, method: "form" }, result: "panelFormDescription" },
     { selection: { ...connectionTarget, method: "form" }, result: "panelFormDescription" },
@@ -1635,7 +1635,7 @@ it("presents registered model settings from masked owner facts and describes the
     { status: "ready" }, ready,
     ready, ready,
     { status: "ready" }, ready, { status: "ready", payload: {
-      description: { match: "family", directoryCapabilities: ["reasoning"], capabilities: ["reasoning"], levels: ["low"],
+      description: { match: "exact", directoryCapabilities: ["reasoning"], capabilities: ["reasoning", "vision"], levels: ["low"],
         endpoints: [], wireOptions: [] },
       preview: [{ endpoint: "openai-chat-completions", selected: "low", actual: "low", before: { reasoning_effort: "low" } }],
     } },
@@ -1656,9 +1656,9 @@ it("presents registered model settings from masked owner facts and describes the
     { status: "ready", value: { values: { provider: "azure" },
       errors: expect.arrayContaining([expect.objectContaining({ field: "/apiBase", code: "required" })]) } },
     { status: "ready", value: { values: { type: "embedding" } } },
-    { status: "ready", value: [{ primaryKey: "chat", fields: { nameParts: ["chat", "upstream-chat", "Default chat"] } }] },
-    { status: "ready", value: { primaryKey: "chat", fields: { connection: "primary", upstreamModel: "upstream-chat" } } },
-    { status: "ready", value: { values: { name: "chat", model: "draft-upstream",
+    { status: "ready", value: [{ primaryKey: "chat", fields: { nameParts: ["chat", "deepseek-v4-flash", "Default chat"] } }] },
+    { status: "ready", value: { primaryKey: "chat", fields: { connection: "primary", upstreamModel: "deepseek-v4-flash" } } },
+    { status: "ready", value: { values: { name: "chat", model: "deepseek-v4-flash", capabilities: ["reasoning", "vision"],
       reasoningPreview: expect.stringContaining("reasoning_effort") } } },
     { status: "error", code: "NOT_FOUND" },
     { status: "forbidden", reason: "Model settings read denied" },
@@ -1671,7 +1671,8 @@ it("presents registered model settings from masked owner facts and describes the
     type: MODEL_CONNECTION,
     name: "describe",
     parameters: { target: { kind: "model", name: "chat" }, preview: true,
-      model: { type: "chat", model: "draft-upstream", connection: "draft" } },
+      model: { type: "chat", model: "deepseek-v4-flash", connection: "draft",
+        overrides: { capabilities: ["reasoning", "vision"] } } },
   }]);
   expect(calls.filter(call => call?.name === "settings")).toHaveLength(inputs.length);
   expect(fetch).not.toHaveBeenCalled();
