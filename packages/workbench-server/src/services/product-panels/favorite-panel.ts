@@ -1,19 +1,8 @@
 import { z } from "zod";
 import { localizedApplicationText } from "@ontomato/contracts/application-metadata";
-import {
-  dashboardCardPrimaryKey,
-  parseDashboardCardPrimaryKey,
-  type MetricReferenceEntry,
-} from "@ontomato/contracts/dashboard";
+import { parseDashboardCardPrimaryKey } from "@ontomato/contracts/dashboard";
 import type { PanelOperationTargetTypes } from "@ontomato/contracts/panel-operations";
-import type { PanelRecord } from "@ontomato/contracts/panel-projection";
-import {
-  favoriteMoveDirectionSchema,
-  favoriteTargetGroupSchema,
-  type FavoriteTargetGroup,
-  type HomePinnedObject,
-} from "@ontomato/contracts/platform-home";
-import { applicationRootPath, isPanelApplication } from "@ontomato/contracts/platform-identity";
+import { favoriteMoveDirectionSchema } from "@ontomato/contracts/platform-home";
 import {
   ADD_FAVORITE,
   AGENT_DEFINITION,
@@ -26,31 +15,20 @@ import {
   REMOVE_FAVORITE,
 } from "@ontomato/contracts/platform-object-types";
 import { resolveLocale, tForLocale } from "../../i18n";
-import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 import { assistantStore } from "../assistant/store";
 import { getOwnedDashboard } from "../dashboard/access";
-import { listDashboards } from "../dashboard/store";
-import { favoriteFieldLabels, favoriteStatusRead } from "../platform-home/panel-reads";
-import {
-  addFavoriteTarget,
-  moveFavoriteTarget,
-  readAllFavoriteState,
-  removeFavoriteTarget,
-} from "../platform-home/service";
-import { customerObjectRecordCall, customerRecordFact, readCustomerRecord } from "../ontology-model/customer-reads";
-import type { ProductOwner } from "../product-governance/service-authentication";
-import { cleanSessionDisplayTitle, formatShortDateTime, sessionOpenPath } from "./agent-session-panel";
-import { APPLICATION_NAVIGATION_READ, applicationCatalogueClient, applicationNavigationFactsSchema } from "./application-catalogue";
-import { localReadRegistration, readyPayload, type RegisteredDataReadRegistration } from "./registered-data-read";
+import { readCustomerRecord } from "../ontology-model/customer-reads";
+import { isExcludedFavoriteApplication, resolveFavoriteObjectTitle } from "../platform-home/panel-reads";
+import { addFavoriteTarget, moveFavoriteTarget, removeFavoriteTarget } from "../platform-home/service";
+import { cleanSessionDisplayTitle } from "./agent-session-panel";
+import { applicationCatalogueClient } from "./application-catalogue";
 import type { PanelOperationHost, PanelWriteServerOperation, SinglePanelOperationOutcome } from "./server-operations";
 
 export const FAVORITE_TARGET_TYPES: PanelOperationTargetTypes = {
   platformTypes: [APPLICATION, AGENT_DEFINITION, DASHBOARD, DASHBOARD_CARD, AGENT_SESSION],
   customerObjects: true,
 };
-
-const GALLERY_EXCLUDED_APP_IDS = new Set(["home", "personal-workspace", "workplace", "application-gallery"]);
 
 const favoriteTargetSchema = z.object({
   kind: z.literal("object"),
@@ -75,8 +53,6 @@ const addResultSchema = z.object({ favorited: z.literal(true) }).strict();
 const removeResultSchema = z.object({ favorited: z.literal(false) }).strict();
 const moveResultSchema = z.object({ moved: z.literal(true) }).strict();
 
-const favoriteText = (locale: string | undefined, key: string) => tForLocale(locale, `panels.favorite.${key}`);
-
 function favoriteAffected(objectType: string, primaryKey: string) {
   return {
     objectTypes: objectType === AGENT_DEFINITION
@@ -85,396 +61,6 @@ function favoriteAffected(objectType: string, primaryKey: string) {
     objects: [
       { objectType, primaryKey },
     ],
-  };
-}
-
-function resolveApplicationOpenPath(app: Awaited<ReturnType<ReturnType<typeof applicationCatalogueClient>["navigation"]>>[number]): string {
-  if (app.entry.path.startsWith("/__external/") || app.kind === "link") return app.entry.path;
-  if (isPanelApplication(app) || app.kind === "connected") return applicationRootPath(app.id);
-  return app.entry.home ?? app.entry.path;
-}
-
-function customerObjectOpenPath(className: string, primaryKey: string): string {
-  return `/browser/views/${encodeURIComponent(className)}?key=${encodeURIComponent(primaryKey)}&from=workspace`;
-}
-
-function dashboardOpenPath(dashboardId: string, cardId?: string): string {
-  return cardId
-    ? `/dashboards?dashboardId=${encodeURIComponent(dashboardId)}&cardId=${encodeURIComponent(cardId)}`
-    : `/dashboards?dashboardId=${encodeURIComponent(dashboardId)}`;
-}
-
-function shouldInclude(group: FavoriteTargetGroup, candidate: FavoriteTargetGroup): boolean {
-  if (group === "all") return true;
-  if (group === "apps") return candidate === "applications" || candidate === "agents";
-  return group === candidate;
-}
-
-type FavoriteObjectTitle = { title: string; available: boolean };
-type FavoriteDirectory = {
-  state(): Promise<Awaited<ReturnType<typeof readAllFavoriteState>>>;
-  applications(): Promise<Awaited<ReturnType<ReturnType<typeof applicationCatalogueClient>["navigation"]>>>;
-  agents(): Promise<Awaited<ReturnType<typeof import("../assistant/service").assistantService.agents>>["agents"]>;
-  objectTitles(objects: readonly HomePinnedObject[]): Promise<FavoriteObjectTitle[]>;
-};
-
-function favoriteObjectTitle(primaryKey: string, savedTitle?: string, recordLabel?: string) {
-  return recordLabel?.trim() || savedTitle?.trim() || primaryKey;
-}
-
-function readFavoriteObjectTitle(primaryKey: string, savedTitle: string | undefined, result: ReturnType<typeof customerRecordFact>): FavoriteObjectTitle {
-  if (!result.ok) {
-    if (result.error.status === 403 || result.error.status === 404)
-      return { title: favoriteObjectTitle(primaryKey, savedTitle), available: false };
-    throw result.error;
-  }
-  return { title: favoriteObjectTitle(primaryKey, savedTitle, result.record.label), available: true };
-}
-
-function presentFavoriteObjectRows(
-  objects: readonly HomePinnedObject[], titles: readonly FavoriteObjectTitle[], locale?: string,
-): PanelRecord[] {
-  const fieldLabels = favoriteFieldLabels(locale);
-  const unavailableLabel = favoriteText(locale, "unavailable");
-  return objects.map(({ className, primaryKey }, index) => {
-    const { title, available } = titles[index];
-    const label = available ? title : unavailableLabel;
-    const canMoveUp = index > 0;
-    const canMoveDown = index < objects.length - 1;
-    return {
-      className, primaryKey, label, subtitle: className,
-      fields: {
-        className, primaryKey, title: label, favorite: true,
-        canMoveUp, canMoveDown, unavailable: !available,
-      },
-      fieldLabels,
-      outputs: {
-        openPath: available ? customerObjectOpenPath(className, primaryKey) : "",
-        favorited: true, canMoveUp, canMoveDown, unavailable: !available,
-      },
-    };
-  });
-}
-
-export function createFavoriteReadAdapter(owner: ProductOwner, viewer: AssistantCredentials) {
-  const language = resolveLocale(viewer.locale);
-  const unavailableLabel = favoriteText(viewer.locale, "unavailable");
-  const untitledSession = tForLocale(viewer.locale, "panels.agentSession.untitled");
-  const fieldLabels = favoriteFieldLabels(viewer.locale);
-
-  const DEFAULT_PREVIEW_METRICS_PER_BOARD = 3;
-  const DEFAULT_PREVIEW_CHARTS_PER_BOARD = 2;
-  const MAX_PREVIEW_METRICS = 6;
-  const MAX_PREVIEW_CHARTS = 4;
-
-  type SelectedPreviewEntry = {
-    dashboardId: string;
-    dashboardName: string;
-    cardId: string;
-    kind: "metric" | "chart";
-    entry: MetricReferenceEntry;
-  };
-
-  async function selectFollowedDashboardCards(state: Awaited<ReturnType<typeof readAllFavoriteState>>) {
-    const boardDetails = new Map<string, Awaited<ReturnType<typeof getOwnedDashboard>> | null>();
-    await Promise.all(state.dashboardIds.map(async dashboardId => {
-      try {
-        boardDetails.set(dashboardId, await getOwnedDashboard(owner.userId, owner.domainId, dashboardId));
-      } catch {
-        boardDetails.set(dashboardId, null);
-      }
-    }));
-
-    const metrics: SelectedPreviewEntry[] = [];
-    const charts: SelectedPreviewEntry[] = [];
-    let missingCount = 0;
-
-    for (const dashboardId of state.dashboardIds) {
-      const explicitIds = state.dashboardCards[dashboardId] ?? [];
-      const detail = boardDetails.get(dashboardId);
-      if (!detail) {
-        missingCount += explicitIds.length;
-        continue;
-      }
-      const allMetrics = detail.groups.flatMap(g => g.metrics);
-      const allCharts = detail.groups.flatMap(g => g.charts);
-      const cardsById = new Map<string, MetricReferenceEntry>([
-        ...allMetrics.map(card => [card.id, card] as const),
-        ...allCharts.map(card => [card.id, card] as const),
-      ]);
-      const chosenIds = explicitIds.length > 0
-        ? explicitIds
-        : [
-            ...allMetrics.slice(0, DEFAULT_PREVIEW_METRICS_PER_BOARD).map(c => c.id),
-            ...allCharts.slice(0, DEFAULT_PREVIEW_CHARTS_PER_BOARD).map(c => c.id),
-          ];
-      for (const cardId of chosenIds) {
-        const entry = cardsById.get(cardId);
-        if (!entry) {
-          if (explicitIds.length > 0) missingCount += 1;
-          continue;
-        }
-        const kind: "metric" | "chart" = "chartFile" in entry ? "chart" : "metric";
-        const item: SelectedPreviewEntry = {
-          dashboardId,
-          dashboardName: detail.name,
-          cardId,
-          kind,
-          entry,
-        };
-        if (kind === "metric") {
-          if (metrics.length < MAX_PREVIEW_METRICS) metrics.push(item);
-        } else if (charts.length < MAX_PREVIEW_CHARTS) {
-          charts.push(item);
-        }
-      }
-    }
-
-    return {
-      items: [...metrics, ...charts],
-      metricCount: metrics.length,
-      chartCount: charts.length,
-      missingCount,
-    };
-  }
-
-  return {
-    async list(params: { targetGroup?: FavoriteTargetGroup } = {}, directory: FavoriteDirectory): Promise<PanelRecord[]> {
-      const group = favoriteTargetGroupSchema.parse(params.targetGroup ?? "all");
-      const state = await directory.state();
-      const rows: PanelRecord[] = [];
-
-      const needApps = shouldInclude(group, "applications");
-      const needAgents = shouldInclude(group, "agents");
-      const needDashboards = shouldInclude(group, "dashboards");
-      const needDashboardCards = shouldInclude(group, "dashboardCards");
-      const needSessions = shouldInclude(group, "sessions");
-      const needObjects = shouldInclude(group, "objects");
-
-      const [catalog, agents, dashboards, sessionsMap] = await Promise.all([
-        needApps ? directory.applications() : Promise.resolve([]),
-        needAgents ? directory.agents() : Promise.resolve([]),
-        needDashboards ? listDashboards(owner.userId, owner.domainId).catch(() => []) : Promise.resolve([]),
-        needSessions && state.pinnedSessions.length > 0
-          ? assistantStore.ownedSessionsByIds(owner, state.pinnedSessions).catch(() => new Map())
-          : Promise.resolve(new Map()),
-      ]);
-
-      if (needApps || needAgents) {
-        const appsById = new Map(catalog.map(app => [app.id, app]));
-        const agentsById = new Map(agents.filter(a => a.enabled).map(a => [a.id, a]));
-        const filtered = state.favorites.filter(item =>
-          (item.kind === "application" && needApps) || (item.kind === "agent" && needAgents),
-        );
-        filtered.forEach((item, index) => {
-          const canMoveUp = index > 0;
-          const canMoveDown = index < filtered.length - 1;
-          if (item.kind === "application") {
-            const app = appsById.get(item.id);
-            const available = Boolean(app && !GALLERY_EXCLUDED_APP_IDS.has(app.id));
-            const label = app ? (localizedApplicationText(app.names, language) ?? app.id) : item.id;
-            const description = app ? localizedApplicationText(app.descriptions, language) : undefined;
-            const openPath = app ? resolveApplicationOpenPath(app) : "";
-            rows.push({
-              className: APPLICATION,
-              primaryKey: item.id,
-              label: available ? label : unavailableLabel,
-              ...(available && description ? { subtitle: description } : {}),
-              fields: {
-                className: APPLICATION,
-                primaryKey: item.id,
-                title: available ? label : unavailableLabel,
-                icon: app?.icon ?? "app-window",
-                category: app?.category ?? "",
-                favorite: true,
-                canMoveUp,
-                canMoveDown,
-                unavailable: !available,
-              },
-              fieldLabels,
-              outputs: {
-                openPath: available ? openPath : "",
-                favorited: true,
-                canMoveUp,
-                canMoveDown,
-                unavailable: !available,
-              },
-            });
-          } else {
-            const agent = agentsById.get(item.id);
-            const available = Boolean(agent);
-            const openPath = available ? `/agents/chat?agentId=${encodeURIComponent(item.id)}` : "";
-            rows.push({
-              className: AGENT_DEFINITION,
-              primaryKey: item.id,
-              label: available ? agent!.name : unavailableLabel,
-              ...(available && agent!.description ? { subtitle: agent!.description } : {}),
-              fields: {
-                className: AGENT_DEFINITION,
-                primaryKey: item.id,
-                title: available ? agent!.name : unavailableLabel,
-                icon: agent?.icon ?? "",
-                favorite: true,
-                canMoveUp,
-                canMoveDown,
-                unavailable: !available,
-              },
-              fieldLabels,
-              outputs: {
-                openPath,
-                favorited: true,
-                canMoveUp,
-                canMoveDown,
-                unavailable: !available,
-              },
-            });
-          }
-        });
-      }
-
-      if (needDashboards) {
-        const boardsById = new Map(dashboards.map(board => [board.id, board]));
-        state.dashboardIds.forEach((dashboardId, index) => {
-          const board = boardsById.get(dashboardId);
-          const available = Boolean(board);
-          const selectedCardIds = state.dashboardCards[dashboardId] ?? [];
-          rows.push({
-            className: DASHBOARD,
-            primaryKey: dashboardId,
-            label: available ? board!.name : unavailableLabel,
-            fields: {
-              className: DASHBOARD,
-              primaryKey: dashboardId,
-              title: available ? board!.name : unavailableLabel,
-              selectedCardIds: { kind: "json", value: selectedCardIds },
-              favorite: true,
-              canMoveUp: index > 0,
-              canMoveDown: index < state.dashboardIds.length - 1,
-              unavailable: !available,
-            },
-            fieldLabels,
-            outputs: {
-              openPath: available ? dashboardOpenPath(dashboardId) : "",
-              favorited: true,
-              canMoveUp: index > 0,
-              canMoveDown: index < state.dashboardIds.length - 1,
-              unavailable: !available,
-            },
-          });
-        });
-      }
-
-      if (needDashboardCards) {
-        const { items: selectedEntries } = await selectFollowedDashboardCards(state);
-        const total = selectedEntries.length;
-        rows.push(...selectedEntries.map((item, index): PanelRecord => {
-          const { dashboardId, dashboardName, cardId, kind, entry } = item;
-          const pk = dashboardCardPrimaryKey({ dashboardId, cardId });
-          const isChart = kind === "chart";
-
-          return {
-            className: DASHBOARD_CARD,
-            primaryKey: pk,
-            label: entry.name,
-            subtitle: dashboardName,
-            fields: {
-              className: DASHBOARD_CARD,
-              primaryKey: pk,
-              dashboardId,
-              dashboardName,
-              cardId,
-              groupId: "preview",
-              kind,
-              cardKind: kind,
-              colSpan: isChart ? 6 : 4,
-              rowSpan: isChart ? 2 : 1,
-              order: index,
-              title: entry.name,
-              ...(!("chartFile" in entry) ? { valueField: entry.valueField } : {}),
-              ...(!("chartFile" in entry) && entry.unit ? { unit: entry.unit } : {}),
-              ...(!("chartFile" in entry) && entry.formats ? { formats: { kind: "json", value: entry.formats } } : {}),
-              ...("chartFile" in entry ? { chartFile: { kind: "json", value: entry.chartFile } } : {}),
-              favorite: true,
-              canMoveUp: index > 0,
-              canMoveDown: index < total - 1,
-              unavailable: false,
-            },
-            fieldLabels,
-            outputs: {
-              openPath: dashboardOpenPath(dashboardId, cardId),
-              favorited: true,
-              canMoveUp: index > 0,
-              canMoveDown: index < total - 1,
-              unavailable: false,
-            },
-          };
-        }));
-      }
-
-      if (needSessions) {
-        state.pinnedSessions.forEach((sessionId, index) => {
-          const session = sessionsMap.get(sessionId);
-          const available = Boolean(session);
-          const displayTitle = available ? cleanSessionDisplayTitle(session!.title, untitledSession) : unavailableLabel;
-          const subtitle = available
-            ? [session!.agentName, formatShortDateTime(session!.updatedAt, language)].filter(Boolean).join(" · ")
-            : "";
-          rows.push({
-            className: AGENT_SESSION,
-            primaryKey: sessionId,
-            label: displayTitle,
-            ...(subtitle ? { subtitle } : {}),
-            fields: {
-              className: AGENT_SESSION,
-              primaryKey: sessionId,
-              title: displayTitle,
-              agentId: session?.agentId ?? "",
-              agentName: session?.agentName ?? "",
-              updatedAt: session?.updatedAt ?? "",
-              favorite: true,
-              canMoveUp: index > 0,
-              canMoveDown: index < state.pinnedSessions.length - 1,
-              unavailable: !available,
-            },
-            fieldLabels,
-            outputs: {
-              openPath: available ? sessionOpenPath(session!.agentId, sessionId) : "",
-              favorited: true,
-              canMoveUp: index > 0,
-              canMoveDown: index < state.pinnedSessions.length - 1,
-              unavailable: !available,
-            },
-          });
-        });
-      }
-
-      if (needObjects) {
-        const resolvedObjects = await directory.objectTitles(state.pinnedObjects);
-        rows.push(...presentFavoriteObjectRows(state.pinnedObjects, resolvedObjects, viewer.locale));
-      }
-
-      return rows;
-    },
-
-    async dashboardCardsStatus(): Promise<PanelRecord> {
-      const state = await readAllFavoriteState(owner);
-      const { metricCount, chartCount, missingCount } = await selectFollowedDashboardCards(state);
-      return {
-        className: FAVORITE,
-        primaryKey: "dashboardCardsStatus",
-        label: "dashboardCardsStatus",
-        fields: {
-          ...(missingCount > 0 ? { missingCount } : {}),
-          metricCount,
-          chartCount,
-        },
-        outputs: {
-          missingCount,
-          metricCount,
-          chartCount,
-        },
-      };
-    },
   };
 }
 
@@ -487,7 +73,7 @@ async function resolveTargetNameAndVerify(
   const { owner, credentials } = host.executor;
   const language = resolveLocale(host.locale ?? credentials.locale);
   if (objectType === APPLICATION) {
-    if (GALLERY_EXCLUDED_APP_IDS.has(primaryKey)) {
+    if (isExcludedFavoriteApplication(primaryKey)) {
       throw new HttpError(400, tForLocale(language, "panels.productCatalog.favoriteNotAllowed"), "FAVORITE_NOT_ALLOWED");
     }
     const apps = await applicationCatalogueClient(credentials).navigation();
@@ -527,7 +113,7 @@ async function resolveTargetNameAndVerify(
     throw new HttpError(400, `Type '${objectType}' cannot be favorited`, "FAVORITE_TYPE_UNSUPPORTED");
   }
   const record = await readCustomerRecord(owner, credentials, objectType, primaryKey);
-  const resolved = readFavoriteObjectTitle(primaryKey, suppliedTitle, record);
+  const resolved = resolveFavoriteObjectTitle(primaryKey, suppliedTitle, record);
   if (!resolved.available) {
     throw new HttpError(404, "Object not found or unavailable", "NOT_FOUND");
   }
@@ -632,52 +218,4 @@ export const favoriteServerOperations: readonly PanelWriteServerOperation[] = [
       };
     },
   },
-];
-
-
-export const favoriteDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  {
-    typeId: FAVORITE, method: "list",
-    async plan(context) {
-      const group = favoriteTargetGroupSchema.parse(context.params.targetGroup ?? "all");
-      const applications = shouldInclude(group, "applications");
-      const agents = shouldInclude(group, "agents");
-      const initialState = shouldInclude(group, "objects")
-        ? await context.cache.read("favorite-state", () => readAllFavoriteState(context.owner)) as Awaited<ReturnType<typeof readAllFavoriteState>>
-        : undefined;
-      const objects = initialState?.pinnedObjects ?? [];
-      return {
-        reads: [
-          {
-            ...(applications && { call: APPLICATION_NAVIGATION_READ }),
-            ...(agents && { visibleKinds: [{ kind: "AGENT" as const, verbs: ["USE" as const] }] }),
-          },
-          ...objects.map(({ className, primaryKey }) => ({ call: customerObjectRecordCall(className, primaryKey) })),
-        ],
-        async present(results) {
-          const first = readyPayload(results[0]!);
-          const stored = await context.cache.read("favorite-state", () => readAllFavoriteState(context.owner)) as Awaited<ReturnType<typeof readAllFavoriteState>>;
-          const state = shouldInclude(group, "objects") ? { ...stored, pinnedObjects: objects } : stored;
-          const titles = objects.map(({ primaryKey, title }, index) =>
-            readFavoriteObjectTitle(primaryKey, title, customerRecordFact(results[index + 1]!)));
-          return createFavoriteReadAdapter(context.owner, context.credentials).list({ targetGroup: group }, {
-            state: () => Promise.resolve(state),
-            applications: () => Promise.resolve(applications ? applicationNavigationFactsSchema.parse(first.payload) : []),
-            async agents() {
-              if (!agents) return [];
-              const range = first.visibility?.AGENT?.USE;
-              if (!range) throw new HttpError(502, "The panel read owner did not provide AGENT/USE visibility", "PANEL_READ_OWNER_RESPONSE_INVALID");
-              const { listAssistantAgentsInRange } = await import("../assistant/agents");
-              return (await listAssistantAgentsInRange(context.owner, context.credentials, range)).agents;
-            },
-            objectTitles: () => Promise.resolve(titles),
-          });
-        },
-      };
-    },
-  },
-  favoriteStatusRead,
-  localReadRegistration(FAVORITE, "dashboardCardsStatus", {
-    read: (owner, _ranges, _facts, credentials) => createFavoriteReadAdapter(owner, credentials).dashboardCardsStatus(),
-  }),
 ];

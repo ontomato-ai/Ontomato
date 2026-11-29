@@ -1,5 +1,6 @@
-import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
+import { runtimeJsonObjectSchema, type RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import {
+  dashboardCardMetricParameters,
   dashboardCardPrimaryKey,
   dashboardMetricDescriptionSchema,
   dashboardParameterFormSchema,
@@ -20,23 +21,20 @@ import {
   type PanelRecordFieldValue,
 } from "@ontomato/contracts/panel-projection";
 import { DASHBOARD, DASHBOARD_CARD, METRIC_VIEW } from "@ontomato/contracts/platform-object-types";
+import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import { z } from "zod";
 import { tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { favoriteTargetKey, readFavoriteKeySet } from "../platform-home/service";
-import type { JavaPanelRead } from "../product-panels/java-panel-reads";
+import { requireChartReadRegistration } from "../product-panels/chart-sources";
 import { localReadRegistration, ownerReadRegistration, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { getOwnedDashboard } from "./access";
-import { DashboardMetricClient } from "./metric-client";
-import { metricCardParameterForm, ownedCard } from "./metric-data";
+import { createDashboardCardReadSource } from "./chart-sources";
+import { ownedCard, requireMatchingOutput } from "./metric-data";
+import { metricCall, presentedMetricOutput } from "./panel-chart-read-plan";
 import { listDashboards } from "./store";
-
-type FormReadParams = {
-  values?: PanelFormValues;
-  changedField?: string | null;
-};
 
 function findCardWithGroup(
   detail: DashboardDetail,
@@ -381,15 +379,10 @@ const metricSourceFacts = z.discriminatedUnion("status", [
   z.object({ status: z.literal("unavailable") }),
 ]);
 
-export async function prepareDashboardCardMetadataRead(
-  owner: ProductOwner, primaryKey: string, params: Record<string, unknown>,
-): Promise<{ call: NonNullable<JavaPanelRead["call"]>; present(payload: unknown): PanelFormDescription }> {
-  const values = panelReadParameterSchemas.panelFormValues.optional().parse(params.values);
-  const { card } = await ownedCard(owner, parseDashboardCardPrimaryKey(primaryKey));
-  return {
-    call: { type: METRIC_VIEW, name: "parameterForm", parameters: { primaryKey: card.query.metricId, parameters: card.query.parameters } },
-    present: payload => presentCardParameterForm(dashboardParameterFormSchema.parse(payload), values),
-  };
+function chartSourceRegistration(projection: ProductProjection, primaryKey: string) {
+  return "metricId" in projection && projection.metricId !== undefined
+    ? requireChartReadRegistration(projection, primaryKey)
+    : undefined;
 }
 
 export function createDashboardCardOwnerReadAdapter(owner: ProductOwner, viewer: AssistantCredentials) {
@@ -411,20 +404,10 @@ export function createDashboardCardOwnerReadAdapter(owner: ProductOwner, viewer:
       const favorited = favoriteKeys.has(favoriteTargetKey(DASHBOARD_CARD, dashboardCardPrimaryKey({ dashboardId, cardId })));
       return dashboardCardRecord(detail, found.group, found.groupIndex, found.card, Math.max(0, order), locale, favorited);
     },
-
-    async form(primaryKey: string, params: FormReadParams): Promise<PanelFormDescription> {
-      const request = parseDashboardCardPrimaryKey(primaryKey);
-      const loaded = await metricCardParameterForm(
-        { userId, domainId },
-        request,
-        new DashboardMetricClient(domainId, viewer),
-      );
-      return presentCardParameterForm(loaded, params.values);
-    },
   };
 }
 
-export const dashboardLocalDataReadRegistrations: RegisteredDataReadRegistration[] = [
+export const dashboardDataReadRegistrations: RegisteredDataReadRegistration[] = [
   localReadRegistration(DASHBOARD, "list", {
     read: (owner, _ranges, _facts, credentials) => createDashboardReadAdapter(owner, credentials).list(),
   }),
@@ -434,8 +417,40 @@ export const dashboardLocalDataReadRegistrations: RegisteredDataReadRegistration
   localReadRegistration(DASHBOARD, "cards", {
     read: (owner, _ranges, _facts, credentials, primaryKey) => createDashboardReadAdapter(owner, credentials).cards(primaryKey!),
   }),
+  ownerReadRegistration(DASHBOARD_CARD, "chartTemplate", async ({ owner, projection, selection }) => {
+    const primaryKey = selection.primaryKey!;
+    const source = createDashboardCardReadSource(owner);
+    const registration = chartSourceRegistration(projection, primaryKey);
+    const template = registration
+      ? await source.chartTemplate(primaryKey, registration)
+      : await source.ownedChartTemplate(primaryKey);
+    return { present: () => template };
+  }),
+  ownerReadRegistration(DASHBOARD_CARD, "result", async ({ owner, projection, selection, params }) => {
+    const primaryKey = selection.primaryKey!;
+    const source = createDashboardCardReadSource(owner);
+    const registration = chartSourceRegistration(projection, primaryKey);
+    const parameters = runtimeJsonObjectSchema.parse(params);
+    const card = await (registration ? source.registeredCard(primaryKey, registration) : source.ownedCard(primaryKey));
+    return {
+      call: metricCall({ metricId: card.query.metricId, parameters: dashboardCardMetricParameters(card.query.parameters, parameters) }),
+      present(payload) {
+        const presented = presentedMetricOutput(payload);
+        if (!registration) requireMatchingOutput(card, presented.value);
+        return presented;
+      },
+    };
+  }),
   localReadRegistration(DASHBOARD_CARD, "record", {
     read: (owner, _ranges, _facts, credentials, primaryKey) => createDashboardCardOwnerReadAdapter(owner, credentials).record(primaryKey!),
+  }),
+  ownerReadRegistration(DASHBOARD_CARD, "form", async ({ owner, selection, params }) => {
+    const values = panelReadParameterSchemas.panelFormValues.optional().parse(params.values);
+    const { card } = await ownedCard(owner, parseDashboardCardPrimaryKey(selection.primaryKey!));
+    return {
+      call: { type: METRIC_VIEW, name: "parameterForm", parameters: { primaryKey: card.query.metricId, parameters: card.query.parameters } },
+      present: payload => presentCardParameterForm(dashboardParameterFormSchema.parse(payload), values),
+    };
   }),
   ownerReadRegistration(DASHBOARD_CARD, "metricSource", async ({ owner, credentials, selection }) => {
     const primaryKey = selection.primaryKey!;

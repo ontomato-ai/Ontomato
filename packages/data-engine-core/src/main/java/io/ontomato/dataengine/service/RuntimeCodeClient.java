@@ -18,7 +18,7 @@ public class RuntimeCodeClient {
   private static final Map<String, List<String>> SKILL_FILES =
       Map.of(
           "ontology-query",
-              List.of("SKILL.md", "scripts/ontomato.mjs", "application.yml", "references/dsl.md"),
+              List.of("SKILL.md", "scripts/ontomato.mjs", "application.yml"),
           "ontomato-analyst-assistant", List.of("SKILL.md"),
           "knowledge-submit", List.of("SKILL.md", "scripts/submit.mjs"),
           "knowledge-governance",

@@ -2,22 +2,23 @@ import { z } from "zod";
 import { agentInVisibilityRange, allowedAgents } from "./authorization";
 import { assistantService } from "./service";
 import { assistantStore } from "./store";
+import { assistantDescription, assistantName } from "./labels";
 import { withScheduledUserActivity } from "./scheduled-activity";
 import { HttpError } from "../../utils/errors";
 import { checkedForm, completeForm, emptyExecution, instruction, option, scheduledSessionId, select, summarizeFields, type ScheduleApplication, type ScheduleContext } from "../scheduling/application";
 import { scheduledConversationStatus } from "../scheduling/conversation";
 import type { ObjectVisibilityRange } from "../product-governance/authorization";
 
-function agentOption(agent: { id: string; name: string; enabled: boolean; description: string }, zh?: boolean) {
-  return option(agent.id, agent.name, agent.enabled ? null : zh ? "智能体已停用" : "Agent disabled", agent.description);
+function agentOption(agent: { id: string; kind: string; name: string; enabled: boolean; description: string }, locale?: string) {
+  const disabledReason = locale?.startsWith("zh") ? "智能体已停用" : "Agent disabled";
+  return option(agent.id, assistantName(agent, locale), agent.enabled ? null : disabledReason, assistantDescription(agent, locale));
 }
 
 async function agentChoices({ owner, credentials }: ScheduleContext, range?: ObjectVisibilityRange) {
-  const zh = credentials.locale?.startsWith("zh");
   const agents = await assistantStore.agents(owner.domainId);
   const visible = range ? agents.filter(agent => agentInVisibilityRange(agent, range, owner.domainId))
     : await allowedAgents(agents, "USE", credentials);
-  const options = visible.map(agent => agentOption(agent, zh));
+  const options = visible.map(agent => agentOption(agent, credentials.locale));
   return { agents, options };
 }
 
@@ -33,7 +34,7 @@ export const assistantScheduleApplication: ScheduleApplication = {
     const zh = context.credentials.locale?.startsWith("zh");
     const options = access
       ? (await assistantStore.agentDefinitionSummaries(context.owner.domainId, access.agentUse, { includeSystem: false }))
-        .map(agent => agentOption(agent, zh))
+        .map(agent => agentOption(agent, context.credentials.locale))
       : (await agentChoices(context)).options;
     const fields = agentFields(zh, options);
     const names = new Map(options.map(item => [item.value, item.label]));

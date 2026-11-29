@@ -12,6 +12,8 @@ import {
 import { panelFormDescriptionSchema, panelOptionListSchema, panelRecordListSchema, panelRecordSchema } from "@ontomato/contracts/panel-projection";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
+import type { RegisteredDataReadContext } from "../../product-panels/registered-data-read";
+import { installContentLayout } from "../../../content/layout";
 import { createOntologyModelReadAdapter } from "../model-reads";
 
 vi.mock("../../../config/application", () => ({ config: { dataQuery: { baseUrl: "http://owner.test/" } } }));
@@ -72,26 +74,19 @@ const attributes = [
   },
 ];
 
-const relationships = [
-  { relationship: "owns", fromclass: "Device", toclass: "Site", desc: "", fromField: "site_id", toField: "id", fromShowName: "Smart Device", toShowName: "Site" },
-  { relationship: "runs", fromclass: "Site", toclass: "Device", desc: "runs on", fromField: "id", toField: "id" },
-];
-
 const option = (value: string, label: string) => ({ value, label, description: null, disabled: false, disabledReason: null });
 const classOptions = [option("Device", "Device"), option("Site", "Site")];
-const deviceFieldOptions = [option("id", "id"), option("site_id", "Site")];
 const typeOptions = ["varchar", "int", "float", "datetime", "boolean", "text"].map(type => option(type, type));
 const textField = (path: string, label: string, required: boolean) => ({
   path, label, control: { kind: "text" }, valueSchema: { type: "string" }, required, readOnly: false,
 });
-const selectField = (path: string, label: string, options: ReturnType<typeof option>[], refreshOnChange = false) => ({
+const selectField = (path: string, label: string, options: ReturnType<typeof option>[]) => ({
   path,
   label,
   control: { kind: "select", options },
   valueSchema: { type: "string" },
   required: true,
   readOnly: false,
-  ...(refreshOnChange && { refreshOnChange: true }),
 });
 const switchField = (path: string, label: string) => ({
   path, label, control: { kind: "switch" }, valueSchema: { type: "boolean" }, required: true, readOnly: false,
@@ -123,32 +118,17 @@ const attributeForm = {
   save: { method: "POST", path: "/ontology/model/attribute/create", bodySchema: { type: "object" } },
 };
 
-const relationshipForm = {
-  fields: [
-    textField("/relationship", "Relationship name", true),
-    selectField("/fromclass", "Source object", classOptions, true),
-    selectField("/fromField", "Source field", deviceFieldOptions),
-    selectField("/toclass", "Target object", classOptions, true),
-    selectField("/toField", "Target field", deviceFieldOptions),
-    textField("/desc", "Description", true),
-  ],
-  values: { relationship: "", fromclass: "", fromField: "", toclass: "", toField: "", desc: "" },
-  save: { method: "POST", path: "/ontology/model/relationship/create", bodySchema: { type: "object" } },
-};
-
 /** The owner labels its fields the same in the field-label read as in its forms. */
 const labelsOf = (form: { fields: readonly { path: string; label: string }[] }) =>
   Object.fromEntries(form.fields.map(field => [field.path.slice(1), field.label]));
 const fieldLabels = {
   objectType: labelsOf(objectTypeForm),
   attribute: labelsOf(attributeForm),
-  relationship: labelsOf(relationshipForm),
+  relationship: {},
 };
 
-const forms: Record<string, typeof objectTypeForm | typeof attributeForm | typeof relationshipForm> = {
+const forms: Record<string, typeof objectTypeForm> = {
   "/ontology/model/object-type/form": objectTypeForm,
-  "/ontology/model/attribute/form": attributeForm,
-  "/ontology/model/relationship/form": relationshipForm,
 };
 
 interface RecordedRequest {
@@ -246,19 +226,6 @@ function catalogRoute(request: RecordedRequest): Response | undefined {
     }
     case "/ontology/model/attributes":
       return Response.json(className ? attributes.filter(item => item.className === className) : attributes);
-    case "/ontology/model/relationships":
-      return Response.json(
-        className
-          ? relationships.filter(item => item.fromclass === className || item.toclass === className)
-          : relationships,
-      );
-    case "/ontology/model/relationship": {
-      const rel = request.url.searchParams.get("relationship");
-      const found = relationships.find(item => item.relationship === rel);
-      return found
-        ? Response.json(found)
-        : Response.json({ error: { code: "RELATIONSHIP_NOT_FOUND", message: "Relationship not found" } }, { status: 404 });
-    }
     default:
       return undefined;
   }
@@ -277,6 +244,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("ontology model read adapter", () => {
@@ -300,7 +268,7 @@ describe("ontology model read adapter", () => {
     });
   });
 
-  it("lists all three model types with owner labels, viewer headers and no cross-call label cache", async () => {
+  it("lists object types and attributes with owner labels, viewer headers and no cross-call label cache", async () => {
     let refreshed = false;
     const requests = stubOwner(request => refreshed && request.url.pathname === "/internal/workbench-panel-reads"
       ? Response.json({ viewer: owner, results: [{
@@ -377,64 +345,6 @@ describe("ontology model read adapter", () => {
     ]);
     expect("references" in (attrs[0] ?? {})).toBe(false);
 
-    const rels = panelRecordListSchema.parse(await adapter.list(RELATIONSHIP));
-    expect(rels).toEqual([
-      {
-        primaryKey: "owns",
-        label: "owns",
-        subtitle: "Smart Device → Site",
-        fields: {
-          fromclass: "Device",
-          toclass: "Site",
-          fromclassLabel: "Smart Device",
-          toclassLabel: "Site",
-          fromObject: { kind: "reference", className: OBJECT_TYPE, primaryKey: "Device", label: "Smart Device" },
-          toObject: { kind: "reference", className: OBJECT_TYPE, primaryKey: "Site", label: "Site" },
-          desc: "",
-          fromField: "site_id",
-          toField: "id",
-        },
-        fieldLabels: {
-          fromclass: "Source object",
-          toclass: "Target object",
-          fromObject: "Source object",
-          toObject: "Target object",
-          fromclassLabel: "Source object",
-          toclassLabel: "Target object",
-          desc: "Description",
-          fromField: "Source field",
-          toField: "Target field",
-        },
-      },
-      {
-        primaryKey: "runs",
-        label: "runs on",
-        subtitle: "Site → Device",
-        fields: {
-          fromclass: "Site",
-          toclass: "Device",
-          fromclassLabel: "Site",
-          toclassLabel: "Device",
-          fromObject: { kind: "reference", className: OBJECT_TYPE, primaryKey: "Site", label: "Site" },
-          toObject: { kind: "reference", className: OBJECT_TYPE, primaryKey: "Device", label: "Device" },
-          desc: "runs on",
-          fromField: "id",
-          toField: "id",
-        },
-        fieldLabels: {
-          fromclass: "Source object",
-          toclass: "Target object",
-          fromObject: "Source object",
-          toObject: "Target object",
-          fromclassLabel: "Source object",
-          toclassLabel: "Target object",
-          desc: "Description",
-          fromField: "Source field",
-          toField: "Target field",
-        },
-      },
-    ]);
-
     // The direct panel read uses the original viewer token and the service credential.
     expect(requests.every(req => req.method === "GET" || req.url.pathname === "/internal/workbench-panel-reads")).toBe(true);
     for (const req of requests) {
@@ -449,18 +359,16 @@ describe("ontology model read adapter", () => {
     }
   });
 
-  it("filters attributes and relationships by className on the Java endpoint", async () => {
+  it("filters attributes by className on the Java endpoint", async () => {
     const requests = stubOwner(request => catalogRoute(request) ?? formRoute(request));
     const adapter = createOntologyModelReadAdapter(owner, viewer);
 
     await adapter.list(ATTRIBUTE, { className: "Device" });
-    await adapter.list(RELATIONSHIP, { className: "Site" });
 
     expect(requests.some(r => r.url.pathname === "/ontology/model/attributes" && r.url.search === "?className=Device")).toBe(true);
-    expect(requests.some(r => r.url.pathname === "/ontology/model/relationships" && r.url.search === "?className=Site")).toBe(true);
   });
 
-  it("reads single records for all three types and surfaces 404s when missing", async () => {
+  it("reads an object type record and surfaces a 404 when missing", async () => {
     stubOwner(request => request.url.pathname === "/ontology/model/object-types"
       ? Response.json([{ ...objectTypes[0], showName: "Smart Device" }, objectTypes[1]])
       : catalogRoute(request));
@@ -476,27 +384,8 @@ describe("ontology model read adapter", () => {
       outputs: { primaryKeyStatus: "ok", primaryKeyName: "id", attributeCount: 3, businessKeyCount: 1, relationshipCount: 2 },
     });
 
-    const attribute = panelRecordSchema.parse(await adapter.record(ATTRIBUTE, JSON.stringify(["Device", "site_id"])));
-    expect(attribute).toMatchObject({
-      primaryKey: '["Device","site_id"]',
-      label: "Site",
-      fields: {
-        className: "Device", name: "site_id", businessKey: "true", classNameLabel: "Smart Device",
-        ownerObject: { kind: "reference", className: OBJECT_TYPE, primaryKey: "Device", label: "Smart Device" },
-      },
-      tones: { primaryKey: "default", businessKey: "info", enable: "warning" },
-      outputs: { isPrimaryKey: false, className: "Device" },
-    });
-
-    const relationship = panelRecordSchema.parse(await adapter.record(RELATIONSHIP, "owns"));
-    expect(relationship.fields).toMatchObject({ fromclass: "Device", toclass: "Site", fromField: "site_id" });
-
-    await expect(adapter.record(ATTRIBUTE, JSON.stringify(["Device", "gone"])))
-      .rejects.toMatchObject({ status: 404, code: "ATTRIBUTE_NOT_FOUND" });
     await expect(adapter.record(OBJECT_TYPE, "Missing"))
       .rejects.toMatchObject({ status: 404, message: "Object type not found" });
-    await expect(adapter.record(RELATIONSHIP, "missing"))
-      .rejects.toMatchObject({ status: 404, message: "Relationship not found" });
   });
 
   it.each([
@@ -534,31 +423,14 @@ describe("ontology model read adapter", () => {
     expect(create.errors).toEqual([]);
     expect(create.fields.map(field => field.path)).toContain("/primaryKeyName");
 
-    panelFormDescriptionSchema.parse(await adapter.createForm(ATTRIBUTE));
-    expect(formRequests.at(-1)).toEqual({ target: { kind: "draft" }, changedField: null });
-
     await adapter.form(OBJECT_TYPE, "Device", {});
     expect(formRequests.at(-1)).toEqual({
       target: { kind: "object", objectType: OBJECT_TYPE, primaryKey: "Device" },
       changedField: null,
     });
-
-    await adapter.form(RELATIONSHIP, "owns", { values: { fromclass: "Site" }, changedField: "/fromclass" });
-    expect(formRequests.at(-1)).toEqual({
-      target: { kind: "object", objectType: RELATIONSHIP, primaryKey: "owns" },
-      values: { fromclass: "Site" },
-      changedField: "/fromclass",
-    });
-
-    await adapter.createForm(RELATIONSHIP, { values: { fromclass: "Device" }, changedField: "/fromclass" });
-    expect(formRequests.at(-1)).toEqual({
-      target: { kind: "draft" },
-      values: { fromclass: "Device" },
-      changedField: "/fromclass",
-    });
   });
 
-  it("merges 422 field validation refusals into the form description for both createForm and form", async () => {
+  it("merges 422 field validation refusals into the object type draft", async () => {
     const refreshes: unknown[] = [];
     stubOwner(request => {
       if (request.method !== "POST" || !forms[request.url.pathname]) return catalogRoute(request);
@@ -589,18 +461,9 @@ describe("ontology model read adapter", () => {
     // A partial draft keeps the owner's defaults for the fields it left out.
     const partial = panelFormDescriptionSchema.parse(await adapter.createForm(OBJECT_TYPE, { values: { showName: "" } }));
     expect(partial.values).toEqual({ ...objectTypeForm.values, showName: "" });
-
-    const editDraft = { className: "Device", name: "site_id", showName: "", attrDesc: "", enable: true, businessKey: false, primaryKey: false };
-    const editResult = panelFormDescriptionSchema.parse(
-      await adapter.form(ATTRIBUTE, JSON.stringify(["Device", "site_id"]), { values: editDraft }),
-    );
-    expect(editResult).toMatchObject({
-      values: editDraft,
-      errors: [{ field: "/showName", code: "required", message: "A display name is required" }],
-    });
   });
 
-  it("returns normalized values on valid draft checks and exposes non-validation failures", async () => {
+  it("returns normalized values on valid object type draft checks", async () => {
     const normalized = { className: "Pump", primaryKeyName: "pump_no", showName: "Pump", classDesc: "" };
     stubOwner(request => {
       if (request.method === "POST" && request.url.pathname === "/ontology/model/object-type/form") {
@@ -608,9 +471,6 @@ describe("ontology model read adapter", () => {
           return Response.json({ ...objectTypeForm, values: normalized });
         }
         return Response.json(objectTypeForm);
-      }
-      if (request.method === "POST" && request.url.pathname === "/ontology/model/relationship/form") {
-        return Response.json({ error: { code: "MODEL_INVALID", message: "Model is broken" } }, { status: 409 });
       }
       return catalogRoute(request);
     });
@@ -621,8 +481,6 @@ describe("ontology model read adapter", () => {
     expect(form.values).toEqual(normalized);
     expect(form.errors).toEqual([]);
 
-    await expect(adapter.createForm(RELATIONSHIP, { values: { relationship: "bad" } }))
-      .rejects.toMatchObject({ status: 409, code: "MODEL_INVALID" });
     await expect(adapter.list("platform:Unknown")).rejects.toThrow("Unsupported ontology model type: platform:Unknown");
   });
 
@@ -673,37 +531,14 @@ describe("ontology model read adapter", () => {
           ],
         });
       }
-      if (request.method === "POST" && request.url.pathname === "/ontology/model/attribute/form") {
-        requestedUrls.push(`${request.url.pathname}${request.url.search}`);
-        return Response.json({
-          ...objectTypeForm,
-          fields: [
-            {
-              path: "/enable",
-              label: "Enabled",
-              required: false,
-              readOnly: false,
-              valueSchema: { type: "boolean" },
-              control: { kind: "switch" },
-              submitOn: "change",
-            },
-          ],
-          values: { className: "Device", name: "site_id", enable: true },
-        });
-      }
       return catalogRoute(request);
     });
     const adapter = createOntologyModelReadAdapter(owner, viewer);
     const objectInline = panelFormDescriptionSchema.parse(await adapter.inlineForm(OBJECT_TYPE, "Device"));
-    const attrInline = panelFormDescriptionSchema.parse(
-      await adapter.inlineForm(ATTRIBUTE, JSON.stringify(["Device", "site_id"])),
-    );
     expect(requestedUrls).toEqual([
       "/ontology/model/object-type/form?mode=inline",
-      "/ontology/model/attribute/form?mode=inline",
     ]);
     expect(objectInline.fields[0]?.submitOn).toBe("blur");
-    expect(attrInline.fields[0]?.submitOn).toBe("change");
   });
 
   it("offers the classes as picker options and resolves chosen class names, keeping a vanished one as unavailable", async () => {
@@ -774,19 +609,31 @@ it("carries the attribute form's optional-values column through the contract as 
       defaultItem: { value: "", label: "", tone: null },
     },
   };
+  installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
+  const { readPanelOwnerData } = await import("../../product-panels/registered-read-plan");
+  vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "owner-service");
+  const payload = {
+    ...attributeForm,
+    fields: [...attributeForm.fields, optionsField],
+    values: { ...attributeForm.values, options: [{ value: "DRAFT", label: "Draft", tone: "warning" }] },
+    errors: [],
+  };
   stubOwner(request => {
-    if (request.url.pathname === "/ontology/model/attribute/form") {
-      return Response.json({
-        ...attributeForm,
-        fields: [...attributeForm.fields, optionsField],
-        values: { ...attributeForm.values, options: [{ value: "DRAFT", label: "Draft", tone: "warning" }] },
-      });
-    }
-    return undefined;
+    expect(request.url.pathname).toBe("/internal/workbench-panel-reads");
+    expect(request.body).toMatchObject({
+      kind: "read",
+      reads: [{ source: { kind: "direct" }, call: { type: ATTRIBUTE, name: "createForm", parameters: {} } }],
+    });
+    return Response.json({
+      viewer: { ...owner, userName: "Test reader" },
+      results: [{ status: "ready", payload }],
+    });
   });
 
-  const form = await createOntologyModelReadAdapter(owner, viewer).createForm(ATTRIBUTE);
-  expect(panelFormDescriptionSchema.parse(form)).toEqual(form);
+  const form = panelFormDescriptionSchema.parse(await readPanelOwnerData(
+    owner, viewer, { kind: "platform", typeId: ATTRIBUTE, method: "createForm" }, {}, {} as RegisteredDataReadContext["projection"],
+  ));
+  expect(form).toEqual(payload);
   const options = form.fields.find(field => field.path === "/options");
   expect(options?.control).toMatchObject({ kind: "object-array", presentation: "table", itemKeyPath: "/value" });
   expect(form.values.options).toEqual([{ value: "DRAFT", label: "Draft", tone: "warning" }]);

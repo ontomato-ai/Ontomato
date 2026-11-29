@@ -35,7 +35,7 @@ class RuntimeSkillPublicationTest {
         List.of("ontology-query", "ontomato-analyst-assistant", "knowledge-submit", "knowledge-governance"),
         publications.stream().map(skill -> skill.get("name")).toList());
     assertEquals(
-        List.of("SKILL.md", "scripts/ontomato.mjs", "application.yml", "references/dsl.md"),
+        List.of("SKILL.md", "scripts/ontomato.mjs", "application.yml"),
         files.get(0).stream().map(file -> file.get("path")).toList());
     assertEquals(List.of("SKILL.md"), files.get(1).stream().map(file -> file.get("path")).toList());
     assertEquals(List.of("SKILL.md", "scripts/submit.mjs"), files.get(2).stream().map(file -> file.get("path")).toList());

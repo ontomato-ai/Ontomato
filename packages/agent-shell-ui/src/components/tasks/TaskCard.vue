@@ -1,20 +1,25 @@
 <script setup lang="ts">
 import { computed, inject, ref, watch } from "vue";
 import { Bot, ChevronRight, CircleAlert, LoaderCircle } from "lucide-vue-next";
-import type { AgentTaskError, ChannelAgentTask } from "@ontomato/contracts/agent-tasks";
+import type { AgentTaskError } from "@ontomato/contracts/agent-tasks";
 import { shellContextKey } from "../../context";
 import { useAutoFold } from "../../useAutoFold";
+import type { TaskCardView } from "../../view";
 import TaskProcess from "./TaskProcess.vue";
 
 /**
  * A delegated agent task in the reply's process: rendered as a light
  * bounded card so its own work stays visually distinct from the main assistant's flat process stream.
  */
-const props = defineProps<{ task: ChannelAgentTask; sessionId: string }>();
+const props = defineProps<{ task: TaskCardView; sessionId: string }>();
 const shell = inject(shellContextKey)!;
 const labels = computed(() => shell.labels.value.tasks!);
 const running = computed(() => props.task.status === "running" || props.task.status === "starting");
 const roleLabel = computed(() => props.task.agentName);
+const nativeRunId = computed(() => {
+  const { process } = props.task;
+  return process.mode === "inline" && "runtimeRunId" in process ? process.runtimeRunId : undefined;
+});
 const hasBody = computed(
   () =>
     props.task.process.mode === "inline" ||
@@ -59,11 +64,12 @@ function reason(error: AgentTaskError) {
     <div v-if="visited && task.process.mode !== 'page' && hasBody" v-show="open" class="task-body">
       <p v-if="task.error" class="task-error">{{ reason(task.error) }}</p>
       <TaskProcess
-        v-if="shell.tasks && task.process.mode === 'inline'"
-        :port="shell.tasks"
+        v-if="sessionId && task.process.mode === 'inline' && (shell.observeTaskProcess || (shell.tasks && nativeRunId))"
+        :key="`${sessionId}:${task.id}`"
         :session-id="sessionId"
         :task-id="task.id"
-        :run-id="task.process.runtimeRunId"
+        :native-run-id="nativeRunId"
+        :open="open"
       />
     </div>
   </div>

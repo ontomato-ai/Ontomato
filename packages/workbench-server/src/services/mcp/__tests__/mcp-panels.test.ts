@@ -104,7 +104,7 @@ configureI18n({
   },
 });
 
-const { createExternalMcpReads, externalMcpServerOperations } = await import("../external-mcp-panel");
+const { externalMcpServerOperations } = await import("../external-mcp-panel");
 const { platformTypeEntries } = await import("../../product-panels/type-table");
 const { validateBuiltinProductReferences } = await import("../../product-panels/references");
 
@@ -306,17 +306,7 @@ describe("ExternalMcpService server operations", () => {
     expect(mockRuntime.deleteMcpService).toHaveBeenCalledWith(SERVICE_ID_1);
   });
 
-  it("configures inline non-reorderable headers editor (EM-06) and checks service reachability (EM-04)", async () => {
-    const reads = createExternalMcpReads(owner, viewer);
-    const createForm = await reads.createForm({ changedField: null });
-    const headersField = createForm.fields.find((field) => field.path === "/headers");
-    expect(headersField?.control).toMatchObject({
-      kind: "object-array",
-      presentation: "inline",
-      reorderable: false,
-      addLabel: "Add header",
-    });
-
+  it("checks service reachability (EM-04)", async () => {
     const checkOp = externalMcpServerOperations.find((op) => op.handlerRef === CHECK_EXTERNAL_MCP_SERVICE);
     expect(checkOp).toBeDefined();
     expect(checkOp?.effect).toBe("read");

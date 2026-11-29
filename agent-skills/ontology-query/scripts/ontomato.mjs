@@ -85,9 +85,9 @@ async function ontologyQueryCommand(cfg2, argv, headers2 = {}) {
   let endpoint, body;
   if (command2 === "dataset-desc" || command2 === "classes")
     endpoint = "/overview";
-  else if (command2 === "schema" || command2 === "relationships" || command2 === "dsl-reference") {
+  else if (command2 === "schema" || command2 === "relationships") {
     if (!args2.length) throw new Error("Class names are required");
-    endpoint = command2 === "dsl-reference" ? "/dsl-reference" : "/schema";
+    endpoint = "/schema";
     body = { classNames: args2 };
   } else if (command2 === "distinct-values") {
     const like = take(args2, "--like") ?? null, limit = finiteNumber(take(args2, "--limit") ?? "100", "--limit");
@@ -114,7 +114,7 @@ async function ontologyQueryCommand(cfg2, argv, headers2 = {}) {
     body = { id: args2[0], revision, parameters: args2[1] ? readJsonArgument(args2[1]) : {}, ...bindingId ? { bindingId } : {} };
   } else
     throw new Error(
-      "Commands: dataset-desc, classes, schema, relationships, dsl-reference, distinct-values, execute-dsl, metrics, execute-metric, knowledge"
+      "Commands: dataset-desc, classes, schema, relationships, distinct-values, execute-dsl, metrics, execute-metric, knowledge"
     );
   headers2 = await commandHeaders(headers2);
   const result = await json(
@@ -267,9 +267,9 @@ async function runMetricCommand(args2) {
   }));
 }
 var [command, ...args] = process.argv.slice(2);
-var queryCommands = /* @__PURE__ */ new Set(["dataset-desc", "classes", "schema", "relationships", "dsl-reference", "distinct-values", "execute-dsl", "metrics", "execute-metric", "knowledge"]);
+var queryCommands = /* @__PURE__ */ new Set(["dataset-desc", "classes", "schema", "relationships", "distinct-values", "execute-dsl", "metrics", "execute-metric", "knowledge"]);
 var unknown = command !== "recall-metrics" && command !== "run-metric" && !queryCommands.has(command);
-var usage = "Commands: dataset-desc, classes, schema, relationships, dsl-reference, distinct-values, execute-dsl, metrics, execute-metric, knowledge, recall-metrics, run-metric";
+var usage = "Commands: dataset-desc, classes, schema, relationships, distinct-values, execute-dsl, metrics, execute-metric, knowledge, recall-metrics, run-metric";
 var run = unknown ? async () => {
   throw new Error(usage);
 } : command === "recall-metrics" ? async () => {

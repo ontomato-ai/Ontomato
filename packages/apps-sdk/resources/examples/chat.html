@@ -3,73 +3,99 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Conversation</title>
+  <title>Registered conversation</title>
   {{head}}
   <style>
-    [v-cloak] { display: none; }
-    html, body, #app { height: 100%; }
-    .page { display: flex; flex-direction: column; gap: 12px; box-sizing: border-box; padding: 16px; }
-    .bar { display: flex; gap: 8px; align-items: center; }
-    /* The panel fills its container, so the container has the height. */
-    .conversation { flex: 1; min-height: 0; background: var(--sdk-bg-color); border-radius: 8px; }
+    body { line-height: 1.5; }
+    main { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
+    pre { overflow: auto; padding: 1rem; background: var(--sdk-fill-color-light, #f5f7fa); }
   </style>
 </head>
 <body>
-  <!-- One conversation with one of the platform's agents, as the signed-in user. -->
-  <div id="app" class="page" v-cloak>
-    <div class="bar">
-      <sdk-select v-model="agentId" placeholder="Choose an agent" style="width: 280px" :loading="agents === null">
-        <sdk-option v-for="agent in agents ?? []" :key="agent.id" :label="agent.name" :value="agent.id"></sdk-option>
-      </sdk-select>
-      <sdk-button :disabled="!sessionId" @click="sessionId = null">New conversation</sdk-button>
-    </div>
-    <sdk-alert v-if="error" type="error" :title="error" show-icon @close="error = ''"></sdk-alert>
-    <div class="conversation">
-      <agent-chat v-if="agent" :key="agent.id" :client="client" :agent-id="agent.id" :agent="agent"
-        :labels="labels" v-model:session-id="sessionId" @error="error = $event"></agent-chat>
-      <sdk-empty v-else-if="agents?.length === 0" description="You may use no agent yet"></sdk-empty>
-    </div>
-  </div>
+  <main>
+    <h1>Registered conversation</h1>
+    <p>Register this projection and place it in the panel below. Open the panel from its application entry to chat as the signed-in reader. The entry determines the available agents and the default agent.</p>
 
-  <script type="module">
-    import { computed, createApp, ref, watch } from "vue";
-    import { connectAppContext } from "@ontomato/sdk";
-    import { SdkAlert, SdkButton, SdkEmpty, SdkOption, SdkSelect } from "@ontomato/sdk/ui";
-    import { AgentChat, createAssistantClient, useShellLabels } from "@ontomato/sdk/chat";
+    <h2>Projection input</h2>
+    <p>Use the projection's registered ID for <code>projectionId</code> in the panel manifest.</p>
+    <pre><code>{
+  "name": "Conversation",
+  "description": "",
+  "visibility": "private",
+  "componentId": "@ontomato/sdk:AgentChat",
+  "config": {},
+  "conversationEntry": { "target": { "kind": "page-default" } },
+  "inputs": {
+    "agentTarget": { "kind": "object", "objectType": "platform:AgentDefinition" },
+    "sessionTarget": { "kind": "object", "objectType": "platform:AgentSession" },
+    "sessionId": { "kind": "scalar", "type": "string" }
+  },
+  "outputs": {
+    "sessionId": { "kind": "scalar", "type": "string" }
+  },
+  "data": {
+    "candidates": {
+      "source": { "type": { "kind": "PlatformObjectType", "id": "platform:AgentDefinition" } },
+      "read": "conversationCandidates",
+      "params": {}
+    },
+    "history": { "source": { "object": { "input": "sessionTarget" } }, "read": "history", "params": {} },
+    "reply": { "source": { "object": { "input": "sessionTarget" } }, "read": "reply", "params": {} },
+    "taskSnapshot": { "source": { "object": { "input": "sessionTarget" } }, "read": "taskSnapshot", "params": {} },
+    "taskProcess": { "source": { "object": { "input": "sessionTarget" } }, "read": "taskProcess", "params": {} },
+    "runArtifacts": { "source": { "object": { "input": "sessionTarget" } }, "read": "runArtifacts", "params": {} }
+  },
+  "operations": {
+    "createSession": {
+      "operation": { "kind": "PlatformOperation", "id": "agents.createSession" },
+      "target": { "input": "agentTarget" }
+    },
+    "send": {
+      "operation": { "kind": "PlatformOperation", "id": "agentSessions.send" },
+      "target": { "input": "sessionTarget" }
+    },
+    "cancel": {
+      "operation": { "kind": "PlatformOperation", "id": "agentSessions.cancel" },
+      "target": { "input": "sessionTarget" }
+    },
+    "answer": {
+      "operation": { "kind": "PlatformOperation", "id": "agentSessions.answer" },
+      "target": { "input": "sessionTarget" }
+    }
+  }
+}</code></pre>
 
-    const context = await connectAppContext();
-    const client = createAssistantClient(context);
-
-    createApp({
-      components: { AgentChat, SdkAlert, SdkButton, SdkEmpty, SdkOption, SdkSelect },
-      setup() {
-        const agents = ref(null);
-        const agentId = ref(null);
-        const sessionId = ref(null);
-        const error = ref("");
-        client.listAgents().then(
-          (list) => {
-            agents.value = list.filter((agent) => agent.enabled);
-            agentId.value = agents.value[0]?.id ?? null;
-          },
-          (reason) => {
-            error.value = reason.message;
-          },
-        );
-        watch(agentId, () => {
-          sessionId.value = null;
-        });
-        return {
-          client,
-          agents,
-          agentId,
-          agent: computed(() => agents.value?.find((agent) => agent.id === agentId.value) ?? null),
-          sessionId,
-          error,
-          labels: useShellLabels(),
-        };
+    <h2>Panel manifest</h2>
+    <pre><code>{
+  "state": {
+    "agentTarget": { "type": { "kind": "object", "objectType": "platform:AgentDefinition" } },
+    "sessionTarget": { "type": { "kind": "object", "objectType": "platform:AgentSession" } },
+    "sessionId": { "type": { "kind": "scalar", "type": "string" }, "deepLink": true }
+  },
+  "members": {
+    "chat": {
+      "target": { "projectionId": "REGISTERED_PROJECTION_ID" },
+      "inputs": {
+        "agentTarget": { "state": "agentTarget" },
+        "sessionTarget": { "state": "sessionTarget" },
+        "sessionId": { "state": "sessionId" }
       },
-    }).use(context).mount("#app");
-  </script>
+      "outputs": {
+        "sessionId": { "state": "sessionId" }
+      }
+    }
+  }
+}</code></pre>
+
+    <h2>Panel HTML</h2>
+    <pre><code>&lt;div id="app" style="height: 100dvh"&gt;
+  &lt;projection slot="chat"&gt;&lt;/projection&gt;
+&lt;/div&gt;</code></pre>
+
+    <h2>Panel module</h2>
+    <pre><code>import { mountPanel } from "@ontomato/sdk/panel";
+
+await mountPanel({});</code></pre>
+  </main>
 </body>
 </html>
