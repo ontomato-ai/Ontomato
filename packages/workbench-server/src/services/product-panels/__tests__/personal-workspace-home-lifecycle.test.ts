@@ -105,7 +105,7 @@ installContentLayout({
 const { readBuiltinProducts } = await import("../builtin-products");
 const { requirePanelEntry, requirePanelUseEntry } = await import("../application-use");
 const { requireRegisteredPanelRoot } = await import("../member-path");
-const { createProductPanelReadAdapter } = await import("../catalog-reads");
+const { readHomePanelRecord } = await import("../../platform-home/panel-reads");
 const { productCatalogServerOperations } = await import("../catalog-operations");
 
 const owner = { domainId: "dom-1", userId: "user-1" };
@@ -176,8 +176,7 @@ describe("personal workspace home panel lifecycle", () => {
     const defaultRoot = await requireRegisteredPanelRoot(owner, credentials, homeRef);
     expect(defaultRoot.panel.id).toBe("builtin-product-personal-workspace");
 
-    const catalogReader = createProductPanelReadAdapter(owner, credentials);
-    const defaultHomeStatus = await catalogReader.homePanel();
+    const defaultHomeStatus = await readHomePanelRecord(owner, credentials);
     expect(defaultHomeStatus.outputs).toMatchObject({ isCustomHome: false, panelId: "", unavailable: false });
 
     // 2. Save As a modified user copy with customized title and layout state preserved.
@@ -245,7 +244,7 @@ describe("personal workspace home panel lifecycle", () => {
     const customRoot = await requireRegisteredPanelRoot(owner, credentials, homeRef);
     expect(customRoot.panel.id).toBe(CUSTOM_HOME_PANEL_ID);
 
-    const customHomeStatus = await catalogReader.homePanel();
+    const customHomeStatus = await readHomePanelRecord(owner, credentials);
     expect(customHomeStatus.outputs).toMatchObject({
       isCustomHome: true,
       panelId: CUSTOM_HOME_PANEL_ID,
@@ -263,7 +262,7 @@ describe("personal workspace home panel lifecycle", () => {
     const restoredRoot = await requireRegisteredPanelRoot(owner, credentials, homeRef);
     expect(restoredRoot.panel.id).toBe("builtin-product-personal-workspace");
 
-    const restoredHomeStatus = await catalogReader.homePanel();
+    const restoredHomeStatus = await readHomePanelRecord(owner, credentials);
     expect(restoredHomeStatus.outputs).toMatchObject({
       isCustomHome: false,
       panelId: "",

@@ -2152,20 +2152,14 @@ it("keeps feedback reads within the verified domain and requires the feedback ba
   });
   const pool = vi.spyOn(postgres, "getPostgresPool")
     .mockReturnValue({ query } as unknown as ReturnType<typeof postgres.getPostgresPool>);
-  const runtime = vi.spyOn(RuntimeClient.prototype, "run").mockImplementation(async function (this: InstanceType<typeof RuntimeClient>) {
+  const runtime = vi.spyOn(RuntimeClient.prototype, "runMessages").mockImplementation(async function (this: InstanceType<typeof RuntimeClient>, ids: string[]) {
     expect(this.domainId).toBe(viewer.domainId);
-    return { messages: [
+    return ids.map(run => ({ runId: run, messages: [
       { id: "input", message: { role: "user", content: input } },
       { id: targetId, message: { role: "assistant", content: "Answer" } },
-    ] } as Awaited<ReturnType<typeof RuntimeClient.prototype.run>>;
+    ] })) as Awaited<ReturnType<typeof RuntimeClient.prototype.runMessages>>;
   });
-  const fetch = vi.fn(async (_input: unknown, init?: { body?: unknown }) => {
-    expect(JSON.parse(String(init?.body))).toEqual({ kind: "member", ids: ["author"] });
-    return new Response(JSON.stringify({ options: [{ id: "author", name: "Author Name", kind: "member" }] }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
-  });
+  const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
 
   const approval = { status: "ready", payload: workbenchManagement.feedbackRead.id };
@@ -2196,11 +2190,19 @@ it("keeps feedback reads within the verified domain and requires the feedback ba
       mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
       mocks.prepare.mockResolvedValueOnce({ declaration: { result }, params, selection: { typeId: FEEDBACK_RECORD, ...selection } });
     }
-    mocks.read.mockImplementationOnce(async () => {
-      expect(query).not.toHaveBeenCalled();
-      expect(runtime).not.toHaveBeenCalled();
-      return { viewer, results: cases.map(({ response }) => response) };
-    });
+    mocks.read.mockImplementationOnce(async (_subject: unknown, batchReads: Array<{ call?: { type: string; name: string; parameters: Record<string, unknown> } }>) => ({
+      viewer,
+      results: batchReads.map((read) => {
+        if (!read.call) return { status: "ready" };
+        if (read.call.type === USER && read.call.name === "principalDirectory") {
+          expect(read.call.parameters).toEqual({ kind: "member", ids: ["author"] });
+          return { status: "ready", payload: { options: [{ id: "author", name: "Author Name", kind: "member" }] } };
+        }
+        const item = cases.find(({ method, primaryKey, params }) => read.call!.type === FEEDBACK_RECORD && read.call!.name === method
+          && JSON.stringify(read.call!.parameters) === JSON.stringify({ ...params, ...(primaryKey !== undefined && { primaryKey }) }));
+        return item!.response;
+      }),
+    }));
 
     const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
     const replies = await runPreparedDataReads(credentials, prepared);
@@ -2215,19 +2217,26 @@ it("keeps feedback reads within the verified domain and requires the feedback ba
       { status: "ready", value: [{ key: "all", count: 2 }, { key: "qa", count: 2 }, { key: "analysis_task", count: 0 }] },
       { status: "ready", value: { primaryKey: feedbackId, fields: { userId: "Author Name", assistantOutput: "Answer" } } },
     ]);
-    expect(query.mock.calls.map(([, parameters]) => parameters)).toEqual([
+    expect(query.mock.calls.map(([, parameters]) => parameters)).toEqual(expect.arrayContaining([
       [viewer.domainId, null, null, null, null, null, null, null, missingId],
+      [viewer.domainId, null, null, null, null, null, null, null, null, 20, 0],
       [viewer.domainId, null, "like", null, "Helpful", "qa", null, null, null, 1, 1],
-      [viewer.domainId, null, "like", null, null, null, null, null, null],
       [viewer.domainId, null, null, null, null, null, null, null, feedbackId],
+    ]));
+    expect(query).toHaveBeenCalledTimes(5);
+    expect(runtime.mock.calls.map(([ids]) => ids)).toEqual([[runId], [runId]]);
+    const batchCalls = mocks.read.mock.lastCall?.[1].map((read: { call: unknown }) => read.call).filter(Boolean);
+    expect(batchCalls.filter((call: { type: string }) => call.type === USER)).toEqual([
+      { type: USER, name: "principalDirectory", parameters: { kind: "member", ids: ["author"] } },
+      { type: USER, name: "principalDirectory", parameters: { kind: "member", ids: ["author"] } },
+      { type: USER, name: "principalDirectory", parameters: { kind: "member", ids: ["author"] } },
     ]);
-    expect(runtime.mock.calls).toEqual([[runId], [runId]]);
-    expect(mocks.read.mock.lastCall?.[1].map((read: { call: unknown }) => read.call)).toEqual(
-      cases.map(({ method, primaryKey, params }) => ({
+    expect(batchCalls.filter((call: { type: string }) => call.type === FEEDBACK_RECORD)).toEqual(
+      cases.filter(({ primaryKey }) => primaryKey !== "invalid").map(({ method, primaryKey, params }) => ({
         type: FEEDBACK_RECORD, name: method, parameters: { ...params, ...(primaryKey !== undefined && { primaryKey }) },
       })),
     );
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).not.toHaveBeenCalled();
   } finally {
     pool.mockRestore();
     runtime.mockRestore();
