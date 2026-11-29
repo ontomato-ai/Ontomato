@@ -239,6 +239,24 @@ class GatewayEgressTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["client"], {"json_only": True})
         self.assertNotIn("reasoning_effort", body)
 
+    async def test_engine_extensions_reach_upstream_without_litellm_controls(self):
+        lease = self.lease("openai/gpt-5", plan={CHAT: {"kind": "omit"}})
+        controls = {
+            "model_info": {"reasoning_effort_levels": ["high"]},
+            "client": {},
+            "allowed_openai_params": ["thinking"],
+            "mock_response": "engine mock",
+        }
+        response = await self.call(
+            lease, client_metadata={"source": "engine"}, **controls,
+            extra_body={"vendor_metadata": ["extra"], **controls},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        (_, body, _), = self.upstream
+        self.assertEqual(body["client_metadata"], {"source": "engine"})
+        self.assertEqual(body["vendor_metadata"], ["extra"])
+        self.assertTrue(controls.keys().isdisjoint(body))
+
     async def test_bypassed_client_errors_before_the_post(self):
         lease = self.lease("openai/gpt-5", additional={"test_marker": "must-send"}, timeout=17)
         with patch.object(egress, "attach", side_effect=lambda client: client):

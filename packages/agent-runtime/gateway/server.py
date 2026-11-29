@@ -33,6 +33,7 @@ from starlette.routing import Route
 from egress import Call, PreviewCaptured, install
 from leases import LeaseStore, Model
 from litellm.responses.main import _will_bridge_to_chat_completions
+from litellm.types.utils import is_litellm_owned_kwarg
 
 litellm.drop_params = True
 litellm.suppress_debug_info = True
@@ -41,22 +42,6 @@ install()
 
 log = logging.getLogger("gateway")
 
-# Body fields accepted from the engine. Provider-specific body extensions belong under extra_body.
-COMMON_BODY = frozenset({
-    "temperature", "top_p", "stream_options", "tools", "tool_choice", "parallel_tool_calls",
-    "user", "service_tier", "safety_identifier", "metadata", "extra_body",
-})
-CHAT_BODY = COMMON_BODY | frozenset({
-    "messages", "max_tokens", "max_completion_tokens", "stop", "frequency_penalty",
-    "presence_penalty", "n", "seed", "logit_bias", "logprobs", "top_logprobs",
-    "response_format", "functions", "function_call", "modalities", "audio", "prediction",
-    "web_search_options", "prompt_cache_key", "prompt_cache_retention", "store", "verbosity",
-})
-RESPONSES_BODY = COMMON_BODY | frozenset({
-    "input", "include", "instructions", "max_output_tokens", "max_tool_calls",
-    "previous_response_id", "store", "background", "text", "truncation", "prompt_cache_key",
-    "prompt_cache_retention", "conversation", "context_management",
-})
 REASONING_FIELDS = frozenset({"reasoning_effort", "reasoning", "thinking"})
 LEASE_FIELDS = frozenset({
     "model", "api_key", "api_base", "base_url", "api_version", "api_type", "custom_llm_provider",
@@ -122,20 +107,23 @@ CHAT_OUTPUT_LIMITS = ("max_tokens", "max_completion_tokens")
 RESPONSES_OUTPUT_LIMITS = ("max_output_tokens",)
 
 
-def call_params(model: Model, body: dict, stream: bool, output_limits: tuple[str, ...],
-                allowed: frozenset[str]) -> dict:
-    params = {key: value for key, value in model.litellm_params.items() if value is not None}
-    if "reasoning_plan" not in model.model_info:
-        allowed = allowed | REASONING_FIELDS
-    params.update({key: value for key, value in body.items() if key in allowed})
-    extra = params.get("extra_body")
+def call_params(model: Model, body: dict, stream: bool, output_limits: tuple[str, ...]) -> dict:
+    has_plan = "reasoning_plan" in model.model_info
+    protected = LEASE_FIELDS | REASONING_FIELDS if has_plan else LEASE_FIELDS
+
+    def forward_fields(fields: dict) -> dict:
+        return {key: value for key, value in fields.items()
+                if key not in protected and not is_litellm_owned_kwarg(key)}
+
+    forwarded = forward_fields(body)
+    extra = forwarded.get("extra_body")
     if extra is not None:
         if not isinstance(extra, dict):
             raise GatewayError(400, "extra_body must be a JSON object")
-        protected = LEASE_FIELDS
-        if "reasoning_plan" in model.model_info:
-            protected = protected | REASONING_FIELDS
-        params["extra_body"] = {key: value for key, value in extra.items() if key not in protected}
+        forwarded["extra_body"] = forward_fields(extra)
+
+    params = {key: value for key, value in model.litellm_params.items() if value is not None}
+    params.update(forwarded)
     params["stream"] = stream
     limit = model.model_info.get("max_output_tokens")
     if isinstance(limit, int):
@@ -188,7 +176,6 @@ def prepare(model: Model, body: dict, api: str) -> tuple[dict, Call]:
     params = call_params(
         model, body, bool(body.get("stream")),
         CHAT_OUTPUT_LIMITS if is_chat else RESPONSES_OUTPUT_LIMITS,
-        CHAT_BODY if is_chat else RESPONSES_BODY,
     )
     info = model.model_info
     plan = None
