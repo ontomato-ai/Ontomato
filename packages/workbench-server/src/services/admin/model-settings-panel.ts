@@ -62,7 +62,6 @@ import {
 } from "@ontomato/contracts/platform-object-types";
 import { tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import { cachedZodToRuntimeJsonSchema } from "../../utils/zod-json-schema";
 import {
   affected,
@@ -1272,7 +1271,6 @@ function presentModelEntries(locale?: string) {
 
 function modelSettingsFormInputs(params: Record<string, unknown>): Pick<PanelFormRequest, "values"> {
   const values = panelFormValuesSchema.optional().parse(params.values);
-  requireFormFieldNames(values, "values");
   return { values };
 }
 

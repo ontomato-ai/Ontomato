@@ -5,10 +5,8 @@ import { panelFormSaveInputSchema, type PanelFormDescription, type PanelFormFiel
 import { tForLocale } from "../../i18n";
 import { AuthFailedError, BackendResponseError } from "../../utils/backend-client";
 import { HttpError } from "../../utils/errors";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import { affected, ownerEnvelopeSchema, ownerPost, ownerWriteFailure, type DataQueryOperationHost } from "../product-panels/data-query-operations";
 import { readViaJava } from "../product-panels/java-panel-reads";
-import { defaultReadRegistration } from "../product-panels/registered-data-read";
 import type { PanelOperationActor, PanelServerOperation, SinglePanelOperationOutcome } from "../product-panels/server-operations";
 
 const key = "general";
@@ -120,7 +118,3 @@ export const generalSettingsOperations = [{
 
   execute: (host, _target, input) => saveGeneralSettings(host, host.executor, submittedValues(input), true),
 }] satisfies readonly PanelServerOperation[];
-
-export const generalSettingsDataReadRegistrations = [
-  defaultReadRegistration(GENERAL_SETTINGS, "form", undefined, ({ params }) => requireFormFieldNames(params.values, "values")),
-];

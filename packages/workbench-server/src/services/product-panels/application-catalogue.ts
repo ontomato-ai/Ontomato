@@ -21,7 +21,6 @@ import type { AssistantCredentials } from "../../platform/agent-runtime/runtime"
 import { createLogger } from "../../logging/logger";
 import { backendDelete, backendGet, backendPost, backendPut, buildBackendHeaders } from "../../utils/backend-client";
 import { HttpError } from "../../utils/errors";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { listDefaultAgentOptions } from "../assistant/default-agents";
 import { listCurrentProductNames, readScopedPanelNames, readScopedPanels, readScopedProjectionNames } from "./catalog";
@@ -542,7 +541,6 @@ export function prepareApplicationPanelFormRead(
 ) {
   if (selection.typeId !== APPLICATION || (selection.method !== "form" && selection.method !== "createForm")) return;
   const values = panelReadParameterSchemas.panelFormValues.optional().parse(params.values);
-  requireFormFieldNames(values, "values");
   const change = { values, changedField: panelReadParameterSchemas.changedField.optional().parse(params.changedField) };
   const read = selection.method === "createForm" ? prepareCatalogueDraftForm(change) : prepareCatalogueEditForm(selection.primaryKey!, {
     ...change,

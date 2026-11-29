@@ -5,7 +5,6 @@ import { panelReadParameterSchemas } from "@ontomato/contracts/panel-projection"
 import type { AssistantCredentials } from "../../utils/assistant-credentials";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { HttpError } from "../../utils/errors";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import type {
   JavaPanelRead, JavaPanelReadResult, JavaPanelViewer, JavaRegisteredPanelEntry, PanelReadRanges, PanelReadVisibility, PreparedOwnerReadFacts,
 } from "./java-panel-reads";
@@ -16,7 +15,6 @@ export type PanelReadSelection = { kind: "platform" | "customer"; typeId: string
 
 export function formParams(params: Record<string, unknown>) {
   const values = panelReadParameterSchemas.panelFormValues.optional().parse(params.values);
-  requireFormFieldNames(values, "values");
   return {
     values,
     changedField: panelReadParameterSchemas.changedField.optional().parse(params.changedField) ?? null,

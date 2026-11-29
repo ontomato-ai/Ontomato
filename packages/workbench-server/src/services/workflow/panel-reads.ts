@@ -2,7 +2,6 @@ import { z } from "zod";
 import { WORKFLOW } from "@ontomato/contracts/platform-object-types";
 import { panelReadParameterSchemas, type PanelFormValues, type PanelRecord, type PanelRecordQuery } from "@ontomato/contracts/panel-projection";
 import { HttpError } from "../../utils/errors";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import { defaultReadRegistration, ownerReadRegistration, presentedRegisteredDataRead, type ContextualReadyPayloadOptions, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import {
   canActivateWorkflow, canDeactivateWorkflow, scopeKinds, stepInvocation,
@@ -267,7 +266,6 @@ export function prepareWorkflowPanelRead(
       };
     case "createForm": {
       const values = panelReadParameterSchemas.panelFormValues.optional().parse(params.values);
-      requireFormFieldNames(values, "values");
       return { call, present: (payload: unknown) => present.createForm(workflowFormFactsSchema.parse(payload), values) };
     }
   }

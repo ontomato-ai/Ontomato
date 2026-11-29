@@ -32,7 +32,6 @@ import { tForLocale } from "../../i18n";
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import { cachedZodToRuntimeJsonSchema } from "../../utils/zod-json-schema";
 import type { AssistantOwner } from "../assistant/store";
 import type { VisibleAgentMcpUsage } from "../product-panels/agent-definition-directory";
@@ -823,11 +822,6 @@ function externalMcpJavaFactsCall(selection: { typeId: string; method: string; p
   };
 }
 
-
-const validateExternalMcpForm = ({ params }: { params: Record<string, unknown> }) => {
-  requireFormFieldNames(params.values, "values");
-};
-
 export const externalMcpDataReadRegistrations: RegisteredDataReadRegistration[] = [
   localReadRegistration(EXTERNAL_MCP_SERVICE, "list", externalMcpDirectoryRegisteredRead(reads => reads.list())),
   localReadRegistration(EXTERNAL_MCP_SERVICE, "record", externalMcpDirectoryRegisteredRead((reads, key) => reads.record(key))),
@@ -845,7 +839,6 @@ export const externalMcpDataReadRegistrations: RegisteredDataReadRegistration[] 
   {
     typeId: EXTERNAL_MCP_SERVICE, method: "form",
     plan(context) {
-      validateExternalMcpForm(context);
       return localReadPlan(context, managedRegisteredOpsRead(createRegisteredExternalMcpFormReads, (reads, key, params) =>
         reads.form(key, params as Parameters<typeof reads.form>[1])), externalMcpJavaFactsCall(context.selection));
     },
@@ -853,7 +846,6 @@ export const externalMcpDataReadRegistrations: RegisteredDataReadRegistration[] 
   {
     typeId: EXTERNAL_MCP_SERVICE, method: "createForm",
     plan(context) {
-      validateExternalMcpForm(context);
       return localReadPlan(context, managedRegisteredOpsRead(createRegisteredExternalMcpFormReads, (reads, _key, params) =>
         reads.createForm(params as Parameters<typeof reads.createForm>[0])), externalMcpJavaFactsCall(context.selection));
     },

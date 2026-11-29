@@ -24,7 +24,6 @@ import { z } from "zod";
 import { tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { favoriteTargetKey, readFavoriteKeySet } from "../platform-home/service";
 import type { JavaPanelRead } from "../product-panels/java-panel-reads";
@@ -386,7 +385,6 @@ export async function prepareDashboardCardMetadataRead(
   owner: ProductOwner, primaryKey: string, params: Record<string, unknown>,
 ): Promise<{ call: NonNullable<JavaPanelRead["call"]>; present(payload: unknown): PanelFormDescription }> {
   const values = panelReadParameterSchemas.panelFormValues.optional().parse(params.values);
-  requireFormFieldNames(values, "values");
   const { card } = await ownedCard(owner, parseDashboardCardPrimaryKey(primaryKey));
   return {
     call: { type: METRIC_VIEW, name: "parameterForm", parameters: { primaryKey: card.query.metricId, parameters: card.query.parameters } },
