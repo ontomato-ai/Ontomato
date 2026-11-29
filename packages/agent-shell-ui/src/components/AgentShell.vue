@@ -57,6 +57,7 @@ const props = withDefaults(
     conversationReady?: boolean;
     conversationBusy?: boolean;
     conversationSending?: boolean;
+    continueConversation?: ShellContext["continueConversation"];
     labels: ShellLabels;
     feedback?: ShellFeedbackPort;
     /** Whether agents ask before they run a panel operation, for a host whose conversations can run them. */
@@ -140,6 +141,9 @@ const pageCounter = usePageCounter();
 const nav = props.nav;
 const { currentAgent } = nav;
 const currentFeature = display.feature;
+function setQuestionDock(element: unknown) {
+  display.setQuestionDock(element instanceof HTMLElement ? element : null);
+}
 /**
  * The current placement of the page shown. It narrows who may take a message, and it travels with every message sent
  * while that page is shown.
@@ -215,10 +219,7 @@ provide(shellContextKey, {
   openArtifactKey: computed(() => openArtifact.value?.key ?? null),
   nameOpenArtifact: (key, title) => display.nameArtifact(key, title),
   pageLink: (href) => displayLink(display, props.pageLinks)(href),
-  continueConversation: async (message) => {
-    if (sending.value) throw new Error(props.labels.working);
-    emit("send", message);
-  },
+  get continueConversation() { return props.continueConversation; },
   questions: noQuestions,
 });
 
@@ -411,6 +412,7 @@ onMounted(() => {
           <template v-if="slots.brand" #brand><slot name="brand" /></template>
           <template v-if="slots.account" #account><slot name="account" /></template>
           <template v-if="slots.shortcuts" #shortcuts><slot name="shortcuts" /></template>
+          <template v-if="slots['agent-picker']" #agent-picker><slot name="agent-picker" /></template>
           <template v-if="slots['before-history']" #before-history><slot name="before-history" /></template>
           <template v-if="slots['session-list']" #session-list><slot name="session-list" /></template>
         </ShellNavBody>
@@ -479,13 +481,16 @@ onMounted(() => {
       :busy="conversationBusy ?? false"
       :sending="sending"
       :entry="entry"
-      :disabled="!conversationReady || !currentAgent?.enabled"
+      :disabled="!conversationReady"
       @send="sendFromPage"
       @stop="emit('stop')"
       @expand="display.setView('full')"
       @collapse="display.setView('side')"
       @close="display.close()"
     >
+      <template #questions-dock>
+        <div :ref="setQuestionDock" style="display: contents" />
+      </template>
       <template v-if="slots['page-header']" #header>
         <slot name="page-header" :feature-id="display.page.value.featureId" :view="display.view.value" />
       </template>

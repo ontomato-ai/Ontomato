@@ -13,6 +13,9 @@
           "objectType": "platform:AgentSession"
         }
       },
+      "requestedSessionId": { "type": { "kind": "scalar", "type": "string" } },
+      "requestedAgentId": { "type": { "kind": "scalar", "type": "string" } },
+      "contextSuffix": { "type": { "kind": "json" } },
       "agentId": {
         "type": {
           "kind": "scalar",
@@ -65,6 +68,11 @@
       }
     },
     "members": {
+      "agentPicker": {
+        "target": { "projectionId": "builtin-product-agents-conversation-picker" },
+        "inputs": { "selected": { "state": "agentTarget" } },
+        "outputs": { "selected": { "state": "agentTarget" } }
+      },
       "chat": {
         "target": {
           "projectionId": "builtin-product-agents-conversation-chat"
@@ -76,6 +84,8 @@
           "sessionTarget": {
             "state": "sessionTarget"
           },
+          "sessionId": { "state": "requestedSessionId" },
+          "agentId": { "state": "requestedAgentId" },
           "draft": {
             "state": "draft"
           }

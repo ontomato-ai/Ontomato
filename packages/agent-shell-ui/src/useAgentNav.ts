@@ -13,6 +13,8 @@ export interface AgentNavOptions {
   setSessionId(sessionId: string | null): void;
   /** Called when the selection moves away from a conversation (new conversation, another agent). */
   onLeaveConversation?(): void;
+  /** The mounted panel already owns the ordinary chooser. Page skills still have their own directory. */
+  panelChoosesAgents?: () => boolean;
 }
 
 /**
@@ -55,6 +57,7 @@ export function useAgentNav(options: AgentNavOptions) {
     };
   }
   let sessionsLoad = 0;
+  let sessionDirectoryRevision = 0;
   /**
    * False until the first agent read has settled. The read may replace a remembered agent that no longer exists, and
    * that replacement is not the reader switching agents: it must not clear the page and conversation an address asked
@@ -72,6 +75,14 @@ export function useAgentNav(options: AgentNavOptions) {
   async function loadAgents() {
     if (page.value) return loadPageAgents();
     const load = ++agentsLoad;
+    if (options.panelChoosesAgents?.()) {
+      agents.value = [];
+      pageAgents.value = null;
+      retainedAgent.value = null;
+      initialAgentLoaded = true;
+      agentsState.value = "ready";
+      return;
+    }
     agentsState.value = "loading";
     const list = await options.client().listAgents().catch(readFailed(load));
     if (load !== agentsLoad) return;
@@ -144,6 +155,28 @@ export function useAgentNav(options: AgentNavOptions) {
     }
   }
 
+  /** Reconcile rows the owner changed without replacing the reader's loaded history pages or run statuses. */
+  async function refreshSessionSummaries(ids: readonly string[]) {
+    const agent = options.agentId();
+    if (!agent) return;
+    const revision = sessionDirectoryRevision;
+    const { sessions: latest } = await options.client().listSessions(agent, null);
+    if (revision !== sessionDirectoryRevision || agent !== options.agentId()) return;
+    const changed = new Set(ids);
+    const prior = new Map(sessions.value.map(session => [session.id, session]));
+    let updated = false;
+    for (const session of latest) {
+      if (!changed.has(session.id) || session.agentId !== agent) continue;
+      const previous = prior.get(session.id);
+      if (previous && previous.updatedAt > session.updatedAt) continue;
+      prior.set(session.id, previous ? { ...session, latestRun: previous.latestRun } : session);
+      updated = true;
+    }
+    if (!updated) return;
+    sessions.value = [...prior.values()].sort((first, second) =>
+      second.updatedAt.localeCompare(first.updatedAt) || second.id.localeCompare(first.id));
+  }
+
   function startNew() {
     options.setSessionId(null);
     options.onLeaveConversation?.();
@@ -185,6 +218,7 @@ export function useAgentNav(options: AgentNavOptions) {
   const stopAgentWatch = watch(
     () => options.agentId(),
     (_, previous) => {
+      sessionDirectoryRevision++;
       retainedAgent.value = null;
       sessions.value = [];
       nextCursor.value = null;
@@ -228,6 +262,7 @@ export function useAgentNav(options: AgentNavOptions) {
     loadAgents,
     setPage,
     loadSessions,
+    refreshSessionSummaries,
     startNew,
     adoptAgent,
     beginWith,

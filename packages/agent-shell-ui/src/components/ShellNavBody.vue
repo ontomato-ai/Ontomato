@@ -246,7 +246,8 @@ onBeforeUnmount(() => {
       :label="labels.agent"
       @select="emit('selectAgent', $event)"
     />
-    <div v-else class="column-head">{{ title }}</div>
+    <div v-else-if="!$slots['agent-picker']" class="column-head">{{ title }}</div>
+    <slot name="agent-picker" />
 
     <button
       v-if="conversations && !splitNavigation"

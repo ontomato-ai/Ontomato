@@ -277,7 +277,11 @@ export async function sendSessionMessage(host: PanelOperationHost, target: Panel
   });
   if (!response.ok) return refusedSessionOperation(response);
   const { delivery: { messageId, runId, delivery, status }, replayed } = agentHostSendResultSchema.parse(await response.json());
-  return { kind: "success", data: { sessionId, delivery: { messageId, runId, delivery, status }, replayed } };
+  // A started run has passed the owner's prepare callback; a queued run publishes run_started when it gets there.
+  const affected = !replayed && input.replyTo === undefined && delivery === "run" && status !== "starting"
+    ? { objectTypes: [AGENT_SESSION], objects: [{ objectType: AGENT_SESSION, primaryKey: sessionId }] }
+    : undefined;
+  return { kind: "success", data: { sessionId, delivery: { messageId, runId, delivery, status }, replayed }, ...(affected && { affected }) };
 }
 
 const reportInputSchema = z.object({ artifactId: runtimeIdSchema }).strict();

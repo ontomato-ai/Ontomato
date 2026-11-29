@@ -39,6 +39,8 @@ const props = withDefaults(
     placeholderKey?: string;
     /** Active conversation session ID; bind via `state: { sessionId: "..." }` to persist or deep-link a session. */
     sessionId?: string | null;
+    /** When supplied, the session address must belong to this application before opening. */
+    sessionApplicationId?: string;
     /** Active agent ID override; overrides the declared target and follows cross-agent sessions. */
     agentId?: string | null;
     /** Active artifact target selected from conversation cards; bind with `AgentArtifactPreview`. */
@@ -197,6 +199,8 @@ const chat: ReturnType<typeof usePanelAgentConversation> | null = hasReads ? use
   agentId: () => activeAgent.value?.id ?? null,
   createInput: () => props.sessionContext ? { context: props.sessionContext } : {},
   display: () => chatHost?.display?.() ?? null,
+  sessionApplicationId: () => props.sessionApplicationId,
+  otherApplication: () => t("assistant.sessionOtherApplication"),
   loadFailed: () => t("assistant.loadFailed"),
   error: message => emit("error", message),
   complete: payload => emit("runComplete", payload),
@@ -214,7 +218,7 @@ const currentSessionId = computed(() => chat?.sessionId.value ?? null);
 const currentSession = computed(() => model.value?.session ?? null);
 const entry = shallowRef<ComposerEntry | null>(null);
 const historyAgentId = computed(() => currentSession.value?.agentId ?? null);
-const requestedAgentId = computed(() => props.agentId ?? chat?.agentTargetId.value ?? null);
+const requestedAgentId = computed(() => (props.sessionApplicationId === undefined ? props.agentId : undefined) ?? chat?.agentTargetId.value ?? null);
 const draftAgentId = computed(() => historyAgentId.value ?? requestedAgentId.value);
 watch([draftAgentId, currentSessionId, incomingDraft], ([agent, session, text], [previousAgent, previousSession, previousText]) => {
   // The first accepted creation rebinds this same submission. A reader-opened session starts with its own draft.
@@ -260,7 +264,48 @@ const loadFailure = computed(() => {
 });
 
 watch(() => props.artifact, next => { currentArtifact.value = next; });
-watch(() => props.sessionId, (next, previous) => {
+const admission = ref<"loading" | "ready" | "forbidden" | "other-application" | "error" | null>(null);
+const agentAdmission = ref<"loading" | "ready" | "forbidden" | "error" | null>(null);
+watch(() => [props.agentId, candidateData?.value] as const, ([id, data], _old, onCleanup) => {
+  if (!chat || props.sessionApplicationId === undefined || !id) { agentAdmission.value = null; return; }
+  if (!data || data.status === "loading" || data.status === "awaiting") { agentAdmission.value = "loading"; return; }
+  if (data.status === "error") { agentAdmission.value = "error"; return; }
+  if (!agents.value.some(agent => agent.id === id)) {
+    agentAdmission.value = "forbidden";
+    report(t("assistant.agentUnavailable"));
+    return;
+  }
+  let requested = true;
+  onCleanup(() => { requested = false; });
+  // Move the existing target only after this placement's authorized candidate read includes it.
+  void chat.bindAgent(id).then(bound => {
+    if (requested) agentAdmission.value = bound ? "ready" : "error";
+  }).catch(reason => {
+    if (!requested) return;
+    agentAdmission.value = "error";
+    report(reason);
+  });
+}, { immediate: true });
+watch(() => [props.sessionId, props.sessionApplicationId] as const, ([next, application], old, onCleanup) => {
+  if (!chat) return;
+  if (application !== undefined) {
+    admission.value = null;
+    if (!next || next === currentSessionId.value) return;
+    let requested = true;
+    onCleanup(() => { requested = false; });
+    admission.value = "loading";
+    void chat.openSession(next, application, () => requested).then(result => {
+      if (!requested || !result) return;
+      admission.value = result.status;
+      if ("message" in result) report(result.message);
+    }).catch(reason => {
+      if (!requested) return;
+      admission.value = "error";
+      report(reason);
+    });
+    return;
+  }
+  const previous = old?.[0];
   if (previous === undefined && (next === null || currentSessionId.value)) return;
   if (chat && next !== currentSessionId.value) void chat.bindSession(next).catch(report);
 }, { immediate: true });
@@ -321,7 +366,7 @@ async function readInitialInstruction() {
 }
 
 if (chat) {
-  useMemberOutput("status", () => status.value);
+  useMemberOutput("status", () => admission.value ?? agentAdmission.value ?? status.value);
   useMemberOutput("sessionId", () => currentSessionId.value);
   useMemberOutput("busy", () => innerBusy.value);
   useMemberOutput("cancelRunId", () => chat.cancelRun.value);
@@ -387,6 +432,10 @@ const messageContext = computed(() => {
   return null;
 });
 
+if (chat) useMemberOutput("contextSuffix", () => chat.accessDenied.value ? null : {
+  sessionId: currentSessionId.value, suffix: messageContext.value?.line ?? "",
+});
+
 async function send(text: string) {
   entry.value = null;
   if (!text.trim()) return currentSessionId.value;
@@ -422,10 +471,21 @@ if (hasReads && panel && member && !member.scoped) {
     if (typeof input.message !== "string") return;
     const scope = draftScopeRevision;
     const sessionId = currentSessionId.value;
-    const restore = takeDraft(input.message);
+    const prompts = contextPrompts();
+    const message = input.message;
+    const restore = takeDraft(writtenText(message, prompts));
     return result => {
       if (scope !== draftScopeRevision || sessionId !== currentSessionId.value) return;
-      if (result.kind === "threw" || !successfulInvocation(result.value)) restore();
+      const accepted = result.kind === "returned" ? successfulInvocation(result.value) : null;
+      if (!accepted) restore();
+      else if (accepted.sessionId === sessionId) {
+        const delivery = accepted.delivery;
+        const target = carriedTargetIn([message], prompts);
+        if (target !== null && delivery && typeof delivery === "object" && "messageId" in delivery && typeof delivery.messageId === "string") {
+          acceptedContext.value = { messageId: delivery.messageId, target };
+        }
+        void chat?.refresh();
+      }
     };
   });
   const removeAnswerObserver = observePanelInvocation(instance, instance.operationIdOf(member.key, "answer"), () => {

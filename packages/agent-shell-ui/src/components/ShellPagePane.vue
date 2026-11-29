@@ -7,7 +7,6 @@ import type { ShellFeatureDeclaration } from "../types";
 import { usePanelWidth } from "../usePanelWidth";
 import ShellComposer from "./ShellComposer.vue";
 import type { ComposerEntry } from "../page-composer-entry";
-import ShellQuestions from "./ShellQuestions.vue";
 
 /**
  * One host page, rendered once and kept mounted while it moves between the two places it can sit (DESIGN "Agent
@@ -92,7 +91,7 @@ const paneStyle = computed(() => ({
     </header>
     <div class="pane-body"><slot /></div>
     <div v-if="paired && view === 'full'" ref="dock" class="pane-dock">
-      <ShellQuestions />
+      <slot name="questions-dock" />
       <ShellComposer :key="draftScope" v-model:draft="draft" floating :busy="busy" :sending="sending" :disabled="disabled" :labels="labels" :entry="entry" @send="emit('send', $event)" @stop="emit('stop')">
         <template v-if="slots['composer-context']" #context><slot name="composer-context" /></template>
       </ShellComposer>

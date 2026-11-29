@@ -39,6 +39,8 @@ interface ConversationOptions {
   agentId: () => string | null;
   createInput: () => { context?: Record<string, RuntimeJsonValue>; workspaceId?: string };
   display: () => ConversationDisplay | null;
+  sessionApplicationId?: () => string | undefined;
+  otherApplication?: () => string;
   loadFailed: () => string;
   error: (message: string) => void;
   complete: (result: AgentRunComplete) => void;
@@ -140,6 +142,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
   let sendSequence = 0;
   let creatingSessionId: string | null = null;
   let pendingCreationAgentId: string | null = null;
+  let admittedTail: ReadPage | null = null;
 
   function report(reason: unknown) {
     const message = reason instanceof Error ? reason.message : String(reason);
@@ -332,6 +335,11 @@ export function usePanelAgentConversation(options: ConversationOptions) {
   }
 
   async function historyPage(selection: Selection, revision: number, before?: string) {
+    const page = !before && admittedTail?.session.id === selection.id ? admittedTail : null;
+    if (page) {
+      admittedTail = null;
+      return page;
+    }
     const result = await readHistory(before ? { before } : {});
     if (current !== selection || selection.revision !== revision) return null;
     if (accessLost(result)) {
@@ -339,7 +347,13 @@ export function usePanelAgentConversation(options: ConversationOptions) {
       return null;
     }
     if (result.status !== "ready") throw new Error(memberReadError(result, options.loadFailed()));
-    return agentSessionHistoryValueSchema.parse(result.value);
+    const loaded = agentSessionHistoryValueSchema.parse(result.value);
+    const application = options.sessionApplicationId?.();
+    if (application !== undefined && loaded.session.applicationId !== application) {
+      revoke(selection, { status: "forbidden", reason: options.otherApplication?.() ?? options.loadFailed() });
+      return null;
+    }
+    return loaded;
   }
 
   async function refresh(retry = false) {
@@ -394,7 +408,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
       for (const run of [...page.runs, ...recovered.flatMap(item => item.runs)]) {
         if (run.id !== page.latestRun?.run.id) void emitComplete(selection, run);
       }
-      if (restoreTasks) startTaskSnapshot(selection);
+      if (restoreTasks || (options.sessionApplicationId?.() !== undefined && !taskScope)) startTaskSnapshot(selection, false);
     } catch (reason) {
       if (current === selection && selection.revision === revision) loadError.value = report(reason);
     } finally {
@@ -524,6 +538,27 @@ export function usePanelAgentConversation(options: ConversationOptions) {
   async function bindAgent(id: string) {
     if (agentTargetId.value !== id && !await agentTarget.set({ className: AGENT_DEFINITION, primaryKey: id })) return false;
     return agentTargetId.value === id;
+  }
+
+  async function openSession(id: string, applicationId: string, stillRequested: () => boolean) {
+    const result = await member.data.read("history", {}, { sessionTarget: { className: AGENT_SESSION, primaryKey: id } });
+    if (!stillRequested()) return null;
+    if (result.status !== "ready") return { status: accessLost(result) ? "forbidden" as const : "error" as const,
+      message: memberReadError(result, options.loadFailed()) };
+    const page = agentSessionHistoryValueSchema.parse(result.value);
+    if (page.session.id !== id) return { status: "error" as const, message: options.loadFailed() };
+    if (page.session.applicationId !== applicationId) return {
+      status: "other-application" as const, message: options.otherApplication?.() ?? options.loadFailed(),
+    };
+    if (sessionId.value !== id) {
+      admittedTail = page;
+      try {
+        if (!await bindSession(id, true)) return { status: "error" as const, message: options.loadFailed() };
+      } finally {
+        if (admittedTail === page) admittedTail = null;
+      }
+    }
+    return { status: "ready" as const };
   }
 
   async function write(name: ChatOperation, objectType: string, primaryKey: string, input: Record<string, unknown>) {
@@ -670,11 +705,11 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     clearData();
     if (current && !isFirstSend) {
       void refresh();
-      startTaskSnapshot(current);
+      if (options.sessionApplicationId?.() === undefined) startTaskSnapshot(current);
     }
   }, { immediate: true, flush: "sync" });
 
-  function startTaskSnapshot(selection: Selection) {
+  function startTaskSnapshot(selection: Selection, refreshOnFirst = true) {
     taskScope?.stop();
     const scope = effectScope(true);
     taskScope = scope;
@@ -682,11 +717,14 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     // A datum's ordinary retry only rereads its current value.
     scope.run(() => {
       const data = member.data.use("taskSnapshot");
-      watch(data, result => handleTaskSnapshot(selection, result), { immediate: true });
+      watch(data, result => {
+        const refreshHistory = refreshOnFirst || tasks.value !== null;
+        handleTaskSnapshot(selection, result, refreshHistory);
+      }, { immediate: true });
     });
   }
 
-  function handleTaskSnapshot(selection: Selection, result: MemberDataState) {
+  function handleTaskSnapshot(selection: Selection, result: MemberDataState, refreshHistory: boolean) {
     if (selection !== current) return;
     if (accessLost(result)) {
       revoke(selection, result);
@@ -701,7 +739,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
       if (next.sessionId !== selection.id) return;
       tasks.value = next;
       if (next.preparationFailures.some(item => item.runId === submittedRun.value)) submittedRun.value = null;
-      if (selection.watermark !== null) void refresh();
+      if (refreshHistory && selection.watermark !== null) void refresh();
     } catch (reason) {
       report(reason);
     }
@@ -751,6 +789,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     accessDenied,
     bindSession,
     bindAgent,
+    openSession,
     initialInstruction,
     hasInitialInstruction: computed(() => olderCursor.value !== null || messages.value.some(row => row.message.role === "user")),
     deliver,

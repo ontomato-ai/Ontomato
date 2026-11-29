@@ -158,6 +158,7 @@ provide(shellContextKey, {
       :greeting="greeting"
       :description="description"
       :entry="entry"
+      :question-dock="display()?.questionDock.value"
       v-model:draft="draft"
       @expand="emit('expand')"
       @send="actions.send"

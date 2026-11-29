@@ -1,5 +1,9 @@
 <div id="app" class="agents-conversation">
-  <Projection slot="chat">
+  <span :ref="placePicker" hidden></span>
+  <Teleport :to="pickerPlacement ?? 'body'" :disabled="!pickerPlacement">
+    <Projection slot="agentPicker" />
+  </Teleport>
+  <Projection slot="chat" @error="reportConversationError">
     <template #message-actions="{ sessionId, runId }">
       <OperationButton v-if="diagnosisPath && sessionId && runId" operation="diagnoseTurn"
         icon="wrench" icon-only text hide-when-unavailable :notify-success="false"

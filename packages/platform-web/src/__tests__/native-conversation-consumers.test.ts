@@ -1,0 +1,478 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { flushPromises, mount } from "@vue/test-utils";
+import ElementPlus from "element-plus";
+import { afterEach, expect, it, vi } from "vitest";
+import { defineComponent, h, onBeforeUnmount, onMounted, type Component, type PropType } from "vue";
+import { createMemoryHistory, createRouter, RouterView, type LocationQueryRaw } from "vue-router";
+import { AGENT_DEFINITION, AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
+import type { AgentHostSession } from "@ontomato/contracts/agent-host";
+import type { AgentSessionHistoryValue } from "@ontomato/contracts/agent-session-read-values";
+import type { PanelHumanOperationPreparation } from "@ontomato/contracts/panel-agent";
+import { productPanelLiveReadsRequestSchema, productPanelReadBatchRequestSchema, productPanelReadRequestSchema } from "@ontomato/contracts/panel-host";
+import { productPanelResponseSchema, type ApplicationOpenResponse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
+import { pilotPageKey, platformPageAccessKey } from "@ontomato/platform-shell";
+import type { DisplayPageController, PageContext } from "@ontomato/agent-shell-ui";
+import { platformRoutes } from "@ontomato/platform-shell/routes";
+import { ontologyServiceAccessKey, openOntologyServiceAccess } from "../../../workbench-ui/src/app/ontology-service";
+import { BusinessWorkbench } from "@ontomato/workbench-ui/features/workbench";
+import { workbenchI18n } from "@ontomato/workbench-ui/i18n";
+import { installPlatform, nothingAt } from "../../../../apps/workbench/web/src/__tests__/panel-frame";
+import { resetApplicationCatalog } from "../catalog";
+import { workbenchPages } from "../workbench-routes";
+import NativeConversationPanel from "../pages/NativeConversationPanel.vue";
+
+const disposals = new Set<() => void>();
+const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+afterEach(() => {
+  for (const dispose of disposals) dispose();
+  disposals.clear();
+  resetApplicationCatalog();
+  localStorage.clear();
+  sessionStorage.clear();
+  vi.restoreAllMocks();
+  if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility);
+  else Reflect.deleteProperty(document, "visibilityState");
+  document.dispatchEvent(new Event("visibilitychange"));
+});
+
+const date = "2026-11-30T00:00:00.000Z";
+const agentId = randomUUID();
+const peerAgentId = randomUUID();
+const known = randomUUID();
+const unseen = randomUUID();
+const foreign = randomUUID();
+const denied = randomUUID();
+const broken = randomUUID();
+const created = randomUUID();
+
+function row(id: string, title: string, agent = agentId, applicationId = "agents"): AgentHostSession {
+  return { id, agentId: agent, applicationId, title, origin: "user", createdAt: date, updatedAt: date, latestRun: null };
+}
+
+const earlier = row(known, "Earlier chat");
+const unlisted = row(unseen, "Unlisted home chat", peerAgentId);
+const otherApp = row(foreign, "Private other app", peerAgentId, "other-app");
+const newSession = row(created, "");
+const agents = [
+  { id: agentId, name: "Council adviser", description: "", icon: null, enabled: true, applicationId: "agents", kind: "regular" },
+  { id: peerAgentId, name: "Budget analyst", description: "", icon: null, enabled: true, applicationId: "agents" },
+];
+const use: ApplicationPanelUse = {
+  id: "agents", pageKey: "agents", names: { en: "Agent platform" }, path: platformRoutes.chat.path,
+  panelId: "builtin-product-agents-conversation", pageComposer: "none",
+};
+
+function registeredContent() {
+  const directory = join(__dirname, "../../../workbench-ui/resources/builtin-panels/agents-conversation");
+  const read = (name: string) => readFileSync(join(directory, name), "utf8");
+  const metadata = { domainId: null, ownerId: null, editable: false, revision: 1, createdAt: date, updatedAt: date };
+  const panel = { ...JSON.parse(read("registration.json")).panels[0].input, ...JSON.parse(read("panel.json")), ...metadata,
+    id: use.panelId, visibility: "platform", content: { html: read("panel.html"), module: read("panel.mjs") } };
+  const projections = Object.fromEntries((JSON.parse(read("projections.json")) as { id: string; input: object }[])
+    .map(({ id, input }) => [id, { status: "ready", projection: { ...input, ...metadata, id } }]));
+  return productPanelResponseSchema.parse({ panel, projections });
+}
+
+function sse(setup: (emit: (frame: unknown) => void) => void) {
+  return new Response(new ReadableStream({ start(controller) {
+    setup(frame => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`)));
+  } }), { headers: { "content-type": "text/event-stream" } });
+}
+
+async function mountConsumer(query: LocationQueryRaw = {}) {
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  document.dispatchEvent(new Event("visibilitychange"));
+  const content = registeredContent();
+  const opened: ApplicationOpenResponse = { applicationId: "agents", use, content, frame: null, allowStandalone: false,
+    menu: { names: use.names, singleEntry: true, groups: [], panelUses: [use] } };
+  const router = createRouter({ history: createMemoryHistory(), routes: workbenchPages(BusinessWorkbench) });
+  router.beforeEach(to => { to.meta.openedPanelEntry = opened; });
+  await router.push({ path: use.path, query });
+  const chat = content.projections?.["builtin-product-agents-conversation-chat"];
+  if (chat?.status !== "ready") throw new Error("The real chat projection is unavailable");
+  const descriptors = Object.fromEntries(Object.entries(chat.projection.operations ?? {}).map(([name, binding]) => [name, {
+    kind: "action", effect: "write", batch: false, label: name, handlerRef: binding.operation.id,
+    target: { source: "input", input: binding.target && "input" in binding.target ? binding.target.input : "" },
+    inputSchema: { type: "object" }, resultSchema: { type: "object" },
+  }]));
+  const prepared = new Map<string, { descriptor: PanelHumanOperationPreparation; target: string; input: { message?: string; replyTo?: string; selectedOption?: number } }>();
+  const history = new Map<string, AgentSessionHistoryValue["messages"]>();
+  const questions = new Map<string, AgentSessionHistoryValue["pendingQuestions"]>();
+  const records = new Map([earlier, unlisted, otherApp, newSession].map(session => [session.id, session]));
+  const page = { rows: [earlier], refusal: false, wait: Promise.resolve(), ownerAdmits: false };
+  const historyRead = new Map<string, Promise<void>>();
+  const questionId = randomUUID();
+  const pageIntent = randomUUID();
+  const inspect = vi.fn(async () => ({ ok: true as const, intentId: pageIntent, outcome: { kind: "success", data: {} }, summary: "Inspected" }));
+  const cancel = vi.fn(async () => {});
+  const executeAction: NonNullable<DisplayPageController["executeAction"]> = async request => ({
+    ok: true, kind: "awaiting_confirmation", operation: request.operation, intentId: pageIntent, questionId, label: "Inspect report",
+    confirmation: { intentId: pageIntent, questionId, operationId: request.operation, label: "Inspect report",
+      isStillValid: () => ({ ok: true }), dispatch: inspect, cancel },
+  });
+  const taskFrames = new Map<string, () => void>();
+  const sent = installPlatform(async request => {
+    if (request.path === "/api/workbench-appearance") return Response.json({ brand: { name: "Agents" } });
+    if (request.path === "/api/assistant/agents") return Response.json({ agents });
+    if (request.path === "/api/assistant/sessions") return Response.json({ sessions: page.rows, nextCursor: null });
+    if (request.path === "/api/assistant/sessions/status") return Response.json({ sessions: [] });
+    if (request.path === "/api/assistant/sessions/run-events") return sse(emit => emit({ type: "ready", connectionId: randomUUID() }));
+    if (request.path.startsWith("/api/panel-operation-settings/")) return Response.json({
+      rootSession: { providerId: "workbench", sessionId: request.path.split("/").at(-1) }, confirmBeforeExecute: true,
+    });
+    if (request.path.endsWith("/feedback")) return Response.json({ feedback: [] });
+    if (request.path.endsWith("/dataset-source")) return Response.json({ retrievalId: randomUUID(), sourceArtifactId: randomUUID() });
+    if (request.path.endsWith("/analysis-scope")) return Response.json({ question: "Which orders closed?", assumptions: [], filters: [] });
+    if (request.path.endsWith("/content") && request.path.includes("/artifacts/")) return new Response("id,total\n1,70");
+    if (request.path.startsWith("/api/product-projections/")) {
+      const projection = content.projections?.[request.path.split("/").at(-1)!];
+      if (projection?.status === "ready") return Response.json({ projection: projection.projection });
+    }
+    if (request.path === "/api/product-panels/read") {
+      const payload = request.body as { dataName?: string; operations?: boolean; inputs?: { sessionTarget?: { primaryKey: string } } };
+      const ready = (value: unknown) => Response.json({ status: "ready", value });
+      const sessionId = payload.inputs?.sessionTarget?.primaryKey;
+      if (payload.operations) return ready(descriptors);
+      if (payload.dataName === "candidates" || payload.dataName === "rows") return ready(agents.map(agent => ({
+        className: AGENT_DEFINITION, primaryKey: agent.id, label: agent.name, fields: {},
+        outputs: { applicationId: agent.applicationId, ...(agent.kind ? { kind: agent.kind } : {}) },
+      })));
+      if (payload.dataName === "taskSnapshot") return ready({ sessionId, tasks: [], queuedRuns: [], preparationFailures: [] });
+      if (payload.dataName === "history" && sessionId) {
+        await historyRead.get(sessionId);
+        if (sessionId === denied) return Response.json({ status: "forbidden", reason: "Reader cannot open this conversation" });
+        if (sessionId === broken) return Response.json({ status: "error", message: "Owner history unavailable" });
+        const data = records.get(sessionId);
+        if (!data) return nothingAt(request);
+        const messages = history.get(sessionId) ?? (sessionId === unseen || sessionId === foreign
+          ? [{ id: randomUUID(), runId: null, messageSeq: 1, contextSeq: 1,
+              message: { role: "user" as const, content: data.title, timestamp: 1 } }] : []);
+        return ready({
+          session: { ...data, origin: "user" }, messages, runs: [], pendingQuestions: questions.get(sessionId) ?? [], latestRun: null,
+          page: { olderCursor: null, nextCursor: null, throughCursor: sessionId + ":" + messages.length, messageSeq: messages.length },
+        });
+      }
+    }
+    if (request.path === "/api/product-panels/live-reads") return sse(emit => {
+      productPanelLiveReadsRequestSchema.parse(request.body).reads.forEach((read, index) => {
+        const target = read.inputs?.sessionTarget as { primaryKey: string } | undefined;
+        if (read.dataName !== "taskSnapshot" || !target) return;
+        const value = { sessionId: target.primaryKey, tasks: [], queuedRuns: [], preparationFailures: [] };
+        taskFrames.set(target.primaryKey, () => emit({ kind: "value", index, response: { status: "ready", value } }));
+      });
+    });
+    if (request.path === "/api/panel-operations/intents") {
+      const payload = request.body as { operationId: string; call: { target: { primaryKey: string }; input: { message?: string } } };
+      const intentId = randomUUID();
+      const descriptor: PanelHumanOperationPreparation = { intentId, operationId: payload.operationId,
+        label: payload.operationId, confirmation: { kind: "none" } };
+      prepared.set(intentId, { descriptor, target: payload.call.target.primaryKey, input: payload.call.input });
+      return Response.json(descriptor);
+    }
+    if (request.path.endsWith("/dispatch")) {
+      const intentId = request.path.split("/").at(-2)!;
+      const requestInfo = prepared.get(intentId)!;
+      const { operationId } = requestInfo.descriptor;
+      if (operationId === "chat.createSession") {
+        page.rows = [...page.rows, newSession];
+        return Response.json({ kind: "dispatched", intentId, outcome: { kind: "success", data: { sessionId: created } } });
+      }
+      if (operationId === "chat.send") {
+        await page.wait;
+        if (page.refusal) return Response.json({ kind: "dispatched", intentId,
+          outcome: { kind: "refusal", code: "FORBIDDEN", message: "Workspace busy" } });
+        const messageId = randomUUID();
+        const runId = randomUUID();
+        const sessionId = requestInfo.target;
+        const message = requestInfo.input.message!;
+        const previous = history.get(sessionId) ?? [];
+        history.set(sessionId, [...previous, { id: messageId, runId, messageSeq: previous.length + 1, contextSeq: previous.length + 1,
+          message: { role: "user", content: message, timestamp: previous.length + 1 } }]);
+        if (page.ownerAdmits) {
+          const recent = { ...records.get(sessionId)!, title: message, updatedAt: "2026-11-30T00:01:00.000Z" };
+          records.set(sessionId, recent);
+          page.rows = [recent, ...page.rows.filter(row => row.id !== sessionId)];
+        }
+        return Response.json({ kind: "dispatched", intentId, outcome: { kind: "success", data: {
+          sessionId, delivery: { messageId, runId, delivery: "run", status: "completed" },
+        }, ...(page.ownerAdmits ? { affected: { objectTypes: [AGENT_SESSION], objects: [{ objectType: AGENT_SESSION, primaryKey: sessionId }] } } : {}) } });
+      }
+      if (operationId === "chat.answer") {
+        questions.delete(requestInfo.target);
+        return Response.json({ kind: "dispatched", intentId, outcome: { kind: "success", data: {
+          sessionId: requestInfo.target, delivery: { messageId: randomUUID(), runId: randomUUID(), delivery: "receipt", status: "completed" },
+        } } });
+      }
+    }
+    if (request.path.startsWith("/api/panel-operation-intents/"))
+      return Response.json(prepared.get(request.path.split("/").at(-1)!)?.descriptor);
+    return nothingAt(request);
+  }, router);
+
+  const paired = defineComponent({
+    props: { registerPageController: { type: Function as PropType<(controller: DisplayPageController) => () => void>, required: true } },
+    emits: { context: (_context: PageContext) => true },
+    setup(props, { emit }) {
+      let unregister: (() => void) | undefined;
+      onMounted(() => {
+        unregister = props.registerPageController({ applyState() {}, executeAction });
+        emit("context", { url: "/dashboards", label: "Sales report", selection: [{ kind: "chart", id: "sales", label: "Sales" }] });
+      });
+      onBeforeUnmount(() => unregister?.());
+      return () => h("div", "Mounted sales report");
+    },
+  });
+  const app = mount(defineComponent({ setup: () => () => h(RouterView, {}, {
+    default: ({ Component: view }: { Component: Component }) => view && h(view, { defaultLogo: "", defaultBrandName: "Agents" }),
+  }) }), { attachTo: document.body, global: { plugins: [router, workbenchI18n(), ElementPlus],
+    provide: { [platformPageAccessKey as symbol]: () => true, [ontologyServiceAccessKey as symbol]: openOntologyServiceAccess,
+      [pilotPageKey as symbol]: () => (address: string) => address === "/dashboards"
+        ? { id: "panel-application", instance: address, component: paired, props: {} } : null,
+    } } });
+  disposals.add(() => app.unmount());
+  const input = () => app.get<HTMLTextAreaElement>(".native-conversation-panel textarea");
+  const center = () => app.get(".native-conversation-panel");
+  const list = () => app.findAll(".session-list .session-title");
+  const dispatches = (op: string) => sent.filter(request => request.path.endsWith("/dispatch")
+    && prepared.get(request.path.split("/").at(-2)!)?.descriptor.operationId === op);
+  const reads = (name: string) => sent.flatMap(request => {
+    if (request.path === "/api/product-panels/read-batch") return productPanelReadBatchRequestSchema.parse(request.body).reads;
+    return request.path === "/api/product-panels/read" ? [productPanelReadRequestSchema.parse(request.body)] : [];
+  }).filter(request => "dataName" in request && request.dataName === name);
+  const type = async (text: string) => { await input().setValue(text); };
+  const submit = () => center().get(".composer-button:not(.stop)").trigger("click");
+  async function fullPage() {
+    const { page: open, ...query } = router.currentRoute.value.query;
+    if (open) {
+      await router.replace({ path: use.path, query });
+      await vi.waitFor(() => expect(app.find(".page-pane").exists()).toBe(false));
+    }
+    await router.push({ path: use.path, query: { ...query, page: "/dashboards" } });
+    await vi.waitFor(() => expect(app.get(".page-pane.full .pane-body").text()).toContain("Mounted sales report"));
+  }
+  return { app, router, sent, page, historyRead, dispatches, reads, list, center, input, type, submit,
+    fullPage, questions, questionId, pageIntent, inspect, cancel, actions: () => [...prepared.values()],
+    display: () => app.getComponent(NativeConversationPanel).props("display"),
+    async refreshTasks(sessionId: string) {
+      await vi.waitFor(() => expect(taskFrames.has(sessionId)).toBe(true));
+      taskFrames.get(sessionId)!();
+    },
+  };
+}
+
+it("uses the registered left picker and one selected conversation for the embedded entry", async () => {
+  const suite = await mountConsumer();
+  await vi.waitFor(() => expect(suite.input().element.disabled).toBe(false));
+  await vi.waitFor(() => expect(suite.list().map(entry => entry.text())).toEqual(["Earlier chat"]));
+  expect(suite.reads("candidates")).toHaveLength(1);
+  expect(suite.reads("rows")).toHaveLength(1);
+  const picker = await vi.waitFor(() => suite.app.get("[data-agent-picker-placement] .el-select__wrapper"));
+  expect(suite.sent.filter(request => request.path === "/api/assistant/agents")).toHaveLength(0);
+  expect(suite.sent.filter(request => request.path === "/api/assistant/sessions")).toHaveLength(1);
+  expect(suite.app.findAll(".native-conversation-panel")).toHaveLength(1);
+  await picker.trigger("click");
+  const peer = await vi.waitFor(() => {
+    const option = [...document.querySelectorAll<HTMLLIElement>(".el-select-dropdown__item")].find(row => row.textContent?.includes("Budget analyst"));
+    expect(option).toBeTruthy();
+    return option!;
+  });
+  peer.click();
+  await vi.waitFor(() => {
+    expect(suite.center().text()).toContain("Budget analyst");
+    expect(suite.sent.some(request => request.path === "/api/assistant/sessions"
+      && new URLSearchParams(request.search).get("agentId") === peerAgentId)).toBe(true);
+  });
+});
+
+it("keeps a refused first session and refreshes its admitted title even after selecting another row", async () => {
+  const suite = await mountConsumer();
+  await vi.waitFor(() => expect(suite.input().element.disabled).toBe(false));
+  await vi.waitFor(() => expect(suite.list().map(entry => entry.text())).toEqual(["Earlier chat"]));
+  const directoryReads = () => suite.sent.filter(request => request.path === "/api/assistant/sessions").length;
+  const before = directoryReads();
+  suite.page.refusal = true;
+  await suite.type("How many orders last month?");
+  await suite.submit();
+  await vi.waitFor(() => expect(suite.dispatches("chat.send")).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(suite.input().element.value).toBe("How many orders last month?");
+    expect(suite.list().map(entry => entry.text())).toEqual(["Earlier chat", "New chat"]);
+  });
+  expect(suite.center().text()).toContain("Workspace busy");
+  expect(directoryReads() - before).toBe(1);
+
+  suite.page.refusal = false;
+  suite.page.ownerAdmits = true;
+  let accept!: () => void;
+  suite.page.wait = new Promise<void>(resolve => { accept = resolve; });
+  await suite.submit();
+  await vi.waitFor(() => expect(suite.dispatches("chat.send")).toHaveLength(2));
+  await suite.app.get(".session-open").trigger("click");
+  accept();
+
+  await vi.waitFor(() => expect(suite.list().map(entry => entry.text())).toEqual(["How many orders last month?", "Earlier chat"]));
+  expect(suite.app.get(".session-item.active .session-title").text()).toBe("Earlier chat");
+  expect(suite.app.findAll(".session-item .running")).toHaveLength(0);
+  expect(suite.dispatches("chat.createSession")).toHaveLength(1);
+});
+
+it("lists a created first session after its late admission without changing the reader's selection", async () => {
+  const suite = await mountConsumer();
+  await vi.waitFor(() => expect(suite.input().element.disabled).toBe(false));
+  suite.page.ownerAdmits = true;
+  let accept!: () => void;
+  suite.page.wait = new Promise<void>(resolve => { accept = resolve; });
+  await suite.type("First message completes in the background");
+  await suite.submit();
+  await vi.waitFor(() => expect(suite.dispatches("chat.send")).toHaveLength(1));
+  await suite.app.get(".session-open").trigger("click");
+  accept();
+  await vi.waitFor(() => expect(suite.list().map(entry => entry.text())).toEqual([
+    "First message completes in the background", "Earlier chat",
+  ]));
+  expect(suite.app.get(".session-item.active .session-title").text()).toBe("Earlier chat");
+  expect(suite.app.findAll(".session-item .running")).toHaveLength(0);
+  expect(suite.dispatches("chat.createSession")).toHaveLength(1);
+});
+
+it("shares the carried page between full and central sends in the same selected session", async () => {
+  const suite = await mountConsumer();
+  await vi.waitFor(() => expect(suite.input().element.disabled).toBe(false));
+  await vi.waitFor(() => expect(suite.list().map(entry => entry.text())).toEqual(["Earlier chat"]));
+  await suite.app.get(".session-open").trigger("click");
+  await vi.waitFor(() => expect(suite.reads("history")).toHaveLength(1));
+  await suite.fullPage();
+  await suite.app.get(".pane-dock textarea").setValue("Look at the report");
+  await suite.app.get(".pane-dock .composer-button:not(.stop)").trigger("click");
+  await vi.waitFor(() => expect(suite.actions().filter(action => action.descriptor.operationId === "chat.send")).toMatchObject([
+    { target: known, input: { message: "Look at the report\n\nCurrent page: Sales report (/dashboards)；Selected: Sales" } },
+  ]));
+  await vi.waitFor(() => expect(suite.app.get(".page-pane").classes()).toContain("side"));
+  await suite.type("Check this selection too");
+  await suite.submit();
+  await vi.waitFor(() => expect(suite.actions().filter(action => action.descriptor.operationId === "chat.send")).toHaveLength(2));
+  expect(suite.actions().at(-1)).toMatchObject({ target: known, input: { message: "Check this selection too\n\nSelected: Sales" } });
+  await suite.fullPage();
+  await suite.app.get(".pane-dock textarea").setValue("Keep the same selection");
+  await suite.app.get(".pane-dock .composer-button:not(.stop)").trigger("click");
+  await vi.waitFor(() => expect(suite.actions().filter(action => action.descriptor.operationId === "chat.send")).toHaveLength(3));
+  expect(suite.actions().at(-1)).toMatchObject({ target: known, input: { message: "Keep the same selection\n\nSelected: Sales" } });
+  expect(suite.dispatches("chat.createSession")).toEqual([]);
+});
+
+it.each(["Inspect", "Decline"] as const)("answers a live prepared page action from the full page (%s)", async choice => {
+  const suite = await mountConsumer();
+  await vi.waitFor(() => expect(suite.input().element.disabled).toBe(false));
+  await vi.waitFor(() => expect(suite.list().map(entry => entry.text())).toEqual(["Earlier chat"]));
+  await suite.app.get(".session-open").trigger("click");
+  await vi.waitFor(() => expect(suite.reads("history")).toHaveLength(1));
+  await suite.fullPage();
+  const runId = randomUUID();
+  await suite.refreshTasks(known);
+  await flushPromises();
+  await expect(suite.display().present({ type: "presentation", sessionId: known, runId, toolCallId: "inspect-tool",
+    target: { kind: "page_action", operation: "report.inspect" } })).resolves.toMatchObject({ status: "awaiting_confirmation", questionId: suite.questionId });
+  suite.questions.set(known, [{ requestId: suite.questionId, source: { session: { providerId: "workbench", sessionId: known }, runId },
+    message: "Inspect this report?", defaultAssumption: "Decline", options: [{ label: "Decline", isDefault: true }, { label: "Inspect" }] }]);
+  await suite.refreshTasks(known);
+  const dock = suite.app.get(".pane-dock");
+  await vi.waitFor(() => expect(dock.find(".questions-toggle").exists()).toBe(true));
+  if (!dock.find(".questions-body").exists()) await dock.get(".questions-toggle").trigger("click");
+  await dock.findAll(".question-option").find(option => option.text().includes(choice))!.trigger("click");
+  await dock.get(".questions-body").trigger("submit");
+  const expected = choice === "Inspect" ? { message: `Inspect [intent=${suite.pageIntent}: executed - Inspected]`, selectedOption: 1 }
+    : { message: "Decline", selectedOption: 0 };
+  await vi.waitFor(() => expect(suite.actions().filter(action => action.descriptor.operationId === "chat.answer")).toMatchObject([
+    { target: known, input: { replyTo: suite.questionId, ...expected } },
+  ]));
+  expect(suite.inspect).toHaveBeenCalledTimes(choice === "Inspect" ? 1 : 0);
+  expect(suite.cancel).toHaveBeenCalledTimes(choice === "Decline" ? 1 : 0);
+  if (choice === "Decline") expect(suite.cancel).toHaveBeenCalledWith(expect.objectContaining({ code: "USER_CANCELLED" }));
+  await vi.waitFor(() => expect(dock.find(".questions-toggle").exists()).toBe(false));
+  expect(suite.dispatches("chat.send")).toEqual([]);
+});
+
+it("returns a refused continuation to the report action and keeps the source visible until retry", async () => {
+  const suite = await mountConsumer();
+  await vi.waitFor(() => expect(suite.input().element.disabled).toBe(false));
+  await vi.waitFor(() => expect(suite.list().map(entry => entry.text())).toEqual(["Earlier chat"]));
+  await suite.app.get(".session-open").trigger("click");
+  await vi.waitFor(() => expect(suite.reads("history")).toHaveLength(1));
+  const path = "outputs/sales.csv";
+  await suite.display().openArtifact({ key: "sales-file", title: "Sales", artifact: {
+    id: randomUUID(), runId: randomUUID(), sessionId: known, toolCallId: null,
+    path, sha256: "f".repeat(64), size: 13, mediaType: "text/csv", seq: 1, createdAt: date,
+  } });
+  const adjust = await vi.waitFor(() => suite.app.get('button[aria-label="Adjust scope"]'));
+  await adjust.trigger("click");
+  const dialog = () => document.querySelector<HTMLElement>(".analysis-scope-dialog")!;
+  const textarea = await vi.waitFor(() => {
+    const input = dialog()?.querySelector<HTMLTextAreaElement>("textarea");
+    expect(input).toBeTruthy();
+    return input!;
+  });
+  textarea.value = "Use last quarter";
+  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  await flushPromises();
+  const confirm = () => [...dialog().querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.trim() === "Run new query")!;
+  suite.page.refusal = true;
+  confirm().click();
+  await vi.waitFor(() => expect(suite.dispatches("chat.send")).toHaveLength(1));
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain("Workspace busy"));
+  expect(suite.display().target.value).toMatchObject({ kind: "artifact", open: { key: "sales-file" } });
+  suite.page.refusal = false;
+  confirm().click();
+  await vi.waitFor(() => expect(suite.dispatches("chat.send")).toHaveLength(2));
+  for (const action of suite.actions().filter(entry => entry.descriptor.operationId === "chat.send")) {
+    expect(action.target).toBe(known);
+    expect(action.input.message).toContain(`For the data file "Sales" (${path}), change the query scope: Use last quarter`);
+  }
+  expect(suite.dispatches("chat.createSession")).toEqual([]);
+});
+
+it("opens a session-only bookmark outside the loaded list through one authorized history tail", async () => {
+  const suite = await mountConsumer({ sessionId: unseen });
+  await vi.waitFor(() => expect(suite.center().text()).toContain("Unlisted home chat"));
+  await vi.waitFor(() => expect(suite.app.get("[data-agent-picker-placement]").text()).toContain("Budget analyst"));
+  expect(suite.reads("history")).toHaveLength(1);
+  expect(suite.dispatches("chat.send")).toEqual([]);
+});
+
+it("keeps a selected conversation while a bookmark is pending and ignores its stale receipt", async () => {
+  const suite = await mountConsumer();
+  await vi.waitFor(() => expect(suite.input().element.disabled).toBe(false));
+  await vi.waitFor(() => expect(suite.list().map(entry => entry.text())).toEqual(["Earlier chat"]));
+  await suite.app.get(".session-open").trigger("click");
+  await vi.waitFor(() => expect(suite.reads("history")).toHaveLength(1));
+  expect(suite.app.get(".session-item.active .session-title").text()).toBe("Earlier chat");
+  let release!: () => void;
+  suite.historyRead.set(unseen, new Promise<void>(resolve => { release = resolve; }));
+  await suite.router.push({ path: use.path, query: { sessionId: unseen } });
+  await vi.waitFor(() => expect(suite.reads("history")).toHaveLength(2));
+  expect(suite.app.get(".session-item.active .session-title").text()).toBe("Earlier chat");
+  expect(suite.center().text()).not.toContain("Unlisted home chat");
+  await suite.router.push({ path: use.path, query: { sessionId: denied } });
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Reader cannot open this conversation"));
+  release();
+  await flushPromises();
+  expect(suite.app.get(".session-item.active .session-title").text()).toBe("Earlier chat");
+  expect(suite.center().text()).not.toContain("Unlisted home chat");
+  expect(suite.reads("history")).toHaveLength(3);
+  expect(suite.dispatches("chat.send")).toEqual([]);
+});
+
+it.each([
+  { id: foreign, unseenTitle: "Private other app", message: /another application/i },
+  { id: denied, unseenTitle: null, message: /Reader cannot open this conversation/ },
+  { id: broken, unseenTitle: null, message: /Owner history unavailable/ },
+])("does not bind or show an unadmitted session-only bookmark ($id)", async ({ id, unseenTitle, message }) => {
+  const suite = await mountConsumer({ sessionId: id });
+  await vi.waitFor(() => expect(document.body.textContent).toMatch(message));
+  if (unseenTitle) expect(suite.center().text()).not.toContain(unseenTitle);
+  await flushPromises();
+  expect(suite.reads("history")).toHaveLength(1);
+  expect(suite.reads("taskSnapshot")).toEqual([]);
+  expect(suite.dispatches("chat.send")).toEqual([]);
+});
