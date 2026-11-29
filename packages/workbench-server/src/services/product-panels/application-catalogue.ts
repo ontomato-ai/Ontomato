@@ -10,7 +10,7 @@ import type { AssistantAgentList } from "@ontomato/contracts/assistant-chat";
 import type { PanelFormOption } from "@ontomato/contracts/form-fields";
 import { panelFormDescriptionSchema, panelReadParameterSchemas, panelRecordFieldText, type PanelFormDescription, type PanelFormField, type PanelRecord, type PanelRecordQuery } from "@ontomato/contracts/panel-projection";
 import { AGENT_DEFINITION, APPLICATION, APPLICATION_PANEL_USE, PRODUCT_PANEL } from "@ontomato/contracts/platform-object-types";
-import { allowsStandalone, applicationCatalogSchema, applicationRootPath, isPanelApplication, isPlatformCatalogApplication } from "@ontomato/contracts/platform-identity";
+import { applicationCatalogSchema, applicationRootPath, isPanelApplication, isPlatformCatalogApplication } from "@ontomato/contracts/platform-identity";
 import { localizedApplicationText } from "@ontomato/contracts/application-metadata";
 import { applicationPanelUseSchema, isApplicationPanelUse, registerApplicationPanelUsesRequestSchema, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
 import { applicationCatalogueSortSchema } from "@ontomato/contracts/product-catalog-query";
@@ -80,7 +80,7 @@ type ApplicationCatalogueDetail = z.infer<typeof applicationCatalogueRecordSchem
 export function applicationStandaloneLink(
   row: Pick<ApplicationCatalogueDetail, "id" | "entry" | "allowStandalone">,
 ): string | undefined {
-  if (!allowsStandalone(row)) return undefined;
+  if (!row.allowStandalone) return undefined;
   const { path, home } = row.entry;
   if (path.startsWith("/__external/")) return undefined;
   const landing = path.startsWith("/apps/") ? applicationRootPath(row.id) : (home ?? path);
@@ -120,7 +120,6 @@ export function toApplicationPanelRecord(
   const names = { kind: "localized", values: row.names } as const;
   const descriptions = { kind: "localized", values: row.descriptions } as const;
   const subtitle = panelRecordFieldText(descriptions, language, "en");
-  const allowStandalone = allowsStandalone(row);
   const fields: PanelRecord["fields"] = {
     id: row.id,
     names,
@@ -129,7 +128,7 @@ export function toApplicationPanelRecord(
     entryCount: row.entryCount,
     canMaintain: row.canMaintain,
     canEditEntries: row.canEditEntries,
-    allowStandalone,
+    allowStandalone: row.allowStandalone,
     sourceKind: row.source,
     source: word(row.source),
     maintenance: word(row.canMaintain ? "maintainable" : "readOnly"),
@@ -186,7 +185,7 @@ export function toApplicationPanelRecord(
       names: row.names,
       descriptions: row.descriptions,
       icon: row.icon,
-      ...(row.allowStandalone !== undefined && { allowStandalone: row.allowStandalone }),
+      allowStandalone: row.allowStandalone,
       entry: row.entry,
       panelUses: row.panelUses,
       groups: row.groups,

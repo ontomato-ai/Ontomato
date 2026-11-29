@@ -116,6 +116,7 @@ const applicationSummary = {
   canMaintain: false,
   canEditEntries: false,
   entryCount: 3,
+  allowStandalone: true,
 };
 
 it("maps a Java catalogue row to typed fields with localized display values and stable capability facts", () => {
@@ -338,6 +339,7 @@ it("builds local referenceGraph payload for an application with its entry panels
     canMaintain: true,
     canEditEntries: true,
     entryCount: 1,
+    allowStandalone: true,
     entry: { path: "/applications/app-graph-demo" },
     framePanelId: "panel-frame",
     panelUses: [{
