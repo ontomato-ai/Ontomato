@@ -113,18 +113,13 @@ await mountPanel({
       { immediate: true },
     );
 
-    // Restore the chat target and the rail selection from the session deep link.
+    // Restore the selected session from the session deep link.
     watch(
       () => values.value.session,
       (sessionId) => {
-        const target = sessionId ? { className: AGENT_SESSION_TYPE, primaryKey: sessionId } : null;
-        const patch = {};
-        for (const field of ["sessionTarget", "selectedSession"]) {
-          if ((values.value[field]?.primaryKey ?? null) !== (target?.primaryKey ?? null)) {
-            patch[field] = target;
-          }
+        if ((values.value.selectedSession?.primaryKey ?? null) !== sessionId) {
+          instance.state.set("selectedSession", sessionId ? { className: AGENT_SESSION_TYPE, primaryKey: sessionId } : null);
         }
-        instance.state.setState(patch);
       },
       { immediate: true },
     );
@@ -317,7 +312,7 @@ await mountPanel({
 
     function startNewConversation(appRef) {
       const targetAppId = appRef?.primaryKey || currentAppId.value;
-      const patch = { session: null, sessionTarget: null, selectedSession: null };
+      const patch = { session: null, selectedSession: null };
       if (appRef && appRef.primaryKey) {
         patch.app = { className: APPLICATION_TYPE, primaryKey: appRef.primaryKey };
       }
@@ -330,11 +325,9 @@ await mountPanel({
 
     function onChooseSession(appRef, sessionRef) {
       if (!sessionRef || !sessionRef.primaryKey) return;
-      const target = { className: AGENT_SESSION_TYPE, primaryKey: sessionRef.primaryKey };
       const patch = {
         session: sessionRef.primaryKey,
-        sessionTarget: target,
-        selectedSession: target,
+        selectedSession: { className: AGENT_SESSION_TYPE, primaryKey: sessionRef.primaryKey },
       };
       if (appRef && appRef.primaryKey && currentAppId.value !== appRef.primaryKey) {
         patch.app = { className: APPLICATION_TYPE, primaryKey: appRef.primaryKey };

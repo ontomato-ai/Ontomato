@@ -14,9 +14,6 @@
       "agentTarget": {
         "type": { "kind": "object", "objectType": "platform:AgentDefinition" }
       },
-      "sessionTarget": {
-        "type": { "kind": "object", "objectType": "platform:AgentSession" }
-      },
       "selectedSession": {
         "type": { "kind": "object", "objectType": "platform:AgentSession" },
         "default": null
@@ -169,12 +166,12 @@
         "target": { "projectionId": "builtin-product-app-builder-chat" },
         "inputs": {
           "agentTarget": { "state": "agentTarget" },
-          "sessionTarget": { "state": "sessionTarget" },
+          "sessionTarget": { "state": "selectedSession" },
           "sessionId": { "state": "session" }
         },
         "outputs": {
           "agentTarget": { "state": "agentTarget" },
-          "sessionTarget": { "state": "sessionTarget" },
+          "sessionTarget": { "state": "selectedSession" },
           "sessionId": { "state": "session" }
         }
       },
