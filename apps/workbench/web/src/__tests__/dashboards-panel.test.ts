@@ -834,8 +834,9 @@ describe("builtin-product-dashboards panel", () => {
     // Clicking Parameters on the chart card opens ObjectForm with the card name in the dialog title.
     chartCardEl.querySelector<HTMLButtonElement>('[data-action="card-parameters"]')!.click();
     await vi.waitFor(() => {
-      expect(document.body.textContent).toContain("Revenue by Region · Query parameters");
-      expect(document.body.textContent).toContain("Fiscal year");
+      const dialog = document.querySelector(".el-dialog");
+      expect(dialog?.querySelector(".el-dialog__title")?.textContent).toContain("Revenue by Region");
+      expect(dialog?.textContent).toContain("Fiscal year");
     });
 
     // Opening Metric Source from the metric card's overflow menu shows the card name in the title and a Close button.

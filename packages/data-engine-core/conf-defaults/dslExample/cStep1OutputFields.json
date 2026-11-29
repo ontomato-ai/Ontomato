@@ -1,6 +1,0 @@
-[
-  {
-    "expr": "(temp01.lower_bound / temp01.upper_bound) * 100",
-    "as": "bound_percent"
-  }
-]

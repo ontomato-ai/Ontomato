@@ -13,7 +13,6 @@ import io.ontomato.dataengine.bean.metricView.MetricView;
 import io.ontomato.dataengine.bean.metricView.MetricViewBinding;
 import io.ontomato.dataengine.dao.KnowledgeDao;
 import io.ontomato.dataengine.util.DBSchemaUtil;
-import io.ontomato.dataengine.util.DslRuleUtil;
 import java.security.MessageDigest;
 import java.util.*;
 import org.springframework.http.HttpStatus;
@@ -144,29 +143,6 @@ public class OntologyQueryService {
             .toList(),
         "relationships",
         rels);
-  }
-
-  public Object reference(List<String> names, QueryAccessService.Access access) {
-    if (names == null || names.isEmpty())
-      throw new IllegalArgumentException("classNames are required");
-    List<String> normalized = names.stream().map(n -> checkedClass(n, access)).toList();
-    JSONObject query = new JSONObject();
-    query.put("classes", normalized);
-    for (String key :
-        List.of(
-            "DSL_relationship",
-            "DSL_C_Step_group_by",
-            "DSL_C_Step_function",
-            "DSL_C_Step_four_basic_math",
-            "DSL_C_Step_sort")) query.put(key, true);
-    query.put("C_Step", "on demand");
-    return Map.of(
-        "classNames",
-        normalized,
-        "syntaxMarkdown",
-        DslRuleUtil.generateDslRule(query, rule(access)),
-        "exampleMarkdown",
-        DslRuleUtil.generateDslExample(query, rule(access)));
   }
 
   private void checkGraph(Object value, QueryAccessService.Access access, Set<String> temporary) {
