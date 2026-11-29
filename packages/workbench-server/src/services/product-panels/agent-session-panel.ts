@@ -19,6 +19,7 @@ import {
   admitAgentSessionReply,
   openAgentSessionReply,
   readAgentSessionHistory,
+  readAgentSessionRunArtifacts,
 } from "../assistant/session-panel-reads";
 import {
   admitAgentSessionTaskSnapshot,
@@ -402,6 +403,10 @@ export const agentSessionServerOperations: readonly PanelWriteServerOperation[] 
 ];
 
 export const agentSessionDataReadRegistrations: RegisteredDataReadRegistration[] = [
+  localReadRegistration(AGENT_SESSION, "runArtifacts", {
+    read: (owner, _ranges, _facts, _credentials, sessionId, params) =>
+      readAgentSessionRunArtifacts(owner, sessionId!, runtimeIdSchema.parse(params.runId)),
+  }),
   localReadRegistration(AGENT_SESSION, "history", {
     read: (owner, _ranges, _facts, _credentials, primaryKey, params) =>
       readAgentSessionHistory(owner, primaryKey!, params),
