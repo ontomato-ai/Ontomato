@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /** The shared resource owns the grammar and budgets; this class only applies them. */
 public final class ServiceLogFormat {
@@ -15,6 +16,8 @@ public final class ServiceLogFormat {
   public static final JSONObject DEFAULTS = DEFINITION.getJSONObject("defaults");
   private static final JSONObject LIMITS = DEFINITION.getJSONObject("limits");
   private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
+  private static final Pattern LINE_PREFIX = Pattern.compile("^(\\S+) (\\S+) ");
+  private static final Pattern LINE_TOKEN = Pattern.compile("\\G([A-Za-z]+)=(\"(?:\\\\.|[^\"\\\\])*\"|[^ ]+)(?: |$)");
   private ServiceLogFormat() {}
   private static JSONObject load() {
     try (InputStream in = ServiceLogFormat.class.getResourceAsStream("/service-logging-format.json")) {
@@ -96,5 +99,26 @@ public final class ServiceLogFormat {
         : fields("tokenFields").contains(key) || fields("integerFields").contains(key) ? value : quote(String.valueOf(value))));
     }
     return String.join(DEFINITION.getString("separator"), parts);
+  }
+  /** Restore one line written by {@link #line(Map)}; the shared definition owns fields, tokens and integer values. */
+  public static Map<String, Object> parseLine(String line) {
+    var prefix = LINE_PREFIX.matcher(line);
+    if (!prefix.lookingAt() || !fields("levels").contains(prefix.group(2))) return null;
+    Map<String, Object> values = new LinkedHashMap<>();
+    values.put("time", prefix.group(1)); values.put("level", prefix.group(2));
+    var tokens = LINE_TOKEN.matcher(line).region(prefix.end(), line.length());
+    int end = prefix.end();
+    try {
+      while (tokens.find()) {
+        String key = tokens.group(1), value = tokens.group(2);
+        values.put(key, value.equals(DEFINITION.getString("missingValue")) ? null
+          : value.startsWith("\"") ? JSON.parse(value)
+          : fields("integerFields").contains(key) ? Long.parseLong(value) : value);
+        end = tokens.end();
+      }
+    } catch (RuntimeException invalid) { return null; }
+    if (end != line.length() || !fields("services").contains(String.valueOf(values.get("service")))
+        || !fields("kinds").contains(String.valueOf(values.get("kind"))) || !(values.get("message") instanceof String)) return null;
+    return values;
   }
 }
