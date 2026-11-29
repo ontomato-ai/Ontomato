@@ -486,7 +486,7 @@ function registeredProcess(
     } else {
       group.steps.push({
         kind: "tool", key: `${entry.messageId}:${entry.contentIndex}`, status: "streaming",
-        toolName: "", skill: null, activity: "other", text: "", output: "",
+        toolName: "", skill: null, activity: "other", text: "", input: "{}", output: "",
       });
     }
   }
