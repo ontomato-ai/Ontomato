@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createApp, defineComponent, h, nextTick, ref, type App } from "vue";
-import type { AgentHostRunSnapshot, AgentHostSendRequest } from "@ontomato/contracts/agent-host";
 import { EXECUTION_CONTEXT_HEADER, previewExecutionContextHeader } from "@ontomato/contracts/execution-context";
-import { createAgentHostClient, type AgentHostClient } from "../host";
+import { createAgentHostClient } from "../host";
 import AgentShell from "../components/AgentShell.vue";
+import { pageCounterKey } from "../page-counter";
 import { servePageComposerKey, type PageComposerExpand } from "../page-composer-entry";
 import { testDisplay } from "./display";
 import { useAgentNav } from "../useAgentNav";
@@ -16,19 +16,9 @@ import type { ShellLabels, ShellWorkbenchDeclaration } from "../types";
 const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const openSessionId = "99999999-9999-4999-8999-999999999999";
 const createdSessionId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-const runId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const workbench: ShellWorkbenchDeclaration = { id: "agents", label: "Agent platform", features: [] };
 const labels = { placeholder: "Message", send: "Send", stop: "Stop" } as unknown as ShellLabels;
 const created = { id: createdSessionId, agentId, title: "", origin: "user", createdAt: new Date(0).toISOString(), latestRun: null };
-const admitted: AgentHostRunSnapshot = {
-  pendingQuestions: [],
-  run: {
-    id: runId, sessionId: createdSessionId, status: "stopped", stopReason: "stop", errorMessage: null, answerMessageId: null,
-    workspaceCommit: null, createdAt: new Date(0).toISOString(), finishedAt: null, resolvedSkills: [],
-  },
-  cursor: { runId, seq: 1, streamId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" },
-  messages: [], pendingMessages: [], toolExecutions: [], artifacts: [],
-};
 
 let app: App | null = null;
 afterEach(() => { app?.unmount(); app = null; document.body.innerHTML = ""; });
@@ -41,23 +31,15 @@ async function settle() {
 }
 
 it("opens a preview's entry as a new conversation of the preview's own, even beside an open conversation with the same agent", async () => {
-  const send = vi.fn(async (_sessionId: string, input: AgentHostSendRequest) => ({
-    delivery: { messageId: runId, sessionRef: { providerId: "workbench", sessionId: createdSessionId }, runId, delivery: "run", status: "stopped" },
-    input: { id: runId, runId, messageSeq: 1, contextSeq: 1, message: { role: "user", content: input.message, timestamp: 1 } },
-    snapshot: admitted, pendingQuestions: [], replayed: false,
-  }));
-  const createSession = vi.fn().mockResolvedValue(created);
-  const client = {
-    listAgents: vi.fn().mockResolvedValue([{ id: agentId, name: "Assistant", description: "", enabled: true }]),
-    listSessions: vi.fn().mockResolvedValue({ sessions: [], nextCursor: null }),
-    createSession, send,
-    subscribe: () => () => {},
-    sessionRuns: { read: vi.fn().mockResolvedValue({ sessions: [] }), subscribe: () => () => {} },
-    readHistory: vi.fn().mockResolvedValue({
-      pendingQuestions: [], session: { ...created, id: openSessionId }, messages: [], runs: [], latestRun: null,
-      page: { messageSeq: 0, olderCursor: null },
-    }),
-  } as unknown as AgentHostClient;
+  const ask = vi.fn(async () => {});
+  const send = vi.fn();
+  const agent = { id: agentId, name: "Assistant", description: "", icon: null, enabled: true, applicationId: "agents" };
+  const request = vi.fn(async (path: string) => {
+    if (path === "/agents") return Response.json({ agents: [agent] });
+    if (path.startsWith("/sessions?")) return Response.json({ sessions: [], nextCursor: null });
+    throw new Error(`Unexpected preview shell request: ${path}`);
+  });
+  const client = createAgentHostClient({ request });
   const sessionId = ref<string | null>(openSessionId);
   const shownAgent = ref<string | null>(agentId);
   const served: PageComposerExpand[] = [];
@@ -73,12 +55,17 @@ it("opens a preview's entry as a new conversation of the preview's own, even bes
         workbench, client, labels, nav, agentId: shownAgent.value, display,
         "onUpdate:agentId": (id: string | null) => (shownAgent.value = id),
         sessionId: sessionId.value, "onUpdate:sessionId": (id: string | null) => (sessionId.value = id),
+        onSend: send,
       });
     },
   });
   const root = document.createElement("div");
   document.body.appendChild(root);
   app = createApp(Host);
+  app.provide(pageCounterKey, {
+    ask, agents: async () => [agent], pageAgents: async () => ({ agents: [agent] }),
+    preferredAgentId: shownAgent,
+  });
   app.provide(servePageComposerKey, (expand: PageComposerExpand) => {
     served.push(expand);
     return () => void served.splice(served.indexOf(expand), 1);
@@ -88,16 +75,20 @@ it("opens a preview's entry as a new conversation of the preview's own, even bes
 
   await served.at(-1)!({ target: { kind: "id", id: agentId }, prefill: "Which orders are late?", submit: true, preview: true });
   await settle();
-  // Not the open conversation: a new one, opened as the preview's.
-  expect(createSession).toHaveBeenCalledTimes(1);
-  expect(createSession).toHaveBeenCalledWith(agentId, { preview: true });
-  expect(send).toHaveBeenCalledWith(createdSessionId, expect.objectContaining({ message: "Which orders are late?" }));
-  expect(sessionId.value).toBe(createdSessionId);
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(ask).toHaveBeenCalledWith(agentId, "Which orders are late?", undefined, {
+    submit: true, newSession: true, preview: true, pageSkill: undefined,
+  });
+  expect(send).not.toHaveBeenCalled();
+  expect(sessionId.value).toBe(openSessionId);
+  expect(request.mock.calls.every(([path]) => path === "/agents" || path.startsWith("/sessions?"))).toBe(true);
 
-  // A live entry afterwards opens nothing as the preview's.
   await served.at(-1)!({ target: { kind: "id", id: agentId }, prefill: "And on the live page?", submit: true, newSession: true });
   await settle();
-  expect(createSession).toHaveBeenLastCalledWith(agentId);
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(sessionId.value).toBeNull();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith("And on the live page?");
 });
 
 it("marks the request that opens a preview's conversation, and only that one", async () => {

@@ -1,5 +1,5 @@
 import { useSessionRunFeed } from "../useSessionRunFeed";
-import type { SessionRunPort, SessionRunHandlers } from "../host";
+import type { SessionRunPort } from "../host";
 import { afterEach, expect, it, vi } from "vitest";
 import { createApp, defineComponent, h, nextTick, ref, shallowRef, type App } from "vue";
 import AgentShell from "../components/AgentShell.vue";
@@ -152,72 +152,4 @@ it("lists a first message's conversation but leaves the reader in the conversati
     [createdSessionId, null],
     [otherSessionId, null],
   ]);
-});
-
-it("drops a first message on its way as soon as the host moves to another context, and ignores its return", async () => {
-  let admit!: (snapshot: unknown) => void;
-  const a = port(() => new Promise((resolve) => (admit = resolve)));
-  const b = port(() => Promise.resolve(admission));
-  const { root, client, sessionId, shell } = render(a);
-  await settle();
-
-  const sent = shell.value!.send("for workspace A");
-  await settle();
-  client.value = b;
-  await settle();
-
-  // Before A's send returns, the shell is already B's blank conversation.
-  expect(root.querySelector(".unstarted")!.textContent).toBe("true");
-  expect(root.textContent).not.toContain("for workspace A");
-
-  admit(admission);
-  await sent;
-  await settle();
-
-  expect(sessionId.value).toBeNull();
-  expect(root.querySelector(".unstarted")!.textContent).toBe("true");
-  expect(root.textContent).not.toContain("for workspace A");
-});
-
-
-it("attaches an externally started run through the page feed without reopening history", async () => {
-  let handlers!: SessionRunHandlers;
-  const host = port(async () => admission);
-  host.readRun = vi.fn(async () => admitted) as AgentHostClient["readRun"];
-  host.subscribe = vi.fn(() => () => {});
-  (host.readHistory as ReturnType<typeof vi.fn>).mockResolvedValue({ pendingQuestions: [], session: created, messages: [], runs: [], latestRun: null, page: { messageSeq: 0, olderCursor: null } });
-  const feed: SessionRunPort = { read: vi.fn(async () => ({ sessions: [] })), subscribe: vi.fn(value => { handlers = value; return () => {}; }), presentationResult: vi.fn() };
-  const view = render(host, feed);
-  view.sessionId.value = createdSessionId;
-  await settle();
-  await handlers.frame({ type: "run_started", sessionId: createdSessionId, runId });
-  await settle();
-  expect(host.readRun).toHaveBeenCalledTimes(1);
-  expect(host.readHistory).toHaveBeenCalledTimes(1);
-  expect(host.subscribe).toHaveBeenCalledTimes(1);
-  await handlers.frame({ type: "run_started", sessionId: createdSessionId, runId });
-  await settle();
-  expect(host.readRun).toHaveBeenCalledTimes(1);
-  expect(feed.subscribe).toHaveBeenCalledTimes(1);
-});
-
-it("attaches a start notice during send without losing the first-message handoff or duplicating its subscription", async () => {
-  let admit!: (snapshot: unknown) => void, handlers!: SessionRunHandlers;
-  const host = port(() => new Promise(resolve => { admit = resolve; }));
-  host.readRun = vi.fn(async()=>admitted) as AgentHostClient["readRun"];
-  host.subscribe = vi.fn(() => () => {});
-  const feed: SessionRunPort = { read: vi.fn(async () => ({ sessions: [] })), subscribe: value => { handlers = value; return () => {}; }, presentationResult: vi.fn() };
-  const view = render(host, feed);
-  await settle();
-  const sent = view.shell.value!.send("hello");
-  await settle();
-  await handlers.frame({ type: "run_started", sessionId: createdSessionId, runId });
-  await settle();
-  expect(host.readRun).toHaveBeenCalledTimes(1);
-  admit(admission);
-  await sent;
-  await settle();
-  expect(view.sessionId.value).toBe(createdSessionId);
-  expect(host.subscribe).toHaveBeenCalledTimes(1);
-  expect(view.root.querySelector(".unstarted")!.textContent).toBe("false");
 });

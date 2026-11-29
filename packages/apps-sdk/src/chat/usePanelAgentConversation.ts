@@ -139,6 +139,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
   let current: Selection | null = null;
   let sendSequence = 0;
   let creatingSessionId: string | null = null;
+  let pendingCreationAgentId: string | null = null;
 
   function report(reason: unknown) {
     const message = reason instanceof Error ? reason.message : String(reason);
@@ -503,6 +504,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
 
   function discardPendingSend() {
     sendSequence++;
+    pendingCreationAgentId = null;
     sending.value = false;
     pendingInput.value = null;
     sendError.value = null;
@@ -549,6 +551,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     let id = sessionId.value;
     if (!id && (reply || !selectedAgent)) return null;
     const sequence = ++sendSequence;
+    pendingCreationAgentId = id ? null : selectedAgent;
     let opened: Selection | null = null;
     let stillInContext = () => true;
     sending.value = true;
@@ -623,6 +626,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
       return null;
     } finally {
       if (sequence === sendSequence) {
+        pendingCreationAgentId = null;
         sending.value = false;
         pendingInput.value = null;
         if (opened && opened === current) {
@@ -647,6 +651,10 @@ export function usePanelAgentConversation(options: ConversationOptions) {
       if (selection === current) sendError.value = report(reason);
     }
   }
+
+  watch(agentTargetId, id => {
+    if (pendingCreationAgentId && id !== pendingCreationAgentId && sessionId.value === null) discardPendingSend();
+  }, { flush: "sync" });
 
   watch(sessionId, id => {
     const isFirstSend = id !== null && id === creatingSessionId;
@@ -701,7 +709,11 @@ export function usePanelAgentConversation(options: ConversationOptions) {
 
   if (notices) watch(notices, notice => {
     if (!notice || !current || ("sessionId" in notice && notice.sessionId !== current.id)) return;
-    if (notice.type === "run_started") current.observedRuns.add(notice.runId);
+    if (notice.type === "run_started") {
+      current.observedRuns.add(notice.runId);
+      // A lifecycle notice can prove that the first run exists before the write receipt reaches this page.
+      if (current.firstSend === "pending") current.firstSend = "settled";
+    }
     void refresh();
   });
   if (typeof document !== "undefined") {

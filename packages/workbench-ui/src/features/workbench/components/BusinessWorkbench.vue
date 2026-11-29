@@ -400,6 +400,16 @@ async function sendInConversation(text: string) {
   let session = conversationId.value;
   sendingFromPane.value = true;
   try {
+    const context = display.pageContext.value;
+    const captions = {
+      page: labels.value.pageContext, pageAddress: labels.value.pageContextAddress,
+      selection: labels.value.selectionContext, highlight: labels.value.highlightContext,
+      state: labels.value.stateContext, forms: labels.value.formsContext,
+    };
+    const line = context ? pageContextLine(context, captions, true) : "";
+    const binding = feed.stream?.binding;
+    const pageSkillContext = display.pageSkill.value;
+    const initialPage = context ? display.pageSnapshot(context) : undefined;
     if (!session) {
       const created = await invokeChatOperation("createSession");
       if (!created || request !== paneSubmission || agentId.value !== agent || conversationId.value || unmounted.value) return false;
@@ -411,19 +421,10 @@ async function sendInConversation(text: string) {
     }
     await nextTick();
     if (request !== paneSubmission || unmounted.value || agentId.value !== agent || conversationId.value !== session) return false;
-    const context = display.pageContext.value;
-    const captions = {
-      page: labels.value.pageContext, pageAddress: labels.value.pageContextAddress,
-      selection: labels.value.selectionContext, highlight: labels.value.highlightContext,
-      state: labels.value.stateContext, forms: labels.value.formsContext,
-    };
-    const line = context ? pageContextLine(context, captions, true) : "";
-    const binding = feed.stream?.binding;
-    const pageSkillContext = display.pageSkill.value;
     const receipt = await invokeChatOperation("send", {
       message: line ? `${text}\n\n${line}` : text,
       ...(pageSkillContext ? { pageSkillContext } : {}),
-      ...(binding ? { presentationBinding: { ...binding, ...(context ? { initialPage: display.pageSnapshot(context) } : {}) } } : {}),
+      ...(binding ? { presentationBinding: { ...binding, ...(initialPage ? { initialPage } : {}) } } : {}),
     });
     if (receipt !== null && conversationId.value === session && display.view.value === "full") {
       await display.setView("side");

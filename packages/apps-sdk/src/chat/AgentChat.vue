@@ -23,6 +23,7 @@ import type { AgentHostSession } from "@ontomato/contracts/agent-host";
 import { appBridgeConfirmPanelOperationResultSchema } from "@ontomato/contracts/app-bridge";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
+import { CLOSED_TARGET, carriedTargetIn, fileContextLine, pageContextLine, samePageAddress } from "@ontomato/contracts/page-context";
 import { panelRecordListSchema } from "@ontomato/contracts/panel-read-values";
 import { useShellLabels } from "@ontomato/workbench-ui/composables/useShellLabels";
 import { panelContextKey } from "../panel/context";
@@ -264,7 +265,7 @@ watch(() => props.sessionId, (next, previous) => {
   if (chat && next !== currentSessionId.value) void chat.bindSession(next).catch(report);
 }, { immediate: true });
 watch(activeAgent, agent => {
-  if (agent && chat) void chat.bindAgent(agent.id).catch(report);
+  if (agent && chat && !historyAgentId.value) void chat.bindAgent(agent.id).catch(report);
 }, { immediate: true });
 watch(historyAgentId, id => {
   if (!id || !chat || id === requestedAgentId.value) return;
@@ -300,9 +301,9 @@ const hasInitialInstruction = computed(() => chat?.hasInitialInstruction.value ?
 const headerTitle = computed(() => currentSession.value?.title || activeAgent.value?.name || "");
 const headerAgentId = computed(() => historyAgentId.value ?? activeAgent.value?.id ?? null);
 
-async function readInitialInstruction() {
+function contextPrompts() {
   const labels = effectiveLabels.value;
-  return await chat?.initialInstruction(text => writtenText(text, {
+  return {
     page: labels.pageContext,
     pageAddress: labels.pageContextAddress,
     selection: labels.selectionContext,
@@ -311,7 +312,12 @@ async function readInitialInstruction() {
     forms: labels.formsContext,
     file: labels.fileContext,
     closed: labels.pageContextClosed,
-  }).trim()) ?? "";
+  };
+}
+
+async function readInitialInstruction() {
+  const prompts = contextPrompts();
+  return await chat?.initialInstruction(text => writtenText(text, prompts).trim()) ?? "";
 }
 
 if (chat) {
@@ -347,10 +353,44 @@ async function reset() {
   }
 }
 
+// Retain the last accepted context only until its message reaches the registered history.
+let acceptedContext: { messageId: string; target: string } | null = null;
+watch(currentSessionId, () => { acceptedContext = null; }, { flush: "sync" });
+
+function messageContext() {
+  const display = chatHost?.display?.();
+  if (!display) return null;
+  const records = model.value?.messages ?? [];
+  const acceptedId = acceptedContext?.messageId;
+  if (acceptedId && records.some(record => record.id === acceptedId)) acceptedContext = null;
+  const prompts = contextPrompts();
+  const previous = acceptedContext?.target ?? carriedTargetIn(
+    records.flatMap(({ message }) => message.role === "user" && typeof message.content === "string" ? [message.content] : []),
+    prompts,
+  );
+  const page = display.feature.value?.withConversation ? display.pageContext.value : null;
+  if (page) {
+    const target = samePageAddress(page.url);
+    return { target, line: pageContextLine(page, prompts, previous !== target) };
+  }
+  const shown = display.target.value;
+  if (shown?.kind === "artifact") {
+    const { title, artifact: { path } } = shown.open;
+    const label = title || (path.split("/").at(-1) ?? path);
+    return { target: path, line: previous === path ? "" : fileContextLine({ label, path }, prompts.file) };
+  }
+  if (previous !== null && previous !== CLOSED_TARGET) return { target: CLOSED_TARGET, line: prompts.closed };
+  return null;
+}
+
 async function send(text: string) {
   entry.value = null;
+  if (!text.trim()) return currentSessionId.value;
   const restore = takeDraft(text);
-  if (!await chat?.deliver(text)) restore();
+  const context = messageContext();
+  const delivery = await chat?.deliver(context?.line ? `${text}\n\n${context.line}` : text);
+  if (!delivery) restore();
+  else if (context?.line) acceptedContext = { messageId: delivery.messageId, target: context.target };
   return currentSessionId.value;
 }
 
