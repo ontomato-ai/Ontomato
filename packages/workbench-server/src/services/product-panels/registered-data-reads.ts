@@ -12,7 +12,6 @@ import { dashboardLocalDataReadRegistrations } from "../dashboard/panel-reads";
 import { governanceDataReadRegistrations } from "../governance/registered-data-reads";
 import { externalMcpDataReadRegistrations } from "../mcp/external-mcp-panel";
 import { publishedMcpDataReadRegistrations } from "../mcp/panel-reads";
-import { metricFunctionDataReadRegistrations } from "../metric-function/panel-reads";
 import { ontologyModelDataReadRegistrations } from "../ontology-model/model-reads";
 import { autotestCaseSetDataReadRegistrations } from "../ops-diagnosis/case-sets-panel";
 import { liveLogDataReadRegistrations } from "../ops-diagnosis/live-log-reads";
@@ -58,7 +57,6 @@ export const registeredDataReads: readonly RegisteredDataReadRegistration[] = [
   ...businessKnowledgeDataReadRegistrations,
   ...dataAdapterDataReadRegistrations,
   ...generalSettingsDataReadRegistrations,
-  ...metricFunctionDataReadRegistrations,
   ...ontologyModelDataReadRegistrations,
   ...objectDetailDataReadRegistrations,
   ...governanceDataReadRegistrations,
