@@ -12,6 +12,7 @@ import { governanceDataReadRegistrations } from "../governance/registered-data-r
 import { externalMcpDataReadRegistrations } from "../mcp/external-mcp-panel";
 import { publishedMcpDataReadRegistrations } from "../mcp/panel-reads";
 import { ontologyModelDataReadRegistrations } from "../ontology-model/model-reads";
+import { autotestCaseArtifactDataReadRegistrations, autotestRunDataReadRegistrations } from "../ops-diagnosis/autotest-panel-reads";
 import { autotestCaseSetDataReadRegistrations } from "../ops-diagnosis/case-sets-panel";
 import { liveLogDataReadRegistrations } from "../ops-diagnosis/live-log-reads";
 import { opsDiagnosisDataReadRegistrations } from "../ops-diagnosis/panel-reads";
@@ -60,6 +61,8 @@ export const registeredDataReads: readonly RegisteredDataReadRegistration[] = [
   ...governanceDataReadRegistrations,
   ...feedbackDataReadRegistrations,
   ...opsDiagnosisDataReadRegistrations,
+  ...autotestRunDataReadRegistrations,
+  ...autotestCaseArtifactDataReadRegistrations,
   ...liveLogDataReadRegistrations,
   ...autotestCaseSetDataReadRegistrations,
   ...sdkComponentDataReadRegistrations,
