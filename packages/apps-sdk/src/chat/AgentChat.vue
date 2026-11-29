@@ -264,6 +264,7 @@ if (chat) {
   useMemberOutput("status", () => status.value);
   useMemberOutput("sessionId", () => currentSessionId.value);
   useMemberOutput("busy", () => innerBusy.value);
+  useMemberOutput("cancelRunId", () => chat.cancelRun.value);
 }
 
 function handleArtifactUpdate(target: AgentArtifactTarget | null) {

@@ -743,6 +743,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     hasInitialInstruction: computed(() => olderCursor.value !== null || messages.value.some(row => row.message.role === "user")),
     deliver,
     cancel,
+    cancelRun,
     loadOlder,
     retry: () => refresh(true),
     observeTaskProcess,
