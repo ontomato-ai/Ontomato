@@ -22,6 +22,7 @@ import io.ontomato.dataengine.service.AdminService;
 import io.ontomato.dataengine.service.BusinessConfigService;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OwnerRefusal;
+import io.ontomato.dataengine.service.SandboxPermissionPresentation;
 import io.ontomato.dataengine.service.SandboxPermissionService;
 import io.ontomato.dataengine.service.authorization.ManagementOperations;
 import io.ontomato.dataengine.service.authorization.ManagementOperations.Operation;
@@ -34,6 +35,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
@@ -106,6 +109,9 @@ public class BusinessConfigController {
 
 	@Autowired
 	private SandboxPermissionService sandboxPermissions;
+
+    @Autowired
+    private SandboxPermissionPresentation sandboxPermissionPresentation;
 	
 	@GetMapping("/businessConfig/vectorRebuildStatus")
     @ResponseBody
@@ -605,7 +611,80 @@ public class BusinessConfigController {
 
     @Bean
     WorkbenchPanelRead dataAdapterConfigPanelRecord() {
-        return dataAdapterPanelRead("record");
+        return new WorkbenchPanelRead("platform:DataAdapterConfig", "record", (subject, parameters) -> {
+            management.require(subject, CONNECTIONS_READ);
+            if (!"domain".equals(parameters.get("primaryKey")))
+                throw new OwnerRefusal("NOT_FOUND", "Data adapter configuration not found");
+
+            String domainId = subject.identity().domainId();
+            BusinessConfig configuration = businessConfigService.get(domainId);
+            String locale = LocaleContextHolder.getLocale().toLanguageTag();
+            BusinessConfig masked = connectionSecretCodec.maskedCopy(configuration);
+            String currentType = Objects.requireNonNullElse(masked.getDataAdapter(), "");
+            boolean configured = !currentType.isEmpty();
+            String unconfigured = langService.get(locale, "panels.dataAdapters.record.unconfigured");
+            var labels = dataAdapterRegistry.installed().stream()
+                    .collect(Collectors.toMap(DataAdapterProvider::type, DataAdapterProvider::label));
+            String displayName = configured ? labels.getOrDefault(currentType, currentType) : unconfigured;
+            String mode = "unconfigured";
+            String modeLabel = unconfigured;
+            String summary = unconfigured;
+            if (MULTI.equals(currentType)) {
+                mode = MULTI;
+                modeLabel = langService.get(locale, "panels.dataAdapters.record.modeMulti");
+                var definition = masked.getMultiDataSource();
+                List<DataSourceEntry> sources = definition == null ? List.of()
+                        : Objects.requireNonNullElse(definition.getDataSources(), List.of());
+                summary = sources.isEmpty() ? langService.get(locale, "panels.dataAdapters.multiSourceNoSources")
+                        : langService.get(locale, "panels.dataAdapters.record.multiSummary")
+                                .replace("{count}", Integer.toString(sources.size()))
+                                .replace("{sources}", sources.stream()
+                                        .map(source -> source.getId() + " ("
+                                                + labels.getOrDefault(source.getAdapterType(), source.getAdapterType()) + ")")
+                                        .collect(Collectors.joining(", ")));
+            } else if (configured) {
+                mode = "single";
+                modeLabel = langService.get(locale, "panels.dataAdapters.record.modeSingle");
+                String endpoint = dataAdapterRecordEndpoint(masked, currentType);
+                summary = endpoint.isEmpty() ? displayName
+                        : langService.get(locale, "panels.dataAdapters.record.singleSummaryWithEndpoint")
+                                .replace("{name}", displayName).replace("{endpoint}", endpoint);
+            }
+
+            var capability = configured ? sandboxPermissions.read(domainId, configuration)
+                    : JSONObject.of("status", "unsupported", "supported", false, "canCreateAndDrop", false,
+                            "reason", langService.get(locale, "panels.dataAdapters.sandbox.unconfiguredDetail"), "probeNote", "");
+            var sandbox = sandboxPermissionPresentation.present(capability, locale);
+            return JSONObject.of("primaryKey", "domain", "label", displayName,
+                    "fields", JSONObject.of("adapterType", configured ? currentType : unconfigured,
+                            "displayName", displayName, "mode", modeLabel, "summary", summary,
+                            "sandboxStatus", configured ? sandbox.status() : unconfigured,
+                            "sandboxDetail", configured ? sandbox.detail() : capability.getString("reason")),
+                    "fieldLabels", JSONObject.of(
+                            "adapterType", langService.get(locale, "panels.dataAdapters.record.adapterType"),
+                            "displayName", langService.get(locale, "panels.dataAdapters.record.displayName"),
+                            "mode", langService.get(locale, "panels.dataAdapters.record.mode"),
+                            "summary", langService.get(locale, "panels.dataAdapters.record.summary"),
+                            "sandboxStatus", langService.get(locale, "panels.dataAdapters.sandbox.status"),
+                            "sandboxDetail", langService.get(locale, "panels.dataAdapters.sandbox.detail")),
+                    "tones", JSONObject.of("sandboxStatus", sandbox.tone()),
+                    "outputs", JSONObject.of("currentType", currentType, "mode", mode, "configured", configured,
+                            "sandboxStatus", capability.getString("status"), "sandboxSupported", capability.getBoolean("supported"),
+                            "sandboxCanCreateAndDrop", capability.getBoolean("canCreateAndDrop"),
+                            "sandboxReason", capability.getString("reason"), "sandboxProbeNote", capability.getString("probeNote")));
+        });
+    }
+
+    private static String dataAdapterRecordEndpoint(BusinessConfig masked, String currentType) {
+        var connections = masked.getDataAdapterConnections();
+        var connection = connections == null ? null : connections.get(currentType);
+        if (connection != null) {
+            for (String field : List.of("url", "jdbcUrl", "host", "serverHostname")) {
+                String value = connection.get(field);
+                if (value != null && !value.isEmpty()) return value;
+            }
+        }
+        return "";
     }
 
     @Bean
@@ -634,7 +713,6 @@ public class BusinessConfigController {
                 config.put("dataAdapter", masked.getDataAdapter());
                 config.put("dataAdapterConnections", masked.getDataAdapterConnections());
             }
-            if ("record".equals(name)) config.put("sandboxCapability", sandboxPermissions.read(domainId, configuration));
             var facts = JSONObject.of("config", config, "catalogue", readDataAdapterCatalogue(configuration.getDataAdapter()));
             if (routing) facts.put("ontology", readDataAdapterOntologyOutline(domainId));
             return facts;
