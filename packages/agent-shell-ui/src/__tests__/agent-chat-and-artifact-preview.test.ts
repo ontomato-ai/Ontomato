@@ -784,6 +784,7 @@ describe("AgentArtifactPreview standalone component", () => {
         const titles = [...root.querySelectorAll(".file-title")].map((node) => node.textContent);
         expect(titles).toEqual(expect.arrayContaining(["Archive", "Nested Zip"]));
         expect(root.querySelector(".ppt-artifact strong")?.textContent).toBe("Deck Link");
+        expect(root.querySelector(".ppt-details")).not.toBeNull();
       });
       expect(root.querySelector(".file-download")).toBeNull();
       expect(root.querySelector(".ppt-download")).toBeNull();
@@ -815,7 +816,7 @@ describe("AgentArtifactPreview standalone component", () => {
     try {
       await vi.waitFor(() => expect(root.querySelector(".file-title")?.textContent).toBe("Archive"));
       expect(root.querySelector(".panel-header")).toBeNull();
-      expect(root.querySelector(".panel-floating-download")).not.toBeNull();
+      expect(root.querySelector(".panel-download-strip")).not.toBeNull();
       expect(root.querySelectorAll(".panel-download-button")).toHaveLength(1);
       expect(root.querySelector(".file-download")).toBeNull();
     } finally {

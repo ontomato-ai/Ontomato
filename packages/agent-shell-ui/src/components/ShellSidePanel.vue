@@ -61,19 +61,20 @@ const { saving, failed, download } = useArtifactDownload(shell.readArtifact);
         <X :size="17" />
       </button>
     </header>
-    <button
-      v-if="!showHeader"
-      type="button"
-      class="panel-download-button panel-floating-download"
-      :title="shell.labels.value.download"
-      :aria-label="shell.labels.value.download"
-      :disabled="saving"
-      :aria-busy="saving"
-      @click="download(open.artifact)"
-    >
-      <Download :size="16" />
-      <span>{{ shell.labels.value.download }}</span>
-    </button>
+    <div v-if="!showHeader" class="panel-download-strip">
+      <button
+        type="button"
+        class="panel-download-button panel-strip-download"
+        :title="shell.labels.value.download"
+        :aria-label="shell.labels.value.download"
+        :disabled="saving"
+        :aria-busy="saving"
+        @click="download(open.artifact)"
+      >
+        <Download :size="16" />
+        <span>{{ shell.labels.value.download }}</span>
+      </button>
+    </div>
     <div class="panel-body">
       <p v-if="failed" class="panel-download-error" role="alert">{{ shell.labels.value.downloadFailed ?? shell.labels.value.loadFailed }}</p>
       <ArtifactView
@@ -165,11 +166,13 @@ const { saving, failed, download } = useArtifactDownload(shell.readArtifact);
   cursor: pointer;
 }
 .panel-download-label { display: none; }
-.panel-floating-download {
-  position: absolute;
-  z-index: 3;
-  top: 10px;
-  right: 10px;
+.panel-download-strip {
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--el-border-color);
+}
+.panel-strip-download {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -177,14 +180,13 @@ const { saving, failed, download } = useArtifactDownload(shell.readArtifact);
   padding: 0 10px;
   border: 1px solid var(--el-border-color);
   border-radius: 999px;
-  background: var(--el-bg-color);
+  background: transparent;
   color: var(--el-text-color-secondary);
   font: inherit;
   font-size: var(--text-sm, 13px);
   cursor: pointer;
-  box-shadow: var(--el-box-shadow-light);
 }
-.panel-floating-download:hover {
+.panel-strip-download:hover {
   color: var(--el-text-color-primary);
   background: var(--el-fill-color-light);
 }
@@ -202,7 +204,7 @@ const { saving, failed, download } = useArtifactDownload(shell.readArtifact);
   color: var(--el-text-color-primary);
 }
 .panel-button:focus-visible,
-.panel-floating-download:focus-visible {
+.panel-strip-download:focus-visible {
   outline: 2px solid var(--el-color-primary);
 }
 .panel-body {
@@ -242,7 +244,7 @@ const { saving, failed, download } = useArtifactDownload(shell.readArtifact);
   }
 }
 .side-panel.inline {
-  position: relative;
+  position: static;
   flex: 1;
   width: 100%;
   min-width: 0;

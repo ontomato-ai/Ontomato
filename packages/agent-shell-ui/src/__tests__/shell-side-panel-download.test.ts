@@ -87,7 +87,7 @@ it("shows download failure in the panel frame", async () => {
   }
 });
 
-it("keeps one floating frame download when the header is hidden", async () => {
+it("keeps one frame download strip when the header is hidden", async () => {
   const mounted = mountPanel({
     readArtifact: vi.fn(async () => new Blob(["pptx"])),
     showHeader: false,
@@ -95,7 +95,9 @@ it("keeps one floating frame download when the header is hidden", async () => {
   try {
     await nextTick();
     expect(mounted.root.querySelector(".panel-header")).toBeNull();
-    expect(mounted.root.querySelector(".panel-floating-download")).not.toBeNull();
+    const strip = mounted.root.querySelector(".panel-download-strip");
+    expect(strip).not.toBeNull();
+    expect(strip?.nextElementSibling?.classList.contains("panel-body")).toBe(true);
     expect(mounted.root.querySelectorAll(".panel-download-button")).toHaveLength(1);
   } finally {
     mounted.app.unmount();
