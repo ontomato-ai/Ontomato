@@ -183,6 +183,8 @@ const props = withDefaults(defineProps<{
    * initial baseline value, showing field label, strikethrough previous value, and bold new value. Defaults to `false`.
    */
   showChangeSummary?: boolean;
+  /** Panel message key for a successfully loaded form with no fields. */
+  emptyText?: string;
   /** Optional heading (panel message key or plain text) shown above the change comparison table when `showChangeSummary` is enabled. */
   changeSummaryTitle?: string;
   /**
@@ -2605,9 +2607,10 @@ const shown = computed<DataStateResult<PanelFormDescription>>(() => {
       ? reason.state : { status: "error", message: reason.message, retry };
   }
   if (loading.value) return { status: "loading" };
+  if (description.value && props.emptyText && description.value.fields.length === 0) return { status: "empty" };
   return description.value ? { status: "ready", value: description.value } : { status: "awaiting" };
 });
-const labels = useDataStateLabels();
+const labels = useDataStateLabels(() => props.emptyText ? panel.t(props.emptyText) : t("platform.dataEmpty"));
 
 /**
  * Bottom action bar visibility:

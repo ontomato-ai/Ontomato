@@ -1,7 +1,7 @@
 import { panelFormDescriptionSchema } from "@ontomato/contracts/panel-projection";
 import {
   DELETE_ORG_POSITION, GENERATE_USER_API_KEY, ORG_UNIT, PERMISSION_POLICY,
-  REGENERATE_USER_API_KEY, REMOVE_ORG_MEMBERSHIP, REMOVE_USER, REVOKE_USER_API_KEY, ROLE, USER,
+  REGENERATE_USER_API_KEY, REMOVE_USER, REVOKE_USER_API_KEY, ROLE, USER,
 } from "@ontomato/contracts/platform-object-types";
 import { z } from "zod";
 import { HttpError } from "../../utils/errors";
@@ -102,7 +102,7 @@ const memberQueryRegistration: RegisteredDataReadRegistration = {
 export const governanceDataReadRegistrations: RegisteredDataReadRegistration[] = [
   defaultReadRegistration(ROLE, "query"),
   defaultReadRegistration(PERMISSION_POLICY, "query"),
-  removalCarryingList(ORG_UNIT, "members", REMOVE_ORG_MEMBERSHIP),
+  defaultReadRegistration(ORG_UNIT, "members"),
   removalCarryingList(ORG_UNIT, "positions", DELETE_ORG_POSITION),
   memberQueryRegistration,
   customJavaRead(USER, "effectiveAccess", effectiveAccessCall),

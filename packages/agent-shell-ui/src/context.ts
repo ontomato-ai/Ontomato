@@ -7,6 +7,7 @@ import type { ShellTaskPort } from "./host";
 import type { useAgentConversation } from "./useAgentConversation";
 import type {
   ArtifactRendererOverride,
+  ObserveTaskProcess,
   OpenArtifact,
   ShellLabels,
   ToolRendererOverride,
@@ -15,8 +16,10 @@ import type {
 export interface ShellContext {
   labels: Ref<ShellLabels>;
   workspaceId?: string | null;
-  /** The host's task routes, when its conversations delegate work. */
+  /** Native AgentShell's task routes. */
   tasks?: ShellTaskPort;
+  /** Registered AgentChat observes each card through its own member data read. */
+  observeTaskProcess?: ObserveTaskProcess;
   artifactRenderers: Ref<readonly ArtifactRendererOverride[]>;
   toolRenderers: Ref<readonly ToolRendererOverride[]>;
   /** Host slots for business actions and artifact customization. */
@@ -46,7 +49,7 @@ export interface ShellContext {
 
 export interface ShellQuestions {
   /** Every question asked of the reader that has no answer yet, as the conversation's host reports it. */
-  pending: Readonly<Ref<AgentPendingQuestion[]>>;
+  pending: Readonly<Ref<readonly AgentPendingQuestion[]>>;
   /** A message of the conversation is on its way; an answer waits until it has arrived. */
   sending: Readonly<Ref<boolean>>;
   /**
@@ -80,11 +83,19 @@ export interface QuestionView {
 export function conversationQuestions(
   conversation: Pick<ReturnType<typeof useAgentConversation>, "pendingQuestions" | "sending" | "answerQuestion">,
 ): ShellQuestions {
+  return shellQuestions(conversation.pendingQuestions, conversation.sending, async (requestId, answer, selectedOption) =>
+    Boolean((await conversation.answerQuestion(requestId, answer, selectedOption))?.delivery));
+}
+
+export function shellQuestions(
+  pending: ShellQuestions["pending"],
+  sending: ShellQuestions["sending"],
+  answer: ShellQuestions["answer"],
+): ShellQuestions {
   return {
-    pending: conversation.pendingQuestions,
-    sending: conversation.sending,
-    answer: async (requestId, answer, selectedOption) =>
-      Boolean((await conversation.answerQuestion(requestId, answer, selectedOption))?.delivery),
+    pending,
+    sending,
+    answer,
     view: reactive<QuestionView>({ open: true, current: null, drafts: {}, skipped: [] }),
   };
 }

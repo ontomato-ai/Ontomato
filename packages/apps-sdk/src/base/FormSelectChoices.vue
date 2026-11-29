@@ -347,3 +347,5 @@ const tagEntry = computed(() => {
   font-size: var(--text-xs);
 }
 </style>
+
+<style scoped src="./form-option.css"></style>

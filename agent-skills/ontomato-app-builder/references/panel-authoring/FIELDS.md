@@ -70,7 +70,7 @@ Map writable ports via `state`, which expands to inputs and outputs according to
 | `state` | No | Map typed component port names or owner read parameter names to panel state fields. |
 | `inputs` | No | Explicit projection input bindings: {state: stateName}, {state: stateName, field: primaryKey or objectType}, {literal: value}, {output: {member, name, path?}}, or {fromSlot: true} when supplied by an enclosing Vue slot. |
 | `config` | No | Component configuration from the released SDK catalogue. |
-| `agent` | No | Required for ConversationEntry and AgentChat. Use "page-default", {kind:"id", id}, or {kind:"preset", agentKind}. |
+| `agent` | No | Required for ConversationEntry. Use "page-default", {kind:"id", id}, or {kind:"preset", agentKind}. |
 | `prefill` | No | ConversationEntry text placed in the page composer without sending it. |
 | `prefillKey` | No | ConversationEntry opening sentence as a key in this panel's content.messages, read in the reader's language. Use it instead of prefill in a panel shipped to several languages. |
 | `submit` | No | ConversationEntry flag to submit non-empty prefill immediately on a reader click. |

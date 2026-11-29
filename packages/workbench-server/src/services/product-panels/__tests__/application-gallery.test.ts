@@ -1,6 +1,7 @@
 import { tmpdir } from "node:os";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { panelRecordQuerySchema } from "@ontomato/contracts/panel-projection";
+import type { AgentHostAgent } from "@ontomato/contracts/agent-host";
 import type { HomeItemRef } from "@ontomato/contracts/platform-home";
 import { APPLICATION, AGENT_DEFINITION } from "@ontomato/contracts/platform-object-types";
 import { installContentLayout } from "../../../content/layout";
@@ -9,7 +10,7 @@ const state = vi.hoisted(() => ({
   favorites: [] as HomeItemRef[],
   favoritesError: null as Error | null,
   catalog: [] as Record<string, unknown>[],
-  agents: [] as Array<{ id: string; name: string; description: string; icon: string | null; enabled: boolean }>,
+  agents: [] as AgentHostAgent[],
 }));
 
 vi.mock("../../platform-home/service", () => ({
@@ -73,7 +74,7 @@ import type { PanelOperationHost, PanelRecordTarget, SinglePanelOperationOutcome
 import { applicationGalleryDataReadRegistration } from "../../applications/gallery";
 import { favoriteServerOperations } from "../favorite-panel";
 
-let createAgentDefinitionDirectory: typeof import("../agent-definition-directory").createAgentDefinitionDirectory;
+let availableAgentDefinitions: typeof import("../../assistant/definition-directory-reads").availableAgentDefinitions;
 
 const owner = { domainId: "domain-a", userId: "reader-1" };
 const viewer = { token: "tok", locale: "en" };
@@ -96,7 +97,7 @@ beforeAll(async () => {
     knowledgeRoot: tmpdir(),
     runtimeResources: [],
   });
-  ({ createAgentDefinitionDirectory } = await import("../agent-definition-directory"));
+  ({ availableAgentDefinitions } = await import("../../assistant/definition-directory-reads"));
 });
 
 beforeEach(() => {
@@ -183,6 +184,7 @@ beforeEach(() => {
       id: "11111111-1111-4111-8111-111111111111",
       name: "Analyst",
       description: "Data analysis helper",
+      applicationId: "agents",
       icon: "sparkles",
       enabled: true,
     },
@@ -190,6 +192,7 @@ beforeEach(() => {
       id: "22222222-2222-4222-8222-222222222222",
       name: "Disabled bot",
       description: "Should stay hidden",
+      applicationId: "agents",
       icon: null,
       enabled: false,
     },
@@ -273,17 +276,16 @@ describe("application gallery real-object reads and favorite operations", () => 
   });
 
   it("lists enabled agents with real AgentDefinition identities and openPath outputs", async () => {
-    const directory = createAgentDefinitionDirectory(owner, viewer);
-    const rows = await directory.available({});
+    const rows = await availableAgentDefinitions(owner, state.agents, {});
     expect(rows).toEqual([{
       primaryKey: "11111111-1111-4111-8111-111111111111",
       className: AGENT_DEFINITION,
       label: "Analyst",
       subtitle: "Data analysis helper",
       fields: { category: "agents", icon: "sparkles", favorite: true },
-      outputs: { openPath: "/agents/chat?agentId=11111111-1111-4111-8111-111111111111" },
+      outputs: { applicationId: "agents", openPath: "/agents/chat?agentId=11111111-1111-4111-8111-111111111111" },
     }]);
-    expect(await directory.available({ search: "nonexistent" })).toEqual([]);
+    expect(await availableAgentDefinitions(owner, state.agents, { search: "nonexistent" })).toEqual([]);
   });
 
   it("pins and unpins applications and agents idempotently and refuses unavailable targets", async () => {
