@@ -8,7 +8,6 @@ import type {
   PanelFormField,
   PanelFormValues,
   PanelGroupCounts,
-  PanelOptionList,
   PanelRecord,
   PanelRecordQuery,
 } from "@ontomato/contracts/panel-projection";
@@ -20,7 +19,7 @@ import type { SchedulesApi } from "./api";
 import { applicationDraftErrors, applicationFormErrors, scheduledTaskCreateDescription, scheduledTaskSaveDescription, taskInput, taskInputField } from "./panel-operations";
 import { taskRunStatusKey } from "./run-status";
 import { scheduledTaskFieldLabels, scheduledTaskFrequencyText } from "./panel-text";
-import { memberIdsSchema, mergeTaskSettings, parseScheduledTaskPanelDraft, scheduledTaskPanelSettings, targetKinds, type ScheduledTaskPanelSettings } from "./panel-task-values";
+import { mergeTaskSettings, parseScheduledTaskPanelDraft, scheduledTaskPanelSettings, targetKinds, type ScheduledTaskPanelSettings } from "./panel-task-values";
 
 type NamedApplication = PlatformScheduleApplication & { name: string; icon?: string };
 export interface ScheduledApplicationsStatus {
@@ -32,7 +31,6 @@ type TaskReadApi = Pick<SchedulesApi, "task" | "form" | "runs" | "run"> & {
   applicationsStatus(): Promise<ScheduledApplicationsStatus>;
   targets(): Promise<PlatformTriggerTargets & { applications: NamedApplication[] }>;
   describeTargets(tasks: readonly PlatformTask[], directory: ScheduledApplicationsStatus): Promise<PlatformTask[]>;
-  findMembers(keyword: string | undefined, limit: number): Promise<{ id: string; name: string }[]>;
 };
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 const taskFieldPath = (key: string) => formFieldPointer("/", key);
@@ -312,7 +310,6 @@ const option = (value: string, label: string, description: string | null = null,
   value, label, description, disabled: reason !== null, disabledReason: reason,
 });
 
-const memberOption = ({ id, name }: { id: string; name: string }) => ({ primaryKey: id, value: id, label: name, description: id });
 
 function settingsFields(
   targetKind: PlatformTask["targetKind"], options: ReturnType<typeof option>[], creating: boolean,
@@ -362,41 +359,13 @@ function settingsFields(
 export type TriggerListParams = {
   scope?: string; search?: string; status?: PlatformTask["status"]; agentId?: string; taskId?: string;
 };
-export type TriggerMemberPage = { number: number; size: number };
 type DescribeRows = (tasks: PlatformTask[]) => Promise<PanelRecord[]>;
-
-export const TRIGGER_MEMBER_SEARCH_MAX = 100;
-
-export function triggerMemberSearchLimit(page?: TriggerMemberPage) {
-  return Math.min((page?.number ?? 1) * (page?.size ?? 50), TRIGGER_MEMBER_SEARCH_MAX);
-}
-
-export function triggerMemberIds(values: readonly unknown[]) {
-  return memberIdsSchema.parse(values);
-}
-
-export function findTriggerMember(id: string, candidates: readonly { id: string; name: string }[]) {
-  return candidates.find(candidate => candidate.id === id);
-}
 
 export function createTriggerReadPresenter(locale: string, translate: Translate) {
   return {
     rows(tasks: readonly PlatformTask[], directory?: ScheduledApplicationsStatus) {
       const icons = new Map(directory?.applications.map(app => [app.id, app.icon]));
       return tasks.map(task => taskRecord(task, locale, translate, task.targetKind === "application" ? icons.get(task.appId) : undefined));
-    },
-    memberOptions(members: readonly { id: string; name: string }[], page?: TriggerMemberPage): PanelOptionList {
-      const size = page?.size ?? 50;
-      const end = (page?.number ?? 1) * size;
-      return { options: members.slice(end - size, end).map(memberOption) };
-    },
-    memberResolve(ids: readonly string[], members: ReadonlyMap<string, string>): PanelOptionList {
-      return { options: ids.map(id => {
-        const name = members.get(id);
-        return name === undefined
-          ? { primaryKey: id, value: id, label: id, unavailable: { reason: translate("platformSchedules.form.memberUnavailable") } }
-          : memberOption({ id, name });
-      }) };
     },
     async list(tasks: PlatformTask[], params: TriggerListParams | undefined, describeRows: DescribeRows) {
       const scope = params?.scope?.trim();
@@ -580,15 +549,6 @@ export function createScheduledTaskReads(api: TaskReadApi, locale: string, trans
     },
     async createForm(params: TaskCreateFormParams) {
       return describe(undefined, (await api.list()).timeZone, params);
-    },
-    async memberOptions({ keyword, page }: { keyword?: string; page?: TriggerMemberPage }): Promise<PanelOptionList> {
-      return presenter.memberOptions(await api.findMembers(keyword, triggerMemberSearchLimit(page)), page);
-    },
-    async memberResolve(values: readonly unknown[]): Promise<PanelOptionList> {
-      const ids = triggerMemberIds(values);
-      const members = await Promise.all(ids.map(async id =>
-        findTriggerMember(id, await api.findMembers(id, TRIGGER_MEMBER_SEARCH_MAX))));
-      return presenter.memberResolve(ids, new Map(members.flatMap(member => member ? [[member.id, member.name]] : [])));
     },
     runs: api.runs,
     run: api.run,

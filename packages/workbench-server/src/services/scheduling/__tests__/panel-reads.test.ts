@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { TRIGGER, USER } from "@ontomato/contracts/panel-client-requests";
+import { TRIGGER } from "@ontomato/contracts/panel-client-requests";
 import { panelReadResultSchemas } from "@ontomato/contracts/panel-operations";
 import examples from "../../../../../contracts/examples/platform-schedules.json";
 import { configureI18n } from "../../../i18n";
@@ -42,33 +42,6 @@ configureI18n({
 
 afterEach(() => {
   vi.unstubAllGlobals();
-});
-
-it("uses searchable members for the registered picker and marks unmatched selections unavailable", async () => {
-  const fetch = vi.fn();
-  vi.stubGlobal("fetch", fetch);
-  const visible = { id: "member-jordan", name: "Jordan", kind: "member" };
-  const inactive = "member-disabled";
-  const directoryResult = (...options: (typeof visible)[]): JavaPanelReadResult => ({ status: "ready", payload: { options } });
-  const directorySearch = (keyword: string, limit: number) => ({
-    call: { type: USER, name: "principalDirectory", parameters: { kind: "member", keyword, limit } },
-  });
-  const options = prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "memberOptions" },
-    { keyword: "Jordan", page: { number: 1, size: 12 } }, viewer)!;
-  expect(options.facts).toEqual([directorySearch("Jordan", 12)]);
-  expect(await options.present(owner, [directoryResult(visible)]))
-    .toMatchObject({ options: [{ value: visible.id, label: visible.name }] });
-
-  const resolve = prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "memberResolve" },
-    { values: [inactive, visible.id, inactive] }, viewer)!;
-  expect(resolve.facts).toEqual([directorySearch(inactive, 100), directorySearch(visible.id, 100)]);
-  expect(await resolve.present(owner, [directoryResult(visible), directoryResult(visible)]))
-    .toMatchObject({ options: [
-      { value: inactive, label: inactive, unavailable: { reason: expect.any(String) } },
-      { value: visible.id, label: visible.name },
-      { value: inactive, label: inactive, unavailable: { reason: expect.any(String) } },
-    ] });
-  expect(fetch).not.toHaveBeenCalled();
 });
 
 it("presents the registered trigger catalogue from the task owner and admitted application label facts", async () => {

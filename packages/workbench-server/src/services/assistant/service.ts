@@ -239,11 +239,10 @@ export const assistantService = {
   async channelTasks(sessionId: string, owner: AssistantOwner) {
     return agentTasksSnapshotSchema.parse(await new RuntimeClient(owner.domainId, undefined, owner.userId).request(`/v1/channel/sessions/${sessionId}/tasks`));
   },
-  /** A retrieval task's own run, through the caller scope of the reply that delegated it. */
+  /** Check the reader's parent session. The runtime authorizes the selected task under that parent. */
   async taskProcess(sessionId:string,taskId:string,owner:AssistantOwner) {
-    const task=(await this.tasks(sessionId,owner)).snapshot.tasks.find(task=>task.id===taskId);
-    if(task?.kind!=="agent" || task.process.mode!=="inline") throw new HttpError(404,"Task process not found","NOT_FOUND");
-    return {client:new ChannelProcessClient(owner,sessionId,taskId),process:task.process};
+    await assistantStore.session(sessionId, owner);
+    return new ChannelProcessClient(owner, sessionId, taskId);
   },
   /**
    * Parent completion records its own turn only; delegated executions retain their authorization. A reply that ended

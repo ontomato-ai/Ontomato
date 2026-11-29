@@ -1,6 +1,6 @@
 import { agentFileSchema } from "./agent-task-results";
 import { z } from "zod";
-import { runtimeIdSchema as id, runtimeKeySchema as key, runtimeJsonObjectSchema, runtimeTimestampSchema } from "./agent-runtime-values";
+import { agentQuestionOptionsSchema, runtimeIdSchema as id, runtimeKeySchema as key, runtimeJsonObjectSchema, runtimeTimestampSchema } from "./agent-runtime-values";
 import { presentationBindingSchema } from "./agent-presentation";
 
 export const agentRefSchema = z.object({ providerId: key, agentId: key }).strict();
@@ -23,8 +23,6 @@ export const agentProviderAcknowledgementSchema = z.object({ accepted: z.literal
 export const agentExecutionRefSchema = z.object({ session: agentSessionRefSchema, runId: id }).strict();
 export const agentChainStatusSchema = z.object({ settled: z.boolean(), latestRunId: id }).strict();
 export const agentMessageSourceSchema = z.union([agentExecutionRefSchema,z.object({ kind: z.enum(["external", "user"]) }).strict()]);
-export const agentQuestionOptionSchema = z.object({ label: key, description: z.string().optional(), isDefault: z.boolean().optional() }).strict();
-export const agentQuestionOptionsSchema = z.array(agentQuestionOptionSchema).min(1).refine(options => options.filter(option => option.isDefault).length === 1, "Exactly one option must be the default");
 export const agentPendingQuestionSchema = z.object({ requestId: id, source: agentExecutionRefSchema, message: z.string(), defaultAssumption: z.string(), options: agentQuestionOptionsSchema.optional() }).strict();
 export const agentInputDeliverySchema = z.object({ messageId: id, sessionRef: agentSessionRefSchema, runId: id, delivery: z.enum(["steer", "run", "receipt"]), status: z.enum(["starting", "running", "completed"]) }).strict();
 export const agentDeliveredFileSchema = z.object({ id, name: z.string().min(1), path: z.string().min(1) }).strict();

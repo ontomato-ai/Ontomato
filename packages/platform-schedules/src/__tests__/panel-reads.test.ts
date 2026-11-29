@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { panelFormDescriptionSchema, panelOptionListSchema } from "@ontomato/contracts/panel-projection";
+import { panelFormDescriptionSchema } from "@ontomato/contracts/panel-projection";
 import { platformTaskRunSchema, platformTaskSchema, type PlatformTask, type PlatformTaskList } from "@ontomato/contracts/platform-schedules";
 import examples from "../../../contracts/examples/platform-schedules.json";
 import { createScheduledTaskReads } from "../panel-reads";
@@ -28,7 +28,6 @@ function setup(tasks: PlatformTask[] = [app, action]) {
     describeTargets: vi.fn(async (rows: readonly PlatformTask[], _directory: typeof directory) => rows.map(row => row.targetKind !== "application" ? row : ({
       ...row, targetName: "Warehouse assistant", summary: [{ key: "instruction", label: "Instructions", value: "Check stock levels" }],
     }))),
-    findMembers: vi.fn(async (_keyword: string | undefined, _limit: number): Promise<{ id: string; name: string }[]> => []),
   };
   return { api, reads: createScheduledTaskReads(api, "en", key => key) };
 }
@@ -46,7 +45,7 @@ it("uses the viewer's resolved application data for target searches and does not
   expect(await reads.list({ status: "PENDING_REVIEW" })).toEqual([]);
 });
 
-it("reads credentials and counts without loading target or member names", async () => {
+it("reads credentials and counts without loading target names", async () => {
   const issue = { ...action, enabled: true, pause: { code: "credential_invalid" as const, message: "Credential expired" }, nextRunAt: null };
   const { api, reads } = setup([issue, app]);
   expect((await reads.status()).outputs).toMatchObject({ credentialStatus: "renewal-required", hasCredentialPaused: true });
@@ -56,7 +55,6 @@ it("reads credentials and counts without loading target or member names", async 
   expect(api.applicationsStatus).not.toHaveBeenCalled();
   expect(api.describeTargets).not.toHaveBeenCalled();
   expect(api.targets).not.toHaveBeenCalled();
-  expect(api.findMembers).not.toHaveBeenCalled();
 });
 
 it("projects typed native inputs, clears them when changing the target, and lets an author choose a pending draft", async () => {
@@ -77,19 +75,6 @@ it("projects typed native inputs, clears them when changing the target, and lets
   expect(create.fields.find(field => field.path === "/task/coauthorIds")?.control).toMatchObject({ kind: "reference", multiple: true });
   expect(api.form).not.toHaveBeenCalled();
   expect(api.describeTargets).not.toHaveBeenCalled();
-  expect(api.findMembers).not.toHaveBeenCalled();
-});
-
-it("searches the authorized member directory and resolves held IDs independently of the current options", async () => {
-  const { api, reads } = setup();
-  api.findMembers.mockImplementation(async keyword => keyword === "Kai" || keyword === "member-k"
-    ? [{ id: "member-k", name: "Kai" }] : []);
-  const result = panelOptionListSchema.parse(await reads.memberOptions({ keyword: "Kai", page: { number: 1, size: 50 } }));
-  expect(api.findMembers).toHaveBeenCalledWith("Kai", 50);
-  expect(result.options[0]).toMatchObject({ value: "member-k", label: "Kai" });
-  const held = panelOptionListSchema.parse(await reads.memberResolve(["member-missing", "member-k"]));
-  expect(held.options[0]).toMatchObject({ value: "member-missing", unavailable: expect.anything() });
-  expect(held.options[1]).toMatchObject({ value: "member-k", label: "Kai" });
 });
 
 it("uses the viewer's history for the default drawer and never substitutes another run for an explicit id", async () => {

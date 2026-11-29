@@ -2,19 +2,27 @@ package io.ontomato.dataengine.schedules;
 
 import static io.ontomato.dataengine.schedules.ScheduleJson.*;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.ontomato.dataengine.bean.trigger.Trigger;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.panelreads.OntologyNeighborScope;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
+import io.ontomato.dataengine.service.IdentityPrincipalDirectory;
+import io.ontomato.dataengine.service.IdentityPrincipalDirectory.PrincipalOption;
+import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OntologyNeighborFacts.Name;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.WorkflowService;
 import io.ontomato.dataengine.service.authorization.ActionAuthorization;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.i18n.LocaleContextHolder;
 
 @Configuration(proxyBeanMethods = false)
 class TriggerPanelReads {
@@ -22,6 +30,7 @@ class TriggerPanelReads {
   private static final String ONTOLOGY = "platform:OntologyType";
   private static final String ACTION = "platform:Action";
   private static final String WORKFLOW = "platform:Workflow";
+  private static final int MEMBER_SEARCH_MAX = 100;
   private final PlatformTasks tasks;
 
   TriggerPanelReads(PlatformTasks tasks) {
@@ -163,6 +172,58 @@ class TriggerPanelReads {
       return tasks.panelRunRecord(subject.asJavaUser(), required(parameters, "primaryKey"),
           runId == null ? null : UUID.fromString(runId));
     });
+  }
+
+  @Bean
+  WorkbenchPanelRead triggerMemberOptions(IdentityPrincipalDirectory directory) {
+    return new WorkbenchPanelRead(TYPE, "memberOptions", (subject, parameters) -> {
+      var page = (Map<?, ?>) parameters.getOrDefault("page", Map.of("number", 1, "size", 50));
+      double number = ((Number) page.get("number")).doubleValue();
+      double size = ((Number) page.get("size")).doubleValue();
+      double end = number * size;
+      var keyword = ((String) parameters.getOrDefault("keyword", "")).strip();
+      var candidates = directory.searchPrincipals(subject.identity().domainId(), keyword,
+          (int) Math.min(end, MEMBER_SEARCH_MAX));
+      int from = (int) Math.min((number - 1) * size, candidates.size());
+      int to = (int) Math.min(end, candidates.size());
+      return object("options", candidates.subList(from, to).stream().map(TriggerPanelReads::memberOption).toList());
+    });
+  }
+
+  @Bean
+  WorkbenchPanelRead triggerMemberResolve(IdentityPrincipalDirectory directory, LangService langService) {
+    return new WorkbenchPanelRead(TYPE, "memberResolve", (subject, parameters) -> {
+      var ids = memberIds(parameters.get("values"));
+      var domain = subject.identity().domainId();
+      var language = LocaleContextHolder.getLocale().toLanguageTag();
+      var options = new HashMap<String, ObjectNode>();
+      for (var id : ids.stream().distinct().toList()) {
+        var option = directory.searchPrincipals(domain, id.strip(), MEMBER_SEARCH_MAX).stream()
+            .filter(candidate -> candidate.id().equals(id)).findFirst()
+            .map(TriggerPanelReads::memberOption)
+            .orElseGet(() -> object("primaryKey", id, "value", id, "label", id, "unavailable",
+                object("reason", langService.get(language, "platformSchedules.form.memberUnavailable"))));
+        options.put(id, option);
+      }
+      return object("options", ids.stream().map(options::get).toList());
+    });
+  }
+
+  private static List<String> memberIds(Object values) {
+    var ids = new ArrayList<String>();
+    if (!(values instanceof List<?> list))
+      throw new OwnerRefusal("PANEL_READ_INPUT_INVALID", "Expected a list of member IDs");
+    for (var value : list) {
+      if (!(value instanceof String id) || id.isEmpty())
+        throw new OwnerRefusal("PANEL_READ_INPUT_INVALID", "Expected nonempty member IDs");
+      ids.add(id);
+    }
+    return ids;
+  }
+
+  private static ObjectNode memberOption(PrincipalOption member) {
+    var id = member.id();
+    return object("primaryKey", id, "value", id, "label", member.name(), "description", id);
   }
 
   private static String required(Map<String, Object> parameters, String key) {

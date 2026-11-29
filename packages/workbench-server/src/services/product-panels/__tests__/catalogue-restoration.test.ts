@@ -300,11 +300,6 @@ it("maps projection summaries and details to standard PanelRecord records with o
     },
   })]);
 
-  const grantRows = panelRecordListSchema.parse(await adapter.grantRows("proj-sample"));
-  expect(grantRows).toHaveLength(2);
-  expect(grantRows.find(row => row.primaryKey === "domain")).toMatchObject({ fields: { verb: "USE", revocable: false } });
-  expect(grantRows.find(row => row.primaryKey === "policy-edit:EDIT")).toMatchObject({ label: "Editors", fields: { policyId: "policy-edit", verb: "EDIT", revocable: true } });
-
   const dataRows = panelRecordListSchema.parse(await adapter.dataRows("proj-sample"));
   expect(dataRows).toEqual([expect.objectContaining({
     primaryKey: "rows",

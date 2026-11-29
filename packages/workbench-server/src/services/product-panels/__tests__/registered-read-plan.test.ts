@@ -3003,11 +3003,12 @@ it("uses registered catalogue owner facts for drafts, grants, record sharing and
   });
   const panel = row("panel-owner", { content: { html: "<main></main>" }, manifest: { state: {}, members: {} } });
   const projection = row("projection-owner", { componentId: "@ontomato/sdk:ObjectList", data: {}, config: {}, inputs: {}, outputs: {} });
+  const builtinPanel = { ...panel, id: "panel-builtin", domainId: null };
   const parent = row("panel-private-parent", {
     content: { html: "<main></main>" },
     manifest: { state: {}, members: { child: { target: { panelId: panel.id } } } },
   });
-  const owned = new Map([panel, projection, parent].map(value => [value.id, value]));
+  const owned = new Map([panel, projection, parent, builtinPanel].map(value => [value.id, value]));
   mocks.currentProduct.mockImplementation(async (_domain, _kind, id) => owned.get(id as string));
   mocks.currentProducts.mockImplementation(async (_domain, _kind, ids: string[]) =>
     new Map(ids.map(id => [id, owned.get(id)!])));
@@ -3025,7 +3026,29 @@ it("uses registered catalogue owner facts for drafts, grants, record sharing and
   const editable = { USE: range(), EDIT: range(panel.id) };
   const usable = { USE: range(panel.id), EDIT: range() };
   const entries = [{ applicationId: "app-using-panel", names: { en: "Uses this panel" }, useId: "one", path: "/apps/using/one" }];
-  const grants = { shared: true, grants: [{ policyId: "team", name: "Team", verb: "EDIT" }] };
+  const panelGrants = { shared: true, grants: [
+    { policyId: "owners", name: "Owners", verb: "EDIT" },
+    { policyId: "ops", name: "Operators", verb: "USE" },
+  ] };
+  const rawGrants = "platform:ProductAuthorization/ObjectAccess";
+  const emptyGrants = { shared: false, grants: [] };
+  const panelGrantRows = [
+    { primaryKey: "owners:EDIT", className: PRODUCT_PANEL, label: "Owners",
+      fields: { policyId: "owners", verb: "EDIT", verbLabel: "Maintain", revocable: true },
+      fieldLabels: { verbLabel: "Permission" }, tones: { verbLabel: "warning" } },
+    { primaryKey: "ops:USE", className: PRODUCT_PANEL, label: "Operators",
+      fields: { policyId: "ops", verb: "USE", verbLabel: "Use", revocable: true },
+      fieldLabels: { verbLabel: "Permission" }, tones: { verbLabel: "default" } },
+    { primaryKey: "domain", className: PRODUCT_PANEL, label: "Domain members",
+      fields: { verb: "USE", verbLabel: "Use", revocable: false } },
+  ];
+  const projectionGrantRows = [
+    { primaryKey: "policy-edit:EDIT", className: PRODUCT_PROJECTION, label: "Editors",
+      fields: { policyId: "policy-edit", verb: "EDIT", verbLabel: "Edit", revocable: true },
+      fieldLabels: { verbLabel: "Permission" }, tones: { verbLabel: "warning" } },
+    { primaryKey: "domain", className: PRODUCT_PROJECTION, label: "Domain members",
+      fields: { verb: "USE", verbLabel: "Use", revocable: false } },
+  ];
   const panelFacts = { status: "ready", visibility: { PANEL: editable } };
   const readOnly = { status: "forbidden", error: "Edit required" };
   const cases = [
@@ -3034,7 +3057,7 @@ it("uses registered catalogue owner facts for drafts, grants, record sharing and
     { type: PRODUCT_PROJECTION, name: "createForm", result: "panelFormDescription", params: { values: { id: "draft-projection" } },
       reply: { status: "ready", payload: true, visibility: { COMPONENT: { USE: range() } } } },
     { type: PRODUCT_PANEL, name: "grantRows", key: panel.id, result: "panelRecordList",
-      reply: { status: "ready", payload: grants } },
+      reply: { status: "ready", payload: panelGrantRows } },
     { type: PRODUCT_PROJECTION, name: "grantRows", key: projection.id, result: "panelRecordList", reply: readOnly },
     { type: PRODUCT_PANEL, name: "usedByRows", key: panel.id, result: "panelRecordList",
       reply: { ...panelFacts, payload: entries } },
@@ -3048,6 +3071,14 @@ it("uses registered catalogue owner facts for drafts, grants, record sharing and
       reply: { status: "ready", payload: { editable: false, ownerLabel: "Projection author" },
         visibility: { PANEL: { USE: range() }, COMPONENT: { USE: range() } } } },
     { type: PRODUCT_PANEL, name: "createForm", result: "panelFormDescription", reply: { status: "forbidden", error: "Create denied" } },
+    { type: PRODUCT_PANEL, name: "grants", key: panel.id, result: rawGrants,
+      reply: { status: "ready", payload: panelGrants } },
+    { type: PRODUCT_PROJECTION, name: "grants", key: projection.id, result: rawGrants,
+      reply: { status: "ready", payload: emptyGrants } },
+    { type: PRODUCT_PROJECTION, name: "grantRows", key: projection.id, result: "panelRecordList",
+      reply: { status: "ready", payload: projectionGrantRows } },
+    { type: PRODUCT_PANEL, name: "grants", key: builtinPanel.id, result: rawGrants, reply: { status: "ready" } },
+    { type: PRODUCT_PROJECTION, name: "grantRows", key: "missing-projection", result: "panelRecordList", reply: { status: "ready" } },
   ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const { type, name, key, result, params } of cases) {
@@ -3063,7 +3094,7 @@ it("uses registered catalogue owner facts for drafts, grants, record sharing and
     expect(results).toMatchObject([
       { status: "ready", value: { values: { id: "draft-panel", name: "Draft" } } },
       { status: "ready", value: { values: { id: "draft-projection" } } },
-      { status: "ready", value: [{ primaryKey: "team:EDIT" }, { primaryKey: "domain", fields: { revocable: false } }] },
+      { status: "ready", value: panelGrantRows },
       { status: "forbidden", reason: "Edit required" },
       { status: "ready", value: [{ primaryKey: "/apps/using/one", label: "Uses this panel" }] },
       { status: "ready", value: { fields: { graph: { value: { edges: [
@@ -3073,6 +3104,11 @@ it("uses registered catalogue owner facts for drafts, grants, record sharing and
       { status: "ready", value: { fields: { owner: "Panel author" }, outputs: { canGrant: true, domainShared: true, hiddenUsedByCount: 1 } } },
       { status: "ready", value: { fields: { owner: "Projection author" }, outputs: { canGrant: false } } },
       { status: "forbidden", reason: "Create denied" },
+      { status: "ready", value: panelGrants },
+      { status: "ready", value: emptyGrants },
+      { status: "ready", value: projectionGrantRows },
+      { status: "forbidden", reason: "Platform definitions are read-only" },
+      { status: "error", code: "PRODUCT_UNAVAILABLE" },
     ]);
     expect(results[8]).not.toHaveProperty("value.outputs.domainShared");
     expect(results[8]).not.toHaveProperty("value.fields.domainShared");
@@ -3089,6 +3125,11 @@ it("uses registered catalogue owner facts for drafts, grants, record sharing and
       { type: PRODUCT_PANEL, name: "record", parameters: { ...facts("PANEL", panel.id), details: true } },
       { type: PRODUCT_PROJECTION, name: "record", parameters: { ...facts("PROJECTION", projection.id), details: true } },
       { type: PRODUCT_PANEL, name: "createForm", parameters: {} },
+      { type: PRODUCT_PANEL, name: "grants", parameters: facts("PANEL", panel.id) },
+      { type: PRODUCT_PROJECTION, name: "grants", parameters: facts("PROJECTION", projection.id) },
+      { type: PRODUCT_PROJECTION, name: "grantRows", parameters: facts("PROJECTION", projection.id) },
+      undefined,
+      undefined,
     ]);
     expect(fetch).not.toHaveBeenCalled();
   } finally {
@@ -3869,8 +3910,19 @@ it("presents removals for the four governance lists from the same owner batch", 
         declaration: { result: query ? "panelRecordQuery" : "panelRecordList", ...(!query && { rowType }) },
         selection: { typeId, method, ...primaryKey }, params, inputs: {},
       });
-      results.push({ status: "ready", payload: bound ? { value, rowRefusals: { blocked: "Owner reason", allowed: null } } : value });
-      calls.push({ type: typeId, name: method, parameters: { ...params, ...primaryKey, ...(bound && { inspectRowRemoval: true }) } });
+      const migratedRole = typeId === ROLE && method === "query";
+      results.push({
+        status: "ready", payload: migratedRole || !bound ? value : { value, rowRefusals: { blocked: "Owner reason", allowed: null } },
+        ...(migratedRole && bound && { rowOperations: { [ROLE]: {
+          blocked: { [id]: { available: false, unavailable: { reason: "Owner reason" } } },
+          allowed: { [id]: { available: true } },
+        } } }),
+      });
+      calls.push({
+        type: typeId, name: method,
+        parameters: { ...params, ...primaryKey, ...(!migratedRole && bound && { inspectRowRemoval: true }) },
+        ...(migratedRole && bound && { rowOperations: [id] }),
+      });
       expected.push({ status: "ready", value, ...(bound && { rowOperations: {
         [`${rowType}:blocked`]: { [button]: { available: false, unavailable: { reason: "Owner reason" } } },
         [`${rowType}:allowed`]: { [button]: { available: true } },
@@ -4314,7 +4366,19 @@ it("presents masked adapter facts without coupling the connection form to the on
     mocks.prepare.mockResolvedValueOnce(plan);
   }
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: facts },
+    { status: "ready", payload: {
+      primaryKey: "domain", label: "PostgreSQL",
+      fields: { adapterType: "postgresql", displayName: "PostgreSQL", mode: "Single source",
+        summary: "PostgreSQL · jdbc:postgresql://db/app", sandboxStatus: "Not checked yet",
+        sandboxDetail: "Sandbox permissions have not been checked for this connection." },
+      fieldLabels: { adapterType: "Adapter type", displayName: "Adapter", mode: "Mode",
+        summary: "Summary", sandboxStatus: "Status", sandboxDetail: "Details" },
+      tones: { sandboxStatus: "warning" },
+      outputs: { currentType: "postgresql", mode: "single", configured: true,
+        sandboxStatus: "unchecked", sandboxSupported: true, sandboxCanCreateAndDrop: false,
+        sandboxReason: "Sandbox permissions have not been checked for this connection.",
+        sandboxProbeNote: "This check creates and deletes one empty table or its equivalent in the business data source." },
+    } },
     { status: "ready", payload: facts },
     { status: "forbidden", error: "Ontology model read denied" },
     { status: "ready", payload: { catalogue, config: { multiDataSource: {

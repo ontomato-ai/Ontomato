@@ -19,7 +19,6 @@ export interface ScheduledTaskPanelText {
     | "app"
     | "appUnknown"
     | "targetUnavailable"
-    | "memberUnavailable"
     | "serviceZone"
     | "taskZone"
     | "content"
@@ -120,7 +119,6 @@ export const scheduledTaskPanelTextEn = {
     app: "Application",
     appUnknown: "Not installed",
     targetUnavailable: "Unavailable",
-    memberUnavailable: "Selected member is no longer available",
     serviceZone: "In the service's time zone ({zone}).",
     taskZone: "In this task's time zone ({zone}).",
     content: "What {app} gets",
@@ -273,7 +271,6 @@ export const scheduledTaskPanelTextZhCn = {
     app: "应用",
     appUnknown: "未安装",
     targetUnavailable: "不可用",
-    memberUnavailable: "已选成员不再可用",
     serviceZone: "按服务时区（{zone}）。",
     taskZone: "按这个任务的时区（{zone}）。",
     content: "交给{app}的内容",

@@ -20,6 +20,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -117,6 +118,48 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
         var granted = productDomainUseGranted(target, domain);
         var others = store.objectGrantViews(target).stream().filter(grant -> !domain.equals(grant.policyId())).toList();
         return new ObjectAccessPolicies(granted, others);
+    }
+
+    public record GrantRowLevel(Map<String, String> fields, Map<String, String> tones) {}
+
+    public record GrantRowPresentation(String className, Function<ObjectGrantView, String> policyKey,
+            Function<ObjectGrantView, String> policyLabel, Map<Verb, GrantRowLevel> levels,
+            Map<String, String> fieldLabels, String domainLabel, Map<String, String> domainFields) {}
+
+    public static List<Map<String, Object>> grantRows(boolean shared, List<ObjectGrantView> grants,
+            GrantRowPresentation presentation) {
+        var rows = new ArrayList<Map<String, Object>>();
+        for (var grant : grants) {
+            var level = presentation.levels().get(grant.verb());
+            var fields = new LinkedHashMap<String, Object>(level.fields());
+            fields.put("policyId", grant.policyId());
+            fields.put("revocable", true);
+            rows.add(Map.of("primaryKey", presentation.policyKey().apply(grant), "className", presentation.className(),
+                    "label", presentation.policyLabel().apply(grant), "fields", fields,
+                    "fieldLabels", presentation.fieldLabels(), "tones", level.tones()));
+        }
+        if (shared) {
+            var fields = new LinkedHashMap<String, Object>(presentation.domainFields());
+            fields.put("revocable", false);
+            rows.add(Map.of("primaryKey", "domain", "className", presentation.className(),
+                    "label", presentation.domainLabel(), "fields", fields));
+        }
+        return rows;
+    }
+
+    public static List<Map<String, Object>> productGrantRows(ObjectAccessPolicies access, String className,
+            Function<String, String> label) {
+        var use = productGrantRowLevel(Verb.USE, label.apply("grantUse"), "default");
+        var edit = productGrantRowLevel(Verb.EDIT, label.apply("grantEdit"), "warning");
+        return grantRows(access.shared(), access.grants(), new GrantRowPresentation(className,
+                grant -> grant.policyId() + ":" + grant.verb(),
+                grant -> grant.name().isEmpty() ? grant.policyId() : grant.name(),
+                Map.of(Verb.USE, use, Verb.EDIT, edit), Map.of("verbLabel", label.apply("grantVerb")),
+                label.apply("grantDomain"), use.fields()));
+    }
+
+    private static GrantRowLevel productGrantRowLevel(Verb verb, String label, String tone) {
+        return new GrantRowLevel(Map.of("verb", verb.name(), "verbLabel", label), Map.of("verbLabel", tone));
     }
 
     public record ProductRecordAccess(boolean editable, Boolean shared) {}

@@ -9,7 +9,7 @@ import {
   SDK_COMPONENT,
 } from "@ontomato/contracts/platform-object-types";
 import { panelReadResultSchemas } from "@ontomato/contracts/panel-operations";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installContentLayout } from "../../../content/layout";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
@@ -75,17 +75,17 @@ vi.mock("../../../utils/backend-client", async original => ({
 
 import { createProductPanelReadAdapter, createProductProjectionReadAdapter } from "../catalog-reads";
 
-beforeAll(() => {
-  installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
-  configureI18n({
-    defaultLocale: "en",
-    appTextLocale: "en",
-    languageSwitchEnabled: true,
-    packs: {
-      en: { ...enLocaleMeta, messages: en },
-    },
-  });
+installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
+configureI18n({
+  defaultLocale: "en",
+  appTextLocale: "en",
+  languageSwitchEnabled: true,
+  packs: {
+    en: { ...enLocaleMeta, messages: en },
+  },
 });
+
+const { productCatalogServerOperations } = await import("../catalog-operations");
 
 const owner = { domainId: "domain-1", userId: "user-1" };
 const viewer = {
@@ -347,7 +347,7 @@ describe("createProductPanelReadAdapter", () => {
     });
   });
 
-  it("returns normalized usedByRows and grantRows", async () => {
+  it("returns normalized usedByRows", async () => {
     const adapter = createProductPanelReadAdapter(owner, viewer);
     const usedByRows = panelReadResultSchemas.panelRecordList.parse(await adapter.usedByRows("orders-panel"));
     expect(usedByRows).toEqual([
@@ -386,16 +386,6 @@ describe("createProductPanelReadAdapter", () => {
         }),
       }),
     ]);
-
-    const grantRows = panelReadResultSchemas.panelRecordList.parse(await adapter.grantRows("orders-panel"));
-    expect(grantRows).toHaveLength(3);
-    expect(grantRows).toEqual(expect.arrayContaining([
-      expect.objectContaining({ label: "Domain members", fields: { revocable: false, verb: "USE", verbLabel: "Use" } }),
-      expect.objectContaining({ primaryKey: "owners:EDIT", label: "Owners",
-        fields: { policyId: "owners", revocable: true, verb: "EDIT", verbLabel: expect.stringMatching(/\S/u) } }),
-      expect.objectContaining({ primaryKey: "ops:USE", label: "Operators",
-        fields: { policyId: "ops", revocable: true, verb: "USE", verbLabel: "Use" } }),
-    ]));
   });
 
   it("lists and reads virtual panel source files for ObjectTree and ObjectTextReader", async () => {
@@ -424,7 +414,6 @@ describe("createProductPanelReadAdapter", () => {
   });
 
   it("supports optional template flag on productPanels.copy and guards productPanels.delete availability", async () => {
-    const { productCatalogServerOperations } = await import("../catalog-operations");
     const copyOp = productCatalogServerOperations.find(op => op.handlerRef === "productPanels.copy");
     const deleteOp = productCatalogServerOperations.find(op => op.handlerRef === "productPanels.delete");
     expect(copyOp).toBeDefined();

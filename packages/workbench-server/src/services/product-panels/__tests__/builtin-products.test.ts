@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { components } from "../../../../../apps-sdk/src/catalogue";
 import * as panelCheck from "@ontomato/contracts/panel-check";
 import { PERMISSION_POLICY, SERVICE_LOG } from "@ontomato/contracts/platform-object-types";
@@ -31,19 +31,18 @@ vi.mock("../../app-builder/sdk", () => ({
   }),
 }));
 
-beforeAll(() => {
-  installContentLayout({
-    runtimeRoot: process.cwd(),
-    publicSkillsRoot: process.cwd(),
-    prompts: [],
-    knowledgeRoot: process.cwd(),
-    runtimeResources: [],
-  });
+installContentLayout({
+  runtimeRoot: process.cwd(),
+  publicSkillsRoot: process.cwd(),
+  prompts: [],
+  knowledgeRoot: process.cwd(),
+  runtimeResources: [],
 });
+
+const { readBuiltinProducts, registerBuiltinProducts } = await import("../builtin-products");
 
 describe("readBuiltinProducts", () => {
   it("accepts the conversation workbench bindings to the shipped schedules panel", async () => {
-    const { readBuiltinProducts } = await import("../builtin-products");
     const schedulesRoot = path.resolve(__dirname, "../../../../../platform-schedules/resources/builtin-panels");
     const bundle = await mkdtemp(path.join(tmpdir(), "builtin-schedules-"));
     const parent = path.join(bundle, "conversation-workbench");
@@ -89,7 +88,6 @@ describe("readBuiltinProducts", () => {
   });
 
   it("loads short and formal candidates from their owner directory before checking references", async () => {
-    const { readBuiltinProducts, registerBuiltinProducts } = await import("../builtin-products");
     const bundle = await mkdtemp(path.join(tmpdir(), "builtin-candidates-"));
     const reader = path.join(bundle, "reader");
     const owner = path.join(bundle, "owner");
@@ -142,7 +140,6 @@ describe("readBuiltinProducts", () => {
   });
 
   it("registers the shipped ops live logs entry and its two expanded projections", async () => {
-    const { registerBuiltinProducts } = await import("../builtin-products");
     const operationApp = workbenchApplications.find(app => app.id === "operations")!;
     const entry = operationApp.declaration.panelUses?.find(use => use.id === "ops-live-logs");
     expect(entry).toMatchObject({
@@ -185,7 +182,6 @@ describe("readBuiltinProducts", () => {
   });
 
   it("loads and validates every shipped builtin panel and platform projection against startup schemas", async () => {
-    const { readBuiltinProducts } = await import("../builtin-products");
     const packagesRoot = path.resolve(__dirname, "../../../../..");
     const roots = [
       path.join(packagesRoot, "ontology-manager/resources/builtin-panels"),
@@ -546,7 +542,6 @@ describe("readBuiltinProducts", () => {
   }, 30_000);
 
   it("makes the capability map a shell that names neither half's projection nor its members", async () => {
-    const { readBuiltinProducts } = await import("../builtin-products");
     const packagesRoot = path.resolve(__dirname, "../../../../..");
     const bundle = await mkdtemp(path.join(tmpdir(), "builtin-capability-map-"));
     try {

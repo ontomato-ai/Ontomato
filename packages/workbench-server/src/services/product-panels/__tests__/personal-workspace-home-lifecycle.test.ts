@@ -3,7 +3,7 @@ import type { ObjectDecisionRequest } from "../../product-governance/authorizati
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesDirectPanelValue } from "@ontomato/contracts/panel-manifest";
 import { RESET_HOME_PANEL, SET_HOME_PANEL } from "@ontomato/contracts/platform-object-types";
 import type { ProductPanel } from "@ontomato/contracts/product-panels";
@@ -88,21 +88,25 @@ vi.mock("../../../infrastructure/product-current", async (importOriginal) => {
   };
 });
 
-beforeAll(() => {
-  configureI18n({
-    defaultLocale: "en",
-    appTextLocale: "en",
-    languageSwitchEnabled: false,
-    packs: { en: { messages: en, ...enLocaleMeta } },
-  });
-  installContentLayout({
-    runtimeRoot: process.cwd(),
-    publicSkillsRoot: process.cwd(),
-    prompts: [],
-    knowledgeRoot: process.cwd(),
-    runtimeResources: [],
-  });
+configureI18n({
+  defaultLocale: "en",
+  appTextLocale: "en",
+  languageSwitchEnabled: false,
+  packs: { en: { messages: en, ...enLocaleMeta } },
 });
+installContentLayout({
+  runtimeRoot: process.cwd(),
+  publicSkillsRoot: process.cwd(),
+  prompts: [],
+  knowledgeRoot: process.cwd(),
+  runtimeResources: [],
+});
+
+const { readBuiltinProducts } = await import("../builtin-products");
+const { requirePanelEntry, requirePanelUseEntry } = await import("../application-use");
+const { requireRegisteredPanelRoot } = await import("../member-path");
+const { createProductPanelReadAdapter } = await import("../catalog-reads");
+const { productCatalogServerOperations } = await import("../catalog-operations");
 
 const owner = { domainId: "dom-1", userId: "user-1" };
 const credentials = { token: "test-token", locale: "en" };
@@ -133,12 +137,6 @@ afterEach(() => {
 
 describe("personal workspace home panel lifecycle", () => {
   it("completes Fetch -> Save As -> Set as Home -> Restore Default cleanly", async () => {
-    const { readBuiltinProducts } = await import("../builtin-products");
-    const { requirePanelEntry, requirePanelUseEntry } = await import("../application-use");
-    const { requireRegisteredPanelRoot } = await import("../member-path");
-    const { createProductPanelReadAdapter } = await import("../catalog-reads");
-    const { productCatalogServerOperations } = await import("../catalog-operations");
-
     // 1. Fetch built-in personal workspace panel from shipped resources.
     const packagesRoot = path.resolve(__dirname, "../../../../..");
     const bundle = await mkdtemp(path.join(tmpdir(), "pw-lifecycle-"));
