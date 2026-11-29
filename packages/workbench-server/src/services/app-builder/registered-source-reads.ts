@@ -1,57 +1,47 @@
 import { panelReadParameterSchemas as paramsSchema } from "@ontomato/contracts/panel-projection";
 import { APPLICATION } from "@ontomato/contracts/platform-object-types";
-import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
-import type { AssistantOwner } from "../assistant/store";
-import type { PreparedOwnerReadFacts } from "../product-panels/java-panel-reads";
-import type { PanelReadSelection } from "../product-panels/registered-data-read";
 import { ownerFactsRegistration, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { ApplicationBuilderReadAdapter, sourceCommitPage } from "./application-panel-reads";
 import {
   prepareBuilderProjectFacts, readBuilderSourceCommits, readBuilderSourceDiff, readBuilderSourceFile, readBuilderSourceFiles,
-  readBuilderSourceReleases,
+  readBuilderSourceReleases, type AuthorizedProjectContext,
 } from "./project-service";
 
-async function prepareBuilderSourceFacts(
-  owner: AssistantOwner, credentials: AssistantCredentials, selection: PanelReadSelection, params: Record<string, unknown>,
-): Promise<PreparedOwnerReadFacts | undefined> {
-  if (selection.typeId !== APPLICATION) return;
-  const { method, primaryKey } = selection;
-  if (!["sourceFiles", "sourceFile", "sourceDiff", "sourceCommits"].includes(method)) return;
-  const appId = primaryKey!;
-  const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
-  const project = await prepareBuilderProjectFacts(owner, appId, { live: method === "sourceFiles" || method === "sourceFile" });
-
-  return {
-    facts: project.facts,
-    async present(_viewer, results) {
-      const ctx = await project.context(results);
-      switch (method) {
-        case "sourceFiles": {
-          const commit = paramsSchema.workspaceCommit.optional().parse(params.commit);
-          return adapter.presentSourceFiles(await readBuilderSourceFiles(ctx, commit));
-        }
-        case "sourceFile": {
-          const path = paramsSchema.workspacePath.parse(params.path);
-          const commit = paramsSchema.workspaceCommit.optional().parse(params.commit);
-          return adapter.presentSourceFile(await readBuilderSourceFile(ctx, path, commit));
-        }
-        case "sourceDiff": {
-          const target = paramsSchema.workspaceDiffTarget.optional().parse(params.target) ?? "latest";
-          return adapter.presentSourceDiff(appId, await readBuilderSourceDiff(ctx, target));
-        }
-        case "sourceCommits": {
-          const { offset, limit } = sourceCommitPage(params);
-          return adapter.presentSourceCommits(await readBuilderSourceCommits(ctx, offset, limit), offset);
-        }
-      }
-    },
-  };
+function builderSourceRead(
+  method: string,
+  live: boolean,
+  read: (context: AuthorizedProjectContext, adapter: ApplicationBuilderReadAdapter, params: Record<string, unknown>) => Promise<unknown>,
+): RegisteredDataReadRegistration {
+  return ownerFactsRegistration(APPLICATION, method, async ({ owner, credentials, selection, params }) => {
+    const project = await prepareBuilderProjectFacts(owner, selection.primaryKey!, { live });
+    const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
+    return {
+      facts: project.facts,
+      async present(_viewer, results) {
+        return read(await project.context(results), adapter, params);
+      },
+    };
+  });
 }
 
 export const applicationBuilderSourceDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  ...(["sourceFiles", "sourceFile", "sourceCommits", "sourceDiff"] as const).map(method =>
-    ownerFactsRegistration(APPLICATION, method, ({ owner, credentials, selection, params }) =>
-      prepareBuilderSourceFacts(owner, credentials, selection, params))),
+  builderSourceRead("sourceFiles", true, async (context, adapter, params) => {
+    const commit = paramsSchema.workspaceCommit.optional().parse(params.commit);
+    return adapter.presentSourceFiles(await readBuilderSourceFiles(context, commit));
+  }),
+  builderSourceRead("sourceFile", true, async (context, adapter, params) => {
+    const path = paramsSchema.workspacePath.parse(params.path);
+    const commit = paramsSchema.workspaceCommit.optional().parse(params.commit);
+    return adapter.presentSourceFile(await readBuilderSourceFile(context, path, commit));
+  }),
+  builderSourceRead("sourceCommits", false, async (context, adapter, params) => {
+    const { offset, limit } = sourceCommitPage(params);
+    return adapter.presentSourceCommits(await readBuilderSourceCommits(context, offset, limit), offset);
+  }),
+  builderSourceRead("sourceDiff", false, async (context, adapter, params) => {
+    const target = paramsSchema.workspaceDiffTarget.optional().parse(params.target) ?? "latest";
+    return adapter.presentSourceDiff(context.appId, await readBuilderSourceDiff(context, target));
+  }),
   ownerFactsRegistration(APPLICATION, "sourceReleases", async ({ owner, credentials, selection }) => {
     const project = await prepareBuilderProjectFacts(owner, selection.primaryKey!, { live: false });
     const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
