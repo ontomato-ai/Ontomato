@@ -152,25 +152,25 @@ const incomingDraft = computed(() => {
   const value = draftBinding?.value.value;
   return typeof value === "string" ? value : props.draft ?? "";
 });
-const draft = ref(incomingDraft.value);
+const draftText = ref(incomingDraft.value);
 let draftRevision = 0;
 let draftScopeRevision = 0;
 let createdSessionForDraft: string | null = null;
 
 function setDraft(value: string, publish = true) {
-  if (value === draft.value) return;
-  draft.value = value;
+  if (value === draftText.value) return;
+  draftText.value = value;
   draftRevision++;
   if (!publish) return;
   if (draftBinding && draftBinding.value.value !== value) void draftBinding.set(value);
   emit("update:draft", value);
 }
 
-const composerDraft = computed({ get: () => draft.value, set: value => setDraft(value) });
+const composerDraft = computed({ get: () => draftText.value, set: value => setDraft(value) });
 
 /** Only the still-empty draft of the same submission can be restored. */
 function takeDraft(message: string) {
-  const previous = draft.value || message;
+  const previous = draftText.value || message;
   setDraft("");
   const revision = draftRevision;
   return () => {
@@ -476,7 +476,7 @@ if (hasReads && panel && member && !member.scoped) {
     const prompts = contextPrompts();
     const message = input.message;
     // A page can send its own instruction while the composer holds a different question.
-    const text = draft.value;
+    const text = draftText.value;
     const restore = text && (message === text || writtenText(message, prompts) === text) ? takeDraft(text) : undefined;
     return result => {
       if (scope !== draftScopeRevision || sessionId !== currentSessionId.value) return;

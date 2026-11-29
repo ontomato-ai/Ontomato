@@ -46,7 +46,7 @@ declare module "agent-session-legacy-reference" {
   export function applyRunSnapshot(state: LegacyState, snapshot: AgentHostRunSnapshot): void;
   export function conversationItems(state: LegacyState, tasks?: AgentTasksSnapshot | null): LegacyItem[];
   export function createAgentHostClient(options: {
-    request(path: string, init: RequestInit): Promise<Response>;
+    request(path: string, init: NonNullable<Parameters<typeof globalThis.fetch>[1]>): Promise<Response>;
     tasks: true;
     onEvent?(sessionId: string, envelope: RuntimeEventEnvelope): void;
   }): { tasks: LegacyTaskPort };

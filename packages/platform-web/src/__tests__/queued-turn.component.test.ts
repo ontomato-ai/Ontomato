@@ -1,4 +1,3 @@
-/// <reference path="../../../apps-sdk/src/env.d.ts" />
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { computed, createApp, defineComponent, h, onScopeDispose, shallowRef, type App } from "vue";
 import type { AgentSessionHistoryValue, AgentSessionMessageRecord, AgentSessionReplyItem, AgentSessionRunValue } from "@ontomato/contracts/agent-session-read-values";
@@ -11,8 +10,8 @@ import { panelContextKey, type PanelContext } from "../../../apps-sdk/src/panel/
 import type { MemberData, MemberDataAppendConsume } from "../../../apps-sdk/src/panel/direct";
 import { panelMemberKey, type PanelMemberContext } from "../../../apps-sdk/src/panel/member";
 import type { MemberDataState } from "../../../apps-sdk/src/panel/member-data-state";
-import AgentChat from "../components/AgentChat.vue";
-import type { RegisteredConversationActions, ShellLabels } from "../types";
+import AgentChat from "../../../agent-shell-ui/src/components/AgentChat.vue";
+import type { RegisteredConversationActions, ShellLabels } from "../../../agent-shell-ui/src/types";
 
 const sessionId = "11111111-1111-4111-8111-111111111111";
 const queuedRunId = "22222222-2222-4222-8222-222222222222";
