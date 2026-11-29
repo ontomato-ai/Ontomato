@@ -201,11 +201,7 @@ export function createProductPanelReadRouter(authenticate: RequestHandler) {
             const response = continuousErrorResponse(error);
             for (const index of checked) {
               pending.delete(index);
-              versions[index]! += 1;
-              const closeSource = closers.get(index);
-              if (closeSource) closeSource();
-              closers.delete(index);
-              send({ kind: "status", index, response });
+              deliverEnd(index, response);
             }
             return;
           }
@@ -229,11 +225,7 @@ export function createProductPanelReadRouter(authenticate: RequestHandler) {
             pending.delete(index);
             if (refusal) {
               held.length = 0;
-              versions[index]! += 1;
-              const closeSource = closers.get(index);
-              if (closeSource) closeSource();
-              closers.delete(index);
-              send({ kind: "status", index, response: refusal });
+              deliverEnd(index, refusal);
               return;
             }
             for (const frame of held) {

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { parsedLogRecordSchema } from "@ontomato/contracts/observe";
 import { productPanelLiveReadFrameSchema } from "@ontomato/contracts/panel-host";
+import { SERVICE_LOG } from "@ontomato/contracts/platform-object-types";
 import type { ServiceLogEvent } from "@ontomato/contracts/service-logging";
 import { formatLine } from "@ontomato/service-logging";
 import type { RegisteredContinuousReadSink, RegisteredDataReadContext } from "../../product-panels/registered-data-read";
@@ -59,12 +60,37 @@ afterEach(async () => {
 
 async function openWorkbenchLogs(position?: string | number) {
   const { liveLogDataReadRegistrations } = await import("../live-log-reads");
+  const { PanelReadBatchCache } = await import("../../product-panels/member-path");
   const { open } = liveLogDataReadRegistrations[0]!.continuous!;
-  const context = {
-    owner: { userId: "reader", domainId: "domain" },
-    credentials: { token: "fixture" },
+  const owner = { userId: "reader", domainId: "domain" };
+  const credentials = { token: "fixture" };
+  const context: RegisteredDataReadContext = {
+    owner, credentials,
+    selection: { kind: "platform", typeId: SERVICE_LOG, method: "lines" },
     params: { source: "ontomato" },
-  } as RegisteredDataReadContext;
+    inputs: {},
+    projection: {
+      id: "builtin-product-ops-live-logs-workbench",
+      name: "Workbench logs",
+      description: "",
+      componentId: "@ontomato/sdk:ServiceLogColumn",
+      config: { source: "ontomato" },
+      inputs: {},
+      outputs: {},
+      data: {
+        lines: { source: { type: { kind: "PlatformObjectType", id: SERVICE_LOG } }, read: "lines", params: {} },
+      },
+      visibility: "platform",
+      domainId: null,
+      ownerId: null,
+      editable: false,
+      revision: 1,
+      createdAt: "2026-11-29T00:00:00.000Z",
+      updatedAt: "2026-11-29T00:00:00.000Z",
+    },
+    cache: new PanelReadBatchCache(owner, credentials),
+    rowOperations: [],
+  };
   const append = vi.fn<Parameters<RegisteredContinuousReadSink["append"]>, void>();
   const stop = await open(context, position, { append, value: vi.fn(), end: vi.fn() });
   return { append, stop };
