@@ -153,9 +153,7 @@ function selectPanelFromSource(
     }));
 
   if (!entries.length) return null;
-  const home = source.parsed.application.entry.home;
   const chosen = (requestedEntryId ? entries.find(e => e.id === requestedEntryId) : undefined)
-    ?? entries.find(e => e.path === home)
     ?? entries[0]!;
 
   const localPanel = sourcePanels.get(chosen.panelId);
@@ -310,10 +308,9 @@ export async function resolveApplicationPreviewPath(
     : null;
   let rootPanel = selected?.panel;
   if (!rootPanel && source.parsed.kind === "panel-app") {
-    const { panelUses: uses, entry } = source.parsed.application;
+    const { panelUses: uses } = source.parsed.application;
     const panelEntries = uses.filter(isApplicationPanelUse);
     const chosen = panelEntries.find(use => use.id === query.entryId)
-      ?? panelEntries.find(use => use.path === entry.home)
       ?? panelEntries[0];
     if (chosen) {
       activeEntryId = chosen.id;

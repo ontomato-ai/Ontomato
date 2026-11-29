@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { installedPanelSdk } from "./current-sdk.mjs";
-import { panelRegistrationRecords, requireDomainProductId } from "./panel-registration.mjs";
+import { checkApplicationReferences, panelRegistrationRecords, requireDomainProductId } from "./panel-registration.mjs";
 
 function parseJson(file, source) {
   try {
@@ -274,7 +274,7 @@ async function workspaceDefinition(
     : [];
   if (themeViolations.length) throw new Error(formatAuthoringViolations(themeViolations));
 
-  const schema = appSource ? checks.registerProductPanelRequestSchema.omit({ revision: true }) : checks.panelDefinitionContentSchema;
+  const schema = appSource ? checks.registerProductPanelRequestSchema.omit({ revision: true, publicationAccess: true }) : checks.panelDefinitionContentSchema;
   const result = schema.safeParse({
     ...descriptor, manifest: expanded.manifest, content: { ...content, ...Object.fromEntries(contents) },
   });
@@ -538,6 +538,11 @@ async function readApplicationWorkspace(directory, checks) {
   const result = checks.applicationSourceManifestSchema.safeParse(await readJson(file));
   if (!result.success) throw new Error(`${file}: ${result.error.message}`);
   const application = result.data;
+  try {
+    checkApplicationReferences(application, checks);
+  } catch (error) {
+    throw new Error(`${file}: ${error.message}`, { cause: error });
+  }
 
   const panelsDir = resolve(directory, "panels");
   const workspaces = [];

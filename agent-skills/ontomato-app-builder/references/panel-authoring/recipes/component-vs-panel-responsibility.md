@@ -33,5 +33,4 @@ Advance to the next step only when the previous step cannot meet the need:
 3. **Official component Vue slots.** Place a focused slot-only domain component (declared in `manifest.components`) or a
    nested `<projection :inputs="{ target: ref }">` inside `#cell-<key>`, `#actions`, `#row-detail`, or `#field-<dotPath>`.
 4. **Author a dedicated domain component (last resort).** Only when steps 1–3 cannot cover the whole block, register a
-   domain component with `component register <directory>` and declare its `meaning`, data, config, inputs, outputs, and
-   operations. Never wrap an entire page in a custom component.
+   domain component with `component register <directory>` and declare its `meaning`, `data` (`{}` when registered as a projection with empty reads, or named reads with `results` matching IDs from `panel type` such as `"panelRecord"`; omit `data` if slot-only under `manifest.components`), array `config` & `operations`, object `inputs`/`outputs`/`readOnlyOutputs` (`{}` allowed), and `ports` (`{ props, events, slots }`). Never include top-level `description` or `declaration.visibility`, and never wrap an entire page in a custom component.

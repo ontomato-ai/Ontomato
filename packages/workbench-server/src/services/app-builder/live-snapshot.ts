@@ -138,7 +138,7 @@ async function assembleLiveApplicationSnapshot(
   const { applicationId: _id, entry, ...settings } = management;
   const manifest: ApplicationSourceManifest = {
     ...settings,
-    entry: { ...entry, renderer: "panels" },
+    entry: { path: entry.path, renderer: "panels" },
   };
 
   const visitedPanels = new Set<string>();
