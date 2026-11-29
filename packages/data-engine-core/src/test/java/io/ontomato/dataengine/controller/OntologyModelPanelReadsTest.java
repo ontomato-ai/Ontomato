@@ -508,6 +508,18 @@ class OntologyModelPanelReadsTest {
     }
 
     @Test
+    void browsableAttributeUsesTheManagementCompositeKeyForAnEscapedApiName() {
+        var owner = new CustomerRecordPanelReads(model, mock(DataService.class), mock(DslService.class), messages);
+        var attribute = new AttributeView("expense", "费用 \"税额\"\\明细", "Tax details", "varchar", "", true, false, false);
+        when(model.attributes("expense", "d1", LocaleContextHolder.getLocale().toLanguageTag())).thenReturn(List.of(attribute));
+
+        var rows = (List<?>) owner.attributeBrowsable().handler().read(
+                subject.withLiveDataPermission(fullPermission()), Map.of("className", "expense"));
+        var row = (Map<?, ?>) rows.getFirst();
+        assertEquals("[\"expense\",\"费用 \\\"税额\\\"\\\\明细\"]", row.get("primaryKey"));
+    }
+
+    @Test
     void customerObjectRegistrationsUseExistingOwnersWithinScopeAndRejectOutsideIt() {
         var data = mock(DataService.class);
         var dsl = mock(DslService.class);
