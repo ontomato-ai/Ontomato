@@ -146,9 +146,11 @@ class PanelApplicationsTest {
         existing.put("includePlatformAgentsInChat", false);
         doReturn(List.of(existing)).when(catalog).all();
         EntryAuthorizationFixture.allowEdit(authorization, user, existing);
+        when(grants.principalNames(any(), anyList())).thenReturn(Map.of());
 
         var declaration = catalog.managePanelUses("app-panel-a", user).getJSONObject("declaration");
         assertFalse(declaration.getBooleanValue("includePlatformAgentsInChat"));
+        assertFalse(catalog.catalogueRecord("app-panel-a", user).getBooleanValue("includePlatformAgentsInChat"));
     }
 
     @Test void builtinReregistrationKeepsThePlatformAgentDeclarationWhileMergingUses() {

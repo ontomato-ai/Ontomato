@@ -645,6 +645,8 @@ public class ApplicationCatalog {
                 : Map.<String, String>of();
             result = catalogueSummary(app, maintain, uses.size(), ownerNames);
         }
+        if (!entriesOnly && includePlatformAgentsInChat(app) != null)
+            result.put("includePlatformAgentsInChat", includePlatformAgentsInChat(app));
         result.put("entry", maintain ? publicEntry(app) : publicEntry(app, admittedEntries(app, subject, pageKeys)));
         result.put("panelUses", uses);
         result.put("groups", groups);
