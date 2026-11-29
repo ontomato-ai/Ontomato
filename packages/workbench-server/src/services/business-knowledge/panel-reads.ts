@@ -1,9 +1,8 @@
 import { presentedRegisteredDataRead, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { z } from "zod";
-import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
 import { BUSINESS_KNOWLEDGE } from "@ontomato/contracts/panel-client-requests";
 import {
-  panelFormDescriptionSchema, panelReadParameterSchemas, type PanelFormDescription, type PanelRecord,
+  panelReadParameterSchemas, type PanelFormDescription, type PanelRecord,
   type PanelTextHighlightRange,
 } from "@ontomato/contracts/panel-projection";
 import { config } from "../../config/application";
@@ -16,7 +15,7 @@ import { knowledgeEntrySchema } from "./panel-operations";
 
 /*
  * The business knowledge owner's named reads, called with the viewer's credentials: the queried list with the status
- * counts of its tabs, one entry, and the form. The owner keeps entries whole by domain; both routes select from the
+ * counts of its tabs and one entry. The owner keeps entries whole by domain; the list and detail select from the
  * same owner map. The list keeps the page it replaces: space-separated terms
  * matched case-insensitively somewhere in title, content or tags, entries whose title hits more terms first, then the
  * status filter returning one continuous matching list without cursor paging. Field labels and the two status names
@@ -190,11 +189,6 @@ function knowledgeCounts(entries: SearchableEntry[], text: StatusLabels, search:
   ];
 }
 
-function presentKnowledgeForm(payload: unknown): PanelFormDescription {
-  // The owner's form description carries no errors; the panel form contract always has the list, empty here.
-  return panelFormDescriptionSchema.parse({ ...runtimeJsonObjectSchema.parse(payload), errors: [] });
-}
-
 export function createBusinessKnowledgePanelReadPresenter(locale?: string) {
   return {
     query(payload: unknown, { primaryKey: _key, ...params }: Record<string, unknown>) {
@@ -209,12 +203,10 @@ export function createBusinessKnowledgePanelReadPresenter(locale?: string) {
       const { entry, text } = recordFactsSchema.parse(payload);
       return entryRow(entry, text, searchTerms(recordInputSchema.parse(params).search), locale);
     },
-    form: presentKnowledgeForm,
-    createForm: presentKnowledgeForm,
   };
 }
 
 export const businessKnowledgeDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  ...(["query", "counts", "record", "form", "createForm"] as const).map(method =>
+  ...(["query", "counts", "record"] as const).map(method =>
     presentedRegisteredDataRead(BUSINESS_KNOWLEDGE, method, createBusinessKnowledgePanelReadPresenter)),
 ];

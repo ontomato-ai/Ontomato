@@ -2431,10 +2431,12 @@ it("presents BusinessKnowledge entries, counts and forms from the registered bat
   }];
   const form = {
     fields, values: { ...knowledge, knowledgeTitle: "Edited" },
+    errors: [],
     save: { method: "POST", path: "/admin/editBussinessKnowledge", bodySchema: { type: "object" } },
   };
   const draft = {
     fields, values: { knowledgeID: "", knowledgeTitle: "", knowledgeText: "", knowledgeTags: [], status: 1 },
+    errors: [],
     save: { ...form.save, path: "/admin/addBussinessKnowledge" },
   };
   const cases = [
