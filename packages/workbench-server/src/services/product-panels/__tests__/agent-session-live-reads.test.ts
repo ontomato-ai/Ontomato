@@ -386,6 +386,11 @@ describe("platform:AgentSession history and reply reads", () => {
         messageId: "66666666-6666-4666-8666-666666666666",
         assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "Hello" },
       }),
+      envelope(11, {
+        type: "message_update",
+        messageId: "66666666-6666-4666-8666-666666666666",
+        assistantMessageEvent: { type: "toolcall_delta", contentIndex: 1, delta: "{\"command\":" },
+      }),
     ]];
     const readContext = context("reply");
     readContext.params.position = encodeAgentSessionRunPosition(initial);
@@ -402,6 +407,13 @@ describe("platform:AgentSession history and reply reads", () => {
       expect(items).toHaveLength(1);
       expect(agentSessionReplyItemSchema.safeParse(items[0]).success).toBe(true);
     }
+    expect(delivered[1]!.items[0].envelope.event).toMatchObject({
+      type: "message_content_changed",
+      messageId: "66666666-6666-4666-8666-666666666666",
+      contentKind: "text",
+      delta: "Hello",
+    });
+    expect(JSON.stringify(delivered)).not.toContain("toolcall_delta");
     expect(JSON.stringify(delivered)).not.toContain("private supervisor instructions");
     expect(runtime.runCalls).toEqual([]);
     expect(reader.end).not.toHaveBeenCalled();

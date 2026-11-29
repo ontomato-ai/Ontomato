@@ -461,8 +461,17 @@ class LiveProjection {
         const message = projectMessage(event.message);
         return message ? { type: "message_start", messageId: event.messageId, message } : null;
       }
-      case "message_update":
-        return { type: "message_update", messageId: event.messageId, generation: event.assistantMessageEvent };
+      case "message_update": {
+        const change = event.assistantMessageEvent;
+        if (change.type !== "text_delta" && change.type !== "thinking_delta") return null;
+        return {
+          type: "message_content_changed",
+          messageId: event.messageId,
+          contentIndex: change.contentIndex,
+          contentKind: change.type === "text_delta" ? "text" : "thinking",
+          delta: change.delta,
+        };
+      }
       case "message_end": {
         const message = projectMessage(event.message);
         return message ? {

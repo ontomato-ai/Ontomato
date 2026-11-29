@@ -255,23 +255,6 @@ export const agentSessionHistoryValueSchema = z.object({
 });
 export type AgentSessionHistoryValue = z.infer<typeof agentSessionHistoryValueSchema>;
 
-/** Generation fragments use display text only; tool input fragments are text, never structured arguments. */
-export const agentSessionGenerationEventSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("start") }).strict(),
-  z.object({ type: z.literal("text_start"), contentIndex: runtimeSequenceSchema }).strict(),
-  z.object({ type: z.literal("text_delta"), contentIndex: runtimeSequenceSchema, delta: z.string() }).strict(),
-  z.object({ type: z.literal("text_end"), contentIndex: runtimeSequenceSchema }).strict(),
-  z.object({ type: z.literal("thinking_start"), contentIndex: runtimeSequenceSchema }).strict(),
-  z.object({ type: z.literal("thinking_delta"), contentIndex: runtimeSequenceSchema, delta: z.string() }).strict(),
-  z.object({ type: z.literal("thinking_end"), contentIndex: runtimeSequenceSchema }).strict(),
-  z.object({ type: z.literal("toolcall_start"), contentIndex: runtimeSequenceSchema }).strict(),
-  z.object({ type: z.literal("toolcall_delta"), contentIndex: runtimeSequenceSchema, delta: z.string() }).strict(),
-  z.object({ type: z.literal("toolcall_end"), contentIndex: runtimeSequenceSchema }).strict(),
-  z.object({ type: z.literal("done"), reason: z.enum(["stop", "length", "toolUse"]) }).strict(),
-  z.object({ type: z.literal("error"), reason: z.enum(["error", "aborted"]) }).strict(),
-]);
-export type AgentSessionGenerationEvent = z.infer<typeof agentSessionGenerationEventSchema>;
-
 export const agentSessionPublicEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("run_started") }).strict(),
   z.object({
@@ -286,9 +269,11 @@ export const agentSessionPublicEventSchema = z.discriminatedUnion("type", [
     message: agentSessionMessageSchema,
   }).strict(),
   z.object({
-    type: z.literal("message_update"),
+    type: z.literal("message_content_changed"),
     messageId: runtimeIdSchema,
-    generation: agentSessionGenerationEventSchema,
+    contentIndex: runtimeSequenceSchema,
+    contentKind: z.enum(["text", "thinking"]),
+    delta: z.string(),
   }).strict(),
   z.object({
     type: z.literal("message_end"),
