@@ -403,14 +403,12 @@ function projectionFilterSql(input: Pick<ProductProjectionCatalogQuery, "compone
        )`;
 }
 
-export async function currentProjectionUsedBy(owner: ProductOwner, credentials: AssistantCredentials, id: string): Promise<ProductProjectionUsedBy> {
-  await requireCurrentProduct(owner, credentials, "projection", id, "use");
-  return panelsUsingProjection(owner.domainId, id, credentials);
-}
-
 export async function currentProductUsedBy(owner: ProductOwner, credentials: AssistantCredentials,
   kind: CurrentProductKind, id: string): Promise<ProductPanelUsedBy | ProductProjectionUsedBy> {
-  if (kind === "projection") return currentProjectionUsedBy(owner, credentials, id);
+  if (kind === "projection") {
+    await requireCurrentProduct(owner, credentials, "projection", id, "use");
+    return panelsUsingProjection(owner.domainId, id, credentials);
+  }
   await loadCataloguePanel(owner, credentials, id);
   return panelUsers(owner.domainId, id, credentials, undefined, id);
 }

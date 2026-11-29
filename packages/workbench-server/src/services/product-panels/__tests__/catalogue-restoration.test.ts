@@ -15,11 +15,12 @@ import {
   presentRegisteredApplicationReferenceGraph, toApplicationPanelRecord,
 } from "../application-catalogue";
 import {
-  currentProductGrants, currentProjectionUsedBy, listCurrentProducts, readScopedPanelNames,
+  currentProductGrants, listCurrentProducts, readScopedPanelNames,
   readScopedPanels, readScopedProjectionNames,
 } from "../catalog";
 import { createProductProjectionReadAdapter, toProductProjectionPanelRecord } from "../catalog-reads";
 import { readCurrentProjection } from "../current";
+import { panelsUsingProjection } from "../used-by";
 
 vi.mock("../component-catalogue", () => ({
   readAuthorComponentCatalogue: async () => new Map([["@ontomato/sdk:Example", {
@@ -46,8 +47,11 @@ vi.mock("../catalog", async (importOriginal) => ({
   readScopedPanelNames: vi.fn(),
   readScopedPanels: vi.fn(),
   readScopedProjectionNames: vi.fn(),
-  currentProjectionUsedBy: vi.fn(),
   currentProductGrants: vi.fn(),
+}));
+vi.mock("../used-by", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../used-by")>(),
+  panelsUsingProjection: vi.fn(),
 }));
 vi.mock("../current", async (importOriginal) => ({
   ...await importOriginal<typeof import("../current")>(),
@@ -268,7 +272,7 @@ it("maps projection summaries and details to standard PanelRecord records with o
     grants: [{ policyId: "policy-edit", name: "Editors", verb: "EDIT" }],
     shared: true,
   });
-  vi.mocked(currentProjectionUsedBy).mockResolvedValue({
+  vi.mocked(panelsUsingProjection).mockResolvedValue({
     panels: [{ id: "panel-orders", name: "Orders page" }],
     hiddenCount: 2,
   });

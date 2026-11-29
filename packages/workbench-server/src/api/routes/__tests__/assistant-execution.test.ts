@@ -349,7 +349,6 @@ it.each([
   ["DELETE", "workbench/api/product-panels/panel-1", "http://workbench.test/api/product-panels/panel-1"],
   ["GET", "workbench/api/product-projections/proj-1", "http://workbench.test/api/product-projections/proj-1"],
   ["PUT", "workbench/api/product-projections/proj-1", "http://workbench.test/api/product-projections/proj-1"],
-  ["GET", "workbench/api/product-projections/proj-1/used-by", "http://workbench.test/api/product-projections/proj-1/used-by"],
   ["PUT", "workbench/api/business-definitions/members", "http://workbench.test/api/business-definitions/members"],
   ["PUT", "workbench/api/business-definition-triggers/change", "http://workbench.test/api/business-definition-triggers/change"],
   ["POST", "workbench/api/dashboards/create", "http://workbench.test/api/dashboards/create"],

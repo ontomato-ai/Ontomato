@@ -16,7 +16,7 @@ import { AGENT_DEFINITION, DELETE_AGENT, PRODUCT_PANEL, PRODUCT_PROJECTION, TRIG
 import {
   PROJECTION_REUSE_PANEL_HEADER, productPanelInUseErrorSchema, productPanelResponseSchema, productPanelUsedBySchema,
   productProjectionInUseErrorSchema, productProjectionResponseSchema,
-  productProjectionUsedBySchema, registerProductPanelRequestSchema, registerProductProjectionRequestSchema,
+  registerProductPanelRequestSchema, registerProductProjectionRequestSchema,
 } from "@ontomato/contracts/product-panels";
 import {
   panelPersonalStateReadRequestSchema, panelPersonalStateResponseSchema, panelPersonalStateWriteRequestSchema,
@@ -427,18 +427,6 @@ it("reads a selected nested panel or projection and freezes its actual publisher
   expect(nestedDeletes).toEqual([nestedAgentId]);
 });
 
-it("counts a direct member in projection used-by and keeps the hidden panel's identity private", async () => {
-  const resource = `product-projections/${projectionId}/used-by`;
-  const visible = await request("GET", resource, "author");
-  const hidden = await request("GET", resource, "projection-owner");
-  expect(visible.status).toBe(200);
-  expect(hidden.status).toBe(200);
-  expect(productProjectionUsedBySchema.parse(await visible.json())).toEqual({
-    panels: [{ id: panelId, name: "Referencing panel" }], hiddenCount: 0,
-  });
-  expect(productProjectionUsedBySchema.parse(await hidden.json())).toEqual({ panels: [], hiddenCount: 1 });
-});
-
 it("rejects deletion when a direct member references the projection, even for a hidden panel", async () => {
   const resource = `product-projections/${projectionId}`;
   const deletion = await request("DELETE", `${resource}?revision=${revision}`, "projection-owner");
@@ -579,10 +567,6 @@ it("only accepts a recovered projection update while the original panel is its s
   await saveProjection(id);
   const manifest = { state: {}, members: projectionMembers(id) };
   expect((await savePanel(originalPanel, manifest)).status).toBe(200);
-  const usage = await request("GET", `${resource}/used-by`, "author");
-  expect(productProjectionUsedBySchema.parse(await usage.json())).toEqual({
-    panels: [{ id: originalPanel, name: originalPanel }], hiddenCount: 0,
-  });
   const guarded = { [PROJECTION_REUSE_PANEL_HEADER]: originalPanel };
   const change = { ...projectionInput, name: "Updated", visibility: "private", revision: 1 };
   const soleUpdate = await request("PUT", resource, "author", change, guarded);

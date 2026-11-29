@@ -371,8 +371,30 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
         inlineRecords.delete(inlinePanelPath);
         response.end(JSON.stringify(deletedPanel));
       }
-    } else if (request.url.startsWith("/api/product-projections/") && request.url.endsWith("/used-by")) {
-      response.end(JSON.stringify(projectionUsage));
+    } else if (request.method === "POST" && request.url === "/api/product-panels/read-batch") {
+      response.end(JSON.stringify({
+        results: body.reads.map(({ memberPath, dataName }) => {
+          const member = memberPath[0]?.member;
+          if (member === "summary" && dataName === "record") {
+            return { status: "ready", value: { outputs: { hiddenUsedByCount: projectionUsage.hiddenCount } } };
+          }
+          if (member === "usedByList" && dataName === "rows") {
+            return {
+              status: "ready",
+              value: projectionUsage.panels.map(panel => ({
+                primaryKey: panel.id,
+                className: "platform:ProductPanel",
+                label: panel.name,
+                fields: {
+                  id: panel.id,
+                  panel: { kind: "reference", className: "platform:ProductPanel", primaryKey: panel.id, label: panel.name },
+                },
+              })),
+            };
+          }
+          return { status: "error", message: `Unexpected projection usage read ${member}.${dataName}` };
+        }),
+      }));
     } else if (request.url === inlinePanelPath || request.url.startsWith("/api/product-projections/")) {
       const kind = request.url === inlinePanelPath ? "panel" : "projection";
       const existing = inlineRecords.get(request.url);

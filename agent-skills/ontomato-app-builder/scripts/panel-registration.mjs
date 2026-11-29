@@ -2,6 +2,29 @@ import { isDeepStrictEqual } from "node:util";
 import { currentSdkClient } from "./current-sdk.mjs";
 
 const productPath = (kind, id) => `/api/product-${kind}s/${encodeURIComponent(id)}`;
+const PROJECTION_DETAIL_READ_SOURCE = {
+  kind: "registered",
+  applicationId: "ontology",
+  useId: "use-ontology-projection-detail",
+};
+const PRODUCT_PROJECTION_TYPE = "platform:ProductProjection";
+
+function projectionDetailRead(member, dataName, id) {
+  return {
+    source: PROJECTION_DETAIL_READ_SOURCE,
+    memberPath: [{ member }],
+    dataName,
+    inputs: { target: { className: PRODUCT_PROJECTION_TYPE, primaryKey: id } },
+  };
+}
+
+function readValue(result, label) {
+  if (result?.status === "ready") return result.value;
+  if (result?.status === "empty") throw new Error(`Projection usage read '${label}' is empty`);
+  if (result?.status === "forbidden") throw new Error(`Projection usage read '${label}' is forbidden${result.reason ? `: ${result.reason}` : ""}`);
+  if (result?.status === "error") throw new Error(`Projection usage read '${label}' failed${result.message ? `: ${result.message}` : ""}`);
+  throw new Error(`Projection usage read '${label}' returned no result`);
+}
 
 async function readAnswer(response, method, path) {
   const text = await response.text();
@@ -187,8 +210,19 @@ export function panelRegistrationClient({ workbenchUrl, ontologyUrl = `${workben
   return {
     currentRecord,
     async projectionUsedBy(id, checks) {
-      const result = await call(workbenchUrl, "GET", `${productPath("projection", id)}/used-by`);
-      return checks.productProjectionUsedBySchema.parse(result);
+      const answer = await call(workbenchUrl, "POST", "/api/product-panels/read-batch", {
+        reads: [
+          projectionDetailRead("summary", "record", id),
+          projectionDetailRead("usedByList", "rows", id),
+        ],
+      });
+      const [recordResult, rowsResult] = answer.results;
+      const record = readValue(recordResult, "record");
+      const rows = rowsResult?.status === "empty" ? [] : readValue(rowsResult, "rows");
+      return checks.productProjectionUsedBySchema.parse({
+        panels: rows.map(row => ({ id: row.primaryKey, name: row.label })),
+        hiddenCount: record.outputs.hiddenUsedByCount,
+      });
     },
     currentRevision,
     async deleteApplication(id) {
