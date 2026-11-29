@@ -110,9 +110,6 @@ vi.mock("../../agent-host/caller", () => ({
   readAgentSessionActor: mocks.sessionActor,
 }));
 vi.mock("../../agent-host/presentation", () => ({ publishObjectChanged: mocks.notify }));
-vi.mock("../../business-knowledge/panel-reads", async importOriginal => ({
-  ...await importOriginal<typeof import("../../business-knowledge/panel-reads")>(),
-}));
 vi.mock("../application-catalogue", async importOriginal => {
   const actual = await importOriginal<typeof import("../application-catalogue")>();
   return {
