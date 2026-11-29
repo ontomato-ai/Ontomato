@@ -1,4 +1,7 @@
-import { localReadPlan, localReadRegistration, managedRegisteredOpsRead, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
+import {
+  defaultRegisteredJavaCall, localReadRegistration, managedRegisteredOpsRead, ownerReadRegistration,
+  type RegisteredDataReadRegistration,
+} from "../product-panels/registered-data-read";
 import { z } from "zod";
 import { workbenchManagement } from "@ontomato/contracts/workbench-management";
 import { assertManagement } from "../../identity/management";
@@ -285,7 +288,7 @@ function assertValidRelativeFilePath(filePath: string): string {
   return normalized;
 }
 
-function opsKnowledgeFileReads(locale?: string) {
+export function opsKnowledgeFileReads(locale?: string) {
   return {
     files(): PanelRecord[] {
       const root = listKnowledgeTree();
@@ -334,15 +337,8 @@ function opsKnowledgeFileReads(locale?: string) {
 
 const opsKnowledgeReadApproval = z.literal(workbenchManagement.opsKnowledgeRead.id);
 
-/** A ready Java batch item must carry the approval from the registered management read. */
-export function createRegisteredOpsKnowledgeReadAdapter(javaFacts: unknown, locale?: string) {
-  opsKnowledgeReadApproval.parse(javaFacts);
-  return opsKnowledgeFileReads(locale);
-}
-
-function turnEvidenceReads(owner: ProductOwner, locale: string | undefined, requireAccess: () => Promise<void> | void) {
+export function turnEvidenceReads(owner: ProductOwner, locale: string | undefined) {
   async function requireTurnManifest(turnKey: string, includeCollecting = false): Promise<WorkspaceManifest> {
-    await requireAccess();
     const domainId = owner.domainId;
     if (!parseTurnKey(turnKey)) throw new HttpError(400, "Invalid turnKey");
     const collecting = includeCollecting ? getCollectingTurnWorkspace(turnKey) : undefined;
@@ -355,7 +351,6 @@ function turnEvidenceReads(owner: ProductOwner, locale: string | undefined, requ
 
   return {
     async list(params: { search?: string } = {}): Promise<PanelRecord[]> {
-      await requireAccess();
       const domainId = owner.domainId;
       const keptKeys = await getArtifactRetentionSnapshot();
       const keyword = (params.search ?? "").trim().toLowerCase();
@@ -507,12 +502,6 @@ function turnEvidenceReads(owner: ProductOwner, locale: string | undefined, requ
       };
     },
   };
-}
-
-export function createRegisteredTurnEvidenceReadAdapter(owner: ProductOwner, locale: string | undefined, javaFacts: unknown) {
-  return turnEvidenceReads(owner, locale, () => {
-    z.literal(workbenchManagement.opsTurnEvidenceRead.id).parse(javaFacts);
-  });
 }
 
 const autotestRunReadDirective = { rereadAfterMs: 5000 };
@@ -843,10 +832,9 @@ export const DEFAULT_DSL_QUERY_TEXT = `{
   }
 }`;
 
-function dslQueryReads(locale: string | undefined, requireAccess: () => Promise<void> | void) {
+export function dslQueryReads(locale: string | undefined) {
   return {
     async form(params?: { values?: PanelFormValues; changedField?: string | null }): Promise<PanelFormDescription> {
-      await requireAccess();
       const dslText = typeof params?.values?.dsl === "string" ? params.values.dsl : DEFAULT_DSL_QUERY_TEXT;
       return {
         values: { dsl: dslText },
@@ -879,47 +867,49 @@ function dslQueryReads(locale: string | undefined, requireAccess: () => Promise<
   };
 }
 
-export function createRegisteredDslQueryReadAdapter(_owner: ProductOwner, locale: string | undefined, javaFacts: unknown) {
-  return dslQueryReads(locale, () => {
-    z.literal(workbenchManagement.opsDslRead.id).parse(javaFacts);
-  });
-}
-
 export { computeSummary };
 
 export const opsDiagnosisDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  localReadRegistration(OPS_KNOWLEDGE, "files",
-    {
-      readJavaFacts: true,
-      read: (_owner, _ranges, facts, credentials) => createRegisteredOpsKnowledgeReadAdapter(facts, credentials.locale).files(),
-    }),
-  localReadRegistration(OPS_KNOWLEDGE, "record",
-    {
-      readJavaFacts: true,
-      read: (_owner, _ranges, facts, credentials, _key, params) =>
-        createRegisteredOpsKnowledgeReadAdapter(facts, credentials.locale).record(params.path as string),
-    }),
-  {
-    typeId: DSL_QUERY, method: "form",
-    plan: context => localReadPlan(context, managedRegisteredOpsRead(createRegisteredDslQueryReadAdapter, (reads, _key, params) =>
-      reads.form(params as NonNullable<Parameters<typeof reads.form>[0]>)), {
-      type: DSL_QUERY, name: context.selection.method,
+  ...(["files", "record"] as const).map(method =>
+    ownerReadRegistration(OPS_KNOWLEDGE, method, context => ({
+      call: defaultRegisteredJavaCall(context),
+      present(payload: unknown) {
+        opsKnowledgeReadApproval.parse(payload);
+        const reads = opsKnowledgeFileReads(context.credentials.locale);
+        return method === "files" ? reads.files() : reads.record(context.params.path as string);
+      },
+    }))),
+  ownerReadRegistration(DSL_QUERY, "form", context => ({
+    call: {
+      type: DSL_QUERY,
+      name: context.selection.method,
       parameters: { ...(context.selection.primaryKey !== undefined && { primaryKey: context.selection.primaryKey }) },
-    }),
-  },
-  localReadRegistration(TURN_EVIDENCE, "list",
-    managedRegisteredOpsRead(createRegisteredTurnEvidenceReadAdapter, (reads, _key, params) =>
-      reads.list({ search: params.search as string | undefined }))),
-  localReadRegistration(TURN_EVIDENCE, "record",
-    managedRegisteredOpsRead(createRegisteredTurnEvidenceReadAdapter, (reads, key) => reads.record(key))),
-  localReadRegistration(TURN_EVIDENCE, "evidenceRuns",
-    managedRegisteredOpsRead(createRegisteredTurnEvidenceReadAdapter, (reads, key) => reads.evidenceRuns(key))),
-  localReadRegistration(TURN_EVIDENCE, "evidenceGaps",
-    managedRegisteredOpsRead(createRegisteredTurnEvidenceReadAdapter, (reads, key) => reads.evidenceGaps(key))),
-  localReadRegistration(TURN_EVIDENCE, "files",
-    managedRegisteredOpsRead(createRegisteredTurnEvidenceReadAdapter, (reads, key) => reads.files(key))),
-  localReadRegistration(TURN_EVIDENCE, "file",
-    managedRegisteredOpsRead(createRegisteredTurnEvidenceReadAdapter, (reads, key, params) => reads.file(key, params.path as string))),
+    },
+    present(payload: unknown) {
+      z.literal(workbenchManagement.opsDslRead.id).parse(payload);
+      return dslQueryReads(context.credentials.locale).form({
+        values: context.params.values as PanelFormValues | undefined,
+        changedField: context.params.changedField as string | null | undefined,
+      });
+    },
+  })),
+  ...(["list", "record", "evidenceRuns", "evidenceGaps", "files", "file"] as const).map(method =>
+    ownerReadRegistration(TURN_EVIDENCE, method, context => ({
+      call: defaultRegisteredJavaCall(context),
+      present(payload: unknown) {
+        z.literal(workbenchManagement.opsTurnEvidenceRead.id).parse(payload);
+        const reads = turnEvidenceReads(context.owner, context.credentials.locale);
+        const key = context.selection.primaryKey!;
+        switch (method) {
+          case "list": return reads.list({ search: context.params.search as string | undefined });
+          case "record": return reads.record(key);
+          case "evidenceRuns": return reads.evidenceRuns(key);
+          case "evidenceGaps": return reads.evidenceGaps(key);
+          case "files": return reads.files(key);
+          case "file": return reads.file(key, context.params.path as string);
+        }
+      },
+    }))),
   localReadRegistration(AUTOTEST_RUN, "list",
     managedRegisteredOpsRead(createRegisteredAutotestRunReadAdapter, reads => reads.list())),
   localReadRegistration(AUTOTEST_RUN, "record",
