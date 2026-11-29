@@ -4,7 +4,7 @@ import { panelFormTargetSchema } from "@ontomato/contracts/panel-manifest";
 import { panelFormSaveInputSchema } from "@ontomato/contracts/panel-projection";
 import { CLEAR_OBJECT_DETAIL_PANEL, OBJECT_TYPE, SAVE_OBJECT_DETAIL_PANEL } from "@ontomato/contracts/platform-object-types";
 import { findObjectDetailPanelId } from "./object-detail";
-import { objectDetailText } from "./object-detail-reads";
+import { objectDetailText } from "../ontology-model/object-detail-reads";
 import { clearObjectDetail, setObjectDetail } from "./object-detail-write";
 import type { PanelOperationAvailability, PanelWriteServerOperation, SinglePanelOperationOutcome } from "./server-operations";
 import { readyPayload } from "./registered-data-read";

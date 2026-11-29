@@ -4995,11 +4995,9 @@ it("forwards registered Function.query parameters and delivers the owner's page"
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("shares model type facts across option and resolve placements without sharing a different USE admission", async () => {
-  const value = {
-    className: "Customer", showName: "Customer accounts", classDesc: "Customer account data",
-    attributeCount: 2, businessKeyCount: 0, relationshipCount: 0, primaryKey: { status: "configured", count: 1 },
-  };
+it("forwards option and resolve calls to the owner with their own USE admission", async () => {
+  const choice = { primaryKey: "Customer", value: "Customer", label: "Customer accounts (Customer)" };
+  const removed = { primaryKey: "Removed", value: "Removed", label: "Removed", unavailable: { reason: "Type no longer exists" } };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.resolve.mockResolvedValueOnce({ inputs: {} }).mockResolvedValueOnce({ inputs: {}, projection: {} });
   mocks.resolve.mockImplementationOnce(async (_owner, _viewer, _request, _cache, collectUse) => {
@@ -5013,13 +5011,12 @@ it("shares model type facts across option and resolve placements without sharing
     });
   }
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: [value] }, { status: "ready", payload: [value] }, { status: "forbidden", error: "Owner denied definition" },
+    { status: "ready", payload: { options: [choice] } }, { status: "ready", payload: { options: [choice, removed] } }, { status: "forbidden", error: "Owner denied definition" },
   ] });
 
   const plan = await prepareRegisteredDataReads(credentials, ["choices", "chosen", "restricted"].map(member =>
     ({ ...request, memberPath: [{ member }] })));
   const replies = await runPreparedDataReads(credentials, plan);
-  const choice = { value: "Customer", label: "Customer accounts (Customer)" };
   expect(replies).toMatchObject([
     { status: "ready", value: { options: [choice] } },
     { status: "ready", value: { options: [choice, { value: "Removed", unavailable: { reason: expect.any(String) } }] } },
@@ -5028,6 +5025,7 @@ it("shares model type facts across option and resolve placements without sharing
   const batch = mocks.read.mock.lastCall![1];
   expect(batch).toHaveLength(3);
   expect(batch[0].call).toEqual({ type: OBJECT_TYPE, name: "options", parameters: {} });
+  expect(batch[1].call).toEqual({ type: OBJECT_TYPE, name: "resolve", parameters: { values: ["Customer", "Removed"] } });
   expect(batch[2].uses).toMatchObject([{ target: { id: "private-type-options" } }]);
 });
 
@@ -5422,12 +5420,14 @@ it("keeps data-browser instance paths, type labels and owner read states in the 
   mocks.read.mockResolvedValueOnce({ viewer, results: [
     { status: "ready", payload: { attributes, answer: { success: true, data: [{ id: "p:1" }], readable_fields: ["id"], total_count: 1 } } },
     recordAnswer({ success: true, data: { data: {} } }),
-    { status: "ready", payload: { success: true, status: "READY", data: {
-      nodes: [{ class: "Person", primaryKey: "p:1" }, { class: "Department", primaryKey: "engineering" }],
-      edges: [{ from: object, to: { className: "Department", primaryKey: "engineering" }, type: "belongs-to" }],
+    { status: "ready", payload: {
+      node: { ...object, label: "p:1", typeLabel: "Person", layer: "fact" },
+      neighbors: [{ className: "Department", primaryKey: "engineering", label: "engineering", typeLabel: "Department", layer: "fact" }],
+      edges: [{ id: "belongs-to", from: object, to: { className: "Department", primaryKey: "engineering" },
+        relationKind: "belongs-to", direction: "outgoing", derived: false }],
       relations: [{ relationKind: "belongs-to", status: "ok", edgeCount: 1 }],
-      version: "current",
-    } } },
+      version: "current", nextOffset: null, total: null,
+    } },
     { status: "ready", payload: { attributes, answer: { success: false, code: "NO_VISIBLE_FIELDS", message: "No visible fields" } } },
     recordAnswer({ success: false, code: "OBJECT_NOT_FOUND", message: "Missing instance" }),
     recordAnswer({ success: false, code: "DATA_PERMISSION_DENIED", message: "Unreadable instance" }),
@@ -5452,7 +5452,7 @@ it("keeps data-browser instance paths, type labels and owner read states in the 
   expect(calls.slice(0, 3)).toEqual([
     { type: OBJECT_TYPE, name: "instances", parameters: { classname: "Person", pagenum: 1, pagecount: 20 } },
     { type: OBJECT_TYPE, name: "instanceRecord", parameters: object },
-    { type: OBJECT_TYPE, name: "instanceNeighbors", parameters: { node: object, neighborClass: "Department", direction: "outgoing", limit: 5 } },
+    { type: OBJECT_TYPE, name: "instanceNeighbors", parameters: { node: object, targetClass: "Department", direction: "outgoing", limit: 5 } },
   ]);
   expect(fetch).not.toHaveBeenCalled();
 });
@@ -5460,29 +5460,28 @@ it("keeps data-browser instance paths, type labels and owner read states in the 
 it("presents the five registered business graph reads with the owner's sample, version and readiness states", async () => {
   const sample = { version: "v1", sampleToken: "sample-1" };
   const node = { className: "Person", primaryKey: "p1" };
-  const group = { class: "Person", classLabel: "People", instanceCount: 2, sampleCount: 1 };
-  const rawNode = { class: "Person", primaryKey: "p1", name: "Avery", classLabel: "People" };
-  const ready = (data: object) => ({ status: "ready", payload: { success: true, status: "READY", data } });
-  const notReady = (status: string) => ({ status: "ready", payload: { success: true, status } });
-  const refused = (code: string) => ({ status: "ready", payload: { success: false, code, message: "Owner response" } });
-  const overview = ready({ ...sample, classes: [group], overviewNodes: [rawNode], nodeCount: 2, relationTypes: ["knows"] });
-  const connections = ready({
-    version: sample.version,
-    overviewEdges: [{ from: node, to: { className: "Person", primaryKey: "p2" }, type: "knows" }],
-    overviewEdgesTruncated: true,
-  });
+  const nodeValue = { ...node, label: "Avery", typeLabel: "People", layer: "fact" };
+  const ready = (payload: object) => ({ status: "ready", payload });
+  const unavailable = "The instance graph is unavailable.";
+  const changed = "The ontology has changed. Reload the overview.";
+  const expired = "The graph sample expired. Reload the overview.";
+  const overview = ready({ status: "READY", ...sample, nodes: [nodeValue], nodeCount: 2, relationTypes: ["knows"],
+    groups: [{ id: "Person", label: "People", totalCount: 2, sampleCount: 1 }] });
+  const connections = ready({ version: sample.version, truncated: true, edges: [{
+    id: "knows", from: node, to: { className: "Person", primaryKey: "p2" }, relationKind: "knows", direction: "outgoing", derived: false,
+  }] });
   const searchParams = { search: "ave", className: "Person", version: sample.version };
   const reads = [
     ["instanceGraphOverview", "platform:OntologyGraph/Overview", {}, overview],
     ["instanceGraphConnections", "platform:OntologyGraph/Connections", sample, connections],
-    ["instanceGraphStatistics", "platform:OntologyGraph/Counts", {}, ready({ classes: [group] })],
-    ["instanceGraphClasses", "panelRecordList", {}, overview],
-    ["instanceGraphSearch", "panelRecordQuery", searchParams, ready({ nodes: [rawNode], total: 3, hasMore: true })],
-    ["instanceGraphConnections", "platform:OntologyGraph/Connections", { version: "old" }, refused("GRAPH_VERSION_CHANGED")],
-    ["instanceGraphConnections", "platform:OntologyGraph/Connections", sample, refused("GRAPH_SAMPLE_EXPIRED")],
-    ["instanceGraphOverview", "platform:OntologyGraph/Overview", {}, notReady("GENERATING")],
-    ["instanceGraphClasses", "panelRecordList", {}, notReady("NOT_GENERATED")],
-    ["instanceGraphStatistics", "platform:OntologyGraph/Counts", {}, notReady("GENERATING")],
+    ["instanceGraphStatistics", "platform:OntologyGraph/Counts", {}, ready({ counts: [{ type: "Person", layer: "fact", status: "ok", count: 2 }] })],
+    ["instanceGraphClasses", "panelRecordList", {}, ready([{ className: OBJECT_TYPE, primaryKey: "Person", label: "People", fields: { instanceCount: 2, sampleCount: 1 } }])],
+    ["instanceGraphSearch", "panelRecordQuery", searchParams, ready({ rows: [{ ...node, label: "Avery", fields: {} }], total: 3, hasMore: true })],
+    ["instanceGraphConnections", "platform:OntologyGraph/Connections", { version: "old" }, { status: "error", code: "GRAPH_VERSION_CHANGED", error: changed }],
+    ["instanceGraphConnections", "platform:OntologyGraph/Connections", sample, { status: "error", error: expired }],
+    ["instanceGraphOverview", "platform:OntologyGraph/Overview", {}, ready({ status: "GENERATING", groups: [], nodes: [] })],
+    ["instanceGraphClasses", "panelRecordList", {}, ready([])],
+    ["instanceGraphStatistics", "platform:OntologyGraph/Counts", {}, { status: "error", error: unavailable }],
   ] as const;
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const [method, result, params] of reads) {
@@ -5504,11 +5503,11 @@ it("presents the five registered business graph reads with the owner's sample, v
     { status: "ready", value: { counts: [{ type: "Person", layer: "fact", status: "ok", count: 2 }] } },
     { status: "ready", value: [{ className: OBJECT_TYPE, primaryKey: "Person", fields: { instanceCount: 2, sampleCount: 1 } }] },
     { status: "ready", value: { rows: [{ ...node, label: "Avery" }], total: 3, hasMore: true } },
-    { status: "error", code: "GRAPH_VERSION_CHANGED", message: en["panels.objectDetail.graphVersionChanged"] },
-    { status: "error", message: en["panels.objectDetail.graphSampleExpired"] },
+    { status: "error", code: "GRAPH_VERSION_CHANGED", message: changed },
+    { status: "error", message: expired },
     { status: "ready", value: { status: "GENERATING", groups: [], nodes: [] } },
     { status: "empty" },
-    { status: "error", message: en["panels.objectDetail.graphUnavailable"] },
+    { status: "error", message: unavailable },
   ]);
   const calls = mocks.read.mock.lastCall![1].map(({ call }: { call: unknown }) => call);
   expect(calls.slice(0, 6)).toEqual([
@@ -5516,7 +5515,7 @@ it("presents the five registered business graph reads with the owner's sample, v
     { type: OBJECT_TYPE, name: "instanceGraphConnections", parameters: sample },
     { type: OBJECT_TYPE, name: "instanceGraphStatistics", parameters: {} },
     { type: OBJECT_TYPE, name: "instanceGraphClasses", parameters: {} },
-    { type: OBJECT_TYPE, name: "instanceGraphSearch", parameters: { term: "ave", class: "Person", version: "v1" } },
+    { type: OBJECT_TYPE, name: "instanceGraphSearch", parameters: searchParams },
     { type: OBJECT_TYPE, name: "instanceGraphConnections", parameters: { version: "old" } },
   ]);
   expect(mocks.read).toHaveBeenCalledTimes(1);

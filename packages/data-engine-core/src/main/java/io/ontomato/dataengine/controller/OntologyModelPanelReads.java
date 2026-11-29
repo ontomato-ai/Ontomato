@@ -2,11 +2,13 @@ package io.ontomato.dataengine.controller;
 
 import com.alibaba.fastjson2.JSONArray;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
+import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OntologyModelException;
 import io.ontomato.dataengine.service.OntologyModelService;
 import io.ontomato.dataengine.service.OntologyModelReadScope;
 import io.ontomato.dataengine.service.OntologyModelService.AttributeView;
 import io.ontomato.dataengine.service.OntologyModelService.RelationshipView;
+import io.ontomato.dataengine.service.OntologyModelService.ObjectTypeView;
 import io.ontomato.dataengine.service.OntologyModelService.FormDescription;
 import io.ontomato.dataengine.service.OntologyModelService.FormRequest;
 import io.ontomato.dataengine.service.OntologyModelService.FormTarget;
@@ -18,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import org.springframework.dao.DataAccessException;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -33,16 +36,21 @@ public class OntologyModelPanelReads {
 
     private final OntologyModelService model;
     private final AuthorizationService authorization;
+    private final LangService messages;
 
-    OntologyModelPanelReads(OntologyModelService model, AuthorizationService authorization) {
+    OntologyModelPanelReads(OntologyModelService model, AuthorizationService authorization, LangService messages) {
         this.model = model;
         this.authorization = authorization;
+        this.messages = messages;
     }
 
     @Bean
     WorkbenchPanelRead objectTypeList() {
-        return scopedRead(OBJECT_TYPE, "list", (domain, lang, p, scope) -> Map.of(
-                "views", scope.visibleObjectTypes(model.objectTypes(domain, lang)), "fieldLabels", model.fieldLabels(lang).objectType()));
+        return scopedRead(OBJECT_TYPE, "list", (domain, lang, p, scope) -> {
+            var labels = model.fieldLabels(lang).objectType();
+            return scope.visibleObjectTypes(model.objectTypes(domain, lang)).stream()
+                    .map(view -> objectTypeRecord(view, labels, false)).toList();
+        });
     }
 
     @Bean
@@ -55,9 +63,49 @@ public class OntologyModelPanelReads {
         return scopedRead(OBJECT_TYPE, "record", (domain, lang, p, scope) -> {
             String className = (String) p.get("primaryKey");
             scope.requireClasses(className);
-            return Map.of("view", model.objectType(className, domain, lang),
-                    "fieldLabels", model.fieldLabels(lang).objectType());
+            return objectTypeRecord(model.objectType(className, domain, lang), model.fieldLabels(lang).objectType(), true);
         });
+    }
+
+    private static Map<String, ?> objectTypeRecord(ObjectTypeView view, Map<String, String> labels, boolean includeModelingPath) {
+        var key = view.primaryKey();
+        String status = (String) key.get("status");
+        String name = (String) key.get("name");
+        var fields = new LinkedHashMap<String, Object>();
+        fields.put("className", view.className());
+        fields.put("showName", view.showName());
+        fields.put("classDesc", view.classDesc());
+        fields.put("attributeCount", Integer.toString(view.attributeCount()));
+        fields.put("businessKeyCount", Integer.toString(view.businessKeyCount()));
+        fields.put("relationshipCount", Integer.toString(view.relationshipCount()));
+        fields.put("primaryKey", status);
+        fields.put("primaryKeyCount", key.get("count").toString());
+        if (name != null) fields.put("primaryKeyName", name);
+        if (!view.searchableAttributes().isEmpty()) fields.put("searchableAttributes", view.searchableAttributes());
+
+        var outputs = new LinkedHashMap<String, Object>();
+        outputs.put("className", view.className());
+        outputs.put("primaryKeyStatus", status);
+        outputs.put("primaryKeyName", name == null ? "" : name);
+        outputs.put("primaryKeyShowName", key.getOrDefault("showName", outputs.get("primaryKeyName")));
+        outputs.put("primaryKeyCount", key.get("count"));
+        outputs.put("attributeCount", view.attributeCount());
+        outputs.put("businessKeyCount", view.businessKeyCount());
+        outputs.put("relationshipCount", view.relationshipCount());
+        if (includeModelingPath) outputs.put("modelingPath", "/ontology/visual-modeling?selectedNode="
+                + URLEncoder.encode(view.className(), StandardCharsets.UTF_8) + "&back=playground");
+
+        String tone = switch (status) {
+            case "ok" -> "success";
+            case "multiple" -> "danger";
+            default -> "warning";
+        };
+        var fieldLabels = new LinkedHashMap<String, String>();
+        labels.forEach((field, label) -> {
+            if (fields.containsKey(field)) fieldLabels.put(field, label);
+        });
+        return Map.of("primaryKey", view.className(), "label", view.showName().isEmpty() ? view.className() : view.showName(),
+                "fields", fields, "fieldLabels", fieldLabels, "tones", Map.of("primaryKey", tone), "outputs", outputs);
     }
 
     public String productGraphLabel(SubjectContext subject, String className) {
@@ -93,14 +141,48 @@ public class OntologyModelPanelReads {
 
     @Bean
     WorkbenchPanelRead objectTypeOptions() {
-        return scopedRead(OBJECT_TYPE, "options", (domain, lang, p, scope) ->
-                scope.visibleObjectTypes(model.objectTypes(domain, lang)));
+        return scopedRead(OBJECT_TYPE, "options", (domain, lang, p, scope) -> Map.of("options",
+                scope.visibleObjectTypes(model.objectTypes(domain, lang)).stream().map(OntologyModelPanelReads::objectTypeOption).toList()));
     }
 
     @Bean
     WorkbenchPanelRead objectTypeResolve() {
-        return scopedRead(OBJECT_TYPE, "resolve", (domain, lang, p, scope) ->
-                scope.visibleObjectTypes(model.objectTypes(domain, lang)));
+        return scopedRead(OBJECT_TYPE, "resolve", (domain, lang, p, scope) -> {
+            var options = new LinkedHashMap<String, Map<String, Object>>();
+            for (var view : scope.visibleObjectTypes(model.objectTypes(domain, lang)))
+                options.put(view.className(), objectTypeOption(view));
+            var values = (List<?>) p.get("values");
+            return Map.of("options", values.stream().map(OntologyModelPanelReads::optionKey)
+                    .map(name -> options.containsKey(name) ? options.get(name)
+                            : Map.of("primaryKey", name, "value", name, "label", name, "unavailable",
+                                Map.of("reason", messages.get(lang, "panels.ontologyModel.objectTypeUnavailable"))))
+                    .toList());
+        });
+    }
+
+    private static Map<String, Object> objectTypeOption(ObjectTypeView view) {
+        var option = new LinkedHashMap<String, Object>();
+        String name = view.className();
+        String label = view.showName();
+        option.put("primaryKey", name);
+        option.put("value", name);
+        option.put("label", label.isEmpty() || label.equals(name) ? name : label + " (" + name + ")");
+        if (!view.classDesc().isEmpty()) option.put("description", view.classDesc());
+        return option;
+    }
+
+    private static String optionKey(Object value) {
+        if (value instanceof List<?> items)
+            return items.stream().map(item -> item == null ? "" : optionKey(item)).collect(Collectors.joining(","));
+        if (value instanceof Map<?, ?>) return "[object Object]";
+        if (value instanceof Number number) {
+            var decimal = new java.math.BigDecimal(number.toString()).stripTrailingZeros();
+            int exponent = decimal.precision() - decimal.scale() - 1;
+            return exponent >= 21 || exponent <= -7
+                    ? decimal.toString().replace('E', 'e')
+                    : decimal.toPlainString();
+        }
+        return String.valueOf(value);
     }
 
     @Bean
