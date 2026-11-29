@@ -42,7 +42,9 @@ export function subscribeLiveLogs(
     const interrupted = (readsWorkbench && collectionStoppedAt.workbench >= filter.sinceSeq)
       || (readsBackend && collectionStoppedAt.backend >= filter.sinceSeq);
     const overflow = recent.length > 0 && filter.sinceSeq < recent[0].seq - 1;
-    if (overflow || interrupted) send(-1, { source: "backend", level: "warn", message: "log_gap: requested sequence is outside the retained live buffer" });
+    // Readers format every line by its source and draw no separate gap marker, so the warning row
+    // carries this read's own source; every formal read names exactly one resolved source.
+    if (overflow || interrupted) send(-1, { source: filter.source?.length ? filter.source[0] : "backend", level: "warn", message: "live log history is incomplete; some lines may be missing" });
     for (const entry of recent) if (entry.seq > filter.sinceSeq && matches(entry.record, filter)) {
       send(entry.seq, entry.record); if (entry.record.logId) seen.add(entry.record.logId);
     }

@@ -131,6 +131,8 @@ it("delivers a retention gap as a valid append without moving the reader positio
     kind: "append", index: 0, items, position: next, ...(gap ? { gap } : {}),
   }));
   expect(frames[0]).toMatchObject({ gap: true });
+  expect(frames.filter(frame => frame.gap)).toHaveLength(1);
+  expect(frames[0]?.items).toEqual([{ source: "ontomato", level: "warn", message: GAP_MESSAGE }]);
   const invalidGap = productPanelLiveReadFrameSchema.safeParse(frames[0]).success ? undefined : frames[0]?.position;
   const invalidReplay = frames.slice(1).find(frame => !productPanelLiveReadFrameSchema.safeParse(frame).success)?.position;
   const backward = frames.find((frame, i) => Number(frame.position) < Number(frames[i - 1]?.position ?? position))?.position;
@@ -261,6 +263,12 @@ function ontologyLogRecords(...messages: string[]) {
   });
 }
 
+const GAP_MESSAGE = "live log history is incomplete; some lines may be missing";
+
+function gapFrames(reader: Awaited<ReturnType<typeof openLogs>>) {
+  return reader.append.mock.calls.filter(([, , gap]) => gap);
+}
+
 function frameAt(reader: Awaited<ReturnType<typeof openLogs>>, index: number) {
   const [items, position, gap] = reader.append.mock.calls[index]!;
   return { items, position, gap: gap ?? false };
@@ -276,13 +284,26 @@ it("reports a collection gap when resuming from the exact position where collect
   const resumed = await openLogs("workbench", position);
   const gapFrame = frameAt(resumed, 0);
   expect({ gap: gapFrame.gap, position: Number(gapFrame.position) }).toEqual({ gap: true, position: Number(position) });
-  expect(gapFrame.items[0]).toMatchObject({ level: "warn", message: expect.stringContaining("log_gap") });
+  expect(gapFrame.items[0]).toEqual({ source: "ontomato", level: "warn", message: GAP_MESSAGE });
 
   publishWorkbenchLog("first line after reopening");
   const liveFrame = frameAt(resumed, 1);
   expect(liveFrame.gap).toBe(false);
   expect(Number(liveFrame.position)).toBeGreaterThan(Number(position));
   expect(parsedLogRecordSchema.parse(liveFrame.items[0]).message).toBe("first line after reopening");
+  expect(gapFrames(resumed)).toHaveLength(1);
+});
+
+it("formats the warning row with the edition workbench source of the read", async () => {
+  product.logSource = "data-agent";
+  const reader = await openLogs();
+  publishWorkbenchLog("enterprise line before everyone left");
+  const position = reader.append.mock.calls[0]![1];
+  reader.stop();
+
+  const resumed = await openLogs("workbench", position);
+  expect(frameAt(resumed, 0).items[0]).toEqual({ source: "data-agent", level: "warn", message: GAP_MESSAGE });
+  expect(gapFrames(resumed)).toHaveLength(1);
 });
 
 it("reports a collection gap only for backend readers when backend collection stops while workbench collection continues", async () => {
@@ -318,7 +339,8 @@ it("reports a collection gap only for backend readers when backend collection st
   expect(logMessages(resumedWorkbench)).toEqual(["workbench line during the backend outage"]);
   const gapFrame = frameAt(resumedBackend, 0);
   expect({ gap: gapFrame.gap, position: Number(gapFrame.position) }).toEqual({ gap: true, position: Number(backendPosition) });
-  expect(gapFrame.items[0]).toMatchObject({ level: "warn", message: expect.stringContaining("log_gap") });
+  expect(gapFrame.items[0]).toEqual({ source: "backend", level: "warn", message: GAP_MESSAGE });
+  expect(gapFrames(resumedBackend)).toHaveLength(1);
   anchor.stop();
 });
 
@@ -347,4 +369,7 @@ it("reports the collection gap again only after collection stops again past the 
   const thirdResume = await openLogs("workbench", lastPosition);
   const gapFrame = frameAt(thirdResume, 0);
   expect({ gap: gapFrame.gap, position: Number(gapFrame.position) }).toEqual({ gap: true, position: Number(lastPosition) });
+  expect(gapFrame.items[0]).toEqual({ source: "ontomato", level: "warn", message: GAP_MESSAGE });
+  expect(gapFrames(thirdResume)).toHaveLength(1);
+  expect(gapFrames(secondResume)).toHaveLength(0);
 });
