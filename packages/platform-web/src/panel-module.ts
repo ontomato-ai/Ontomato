@@ -7,7 +7,7 @@ import type { CompilerOptions } from "@vue/compiler-dom";
 
 /*
  * A panel written with code, run in the platform's own document (big main's ruling, 2026-11-20). Its author writes what
- * a framed panel's author writes — a Vue template in `panel.html`, with one `<style>` block, and a `panel.mjs` that calls
+ * a panel's author writes — a Vue template in `panel.html`, with one `<style>` block, and a `panel.mjs` that calls
  * `mountPanel(component)` — and the platform runs it on its own Vue and its own SDK: the template is compiled on demand,
  * and the module's bare imports name the platform's modules. Each instance runs its module once, at an address of its
  * own, with an SDK of its own whose `mountPanel` is bound to that instance's host port; nothing is shared through a

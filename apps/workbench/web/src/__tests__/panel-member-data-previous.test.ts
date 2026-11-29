@@ -5,13 +5,12 @@ import { BUSINESS_KNOWLEDGE, TRIGGER } from "@ontomato/contracts/platform-object
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import type { DirectProjection, ProductProjection } from "@ontomato/contracts/product-panels";
 import { createDirectPanelInstance, type PanelMemberReadRequest } from "../../../../../packages/apps-sdk/src/panel/direct";
-import { frameMemberData } from "../../../../../packages/apps-sdk/src/panel/frame-member";
 import { createPanelInstance } from "../../../../../packages/apps-sdk/src/panel/instance";
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
 import { noOperations } from "./panel-frame";
 
 /*
- * Platform data-layer previous-result contract (`direct.ts` and `frame-member.ts`):
+ * Platform data-layer previous-result contract (`direct.ts`):
  * - Re-reading the same target when a subsequent read fails exposes `status: "error"` with `retry` and `previous`
  *   carrying the last `ready` answer (including `rowOperations`), so list components can preserve rows without caching.
  * - Retrying from `error` keeps `previous` on `status: "loading"` while in flight, and keeps it if retry fails again.
@@ -200,87 +199,6 @@ it("preserves previous ready answer on same-target reread error & retry, and cle
     await vi.waitFor(() => expect(state.value.status).toBe("error"));
     if (state.value.status !== "error") throw new Error("expected error");
     expect(state.value.message).toBe("t-2 failed");
-    expect(state.value.previous).toBeUndefined();
-  } finally {
-    scope.stop();
-  }
-});
-
-it("preserves previous ready answer on same-target reread failure & retry and clears on forbidden/empty (frame-member.ts)", async () => {
-  const projection: ProductProjection = {
-    ...meta,
-    id: "knowledge-list",
-    name: "Knowledge",
-    componentId: "@ontomato/sdk:ObjectList",
-    inputs: { status: { kind: "scalar", type: "string" } },
-    outputs: {},
-    config: {},
-    data: {
-      rows: {
-        source: { type: { kind: "PlatformObjectType", id: BUSINESS_KNOWLEDGE } },
-        read: "query",
-        params: { status: { input: "status" } },
-      },
-    },
-  };
-  const panel = definePanel({
-    state: { status: { type: { kind: "scalar", type: "string" } } },
-    members: {
-      list: {
-        target: { projectionId: projection.id },
-        inputs: { status: { state: "status" } },
-      },
-    },
-  });
-  const instance = createPanelInstance(panel, {
-    text: (key) => key,
-    pageKey: "knowledge",
-    url: () => "/knowledge",
-    label: () => "Knowledge",
-    initial: { status: "pending" },
-    ...noOperations,
-    readProjection: async () => {
-      throw new Error("unused");
-    },
-  });
-
-  const statusInput = ref("pending");
-  const initialRows = { rows: [{ primaryKey: "k-1", label: "Night cutoff", fields: {} }], total: 1 };
-  let readImpl: () => Promise<ProductPanelReadResponse> = async () => ({ status: "ready", value: initialRows });
-
-  const data = frameMemberData(projection, "list", instance, () => ({ status: statusInput.value }), () => readImpl());
-  const scope = effectScope();
-  const state = scope.run(() => data.use("rows"))!;
-
-  try {
-    await vi.waitFor(() => expect(state.value.status).toBe("ready"));
-    expect(state.value).toEqual({ status: "ready", value: initialRows });
-
-    // Rejected promise on same-target reread preserves `previous` and provides `retry`
-    readImpl = async () => {
-      throw Object.assign(new Error("Gateway timeout"), { code: "GATEWAY_TIMEOUT" });
-    };
-    statusInput.value = "approved";
-    await vi.waitFor(() => expect(state.value.status).toBe("error"));
-    if (state.value.status !== "error") throw new Error("expected error");
-    expect(state.value.message).toBe("Gateway timeout");
-    expect(state.value.code).toBe("GATEWAY_TIMEOUT");
-    expect(state.value.previous).toEqual({ status: "ready", value: initialRows });
-    expect(typeof state.value.retry).toBe("function");
-
-    // Retry while loading keeps `previous`, and `forbidden` clears it
-    const retryDeferred = createDeferred<ProductPanelReadResponse>();
-    readImpl = () => retryDeferred.promise;
-    state.value.retry!();
-    expect(state.value).toEqual({ status: "loading", previous: { status: "ready", value: initialRows } });
-
-    retryDeferred.resolve({ status: "forbidden", reason: "Denied" });
-    await vi.waitFor(() => expect(state.value.status).toBe("forbidden"));
-
-    readImpl = async () => ({ status: "error", message: "After forbidden" });
-    statusInput.value = "rejected";
-    await vi.waitFor(() => expect(state.value.status).toBe("error"));
-    if (state.value.status !== "error") throw new Error("expected error");
     expect(state.value.previous).toBeUndefined();
   } finally {
     scope.stop();

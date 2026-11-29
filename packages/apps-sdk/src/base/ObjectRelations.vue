@@ -24,7 +24,7 @@ type RelationNeighbors = PlatformOntologyNeighborsResponse | PanelRelationNeighb
 
 /**
  * Displays one-hop relations of the currently selected node, shared by the four-layer capability map (M3) and the
- * object browser instance graph (M4). Reads the member's `neighbors` datum (in both direct and framed panels).
+ * object browser instance graph (M4). Reads the member's `neighbors` datum in a directly rendered panel.
  *
  * Groups edges by relation kind, distinguishes no-neighbors, owner-refused, read-failed and unavailable statuses per
  * relation kind, renders direction, solid/dashed line semantics and optional edge binding details, supports relation

@@ -25,11 +25,10 @@ export {
 /*
  * The requests the SDK's platform clients send, by the binding that reaches each client (overall design 3.2, 5.1). A
  * projection binds a platform object type or a platform operation. This is the one place that says which requests
- * the SDK's clients make: the clients send nothing else, and the platform admits a panel frame's request
- * only when a binding of one of the panel's own projections declares it (`platform-web/src/app-host.ts`).
+ * the SDK's clients make: the clients send nothing else. In a directly rendered panel these requests go through the
+ * host's panel read/operation paths rather than a sandboxed panel frame.
  *
- * It is the wire agreement between the two ends of the bridge — the SDK in the frame and the platform's host — so it is
- * a contract, which both import.
+ * It is the wire agreement between the SDK and the platform, so it is a contract, which both import.
  */
 
 

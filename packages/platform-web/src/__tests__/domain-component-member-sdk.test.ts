@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import { agentSessionHistoryValueSchema, agentSessionReplyItemSchema, type AgentSessionPublicEvent } from "@ontomato/contracts/agent-session-read-values";
 import { AGENT_SESSION, ANSWER_AGENT_SESSION, CANCEL_AGENT_SESSION, SEND_AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
-import type { AppBridgeConfirmPanelOperationResult } from "@ontomato/contracts/app-bridge";
+import type { PanelOperationConfirmationResult } from "@ontomato/contracts/panel-agent";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import { panelModuleFor, type DirectPanelMount, type PanelMemberReadRequest } from "@ontomato/apps-sdk/direct";
@@ -191,7 +191,7 @@ it("reads and writes only the bound member and passes the history seed unchanged
       return Response.json({ intentId, operationId: call.operationId, label: "Confirm write",
         confirmation: { kind: "impact", impact: { summary: "Confirm write", total: 1, objects: [] } } });
     } },
-    confirmOperation: async ({ intentId }): Promise<AppBridgeConfirmPanelOperationResult> => {
+    confirmOperation: async ({ intentId }): Promise<PanelOperationConfirmationResult> => {
       const { operationId, call } = calls.get(intentId)!;
       if (operationId === "left.send" && "primaryKey" in call.target && call.target.primaryKey === left) await firstSend;
       if (operationId === "left.cancel") return { decision: "cancel" };

@@ -46,6 +46,24 @@ outer.content = {
     </div>`,
   module: PLACE_DETAIL,
 };
+
+const scopedPreview = panelRecord("panel-scoped", "Scoped preview", definePanel({
+  state: {},
+  members: { chat: { target: { projectionId: "projection-schedules-tasks" } } },
+}));
+scopedPreview.content = {
+  html: `
+    <style>
+      .scoped-layout { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+      .scoped-layout [data-member="chat"] { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+    </style>
+    <div id="app" class="scoped-layout">
+      <projection slot="chat"></projection>
+    </div>`,
+  module: PLACE_DETAIL,
+};
+const scopedUse = panelUse("use-scoped-preview", "scoped-preview", scopedPreview.id, `/applications/${application}/scoped-preview`);
+
 const use = panelUse("use-catalog", "catalog", outer.id, `/applications/${application}/panels`);
 const secondUse = panelUse("use-catalog-second", "catalog-second", outer.id, `/applications/${application}/second`);
 
@@ -66,21 +84,27 @@ function previewed(id: string, words: string): Pick<ProductPanel, "id" | "revisi
   };
 }
 const previews: Record<string, Pick<ProductPanel, "id" | "revision" | "content" | "manifest">> = {
-  "panel-a": previewed("panel-a", "Panel A"), "panel-b": previewed("panel-b", "Panel B"),
+  "panel-a": previewed("panel-a", "Panel A"), "panel-b": previewed("panel-b", "Panel B"), "panel-scoped": scopedPreview,
 };
 const chosen = (primaryKey: string) => ({ detailPanel: { className: PRODUCT_PANEL, primaryKey } });
 
 type NestedRead = { source: unknown; memberPath: { member: string; selection?: { target: { panelId: string } } }[] };
 function answer(request: Sent) {
   if (request.path === `/api/data-query/platform/applications/${application}/panel-uses`)
-    return Response.json({ data: { applicationId: application, entry: { path: `/applications/${application}`, renderer: "panels" }, panelUses: [use, secondUse] } });
+    return Response.json({ data: { applicationId: application, entry: { path: `/applications/${application}`, renderer: "panels" }, panelUses: [use, secondUse, scopedUse] } });
   if (request.path === `/api/product-panels/${outer.id}`) return panelAnswer(outer, request);
   if (request.path === `/api/product-panels/${outer.id}/snapshot`) return panelSnapshot(outer, {}, request);
+  if (request.path === `/api/product-panels/${scopedPreview.id}`) return panelAnswer(scopedPreview, request);
+  if (request.path === `/api/product-panels/${scopedPreview.id}/snapshot`) return panelSnapshot(scopedPreview, {}, request);
+  if (request.path === "/api/product-projections/projection-schedules-tasks") return Response.json({ projection: projections["projection-schedules-tasks"] });
+  if (request.path === "/api/product-panels/read") return Response.json({ status: "ready", value: [] });
   if (request.path === "/api/product-panels/nested") {
     const { memberPath } = request.body as NestedRead;
     const panelId = memberPath.at(-1)!.selection!.target.panelId;
     const panel = previews[panelId];
-    return panel ? Response.json({ panel }) : Response.json({ error: { message: "You may not use this panel" } }, { status: 403 });
+    return panel
+      ? Response.json({ panel: { id: panel.id, revision: panel.revision, content: panel.content, manifest: panel.manifest } })
+      : Response.json({ error: { message: "You may not use this panel" } }, { status: 403 });
   }
   return nothingAt(request);
 }
@@ -173,7 +197,8 @@ it("styles each instance's overlays and hides both page and nested overlays when
     // Identical content at a second entry uses a separate mount and scopes its own overlays there.
     await router.push(secondUse.path);
     const second = await vi.waitFor(() => {
-      const host = [...element.querySelectorAll<HTMLElement>(".panel-host-direct")].find(candidate => candidate !== inline)!;
+      const host = [...element.querySelectorAll<HTMLElement>(".panel-host-direct")]
+        .find(candidate => candidate !== inline && !candidate.closest("[data-member]"))!;
       const root = overlayRootFor(host.dataset.panelInstance!);
       expect(windowOverlayRootFor(host.dataset.panelInstance!).querySelector(".outer-popover")).not.toBeNull();
       return root;
@@ -198,6 +223,62 @@ it("styles each instance's overlays and hides both page and nested overlays when
     app.unmount();
   }
   expect(document.body.querySelector("[data-panel-overlay-root]")).toBeNull();
+});
+
+it("gives the same panel the same host box and self-scoped member styles nested and opened directly", async () => {
+  installPlatform(answer);
+  const router = createRouter({ history: createMemoryHistory(), routes: [{
+    path: "/applications/:applicationId/:panelPath(.*)?", component: PanelApplicationRoute, props: route => ({ applicationId: String(route.params.applicationId) }),
+  }] });
+  await router.push(panelAddress(use.path, chosen("panel-scoped")));
+  const { app, element } = mountPlatformPage(() => h(RouterView), router);
+  const chain = (host: HTMLElement) => {
+    const root = host.querySelector<HTMLElement>(":scope .scoped-layout")!;
+    const member = host.querySelector<HTMLElement>(':scope [data-member="chat"]')!;
+    const hostStyle = getComputedStyle(host);
+    const rootStyle = getComputedStyle(root);
+    const memberStyle = getComputedStyle(member);
+    return {
+      host: [hostStyle.display, hostStyle.flexDirection, hostStyle.minHeight, hostStyle.overflow, hostStyle.boxSizing],
+      root: [rootStyle.display, rootStyle.flexDirection, rootStyle.height, rootStyle.minHeight, rootStyle.overflow],
+      member: [memberStyle.display, memberStyle.flexDirection, memberStyle.minHeight, memberStyle.overflow],
+      structure: [
+        host.className,
+        host.firstElementChild?.className,
+        root.className,
+        member.classList.contains("sdk-panel-member"),
+      ],
+    };
+  };
+  try {
+    const nestedHost = await vi.waitFor(() => {
+      const found = element.querySelector<HTMLElement>('[data-member="detail"] > .sdk-panel-member-nested > .panel-host-direct');
+      if (!found?.querySelector(".scoped-layout")) throw new Error("The scoped panel is not placed yet");
+      return found;
+    });
+    expect(nestedHost.dataset.panelInstance).toBeTruthy();
+    expect(nestedHost.querySelector(".scoped-layout")!.hasAttribute("data-panel-instance")).toBe(false);
+    expect(nestedHost.querySelector(":scope > .panel-host-coded")?.className).toBe("panel-host-coded");
+    const nestedSheets = placedSheets().filter(css => css.includes(nestedHost.dataset.panelInstance!));
+    expect(nestedSheets.some(css => css.includes(".scoped-layout") && css.includes("overflow: hidden"))).toBe(true);
+    const nestedChain = chain(nestedHost);
+    // Happy DOM does not apply a Vue SFC's global stylesheet, so the host contract itself is asserted from the
+    // stylesheet in panel-content-box-height; here both placements must carry the same host class and inner styles.
+    expect(nestedHost.className).toBe("panel-host-direct");
+    expect(nestedChain.root).toEqual(["flex", "column", "100%", "0", "hidden"]);
+    expect(nestedChain.member[3]).toBe("hidden");
+
+    await router.push(scopedUse.path);
+    const directHost = await vi.waitFor(() => {
+      const found = [...element.querySelectorAll<HTMLElement>(".panel-host-direct")]
+        .find(candidate => !candidate.closest("[data-member]") && candidate.querySelector(".scoped-layout"));
+      if (!found) throw new Error("The scoped panel is not open directly yet");
+      return found;
+    });
+    expect(chain(directHost)).toEqual(nestedChain);
+  } finally {
+    app.unmount();
+  }
 });
 
 it("asks Node for an object's detail panel by the object alone, and reads inside it along the panel Node named", async () => {

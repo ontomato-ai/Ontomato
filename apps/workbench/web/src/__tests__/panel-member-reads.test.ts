@@ -1,26 +1,20 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { computed, effectScope, nextTick, type ComputedRef } from "vue";
+import { effectScope, nextTick, type ComputedRef } from "vue";
 import type { DirectPanelManifest } from "@ontomato/contracts/panel-manifest";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
-import { ACTION, AGENT_DEFINITION, BUSINESS_KNOWLEDGE, MODEL_OPTION, ONTOLOGY_TYPE, USER } from "@ontomato/contracts/platform-object-types";
+import { ACTION, BUSINESS_KNOWLEDGE, ONTOLOGY_TYPE, USER } from "@ontomato/contracts/platform-object-types";
 import { createDirectPanelInstance, type MemberDataState, type MemberInputs } from "../../../../../packages/apps-sdk/src/panel/direct";
-import { frameMemberData } from "../../../../../packages/apps-sdk/src/panel/frame-member";
-import { memberFormSource } from "../../../../../packages/apps-sdk/src/panel/member-forms";
-import { createPanelInstance } from "../../../../../packages/apps-sdk/src/panel/instance";
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
 import { noOperations } from "./panel-frame";
 import type { PanelMemberReadRequest } from "../../../../../packages/apps-sdk/src/panel/direct";
 
 /*
- * The member data the reads A registered for the first stage's other panels give components, in the platform's document
- * and in a code panel's frame: the ontology's objects of a chosen type, its graph, a reference's choices and held values,
+ * The member data the reads A registered for the first stage's other panels give components, in the platform's document: the ontology's objects of a chosen type, its graph, a reference's choices and held values,
  * and a type's create form. A datum whose owner requires a parameter (a type to list, a node to expand) waits, unread,
  * until the parameter has a value.
  *
  * What these rule out: a read sent for no type or no node (the owner refuses it, and the reader sees an error instead of
- * "choose first"); graph answers in a frame that are not the shape the platform's read answers; a create form that cannot
- * be read or saved by a member.
  */
 
 const record = { domainId: "d", ownerId: "o", revision: 1, createdAt: "", updatedAt: "", editable: false, visibility: "domain" as const, description: "" };
@@ -105,91 +99,6 @@ it("reads nothing for a required parameter the projection leaves unmapped or the
     expect(reads).toEqual([]);
     scope.stop();
   }
-});
-
-it("answers the ontology's reads in a code panel's frame as the platform's reads answer them", async () => {
-  const counts = { counts: [{ type: USER, layer: "governance", status: "ok", count: 4 }] };
-  const start = { node: user };
-  const neighbors = { node: user, neighbors: [], edges: [], relations: [] };
-  const read = vi.fn(async (request: PanelMemberReadRequest) => {
-    switch (request.dataName) {
-      case "counts": return { status: "ready" as const, value: counts };
-      case "start": return { status: "ready" as const, value: start };
-      case "neighbors": return { status: "ready" as const, value: neighbors };
-      default: throw new Error(`Unexpected member read: ${JSON.stringify(request)}`);
-    }
-  });
-  const instance = createPanelInstance(definePanel({ state: {}, members: { graph: { target: { projectionId: graph.id } } } }), {
-    text: (key) => key, pageKey: "map", url: () => "/map", label: () => "Map", initial: {}, ...noOperations, readProjection: async () => graph,
-  });
-
-  const graphData = frameMemberData(graph, "graph", instance, () => ({}), read);
-  const node = { className: USER, primaryKey: "u-1" };
-  expect(await graphData.read("neighbors", {})).toEqual({ status: "awaiting" });
-  expect(read).not.toHaveBeenCalled();
-  expect(await graphData.read("counts", {})).toEqual({ status: "ready", value: counts });
-  expect(await graphData.read("start", {})).toEqual({ status: "ready", value: start });
-  expect(await graphData.read("neighbors", { node })).toEqual({ status: "ready", value: neighbors });
-
-  expect(read.mock.calls.map(([request]) => request)).toEqual([
-    { memberPath: [{ member: "graph" }], dataName: "counts", inputs: {} },
-    { memberPath: [{ member: "graph" }], dataName: "start", inputs: {} },
-    { memberPath: [{ member: "graph" }], dataName: "neighbors", inputs: { node } },
-  ]);
-});
-
-it("reads a reference's choices and held values, and a type's create form, as a member's data in a frame", async () => {
-  const choice = { primaryKey: "gpt", value: "gpt", label: "GPT" };
-  const heldChoice = { ...choice, unavailable: { reason: "Retired" } };
-  const description = {
-    fields: [], values: { name: "" }, errors: [], revision: 1,
-    save: { method: "POST" as const, path: "/agents", bodySchema: {} },
-  };
-  const read = vi.fn(async (request: PanelMemberReadRequest) => {
-    switch (request.dataName) {
-      case "options": return { status: "ready" as const, value: { options: [choice] } };
-      case "selected": return { status: "ready" as const, value: { options: [heldChoice] } };
-      case "createForm": return { status: "ready" as const, value: description };
-      default: throw new Error(`Unexpected member read: ${JSON.stringify(request)}`);
-    }
-  });
-  const picker: DirectProjection = {
-    ...record, id: "model", name: "Model", componentId: "@ontomato/sdk:ReferencePicker",
-    inputs: { values: { kind: "json" } }, outputs: {}, config: {},
-    data: {
-      options: { source: { type: { kind: "PlatformObjectType", id: MODEL_OPTION } }, read: "options", params: {} },
-      selected: { source: { type: { kind: "PlatformObjectType", id: MODEL_OPTION } }, read: "resolve", params: { values: { input: "values" } } },
-    },
-  };
-
-  const form: DirectProjection = {
-    ...record, id: "definition", name: "Agent", componentId: "@ontomato/sdk:ObjectForm",
-    inputs: { values: { kind: "json" }, changedField: { kind: "scalar", type: "string" } }, outputs: {}, config: {},
-    data: { createForm: { source: { type: { kind: "PlatformObjectType", id: AGENT_DEFINITION } }, read: "createForm", params: { values: { input: "values" }, changedField: { input: "changedField" } } } },
-  };
-  const instance = createPanelInstance(definePanel({ state: {}, members: {
-    model: { target: { projectionId: picker.id } },
-    definition: { target: { projectionId: form.id } },
-  } }), {
-    text: (key) => key, pageKey: "agents", url: () => "/agents", label: () => "Agents", initial: {}, ...noOperations,
-    readProjection: async (id) => id === picker.id ? picker : form,
-  });
-
-  const pickerData = frameMemberData(picker, "model", instance, () => ({}), read);
-  expect(await pickerData.read("options", {})).toEqual({ status: "ready", value: { options: [choice] } });
-  expect(await pickerData.read("selected", { values: ["gpt"] })).toEqual({ status: "ready", value: { options: [heldChoice] } });
-
-  const formData = frameMemberData(form, "definition", instance, () => ({}), read);
-  // The member's form source reads the type's create form for a new object, with the values the form holds.
-  const source = memberFormSource({
-    key: "definition", projection: form, inputs: { value: {} } as never, operations: computed(() => ({ status: "ready" as const, value: {} })), data: formData,
-  }, instance);
-  expect(await source.describe({ target: { kind: "draft" }, values: { name: "Analyst" }, changedField: "/name" })).toEqual(description);
-  expect(read.mock.calls.map(([request]) => request)).toEqual([
-    { memberPath: [{ member: "model" }], dataName: "options", inputs: {} },
-    { memberPath: [{ member: "model" }], dataName: "selected", inputs: { values: ["gpt"] } },
-    { memberPath: [{ member: "definition" }], dataName: "createForm", inputs: { values: { name: "Analyst" }, changedField: "/name" } },
-  ]);
 });
 
 it("clears stale ready data and declared read outputs immediately on target switch while keeping same-target refreshes ready", async () => {

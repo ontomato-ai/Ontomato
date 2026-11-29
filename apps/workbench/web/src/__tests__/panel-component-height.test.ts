@@ -21,11 +21,8 @@ import {
 import { dashboardCardPrimaryKey } from "@ontomato/contracts/dashboard";
 import { panelModuleFor, type DirectPanelMount } from "../../../../../packages/apps-sdk/src/direct";
 import { createDirectPanelInstance, type PanelMemberReadRequest } from "../../../../../packages/apps-sdk/src/panel/direct";
-import { createPanelInstance } from "../../../../../packages/apps-sdk/src/panel/instance";
-import { panelContextKey, type PanelContext } from "../../../../../packages/apps-sdk/src/panel/context";
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
 import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.vue";
-import FrameProjection from "../../../../../packages/apps-sdk/src/panel/Projection.vue";
 import { components as sdkCatalogue } from "../../../../../packages/apps-sdk/src/catalogue";
 import { directRun, noOperations } from "./panel-frame";
 
@@ -279,65 +276,6 @@ it("forwards reactive class and style on <Projection> and <CurrentEntry> onto [d
   expect(entryWrap.classList.contains("sdk-panel-member")).toBe(true);
   expect(entryWrap.classList.contains("pane-entry")).toBe(true);
   expect(["0", "0px"]).toContain(entryWrap.style.minHeight);
-});
-
-it("wraps frame <Projection> in .sdk-panel-member and forwards class and style", async () => {
-  const summaryProj: DirectProjection = {
-    ...meta,
-    id: "task-summary",
-    name: "Task",
-    componentId: "@ontomato/sdk:ObjectSummary",
-    inputs: { task: { kind: "object", objectType: TRIGGER } },
-    outputs: {},
-    config: {},
-    data: { record: { source: { object: { input: "task" } }, read: "record", params: {} } },
-  };
-  const panel = definePanel({
-    state: { selected: { type: { kind: "object", objectType: TRIGGER } } },
-    members: { summary: { target: { projectionId: summaryProj.id }, inputs: { task: { state: "selected" } } } },
-  });
-  const instance = createPanelInstance(panel, {
-    text: (key) => key,
-    pageKey: "frame-height",
-    url: () => "/frame-height",
-    label: () => "Frame Height",
-    initial: { selected: { className: TRIGGER, primaryKey: "t-1" } },
-    operations: noOperations.operations,
-    confirmOperation: noOperations.confirmOperation,
-    readProjection: async () => summaryProj as never,
-  });
-  const host = document.createElement("div");
-  document.body.append(host);
-  const app = createApp(defineComponent({
-    setup: () => {
-      provide(panelContextKey, {
-        panel: { content: { html: "", module: "" }, manifest: panel },
-        manifest: panel,
-        instance,
-        projection: async () => summaryProj,
-        resources: async () => {},
-        projectionsChanged: () => () => {},
-        t: (key: string) => key,
-        expandPageComposer: noOperations.expandPageComposer,
-        navigate: noOperations.navigate,
-        readPanelData: async (req: PanelMemberReadRequest) =>
-          req.operations
-            ? { status: "ready", value: {} as never }
-            : { status: "ready", value: { primaryKey: "t-1", label: "Nightly", fields: { schedule: "0 2 * * *" } } as never },
-      } as unknown as PanelContext);
-      return () => h(FrameProjection, { slot: "summary", class: "frame-slot", style: { height: "300px" } });
-    },
-  }));
-  app.use(ElementPlus);
-  app.use(createI18n({ legacy: false, locale: "en", messages: { en: publicEn } }));
-  app.mount(host);
-  disposers.push(() => app.unmount());
-
-  await vi.waitFor(() => expect(host.querySelector(".sdk-object-summary")).not.toBeNull());
-  const wrap = host.querySelector<HTMLElement>('[data-member="summary"]')!;
-  expect(wrap.classList.contains("sdk-panel-member")).toBe(true);
-  expect(wrap.classList.contains("frame-slot")).toBe(true);
-  expect(wrap.style.height).toBe("300px");
 });
 
 it("re-measures and re-fits RecordGraph and InstanceGraph when their container size settles (including from 0x0)", async () => {

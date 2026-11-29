@@ -21,8 +21,7 @@ import {
 } from "./panel-agent";
 import { panelCompletedOperationSchema, panelOperationImpactSchema, panelReadOperationDescriptorSchema, panelReadOperationResultSchema } from "./panel-operations";
 import {
-  appBridgeConfirmPanelOperationResultSchema, appBridgeConfirmPanelOperationSchema,
-  appBridgeExpandPageComposerSchema, appBridgeRequestSchema, APP_BRIDGE_CHANNEL,
+  appBridgeRequestSchema, APP_BRIDGE_CHANNEL,
 } from "./app-bridge";
 import { defaultAgentSchema } from "./default-agent";
 import assert from "node:assert/strict";
@@ -35,8 +34,7 @@ import {
   RUN_NOW, bindingKey, chartProjectionLookupRead, chartProjectionSourcePath, chartProjectionSourceSends, clientSends, panelClientReads,
 } from "./panel-client-requests";
 import {
-  candidatePanelSourceSchema, panelFrameMessageSchema,
-  panelHostFrameMessageSchema, panelHostMessageSchema, panelUsePath,
+  candidatePanelSourceSchema, panelUsePath,
 } from "./panel-host";
 import {
   matchesObjectType, objectUnionTypes, ontologyObjectUnionTypeSchema, ontologyParameterTypeSchema,
@@ -1428,7 +1426,6 @@ test("completed operations preserve and validate the created identity through th
   assert.deepEqual(panelCompletedOperationSchema.parse(operation), operation);
   assert.deepEqual(panelCompletedOperationSchema.parse(completed), completed);
   const event = { kind: "object-changed", target: null, operation: completed };
-  assert.deepEqual(panelHostFrameMessageSchema.parse(event), event);
   for (const invalid of [null, { objectType: ATTRIBUTE }, { ...created, primaryKey: "" }, { ...created, extra: true }]) {
     assert.equal(panelCompletedOperationSchema.safeParse({ ...operation, created: invalid }).success, false);
   }
@@ -1539,20 +1536,7 @@ test("declared delete operations can read a named impact with the total count", 
   assert.equal(panelOperationImpactSchema.safeParse({ summary: "Agent removal", objects }).success, false);
 });
 
-test("an operation asks the host for a user decision using the owner impact", () => {
-  const objects = [{ target: { objectType: AGENT_DEFINITION, primaryKey: "a" }, label: "Assistant A" }];
-  const confirmation = { kind: "impact", impact: { summary: "Agent removal", objects, total: 1 } };
-  const payload = { intentId: operationIntentId, operationId: "remove.delete", label: "Delete", confirmation };
-  const request = { channel: APP_BRIDGE_CHANNEL, id: "confirmation", operation: "confirm-panel-operation", payload };
-  assert.deepEqual(appBridgeRequestSchema.parse(request), request);
-  assert.deepEqual(appBridgeConfirmPanelOperationSchema.parse(payload), payload);
-  assert.equal(appBridgeConfirmPanelOperationSchema.safeParse({ ...payload, call: {} }).success, false);
-  assert.deepEqual(appBridgeConfirmPanelOperationResultSchema.parse({ decision: "cancel" }), { decision: "cancel" });
-  const response = { kind: "dispatched", intentId: operationIntentId, outcome: { kind: "success", data: { notes: "Activation completed" } } };
-  assert.deepEqual(appBridgeConfirmPanelOperationResultSchema.parse({ decision: "confirm", response }), { decision: "confirm", response });
-  assert.equal(appBridgeConfirmPanelOperationResultSchema.safeParse({ decision: "confirm" }).success, false);
-  assert.equal(appBridgeConfirmPanelOperationResultSchema.safeParse({ decision: "dispatch" }).success, false);
-});
+
 
 test("prepared single writes can proceed while batch confirmation still names its targets", () => {
   const base = { intentId: operationIntentId, operationId: "list.setStatus", label: "Set status" };
@@ -1583,10 +1567,6 @@ test("a frame boots with the exact use identity or an explicit candidate null", 
   const panel = { content: { html: "", module: "" }, manifest: { state: {}, members: {} } };
   const message = { kind: "panel-host-message", panel, pageKey: "tasks", url: "/tasks", label: "Tasks", state: {} };
   const use = { applicationId: "workbench", useId: "tasks" };
-  assert.deepEqual(panelHostMessageSchema.parse({ ...message, use }).use, use);
-  assert.equal(panelHostMessageSchema.parse({ ...message, use: null }).use, null);
-  assert.equal(panelHostMessageSchema.safeParse(message).success, false);
-  assert.equal(panelHostMessageSchema.safeParse({ ...message, use: { applicationId: use.applicationId } }).success, false);
 });
 
 test("form save preserves nested JSON and the owner's revision when present", () => {
@@ -2545,7 +2525,6 @@ test("a declared child collection carries its parent-scoped selection across pan
   assert.deepEqual(panelOpenRequestSchema.parse({ useId: "skills", state }).state, state);
   assert.deepEqual(panelStateOperationSchema.parse({ id: "choose", labelKey: "choose", kind: "state", sets: state }).sets, state);
   const frame = { kind: "state", fromAddress: "/skills", state };
-  assert.deepEqual(panelFrameMessageSchema.parse(frame), frame);
 
   const selection = {
     kind: "child-object", parent: child.parent, id: child.primaryKey, collection: "files", label: "Skill Example / SKILL.md",
@@ -2945,11 +2924,6 @@ test("application uses declare the explicit agent target", () => {
 
 test("conversation entries declare the exact composer target and can prefill without a send command", () => {
   const payload = { slot: "composer", target: { kind: "page-default" }, prefill: "Please review these entries" };
-  assert.ok(appBridgeRequestSchema.safeParse({
-    channel: APP_BRIDGE_CHANNEL, id: "expand", operation: "expand-page-composer", payload,
-  }).success);
-  assert.deepEqual(appBridgeExpandPageComposerSchema.parse(payload), payload);
-  assert.equal(appBridgeExpandPageComposerSchema.safeParse({ ...payload, send: true }).success, false);
   assert.equal(defaultAgentSchema.safeParse(payload.target).success, false);
 
   const conversationEntry = { target: { kind: "preset", agentKind: "knowledge-governance" }, prefill: payload.prefill };
@@ -3058,8 +3032,6 @@ test("a state placement selects a product's kind and carries the complete nested
 });
 
 test("only the host can send frame activity messages", () => {
-  assert.deepEqual(panelHostFrameMessageSchema.parse({ kind: "activity", active: false }), { kind: "activity", active: false });
-  assert.equal(panelFrameMessageSchema.safeParse({ kind: "activity", active: true }).success, false);
 });
 test("the direct panel import policy accepts only the host's literal module names", async () => {
   const imports = await panelModuleImports(`
@@ -3088,10 +3060,6 @@ test("a conversation entry names its opening sentence by a key of the panel's me
   assert.deepEqual(missingEntryMessageKeys([{ target, prefillKey: "actions.create" }], undefined), [{ key: "actions.create", locale: null }]);
   // A name every object inherits is no key of the panel's.
   assert.deepEqual(missingEntryMessageKeys([{ target, prefillKey: "toString" }], { en: {} }), [{ key: "toString", locale: "en" }]);
-  // A frame's request to open the composer carries the sentence written out, as it always did.
-  const { appBridgeExpandPageComposerSchema } = await import("./app-bridge");
-  assert.equal(appBridgeExpandPageComposerSchema.safeParse({ slot: "entry", target, prefill: "Help me" }).success, true);
-  assert.equal(appBridgeExpandPageComposerSchema.safeParse({ slot: "entry", target, prefillKey: "actions.create" }).success, false);
 });
 
 test("a component package declares a static release and inspection returns the installation shape", async () => {

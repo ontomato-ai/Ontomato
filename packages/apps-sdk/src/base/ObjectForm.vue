@@ -2686,7 +2686,7 @@ const slotScope = computed<ObjectFormSlotScope>(() => ({
     ]"
   >
     <data-state :result="shown" :labels="labels">
-    <!-- The panel frame is sandboxed without allow-forms, so the browser drops a native form submission before any
+    <!-- A panel never uses a native form submission; the SDK handles saving itself, so the browser drops one before any
          submit handler runs: the reader's save is the button's own click. -->
     <el-form
       :label-position="effectiveLabelPosition"

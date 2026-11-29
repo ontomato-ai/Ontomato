@@ -1,9 +1,8 @@
 import {
   panelHumanOperationPreparationSchema, panelOperationDescriptorResponseSchema, readPanelOperationResponseSchema,
-  type PanelAgentRunRef, type PanelHumanOperationPreparation, type PanelLocalConfirmationRequest, type PanelUseRef,
+  type PanelAgentRunRef, type PanelHumanOperationPreparation, type PanelOperationConfirmationResult, type PanelLocalConfirmationRequest, type PanelUseRef,
 } from "@ontomato/contracts/panel-agent";
 import type { PanelCandidateOperationSource } from "@ontomato/contracts/panel-host";
-import type { AppBridgeConfirmPanelOperationResult } from "@ontomato/contracts/app-bridge";
 import { PREVIEW_WRITE_FORBIDDEN, PREVIEW_WRITE_MESSAGE } from "@ontomato/contracts/execution-context";
 import type { PanelMemberPath, PanelOperationCall } from "@ontomato/contracts/panel-manifest";
 import type { PanelReadOperationResult } from "@ontomato/contracts/panel-operations";
@@ -91,7 +90,7 @@ export interface ConfirmPanelOperationHooks {
 export type ConfirmPanelOperation = (
   preparation: PanelHumanOperationPreparation,
   hooks?: ConfirmPanelOperationHooks,
-) => Promise<AppBridgeConfirmPanelOperationResult>;
+) => Promise<PanelOperationConfirmationResult>;
 
 /** The coordinator's answer, or its refusal or failure with its own message. */
 async function sent(response: Promise<Response>): Promise<Response> {

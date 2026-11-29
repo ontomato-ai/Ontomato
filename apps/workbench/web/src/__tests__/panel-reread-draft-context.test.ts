@@ -5,10 +5,8 @@ import { definePanel } from "@ontomato/contracts/panel-manifest";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import { createDirectPanelInstance, directPanelContext, type PanelReadPort } from "../../../../../packages/apps-sdk/src/panel/direct";
-import { frameMemberData } from "../../../../../packages/apps-sdk/src/panel/frame-member";
-import { panelContextKey } from "../../../../../packages/apps-sdk/src/panel/context";
 import { createPanelInstance } from "../../../../../packages/apps-sdk/src/panel/instance";
-import { listRowSlotKey } from "../../../../../packages/apps-sdk/src/panel/slot-context";
+import { panelContextKey } from "../../../../../packages/apps-sdk/src/panel/context";
 import {
   computeDraftBaselineHash,
   createMemoryLocalDraftStore,
@@ -17,7 +15,6 @@ import {
   typeDraftKey,
 } from "../../../../../packages/apps-sdk/src/panel/local-drafts";
 import { usePanelFormDraft } from "../../../../../packages/apps-sdk/src/panel/form-draft";
-import Projection from "../../../../../packages/apps-sdk/src/panel/Projection.vue";
 
 const RUN_TYPE = "platform:Trigger";
 
@@ -239,37 +236,6 @@ describe("Gap 1: platform auto-reread scheduling (rereadAfterMs)", () => {
     scope.stop();
   });
 
-  it("schedules auto-reread in frameMemberData and cancels timer on scope dispose", async () => {
-    const read = vi.fn(async (): Promise<ProductPanelReadResponse> => ({
-      status: "ready",
-      value: listValue(1) as never,
-      rereadAfterMs: 1000,
-    }));
-    const baseInstance = createPanelInstance(runManifest, {
-      pageKey: "frame-runs",
-      url: () => "/runs",
-      label: () => "Runs",
-      initial: {},
-      text,
-      readProjection: async () => runProjection,
-      ...noOperations,
-    });
-    const scope = effectScope();
-    const data = scope.run(() => frameMemberData(runProjection, "runs", baseInstance, () => ({}), read))!;
-    const state = scope.run(() => data.use("status"))!;
-    await flushPromises();
-    expect(read).toHaveBeenCalledTimes(1);
-    expect(state.value.status).toBe("ready");
-
-    vi.advanceTimersByTime(1000);
-    await flushPromises();
-    expect(read).toHaveBeenCalledTimes(2);
-
-    scope.stop();
-    vi.advanceTimersByTime(10_000);
-    await flushPromises();
-    expect(read).toHaveBeenCalledTimes(2);
-  });
 });
 
 describe("Gap 2 & Gap 4: local drafts helpers, PanelContext.hasLocalDraft, and currentUser", () => {
@@ -344,59 +310,6 @@ describe("Gap 2 & Gap 4: local drafts helpers, PanelContext.hasLocalDraft, and c
 
     store.remove(formKey);
     expect(hasDraft.value).toBe(false);
-  });
-});
-
-describe("Gap 5 precondition: Projection.vue row-scoped isolation", () => {
-  it("does not overwrite top-level panel.instance.register when mounted inside listRowSlotKey", async () => {
-    const baseInstance = createPanelInstance(runManifest, {
-      pageKey: "list-page",
-      url: () => "/list",
-      label: () => "List",
-      initial: {},
-      text,
-      readProjection: async () => runProjection,
-      ...noOperations,
-    });
-    const registerSpy = vi.spyOn(baseInstance, "register");
-
-    const wrapper = mountComponent(defineComponent({
-      setup() {
-        provide(panelContextKey, {
-          panel: { content: { html: "", module: "" }, manifest: runManifest },
-          manifest: runManifest,
-          instance: baseInstance,
-          projection: async () => runProjection,
-          invoke: async () => null,
-          resources: async () => {},
-          readPanelData: async () => ({ status: "ready", value: {} as never }),
-          projectionsChanged: () => () => {},
-          t: (k) => k,
-          navigate: async () => {},
-          navigateBack: async () => {},
-          notify: () => {},
-          holdUnsaved: () => () => {},
-          expandPageComposer: async () => {},
-          currentEntry: computed(() => null),
-          entryMenu: computed(() => null),
-          currentUser: computed(() => null),
-          hasLocalDraft: () => false,
-        });
-        provide(listRowSlotKey, {
-          listSlot: "runs",
-          ref: computed(() => ({ className: RUN_TYPE, primaryKey: "r-1" })),
-          itemKey: computed(() => ({ className: RUN_TYPE, primaryKey: "r-1" })),
-          index: computed(() => 0),
-          operations: computed(() => ({})),
-          runOperation: async () => {},
-        });
-        return () => h(Projection, { slot: "runs" });
-      },
-    }));
-
-    await flushPromises();
-    expect(registerSpy).not.toHaveBeenCalled();
-    wrapper.unmount();
   });
 });
 

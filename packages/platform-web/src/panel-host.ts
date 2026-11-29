@@ -7,7 +7,6 @@ import {
   type ApplicationEntryResolutionQuery, type ApplicationOpenResponse, type ApplicationPanelUse,
   type BundledPanelProjection, type ProductPanel, type ProductPanelResponse,
 } from "@ontomato/contracts/product-panels";
-import { appsSdkCurrentSchema, appsSdkReleaseManifestSchema } from "@ontomato/contracts/apps-sdk";
 import {
   panelDefinitionSnapshotSchema, productDefinitionStreamFrameSchema,
   type ProductDefinitionRevision, type ProductDefinitionTarget,
@@ -26,11 +25,11 @@ import {
 } from "@ontomato/contracts/execution-context";
 import { documentVisible, onDocumentVisibility } from "@ontomato/foundation-ui/visibility";
 import { readSseData, sseReconnectDelay } from "@ontomato/contracts/sse";
-import { confirmPanelIntent, expandDeclaredComposer, hostThemeMode, platformRouter, registerAppCandidateFrame, registerCandidateFrame, registerPanelFrame, servePageComposer } from "./app-host";
+import { confirmPanelIntent, expandDeclaredComposer, hostThemeMode, platformRouter, servePageComposer } from "./app-host";
 import { panelNavigator } from "./panel-navigate";
 import {
   adoptPanelStyle, applyTheme, codedPanelTarget, composeThemes, createPanelOverlayRoot, newPanelInstanceName, PanelPersonalStateReadError, scopedPanelStyle,
-  type CodedPanelTarget, type DirectPanelRun, type PanelHostPort, type PanelHostState, type PanelSdkRelease,
+  type CodedPanelTarget, type DirectPanelRun, type PanelHostPort, type PanelHostState,
 } from "@ontomato/platform-shell";
 import { candidateProjectionIds, type PanelManifest, type PanelMemberPath } from "@ontomato/contracts/panel-manifest";
 import {
@@ -79,7 +78,6 @@ import { createPanelPreviewHost } from "./panel-preview";
  * looks like a permission problem.
  */
 export const panelHostPaths = {
-  appsSdkCurrent: "/api/apps-sdk/current",
   applicationPanelUses: (applicationId: string) =>
     `/api/data-query/platform/applications/${encodeURIComponent(applicationId)}/panel-uses`,
   panel: (panelId: string) => `/api/product-panels/${encodeURIComponent(panelId)}`,
@@ -97,17 +95,6 @@ async function json(path: string, init: RequestInit = {}) {
   const body = await response.json();
   if (!response.ok) throw new Error(body.error?.message ?? `Request failed: ${path}`);
   return body;
-}
-
-/**
- * The deployment's one current SDK release, which a panel written with code runs on in its frame: Node names it and
- * where its files are, and its manifest names the modules and the stylesheet the frame loads.
- */
-async function release(): Promise<PanelSdkRelease> {
-  const current = appsSdkCurrentSchema.parse(await json(panelHostPaths.appsSdkCurrent));
-  const manifest = await fetch(current.manifestPath);
-  if (!manifest.ok) throw new Error(`The SDK release manifest could not be read: ${current.manifestPath}`);
-  return { base: current.sdkBasePath, manifest: appsSdkReleaseManifestSchema.parse(await manifest.json()) };
 }
 
 /** A panel's current record (unbundled, uncached — used for author previews and auxiliary reads). */
@@ -384,12 +371,6 @@ export function platformPanelHost(
       }
       return panel(panelId);
     },
-    release,
-    // The frame is this application's: the address the reader is on names it, and a panel shown beside a conversation is
-    // the same application's page. Registering it under that ID is what lets the bridge recognise the frame and answer
-    // its `connect`, and what keeps a frame of another application from being mistaken for this one. What it may ask for
-    // is what the panel's record declares, for this use relation's page.
-    frame: (frame, source, open) => registerPanelFrame(frame, shown, { pageKey: use.pageKey, manifest: source.panel.manifest }, open, changed),
     // The panel runs in this document, as the same application's page: its members read through the platform as the
     // reader, within this use, and a person's write is confirmed and dispatched here.
     coded: (source, run, target) => {
@@ -537,8 +518,6 @@ export function framePanelHost(
       }
       return panel(panelId);
     },
-    release,
-    frame: () => { throw new Error("An application's frame runs in the platform's document, not in a frame"); },
     coded: (source, run, target) => mountCoded(
       withNested({
         ...directOptions(source, run, shown, changed, undefined, frameSource, "frame", mountBundle, router),
@@ -661,8 +640,6 @@ export function builtinFramePanelHost(
       }
       return panel(panelId);
     },
-    release,
-    frame: () => { throw new Error("An application's frame runs in the platform's document, not in a frame"); },
     coded: (source, run, target) => {
       const { global } = workbenchI18n();
       const navRouter = router ?? platformRouter();
@@ -747,11 +724,6 @@ export function candidatePanelHost(candidate: CandidatePanelSource["workspace"] 
     pageKey: candidate.pageKey,
     use: null,
     panel,
-    release,
-    frame: (frame, source, open) => registerCandidateFrame(frame, source.workspace, {
-      pageKey: candidate.pageKey,
-      manifest: source.panel.manifest,
-    }, open),
     coded: (source, run, target) => {
       const { global } = workbenchI18n();
       const locator = { kind: "candidate" as const, workspace: source.workspace };
@@ -809,13 +781,6 @@ export function appCandidatePanelHost(
     pageKey,
     use: null,
     panel,
-    release,
-    frame: (frame, source, open) => registerAppCandidateFrame(
-      frame,
-      source.app,
-      { pageKey, manifest: source.panel.manifest },
-      open,
-    ),
     coded: (source, run, target) => {
       const { global } = workbenchI18n();
       const locator = { kind: "app-candidate" as const, app: source.app };
@@ -980,10 +945,18 @@ async function mountNested(
   const placedAt: PanelMemberPath = [...path.slice(0, -1) as PanelMemberPath, resolvedSegment(path.at(-1)!, panel.id)];
   const instance = newPanelInstanceName();
   const { element, template, css } = codedPanelTarget(panel.content.html);
-  element.dataset.panelInstance = instance;
+  // The nested panel gets the same content box as a panel opened at an entry: the instance boundary and its scoped
+  // styles start at the host box, so the panel's own root is inside its scope exactly as it is when opened directly.
+  const hostElement = document.createElement("div");
+  hostElement.className = "panel-host-direct";
+  hostElement.dataset.panelInstance = instance;
+  const codedElement = document.createElement("div");
+  codedElement.className = "panel-host-coded";
+  codedElement.append(element);
+  hostElement.append(codedElement);
   const dropStyle = css ? adoptPanelStyle(scopedPanelStyle(css, instance)) : undefined;
   // The placed panel's own theme with this placement's laid over it (default → … → the panel → this placement).
-  const dropTheme = applyTheme(element, () => composeThemes(panel.theme, run.theme), hostThemeMode);
+  const dropTheme = applyTheme(hostElement, () => composeThemes(panel.theme, run.theme), hostThemeMode);
   const shown = () => outer.run.shown?.() ?? true;
   const nestedContainer = outer.run.overlayContainer ?? (outer.run.overlayRoot && outer.run.overlayRoot.parentElement && outer.run.overlayRoot.parentElement !== document.body
     ? () => outer.run.overlayRoot?.parentElement ?? null
@@ -1022,7 +995,7 @@ async function mountNested(
     };
     if (projections) nestedSnapshots?.add(reconcile);
     return {
-      element,
+      element: hostElement,
       mount: {
         ...mount,
         dispose() {
