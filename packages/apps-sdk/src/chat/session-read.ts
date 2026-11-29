@@ -201,6 +201,8 @@ interface SessionReader<Snapshot, Item> {
 }
 
 interface ReplyReader extends SessionReader<DisplaySnapshot, AgentSessionReplyItem> {
+  /** Refresh from a paged history cut. A snapshot delivered to apply covers the whole run. */
+  applyHistoryCut(cut: AgentSessionRunSnapshotValue): DisplaySnapshot;
   mergeHistory(messages: readonly AgentSessionMessageRecord[], process: readonly AgentSessionProcessEntry[]): DisplaySnapshot;
 }
 
@@ -217,13 +219,18 @@ export function createAgentSessionReadState(
   historyMessages: readonly AgentSessionMessageRecord[] = [],
 ): SessionReader<DisplaySnapshot | AgentSessionTaskProcessSnapshot, AgentSessionReplyItem | AgentSessionTaskProcessItem> {
   const history = new Map(historyMessages.map(row => [row.id, row]));
-  const settled = new Map(history);
+  const settled = new Map<string, AgentSessionMessageRecord>();
+  let hasFullReplySnapshot = false;
   let historyProcess: readonly AgentSessionProcessEntry[] = [];
+  function replyUsage(run: AgentSessionRunValue) {
+    const messages = hasFullReplySnapshot ? [...settled.values()] : [...history.values(), ...settled.values()];
+    return agentSessionRunUsage(run, messages);
+  }
   function fromSnapshot(cut: AgentSessionRunSnapshotValue | AgentSessionTaskProcessSnapshot): DisplaySnapshot | AgentSessionTaskProcessSnapshot {
     if (!("pendingQuestions" in cut)) return { ...cut, messages: orderedSessionRecords(cut.messages) };
     for (const row of cut.messages) settled.set(row.id, row);
     return { ...cut, messages: orderedSessionRecords(cut.messages),
-      run: { ...cut.run, usage: agentSessionRunUsage(cut.run, [...settled.values()]) } };
+      run: { ...cut.run, usage: replyUsage(cut.run) } };
   }
   let value = fromSnapshot(initial);
   function displayProcess() {
@@ -246,19 +253,30 @@ export function createAgentSessionReadState(
       if (row.runId === value.run.id) history.set(row.id, row);
     }
     historyProcess = process.filter(entry => entry.runId === value.run.id);
+    if ("pendingQuestions" in value && !hasFullReplySnapshot) {
+      value = { ...value, run: { ...value.run, usage: replyUsage(value.run) } };
+    }
     return displayed = display();
   }
   // Runtime block indices can skip content that has no public delta. Keep those indices until the full message arrives.
   const blocks = new Map<string, Map<number, AssistantMessage["content"][number]>>();
-  function apply(item: AgentSessionReplyItem | AgentSessionTaskProcessItem): DisplaySnapshot | AgentSessionTaskProcessSnapshot {
-    if (item.type === "snapshot") {
-      const cut = item.snapshot;
-      if (cut.cursor.runId !== value.cursor.runId) throw new Error("Session snapshot belongs to another run");
-      if (cut.cursor.streamId === value.cursor.streamId && cut.cursor.seq < value.cursor.seq) return displayed;
-      blocks.clear();
-      value = fromSnapshot(cut);
-      return displayed = display();
+  function applySnapshot(cut: AgentSessionRunSnapshotValue | AgentSessionTaskProcessSnapshot, full: boolean) {
+    if (cut.cursor.runId !== value.cursor.runId) throw new Error("Session snapshot belongs to another run");
+    if (cut.cursor.streamId === value.cursor.streamId && cut.cursor.seq < value.cursor.seq) return displayed;
+    blocks.clear();
+    if (full && "pendingQuestions" in cut) {
+      // Recovery snapshots carry all run messages, even when the stream ID stays the same.
+      settled.clear();
+      hasFullReplySnapshot = true;
     }
+    value = fromSnapshot(cut);
+    return displayed = display();
+  }
+  function applyHistoryCut(cut: AgentSessionRunSnapshotValue) {
+    return applySnapshot(cut, false);
+  }
+  function apply(item: AgentSessionReplyItem | AgentSessionTaskProcessItem): DisplaySnapshot | AgentSessionTaskProcessSnapshot {
+    if (item.type === "snapshot") return applySnapshot(item.snapshot, true);
     const { cursor, event, timestamp } = item.envelope;
     if (cursor.runId !== value.cursor.runId || cursor.streamId !== value.cursor.streamId) {
       throw new Error("Session event does not match the current run and stream");
@@ -326,7 +344,7 @@ export function createAgentSessionReadState(
         if ("pendingQuestions" in next) {
           settled.set(message.id, message);
           if (event.type === "message_end" && event.message.role === "assistant") {
-            next.run = { ...next.run, usage: agentSessionRunUsage(next.run, [...settled.values()]) };
+            next.run = { ...next.run, usage: replyUsage(next.run) };
           }
         }
         next.pendingMessages = value.pendingMessages.filter(pending => pending.id !== message.id);
@@ -339,7 +357,7 @@ export function createAgentSessionReadState(
       case "usage_updated":
         if ("pendingQuestions" in next) {
           next.run = { ...next.run, usageReport: event.usage };
-          next.run.usage = agentSessionRunUsage(next.run, [...settled.values()]);
+          next.run.usage = replyUsage(next.run);
         }
         break;
       case "artifact_registered":
@@ -358,6 +376,6 @@ export function createAgentSessionReadState(
     value = next;
     return displayed = display(changedProcess ? undefined : displayed.run.process);
   }
-  const reader = { get value() { return displayed; }, apply, mergeHistory };
+  const reader = { get value() { return displayed; }, apply, applyHistoryCut, mergeHistory };
   return reader;
 }

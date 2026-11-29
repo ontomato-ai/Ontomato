@@ -293,3 +293,54 @@ test("a reply reader keeps its loaded history across append and replacement with
   }));
   assert.deepEqual(text(terminal), ["A1", "A2", "attached", "general"]);
 });
+
+function counts(input) {
+  return { input, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: input };
+}
+
+function withUsage(row, input) {
+  return { ...row, message: { ...row.message, usageCounts: counts(input) } };
+}
+
+test("same-run history pages join reply usage by message ID and keep the report authoritative", () => {
+  const early = withUsage(messages[0], 11);
+  const tail = withUsage(messages[1], 7);
+  const otherRun = withUsage({ ...note("cccccccc-cccc-4ccc-8ccc-cccccccccccc", 3, 500), runId: sessionId }, 90);
+  const cut = { ...snapshot(streamId, 9), messages: [tail] };
+  const reader = createAgentSessionReadState(cut);
+  assert.deepEqual(reader.value.run.usage, { counts: counts(7) });
+
+  const history = [early, withUsage(tail, 30), otherRun];
+  assert.deepEqual(reader.mergeHistory(history, []).run.usage, { counts: counts(18) });
+  assert.deepEqual(reader.value.cursor, cut.cursor);
+  reader.apply(messageEnd(10, early));
+  assert.deepEqual(reader.apply(messageEnd(11, early)).run.usage, { counts: counts(18) });
+
+  const report = { counts: counts(40), lastCallTokens: 7 };
+  reader.apply(frame(streamId, 12, { type: "usage_updated", usage: report }));
+  assert.deepEqual(reader.mergeHistory(history, []).run.usage, report);
+  reader.apply(frame(streamId, 13, { type: "usage_updated", usage: { counts: counts(0) } }));
+  assert.equal(reader.mergeHistory(history, []).run.usage, undefined);
+});
+
+test("a full reply snapshot replaces stale usage even when its stream is unchanged", () => {
+  const early = withUsage(messages[0], 11);
+  const tail = withUsage(messages[1], 7);
+  const obsolete = withUsage(note("dddddddd-dddd-4ddd-8ddd-dddddddddddd", 3, 500), 50);
+  const cut = { ...snapshot(streamId, 9), messages: [tail] };
+  const reader = createAgentSessionReadState(cut, [early]);
+  assert.deepEqual(reader.apply(messageEnd(10, obsolete)).run.usage, { counts: counts(68) });
+
+  const authoritative = withUsage(early, 4);
+  const replacement = { ...snapshot(streamId, 11), messages: [authoritative, messages[1]] };
+  assert.deepEqual(reader.apply({ type: "snapshot", snapshot: replacement }).run.usage, { counts: counts(4) });
+  assert.deepEqual(reader.mergeHistory([early, tail, obsolete], []).run.usage, { counts: counts(4) });
+
+  const newerTail = withUsage(tail, 9);
+  const partial = { ...snapshot(streamId, 12), messages: [newerTail] };
+  assert.deepEqual(reader.applyHistoryCut(partial).run.usage, { counts: counts(13) });
+
+  const newStream = "55555555-5555-4555-8555-555555555555";
+  const emptyReplacement = snapshot(newStream, 1);
+  assert.equal(reader.apply({ type: "snapshot", snapshot: emptyReplacement }).run.usage, undefined);
+});
