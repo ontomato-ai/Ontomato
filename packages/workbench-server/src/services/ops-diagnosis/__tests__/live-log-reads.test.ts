@@ -76,7 +76,7 @@ async function openLogs(source: ServiceLogSourceRole = "workbench", position?: s
   const credentials = { token: "fixture" };
   const context: RegisteredDataReadContext = {
     owner, credentials,
-    selection: { kind: "platform", typeId: SERVICE_LOG, method: "lines" },
+    selection: { kind: "platform", typeId: SERVICE_LOG, method: "workbenchLines" },
     params: { source },
     inputs: {},
     projection: {
@@ -88,7 +88,7 @@ async function openLogs(source: ServiceLogSourceRole = "workbench", position?: s
       inputs: {},
       outputs: {},
       data: {
-        lines: { source: { type: { kind: "PlatformObjectType", id: SERVICE_LOG } }, read: "lines", params: {} },
+        lines: { source: { type: { kind: "PlatformObjectType", id: SERVICE_LOG } }, read: "workbenchLines", params: {} },
       },
       visibility: "platform",
       domainId: null,
@@ -107,18 +107,14 @@ async function openLogs(source: ServiceLogSourceRole = "workbench", position?: s
   return { append, end, stop };
 }
 
-it("attaches one process listener for two workbench subscriptions and none for a backend-only reader", async () => {
-  const backend = await openLogs("backend");
+it("registers only the workbench owner read and rejects the backend source instead of rerouting it", async () => {
+  const { liveLogDataReadRegistrations } = await import("../live-log-reads");
+  expect(liveLogDataReadRegistrations).toHaveLength(1);
+  expect(liveLogDataReadRegistrations[0]).toMatchObject({ typeId: SERVICE_LOG, method: "workbenchLines" });
+  await expect(openLogs("backend")).rejects.toMatchObject({
+    status: 422, code: "PANEL_READ_INPUT_INVALID",
+  });
   expect(listeners.size).toBe(0);
-
-  const left = await openLogs();
-  const right = await openLogs();
-  expect(listeners.size).toBe(1);
-  left.stop();
-  expect(listeners.size).toBe(1);
-  right.stop();
-  expect(listeners.size).toBe(1);
-  backend.stop();
 });
 
 it("retains workbench logs without a gap when a reader returns within five seconds", async () => {
@@ -189,67 +185,19 @@ it.each(["ontomato", "data-agent"] as const)("delivers a workbench UUID log with
   expect(items[0]).not.toHaveProperty("durationMs");
 });
 
-it("keeps backend logs separate from the workbench edition", async () => {
-  product.logSource = "data-agent";
-  vi.useFakeTimers();
-  const serviceLogs = await import("../../../platform/diagnosis/observe/service-logs");
-  const { service, id, ...event } = serviceLogEvent("ontology", "ontology log");
-  vi.spyOn(serviceLogs, "queryOntologyServiceLogs").mockResolvedValue({
-    service, records: [{ ...event, id }], window: { from: event.time, to: event.time }, nextCursor: null,
-    storage: { mode: "best-effort", retentionDays: 7 },
-  });
-  const workbench = await openLogs();
-  const backend = await openLogs("backend");
-  const workbenchId = publishWorkbenchLog("enterprise workbench log");
-  await vi.advanceTimersByTimeAsync(2_000);
-
-  expect(workbench.append.mock.calls.map(([items]) => items)).toMatchObject([[{ source: "data-agent", logId: workbenchId }]]);
-  expect(backend.append.mock.calls.map(([items]) => items)).toMatchObject([[{ source: "backend", logId: id }]]);
-});
-
-it.each([
-  {
-    case: "explicit reader refusal",
-    fetchResult: () => Response.json({ success: false, code: 403, message: "Log access was revoked" }, { status: 403 }),
-    expected: { status: "forbidden", reason: "Log access was revoked" },
-  },
-  {
-    case: "invalid log query",
-    fetchResult: () => Response.json({ error: { code: "INVALID_LOG_QUERY", message: "Invalid log query" } }, { status: 400 }),
-    expected: { status: "error", message: "Invalid log query", code: "INVALID_LOG_QUERY" },
-  },
-  {
-    case: "log store outage",
-    fetchResult: () => Response.json({
-      error: { code: "LOG_STORE_UNAVAILABLE", message: "Service log store is unavailable" },
-    }, { status: 503 }),
-    expected: { status: "error", message: "Service log store is unavailable", code: "LOG_STORE_UNAVAILABLE" },
-  },
-  {
-    case: "connection failure",
-    fetchResult: () => { throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") }); },
-    expected: { status: "error", message: "Backend service temporarily unavailable: /observe/logs" },
-  },
-])("ends the backend member with the original response for $case", async ({ fetchResult, expected }) => {
-  const { configureI18n } = await import("../../../i18n");
-  const { enLocaleMeta } = await import("../../../i18n/locales/en");
-  const { appTextEn } = await import("../../../i18n/app-text-en");
-  configureI18n({ defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false,
-    packs: { en: { ...enLocaleMeta, messages: appTextEn } } });
-  const fetch = vi.fn(async () => fetchResult());
-  vi.stubGlobal("fetch", fetch);
-  vi.useFakeTimers();
-
-  const backend = await openLogs("backend");
-  await vi.advanceTimersByTimeAsync(4_000);
-
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(backend.append).not.toHaveBeenCalled();
-  expect(backend.end.mock.calls).toEqual([[expected]]);
-});
-
 function logMessages(reader: Awaited<ReturnType<typeof openLogs>>) {
   return reader.append.mock.calls.flatMap(([lines]) => lines.map(line => parsedLogRecordSchema.parse(line).message));
+}
+
+const GAP_MESSAGE = "live log history is incomplete; some lines may be missing";
+
+function gapFrames(reader: Awaited<ReturnType<typeof openLogs>>) {
+  return reader.append.mock.calls.filter(([, , gap]) => gap);
+}
+
+function frameAt(reader: Awaited<ReturnType<typeof openLogs>>, index: number) {
+  const [items, position, gap] = reader.append.mock.calls[index]!;
+  return { items, position, gap: gap ?? false };
 }
 
 it("resumes two UUID log observers independently from their own delivered positions", async () => {
@@ -288,47 +236,6 @@ it("resumes two UUID log observers independently from their own delivered positi
   collector.stop();
 });
 
-function ontologyLogRecords(...messages: string[]) {
-  return messages.map(message => {
-    const { service: _service, id, ...event } = serviceLogEvent("ontology", message);
-    return { ...event, id };
-  });
-}
-
-const GAP_MESSAGE = "live log history is incomplete; some lines may be missing";
-
-it("does not redeliver rows at or below the resume position when backend polling windows overlap", async () => {
-  vi.useFakeTimers();
-  const serviceLogs = await import("../../../platform/diagnosis/observe/service-logs");
-  const records = ontologyLogRecords("earlier", "last consumed");
-  vi.spyOn(serviceLogs, "queryOntologyServiceLogs").mockImplementation(async query => ({
-    service: "ontology", records, window: { from: query.from!, to: query.to! }, nextCursor: null,
-    storage: { mode: "best-effort", retentionDays: 7 },
-  }));
-  const reader = await openLogs("backend");
-  await vi.advanceTimersByTimeAsync(2_000);
-  expect(logMessages(reader)).toEqual(["earlier", "last consumed"]);
-  const position = Number(reader.append.mock.calls[1]![1]);
-  reader.stop();
-
-  const resumed = await openLogs("backend", position);
-  records.push(...ontologyLogRecords("new row"));
-  await vi.advanceTimersByTimeAsync(4_000);
-  expect(logMessages(resumed)).toEqual([GAP_MESSAGE, "new row"]);
-  expect(resumed.append.mock.calls.map(([, next, gap]) => [next, gap])).toEqual([
-    [position, true], [position + 1, false],
-  ]);
-});
-
-function gapFrames(reader: Awaited<ReturnType<typeof openLogs>>) {
-  return reader.append.mock.calls.filter(([, , gap]) => gap);
-}
-
-function frameAt(reader: Awaited<ReturnType<typeof openLogs>>, index: number) {
-  const [items, position, gap] = reader.append.mock.calls[index]!;
-  return { items, position, gap: gap ?? false };
-}
-
 it("detaches the workbench listener five seconds after the last reader and reports a gap on resume", async () => {
   vi.useFakeTimers();
   const reader = await openLogs();
@@ -365,44 +272,6 @@ it("formats the warning row with the edition workbench source of the read", asyn
   const resumed = await openLogs("workbench", position);
   expect(frameAt(resumed, 0).items[0]).toEqual({ source: "data-agent", level: "warn", message: GAP_MESSAGE });
   expect(gapFrames(resumed)).toHaveLength(1);
-});
-
-it("reports a collection gap only for backend readers when backend collection stops while workbench collection continues", async () => {
-  vi.useFakeTimers();
-  const serviceLogs = await import("../../../platform/diagnosis/observe/service-logs");
-  let backendRecords = ontologyLogRecords();
-  vi.spyOn(serviceLogs, "queryOntologyServiceLogs").mockImplementation(async () => ({
-    service: "ontology",
-    records: backendRecords,
-    window: { from: "2026-11-29T00:00:00.000Z", to: "2026-11-29T00:00:00.000Z" },
-    nextCursor: null,
-    storage: { mode: "best-effort", retentionDays: 7 },
-  }));
-
-  const anchor = await openLogs();
-  const workbenchReader = await openLogs();
-  const backend = await openLogs("backend");
-  publishWorkbenchLog("workbench line before backend stop");
-  const workbenchPosition = workbenchReader.append.mock.calls[0]![1];
-  backendRecords = ontologyLogRecords("backend line before everyone left");
-  await vi.advanceTimersByTimeAsync(2_000);
-  expect(backend.append).toHaveBeenCalledTimes(1);
-  const backendPosition = backend.append.mock.calls[0]![1];
-
-  backend.stop();
-  workbenchReader.stop();
-  backendRecords = ontologyLogRecords();
-  publishWorkbenchLog("workbench line during the backend outage");
-
-  const resumedWorkbench = await openLogs("workbench", workbenchPosition);
-  const resumedBackend = await openLogs("backend", backendPosition);
-  expect(resumedWorkbench.append.mock.calls.filter(([, , gap]) => gap)).toEqual([]);
-  expect(logMessages(resumedWorkbench)).toEqual(["workbench line during the backend outage"]);
-  const gapFrame = frameAt(resumedBackend, 0);
-  expect({ gap: gapFrame.gap, position: Number(gapFrame.position) }).toEqual({ gap: true, position: Number(backendPosition) });
-  expect(gapFrame.items[0]).toEqual({ source: "backend", level: "warn", message: GAP_MESSAGE });
-  expect(gapFrames(resumedBackend)).toHaveLength(1);
-  anchor.stop();
 });
 
 it("reports the collection gap again only after collection stops again past the reader position", async () => {

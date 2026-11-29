@@ -458,7 +458,9 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
     }));
     mocks.javaRead.mockImplementation(async () => ({ viewer: owner, results: [
       { status: "ready" },
-      { status: "ready", payload: { tasks, timeZone: "UTC" } },
+      { status: "ready", payload: tasks.map(task => ({
+        task, attention: { isRunning: false, needsIntervention: false, attentionGroup: "idle" },
+      })) },
       { status: "ready", payload: [] },
       { status: "ready", payload: {
         inspection: { allowed: true }, caseSets: { allowed: true },
@@ -1027,7 +1029,7 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
     const panelRange = { fixed: false, all: true, authorId: null, objectIds: [] };
     mocks.javaRead.mockImplementation(async () => ({ viewer: owner, results: [
       { status: "ready", payload: { panelIds: rows.map(row => row.primaryKey) }, visibility: {
-        PANEL: { USE: panelRange, EDIT: panelRange },
+        PANEL: { VIEW: panelRange },
       } },
     ] }));
 

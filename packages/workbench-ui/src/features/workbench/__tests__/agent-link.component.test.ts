@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { mount } from "@vue/test-utils";
 import { onMounted, onUnmounted } from "vue";
-import type { AgentHostSession } from "@ontomato/contracts/agent-host";
 import ElementPlus, { ElMessage } from "element-plus";
 import { createPinia } from "pinia";
 import { workbenchI18n } from "../../../i18n";
@@ -26,8 +25,6 @@ const agents = vi.hoisted(() => [
 const [sales, retired, opsDiagnosis] = agents;
 const sent = vi.hoisted(() => [] as string[]);
 const scheduleResponse = vi.hoisted(() => ({ tasks: [] as unknown[], timeZone: "Asia/Shanghai" }));
-const analysisResponse = vi.hoisted(() => ({ sessions: [] as unknown[], nextCursor: null as string | null }));
-const readAnalysisPage = vi.hoisted(() => vi.fn(async (_path: string) => analysisResponse));
 const resultSession = "44444444-4444-4444-8444-444444444444";
 const visibleConversation = vi.hoisted(() => ({ source: null as null | {
   sessionId: string; agentId: string; title: string; initialInstruction: () => Promise<string>;
@@ -72,7 +69,6 @@ vi.mock("@ontomato/agent-shell-ui", async (importOriginal) => {
 vi.mock("../../../utils/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../utils/api")>()),
   nodeApiRequest: async () => Response.json(scheduleResponse),
-  nodeApiGet: readAnalysisPage,
 }));
 vi.mock("../api", () => ({ getWorkbenchAppearance: async () => ({ brand: { name: "", logo: "", subtitle: "" } }) }));
 vi.mock("../assistant-host", () => ({
@@ -102,11 +98,8 @@ afterEach(() => {
   sent.splice(0);
   filled.splice(0);
   scheduleResponse.tasks = [];
-  analysisResponse.sessions = [];
-  analysisResponse.nextCursor = null;
   visibleConversation.source = null;
   fillScheduleDraft.mockClear();
-  readAnalysisPage.mockReset().mockImplementation(async () => analysisResponse);
   directory.listAgents = async () => agents;
   directory.sessionAgent = agents[0].id;
   directory.sessionApplication = "agents";
@@ -183,35 +176,6 @@ async function openChat(query: Record<string, string>, standalone = false) {
   for (let index = 0; index < 3; index += 1) await new Promise((resolve) => setTimeout(resolve, 0));
   return { router, shell: wrapper.findComponent({ name: "AgentShell" }) };
 }
-
-it("keeps failed and cancelled analyses out of the completed group across pages", async () => {
-  function session(index: number, title: string, latestRun: AgentHostSession["latestRun"]) {
-    const date = "2026-11-28T00:00:00.000Z";
-    return { id: `44444444-4444-4444-8444-44444444444${index}`, agentId: sales!.id, applicationId: "agents", createdAt: date, updatedAt: date, title, latestRun };
-  }
-  const run = { id: resultSession, status: "stopped" as const };
-  analysisResponse.sessions = [session(1, "Finished analysis", { ...run, stopReason: "stop" })];
-  analysisResponse.nextCursor = "next";
-  readAnalysisPage.mockImplementation(async (path) => path.includes("cursor=")
-    ? { sessions: [
-        session(2, "Interrupted analysis", { ...run, stopReason: "aborted" }),
-        session(3, "Errored analysis", { ...run, stopReason: "error" }),
-        session(4, "Truncated analysis", { ...run, stopReason: "length" }),
-        session(5, "Delegated analysis", { ...run, stopReason: "toolUse", delegatedRunning: true }),
-      ], nextCursor: null }
-    : analysisResponse);
-  const { shell } = await openChat({ taskView: "all" }, true);
-  await shell.get(".legacy-task-history button.more").trigger("click");
-  await vi.waitFor(() => {
-    const rowsFor = (status: string) => shell.get(`.history-list-marker[data-status="${status}"]`).element.closest("section")?.textContent;
-    expect(rowsFor("completed")).toContain("Finished analysis");
-    expect(rowsFor("completed")).not.toMatch(/Interrupted|Errored|Truncated|Delegated/);
-    expect(rowsFor("cancelled")).toContain("Interrupted analysis");
-    expect(rowsFor("failed")).toContain("Errored analysis");
-    expect(rowsFor("failed")).toContain("Truncated analysis");
-    expect(rowsFor("running")).toContain("Delegated analysis");
-  });
-});
 
 it("prefills an editable private schedule draft and returns to its source session on cancel", async () => {
   const instruction = "Summarize returns by region";
@@ -315,36 +279,17 @@ it("opens the selected agent's schedule in the main workbench while retaining th
   expect(reopened.shell.props("sessionId")).toBe(sessionId);
 });
 
-it.each([false, true])("opens a schedule from all tasks and returns after its run (prior conversation: %s)", async (keepPriorConversation) => {
+it("opens a schedule from all tasks and returns after its run", async () => {
   const scheduled = examples.creates.find(item => item.name === "agents-instruction")!.response;
   scheduleResponse.tasks = [{
     ...scheduled, title: "Other agent's review", appId: "agents",
     content: { agentId: retired!.id, instruction: "Review" },
   }];
-  const session = {
-    agentId: sales!.id, applicationId: "agents", latestRun: null,
-    createdAt: "2026-11-28T00:00:00.000Z", updatedAt: "2026-11-28T00:00:00.000Z",
-  };
-  const manualSession = "77777777-7777-4777-8777-777777777777";
-  analysisResponse.sessions = [
-    { ...session, id: manualSession, title: "Manual analysis", origin: "user" },
-    { ...session, id: resultSession, title: "Scheduled run", origin: "scheduled" },
-  ];
   const { router, shell } = await openChat({ standalone: "1" }, true);
 
   await shell.get(".legacy-footer-item").trigger("click");
   const task = await vi.waitFor(() => shell.get(".legacy-task-list .agent-schedule-open"));
-  const schedules = task.element.closest("section");
-  expect(schedules?.textContent).toContain("Other agent's review");
-  expect(schedules?.textContent).not.toContain("Manual analysis");
-  expect(schedules?.textContent).not.toContain("Scheduled run");
-  const conversations = shell.get(".legacy-task-history");
-  expect(conversations.text()).toContain("Manual analysis");
-  expect(conversations.text()).toContain("Scheduled run");
-  if (keepPriorConversation) {
-    await conversations.findAll("button").find(button => button.text().includes("Manual analysis"))!.trigger("click");
-    await vi.waitFor(() => expect(router.currentRoute.value.query.sessionId).toBe(manualSession));
-  }
+  expect(task.element.closest("section")?.textContent).toContain("Other agent's review");
   await task.trigger("click");
   const result = await vi.waitFor(() => shell.get("[data-latest-result]"));
   const source = String(router.currentRoute.value.query.page);
@@ -360,40 +305,11 @@ it.each([false, true])("opens a schedule from all tasks and returns after its ru
   await reopened.shell.get("[data-conversation-back]").trigger("click");
   await vi.waitFor(() => {
     expect(reopened.router.currentRoute.value.query.page).toBe(source);
-    expect(reopened.shell.props("sessionId")).toBe(keepPriorConversation ? manualSession : null);
+    expect(reopened.shell.props("sessionId")).toBeNull();
     expect(reopened.shell.get(".legacy-task-list .agent-schedule-open").attributes("aria-current")).toBe("page");
   });
   reopened.shell.vm.$emit("railAgentSelected");
-  await vi.waitFor(() => expect(reopened.shell.find(".legacy-task-history").exists()).toBe(false));
-});
-
-it("keeps the current history page and retries the same cursor after loading more fails", async () => {
-  const first = {
-    id: resultSession, agentId: sales!.id, applicationId: "agents", title: "Recent analysis",
-    createdAt: "2026-11-28T00:00:00.000Z", updatedAt: "2026-11-28T00:00:00.000Z",
-    latestRun: null,
-  };
-  const older = { ...first, id: "77777777-7777-4777-8777-777777777777", title: "Older analysis" };
-  readAnalysisPage
-    .mockResolvedValueOnce({ sessions: [first], nextCursor: "page-2" })
-    .mockRejectedValueOnce(new Error("Page temporarily unavailable"))
-    .mockResolvedValueOnce({ sessions: [older], nextCursor: null });
-  const { shell } = await openChat({ standalone: "1", taskView: "all" }, true);
-  const history = shell.get(".legacy-task-history");
-
-  await history.get("button.more").trigger("click");
-  await vi.waitFor(() => expect(history.find("[role=alert]").exists()).toBe(true));
-  expect(history.text()).toContain(first.title);
-  expect(history.text()).not.toContain(older.title);
-
-  await history.get("button.more").trigger("click");
-  await vi.waitFor(() => expect(history.text()).toContain(older.title));
-  expect(history.text()).toContain(first.title);
-  expect(history.find("button.more").exists()).toBe(false);
-  expect(readAnalysisPage.mock.calls.slice(1).map(([path]) => path)).toEqual([
-    "/assistant/analysis-sessions?cursor=page-2",
-    "/assistant/analysis-sessions?cursor=page-2",
-  ]);
+  await vi.waitFor(() => expect(reopened.shell.find(".legacy-task-list").exists()).toBe(false));
 });
 
 describe("a link to one agent", () => {

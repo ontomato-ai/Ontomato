@@ -28,7 +28,6 @@ export interface ScheduledTaskPanelText {
     | "formChanged",
     string
   >;
-  targetKind: { application: string; action: string; workflow: string };
   definitionStatus: { PENDING_REVIEW: string; PUBLISHED: string; UNUSED: string };
   action: { runNow: string };
   card: { viewResult: string; viewEarlierResult: string; noResult: string };
@@ -36,7 +35,7 @@ export interface ScheduledTaskPanelText {
   duration: { took: string; seconds: string; minutes: string; hours: string };
   panelFields: {
     settings: string; state: string; nextRun: string; lastRun: string; lastRunAt: string; lastRunSummary: string;
-    latestResultPath: string; resultStateLabel: string; allApplications: string; pauseReason: string;
+    latestResultPath: string; resultStateLabel: string; pauseReason: string;
     stateOn: string; stateOff: string; statePaused: string;
     targetName: string; definitionStatus: string; version: string; executorId: string; coauthorIds: string; reviewedBy: string;
   };
@@ -79,7 +78,6 @@ export interface ScheduledTaskPanelText {
   };
   panelRunStarted: string;
   runStatus: { running: string; completed: string; workflowStarted: string; failed: string; skipped: string };
-  attention: { issues: string; results: string; running: string };
 }
 
 /** Exposes the same owner messages in the Node locale pack's flat format. */
@@ -88,7 +86,6 @@ export function scheduledTaskPanelMessages(text: ScheduledTaskPanelText): Record
     "platformSchedules.title": text.title,
     "platformSchedules.loadFailed": text.loadFailed,
     ...Object.fromEntries(Object.entries(text.form).map(([key, value]) => [`platformSchedules.form.${key}`, value])),
-    ...Object.fromEntries(Object.entries(text.targetKind).map(([key, value]) => [`platformSchedules.targetKind.${key}`, value])),
     ...Object.fromEntries(Object.entries(text.definitionStatus).map(([key, value]) => [`platformSchedules.definitionStatus.${key}`, value])),
     "platformSchedules.action.runNow": text.action.runNow,
     ...Object.fromEntries(Object.entries(text.card).map(([key, value]) => [`platformSchedules.card.${key}`, value])),
@@ -108,7 +105,6 @@ export function scheduledTaskPanelMessages(text: ScheduledTaskPanelText): Record
     ...Object.fromEntries(Object.entries(text.trigger).map(([key, value]) => [`platformSchedules.trigger.${key}`, value])),
     ...Object.fromEntries(Object.entries(text.runError).map(([key, value]) => [`platformSchedules.runError.${key}`, value])),
     ...Object.fromEntries(Object.entries(text.runStatus).map(([key, value]) => [`platformSchedules.runStatus.${key}`, value])),
-    ...Object.fromEntries(Object.entries(text.attention).map(([key, value]) => [`platformSchedules.attention.${key}`, value])),
   };
 }
 
@@ -126,11 +122,6 @@ export const scheduledTaskPanelTextEn = {
     after: "After it runs",
     notifyPlaceholder: "Optional. One message after each run, success or failure.",
     formChanged: "The application's form changed since you opened it and has been replaced; check the fields and save again.",
-  },
-  targetKind: {
-    application: "Application",
-    action: "Action",
-    workflow: "Workflow",
   },
   definitionStatus: {
     PENDING_REVIEW: "Pending review",
@@ -159,7 +150,7 @@ export const scheduledTaskPanelTextEn = {
     settings: "Settings", state: "Status", nextRun: "Next run", lastRun: "Last run",
     lastRunAt: "Last run time", lastRunSummary: "Last run summary", latestResultPath: "Latest result",
     resultStateLabel: "Result",
-    allApplications: "All", pauseReason: "Pause reason",
+    pauseReason: "Pause reason",
     stateOn: "On", stateOff: "Switched off", statePaused: "Paused",
     targetName: "Target", definitionStatus: "Definition status", version: "Version",
     executorId: "Executor", coauthorIds: "Co-authors", reviewedBy: "Last published by",
@@ -258,11 +249,6 @@ export const scheduledTaskPanelTextEn = {
     failed: "Failed",
     skipped: "Skipped",
   },
-  attention: {
-    issues: "Needs attention",
-    results: "Recent results",
-    running: "Running",
-  },
 } satisfies ScheduledTaskPanelText;
 
 export const scheduledTaskPanelTextZhCn = {
@@ -279,11 +265,6 @@ export const scheduledTaskPanelTextZhCn = {
     after: "跑完以后",
     notifyPlaceholder: "选填。跑完发一封信，成功、失败都发",
     formChanged: "打开期间应用表单已变更，请重新加载表单核对后再保存。",
-  },
-  targetKind: {
-    application: "应用",
-    action: "动作",
-    workflow: "流程",
   },
   definitionStatus: {
     PENDING_REVIEW: "待审核",
@@ -311,7 +292,7 @@ export const scheduledTaskPanelTextZhCn = {
     settings: "配置", state: "状态", nextRun: "下次运行", lastRun: "上次运行",
     lastRunAt: "上次运行时间", lastRunSummary: "上次运行摘要", latestResultPath: "最近结果",
     resultStateLabel: "执行结果",
-    allApplications: "全部", pauseReason: "暂停原因",
+    pauseReason: "暂停原因",
     stateOn: "已启用", stateOff: "已停用", statePaused: "已暂停",
     targetName: "目标", definitionStatus: "定义状态", version: "版本",
     executorId: "执行主体", coauthorIds: "协作者", reviewedBy: "最近发布人",
@@ -409,11 +390,6 @@ export const scheduledTaskPanelTextZhCn = {
     workflowStarted: "已启动流程",
     failed: "失败",
     skipped: "已跳过",
-  },
-  attention: {
-    issues: "需处理",
-    results: "最近完成",
-    running: "运行中",
   },
 } satisfies ScheduledTaskPanelText;
 

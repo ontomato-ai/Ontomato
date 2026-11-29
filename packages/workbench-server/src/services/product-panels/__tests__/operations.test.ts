@@ -584,6 +584,12 @@ it("reads the registered owner descriptor for an admitted human panel use", asyn
   expect(intents.size).toBe(0);
 });
 
+it("rejects an owner declaring a staged file on a batch operation", () => {
+  const { handler } = serverOperations.registeredPanelOperation("agentSessions.stageFile")!;
+  const invalidBatch = { ...handler, batch: true } as serverOperations.PanelServerOperation;
+  expect(() => serverOperations.operationDeclaration(invalidBatch)).toThrow(/cannot declare an upload for a batch/);
+});
+
 it("adds owner availability only to a live descriptor for the selected record", async () => {
   const registration = serverOperations.registeredPanelOperation("triggers.runNow");
   if (registration?.handler.effect !== "write") throw new Error("Expected the runtime task write handler");
@@ -967,11 +973,7 @@ it.each([false, true])("handles an Action-backed form with another tab saving fi
        source: { kind: "direct" }, call: { type: "customer:ObjectType", name: "record", parameters: { className: "Order", primaryKey: "o1" } },
      }] });
      return { text: JSON.stringify({ viewer: owner, results: [{ status: "ready", payload: {
-       attributes: [
-         { className: "Order", name: "id", showName: "ID", type: "varchar", attrDesc: "", enable: true, primaryKey: true, businessKey: false },
-         { className: "Order", name: "name", showName: "Name", type: "varchar", attrDesc: "", enable: true, primaryKey: false, businessKey: true },
-       ],
-       answer: { success: true, data: { data: { name: "Purchase order" } } },
+       className: "Order", primaryKey: "o1", label: "Purchase order", fields: { name: "Purchase order" },
      } }] }) };
    }
    return originalBackend(...args);

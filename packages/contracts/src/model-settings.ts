@@ -1,4 +1,5 @@
 import { z } from "zod";
+import modelReasoningLevels from "./model-reasoning-levels.json";
 import { runtimeHttpUrlSchema, runtimeJsonObjectSchema, type RuntimeJsonObject } from "./agent-runtime-values";
 
 export const SECRET_MASK_PREFIX = "******";
@@ -77,7 +78,10 @@ export type ModelConnectionWrite = z.input<typeof modelConnectionWriteSchema>;
 export type ModelConnection = z.output<typeof modelConnectionSchema>;
 
 export const modelCapabilitySchema = z.enum(["vision", "reasoning", "toolUse"]);
-export const reasoningLevelSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+type ConfiguredReasoningLevel = Exclude<keyof typeof modelReasoningLevels, "default">;
+const configuredReasoningLevels = Object.keys(modelReasoningLevels).filter(level => level !== "default") as
+  [ConfiguredReasoningLevel, ...ConfiguredReasoningLevel[]];
+export const reasoningLevelSchema = z.enum(configuredReasoningLevels);
 export const reasoningSelectionSchema = z.enum(["default", ...reasoningLevelSchema.options]);
 export const modelOverridesSchema = z.object({
   capabilities: z.array(modelCapabilitySchema).optional(),
@@ -225,6 +229,22 @@ export const modelOptionsSchema = z.object({
   models: z.array(modelOptionSchema), defaultReasoningLevel: reasoningSelectionSchema.optional(), defaultModel: modelNameSchema.nullable(), embeddingModel: modelNameSchema.nullable(),
 }).strict();
 export type ModelOptions = z.output<typeof modelOptionsSchema>;
+
+const chatModelSelectionInputSchema = z.object({
+  modelId: modelNameSchema.nullable(),
+  reasoningLevel: z.string().optional(),
+}).strict();
+export type ChatModelSelectionInput = z.output<typeof chatModelSelectionInputSchema>;
+export const chatModelSelectionCheckRequestSchema = z.object({
+  selections: z.array(chatModelSelectionInputSchema).min(1),
+}).strict();
+const chatModelSelectionCheckSchema = z.object({
+  modelAllowed: z.boolean(),
+  reasoningAllowed: z.boolean(),
+}).strict();
+export const chatModelSelectionCheckResponseSchema = z.object({
+  results: z.array(chatModelSelectionCheckSchema).nonempty(),
+}).strict();
 
 /** The ontology host owns its agent catalog and selections, outside runtime model settings. */
 export const ontologyAgentModelSchema = z.object({

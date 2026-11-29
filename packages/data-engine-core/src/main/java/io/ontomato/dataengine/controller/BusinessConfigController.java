@@ -132,10 +132,14 @@ public class BusinessConfigController {
 	}
 
     @Bean
-    WorkbenchPanelRead vectorRebuildPanelRead() {
+    WorkbenchPanelRead vectorRebuildPanelRead(io.ontomato.dataengine.service.vector.VectorRebuildPanel panel) {
         return new WorkbenchPanelRead("platform:ModelUsage", "vectorRebuild", (subject, parameters) -> {
+            if (!"domain".equals(parameters.get("primaryKey"))) {
+                throw new OwnerRefusal("NOT_FOUND", "Domain model usage not found");
+            }
             management.require(subject, VECTORS_READ);
-            return vectorRebuildService.status(subject.identity().domainId());
+            return panel.record(vectorRebuildService.status(subject.identity().domainId()),
+                    LocaleContextHolder.getLocale().toLanguageTag());
         });
     }
 

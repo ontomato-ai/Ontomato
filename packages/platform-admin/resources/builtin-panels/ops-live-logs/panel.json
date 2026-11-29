@@ -6,7 +6,7 @@
         "component": "ServiceLogColumn",
         "type": "platform:ServiceLog",
         "data": {
-          "lines": "lines"
+          "lines": "workbenchLines"
         },
         "config": {
           "source": "workbench",
@@ -20,7 +20,7 @@
         "component": "ServiceLogColumn",
         "type": "platform:ServiceLog",
         "data": {
-          "lines": "lines"
+          "lines": "backendLines"
         },
         "config": {
           "source": "backend",

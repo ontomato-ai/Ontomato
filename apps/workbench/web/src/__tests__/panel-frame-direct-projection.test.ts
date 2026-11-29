@@ -45,7 +45,7 @@ const description = {
   fields: [{ path: "/task/title", label: "Title", control: { kind: "text" as const }, valueSchema: {}, required: false, readOnly: false }],
   values: { task: { title: task.title } }, revision: task.revision,
   errors: [],
-  save: scheduledTaskSaveDescription(task.id),
+  save: scheduledTaskSaveDescription(task.id, { anyOf: [] }),
 };
 const runNow = { kind: "action", handlerRef: "triggers.runNow", label: "Run now", effect: "write", target: { source: "input", input: "task" }, inputSchema: {}, resultSchema: {}, batch: false };
 const save = { kind: "form.save", handlerRef: `${TRIGGER}.save`, label: "Save", effect: "write", target: { source: "input", input: "task" }, inputSchema: {}, resultSchema: {}, batch: false };

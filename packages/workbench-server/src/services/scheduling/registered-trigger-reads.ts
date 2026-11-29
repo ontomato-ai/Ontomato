@@ -1,13 +1,12 @@
 import { z } from "zod";
 import { APPLICATION, TRIGGER } from "@ontomato/contracts/platform-object-types";
-import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
-import { panelReadParameterSchemas } from "@ontomato/contracts/panel-projection";
+import { runtimeJsonObjectSchema, type RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
+import { panelReadParameterSchemas, type PanelRecord } from "@ontomato/contracts/panel-projection";
 import {
   platformScheduleFormRequestSchema, platformTaskListSchema, platformTaskRunPageSchema, platformTaskRunSchema,
-  platformTaskSchema, platformTriggerTargetsSchema,
-  type PlatformTask,
+  platformTaskSchema, platformTaskStatusSchema, platformTriggerTargetsSchema,
 } from "@ontomato/contracts/platform-schedules";
-import { createTriggerReadPresenter, presentTriggerForm } from "@ontomato/platform-schedules/panel-reads";
+import { createTriggerReadPresenter, presentTriggerForm, scheduledTaskDraftFrequency } from "@ontomato/platform-schedules/panel-reads";
 import { resolveLocale, tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../utils/assistant-credentials";
 import { HttpError } from "../../utils/errors";
@@ -18,7 +17,7 @@ import { withReadDirective } from "../product-panels/read-directive";
 import {
   describeTriggerTargets, presentTriggerApplications, readTriggerApplicationForm, triggerApplicationDirectorySchema,
 } from "./applications";
-import { SCHEDULE_LIST_REREAD_MS, SCHEDULE_RUN_REREAD_MS, triggerCatalogueParams } from "./panel-reads";
+import { SCHEDULE_LIST_REREAD_MS, SCHEDULE_RUN_REREAD_MS, searchTriggerRows } from "./panel-reads";
 
 const decision = z.object({ allowed: z.boolean(), reason: z.string().nullish() });
 const applicationAccess = z.object({ inspection: decision, caseSets: decision });
@@ -26,8 +25,17 @@ const runRecordFacts = z.union([
   z.object({ run: platformTaskRunSchema }),
   z.object({ task: platformTaskSchema, history: platformTaskRunPageSchema }),
 ]);
-const storedForm = z.object({ task: platformTaskSchema, edit: decision });
-const draftForm = platformTaskListSchema.pick({ timeZone: true });
+const draftForm = platformTaskListSchema.pick({ timeZone: true }).extend({
+  targetKindLabels: z.array(z.object({ key: z.string(), label: z.string() })),
+  frequencyValueSchema: runtimeJsonObjectSchema,
+  frequencyErrors: z.array(z.string()),
+});
+const storedForm = draftForm.omit({ timeZone: true }).extend({ task: platformTaskSchema, edit: decision });
+const triggerRowFacts = z.object({
+  task: platformTaskSchema,
+  attention: z.object({ isRunning: z.boolean(), needsIntervention: z.boolean(), attentionGroup: z.string() }),
+});
+const triggerRowsFacts = z.array(triggerRowFacts);
 const applicationFacts: PreparedOwnerReadFacts["facts"] = [
   { call: { type: APPLICATION, name: "scheduleTargets", parameters: {} } },
   { call: { type: TRIGGER, name: "applicationLabelAccess", parameters: {} },
@@ -52,9 +60,9 @@ function readApplicationFacts(directory: JavaPanelReadResult, result: JavaPanelR
 }
 
 function prepareTriggerForm(
-  selection: PanelReadSelection, params: Record<string, unknown>, credentials: AssistantCredentials, locale: string,
+  { selection, params, credentials }: RegisteredDataReadContext, draft: boolean,
 ): PreparedOwnerReadFacts {
-  const draft = selection.method === "createForm";
+  const locale = resolveLocale(credentials.locale);
   const changes = {
     ...formParams(params),
     ...(draft && {
@@ -62,21 +70,26 @@ function prepareTriggerForm(
       defaultAgentId: panelReadParameterSchemas.keyword.optional().parse(params.defaultAgentId),
     }),
   };
+  const frequency = scheduledTaskDraftFrequency(changes.values);
   return {
     facts: [
-      { call: { type: TRIGGER, name: selection.method, parameters: draft ? {} : { primaryKey: selection.primaryKey! } } },
+      { call: { type: TRIGGER, name: draft ? "createForm" : "form", parameters: {
+        ...(!draft && { primaryKey: selection.primaryKey! }),
+        ...(frequency !== undefined && { frequency }),
+      } } },
       { call: { type: TRIGGER, name: "targets", parameters: {} } },
       ...applicationFacts,
     ],
-    async present(owner, [state, targets, directory, permissions]) {
-      const payload = triggerFact(state);
-      const current = draft ? undefined : storedForm.parse(payload);
-      const timeZone = current ? current.task.timeZone : draftForm.parse(payload).timeZone;
+    async present(owner, [form, targets, directory, permissions]) {
+      const payload = triggerFact(form);
+      const state = draft ? draftForm.parse(payload) : storedForm.parse(payload);
+      const current = "task" in state ? state : undefined;
+      const timeZone = "timeZone" in state ? state.timeZone : state.task.timeZone;
       const context = { owner, credentials: { ...credentials, locale } };
       const { entries, access } = readApplicationFacts(directory, permissions);
       const options = platformTriggerTargetsSchema.parse(triggerFact(targets));
       const { applications } = await presentTriggerApplications(entries, context, access);
-      return presentTriggerForm(current?.task, timeZone, changes, { ...options, applications }, (appId, input) => {
+      return presentTriggerForm(current?.task, timeZone, changes, { ...options, applications }, state, (appId, input) => {
         if (input.taskId !== null && !current!.edit.allowed)
           throw new HttpError(403, current!.edit.reason!, "PERMISSION_DENIED");
         const app = entries.find(entry => entry.id === appId)!;
@@ -84,6 +97,58 @@ function prepareTriggerForm(
       }, (key, values) => tForLocale(locale, key, values));
     },
   };
+}
+
+function prepareTriggerRows(
+  { credentials }: RegisteredDataReadContext, name: string, parameters: Record<string, RuntimeJsonValue>,
+  parse: (payload: unknown) => z.infer<typeof triggerRowsFacts>, select: (rows: PanelRecord[]) => unknown,
+): PreparedOwnerReadFacts {
+  return {
+    facts: [{ call: { type: TRIGGER, name, parameters } }, ...applicationFacts],
+    async present(owner, [result, directoryResult, accessResult]) {
+      const payload = triggerFact(result);
+      const rows = parse(payload);
+      const locale = resolveLocale(credentials.locale);
+      const context = { owner, credentials: { ...credentials, locale } };
+      const presenter = createTriggerReadPresenter(locale, (key, values) => tForLocale(locale, key, values));
+      if (!rows.some(({ task }) => task.targetKind === "application")) return select(presenter.rows(rows));
+      const { entries, access } = readApplicationFacts(directoryResult, accessResult);
+      const directory = await presentTriggerApplications(entries, context, access);
+      const tasks = await describeTriggerTargets(rows.map(row => row.task), directory, context, access);
+      return select(presenter.rows(rows.map((row, index) => ({ ...row, task: tasks[index]! })), directory));
+    },
+  };
+}
+
+function prepareTriggerList(context: RegisteredDataReadContext) {
+  return prepareTriggerRows(context, "list", {}, triggerRowsFacts.parse, listWithReread);
+}
+
+function prepareTriggerCatalogue(context: RegisteredDataReadContext) {
+  const { scope, search, status, workspace, selectedTask, workspaceAgent } = context.params;
+  const scopeValue = panelReadParameterSchemas.keyword.optional().parse(scope)?.trim();
+  const searchValue = panelReadParameterSchemas.keyword.optional().parse(search);
+  const statusValue = platformTaskStatusSchema.optional().parse(status === "" ? undefined : status);
+  const workspaceValue = panelReadParameterSchemas.keyword.optional().parse(workspace);
+  const selected = panelReadParameterSchemas.triggerRef.nullish().parse(selectedTask);
+  const agent = panelReadParameterSchemas.keyword.optional().parse(workspaceAgent);
+  return prepareTriggerRows(context, "catalogue", {
+    ...(scopeValue !== undefined && { scope: scopeValue }),
+    ...(statusValue !== undefined && { status: statusValue }),
+    ...(workspaceValue !== undefined && { workspace: workspaceValue }),
+    ...(selected != null && { selectedTask: selected.primaryKey }),
+    ...(agent !== undefined && { workspaceAgent: agent }),
+  }, triggerRowsFacts.parse, rows => listWithReread(searchTriggerRows(rows, searchValue)));
+}
+
+function listWithReread(rows: PanelRecord[]) {
+  return rows.some(row => row.outputs?.isRunning === true)
+    ? withReadDirective(rows, { rereadAfterMs: SCHEDULE_LIST_REREAD_MS }) : rows;
+}
+
+function prepareTriggerRecord(context: RegisteredDataReadContext) {
+  return prepareTriggerRows(context, "panelRecord", { primaryKey: context.selection.primaryKey! }, payload => [triggerRowFacts.parse(payload)], ([record]) =>
+    record!.outputs?.isRunning === true ? withReadDirective(record!, { rereadAfterMs: SCHEDULE_RUN_REREAD_MS }) : record!);
 }
 
 export function prepareRegisteredTriggerRead(
@@ -98,37 +163,7 @@ export function prepareRegisteredTriggerRead(
     facts: [{ call: { type: TRIGGER, name, parameters } }],
     present: (_owner, [result]) => present(triggerFact(result)),
   });
-  const rowRead = (method: "list" | "record"): PreparedOwnerReadFacts => ({
-    facts: [
-      { call: { type: TRIGGER, name: method, parameters: method === "record" ? { primaryKey: selection.primaryKey! } : {} } },
-      ...applicationFacts,
-    ],
-    async present(owner, [result, directoryResult, accessResult]) {
-      const context = { owner, credentials: { ...credentials, locale } };
-      const rows = async (tasks: PlatformTask[]) => {
-        if (!tasks.some(task => task.targetKind === "application")) return presenter.rows(tasks);
-        const { entries, access } = readApplicationFacts(directoryResult, accessResult);
-        const directory = await presentTriggerApplications(entries, context, access);
-        return presenter.rows(await describeTriggerTargets(tasks, directory, context, access), directory);
-      };
-      const payload = triggerFact(result);
-      if (method === "record") {
-        const [record] = await rows([platformTaskSchema.parse(payload)]);
-        return record.outputs?.isRunning === true ? withReadDirective(record, { rereadAfterMs: SCHEDULE_RUN_REREAD_MS }) : record;
-      }
-      const list = await presenter.list(platformTaskListSchema.parse(payload).tasks, triggerCatalogueParams(params), rows);
-      return list.some(row => row.outputs?.isRunning === true)
-        ? withReadDirective(list, { rereadAfterMs: SCHEDULE_LIST_REREAD_MS }) : list;
-    },
-  });
   switch (selection.method) {
-    case "form":
-    case "createForm": return prepareTriggerForm(selection, params, credentials, locale);
-    case "list":
-    case "catalogue": return rowRead("list");
-    case "record": return rowRead("record");
-    case "counts": return read("list", {}, payload =>
-      presenter.counts(platformTaskListSchema.parse(payload).tasks, panelReadParameterSchemas.keyword.optional().parse(params.by)));
     case "runRecords": {
       const cursor = panelReadParameterSchemas.cursor.optional().parse(params.cursor);
       return read("runs", { primaryKey: selection.primaryKey!, ...(cursor !== undefined && { cursor }) }, payload => {
@@ -156,8 +191,10 @@ function prepareRegisteredTriggerEntry(context: RegisteredDataReadContext) {
 }
 
 export const triggerDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  ...([
-    "form", "createForm", "list", "catalogue", "record", "counts", "runRecords", "runRecord",
-  ] as const).map(method => ownerFactsRegistration(TRIGGER, method, prepareRegisteredTriggerEntry,
-    method === "record" ? { messageOnlyCodes: ["TASK_NOT_FOUND"] } : undefined)),
+  ownerFactsRegistration(TRIGGER, "form", context => prepareTriggerForm(context, false)),
+  ownerFactsRegistration(TRIGGER, "createForm", context => prepareTriggerForm(context, true)),
+  ownerFactsRegistration(TRIGGER, "list", prepareTriggerList),
+  ownerFactsRegistration(TRIGGER, "catalogue", prepareTriggerCatalogue),
+  ownerFactsRegistration(TRIGGER, "record", prepareTriggerRecord, { messageOnlyCodes: ["TASK_NOT_FOUND"] }),
+  ...(["runRecords", "runRecord"] as const).map(method => ownerFactsRegistration(TRIGGER, method, prepareRegisteredTriggerEntry)),
 ];

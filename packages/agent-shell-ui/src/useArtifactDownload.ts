@@ -1,6 +1,6 @@
 import { ref } from "vue";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
-import { artifactDownloadName, saveBlob } from "./artifacts";
+import { fileName, saveBlob } from "./artifacts";
 
 export function useArtifactDownload(read: (artifact: RuntimeArtifact) => Promise<Blob>) {
   const saving = ref(false);
@@ -11,7 +11,7 @@ export function useArtifactDownload(read: (artifact: RuntimeArtifact) => Promise
     saving.value = true;
     failed.value = false;
     try {
-      saveBlob(await read(artifact), artifactDownloadName(artifact));
+      saveBlob(await read(artifact), fileName(artifact.path));
     } catch {
       failed.value = true;
     } finally {

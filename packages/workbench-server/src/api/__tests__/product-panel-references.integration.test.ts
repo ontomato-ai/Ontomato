@@ -123,12 +123,14 @@ beforeAll(async () => {
     expect(req.header("X-Ontomato-Query-Service-Token")).toBe("fixture-service");
     expect(["PANEL", "PROJECTION", "COMPONENT"]).toContain(req.body.kind);
     const caller = req.get("tk");
-    const { verbs } = req.body as { verbs: ("USE" | "EDIT")[] };
+    const { verbs } = req.body as { verbs: ("USE" | "VIEW" | "EDIT")[] };
     res.json({ ranges: Object.fromEntries(verbs.map(verb => [verb, {
-      fixed: verb === "USE" && caller === "author",
-      authorId: verb === "EDIT" ? caller ?? null : null,
-      objectIds: [...grants.keys()].filter(id => granted(caller, id, verb === "USE" ? "use" : "edit")),
-      all: verb === "USE" && caller === "author",
+      fixed: verb !== "EDIT" && caller === "author",
+      authorId: verb === "USE" ? null : caller ?? null,
+      objectIds: [...grants.keys()].filter(id => verb === "VIEW"
+        ? granted(caller, id, "use") || granted(caller, id, "edit")
+        : granted(caller, id, verb === "USE" ? "use" : "edit")),
+      all: verb !== "EDIT" && caller === "author",
     }])) });
   });
   app.post("/authorization/objects/retire", (req, res) => {

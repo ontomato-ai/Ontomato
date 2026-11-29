@@ -5,8 +5,9 @@ import examples from "../../../../../contracts/examples/platform-schedules.json"
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import { unwrapReadDirective } from "../../product-panels/read-directive";
-import { prepareRegisteredTriggerRead } from "../registered-trigger-reads";
+import { triggerDataReadRegistrations } from "../registered-trigger-reads";
 import { triggerFixture } from "./fixtures";
+import type { RegisteredDataReadContext } from "../../product-panels/registered-data-read";
 import type { JavaPanelReadResult } from "../../product-panels/java-panel-reads";
 
 vi.mock("../../../config/application", () => ({ config: { dataQuery: { baseUrl: "http://owner.test" } } }));
@@ -44,13 +45,31 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+async function prepareRegisteredTriggerRead(
+  selection: RegisteredDataReadContext["selection"], params: Record<string, unknown>, credentials: typeof viewer,
+) {
+  const context = { owner, selection, params, credentials } as RegisteredDataReadContext;
+  const plan = await triggerDataReadRegistrations.find(item => item.method === selection.method)!.plan(context);
+  return {
+    facts: plan.reads.slice(1),
+    present: (_owner: typeof owner, results: JavaPanelReadResult[]) => plan.present([{ status: "ready" }, ...results], context),
+  };
+}
+
+const rowFacts = (task: unknown) => ({ task, attention: { isRunning: false, needsIntervention: false, attentionGroup: "idle" } });
+const targetKindLabels = [
+  { key: "application", label: "Application" }, { key: "action", label: "Action" }, { key: "workflow", label: "Workflow" },
+];
+
+const formFacts = { targetKindLabels, frequencyValueSchema: { anyOf: [] }, frequencyErrors: [] };
+
 it("presents the registered trigger catalogue from the task owner and admitted application label facts", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  const plan = prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "catalogue" },
+  const plan = await prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "catalogue" },
     { scope: "application", search: "Regression suite" }, viewer)!;
   expect(plan.facts).toEqual([
-    { call: { type: TRIGGER, name: "list", parameters: {} } },
+    { call: { type: TRIGGER, name: "catalogue", parameters: { scope: "application" } } },
     { call: { type: "platform:Application", name: "scheduleTargets", parameters: {} } },
     { call: { type: TRIGGER, name: "applicationLabelAccess", parameters: {} }, visibleKinds: [{ kind: "AGENT", verbs: ["USE"] }] },
   ]);
@@ -60,7 +79,7 @@ it("presents the registered trigger catalogue from the task owner and admitted a
     visibility: { AGENT: { USE: { fixed: false, all: false, authorId: null, objectIds: [] } } },
   };
   const { value } = unwrapReadDirective(await plan.present(owner, [
-    { status: "ready", payload: { tasks: [task, triggerFixture], timeZone: "UTC" } },
+    { status: "ready", payload: [rowFacts(task)] },
     { status: "ready", payload: catalogue.data },
     access,
   ]));
@@ -72,14 +91,14 @@ it("presents the registered trigger catalogue from the task owner and admitted a
 it("keeps native trigger names and masks refused runs in the registered reads", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  const list = prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "list" }, {}, viewer)!;
+  const list = await prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "list" }, {}, viewer)!;
   const { value } = unwrapReadDirective(await list.present(owner, [
-    { status: "ready", payload: { tasks: [triggerFixture], timeZone: "UTC" } },
+    { status: "ready", payload: [rowFacts(triggerFixture)] },
     { status: "forbidden", error: "Application directory refused" },
     { status: "forbidden", error: "Application labels refused" },
   ]));
   expect(value).toMatchObject([{ fields: { targetName: triggerFixture.targetName } }]);
-  const history = prepareRegisteredTriggerRead({
+  const history = await prepareRegisteredTriggerRead({
     kind: "platform", typeId: TRIGGER, method: "runRecord", primaryKey: triggerFixture.id,
   }, {}, viewer)!;
   expect(history.facts).toEqual([{ call: { type: TRIGGER, name: "runRecord", parameters: { primaryKey: triggerFixture.id } } }]);
@@ -103,7 +122,7 @@ function triggerFormFacts(agentIds: readonly string[] = []): [JavaPanelReadResul
 it("keeps a native Trigger create draft in Node and shows only its admitted Java targets", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  const plan = prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "createForm" }, {
+  const plan = await prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "createForm" }, {
     values: { task: { title: "Draft orders", targetKind: "action", targetId: "private-action" } }, changedField: "/task/targetId",
   }, viewer)!;
   expect(plan.facts.map(fact => fact.call)).toEqual([
@@ -113,7 +132,7 @@ it("keeps a native Trigger create draft in Node and shows only its admitted Java
     { type: TRIGGER, name: "applicationLabelAccess", parameters: {} },
   ]);
   const form = panelReadResultSchemas.panelFormDescription.parse(await plan.present(owner, [
-    { status: "ready", payload: { timeZone: "UTC" } }, ...triggerFormFacts(),
+    { status: "ready", payload: { timeZone: "UTC", ...formFacts } }, ...triggerFormFacts(),
   ]));
   expect(form.values.task).toMatchObject({ title: "Draft orders", targetKind: "action", targetId: "private-action", timeZone: "UTC" });
   expect(form.fields.find(field => field.path === "/task/targetId")?.control).toMatchObject({
@@ -133,15 +152,15 @@ it("reads the original agent form using the stored task and present edit and use
     id: agentId, name: "Inventory assistant", description: "", enabled: true,
     domain_id: owner.domainId, owner_id: "another-member",
   }]);
-  const plan = prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "form", primaryKey: agentTask.id },
+  const plan = await prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "form", primaryKey: agentTask.id },
     { values: { instruction: "Review new inventory" } }, viewer)!;
   expect(plan.facts[0]).toEqual({ call: { type: TRIGGER, name: "form", parameters: { primaryKey: agentTask.id } } });
   await expect(plan.present(owner, [
-    { status: "ready", payload: { task: agentTask, edit: { allowed: false, reason: "Edit refused" } } },
+    { status: "ready", payload: { task: agentTask, ...formFacts, edit: { allowed: false, reason: "Edit refused" } } },
     ...triggerFormFacts([agentId]),
   ])).rejects.toMatchObject({ status: 403, message: "Edit refused" });
   expect(directory.agents).not.toHaveBeenCalled();
-  const state = { status: "ready" as const, payload: { task: agentTask, edit: { allowed: true } } };
+  const state = { status: "ready" as const, payload: { task: agentTask, ...formFacts, edit: { allowed: true } } };
   const form = panelReadResultSchemas.panelFormDescription.parse(await plan.present(owner, [state, ...triggerFormFacts([agentId])]));
   expect(form.values).toMatchObject({ agentId, instruction: "Review new inventory" });
   expect(form.revision).toBe(agentTask.revision);
@@ -163,10 +182,10 @@ it("uses the admitted operations branch and the scoped diagnosis option without 
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   directory.opsDiagnosis.mockResolvedValueOnce({ id: "diagnosis", domain_id: owner.domainId, owner_id: "another-member", enabled: true });
-  const plan = prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "createForm" },
+  const plan = await prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "createForm" },
     { defaultAppId: "operations" }, viewer)!;
   const form = panelReadResultSchemas.panelFormDescription.parse(await plan.present(owner, [
-    { status: "ready", payload: { timeZone: "UTC" } }, ...triggerFormFacts(["diagnosis"]),
+    { status: "ready", payload: { timeZone: "UTC", ...formFacts } }, ...triggerFormFacts(["diagnosis"]),
   ]));
   expect(form.values).toMatchObject({ operation: "inspection", task: { appId: "operations", timeZone: "UTC" } });
   expect(form.fields.some(field => field.path === "/instruction")).toBe(true);
@@ -184,20 +203,46 @@ it("retains the selected workspace task and the agent default in the registered 
     domain_id: owner.domainId, owner_id: "another-member",
   }]);
   const [targets, applications, permissions] = triggerFormFacts([agentId]);
-  const catalogueRead = prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "catalogue" }, {
+  const catalogueRead = await prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "catalogue" }, {
     workspace: "agent", workspaceAgent: agentId, selectedTask: { className: TRIGGER, primaryKey: triggerFixture.id },
   }, viewer)!;
+  expect(catalogueRead.facts[0].call?.parameters).toEqual({
+    workspace: "agent", workspaceAgent: agentId, selectedTask: triggerFixture.id,
+  });
   const rows = unwrapReadDirective(await catalogueRead.present(owner, [
-    { status: "ready", payload: { tasks: [triggerFixture, agentTask], timeZone: "UTC" } }, applications, permissions,
+    { status: "ready", payload: [rowFacts(triggerFixture)] }, applications, permissions,
   ])).value;
   expect(rows).toMatchObject([{ primaryKey: triggerFixture.id }]);
 
-  const create = prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "createForm" }, {
+  const create = await prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "createForm" }, {
     defaultAppId: "agents", defaultAgentId: agentId,
   }, viewer)!;
   const form = panelReadResultSchemas.panelFormDescription.parse(await create.present(owner, [
-    { status: "ready", payload: { timeZone: "UTC" } }, targets, applications, permissions,
+    { status: "ready", payload: { timeZone: "UTC", ...formFacts } }, targets, applications, permissions,
   ]));
   expect(form.values).toMatchObject({ agentId, task: { appId: "agents" } });
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("passes an explicit frequency to Java and retains its draft-field refusal and value schema", async () => {
+  const frequency = { kind: "interval", every: 1001, unit: "hour" };
+  const plan = await prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "createForm" },
+    { values: { task: { frequency } }, changedField: "/task/frequency" }, viewer);
+  expect(plan.facts[0].call?.parameters).toEqual({ frequency });
+  const frequencyValueSchema = { anyOf: [{ properties: { kind: { const: "interval" }, every: { maximum: 37 } } }] };
+  const form = panelReadResultSchemas.panelFormDescription.parse(await plan.present(owner, [
+    { status: "ready", payload: { timeZone: "UTC", ...formFacts, frequencyValueSchema, frequencyErrors: ["every"] } },
+    ...triggerFormFacts(),
+  ]));
+  expect(form.fields.find(field => field.path === "/task/frequency")?.valueSchema).toEqual(frequencyValueSchema);
+  expect(form.save.bodySchema).toMatchObject({ anyOf: [
+    { properties: { frequency: { anyOf: [
+      { properties: { every: { type: "integer", maximum: 37 } } },
+      expect.any(Object), expect.any(Object), expect.any(Object), expect.any(Object),
+    ] } } },
+    { properties: { frequency: { $ref: "#/anyOf/0/properties/frequency" } } },
+    { properties: { frequency: { $ref: "#/anyOf/0/properties/frequency" } } },
+  ] });
+  expect(form.errors).toContainEqual({ field: "/task/frequency/every", code: "invalid_format",
+    message: "The draft has an invalid value for /task/frequency/every. Use the fields and values shown in the task form." });
 });

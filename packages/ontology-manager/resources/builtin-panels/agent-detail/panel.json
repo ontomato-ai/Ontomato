@@ -16,6 +16,14 @@
         "external": true,
         "default": "/ontology/agents"
       },
+      "chatPath": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "external": true,
+        "default": "/agents/chat"
+      },
       "tab": {
         "type": {
           "kind": "scalar",
