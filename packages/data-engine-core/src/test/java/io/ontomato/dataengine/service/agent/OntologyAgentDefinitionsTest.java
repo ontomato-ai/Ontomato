@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.service.RuntimeCodeClient;
 import io.ontomato.dataengine.service.agent.AgentRuntimeClient.SkillVersion;
 import java.util.ArrayList;
@@ -15,8 +16,8 @@ import org.junit.jupiter.api.Test;
 class OntologyAgentDefinitionsTest {
   private final AgentRuntimeClient runtime = mock(AgentRuntimeClient.class);
   private final RuntimeCodeClient code = mock(RuntimeCodeClient.class);
-  private final OntologyAgentDefinitions definitions =
-      new OntologyAgentDefinitions(runtime, code, mock(OntologyAgentModelSettings.class));
+  private final OntologyAgentModelSettings models = mock(OntologyAgentModelSettings.class);
+  private final OntologyAgentDefinitions definitions = new OntologyAgentDefinitions(runtime, code, models);
   private final List<List<Map<String, String>>> publications = new ArrayList<>();
 
   @BeforeEach
@@ -62,6 +63,7 @@ class OntologyAgentDefinitionsTest {
 
   @Test
   void agentDefinitionsMarkOnlyTheirOwnPreloadSkills() {
+    when(models.selection(eq("d"), anyString())).thenReturn(JSONObject.of("modelId", null));
     var retrieval = definitions.definition("d", "en", 1000, List.of(
         new SkillVersion(RuntimeCodeClient.SKILL, "a".repeat(64)),
         new SkillVersion(OntologyAgentDefinitions.DATASET_SKILL, "b".repeat(64))));

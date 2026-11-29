@@ -47,7 +47,13 @@ class ModelConfigurationMigrationTest {
             .thenReturn(JSONObject.parseObject("{\"references\":{\"main\":\"gateway/chat\"},\"unavailablePrefix\":\"legacy\"}"));
         when(runtime.json(eq("d"),anyString(),eq("/v1/models/options"),eq("GET"),isNull(),isNull()))
             .thenReturn(JSONObject.of("embeddingModel","embed"));
+        String original = "{\"modelId\":\"main\",\"reasoningLevel\":\"low\"}";
+        when(jdbc.queryForList(startsWith("SELECT agent_id,model_selection"), eq("d")))
+            .thenReturn(List.of(Map.of("agent_id", OntologyAgentStore.RETRIEVER, "model_selection", original)));
         migration.migrateDomain("d");
+        var updated = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).update(startsWith("UPDATE ontology_agent_settings"), updated.capture(), eq("d"), eq(OntologyAgentStore.RETRIEVER), eq(original));
+        assertEquals(JSONObject.of("modelId", "gateway/chat", "reasoningLevel", "low"), JSONObject.parseObject(updated.getValue()));
         var input = org.mockito.ArgumentCaptor.forClass(Object.class);
         verify(runtime,atLeastOnce()).json(eq("d"),anyString(),eq("/v1/models/import-embedding"),eq("POST"),input.capture(),isNull());
         assertEquals(45000,((JSONObject)input.getValue()).getLongValue("timeoutMs"));
