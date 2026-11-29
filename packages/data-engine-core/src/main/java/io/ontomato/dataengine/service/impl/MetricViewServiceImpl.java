@@ -542,6 +542,9 @@ public class MetricViewServiceImpl implements MetricViewService {
       metric = queryById(primaryKey, domainId);
       if (metric == null) throw new OwnerRefusal("METRIC_VIEW_NOT_FOUND", langService.get(lang, "MetricView.notFound"));
       definitions.requireRead(subject, access(metric, Verb.USE));
+      if (metric.getFunction().getQueryPackage() == null)
+        throw new OwnerFieldRefusal("METRIC_VIEW_QUERY_PACKAGE_INVALID", QUERY_PACKAGE, "required",
+            "Stored MetricView requires a Function with a query package");
       existing = true;
     } else if ("draft".equals(kind)) {
       definitions.require(subject, new Create(Kind.METRIC));

@@ -65,6 +65,7 @@ public class ModelConfigurationMigration {
             try {
                 JSONObject input = JSONObject.of("baseUrl", old.getString("baseUrl"), "apiKey", old.getString("apiKey"),
                     "modelName", old.getString("modelName"), "dimensions", old.getInteger("dimensions"));
+                if (old.getBoolean("sendDimensions") != null) input.put("sendDimensions", old.getBoolean("sendDimensions"));
                 if (old.getJSONObject("customHeaders") != null) input.put("headers", old.getJSONObject("customHeaders"));
                 if (old.getString("timeout") != null) input.put("timeoutMs", Duration.parse(old.getString("timeout")).toMillis());
                 String imported = runtime.json(domain, "embedding-upgrade", "/v1/models/import-embedding", "POST", input, null).getString("importedModelId");

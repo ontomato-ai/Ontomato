@@ -236,7 +236,7 @@ class QueryPermissionPolicyTest {
   }
 
   @Test
-  void incompleteStoredMetricDoesNotBreakSearchButCannotExecute() {
+  void metricSearchSkipsIncompleteSourcesAndOutputRequiresSourceAnalysis() {
     var broken = storedMetric("broken", false);
     var unknown = storedMetric("unknown", true);
     unknown.getFunction().getReturnDef().getOutKeyRefs().get(0).setAttrName("missing");
@@ -244,7 +244,7 @@ class QueryPermissionPolicyTest {
     var metrics = mock(MetricViewService.class);
     when(metrics.queryForRetrieval(eq("domain"), eq(""), isNull(), isNull(), anyInt()))
         .thenReturn(List.of(broken, unknown, valid));
-    when(metrics.requireExecutable(eq("broken"), any())).thenReturn(broken);
+    when(metrics.requireExecutable(eq("valid"), any())).thenReturn(valid);
     var admin = mock(AdminService.class);
     when(admin.getJSONRule("domain")).thenReturn(Map.of("classDef", definitions()));
     var ontology = new OntologyQueryService(admin, null, metrics, null);
@@ -257,8 +257,8 @@ class QueryPermissionPolicyTest {
     var python = mock(PythonExecuteService.class);
     var output = new QueryOutputService(python, null, ontology, null, new io.ontomato.dataengine.service.SubjectValueResolver(org.mockito.Mockito.mock(io.ontomato.dataengine.service.SubjectAttributeLookup.class)));
     var error = assertThrows(IllegalArgumentException.class, () -> output.execute("run", JSONObject.of(
-        "kind", "metric", "metricId", "broken", "revision", OntologyQueryService.revision(broken), "parameters", new JSONObject()), null, access, "en"));
-    assertEquals("Incomplete stored source declaration", error.getMessage());
+        "kind", "metric", "metricId", "valid", "revision", OntologyQueryService.revision(valid), "parameters", new JSONObject()), null, access, "en"));
+    assertTrue(error.getMessage().contains("sourceAnalysis"));
     verifyNoInteractions(python);
   }
 

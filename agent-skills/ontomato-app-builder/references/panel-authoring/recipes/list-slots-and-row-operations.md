@@ -89,7 +89,25 @@ For `ObjectForm`, place field-level pickers or custom inputs inside `#field-<dot
 connect automatically to the enclosing form field; `ReferencePicker` also provides in-place Retry on choice-read
 failure and optional `refreshable: true` for manual choice refresh.
 
-Prepare the domain component and check the application source. Publish through Application Builder after preview and confirmation.
+Prepare the domain component (with a `component.json`, `component.html`, and optional `component.mjs`) and check the application source. A slot-only component mounted via `manifest.components` omits `declaration.data`; top-level `description` and `declaration.visibility` are not accepted, `ports` requires `{ props, events, slots }`, and `config`/`operations` are arrays:
+
+```json
+{
+  "name": "StatusPillCell",
+  "publicationAccess": { "kind": "domain" },
+  "declaration": {
+    "role": "presentation",
+    "meaning": "Compact status pill inside ObjectList cell slots",
+    "config": [],
+    "inputs": {},
+    "outputs": {},
+    "operations": [],
+    "ports": { "props": [], "events": [], "slots": [] }
+  }
+}
+```
+
+Publish through Application Builder after preview and confirmation.
 
 ```sh
 node "$SKILL/scripts/ontomato.mjs" component register ./status-pill-cell

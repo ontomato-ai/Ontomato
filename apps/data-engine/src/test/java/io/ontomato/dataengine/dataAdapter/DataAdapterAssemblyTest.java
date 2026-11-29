@@ -20,8 +20,8 @@ class DataAdapterAssemblyTest {
 			ctx.refresh();
 			List<DataAdapterProvider> installed = ctx.getBean(DataAdapterRegistry.class).installed();
 			assertTrue(installed.stream().map(DataAdapterProvider::type).toList()
-					.containsAll(List.of("duckdb", "elasticsearch", "multi", "mysql", "neo4j", "opensearch", "postgresql",
-							"sqlserver")),
+					.containsAll(List.of("arangodb", "clickhouse", "duckdb", "elasticsearch", "mongodb", "multi",
+							"mysql", "neo4j", "opensearch", "postgresql", "sqlserver")),
 					installed.stream().map(DataAdapterProvider::type).toList().toString());
 		}
 	}

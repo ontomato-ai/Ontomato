@@ -879,7 +879,7 @@ export async function publishApplicationBuilderSource(
         icon,
         groups: [],
       },
-      entry: { path: `/applications/${appId}`, renderer: "panels", home: `/applications/${appId}/main` },
+      entry: { path: `/applications/${appId}`, renderer: "panels" },
       initialOpenEntryIds: ["main"],
       framePanelId: "builtin-product-platform-frame",
       panelUses: [{

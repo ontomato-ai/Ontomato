@@ -306,20 +306,16 @@ class FunctionFormTest {
   }
 
   @Test
-  void showsTheLegacyCodeForAReadFunctionWithoutAQueryPackage() {
+  void refusesAStoredReadFunctionWithoutAQueryPackage() {
     Function function = readFunction();
     function.setQueryPackage(null);
     function.setCode("# ontomato-python:2\nprint(1)");
     function.setParameters(new ArrayList<>());
     when(functionDao.queryById("f1")).thenReturn(function);
 
-    JSONObject form = form(objectTarget("f1"));
-
-    JSONObject code = field(form, "/code");
-    assertEquals("python", code.getJSONObject("control").getString("language"));
-    assertTrue(code.getBooleanValue("readOnly"));
-    // The page said what the old format means and what to do before changing it.
-    assertEquals("PanelForm.legacyCodeHint", code.getString("help"));
+    var refusal = assertThrows(OwnerFieldRefusal.class, () -> form(objectTarget("f1")));
+    assertEquals("FUNCTION_QUERY_PACKAGE_INVALID", refusal.code());
+    assertEquals("/queryPackage", refusal.errors().getFirst().get("field").asText());
   }
 
   @Test

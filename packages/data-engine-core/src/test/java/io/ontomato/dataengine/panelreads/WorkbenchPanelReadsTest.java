@@ -30,9 +30,13 @@ import io.ontomato.dataengine.controller.ActionController;
 import io.ontomato.dataengine.controller.AgentExecutionController;
 import io.ontomato.dataengine.controller.AuthorizationPolicyGovernanceController;
 import io.ontomato.dataengine.controller.OntologyModelPanelReads;
+import io.ontomato.dataengine.controller.ObserveLogController;
+import io.ontomato.dataengine.dao.SessionRegistryDao;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.ObjectVisibilityRange;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.logging.ServiceLogFilter;
+import io.ontomato.dataengine.logging.ServiceLogFormat;
+import io.ontomato.dataengine.logging.ServiceLogStore;
 import io.ontomato.dataengine.service.AdminService;
 import io.ontomato.dataengine.service.DataPermissionLookup;
 import io.ontomato.dataengine.service.DataSandboxService;
@@ -51,6 +55,7 @@ import io.ontomato.dataengine.service.agent.AgentExecutionScope;
 import io.ontomato.dataengine.service.agent.OntologyAgentAccess;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
+import io.ontomato.dataengine.service.authorization.ManagementRequestAccess;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Decision;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Entry;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.ObjectAccess;
@@ -64,7 +69,9 @@ import io.ontomato.dataengine.service.identity.AgentExecutionIdentity;
 import io.ontomato.dataengine.service.identity.AgentExecutionSettings;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -124,6 +131,7 @@ class WorkbenchPanelReadsTest {
     private final WorkbenchPanelRead.RowOperationsHandler rowAware = mock(WorkbenchPanelRead.RowOperationsHandler.class);
     private final WorkbenchPanelRead.AdmissionHandler appendAdmission = mock(WorkbenchPanelRead.AdmissionHandler.class);
     private final WorkbenchPanelRead.AppendHandler appendReader = mock(WorkbenchPanelRead.AppendHandler.class);
+    private final ServiceLogStore serviceLogStore = mock(ServiceLogStore.class);
     private final SubjectContext subject = new SubjectContext(
         new VerifiedIdentity("d", "u", AuthorizationService.CredentialLimit.UNRESTRICTED), null, Map.of(), Set.of(), Set.of());
     private final User viewer = mock(User.class);
@@ -163,6 +171,7 @@ class WorkbenchPanelReadsTest {
                 new WorkbenchPanelRead("example:type", "query", handler),
                 new WorkbenchPanelRead("example:rows", "query", rowAware),
                 WorkbenchPanelRead.append("example:appends", "tail", appendAdmission, appendReader),
+                backendLogRead(serviceLogStore),
                 new WorkbenchProductGraphRead(applications, authorization, graphGrants,
                     graphModel, graphAction, ontology, executor),
                 userOptions, userResolve,
@@ -231,6 +240,66 @@ class WorkbenchPanelReadsTest {
         return read("registered", "panel", "frame", "registered")
                 .replace("example:type", "example:appends").replace("\"query\"", "\"tail\"")
                 .replace("\"parameters\":{\"selected\":\"registered\"}}", replacement);
+    }
+
+    private static String backendLogAppendRead() {
+        return appendRead("append", null)
+                .replace("example:appends", "platform:ServiceLog").replace("\"tail\"", "\"backendLines\"")
+                .replace("\"selected\":\"registered\"", "\"source\":\"backend\"");
+    }
+
+    private static WorkbenchPanelRead backendLogRead(ServiceLogStore store) {
+        var controller = new ObserveLogController(store, mock(SessionRegistryDao.class));
+        ReflectionTestUtils.setField(controller, "management", mock(ManagementRequestAccess.class));
+        return ReflectionTestUtils.invokeMethod(controller, "serviceLogBackendLines");
+    }
+
+    private static final int LONG_MESSAGE_ENCODED_BYTES = 3900;
+    private static final int LONG_STACK_ENCODED_BYTES = 8050;
+    private static final String LONG_MESSAGE = sizedForEncoding(
+        "synthetic owner append fixture with \"quoted text\", backslash \\ and unicode 甲骨文漢字😀; padding follows ",
+        " end-of-message", LONG_MESSAGE_ENCODED_BYTES);
+    private static final String LONG_STACK = sizedForEncoding(
+        "SyntheticOwnerError: preparation-only long stack\n"
+            + "    at OwnerAppend.read (synthetic-owner.ts:11:7)\n"
+            + "    at quoted \"inner frame\" with apostrophe (synthetic-owner.ts:22:9)\n"
+            + "    at windowsPath C:\\fixtures\\owner\\long-stack.ts:33:5\n"
+            + "    at unicode 甲骨文漢字😀 frame (synthetic-owner.ts:44:13)\n"
+            + "    at escaped\\slash and \"quote\" before padding (synthetic-owner.ts:55:3)\n",
+        "\n    at syntheticTailFrame (synthetic-owner.ts:99:1)", LONG_STACK_ENCODED_BYTES);
+
+    private static int utf8(String value) {
+        return value.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    private static String sizedForEncoding(String prefix, String suffix, int encodedBytes) {
+        String unit = "owner-read-fixture-padding/";
+        int fillerLength = encodedBytes - utf8(ServiceLogFormat.quote(prefix + suffix));
+        StringBuilder filler = new StringBuilder();
+        while (filler.length() < fillerLength) filler.append(unit);
+        filler.setLength(fillerLength);
+        return prefix + filler + suffix;
+    }
+
+    private static String canonicalLongLogLine() {
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("time", "2026-01-02T03:04:05.678Z");
+        event.put("level", "ERROR");
+        event.put("id", "00000000-0000-4000-8000-000000000001");
+        event.put("service", "ontology");
+        event.put("module", "synthetic.owner.fixture");
+        event.put("instanceId", "synthetic-node:1");
+        event.put("correlationId", "synthetic-correlation-0001");
+        event.put("domainId", "synthetic-domain");
+        event.put("userId", "synthetic-user");
+        event.put("runId", null);
+        event.put("sessionId", null);
+        event.put("kind", "app");
+        event.put("message", LONG_MESSAGE);
+        event.put("errorName", "SyntheticOwnerError");
+        event.put("errorCode", "SYNTHETIC_LONG_LINE");
+        event.put("stack", LONG_STACK);
+        return ServiceLogFormat.line(ServiceLogFormat.normalize(event));
     }
 
     private static String rowRead(String type, String rowOperations) {
@@ -408,6 +477,52 @@ class WorkbenchPanelReadsTest {
             .andExpect(jsonPath("$.results[0].status").value("forbidden"))
             .andExpect(jsonPath("$.results[0].error").value("Append access denied"));
         verifyNoInteractions(appendReader);
+    }
+
+    @Test
+    void backendLogOwnerAppendKeepsALongQuotedStackInTheFormalWireEnvelope() throws Exception {
+        authenticated();
+        registration();
+        when(authorization.decide(same(subject), any())).thenReturn(new Decision(true, null, null));
+        String line = canonicalLongLogLine();
+        var limits = ServiceLogFormat.DEFINITION.getJSONObject("limits");
+        assertTrue(utf8(line) >= 12 * 1024);
+        assertTrue(utf8(line) + 1 <= limits.getIntValue("lineBytesIncludingLf"));
+        assertTrue(utf8(ServiceLogFormat.quote(LONG_MESSAGE)) <= limits.getJSONObject("encodedFieldBytes").getIntValue("message"));
+        assertTrue(utf8(ServiceLogFormat.quote(LONG_STACK)) <= limits.getJSONObject("encodedFieldBytes").getIntValue("stack"));
+        Map<String, Object> stored = new LinkedHashMap<>();
+        stored.put("id", "00000000-0000-4000-8000-000000000001");
+        stored.put("time", "2026-01-02T03:04:05.678Z");
+        stored.put("level", "ERROR");
+        stored.put("module", "synthetic.owner.fixture");
+        stored.put("line", line);
+        stored.put("instanceId", "synthetic-node:1");
+        stored.put("correlationId", "synthetic-correlation-0001");
+        stored.put("domainId", "synthetic-domain");
+        stored.put("userId", "synthetic-user");
+        stored.put("runId", null);
+        stored.put("sessionId", null);
+        when(serviceLogStore.readResumeBatch(null, 200, Map.of())).thenReturn(
+            new ServiceLogStore.ResumeBatch(List.of(new ServiceLogStore.ResumeRow(stored)), null, "r1:11:0", "r1:10:0", false));
+
+        http.perform(request(batch(backendLogAppendRead())))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.viewer.userId").value("u"))
+            .andExpect(jsonPath("$.results[0].status").value("ready"))
+            .andExpect(jsonPath("$.results[0].items[0].source").value("backend"))
+            .andExpect(jsonPath("$.results[0].items[0].time").value("2026-01-02T03:04:05.678Z"))
+            .andExpect(jsonPath("$.results[0].items[0].level").value("error"))
+            .andExpect(jsonPath("$.results[0].items[0].correlationId").value("synthetic-correlation-0001"))
+            .andExpect(jsonPath("$.results[0].items[0].domainId").value("synthetic-domain"))
+            .andExpect(jsonPath("$.results[0].items[0].context").value("synthetic.owner.fixture"))
+            .andExpect(jsonPath("$.results[0].items[0].backendNodeId").value("synthetic-node:1"))
+            .andExpect(jsonPath("$.results[0].items[0].logId").value("00000000-0000-4000-8000-000000000001"))
+            .andExpect(jsonPath("$.results[0].items[0].message").value(LONG_MESSAGE))
+            .andExpect(jsonPath("$.results[0].items[0].error").value(LONG_STACK))
+            .andExpect(jsonPath("$.results[0].next").value("r1:11:0"))
+            .andExpect(jsonPath("$.results[0].position").value("r1:10:0"))
+            .andExpect(jsonPath("$.results[0].readAfterMs").value(2000));
+        verify(serviceLogStore).readResumeBatch(null, 200, Map.of());
     }
 
     @Test

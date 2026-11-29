@@ -171,6 +171,7 @@ const modelFormValuesSchema = z.object({
   temperature: z.number().nullable().optional(),
   topP: z.number().nullable().optional(),
   dimensions: z.number().nullable().optional(),
+  sendDimensions: z.boolean().nullable().optional(),
   timeoutSeconds: z.number().nullable().optional(),
   maxRetries: z.number().nullable().optional(),
 }).strict();
@@ -570,6 +571,7 @@ function toModelFormValues(name: string, entry: ModelEntry): ModelFormValues {
     temperature: entry.temperature ?? null,
     topP: entry.topP ?? null,
     dimensions: entry.type === "embedding" ? entry.dimensions : null,
+    sendDimensions: entry.type === "embedding" ? entry.sendDimensions !== false : true,
     timeoutSeconds: entry.timeoutSeconds ?? null,
     maxRetries: entry.maxRetries ?? null,
   };
@@ -650,6 +652,7 @@ function parseModelEntryDraft(raw: Record<string, unknown>, connectionName: stri
       ...common,
       type: raw.type,
       dimensions: raw.dimensions === null ? undefined : raw.dimensions,
+      ...(defined(raw.sendDimensions) ? { sendDimensions: raw.sendDimensions } : {}),
     }
     : {
       ...common,
@@ -762,6 +765,7 @@ function buildModelForm(
       temperature: null,
       topP: null,
       dimensions: null,
+      sendDimensions: true,
       timeoutSeconds: null,
       maxRetries: null,
     }
@@ -887,6 +891,16 @@ function buildModelForm(
         fullWidth: true,
         valueSchema: cachedZodToRuntimeJsonSchema(z.number().int().positive()),
         control: { kind: "number" as const, presentation: "stepper" as const, min: 1, precision: 0 },
+      }, {
+        path: "/sendDimensions",
+        label: t("panels.modelSettings.fields.sendDimensions"),
+        help: t("panels.modelSettings.fields.sendDimensionsHelp"),
+        section: "parameters",
+        required: false,
+        readOnly: false,
+        fullWidth: true,
+        valueSchema: cachedZodToRuntimeJsonSchema(z.boolean()),
+        control: { kind: "switch" as const },
       }]
       : [
         {

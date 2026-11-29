@@ -495,6 +495,8 @@ export const en = {
   "panels.modelSettings.fields.topPHelp": "Optional default nucleus sampling parameter (0–1).",
   "panels.modelSettings.fields.dimensions": "Vector dimensions",
   "panels.modelSettings.fields.dimensionsHelp": "Required output dimension size sent on embedding requests.",
+  "panels.modelSettings.fields.sendDimensions": "Send dimensions parameter",
+  "panels.modelSettings.fields.sendDimensionsHelp": "When off, dimensions is not sent to the model service, but the platform still validates returned vectors against the configured dimensions.",
   "panels.modelSettings.fields.timeoutSeconds": "Request timeout (s)",
   "panels.modelSettings.fields.timeoutSecondsHelp": "Defaults to {seconds}s when left blank.",
   "panels.modelSettings.fields.maxRetries": "Max retries",

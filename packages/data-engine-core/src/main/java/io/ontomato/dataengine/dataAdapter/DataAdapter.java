@@ -78,7 +78,12 @@ public interface DataAdapter {
 
     default boolean supportsSandboxRelationship(String name) { return true; }
 
-    /** Returns the recorded carrier of a junction, or null when the source stores native edges. */
+    /** Whether this relationship needs its own physical resource in the sandbox. */
+    default boolean requiresSandboxEdgeResource(OntologyRelation relation) {
+      return OntologyRelation.KIND_NN.equals(relation.kind());
+    }
+
+    /** Returns the planned relationship resource to record before creation. */
     default JSONObject sandboxEdgeArtifact(String name) {
       throw new UnsupportedOperationException("This source has no relationship table");
     }

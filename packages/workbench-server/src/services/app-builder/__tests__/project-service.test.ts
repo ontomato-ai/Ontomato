@@ -237,7 +237,14 @@ beforeEach(() => {
       expect(searchParams.get("purpose")).toBe("management");
       const appId = pathname.split("/").at(-2)!;
       const { initialOpenEntryIds: _opening, ...app } = apps.get(appId)!;
-      return answer({ success: true, data: { applicationId: appId, ...app } });
+      return answer({
+        success: true,
+        data: {
+          applicationId: appId,
+          ...app,
+          entry: { ...app.entry, home: app.panelUses[0]?.path ?? app.entry.path, ...(app.panelUses[0] && { entryKey: app.panelUses[0].id }) },
+        },
+      });
     }
     const app = apps.get(id);
     if (!app) throw new HttpError(404, "No application", "NOT_FOUND");
