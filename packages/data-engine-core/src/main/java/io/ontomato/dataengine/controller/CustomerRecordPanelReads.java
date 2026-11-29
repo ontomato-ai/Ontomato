@@ -181,6 +181,16 @@ class CustomerRecordPanelReads {
     }
 
     @Bean
+    WorkbenchPanelRead objectTypeBrowsable() {
+        return WorkbenchPanelRead.callerScopedLiveData(OBJECT_TYPE, "browsable", (subject, parameters, target) ->
+            model.objectTypes(subject.identity().domainId(), language()).stream()
+                .filter(type -> canBrowseClass(subject, target, type.className()))
+                .map(type -> Map.of("primaryKey", type.className(),
+                    "label", type.showName().isEmpty() ? type.className() : type.showName(), "fields", Map.of()))
+                .toList());
+    }
+
+    @Bean
     WorkbenchPanelRead objectTypeInstances() {
         return WorkbenchPanelRead.callerScopedLiveData(OBJECT_TYPE, "instances", this::query);
     }
@@ -288,11 +298,16 @@ class CustomerRecordPanelReads {
         return key;
     }
 
+    private static boolean canBrowseClass(SubjectContext subject, ExecutionTarget target, String className) {
+        return target.allowsClasses(List.of(className)) && QueryPermissions.classAllowed(subject.liveDataPermission(), className);
+    }
+
     private String scopedClassName(SubjectContext subject, Object value, ExecutionTarget target) {
         String className = className(value);
-        target.requireClasses(List.of(className));
-        if (!QueryPermissions.classAllowed(subject.liveDataPermission(), className))
+        if (!canBrowseClass(subject, target, className)) {
+            target.requireClasses(List.of(className));
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, messages.get(language(), "Data.dataPermission.noPermission"));
+        }
         return className;
     }
 
