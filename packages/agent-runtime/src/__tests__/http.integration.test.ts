@@ -710,7 +710,7 @@ describe("standard runtime real HTTP/PG/processes", () => {
     } finally {
       reconnected.close();
     }
-  }, 20000);
+  });
   it("stops a run that repeats the same tool call shape, naming the limit", async () => {
     const s = await session(),
       r = await run(s, "loop", [], { maxCalls: 100, maxSameShape: 3 });
@@ -770,7 +770,7 @@ ${logs}`);
     expect(modelCalls).toBe(calls);
     const next = await run(s, "overwrite");
     expect((await settle(next.id)).run.stopReason).toBe("stop");
-  }, 20000);
+  });
   async function stoppedCodeExecution(id: string) {
     for (let i = 0; i < 200; i++) {
       const result = codeExecutionSchema.parse((await api(`/v1/code-executions/${id}`)).body);
@@ -912,5 +912,5 @@ ${logs}`);
     });
     expect(late.status).toBe(409);
     expect(await late.json()).toMatchObject({ error: { code: "RUN_CLOSED" } });
-  }, 20_000);
+  });
 });

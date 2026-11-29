@@ -162,7 +162,7 @@ it("waits for iframe consumption and resumes only the healthy frame after a memb
     expect(active).toHaveLength(1);
     expect(active[0]?.reads).toHaveLength(2);
     return active[0]!;
-  }, { timeout: 3000 });
+  });
   const failingIndex = first.reads.findIndex(read => read.memberPath[0]?.member === "workbenchLogs");
   const healthyIndex = first.reads.findIndex(read => read.memberPath[0]?.member === "backendLogs");
   expect(first.reads[failingIndex]?.memberPath).toEqual([{ member: "workbenchLogs" }]);
@@ -177,7 +177,7 @@ it("waits for iframe consumption and resumes only the healthy frame after a memb
   await vi.waitFor(() => expect(healthy.consume.mock.calls).toEqual([[["line 20"], 20], [["line 21"], 21]]));
   const ahead = failingFrame.posted.filter(frame => frame.kind === "append").map(frame => frame.position);
   const sawFailureBatch = failingFrame.pending();
-  await vi.waitFor(() => expect(healthyFrame.completions.at(-1)).toMatchObject({ position: 21 }), { timeout: 1500 });
+  await vi.waitFor(() => expect(healthyFrame.completions.at(-1)).toMatchObject({ position: 21 }));
   failingFrame.release();
   await vi.waitFor(() => expect(failing.end).toHaveBeenCalledWith(expect.objectContaining({
     status: "error", message: "Frame cannot apply batch 6",
@@ -195,7 +195,7 @@ it("waits for iframe consumption and resumes only the healthy frame after a memb
     expect(active).toHaveLength(1);
     expect(active[0]?.reads).toEqual([{ ...first.reads[healthyIndex], position: 21 }]);
     return active[0]!;
-  }, { timeout: 3000 });
+  });
   expect(reopened).not.toBe(first);
   expect(first.signal.aborted).toBe(true);
   reopened.send(line(0, "backend", 22));
@@ -218,7 +218,7 @@ it("carries the registered source and separates live and preview iframe observat
     const streams = wire.active();
     expect(streams).toHaveLength(2);
     return streams;
-  }, { timeout: 3000 });
+  });
   const liveStream = active.find(stream => stream.execution === null)!;
   const previewStream = active.find(stream => stream.execution === previewExecutionContextHeader)!;
   expect(liveStream?.reads).toEqual([{

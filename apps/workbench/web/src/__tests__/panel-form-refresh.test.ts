@@ -96,10 +96,10 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it("keeps a clean form's fields in place while the object is read again", { timeout: 15000 }, async () => {
+it("keeps a clean form's fields in place while the object is read again", async () => {
   const platform = opened();
   await platform.mount("form");
-  await vi.waitFor(() => expect(instruction()?.value).toBe(inspection.content.instruction), { timeout: 5000 });
+  await vi.waitFor(() => expect(instruction()?.value).toBe(inspection.content.instruction));
   const input = instruction()!;
   const reads = formReads(platform.sent);
   const watched = skeletons();
@@ -113,10 +113,10 @@ it("keeps a clean form's fields in place while the object is read again", { time
   expect(watched.seen).toEqual([]);
 });
 
-it("keeps what the reader typed while a read is on its way, saves it, and reads again once the form is saved", { timeout: 15000 }, async () => {
+it("keeps what the reader typed while a read is on its way, saves it, and reads again once the form is saved", async () => {
   const platform = opened();
   const { context } = await platform.mount("form");
-  await vi.waitFor(() => expect(instruction()?.value).toBe(inspection.content.instruction), { timeout: 5000 });
+  await vi.waitFor(() => expect(instruction()?.value).toBe(inspection.content.instruction));
   const input = instruction()!;
 
   platform.holdReads();
@@ -142,10 +142,10 @@ it("keeps what the reader typed while a read is on its way, saves it, and reads 
   await vi.waitFor(() => expect(formReads(platform.sent)).toBeGreaterThan(reads));
 });
 
-it("reads again once the reader discards what they typed while a read was on its way", { timeout: 15000 }, async () => {
+it("reads again once the reader discards what they typed while a read was on its way", async () => {
   const platform = opened();
   await platform.mount("form");
-  await vi.waitFor(() => expect(instruction()?.value).toBe(inspection.content.instruction), { timeout: 5000 });
+  await vi.waitFor(() => expect(instruction()?.value).toBe(inspection.content.instruction));
 
   platform.holdReads();
   platform.refresh();
@@ -162,7 +162,7 @@ it("reads again once the reader discards what they typed while a read was on its
   await vi.waitFor(() => expect(instruction()!.value).toBe(inspection.content.instruction));
 });
 
-it("keeps what the reader typed when a refresh during the first read is answered before it", { timeout: 15000 }, async () => {
+it("keeps what the reader typed when a refresh during the first read is answered before it", async () => {
   // A page opened, or reloaded, and sent to the background and back at once: the host's refresh reaches the form while
   // its first read is still on its way, the refresh's own read comes back first and the reader starts typing; the first
   // read, answered last with the instruction as it was saved, must not put that back.
@@ -171,7 +171,7 @@ it("keeps what the reader typed when a refresh during the first read is answered
   const { context } = await platform.mount("form");
   await platform.onItsWay();
   platform.refresh();
-  await vi.waitFor(() => expect(instruction()?.value).toBe(inspection.content.instruction), { timeout: 5000 });
+  await vi.waitFor(() => expect(instruction()?.value).toBe(inspection.content.instruction));
   const input = instruction()!;
   await typed(input, "Inspect this morning's failures");
 

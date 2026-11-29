@@ -190,10 +190,10 @@ it("registers what the owners accept: every projection the panel names, and the 
   expect(panel.content).toEqual(candidate().panel.content);
 });
 
-it("lists the agents in its own words and creates nothing until asked", { timeout: 20000 }, async () => {
+it("lists the agents in its own words and creates nothing until asked", async () => {
   const { app, sent } = await preview({});
   try {
-    await vi.waitFor(() => expect(document.querySelectorAll(".panel-host-coded .sdk-object-list [role=option]")).toHaveLength(2), { timeout: 5000 });
+    await vi.waitFor(() => expect(document.querySelectorAll(".panel-host-coded .sdk-object-list [role=option]")).toHaveLength(2));
     // The panel's words came with the candidate's `panel.json`, in the platform's language.
     expect(document.querySelector(".panel-host-coded .agent-settings-empty")?.textContent).toBe("Choose an agent, or create a new one.");
     expect(document.querySelector(".panel-host-coded .sdk-section-group-title")?.textContent).toBe("Agents");
@@ -205,14 +205,14 @@ it("lists the agents in its own words and creates nothing until asked", { timeou
   }
 });
 
-it("edits one agent's definition as one form: its fields, model, skills and data scope, one unsaved state, one save", { timeout: 30000 }, async () => {
+it("edits one agent's definition as one form: its fields, model, skills and data scope, one unsaved state, one save", async () => {
   const { app, sent, router } = await preview({ selectedAgent: { className: AGENT_DEFINITION, primaryKey: AGENT } });
   try {
     await vi.waitFor(() => {
       expect(fieldItem("/name")?.querySelector("input")?.value).toBe("e2e-agent-settings");
       expect(fieldItem("/skills")?.textContent).toContain("SQL");
       expect(node("Customer")).toBeTruthy();
-    }, { timeout: 5000 });
+    });
     expect(router.currentRoute.value.query.mode).toBe("edit");
     expect(document.querySelector(".panel-host-coded .sdk-object-summary")).not.toBeNull();
     // The owner's rules: who the agent runs as is shown and read-only, with the owner's reason; the avatar and MCP are not drawn.
@@ -249,10 +249,10 @@ it("edits one agent's definition as one form: its fields, model, skills and data
   }
 });
 
-it("opens a new agent with the owner's defaults, and its create is the owner's to refuse in a preview", { timeout: 30000 }, async () => {
+it("opens a new agent with the owner's defaults, and its create is the owner's to refuse in a preview", async () => {
   const { app, sent } = await preview({ mode: "create" });
   try {
-    await vi.waitFor(() => expect(fieldItem("/name")?.querySelector("input")).toBeTruthy(), { timeout: 5000 });
+    await vi.waitFor(() => expect(fieldItem("/name")?.querySelector("input")).toBeTruthy());
     expect(reads(sent).find(read => read.memberPath[0].member === "definition" && read.dataName)?.dataName).toBe("createForm");
     expect([...document.querySelectorAll(".panel-host-coded .sdk-section-group-title")].map(title => title.textContent)).toContain("New agent");
     expect(fieldItem("/enabled")?.querySelector(".el-switch")?.classList.contains("is-checked")).toBe(true);
@@ -263,7 +263,7 @@ it("opens a new agent with the owner's defaults, and its create is the owner's t
     // A new agent's model, skills and data scope are chosen as an existing one's are, into the form that creates it.
     await pick("/modelSelection/modelId", "GPT-4o");
     await pick("/skills", "SQL");
-    await vi.waitFor(() => expect(node("Invoice")).toBeTruthy(), { timeout: 5000 });
+    await vi.waitFor(() => expect(node("Invoice")).toBeTruthy());
     node("Invoice").dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await vi.waitFor(() => expect(node("Invoice").classList.contains("selected")).toBe(true));
     expect(fieldItem("/modelSelection/modelId")?.textContent).toContain("GPT-4o");
@@ -286,7 +286,7 @@ it("waits for the new form before showing reference values and puts Save after a
     return owners(request);
   });
   try {
-    await vi.waitFor(() => expect(fieldItem("/skills")?.textContent).toContain("SQL"), { timeout: 5000 });
+    await vi.waitFor(() => expect(fieldItem("/skills")?.textContent).toContain("SQL"));
     // Edit mode hides the save bar while clean; once edited, Save appears after all fields.
     const name = fieldItem("/name")!.querySelector("input")!;
     name.value = "e2e-agent-settings-edited";

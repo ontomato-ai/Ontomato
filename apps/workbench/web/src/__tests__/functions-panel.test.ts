@@ -289,7 +289,7 @@ async function clickDialogButton(label: string) {
     target = [...document.body.querySelectorAll<HTMLButtonElement>(".el-message-box button, .el-dialog button")]
       .find((button) => button.textContent?.trim() === label);
     expect(target).toBeDefined();
-  }, { timeout: 3000 });
+  });
   target!.click();
 }
 
@@ -555,7 +555,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
       await vi.waitFor(() => {
         expect(app.element.textContent).toContain("Revenue query");
         expect(app.element.textContent).toContain("Approve order");
-      }, { timeout: 3000 });
+      });
 
       // Single page header, full-width table, no two-pane split, no form mounted on catalog.
       expect(app.element.querySelectorAll(".sdk-page-header")).toHaveLength(1);
@@ -577,7 +577,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
       await vi.waitFor(() => {
         expect(app.element.textContent).toContain("Revenue query");
         expect(app.element.textContent).not.toContain("Approve order");
-      }, { timeout: 3000 });
+      });
       expect(panelAddressState(app.router.currentRoute.value.fullPath)).toEqual({ search: "Revenue" });
       expect(app.router.currentRoute.value.fullPath).not.toContain("page=");
 
@@ -588,7 +588,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
       await vi.waitFor(() => {
         expect(app.router.currentRoute.value.path).toBe(DETAIL_PATH);
         expect(panelAddressState(app.router.currentRoute.value.fullPath)).toEqual({ selected: "fn-read-1" });
-      }, { timeout: 3000 });
+      });
 
       // Navigating back to catalog restores the kept page's state; clicking "New function" opens detail in create mode.
       await app.router.push(CATALOG_PATH);
@@ -601,12 +601,12 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
         expect(button).toBeDefined();
         expect(button?.disabled).toBe(false);
         return button!;
-      }, { timeout: 3000 });
+      });
       newBtn.click();
       await vi.waitFor(() => {
         expect(app.router.currentRoute.value.path).toBe(DETAIL_PATH);
         expect(panelAddressState(app.router.currentRoute.value.fullPath)).toEqual({ mode: "create" });
-      }, { timeout: 3000 });
+      });
     } finally {
       app.app.unmount();
     }
@@ -622,7 +622,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
     try {
       await vi.waitFor(() => {
         expect(app.element.querySelector('[data-field="/name"] input')).not.toBeNull();
-      }, { timeout: 3000 });
+      });
 
       // Single PageHeader with Back button, object title, and deduplicated /name input (exactly one).
       expect(app.element.querySelectorAll(".sdk-page-header")).toHaveLength(1);
@@ -645,37 +645,37 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
       // Edit /name -> dirty state shows unsaved indicator, Discard, and enabled Save.
       nameInput().value = "Revenue query v2";
       nameInput().dispatchEvent(new Event("input"));
-      await vi.waitFor(() => expect(saveBtn().disabled).toBe(false), { timeout: 3000 });
+      await vi.waitFor(() => expect(saveBtn().disabled).toBe(false));
       expect(discardBtn()).not.toBeNull();
       expect(app.element.querySelector(".sdk-page-header-unsaved")).not.toBeNull();
 
       // Header Discard confirms and clears dirty state back to baseline.
       discardBtn()!.click();
       await clickDialogButton("Discard");
-      await vi.waitFor(() => expect(saveBtn().disabled).toBe(true), { timeout: 3000 });
+      await vi.waitFor(() => expect(saveBtn().disabled).toBe(true));
       expect(nameInput().value).toBe("Revenue query");
       expect(discardBtn()).toBeNull();
 
       // Edit again and click Save in header -> dispatches save and returns to catalog (FN-06).
       nameInput().value = "Revenue query updated";
       nameInput().dispatchEvent(new Event("input"));
-      await vi.waitFor(() => expect(saveBtn().disabled).toBe(false), { timeout: 3000 });
+      await vi.waitFor(() => expect(saveBtn().disabled).toBe(false));
       saveBtn().click();
-      await vi.waitFor(() => expect(app.savedPayloads).toHaveLength(1), { timeout: 3000 });
-      await vi.waitFor(() => expect(app.router.currentRoute.value.path).toBe(CATALOG_PATH), { timeout: 3000 });
+      await vi.waitFor(() => expect(app.savedPayloads).toHaveLength(1));
+      await vi.waitFor(() => expect(app.router.currentRoute.value.path).toBe(CATALOG_PATH));
 
       // Re-open detail, edit again and click Back -> host unsaved guard intercepts; Cancel stays, Confirm returns to catalog.
       await app.router.push(panelAddress(DETAIL_PATH, { selected: "fn-read-1" }));
       await vi.waitFor(() => {
         expect(app.element.querySelector('[data-field="/name"] input')).not.toBeNull();
-      }, { timeout: 3000 });
+      });
       nameInput().value = "Unsaved draft name";
       nameInput().dispatchEvent(new Event("input"));
-      await vi.waitFor(() => expect(saveBtn().disabled).toBe(false), { timeout: 3000 });
+      await vi.waitFor(() => expect(saveBtn().disabled).toBe(false));
 
       allowLeave = false;
       app.element.querySelector<HTMLButtonElement>(".sdk-page-header-back")!.click();
-      await vi.waitFor(() => expect(askUnsaved).toHaveBeenCalledTimes(1), { timeout: 3000 });
+      await vi.waitFor(() => expect(askUnsaved).toHaveBeenCalledTimes(1));
       await askUnsaved.mock.results[0]!.value;
       await nextTick();
       expect(app.router.currentRoute.value.path).toBe(DETAIL_PATH);
@@ -683,7 +683,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
 
       allowLeave = true;
       app.element.querySelector<HTMLButtonElement>(".sdk-page-header-back")!.click();
-      await vi.waitFor(() => expect(app.router.currentRoute.value.path).toBe(CATALOG_PATH), { timeout: 3000 });
+      await vi.waitFor(() => expect(app.router.currentRoute.value.path).toBe(CATALOG_PATH));
       expect(askUnsaved).toHaveBeenCalledTimes(2);
     } finally {
       app.app.unmount();
@@ -697,7 +697,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
     try {
       await vi.waitFor(() => {
         expect(app.element.querySelector('[data-field="/name"] input')).not.toBeNull();
-      }, { timeout: 3000 });
+      });
 
       expect(app.element.querySelector(".sdk-page-header")?.textContent).toContain("New function");
       // Delete wrapper stays hidden via v-show in create mode.
@@ -713,10 +713,10 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
       // Edit /name and Discard in create mode -> confirms and navigates back to catalog.
       nameInput().value = "Abandoned function";
       nameInput().dispatchEvent(new Event("input"));
-      await vi.waitFor(() => expect(discardBtn()).not.toBeNull(), { timeout: 3000 });
+      await vi.waitFor(() => expect(discardBtn()).not.toBeNull());
       discardBtn()!.click();
       await clickDialogButton("Discard");
-      await vi.waitFor(() => expect(app.router.currentRoute.value.path).toBe(CATALOG_PATH), { timeout: 3000 });
+      await vi.waitFor(() => expect(app.router.currentRoute.value.path).toBe(CATALOG_PATH));
 
       // Re-open create mode via legacy /new redirect and save -> URL converges to ?selected=<newId> with mode cleared.
       await app.router.push("/ontology/assets/functions/new");
@@ -724,22 +724,22 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
         expect(app.router.currentRoute.value.path).toBe(DETAIL_PATH);
         expect(panelAddressState(app.router.currentRoute.value.fullPath)).toEqual({ mode: "create" });
         expect(app.element.querySelector('[data-field="/name"] input')).not.toBeNull();
-      }, { timeout: 3000 });
+      });
 
       nameInput().value = "Net margin query";
       nameInput().dispatchEvent(new Event("input"));
-      await vi.waitFor(() => expect(saveBtn().disabled).toBe(false), { timeout: 3000 });
+      await vi.waitFor(() => expect(saveBtn().disabled).toBe(false));
       saveBtn().click();
 
       await vi.waitFor(() => {
         expect(app.savedPayloads).toHaveLength(1);
         expect(panelAddressState(app.router.currentRoute.value.fullPath)).toEqual({ selected: "fn-created-1" });
-      }, { timeout: 3000 });
+      });
       expect(app.router.currentRoute.value.fullPath).not.toContain("mode=");
       await vi.waitFor(() => {
         expect(app.element.querySelector(".sdk-page-header")?.textContent).toContain("Net margin query");
         expect(app.element.querySelector<HTMLElement>(".sdk-page-header-actions > div")?.style.display).not.toBe("none");
-      }, { timeout: 3000 });
+      });
     } finally {
       app.app.unmount();
     }
@@ -752,7 +752,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
     try {
       await vi.waitFor(() => {
         expect(app.element.querySelector('[data-field="/name"] input')).not.toBeNull();
-      }, { timeout: 3000 });
+      });
       const input = (path: string) => app.element.querySelector<HTMLInputElement>(`[data-field="${path}"] input, [data-field="${path}"] textarea`)!;
       input("/name").value = "Branch switching function";
       input("/name").dispatchEvent(new Event("input"));
@@ -765,14 +765,14 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
       writeRadio.click();
       await vi.waitFor(() => {
         expect(app.element.querySelector('[data-field="/code"]')).not.toBeNull();
-      }, { timeout: 3000 });
+      });
       expect(input("/name").value).toBe("Branch switching function");
       expect(input("/description").value).toBe("Common fields survive the operation switch");
 
       const saveBtn = () => app.element.querySelector<HTMLButtonElement>(".sdk-page-header button.primary")!;
-      await vi.waitFor(() => expect(saveBtn().disabled).toBe(false), { timeout: 3000 });
+      await vi.waitFor(() => expect(saveBtn().disabled).toBe(false));
       saveBtn().click();
-      await vi.waitFor(() => expect(app.savedPayloads).toHaveLength(1), { timeout: 3000 });
+      await vi.waitFor(() => expect(app.savedPayloads).toHaveLength(1));
 
       const saveInput = app.savedPayloads[0]!.call.input as { values?: Record<string, unknown>; submittedFields?: string[] };
       expect(saveInput.values).toMatchObject({
@@ -783,7 +783,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
       expect(new Set(saveInput.submittedFields)).toEqual(new Set(["/name", "/description", "/operation"]));
       await vi.waitFor(() => {
         expect(app.element.querySelector(".sdk-page-header")?.textContent).toContain("Branch switching function");
-      }, { timeout: 3000 });
+      });
     } finally {
       app.app.unmount();
     }
@@ -799,7 +799,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
     try {
       await vi.waitFor(() => {
         expect(app.element.querySelector('[data-field="/name"] input')).not.toBeNull();
-      }, { timeout: 3000 });
+      });
 
       // Referenced function: hideWhenUnavailable hides the Delete button.
       const deleteButtonsOnReferenced = [...app.element.querySelectorAll<HTMLButtonElement>(".sdk-page-header button")]
@@ -813,13 +813,13 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
         deleteBtn = [...app.element.querySelectorAll<HTMLButtonElement>(".sdk-page-header button")]
           .find((button) => button.textContent?.trim() === "Delete");
         expect(deleteBtn).toBeDefined();
-      }, { timeout: 3000 });
+      });
 
       deleteBtn!.click();
       await vi.waitFor(() => {
         expect(app.deletedIds).toEqual(["fn-write-1"]);
         expect(app.router.currentRoute.value.path).toBe(CATALOG_PATH);
-      }, { timeout: 3000 });
+      });
     } finally {
       app.app.unmount();
     }
@@ -846,7 +846,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
       // Loading: form is not mounted.
       await vi.waitFor(() => {
         expect(app.element.textContent).toContain("Loading function...");
-      }, { timeout: 3000 });
+      });
       expect(app.element.querySelector(".sdk-owner-form")).toBeNull();
       expect(
         sentPanelReadItems(app.sent).some((item) => {
@@ -860,7 +860,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
       loadingGate.release?.();
       await vi.waitFor(() => {
         expect(app.element.textContent).toContain("Function not found or has been deleted.");
-      }, { timeout: 3000 });
+      });
       expect(app.element.querySelector(".sdk-owner-form")).toBeNull();
 
       // Forbidden state.
@@ -868,7 +868,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
       await app.router.push(panelAddress(DETAIL_PATH, { selected: "fn-forbidden" }));
       await vi.waitFor(() => {
         expect(app.element.textContent).toContain("You do not have permission to view this function.");
-      }, { timeout: 3000 });
+      });
       expect(app.element.querySelector(".sdk-owner-form")).toBeNull();
 
       // Error state shows owner message and Retry button.
@@ -876,7 +876,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
       await app.router.push(panelAddress(DETAIL_PATH, { selected: "fn-error" }));
       await vi.waitFor(() => {
         expect(app.element.textContent).toContain("Backend unavailable");
-      }, { timeout: 3000 });
+      });
       expect(app.element.querySelector(".sdk-owner-form")).toBeNull();
       expect(
         [...app.element.querySelectorAll<HTMLButtonElement>("button")].some((b) => b.textContent?.trim() === "Retry"),
@@ -886,7 +886,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
       await app.router.push(DETAIL_PATH);
       await vi.waitFor(() => {
         expect(app.element.textContent).toContain("Function not found or has been deleted.");
-      }, { timeout: 3000 });
+      });
       expect(app.element.querySelector(".sdk-owner-form")).toBeNull();
     } finally {
       app.app.unmount();

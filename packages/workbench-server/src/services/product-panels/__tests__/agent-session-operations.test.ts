@@ -138,7 +138,7 @@ beforeAll(async () => {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Missing test listener");
   origin = "http://127.0.0.1:" + address.port;
-}, 30_000);
+});
 
 afterAll(async () => {
   if (server?.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

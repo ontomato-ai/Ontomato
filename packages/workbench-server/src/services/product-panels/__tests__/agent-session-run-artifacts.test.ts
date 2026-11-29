@@ -34,7 +34,7 @@ beforeAll(async () => {
   configureI18n({ defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false, packs: { en: { ...enLocaleMeta, messages: en } } });
   ({ assistantService } = await import("../../assistant/service"));
   ({ registeredDataReads } = await import("../registered-data-reads"));
-}, 30_000);
+});
 
 function readContext(params: Record<string, unknown> = { runId: current }, primaryKey: string | null = parent): RegisteredDataReadContext {
   return {

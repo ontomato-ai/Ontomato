@@ -318,7 +318,7 @@ function mountSkillsRoutes(options: {
   };
 }
 
-const waitFor = <T>(check: () => T | Promise<T>) => vi.waitFor(check, { timeout: 2500 });
+const waitFor = <T>(check: () => T | Promise<T>) => vi.waitFor(check);
 
 afterEach(() => {
   leaveFrame();

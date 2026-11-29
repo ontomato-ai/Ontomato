@@ -161,7 +161,7 @@ beforeAll(async () => {
   });
   const { registeredDataReads } = await import("../registered-data-reads");
   continuous = registeredDataReads.find(read => read.typeId === AGENT_SESSION && read.method === "taskProcess")!.continuous!;
-}, 30_000);
+});
 
 beforeEach(() => {
   vi.stubEnv("AGENT_RUNTIME_URL", "https://runtime.fixture");

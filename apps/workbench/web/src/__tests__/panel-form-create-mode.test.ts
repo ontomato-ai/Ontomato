@@ -120,7 +120,7 @@ it("lists summaries beyond the first page through the frame bridge", async () =>
 
 it("creates with nothing selected, and holds the object the owner created once it is saved", async () => {
   const { context, sent } = await open({});
-  await vi.waitFor(() => expect(name()?.value).toBe(""), { timeout: 5000 });
+  await vi.waitFor(() => expect(name()?.value).toBe(""));
   expect(formReads(sent)).toEqual([{ kind: "draft" }]);
 
   name()!.value = "Margin";
@@ -141,7 +141,7 @@ it("shows a new object's form at once with nothing selected, before the owner's 
   const held = new Promise<void>((resolve) => (release = resolve));
   const { context, sent } = await open({}, held);
   // The projection reads the owner's create form: the form is a new object's, known without waiting.
-  await vi.waitFor(() => expect(name()?.value).toBe(""), { timeout: 5000 });
+  await vi.waitFor(() => expect(name()?.value).toBe(""));
   expect(formReads(sent)).toEqual([{ kind: "draft" }]);
 
   release();
@@ -157,7 +157,7 @@ it("shows a new object's form at once with nothing selected, before the owner's 
 
 it("turns an edit into a new object when the panel empties the object it edits", async () => {
   const { context, sent } = await open({ selected: { className: AGENT_DEFINITION, primaryKey: FIRST } });
-  await vi.waitFor(() => expect(name()?.value).toBe("Revenue"), { timeout: 5000 });
+  await vi.waitFor(() => expect(name()?.value).toBe("Revenue"));
   // A header "new" is an event that empties the selection.
   context.instance.state.set("selected", null);
   await vi.waitFor(() => expect(name()?.value).toBe(""));

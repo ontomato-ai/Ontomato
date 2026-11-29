@@ -121,7 +121,7 @@ async function open(slots: string[], shown = panel) {
       ? panelWithSlots(["definition"], { definition: { "field-function.parameters.*.skills": "skills" } })
       : panelWithSlots(["definition"], {}),
   );
-  await vi.waitFor(() => expect(item("/name")?.querySelector("input")?.value).toBe("Ship order"), { timeout: 5000 });
+  await vi.waitFor(() => expect(item("/name")?.querySelector("input")?.value).toBe("Ship order"));
   return { ...mounted, sent };
 }
 
@@ -150,7 +150,7 @@ it("draws the declared skill choice in each parameter row, and a choice follows 
   await vi.waitFor(() => {
     expect(item("/function/parameters/0/skills")?.textContent).toContain("SQL");
     expect(item("/function/parameters/1/skills")?.textContent).toContain("Charts");
-  }, { timeout: 5000 });
+  });
   expect(document.querySelector("#app .sdk-form-field-unavailable")).toBeNull();
   // Every row uses the same ReferencePicker projection. Selected values resolve in the context of each row.
   expect(sent.filter((request) => request.path === "/api/product-projections/parameter-skills")).toHaveLength(1);
