@@ -231,7 +231,13 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     artifacts.value = [...byId.values()];
   }
 
-  let replyReader: ReturnType<typeof createAgentSessionReadState> | undefined;
+  type ReplyReader = ReturnType<typeof createAgentSessionReadState>;
+  let replyReader: ReplyReader | undefined;
+
+  function mergeReplyHistory(reader: ReplyReader) {
+    const process = runValues.value.find(run => run.id === reader.value.run.id)?.process ?? [];
+    return reader.mergeHistory(messages.value, process);
+  }
 
   function observe(
     name: "reply" | "taskProcess",
@@ -250,15 +256,15 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     const old = replyReader;
     const sameStream = old?.value.cursor.runId === cut.cursor.runId && old.value.cursor.streamId === cut.cursor.streamId;
     if (sameStream && stopReply) {
-      if (cut.cursor.seq > old.value.cursor.seq) {
-        publishReply(selection, old.apply({ type: "snapshot", snapshot: cut }), false);
-      }
+      const previous = old.value;
+      if (cut.cursor.seq > previous.cursor.seq) old.apply({ type: "snapshot", snapshot: cut });
+      publishReply(selection, mergeReplyHistory(old), false, previous);
       return;
     }
     releaseReply();
     const reader = createAgentSessionReadState(cut, messages.value);
     replyReader = reader;
-    publishReply(selection, reader.value, false);
+    publishReply(selection, mergeReplyHistory(reader), false);
     if (reader.value.run.status === "stopped") return;
     stopReply = observe("reply", items => {
       if (current !== selection || replyReader !== reader) return;
@@ -393,6 +399,10 @@ export function usePanelAgentConversation(options: ConversationOptions) {
       const page = await historyPage(selection, revision, cursor);
       if (!page) return;
       indexPage(page, true);
+      if (replyReader) {
+        const previous = replyReader.value;
+        publishReply(selection, mergeReplyHistory(replyReader), false, previous);
+      }
       olderCursor.value = page.page.olderCursor;
       historyRevision.value++;
     } catch (reason) {
