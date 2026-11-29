@@ -49,7 +49,8 @@ const conversationUse: ApplicationOpenResponse["use"] = {
   kind: "frame-conversation", id: "chat", names: { en: "chat" }, pageKey: "chat", path: "/applications/app-b/chat",
 };
 const runFeed = vi.hoisted(() => ({ subscribe: vi.fn(), detach: vi.fn() }));
-vi.mock("@ontomato/workbench-ui/features/workbench/assistant-host", () => ({
+vi.mock("@ontomato/workbench-ui/features/workbench/assistant-host", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@ontomato/workbench-ui/features/workbench/assistant-host")>(),
   createAssistantClient: () => ({ sessionRuns: { subscribe: runFeed.subscribe } }),
 }));
 
