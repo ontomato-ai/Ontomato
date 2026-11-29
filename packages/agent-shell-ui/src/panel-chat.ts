@@ -1,13 +1,14 @@
 import type { ConversationDisplay } from "./conversation-display";
 import { inject, type InjectionKey } from "vue";
 import type { DefaultAgent } from "@ontomato/contracts/default-agent";
-import type { ConversationArtifacts, ShellFeedbackPort } from "./types";
+import type { ConversationArtifacts, ShellFeedbackPort, ShellPanelOperationsPort } from "./types";
 
 /** Authenticated artifact access and page services for mounted conversation components. */
 export interface PanelChatHost {
   artifacts: ConversationArtifacts;
   /** Available on authenticated hosts that support message feedback. */
   feedback?: ShellFeedbackPort;
+  panelOperations?: ShellPanelOperationsPort;
   display?: () => ConversationDisplay | null;
   shown?: () => boolean;
   /** Optional application entry default agent used when a projection declares `agent: "page-default"`. */

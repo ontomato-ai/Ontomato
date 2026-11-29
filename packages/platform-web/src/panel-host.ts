@@ -281,8 +281,11 @@ export function platformPanelHost(
   feed?: PanelSessionFeed,
   /** Bundled content panel definition returned with the opening response, consumed once on initial mount. */
   initialPanel?: ProductPanelResponse | null,
+  chat?: Pick<PanelChatHost, "feedback" | "panelOperations">,
 ): PanelHostPort<Extract<PanelHostSource | DirectPanelHostSource, { kind: "registered" }>> {
-  const panelChatHost = createPanelChatHost(applicationId, use.defaultAgent, { claimComposer, display });
+  const panelChatHost = createPanelChatHost(applicationId, use.defaultAgent, {
+    claimComposer, display, panelOperations: chat?.panelOperations,
+  }, undefined, chat?.feedback);
   const shown: PanelUseRef = { applicationId, useId: use.id };
   const personalSource = { kind: "registered", ...shown } as const;
   const query = new URLSearchParams({ includeProjections: "1" });
@@ -1145,7 +1148,7 @@ function warmTemplateCompiler() {
 export function createPanelChatHost(
   applicationId: string | undefined,
   defaultAgent?: ApplicationPanelUse["defaultAgent"],
-  options?: Pick<PanelChatHost, "claimComposer" | "display">,
+  options?: Pick<PanelChatHost, "claimComposer" | "display" | "panelOperations">,
   newClient: (applicationId?: string) => ReturnType<typeof createAssistantClient> = (applicationId) => createAssistantClient(undefined, { applicationId }),
   feedback: PanelChatHost["feedback"] | null = createAssistantFeedback(),
 ): PanelChatHost {
@@ -1156,6 +1159,7 @@ export function createPanelChatHost(
     ...(defaultAgent ? { defaultAgent } : {}),
     claimComposer: options?.claimComposer,
     display: options?.display,
+    panelOperations: options?.panelOperations,
   };
 }
 

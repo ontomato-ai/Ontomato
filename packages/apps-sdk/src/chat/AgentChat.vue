@@ -406,6 +406,7 @@ defineExpose({
           :description="description"
           :entry="entry"
           :feedback="activeFeedback"
+          :panel-operations="chatHost?.panelOperations"
           :custom-input="customInput"
           :artifact-renderers="artifactRenderers"
           :inline-artifact-already-shown="inlineArtifactAlreadyShown"

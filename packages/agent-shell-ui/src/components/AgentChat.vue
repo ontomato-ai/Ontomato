@@ -17,6 +17,7 @@ import type {
   RegisteredConversationActions,
   ShellFeedbackPort,
   ShellLabels,
+  ShellPanelOperationsPort,
   ToolRendererOverride,
 } from "../types";
 import ShellConversation from "./ShellConversation.vue";
@@ -36,6 +37,7 @@ const props = withDefaults(
     description?: string;
     entry?: ComposerEntry | null;
     feedback?: ShellFeedbackPort;
+    panelOperations?: ShellPanelOperationsPort;
     customInput?: (text: string) => boolean;
     artifactRenderers?: readonly ArtifactRendererOverride[];
     inlineArtifactAlreadyShown?: ShellContext["inlineArtifactAlreadyShown"];
@@ -125,7 +127,7 @@ provide(shellContextKey, {
     const current = display();
     return current ? displayLink(current)(href) : null;
   },
-  questions: displayQuestions(questions, display, () => props.conversation.sessionId),
+  questions: displayQuestions(questions, display, () => props.conversation.sessionId, props.panelOperations),
 });
 </script>
 
