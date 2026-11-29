@@ -8,13 +8,13 @@ import { defineComponent, h, type Component } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import { AGENT_DEFINITION } from "@ontomato/contracts/platform-object-identifiers";
-import { productPanelReadRequestSchema } from "@ontomato/contracts/panel-host";
+import { productPanelReadBatchRequestSchema } from "@ontomato/contracts/panel-host";
 import { isApplicationPanelUse, productPanelResponseSchema, type ApplicationOpenResponse } from "@ontomato/contracts/product-panels";
 import { pilotPageKey, platformPageAccessKey } from "@ontomato/platform-shell";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { BusinessWorkbench } from "@ontomato/workbench-ui/features/workbench";
 import { workbenchI18n } from "@ontomato/workbench-ui/i18n";
-import { installPlatform, nothingAt } from "../../../../apps/workbench/web/src/__tests__/panel-frame";
+import { installTestTransport } from "./platform-test-transport";
 import { workbenchApplications } from "../../../workbench-server/src/services/applications/builtins";
 import { ontologyServiceAccessKey, openOntologyServiceAccess } from "../../../workbench-ui/src/app/ontology-service";
 import { resetApplicationCatalog } from "../catalog";
@@ -75,8 +75,7 @@ async function nativeReply(markdown: string, failFirstArtifactRead = false) {
   }] };
   const artifactContent = `/api/assistant/sessions/${sessionId}/artifacts/${artifactId}/content`;
   let artifactReads = 0;
-  const sent = installPlatform(request => {
-    const value = (data: unknown) => Response.json({ status: "ready", value: data });
+  const sent = installTestTransport(router, "reader-token", request => {
     if (request.path === "/api/workbench-appearance") return Response.json({ brand: { name: "Agents" } });
     if (request.path === "/api/assistant/agents") return Response.json({ agents: [agent] });
     if (request.path === "/api/assistant/sessions") return Response.json({ sessions: [session], nextCursor: null });
@@ -96,23 +95,28 @@ async function nativeReply(markdown: string, failFirstArtifactRead = false) {
       const item = chat.projections?.[id] ?? picker.projections?.[id];
       if (item?.status === "ready") return Response.json({ projection: item.projection });
     }
-    if (request.path === "/api/product-panels/read") {
-      const read = productPanelReadRequestSchema.parse(request.body);
-      if ("operations" in read && read.operations) return value({});
-      if ("dataName" in read) {
-        if (read.dataName === "rows" || read.dataName === "candidates") return value([
-          { className: AGENT_DEFINITION, primaryKey: agentId, label: "Assistant", fields: {}, outputs: { applicationId: "agents", kind: "regular" } },
-        ]);
-        if (read.dataName === "taskSnapshot") return value({ sessionId, tasks: [], queuedRuns: [], preparationFailures: [] });
-        if (read.dataName === "history") return value({
-          session, pendingQuestions: [], latestRun: null, replyPosition: null,
-          runs: [{ id: runId, status: "stopped", stopReason: "stop", createdAt: date, finishedAt: date, errorMessage: null,
-            answerMessageId: answerId, workspaceCommit: null, process: [] }],
-          messages: [{ id: answerId, runId, contextSeq: 1, messageSeq: 1,
-            message: { role: "assistant", content: [{ type: "text", text: markdown }], stopReason: "stop", timestamp: 1 } }],
-          page: { olderCursor: null, nextCursor: null, throughCursor: `${sessionId}:1`, messageSeq: 1 },
-        });
-      }
+    if (request.path === "/api/product-panels/read-batch") {
+      const { reads } = productPanelReadBatchRequestSchema.parse(request.body);
+      const ready = (value: unknown) => ({ status: "ready", value });
+      const results = reads.map(read => {
+        if ("operations" in read && read.operations) return ready({});
+        if ("dataName" in read) {
+          if (read.dataName === "rows" || read.dataName === "candidates") return ready([
+            { className: AGENT_DEFINITION, primaryKey: agentId, label: "Assistant", fields: {}, outputs: { applicationId: "agents", kind: "regular" } },
+          ]);
+          if (read.dataName === "taskSnapshot") return ready({ sessionId, tasks: [], queuedRuns: [], preparationFailures: [] });
+          if (read.dataName === "history") return ready({
+            session, pendingQuestions: [], latestRun: null, replyPosition: null,
+            runs: [{ id: runId, status: "stopped", stopReason: "stop", createdAt: date, finishedAt: date, errorMessage: null,
+              answerMessageId: answerId, workspaceCommit: null, process: [] }],
+            messages: [{ id: answerId, runId, contextSeq: 1, messageSeq: 1,
+              message: { role: "assistant", content: [{ type: "text", text: markdown }], stopReason: "stop", timestamp: 1 } }],
+            page: { olderCursor: null, nextCursor: null, throughCursor: `${sessionId}:1`, messageSeq: 1 },
+          });
+        }
+        return { status: "empty" };
+      });
+      return Response.json({ results });
     }
     if (request.path === "/api/product-panels/live-reads") return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } });
     if (request.path === `/api/assistant/sessions/${sessionId}/runs/${runId}/artifacts/resolve`) {
@@ -125,8 +129,8 @@ async function nativeReply(markdown: string, failFirstArtifactRead = false) {
       }
       return Response.json(rawCard);
     }
-    return nothingAt(request);
-  }, router);
+    return Response.json({ error: { code: "NOT_FOUND", message: request.path } }, { status: 404 });
+  });
   await router.push({ path: use.path, query: { sessionId } });
   const app = mount(defineComponent({ setup: () => () => h(RouterView, {}, {
     default: ({ Component: view }: { Component: Component }) => view && h(view, { defaultLogo: "", defaultBrandName: "Agents" }),

@@ -1,3 +1,4 @@
+import { installTestTransport, type RecordedRequest } from "../../../../../packages/platform-web/src/__tests__/platform-test-transport";
 import { panelOverlayContainerKey, type DirectPanelRun } from "@ontomato/platform-shell";
 import { beforeAll, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -22,7 +23,6 @@ import {
 import { useApplicationCatalog } from "../../../../../packages/platform-web/src/catalog";
 import { appsSdkCurrentSchema, type AppsSdkReleaseManifest } from "@ontomato/contracts/apps-sdk";
 import type { PanelMemberSnapshot } from "@ontomato/contracts/product-subscriptions";
-import { EXECUTION_CONTEXT_HEADER } from "@ontomato/contracts/execution-context";
 import {
   platformScheduleFormSchema,
   platformSchedulesPath,
@@ -32,15 +32,11 @@ import {
   type PlatformTaskRun,
 } from "@ontomato/contracts/platform-schedules";
 import { isApplicationPanelUse, type ApplicationEntryResolution, type ApplicationOpenResponse, type ApplicationPanelUse, type ProductPanel, type ProductProjection } from "@ontomato/contracts/product-panels";
-import type { PlatformPreferences } from "@ontomato/platform-admin";
-import { installAuthHost } from "@ontomato/workbench-ui/utils/auth";
-import { installWorkbenchI18n, workbenchI18n } from "@ontomato/workbench-ui/i18n";
-import publicEn from "@ontomato/workbench-ui/locales/en";
+import { workbenchI18n } from "@ontomato/workbench-ui/i18n";
 import ElementPlus from "element-plus";
 import { messageConfig } from "element-plus/es/components/config-provider/index";
 import type { Router } from "vue-router";
-import elementEn from "element-plus/es/locale/lang/en";
-import { installAppHost, installProductEmbedding, servePageComposer } from "../../../../../packages/platform-web/src/app-host";
+import { servePageComposer } from "../../../../../packages/platform-web/src/app-host";
 import { useTemplateCompiler } from "../../../../../packages/platform-web/src/panel-module";
 import { componentFor } from "../../../../../packages/apps-sdk/src/catalogue-components";
 import { pageCounterKey, type PageCounter } from "../../../../../packages/agent-shell-ui/src/page-counter";
@@ -312,15 +308,7 @@ export function panelAnswer(panel: ProductPanel, _request?: Sent) {
 }
 
 /** One request that reached the network, as the platform sent it for the frame. */
-export interface Sent {
-  method: string;
-  path: string;
-  search: string;
-  credential: string | null;
-  /** The execution context the request is marked with (`X-Ontomato-Execution-Context`), or null for a live request. */
-  execution: string | null;
-  body: unknown;
-}
+export type Sent = RecordedRequest;
 
 /**
  * Installs the platform as the shell starts it — the reader's identity, the app host and the message bridge — with the
@@ -424,45 +412,10 @@ export function answerSkillPickerRead(
 }
 
 export function installPlatform(answer: (request: Sent) => Response | Promise<Response>, router: Router = createRouter({ history: createMemoryHistory(), routes: [] })) {
-  const sent: Sent[] = [];
-  installAuthHost({
-    getToken: () => READER,
-    getApiKey: () => null,
-    getUserInfo: () => null,
-    responseStatusError: () => null,
-    verifySessionOnce: async () => "valid",
-    handleAuthExpired: () => {},
-  });
-  installWorkbenchI18n({
-    supported: ["en"],
-    defaultLocale: "en",
-    initialLocale: "en",
-    switchEnabled: false,
-    save: null,
-    messages: { en: publicEn },
-    elementLocale: () => elementEn,
-  });
-  installAppHost({
-    credential: { type: "token", token: READER },
-    preferences: { locale: ref("en"), theme: ref("light") } as PlatformPreferences,
-    router,
-    onAuthFailure: vi.fn(),
-  });
-  installProductEmbedding(createApp({}));
   const personalStates = new Map<string, Record<string, unknown>>();
   const personalScope = (body: PanelPersonalStateReadRequest | PanelPersonalStateWriteRequest) =>
     JSON.stringify([body.source, body.memberPath]);
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    const url = new URL(String(input), window.location.href);
-    const request: Sent = {
-      method: init?.method ?? "GET",
-      path: url.pathname,
-      search: url.search,
-      credential: new Headers(init?.headers).get("tk"),
-      execution: new Headers(init?.headers).get(EXECUTION_CONTEXT_HEADER),
-      body: typeof init?.body === "string" ? JSON.parse(init.body) : (init?.body instanceof FormData ? init.body : null),
-    };
-    sent.push(request);
+  return installTestTransport(router, READER, async request => {
     if (request.path === SDK_MANIFEST_PATH) return Response.json(sdkManifest);
     if (request.path === APPLICATION_ENTRY_PATH) {
       const response = await answer(request);
@@ -493,7 +446,6 @@ export function installPlatform(answer: (request: Sent) => Response | Promise<Re
     }
     return answer(request);
   });
-  return sent;
 }
 
 export const APPLICATION_ENTRY_PATH = "/api/product-panels/application-entry";
