@@ -201,9 +201,10 @@ async function mountRegisteredChat(options: {
   display?: () => ConversationDisplay;
   provided?: Record<symbol, unknown>;
   historyDenied?: (sessionId: string) => string | undefined;
-  history?: (sessionId: string, before?: unknown) => AgentSessionHistoryValue;
+  history?: (sessionId: string, before?: unknown) => AgentSessionHistoryValue | Promise<AgentSessionHistoryValue>;
   tasks?: (sessionId: string) => AgentSessionTaskSnapshot;
   invoke?: (name: OperationKey, call: RegisteredCall) => PanelOperationOutcome | Promise<PanelOperationOutcome>;
+  cancelConfirmation?: (name: OperationKey) => boolean;
   artifacts?: (runId: unknown) => ProductPanelReadResponse | Promise<ProductPanelReadResponse>;
   explicitFeedback?: ShellFeedbackPort;
   feedback?: ShellFeedbackPort;
@@ -267,10 +268,14 @@ async function mountRegisteredChat(options: {
       const intentId = chatId(100 + calls.length);
       calls.push(attempt);
       intents.set(intentId, attempt);
-      return Response.json({ intentId, operationId: payload.operationId, label: name, confirmation: { kind: "none" } });
+      const confirmation = options.cancelConfirmation
+        ? { kind: "impact", impact: { summary: "Confirm this send", total: 1, objects: [] } }
+        : { kind: "none" };
+      return Response.json({ intentId, operationId: payload.operationId, label: name, confirmation });
     } },
     confirmOperation: async ({ intentId }) => {
       const { name, call } = intents.get(intentId)!;
+      if (options.cancelConfirmation?.(name)) return { decision: "cancel" };
       const outcome = await options.invoke?.(name, call) ?? { kind: "success", data: {} };
       return { decision: "confirm", response: { kind: "dispatched", intentId, outcome } };
     },
@@ -291,7 +296,7 @@ async function mountRegisteredChat(options: {
           if (!sid) return absent();
           const reason = options.historyDenied?.(sid);
           if (reason) return { status: "forbidden", reason };
-          return { status: "ready", value: options.history?.(sid, request.runtimeParams?.before) ?? tail(sid) };
+          return { status: "ready", value: await options.history?.(sid, request.runtimeParams?.before) ?? tail(sid) };
         }
         case "runArtifacts": return await options.artifacts?.(request.runtimeParams?.runId) ?? { status: "ready", value: [] };
         default: return absent();
@@ -327,8 +332,8 @@ async function mountRegisteredChat(options: {
     directMount, artifactPort, projectionRef, trigger, viewProps, expanded, entryTriggered, cleanup };
 }
 
-function appendReply(observation: ChatObserve, seq: number, event: AgentSessionPublicEvent, sessionId = registeredSession) {
-  const cursor = position(seq);
+function appendReply(observation: ChatObserve, seq: number, event: AgentSessionPublicEvent, sessionId = registeredSession, runId = liveRun) {
+  const cursor = position(seq, runId);
   const item = agentSessionReplyItemSchema.parse({ type: "event", envelope: { sessionId, cursor, timestamp: date, event } });
   observation.handlers.append([item], encodeAgentSessionRunPosition(cursor));
 }
@@ -337,24 +342,179 @@ const sent = (delivery: "receipt" | "run" = "run"): PanelOperationOutcome => ({ 
   sessionId: registeredSession, delivery: { messageId: chatId(30), runId: liveRun, delivery, status: delivery === "run" ? "running" : "completed" }, replayed: false,
 } });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 describe("AgentChat registered member", () => {
   it("keeps the created session after a refusal and sends a retry to that same session", async () => {
     let sends = 0;
-    const chat = await mountRegisteredChat({ invoke(name) {
+    const newHistory = deferred<AgentSessionHistoryValue>();
+    const firstSend = deferred<PanelOperationOutcome>();
+    const chat = await mountRegisteredChat({ history: () => newHistory.promise, invoke(name) {
       if (name === "createSession") return { kind: "success", data: { sessionId: registeredSession } };
-      return sends++ === 0 ? { kind: "refusal", code: "SEND_REFUSED", message: "The reader cannot send that message yet" } : sent();
+      return sends++ === 0 ? firstSend.promise : sent();
     } });
     await vi.waitFor(() => expect(chat.member().textContent).toContain(DEPT_AGENT.name));
     expect(chat.reads.some(read => read.dataName === "candidates")).toBe(true);
     await chat.send("Retry this question");
+    await vi.waitFor(() => expect(chat.calls.map(({ name }) => name)).toEqual(["createSession", "send"]));
+    expect.soft(chat.member().querySelector(".thread-loading"), "create followed by send must keep the composer out of history loading").toBeNull();
+    firstSend.resolve({ kind: "refusal", code: "SEND_REFUSED", message: "The reader cannot send that message yet" });
     await vi.waitFor(() => expect(chat.member().textContent).toContain("The reader cannot send that message yet"));
     expect(chat.composer().value).toBe("Retry this question");
+    newHistory.resolve(tail(registeredSession));
+    await flushPromises();
     await chat.send();
     await vi.waitFor(() => expect(chat.calls.map(({ name, call }) => [name, call.target.primaryKey, call.input.message])).toEqual([
       ["createSession", DEPT_AGENT.id, undefined], ["send", registeredSession, "Retry this question"], ["send", registeredSession, "Retry this question"],
     ]));
     expect(chat.directMount.instance.state.values.value.session).toEqual(objectRef(AGENT_SESSION, registeredSession));
     expect(chat.sessionChanged).toHaveBeenCalledWith(registeredSession);
+  });
+
+  it.each(["equal", "different", "selected other session"] as const)("guards the first send when creation sees %s context or selection", async change => {
+    const creation = deferred<PanelOperationOutcome>();
+    const chat = await mountRegisteredChat({ props: { sessionContext: { source: "same", values: [1, 2] } },
+      invoke: name => name === "createSession" ? creation.promise : sent(),
+    });
+    await vi.waitFor(() => expect(chat.composer()).toBeTruthy());
+    await chat.send("First context-bound message");
+    await vi.waitFor(() => expect(chat.calls.map(({ name }) => name)).toEqual(["createSession"]));
+    chat.viewProps.value = { ...chat.viewProps.value,
+      sessionContext: { values: [1, 2], source: change === "different" ? "changed" : "same" },
+      ...(change === "selected other session" && { sessionId: registeredPeer }),
+    };
+    await flushPromises();
+    creation.resolve({ kind: "success", data: { sessionId: registeredSession } });
+    if (change === "equal") {
+      await vi.waitFor(() => expect(chat.calls).toMatchObject([{ name: "createSession" }, { name: "send", call: {
+        target: { primaryKey: registeredSession }, input: { message: "First context-bound message" },
+      } }]));
+    } else {
+      await flushPromises();
+      expect(chat.calls.map(({ name }) => name)).toEqual(["createSession"]);
+      expect(chat.directMount.instance.state.values.value.session).toEqual(change === "selected other session"
+        ? objectRef(AGENT_SESSION, registeredPeer) : null);
+    }
+  });
+
+  it("keeps a draft when the reader cancels the prepared send", async () => {
+    const invoke = vi.fn((): PanelOperationOutcome => sent());
+    const chat = await mountRegisteredChat({ sessionId: registeredSession, cancelConfirmation: name => name === "send", invoke });
+    await vi.waitFor(() => expect(chat.projectionRef.value?.component?.session?.id).toBe(registeredSession));
+    await chat.send("Keep this draft");
+    expect(chat.calls).toMatchObject([{ name: "send", call: { input: { message: "Keep this draft" } } }]);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(chat.composer().value).toBe("Keep this draft");
+  });
+
+  it.each(["event", "stopped snapshot", "same-stream history cut"] as const)("consumes a terminal %s before releasing only that reply", async terminal => {
+    const nextRun = chatId(71), peerRun = chatId(72);
+    const makeCut = (run: AgentSessionRunValue, seq: number, messages: AgentSessionHistoryValue["messages"] = []) => ({
+      run, cursor: position(seq, run.id), messages, pendingMessages: [], pendingQuestions: [], artifacts: [],
+    });
+    const peer = makeCut(makeRun(peerRun), 1);
+    const artifactReceipt = deferred<ProductPanelReadResponse>();
+    let current = makeCut(makeRun(liveRun), 6);
+    const chat = await mountRegisteredChat({ sessionId: registeredSession, peer: true,
+      history: sid => {
+        const cut = sid === registeredPeer ? peer : current;
+        return tail(sid, { latestRun: cut, messages: cut.messages, runs: [cut.run] });
+      },
+      invoke(name) {
+        expect(name).toBe("send");
+        current = makeCut(makeRun(nextRun), 1);
+        return { kind: "success", data: { sessionId: registeredSession,
+          delivery: { messageId: chatId(73), runId: nextRun, delivery: "run", status: "running" }, replayed: false } };
+      },
+      artifacts: () => artifactReceipt.promise,
+    });
+    const reply = (cursor: ReturnType<typeof position>) => chat.observed.find(item => item.request.dataName === "reply"
+      && item.request.runtimeParams?.position === encodeAgentSessionRunPosition(cursor));
+    const { first, other } = await vi.waitFor(() => {
+      const first = reply(position(6)), other = reply(peer.cursor);
+      expect(first).toBeDefined();
+      expect(other).toBeDefined();
+      return { first: first!, other: other! };
+    });
+    expect(chat.projectionRef.value?.component?.busy).toBe(true);
+    const busyAtRelease: Array<boolean | undefined> = [];
+    first.stop.mockImplementation(() => { busyAtRelease.push(chat.projectionRef.value?.component?.busy); });
+    const message = assistantMessage(newMessage, liveRun, 1, "Final answer is retained");
+    current = makeCut(makeRun(liveRun, "stopped", newMessage), 8, [message]);
+    if (terminal === "event") {
+      appendReply(first, 7, { type: "message_end", messageId: newMessage, messageSeq: 1, contextSeq: 1, message: message.message });
+      appendReply(first, 8, { type: "agent_end", status: "stopped", stopReason: "stop", errorMessage: null, answerMessageId: newMessage, workspaceCommit: null });
+    } else if (terminal === "stopped snapshot") {
+      const item = agentSessionReplyItemSchema.parse({ type: "snapshot", snapshot: current });
+      first.handlers.append([item], encodeAgentSessionRunPosition(current.cursor));
+    } else {
+      const tasks = chat.observed.find(item => item.request.dataName === "taskSnapshot" && item.request.memberPath[0]?.member === "chat")!;
+      tasks.handlers.value?.({ status: "ready", value: { sessionId: registeredSession, tasks: [], queuedRuns: [], preparationFailures: [] } });
+    }
+    expect(first.stop).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(chat.member().textContent).toContain("Final answer is retained");
+      expect(first.stop).toHaveBeenCalledOnce();
+    });
+    expect(busyAtRelease).toEqual([false]);
+    expect(chat.complete).not.toHaveBeenCalled();
+    expect(other.stop).not.toHaveBeenCalled();
+    const peerMessage = chatId(75);
+    appendReply(other, 2, { type: "message_end", messageId: peerMessage, messageSeq: 1, contextSeq: 1,
+      message: assistantMessage(peerMessage, peerRun, 1, "Peer reply can still advance").message }, registeredPeer, peerRun);
+    await vi.waitFor(() => expect(chat.member("peer").textContent).toContain("Peer reply can still advance"));
+    await chat.send("A new run still has its own reply");
+    const next = await vi.waitFor(() => {
+      const observer = reply(position(1, nextRun));
+      expect(observer).toBeDefined();
+      return observer!;
+    });
+    const nextMessage = chatId(76);
+    appendReply(next, 2, { type: "message_end", messageId: nextMessage, messageSeq: 2, contextSeq: 2,
+      message: assistantMessage(nextMessage, nextRun, 2, "Next reply can still advance").message }, registeredSession, nextRun);
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("Next reply can still advance"));
+    expect(next.stop).not.toHaveBeenCalled();
+    expect(other.stop).not.toHaveBeenCalled();
+    artifactReceipt.resolve({ status: "ready", value: [] });
+    await vi.waitFor(() => expect(chat.complete).toHaveBeenCalledTimes(1));
+    expect(chat.complete).toHaveBeenCalledWith({ sessionId: registeredSession, runId: liveRun, ok: true, artifacts: [] });
+  });
+
+  it("retries a denied task snapshot through the registered task value read", async () => {
+    const taskId = chatId(74);
+    let admitted = false;
+    const chat = await mountRegisteredChat({ sessionId: registeredSession,
+      history: sid => tail(sid, { runs: [makeRun(oldRun, "stopped", oldMessage)],
+        messages: [assistantMessage(oldMessage, oldRun, 1, "Recorded reply")] }),
+      tasks: sessionId => ({ sessionId, queuedRuns: [], preparationFailures: [], tasks: admitted ? [{
+        kind: "agent", id: taskId, root: { sessionId, runId: oldRun }, title: "Task restored after retry", createdAt: date,
+        agentName: "Task reader", status: "completed", error: null, parentTaskId: null, process: { mode: "none" },
+      }] : [] }),
+    });
+    const taskReads = () => chat.observed.filter(item => item.request.dataName === "taskSnapshot");
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("Recorded reply"));
+    const first = taskReads()[0]!;
+    first.handlers.end({ status: "forbidden", reason: "Tasks are currently denied" });
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("Tasks are currently denied"));
+    expect(first.stop).toHaveBeenCalled();
+    admitted = true;
+    const retry = [...chat.member().querySelectorAll<HTMLButtonElement>("button")]
+      .find(button => button.textContent?.trim() === en.assistant.retry);
+    expect(retry).toBeDefined();
+    retry!.click();
+    await vi.waitFor(() => expect(taskReads()).toHaveLength(2));
+    const process = await vi.waitFor(() => {
+      const button = chat.member().querySelector<HTMLButtonElement>(".process-toggle");
+      expect(button).toBeTruthy();
+      return button!;
+    });
+    if (process.getAttribute("aria-expanded") === "false") process.click();
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("Task restored after retry"));
+    expect(taskReads()[1]!.request.inputs?.sessionTarget).toEqual(objectRef(AGENT_SESSION, registeredSession));
   });
 
   it("resolves authorized candidates and keeps a declared missing agent unavailable", async () => {
@@ -628,7 +788,9 @@ describe("AgentChat registered member", () => {
     appendReply(link, 8, { type: "agent_end", status: "stopped", stopReason: "aborted", errorMessage: null, answerMessageId: newMessage, workspaceCommit: null });
     await vi.waitFor(() => expect(chat.reads.some(read => read.dataName === "runArtifacts")).toBe(true));
     revoked = true;
-    link.handlers.end({ status: "forbidden", reason: "Conversation access revoked" });
+    // The task value stays live after the reply's own terminal batch releases its observation.
+    const taskSource = chat.observed.find(item => item.request.dataName === "taskSnapshot" && item.request.memberPath[0]?.member === "chat")!;
+    taskSource.handlers.end({ status: "forbidden", reason: "Conversation access revoked" });
     finishRead({ status: "ready", value: [{ id: chatId(60), runId: liveRun, sessionId: registeredSession, path: "outputs/private.md",
       seq: 8, createdAt: date, mediaType: "text/markdown", sha256: "a".repeat(64), size: 8, toolCallId: null }] });
     await vi.waitFor(() => {
