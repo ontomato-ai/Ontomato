@@ -893,8 +893,17 @@ it.each([
   { id: denied, unseenTitle: null, message: /Reader cannot open this conversation/ },
   { id: broken, unseenTitle: null, message: /Owner history unavailable/ },
 ])("does not bind or show an unadmitted session-only bookmark ($id)", async ({ id, unseenTitle, message }) => {
+  // Element Plus groups repeated notifications, including ones left visible by the preceding mount.
+  const previousMessages = new Map(Array.from(document.querySelectorAll(".el-message"), node => [node, node.textContent]));
   const suite = await mountConsumer({ sessionId: id });
-  await vi.waitFor(() => expect(document.body.textContent).toMatch(message));
+  await vi.waitFor(() => expect(suite.reads("history")).toMatchObject([
+    { inputs: { sessionTarget: { primaryKey: id } } },
+  ]));
+  await vi.waitFor(() => {
+    const updated = Array.from(document.querySelectorAll(".el-message"))
+      .filter(node => previousMessages.get(node) !== node.textContent);
+    expect(updated.map(node => node.textContent).join(" ")).toMatch(message);
+  });
   if (unseenTitle) expect(suite.center().text()).not.toContain(unseenTitle);
   await flushPromises();
   expect(suite.reads("history")).toHaveLength(1);
