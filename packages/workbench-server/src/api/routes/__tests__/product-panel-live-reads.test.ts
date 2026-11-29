@@ -5,25 +5,32 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import {
   PANEL_LIVE_READS_PATH,
   productPanelLiveReadFrameSchema,
+  productPanelReadResponseSchema,
   type ProductPanelLiveReadItem,
 } from "@ontomato/contracts/panel-host";
 import type { ParsedLogRecord, ParsedLogSource } from "@ontomato/contracts/observe";
 import { SERVICE_LOG } from "@ontomato/contracts/platform-object-types";
 import { workbenchManagement } from "@ontomato/contracts/workbench-management";
+import { objectDecisions } from "../../../__tests__/fixtures/agent-object-decisions";
+import { RuntimeClient } from "../../../infrastructure/agent-runtime/client";
 import { installContentLayout } from "../../../content/layout";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import type { JavaPanelRead } from "../../../services/product-panels/java-panel-reads";
 import { HttpError } from "../../../utils/errors";
 
-const mocks = vi.hoisted(() => ({ post: vi.fn(), query: vi.fn(), subscribe: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), query: vi.fn(), subscribe: vi.fn() }));
 vi.mock("../../../utils/backend-client", async original => ({
-  ...await original<typeof import("../../../utils/backend-client")>(), backendPost: mocks.post,
+  ...await original<typeof import("../../../utils/backend-client")>(), backendGet: mocks.get, backendPost: mocks.post,
 }));
 vi.mock("../../../infrastructure/postgres", async original => ({
   ...await original<typeof import("../../../infrastructure/postgres")>(), getPostgresPool: () => ({ query: mocks.query }),
 }));
 vi.mock("../../../platform/diagnosis/observe/live-logs", () => ({ subscribeLiveLogs: mocks.subscribe }));
+vi.mock("../../../utils/request-identity", async original => ({
+  ...await original<typeof import("../../../utils/request-identity")>(),
+  requireDomainId: (identity: typeof reader) => identity.domainId,
+}));
 
 const reader = { userId: "reader", domainId: "domain-a" };
 const source = { kind: "frame", applicationId: "operations", useId: "live-logs" } as const;
@@ -50,17 +57,23 @@ beforeAll(async () => {
 
 const streams: { disconnect: () => void }[] = [];
 
-function postReads() {
-  const headers = { tk: "reader-token" };
+function postReads(items = reads, token?: string | null) {
+  return postReadRequest(PANEL_LIVE_READS_PATH, { reads: items }, token);
+}
+
+function postReadRequest(path: string, body: unknown, token: string | null = "reader-token") {
+  const headers = { ...(token !== null && { tk: token }) };
   const req = Object.assign(new EventEmitter(), {
-    method: "POST", url: PANEL_LIVE_READS_PATH, path: PANEL_LIVE_READS_PATH,
-    body: { reads }, query: {}, headers, protocol: "https",
+    method: "POST", url: path, path,
+    body, query: {}, headers, protocol: "https",
     header: (name: string) => headers[name as keyof typeof headers],
   }) as unknown as Request;
   const chunks: string[] = [];
   const responseHeaders = new Map<string, string>();
   const next = vi.fn();
+  const json = vi.fn();
   const res = {
+    json,
     writableEnded: false,
     setHeader(name: string, value: string) { responseHeaders.set(name, value); },
     write(data: string) { chunks.push(data); },
@@ -71,6 +84,7 @@ function postReads() {
     disconnect: () => req.emit("close"),
     responseHeaders,
     next,
+    json,
     frames: () => chunks.join("").split("\n")
       .filter(line => line.startsWith("data: "))
       .map(line => JSON.parse(line.slice(6)))
@@ -103,6 +117,11 @@ beforeEach(() => {
 
   mocks.post.mockImplementation(async (_endpoint, url: string, body, options) => {
     expect(options.headers.tk).toBe("reader-token");
+    if (url.endsWith("/authorization/objects/decide-batch")) {
+      return { text: JSON.stringify(objectDecisions(body, request =>
+        "target" in request && request.verb === "USE" && request.target.id === projections.backend.id,
+      )) };
+    }
     if (url.endsWith("/internal/workbench-management/require")) {
       permissionChecks.push(body);
       if (!logsPermission) throw new HttpError(403, "Log access revoked");
@@ -156,6 +175,7 @@ afterEach(() => {
   for (const stream of streams.splice(0)) stream.disconnect();
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 function holdAdmission(stage: "placement" | "owner") {
@@ -336,4 +356,75 @@ it("returns placement refusal and owner open failure at their indices without op
   expect(stream.frames().filter(frame => frame.kind === "status")).toEqual(statuses);
   expect(mocks.subscribe).toHaveBeenCalledTimes(1);
   expect(stream.next).not.toHaveBeenCalled();
+});
+
+it("uses the same candidate admission as a single read and leaves the registered source running", async () => {
+  const live = postReads([reads[0]!]);
+  await vi.waitFor(() => expect(tails.has("ontomato")).toBe(true));
+  const unauthenticated = new HttpError(401, "Authentication required");
+  authenticate.mockImplementation((req, _res, next) => {
+    if (req.header("tk") !== "reader-token") return next(unauthenticated);
+    Object.assign(req, { ...reader, token: "reader-token", apiKey: "", locale: "en" });
+    next();
+  });
+  const workspace = { id: "9b168d0d-295b-4d7f-909d-8d4d195d45af", ref: "working" } as const;
+  const candidate: ProductPanelLiveReadItem = { ...reads[1]!, source: { kind: "candidate", workspace } };
+  const unauthenticatedSingle = postReadRequest("/product-panels/read", candidate, null);
+  const unauthenticatedContinuous = postReads([candidate], null);
+  await vi.waitFor(() => {
+    expect(unauthenticatedSingle.next).toHaveBeenCalledWith(unauthenticated);
+    expect(unauthenticatedContinuous.next).toHaveBeenCalledWith(unauthenticated);
+  });
+  expect(unauthenticatedContinuous.frames()).toEqual([]);
+  expect(mocks.get).not.toHaveBeenCalled();
+
+  const files = new Map([
+    ["panel.html", '<projection slot="backend" />'],
+    ["panel.json", JSON.stringify({ manifest: {
+      state: {}, members: { backend: { target: { projectionId: projections.backend.id } } },
+    } })],
+  ]);
+  const tree = vi.spyOn(RuntimeClient.prototype, "request").mockImplementation(async function (this: RuntimeClient, path) {
+    expect(path).toBe(`/v1/workspaces/${workspace.id}/tree?`);
+    expect(this).toMatchObject({ domainId: reader.domainId, workspaceOwnerId: reader.userId });
+    return { files: [...files.keys()].map(path => ({ path })) };
+  });
+  vi.spyOn(RuntimeClient.prototype, "bytes").mockImplementation(async path =>
+    Buffer.from(files.get(new URL(path, "https://runtime.test").searchParams.get("path")!)!),
+  );
+
+  mocks.get.mockResolvedValue({ text: JSON.stringify({ success: true, data: [] }) });
+  const refusedSingle = postReadRequest("/product-panels/read", candidate);
+  const refusedContinuous = postReads([candidate]);
+  const refusal = { status: "forbidden", reason: "Application access denied" };
+  await vi.waitFor(() => {
+    expect(refusedSingle.json).toHaveBeenCalledTimes(1);
+    expect(productPanelReadResponseSchema.parse(refusedSingle.json.mock.calls[0]![0])).toEqual(refusal);
+    expect(refusedContinuous.frames()).toEqual([{ kind: "status", index: 0, response: refusal }]);
+  });
+  expect(authenticate).toHaveBeenCalledTimes(4);
+  expect(tree).not.toHaveBeenCalled();
+  expect(mocks.subscribe).toHaveBeenCalledTimes(1);
+
+  const formalLine: ParsedLogRecord = {
+    source: "ontomato", logId: "50cce867-8403-4d4a-a5df-27635e516f14", message: "Registered log is still visible",
+  };
+  const formalTail = tails.get("ontomato")!;
+  formalTail.emit(21, formalLine);
+  expect(live.frames()).toEqual([{ kind: "append", index: 0, items: [formalLine], position: 21 }]);
+  expect(formalTail.close).not.toHaveBeenCalled();
+
+  mocks.get.mockResolvedValue({ text: JSON.stringify({ success: true, data: [{
+    id: "app-builder", kind: "native", names: { en: "App Builder" }, descriptions: {}, icon: "Hammer",
+    rail: "apps", category: "build", sort: 1, entry: { path: "/app-builder", renderer: "app-builder" },
+    scheduleAdapter: null, releaseId: null,
+  }] }) });
+  const acceptedContinuous = postReads([candidate]);
+  await vi.waitFor(() => expect(tails.has("backend")).toBe(true));
+  expect(tree).toHaveBeenCalledTimes(1);
+  const candidateLine: ParsedLogRecord = {
+    source: "backend", logId: "788ad837-b908-44af-a386-1c652ccb7f07", message: "Candidate log is visible after admission",
+  };
+  tails.get("backend")!.emit(31, candidateLine);
+  expect(acceptedContinuous.frames()).toEqual([{ kind: "append", index: 0, items: [candidateLine], position: 31 }]);
 });
