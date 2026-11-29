@@ -1,10 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { h, nextTick } from "vue";
-import { createMemoryHistory, createRouter, RouterView } from "vue-router";
-import { appsSdkComponentCatalogEntrySchema } from "@ontomato/contracts/apps-sdk";
+import { nextTick } from "vue";
 import { parsedLogRecordSchema, type ParsedLogSource } from "@ontomato/contracts/observe";
-import { panelAuthoringManifestSchema } from "@ontomato/contracts/panel-authoring";
-import { expandPanelAuthoringMember } from "@ontomato/contracts/panel-authoring-expansion";
 import {
   PANEL_LIVE_READS_PATH,
   productPanelLiveReadFrameSchema,
@@ -12,67 +8,12 @@ import {
   type ProductPanelLiveReadFrame,
   type ProductPanelLiveReadsRequest,
 } from "@ontomato/contracts/panel-host";
-import { definePanel } from "@ontomato/contracts/panel-manifest";
-import { currentPanelRecordSchema, type ProductProjection } from "@ontomato/contracts/product-panels";
-import { SERVICE_LOG, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
-import { platformTypeTableEntrySchema } from "@ontomato/contracts/platform-type-table";
 import { workbenchI18n } from "@ontomato/workbench-ui/i18n";
-import { components } from "../../../../../packages/apps-sdk/src/catalogue";
 import { useApplicationCatalog } from "../../../../../packages/platform-web/src/catalog";
-import PanelApplicationRoute from "../../../../../packages/platform-web/src/pages/PanelApplicationRoute.vue";
-import registration from "../../../../../packages/platform-admin/resources/builtin-panels/ops-live-logs/registration.json";
-import source from "../../../../../packages/platform-admin/resources/builtin-panels/ops-live-logs/panel.json";
-import html from "../../../../../packages/platform-admin/resources/builtin-panels/ops-live-logs/panel.html?raw";
-import module from "../../../../../packages/platform-admin/resources/builtin-panels/ops-live-logs/panel.mjs?raw";
-import {
-  installPlatform, leaveFrame, mountPlatformPage, nothingAt, panelAnswer, panelRecord, panelSnapshot, panelUse, READER,
-} from "./panel-frame";
+import { leaveFrame, READER } from "./panel-frame";
+import { applicationId, logColumns, mountLogsPanel, use } from "./ops-live-logs-fixture";
 
-const applicationId = "operations";
-const registeredPanel = registration.panels[0]!;
-const use = panelUse("ops-live-logs", "ops-live-logs", registeredPanel.id, "/ops/live-logs");
 const livePath = `/api${PANEL_LIVE_READS_PATH}`;
-
-function expandLogsPanel() {
-  const { members: authored, ...manifest } = panelAuthoringManifestSchema.parse(source.manifest);
-  const objectTypes = { [SERVICE_LOG]: platformTypeTableEntrySchema.parse(platformObjectTypes[SERVICE_LOG]) };
-  const catalogue = components.filter(({ componentId }) => componentId === "ServiceLogColumn").map(component =>
-    appsSdkComponentCatalogEntrySchema.parse({ ...component, ports: { props: [], events: [], slots: [] } }),
-  );
-  const projections: Record<string, ProductProjection> = {};
-  const members = Object.fromEntries(Object.entries(authored).map(([slot, definition]) => {
-    if (!("component" in definition)) throw new Error(`Expected an authored projection for ${slot}`);
-    const id = definition.id!;
-    const { projection, placement } = expandPanelAuthoringMember(slot, definition, {
-      state: manifest.state, typeTable: { objectTypes }, components: catalogue,
-    });
-    projections[id] = {
-      ...projection,
-      id,
-      name: slot,
-      description: "",
-      visibility: "platform",
-      domainId: null,
-      ownerId: null,
-      editable: false,
-      revision: 1,
-      createdAt: "2026-11-25T00:00:00Z",
-      updatedAt: "2026-11-25T00:00:00Z",
-    };
-    return [slot, { ...placement, target: { projectionId: id } }];
-  }));
-  return {
-    panel: currentPanelRecordSchema.parse({
-      ...panelRecord(registeredPanel.id, registeredPanel.input.name, definePanel({ ...manifest, members })),
-      ...registeredPanel.input,
-      visibility: "platform",
-      domainId: null,
-      ownerId: null,
-      content: { ...source.content, html, module },
-    }),
-    projections,
-  };
-}
 
 type LiveRequest = ProductPanelLiveReadsRequest["reads"][number];
 type LogMember = "workbenchLogs" | "backendLogs";
@@ -131,7 +72,6 @@ function captureLogStreams() {
 
 let unmount: (() => void) | undefined;
 let originalVisibility: PropertyDescriptor | undefined;
-const columns = () => [...document.querySelectorAll<HTMLElement>(".sdk-service-log-column")];
 const lines = (column: HTMLElement) => [...column.querySelectorAll(".log-line")];
 const button = (column: HTMLElement, label: string) =>
   [...column.querySelectorAll("button")].find(button => button.textContent?.trim() === workbenchI18n().global.t(label));
@@ -165,44 +105,10 @@ afterEach(async () => {
 });
 
 async function openLogsPanel() {
-  const { panel, projections } = expandLogsPanel();
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [{ path: use.path, component: PanelApplicationRoute, props: { applicationId } }],
-  });
-  const application = {
-    id: applicationId, kind: "native" as const, rail: "apps" as const, category: "admin" as const, sort: 30,
-    names: { en: "Operations diagnosis" }, descriptions: {}, icon: "activity",
-    entry: { path: "/ops", renderer: "operations" }, scheduleAdapter: null, releaseId: null,
-    panelUses: [use],
-  };
-  installPlatform((request) => {
-    if (request.path === "/api/data-query/platform/applications") {
-      return Response.json({ data: [application] });
-    }
-    if (request.path === `/api/data-query/platform/applications/${applicationId}/panel-uses`) {
-      return Response.json({ data: { applicationId, entry: application.entry, panelUses: [use] } });
-    }
-    if (request.path === `/api/product-panels/${panel.id}`) return panelAnswer(panel, request);
-    if (request.path === `/api/product-panels/${panel.id}/snapshot`) return panelSnapshot(panel, projections, request);
-    if (request.path.startsWith("/api/product-projections/")) {
-      const projection = projections[decodeURIComponent(request.path.split("/").at(-1)!)];
-      if (projection) return Response.json({ projection });
-    }
-    return nothingAt(request);
-  }, router);
-  const stream = captureLogStreams();
-  useApplicationCatalog().applications.value = [application];
-  await router.push(use.path);
-  await router.isReady();
-  const mounted = mountPlatformPage(() => h(RouterView), router);
-  unmount = () => {
-    mounted.app.unmount();
-    mounted.element.remove();
-  };
-  await vi.waitFor(() => expect(columns()).toHaveLength(2), { timeout: 5000 });
-  const [left, right] = columns() as [HTMLElement, HTMLElement];
-  return { left, right, ...stream };
+  const mounted = await mountLogsPanel(captureLogStreams);
+  unmount = mounted.unmount;
+  const [left, right] = await logColumns();
+  return { left, right, ...mounted.transport };
 }
 
 async function connectBoth() {
