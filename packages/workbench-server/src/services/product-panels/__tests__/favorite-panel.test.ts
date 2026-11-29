@@ -1,5 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import type { PanelRecord } from "@ontomato/contracts/panel-projection";
 import type { HomeDashboardCards, HomeItemRef, HomePinnedObject } from "@ontomato/contracts/platform-home";
+import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import {
   ADD_FAVORITE,
   AGENT_SESSION,
@@ -93,9 +95,10 @@ vi.mock("../../assistant/store", () => ({
   },
 }));
 
-import { readFavoriteStatus } from "../../platform-home/panel-reads";
-import { readViaJava } from "../java-panel-reads";
-import { createFavoriteReadAdapter, favoriteServerOperations } from "../favorite-panel";
+import { favoriteDataReadRegistrations, readFavoriteStatus } from "../../platform-home/panel-reads";
+import { readViaJava, type JavaPanelReadResult } from "../java-panel-reads";
+import { favoriteServerOperations } from "../favorite-panel";
+import { PanelReadBatchCache } from "../member-path";
 
 configureI18n({
   defaultLocale: "en",
@@ -114,23 +117,32 @@ const host: PanelOperationHost = {
   requestWorkbench: vi.fn(),
   locale: "en",
 };
-const adapter = createFavoriteReadAdapter(owner, credentials);
-const favoriteDirectory = {
-  state: async () => ({
-    favorites: [...state.favorites],
-    dashboardIds: [...state.dashboardIds],
-    dashboardCards: { ...state.dashboardCards },
-    pinnedSessions: [...state.pinnedSessions],
-    pinnedObjects: [...state.pinnedObjects],
-  }),
-  applications: async () => [],
-  agents: async () => [],
-  objectTitles: async (objects: readonly HomePinnedObject[]) => objects.map(({ className, primaryKey }) => ({
-    title: `${className} #${primaryKey}`, available: true,
-  })),
-};
-const listFavorites = (targetGroup: "objects" | "sessions" | "dashboardCards") =>
-  adapter.list({ targetGroup }, favoriteDirectory);
+async function presentFavoriteRead(method: string, params: Record<string, unknown>, facts: JavaPanelReadResult[] = []) {
+  const registration = favoriteDataReadRegistrations.find(read => read.method === method)!;
+  const context = {
+    owner, credentials, params, inputs: {}, rowOperations: [], projection: {} as ProductProjection,
+    selection: { kind: "platform" as const, typeId: FAVORITE, method },
+    cache: new PanelReadBatchCache(owner, credentials),
+  };
+  const plan = await registration.plan(context);
+  return plan.present([{ status: "ready", payload: null }, ...facts], context);
+}
+
+async function listFavorites(targetGroup: "objects" | "sessions" | "dashboardCards"): Promise<PanelRecord[]> {
+  const facts: JavaPanelReadResult[] = targetGroup === "objects"
+    ? state.pinnedObjects.map(({ className, primaryKey }) => ({
+      status: "ready",
+      payload: {
+        attributes: [
+          { className, name: "id", showName: "ID", type: "varchar", attrDesc: "", enable: true, primaryKey: true, businessKey: false },
+          { className, name: "name", showName: "Name", type: "varchar", attrDesc: "", enable: true, primaryKey: false, businessKey: true },
+        ],
+        answer: { success: true, data: { data: { id: primaryKey, name: `${className} #${primaryKey}` } } },
+      },
+    }))
+    : [];
+  return await presentFavoriteRead("list", { targetGroup }, facts) as PanelRecord[];
+}
 const [addOp, removeOp, moveOp] = favoriteServerOperations;
 
 beforeEach(() => {
@@ -290,7 +302,8 @@ it("lists dashboard card placements without querying metrics, preserving order, 
   };
   const selectedRows = await listFavorites("dashboardCards");
   expect(selectedRows.map(row => row.fields.cardId)).toEqual(["m7", "m6", "m5", "m4", "m3", "m2", "c3", "c2", "c1", "c4"]);
-  expect((await adapter.dashboardCardsStatus()).outputs).toEqual({ missingCount: 3, metricCount: 6, chartCount: 4 });
+  expect((await presentFavoriteRead("dashboardCardsStatus", {}) as PanelRecord).outputs)
+    .toEqual({ missingCount: 3, metricCount: 6, chartCount: 4 });
   expect(state.metricDescribe).not.toHaveBeenCalled();
   expect(state.metricExecute).not.toHaveBeenCalled();
 });
