@@ -229,6 +229,8 @@ export const en = {
   "panels.agentDefinition.category.system": "System",
   "panels.agentDefinition.systemCannotDelete": "Built-in system agents cannot be deleted.",
   "panels.agentDefinition.retrievalName": "Data retrieval",
+  "panels.agentDefinition.actionCreationName": "Action creation conversation",
+  "panels.agentDefinition.actionName": "Action code generation",
   "panels.agentDefinition.retrievalDescription": "Retrieves domain data for questions and analysis.",
   "panels.agentDefinition.deleted": "Agent “{name}” deleted",
   "panels.confirmation.deleteMetricViewImpact": "This deletes the selected metric, together with its bindings ({bindings} in total).",
