@@ -203,11 +203,13 @@ def prepare(model: Model, body: dict, api: str) -> tuple[dict, Call]:
             if "levels" in plan:
                 params["model_info"] = {"reasoning_effort_levels": plan["levels"]}
     wire = plan if plan and plan["kind"] == "wire" else None
-    return params, Call(
+    call = Call(
         wire, info.get("additional_request_parameters"),
         selected=plan.get("selected", "default") if plan else None,
         actual=plan.get("actual") if plan else None,
     )
+    call.tag_headers(params)
+    return params, call
 
 
 async def complete(request: Request, api: str) -> Response:
@@ -265,6 +267,7 @@ async def embeddings(request: Request) -> Response:
     model = leased_model(authorized(request), body)
     call = Call(None, model.model_info.get("additional_request_parameters"))
     params = embedding_params(model, body)
+    call.tag_headers(params)
     try:
         with call.active():
             response = await litellm.aembedding(**params)
@@ -290,6 +293,7 @@ async def preview(request: Request) -> Response:
     params.pop("extra_headers", None)
     params.update(api_key="preview-key", max_retries=0)
     call.preview = True
+    call.tag_headers(params)
     try:
         with call.active():
             await invoke(**params)
