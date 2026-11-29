@@ -23,11 +23,10 @@ public final class OfflineDataEngineMigration {
   }
 
   static void run(String[] args) throws ClassNotFoundException {
-    if (args.length < 2 || (args[1].equals("--all") && args.length != 2)) {
+    if (args.length < 2) {
       throw new IllegalArgumentException(
-          "Usage: OfflineDataEngineMigration <application-class> (--all | <migration-id>...)");
+          "Usage: OfflineDataEngineMigration <application-class> <migration-id>=<bean-name>...");
     }
-    boolean all = args[1].equals("--all");
     Class<?> application = Class.forName(args[0]);
     try (var context = new AnnotationConfigApplicationContext()) {
       ConfigDataEnvironmentPostProcessor.applyTo(context.getEnvironment());
@@ -38,12 +37,19 @@ public final class OfflineDataEngineMigration {
       context.addBeanFactoryPostProcessor(factory ->
           context.removeBeanDefinition(TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME));
       context.refresh();
+      var migrationNames = Set.of(context.getBeanNamesForType(DataEngineMigration.class, true, false));
+      var selection = Arrays.stream(args, 1, args.length).map(argument -> {
+        String[] pair = argument.split("=", 2);
+        if (pair.length != 2 || pair[0].isBlank() || !migrationNames.contains(pair[1])) {
+          throw new IllegalArgumentException("Expected a migration ID and an existing migration bean name");
+        }
+        return new DataEngineMigrationRunner.Selection(pair[0],
+            () -> context.getBean(pair[1], DataEngineMigration.class));
+      }).toList();
       var runner = context.getBean(DataEngineMigrationRunner.class);
-      if (all) {
-        runner.runAll();
-      } else {
-        runner.runSelected(Set.of(Arrays.copyOfRange(args, 1, args.length)));
-      }
+      runner.runSelected(selection);
+      System.out.println("Offline assembled beans: " + String.join(",",
+          Arrays.stream(context.getBeanFactory().getSingletonNames()).sorted().toList()));
     }
   }
 }

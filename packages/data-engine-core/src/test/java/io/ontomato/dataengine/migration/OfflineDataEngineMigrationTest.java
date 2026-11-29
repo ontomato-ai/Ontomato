@@ -31,31 +31,45 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 class OfflineDataEngineMigrationTest {
   private static final List<String> executed = new ArrayList<>();
+  private static final List<String> assembled = new ArrayList<>();
   private static final Set<String> applied = new HashSet<>();
 
   @BeforeEach
   void clearLedger() {
     executed.clear();
+    assembled.clear();
     applied.clear();
   }
 
   @Test
-  void runsSelectedThenRemainingWithTheSameLedgerAndWithoutScheduling() throws Exception {
+  void assemblesOnlyPendingSelectionsAndLeavesSchedulingOff() throws Exception {
     String app = Application.class.getName();
-    OfflineDataEngineMigration.run(new String[] {app, "second"});
+    OfflineDataEngineMigration.run(new String[] {app, "second=second"});
     assertEquals(List.of("second"), executed);
+    assertEquals(List.of("second"), assembled);
     assertEquals(Set.of("second"), applied);
 
-    OfflineDataEngineMigration.run(new String[] {app, "--all"});
-    assertEquals(List.of("second", "first", "third"), executed);
-    assertEquals(Set.of("first", "second", "third"), applied);
+    OfflineDataEngineMigration.run(new String[] {app, "first=first", "second=second"});
+    assertEquals(List.of("second", "first"), executed);
+    assertEquals(List.of("second", "first"), assembled);
+    assertEquals(Set.of("first", "second"), applied);
   }
 
   @Test
-  void rejectsUnknownIdsBeforeRunningAnySelectedMigration() {
+  void rejectsUnknownMigrationBeansBeforeRunningAnySelection() {
     String app = Application.class.getName();
     assertThrows(IllegalArgumentException.class,
-        () -> OfflineDataEngineMigration.run(new String[] {app, "first", "--all"}));
+        () -> OfflineDataEngineMigration.run(new String[] {app, "first=first", "other=missing"}));
+    assertEquals(List.of(), executed);
+    assertEquals(List.of(), assembled);
+    assertEquals(Set.of(), applied);
+  }
+
+  @Test
+  void rejectsABeanThatOwnsADifferentId() {
+    assertThrows(IllegalArgumentException.class,
+        () -> OfflineDataEngineMigration.run(new String[] {Application.class.getName(), "first=second"}));
+    assertEquals(List.of("second"), assembled);
     assertEquals(List.of(), executed);
     assertEquals(Set.of(), applied);
   }
@@ -104,6 +118,7 @@ class OfflineDataEngineMigrationTest {
     }
 
     private DataEngineMigration migration(String id) {
+      assembled.add(id);
       return new DataEngineMigration() {
         @Override
         public String id() {
