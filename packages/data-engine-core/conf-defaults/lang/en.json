@@ -2000,6 +2000,10 @@
     "value": "Sun"
   },
   {
+    "key": "panels.dataAdapters.sandbox.title",
+    "value": "Action trial & sandbox permission"
+  },
+  {
     "key": "panels.dataAdapters.sandbox.status",
     "value": "Status"
   },
