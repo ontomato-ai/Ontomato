@@ -136,6 +136,7 @@ function expandDataBrowserPanel() {
 const { panel: browserPanel, projections } = expandDataBrowserPanel();
 
 interface HarnessOptions {
+  emptyBusinessCatalogue?: boolean;
   canConfigure?: boolean;
   savedPositions?: Record<string, { x: number; y: number }>;
   overviewNodeCount?: number;
@@ -370,6 +371,9 @@ function mountBrowserRoute(options: HarnessOptions = {}) {
           },
         ],
       };
+    }
+    if (options.emptyBusinessCatalogue && (member === "classPicker" || member === "classCatalogProbe")) {
+      return { status: "empty" };
     }
     if (member === "classPicker" || member === "classCatalogProbe" || member === "classNamesProbe") {
       return {
@@ -848,6 +852,22 @@ describe("builtin-product-data-browser panel", () => {
       await vi.waitFor(() => {
         expect(route.router.currentRoute.value.fullPath).toBe("/browser/views?selected=Order~ord-1");
       });
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("leaves the business table unselected when the reader has no browsable types", async () => {
+    const route = mountBrowserRoute({ emptyBusinessCatalogue: true });
+    const { app, element } = await route.open(panelAddress(dataBrowserUse.path, { viewMode: "table" }));
+    try {
+      await vi.waitFor(() => {
+        expect(route.readLog.map(read => read.member)).toEqual(expect.arrayContaining(["classPicker", "classCatalogProbe"]));
+        expect(element.querySelector('.sdk-inline-reference-picker[data-state="empty"]')).not.toBeNull();
+        expect(element.querySelector(".db-table-empty")).not.toBeNull();
+      });
+      expect(route.router.currentRoute.value.query.selectedClass).toBeUndefined();
+      expect(route.readLog.some(read => read.member === "instanceTable")).toBe(false);
     } finally {
       app.unmount();
     }
