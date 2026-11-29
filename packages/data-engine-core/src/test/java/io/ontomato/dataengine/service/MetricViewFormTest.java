@@ -144,21 +144,16 @@ class MetricViewFormTest {
   }
 
   @Test
-  void showsTheLegacyCodeAndItsHintWhenTheMetricHasNoQueryPackage() {
+  void refusesAStoredMetricWithoutAQueryPackage() {
     MetricView metric = metric();
     metric.getFunction().setQueryPackage(null);
     metric.getFunction().setCode("# ontomato-python:2\nprint(1)");
     metric.getFunction().setParameters(new ArrayList<>());
     stubMetric(metric);
 
-    JSONObject form = form(objectTarget("m1"));
-
-    JSONObject code = field(form, "/function/code");
-    assertEquals("code", code.getJSONObject("control").getString("kind"));
-    assertEquals("python", code.getJSONObject("control").getString("language"));
-    assertTrue(code.getBooleanValue("readOnly"));
-    assertEquals("PanelForm.legacyCodeHint", code.getString("help"));
-    assertEquals("PanelForm.queryPackageLegacyHelp", field(form, "/function/queryPackage").getString("help"));
+    var refusal = assertThrows(OwnerFieldRefusal.class, () -> form(objectTarget("m1")));
+    assertEquals("METRIC_VIEW_QUERY_PACKAGE_INVALID", refusal.code());
+    assertEquals("/function/queryPackage", refusal.errors().getFirst().get("field").asText());
   }
 
   @Test

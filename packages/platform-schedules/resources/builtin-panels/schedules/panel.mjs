@@ -27,9 +27,9 @@ await mountPanel({
     const detailLatestResultPath = usePanelOutput("detailHeader", "latestResultPath");
     const detailRunning = usePanelOutput("detailHeader", "isRunning");
 
+    const chatPath = computed(() => (typeof values.value.chatPath === "string" ? values.value.chatPath.trim() : ""));
     const historyListed = usePanelOutput("history", "listed");
     const focusStatus = computed(() => (typeof values.value.focusLoadStatus === "string" ? values.value.focusLoadStatus : ""));
-    const focusResultPath = computed(() => (typeof values.value.focusResultPath === "string" ? values.value.focusResultPath : ""));
     const focusRunning = computed(() => values.value.focusRunning === true);
 
     const opRenew = usePanelOperation("renew", "renewCredential", { entry: false });
@@ -156,6 +156,25 @@ await mountPanel({
     }
     function openResult(path) {
       if (path) navigate(path).catch(() => {});
+    }
+    function resultLinkField(value) {
+      const link = value && typeof value === "object" && value.kind === "json" ? value.value : value;
+      if (!link || typeof link !== "object" || typeof link.path !== "string" || !link.path) return null;
+      return link;
+    }
+    function resultOpenPath(link) {
+      const object = link?.object;
+      if (chatPath.value && object?.className === "platform:AgentSession" && typeof object.primaryKey === "string" && object.primaryKey) {
+        return `${chatPath.value}${chatPath.value.includes("?") ? "&" : "?"}sessionId=${encodeURIComponent(object.primaryKey)}`;
+      }
+      return link?.path ?? "";
+    }
+    function openResultLink(link) {
+      openResult(resultOpenPath(link));
+    }
+    function openResultLinkField(value) {
+      const link = resultLinkField(value);
+      if (link) openResultLink(link);
     }
     function showRecords(id) {
       setMode("view");
@@ -410,8 +429,13 @@ await mountPanel({
       });
     }
 
-    async function openTaskLatestResult(taskId) {
+    async function openTaskLatestResult(taskId, task) {
+      const direct = resultLinkField(task?.row?.fields?.latestResultLink);
       selectTask(taskId);
+      if (direct) {
+        openResultLink(direct);
+        return;
+      }
       await nextTick();
       try {
         await waitFor(() => selectedId.value === taskId && detailStatus.value === "ready");
@@ -439,7 +463,7 @@ await mountPanel({
       } else if (id === "records" || id === "recordsQuick") {
         showRecords(taskId);
       } else if (id === "viewResult" || id === "viewEarlierResult") {
-        void openTaskLatestResult(taskId);
+        void openTaskLatestResult(taskId, task);
       }
     }
 
@@ -555,7 +579,6 @@ await mountPanel({
       runsDrawerTitle,
       focusIsOffPage,
       detailPauseCode,
-      focusResultPath,
       isRunning,
       tasksStatus,
       statusModel,
@@ -584,6 +607,8 @@ await mountPanel({
       onRunsDrawerToggle,
       closeFocus,
       openResult,
+      resultLinkField,
+      openResultLinkField,
       onChooseRun,
       onRunRowAction,
       pageTitle,

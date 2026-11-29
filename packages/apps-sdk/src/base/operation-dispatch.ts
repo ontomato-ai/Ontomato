@@ -87,11 +87,16 @@ export function resolveMemberOperationTarget(
 export function resolveOperationTarget(
   panel: PanelContext | null,
   slot: ProjectionSlot | null,
-  _member: PanelMemberContext | null,
+  member: PanelMemberContext | null,
   descriptor: PanelOwnerOperationDescriptor | null,
   stateValues: Readonly<Record<string, PanelFieldValue>>,
 ): OperationTargetInfo {
-  return resolveMemberOperationTarget(panel?.manifest ?? null, slot?.slot ?? null, descriptor, stateValues);
+  const info = resolveMemberOperationTarget(panel?.manifest ?? null, slot?.slot ?? null, descriptor, stateValues);
+  if (!member || descriptor?.target.source !== "input" || info.checkedState !== null) return info;
+  const selected = stateObject(member.inputs.value[descriptor.target.input]);
+  return { ...info, target: selected
+    ? { kind: "object", objectType: selected.className, primaryKey: selected.primaryKey }
+    : null };
 }
 
 /** Whether an admitted operation can currently be triggered by the reader. */
@@ -209,6 +214,7 @@ export interface OperationRunner {
     providedInput?: Record<string, RuntimeJsonValue>,
     agentContext?: PanelAgentActionContext,
   ): Promise<"executed" | "cancelled" | "skipped">;
+  runWrite(name: string, descriptor: PanelOwnerOperationDescriptor, input: Readonly<Record<string, RuntimeJsonValue>>): Promise<PanelWriteResult>;
   reset(): void;
 }
 
@@ -292,16 +298,16 @@ export function useOperationRunner(options: {
     await run(operationName, descriptor, providedInput);
   }
 
-  async function run(
+  async function execute(
     operationName: string,
     descriptor: PanelOwnerOperationDescriptor,
-    providedInput: Record<string, RuntimeJsonValue> = {},
+    providedInput: Readonly<Record<string, RuntimeJsonValue>> = {},
     agentContext?: PanelAgentActionContext,
-  ): Promise<"executed" | "cancelled" | "skipped"> {
+  ): Promise<"executed" | "skipped" | PanelWriteResult> {
     const panel = options.panel();
     const slot = options.slot();
     const member = options.member();
-    if (!panel || !slot || running.value) return "skipped";
+    if (runnerDisposed || !panel || !slot || panel.instance.isDisposed() || running.value) return "skipped";
 
     const stateValues = panel.instance.state.values.value;
     const targetInfo = resolveOperationTarget(panel, slot, member, descriptor, stateValues);
@@ -465,6 +471,7 @@ export function useOperationRunner(options: {
         dispatchingOperation.value = operationName;
       };
       const [first, ...rest] = targetInfo.checkedTargets.map((object) => ({ target: object, input: effectiveInput }));
+      const memberPath = panel.instance.memberPathOf(slot.slot);
       let answer: PanelWriteResult;
       try {
         answer = await panel.instance.writeOperation(
@@ -472,6 +479,7 @@ export function useOperationRunner(options: {
           first ? { calls: [first, ...rest] } : { call: { target: targetInfo.target, input: effectiveInput } },
           {
             onConfirmed,
+            ...(memberPath.length > 1 || memberPath[0].selection ? { memberPath } : {}),
             ...(agentContext ? { agentContext, evaluateSubmission: evaluateButtonSubmission } : {}),
           },
         );
@@ -524,9 +532,8 @@ export function useOperationRunner(options: {
         }
         throw reason;
       }
-      if (answer.decision === "cancel") return "cancelled";
       applyWriteAnswer(answer);
-      return "executed";
+      return answer;
     } catch (reason) {
       if (reason instanceof PanelConfirmationDeferred || reason instanceof PanelSubmissionStaleError) throw reason;
       failure.value = reason instanceof Error ? reason : new Error(String(reason));
@@ -535,6 +542,20 @@ export function useOperationRunner(options: {
       runningOperation.value = null;
       dispatchingOperation.value = null;
     }
+  }
+
+  async function run(
+    ...args: Parameters<typeof execute>
+  ): Promise<"executed" | "cancelled" | "skipped"> {
+    const result = await execute(...args);
+    return typeof result === "string" ? result : result.decision === "cancel" ? "cancelled" : "executed";
+  }
+
+  async function runWrite(name: string, descriptor: PanelOwnerOperationDescriptor, input: Readonly<Record<string, RuntimeJsonValue>>) {
+    const result = await execute(name, descriptor, input);
+    if (typeof result !== "string") return result;
+    if (result === "skipped") throw new Error(`Operation '${name}' could not start.`);
+    throw failure.value ?? new Error(`Operation '${name}' did not return a write receipt.`);
   }
 
   return {
@@ -554,6 +575,7 @@ export function useOperationRunner(options: {
     trigger,
     confirmInput,
     run,
+    runWrite,
     reset,
   };
 }

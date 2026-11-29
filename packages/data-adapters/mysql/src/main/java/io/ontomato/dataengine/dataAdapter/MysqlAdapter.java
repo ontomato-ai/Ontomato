@@ -453,16 +453,7 @@ public class MysqlAdapter extends SandboxDataAdapter {
 						}
 					}
 				}
-				if (firstStep.getJSONObject("output").getJSONObject("sort") != null) {
-					JSONObject orderBy = firstStep.getJSONObject("output").getJSONObject("sort");
-					if (orderBy.getJSONArray("fields") != null && orderBy.getJSONArray("fields").size() > 0) {
-						subSelectSql += "\norder by\n    ";
-						for (int i = 0; i < orderBy.getJSONArray("fields").size(); i++) {
-							JSONObject order = orderBy.getJSONArray("fields").getJSONObject(i);
-							subSelectSql += "`" + order.getString("field") + "` " + ("desc".equals(order.getString("order")) ? "desc" : "") + (i == orderBy.getJSONArray("fields").size() - 1 ? "" : ",");
-						}
-					}
-				}
+				subSelectSql = appendOrderBy(firstStep, subSelectSql);
 				if (firstStep.getJSONObject("output").getJSONObject("limit") != null) {
 					Integer offset = firstStep.getJSONObject("output").getJSONObject("limit").getInteger("offset") != null ? firstStep.getJSONObject("output").getJSONObject("limit").getInteger("offset") : 0;
 					subSelectSql += "\nlimit " + offset + ", " + firstStep.getJSONObject("output").getJSONObject("limit").getInteger("count");
@@ -523,16 +514,7 @@ public class MysqlAdapter extends SandboxDataAdapter {
 						}
 					}
 				}
-				if (secondStep.getJSONObject("output").getJSONObject("sort") != null) {
-					JSONObject orderBy = secondStep.getJSONObject("output").getJSONObject("sort");
-					if (orderBy.getJSONArray("fields") != null && orderBy.getJSONArray("fields").size() > 0) {
-						sql += "\norder by\n    ";
-						for (int i = 0; i < orderBy.getJSONArray("fields").size(); i++) {
-							JSONObject order = orderBy.getJSONArray("fields").getJSONObject(i);
-							sql += "`" + order.getString("field") + "` " + ("desc".equals(order.getString("order")) ? "desc" : "") + (i == orderBy.getJSONArray("fields").size() - 1 ? "" : ",");
-						}
-					}
-				}
+				sql = appendOrderBy(secondStep, sql);
 				if (secondStep.getJSONObject("output").getJSONObject("limit") != null) {
 					Integer offset = secondStep.getJSONObject("output").getJSONObject("limit").getInteger("offset") != null ? secondStep.getJSONObject("output").getJSONObject("limit").getInteger("offset") : 0;
 					sql += "\nlimit " + offset + ", " + secondStep.getJSONObject("output").getJSONObject("limit").getInteger("count");
@@ -852,6 +834,26 @@ public class MysqlAdapter extends SandboxDataAdapter {
 		} else {
 			throw new Exception("The insert statement must contain the primary key field");
 		}
+	}
+
+	private String appendOrderBy(JSONObject step, String sql) {
+		JSONObject output = step.getJSONObject("output");
+		JSONObject sort = output.getJSONObject("sort");
+		if (sort == null || sort.getJSONArray("fields") == null || sort.getJSONArray("fields").isEmpty()) {
+			return sql;
+		}
+		JSONArray fields = output.getJSONArray("fields");
+		List<String> keys = new ArrayList<>();
+		for (Object value : sort.getJSONArray("fields")) {
+			JSONObject order = (JSONObject) value;
+			String variable = order.getString("variable");
+			String field = order.getString("field");
+			boolean outputAlias = fields.stream().anyMatch(projection -> field.equals(((JSONObject) projection).getString("as")));
+			String column = variable == null || outputAlias ? quoteIdentifier(field)
+					: quoteIdentifier(variable) + "." + quoteIdentifier(field);
+			keys.add(column + ("desc".equals(order.getString("order")) ? " desc" : ""));
+		}
+		return sql + "\norder by\n    " + String.join(",", keys);
 	}
 
 	private static String quoteIdentifier(String identifier) {

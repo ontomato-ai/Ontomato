@@ -145,7 +145,7 @@ def embedding_params(model: Model, body: dict) -> dict:
         if prefix == "bigmodel":
             params.setdefault("api_base", "https://open.bigmodel.cn/api/paas/v4")
     params["input"] = body.get("input")
-    if model.model_info.get("dimensions") is not None:
+    if model.model_info.get("dimensions") is not None and model.model_info.get("send_dimensions", True):
         params["dimensions"] = model.model_info["dimensions"]
         # LiteLLM's OpenAI path drops dimensions for arbitrary model IDs unless explicitly allowed.
         if prefix in ("openai", "custom_openai", "bigmodel"):

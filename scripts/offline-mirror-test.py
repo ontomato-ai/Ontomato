@@ -319,9 +319,29 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(mirror.REGISTRY_REPOSITORY, "docker.io/library/registry")
 
     def test_tool_build_runs_no_target_architecture_instruction(self):
-        _, unpack, final = (Path(mirror.HERE) / "Dockerfile").read_text().split("\nFROM ")
+        _, unpack, *targets = (Path(mirror.HERE) / "Dockerfile").read_text().split("\nFROM ")
         self.assertTrue(unpack.startswith("--platform=$BUILDPLATFORM "))
-        self.assertNotIn("RUN ", final)
+        for target in targets:
+            self.assertNotIn("RUN ", target)
+
+    def test_amd64_tool_build_pins_hygon_copy_threshold_and_targets_arch(self):
+        dockerfile = (Path(mirror.HERE) / "Dockerfile").read_text()
+        self.assertIn("FROM runtime AS amd64\n# UBI 8 can derive a zero copy threshold on Hygon; keep SQLite and the CPU baseline.\nENV GLIBC_TUNABLES=glibc.cpu.x86_non_temporal_threshold=65536", dockerfile)
+        self.assertIn("\nFROM runtime AS arm64", dockerfile)
+        self.assertTrue(mirror.tool_image("amd64").endswith("-ubi8-v2"))
+        self.assertFalse(mirror.tool_image("arm64").endswith("-ubi8-v2"))
+        state = self.root / "ensure-state"
+        archive = state / "tool/downloads/oc-mirror-amd64.tar.gz"
+        archive.parent.mkdir(parents=True)
+        archive.write_bytes(b"archive")
+        with patch.object(mirror.subprocess, "run", return_value=SimpleNamespace(returncode=1)), \
+                patch.object(mirror, "sha256", return_value=mirror.TOOL_SHA["amd64"]), \
+                patch.object(mirror, "run") as run:
+            tag = mirror.ensure_tool(state, "amd64")
+        self.assertEqual(tag, mirror.tool_image("amd64"))
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index("--target") + 1], "amd64")
+        self.assertEqual(command[command.index("--platform") + 1], "linux/amd64")
 
 
 if __name__ == "__main__":

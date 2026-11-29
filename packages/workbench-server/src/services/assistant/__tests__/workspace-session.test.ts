@@ -122,3 +122,41 @@ it("binds session filters inside the owner's query before applying the page limi
   expect(unfilteredSql).toContain("s.agent_id=$3 AND s.workspace_id=$4");
   expect(unfilteredParams).toEqual([owner.domainId, owner.userId, agentId, workspaceId, 3]);
 });
+
+
+it("shares the owner page selection while keeping the workspace cursor and raw run status", async () => {
+  const nextId = "44444444-4444-4444-8444-444444444444";
+  const runId = "55555555-5555-4555-8555-555555555555";
+  const row = {
+    id: sessionId, domain_id: owner.domainId, owner_id: owner.userId, agent_id: agentId,
+    workspace_id: workspaceId, title: "My project conversation", origin: "user", latest_run_id: runId,
+    application_id: "app-demo", created_at: now, updated_at: now,
+    cursorUpdatedAt: "2026-11-25T00:00:00.000123Z",
+  };
+  mocks.query.mockResolvedValueOnce({ rows: [row, { ...row, id: nextId }] }).mockResolvedValueOnce({ rows: [] });
+  const select = vi.spyOn(assistantStore, "listSessions");
+  const latestRun = { id: runId, status: "stopped", stopReason: "stop", delegatedRunning: true } as const;
+  const statuses = vi.spyOn(RuntimeClient.prototype, "sessionStatuses").mockResolvedValue([{
+    session: {
+      id: sessionId, domainId: owner.domainId, workspaceId, activeRunId: null,
+      latestRunId: runId, createdAt: now.toISOString(), updatedAt: now.toISOString(),
+    },
+    latestRun,
+  }]);
+
+  const page = await assistantService.list(owner, { workspaceId, agentId, limit: 1 });
+  const cursor = Buffer.from(JSON.stringify({ updatedAt: now.toISOString(), id: sessionId, agentId, workspaceId })).toString("base64url");
+  expect(page).toMatchObject({ sessions: [{ id: sessionId, latestRun }], nextCursor: cursor });
+  expect(statuses.mock.calls).toEqual([[[sessionId]]]);
+  expect(select).toHaveBeenLastCalledWith(owner, { workspaceId, agentId, limit: 2, after: undefined });
+
+  await expect(assistantService.list(owner, { workspaceId, agentId, limit: 1, cursor }))
+    .resolves.toEqual({ sessions: [], nextCursor: null });
+  expect(select).toHaveBeenLastCalledWith(owner, {
+    workspaceId, agentId, limit: 2, after: { id: sessionId, updatedAt: now.toISOString() },
+  });
+  await expect(assistantService.list(owner, { workspaceId: nextId, agentId, limit: 1, cursor }))
+    .rejects.toMatchObject({ status: 400, message: "Cursor filters differ" });
+  expect(select).toHaveBeenCalledTimes(2);
+  expect(statuses.mock.calls).toEqual([[[sessionId]]]);
+});

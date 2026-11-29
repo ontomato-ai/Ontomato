@@ -6,12 +6,15 @@ import type { PanelRecord } from "@ontomato/contracts/panel-projection";
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import { assistantStore } from "../../assistant/store";
 import { configureI18n } from "../../../i18n";
+import { HttpError } from "../../../utils/errors";
+import { isFavoriteTarget } from "../../platform-home/service";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import type { PanelOperationHost, PanelRecordTarget } from "../server-operations";
 
 const state = vi.hoisted(() => ({
   sessions: [] as Array<{ sessionId: string; agentId: string; agentName: string; title: string; updatedAt: string }>,
   runs: new Map<string, AgentHostRunStatus>(),
+  statusCalls: [] as string[][],
   favoriteKeys: new Set<string>(),
   visits: [] as Array<{ appId: string; title: string; path: string; context?: string; visitedAt: string }>,
 }));
@@ -19,6 +22,7 @@ const state = vi.hoisted(() => ({
 vi.mock("../../../infrastructure/agent-runtime/client", () => ({
   RuntimeClient: class {
     async sessionStatuses(ids: string[]) {
+      state.statusCalls.push(ids);
       return ids.map(id => ({ session: { id }, latestRun: state.runs.get(id) ?? null }));
     }
   },
@@ -105,6 +109,8 @@ const host: PanelOperationHost = {
 };
 
 beforeEach(() => {
+  state.statusCalls = [];
+  vi.mocked(isFavoriteTarget).mockClear();
   state.sessions = [
     {
       sessionId: "11111111-1111-4111-8111-111111111111",
@@ -187,12 +193,43 @@ describe("platform:AgentSession and platform:RecentVisit panel reads and rename"
     });
     expect(page.rows[0]!.fields).not.toHaveProperty("workspaceId");
     expect(page.hasMore).toBe(true);
+    expect(state.statusCalls).toEqual([[first!.sessionId, ...others.slice(0, 4).map(row => row.sessionId)]]);
     await adapter.tasks({ ...filters, cursor: page.nextCursor });
     expect(assistantStore.listSessions).toHaveBeenLastCalledWith(owner, {
       ...filters, limit: 6, workspaceId: null,
       after: { updatedAt: "2026-11-25T01:00:00.000123Z", id: others[3]!.sessionId },
     });
     expect(() => adapter.tasks({ cursor: "invalid" })).toThrow(expect.objectContaining({ status: 400 }));
+  });
+
+  it("keeps an empty directory local while applying the list's own filters and limits", async () => {
+    state.sessions = [];
+    const adapter = createAgentSessionReadAdapter(owner, viewer);
+    await expect(adapter.tasks({ origins: ["scheduled"], workspaceId: "none", limit: 100 }))
+      .resolves.toEqual({ rows: [], hasMore: false });
+    expect(assistantStore.listSessions).toHaveBeenLastCalledWith(owner, {
+      origins: ["scheduled"], workspaceId: null, after: undefined, limit: 51,
+    });
+    await expect(adapter.list({ agentKind: "regular", limit: 100 })).resolves.toEqual([]);
+    expect(assistantStore.listSessions).toHaveBeenLastCalledWith(owner, {
+      agentKinds: ["regular"], origins: ["user"], hasRun: true, limit: 50,
+    });
+    expect(state.statusCalls).toEqual([]);
+  });
+
+  it("finishes the record's owner lookup before requesting status or favorites", async () => {
+    const id = state.sessions[0]!.sessionId;
+    vi.mocked(assistantStore.session).mockRejectedValueOnce(new HttpError(404, "Conversation not found", "NOT_FOUND"));
+    const adapter = createAgentSessionReadAdapter(owner, viewer);
+    await expect(adapter.record(id)).rejects.toMatchObject({
+      status: 404, code: "NOT_FOUND", message: "Conversation not found",
+    });
+    expect(assistantStore.session).toHaveBeenLastCalledWith(id, owner);
+    expect({ statuses: state.statusCalls, favorites: vi.mocked(isFavoriteTarget).mock.calls }).toEqual({
+      statuses: [], favorites: [],
+    });
+    await expect(adapter.record(id)).resolves.toMatchObject({ primaryKey: id, fields: { running: true, favorite: true } });
+    expect(state.statusCalls).toEqual([[id]]);
   });
 
   it("filters recent visits to currently visible applications and exposes context, formatted time, and openPath", async () => {

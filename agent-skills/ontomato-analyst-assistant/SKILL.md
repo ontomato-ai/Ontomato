@@ -47,7 +47,7 @@ described under "Questions from the retriever".
    `node /skills/ontology-query/scripts/ontomato.mjs run-metric <id> --revision <revision> --question "<question>"`, with `--binding <preset id>` to use
    its preset unchanged or `--params @values.json` with every value when you change one. It writes
    `outputs/metrics/<id>.dataset.json` and prints `{path,title,rowCount,columns,truncation}`. Only when
-   the run succeeds and answers the question as asked, read the values from that file, cancel the
+   the run succeeds and answers the question as asked, parse that file as JSON and read its `rows`, then cancel the
    retriever (native `agent`, `op: "cancel"`, its `taskId`) and answer. Otherwise leave the retriever
    running.
 3. Otherwise wait for the retriever with native `agent`, `op: "wait"`, its `taskId`. Tell the user in
@@ -55,9 +55,9 @@ described under "Questions from the retriever".
    for you: the retriever finished, it asks you something, or the user said something.
    - Finished: read its result with native `agent`, `op: "read"`, its `taskId`. The read returns the
      retriever's final reply and its delivered files, already mapped read-only beneath
-     `outputs/agents/<taskId>/`. The reply states the result, the scope it used and what to keep in
-     mind: answer from it, keep its scope as stated, and show the listed files. Open a file only when
-     the answer needs rows or calculations the reply does not give.
+     `outputs/agents/<taskId>/`. Keep the retriever's stated scope and limitations. For any number
+     you report, parse the relevant dataset file as JSON and use its `rows`. Do not copy numbers
+     from the retriever's reply or read a file with `head`, which can show the recipe without rows.
    - A question: handle it as described under "Questions from the retriever", then wait again.
    - The user said something: take it into account, then wait again unless it changes the question.
    A status notice for the same event can also arrive as a message; it says the same thing, so read
@@ -90,7 +90,7 @@ breakdown, or the row count and completeness of a list. Name the population a fi
 dataset's own terms: a breakdown that counts only the people who have a record (for example, staff with
 a current professional title) is not a count of the whole population the question named (all active
 staff), so do not present its total as the whole. Then the scope in business terms and the limits that
-matter. Judge the data by the retriever's reply, assumptions and self-check: null, zero, partial and
+matter. Use the retriever's assumptions and self-check for the scope: null, zero, partial and
 truncated results keep their meaning, and a condition the user stated that could not be applied is said
 first rather than silently dropped.
 

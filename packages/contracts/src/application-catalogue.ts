@@ -50,11 +50,26 @@ export const applicationEntriesUpdateSchema = registerApplicationPanelUsesReques
 });
 
 const sourcePath = z.string().regex(/^\/(?!\/)/);
+const sourceEntryBase = registerApplicationPanelUsesRequestSchema.shape.entry.extend({
+  path: sourcePath,
+});
+const sourceEntry = sourceEntryBase.passthrough().superRefine((entry, ctx) => {
+  for (const key of Object.keys(entry)) {
+    if (key === "path" || key === "renderer") continue;
+    if (key === "home") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["home"],
+        message: "entry.home is derived by the platform from admitted entries and must not be written in application.json",
+      });
+    } else {
+      ctx.addIssue({ code: z.ZodIssueCode.unrecognized_keys, keys: [key] });
+    }
+  }
+}) as unknown as typeof sourceEntryBase;
+
 export const applicationSourceManifestSchema = registerApplicationPanelUsesRequestSchema.extend({
   declaration: applicationMetadataSchema,
-  entry: registerApplicationPanelUsesRequestSchema.shape.entry.extend({
-    path: sourcePath,
-    home: sourcePath.optional(),
-  }),
+  entry: sourceEntry,
 });
 export type ApplicationSourceManifest = z.infer<typeof applicationSourceManifestSchema>;

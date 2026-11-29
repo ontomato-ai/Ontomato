@@ -155,7 +155,7 @@ final class WorkbenchPanelReads {
             return () -> readQuery(subject, item, placements, query, queryAccess, language, scoped);
         long timeout = item.timeoutMs() == null ? DEFAULT_TIMEOUT_MS : item.timeoutMs();
         long deadline = start + MILLISECONDS.toNanos(timeout);
-        if (handler instanceof WorkbenchPanelRead.Query || handler instanceof WorkbenchProductGraphRead
+        if (handler instanceof WorkbenchPanelRead.Query || handler instanceof PreparedMetadataRead
                 || handler instanceof WorkbenchPanelRead metadata && (metadata.requiresLiveData()
                     || scoped && metadata.handler() instanceof WorkbenchPanelRead.CallerScopedHandler))
             return planCapturedMetadata(subject, item, placements, handler, livePermission, queryAccess, locale, language, deadline,
@@ -200,12 +200,9 @@ final class WorkbenchPanelReads {
                 }).exceptionally(failure -> itemFailure(failure, true));
                 return result::join;
             }
-            if (handler instanceof WorkbenchProductGraphRead graph) {
-                var references = WorkbenchProductGraphRead.References.parse(item.call().parameters());
-                // Query admission may fail independently of the other graph facts. Capture it on this thread.
-                if (!references.metrics().isEmpty()) queryAccess.run();
-                var result = executor.submitProductGraph(deadline, () -> invokeMetadata(locale, admission,
-                        () -> graph.read(subject, references, queryAccess::get, deadline)))
+            if (handler instanceof PreparedMetadataRead prepared) {
+                var work = prepared.prepare(subject, item.call().parameters(), deadline, () -> capture(queryAccess));
+                var result = executor.enqueue(deadline, () -> invokeMetadata(locale, admission, work))
                     .exceptionally(failure -> itemFailure(failure, false));
                 return result::join;
             }
@@ -281,7 +278,10 @@ final class WorkbenchPanelReads {
         if (result == ADMITTED) return new ItemResult(Status.READY, null, null, null, admission.visibility());
         if (result instanceof WorkbenchPanelRead.AppendBatch append)
             return new ItemResult(Status.READY, null, null, null, admission.visibility(), null,
-                append.items(), append.next(), append.position(), append.gap(), append.readAfterMs());
+                append.items(), append.next(), append.position(), append.gap(), append.readAfterMs(), null, null);
+        if (result instanceof WorkbenchPanelRead.ValueResult value)
+            return new ItemResult(Status.READY, null, null, value.payload(), admission.visibility(), null,
+                null, null, null, null, null, value.rereadAfterMs(), value.sourceObjectTypes());
         Object payload = result;
         Object rowOperations = null;
         if (result instanceof WorkbenchPanelRead.RowOperationsResult rowResult) {
@@ -334,7 +334,7 @@ final class WorkbenchPanelReads {
     private static boolean rejectsCallerScope(WorkbenchReadRegistration handler) {
         return switch (handler) {
             case WorkbenchPanelRead.Query query -> !query.acceptsCallerScope();
-            case WorkbenchProductGraphRead graph -> !graph.acceptsCallerScope();
+            case PreparedMetadataRead prepared -> !prepared.acceptsCallerScope();
             case WorkbenchPanelRead read -> read.requiresLiveData() && !(read.handler() instanceof WorkbenchPanelRead.CallerScopedHandler);
         };
     }

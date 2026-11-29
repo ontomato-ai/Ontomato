@@ -18,7 +18,7 @@ import { PanelReadBatchCache } from "./member-path";
 import { planRowOperations } from "./operation-availability";
 import { boundProjectionOperations } from "./operation-bindings";
 import {
-  defaultRegisteredJavaCall, javaAppendContinuousRead, javaAppendItem, javaReadItem, readyPayload, RegisteredDataReadFailure, registeredDataReadKey,
+  defaultOwnerReadPlan, javaAppendContinuousRead, javaAppendItem, javaReadItem, readyPayload, RegisteredDataReadFailure, registeredDataReadKey,
   type PanelReadSelection, type RegisteredDataReadContext, type RegisteredDataReadPlan, type RegisteredDataReadRegistration,
 } from "./registered-data-read";
 import { registeredDataReads } from "./registered-data-reads";
@@ -82,10 +82,7 @@ function planOwnerDataRead(
     requireFormFieldNames(context.params.values, "values");
   }
   if (registration) return registration.plan(context);
-  return {
-    reads: [{ call: defaultRegisteredJavaCall(context) }],
-    present: results => readyPayload(results[0]).payload,
-  };
+  return defaultOwnerReadPlan(context);
 }
 
 /** Build the execution plan only after the entry owner has authenticated this request and returned its facts. */

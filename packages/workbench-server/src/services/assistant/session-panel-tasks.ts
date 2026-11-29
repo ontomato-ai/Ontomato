@@ -4,7 +4,7 @@ import {
   agentSessionTaskSnapshotSchema,
   type AgentSessionTaskSnapshot,
 } from "@ontomato/contracts/agent-session-task-snapshot";
-import { agentTasksFrameSchema, type AgentTasksSnapshot } from "@ontomato/contracts/agent-tasks";
+import { agentTaskErrorSchema, agentTasksFrameSchema, type AgentTasksSnapshot } from "@ontomato/contracts/agent-tasks";
 import { readSseFrames, RuntimeClient } from "../../infrastructure/agent-runtime/client";
 import { HttpError } from "../../utils/errors";
 import {
@@ -54,7 +54,11 @@ export async function admitAgentSessionTaskSnapshot(context: RegisteredDataReadC
   await assistantStore.session(selectedSession(context), context.owner);
 }
 
-const taskStreamFrameSchema = z.union([z.object({ type: z.literal("ready") }).strict(), agentTasksFrameSchema]);
+const taskStreamFrameSchema = z.union([
+  z.object({ type: z.literal("ready") }).strict(),
+  z.object({ type: z.literal("error"), error: agentTaskErrorSchema }).strict(),
+  agentTasksFrameSchema,
+]);
 
 export async function streamAssistantSessionTasks(
   sessionId: string,
@@ -72,6 +76,8 @@ export async function streamAssistantSessionTasks(
   open?.();
   await readSseFrames(upstream, value => taskStreamFrameSchema.parse(value), async frame => {
     if (frame.type === "ready" || signal.aborted) return;
+    if (frame.type === "error")
+      throw new HttpError(500, frame.error.message ?? "Agent session task read failed", frame.error.code);
     const { snapshot } = await assistantService.tasks(sessionId, owner, frame);
     if (!signal.aborted) onSnapshot(snapshot);
   }, signal);

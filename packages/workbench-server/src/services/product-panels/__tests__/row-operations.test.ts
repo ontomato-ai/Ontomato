@@ -508,11 +508,10 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
     const memberReads: unknown[][] = [];
     mocks.javaRead.mockImplementation(async (_viewer: unknown, reads: readonly unknown[]) => {
       memberReads.push([...reads]);
-      const rowRefusals = Object.fromEntries(rows.map(row => [row.primaryKey, {
-        remove: null, generateApiKey: null, regenerateApiKey: null, revokeApiKey: null,
-      }]));
-      return { viewer: owner, results: [{ status: "ready", payload: {
-        query: { rows, total: size }, rowRefusals,
+      const operations = [GENERATE_USER_API_KEY, REGENERATE_USER_API_KEY, REMOVE_USER, REVOKE_USER_API_KEY];
+      return { viewer: owner, results: [{ status: "ready", payload: { rows, total: size }, rowOperations: {
+        [USER]: Object.fromEntries(rows.map(row => [row.primaryKey,
+          Object.fromEntries(operations.map(operation => [operation, { available: true }]))])),
       } }] };
     });
 
@@ -524,13 +523,16 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
     expect(res).toMatchObject({ status: "ready", value: { rows, total: size } });
     expect(mocks.backendGet).not.toHaveBeenCalled();
     expect(mocks.backendPost).not.toHaveBeenCalled();
-    // The list owner carries all four operations' per-row facts in the same admitted Java batch, independent of page size.
+    // The owner answers all four operations' row conclusions in the same admitted Java batch, independent of page size.
     expect(mocks.javaRead).toHaveBeenCalledTimes(1);
     expect(memberReads).toHaveLength(1);
     expect(memberReads[0]).toHaveLength(1);
     expect(memberReads[0]![0]).toMatchObject({
       source: { kind: "registered", applicationId: "A", useId: "tasks" },
-      call: { type: USER, name: "query", parameters: { inspectApiKeyRows: true } },
+      call: {
+        type: USER, name: "query", parameters: {},
+        rowOperations: [GENERATE_USER_API_KEY, REGENERATE_USER_API_KEY, REMOVE_USER, REVOKE_USER_API_KEY],
+      },
     });
   });
 

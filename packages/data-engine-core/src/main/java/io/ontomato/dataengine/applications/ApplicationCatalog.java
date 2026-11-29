@@ -6,6 +6,7 @@ import com.alibaba.fastjson2.JSONWriter;
 import com.alibaba.fastjson2.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.ontomato.dataengine.core.bean.User;
+import io.ontomato.dataengine.service.agent.AgentHttpException;
 import io.ontomato.dataengine.service.BuiltinProductIds;
 import java.nio.charset.StandardCharsets;
 import java.text.Collator;
@@ -604,6 +605,15 @@ public class ApplicationCatalog {
         return catalogueDetail(id, catalogueSubject(subject), locale, CatalogueView.PANEL_RECORD);
     }
 
+    JSONObject builderProjectRecord(String id, SubjectContext subject, Locale locale) {
+        return catalogueDetail(id, catalogueSubject(subject), locale, CatalogueView.BUILDER_RECORD);
+    }
+
+    JSONObject builderProjectRecord(String id, User user, Locale locale, boolean snapshot) {
+        return catalogueDetail(id, new ApplicationSubject(user), locale,
+            snapshot ? CatalogueView.BUILDER_HTTP_RECORD : CatalogueView.BUILDER_HTTP_METADATA);
+    }
+
     JSONObject catalogueDeleteAvailability(String id, SubjectContext subject, Locale locale) {
         return catalogueDetail(id, catalogueSubject(subject), locale, CatalogueView.DELETE_AVAILABILITY);
     }
@@ -629,7 +639,8 @@ public class ApplicationCatalog {
         return catalogueDetail(id, catalogueSubject(subject), locale, CatalogueView.REFERENCE_GRAPH);
     }
 
-    private enum CatalogueView { RECORD, PANEL_RECORD, DELETE_AVAILABILITY, ENTRIES, ENTRY_ROWS, USED_PANELS, REFERENCE_GRAPH, BUILDER_METADATA }
+    private enum CatalogueView { RECORD, PANEL_RECORD, DELETE_AVAILABILITY, ENTRIES, ENTRY_ROWS, USED_PANELS, REFERENCE_GRAPH,
+        BUILDER_METADATA, BUILDER_RECORD, BUILDER_HTTP_METADATA, BUILDER_HTTP_RECORD }
 
     private JSONObject catalogueDetail(String id, ApplicationSubject subject, Locale locale, CatalogueView view) {
         boolean entriesOnly = view == CatalogueView.ENTRIES || view == CatalogueView.ENTRY_ROWS;
@@ -641,10 +652,19 @@ public class ApplicationCatalog {
         if (!canViewCatalogue(app, subject, pageKeys, maintain))
             throw catalogueNotFound(locale, view);
         if (view == CatalogueView.DELETE_AVAILABILITY) return JSONObject.of("canMaintain", maintain);
-        if (view == CatalogueView.BUILDER_METADATA) {
-            if (!canEditEntries(app, maintain))
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Application cannot be edited in App Builder");
+        if (view == CatalogueView.BUILDER_METADATA || view == CatalogueView.BUILDER_HTTP_METADATA) {
+            if (!canEditEntries(app, maintain)) {
+                var message = "Application cannot be edited in App Builder";
+                if (view == CatalogueView.BUILDER_HTTP_METADATA)
+                    throw new AgentHttpException(403, "FORBIDDEN", message);
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, message);
+            }
             return builderMetadata(app);
+        }
+        if (view == CatalogueView.BUILDER_RECORD || view == CatalogueView.BUILDER_HTTP_RECORD) {
+            if (!maintain) throw new AgentHttpException(403, "PRODUCT_FORBIDDEN", "Application edit permission required");
+            if (!canEditEntries(app, maintain))
+                throw new AgentHttpException(403, "FORBIDDEN", "Application has no editable source");
         }
         var uses = catalogueEntries(app, subject, maintain, pageKeys);
         if (view == CatalogueView.USED_PANELS || view == CatalogueView.REFERENCE_GRAPH) {
@@ -702,7 +722,8 @@ public class ApplicationCatalog {
 
     private static RuntimeException catalogueNotFound(Locale locale, CatalogueView view) {
         var message = ApplicationCatalogueForm.notFoundMessage(locale);
-        if (view == CatalogueView.RECORD) return new ResponseStatusException(HttpStatus.NOT_FOUND, message);
+        if (view == CatalogueView.RECORD || view == CatalogueView.BUILDER_HTTP_RECORD || view == CatalogueView.BUILDER_HTTP_METADATA)
+            return new ResponseStatusException(HttpStatus.NOT_FOUND, message);
         // Delete descriptions need to distinguish the catalogue's masked 404 from other owner failures.
         return new OwnerRefusal(view == CatalogueView.DELETE_AVAILABILITY ? "APPLICATION_NOT_FOUND" : null, message);
     }

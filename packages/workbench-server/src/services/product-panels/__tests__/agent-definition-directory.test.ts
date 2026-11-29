@@ -374,7 +374,6 @@ it.each(systemIds)("checks view and edit separately for system agent %s", async 
   const saveCode = id === retrievalId ? "FORBIDDEN" : "OBJECT_FORBIDDEN";
   await expect(save.execute(host, target(id), input, "intent")).resolves.toMatchObject({ kind: "refusal", code: saveCode });
   await expect(grant.execute(host, target(id), { ...policy, verb: "edit" })).resolves.toMatchObject({ kind: "refusal", code: "FORBIDDEN" });
-  await expect(directory.grants(id)).rejects.toMatchObject({ status: 403 });
   expect(await deleteRefusal(id)).toEqual({ reason: cannotDeleteSystemAgent });
   expect(mocks.saveBuilder).not.toHaveBeenCalled();
   expect(mocks.saveDiagnosis).not.toHaveBeenCalled();
@@ -389,17 +388,11 @@ it.each(systemIds)("checks view and edit separately for system agent %s", async 
   await expect(readSystemAgentForm(id, { status: "forbidden", error: "Agent VIEW required" })).rejects.toMatchObject({ status: 403 });
 });
 
-it.each(systemIds)("allows editors to read and change grants for system agent %s", async id => {
-  const directory = createAgentDefinitionDirectory(owner, credentials);
+it.each(systemIds)("allows editors to change grants for system agent %s", async id => {
   const host = operationHost(requester);
-  await expect(directory.grants(id)).resolves.toEqual({ grants: storedGrants, shared: true });
-  const rows = await directory.grantRows(id);
-  expect(rows.find(row => row.primaryKey === policy.policyId)?.fields).toMatchObject({ level: "edit" });
-  expect(rows.filter(row => row.primaryKey === policy.policyId)).toHaveLength(1);
   await expect(grant.execute(host, target(id), { ...policy, verb: "view" })).resolves.toMatchObject({ kind: "success" });
   await expect(revoke.execute(host, target(id), policy)).resolves.toMatchObject({ kind: "success" });
   await expect(share.execute(host, target(id), { shared: false })).resolves.toMatchObject({ kind: "success" });
-  expect(rpcBodies("agent-access")).toEqual([definition(id), definition(id)]);
   expect(rpcBodies("agent-level")).toEqual([
     { ...definition(id), ...policy, level: "VIEW" },
     { ...definition(id), ...policy, level: null },

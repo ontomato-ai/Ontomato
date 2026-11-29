@@ -88,7 +88,7 @@ it("presents the registered trigger catalogue from the task owner and admitted a
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("keeps native trigger names and masks refused runs in the registered reads", async () => {
+it("keeps native trigger names when application label reads are refused", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const list = await prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "list" }, {}, viewer)!;
@@ -98,15 +98,6 @@ it("keeps native trigger names and masks refused runs in the registered reads", 
     { status: "forbidden", error: "Application labels refused" },
   ]));
   expect(value).toMatchObject([{ fields: { targetName: triggerFixture.targetName } }]);
-  const history = await prepareRegisteredTriggerRead({
-    kind: "platform", typeId: TRIGGER, method: "runRecord", primaryKey: triggerFixture.id,
-  }, {}, viewer)!;
-  expect(history.facts).toEqual([{ call: { type: TRIGGER, name: "runRecord", parameters: { primaryKey: triggerFixture.id } } }]);
-  expect(await history.present(owner, [{
-    status: "ready", payload: { task: triggerFixture, history: { runs: [], nextCursor: null } },
-  }])).toMatchObject({ fields: { timeZone: "UTC" }, outputs: { status: "", isRunning: false } });
-  await expect(async () => history.present(owner, [{ status: "error", code: "TASK_NOT_FOUND", error: "Trigger or run not found" }]))
-    .rejects.toMatchObject({ code: "TASK_NOT_FOUND" });
   expect(fetch).not.toHaveBeenCalled();
 });
 

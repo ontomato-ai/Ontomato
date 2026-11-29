@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -145,6 +146,26 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
                     "label", presentation.domainLabel(), "fields", fields));
         }
         return rows;
+    }
+
+    public static List<Map<String, Object>> agentGrantRows(AgentAccess access, Function<String, String> label) {
+        var use = label.apply("application.grantUse");
+        var verb = label.apply("application.grantVerb");
+        var grants = access.grants().stream()
+                .map(grant -> new ObjectGrantView(grant.policyId(), grant.name(), grant.level())).toList();
+        return grantRows(access.shared(), grants, new GrantRowPresentation("platform:AgentDefinition",
+                ObjectGrantView::policyId, ObjectGrantView::name,
+                Map.of(Verb.VIEW, agentGrantRowLevel(Verb.VIEW, label.apply("grantView"), "info"),
+                        Verb.USE, agentGrantRowLevel(Verb.USE, use, "default"),
+                        Verb.EDIT, agentGrantRowLevel(Verb.EDIT, label.apply("application.grantEdit"), "warning")),
+                Map.of("levelLabel", verb, "verbLabel", verb),
+                label.apply("application.grantDomain"), Map.of("level", "use", "levelLabel", use)));
+    }
+
+    private static GrantRowLevel agentGrantRowLevel(Verb verb, String label, String tone) {
+        var key = verb.name().toLowerCase(Locale.ROOT);
+        return new GrantRowLevel(Map.of("level", key, "levelLabel", label, "verb", key, "verbLabel", label),
+                Map.of("levelLabel", tone));
     }
 
     public static List<Map<String, Object>> productGrantRows(ObjectAccessPolicies access, String className,

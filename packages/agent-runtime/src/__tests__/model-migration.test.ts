@@ -101,3 +101,10 @@ it("imports a domain's old embedding settings once, as a connection of its own",
   importLegacyEmbedding(settings, { baseUrl: "https://gateway/v1", apiKey: "key", modelName: "embed", dimensions: 1024 });
   expect(settings.embeddingModel).toBe("embed");
 });
+
+it("keeps a legacy embedding import's sendDimensions preference", () => {
+  const settings = emptyModelSettings();
+  importLegacyEmbedding(settings, { baseUrl: "https://gateway/v1", apiKey: "key", modelName: "embed",
+    dimensions: 1024, sendDimensions: false });
+  expect(settings.models.embed).toMatchObject({ type: "embedding", dimensions: 1024, sendDimensions: false });
+});

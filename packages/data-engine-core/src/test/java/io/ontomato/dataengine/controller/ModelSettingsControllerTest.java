@@ -1,5 +1,6 @@
 package io.ontomato.dataengine.controller;
 
+import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess;
 import io.ontomato.dataengine.service.sys.bean.UserDetail;
 
@@ -97,6 +98,48 @@ class ModelSettingsControllerTest {
         () -> controller.modelUsagePanelForm(panel).handler().read(subject,
             Map.of("primaryKey", "domain", "values", Map.of("taskModels", Map.of("retrieval", false)))));
     assertEquals("PANEL_READ_OWNER_RESPONSE_INVALID", invalid.code());
+  }
+
+  @Test void modelLibraryReadsReturnRecordsFromRuntimeFacts() throws Exception {
+    when(runtime.json("verified-domain", "model-settings", "/v1/models/settings", "GET", null, null))
+        .thenReturn(JSONObject.parseObject("""
+            {
+              "connections":{"api":{"provider":"openai","apiKey":"******1234"}},
+              "models":{"chat":{"connection":"api","model":"upstream","type":"chat"}},
+              "descriptions":{},"defaultModel":"chat","embeddingModel":null,
+              "providers":{"openai":{"requiresApiBase":true,"supportsEmbeddings":false}},
+              "defaultContextWindow":3072
+            }
+            """));
+    var panel = new ModelLibraryPanelReads((language, key) -> key);
+    var target = Map.<String, Object>of("primaryKey", "api");
+    var record = (Map<?, ?>) controller.modelConnectionPanelRecord(panel).handler().read(subject, target);
+    assertEquals(false, ((Map<?, ?>) record.get("outputs")).get("supportsEmbeddings"));
+    assertEquals("incomplete", ((Map<?, ?>) record.get("fields")).get("status"));
+    assertEquals(List.of(record), controller.modelConnectionPanelList(panel).handler().read(subject, Map.of()));
+    var model = controller.modelEntryPanelRecord(panel).handler().read(subject, Map.of("primaryKey", "chat"));
+    assertTrue(model.toString().contains("text=3K"));
+    assertEquals("chat", ((Map<?, ?>) ((List<?>) controller.modelConnectionPanelModels(panel)
+        .handler().read(subject, target)).getFirst()).get("primaryKey"));
+    verify(management, times(4)).require(subject, "settings.models.read");
+    assertFalse(record.toString().contains("******1234"));
+  }
+
+  @Test void modelOptionReadsReturnTheDomainDefaultAndResolveRequestedChoicesInOrder() throws Exception {
+    when(runtime.json("verified-domain", "model-options", "/v1/models/options", "GET", null, null))
+        .thenReturn(JSONObject.parseObject("""
+            {"models":[{"name":"embed","type":"embedding"},{"name":"chat","type":"chat"}],"defaultModel":"chat"}
+            """));
+    var panel = new ModelOptionPanelReads((language, key) -> key);
+    var items = ((JSONObject) controller.modelOptionPanelOptions(panel).handler().read(subject, Map.of())).getJSONArray("options");
+    assertEquals(List.of("@default", "chat"), items.stream().map(item -> ((JSONObject) item).getString("primaryKey")).toList());
+    assertNull(items.getJSONObject(0).get("value"));
+    var selected = (JSONObject) controller.modelOptionPanelResolve(panel).handler().read(subject,
+        Map.of("values", java.util.Arrays.asList("gone", " chat ", null, "chat")));
+    var options = selected.getJSONArray("options");
+    assertEquals(List.of("gone", "chat", "@default", "chat"),
+        options.stream().map(item -> ((JSONObject) item).getString("primaryKey")).toList());
+    assertTrue(options.getJSONObject(0).containsKey("unavailable"));
   }
 
   @Test void agentDefinitionFormsUseTheCurrentCreateViewEditAndExecutionIdentityFacts() {
@@ -410,10 +453,18 @@ class ModelSettingsControllerTest {
     verifyNoInteractions(agents, access, management, runtime);
   }
 
-  @Test void panelAgentGrantRowsKeepTheOwnerEditGateAndTheRetrieverViewPrerequisite() {
+  @Test void panelAgentGrantsAndRowsKeepTheOwnerEditGateAndTheRetrieverViewPrerequisite() {
     var store = mock(AuthorizationStore.class);
     var policies = new AuthorizationPolicies(store, null, authorization, null, null, null, null, null);
-    var read = controller.agentDefinitionPanelGrantRows(policies);
+    var read = controller.agentDefinitionPanelGrants(policies);
+    var messages = mock(LangService.class);
+    when(messages.get(anyString(), anyString())).thenAnswer(call -> Map.of(
+        "panels.productCatalog.grantView", "View",
+        "panels.productCatalog.application.grantUse", "Use",
+        "panels.productCatalog.application.grantEdit", "Maintain",
+        "panels.productCatalog.application.grantVerb", "Permission",
+        "panels.productCatalog.application.grantDomain", "Domain members").get(call.getArgument(1)));
+    var rows = controller.agentDefinitionPanelGrantRows(policies, messages);
     var id = "11111111-1111-4111-8111-111111111111";
     var facts = new OwnerFacts("stored-author", DefinitionState.PUBLISHED);
     var target = new ObjectTarget("verified-domain", Kind.AGENT, id);
@@ -423,16 +474,35 @@ class ModelSettingsControllerTest {
     when(authorization.decide(subject, edit)).thenReturn(new Decision(false, "OBJECT_FORBIDDEN", "Edit required"));
     assertEquals(403, assertThrows(ResponseStatusException.class,
         () -> read.handler().read(subject, params)).getStatusCode().value());
-    verifyNoInteractions(store);
+    assertEquals(403, assertThrows(ResponseStatusException.class,
+        () -> rows.handler().read(subject, params)).getStatusCode().value());
+    verifyNoInteractions(store, messages);
 
     when(authorization.decide(subject, edit)).thenReturn(new Decision(true, null, null));
     when(store.domainPolicy("verified-domain")).thenReturn(new PolicyRef("member", "default", PolicyKind.OBJECT));
     var editor = new AgentPolicyGrant("team", "Team", Verb.EDIT);
+    var viewer = new AgentPolicyGrant("viewers", "Viewers", Verb.VIEW);
+    var operator = new AgentPolicyGrant("operators", "Operators", Verb.USE);
     when(store.objectGrants(target, Verb.USE, Set.of("default")))
         .thenReturn(List.of(new ObjectGrant("default", target, Verb.USE, null)));
     when(store.agentPolicyGrants(target)).thenReturn(List.of(
-        new AgentPolicyGrant("default", "Members", Verb.USE), editor));
-    assertEquals(new AuthorizationPolicies.AgentAccess(true, List.of(editor)), read.handler().read(subject, params));
+        new AgentPolicyGrant("default", "Members", Verb.USE), editor, viewer, operator));
+    assertEquals(new AuthorizationPolicies.AgentAccess(true, List.of(editor, viewer, operator)), read.handler().read(subject, params));
+    var className = "platform:AgentDefinition";
+    var fieldLabels = Map.of("levelLabel", "Permission", "verbLabel", "Permission");
+    assertEquals(List.of(
+        Map.of("primaryKey", "team", "className", className, "label", "Team", "fieldLabels", fieldLabels,
+            "fields", Map.of("policyId", "team", "level", "edit", "levelLabel", "Maintain", "verb", "edit", "verbLabel", "Maintain", "revocable", true),
+            "tones", Map.of("levelLabel", "warning")),
+        Map.of("primaryKey", "viewers", "className", className, "label", "Viewers", "fieldLabels", fieldLabels,
+            "fields", Map.of("policyId", "viewers", "level", "view", "levelLabel", "View", "verb", "view", "verbLabel", "View", "revocable", true),
+            "tones", Map.of("levelLabel", "info")),
+        Map.of("primaryKey", "operators", "className", className, "label", "Operators", "fieldLabels", fieldLabels,
+            "fields", Map.of("policyId", "operators", "level", "use", "levelLabel", "Use", "verb", "use", "verbLabel", "Use", "revocable", true),
+            "tones", Map.of("levelLabel", "default")),
+        Map.of("primaryKey", "domain", "className", className, "label", "Domain members",
+            "fields", Map.of("level", "use", "levelLabel", "Use", "revocable", false))
+    ), rows.handler().read(subject, params));
     verify(authorization, never()).decide(subject, new ObjectAccess(target, Verb.VIEW, facts));
 
     var retriever = new ObjectTarget("verified-domain", Kind.AGENT, OntologyAgentStore.RETRIEVER);
@@ -440,6 +510,7 @@ class ModelSettingsControllerTest {
     permit(Verb.VIEW, false);
     permit(Verb.EDIT, true);
     assertEquals(403, assertThrows(AgentHttpException.class, () -> read.handler().read(subject, retrieverParams)).status());
+    assertEquals(403, assertThrows(AgentHttpException.class, () -> rows.handler().read(subject, retrieverParams)).status());
     verify(store, never()).agentPolicyGrants(retriever);
 
     permit(Verb.VIEW, true);

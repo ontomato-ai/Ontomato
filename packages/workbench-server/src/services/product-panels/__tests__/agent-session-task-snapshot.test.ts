@@ -6,7 +6,6 @@ import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import { RuntimeClient } from "../../../infrastructure/agent-runtime/client";
 import { HttpError } from "../../../utils/errors";
-import { streamAssistantSessionTasks } from "../../assistant/session-panel-tasks";
 import { assistantStore } from "../../assistant/store";
 import type { RegisteredDataReadContext, RegisteredDataReadRegistration } from "../registered-data-read";
 
@@ -211,22 +210,42 @@ it("ends a continuous read when its upstream closes", async () => {
   }
 });
 
-it("opens the legacy subscription before delivering its existing snapshot fields and closes with the source", async () => {
-  const upstream = source();
-  const open = vi.fn();
-  const onSnapshot = vi.fn();
-  const subscription = streamAssistantSessionTasks(sessionId, owner, { signal: new AbortController().signal, open, onSnapshot });
-  upstream.send({ type: "ready" });
-  upstream.send({ ...raw, type: "tasks_snapshot", settled: false });
-  upstream.close();
+const missingTaskName = { code: "DELEGATED_TASK_NAME_MISSING", message: "Stored delegated task has no display name" };
 
-  await subscription;
-  expect(open).toHaveBeenCalledTimes(1);
-  expect(onSnapshot).toHaveBeenCalledTimes(1);
-  expect(onSnapshot).toHaveBeenCalledWith(expect.objectContaining({
-    tasks: expect.arrayContaining([delegated]),
-    pendingQuestions: raw.pendingQuestions,
-    notifications: raw.notifications,
-  }));
-  expect(open.mock.invocationCallOrder[0]).toBeLessThan(onSnapshot.mock.invocationCallOrder[0]!);
+it("reports a name failure to the registered read and refuses an initial continuous read without a value", async () => {
+  const failure = new HttpError(500, missingTaskName.message, missingTaskName.code);
+  vi.spyOn(RuntimeClient.prototype, "request").mockRejectedValue(failure);
+  vi.spyOn(RuntimeClient.prototype, "channelStream").mockRejectedValue(failure);
+  await expect(read()).rejects.toMatchObject({ status: 500, ...missingTaskName });
+
+  const sink = { append: vi.fn(), value: vi.fn(), end: vi.fn() };
+  await continuous.admit!(context);
+  const release = await continuous.open(context, undefined, sink);
+  try {
+    await vi.waitFor(() => expect(sink.end).toHaveBeenCalledWith({ status: "error", ...missingTaskName }));
+    expect(sink.value).not.toHaveBeenCalled();
+    expect(sink.append).not.toHaveBeenCalled();
+  } finally {
+    release();
+  }
+});
+
+it("ends a registered task observation with the named error after a ready snapshot", async () => {
+  const upstream = source();
+  const sink = { append: vi.fn(), value: vi.fn(), end: vi.fn() };
+  await continuous.admit!(context);
+  const release = await continuous.open(context, undefined, sink);
+  try {
+    upstream.send({ type: "ready" });
+    upstream.send({ ...raw, type: "tasks_snapshot", settled: false });
+    await vi.waitFor(() => expect(sink.value).toHaveBeenCalledOnce());
+    expect(sink.value).toHaveBeenCalledWith(expect.objectContaining({ status: "ready" }));
+
+    upstream.send({ type: "error", error: missingTaskName });
+    await vi.waitFor(() => expect(sink.end).toHaveBeenCalledWith({ status: "error", ...missingTaskName }));
+    expect(sink.value).toHaveBeenCalledOnce();
+    expect(sink.append).not.toHaveBeenCalled();
+  } finally {
+    release();
+  }
 });

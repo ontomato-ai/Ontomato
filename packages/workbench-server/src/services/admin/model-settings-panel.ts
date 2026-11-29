@@ -49,7 +49,6 @@ import {
   type PanelFormDescription,
   type PanelFormField,
   type PanelFormRequest,
-  type PanelRecord,
 } from "@ontomato/contracts/panel-projection";
 import {
   ADD_MODEL_ENTRY,
@@ -172,6 +171,7 @@ const modelFormValuesSchema = z.object({
   temperature: z.number().nullable().optional(),
   topP: z.number().nullable().optional(),
   dimensions: z.number().nullable().optional(),
+  sendDimensions: z.boolean().nullable().optional(),
   timeoutSeconds: z.number().nullable().optional(),
   maxRetries: z.number().nullable().optional(),
 }).strict();
@@ -571,6 +571,7 @@ function toModelFormValues(name: string, entry: ModelEntry): ModelFormValues {
     temperature: entry.temperature ?? null,
     topP: entry.topP ?? null,
     dimensions: entry.type === "embedding" ? entry.dimensions : null,
+    sendDimensions: entry.type === "embedding" ? entry.sendDimensions !== false : true,
     timeoutSeconds: entry.timeoutSeconds ?? null,
     maxRetries: entry.maxRetries ?? null,
   };
@@ -651,6 +652,7 @@ function parseModelEntryDraft(raw: Record<string, unknown>, connectionName: stri
       ...common,
       type: raw.type,
       dimensions: raw.dimensions === null ? undefined : raw.dimensions,
+      ...(defined(raw.sendDimensions) ? { sendDimensions: raw.sendDimensions } : {}),
     }
     : {
       ...common,
@@ -735,6 +737,8 @@ function parseModelDraft(
   };
 }
 
+const MODEL_CAPABILITY_ICONS = { vision: "◉", reasoning: "✦", toolUse: "⚒" } as const;
+
 function buildModelForm(
   connectionName: string,
   existingModelName: string | null,
@@ -761,6 +765,7 @@ function buildModelForm(
       temperature: null,
       topP: null,
       dimensions: null,
+      sendDimensions: true,
       timeoutSeconds: null,
       maxRetries: null,
     }
@@ -886,6 +891,16 @@ function buildModelForm(
         fullWidth: true,
         valueSchema: cachedZodToRuntimeJsonSchema(z.number().int().positive()),
         control: { kind: "number" as const, presentation: "stepper" as const, min: 1, precision: 0 },
+      }, {
+        path: "/sendDimensions",
+        label: t("panels.modelSettings.fields.sendDimensions"),
+        help: t("panels.modelSettings.fields.sendDimensionsHelp"),
+        section: "parameters",
+        required: false,
+        readOnly: false,
+        fullWidth: true,
+        valueSchema: cachedZodToRuntimeJsonSchema(z.boolean()),
+        control: { kind: "switch" as const },
       }]
       : [
         {
@@ -1068,84 +1083,10 @@ function buildModelForm(
   };
 }
 
-const MODEL_CAPABILITY_ICONS = { vision: "◉", reasoning: "✦", toolUse: "⚒" } as const;
-
-function modelSpecsSummary(entry: ModelEntry, description: ModelDescription | undefined, locale?: string): PanelRecord["fields"][string] {
-  const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
-  if (entry.type === "embedding")
-    return { kind: "json", value: { text: t("panels.modelSettings.specs.dimensions", { n: entry.dimensions }) } };
-  const window = entry.contextWindow ?? DEFAULT_CHAT_CONTEXT_WINDOW;
-  return { kind: "json", value: {
-    text: window % 1024 === 0 ? `${window / 1024}K` : window.toLocaleString(),
-    capabilities: description?.capabilities.map(value => ({
-      icon: MODEL_CAPABILITY_ICONS[value], label: t(`panels.modelSettings.capability.${value}`),
-    })) ?? [],
-  } };
-}
-
-function connectionState(connection: ModelConnection, modelCount: number): "ready" | "incomplete" | "draft" {
-  const hasKey = Boolean(connection.apiKey && connection.apiKey.trim() !== "");
-  if (!hasKey) return "draft";
-  const hasBase = !requiresApiBase(connection.provider) || Boolean(connection.apiBase && connection.apiBase.trim() !== "");
-  return hasBase && modelCount > 0 ? "ready" : "incomplete";
-}
-
-function connectionRecord(name: string, connection: ModelConnection, settings: ModelSettingsData, locale?: string): PanelRecord {
-  const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
-  const connectionModels = modelsForConnection(settings, name);
-  const count = connectionModels.length;
-  const providerText = providerLabel(connection.provider, locale);
-  const summary = `${providerText} · ${t("panels.modelSettings.modelCount", { count })}`;
-  const state = connectionState(connection, count);
-  const statusTone = state === "ready" ? "success" : state === "incomplete" ? "warning" : "default";
-  const existingModelIds = [...new Set(connectionModels.flatMap(([modelName, entry]) => [modelName, entry.model]))];
-  return {
-    primaryKey: name,
-    label: name,
-    subtitle: summary,
-    fields: {
-      provider: connection.provider,
-      providerLabel: providerText,
-      apiBase: connection.apiBase ?? "",
-      modelCount: String(count),
-      summary,
-      status: state,
-      statusLabel: t(`panels.modelSettings.connectionStates.${state}`),
-    },
-    fieldLabels: {
-      providerLabel: t("panels.modelSettings.fields.provider"),
-      apiBase: t("panels.modelSettings.fields.apiBase"),
-      modelCount: t("panels.modelSettings.fields.models"),
-      statusLabel: t("panels.modelSettings.fields.status"),
-    },
-    tones: {
-      statusLabel: statusTone,
-    },
-    outputs: {
-      provider: connection.provider,
-      supportsEmbeddings: supportsEmbeddings(connection.provider),
-      modelCount: count,
-      existingModelIds: JSON.stringify(existingModelIds),
-    },
-  };
-}
-
 type ModelSettingsReadParams = Pick<PanelFormRequest, "values"> & { primaryKey: string };
 
-function presentModelConnections(locale?: string) {
-  const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
+function presentModelConnectionForms(locale?: string) {
   return {
-    list(settings: ModelSettingsData): PanelRecord[] {
-      return Object.entries(settings.connections).map(([name, connection]) =>
-        connectionRecord(name, connection, settings, locale));
-    },
-
-    record(settings: ModelSettingsData, { primaryKey }: ModelSettingsReadParams): PanelRecord {
-      const connection = settings.connections[primaryKey];
-      if (!connection) throw new HttpError(404, `Connection '${primaryKey}' not found`, "NOT_FOUND");
-      return connectionRecord(primaryKey, connection, settings, locale);
-    },
-
     form(settings: ModelSettingsData, inputs: ModelSettingsReadParams): PanelFormDescription {
       const { primaryKey } = inputs;
       if (!settings.connections[primaryKey]) throw new HttpError(404, `Connection '${primaryKey}' not found`, "NOT_FOUND");
@@ -1154,65 +1095,6 @@ function presentModelConnections(locale?: string) {
 
     createForm(settings: ModelSettingsData, inputs: Pick<PanelFormRequest, "values">): PanelFormDescription {
       return buildConnectionForm(true, null, settings, inputs, locale);
-    },
-
-    models(settings: ModelSettingsData, { primaryKey }: ModelSettingsReadParams): PanelRecord[] {
-      if (!settings.connections[primaryKey]) throw new HttpError(404, `Connection '${primaryKey}' not found`, "NOT_FOUND");
-      return modelsForConnection(settings, primaryKey).map(([modelName, entry]): PanelRecord => {
-        const defaultTag = modelName === settings.defaultModel
-          ? t("panels.modelSettings.tags.defaultChat")
-          : modelName === settings.embeddingModel
-            ? t("panels.modelSettings.tags.defaultEmbedding")
-            : "";
-        return {
-          primaryKey: modelName,
-          className: MODEL_ENTRY,
-          label: modelName,
-          subtitle: entry.model,
-          fields: {
-            nameParts: [modelName, entry.model, defaultTag],
-            upstreamModel: entry.model,
-            type: entry.type,
-            typeLabel: t(`panels.modelSettings.types.${entry.type}`),
-            specs: modelSpecsSummary(entry, settings.descriptions?.[modelName], locale),
-            defaultTag,
-          },
-          fieldLabels: {
-            nameParts: t("panels.modelSettings.fields.modelName"),
-            upstreamModel: t("panels.modelSettings.fields.upstreamModel"),
-            typeLabel: t("panels.modelSettings.fields.modelType"),
-            specs: t("panels.modelSettings.fields.specs"),
-            defaultTag: t("panels.modelSettings.fields.defaultRole"),
-          },
-        };
-      });
-    },
-  };
-}
-
-function presentModelEntries(locale?: string) {
-  const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
-  return {
-    record(settings: ModelSettingsData, { primaryKey }: ModelSettingsReadParams): PanelRecord {
-      const entry = settings.models[primaryKey];
-      if (!entry) throw new HttpError(404, `Model '${primaryKey}' not found`, "NOT_FOUND");
-      return {
-        primaryKey,
-        label: primaryKey,
-        subtitle: entry.model,
-        fields: {
-          connection: entry.connection,
-          upstreamModel: entry.model,
-          typeLabel: t(`panels.modelSettings.types.${entry.type}`),
-          specs: modelSpecsSummary(entry, settings.descriptions?.[primaryKey], locale),
-        },
-        fieldLabels: {
-          connection: t("panels.modelSettings.fields.connectionName"),
-          upstreamModel: t("panels.modelSettings.fields.upstreamModel"),
-          typeLabel: t("panels.modelSettings.fields.modelType"),
-          specs: t("panels.modelSettings.fields.specs"),
-        },
-      };
     },
   };
 }
@@ -1228,8 +1110,7 @@ function prepareModelSettingsRead(
   locale?: string,
 ) {
   type Presenter = (settings: ModelSettingsData, inputs: ModelSettingsReadParams) => unknown;
-  const presenters: Record<string, Presenter> | undefined = typeId === MODEL_CONNECTION ? presentModelConnections(locale)
-    : typeId === MODEL_ENTRY ? presentModelEntries(locale) : undefined;
+  const presenters: Record<string, Presenter> | undefined = typeId === MODEL_CONNECTION ? presentModelConnectionForms(locale) : undefined;
   if (!presenters || !Object.hasOwn(presenters, method)) return;
   const render = presenters[method];
   const form = method === "form" || method === "createForm";
@@ -1986,9 +1867,7 @@ function prepareModelFormFacts(context: RegisteredDataReadContext, creating: boo
 export const modelSettingsDataReadRegistrations: RegisteredDataReadRegistration[] = [
   ownerFactsRegistration(MODEL_CONNECTION, "createModelForm", context => prepareModelFormFacts(context, true)),
   ownerFactsRegistration(MODEL_ENTRY, "form", context => prepareModelFormFacts(context, false)),
-  ...(["list", "record", "form", "createForm", "models"] as const).map(method =>
+  ...(["form", "createForm"] as const).map(method =>
     ownerReadRegistration(MODEL_CONNECTION, method, prepareRegisteredModelSettingsRead)),
-  ...(["record"] as const).map(method =>
-    ownerReadRegistration(MODEL_ENTRY, method, prepareRegisteredModelSettingsRead)),
   defaultReadRegistration(MODEL_USAGE, "form", undefined, context => { modelSettingsFormInputs(context.params); }),
 ];

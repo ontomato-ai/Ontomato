@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h } from "vue";
+import { defineComponent, h, ref } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
+import { agentSessionHistoryValueSchema } from "@ontomato/contracts/agent-session-read-values";
 import { appsSdkComponentCatalogEntrySchema } from "@ontomato/contracts/apps-sdk";
 import { expandPanelAuthoringMember } from "@ontomato/contracts/panel-authoring-expansion";
 import { panelAuthoringManifestSchema } from "@ontomato/contracts/panel-authoring";
@@ -156,7 +157,7 @@ function readBuilderChat(request: Sent) {
       message: { role: "assistant", content: [{ type: "text", text: "Built the orders list" }], stopReason: "stop", timestamp: 2 },
     },
   ];
-  return read.ready({
+  return read.ready(agentSessionHistoryValueSchema.parse({
     session: {
       id: SESSION_ID, agentId: AGENT_ID, applicationId: APP_ID, title: "Build orders list",
       createdAt: TIMESTAMP, updatedAt: TIMESTAMP,
@@ -169,8 +170,9 @@ function readBuilderChat(request: Sent) {
       run, cursor: { runId: run.id, streamId: "66666666-6666-4666-8666-666666666666", seq: 2 }, messages,
       pendingQuestions: [], pendingMessages: [], artifacts: [],
     },
+    replyPosition: null,
     page: { messageSeq: 2, olderCursor: null, nextCursor: null, throughCursor: "orders-cursor" },
-  });
+  }));
 }
 
 const appBuilderPanel = {
@@ -206,6 +208,8 @@ describe("builtin-product-app-builder three-column panel", () => {
     });
 
     const previewRequests: string[] = [];
+    const objectRefresh = ref<InstanceType<typeof PanelApplicationRoute>["$props"]["objectRefresh"]>(null);
+    let sessionRunning = false;
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [{ path: use.path, component: { template: "<div />" } }],
@@ -262,13 +266,14 @@ describe("builtin-product-app-builder three-column panel", () => {
           if (targetKey === "app-orders") {
             return Response.json({
               status: "ready",
+              sourceObjectTypes: [AGENT_SESSION],
               value: {
                 rows: [
                   {
                     className: AGENT_SESSION,
                     primaryKey: SESSION_ID,
                     label: "Build orders list",
-                    fields: { runningDot: "" },
+                    fields: { runningDot: sessionRunning ? "Session is running" : "" },
                   },
                 ],
                 hasMore: true,
@@ -276,7 +281,7 @@ describe("builtin-product-app-builder three-column panel", () => {
               },
             });
           }
-          return Response.json({ status: "ready", value: { rows: [], hasMore: false } });
+          return Response.json({ status: "ready", value: { rows: [], hasMore: false }, sourceObjectTypes: [AGENT_SESSION] });
         }
         if (member === "project") {
           return Response.json({
@@ -401,7 +406,7 @@ describe("builtin-product-app-builder three-column panel", () => {
     await router.push(panelAddress(use.path, {}, appBuilderPanel.manifest));
     const Host = defineComponent({
       setup() {
-        return () => h(PanelApplicationRoute, { applicationId: APP_ID });
+        return () => h(PanelApplicationRoute, { applicationId: APP_ID, objectRefresh: objectRefresh.value });
       },
     });
 
@@ -434,6 +439,17 @@ describe("builtin-product-app-builder three-column panel", () => {
       "active app auto-expanded and rendered nested session",
     );
     expect(mounted.element.querySelector(".ab-rail-sessions .sdk-object-list-load-more")).not.toBeNull();
+
+    const runningDot = () => mounted.element.querySelector('.ab-rail-sessions [title="Session is running"]');
+    const changedSession = { objectType: AGENT_SESSION, primaryKey: SESSION_ID };
+    expect(runningDot()).toBeNull();
+    sessionRunning = true;
+    objectRefresh.value = {
+      seq: 1,
+      target: changedSession,
+      affected: { objectTypes: [AGENT_SESSION], objects: [changedSession] },
+    };
+    await waitFor(() => runningDot() !== null, "session run change rereads the mounted project list");
 
     // Expanding a second app keeps the first expanded (multiple expand) and selects the newly expanded app.
     const projectButtons = Array.from(

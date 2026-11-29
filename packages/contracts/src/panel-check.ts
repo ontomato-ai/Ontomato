@@ -1,6 +1,9 @@
 /** Node release entry for checking the same panel sources accepted by the platform. */
-export { applicationCatalogueRecordSchema, applicationIdentityUpdateSchema, applicationSourceManifestSchema } from "./application-catalogue";
-export { applicationIconKeys, domainApplicationIconKeys } from "./application-icons";
+export {
+  applicationCatalogueCreateSchema, applicationCatalogueRecordSchema, applicationEntriesUpdateSchema,
+  applicationIdentityUpdateSchema, applicationSourceManifestSchema,
+} from "./application-catalogue";
+export { applicationIconKeys, domainApplicationIconKeys, domainApplicationIconSchema } from "./application-icons";
 export {
   APPS_SDK_PACKAGE_COMPONENTS_PATH, appsSdkComponentCatalogSchema, appsSdkComponentDatum, appsSdkReleaseManifestSchema,
   appsSdkThemeTokenEntrySchema, appsSdkUiDirectiveEntrySchema, appsSdkUiPrimitiveEntrySchema,
@@ -25,10 +28,10 @@ export {
 } from "./sdk-ui-map";
 export { missingEntryMessageKeys } from "./panel-conversation-entry";
 export {
-  AGENT_CHAT_COMPONENT, chartProjectionLookupResponseSchema, panelDefinitionContentSchema, productProjectionInputSchema,
+  AGENT_CHAT_COMPONENT, applicationPanelReferencesRequestSchema, chartProjectionLookupResponseSchema, panelDefinitionContentSchema, productProjectionInputSchema,
   productProjectionResponseSchema, registerChartProjectionResponseSchema,
   productProjectionUsedBySchema, PROJECTION_REUSE_PANEL_HEADER,
-  registerProductPanelRequestSchema, registerProductProjectionRequestSchema,
+  registerApplicationPanelUsesRequestSchema, registerProductPanelRequestSchema, registerProductProjectionRequestSchema,
 } from "./product-panels";
 export {
   directReadDeclaration, directReadRowType, matchPanelRecordItemKey, missingRequiredReadParameters,

@@ -3,7 +3,7 @@ import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-value
 import { tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
 
-export const scopeKinds = ["all", "self_organization", "self_subtree", "self_descendants", "initiated_by_self", "assigned_to_self"] as const;
+const scopeKinds = ["all", "self_organization", "self_subtree", "self_descendants", "initiated_by_self", "assigned_to_self"] as const;
 const policyModes = ["none", "rule", "agent"] as const;
 const invocationChoices = ["manual", "automatic", "fixed"] as const;
 const contractFields = [
@@ -75,7 +75,6 @@ export const workflowValuesSchema = definitionSchema.extend({
 });
 
 export type Workflow = z.infer<typeof workflowSchema>;
-export type WorkflowStep = z.infer<typeof storedStepSchema>;
 type FormStep = z.infer<typeof formStepSchema>;
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -86,13 +85,6 @@ export function workflowText(locale?: string): Translate {
 export function requireWorkflow(workflow: Workflow | null | undefined, locale?: string): Workflow {
   if (!workflow) throw new HttpError(404, workflowText(locale)("notFound"), "WORKFLOW_NOT_FOUND");
   return workflow;
-}
-
-export const canDeactivateWorkflow = (workflow: Pick<Workflow, "status">) => workflow.status === "ACTIVE";
-export const canActivateWorkflow = (workflow: Pick<Workflow, "status" | "hasDraft">) => !canDeactivateWorkflow(workflow) || Boolean(workflow.hasDraft);
-
-export function stepInvocation(step: WorkflowStep) {
-  return step.actionType === "execute" ? "fixed" : step.invocationMode ?? "manual";
 }
 
 function savedPolicy(policy: FormStep["actorPolicy"]) {

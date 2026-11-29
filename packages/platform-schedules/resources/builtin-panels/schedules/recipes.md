@@ -5,13 +5,14 @@
 ## 页面上有什么
 
 - `appFilter.counts`：按目标类型分组的数量（`platform:Trigger.counts`，`by: "targetKind"`：全部、应用、动作、流程）。
-- `tasks.rows`：可读的任务触发卡片列表（`platform:Trigger.catalogue`）。每行 `fields` 包含 `targetKind`（`application` / `action` / `workflow`）、`targetId`、`targetName`、`status`（`PENDING_REVIEW` / `PUBLISHED` / `UNUSED`）、`definitionStatus`、`version`（发布版本）、`reviewedBy`（审阅人）、`executorId`（到点执行人）、`coauthorIds`（共同作者）、`settings`、`state`、`stateLabel`、`pauseReason`、`pauseCode`、`nextRun`、`lastRun`、`frequency`、`timeZone`、`notifyEmail`、`lastRunAt`、`lastRunSummary` 与 `latestResultPath`。
+- `tasks.rows`：可读的任务触发卡片列表（`platform:Trigger.catalogue`）。每行 `fields` 包含 `targetKind`（`application` / `action` / `workflow`）、`targetId`、`targetName`、`status`（`PENDING_REVIEW` / `PUBLISHED` / `UNUSED`）、`definitionStatus`、`version`（发布版本）、`reviewedBy`（审阅人）、`executorId`（到点执行人）、`coauthorIds`（共同作者）、`settings`、`state`、`stateLabel`、`pauseReason`、`pauseCode`、`nextRun`、`lastRun`、`frequency`、`timeZone`、`notifyEmail`、`lastRunAt`、`lastRunSummary` 与 `latestResultPath`。有最近结果时，`latestResultLink` 是 `{ kind: "json", value: <resultLink> }` 形式的结构化结果链接；`resultLink.object` 存在时为 `{ className, primaryKey }` 对象引用。
 - 状态 `app`：按目标类型（`application` / `action` / `workflow`）或应用 ID 筛选，空为全部。
 - 状态 `status`：按定义状态（`PENDING_REVIEW` / `PUBLISHED` / `UNUSED`）筛选，空为全部。
 - 状态 `search`：按标题、目标名称、配置摘要或频率搜索。
+- 外部状态 `chatPath`：宿主可选配置的会话打开地址，默认空。结果链接结构化标出 `object: { className: "platform:AgentSession", primaryKey }` 且该值非空时，面板用 `<chatPath>?sessionId=<primaryKey>` 打开；未配置或结果对象不是会话时，仍打开提供方自己的 `resultLink.path`。
 - 状态 `selectedTask`：选中的任务触发。选中后：
   - `detailHeader.record` / `detailSummary.record` / `detailPause.record`：触发记录（`platform:Trigger.record`），并在 `outputs` 上提供 `revision`、`definitionStatus`、`targetKind`、`enabled`、`paused`、`pauseCode`、`latestResultPath`、`isRunning`。
-  - `history.rows`：运行记录分页列表（`platform:Trigger.runRecords`，新到旧，`cursor` 取上一页的 `nextCursor`），每条区分 `executorId`（实际执行人）、`version`（运行版本）、`workflowRunId`（工作流运行 ID），且工作流启动成功显示「已启动流程」而非「完成」。
+  - `history.rows`：运行记录分页列表（`platform:Trigger.runRecords`，新到旧，`cursor` 取上一页的 `nextCursor`），每条区分 `executorId`（实际执行人）、`version`（运行版本）、`workflowRunId`（工作流运行 ID），且工作流启动成功显示「已启动流程」而非「完成」。有结果链接时，`resultLink` 是 `{ kind: "json", value: <resultLink> }` 形式的结构化结果链接；有结果对象时，`resultObject` 是 `{ kind: "reference", className, primaryKey, label }`。单条运行历史和 focus 嵌套详情的打开规则同 `chatPath`。
 - 状态 `runId`：定位到一条运行。`focus` 是嵌套面板 `builtin-product-scheduled-task-run-detail`，`runDetail` 是该运行的详细摘要（`platform:Trigger.runRecord`）。
 - 状态 `compose`：`"new"` 打开新建表单（`newForm`），`"edit"` 打开选中触发的编辑表单（`editForm`）。
 

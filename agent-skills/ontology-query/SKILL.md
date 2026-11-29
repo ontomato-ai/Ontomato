@@ -30,7 +30,7 @@ Scripts read environment first and `application.yml` beside the skill directory 
 
 `--binding` selects an owned parameter set. `--params` supplies a JSON object; it is mutually exclusive with `--binding`.
 
-A command that succeeds prints its result on stdout and exits 0. A command that fails prints only the error message on stderr, nothing on stdout, and exits 1; the message is the service's own error, for example `limit must be between 1 and 100`. A script that parses a command's output checks the exit status first and parses stdout only after success. Keep stderr out of a file you parse (no `2>&1`): parsing an error message as JSON fails with `JSONDecodeError` and hides the real error.
+A command that succeeds prints its result on stdout and exits 0. A command that fails prints only the error message on stderr, nothing on stdout, and exits 1; the message is the service's own error, for example `limit must be between 1 and 100`. A script that parses a command's output checks the exit status first and parses stdout only after success. Keep stderr out of a file you parse (no `2>&1`): parsing an error message as JSON fails with `JSONDecodeError` and hides the real error. Parse JSON output with `node` or `python3`; `jq` is not installed.
 
 ## DSL
 
@@ -48,8 +48,12 @@ without adding a leading slash.
   `conditions`.
 - Put `relationship` in the pattern with its objects. Each edge has `from`
   and `to` pointing to the declared relationship's source and target object
-  indices, `type` listing declared relationship names (`["*"]` means all),
-  `min_hops: 1`, and `max_hops` (one for a direct edge, `-1` for unlimited).
+  indices. Read `fromclass`/`fromField` and `toclass`/`toField` from the schema.
+  The edge connects the `from` object's `fromField` to the `to` object's
+  `toField`. For a self-relationship from `id` to `parent_id`, the parent is
+  `from` and the child is `to`. Use `type` for declared relationship names
+  (`["*"]` means all), `min_hops: 1`, and `max_hops: 1` for relational key
+  columns. On sources that support traversal, `-1` means unlimited hops.
   The edges must connect all objects in a multi-object pattern. A single
   object can omit relationships. Query unrelated objects separately.
 - An object's `conditions` can contain `properties`, `text`, `vector` and
@@ -57,9 +61,15 @@ without adding a leading slash.
   no constraint.
 - A property predicate has `field`, `operator` and `value`. Use the field's
   declared type. Operators are `=`, `!=`, `>`, `>=`, `<`, `<=`, `between`
-  (two values), `like`, `in` (an array), `is` and `is not` (with JSON
-  `null`). Compound predicates use `operator: "logic"` and an `and`, `or`
-  or `not` array of predicates.
+  (two values), `like`, `not like`, `in` (an array), `is` and `is not`
+  (with JSON `null`). For exclusion from a list, negate `in` with `not`.
+  Compound predicates use `operator: "logic"` and an `and`, `or` or `not`
+  array. Put exactly one predicate in `not`; to negate multiple conditions,
+  put a single `and` or `or` predicate inside it. Text compares
+  lexicographically (`'100' < '45'`). Convert numbers stored as text in a
+  Python package before numeric comparisons or `avg`/`sum`. A null value
+  matches none of `=`, `!=`, `like`, `not like` or `in`, even under `not`;
+  add an `is` null predicate with `or` when null rows belong in the result.
 - Full-text `text` takes `fields` (an array), `query`, `operator` (`match`,
   `phrase` or `fuzzy`) and `boost` (the weight).
 - Vector `vector.properties` uses `operator: "logic"` and an `and` or `or`
@@ -112,8 +122,8 @@ without adding a leading slash.
   and sort keys.
 - `sort.fields` lists `variable`, `field` and `order` (`asc` or `desc`).
   To sort by a calculated result, use its output alias and omit `variable`.
-  `limit` takes `count` and `offset`. Sorting, grouping and limiting can
-  share the final step. The default cap is 20,000 rows when `limit` is
+  `limit` takes `count` and `offset`. Put it only on the final step, where
+  it can share the step with sorting and grouping. The default cap is 20,000 rows when `limit` is
   omitted. Page with explicit limits or aggregate to get a complete result.
 
 Source adapters report unsupported constructs. Use the example as a whole

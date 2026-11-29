@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -111,6 +112,30 @@ class VectorSearchIndexPostgresBoundaryTest extends PostgresTestDatabase {
 		assertEquals(List.of("four"), ids(dao.find("q", 5, "/doc", "text", "d1")));
 		queryVector(1f, 0f, 0f);
 		assertEquals(List.of("three"), ids(dao.find("q", 5, "/doc", "text", "d1")));
+	}
+
+	private static float[] repeated(int dimensions, float value) {
+		float[] vector = new float[dimensions];
+		Arrays.fill(vector, value);
+		return vector;
+	}
+
+	@Test
+	void highDimensionalVectorsUseBinaryIndexAndExactReranking() {
+		row("near", repeated(4096, 1f));
+		row("mid", repeated(4096, 0.8f));
+		row("far", repeated(4096, -1f));
+
+		dao.ensureVectorIndex(TABLE, 4096);
+		assertEquals(1, indexes().size());
+		String definition = jdbc.queryForObject(
+				"SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = ?",
+				String.class, indexes().get(0));
+		assertTrue(definition.contains("binary_quantize"), "high-dimensional indexes must be binary: " + definition);
+		assertTrue(definition.contains("bit_hamming_ops"));
+
+		queryVector(repeated(4096, 1f));
+		assertEquals(List.of("near", "mid"), ids(dao.find("q", 2, "/doc", "text", "d1")));
 	}
 
 	@Test

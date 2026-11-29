@@ -358,6 +358,12 @@ public class MultiDataSourceAdapter extends SandboxDataAdapter {
     }
 
     @Override
+    public boolean requiresSandboxEdgeResource(OntologyRelation relation) {
+      if (!supportsSandboxRelationship(relation.name())) return false;
+      return delegate(sourceOfRelationship(relation.name())).requiresSandboxEdgeResource(relation);
+    }
+
+    @Override
     public JSONObject sandboxEdgeArtifact(String name) {
       String source = sourceOfRelationship(name);
       var artifact = delegate(source).sandboxEdgeArtifact(name);

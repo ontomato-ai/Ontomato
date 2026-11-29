@@ -166,6 +166,7 @@ const tail = (sessionId: string, options: Partial<AgentSessionHistoryValue> = {}
     session: { id: sessionId, agentId: DEPT_AGENT.id, applicationId: "agents", title: "Registered conversation", origin: "user",
       createdAt: date, updatedAt: date, latestRun: run ? { id: run.id, status: run.status, stopReason: run.stopReason } : null },
     messages: [], runs: [], pendingQuestions: [], latestRun: null,
+    replyPosition: run?.status === "running" ? encodeAgentSessionRunPosition(options.latestRun!.cursor) : null,
     page: { olderCursor: null, nextCursor: null, throughCursor: `${sessionId}:3`, messageSeq: 3 }, ...options,
   });
 };

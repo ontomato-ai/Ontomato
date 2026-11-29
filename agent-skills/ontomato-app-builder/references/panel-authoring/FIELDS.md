@@ -7,6 +7,9 @@ Top-level fields accepted in `panel.json`. Workspace files supply `panel.html`, 
 
 | Field | Required | Value |
 | --- | --- | --- |
+| `name` | App tree: Yes; Legacy single-panel: No | Display name of the panel. Required in `panels/<panelId>/panel.json`; omitted in legacy single-panel `panel.json` (supplied in `registration.json`). |
+| `description` | App tree: Yes; Legacy single-panel: No | Panel description (may be `""`). Required in `panels/<panelId>/panel.json`; omitted in legacy `panel.json` (supplied in `registration.json`). |
+| `visibility` | App tree: Yes; Legacy single-panel: No | Panel visibility (`"private"` or `"domain"`). Required in `panels/<panelId>/panel.json`; omitted in legacy `panel.json` (`publicationAccess` is not accepted in `panels/<panelId>/panel.json`). |
 | `manifest` | Yes | Panel declaration object (`{ state, members }`). Both keys inside `manifest` are required. |
 | `manifest.state` | Yes | Declared typed public state fields. Write `{}` when the panel has no public state (for example, a read-only stateless page). |
 | `manifest.members` | Yes | Map of member keys to short inline member declarations (table below) or formal placements (`{ target: { projectionId } }`). Write `{}` when the panel has no members. |

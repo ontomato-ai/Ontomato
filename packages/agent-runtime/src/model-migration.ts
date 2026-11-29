@@ -196,6 +196,7 @@ export function importLegacyEmbedding(settings: ModelSettingsConfiguration, inpu
   const name = publicName(settings.models, input.modelName, connection);
   settings.models[name] = {
     connection, model: input.modelName, type: "embedding", dimensions: input.dimensions,
+    ...(input.sendDimensions === undefined ? {} : { sendDimensions: input.sendDimensions }),
     ...(input.headers && { extraHeaders: input.headers }),
     timeoutSeconds: input.timeoutMs ? Math.max(1, Math.round(input.timeoutMs / 1000)) : DEFAULT_MODEL_TIMEOUT_SECONDS,
     maxRetries: DEFAULT_MODEL_MAX_RETRIES,

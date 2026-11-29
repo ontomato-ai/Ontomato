@@ -4,7 +4,7 @@ import { platformSchedulesPath, platformTaskSchema } from "@ontomato/contracts/p
 import examples from "../../../contracts/examples/platform-schedules.json";
 import { createScheduledTaskServerOperations } from "../panel-server-operations";
 
-const operations = createScheduledTaskServerOperations((_, key) => key);
+const operations = createScheduledTaskServerOperations((_, key) => key, async () => "Task triggers");
 const example = examples.creates[0];
 const action = platformTaskSchema.parse(example.response);
 const idempotencyKey = example.headers["Idempotency-Key"];

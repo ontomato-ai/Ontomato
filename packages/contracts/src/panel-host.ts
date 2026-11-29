@@ -181,13 +181,16 @@ export const panelRowOperationsMapSchema = z.record(
 );
 export type PanelRowOperationsMap = z.infer<typeof panelRowOperationsMapSchema>;
 
+export const panelReadRereadAfterMsSchema = z.number().int().min(1000).max(300_000);
+export const panelReadSourceObjectTypesSchema = z.array(z.string());
+
 const panelReadResults = [
   z.object({
     status: z.literal("ready"),
     value: runtimeJsonValueSchema,
-    rereadAfterMs: z.number().int().min(1000).max(300_000).optional(),
+    rereadAfterMs: panelReadRereadAfterMsSchema.optional(),
     /** Owner-declared object types this value depends on; omitted means any object type may affect it. */
-    sourceObjectTypes: z.array(z.string()).optional(),
+    sourceObjectTypes: panelReadSourceObjectTypesSchema.optional(),
     /** Batch per-row operation availability returned together with list query data to eliminate N+1 requests. */
     rowOperations: panelRowOperationsMapSchema.optional(),
   }).strict(),

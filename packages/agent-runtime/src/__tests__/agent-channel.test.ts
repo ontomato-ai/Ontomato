@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { agentTasksSnapshotSchema } from "@ontomato/contracts/agent-tasks";
+import { readSseData } from "@ontomato/contracts/sse";
 import { codeLimitsSchema } from "@ontomato/contracts/agent-runtime-code";
 import { PREVIEW_CONVERSATION_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN } from "@ontomato/contracts/execution-context";
 import { MID_ROUND_RESULT_NOTIFICATION_FACT } from "@ontomato/contracts/agent-visibility";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentChannel } from "../channel";
-import { ChannelStore } from "../channel-store";
+import { ChannelStore, type ChannelBinding } from "../channel-store";
 import { AgentRuntime } from "../runtime";
 import { openSkillCallback } from "../skill-callback";
 import { RuntimeError } from "../errors";
+import { runtimeLogger } from "../logging";
 import { SessionEngines } from "../session-engines";
 import { createRuntimeHttp } from "../http";
 import { canonical, RuntimeStore, type MessageRow, type Scope } from "../store";
@@ -16,7 +18,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { RuntimeRun, RuntimeStartRunRequest } from "@ontomato/contracts/agent-runtime";
-import type { AgentInput, AgentNotification, AgentPrepareRequest, AgentRunContext, AgentRunIntent } from "@ontomato/contracts/agent-channel";
+import { agentRunIntentSchema, type AgentInput, type AgentNotification, type AgentPrepareRequest, type AgentRunContext, type AgentRunIntent } from "@ontomato/contracts/agent-channel";
 import type { AddressInfo } from "node:net";
 const sessionId = "11111111-1111-4111-8111-111111111111", runId = "22222222-2222-4222-8222-222222222222", inputId = "33333333-3333-4333-8333-333333333333";
 const scope = { hostId: "test-host", domainId: "a" };
@@ -83,6 +85,7 @@ function presentationAdmission(activeRunId: string | null = null) {
       id, session: { providerId: channel.agent.providerId, sessionId }, channel, inputId,
       language: options.language, context: options.context, status: "starting", createdAt: new Date(0).toISOString(),
       error: null, cancelled: false, executionUserId: options.executionUserId,
+      ...(options.agentName !== undefined && { agentName: options.agentName }),
     };
     intents.set(id, intent);
     receipts.get(inputId)!.intentId = id;
@@ -106,7 +109,10 @@ function presentationAdmission(activeRunId: string | null = null) {
   vi.spyOn(port.facts, "children").mockResolvedValue([]);
   vi.spyOn(port.facts, "hasRun").mockResolvedValue(false);
   const callback = { url: "http://provider.test/display", credential: "one-run-callback" };
-  vi.stubGlobal("fetch", async (_url: string, init: NonNullable<Parameters<typeof globalThis.fetch>[1]>) => {
+  vi.stubGlobal("fetch", async (url: string, init: NonNullable<Parameters<typeof globalThis.fetch>[1]>) => {
+    if (url.endsWith("/list")) {
+      return Response.json({ agents: [{ ref: context.agent, name: "Reviewer", description: "Reviews" }] });
+    }
     const request = JSON.parse(String(init.body)) as AgentPrepareRequest;
     prepares.push(request);
     const prepared: RuntimeStartRunRequest = {
@@ -940,6 +946,221 @@ it("projects only the conversation subtree returned by the store, retaining its 
   expect(result.tasks.map(task => task.kind === "agent" ? task.agentName : null)).toEqual(["Reviewer", "Reviewer"]);
 });
 
+it.each([undefined, "   "])("rejects a historical task without a usable display name at Runtime read and subscribe (%s)", async agentName => {
+  const { runtime, channel: port } = channel();
+  const historical: AgentRunIntent = agentRunIntentSchema.parse({
+    id: inputId, inputId, session: { ...source.session, sessionId: inputId },
+    channel: { ...context, requestedBy: source },
+    language: "en", status: "completed", createdAt: new Date(0).toISOString(), error: null, cancelled: false,
+    ...(agentName !== undefined && { agentName }),
+  });
+  Object.assign(runtime, { channel: port });
+  runtime.options.hosts = [{ id: scope.hostId, token: "fixture-host-token", providers: [context.agent.providerId] }];
+  runtime.store.session = vi.fn(async (viewer, id) => {
+    if (viewer.domainId !== scope.domainId || id !== sessionId) throw new RuntimeError(404, "NOT_FOUND", "Resource not found");
+    return { id, domainId: scope.domainId, activeRunId: null, latestRunId: runId, createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() };
+  });
+  const descendants = vi.spyOn(port.facts, "descendants").mockResolvedValue([{ scope, intent: historical, rootRunId: runId }]);
+  vi.spyOn(port.facts, "preparationFailures").mockResolvedValue([]);
+  vi.mocked(runtime.store.messages).mockResolvedValue([{ ...receipt(notification), id: inputId }]);
+  const delivery = vi.spyOn(port, "callback").mockResolvedValue({
+    status: "completed", settled: true, process: { mode: "none" }, results: [], files: [],
+  });
+
+  const server = createRuntimeHttp(runtime).listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const request = (path: string, domainId = scope.domainId) => fetch(`${origin}/v1/channel/sessions/${sessionId}/${path}`, {
+    headers: { authorization: "Bearer fixture-host-token", "x-domain-id": domainId, "x-correlation-id": "fixture" },
+  });
+  try {
+    const denied = await request("tasks", "unrelated-domain");
+    expect(denied.status).toBe(404);
+    await denied.text();
+    expect(descendants).not.toHaveBeenCalled();
+
+    for (const endpoint of ["tasks", "events"]) {
+      const response = await request(endpoint);
+      try {
+        expect.soft(response.status, endpoint).toBe(500);
+        if (response.status === 500) {
+          expect(await response.json()).toMatchObject({
+            error: { code: "DELEGATED_TASK_NAME_MISSING", message: expect.stringContaining("display name") },
+          });
+        }
+      } finally {
+        if (!response.bodyUsed) await response.body?.cancel();
+      }
+    }
+    expect(delivery).not.toHaveBeenCalled();
+
+    historical.agentName = "Named task";
+    const stream = await request("events");
+    expect(stream.status).toBe(200);
+    const frames: unknown[] = [];
+    await readSseData(stream, async frame => {
+      frames.push(frame);
+      if (frames.length === 2) {
+        historical.agentName = agentName;
+        const changed = await fetch(`${origin}/v1/channel/runs/${runId}/changed`, {
+          method: "POST",
+          headers: { authorization: "Bearer fixture-host-token", "x-domain-id": scope.domainId, "x-correlation-id": "fixture", "content-type": "application/json" },
+          body: JSON.stringify({ kind: "progress" }),
+        });
+        expect(changed.status).toBe(200);
+        await changed.text();
+      }
+      return frames.length === 3;
+    }, () => true);
+    expect(frames).toEqual([
+      { type: "ready" },
+      expect.objectContaining({ type: "tasks_snapshot", tasks: [expect.objectContaining({ agentName: "Named task" })] }),
+      { type: "error", error: { code: "DELEGATED_TASK_NAME_MISSING", message: expect.stringContaining("display name") } },
+    ]);
+  } finally {
+    await new Promise<void>(done => server.close(() => done()));
+  }
+});
+
+it.each([
+  { scenario: "uses the current directory name after a direct root round", directRound: true, directoryName: "Current data reviewer", refusal: undefined },
+  { scenario: "refuses an unreadable directory even with a named predecessor", directRound: false, directoryName: undefined, refusal: "FORBIDDEN" },
+  { scenario: "refuses a directory entry with no display name", directRound: true, directoryName: "", refusal: "INVALID_PROVIDER_DIRECTORY" },
+])("$scenario", async ({ directRound, directoryName, refusal }) => {
+  const { runtime, channel: port, locked } = channel();
+  const parent = { ...run, channel: humanChannel };
+  const bindings = new Map<string, ChannelBinding>([[sessionId, { agent: context.agent, actor: context.actor, parent: null }]]);
+  const parentIntent: AgentRunIntent = {
+    id: runId, session: source.session, channel: humanChannel, inputId, status: "running",
+    language: "en", createdAt: new Date(0).toISOString(), error: null, cancelled: false,
+  };
+  const persisted = new Map([[runId, parentIntent]]);
+  const messages = new Map<string, MessageRow & { sessionId: string }>();
+  const query = vi.fn(async (sql: string, args: unknown[] = []) => {
+    const [host, domain, id, value, input] = args;
+    if (sql.startsWith("WITH RECURSIVE delegated")) {
+      expect(host).toBe(scope.domainId);
+      const parents = args[1] as string[];
+      const rows = [...persisted.values()].flatMap(intent => {
+        const parent = intent.channel.requestedBy;
+        return parent && parents.includes(JSON.stringify(parent.session))
+          ? [{ host_id: scope.hostId, intent, root_run_id: parent.runId }] : [];
+      });
+      return { rows };
+    }
+    if (sql.includes("FOR UPDATE") && sql.includes("intent->'session'")) {
+      const intent = persisted.get(String(domain))!;
+      expect(host).toBe(scope.domainId);
+      expect(id).toBe(JSON.stringify(intent.session));
+      return { rows: [{ intent }] };
+    }
+    expect([host, domain]).toEqual([scope.hostId, scope.domainId]);
+    const key = String(id);
+    if (sql.startsWith("INSERT INTO admissions")) {
+      const intent = agentRunIntentSchema.parse(JSON.parse(JSON.stringify(input)));
+      expect(intent.session.sessionId).toBe(value);
+      persisted.set(key, intent);
+    } else if (sql.startsWith("UPDATE admissions SET intent=")) {
+      persisted.set(key, agentRunIntentSchema.parse(value));
+    } else if (sql.startsWith("INSERT INTO sessions") || sql.startsWith("UPDATE sessions SET channel=")) {
+      bindings.set(key, value as ChannelBinding);
+    } else if (sql.startsWith("INSERT INTO messages")) {
+      messages.set(key, { id: key, sessionId: String(value), runId: null, messageSeq: 1, contextSeq: null, message: input as AgentNotification });
+    } else if (sql.startsWith("SELECT channel FROM sessions")) {
+      return { rows: [{ channel: bindings.get(key) }] };
+    } else if (sql.includes("session_id=$3") && sql.includes("ORDER BY intent->>'createdAt' DESC")) {
+      const latest = [...persisted.values()]
+        .filter(intent => intent.session.sessionId === key && intent.id !== value)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))[0];
+      return { rows: latest ? [{ intent: latest }] : [] };
+    } else if (sql.startsWith("SELECT intent FROM admissions")) {
+      const intent = persisted.get(key);
+      return { rows: intent ? [{ intent }] : [] };
+    } else if (!sql.startsWith("UPDATE sessions SET preparing_run_id=") && !sql.startsWith("UPDATE messages SET intent_id=")) {
+      throw new Error("Unexpected storage query: " + sql);
+    }
+    return { rowCount: 1, rows: [{}] };
+  });
+  Object.assign(runtime.store, {
+    table: (name: string) => name, pool: { query }, transaction: (operation: (client: { query: typeof query }) => unknown) => operation({ query }),
+    admission: vi.fn(), lockOpenAdmission: vi.fn(),
+    session: vi.fn(async (_scope: Scope, id: string) => {
+      expect(bindings.has(id)).toBe(true);
+      return { id, domainId: scope.domainId, activeRunId: null, latestRunId: null, createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() };
+    }),
+    run: vi.fn(async () => ({ run: parent, seq: 0, streamId: randomUUID() })),
+  });
+  vi.mocked(port.facts.intent).mockRestore();
+  vi.mocked(port.facts.latestOrNull).mockRestore();
+  vi.spyOn(port.facts, "receive").mockImplementation(async (_scope, sid, message, options) => {
+    const id = options?.id ?? randomUUID();
+    const record = { id, sessionId: sid, runId: null, messageSeq: 2, contextSeq: null, message };
+    messages.set(id, record);
+    return record;
+  });
+  vi.spyOn(port.facts, "receipt").mockImplementation(async (_scope, id) => {
+    const row = messages.get(id);
+    return row ? { ...row, intentId: null } : null;
+  });
+  vi.mocked(runtime.store.messages).mockImplementation(async (_scope, sid) => [...messages.values()].filter(row => row.sessionId === sid));
+  vi.spyOn(port.facts, "preparationFailures").mockResolvedValue([]);
+  vi.spyOn(port, "prepare").mockResolvedValue();
+  vi.spyOn(port, "callback").mockResolvedValue({ status: "completed", settled: true, process: { mode: "none" }, results: [], files: [] });
+  const directory = mockStartDirectory(port, "Data reviewer");
+  port.remember(humanChannel, initiatingCredential);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-11-30T01:00:00Z"));
+    const child = await port.execute(scope, parent, { op: "start", agent: context.agent, message: "Review the result" }) as { taskId: string; sessionRef: typeof source.session };
+    const named = await port.facts.intent(scope, child.taskId);
+    expect(named.agentName).toBe("Data reviewer");
+    await port.facts.update(scope, { ...named, status: "completed" });
+
+    const sid = child.sessionRef.sessionId;
+    if (directRound) {
+      vi.setSystemTime(new Date("2026-11-30T01:01:00Z"));
+      const directRun = randomUUID();
+      const ownedActor = { ...context.actor, id: randomUUID() };
+      const originalBinding = await port.facts.binding(scope, sid);
+      // Workbench's human send rebinds the actual agent and reader while the Runtime preserves the creating parent.
+      await port.facts.bind(scope, sid, { agent: context.agent, actor: ownedActor, parent: originalBinding.parent });
+      await port.request(scope, sid, directRun, {
+        ...context, actor: ownedActor, requestedBy: null, root: { session: child.sessionRef, runId: directRun },
+        userRecipient: { session: child.sessionRef, actor: ownedActor },
+      }, userInput, "en", undefined, initiatingCredential);
+      const direct = await port.facts.latestOrNull(scope, sid);
+      expect(direct).toMatchObject({ id: directRun, channel: { requestedBy: null } });
+      expect(direct).not.toHaveProperty("agentName");
+      await port.facts.update(scope, { ...direct!, status: "completed" });
+    }
+
+    directory.mockImplementation(async (_provider, path, request, domain, credential) => {
+      expect(locked()).toBe(false);
+      expect(path).toBe("/list");
+      expect(request).toMatchObject({ providerId: context.agent.providerId, actor: context.actor });
+      expect(domain).toBe(scope.domainId);
+      expect(credential).toEqual(initiatingCredential);
+      if (directoryName === undefined) throw new RuntimeError(403, "FORBIDDEN", "Directory access was removed");
+      return { agents: [{ ref: context.agent, name: directoryName, description: "Reviews" }] };
+    });
+
+    vi.setSystemTime(new Date("2026-11-30T01:02:00Z"));
+    const before = { inputs: messages.size, intents: persisted.size };
+    const continuation = port.execute(scope, parent, { op: "send", session: child.sessionRef, message: "Check once more" });
+    if (refusal) {
+      await expect(continuation).rejects.toMatchObject({ code: refusal });
+      expect({ inputs: messages.size, intents: persisted.size }).toEqual(before);
+      return;
+    }
+    const continued = await continuation as { taskId: string };
+    expect(await port.facts.latestOrNull(scope, sid)).toMatchObject({ id: continued.taskId, channel: { requestedBy: source } });
+    const snapshot = agentTasksSnapshotSchema.parse(JSON.parse(JSON.stringify(await port.tasks(scope, sessionId))));
+    expect(snapshot.tasks).toContainEqual(expect.objectContaining({ id: continued.taskId, kind: "agent", agentName: directoryName }));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("ordinary busy send refuses before receipt, while replyTo selects steering automatically",async()=>{
   const {runtime,channel:port}=channel();
   runtime.store.session=vi.fn().mockResolvedValue({activeRunId:runId});
@@ -1489,6 +1710,90 @@ function currentRun(channel: AgentRunContext, status: "starting" | "running") {
   const finish = () => port.nextLocked(scope, { ...activeRun, status: "stopped", stopReason: "stop", errorMessage: null });
   return { ...fixture, runtime, port, send, finish, activeRun };
 }
+
+it.each([
+  { previous: "Previous name", name: "Current directory name" },
+  { previous: undefined, name: "Current directory name" },
+  { previous: "Previous name", name: undefined },
+  { previous: "Previous name", name: "Current directory name", rebind: true },
+])("resolves a new delegated admission at settlement from the current directory ($previous → $name, rebind $rebind)", async ({ previous, name, rebind }) => {
+  const parent = { session: { ...source.session, sessionId: nextRunId }, runId: followUpId };
+  const delegated = { ...context, requestedBy: parent, root: parent };
+  const { runtime, port, intents, receipts, activeRun } = currentRun(delegated, "running");
+  const original = intents.get(runId)!;
+  original.agentName = previous;
+  port.remember(delegated, initiatingCredential);
+  vi.mocked(port.facts.binding).mockResolvedValue({ agent: delegated.agent, actor: delegated.actor, parent });
+  const message = { ...notification, source: parent };
+  const accepted = await port.deliver(source.session, context.actor, message, { steer: true, requestedBy: parent });
+  expect(accepted).toMatchObject({ messageId: inputId, taskId: null });
+  const pending = receipts.get(inputId)!;
+  expect(pending).toMatchObject({ intentId: runId, runId: null, message });
+
+  const stopped = { ...activeRun, status: "stopped" as const, stopReason: "stop" as const, errorMessage: null };
+  vi.mocked(runtime.store.session).mockResolvedValue({ id: sessionId, domainId: scope.domainId, latestRunId: runId,
+    activeRunId: runId, createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() });
+  let finished = false;
+  Object.assign(runtime.store, {
+    finish: vi.fn(async () => {
+      finished = true;
+      vi.mocked(runtime.store.session).mockImplementation(async () => ({
+        id: sessionId, domainId: scope.domainId, activeRunId: null, latestRunId: runId,
+        createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(),
+      }));
+    }),
+    run: vi.fn(async () => ({ run: stopped, seq: 0, streamId: randomUUID() })),
+    events: vi.fn(async () => []),
+  });
+  const finalize = vi.spyOn(port, "stopped").mockResolvedValue();
+  const wake = vi.fn();
+  const held = new Map<string, Promise<unknown>>();
+  Object.assign(runtime, {
+    channel: port, workspaces: { saveSession: async () => null }, sessionEngines: { settled: async () => {} },
+    locked: AgentRuntime.prototype.locked, locks: held, waiters: new Map([[canonical([scope.hostId, scope.domainId, runId]), new Set([wake])]]),
+  });
+  const directory = mockStartDirectory(port);
+  directory.mockImplementation(async (_provider, path, body, domain, credential) => {
+    expect(path).toBe("/list");
+    expect(finished).toBe(true);
+    expect(held.size).toBe(0);
+    expect(body).toMatchObject({ providerId: delegated.agent.providerId, actor: delegated.actor });
+    expect(domain).toBe(scope.domainId);
+    expect(credential).toEqual(initiatingCredential);
+    await runtime.locked(scope, sessionId, async () => {
+      if (rebind) vi.mocked(port.facts.binding).mockResolvedValue({
+        agent: delegated.agent, actor: { ...delegated.actor, id: "another-reader" }, parent,
+      });
+    });
+    if (!name) throw new RuntimeError(403, "FORBIDDEN", "Directory access was removed");
+    return { agents: [{ ref: delegated.agent, name, description: "" }] };
+  });
+  const active = { scope, run: activeRun, sealed: false, pending: new Map() } as Parameters<AgentRuntime["settle"]>[0];
+  const logError = vi.spyOn(runtimeLogger, "error");
+  try {
+    await AgentRuntime.prototype["settle"].call(runtime, active, "stop", null);
+    if (!name || rebind) {
+      expect(logError).toHaveBeenCalledWith(
+        `Delegated follow-up admission failed (${rebind ? "AGENT_CHANGED" : "FORBIDDEN"})`, expect.any(Error),
+      );
+    } else expect(logError).not.toHaveBeenCalled();
+  } finally {
+    logError.mockRestore();
+  }
+  expect.soft(directory).toHaveBeenCalledOnce();
+  expect(wake).toHaveBeenCalledOnce();
+  expect(original.status).toBe("completed");
+  const next = [...intents.values()].filter(intent => intent.id !== runId);
+  if (name && !rebind) {
+    expect(next).toHaveLength(1);
+    expect(next[0]).toMatchObject({ agentName: name, inputId: pending.id, channel: delegated });
+    expect(finalize).toHaveBeenCalledWith(scope, stopped, next[0]);
+  } else {
+    expect(next).toEqual([]);
+    expect(await port.facts.pending(scope, sessionId)).toContainEqual(pending);
+    expect(finalize).toHaveBeenCalledWith(scope, stopped, undefined);
+  }
+});
 
 it("runs a channel command after queuing human input and keeps that input out of the background run", async () => {
   const { port, send, finish, activeRun, prepares } = currentRun(context, "running");
