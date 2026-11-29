@@ -7,6 +7,7 @@ import { AgentChannel } from "../channel";
 import { ChannelStore } from "../channel-store";
 import { AgentRuntime } from "../runtime";
 import { openSkillCallback } from "../skill-callback";
+import { RuntimeError } from "../errors";
 import { SessionEngines } from "../session-engines";
 import { createRuntimeHttp } from "../http";
 import { canonical, RuntimeStore, type MessageRow, type Scope } from "../store";
@@ -356,6 +357,190 @@ it("accepts a delegated process cursor from the URL and rejects invalid cursor q
   } finally {
     server.closeAllConnections();
     await new Promise<void>(done => server.close(() => done()));
+  }
+});
+
+function processFixture(order: "A then B" | "B then A", bMode: "inline" | "page" | "none" = "inline") {
+  const { runtime, channel: port } = channel();
+  const uuid = (n: number) => `77777777-7777-4777-8777-${String(n).padStart(12, "0")}`;
+  const otherSession = uuid(1), otherRun = uuid(2), streamId = uuid(3);
+  const otherRoot = { session: { ...source.session, sessionId: otherSession }, runId: otherRun };
+  runtime.options.hosts = [{ id: scope.hostId, token: "fixture-host-token", providers: [source.session.providerId] }];
+  runtime.options.agentProviders!.push(
+    { id: "provider-a", hostId: "host-a", url: "http://provider-a.test/channel", token: "fixture-a" },
+    { id: "provider-b", hostId: "host-b", url: "http://provider-b.test/channel", token: "fixture-b" },
+  );
+  function intent(id: string, session: AgentRunIntent["session"], requestedBy: AgentRunContext["requestedBy"]): AgentRunIntent {
+    return {
+      id, session, inputId: uuid(20 + Number(id.slice(-2))), language: "en", status: "running", createdAt: new Date(0).toISOString(),
+      error: null, cancelled: false, agentName: "Analyst", executionUserId: "selected-execution-user",
+      channel: { ...context, agent: { ...context.agent, providerId: session.providerId }, requestedBy },
+    };
+  }
+  const parent = intent(runId, source.session, null);
+  const otherParent = intent(otherRun, otherRoot.session, null);
+  const a = intent(uuid(4), { providerId: "provider-a", sessionId: uuid(5) }, source);
+  const b = intent(uuid(6), { providerId: "provider-b", sessionId: uuid(7) }, source);
+  const nested = intent(uuid(8), { providerId: "provider-b", sessionId: uuid(9) }, { session: a.session, runId: a.id });
+  const foreign = intent(uuid(10), { providerId: "provider-b", sessionId: uuid(11) }, otherRoot);
+  const all = [parent, otherParent, a, b, nested, foreign];
+  runtime.store.session = vi.fn(async ({ domainId }: Scope, id: string) => {
+    if (id !== sessionId && id !== otherSession) throw new RuntimeError(404, "NOT_FOUND", "Session not found");
+    return { id, domainId, activeRunId: null, latestRunId: null, createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() };
+  });
+  vi.spyOn(runtime.store, "messages").mockImplementation(async (_scope, id) =>
+    all.filter(entry => entry.session.sessionId === id).map(entry => ({ ...receipt(userInput), id: entry.inputId })));
+  vi.spyOn(port.facts, "preparationFailures").mockResolvedValue([]);
+  vi.spyOn(port.facts, "task").mockImplementation(async (domainId, id) => {
+    const selected = all.find(entry => entry.id === id);
+    return domainId === scope.domainId && selected ? { scope: port.scope(selected.session, domainId), intent: selected } : null;
+  });
+  vi.mocked(port.facts.intent).mockImplementation(async (parentScope, id) => {
+    const selected = all.find(entry => entry.id === id && port.scope(entry.session, scope.domainId).hostId === parentScope.hostId);
+    if (!selected || parentScope.domainId !== scope.domainId) throw new RuntimeError(404, "NOT_FOUND", "Intent not found");
+    return selected;
+  });
+  vi.spyOn(port.facts, "descendants").mockImplementation(async (domainId, sessions) => {
+    if (domainId !== scope.domainId) return [];
+    const owns = (id: string) => sessions.some(session => session.providerId === source.session.providerId && session.sessionId === id);
+    const selected = owns(sessionId) ? [...(order === "A then B" ? [a, b] : [b, a]), nested] : owns(otherSession) ? [foreign] : [];
+    return selected.map(intent => ({ scope: port.scope(intent.session, domainId), intent,
+      rootRunId: owns(sessionId) ? runId : otherRun }));
+  });
+  const refused = { code: "FORBIDDEN", message: "Provider A revoked process access" };
+  const providerRead = vi.fn(async (url: string, init?: RequestInit) => {
+    const execution = JSON.parse(String(init?.body)).execution as { session: AgentRunIntent["session"]; runId: string };
+    const intent = all.find(task => task.id === execution.runId)!;
+    const provider = runtime.options.agentProviders!.find(entry => entry.id === intent.session.providerId)!;
+    expect(url).toBe(provider.url + "/read");
+    expect(new Headers(init?.headers).get("x-domain-id")).toBe(scope.domainId);
+    expect(JSON.parse(String(init?.body))).toEqual({
+      execution: { session: intent.session, runId: intent.id }, actor: intent.channel.actor,
+      executionActor: { userId: intent.executionUserId, domainId: scope.domainId },
+    });
+    if (intent.id === a.id) return Response.json({ error: refused }, { status: 403 });
+    const mode = intent.id === b.id ? bMode : "inline";
+    const process = mode === "inline" ? { mode, runtimeSessionId: intent.session.sessionId, runtimeRunId: intent.id }
+      : mode === "page" ? { mode, href: "/tasks/project" } : { mode };
+    return Response.json({ status: "running", settled: false, process, results: [], files: [] });
+  });
+  const snapshot = vi.fn(async (ownerScope: Scope, id: string) => ({ run: { id }, scope: ownerScope }));
+  const subscribe = vi.fn<Parameters<AgentRuntime["subscribe"]>, ReturnType<AgentRuntime["subscribe"]>>(
+    async (_ownerScope, id, _seq, _stream, send) => {
+      send({ type: "snapshot_required", runId: id, reason: "buffer_lost" });
+      return () => {};
+    },
+  );
+  Object.assign(runtime, { channel: port, snapshot, subscribe });
+  const realFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", providerRead);
+  const server = createRuntimeHttp(runtime).listen(0, "127.0.0.1");
+  const started = new Promise<void>(done => server.once("listening", done));
+  async function request(taskId: string, suffix: string, parentId = sessionId, domain = scope.domainId) {
+    await started;
+    return realFetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/channel/sessions/${parentId}/tasks/${taskId}/process${suffix}`, {
+      headers: { authorization: "Bearer fixture-host-token", "x-domain-id": domain, "x-correlation-id": "fixture" },
+    });
+  }
+  async function close() {
+    server.closeAllConnections();
+    await new Promise<void>(done => server.close(() => done()));
+  }
+  return { port, a, b, nested, foreign, streamId, refused, request, close, providerRead, snapshot, subscribe };
+}
+
+describe.each(["A then B", "B then A"] as const)("locates one task with siblings ordered %s", order => {
+  it.each(["snapshot", "events", "admission"] as const)("lets B read %s regardless of A's provider refusal", async kind => {
+    const fixture = processFixture(order);
+    const { a, b, streamId, refused, request, close, providerRead, snapshot, subscribe } = fixture;
+    const suffix = kind === "events" ? `/events?afterSeq=3&streamId=${streamId}` : kind === "admission" ? "/admission" : "";
+    function providerReads() {
+      return providerRead.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).execution.runId as string);
+    }
+    try {
+      const healthy = await request(b.id, suffix);
+      const selected = providerReads();
+      let data: unknown;
+      if (kind === "events" && healthy.headers.get("content-type")?.includes("text/event-stream")) {
+        const reader = healthy.body!.getReader();
+        try {
+          const frame = new TextDecoder().decode((await reader.read()).value).split("\n").find(line => line.startsWith("data: "));
+          data = JSON.parse(frame!.slice(6));
+        } finally {
+          await reader.cancel();
+        }
+      } else {
+        const body = await healthy.text();
+        data = body && healthy.headers.get("content-type")?.includes("application/json") ? JSON.parse(body) : body || undefined;
+      }
+      providerRead.mockClear();
+      const denied = await request(a.id, suffix);
+      const deniedBody = await denied.text();
+      expect({ status: healthy.status, reads: selected }).toEqual({ status: kind === "admission" ? 204 : 200, reads: [b.id] });
+      expect(denied.status).toBe(403);
+      expect(JSON.parse(deniedBody)).toMatchObject({ error: refused });
+      expect(providerReads()).toEqual([a.id]);
+      const childScope = { hostId: "host-b", domainId: scope.domainId };
+      if (kind === "snapshot") {
+        expect(data).toEqual({ run: { id: b.id }, scope: childScope });
+        expect(snapshot.mock.calls).toEqual([[childScope, b.id]]);
+      } else {
+        expect(snapshot).not.toHaveBeenCalled();
+      }
+      if (kind === "events") {
+        expect(data).toEqual({ type: "snapshot_required", runId: b.id, reason: "buffer_lost" });
+        expect(subscribe.mock.calls).toEqual([[childScope, b.id, 3, streamId, expect.any(Function)]]);
+      } else {
+        expect(subscribe).not.toHaveBeenCalled();
+      }
+      if (kind === "admission") expect(data).toBeUndefined();
+    } finally {
+      await close();
+    }
+  });
+});
+
+it.each(["own non-delegated run", "another parent", "another domain"] as const)("rejects %s before a provider process read", async boundary => {
+  const { b, foreign, request, close, providerRead, snapshot, subscribe } = processFixture("A then B");
+  try {
+    // A foreign task shares root metadata with the parent fixture, but its persisted requestedBy names the other parent.
+    const response = await request(boundary === "own non-delegated run" ? runId : boundary === "another parent" ? foreign.id : b.id,
+      "", sessionId, boundary === "another domain" ? "other-domain" : scope.domainId);
+    expect({ status: response.status, processReads: providerRead.mock.calls.length }).toEqual({ status: 404, processReads: 0 });
+    expect(await response.json()).toMatchObject({ error: { code: "NOT_FOUND", message: "Task process not found" } });
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(subscribe).not.toHaveBeenCalled();
+  } finally {
+    await close();
+  }
+});
+
+it("reads a nested task through its persisted parent execution without calling the denied intermediate provider", async () => {
+  const { port, a, nested, request, close, providerRead, snapshot } = processFixture("A then B");
+  try {
+    const response = await request(nested.id, "");
+    const childScope = { hostId: "host-b", domainId: scope.domainId };
+    expect({ status: response.status, providerReads: providerRead.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).execution.runId) })
+      .toEqual({ status: 200, providerReads: [nested.id] });
+    expect(port.facts.intent).toHaveBeenCalledWith({ ...scope, hostId: "host-a" }, a.id);
+    expect(snapshot.mock.calls).toEqual([[childScope, nested.id]]);
+    expect(await response.json()).toEqual({ run: { id: nested.id }, scope: childScope });
+  } finally {
+    await close();
+  }
+});
+
+it.each(["page", "none"] as const)("does not expose a %s task as an inline process", async mode => {
+  const { b, request, close, providerRead, snapshot, subscribe } = processFixture("A then B", mode);
+  try {
+    const response = await request(b.id, "/admission");
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ error: { code: "NOT_FOUND", message: "Task process not found" } });
+    expect(providerRead.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).execution.runId)).toEqual([b.id]);
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(subscribe).not.toHaveBeenCalled();
+  } finally {
+    await close();
   }
 });
 

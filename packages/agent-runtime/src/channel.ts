@@ -746,12 +746,14 @@ export class AgentChannel {
     return { taskId:intent.id,sessionRef:intent.session,...result,questions,messages,cursor: messages.at(-1)?.messageSeq ?? command.cursor ?? 0 };
   }
   private async accessible(intent: AgentRunIntent, source: AgentSessionRef, domainId: string) {
-    if (this.sameSession(intent.session, source)) return true;
-    let current = intent;
-    while (current.channel.requestedBy) {
-      const parent = current.channel.requestedBy;
-      if (this.sameSession(parent.session, source)) return true;
-      current = await this.facts.intent(this.scope(parent.session,domainId),parent.runId);
+    return this.sameSession(intent.session, source)
+      || this.hasDelegatingSession(intent, domainId, session => this.sameSession(session, source));
+  }
+  private async hasDelegatingSession(intent: AgentRunIntent, domainId: string, matches: (session: AgentSessionRef) => boolean) {
+    let parent = intent.channel.requestedBy;
+    while (parent) {
+      if (matches(parent.session)) return true;
+      parent = (await this.facts.intent(this.scope(parent.session, domainId), parent.runId)).channel.requestedBy;
     }
     return false;
   }
@@ -812,10 +814,23 @@ export class AgentChannel {
     }
     if (failures.length) throw new AggregateError(failures,"One or more agent hosts rejected cancellation settlement");
   }
+  private async readTaskDelivery(intent: AgentRunIntent, domainId: string) {
+    if (intent.status === "starting" || ((intent.status === "failed" || intent.status === "cancelled")
+      && intent.cancelMode !== "model" && !await this.facts.hasRun(this.scope(intent.session, domainId), intent.id))) return null;
+    return agentDeliverySchema.parse(await this.callback(intent, "read"));
+  }
   async process(scope: Scope, sessionId: string, taskId: string) {
-    const task = (await this.tasks(scope, sessionId)).tasks.find(task => task.id === taskId);
-    if (!task || task.kind!=="agent" || task.process.mode !== "inline") throw new RuntimeError(404, "NOT_FOUND", "Task process not found");
-    return { scope: this.scope(task.sessionRef, scope.domainId), runId: task.runId };
+    await this.runtime.store.session(scope, sessionId);
+    const entry = await this.facts.task(scope.domainId, taskId);
+    const hostedParent = (session: AgentSessionRef) => session.sessionId === sessionId
+      && (this.runtime.options.agentProviders ?? []).some(provider => provider.id === session.providerId && provider.hostId === scope.hostId);
+    if (!entry || !await this.hasDelegatingSession(entry.intent, scope.domainId, hostedParent)) {
+      throw new RuntimeError(404, "NOT_FOUND", "Task process not found");
+    }
+    const { intent } = entry;
+    const delivery = await this.readTaskDelivery(intent, scope.domainId);
+    if (delivery?.process.mode !== "inline") throw new RuntimeError(404, "NOT_FOUND", "Task process not found");
+    return { scope: this.scope(intent.session, scope.domainId), runId: intent.id };
   }
   async tasks(scope: Scope, sessionId: string) {
     await this.runtime.store.session(scope, sessionId);
@@ -825,7 +840,7 @@ export class AgentChannel {
     const tasks: AgentTask[] = [];
     for (const { intent,rootRunId } of roots) {
       const requestedBy = intent.channel.requestedBy!;
-      const delivery = intent.status === "starting" || ((intent.status === "failed" || intent.status === "cancelled") && intent.cancelMode!=="model" && !await this.facts.hasRun(this.scope(intent.session,scope.domainId),intent.id)) ? null : agentDeliverySchema.parse(await this.callback(intent, "read"));
+      const delivery = await this.readTaskDelivery(intent, scope.domainId);
       const input = (await this.runtime.store.messages(this.scope(intent.session,scope.domainId),intent.session.sessionId)).find(row => row.id === intent.inputId)!.message;
       tasks.push({ id: intent.id, kind: "agent", root: { sessionId, runId: rootRunId }, requestedBy, parentTaskId: own(requestedBy) ? null : requestedBy.runId,
         title: intent.title ?? (typeof input.content === "string" ? input.content.split("\n")[0] : intent.channel.agent.agentId), status: delivery?.status ?? intent.status, error: intent.error ? { code: "AGENT_EXECUTION_FAILED", message: intent.error } : null,
