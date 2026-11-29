@@ -41,7 +41,6 @@ export const workbenchContent: WorkbenchContent = {
       exportFailed: "Failed to export feedback records",
     },
     observe: {
-      autoTurnDiagnosisMessage: "Diagnose this Turn's problem.",
       welcomePrompts: {
         analyzeSystem: "Analyze system status",
         troubleshootConfig: "Troubleshoot configuration issues",
