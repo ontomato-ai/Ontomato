@@ -74,3 +74,24 @@ test("merges public message deltas at their original indices across sequence gap
   assert.deepEqual(reader.value.pendingMessages, []);
   assert.deepEqual(reader.value.messages.map(row => [row.id, row.message]), [[messageId, settled]]);
 });
+
+test("settles an in-progress message from a cut and removes only its final answer from the process", () => {
+  const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const message = { role: "assistant", content: [{ type: "thinking", thinking: "Step" }, { type: "text", text: "Draft" }], stopReason: "pending", timestamp: 1 };
+  const cut = snapshot(streamId, 4, [
+    { key: `thinking:${id}:0`, kind: "thinking", runId, order: 0, messageId: id, text: "Step", status: "streaming" },
+    { key: `note:${id}:1`, kind: "note", runId, order: 1, messageId: id, text: "Draft", final: false },
+  ]);
+  cut.pendingMessages.push({ id, message });
+  const live = createAgentSessionReadState(snapshot(streamId, 0));
+  live.apply(frame(streamId, 4, { type: "message_start", messageId: id, message }));
+  for (const reader of [live, createAgentSessionReadState(cut)]) {
+    reader.apply(frame(streamId, 7, { type: "message_content_changed", messageId: id, contentIndex: 0, contentKind: "thinking", delta: " done" }));
+    assert.equal(reader.value.run.process.find(entry => entry.kind === "thinking")?.text, "Step done");
+    const final = { ...message, content: [{ type: "thinking", thinking: "Step done" }, { type: "text", text: "Answer" }], stopReason: "stop" };
+    reader.apply(frame(streamId, 10, { type: "message_end", messageId: id, messageSeq: 4, contextSeq: 3, message: final }));
+    reader.apply(frame(streamId, 11, { type: "agent_end", status: "stopped", stopReason: "stop", errorMessage: null, answerMessageId: id, workspaceCommit: null }));
+    assert.deepEqual(reader.value.run.process.map(entry => [entry.kind, entry.text, entry.status]), [["thinking", "Step done", "done"]]);
+    assert.equal(reader.value.messages[0].message.content[1].text, "Answer");
+  }
+});

@@ -1,4 +1,6 @@
+import { sessionMessageProcessPart, sessionProcessInput } from "@ontomato/contracts/agent-session-message-process";
 import {
+  agentSessionProcessDetailSchema,
   decodeAgentSessionRunPosition,
   encodeAgentSessionRunPosition,
   type AgentSessionMessage,
@@ -252,7 +254,7 @@ function toolEntry(
 }
 
 function projectProcess(
-  runId: string,
+  runId: string, runStatus: RuntimeRunLike["status"],
   answerMessageId: string | null,
   records: readonly RuntimeMessageRecord[],
   pendingMessages: readonly { id: string; message: RuntimeMessage }[],
@@ -275,7 +277,7 @@ function projectProcess(
       ...(record.message.outcome !== undefined ? { outcome: record.message.outcome } : {}),
     });
   }
-  const pushTool = (part: { id: string; name: string; arguments: Record<string, RuntimeJsonValue> }, settled: boolean) => {
+  const pushTool = (part: { id: string; name: string; arguments: Record<string, RuntimeJsonValue> }) => {
     const execution = part.id ? executionById.get(part.id) : undefined;
     const result = part.id ? resultById.get(part.id) : undefined;
     const args = execution?.args ?? part.arguments;
@@ -283,55 +285,37 @@ function projectProcess(
       ? toolStatusOf(execution.status)
       : result
         ? result.outcome === "unknown" ? "unknown" : result.outcome === "failure" || result.isError ? "failed" : "completed"
-        : settled ? "unknown" : "running";
+        : runStatus === "stopped" ? "unknown" : "running";
     push(toolEntry(runId, order, part.id, execution?.toolName ?? part.name, args, status,
       execution ? toolResultOutput(execution.result) : result?.output ?? ""));
   };
-  const messageText = (message: RuntimeMessage) => message.role === "user" || message.role === "notification" ? textOf(message.content) : "";
+  let responseOpen = false;
   for (const record of records) {
     if (record.runId !== runId) continue;
     const message = record.message;
-    const userAnswer = message.role === "notification" && message.kind === "agent-answer" && "kind" in message.source && message.source.kind === "user";
-    if ((message.role === "user" || userAnswer) && record.contextSeq !== null) {
+    if (message.role !== "assistant") {
+      if (!responseOpen || (message.role !== "user" && message.role !== "notification")) continue;
+      const projected = projectRecord(record);
       const question = message.role === "notification" && message.replyTo
-        ? records.find(candidate => candidate.id === message.replyTo)?.message
-        : undefined;
-      push({
-        key: `input:${record.id}`,
-        runId,
-        order,
-        kind: "input",
-        messageId: record.id,
-        text: messageText(message),
-        ...(message.role === "notification" && message.replyTo !== undefined ? { replyTo: message.replyTo } : {}),
-        ...(question?.role === "notification" && question.kind === "agent-question" ? { question: question.content } : {}),
-      });
+        ? records.find(candidate => candidate.id === message.replyTo)?.message : undefined;
+      const entry = projected && sessionProcessInput(projected, responseOpen,
+        question?.role === "notification" && question.kind === "agent-question" ? question.content : undefined, order);
+      if (entry) push(entry);
       continue;
     }
-    if (message.role !== "assistant") continue;
-    const answer = record.id === answerMessageId;
+    responseOpen = true;
     message.content.forEach((part, index) => {
-      if (part.type === "text") {
-        if (!part.text || answer) return;
-        push({ key: `note:${record.id}:${index}`, runId, order, kind: "note", messageId: record.id, text: part.text, final: true });
-      } else if (part.type === "thinking") {
-        if (!part.thinking.trim()) return;
-        push({ key: `thinking:${record.id}:${index}`, runId, order, kind: "thinking", messageId: record.id, text: part.thinking, status: "done" });
-      } else if (part.type === "toolCall") {
-        pushTool(part, true);
-      }
+      if (part.type === "toolCall") return pushTool(part);
+      const entry = sessionMessageProcessPart(runId, record.id, index, part, true, answerMessageId, order);
+      if (entry) push(entry);
     });
   }
   for (const pending of pendingMessages) {
     if (pending.message.role !== "assistant") continue;
     pending.message.content.forEach((part, index) => {
-      if (part.type === "text" && part.text) {
-        push({ key: `note:${pending.id}:${index}`, runId, order, kind: "note", messageId: pending.id, text: part.text, final: false });
-      } else if (part.type === "thinking") {
-        push({ key: `thinking:${pending.id}:${index}`, runId, order, kind: "thinking", messageId: pending.id, text: part.thinking, status: "streaming" });
-      } else if (part.type === "toolCall") {
-        pushTool(part, false);
-      }
+      if (part.type === "toolCall") return pushTool(part);
+      const entry = sessionMessageProcessPart(runId, pending.id, index, part, false, answerMessageId, order);
+      if (entry) push(entry);
     });
   }
   const represented = new Set(entries.filter(entry => entry.kind === "tool").map(entry => entry.toolCallId));
@@ -345,7 +329,7 @@ function projectProcess(
       runId,
       order,
       kind: "detail",
-      detail: entry.detail,
+      detail: agentSessionProcessDetailSchema.parse(entry.detail),
     });
   }
   return entries;
@@ -368,7 +352,7 @@ function projectRun(
     createdAt: run.createdAt,
     finishedAt: run.finishedAt,
     ...(usage ? { usage } : {}),
-    process: projectProcess(run.id, run.answerMessageId, records, pendingMessages, toolExecutions, run.details),
+    process: projectProcess(run.id, run.status, run.answerMessageId, records, pendingMessages, toolExecutions, run.details),
   };
 }
 
@@ -378,7 +362,8 @@ function projectSnapshot(snapshot: AgentHostRunSnapshot, processRecords: readonl
     .map(entry => ({ id: entry.id, message: projectMessage(entry.message) }))
     .filter((entry): entry is { id: string; message: AgentSessionMessage } => entry.message !== null);
   return {
-    run: projectRun(snapshot.run, processRecords, snapshot.pendingMessages, snapshot.toolExecutions),
+    run: projectRun({ ...snapshot.run, details: snapshot.details, usageUpdate: snapshot.usageUpdate },
+      processRecords, snapshot.pendingMessages, snapshot.toolExecutions),
     cursor: snapshot.cursor,
     messages,
     pendingQuestions: snapshot.pendingQuestions.map(projectQuestion),
@@ -463,7 +448,7 @@ function projectEvent(envelope: RuntimeEventEnvelope): AgentSessionPublicEvent |
           key: `detail:${envelope.cursor.runId}:${event.detail.key}`,
           runId: envelope.cursor.runId,
           kind: "detail",
-          detail: event.detail,
+          detail: agentSessionProcessDetailSchema.parse(event.detail),
         },
       };
     case "agent_end":

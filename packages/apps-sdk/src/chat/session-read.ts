@@ -1,3 +1,4 @@
+import { sessionMessageProcessPart, sessionProcessInput } from "@ontomato/contracts/agent-session-message-process";
 import type {
   AgentSessionMessage,
   AgentSessionProcessEntry,
@@ -9,6 +10,39 @@ type ReplyEvent = Extract<AgentSessionReplyItem, { type: "event" }>["envelope"][
 type ProcessEvent = Extract<ReplyEvent, { type: "process_started" | "process_changed" }>;
 type AssistantMessage = Extract<AgentSessionMessage, { role: "assistant" }>;
 
+function nextOrder(entries: readonly AgentSessionProcessEntry[], seq: number) {
+  return Math.max(seq, (entries.at(-1)?.order ?? -1) + 1);
+}
+
+function updateMessageProcess(
+  entries: AgentSessionProcessEntry[], runId: string, messageId: string,
+  parts: Iterable<[number, AssistantMessage["content"][number]]>, settled: boolean, answerMessageId: string | null, seq: number,
+) {
+  const projected = new Map<string, AgentSessionProcessEntry>();
+  let order = nextOrder(entries, seq);
+  for (const [index, part] of parts) {
+    if (part.type === "toolCall") continue;
+    const entry = sessionMessageProcessPart(runId, messageId, index, part, settled, answerMessageId, order);
+    if (entry) {
+      projected.set(entry.key, entry);
+      order++;
+    }
+  }
+  const next: AgentSessionProcessEntry[] = [];
+  for (const entry of entries) {
+    if ((entry.kind !== "thinking" && entry.kind !== "note") || entry.messageId !== messageId) {
+      next.push(entry);
+      continue;
+    }
+    const replacement = projected.get(entry.key);
+    if (replacement) {
+      next.push({ ...replacement, order: entry.order });
+      projected.delete(entry.key);
+    }
+  }
+  return next.concat([...projected.values()]);
+}
+
 function mergeProcess(entries: AgentSessionProcessEntry[], event: ProcessEvent, seq: number) {
   const change = event.entry;
   const index = entries.findIndex(entry => change.kind === "tool"
@@ -16,15 +50,19 @@ function mergeProcess(entries: AgentSessionProcessEntry[], event: ProcessEvent, 
     : entry.kind === "detail" && entry.detail.key === change.detail.key);
   const previous = entries[index];
   // An update has no new position of its own in the list. A snapshot's ordering wins over a later frame.
-  const order = previous?.order ?? seq;
+  const order = previous?.order ?? nextOrder(entries, seq);
   let entry: AgentSessionProcessEntry;
   if (event.type === "process_started") {
     entry = { ...event.entry, order, output: previous?.kind === "tool" ? previous.output : "" };
-  } else if (change.kind === "detail") {
-    entry = { ...change, order };
+  } else if (event.entry.kind === "detail") {
+    entry = { ...event.entry, order };
   } else {
     if (previous?.kind !== "tool") throw new Error("Session tool update has no initial process entry");
-    entry = { ...previous, ...change, order };
+    const patch = event.entry;
+    entry = { ...previous, key: patch.key, status: patch.status, order,
+      toolName: patch.toolName ?? previous.toolName, activity: patch.activity ?? previous.activity,
+      text: patch.text ?? previous.text, skill: patch.skill === undefined ? previous.skill : patch.skill,
+      input: patch.input ?? previous.input, output: patch.output ?? previous.output };
   }
   const next = entries.slice();
   if (index < 0) next.push(entry);
@@ -58,6 +96,10 @@ export function createAgentSessionReadState(initial: AgentSessionRunSnapshotValu
         break;
       case "message_start":
         blocks.delete(event.messageId);
+        if (event.message.role === "assistant") {
+          next.run = { ...value.run, process: updateMessageProcess(value.run.process, cursor.runId, event.messageId,
+            event.message.content.entries(), false, value.run.answerMessageId, cursor.seq) };
+        }
         next.pendingMessages = [...value.pendingMessages.filter(message => message.id !== event.messageId),
           { id: event.messageId, message: event.message }];
         break;
@@ -71,6 +113,8 @@ export function createAgentSessionReadState(initial: AgentSessionRunSnapshotValu
           ? { type: "text", text: (prior?.type === "text" ? prior.text : "") + event.delta }
           : { type: "thinking", thinking: (prior?.type === "thinking" ? prior.thinking : "") + event.delta });
         blocks.set(pending.id, parts);
+        next.run = { ...value.run, process: updateMessageProcess(value.run.process, cursor.runId, pending.id,
+          parts, false, value.run.answerMessageId, cursor.seq) };
         const content = [...parts].sort(([a], [b]) => a - b).map(([, part]) => part);
         const changed = { ...pending, message: { ...pending.message, content } };
         next.pendingMessages = value.pendingMessages.map(item => item.id === pending.id ? changed : item);
@@ -79,8 +123,24 @@ export function createAgentSessionReadState(initial: AgentSessionRunSnapshotValu
       case "input_received":
       case "message_end": {
         const previous = value.messages.find(message => message.id === event.messageId);
-        const message = { id: event.messageId, runId: cursor.runId, messageSeq: event.messageSeq,
+        const message = { id: event.messageId, runId: event.type === "message_end" ? cursor.runId : previous?.runId ?? null, messageSeq: event.messageSeq,
           contextSeq: event.type === "message_end" ? event.contextSeq : previous?.contextSeq ?? null, message: event.message };
+        if (event.type === "message_end" && event.message.role === "assistant") {
+          next.run = { ...value.run, process: updateMessageProcess(value.run.process, cursor.runId, message.id,
+            event.message.content.entries(), true, value.run.answerMessageId, cursor.seq) };
+        } else if (event.type === "message_end") {
+          const responseOpen = value.messages.some(row => row.runId === cursor.runId && row.message.role === "assistant")
+            || value.pendingMessages.some(row => row.message.role === "assistant")
+            || value.run.process.some(entry => entry.kind === "note" || entry.kind === "thinking" || entry.kind === "tool");
+          const questionId = event.message.role === "notification" ? event.message.replyTo : undefined;
+          const question = questionId ? value.messages.find(row => row.id === questionId)?.message : undefined;
+          const input = sessionProcessInput(message, responseOpen,
+            question?.role === "notification" && question.kind === "agent-question" ? question.content : undefined,
+            nextOrder(value.run.process, cursor.seq));
+          if (input && !value.run.process.some(entry => entry.key === input.key)) {
+            next.run = { ...value.run, process: [...value.run.process, input] };
+          }
+        }
         next.messages = [...value.messages.filter(row => row.id !== message.id), message].sort((a, b) => a.messageSeq - b.messageSeq);
         next.pendingMessages = value.pendingMessages.filter(pending => pending.id !== message.id);
         blocks.delete(message.id);
@@ -94,7 +154,9 @@ export function createAgentSessionReadState(initial: AgentSessionRunSnapshotValu
       case "run_started": next.run = { ...value.run, status: "running" }; break;
       case "agent_end":
         next.run = { ...value.run, status: event.status, stopReason: event.stopReason, errorMessage: event.errorMessage,
-          answerMessageId: event.answerMessageId, workspaceCommit: event.workspaceCommit, finishedAt: timestamp };
+          answerMessageId: event.answerMessageId, workspaceCommit: event.workspaceCommit, finishedAt: timestamp,
+          process: value.run.process.filter(entry => entry.kind !== "note" || entry.messageId !== event.answerMessageId)
+            .map(entry => entry.kind === "tool" && entry.status === "running" ? { ...entry, status: "unknown" } : entry) };
         break;
     }
     return value = next;

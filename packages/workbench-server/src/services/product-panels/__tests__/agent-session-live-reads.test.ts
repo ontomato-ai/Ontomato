@@ -366,6 +366,39 @@ describe("platform:AgentSession history and reply reads", () => {
     expect(result.latestRun!.run.process).toEqual(run.process);
   });
 
+  it("preserves top-level runtime presentation in the latest history cut and a replacement cut", async () => {
+    const page = serviceHistoryPage();
+    const diagnostic = { category: "diagnostic", key: "report", text: "Report opened", level: "info", action: null, ref: null, scope: "run" };
+    const facts = {
+      details: [{ detail: diagnostic, timestamp: 2 }],
+      usageUpdate: { total: { input: 100, output: 50, cacheRead: 0, cacheWrite: 0, totalTokens: 150 },
+        last: { input: 11, output: 7, cacheRead: 5, cacheWrite: 3, reasoning: 2, totalTokens: 0 } },
+    };
+    const snapshot = { ...page.latestRun, ...facts };
+    service.history.mockResolvedValue({ ...page, runs: [], latestRun: snapshot });
+    const ctx = context("history");
+    const history = agentSessionHistoryValueSchema.parse(await (await registration("history").plan(ctx)).present([{ status: "ready" }], ctx));
+    runtime.snapshots.set(runId, snapshot);
+    runtime.frameSets = [[{ type: "snapshot_required", runId, reason: "buffer_lost" }], []];
+    const reader = sink();
+    const stop = await registration("reply").continuous!.open(context("reply"), encodeAgentSessionRunPosition(snapshot.cursor), reader);
+    await vi.waitFor(() => expect(reader.append).toHaveBeenCalledTimes(1));
+    stop();
+    for (const cut of [history.latestRun, reader.append.mock.calls[0]![0][0].snapshot]) {
+      expect(cut.run.usage.lastCallTokens).toBe(28);
+      expect(cut.run.process).toContainEqual(expect.objectContaining({ kind: "detail", detail: diagnostic }));
+    }
+  });
+
+  it("keeps the opening question outside the process and a running tool in progress", async () => {
+    const page = serviceHistoryPage();
+    service.history.mockResolvedValue({ ...page, messages: [userRecord, assistantRecord] });
+    const ctx = context("history");
+    const history = agentSessionHistoryValueSchema.parse(await (await registration("history").plan(ctx)).present([{ status: "ready" }], ctx));
+    expect(history.runs[0]!.process.filter(entry => entry.kind === "input")).toEqual([]);
+    expect(history.runs[0]!.process).toContainEqual(expect.objectContaining({ kind: "tool", status: "running" }));
+  });
+
   it("resumes the exact runtime cursor, filters private system messages and does not renumber public frames", async () => {
     const initial = { runId, streamId, seq: 5 };
     runtime.frameSets = [[
@@ -613,13 +646,14 @@ describe("platform:AgentSession history and reply reads", () => {
         detail: { key: "d1", text: "A warning", category: "diagnostic", ref: null, scope: "run" },
       },
     })).success).toBe(false);
-    expect(agentSessionReplyItemSchema.safeParse(item({
+    const future = agentSessionReplyItemSchema.parse(item({
       type: "process_changed",
       entry: {
         key: `detail:${runId}:d1`, runId, kind: "detail",
-        detail: { key: "d1", text: "A future step", category: "future_category", ref: null, scope: "run" },
+        detail: { key: "d1", text: "A future step", category: "future_category", ref: null, scope: "run", futureSpecific: "extra" },
       },
-    })).success).toBe(true);
+    }));
+    expect(JSON.stringify(future)).not.toContain("futureSpecific");
   });
 
   it("delivers tool input and output as display text without structured arguments or result payloads", async () => {

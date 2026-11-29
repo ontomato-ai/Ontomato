@@ -125,7 +125,7 @@ const otherProcessDetailSchema = z.object({
   ref: z.string().min(1).nullable(),
   scope: runtimeRunDetailScopeSchema,
   category: z.string().min(1).refine(category => !knownDetailCategory(category), "Known process categories use their declared fields"),
-}).strict();
+}).strip();
 /** Known categories keep the runtime's validated display shape; future categories keep only their common display facts. */
 export const agentSessionProcessDetailSchema = z.union([runtimeRunDetailSchema, otherProcessDetailSchema]);
 export type AgentSessionProcessDetail = z.infer<typeof agentSessionProcessDetailSchema>;
