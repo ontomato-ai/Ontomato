@@ -31,7 +31,11 @@ public class AgentDirectory {
       callers.requireQueryUser(executor);
       actions.authorize(executionOwner);
       agents.add(JSONObject.of("ref",JSONObject.of("providerId","ontology","agentId",ActionCreationService.AGENT),"name","Action creation","description","Draft and test an action"));
-    } catch(org.springframework.web.server.ResponseStatusException denied) { if(denied.getStatusCode().value()!=403) throw denied; }
+    } catch (AgentHttpException denied) {
+      if (denied.status() != 403 || !"CREATE_FORBIDDEN".equals(denied.code())) throw denied;
+    } catch (org.springframework.web.server.ResponseStatusException denied) {
+      if (denied.getStatusCode().value() != 403) throw denied;
+    }
     for(int index=0;index<agents.size();index++) {
       var entry=agents.getJSONObject(index);
       agents.set(index,labels.localize(entry.getJSONObject("ref").getString("agentId"),entry,language));

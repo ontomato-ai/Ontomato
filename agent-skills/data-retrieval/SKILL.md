@@ -61,4 +61,15 @@ do not look for a metric to reuse or compare against.
 - A small table's rows come back in the command's response; open the file only when you need more.
 - Reference the returned file; never edit its rows or receipt.
 
+### File fields
+
+For detailed records, check the ontology schema for file fields relevant to the requested information.
+Include those fields as separate dataset columns with labels in the user's language. When the user
+asks to inspect, open, or download source files, return the corresponding file fields when available.
+Keep returned file values intact and associated with their source record; retain records with missing
+attachments and empty file cells. Do not replace file values with descriptions, guessed URLs, or links
+from other records. For vector fields, follow the DSL's required two-step output rule. If the schema
+does not expose a requested file field or a record has no file, state the limitation rather than
+fabricating a link.
+
 Outside the product, set ONTOMATO_ONTOLOGY_URL and ONTOMATO_TK (or ONTOMATO_API_KEY), optionally ONTOMATO_LANGUAGE and ONTOMATO_OUTPUT_DIR, omit `--active`, run `begin @work/question.json` with `{"question":"..."}` before delivering and `close` when done. Keep work/.retrieval-*.json and work/.dataset-*.json for external retrieval and output reconciliation.
