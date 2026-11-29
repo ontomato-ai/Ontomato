@@ -137,7 +137,7 @@ interface SessionReader<Snapshot, Item> {
 }
 
 /** Each task card consumes only its child run's display projection. */
-export function createAgentSessionReadState(initial: AgentSessionTaskProcessSnapshot):
+export function createAgentSessionReadState(initial: AgentSessionTaskProcessSnapshot & { pendingQuestions?: never }):
   SessionReader<AgentSessionTaskProcessSnapshot, AgentSessionTaskProcessItem>;
 /** Start at the history cut. Keep this reader when an observation reopens at its last consumed cursor. */
 export function createAgentSessionReadState(initial: AgentSessionRunSnapshotValue, historyMessages?: readonly AgentSessionMessageRecord[]):
