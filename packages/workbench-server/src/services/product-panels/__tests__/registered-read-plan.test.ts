@@ -3870,7 +3870,7 @@ it("presents admitted application forms with existing draft IDs and domain agent
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("presents Java model records and member row operations from the same registered batch", async () => {
+it("passes through Java model records and presents member row operations from the same registered batch", async () => {
   const rowOperations = Object.fromEntries(Object.entries({
     deleteMember: REMOVE_USER,
     issue: GENERATE_USER_API_KEY,
@@ -3883,21 +3883,25 @@ it("presents Java model records and member row operations from the same register
     ...rowOperations,
     removeFixed: { operation: { kind: "PlatformOperation", id: REMOVE_USER }, target: { literal: { className: USER, primaryKey: "u2" } } },
   };
-  const view = { relationship: "owns", fromclass: "Device", toclass: "Site", desc: "", fromField: "site", toField: "id" };
+  const record = {
+    primaryKey: "owns", label: "owns", fields: { fromclass: "Device", toclass: "Site", fromField: "site", toField: "id" },
+    fieldLabels: { fromField: "Source field" },
+    outputs: { modelingPath: panelAddress("/ontology/visual-modeling", { selectedEdge: "owns", back: "playground" }) },
+  };
   const query = { total: 1, rows: [{ primaryKey: "u1", label: "Alice", fields: {} }] };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
   mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: { operations } });
   mocks.prepare.mockResolvedValueOnce({
     declaration: { result: "panelRecord" }, inputs: {}, params: {},
-    selection: { typeId: RELATIONSHIP, method: "record", primaryKey: view.relationship },
+    selection: { typeId: RELATIONSHIP, method: "record", primaryKey: record.primaryKey },
   });
   mocks.prepare.mockResolvedValueOnce({
     declaration: { result: "panelRecordQuery", rowType: USER }, inputs: {}, params: { page: { number: 1, size: 20 } },
     selection: { typeId: USER, method: "query" },
   });
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: withReadDirective({ view, fieldLabels: { fromField: "Source field" } }, { rereadAfterMs: 500 }) },
+    { status: "ready", payload: withReadDirective(record, { rereadAfterMs: 500 }) },
     { status: "ready", payload: { query, rowRefusals: { u1: {
       remove: "Built-in administrator", generateApiKey: "Key exists", regenerateApiKey: null, revokeApiKey: null, resetPassword: null,
     }, u2: { remove: "Protected external member" } } } },
@@ -3905,10 +3909,7 @@ it("presents Java model records and member row operations from the same register
 
   const prepared = await prepareRegisteredDataReads(credentials, [request, request]);
   expect(await runPreparedDataReads(credentials, prepared)).toEqual([
-    { status: "ready", rereadAfterMs: 500, value: expect.objectContaining({
-      primaryKey: "owns", fieldLabels: expect.objectContaining({ fromField: "Source field" }),
-      outputs: { modelingPath: panelAddress("/ontology/visual-modeling", { selectedEdge: "owns", back: "playground" }) },
-    }) },
+    { status: "ready", rereadAfterMs: 500, value: record },
     { status: "ready", value: query, rowOperations: { "platform:User:u1": {
       deleteMember: { available: false, unavailable: { reason: "Built-in administrator" } },
       issue: { available: false, unavailable: { reason: "Key exists" } },
