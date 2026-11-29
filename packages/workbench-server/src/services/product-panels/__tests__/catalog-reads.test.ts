@@ -102,17 +102,19 @@ beforeEach(() => {
   });
   mocks.ranges.mockReset().mockResolvedValue({
     USE: { fixed: true, authorId: null, objectIds: grantedIds.use, all: false },
+    VIEW: { fixed: true, authorId: owner.userId, objectIds: [...grantedIds.use, ...grantedIds.edit], all: false },
     EDIT: { fixed: false, authorId: owner.userId, objectIds: grantedIds.edit, all: false },
   });
   mocks.decide.mockReset().mockImplementation(async (requests: ObjectDecisionRequest[], caller) => {
     expect(caller).toEqual(credentials);
     return requests.map(request => {
-      if (!("target" in request) || request.verb === "VIEW") throw new Error("Unexpected panel decision");
+      if (!("target" in request)) throw new Error("Unexpected panel decision");
       const { target, ownerFacts, verb } = request;
       expect(target).toMatchObject({ domainId: owner.domainId, kind: "PANEL" });
       expect(ownerFacts).toEqual({ ownerId: rows.get(target.id)?.ownerId, state: "PUBLISHED" });
-      const allowed = (verb === "EDIT" && ownerFacts.ownerId === owner.userId) ||
-        grantedIds[verb === "USE" ? "use" : "edit"].includes(target.id);
+      const canEdit = ownerFacts.ownerId === owner.userId || grantedIds.edit.includes(target.id);
+      const canUse = grantedIds.use.includes(target.id);
+      const allowed = verb === "VIEW" ? canUse || canEdit : verb === "USE" ? canUse : canEdit;
       return allowed ? { allowed: true } : { allowed: false, code: "OBJECT_FORBIDDEN", reason: "Denied" };
     });
   });
@@ -129,7 +131,7 @@ it("lists visible broken panels without search or pagination and exposes a revis
     ...row, editable: row.ownerId === owner.userId || row.id === "editor-panel",
   })) });
   const rows = panelRecordListSchema.parse(await adapter.unavailable());
-  expect(mocks.ranges).toHaveBeenCalledWith("PANEL", ["USE", "EDIT"], credentials);
+  expect(mocks.ranges).toHaveBeenCalledWith("PANEL", ["VIEW", "EDIT"], credentials);
   expect(mocks.decide).not.toHaveBeenCalled();
   expect(rows.map(row => row.primaryKey).sort()).toEqual(["author-panel", "editor-panel", "nameless-panel", "reader-panel"]);
   expect(rows.find(row => row.primaryKey === "author-panel")).toMatchObject({
@@ -154,7 +156,7 @@ it("continues an updated catalogue page from the raw unreadable row's exact data
   expect(page).toMatchObject({ items: [], total: 2, unavailableItems: [{ id: unavailable.id, revision: 4 }] });
   expect(page.nextCursor).not.toBeNull();
   expect(mocks.ranges).toHaveBeenCalledTimes(1);
-  expect(mocks.ranges).toHaveBeenCalledWith("PANEL", ["USE", "EDIT"], credentials);
+  expect(mocks.ranges).toHaveBeenCalledWith("PANEL", ["VIEW", "EDIT"], credentials);
   expect(mocks.decide).not.toHaveBeenCalled();
   // A list requires only the page and its exact total, not a candidate read before either one.
   expect(mocks.query).toHaveBeenCalledTimes(2);
@@ -242,6 +244,7 @@ it("preserves picker options and uses the admitted range without another authori
   seed();
   const ranges = {
     USE: { fixed: true, authorId: null, objectIds: grantedIds.use, all: false },
+    VIEW: { fixed: true, authorId: owner.userId, objectIds: [...grantedIds.use, ...grantedIds.edit], all: false },
     EDIT: { fixed: false, authorId: owner.userId, objectIds: grantedIds.edit, all: false },
   };
   await expect(options.present([{ status: "ready", visibility: { PANEL: ranges } }], readContext))
@@ -286,11 +289,12 @@ it("allows the author to confirm and delete a broken panel after its Grants are 
   // The reader's panel ranges come with the page's read; the stored panels are judged within them.
   const ranges = {
     USE: { fixed: true, authorId: null, objectIds: grantedIds.use, all: false },
+    VIEW: { fixed: true, authorId: owner.userId, objectIds: [...grantedIds.use, ...grantedIds.edit], all: false },
     EDIT: { fixed: false, authorId: owner.userId, objectIds: grantedIds.edit, all: false },
   };
   const { refusals, reads } = await refusalsOf(operation, [target, { ...target, primaryKey: "reader-panel" }],
     () => ready(undefined, { PANEL: ranges }), { context: { ...actor, locale: "en" } });
-  expect(reads).toEqual([{ visibleKinds: [{ kind: "PANEL", verbs: ["USE", "EDIT"] }] }]);
+  expect(reads).toEqual([{ visibleKinds: [{ kind: "PANEL", verbs: ["VIEW", "EDIT"] }] }]);
   expect(refusals[0]).toBeUndefined();
   expect(refusals[1]).toBeDefined();
   expect(mocks.ranges).not.toHaveBeenCalled();

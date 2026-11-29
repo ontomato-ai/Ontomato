@@ -2813,7 +2813,7 @@ it("reads application detail with the admitted frame label and preserves masked 
   }
   const emptyRange = { fixed: false, all: false, objectIds: [], authorId: null };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: detail, visibility: { PANEL: { USE: emptyRange, EDIT: { ...emptyRange, objectIds: [framePanelId] } } } },
+    { status: "ready", payload: detail, visibility: { PANEL: { VIEW: { ...emptyRange, objectIds: [framePanelId] } } } },
     { status: "error", error: "Application unavailable" },
     { status: "error", error: "Application unavailable" },
   ] });
@@ -2829,7 +2829,7 @@ it("reads application detail with the admitted frame label and preserves masked 
   ]);
   expect(mocks.read).toHaveBeenLastCalledWith(viewer, ids.map(id => expect.objectContaining({
     call: { type: APPLICATION, name: "record", parameters: { primaryKey: id } },
-    visibleKinds: [{ kind: "PANEL", verbs: ["USE", "EDIT"] }],
+    visibleKinds: [{ kind: "PANEL", verbs: ["VIEW"] }],
   })), credentials);
   expect(mocks.currentProducts.mock.calls).toEqual([[viewer.domainId, "panel", [framePanelId]]]);
   expect(fetch).not.toHaveBeenCalled();
@@ -2876,7 +2876,7 @@ it("labels application panel references with USE or EDIT and expands graph edges
     { method: "referenceGraph", id: "app-missing", result: "panelRecord" },
   ];
   const range = (...objectIds: string[]) => ({ fixed: false, all: false, objectIds, authorId: null });
-  const PANEL = { USE: range(framePanelId, "panel-use"), EDIT: range("panel-edit", "panel-child") };
+  const PANEL = { USE: range(framePanelId, "panel-use"), VIEW: range(framePanelId, "panel-use", "panel-edit", "panel-child") };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const { method, id, result } of cases) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
@@ -2921,7 +2921,7 @@ it("labels application panel references with USE or EDIT and expands graph edges
     ]);
     expect(mocks.read.mock.lastCall?.[1]).toMatchObject(cases.map(({ method, id }) => ({
       call: { type: APPLICATION, name: method, parameters: { primaryKey: id } },
-      visibleKinds: [{ kind: "PANEL", verbs: ["USE", "EDIT"] },
+      visibleKinds: [{ kind: "PANEL", verbs: method === "referenceGraph" ? ["USE", "VIEW"] : ["VIEW"] },
         ...(method === "referenceGraph" ? [{ kind: "PROJECTION", verbs: ["USE"] }] : [])],
     })));
     expect(fetch).not.toHaveBeenCalled();
@@ -2964,7 +2964,7 @@ it("reads registered product panel and projection contents with their original v
       return { rows: [{ id: proj.id, name: "Visible projection", description: "Admitted description", componentId }] };
     }
     if (sql.includes(" AS editable FROM ")) {
-      expect(args.slice(1)).toEqual([[parent.id], [editable.id, broken.id]]);
+      expect(args.slice(1)).toEqual([[parent.id, editable.id, broken.id], [editable.id, broken.id]]);
       return { rows: [{ ...broken, editable: true }] };
     }
     if (sql.startsWith("SELECT id,definition FROM")) return { rows: [parent, editable] };
@@ -2976,7 +2976,7 @@ it("reads registered product panel and projection contents with their original v
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const range = (...objectIds: string[]) => ({ fixed: false, all: false, objectIds, authorId: null });
-  const PANEL = { USE: range(parent.id), EDIT: range(editable.id, broken.id) };
+  const PANEL = { USE: range(parent.id), VIEW: range(parent.id, editable.id, broken.id), EDIT: range(editable.id, broken.id) };
   const PROJECTION = { USE: range(proj.id), EDIT: range("projection-hidden") };
   const cases = [
     { typeId: PRODUCT_PANEL, method: "memberRows", key: parent.id, result: "panelRecordList" },
@@ -3024,7 +3024,7 @@ it("reads registered product panel and projection contents with their original v
     ]);
     const reads = mocks.read.mock.lastCall![1] as { call?: unknown; visibleKinds: unknown }[];
     expect(reads.every(item => !("call" in item))).toBe(true);
-    expect(reads[0].visibleKinds).toEqual([{ kind: "PANEL", verbs: ["USE", "EDIT"] }, { kind: "PROJECTION", verbs: ["USE"] }]);
+    expect(reads[0].visibleKinds).toEqual([{ kind: "PANEL", verbs: ["USE", "VIEW", "EDIT"] }, { kind: "PROJECTION", verbs: ["USE"] }]);
     expect(reads[4].visibleKinds).toEqual([{ kind: "PROJECTION", verbs: ["USE"] }]);
     expect(reads.at(-1)?.visibleKinds).toEqual([{ kind: "PROJECTION", verbs: ["USE"] }, { kind: "PANEL", verbs: ["USE"] }]);
     expect(fetch).not.toHaveBeenCalled();
@@ -3065,8 +3065,8 @@ it("uses registered catalogue owner facts for drafts, grants, record sharing and
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const range = (...objectIds: string[]) => ({ fixed: false, all: false, objectIds, authorId: null });
-  const editable = { USE: range(), EDIT: range(panel.id) };
-  const usable = { USE: range(panel.id), EDIT: range() };
+  const editable = { USE: range(), VIEW: range(panel.id), EDIT: range(panel.id) };
+  const usable = { USE: range(panel.id), VIEW: range(panel.id), EDIT: range() };
   const entries = [{ applicationId: "app-using-panel", names: { en: "Uses this panel" }, useId: "one", path: "/apps/using/one" }];
   const panelGrants = { shared: true, grants: [
     { policyId: "owners", name: "Owners", verb: "EDIT" },
@@ -3121,6 +3121,10 @@ it("uses registered catalogue owner facts for drafts, grants, record sharing and
       reply: { status: "ready", payload: projectionGrantRows } },
     { type: PRODUCT_PANEL, name: "grants", key: builtinPanel.id, result: rawGrants, reply: { status: "ready" } },
     { type: PRODUCT_PROJECTION, name: "grantRows", key: "missing-projection", result: "panelRecordList", reply: { status: "ready" } },
+    { type: PRODUCT_PANEL, name: "usedBy", key: panel.id, result: "platform:ProductPanel/UsedBy",
+      reply: { ...panelFacts, payload: entries } },
+    { type: PRODUCT_PANEL, name: "usedBy", key: panel.id, result: "platform:ProductPanel/UsedBy",
+      reply: { status: "error", code: "ENTRY_LOOKUP_FAILED", error: "Entry lookup failed" } },
   ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const { type, name, key, result, params } of cases) {
@@ -3151,6 +3155,8 @@ it("uses registered catalogue owner facts for drafts, grants, record sharing and
       { status: "ready", value: projectionGrantRows },
       { status: "forbidden", reason: "Platform definitions are read-only" },
       { status: "error", code: "PRODUCT_UNAVAILABLE" },
+      { status: "ready", value: { applicationEntries: [{ entryId: "one", applicationName: "Uses this panel" }] } },
+      { status: "error", code: "ENTRY_LOOKUP_FAILED", message: "Entry lookup failed" },
     ]);
     expect(results[8]).not.toHaveProperty("value.outputs.domainShared");
     expect(results[8]).not.toHaveProperty("value.fields.domainShared");
@@ -3172,6 +3178,7 @@ it("uses registered catalogue owner facts for drafts, grants, record sharing and
       { type: PRODUCT_PROJECTION, name: "grantRows", parameters: facts("PROJECTION", projection.id) },
       undefined,
       undefined,
+      ...Array.from({ length: 2 }, () => ({ type: PRODUCT_PANEL, name: "usedByRows", parameters: { primaryKey: panel.id } })),
     ]);
     expect(fetch).not.toHaveBeenCalled();
   } finally {
@@ -3249,7 +3256,7 @@ it("resolves catalogue author candidates before pagination and searches only the
   const panelParams = { search: "Ada", scope: "shared", sort: "updated", template: true, size: 1, cursor };
   const projectionParams = { search: "Projection", scope: "mine", componentId: "@ontomato/sdk:ObjectList", objectType: OBJECT_TYPE, size: 1 };
   const range = (...objectIds: string[]) => ({ fixed: false, all: false, objectIds, authorId: null });
-  const use = { USE: range(), EDIT: range(panel.id) };
+  const use = { VIEW: range(panel.id), EDIT: range(panel.id) };
   const labels = (...options: { id: string; name: string }[]) => ({
     options: options.map(option => ({ ...option, kind: "member" })),
   });
@@ -3294,7 +3301,7 @@ it("resolves catalogue author candidates before pagination and searches only the
       undefined, directory({ kind: "member", ids: [projectionAuthor] }),
       undefined, directory({ kind: "member", ids: authorIds }), directory({ kind: "member", keyword: "Ada", limit: 100 }),
     ]);
-    expect(calls[1].visibleKinds).toEqual([{ kind: "PANEL", verbs: ["USE", "EDIT"] }]);
+    expect(calls[1].visibleKinds).toEqual([{ kind: "PANEL", verbs: ["VIEW", "EDIT"] }]);
     expect(calls[4].visibleKinds).toEqual([{ kind: "PROJECTION", verbs: ["USE", "EDIT"] }, { kind: "COMPONENT", verbs: ["USE"] }]);
     expect(query.mock.calls).toHaveLength(7);
     expect(fetch).not.toHaveBeenCalled();
@@ -3314,7 +3321,7 @@ it("describes catalogue panel deletion from admitted management ranges without d
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const range = (...objectIds: string[]) => ({ fixed: false, all: false, objectIds, authorId: null });
-  const scope = { PANEL: { USE: range("readonly"), EDIT: range("broken-editable") } };
+  const scope = { PANEL: { VIEW: range("readonly", "broken-editable"), EDIT: range("broken-editable") } };
   const opRequest: RegisteredDataRead = { source, memberPath: request.memberPath, operations: true, inputs: {} };
   const ids = ["broken-editable", "readonly", "hidden", "broken-editable"];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
@@ -3346,7 +3353,7 @@ it("describes catalogue panel deletion from admitted management ranges without d
     expect(mocks.currentProduct.mock.calls).toEqual(ids.slice(0, -1).map(id => [viewer.domainId, "panel", id]));
     const reads = mocks.read.mock.lastCall![1] as { call?: unknown; visibleKinds: unknown }[];
     expect(reads.map(item => [item.call, item.visibleKinds])).toEqual(ids.map(() => [
-      undefined, [{ kind: "PANEL", verbs: ["USE", "EDIT"] }],
+      undefined, [{ kind: "PANEL", verbs: ["VIEW", "EDIT"] }],
     ]));
     expect(fetch).not.toHaveBeenCalled();
   } finally {
@@ -3602,11 +3609,11 @@ it("names admitted application entry rows with same-item USE or EDIT and local d
       params: {},
     });
   }
-  const range = (id: string) => ({ fixed: false, all: false, objectIds: [id], authorId: null });
+  const range = (...objectIds: string[]) => ({ fixed: false, all: false, objectIds, authorId: null });
   mocks.read.mockResolvedValueOnce({ viewer, results: [
     {
       status: "ready", payload: { panelUses, groups: [{ key: "main", names: { en: "Main group" }, sort: 0 }], canEditEntries: true },
-      visibility: { PANEL: { USE: range("panel-overview"), EDIT: range("panel-manage") } },
+      visibility: { PANEL: { VIEW: range("panel-overview", "panel-manage") } },
     },
     { status: "error", error: "Application unavailable" },
   ] });
@@ -3625,7 +3632,7 @@ it("names admitted application entry rows with same-item USE or EDIT and local d
   ]);
   expect(mocks.read).toHaveBeenLastCalledWith(viewer, [primaryKey, "app-missing"].map(id => expect.objectContaining({
     call: { type: APPLICATION, name: "entryRows", parameters: { primaryKey: id } },
-    visibleKinds: [{ kind: "PANEL", verbs: ["USE", "EDIT"] }],
+    visibleKinds: [{ kind: "PANEL", verbs: ["VIEW"] }],
   })), credentials);
   expect(mocks.currentProducts).toHaveBeenCalledWith(viewer.domainId, "panel", panelUses.map(use => use.panelId));
   expect(mocks.agents.mock.calls).toEqual([[viewer.domainId]]);

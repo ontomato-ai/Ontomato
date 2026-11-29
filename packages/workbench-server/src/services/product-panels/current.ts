@@ -1,3 +1,4 @@
+import { fixedProductAllows } from "@ontomato/contracts/fixed-product-access";
 import { themeOverrideProblems } from "@ontomato/design-tokens/theme-overrides";
 import { PAGE_OPERATOR_SKILL, runtimeSkillKey } from "@ontomato/contracts/agent-runtime-skills";
 import {
@@ -17,7 +18,7 @@ import { HttpError } from "../../utils/errors";
 import { tForLocale } from "../../i18n";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import type { ObjectPublicationAccess } from "@ontomato/contracts/object-publication";
-import { requireAllowed, requireObject, writeFirstPublication } from "../product-governance/authorization";
+import { decideObjects, requireAllowed, requireObject, writeFirstPublication } from "../product-governance/authorization";
 import { currentDefinition, currentDefinitionAccess, definitionKinds, definitionVisibleInRange, requireCurrentDefinitionUse, requireCurrentUseAllowed, type ProductUseRanges } from "./access";
 import { notifyProductDefinitionChanged } from "./definition-stream";
 import { assistantStore } from "../assistant/store";
@@ -83,8 +84,10 @@ export async function readCurrentContentInRange(
 }
 
 export async function readPanelManagementAccess(owner: ProductOwner, credentials: AssistantCredentials, row: CurrentProductRow) {
-  const { decisions, editable } = await currentDefinitionAccess("panel", [row], owner.domainId, credentials);
-  return { allowed: decisions[0].allowed || editable.has(row.id), editable: editable.has(row.id) };
+  if (row.domainId === null) return { allowed: fixedProductAllows("PANEL", "USE"), editable: false };
+  const panel = currentDefinition("panel", row, owner.domainId);
+  const [view, edit] = await decideObjects([{ ...panel, verb: "VIEW" }, { ...panel, verb: "EDIT" }], credentials);
+  return { allowed: view.allowed, editable: edit.allowed };
 }
 export async function readCurrentProjection(owner: ProductOwner, credentials: AssistantCredentials, id: string, reportMissingToAuthor = false) {
   const { row, editable } = await readCurrentRecord(owner, credentials, "projection", id, reportMissingToAuthor);

@@ -24,6 +24,7 @@ import { HttpError } from "../../utils/errors";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { listDefaultAgentOptions } from "../assistant/default-agents";
 import { listCurrentProductNames, readScopedPanelNames, readScopedPanels, readScopedProjectionNames } from "./catalog";
+import { definitionVisibleInRange, type DefinitionVisibilityRange } from "./access";
 import { readCurrentPanel } from "./current";
 import { assetGraphNode, createAssetGraph, panelGraphMembers } from "./asset-graph";
 import type { PanelReadRanges, PanelReadVisibility } from "./java-panel-reads";
@@ -232,10 +233,10 @@ export async function presentApplicationCatalogueRecord(
 }
 
 export function presentRegisteredApplicationRecord(
-  domainId: string, locale: string | undefined, payload: unknown, ranges: Parameters<typeof readScopedPanelNames>[2],
+  domainId: string, locale: string | undefined, payload: unknown, view: DefinitionVisibilityRange,
 ) {
   return presentApplicationCatalogueRecord(applicationCatalogueRecordSchema.parse(payload), locale,
-    ids => readScopedPanelNames(domainId, ids, ranges));
+    ids => readScopedPanelNames(domainId, ids, view));
 }
 
 const applicationEntryRowsFactsSchema = applicationCatalogueRecordSchema.pick({
@@ -293,10 +294,10 @@ async function presentApplicationEntryRows(
 }
 
 export function presentRegisteredApplicationEntryRows(
-  domainId: string, locale: string | undefined, payload: unknown, ranges: Parameters<typeof readScopedPanelNames>[2],
+  domainId: string, locale: string | undefined, payload: unknown, view: DefinitionVisibilityRange,
 ) {
   const detail = applicationEntryRowsFactsSchema.parse(payload);
-  return presentApplicationEntryRows(detail, domainId, locale, ids => readScopedPanelNames(domainId, ids, ranges));
+  return presentApplicationEntryRows(detail, domainId, locale, ids => readScopedPanelNames(domainId, ids, view));
 }
 
 function applicationPanelIds(detail: Pick<ApplicationCatalogueDetail, "panelUses">) {
@@ -354,22 +355,22 @@ function applicationReferenceGraph(
 }
 
 export async function presentRegisteredApplicationUsedPanels(
-  domainId: string, locale: string | undefined, payload: unknown, ranges: Parameters<typeof readScopedPanelNames>[2],
+  domainId: string, locale: string | undefined, payload: unknown, view: DefinitionVisibilityRange,
 ) {
   const { panelIds } = usedPanelFactsSchema.parse(payload);
-  return applicationUsedPanelRows(panelIds, await readScopedPanelNames(domainId, panelIds, ranges), locale);
+  return applicationUsedPanelRows(panelIds, await readScopedPanelNames(domainId, panelIds, view), locale);
 }
 
 export async function presentRegisteredApplicationReferenceGraph(
-  domainId: string, locale: string | undefined, payload: unknown, ranges: Parameters<typeof readScopedPanelNames>[2],
-  projectionUse: Parameters<typeof readScopedProjectionNames>[2],
+  domainId: string, locale: string | undefined, payload: unknown, view: DefinitionVisibilityRange,
+  use: DefinitionVisibilityRange, projectionUse: DefinitionVisibilityRange,
 ) {
   const detail = referenceGraphFactsSchema.parse(payload);
   const rootIds = applicationGraphRootIds(detail);
-  const roots = await readScopedPanels(domainId, rootIds, ranges);
+  const roots = await readScopedPanels(domainId, rootIds, view);
   const members = rootIds.flatMap(id => {
     const root = roots.get(id);
-    return root?.usable ? applicationGraphMembers(root.panel) : [];
+    return root && definitionVisibleInRange(root, use, domainId) ? applicationGraphMembers(root) : [];
   });
   const panelIds = new Set<string>(), projectionIds = new Set<string>();
   for (const { kind, id } of members) {
@@ -377,10 +378,10 @@ export async function presentRegisteredApplicationReferenceGraph(
     else if (!rootIds.includes(id)) panelIds.add(id);
   }
   const [memberNames, projectionNames] = await Promise.all([
-    readScopedPanelNames(domainId, [...panelIds], ranges),
+    readScopedPanelNames(domainId, [...panelIds], view),
     readScopedProjectionNames(domainId, [...projectionIds], projectionUse),
   ]);
-  for (const [id, { panel }] of roots) memberNames.set(id, panel.name || id);
+  for (const [id, panel] of roots) memberNames.set(id, panel.name || id);
   return applicationReferenceGraph(detail, rootIds, members, memberNames, projectionNames, locale);
 }
 
@@ -767,21 +768,21 @@ export function createApplicationReadAdapter(owner: ProductOwner, viewer: Assist
   };
 }
 
-const applicationRegisteredPanelVisibility = [{ kind: "PANEL", verbs: ["USE", "EDIT"] }] as const;
+const applicationRegisteredPanelVisibility = [{ kind: "PANEL", verbs: ["VIEW"] }] as const;
 
 function applicationRegisteredLocalRead(
   visibility: readonly PanelReadVisibility[],
   read: (
     domainId: string, locale: string | undefined, facts: unknown,
-    panelRanges: Parameters<typeof readScopedPanelNames>[2], projectionUse?: Parameters<typeof readScopedProjectionNames>[2],
+    view: DefinitionVisibilityRange, use?: DefinitionVisibilityRange, projectionUse?: DefinitionVisibilityRange,
   ) => unknown | Promise<unknown>,
 ): RegisteredLocalDataRead {
   return {
     visibility,
     readJavaFacts: true,
     read(owner, ranges, facts, credentials) {
-      const { USE, EDIT } = ranges!.PANEL;
-      return read(owner.domainId, credentials.locale, facts, { USE, EDIT }, ranges!.PROJECTION?.USE);
+      const { USE, VIEW } = ranges!.PANEL;
+      return read(owner.domainId, credentials.locale, facts, VIEW, USE, ranges!.PROJECTION?.USE);
     },
   };
 }
@@ -803,14 +804,14 @@ export const applicationCatalogueDataReadRegistrations: RegisteredDataReadRegist
     }),
   },
   localReadRegistration(APPLICATION, "record", applicationRegisteredLocalRead(applicationRegisteredPanelVisibility,
-    (domainId, locale, facts, panelRanges) => presentRegisteredApplicationRecord(domainId, locale, facts, panelRanges))),
+    (domainId, locale, facts, view) => presentRegisteredApplicationRecord(domainId, locale, facts, view))),
   localReadRegistration(APPLICATION, "entryRows", applicationRegisteredLocalRead(applicationRegisteredPanelVisibility,
-    (domainId, locale, facts, panelRanges) => presentRegisteredApplicationEntryRows(domainId, locale, facts, panelRanges))),
+    (domainId, locale, facts, view) => presentRegisteredApplicationEntryRows(domainId, locale, facts, view))),
   localReadRegistration(APPLICATION, "usedPanels", applicationRegisteredLocalRead(applicationRegisteredPanelVisibility,
-    (domainId, locale, facts, panelRanges) => presentRegisteredApplicationUsedPanels(domainId, locale, facts, panelRanges))),
+    (domainId, locale, facts, view) => presentRegisteredApplicationUsedPanels(domainId, locale, facts, view))),
   localReadRegistration(APPLICATION, "referenceGraph", applicationRegisteredLocalRead(
-    [...applicationRegisteredPanelVisibility, { kind: "PROJECTION", verbs: ["USE"] }] as const,
-    (domainId, locale, facts, panelRanges, projectionUse) =>
-      presentRegisteredApplicationReferenceGraph(domainId, locale, facts, panelRanges, projectionUse!),
+    [{ kind: "PANEL", verbs: ["USE", "VIEW"] }, { kind: "PROJECTION", verbs: ["USE"] }],
+    (domainId, locale, facts, view, use, projectionUse) =>
+      presentRegisteredApplicationReferenceGraph(domainId, locale, facts, view, use!, projectionUse!),
   )),
 ];
