@@ -24,7 +24,11 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.time.Instant;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
@@ -68,6 +72,9 @@ import lombok.extern.slf4j.Slf4j;
 @RestController
 @Owned
 public class MetricViewController {
+    private static final List<String> PANEL_FIELDS = List.of("function", "origin", "status", "createdBy", "reviewedBy", "modified");
+    private static final DateTimeFormatter PANEL_TIMESTAMP = new DateTimeFormatterBuilder().appendInstant(3).toFormatter();
+
     private final io.ontomato.dataengine.service.agent.AgentExecutionScope agentExecutionScope;
 
     public MetricViewController(io.ontomato.dataengine.service.agent.AgentExecutionScope agentExecutionScope) {
@@ -386,18 +393,22 @@ public class MetricViewController {
 
 	@Bean
 	WorkbenchPanelRead metricViewPanelList() {
-		return metricViewCatalogueRead("list");
+		return metricViewCatalogueRead("list", false);
 	}
 
 	@Bean
 	WorkbenchPanelRead metricViewPanelQuery() {
-		return metricViewCatalogueRead("query");
+		return metricViewCatalogueRead("query", true);
 	}
 
 	@Bean
 	WorkbenchPanelRead metricViewPanelRecord() {
-		return new WorkbenchPanelRead("platform:MetricView", "record", (subject, parameters) ->
-				readMetric((String) parameters.get("primaryKey"), LocaleContextHolder.getLocale().toLanguageTag(), subject));
+		return new WorkbenchPanelRead("platform:MetricView", "record", (subject, parameters) -> {
+			String lang = LocaleContextHolder.getLocale().toLanguageTag();
+			MetricView metric = requireMetric((String) parameters.get("primaryKey"), lang, subject, null);
+			var names = subjectNames(subject.identity().domainId(), List.of(metric));
+			return panelRecord(metric, names, panelFieldLabels(lang), lang);
+		});
 	}
 
 	@Bean
@@ -410,27 +421,69 @@ public class MetricViewController {
 		return WorkbenchPanelRead.form("platform:MetricView", true, metricViewService::form);
 	}
 
-	private WorkbenchPanelRead metricViewCatalogueRead(String name) {
-		return new WorkbenchPanelRead("platform:MetricView", name, (subject, parameters) ->
-				readMetrics((String) parameters.get("status"), null, (String) parameters.get("origin"),
-						LocaleContextHolder.getLocale().toLanguageTag(), subject));
+	private WorkbenchPanelRead metricViewCatalogueRead(String name, boolean paged) {
+		return new WorkbenchPanelRead("platform:MetricView", name, (subject, parameters) -> {
+			String lang = LocaleContextHolder.getLocale().toLanguageTag();
+			var metrics = visibleMetrics((String) parameters.get("status"), null, (String) parameters.get("origin"), subject);
+			var names = subjectNames(subject.identity().domainId(), metrics);
+			var labels = panelFieldLabels(lang);
+			var records = metrics.stream().map(metric -> panelRecord(metric, names, labels, lang)).toList();
+			return MetricFunctionPanelRecords.page(records, parameters, paged);
+		});
+	}
+
+	private Map<String, String> panelFieldLabels(String lang) {
+		Map<String, String> labels = new LinkedHashMap<>();
+		for (String field : PANEL_FIELDS)
+			labels.put(field, langService.get(lang, "panels.metricView.fields." + field));
+		return labels;
+	}
+
+	private Map<String, Object> panelRecord(MetricView metric, Map<String, String> names, Map<String, String> labels, String lang) {
+		var function = metric.getFunction();
+		var modified = metric.getModifyTimestamp();
+		Map<String, String> fields = new LinkedHashMap<>();
+		fields.put("function", function == null ? "" : Objects.toString(function.getName(), ""));
+		fields.put("origin", Objects.toString(originLabel(metric.getOrigin(), lang), ""));
+		fields.put("status", Objects.toString(statusLabel(metric.getStatus(), lang), ""));
+		fields.put("createdBy", Objects.toString(names.get(metric.getCreatedBy()), ""));
+		fields.put("reviewedBy", Objects.toString(names.get(metric.getReviewedBy()), ""));
+		fields.put("modified", modified == null ? "" : PANEL_TIMESTAMP.format(Instant.ofEpochMilli(modified)));
+
+		String status = metric.getStatus();
+		String tone = MetricView.STATUS_PUBLISHED.equals(status) ? "success"
+				: MetricView.STATUS_PENDING_REVIEW.equals(status) ? "warning" : "info";
+		Map<String, Object> record = new LinkedHashMap<>();
+		record.put("primaryKey", metric.getId());
+		record.put("label", metric.getName());
+		if (StringUtils.hasLength(metric.getDescription())) record.put("subtitle", metric.getDescription());
+		record.put("fieldLabels", labels);
+		record.put("fields", fields);
+		record.put("tones", Map.of("status", tone));
+		return record;
 	}
 
 	private ObjectNode readMetric(String id, String lang, SubjectContext subject) {
-		String domain = subject.identity().domainId();
-		MetricView metric = metricViewService.queryById(id, domain);
-		if (metric == null) throw new OwnerRefusal("METRIC_VIEW_NOT_FOUND", langService.get(lang, "MetricView.notFound"));
+		MetricView metric = requireMetric(id, lang, subject, "METRIC_VIEW_NOT_FOUND");
+		return withDisplay(metric, subjectNames(subject.identity().domainId(), List.of(metric)), lang);
+	}
+
+	private MetricView requireMetric(String id, String lang, SubjectContext subject, String notFoundCode) {
+		MetricView metric = metricViewService.queryById(id, subject.identity().domainId());
+		if (metric == null) throw new OwnerRefusal(notFoundCode, langService.get(lang, "MetricView.notFound"));
 		definitions.requireRead(subject, access(metric, Verb.USE));
-		return withDisplay(metric, subjectNames(domain, List.of(metric)), lang);
+		return metric;
 	}
 
 	private ArrayNode readMetrics(String status, String className, String origin, String lang, SubjectContext subject) {
-		String domain = subject.identity().domainId();
+		return withDisplay(visibleMetrics(status, className, origin, subject), subject.identity().domainId(), lang);
+	}
+
+	private List<MetricView> visibleMetrics(String status, String className, String origin, SubjectContext subject) {
 		String expectedOrigin = origin == null ? "" : origin.trim();
-		List<MetricView> metrics = metricViewService.queryList(status, null, className, domain).stream()
+		return metricViewService.queryList(status, null, className, subject.identity().domainId()).stream()
 				.filter(metric -> expectedOrigin.isEmpty() || expectedOrigin.equals(metric.getOrigin()))
 				.filter(metric -> definitions.canRead(subject, access(metric, Verb.USE))).toList();
-		return withDisplay(metrics, domain, lang);
 	}
 
 	/** Resolves the metric's creator and reviewer display names. */

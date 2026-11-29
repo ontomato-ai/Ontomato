@@ -784,6 +784,10 @@
     "value": "Failed to parse code explanation result"
   },
   {
+    "key": "panels.function.fields.operation",
+    "value": "Operation"
+  },
+  {
     "key": "Function.notFound",
     "value": "Function does not exist"
   },
@@ -830,6 +834,30 @@
   {
     "key": "MetricView.notGenerated",
     "value": "MetricView not generated"
+  },
+  {
+    "key": "panels.metricView.fields.function",
+    "value": "Function"
+  },
+  {
+    "key": "panels.metricView.fields.origin",
+    "value": "Origin"
+  },
+  {
+    "key": "panels.metricView.fields.status",
+    "value": "Status"
+  },
+  {
+    "key": "panels.metricView.fields.createdBy",
+    "value": "Created by"
+  },
+  {
+    "key": "panels.metricView.fields.reviewedBy",
+    "value": "Reviewed by"
+  },
+  {
+    "key": "panels.metricView.fields.modified",
+    "value": "Updated"
   },
   {
     "key": "MetricView.notFound",

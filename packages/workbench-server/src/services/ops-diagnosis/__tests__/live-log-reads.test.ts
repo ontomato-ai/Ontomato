@@ -107,6 +107,38 @@ async function openLogs(source: ServiceLogSourceRole = "workbench", position?: s
   return { append, end, stop };
 }
 
+it("attaches one process listener for two workbench subscriptions and none for a backend-only reader", async () => {
+  const backend = await openLogs("backend");
+  expect(listeners.size).toBe(0);
+
+  const left = await openLogs();
+  const right = await openLogs();
+  expect(listeners.size).toBe(1);
+  left.stop();
+  expect(listeners.size).toBe(1);
+  right.stop();
+  expect(listeners.size).toBe(1);
+  backend.stop();
+});
+
+it("retains workbench logs without a gap when a reader returns within five seconds", async () => {
+  vi.useFakeTimers();
+  const reader = await openLogs();
+  publishWorkbenchLog("line before disconnecting");
+  const position = reader.append.mock.calls[0]![1];
+  reader.stop();
+
+  await vi.advanceTimersByTimeAsync(4_999);
+  publishWorkbenchLog("retained during the stop grace");
+  const resumed = await openLogs("workbench", position);
+  expect(logMessages(resumed)).toEqual(["retained during the stop grace"]);
+  expect(gapFrames(resumed)).toHaveLength(0);
+
+  await vi.advanceTimersByTimeAsync(2);
+  publishWorkbenchLog("after the original stop deadline");
+  expect(logMessages(resumed)).toEqual(["retained during the stop grace", "after the original stop deadline"]);
+});
+
 it("delivers a retention gap as a valid append without moving the reader position backwards", async () => {
   // Fill the optional fields so the gap check does not depend on how ordinary rows omit missing values.
   const context: LogContext = {
@@ -297,12 +329,16 @@ function frameAt(reader: Awaited<ReturnType<typeof openLogs>>, index: number) {
   return { items, position, gap: gap ?? false };
 }
 
-it("reports a collection gap when resuming from the exact position where collection stopped", async () => {
+it("detaches the workbench listener five seconds after the last reader and reports a gap on resume", async () => {
+  vi.useFakeTimers();
   const reader = await openLogs();
   publishWorkbenchLog("last line before everyone left");
   const position = reader.append.mock.calls[0]![1];
   reader.stop();
-  // No records enter the buffer while no reader is connected, so the sequence stays at the reader position.
+  expect(listeners.size).toBe(1);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(listeners.size).toBe(0);
+  // No records enter the buffer after collection stops, so the sequence stays at the reader position.
 
   const resumed = await openLogs("workbench", position);
   const gapFrame = frameAt(resumed, 0);
@@ -318,11 +354,13 @@ it("reports a collection gap when resuming from the exact position where collect
 });
 
 it("formats the warning row with the edition workbench source of the read", async () => {
+  vi.useFakeTimers();
   product.logSource = "data-agent";
   const reader = await openLogs();
   publishWorkbenchLog("enterprise line before everyone left");
   const position = reader.append.mock.calls[0]![1];
   reader.stop();
+  await vi.advanceTimersByTimeAsync(5_000);
 
   const resumed = await openLogs("workbench", position);
   expect(frameAt(resumed, 0).items[0]).toEqual({ source: "data-agent", level: "warn", message: GAP_MESSAGE });
@@ -368,10 +406,12 @@ it("reports a collection gap only for backend readers when backend collection st
 });
 
 it("reports the collection gap again only after collection stops again past the reader position", async () => {
+  vi.useFakeTimers();
   const reader = await openLogs();
   publishWorkbenchLog("line before the first stop");
   const firstPosition = reader.append.mock.calls[0]![1];
   reader.stop();
+  await vi.advanceTimersByTimeAsync(5_000);
 
   const anchor = await openLogs();
   const firstResume = await openLogs("workbench", firstPosition);
@@ -387,8 +427,9 @@ it("reports the collection gap again only after collection stops again past the 
   const lastPosition = secondResume.append.mock.calls[0]![1];
   secondResume.stop();
   anchor.stop();
+  await vi.advanceTimersByTimeAsync(5_000);
 
-  // Every reader left again, so the same resume position forms a second real zero-collection interval.
+  // Every reader left again past the stop grace, so the same resume position forms a second real zero-collection interval.
   const thirdResume = await openLogs("workbench", lastPosition);
   const gapFrame = frameAt(thirdResume, 0);
   expect({ gap: gapFrame.gap, position: Number(gapFrame.position) }).toEqual({ gap: true, position: Number(lastPosition) });
@@ -413,7 +454,7 @@ it.each([
   vi.resetModules();
   vi.setSystemTime(new Date(oldProcessStarted.getTime() + timeShift));
 
-  await openLogs("backend");
+  const workbenchObserver = await openLogs();
   publishWorkbenchLog("retained before the left column reconnects");
   const resumedLeft = await openLogs("workbench", restartPosition);
   publishWorkbenchLog("new workbench line after reconnecting");
@@ -429,4 +470,5 @@ it.each([
     ],
     gaps: [restartPosition],
   });
+  workbenchObserver.stop();
 });

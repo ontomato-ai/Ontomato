@@ -677,7 +677,7 @@ it("preserves browser error replies for missing owner records and metric executi
   };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
     { status: "ready" }, error("TASK_NOT_FOUND", "Trigger or run not found"), { status: "ready" }, { status: "ready" },
-    error("METRIC_VIEW_NOT_FOUND", "Metric not found"), error("FUNCTION_NOT_FOUND", "Function not found"),
+    { status: "error", error: "Metric not found" }, { status: "error", error: "Function not found" },
     { status: "ready", payload: output },
     error("ONTOLOGY_QUERY_FAILED", "Missing parameter: region"),
     { status: "forbidden", error: "Field is outside the authorized scope" },
@@ -3930,12 +3930,6 @@ it("presents removals for the four governance lists from the same owner batch", 
 });
 
 it("presents owner facts with the compiled search, cursor and selected object in one registered batch", async () => {
-  const metrics = [
-    { id: "m1", name: "Revenue" },
-    { id: "m2", name: "Net revenue", statusLabel: "Published" },
-    { id: "m3", name: "Gross revenue" },
-    { id: "m4", name: "Returns" },
-  ];
   const cases = [
     {
       selection: { typeId: ACTION, method: "derivedSummary", primaryKey: "approve" },
@@ -3944,17 +3938,18 @@ it("presents owner facts with the compiled search, cursor and selected object in
     },
     {
       selection: { typeId: FUNCTION, method: "list" },
-      params: { search: "STOCK", operation: "READ" }, result: "panelRecordQuery",
-      payload: [{ id: "stock", name: "Check stock", operationLabel: "Read" }, { id: "ship", name: "Ship" }],
+      params: { search: "STOCK", operation: "OPERATION_READ" }, result: "panelRecordQuery",
+      payload: { rows: [{ primaryKey: "stock", label: "Check stock", fields: { operation: "Read" } }], total: 1 },
     },
     {
       selection: { typeId: METRIC_VIEW, method: "query" },
       params: { search: "revenue", cursor: "1", size: 1, status: "PUBLISHED" }, result: "panelRecordQuery",
-      payload: metrics,
+      payload: { rows: [{ primaryKey: "m2", label: "Net revenue", fields: { status: "Published" } }], nextCursor: "2", total: 3 },
     },
     {
       selection: { typeId: METRIC_VIEW, method: "query" },
-      params: { cursor: "invalid" }, result: "panelRecordQuery", payload: metrics,
+      params: { cursor: "invalid" }, result: "panelRecordQuery",
+      error: { status: "error", code: "INVALID_CURSOR", error: "The cursor does not name a position in the list" },
     },
     {
       selection: { typeId: WORKFLOW, method: "grantInForce", primaryKey: "restock" },
@@ -3973,7 +3968,7 @@ it("presents owner facts with the compiled search, cursor and selected object in
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
     mocks.prepare.mockResolvedValueOnce({ declaration: { result }, params, selection });
   }
-  mocks.read.mockResolvedValueOnce({ viewer, results: cases.map(({ payload }) => ({ status: "ready", payload })) });
+  mocks.read.mockResolvedValueOnce({ viewer, results: cases.map(({ payload, error }) => error ?? { status: "ready", payload }) });
 
   const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
   expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
@@ -4858,13 +4853,12 @@ it("describes selected and checked knowledge approvals with authorized status fa
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("pages registered Function.query over the authorized function list", async () => {
-  const payload = [
-    { id: "stock", name: "Check stock", operationLabel: "Read" },
-    { id: "ship", name: "Ship", description: "Adjust stock", operationLabel: "Read" },
-    { id: "unrelated", name: "Invoice" },
-    { id: "audit", name: "Audit stock", operationLabel: "Read" },
-  ];
+it("forwards registered Function.query parameters and delivers the owner's page", async () => {
+  const payload = {
+    rows: [{ primaryKey: "ship", label: "Ship", subtitle: "Adjust stock", fields: { operation: "Read" } }],
+    nextCursor: "2",
+    total: 3,
+  };
   const cases = [
     { search: " STOCK ", operation: "OPERATION_READ", cursor: "1", size: 1 },
     { cursor: "invalid" },
@@ -4881,7 +4875,10 @@ it("pages registered Function.query over the authorized function list", async ()
       declaration: { result: "panelRecordQuery" }, params, selection: { typeId: FUNCTION, method: "query" },
     });
   }
-  mocks.read.mockResolvedValueOnce({ viewer, results: cases.map(() => ({ status: "ready", payload })) });
+  mocks.read.mockResolvedValueOnce({ viewer, results: [
+    { status: "ready", payload },
+    { status: "error", code: "INVALID_CURSOR", error: "The cursor does not name a position in the list" },
+  ] });
 
   const readsBefore = mocks.read.mock.calls.length;
   const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
@@ -4892,11 +4889,11 @@ it("pages registered Function.query over the authorized function list", async ()
   expect(mocks.read).toHaveBeenCalledTimes(readsBefore + 1);
   expect(mocks.read.mock.lastCall?.[1]).toMatchObject([
     { uses: [{ target: { kind: "PROJECTION", id: "function-query", domainId: viewer.domainId } }],
-      call: { type: FUNCTION, name: "list", parameters: { operation: "OPERATION_READ" } } },
-    { call: { type: FUNCTION, name: "list", parameters: {} } },
+      call: { type: FUNCTION, name: "query" } },
+    { call: { type: FUNCTION, name: "query" } },
   ]);
   expect(mocks.read.mock.lastCall?.[1].map((read: { call: { parameters: unknown } }) => read.call.parameters))
-    .toEqual([{ operation: "OPERATION_READ" }, {}]);
+    .toEqual(cases);
   expect(fetch).not.toHaveBeenCalled();
 });
 
