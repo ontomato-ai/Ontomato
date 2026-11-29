@@ -2,27 +2,14 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, toRef, useId, useSlots, watch } from "vue";
 import { ArrowLeft, PanelLeft, PanelRightOpen, X } from "lucide-vue-next";
 import { ElDrawer } from "@ontomato/foundation-ui/overlay";
-import { conversationQuestions, displayQuestions, displayPlacementKey, shellContextKey, type ShellContext } from "../context";
+import { displayPlacementKey, shellContextKey, shellQuestions, type ShellContext } from "../context";
 import { entryAgent, servePageComposerKey, type ComposerEntry, type PageComposerExpand, type PageComposerRequest } from "../page-composer-entry";
-import {
-  CLOSED_TARGET,
-  carriedTargetIn,
-  fileContextLine,
-  pageContextLine,
-  pageMoved,
-  samePageAddress,
-  type CarriedTarget,
-} from "../page-context";
-import { fileName, linkedArtifacts } from "../artifacts";
-import { findFirstVisibleQuestion, readInitialInstruction } from "../initial-instruction";
 import { displayLink, type ConversationDisplay, type DisplayPage } from "../conversation-display";
 import type { AgentHostClient } from "../host";
+import { usePageCounter } from "../page-counter";
 import type { AgentNav } from "../useAgentNav";
-import type { UserItem } from "../view";
 import type {
   ArtifactRendererOverride,
-  ConversationInputRun,
-  OpenArtifact,
   ShellBottomEntry,
   ShellFeedbackPort,
   ShellLabels,
@@ -31,11 +18,8 @@ import type {
   ShellWorkbenchDeclaration,
   ToolRendererOverride,
 } from "../types";
-import { conversationStreamShell, pageSessionStream, sessionRunNotices } from "../session-run-notices";
-import { useAgentConversation } from "../useAgentConversation";
 import ArtifactPreviewCore from "./ArtifactPreviewCore.vue";
 import ShellColumn from "./ShellColumn.vue";
-import ShellConversation from "./ShellConversation.vue";
 import ShellNavBody from "./ShellNavBody.vue";
 import ShellPagePane from "./ShellPagePane.vue";
 
@@ -70,16 +54,15 @@ import ShellPagePane from "./ShellPagePane.vue";
 const props = withDefaults(
   defineProps<{
     workbench: ShellWorkbenchDeclaration;
-    client: AgentHostClient;
+    client: Pick<AgentHostClient, "resolveArtifact" | "readArtifact">;
+    conversationReady?: boolean;
+    conversationBusy?: boolean;
+    conversationSending?: boolean;
     labels: ShellLabels;
     feedback?: ShellFeedbackPort;
     /** Whether agents ask before they run a panel operation, for a host whose conversations can run them. */
     panelOperations?: ShellPanelOperationsPort;
     artifactRenderers?: readonly ArtifactRendererOverride[];
-    /** A host-selected artifact that should be reachable before the reader opens a message card. */
-    primaryArtifactPath?: (path: string) => boolean;
-    /** Inputs the host renders through the input slot instead of the normal message bubble. */
-    customInput?: (text: string) => boolean;
     inlineArtifactAlreadyShown?: ShellContext["inlineArtifactAlreadyShown"];
     toolRenderers?: readonly ToolRendererOverride[];
     /** What is shown beside the conversation: the one controller this shell's gestures and the host's address go through. */
@@ -123,6 +106,9 @@ const props = withDefaults(
 const slots = useSlots();
 const emit = defineEmits<{
   error: [message: string];
+  send: [text: string];
+  stop: [];
+  newConversation: [];
   featureAction: [id: string];
   railAgentSelected: [];
   conversationBack: [];
@@ -149,34 +135,8 @@ function closeNav(restoreFocus = false) {
 }
 watch([sessionId, () => display.page.value?.featureId], () => closeNav(true));
 
-/**
- * The page view's session stream, where its feed serves one: the runs this conversation starts carry the view's binding,
- * and the stream's live frames come back here. A presentation is shown only while the tab is in the foreground and this
- * is still the conversation in view; an object an agent changed is read again by the shown page only when it was changed
- * in this conversation; and a stream that is ready again has the page read everything it shows.
- */
-const sessionStream = inject(pageSessionStream, null);
-/**
- * The conversation about to be opened is a preview's, for a preview's entry: it is opened as the preview's, and every run
- * in it runs as the preview. It stops applying once a conversation is open, the new one or another the reader picks.
- */
-const opensPreview = ref(false);
-const conversation = useAgentConversation(
-  () => props.client, () => agentId.value, () => sessionStream?.binding ?? null, () => pageSkill.value,
-  undefined, () => opensPreview.value,
-);
-watch(() => conversation.state.sessionId, (id) => { if (id) opensPreview.value = false; });
-if (sessionStream) {
-  onBeforeUnmount(
-    sessionStream.attach(conversationStreamShell(display, () => conversation.state.sessionId)),
-  );
-}
 provide(displayPlacementKey, display.placed);
-const notice = inject(sessionRunNotices, null);
-if (notice) watch(notice, frame => {
-  if (frame?.type !== "run_started" || frame.sessionId !== conversation.state.sessionId || frame.runId in conversation.state.runs || frame.runId === conversation.activeRunId.value) return;
-  void conversation.followRun(frame.runId).catch(report);
-});
+const pageCounter = usePageCounter();
 const nav = props.nav;
 const { currentAgent } = nav;
 const currentFeature = display.feature;
@@ -193,13 +153,9 @@ async function selectNavSession(id: string) {
   if (props.historyPageSelected && !(await display.close())) return;
   nav.selectSession(id);
 }
-function resetUnstartedSend() {
-  // An unstarted send (`sessionId === null`) does not trigger `watch(sessionId)` when starting anew.
-  if (sessionId.value === null && conversation.sending.value) void conversation.open(null);
-}
 async function startNavConversation() {
   if (props.historyPageSelected && !(await display.close())) return;
-  resetUnstartedSend();
+  emit("newConversation");
   nav.startNew();
   closeNav(true);
 }
@@ -217,77 +173,23 @@ async function closeEditor() {
 const artifactTrail = display.artifacts;
 const openArtifact = computed(() => artifactTrail.value.at(-1) ?? null);
 const previewSelected = ref(false);
-const revealLatestInput = ref(0);
 const historyCollapsed = ref(false);
 watch([sessionId, () => props.historyPageSelected], ([id, featureSelected]) => {
   if (id || featureSelected) historyCollapsed.value = true;
 }, { immediate: true });
 watch(openArtifact, (artifact) => { previewSelected.value = Boolean(artifact); });
 const inlinePreview = computed(() => Boolean(props.inlineArtifacts && openArtifact.value && previewSelected.value));
-const primaryArtifact = shallowRef<OpenArtifact | null>(null);
-const visiblePrimaryArtifact = computed(() =>
-  primaryArtifact.value?.artifact.sessionId === sessionId.value ? primaryArtifact.value : null);
-const primaryCandidates = computed(() => {
-  const matches = props.primaryArtifactPath;
-  if (!matches || !props.inlineArtifacts || !sessionId.value || conversation.state.sessionId !== sessionId.value) return [];
-  const candidates = new Map<string, { key: string; runId: string; path: string; title: string }>();
-  const add = (runId: string, path: string, title: string) => {
-    const key = [runId, path].join(":");
-    if (!candidates.has(key)) candidates.set(key, { key, runId, path, title });
-  };
-  const runs = Object.values(conversation.state.runs)
-    .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
-  const replies = new Map(conversation.items.value.flatMap(item => item.kind === "response" ? [[item.runId, item] as const] : []));
-  for (const run of runs) {
-    const reply = replies.get(run.id);
-    if (reply?.answerText) {
-      for (const [path, title] of linkedArtifacts(reply.answerText, matches)) add(run.id, path, title);
-    }
-    for (const artifact of [...run.artifacts].reverse()) {
-      if (matches(artifact.path)) add(run.id, artifact.path, fileName(artifact.path));
-    }
-  }
-  return [...candidates.values()];
-});
-watch(primaryCandidates, async (candidates, _previous, onCleanup) => {
-  let current = true;
-  onCleanup(() => { current = false; });
-  if (!candidates.some(candidate => candidate.key === primaryArtifact.value?.key)) primaryArtifact.value = null;
-  for (const { key, runId, path, title } of candidates) {
-    if (primaryArtifact.value?.key === key && visiblePrimaryArtifact.value) return;
-    try {
-      const artifact = await conversation.resolveArtifact(runId, path);
-      if (!current) return;
-      if (artifact && artifact.sessionId === sessionId.value) {
-        primaryArtifact.value = { key, artifact, title };
-        return;
-      }
-    } catch {
-      if (!current) return;
-    }
-  }
-}, { immediate: true });
-const rootArtifact = computed(() => artifactTrail.value[0]);
-const rootIsPrimary = computed(() => Boolean(rootArtifact.value && (
-  props.primaryArtifactPath?.(rootArtifact.value.artifact.path)
-  ?? rootArtifact.value.artifact.path.startsWith("outputs/reports/")
-)));
-async function showPrimaryArtifact() {
-  if (rootIsPrimary.value && openArtifact.value) {
-    previewSelected.value = true;
-  } else if (visiblePrimaryArtifact.value && await display.openArtifact(visiblePrimaryArtifact.value)) {
-    previewSelected.value = true;
-  }
-}
 function showArtifactLoad(key: string, load: Parameters<typeof display.loaded>[0]) {
   if (openArtifact.value?.key === key) display.loaded(load);
 }
 /** The conversation in view has not started: no session yet, and no message on its way to make one. */
-const unstarted = computed(() => !conversation.sending.value && conversation.state.sessionId === null);
+const sending = computed(() => props.conversationSending ?? false);
+const unstarted = computed(() => !sending.value && sessionId.value === null);
+const noQuestions = shellQuestions(computed(() => []), sending, async () => false);
 
 provide(shellContextKey, {
   labels: toRef(props, "labels"),
-  get workspaceId() { return conversation.state.workspaceId; },
+  get workspaceId() { return nav.currentSession.value?.workspaceId ?? null; },
   artifactRenderers: toRef(props, "artifactRenderers"),
   toolRenderers: toRef(props, "toolRenderers"),
   slots: {
@@ -304,11 +206,10 @@ provide(shellContextKey, {
       return slots["message-actions"];
     },
   },
-  resolveArtifact: conversation.resolveArtifact,
+  resolveArtifact: (runId, path) => sessionId.value ? props.client.resolveArtifact(sessionId.value, runId, path) : Promise.resolve(null),
   inlineArtifactAlreadyShown: (runId, path) => props.inlineArtifactAlreadyShown?.(runId, path) ?? false,
-  artifactRevision: conversation.artifactRevision,
+  artifactRevision: computed(() => 0),
   readArtifact: (artifact) => props.client.readArtifact(artifact),
-  tasks: props.client.tasks,
   openArtifact: (open, parentKey) => {
     void display.openArtifact(open, parentKey).then((opened) => {
       if (opened) previewSelected.value = true;
@@ -318,10 +219,10 @@ provide(shellContextKey, {
   nameOpenArtifact: (key, title) => display.nameArtifact(key, title),
   pageLink: (href) => displayLink(display, props.pageLinks)(href),
   continueConversation: async (message) => {
-    if (conversation.sending.value) throw new Error(props.labels.working);
-    await send(message);
+    if (sending.value) throw new Error(props.labels.working);
+    emit("send", message);
   },
-  questions: displayQuestions(conversationQuestions(conversation), () => display, () => conversation.state.sessionId, props.panelOperations),
+  questions: noQuestions,
 });
 
 /**
@@ -354,28 +255,6 @@ async function setPanelConfirmation(id: string, confirm: boolean) {
 function report(error: unknown) {
   emit("error", error instanceof Error ? error.message : String(error));
 }
-
-// A new conversation writes its id while sending; that run is already open, so opening it again
-// would reset the pending message and the admitted snapshot.
-watch(sessionId, (id) => {
-  if (id !== null && id === conversation.state.sessionId) return;
-  // A card belongs to the conversation it was opened from.
-  if (openArtifact.value) void display.close();
-  void conversation.open(id);
-}, { immediate: true });
-
-
-/**
- * A conversation opened by its address names no agent, but it runs on one: the shell shows that agent in the composer and
- * sends as it, so the conversation the reader opened is the one they write in. Taken over from the host's report of the
- * conversation, not chosen by the reader, so nothing is rebound and nothing starts anew.
- */
-watch(
-  () => conversation.state.agentId,
-  (id) => {
-    if (id) nav.adoptAgent(id);
-  },
-);
 
 /** The paired page that left the side last, closed or replaced by a card: the conversation's corner reopens it. */
 const closedPage = shallowRef<DisplayPage | null>(null);
@@ -433,18 +312,23 @@ const expandEntry: PageComposerExpand = async (request) => {
     return;
   }
   const named = resolved.agentId;
-  // A preview's entry never goes on in the conversation that is open: it starts the preview's own.
-  const startsNew = named !== agentId.value || request.newSession === true || request.preview === true;
+  const text = request.prefill?.trim();
+  if (request.preview) {
+    if (request.submit && text && pageCounter) {
+      await pageCounter.ask(named, text, display.page.value?.address,
+        { submit: true, newSession: true, preview: true, pageSkill: pageSkill.value ?? undefined });
+    }
+    return;
+  }
+  const startsNew = named !== agentId.value || request.newSession === true;
   if (startsNew) {
-    resetUnstartedSend();
+    emit("newConversation");
     nav.beginWith(named);
     await nextTick();
   }
-  opensPreview.value = request.preview === true;
-  const text = request.prefill?.trim();
   if (request.submit && text) {
     await display.setView("side");
-    await send(text);
+    emit("send", text);
   } else {
     showEntry(request.prefill ?? (startsNew ? "" : null));
   }
@@ -462,173 +346,17 @@ onBeforeUnmount(() => withdrawEntry?.());
 
 /** Sending from a full page brings the conversation back beside it, so the reply is visible. */
 function sendFromPage(text: string) {
-  void display.setView("side");
-  void send(text);
+  emit("send", text);
 }
-
-/**
- * What the conversation's last carried message told about the target beside it, per conversation: a page's address or a
- * file's path, `""` once it said the target was closed, null for one the shell has not sent in (just opened, so its first
- * message carries the target again). A draft parameter or a fragment is the same page.
- *
- * `carriedIn` is the conversation that message went to. Sending the first message of a new conversation is not the
- * reader moving: the conversation it created is where the page was just carried, so the note stands until another
- * conversation is opened or a new one is started.
- */
-const carriedPage = ref<CarriedTarget>(null);
-let carriedIn: string | null = null;
-watch(sessionId, (id) => {
-  if (id === carriedIn) return;
-  carriedPage.value = null;
-  carriedIn = id;
-});
-
-const linePrompts = () => ({
-  page: props.labels.pageContext,
-  pageAddress: props.labels.pageContextAddress,
-  selection: props.labels.selectionContext,
-  highlight: props.labels.highlightContext,
-  state: props.labels.stateContext,
-  forms: props.labels.formsContext,
-});
-const firstVisibleQuestion = computed(() => findFirstVisibleQuestion(conversation.items.value));
-const currentSession = computed(() => nav.currentSession.value ?? conversation.state.session);
-function initialInstruction() {
-  return readInitialInstruction({
-    client: props.client,
-    labels: () => props.labels,
-    getSessionId: () => sessionId.value,
-    getConversationSessionId: () => conversation.state.sessionId,
-    getOlderCursor: () => conversation.olderCursor.value,
-    getFirstVisibleQuestion: () => firstVisibleQuestion.value,
-  });
-}
-/**
- * What a reopened conversation already carries, read when the shell first sends in it: its history shows the line each
- * message ended with, so the page or file the last such line named is known, and a message written beside that same
- * target does not name it again; a last line that said the target was closed is not said again. Two pages with one title
- * are two addresses, which is what the line names them by. A conversation whose messages name nothing names nothing here:
- * the target rides on its next message.
- */
-function carried(): CarriedTarget {
-  if (carriedPage.value !== null || !conversation.state.sessionId) return carriedPage.value;
-  const texts = conversation.items.value.filter((item): item is UserItem => item.kind === "user").map((item) => item.text);
-  return carriedTargetIn(texts, { ...linePrompts(), file: props.labels.fileContext, closed: props.labels.pageContextClosed });
-}
-
-async function send(input: string, requireNewRun = false) {
-  const agent = agentId.value;
-  if (!agent) {
-    if (requireNewRun) throw new Error(props.labels.working);
-    return;
-  }
-  const page = pairedPage.value ? display.pageContext.value : null;
-  const initialPage = page === null ? undefined : display.pageSnapshot(page);
-  const shown = display.target.value;
-  const file = shown?.kind === "artifact" ? { label: shown.open.title || fileName(shown.open.artifact.path), path: shown.open.artifact.path } : null;
-  // The target rides on the conversation's first message or when it changed: the reader already knows what is beside
-  // them, and repeating it on every message would spend the agent's context on what changed once. A page's selection
-  // rides every time.
-  const told = carried();
-  const carriesPage = page !== null && pageMoved(told, page);
-  // A target the agent was told about and that is no longer shown is said once to be closed, so the agent does not take
-  // the last one it heard of for the one in view.
-  const closes = page === null && file === null && told !== null && told !== CLOSED_TARGET;
-  const line = page
-    ? pageContextLine(page, linePrompts(), carriesPage)
-    : file
-      ? (told === file.path ? "" : fileContextLine(file, props.labels.fileContext))
-      : closes ? props.labels.pageContextClosed : "";
-  const text = line ? `${input}\n\n${line}` : input;
-  const sentSessionId = conversation.state.sessionId;
-  const result = await conversation.send(agent, text, { initialPage });
-  if (requireNewRun && result?.delivery?.delivery !== "run") {
-    throw new Error(conversation.sendError.value ?? props.labels.working);
-  }
-  if (!result) return;
-  const targetSessionId = result.createdSession?.id ?? sentSessionId;
-  if (conversation.state.sessionId === targetSessionId) {
-    // Only a message the host accepted moved the conversation's page; a refused one carries it again next time. It went to
-    // the conversation this send started, or to the one it was written in.
-    carriedIn = targetSessionId ?? null;
-    if (page) carriedPage.value = samePageAddress(page.url);
-    else if (file) carriedPage.value = file.path;
-    else if (closes) carriedPage.value = CLOSED_TARGET;
-  }
-  if (!result.delivery) {
-    // The conversation was created but its run refused: the host takes it as listed (still empty), so sending again
-    // goes on in the conversation the host knows.
-    void nav.loadSessions();
-    sessionId.value = result.createdSession.id;
-    return;
-  }
-  const created = result.createdSession;
-  if (created) {
-    // The state already carries this session; linking the id afterwards keeps the watch from opening it again and
-    // discarding the pending message. A reader who opened another conversation or started a new one meanwhile stays
-    // there; the new session is listed, and the notice feed reads its run state.
-    nav.promoteSession(created, text);
-    if (sessionId.value === null && conversation.state.sessionId === created.id) sessionId.value = created.id;
-    return;
-  }
-  // Sending in a conversation already listed moves it up, and titles it when the host has not yet. Its run state is the
-  // feed's to read, from the admission onwards.
-  const runSession = result.delivery.sessionRef.sessionId;
-  const entry = nav.sessions.value.find((row) => row.id === runSession);
-  if (entry) nav.promoteSession(entry, text);
-}
-
-/*
- * Tell the host what the open conversation's run is doing. A run left behind by opening another conversation is no
- * longer in the state, so only a run of this conversation reports stopping. The session list's run state is not written
- * here: the page's notice feed reads it for every listed conversation.
- */
-watch(
-  () => conversation.activeRunId.value,
-  (current, previous) => {
-    const run = previous ? conversation.state.runs[previous] : undefined;
-    const session = conversation.state.sessionId;
-    if (run?.status === "stopped" && session)
-      emit("run", { sessionId: session, runId: run.id, status: "stopped", workspaceCommit: run.workspaceCommit });
-    if (current && session) emit("run", { sessionId: session, runId: current, status: "running", workspaceCommit: null });
-  },
-);
-
-/**
- * Hosts call `reloadAgents` after editing agent definitions; the column reads the same state. `send` sends a message in
- * the open conversation as the composer does, for a host that was handed the first question (a link from elsewhere).
- */
-/** Holds a message for the reader in the composer, opened with it; nothing is sent. */
+/** Holds a message for the floating composer, without submitting it. */
 function fill(text: string) {
   showEntry(text);
 }
-async function requestArtifactAction(message: string) {
-  if (!canRequestArtifactAction.value) {
-    throw new Error(props.labels.working);
-  }
-  const session = sessionId.value;
-  await send(message, true);
-  if (sessionId.value === session) {
-    previewSelected.value = false;
-    revealLatestInput.value++;
-  }
-}
-const canRequestArtifactAction = computed(() => Boolean(sessionId.value && !conversation.busy.value && !conversation.sending.value));
-
-function inputRun(inputId: string | null): ConversationInputRun | null {
-  const id = inputId ? conversation.state.messages[inputId]?.runId : null;
-  return id ? conversation.state.runs[id] ?? null : null;
-}
-
-function inputPreparationFailed(inputId: string | null) {
-  return conversation.tasks.value?.preparationFailures?.some(failure => failure.inputId === inputId) ?? false;
-}
-
 function showHistory() {
   historyCollapsed.value = false;
 }
 
-defineExpose({ reloadAgents: () => nav.loadAgents().catch(report), send, fill, requestArtifactAction, canRequestArtifactAction, showHistory });
+defineExpose({ reloadAgents: () => nav.loadAgents().catch(report), fill, showHistory });
 
 onMounted(() => {
   // An address that names both a conversation and a paired page reopens them side by side.
@@ -700,24 +428,16 @@ onMounted(() => {
       {{ labels.sessions }}
     </button>
     <main v-show="!pageFull" class="shell-main">
-      <nav v-if="inlineArtifacts && !display.page.value && (openArtifact || visiblePrimaryArtifact)" class="artifact-switcher" :aria-label="labels.fileTab">
+      <nav v-if="inlineArtifacts && !display.page.value && openArtifact" class="artifact-switcher" :aria-label="labels.fileTab">
         <button type="button" :aria-pressed="!previewSelected" @click="previewSelected = false">{{ labels.conversationTab ?? labels.sessions }}</button>
-        <button v-if="visiblePrimaryArtifact || rootIsPrimary" type="button" :aria-pressed="previewSelected && rootIsPrimary" @click="showPrimaryArtifact">
-          {{ labels.reportTab }}
-        </button>
-        <button v-if="openArtifact && !rootIsPrimary" type="button" :aria-pressed="previewSelected" @click="previewSelected = true">
-          {{ labels.fileTab }}
-        </button>
+        <button type="button" :aria-pressed="previewSelected" @click="previewSelected = true">{{ labels.fileTab }}</button>
       </nav>
       <header v-if="splitNavigation && sessionId && !display.page.value" v-show="conversationBackLabel || !inlinePreview" class="conversation-heading">
         <button v-if="conversationBackLabel" type="button" class="conversation-back" @click="emit('conversationBack')">
           <ArrowLeft :size="16" aria-hidden="true" />
           {{ conversationBackLabel }}
         </button>
-        <h1>{{ currentSession?.title || currentAgent?.name || labels.newConversation }}</h1>
-        <slot v-if="!inlinePreview && conversation.state.sessionId === sessionId && (firstVisibleQuestion || conversation.olderCursor.value)"
-          name="conversation-heading-actions" :session-id="sessionId" :agent-id="currentSession?.agentId ?? conversation.state.agentId"
-          :title="currentSession?.title" :origin="currentSession?.origin" :initial-instruction="initialInstruction" />
+        <h1>{{ nav.currentSession.value?.title || currentAgent?.name || labels.newConversation }}</h1>
       </header>
       <button
         v-if="closedPage && !display.target.value"
@@ -732,44 +452,13 @@ onMounted(() => {
       <div v-if="display.page.value && !pairedPage && !editorTitle" class="feature-page">
         <slot name="feature" :feature-id="display.page.value.featureId" view="full" />
       </div>
-      <div v-else-if="slots['conversation-empty'] && unstarted" class="conversation-empty">
+      <div v-if="slots['conversation-empty'] && unstarted" class="conversation-empty">
         <slot name="conversation-empty" />
       </div>
-      <ShellConversation
-        v-else
-        v-show="!inlinePreview"
-        :items="conversation.items.value"
-        :session-id="sessionId"
-        :agent="currentAgent"
-        :loading="conversation.loading.value"
-        :load-error="conversation.loadError.value"
-        :has-older="conversation.olderCursor.value !== null"
-        :loading-older="conversation.loadingOlder.value"
-        :older-error="conversation.olderError.value"
-        :history-revision="conversation.historyRevision.value"
-        :send-error="conversation.sendError.value"
-        :pending-input="conversation.pendingInput.value"
-        :reveal-latest-input="revealLatestInput"
-        :custom-input="slots.input ? customInput : undefined"
-        :busy="conversation.busy.value"
-        :sending="conversation.sending.value"
-        :entry="entry"
-        :feedback="feedback"
-        @send="send($event)"
-        @stop="conversation.cancel"
-        @retry="conversation.open(sessionId)"
-        @load-older="conversation.loadOlder"
-      >
-        <template v-if="slots.input" #input="scope">
-          <slot name="input" v-bind="scope" :run="inputRun(scope.inputId)" :preparation-failed="inputPreparationFailed(scope.inputId)" />
-        </template>
-        <template v-if="slots.welcome" #welcome="scope">
-          <slot name="welcome" v-bind="scope" />
-        </template>
-        <template v-if="slots['composer-context']" #composer-context>
-          <slot name="composer-context" :page-open="pairedPage" :inline="false" :unstarted="unstarted" />
-        </template>
-      </ShellConversation>
+      <div v-show="!inlinePreview && !(display.page.value && !pairedPage && !editorTitle) && !(slots['conversation-empty'] && unstarted)"
+        class="shell-registered-conversation">
+        <slot name="conversation" />
+      </div>
       <ArtifactPreviewCore
         v-if="inlineArtifacts"
         :trail="artifactTrail"
@@ -791,12 +480,12 @@ onMounted(() => {
       v-else-if="display.page.value && pairedPage"
       :feature="currentFeature"
       :view="display.view.value"
-      :busy="conversation.busy.value"
-      :sending="conversation.sending.value"
+      :busy="conversationBusy ?? false"
+      :sending="sending"
       :entry="entry"
-      :disabled="!currentAgent?.enabled"
+      :disabled="!conversationReady || !currentAgent?.enabled"
       @send="sendFromPage"
-      @stop="conversation.cancel"
+      @stop="emit('stop')"
       @expand="display.setView('full')"
       @collapse="display.setView('side')"
       @close="display.close()"
@@ -820,6 +509,8 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.shell-registered-conversation { display: flex; flex: 1; min-width: 0; min-height: 0; }
+
 .agent-shell :deep(.shell-editor-drawer > .el-drawer__body) { display: flex; padding: 0; overflow: hidden; }
 .shell-editor-body { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .agent-shell.split-navigation { container-type: inline-size; }
