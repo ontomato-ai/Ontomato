@@ -1,14 +1,18 @@
 package io.ontomato.dataengine.controller;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owned;
 
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
+import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.WorkbenchServiceAuthentication;
 import io.ontomato.dataengine.service.agent.AgentHttpException;
 import io.ontomato.dataengine.service.identity.AgentExecutionSettings;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -19,9 +23,12 @@ public class AgentExecutionController {
   public static final String INTERNAL_PATH = "/internal/agent-execution/**";
   private final WorkbenchServiceAuthentication authentication;
   private final AgentExecutionSettings settings;
-  public AgentExecutionController(WorkbenchServiceAuthentication authentication, AgentExecutionSettings settings) {
+  private final LangService messages;
+  public AgentExecutionController(WorkbenchServiceAuthentication authentication, AgentExecutionSettings settings,
+      LangService messages) {
     this.authentication = authentication;
     this.settings = settings;
+    this.messages = messages;
   }
   @GetMapping("/platform/agent-execution/options")
   public AgentExecutionSettings.Options options(HttpServletRequest request,
@@ -37,28 +44,73 @@ public class AgentExecutionController {
   WorkbenchPanelRead executionUserOptions() {
     return new WorkbenchPanelRead("platform:User", "options", (subject, parameters) -> {
       if (!(parameters.getOrDefault("keyword", "") instanceof String keyword))
-        throw AgentHttpException.invalid("Keyword must be text");
-      if (!(parameters.getOrDefault("pageNum", 1) instanceof Integer pageNum)
-          || !(parameters.getOrDefault("pageSize", 20) instanceof Integer pageSize))
-        throw AgentHttpException.invalid("Invalid page");
+        throw invalidPanelInput("Keyword must be text");
+      int pageNum = 1;
+      int pageSize = 20;
+      if (parameters.containsKey("page")) {
+        var page = (Map<?, ?>) parameters.get("page");
+        if (!(page.get("number") instanceof Integer number) || !(page.get("size") instanceof Integer size))
+          throw AgentHttpException.invalid("Invalid page");
+        pageNum = number;
+        pageSize = size;
+      }
       requirePage(pageNum, pageSize);
-      return settings.options(subject, keyword, pageNum, pageSize);
+      var members = settings.options(subject, keyword, pageNum, pageSize);
+      var options = new ArrayList<PanelOption>(members.size() + 1);
+      if (pageNum == 1) options.add(readerOption(LocaleContextHolder.getLocale().toLanguageTag()));
+      for (var member : members)
+        options.add(new PanelOption(member.id(), member.id(), member.name(), null));
+      return new PanelOptionList(options);
     });
   }
 
   @Bean
   WorkbenchPanelRead executionUserResolve() {
     return new WorkbenchPanelRead("platform:User", "resolve", (subject, parameters) -> {
-      if (!(parameters.get("ids") instanceof List<?> values))
-        throw AgentHttpException.invalid("Selected user ids must be an array");
+      if (!(parameters.get("values") instanceof List<?> values))
+        throw invalidPanelInput("Selected user values must be an array");
       var ids = new ArrayList<String>(values.size());
       for (var value : values) {
-        if (!(value instanceof String id) || id.isBlank())
-          throw AgentHttpException.invalid("Selected user id must not be blank");
+        if (value == null) continue;
+        if (!(value instanceof String id) || id.isEmpty())
+          throw invalidPanelInput("Selected user value must be a non-empty id or null");
         ids.add(id);
       }
-      return settings.selected(subject, ids);
+      for (var id : ids) {
+        if (id.isBlank())
+          throw AgentHttpException.invalid("Selected user id must not be blank");
+      }
+      var selected = settings.selected(subject, ids).iterator();
+      String language = LocaleContextHolder.getLocale().toLanguageTag();
+      var options = new ArrayList<PanelOption>(values.size());
+      for (var value : values) {
+        if (value == null) {
+          options.add(readerOption(language));
+        } else {
+          var member = selected.next();
+          if (member == null)
+            throw new AgentHttpException(500, "PANEL_READ_OWNER_RESPONSE_INVALID", "Unable to resolve execution identity");
+          var unavailable = member.available() ? null
+              : Map.of("reason", messages.get(language,
+                  "panels.agentOptions." + (member.reason() == null ? "unavailable" : member.reason())));
+          options.add(new PanelOption(member.id(), member.id(), member.name(), unavailable));
+        }
+      }
+      return new PanelOptionList(options);
     });
+  }
+
+  private record PanelOptionList(List<PanelOption> options) {}
+
+  private record PanelOption(String primaryKey, @JsonInclude(JsonInclude.Include.ALWAYS) String value,
+      String label, @JsonInclude(JsonInclude.Include.NON_NULL) Map<String, String> unavailable) {}
+
+  private PanelOption readerOption(String language) {
+    return new PanelOption("@default", null, messages.get(language, "panels.agentOptions.executionOwn"), null);
+  }
+
+  private static AgentHttpException invalidPanelInput(String message) {
+    return new AgentHttpException(400, "PANEL_READ_INPUT_INVALID", message);
   }
 
   private static void requirePage(int pageNum, int pageSize) {

@@ -5066,6 +5066,45 @@ it("uses the exact Trigger detail and the P1 library gate for platform browser r
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("forwards both business table type projections to the browsable owner and keeps the four-layer catalogue", async () => {
+  const base = new URL("../../../../../ontology-manager/resources/builtin-panels/data-browser/", import.meta.url);
+  const panel = JSON.parse(readFileSync(new URL("panel.json", base), "utf8"));
+  const projections = JSON.parse(readFileSync(new URL("projections.json", base), "utf8")) as {
+    id: string; input: Record<string, unknown>;
+  }[];
+  const { projectionDefinition } = await import("../render-definitions");
+  const { prepareProjectionDataRead } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
+  const rows = [{ primaryKey: "expense", label: "Expenses", fields: {} }];
+  const requests: RegisteredDataRead[] = [];
+  for (const slot of ["classPicker", "classCatalogProbe"]) {
+    const member = panel.manifest.members[slot];
+    const candidates: string[] = member.target.candidates.projectionIds;
+    for (const { id, input } of projections.filter(candidate => candidates.includes(candidate.id))) {
+      const projection = projectionDefinition({
+        id, domainId: null, ownerId: null, definition: input, revision: 1, createdAt: new Date(0), updatedAt: new Date(0),
+      }, false);
+      if (id.startsWith("builtin-product-db-capability-")) {
+        const prepared = await prepareProjectionDataRead(credentials, { slot, member, projection }, "rows", {});
+        expect(prepared.selection).toMatchObject({ typeId: ONTOLOGY_TYPE, method: "list" });
+        if (slot === "classPicker") expect(projection.config?.groupBy).toBe("layer");
+      } else {
+        mocks.resolve.mockResolvedValueOnce({ inputs: {}, member, projection });
+        mocks.prepare.mockImplementationOnce(prepareProjectionDataRead);
+        requests.push({ ...request, memberPath: [{ member: slot }] });
+      }
+    }
+  }
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
+  mocks.read.mockResolvedValueOnce({ viewer, results: [
+    { status: "ready", payload: rows }, { status: "ready", payload: rows },
+  ] });
+  const plan = await prepareRegisteredDataReads(credentials, requests);
+  const results = await runPreparedDataReads(credentials, plan);
+  const call = { type: OBJECT_TYPE, name: "browsable", parameters: {} };
+  expect((mocks.read.mock.lastCall![1] as JavaPanelRead[]).map(item => item.call)).toEqual([call, call]);
+  expect(results).toEqual([{ status: "ready", value: rows }, { status: "ready", value: rows }]);
+});
+
 it("keeps data-browser instance paths, type labels and owner read states in the registered batch", async () => {
   const object = { className: "Person", primaryKey: "p:1" };
   const attributes = [
@@ -5855,16 +5894,15 @@ it("describes builder history row actions from the admitted workspace, drift and
   }
 });
 
-it("maps execution user option pages and repeated selected IDs from one registered batch", async () => {
+it("forwards execution user options and selections from their Java owner in one registered batch", async () => {
   const user = "11111111-1111-4111-8111-111111111111";
   const deleted = "22222222-2222-4222-8222-222222222222";
   const first = { keyword: "ali", page: { number: 1, size: 10 } };
   const second = { ...first, page: { number: 2, size: 10 } };
   const values = [deleted, null, user, deleted];
-  const texts = (key: string) => tForLocale(credentials.locale, `panels.agentOptions.${key}`);
-  const own = { primaryKey: "@default", value: null, label: texts("executionOwn") };
+  const own = { primaryKey: "@default", value: null, label: "The reader's own permissions" };
   const member = { primaryKey: user, value: user, label: "Alice" };
-  const unavailable = { primaryKey: deleted, value: deleted, label: deleted, unavailable: { reason: texts("deleted") } };
+  const unavailable = { primaryKey: deleted, value: deleted, label: deleted, unavailable: { reason: "This user has been deleted." } };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const [method, params] of [["options", first], ["options", second], ["resolve", { values }]] as const) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
@@ -5873,11 +5911,10 @@ it("maps execution user option pages and repeated selected IDs from one register
   }
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  const unavailableSelection = { id: deleted, name: deleted, available: false, reason: "deleted" };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: [{ id: user, name: "Alice" }] },
-    { status: "ready", payload: [{ id: user, name: "Alice" }] },
-    { status: "ready", payload: [unavailableSelection, { id: user, name: "Alice", available: true }, unavailableSelection] },
+    { status: "ready", payload: { options: [own, member] } },
+    { status: "ready", payload: { options: [member] } },
+    { status: "ready", payload: { options: [unavailable, own, member, unavailable] } },
   ] });
 
   const prepared = await prepareRegisteredDataReads(credentials, [request, request, request]);
@@ -5887,9 +5924,9 @@ it("maps execution user option pages and repeated selected IDs from one register
     { status: "ready", value: { options: [unavailable, own, member, unavailable] } },
   ]);
   expect(mocks.read.mock.lastCall![1].map(({ call }: JavaPanelRead) => call)).toEqual([
-    { type: USER, name: "options", parameters: { keyword: "ali", pageNum: 1, pageSize: 10 } },
-    { type: USER, name: "options", parameters: { keyword: "ali", pageNum: 2, pageSize: 10 } },
-    { type: USER, name: "resolve", parameters: { ids: [deleted, user, deleted] } },
+    { type: USER, name: "options", parameters: first },
+    { type: USER, name: "options", parameters: second },
+    { type: USER, name: "resolve", parameters: { values } },
   ]);
   expect(mocks.read).toHaveBeenCalledTimes(1);
   expect(fetch).not.toHaveBeenCalled();

@@ -1160,7 +1160,11 @@ describe("platform-ontology composite query", () => {
         panel: { source: { object: { literal: { className: PRODUCT_PANEL, primaryKey: "summary" } } }, read: "record", params: {} },
       },
     });
-    const all = [configured, alternative, chart, mixed, sharedProducts];
+    const knowledgeNode = { className: BUSINESS_KNOWLEDGE, primaryKey: "knowledge-1" };
+    const knowledgeProjection = projection("knowledge-binding", {
+      data: { entry: { source: { object: { literal: knowledgeNode } }, read: "record", params: {} } },
+    });
+    const all = [configured, alternative, chart, mixed, sharedProducts, knowledgeProjection];
     const range = { fixed: false, all: false, authorId: null, objectIds: all.map(row => row.id) };
     pgQueryMock.mockImplementation(async (sql: string, values: unknown[]) => {
       expect(values[0]).toBe(owner.domainId);
@@ -1171,6 +1175,7 @@ describe("platform-ontology composite query", () => {
       if (values[3] === ACTION) return { rows: [configured, alternative] };
       if (values[3] === WORKFLOW) return { rows: [mixed] };
       if (values[3] === METRIC_VIEW) return { rows: [chart] };
+      if (values[3] === BUSINESS_KNOWLEDGE) return { rows: [knowledgeProjection] };
       return { rows: [configured] };
     });
     const selection = { kind: "platform", typeId: ONTOLOGY_TYPE, method: "neighbors" } as const;
@@ -1283,6 +1288,24 @@ describe("platform-ontology composite query", () => {
       .toEqual([relationKind, stepKind].sort());
     const functionBoth = await prepare(FUNCTION, "fn-1", { relationKinds: [relationKind, "action.uses-function"] });
     expect(functionBoth.facts.map(fact => fact.call?.name)).toEqual(["action.uses-function", "functionCenter", undefined]);
+
+    const knowledgeCall = { call: {
+      type: BUSINESS_KNOWLEDGE, name: "instanceRecord", parameters: { primaryKey: knowledgeNode.primaryKey },
+    } };
+    const knowledge = { status: "ready", payload: {
+      entry: { knowledgeID: knowledgeNode.primaryKey, knowledgeTitle: "Approval guide" },
+    } } as const;
+    const fromProjection = await prepare(PRODUCT_PROJECTION, knowledgeProjection.id);
+    const fromKnowledge = await prepare(BUSINESS_KNOWLEDGE, knowledgeNode.primaryKey, { direction: "incoming" });
+    expect(fromProjection.facts).toEqual([knowledgeCall, out.facts[2]]);
+    expect(fromKnowledge.facts).toEqual([knowledgeCall, out.facts[2]]);
+    expect(await graph(fromProjection, [knowledge, admitted])).toMatchObject({
+      neighbors: [{ ...knowledgeNode, label: "Approval guide" }],
+    });
+    expect(await graph(fromKnowledge, [knowledge, admitted])).toMatchObject({
+      node: { ...knowledgeNode, label: "Approval guide" },
+      edges: [{ direction: "incoming", from: { primaryKey: knowledgeProjection.id } }],
+    });
 
     const sharedPlan = await prepare(PRODUCT_PROJECTION, "shared-products");
     expect(sharedPlan.facts.filter(({ call }) => call?.name === "ontologyDomainShared" || call?.name === "domainSharedUse"))
@@ -1807,7 +1830,8 @@ describe("platform-ontology composite query", () => {
     ]));
     expect(plan.facts.some(fact => fact.call?.name === "domainSharedUse" || fact.call?.name === "ontologyDomainShared")).toBe(false);
     for (const type of [ACTION, METRIC_VIEW]) {
-      expect(plan.facts.filter(({ call }) => call?.type === type && call.name === "list")).toHaveLength(1);
+      expect(plan.facts.flatMap(({ call }) => call?.type === type ? [call.name] : []).sort())
+        .toEqual(["instanceDirectory", "instanceProvenance"]);
     }
     const range = { fixed: false, all: false, authorId: null, objectIds: [] };
     const results = plan.facts.map(({ call, visibleKinds }): JavaPanelReadResult => {
@@ -1823,8 +1847,10 @@ describe("platform-ontology composite query", () => {
             category: "business", sort: 1, entry: { path: "/app" }, releaseId: null, scheduleAdapter: null },
         ] };
       if (call?.type === USER) return { status: "ready", payload: [{ id: "editor", displayName: "Editor" }] };
-      if (call?.type === ACTION) return { status: "ready", payload: [{ id: "publish", name: "Apps publish", createdBy: "editor" }] };
-      if (call?.type === TRIGGER) return { status: "ready", payload: { tasks: [], timeZone: "UTC" } };
+      if (call?.type === ACTION) return { status: "ready", payload: call.name === "instanceProvenance"
+        ? [{ name: "Apps publish", createdBy: "editor" }]
+        : [{ id: "publish", name: "Apps publish" }] };
+      if (call?.type === TRIGGER) return { status: "ready", payload: [] };
       if (call?.type === BUSINESS_KNOWLEDGE) return { status: "ready", payload: { entries: {} } };
       return { status: "ready", payload: [] };
     });
@@ -1865,17 +1891,19 @@ describe("platform-ontology composite query", () => {
     expect(backendPost).not.toHaveBeenCalled();
   });
   it.each([
-    [METRIC_VIEW, "list", "published", [{ id: "m1", name: "Sales total", status: "PUBLISHED" }],
+    [METRIC_VIEW, "instanceDirectory", "published", [{ id: "m1", name: "Sales total", status: "PUBLISHED" }],
       "m1", "Sales total", "PUBLISHED"],
-    [FUNCTION, "list", "read", [{ id: "f1", name: "Find order", operation: "READ" }],
+    [FUNCTION, "instanceDirectory", "read", [{ id: "f1", name: "Find order", operation: "READ" }],
       "f1", "Find order", "READ"],
-    [ACTION, "list", "draft", [{ id: "a1", name: "Approve order", status: "DRAFT" }],
+    [ACTION, "instanceDirectory", "draft", [{ id: "a1", name: "Approve order", status: "DRAFT" }],
       "a1", "Approve order", "DRAFT"],
     [WORKFLOW, "instanceDirectory", "v7", [{ id: "wf-7", name: "Approval", status: "ACTIVE", version: 7 }],
       "wf-7", "Approval", "v7"],
-    [TRIGGER, "list", "workflow", { tasks: [triggerFixture], timeZone: "UTC" },
-      triggerFixture.id, triggerFixture.title, triggerFixture.targetKind],
-    [BUSINESS_KNOWLEDGE, "query", "approval guide", {
+    [TRIGGER, "instanceDirectory", "workflow", [{
+      id: triggerFixture.id, title: triggerFixture.title, targetKind: triggerFixture.targetKind,
+      enabled: triggerFixture.enabled, status: triggerFixture.status, version: triggerFixture.version,
+    }], triggerFixture.id, triggerFixture.title, triggerFixture.targetKind],
+    [BUSINESS_KNOWLEDGE, "instanceDirectory", "approval guide", {
       entries: { k1: { knowledgeID: "k1", knowledgeTitle: "Approval guide", status: 1 } },
     }, "k1", "Approval guide", undefined],
   ] as const)("searches %s with its registered owner directory", async (
@@ -1901,15 +1929,15 @@ describe("platform-ontology composite query", () => {
     }))!;
     expect(plan.facts).toEqual([
       { call: { type: USER, name: "instanceDirectory", parameters: {} } },
-      { call: { type: ACTION, name: "list", parameters: {} } },
+      { call: { type: ACTION, name: "instanceProvenance", parameters: {} } },
       { call: { type: WORKFLOW, name: "instanceProvenance", parameters: {} } },
-      { call: { type: METRIC_VIEW, name: "list", parameters: {} } },
+      { call: { type: METRIC_VIEW, name: "instanceProvenance", parameters: {} } },
     ]);
     const page = panelReadResultSchemas.panelRecordQuery.parse(await plan.present(owner, [
       { status: "ready", payload: [{ id: "user-1", loginCode: "alice", displayName: "Alice" }] },
-      { status: "ready", payload: [{ id: "a", name: "Approve Order", createdBy: "user-1" }] },
+      { status: "ready", payload: [{ name: "Approve Order", createdBy: "user-1" }] },
       { status: "ready", payload: [{ name: "Order Approval", reviewedBy: "user-1" }] },
-      { status: "ready", payload: [{ id: "m", name: "Order Total", createdBy: "user-1", reviewedBy: "user-1" }] },
+      { status: "ready", payload: [{ name: "Order Total", createdBy: "user-1", reviewedBy: "user-1" }] },
     ]));
     expect(page).toMatchObject({ total: 1, hasMore: false, rows: [{
       className: USER, primaryKey: "user-1", label: "Alice",

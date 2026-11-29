@@ -97,6 +97,17 @@ class TriggerPanelReads {
   }
 
   @Bean
+  WorkbenchPanelRead triggerInstanceDirectory() {
+    return new WorkbenchPanelRead(TYPE, "instanceDirectory", (subject, parameters) -> {
+      var directory = array();
+      tasks.list(subject.asJavaUser(), null, null, null, false, false).get("tasks").forEach(task ->
+          directory.add(object("id", task.get("id"), "title", task.get("title"), "targetKind", task.get("targetKind"),
+              "enabled", task.get("enabled"), "status", task.get("status"), "version", task.get("version"))));
+      return directory;
+    });
+  }
+
+  @Bean
   WorkbenchPanelRead triggerPanelList() {
     return new WorkbenchPanelRead(TYPE, "list", (subject, parameters) ->
         tasks.list(subject.asJavaUser(), null, null, null, false, false));

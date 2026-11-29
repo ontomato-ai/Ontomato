@@ -30,7 +30,7 @@ import { sdkComponentDataReadRegistrations } from "./sdk-component-data-reads";
 import { customerDataReadRegistrations } from "./customer-data-read-plan";
 import { favoriteDataReadRegistrations } from "./favorite-panel";
 import { objectDetailDataReadRegistrations } from "./object-detail-reads";
-import { recentVisitDataReadRegistrations } from "./recent-visit-panel";
+import { recentVisitDataReadRegistrations } from "../personal-workspace/recent-visits";
 import type { RegisteredDataReadRegistration } from "./registered-data-read";
 
 /** Each feature module contributes its own entries; this file only lists them. */
