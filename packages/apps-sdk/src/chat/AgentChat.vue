@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, inject, onBeforeUnmount, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   AgentChat as ShellAgentChat,
   servePageComposerKey,
   usePanelChatHost,
+  writtenText,
   type AgentArtifactTarget,
   type AgentHostAgent,
-  type AgentHostClient,
   type AgentRunComplete,
   type ArtifactLinkSlotScope,
   type ArtifactRendererOverride,
@@ -22,30 +22,21 @@ import {
 import type { AgentHostSession } from "@ontomato/contracts/agent-host";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
-import type { PanelConversationEntry } from "@ontomato/contracts/panel-conversation-entry";
+import { panelRecordListSchema } from "@ontomato/contracts/panel-read-values";
 import { useShellLabels } from "@ontomato/workbench-ui/composables/useShellLabels";
-import { panelContextKey, projectionKey } from "../panel/context";
-import { panelMemberKey, useMemberOutput } from "../panel/member";
+import { panelContextKey } from "../panel/context";
+import { panelMemberKey, useMemberData, useMemberOutput } from "../panel/member";
+import { memberReadError, usePanelAgentConversation } from "./usePanelAgentConversation";
 
-/**
- * Official conversation component:
- * - As a panel projection (`<Projection slot="...">` with `agent` declared on the member): resolves the declared
- *   agent (or external `agentId` input) through the platform's authenticated `AgentHostClient` under the signed-in
- *   reader's permissions and gates, shares the platform's own session history, binds optional `sessionId`, `agentId`
- *   and `artifact` state, publishes read-only `status`, `sessionId` and `busy` outputs, and claims the page's composer
- *   surface so the page never shows a second composer.
- * - In standalone pages (`@ontomato/sdk/chat`, passing explicit `client`, `agentId`, `agent` and `labels`): delegates
- *   directly to the underlying shell conversation panel.
- */
 const props = withDefaults(
   defineProps<{
-    /** Show the built-in header bar (session/agent title, header actions and New chat action) in projection mode. */
+    /** Show the built-in header bar (session/agent title, header actions and New chat action). */
     showHeader?: boolean;
-    /** Optional panel message key (`content.messages`) overriding the input placeholder in projection mode. */
+    /** Optional panel message key (`content.messages`) overriding the input placeholder. */
     placeholderKey?: string;
     /** Active conversation session ID; bind via `state: { sessionId: "..." }` to persist or deep-link a session. */
     sessionId?: string | null;
-    /** Active agent ID override; in projection mode overrides the declared target and follows cross-agent sessions. */
+    /** Active agent ID override; overrides the declared target and follows cross-agent sessions. */
     agentId?: string | null;
     /** Active artifact target selected from conversation cards; bind with `AgentArtifactPreview`. */
     artifact?: AgentArtifactTarget | null;
@@ -61,11 +52,7 @@ const props = withDefaults(
     artifactRenderers?: readonly ArtifactRendererOverride[];
     /** Predicate suppressing Markdown artifact cards already rendered inline by the host (e.g. custom input cards). */
     inlineArtifactAlreadyShown?: (runId: string, path: string) => boolean;
-    /** Standalone mode only: authenticated `AgentHostClient` from `createAssistantClient(context)`. */
-    client?: AgentHostClient;
-    /** Standalone mode only: explicit agent metadata. */
-    agent?: AgentHostAgent | null;
-    /** Standalone mode only: localized shell labels from `useShellLabels()`. */
+    /** Localized shell labels override. */
     labels?: ShellLabels;
     /** Optional message feedback port. */
     feedback?: ShellFeedbackPort;
@@ -80,8 +67,6 @@ const props = withDefaults(
     customInput: undefined,
     artifactRenderers: undefined,
     inlineArtifactAlreadyShown: undefined,
-    client: undefined,
-    agent: null,
     labels: undefined,
     feedback: undefined,
   },
@@ -138,51 +123,110 @@ defineSlots<{
   "artifact-actions"?(scope: { artifact: RuntimeArtifact; title: string; caption?: string }): unknown;
 }>();
 
-const standalone = computed(() => props.client !== undefined);
 
 const { t } = useI18n();
 const panel = inject(panelContextKey, null);
-const slot = inject(projectionKey, null);
-const memberGetter = inject(panelMemberKey, null);
+const member = inject(panelMemberKey, null)?.();
 const chatHost = usePanelChatHost();
 const defaultLabels = useShellLabels();
 const serve = inject(servePageComposerKey, null);
+const currentArtifact = shallowRef<AgentArtifactTarget | null>(props.artifact);
+const artifactPort = chatHost?.artifacts;
+const activeFeedback = computed(() => props.feedback ?? chatHost?.feedback);
 
-type PanelChatStatus = "loading" | "ready" | "forbidden" | "error";
-const status = ref<PanelChatStatus>(standalone.value ? "ready" : "loading");
-const availableAgents = shallowRef<readonly AgentHostAgent[]>([]);
-const agentsLoaded = ref(false);
-const resolvedAgent = shallowRef<AgentHostAgent | null>(null);
-const loadFailure = ref<string>("");
-const currentSessionId = ref<string | null>(props.sessionId ?? null);
-const currentAgentId = ref<string | null>(props.agentId ?? null);
-const currentArtifact = shallowRef<AgentArtifactTarget | null>(props.artifact ?? null);
-
-watch(
-  () => props.sessionId,
-  (next) => {
-    currentSessionId.value = next ?? null;
-  },
-);
-watch(
-  () => props.agentId,
-  (next) => {
-    currentAgentId.value = next ?? null;
-  },
-);
-watch(
-  () => props.artifact,
-  (next) => {
-    currentArtifact.value = next ?? null;
-  },
-);
-
-const innerRef = ref<InstanceType<typeof ShellAgentChat> | null>(null);
-
-const activeClient = computed<AgentHostClient | null>(() => {
-  if (props.client) return props.client;
-  return chatHost ? chatHost.client() : null;
+const hasReads = member && ["candidates", "history", "reply", "taskSnapshot", "taskProcess", "runArtifacts"]
+  .every(name => Object.hasOwn(member.projection.data, name));
+const candidateData = hasReads ? useMemberData("candidates") : null;
+const candidates = computed(() => {
+  const answer = candidateData?.value;
+  return answer?.status === "ready" ? panelRecordListSchema.safeParse(answer.value) : null;
 });
+const agents = computed<AgentHostAgent[]>(() => (candidates.value?.data ?? []).map(row => ({
+  id: row.primaryKey,
+  name: row.label,
+  description: row.subtitle ?? "",
+  icon: typeof row.fields.icon === "string" ? row.fields.icon || null : null,
+  enabled: true,
+  applicationId: typeof row.outputs?.applicationId === "string" ? row.outputs.applicationId : null,
+  ...(typeof row.outputs?.kind === "string" ? { kind: row.outputs.kind } : {}),
+})));
+
+function writeOutput(name: string, value: RuntimeJsonValue) {
+  if (panel && member && !member.scoped) void panel.instance.output(member.key, name, value);
+}
+
+const chat: ReturnType<typeof usePanelAgentConversation> | null = hasReads ? usePanelAgentConversation({
+  agentId: () => activeAgent.value?.id ?? null,
+  createInput: () => props.sessionContext ? { context: props.sessionContext } : {},
+  display: () => chatHost?.display?.() ?? null,
+  loadFailed: () => t("assistant.loadFailed"),
+  error: message => emit("error", message),
+  complete: payload => emit("runComplete", payload),
+  sessionChanged(id) {
+    writeOutput("sessionId", id);
+    emit("update:sessionId", id);
+  },
+  sessionRevoked(id) {
+    if (currentArtifact.value?.sessionId === id) handleArtifactUpdate(null);
+  },
+}) : null;
+type ShellProps = InstanceType<typeof ShellAgentChat>["$props"];
+const model = computed<NonNullable<ShellProps["conversation"]> | null>(() => chat?.conversation.value ?? null);
+const currentSessionId = computed(() => chat?.sessionId.value ?? null);
+const currentSession = computed(() => model.value?.session ?? null);
+const entry = shallowRef<ComposerEntry | null>(null);
+const historyAgentId = computed(() => currentSession.value?.agentId ?? null);
+const requestedAgentId = computed(() => props.agentId ?? chat?.agentTargetId.value ?? null);
+const activeAgent = computed(() => {
+  const id = historyAgentId.value ?? requestedAgentId.value;
+  const target = member?.projection.conversationEntry?.target;
+  if (id) return agents.value.find(agent => agent.id === id) ?? null;
+  const defaultAgent = target?.kind === "page-default"
+    ? (chatHost?.defaultAgent ?? { kind: "preset" as const, agentKind: "regular" })
+    : target;
+  if (!defaultAgent) return null;
+  return agents.value.find(agent => defaultAgent.kind === "id" ? agent.id === defaultAgent.id : agent.kind === defaultAgent.agentKind) ?? null;
+});
+const status = computed(() => {
+  if (!chat || !artifactPort) return "error";
+  if (currentSessionId.value) return "ready";
+  const data = candidateData?.value;
+  if (data?.status === "error" || candidates.value?.success === false) return "error";
+  if (data?.status === "loading" || data?.status === "awaiting") return "loading";
+  return activeAgent.value ? "ready" : "forbidden";
+});
+const loadFailure = computed(() => {
+  if (!chat) return "AgentChat requires a registered conversation member";
+  if (!artifactPort) return "The panel has no conversation artifact service";
+  const parseError = candidates.value?.error;
+  if (parseError) return parseError.message;
+  return candidateData ? memberReadError(candidateData.value, t("assistant.loadFailed")) : "";
+});
+
+watch(() => props.artifact, next => { currentArtifact.value = next; });
+watch(() => props.sessionId, (next, previous) => {
+  if (previous === undefined && (next === null || currentSessionId.value)) return;
+  if (chat && next !== currentSessionId.value) void chat.bindSession(next).catch(report);
+}, { immediate: true });
+watch(activeAgent, agent => {
+  if (agent && chat) void chat.bindAgent(agent.id).catch(report);
+}, { immediate: true });
+watch(historyAgentId, id => {
+  if (!id || !chat || id === requestedAgentId.value) return;
+  void chat.bindAgent(id).catch(report);
+  writeOutput("agentId", id);
+  emit("update:agentId", id);
+});
+watch(status, value => {
+  if (value === "error") emit("error", loadFailure.value);
+}, { immediate: true });
+
+const releaseComposerClaim = chat ? chatHost?.claimComposer?.() : undefined;
+onBeforeUnmount(() => releaseComposerClaim?.());
+
+function report(reason: unknown) {
+  emit("error", reason instanceof Error ? reason.message : String(reason));
+}
 
 function translated(key: string | undefined) {
   if (!key || !panel) return undefined;
@@ -196,203 +240,92 @@ const effectiveLabels = computed<ShellLabels>(() => {
 });
 const greeting = computed(() => translated(props.greetingKey) ?? props.greeting);
 const description = computed(() => translated(props.descriptionKey) ?? props.description);
-const activeAgent = computed(() => (standalone.value ? props.agent : resolvedAgent.value));
-const activeAgentId = computed(() =>
-  standalone.value ? (props.agentId ?? undefined) : (currentAgentId.value ?? resolvedAgent.value?.id),
-);
-const entry = shallowRef<ComposerEntry | null>(null);
-
-function writeMemberOutput(name: string, value: RuntimeJsonValue | null) {
-  if (!slot || !memberGetter) return;
-  const member = memberGetter();
-  if (member.scoped) return;
-  panel?.instance?.output?.(member.key, name, value);
-}
-
-function matchDeclaredAgent(
-  target: PanelConversationEntry["target"],
-  agents: readonly AgentHostAgent[],
-): AgentHostAgent | null {
-  const enabled = agents.filter((agent) => agent.enabled);
-  const resolvedTarget =
-    target.kind === "page-default"
-      ? (chatHost?.defaultAgent ?? { kind: "preset" as const, agentKind: "regular" })
-      : target;
-  if (resolvedTarget.kind === "id") {
-    return enabled.find((agent) => agent.id === resolvedTarget.id) ?? null;
-  }
-  return enabled.find((agent) => agent.kind === resolvedTarget.agentKind) ?? null;
-}
-
-function syncResolvedAgent() {
-  if (standalone.value || !agentsLoaded.value) return;
-  const agents = availableAgents.value;
-  if (currentAgentId.value) {
-    const found = agents.find((agent) => agent.id === currentAgentId.value) ?? null;
-    if (found && found.enabled) {
-      resolvedAgent.value = found;
-      status.value = "ready";
-      return;
-    }
-    if (currentSessionId.value) {
-      resolvedAgent.value = found;
-      status.value = "ready";
-      return;
-    }
-    resolvedAgent.value = null;
-    status.value = "forbidden";
-    return;
-  }
-  const target = slot?.projection.conversationEntry?.target;
-  if (!target) {
-    resolvedAgent.value = null;
-    status.value = "error";
-    loadFailure.value = "This AgentChat projection declares no agent target";
-    return;
-  }
-  const match = matchDeclaredAgent(target, agents);
-  if (!match) {
-    resolvedAgent.value = null;
-    status.value = "forbidden";
-    return;
-  }
-  resolvedAgent.value = match;
-  status.value = "ready";
-}
-
-let loadSeq = 0;
-async function loadDeclaredAgent() {
-  if (standalone.value) {
-    status.value = "ready";
-    return;
-  }
-  const seq = ++loadSeq;
-  loadFailure.value = "";
-  resolvedAgent.value = null;
-  agentsLoaded.value = false;
-
-  const target = slot?.projection.conversationEntry?.target;
-  if (!target && !currentAgentId.value) {
-    status.value = "error";
-    loadFailure.value = "This AgentChat projection declares no agent target";
-    emit("error", loadFailure.value);
-    return;
-  }
-  const client = activeClient.value;
-  if (!client) {
-    status.value = "error";
-    loadFailure.value = "No platform agent chat host is available in this container";
-    emit("error", loadFailure.value);
-    return;
-  }
-
-  status.value = "loading";
-  try {
-    const agents = await client.listAgents();
-    if (seq !== loadSeq) return;
-    availableAgents.value = agents;
-    agentsLoaded.value = true;
-    syncResolvedAgent();
-  } catch (reason: unknown) {
-    if (seq !== loadSeq) return;
-    status.value = "error";
-    loadFailure.value = reason instanceof Error ? reason.message : String(reason);
-    emit("error", loadFailure.value);
-  }
-}
-
-watch(
-  () => [standalone.value, slot?.projection.id, slot?.projection.conversationEntry?.target] as const,
-  () => {
-    void loadDeclaredAgent();
-  },
-  { immediate: true },
-);
-
-watch([currentAgentId, currentSessionId], () => {
-  if (!standalone.value && agentsLoaded.value) syncResolvedAgent();
-});
-
-let releaseComposerClaim: (() => void) | null = null;
-watch(
-  () => !standalone.value && chatHost?.claimComposer !== undefined,
-  (shouldClaim) => {
-    releaseComposerClaim?.();
-    releaseComposerClaim = shouldClaim && chatHost?.claimComposer ? chatHost.claimComposer() : null;
-  },
-  { immediate: true },
-);
-onBeforeUnmount(() => {
-  releaseComposerClaim?.();
-  releaseComposerClaim = null;
-});
-
-function handleSessionUpdate(next: string | null) {
-  currentSessionId.value = next;
-  writeMemberOutput("sessionId", next);
-  emit("update:sessionId", next);
-}
-
-function handleAgentUpdate(next: string) {
-  currentAgentId.value = next;
-  if (!standalone.value && agentsLoaded.value) syncResolvedAgent();
-  writeMemberOutput("agentId", next);
-  emit("update:agentId", next);
-}
-
-function handleArtifactUpdate(next: AgentArtifactTarget | null) {
-  currentArtifact.value = next;
-  writeMemberOutput("artifact", next);
-  emit("update:artifact", next);
-}
-
-function startNewChat() {
-  handleSessionUpdate(null);
-  void innerRef.value?.reset();
-  entry.value = { text: "", seq: (entry.value?.seq ?? 0) + 1 };
-}
-
-const innerBusy = computed(() => Boolean(innerRef.value?.busy));
-const currentSession = computed<AgentHostSession | null>(() => innerRef.value?.session ?? null);
-const hasInitialInstruction = computed(() => Boolean(innerRef.value?.hasInitialInstruction));
+const innerBusy = computed(() => model.value?.busy ?? false);
+const hasInitialInstruction = computed(() => chat?.hasInitialInstruction.value ?? false);
 const headerTitle = computed(() => currentSession.value?.title || activeAgent.value?.name || "");
-const headerAgentId = computed(() => currentSession.value?.agentId ?? activeAgentId.value ?? null);
-const readInitialInstruction = () =>
-  innerRef.value ? innerRef.value.initialInstruction() : Promise.resolve("");
+const headerAgentId = computed(() => historyAgentId.value ?? activeAgent.value?.id ?? null);
 
-if (slot && memberGetter) {
+async function readInitialInstruction() {
+  const labels = effectiveLabels.value;
+  return await chat?.initialInstruction(text => writtenText(text, {
+    page: labels.pageContext,
+    pageAddress: labels.pageContextAddress,
+    selection: labels.selectionContext,
+    highlight: labels.highlightContext,
+    state: labels.stateContext,
+    forms: labels.formsContext,
+    file: labels.fileContext,
+    closed: labels.pageContextClosed,
+  }).trim()) ?? "";
+}
+
+if (chat) {
   useMemberOutput("status", () => status.value);
   useMemberOutput("sessionId", () => currentSessionId.value);
   useMemberOutput("busy", () => innerBusy.value);
 }
 
-const expandEntry: PageComposerExpand = async (request) => {
-  const chat = innerRef.value!;
+function handleArtifactUpdate(target: AgentArtifactTarget | null) {
+  currentArtifact.value = target;
+  writeOutput("artifact", target);
+  emit("update:artifact", target);
+}
+
+function prefill(text: string) {
+  entry.value = { text, seq: (entry.value?.seq ?? 0) + 1 };
+}
+
+async function reset() {
+  if (!chat) return false;
+  try {
+    if (!await chat.bindSession(null, true)) return false;
+    prefill("");
+    return true;
+  } catch (reason) {
+    report(reason);
+    return false;
+  }
+}
+
+async function send(text: string) {
+  await chat?.deliver(text);
+  return currentSessionId.value;
+}
+
+function retry() {
+  if (candidateData?.value.status === "error" && candidateData.value.retry) candidateData.value.retry();
+  else if (currentSessionId.value) void chat?.retry();
+}
+
+const actions: NonNullable<ShellProps["actions"]> | null = chat ? {
+  send,
+  cancel: chat.cancel,
+  loadOlder: chat.loadOlder,
+  retry: chat.retry,
+  answerQuestion: async (replyTo, text, selectedOption) =>
+    Boolean(await chat.deliver(text, { replyTo, ...(selectedOption === undefined ? {} : { selectedOption }) })),
+  observeTaskProcess: chat.observeTaskProcess,
+} : null;
+
+async function requestArtifactAction(message: string) {
+  const sessionId = currentSessionId.value;
+  if (!chat || !sessionId || innerBusy.value) throw new Error(effectiveLabels.value.working);
+  const delivery = await chat.deliver(message);
+  if (delivery?.delivery !== "run") throw new Error(model.value?.sendError ?? effectiveLabels.value.working);
+}
+
+const expandEntry: PageComposerExpand = async request => {
   const target = request.target;
-  if (
-    (target.kind === "id" && target.id !== activeAgentId.value)
-    || (target.kind === "preset" && target.agentKind !== activeAgent.value?.kind)
-  ) {
+  if ((target.kind === "id" && target.id !== headerAgentId.value)
+      || (target.kind === "preset" && target.agentKind !== activeAgent.value?.kind)) {
     if (props.collapsed) emit("expand");
     return;
   }
-
-  const text = request.prefill?.trim();
-  const submit = request.submit && Boolean(text);
-  if (request.newSession) {
-    if (submit) {
-      await chat.reset();
-      entry.value = { text: "", seq: (entry.value?.seq ?? 0) + 1 };
-    }
-    else startNewChat();
-  }
+  if (request.newSession && !await reset()) return;
   if (props.collapsed) emit("expand");
-  if (submit) {
-    const id = await chat.send(text!);
-    if (request.newSession && id === null) handleSessionUpdate(null);
-  } else if (request.prefill !== undefined) {
-    entry.value = { text: request.prefill, seq: (entry.value?.seq ?? 0) + 1 };
-  }
+  const text = request.prefill?.trim();
+  if (request.submit && text) await send(text);
+  else if (request.prefill !== undefined) prefill(request.prefill);
   emit("entryTriggered", {
     slot: request.slot,
     submit: request.submit,
@@ -401,15 +334,18 @@ const expandEntry: PageComposerExpand = async (request) => {
   });
 };
 watch(
-  () => !standalone.value && Boolean(slot && innerRef.value) && (chatHost?.shown?.() ?? true),
+  () => Boolean(chat && status.value === "ready" && (chatHost?.shown?.() ?? true)),
   (serving, _, onCleanup) => {
     if (serving && serve) onCleanup(serve(expandEntry));
   },
+  { immediate: true },
 );
 
 defineExpose({
-  cancel: () => innerRef.value?.cancel(),
-  requestArtifactAction: (message: string) => innerRef.value!.requestArtifactAction(message),
+  reset,
+  send,
+  cancel: () => chat?.cancel(),
+  requestArtifactAction,
   busy: innerBusy,
   session: currentSession,
   hasInitialInstruction,
@@ -418,7 +354,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="sdk-agent-chat" :class="{ standalone, collapsed }">
+  <div class="sdk-agent-chat" :class="{ collapsed }">
     <div v-if="status === 'loading'" class="sdk-agent-chat-state" role="status" aria-busy="true">
       {{ t("common.loading") }}
     </div>
@@ -427,12 +363,12 @@ defineExpose({
     </div>
     <div v-else-if="status === 'error'" class="sdk-agent-chat-state" role="alert">
       <p class="sdk-agent-chat-message">{{ loadFailure || t("assistant.loadFailed") }}</p>
-      <button type="button" class="sdk-agent-chat-btn" @click="loadDeclaredAgent">
+      <button type="button" class="sdk-agent-chat-btn" @click="retry">
         {{ t("assistant.retry") }}
       </button>
     </div>
-    <template v-else-if="activeClient && activeAgentId">
-      <header v-if="!standalone && showHeader && !collapsed" class="sdk-agent-chat-header">
+    <template v-else-if="model && actions && artifactPort">
+      <header v-if="showHeader && !collapsed" class="sdk-agent-chat-header">
         <span class="sdk-agent-chat-title">{{ headerTitle }}</span>
         <div class="sdk-agent-chat-header-actions">
           <slot
@@ -448,7 +384,7 @@ defineExpose({
             type="button"
             class="sdk-agent-chat-btn"
             :disabled="!currentSessionId || innerBusy"
-            @click="startNewChat"
+            @click="reset"
           >
             {{ t("assistant.newConversation") }}
           </button>
@@ -456,29 +392,23 @@ defineExpose({
       </header>
       <div class="sdk-agent-chat-body">
         <ShellAgentChat
-          ref="innerRef"
-          :client="activeClient"
-          :agent-id="activeAgentId"
+          :conversation="model"
+          :actions="actions"
+          :artifacts="artifactPort"
           :agent="activeAgent"
           :labels="effectiveLabels"
-          :session-id="currentSessionId"
           :artifact="currentArtifact"
-          :session-context="sessionContext"
           :display="chatHost?.display"
           :collapsed="collapsed"
           :greeting="greeting"
           :description="description"
           :entry="entry"
-          :feedback="feedback"
+          :feedback="activeFeedback"
           :custom-input="customInput"
           :artifact-renderers="artifactRenderers"
           :inline-artifact-already-shown="inlineArtifactAlreadyShown"
           @expand="emit('expand')"
-          @update:session-id="handleSessionUpdate"
-          @update:agent-id="handleAgentUpdate"
           @update:artifact="handleArtifactUpdate"
-          @run-complete="emit('runComplete', $event)"
-          @error="emit('error', $event)"
         >
           <template v-if="$slots.welcome" #welcome="scope"><slot name="welcome" v-bind="scope" /></template>
           <template v-if="$slots['conversation-empty']" #conversation-empty><slot name="conversation-empty" /></template>
@@ -511,11 +441,6 @@ defineExpose({
   min-height: 0;
   height: auto;
 }
-.sdk-agent-chat.standalone,
-.sdk-agent-chat.standalone > .sdk-agent-chat-body {
-  display: contents;
-}
-
 .sdk-agent-chat-header {
   flex: none;
   display: flex;
