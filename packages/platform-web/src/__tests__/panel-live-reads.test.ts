@@ -202,3 +202,75 @@ it("ends an HTTP refusal without retrying to open the page stream", async () => 
   }));
   expect(request).toHaveBeenCalledTimes(1);
 });
+
+it("reconnects a healthy member while its iframe peer is awaiting acknowledgement", async () => {
+  const first = eventStream();
+  const replyOnly = eventStream();
+  const rejoined = eventStream();
+  const iframe = member("iframe", "lines", 0);
+  const reply = member("reply", "turn", "start");
+  let acknowledge!: () => void;
+  const slow = observe(iframe, { append: vi.fn().mockImplementationOnce(() => new Promise<void>(done => { acknowledge = done; })) });
+  const healthy = observe(reply);
+  const reads = (call: number) => productPanelLiveReadsRequestSchema.parse(JSON.parse(String(request.mock.calls[call]![1].body))).reads;
+  await flush();
+  first.send(
+    { kind: "heartbeat", at: 1 },
+    { kind: "append", index: 0, items: ["one"], position: 1 },
+    { kind: "append", index: 0, items: ["two"], position: 2 },
+    { kind: "append", index: 1, items: ["A"], position: "a" },
+  );
+  await flush();
+  first.interrupt();
+  await flush();
+  await vi.advanceTimersByTimeAsync(sseReconnectDelay(0));
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(reads(1)).toEqual([{ ...reply, position: "a" }]);
+  replyOnly.send({ kind: "append", index: 0, items: ["B"], position: "b" });
+  await flush();
+  expect(healthy.append).toHaveBeenCalledWith(["B"], "b", undefined);
+  expect(slow.append).toHaveBeenCalledTimes(1);
+
+  acknowledge();
+  await flush();
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(reads(2)).toEqual([{ ...iframe, position: 1 }, { ...reply, position: "b" }]);
+  rejoined.send(
+    { kind: "append", index: 0, items: ["two"], position: 2 },
+    { kind: "append", index: 1, items: ["C"], position: "c" },
+  );
+  await flush();
+  expect(vi.mocked(slow.append).mock.calls.map(([items]) => items)).toEqual([["one"], ["two"]]);
+  expect(vi.mocked(healthy.append).mock.calls.map(([items]) => items)).toEqual([["A"], ["B"], ["C"]]);
+});
+
+it("does not apply a departed iframe's late acknowledgement to its replacement", async () => {
+  const original = eventStream();
+  eventStream();
+  eventStream();
+  const next = eventStream();
+  const item = member("iframe", "lines", 2);
+  let acknowledge!: () => void;
+  const stop = observePlatformPanelLiveRead(item, {
+    append: () => new Promise<void>(done => { acknowledge = done; }), end: vi.fn(),
+  });
+  await flush();
+  original.send({ kind: "append", index: 0, items: ["old"], position: 5 });
+  await flush();
+  observe(member("peer", "reply"));
+  await flush(); // The old iframe is waiting alone for its acknowledgement.
+  stop();
+  const replacement = observe(item);
+  await flush();
+  acknowledge();
+  await flush();
+  expect(request).toHaveBeenCalledTimes(3);
+
+  observe(member("other", "reply"));
+  await flush();
+  const reads = productPanelLiveReadsRequestSchema.parse(JSON.parse(String(request.mock.calls[3]![1].body))).reads;
+  expect(reads[1]).toEqual(item);
+  next.send({ kind: "append", index: 1, items: ["new"], position: 3 });
+  await flush();
+  expect(replacement.append).toHaveBeenCalledWith(["new"], 3, undefined);
+});
