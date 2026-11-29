@@ -1,15 +1,18 @@
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import type { Request, RequestHandler, Response } from "express";
+import express, { type Request, type RequestHandler, type Response } from "express";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import {
   PANEL_LIVE_READS_PATH,
   productPanelLiveReadFrameSchema,
   productPanelReadResponseSchema,
+  type ProductPanelLiveReadFrame,
   type ProductPanelLiveReadItem,
 } from "@ontomato/contracts/panel-host";
 import type { ParsedLogRecord, ParsedLogSource } from "@ontomato/contracts/observe";
 import { SERVICE_LOG } from "@ontomato/contracts/platform-object-types";
+import { readSseData } from "@ontomato/contracts/sse";
 import { workbenchManagement } from "@ontomato/contracts/workbench-management";
 import { objectDecisions } from "../../../__tests__/fixtures/agent-object-decisions";
 import { RuntimeClient } from "../../../infrastructure/agent-runtime/client";
@@ -72,16 +75,16 @@ function postReadRequest(path: string, body: unknown, token: string | null = "re
   const responseHeaders = new Map<string, string>();
   const next = vi.fn();
   const json = vi.fn();
-  const res = {
+  const res = Object.assign(new EventEmitter(), {
     json,
     writableEnded: false,
     setHeader(name: string, value: string) { responseHeaders.set(name, value); },
     write(data: string) { chunks.push(data); },
     end() { this.writableEnded = true; },
-  };
+  });
   router(req, res as unknown as Response, next);
   const stream = {
-    disconnect: () => req.emit("close"),
+    disconnect: () => res.emit("close"),
     responseHeaders,
     next,
     json,
@@ -178,25 +181,123 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function latch<T = void>() {
+  let open!: (value: T) => void;
+  const reached = new Promise<T>(resolve => { open = resolve; });
+  return { open, reached };
+}
+
 function holdAdmission(stage: "placement" | "owner") {
   let allow!: () => void;
   let fail!: (error: Error) => void;
   const pending = new Promise<void>((resolve, reject) => { allow = resolve; fail = reject; });
   const entered = vi.fn();
+  const started = latch();
+  const answered = latch();
   const answer = mocks.post.getMockImplementation()!;
   mocks.post.mockImplementation(async (...args) => {
     const [, url, body] = args;
     const matches = stage === "placement"
       ? url.endsWith("/internal/workbench-panel-reads") && body.kind === "read"
       : url.endsWith("/internal/workbench-management/require");
-    if (matches) {
-      entered();
-      await pending;
-    }
-    return answer(...args);
+    if (!matches) return answer(...args);
+    entered();
+    started.open();
+    await pending;
+    const result = await answer(...args);
+    answered.open();
+    return result;
   });
-  return { entered, allow, fail };
+  return { entered, started: started.reached, answered: answered.reached, allow, fail };
 }
+
+it("streams member frames after the HTTP request body completes and releases on response abort", async () => {
+  vi.useRealTimers();
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  deniedProjection = projections.workbench.id;
+  const admission = holdAdmission("placement");
+  const requestClosed = latch<{ complete: boolean; response: Response }>();
+  const responseClosed = latch();
+  const closeSource = vi.fn();
+  const record: ParsedLogRecord = {
+    source: "backend", logId: "d5ab86a6-8011-4d89-8f82-24ea43ea2e11", message: "First backend log",
+  };
+  mocks.subscribe.mockImplementationOnce((_id, _filter, emit) => {
+    emit(31, record);
+    return closeSource;
+  });
+
+  const app = express();
+  app.use((req, res, next) => {
+    req.once("close", () => requestClosed.open({ complete: req.complete, response: res }));
+    res.once("close", responseClosed.open);
+    next();
+  });
+  app.use(express.json());
+  app.use(router);
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+
+  const client = new AbortController();
+  const initialTimers = vi.getTimerCount();
+  try {
+    const { port } = server.address() as AddressInfo;
+    const response = await fetch(`http://127.0.0.1:${port}${PANEL_LIVE_READS_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", tk: "reader-token" },
+      body: JSON.stringify({ reads }),
+      signal: client.signal,
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+
+    const opened = latch();
+    const received = latch();
+    const frames: ProductPanelLiveReadFrame[] = [];
+    const finished = readSseData(response, data => {
+      if (data && typeof data === "object" && "ok" in data && data.ok === true) {
+        opened.open();
+      } else {
+        frames.push(productPanelLiveReadFrameSchema.parse(data));
+        if (frames.length === 2) received.open();
+      }
+      return false;
+    }, () => true).then(completed => ({ completed }), error => ({ error }));
+
+    const [request] = await Promise.all([requestClosed.reached, admission.started, opened.reached]);
+    expect(request.complete).toBe(true);
+    expect(frames).toEqual([]);
+    const endedWhileWaiting = request.response.writableEnded;
+    const timersWhileWaiting = vi.getTimerCount();
+
+    admission.allow();
+    await admission.answered;
+    const delivery = await Promise.race([received.reached.then(() => "delivered"), finished]);
+    expect(admissions).toHaveLength(1);
+    expect({ endedWhileWaiting, timersWhileWaiting, delivery, frames }).toEqual({
+      endedWhileWaiting: false,
+      timersWhileWaiting: initialTimers + 1,
+      delivery: "delivered",
+      frames: [
+        { kind: "status", index: 0, response: { status: "forbidden", reason: "Projection access denied" } },
+        { kind: "append", index: 1, items: [record], position: 31 },
+      ],
+    });
+    expect(mocks.subscribe).toHaveBeenCalledTimes(1);
+    expect(closeSource).not.toHaveBeenCalled();
+
+    client.abort();
+    await responseClosed.reached;
+    expect(await finished).toMatchObject({ error: { name: "AbortError" } });
+    expect(closeSource).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(initialTimers);
+  } finally {
+    admission.allow();
+    client.abort();
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
 
 it("holds ordered appends throughout heartbeat admission and delivers them once after renewal", async () => {
   const stream = postReads();
