@@ -61,6 +61,7 @@ function mounted() {
         if (name === "result") return computed(() => result.value);
         throw new Error(`MetricChart reads no datum '${name}'`);
       },
+      observe: (name) => { throw new Error(`Unexpected member observation: ${name}`); },
       read: () => { throw new Error("MetricChart asks for no read of its own"); },
     },
   };
