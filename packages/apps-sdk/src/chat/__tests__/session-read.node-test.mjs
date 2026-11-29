@@ -242,3 +242,54 @@ test("first display times give history, initial and replacement snapshots and li
   reader.apply({ type: "snapshot", snapshot: cut });
   assert.deepEqual(keys(reader.value.run.process), expected);
 });
+
+function pageNotes(messageId, texts) {
+  return texts.map((text, order) => ({ kind: "note", key: `note:${messageId}:${order}`,
+    runId, messageId, order, text, final: true }));
+}
+
+test("a process assembled from two history pages keeps both page prefixes intact", () => {
+  const early = pageNotes(firstMessageId, ["A1", "A2"]);
+  const tail = pageNotes(secondMessageId, ["B1", "B2"]);
+  const process = [...early, ...tail, { ...generalDetail, order: 2 }];
+  assert.deepEqual(orderAgentSessionProcess(process, messages).map(entry => entry.kind === "detail" ? entry.detail.key : entry.text),
+    ["A1", "A2", "general", "B1", "B2"]);
+  assert.deepEqual(process.map(entry => entry.order), [0, 1, 0, 1, 2]);
+});
+
+test("a reply reader keeps its loaded history across append and replacement without changing the cursor", () => {
+  const early = pageNotes(firstMessageId, ["A1", "A2"]);
+  const tail = pageNotes(secondMessageId, ["B1", "B2"]);
+  const cut = { ...snapshot(streamId, 9, tail), messages: [messages[1]] };
+  const reader = createAgentSessionReadState(cut);
+  const history = [...early, { ...tail[0], text: "older B1" }, { ...generalDetail, order: 2 }];
+  const text = value => value.run.process.map(entry => entry.kind === "detail" ? entry.detail.key : entry.text);
+
+  const merged = reader.mergeHistory(messages, history);
+  assert.equal(reader.value, merged);
+  assert.deepEqual(merged.cursor, cut.cursor);
+  assert.deepEqual(text(merged), ["A1", "A2", "general", "B1", "B2"]);
+  assert.deepEqual(merged.run.process.map(entry => entry.order), [0, 1, 2, 0, 1]);
+
+  reader.apply(frame(streamId, 10, { type: "process_changed", entry: attachedDetail }));
+  assert.deepEqual(text(reader.value), ["A1", "A2", "attached", "general", "B1", "B2"]);
+
+  const replacementStream = "55555555-5555-4555-8555-555555555555";
+  const replacement = { ...snapshot(replacementStream, 3, [
+    { ...tail[0], text: "new B1" }, tail[1], { ...attachedDetail, order: 2 },
+  ]), messages: cut.messages };
+  const replaced = reader.apply({ type: "snapshot", snapshot: replacement });
+  assert.deepEqual(replaced.cursor, replacement.cursor);
+  assert.deepEqual(text(replaced), ["A1", "A2", "attached", "general", "new B1", "B2"]);
+
+  const updated = reader.apply(frame(replacementStream, 4, { type: "process_changed",
+    entry: { ...generalDetail, timestamp: 600, detail: { ...generalDetail.detail, text: "updated" } } }));
+  assert.deepEqual(text(updated), ["A1", "A2", "attached", "general", "new B1", "B2"]);
+  assert.equal(updated.run.process[3].timestamp, 200);
+  assert.equal(updated.run.process[3].detail.text, "updated");
+
+  const terminal = reader.apply(frame(replacementStream, 5, {
+    type: "agent_end", status: "stopped", stopReason: "stop", errorMessage: null, workspaceCommit: null, answerMessageId: secondMessageId,
+  }));
+  assert.deepEqual(text(terminal), ["A1", "A2", "attached", "general"]);
+});
