@@ -4007,13 +4007,7 @@ it("presents owner facts with the compiled search, cursor and selected object in
     {
       selection: { typeId: WORKFLOW, method: "grantInForce", primaryKey: "restock" },
       params: {}, result: "panelRecordList",
-      payload: {
-        actions: [{ id: "stock", name: "Check stock" }],
-        grants: [
-          { workflowId: "restock", roleCode: "buyer", capabilityId: "stock", stepNo: 2, scope: { kind: "all" }, inForce: true },
-          { workflowId: "other", roleCode: "other", capabilityId: "stock", scope: { kind: "all" }, inForce: true },
-        ],
-      },
+      payload: [{ primaryKey: "buyer", label: "buyer", fields: { capabilities: ["Check stock · 2 · All readable objects"] } }],
     },
   ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
