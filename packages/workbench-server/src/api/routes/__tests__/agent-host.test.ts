@@ -15,6 +15,8 @@ import { installWorkbenchIdentity } from "../../../identity/installed";
 import type { AuthenticatedRequest } from "../../../utils/request-identity";
 import { HttpError } from "../../../utils/errors";
 import { createAgentHostRouter } from "../agent-host";
+import { installContentLayout } from "../../../content/layout";
+import { assistantStore } from "../../../services/assistant/store";
 import { browserEventsRouter } from "../browser-events";
 import { openBrowserEventConnection } from "../../../__tests__/fixtures/browser-events";
 import { callbackCredential, unwrapCallbackCredential } from "../../../services/agent-runtime/callback-credential";
@@ -94,15 +96,43 @@ let statusCalls: Array<{ sessionIds: string[] }> = [];
 let readableCalls: string[][] = [];
 let liveRunStreams = false;
 const upstreamStreams = new Set<ServerResponse>();
+let taskReadError: "initial" | "after-snapshot" | undefined;
+const missingTaskName = { code: "DELEGATED_TASK_NAME_MISSING", message: "Stored delegated task has no display name" };
+const taskRequests: string[] = [];
 const writeRuntimeFrame = (response: ServerResponse, frame: unknown) =>
   response.write(`data: ${JSON.stringify(frame)}\n\n`);
 
 beforeAll(async () => {
   installWorkbenchIdentity(identity);
+  installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
+  const { default: assistantRouter } = await import("../assistant");
   fake = fakeService();
   runtimeServer = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
+    if (taskReadError && req.url === `/v1/sessions/${sessionId}`) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        session: { id: sessionId, domainId: owner.domainId, activeRunId: null, latestRunId: null,
+          createdAt: view.createdAt, updatedAt: view.updatedAt },
+        messages: [], latestRun: null, pendingQuestions: [],
+      }));
+      return;
+    }
+    if (taskReadError && (req.url === `/v1/channel/sessions/${sessionId}/tasks` || req.url === `/v1/channel/sessions/${sessionId}/events`)) {
+      taskRequests.push(req.url);
+      if (req.url.endsWith("/events") && taskReadError === "after-snapshot") {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        writeRuntimeFrame(res, { type: "ready" });
+        writeRuntimeFrame(res, { type: "tasks_snapshot", settled: false, sessionId, tasks: [], qualityResults: [] });
+        writeRuntimeFrame(res, { type: "error", error: missingTaskName });
+        res.end();
+      } else {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: missingTaskName }));
+      }
+      return;
+    }
     if (req.url === "/v1/sessions/status") {
       const body = JSON.parse(raw) as { sessionIds: string[] };
       statusCalls.push(body);
@@ -164,6 +194,7 @@ beforeAll(async () => {
   });
   app.use("/api/browser-events", browserEventsRouter);
   app.use("/api/assistant", createAgentHostRouter(fake.service));
+  app.use("/api/assistant-tasks-fixture", assistantRouter);
   server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -300,6 +331,54 @@ async function openConnection(headers: Record<string, string> = auth) {
 
 afterEach(() => {
   for (const connection of browserConnections.splice(0)) connection.close();
+});
+
+it("preserves the Runtime stored-task error through Workbench GET and both subscription boundaries", async () => {
+  const session = vi.spyOn(assistantStore, "session").mockImplementation(async (id, viewer) => {
+    if (id !== sessionId || viewer.domainId !== owner.domainId || viewer.userId !== owner.userId)
+      throw new HttpError(404, "Session not found", "NOT_FOUND");
+    return {
+      id, domain_id: owner.domainId, owner_id: owner.userId, agent_id: agentId, title: view.title,
+      application_id: null, workspace_id: null, latest_run_id: null, origin: "user",
+      created_at: new Date(view.createdAt), updated_at: new Date(view.updatedAt),
+    };
+  });
+  const turns = vi.spyOn(assistantStore, "turns").mockResolvedValue([]);
+  const tasks = `${base}/api/assistant-tasks-fixture/sessions/${sessionId}/tasks`;
+  taskRequests.length = 0;
+  taskReadError = "initial";
+  try {
+    const outsider = { ...auth, "fixture-auth": "bob" };
+    const denied = await fetch(tasks, { headers: outsider });
+    expect(denied.status).toBe(404);
+    await denied.text();
+    const foreign = await openConnection(outsider);
+    const refused = await foreign.subscribe(`${tasks}/events`);
+    expect(refused.registration.status).toBe(404);
+    await refused.registration.text();
+    expect(taskRequests).toHaveLength(0);
+
+    const get = await fetch(tasks, { headers: auth });
+    expect(get.status).toBe(500);
+    expect(await get.json()).toMatchObject({ error: missingTaskName });
+    const connection = await openConnection();
+    const initial = await connection.subscribe(`${tasks}/events`);
+    expect(initial.registration.status).toBe(500);
+    expect(await initial.registration.json()).toMatchObject({ error: missingTaskName });
+
+    taskReadError = "after-snapshot";
+    const later = await connection.subscribe(`${tasks}/events`);
+    expect(later.registration.status).toBe(204);
+    expect(await later.reader.read()).toEqual({
+      done: false, value: { type: "tasks_snapshot", settled: false, sessionId, tasks: [], qualityResults: [] },
+    });
+    expect(await later.reader.read()).toEqual({ done: false, value: { type: "error", error: missingTaskName } });
+    expect(await later.reader.read()).toMatchObject({ done: true });
+  } finally {
+    taskReadError = undefined;
+    session.mockRestore();
+    turns.mockRestore();
+  }
 });
 
 it("forwards ready and only the caller's readable run notices", async () => {

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it, vi } from "vitest";
+import { createApp, h, ref } from "vue";
 import { agentHostRunSnapshotSchema, type AgentHostRunSnapshot } from "@ontomato/contracts/agent-host";
 import {
   agentSessionHistoryValueSchema,
@@ -8,8 +9,9 @@ import {
   encodeAgentSessionRunPosition,
 } from "@ontomato/contracts/agent-session-read-values";
 import { runtimeEventEnvelopeSchema, type RuntimeCursor, type RuntimeStreamFrame } from "@ontomato/contracts/agent-runtime-events";
-import type { AgentSessionTaskSnapshot } from "@ontomato/contracts/agent-session-task-snapshot";
-import type { AgentTasksFrame, AgentTasksSnapshot } from "@ontomato/contracts/agent-tasks";
+import { agentSessionTaskSnapshotSchema, type AgentSessionTaskSnapshot } from "@ontomato/contracts/agent-session-task-snapshot";
+import { agentTasksSnapshotSchema, type AgentTasksFrame, type AgentTasksSnapshot } from "@ontomato/contracts/agent-tasks";
+import type { ProductPanelLiveReadFrame } from "@ontomato/contracts/panel-host";
 import { AGENT_SESSION, platformObjectTypes, platformReadResultShapes } from "@ontomato/contracts/platform-object-types";
 import {
   applyEnvelope,
@@ -18,8 +20,10 @@ import {
   applyRunSnapshot,
   emptyConversation,
 } from "../../../../../../../packages/agent-shell-ui/src/conversation";
+import TaskCard from "../../../../../../../packages/agent-shell-ui/src/components/tasks/TaskCard.vue";
+import { shellContextKey } from "../../../../../../../packages/agent-shell-ui/src/context";
 import { createAgentHostClient } from "../../../../../../../packages/agent-shell-ui/src/host";
-import { conversationItems } from "../../../../../../../packages/agent-shell-ui/src/view";
+import { conversationItems, type TaskCardView } from "../../../../../../../packages/agent-shell-ui/src/view";
 import { createAgentSessionReadState } from "../../../../../../../packages/apps-sdk/src/chat/session-read";
 import { agentSessionDataReadRegistrations } from "../../../../../../../packages/workbench-server/src/services/product-panels/agent-session-panel";
 import type {
@@ -32,6 +36,7 @@ import {
 } from "./recordings";
 import { legacyView, sdkView } from "./visible";
 import { coverageLedger } from "./coverage";
+import { loadMetricTaskRecording, metricTaskRecordingDirectory } from "./metric-task-recording";
 
 const boundary = vi.hoisted(() => ({
   history: vi.fn(),
@@ -340,23 +345,22 @@ async function openReader(recording: Recording, run: RunRecording) {
   return { history: null, reader, legacyHistory: undefined };
 }
 
-function taskTranscript(snapshots: readonly AgentTasksSnapshot[]) {
-  return snapshots.map(snapshot => `data: ${JSON.stringify({ ...snapshot, type: "tasks_snapshot", settled: false })}\n\n`).join("");
+function taskEventResponse(frames: readonly unknown[]) {
+  const sse = frames.map(frame => `data: ${JSON.stringify(frame)}\n\n`).join("");
+  return new Response(sse, { headers: { "Content-Type": "text/event-stream" } });
 }
 
-async function observeLegacyTasks(recording: Recording) {
-  const sessionId = recording.historyPages[0]!.response.session.id;
-  const reads = recording.taskReads;
-  const expectedFrames = reads.length;
-  expect(expectedFrames, "legacy task transport needs a recorded task response").toBeGreaterThan(0);
-  // These are real GET snapshots, framed as the same payload accepted by the old SSE client. The capture
-  // did not record this SSE subscription, so no delivery time, ordering against another feed, or exact cut is inferred.
-  const sse = taskTranscript(reads.map(({ snapshot }) => snapshot));
+function taskFrames(snapshots: readonly AgentTasksSnapshot[]) {
+  return snapshots.map(snapshot => ({ ...snapshot, type: "tasks_snapshot", settled: false }));
+}
+
+async function observeLegacyTasks(sessionId: string, frames: readonly unknown[]) {
+  expect(frames.length, "legacy task transport needs recorded task data").toBeGreaterThan(0);
   const client = createAgentHostClient({
     tasks: true,
     async request(path) {
       expect(path).toBe(`/sessions/${encodeURIComponent(sessionId)}/tasks/events`);
-      return new Response(sse, { headers: { "Content-Type": "text/event-stream" } });
+      return taskEventResponse(frames);
     },
   });
   const received: AgentTasksFrame[] = [];
@@ -364,7 +368,7 @@ async function observeLegacyTasks(recording: Recording) {
     const close = client.tasks!.subscribe(sessionId, {
       frame(frame) {
         received.push(frame);
-        if (received.length === expectedFrames) {
+        if (received.length === frames.length) {
           close();
           resolve();
         }
@@ -373,6 +377,37 @@ async function observeLegacyTasks(recording: Recording) {
     });
   });
   return received;
+}
+
+function renderedTask(task: TaskCardView, sessionId: string) {
+  const root = document.createElement("div");
+  const app = createApp({ render: () => h(TaskCard, { task, sessionId }) });
+  // Only the labels used by the folded card are needed in this fixture.
+  const labelsKey: symbol = shellContextKey;
+  app.provide(labelsKey, {
+    labels: ref({ tasks: { status: {
+      starting: "Starting", running: "Running", completed: "Done", failed: "Failed", cancelled: "Cancelled",
+    } } }),
+  });
+  app.mount(root);
+  try {
+    return {
+      id: root.firstElementChild?.id,
+      name: root.querySelector(".executor")?.textContent,
+      title: root.querySelector(".detail")?.textContent,
+      status: root.querySelector(".status > span:last-child")?.textContent,
+      expandable: root.querySelector("button.task-summary")?.getAttribute("aria-expanded"),
+    };
+  } finally {
+    app.unmount();
+  }
+}
+
+function soleDelegatedTask(tasks: readonly (TaskCardView | { kind: "quality" })[]): TaskCardView {
+  const task = tasks[0];
+  expect(tasks).toHaveLength(1);
+  if (task?.kind !== "agent") throw new Error("Expected the recorded delegated card");
+  return task;
 }
 
 /*
@@ -724,7 +759,9 @@ describe("128 original AgentSession page and registered SDK reads", () => {
   it("compares the original task cards with the bound session task snapshot read and replacement stream", async () => {
     for (const recording of loadRecordings("collaboration")) {
       const { sessionId } = setupCase(recording);
-      const snapshots = await observeLegacyTasks(recording);
+      // These are captured task GETs framed for replay. They did not come from the old SSE.
+      const frames = taskFrames(recording.taskReads.map(({ snapshot }) => snapshot));
+      const snapshots = await observeLegacyTasks(sessionId, frames);
       const visible = [];
       const oldValues: AgentSessionTaskSnapshot[] = [];
       for (const snapshot of snapshots) {
@@ -797,8 +834,7 @@ describe("128 original AgentSession page and registered SDK reads", () => {
         expect(schema.parse(result), `bound read of recorded task GET ${index}`).toEqual(oldValues[index]);
       }
 
-      const sse = taskTranscript(recording.taskReads.map(({ snapshot }) => snapshot));
-      boundary.taskStream.mockReset().mockResolvedValue(new Response(sse, { headers: { "Content-Type": "text/event-stream" } }));
+      boundary.taskStream.mockReset().mockResolvedValue(taskEventResponse(frames));
       let delivered = 0;
       boundary.tasks.mockReset().mockImplementation(async (selected: string, viewer: typeof owner, frame: AgentTasksFrame) => {
         expect(selected).toBe(sessionId);
@@ -835,6 +871,123 @@ describe("128 original AgentSession page and registered SDK reads", () => {
         release();
       }
     }
+  });
+
+  it.skipIf(!metricTaskRecordingDirectory)("replays the successful MetricView task through the old card and registered terminal replacements", async () => {
+    const { capture, storage, childProcess } = loadMetricTaskRecording(metricTaskRecordingDirectory!);
+    const { build, sessionId, parentRunId, taskId, persisted } = capture;
+    const root = { sessionId, runId: parentRunId };
+    expect(build.version).toContain("ci425428");
+    expect(capture.parentCursor.runId).toBe(parentRunId);
+    expect(capture.childCursor).toEqual(childProcess.cursor);
+    expect(capture.provider).toBe("ontology");
+    expect(persisted).toMatchObject({
+      taskId, requestedBySession: sessionId, requestedByRun: parentRunId,
+      agentName: "取数员", agentNamePresent: true, agentNameType: "string",
+      titlePresent: true, titleType: "string", titleCharacters: 23,
+    });
+    expect(storage.delegates).toEqual([persisted]);
+
+    expect(childProcess).toMatchObject({ http: 200, run: taskId, status: "stopped" });
+    const execution = storage.candidates.find(call => call.run_id === taskId && call.method === "execute-metric");
+    expect(execution).toMatchObject({ tool_error: "false", known_metric_id_in_args: true });
+    expect(childProcess.filtered).toContainEqual(expect.objectContaining({ callId: execution!.call_id, error: false }));
+    const outputs = childProcess.filtered.filter(call => !call.error).flatMap(call => call.items);
+    expect(outputs).toContainEqual(expect.objectContaining({ knownId: true, knownRevision: true, receipt: capture.metricReceipt }));
+    expect(outputs).toContainEqual(expect.objectContaining({ receipt: capture.metricReceipt, aggregateRows: capture.metricRows }));
+    expect(capture.metricRows).toHaveLength(6);
+    expect(capture.metricRows.reduce((sum, row) => sum + row.count, 0)).toBe(1634);
+
+    const registration = agentSessionDataReadRegistrations.find(item => item.typeId === AGENT_SESSION && item.method === "taskSnapshot");
+    const continuous = registration?.continuous;
+    expect(continuous?.delivery).toBe("value");
+    if (!registration || !continuous?.admit) throw new Error("The registered task read and its admission must exist");
+    const taskContext = context("taskSnapshot", sessionId);
+    const display = { id: `agent-task-${taskId}`, name: persisted.agentName, title: "[private text withheld]", status: "Done", expandable: "false" };
+    const taskFacts = { id: taskId, root, agentName: persisted.agentName, status: "completed", process: { mode: "inline" } };
+
+    boundary.tasks.mockReset();
+    for (const stage of [capture.firstRead, capture.terminalRead]) {
+      expect(stage.oldPath).toBe(`/api/assistant/sessions/${sessionId}/tasks`);
+      expect(stage.binding).toEqual([{
+        source: { kind: "registered", applicationId: "app-builder", useId: "app-builder" },
+        memberPath: [{ member: "chat" }],
+        dataName: "taskSnapshot",
+        inputs: { sessionTarget: { className: AGENT_SESSION, primaryKey: sessionId } },
+      }]);
+      expect(stage.results).toHaveLength(1);
+      const recorded = stage.results[0];
+      if (recorded?.status !== "ready") throw new Error("Expected the recorded ready read-batch item");
+      const old = agentTasksSnapshotSchema.parse(stage.oldData);
+      const oldTask = soleDelegatedTask(old.tasks);
+      expect(oldTask).toMatchObject({
+        ...taskFacts,
+        runId: taskId,
+        agentRef: { providerId: capture.provider, agentId: persisted.agentId },
+        sessionRef: { providerId: capture.provider, sessionId: persisted.childSessionId },
+      });
+      expect(renderedTask(oldTask, sessionId)).toEqual(display);
+      boundary.tasks.mockResolvedValueOnce({ snapshot: old });
+      const plan = await registration.plan(taskContext);
+      const value = agentSessionTaskSnapshotSchema.parse(await plan.present([{ status: "ready", payload: null }], taskContext));
+      expect(boundary.tasks).toHaveBeenLastCalledWith(sessionId, owner);
+      expect(value).toEqual(recorded.value);
+      const card = soleDelegatedTask(value.tasks);
+      expect(card).toMatchObject(taskFacts);
+      expect(renderedTask(card, sessionId)).toEqual(display);
+    }
+
+    const { privateFrames, publicValueFrames } = capture;
+    expect(privateFrames).toHaveLength(2);
+    expect(publicValueFrames).toHaveLength(2);
+    const oldFrames = await observeLegacyTasks(sessionId, privateFrames);
+    for (const frame of oldFrames) {
+      expect(frame.sessionId).toBe(sessionId);
+      const card = soleDelegatedTask(frame.tasks);
+      expect(card).toMatchObject({ ...taskFacts, runId: taskId });
+      expect(renderedTask(card, sessionId)).toEqual(display);
+    }
+
+    // Only the Workbench task stream was captured. Supply its task facts at the existing
+    // owner seam and use the test transport for Runtime framing, as with the earlier GET fixtures.
+    boundary.session.mockReset().mockResolvedValue({ id: sessionId });
+    boundary.taskStream.mockReset().mockResolvedValue(taskEventResponse(privateFrames));
+    boundary.tasks.mockReset().mockImplementation(async (selected: string, viewer: typeof owner, frame: AgentTasksFrame) => {
+      expect(selected).toBe(sessionId);
+      expect(viewer).toEqual(owner);
+      const { type: _type, settled: _settled, ...snapshot } = frame;
+      return { snapshot };
+    });
+    const delivered: ProductPanelLiveReadFrame[] = [];
+    const append = vi.fn();
+    const end = vi.fn();
+    await continuous.admit(taskContext);
+    expect(boundary.session).toHaveBeenCalledWith(sessionId, owner);
+    const release = await continuous.open(taskContext, undefined, {
+      append,
+      end,
+      value(response, position) {
+        delivered.push({ kind: "value", index: 0, response, ...(position !== undefined && { position }) });
+      },
+    });
+    try {
+      // The replay body is finite. Both observed values arrived before it closed.
+      await vi.waitFor(() => expect(end).toHaveBeenCalledOnce());
+      expect(end).toHaveBeenCalledWith({ status: "error", message: "Agent session task stream closed" });
+      expect(append).not.toHaveBeenCalled();
+      expect(boundary.tasks.mock.calls.map(([, , frame]) => frame)).toEqual(oldFrames);
+      expect(publicValueFrames[0]).toEqual(publicValueFrames[1]);
+      expect(delivered).toEqual(publicValueFrames);
+      for (const frame of delivered) {
+        if (frame.kind !== "value" || frame.response.status !== "ready") throw new Error("Expected a ready whole replacement");
+        const card = soleDelegatedTask(agentSessionTaskSnapshotSchema.parse(frame.response.value).tasks);
+        expect(card).toMatchObject(taskFacts);
+        expect(renderedTask(card, sessionId)).toEqual(display);
+      }
+    } finally {
+      release();
+    }
+    console.info(`[MetricView ${build.version}] task ${taskId} / parent ${parentRunId}: ${persisted.agentName}, completed, inline; two whole terminal values; metric receipt ${capture.metricReceipt}`);
   });
 
   it("accounts for eleven required state boundaries without inventing cuts", () => {

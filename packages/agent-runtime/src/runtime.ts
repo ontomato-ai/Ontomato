@@ -1,6 +1,6 @@
 import { AgentChannel, type AgentProvider } from "./channel";
 import { processLanguageInstruction } from "./process-language";
-import { agentChannelCommandSchema, type AgentDeliveredFile, type AgentRunContext, type AgentRunIntent } from "@ontomato/contracts/agent-channel";
+import { agentChannelCommandSchema, type AgentDeliveredFile, type AgentRunContext } from "@ontomato/contracts/agent-channel";
 import type { RuntimePresentationCallback } from "@ontomato/contracts/agent-presentation";
 import { Workspaces } from "./workspaces";
 import type { RuntimeSessionHistory, SessionHistoryQuery } from "@ontomato/contracts/session-history";
@@ -836,8 +836,7 @@ export class AgentRuntime {
       failure = safeMessage(error);
     }
     runtimeLogger.info(reason === "error" ? "run failed" : "run completed");
-    let next: AgentRunIntent | undefined;
-    await this.locked(scope, run.sessionId, async () => {
+    const { stopped, queued } = await this.locked(scope, run.sessionId, async () => {
       active.sealed = true;
       active.pending.clear();
       const before = (await this.store.run(scope, run.id)).seq;
@@ -845,14 +844,27 @@ export class AgentRuntime {
       // The lifecycle notice follows the finish commit, independently of subsequent intent preparation.
       this.publishSessionRun(scope, { type: "run_stopped", sessionId: run.sessionId, runId: run.id });
       const stopped = (await this.store.run(scope, run.id)).run;
-      next = await this.channel.nextLocked(scope, stopped);
-      await this.sessionEngines.settled(scope, stopped, next !== undefined);
+      const queued = await this.channel.nextLocked(scope, stopped);
+      await this.sessionEngines.settled(scope, stopped, queued !== undefined);
       for (const envelope of await this.store.events(scope, run.id))
         if (envelope.cursor.seq > before) this.publish(active, envelope);
+      return { stopped, queued };
     });
-    await this.channel.stopped(scope, (await this.store.run(scope, run.id)).run, next);
-    // The stop is committed: wake everyone waiting for it.
-    for (const wake of this.waiters.get(key(scope, run.id)) ?? []) wake();
+    let next = queued;
+    try {
+      if (!next && stopped.channel?.requestedBy) {
+        try {
+          next = await this.channel.continueDelegationAfterStop(scope, stopped);
+        } catch (error) {
+          const code = error instanceof RuntimeError ? error.code : "INTERNAL_ERROR";
+          runtimeLogger.error(`Delegated follow-up admission failed (${code})`, runtimeDiagnostic(error));
+        }
+      }
+      await this.channel.stopped(scope, stopped, next);
+    } finally {
+      // The stop is committed even if its delivery or follow-up admission failed.
+      for (const wake of this.waiters.get(key(scope, run.id)) ?? []) wake();
+    }
   }
 
   delegatedRunDelivered(scope: Scope, sessionId: string, runId: string) {

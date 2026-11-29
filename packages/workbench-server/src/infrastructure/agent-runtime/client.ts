@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { agentRunIntentSchema } from "@ontomato/contracts/agent-channel";
 import { runtimeMessageSchema } from "@ontomato/contracts/agent-runtime-messages";
 import { runtimeSessionHistorySchema, type SessionHistoryQuery } from "@ontomato/contracts/session-history";
@@ -29,6 +30,8 @@ import {
   mcpServiceOptionsSchema, mcpServiceListSchema, mcpServiceResponseSchema, mcpServiceToolsSchema,
   type McpServiceWrite,
 } from "@ontomato/contracts/agent-runtime-mcp";
+
+const channelStreamFailureSchema = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 
 /** The workbench has only this HTTP boundary; it never imports the runtime implementation. */
 export class RuntimeClient {
@@ -235,7 +238,11 @@ export class RuntimeClient {
   }
   async channelStream(path: string, signal: AbortSignal) {
     const response = await fetch(environment.agentRuntime().url.replace(/\/$/, "") + path, { headers: this.headers(), signal });
-    if (!response.ok) throw new HttpError(response.status, "Agent channel stream failed");
+    if (!response.ok) {
+      const failure = channelStreamFailureSchema.safeParse(await response.json().catch(() => undefined));
+      throw new HttpError(response.status, failure.success ? failure.data.error.message : "Agent channel stream failed",
+        failure.success ? failure.data.error.code : undefined);
+    }
     return response;
   }
   async stream(
