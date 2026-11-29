@@ -77,7 +77,6 @@ function render(
   history?: { agentId: string; messages: { id: string; content: string }[] },
   beside: PageContext = page,
   bindStream = false,
-  inlineArtifacts = false,
 ) {
   const sent: string[] = [];
   const send = vi.fn(async (_sessionId: string, input: AgentHostSendRequest) => {
@@ -110,7 +109,7 @@ function render(
     }),
   } as unknown as AgentHostClient;
   const sessionId = ref<string | null>(history ? createdSessionId : null);
-  const shell = ref<{ send(text: string): Promise<void>; requestArtifactAction(text: string): Promise<void> } | null>(null);
+  const shell = ref<{ send(text: string): Promise<void> } | null>(null);
   const shownAgent = ref<string | null>(agentId);
   // The page the display shows beside the conversation, named and selected as `beside` says.
   const display = testDisplay(workbench, {
@@ -127,7 +126,7 @@ function render(
       return () => h(AgentShell, {
         ref: shell, workbench, client, labels, nav, agentId: shownAgent.value,
         "onUpdate:agentId": (id: string | null) => (shownAgent.value = id),
-        display, inlineArtifacts,
+        display,
         sessionId: sessionId.value, "onUpdate:sessionId": (id: string | null) => (sessionId.value = id),
       });
     },
@@ -379,7 +378,7 @@ it("does not say again that the page is closed in a conversation that already sa
 });
 
 it("keeps a report mounted while its linked file is previewed, and restores it on close", async () => {
-  const { root, display, client } = render({ agentId, messages: [] }, page, false, true);
+  const { root, display, client } = render({ agentId, messages: [] }, page, false);
   await settle();
   const report = { id: "report", runId, path: "outputs/reports/test/report.md" };
   await display.openArtifact({ key: "report", artifact: report as never, title: "Report" });
@@ -402,26 +401,3 @@ it("keeps a report mounted while its linked file is previewed, and restores it o
   expect(vi.mocked(client.readArtifact).mock.calls.filter(([file]) => file.id === "report")).toHaveLength(1);
 });
 
-it("continues the existing conversation from a report action with its file context", async () => {
-  const { sent, shell, display, createSession } = render({ agentId, messages: [] }, page, false, true);
-  await settle();
-  await display.openArtifact({
-    key: "report", artifact: { id: "report", runId, path: "outputs/reports/test/report.md" } as never, title: "Report",
-  });
-  await shell.value!.requestArtifactAction("Generate PPT");
-  expect(createSession).not.toHaveBeenCalled();
-  expect(sent).toEqual(["Generate PPT\n\nCurrent file: Report (outputs/reports/test/report.md)"]);
-});
-
-it("reports a rejected report action to its caller and keeps the source report visible", async () => {
-  const { root, send, shell, display } = render({ agentId, messages: [] }, page, false, true);
-  await settle();
-  await display.openArtifact({
-    key: "report", artifact: { id: "report", runId, path: "outputs/reports/test/report.md" } as never, title: "Report",
-  });
-  await settle();
-  send.mockRejectedValueOnce(new Error("admission refused"));
-  await expect(shell.value!.requestArtifactAction("Generate PPT")).rejects.toThrow("admission refused");
-  const panel = root.querySelector<HTMLElement>(".side-panel")!;
-  expect(panel.style.display).not.toBe("none");
-});

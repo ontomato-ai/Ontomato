@@ -2,13 +2,11 @@ import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { mount } from "@vue/test-utils";
-import { onMounted, onUnmounted } from "vue";
 import ElementPlus, { ElMessage } from "element-plus";
 import { createPinia } from "pinia";
 import { workbenchI18n } from "../../../i18n";
 import { ontologyServiceAccessKey, openOntologyServiceAccess } from "../../../app/ontology-service";
 import { pilotPageKey, platformPageAccessKey } from "@ontomato/platform-shell";
-import examples from "../../../../../contracts/examples/platform-schedules.json";
 import BusinessWorkbench from "../components/BusinessWorkbench.vue";
 
 /*
@@ -24,12 +22,6 @@ const agents = vi.hoisted(() => [
 ]);
 const [sales, retired, opsDiagnosis] = agents;
 const sent = vi.hoisted(() => [] as string[]);
-const scheduleResponse = vi.hoisted(() => ({ tasks: [] as unknown[], timeZone: "Asia/Shanghai" }));
-const resultSession = "44444444-4444-4444-8444-444444444444";
-const visibleConversation = vi.hoisted(() => ({ source: null as null | {
-  sessionId: string; agentId: string; title: string; initialInstruction: () => Promise<string>;
-} }));
-const fillScheduleDraft = vi.hoisted(() => vi.fn(async () => ({ ok: true as const, member: "newForm", filledFields: ["/task/title", "/instruction"] })));
 const filled = vi.hoisted(() => [] as string[]);
 const directory = vi.hoisted(() => ({
   listAgents: async () => agents,
@@ -43,20 +35,12 @@ vi.mock("@ontomato/agent-shell-ui", async (importOriginal) => {
     ...(await importOriginal<typeof import("@ontomato/agent-shell-ui")>()),
     AgentShell: defineComponent({
       name: "AgentShell",
-      props: ["agentId", "sessionId", "display", "conversationBackLabel", "agentSettings"],
-      emits: ["conversationBack", "railAgentSelected", "update:sessionId"],
-      setup(props, { emit, expose, slots }) {
-        expose({ reloadAgents: async () => {}, send: async (text: string) => { sent.push(text); }, fill: (text: string) => { filled.push(text); }, showHistory: () => {} });
+      props: ["agentId", "sessionId", "display"],
+      emits: ["update:sessionId"],
+      setup(props, { expose, slots }) {
+        expose({ reloadAgents: async () => {}, send: async (text: string) => { sent.push(text); }, fill: (text: string) => { filled.push(text); } });
         return () => h("div", [
-          slots.shortcuts?.(),
-          props.agentSettings ? h("button", { "data-agent-settings": "", onClick: props.agentSettings.open }) : undefined,
-          slots["before-history"]?.(),
-          slots["session-list"]?.(),
-          !props.display.page.value && props.conversationBackLabel
-            ? h("button", { "data-conversation-back": "", onClick: () => emit("conversationBack") }) : undefined,
           props.sessionId ? slots["artifact-actions"]?.({}) : undefined,
-          !props.display.page.value && visibleConversation.source && props.sessionId === visibleConversation.source.sessionId
-            ? slots["conversation-heading-actions"]?.(visibleConversation.source) : undefined,
           props.display.page.value ? slots.feature?.({ featureId: props.display.page.value.featureId }) : undefined,
         ]);
       },
@@ -66,10 +50,6 @@ vi.mock("@ontomato/agent-shell-ui", async (importOriginal) => {
     useSessionRunFeed: () => {},
   };
 });
-vi.mock("../../../utils/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../../utils/api")>()),
-  nodeApiRequest: async () => Response.json(scheduleResponse),
-}));
 vi.mock("../api", () => ({ getWorkbenchAppearance: async () => ({ brand: { name: "", logo: "", subtitle: "" } }) }));
 vi.mock("../assistant-host", () => ({
   createAssistantClient: () => ({
@@ -97,9 +77,6 @@ afterEach(() => {
   sessionStorage.clear();
   sent.splice(0);
   filled.splice(0);
-  scheduleResponse.tasks = [];
-  visibleConversation.source = null;
-  fillScheduleDraft.mockClear();
   directory.listAgents = async () => agents;
   directory.sessionAgent = agents[0].id;
   directory.sessionApplication = "agents";
@@ -120,8 +97,8 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-async function openChat(query: Record<string, string>, standalone = false) {
-  const path = standalone ? "/applications/app-data-agent-workbench/workbench" : platformRoutes.chat.path;
+async function openChat(query: Record<string, string>) {
+  const path = platformRoutes.chat.path;
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -130,46 +107,12 @@ async function openChat(query: Record<string, string>, standalone = false) {
     ],
   });
   await router.push({ path, query });
-  const internalPages = standalone ? {
-    dashboard: "/applications/app-data-agent-workbench/dashboards",
-    schedules: "/applications/app-data-agent-workbench/schedules",
-    agents: "/applications/app-data-agent-workbench/agents",
-  } : undefined;
   const wrapper = mount(BusinessWorkbench, {
-    props: { defaultLogo: "", defaultBrandName: "Ontomato", internalPages },
+    props: { defaultLogo: "", defaultBrandName: "Ontomato" },
     global: { plugins: [i18n, ElementPlus, router, createPinia()], provide: {
         [ontologyServiceAccessKey as symbol]: openOntologyServiceAccess,
-        // The platform answers which of its pages the account may open; here, every one.
         [platformPageAccessKey as symbol]: () => true,
-        [pilotPageKey as symbol]: (navigate: (address: string) => void) => (address: string) => address.split("?")[0] === platformRoutes.schedules.path
-          ? {
-              id: "panel-application", instance: platformRoutes.schedules.path, props: { address, navigate },
-              component: {
-                props: ["address", "navigate", "registerPageController"],
-                emits: ["context", "display-address"],
-                setup: (props: { address: string; navigate: (address: string) => void; registerPageController: (controller: unknown) => () => void }, { emit }: { emit: (event: string, payload: unknown) => void }) => {
-                  const unregister = props.registerPageController({ fillForm: fillScheduleDraft });
-                  const address = new URL(props.address, "https://example.test");
-                  const newForm = address.searchParams.get("workspaceCompose") === "new";
-                  onUnmounted(unregister);
-                  onMounted(() => {
-                    if (newForm) emit("context", { forms: [{ member: "newForm", formInstanceId: "active-draft", dirty: false }] });
-                  });
-                  return {
-                    newForm,
-                    openResult: () => props.navigate(`${platformRoutes.chat.path}?sessionId=${resultSession}`),
-                    cancel: () => {
-                      address.searchParams.delete("workspaceCompose");
-                      emit("display-address", { kind: "state", address: address.pathname + address.search });
-                    },
-                  };
-                },
-                template: '<div :data-panel-address="address"><button v-if="newForm" data-cancel-schedule @click="cancel" /><button v-else data-latest-result @click="openResult" /></div>',
-              },
-            }
-          : [platformRoutes.dashboards.path, platformRoutes.agents.path, `${platformRoutes.agents.path}/detail`].includes(address.split("?")[0]!)
-            ? { id: "panel-application", props: { "data-panel-address": address }, component: { template: "<div />" } }
-            : null,
+        [pilotPageKey as symbol]: () => () => null,
       } },
   });
   wrappers.push(wrapper);
@@ -177,140 +120,6 @@ async function openChat(query: Record<string, string>, standalone = false) {
   return { router, shell: wrapper.findComponent({ name: "AgentShell" }) };
 }
 
-it("prefills an editable private schedule draft and returns to its source session on cancel", async () => {
-  const instruction = "Summarize returns by region";
-  const title = "Returns review";
-  visibleConversation.source = {
-    sessionId: resultSession, agentId: sales!.id, title,
-    initialInstruction: async () => instruction,
-  };
-  const { router, shell } = await openChat({ sessionId: resultSession, taskView: "all" }, true);
-  await shell.get(".workbench-conversation-schedule").trigger("click");
-  await vi.waitFor(() => expect(fillScheduleDraft).toHaveBeenCalledWith({
-    member: "newForm", expectedFormInstanceId: "active-draft",
-    values: { "/task/title": title, "/instruction": instruction },
-  }));
-  const address = new URL(String(router.currentRoute.value.query.page), "https://example.test");
-  expect(address.searchParams.get("workspaceAgent")).toBe(sales!.id);
-  expect(router.currentRoute.value.fullPath).not.toContain(encodeURIComponent(instruction));
-  expect(router.currentRoute.value.fullPath).not.toContain(encodeURIComponent(title));
-
-  await shell.get("[data-cancel-schedule]").trigger("click");
-  await vi.waitFor(() => {
-    expect(router.currentRoute.value.query.page).toBeUndefined();
-    expect(router.currentRoute.value.query.sessionId).toBe(resultSession);
-    expect(router.currentRoute.value.query.taskView).toBe("all");
-  });
-});
-
-it("restores the standalone application's active conversation from its address after remounting", async () => {
-  const session = "44444444-4444-4444-8444-444444444444";
-  const { router, shell } = await openChat({ standalone: "1" }, true);
-  shell.vm.$emit("update:sessionId", session);
-  await vi.waitFor(() => expect(router.currentRoute.value.query).toMatchObject({ standalone: "1", sessionId: session }));
-
-  const reopened = await openChat({ standalone: "1", sessionId: String(router.currentRoute.value.query.sessionId) }, true);
-  expect(reopened.shell.props("sessionId")).toBe(session);
-  expect(sent).toEqual([]);
-
-  reopened.shell.vm.$emit("update:sessionId", null);
-  await vi.waitFor(() => expect(reopened.router.currentRoute.value.query.sessionId).toBeUndefined());
-});
-
-it("opens a dashboard saved from a DataAgent conversation through the dashboard entry", async () => {
-  const sessionId = "44444444-4444-4444-8444-444444444444";
-  const { router, shell } = await openChat({ standalone: "1", sessionId }, true);
-
-  await shell.get(".open-chart-dashboard").trigger("click");
-
-  await vi.waitFor(() => {
-    expect(router.currentRoute.value.path).toBe("/applications/app-data-agent-workbench/workbench");
-    expect(router.currentRoute.value.query.sessionId).toBe(sessionId);
-    expect(router.currentRoute.value.query.page).toBe("/applications/app-data-agent-workbench/dashboards?dashboardId=new-dashboard");
-  });
-  await shell.get(".workbench-panel-back").trigger("click");
-  await vi.waitFor(() => {
-    expect(router.currentRoute.value.query.page).toBeUndefined();
-    expect(shell.props("sessionId")).toBe(sessionId);
-  });
-});
-
-it("opens the authorized agent catalog inside DataAgent and keeps the conversation on return", async () => {
-  const sessionId = "44444444-4444-4444-8444-444444444444";
-  const { router, shell } = await openChat({ standalone: "1", sessionId }, true);
-  await shell.get("[data-agent-settings]").trigger("click");
-  await vi.waitFor(() => {
-    expect(shell.get("[data-panel-address]").attributes("data-panel-address")).toBe(platformRoutes.agents.path);
-    expect(router.currentRoute.value.query.sessionId).toBe(sessionId);
-  });
-  await shell.get(".workbench-panel-back").trigger("click");
-  await vi.waitFor(() => {
-    expect(router.currentRoute.value.query.page).toBeUndefined();
-    expect(shell.props("sessionId")).toBe(sessionId);
-  });
-});
-
-it("opens the selected agent's schedule in the main workbench while retaining the session", async () => {
-  const sessionId = "44444444-4444-4444-8444-444444444444";
-  const page = "/applications/app-data-agent-workbench/schedules";
-  const example = examples.creates.find(item => item.name === "agents-instruction")!.response;
-  scheduleResponse.tasks = [
-    { ...example, title: "Sales review", appId: "agents", content: { agentId: sales!.id, instruction: "Review sales" } },
-    { ...example, id: "66666666-6666-4666-8666-666666666666", title: "Other review", appId: "agents",
-      content: { agentId: retired!.id, instruction: "Review" }, lastRun: null, latestResult: null },
-  ];
-  const { router, shell } = await openChat({ standalone: "1", sessionId }, true);
-  await vi.waitFor(() => expect(shell.findAll(".agent-schedule-list button").map(button => button.attributes("title"))).toEqual(["Sales review"]));
-
-  await shell.get(".agent-schedule-list button").trigger("click");
-  await vi.waitFor(() => {
-    expect(router.currentRoute.value.path).toBe("/applications/app-data-agent-workbench/workbench");
-    expect(router.currentRoute.value.query.sessionId).toBe(sessionId);
-    const [path, query] = String(router.currentRoute.value.query.page).split("?");
-    expect(path).toBe(page);
-    expect(new URLSearchParams(query).get("selectedTask")).toBe(example.id);
-    const address = shell.get(".legacy-schedules-surface").attributes("data-panel-address")!;
-    expect(new URLSearchParams(address.split("?")[1]).get("workspace")).toBe("agent");
-    expect(shell.get(".agent-schedule-list button").attributes("aria-current")).toBe("page");
-  });
-
-  const reopened = await openChat({ standalone: "1", sessionId, page: `${page}?selectedTask=${example.id}` }, true);
-  expect(reopened.shell.get(".agent-schedule-list button").attributes("aria-current")).toBe("page");
-  expect(reopened.shell.props("sessionId")).toBe(sessionId);
-});
-
-it("opens a schedule from all tasks and returns after its run", async () => {
-  const scheduled = examples.creates.find(item => item.name === "agents-instruction")!.response;
-  scheduleResponse.tasks = [{
-    ...scheduled, title: "Other agent's review", appId: "agents",
-    content: { agentId: retired!.id, instruction: "Review" },
-  }];
-  const { router, shell } = await openChat({ standalone: "1" }, true);
-
-  await shell.get(".legacy-footer-item").trigger("click");
-  const task = await vi.waitFor(() => shell.get(".legacy-task-list .agent-schedule-open"));
-  expect(task.element.closest("section")?.textContent).toContain("Other agent's review");
-  await task.trigger("click");
-  const result = await vi.waitFor(() => shell.get("[data-latest-result]"));
-  const source = String(router.currentRoute.value.query.page);
-  expect(new URLSearchParams(source.split("?")[1]).get("workspaceAgent")).toBe(retired!.id);
-
-  await result.trigger("click");
-  await vi.waitFor(() => {
-    expect(shell.props("sessionId")).toBe(resultSession);
-    expect(shell.find(".legacy-schedules-surface").exists()).toBe(false);
-  });
-  const current = router.currentRoute.value.query;
-  const reopened = await openChat(Object.fromEntries(Object.entries(current).filter((entry): entry is [string, string] => typeof entry[1] === "string")), true);
-  await reopened.shell.get("[data-conversation-back]").trigger("click");
-  await vi.waitFor(() => {
-    expect(reopened.router.currentRoute.value.query.page).toBe(source);
-    expect(reopened.shell.props("sessionId")).toBeNull();
-    expect(reopened.shell.get(".legacy-task-list .agent-schedule-open").attributes("aria-current")).toBe("page");
-  });
-  reopened.shell.vm.$emit("railAgentSelected");
-  await vi.waitFor(() => expect(reopened.shell.find(".legacy-task-list").exists()).toBe(false));
-});
 
 describe("a link to one agent", () => {
   it("selects that agent over the remembered one, on a new conversation, and leaves the address", async () => {

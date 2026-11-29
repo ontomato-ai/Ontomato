@@ -49,7 +49,6 @@ const props = defineProps<{
   renderers?: Record<string, NativeLayout>;
   /** The edition's mark; its name defaults to the platform's service name. */
   brand?: Omit<PlatformBrand, "name"> & { name?: string };
-  standaloneApplications?: readonly string[];
 }>();
 
 const host = usePlatformHost();
@@ -120,7 +119,7 @@ const declarations = computed<PlatformAppDeclaration[]>(() =>
 watch(
   [railVisible, () => route.path, () => Boolean(appAt(declarations.value, route.path))],
   ([visible, path, hasApp]) => {
-    if (visible || hasApp || path.startsWith("/applications/") || route.meta.standaloneApplication === true) return;
+    if (visible || hasApp || path.startsWith("/applications/")) return;
     void catalog.ensureCatalog();
   },
   { immediate: true, flush: "post" },
@@ -213,12 +212,11 @@ const labels = computed(() => ({
 }));
 
 /** The rail's rows and every page inside (the home's cards, the app builder) open applications through this entry. */
-const openApplication = useApplicationOpening(declarations, id => props.standaloneApplications?.includes(id) ?? false);
+const openApplication = useApplicationOpening(declarations);
 const uninstallApplicationOpener = installPanelApplicationOpener((address, { beside }) => {
   const match = declarations.value.find((app) => app.prefix === address || (Boolean(app.home) && app.home === address));
   if (!match) return false;
-  const externalOrStandalone = Boolean(match.open || match.href || props.standaloneApplications?.includes(match.id));
-  if (beside && !externalOrStandalone) return false;
+  if (beside && !match.open && !match.href) return false;
   openApplication(match.id);
   return true;
 });
@@ -365,7 +363,6 @@ const blocked = computed(() => {
     :page-actions="pageActions"
     :app-theme="appTheme"
     :app-framed="appFramed"
-    :standalone-applications="standaloneApplications"
     :blocked="catalog.error.value ? { reason: 'no-pages', message: catalog.error.value } : blocked"
     @select-app="selectRailApp"
     @rail-visible="railVisible = $event"

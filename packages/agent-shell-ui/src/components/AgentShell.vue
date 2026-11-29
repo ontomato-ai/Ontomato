@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, toRef, useId, useSlots, watch } from "vue";
-import { ArrowLeft, PanelLeft, PanelRightOpen, X } from "lucide-vue-next";
+import { PanelLeft, PanelRightOpen, X } from "lucide-vue-next";
 import { ElDrawer } from "@ontomato/foundation-ui/overlay";
 import { conversationQuestions, displayQuestions, displayPlacementKey, shellContextKey, type ShellContext } from "../context";
 import { entryAgent, servePageComposerKey, type ComposerEntry, type PageComposerExpand, type PageComposerRequest } from "../page-composer-entry";
@@ -13,16 +13,13 @@ import {
   samePageAddress,
   type CarriedTarget,
 } from "../page-context";
-import { fileName, linkedArtifacts } from "../artifacts";
-import { findFirstVisibleQuestion, readInitialInstruction } from "../initial-instruction";
+import { fileName } from "../artifacts";
 import { displayLink, type ConversationDisplay, type DisplayPage } from "../conversation-display";
 import type { AgentHostClient } from "../host";
 import type { AgentNav } from "../useAgentNav";
 import type { UserItem } from "../view";
 import type {
   ArtifactRendererOverride,
-  ConversationInputRun,
-  OpenArtifact,
   ShellBottomEntry,
   ShellFeedbackPort,
   ShellLabels,
@@ -76,10 +73,6 @@ const props = withDefaults(
     /** Whether agents ask before they run a panel operation, for a host whose conversations can run them. */
     panelOperations?: ShellPanelOperationsPort;
     artifactRenderers?: readonly ArtifactRendererOverride[];
-    /** A host-selected artifact that should be reachable before the reader opens a message card. */
-    primaryArtifactPath?: (path: string) => boolean;
-    /** Inputs the host renders through the input slot instead of the normal message bubble. */
-    customInput?: (text: string) => boolean;
     inlineArtifactAlreadyShown?: ShellContext["inlineArtifactAlreadyShown"];
     toolRenderers?: readonly ToolRendererOverride[];
     /** What is shown beside the conversation: the one controller this shell's gestures and the host's address go through. */
@@ -106,17 +99,8 @@ const props = withDefaults(
      * runs on a single agent heads its column with its name.
      */
     agentPicker?: boolean;
-    splitNavigation?: boolean;
-    inlineArtifacts?: boolean;
-    neutralAgentSelection?: boolean;
-    /** The selected feature is an item in the history column and takes the place of the conversation. */
-    historyPageSelected?: boolean;
-    /** Allows the host to return from a conversation opened by another view. */
-    conversationBackLabel?: string;
     /** An editor shown over the conversation, with its own form actions. */
     editorTitle?: string;
-    formatSessionDate?: (date: string) => string;
-    agentSettings?: { label: string; open(): void };
   }>(),
   { artifactRenderers: () => [], toolRenderers: () => [], title: "", bottom: null, conversations: true, agentPicker: false },
 );
@@ -124,8 +108,6 @@ const slots = useSlots();
 const emit = defineEmits<{
   error: [message: string];
   featureAction: [id: string];
-  railAgentSelected: [];
-  conversationBack: [];
   openBottom: [];
   run: [change: ShellRunChange];
 }>();
@@ -184,13 +166,12 @@ const currentFeature = display.feature;
  * The current placement of the page shown. It narrows who may take a message, and it travels with every message sent
  * while that page is shown.
  */
-const pageSkill = computed(() => props.editorTitle || props.historyPageSelected
+const pageSkill = computed(() => props.editorTitle
   ? null
   : (display.pageSkill.value ?? currentFeature.value?.pageSkill ?? null));
 /** A page that sits in the agent-app states rather than replacing the conversation. */
 const pairedPage = computed(() => currentFeature.value?.withConversation === true);
 async function selectNavSession(id: string) {
-  if (props.historyPageSelected && !(await display.close())) return;
   nav.selectSession(id);
 }
 function resetUnstartedSend() {
@@ -198,7 +179,6 @@ function resetUnstartedSend() {
   if (sessionId.value === null && conversation.sending.value) void conversation.open(null);
 }
 async function startNavConversation() {
-  if (props.historyPageSelected && !(await display.close())) return;
   resetUnstartedSend();
   nav.startNew();
   closeNav(true);
@@ -216,69 +196,6 @@ async function closeEditor() {
 }
 const artifactTrail = display.artifacts;
 const openArtifact = computed(() => artifactTrail.value.at(-1) ?? null);
-const previewSelected = ref(false);
-const revealLatestInput = ref(0);
-const historyCollapsed = ref(false);
-watch([sessionId, () => props.historyPageSelected], ([id, featureSelected]) => {
-  if (id || featureSelected) historyCollapsed.value = true;
-}, { immediate: true });
-watch(openArtifact, (artifact) => { previewSelected.value = Boolean(artifact); });
-const inlinePreview = computed(() => Boolean(props.inlineArtifacts && openArtifact.value && previewSelected.value));
-const primaryArtifact = shallowRef<OpenArtifact | null>(null);
-const visiblePrimaryArtifact = computed(() =>
-  primaryArtifact.value?.artifact.sessionId === sessionId.value ? primaryArtifact.value : null);
-const primaryCandidates = computed(() => {
-  const matches = props.primaryArtifactPath;
-  if (!matches || !props.inlineArtifacts || !sessionId.value || conversation.state.sessionId !== sessionId.value) return [];
-  const candidates = new Map<string, { key: string; runId: string; path: string; title: string }>();
-  const add = (runId: string, path: string, title: string) => {
-    const key = [runId, path].join(":");
-    if (!candidates.has(key)) candidates.set(key, { key, runId, path, title });
-  };
-  const runs = Object.values(conversation.state.runs)
-    .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
-  const replies = new Map(conversation.items.value.flatMap(item => item.kind === "response" ? [[item.runId, item] as const] : []));
-  for (const run of runs) {
-    const reply = replies.get(run.id);
-    if (reply?.answerText) {
-      for (const [path, title] of linkedArtifacts(reply.answerText, matches)) add(run.id, path, title);
-    }
-    for (const artifact of [...run.artifacts].reverse()) {
-      if (matches(artifact.path)) add(run.id, artifact.path, fileName(artifact.path));
-    }
-  }
-  return [...candidates.values()];
-});
-watch(primaryCandidates, async (candidates, _previous, onCleanup) => {
-  let current = true;
-  onCleanup(() => { current = false; });
-  if (!candidates.some(candidate => candidate.key === primaryArtifact.value?.key)) primaryArtifact.value = null;
-  for (const { key, runId, path, title } of candidates) {
-    if (primaryArtifact.value?.key === key && visiblePrimaryArtifact.value) return;
-    try {
-      const artifact = await conversation.resolveArtifact(runId, path);
-      if (!current) return;
-      if (artifact && artifact.sessionId === sessionId.value) {
-        primaryArtifact.value = { key, artifact, title };
-        return;
-      }
-    } catch {
-      if (!current) return;
-    }
-  }
-}, { immediate: true });
-const rootArtifact = computed(() => artifactTrail.value[0]);
-const rootIsPrimary = computed(() => Boolean(rootArtifact.value && (
-  props.primaryArtifactPath?.(rootArtifact.value.artifact.path)
-  ?? rootArtifact.value.artifact.path.startsWith("outputs/reports/")
-)));
-async function showPrimaryArtifact() {
-  if (rootIsPrimary.value && openArtifact.value) {
-    previewSelected.value = true;
-  } else if (visiblePrimaryArtifact.value && await display.openArtifact(visiblePrimaryArtifact.value)) {
-    previewSelected.value = true;
-  }
-}
 function showArtifactLoad(key: string, load: Parameters<typeof display.loaded>[0]) {
   if (openArtifact.value?.key === key) display.loaded(load);
 }
@@ -310,9 +227,7 @@ provide(shellContextKey, {
   readArtifact: (artifact) => props.client.readArtifact(artifact),
   tasks: props.client.tasks,
   openArtifact: (open, parentKey) => {
-    void display.openArtifact(open, parentKey).then((opened) => {
-      if (opened) previewSelected.value = true;
-    });
+    void display.openArtifact(open, parentKey);
   },
   openArtifactKey: computed(() => openArtifact.value?.key ?? null),
   nameOpenArtifact: (key, title) => display.nameArtifact(key, title),
@@ -403,9 +318,6 @@ function chooseAgent(id: string) {
 }
 
 async function selectRailAgent(id: string) {
-  if (props.historyPageSelected && !(await display.close())) return;
-  showHistory();
-  emit("railAgentSelected");
   chooseAgent(id);
 }
 
@@ -491,18 +403,6 @@ const linePrompts = () => ({
   state: props.labels.stateContext,
   forms: props.labels.formsContext,
 });
-const firstVisibleQuestion = computed(() => findFirstVisibleQuestion(conversation.items.value));
-const currentSession = computed(() => nav.currentSession.value ?? conversation.state.session);
-function initialInstruction() {
-  return readInitialInstruction({
-    client: props.client,
-    labels: () => props.labels,
-    getSessionId: () => sessionId.value,
-    getConversationSessionId: () => conversation.state.sessionId,
-    getOlderCursor: () => conversation.olderCursor.value,
-    getFirstVisibleQuestion: () => firstVisibleQuestion.value,
-  });
-}
 /**
  * What a reopened conversation already carries, read when the shell first sends in it: its history shows the line each
  * message ended with, so the page or file the last such line named is known, and a message written beside that same
@@ -602,33 +502,7 @@ watch(
 function fill(text: string) {
   showEntry(text);
 }
-async function requestArtifactAction(message: string) {
-  if (!canRequestArtifactAction.value) {
-    throw new Error(props.labels.working);
-  }
-  const session = sessionId.value;
-  await send(message, true);
-  if (sessionId.value === session) {
-    previewSelected.value = false;
-    revealLatestInput.value++;
-  }
-}
-const canRequestArtifactAction = computed(() => Boolean(sessionId.value && !conversation.busy.value && !conversation.sending.value));
-
-function inputRun(inputId: string | null): ConversationInputRun | null {
-  const id = inputId ? conversation.state.messages[inputId]?.runId : null;
-  return id ? conversation.state.runs[id] ?? null : null;
-}
-
-function inputPreparationFailed(inputId: string | null) {
-  return conversation.tasks.value?.preparationFailures?.some(failure => failure.inputId === inputId) ?? false;
-}
-
-function showHistory() {
-  historyCollapsed.value = false;
-}
-
-defineExpose({ reloadAgents: () => nav.loadAgents().catch(report), send, fill, requestArtifactAction, canRequestArtifactAction, showHistory });
+defineExpose({ reloadAgents: () => nav.loadAgents().catch(report), send, fill });
 
 onMounted(() => {
   // An address that names both a conversation and a paired page reopens them side by side.
@@ -637,7 +511,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="agent-shell" :class="{ 'panel-open': openArtifact && !inlineArtifacts, 'split-navigation': splitNavigation, 'history-collapsed': historyCollapsed }" @keydown.esc="closeNav(true)">
+  <div class="agent-shell" :class="{ 'panel-open': openArtifact }" @keydown.esc="closeNav(true)">
     <div class="compact-nav">
       <button ref="navToggle" type="button" class="compact-nav-toggle" :aria-expanded="navOpen"
         :aria-controls="navId" @click="toggleNav">
@@ -659,20 +533,17 @@ onMounted(() => {
           :workbench="workbench"
           :title="title"
           :agents="nav.agents.value"
-          :agent-id="neutralAgentSelection ? null : agentId"
+          :agent-id="agentId"
           :current-agent="currentAgent"
           :sessions="nav.sessions.value"
           :sessions-state="nav.sessionsState.value"
           :has-more="nav.nextCursor.value !== null"
-          :session-id="historyPageSelected ? null : sessionId"
+          :session-id="sessionId"
           :feature-id="display.page.value?.featureId ?? null"
           :bottom="bottom"
           :conversations="conversations"
           :panel-confirmation="panelConfirmation"
           :agent-picker="agentPicker"
-          :split-navigation="splitNavigation"
-          :format-session-date="formatSessionDate"
-          :agent-settings="agentSettings"
           :labels="labels"
           @new-conversation="startNavConversation"
           @select-feature="display.openFeature($event)"
@@ -686,39 +557,11 @@ onMounted(() => {
           @load-more="void nav.loadSessions(true)"
           @retry="void nav.loadSessions()"
         >
-          <template v-if="slots.brand" #brand><slot name="brand" /></template>
-          <template v-if="slots.account" #account><slot name="account" /></template>
-          <template v-if="slots.shortcuts" #shortcuts><slot name="shortcuts" /></template>
-          <template v-if="slots['before-history']" #before-history><slot name="before-history" /></template>
-          <template v-if="slots['session-list']" #session-list><slot name="session-list" /></template>
         </ShellNavBody>
       </slot>
     </ShellColumn>
 
-    <button v-if="splitNavigation" type="button" class="mobile-history-toggle" :aria-expanded="!historyCollapsed" @click="historyCollapsed = !historyCollapsed">
-      <PanelLeft :size="16" aria-hidden="true" />
-      {{ labels.sessions }}
-    </button>
     <main v-show="!pageFull" class="shell-main">
-      <nav v-if="inlineArtifacts && !display.page.value && (openArtifact || visiblePrimaryArtifact)" class="artifact-switcher" :aria-label="labels.fileTab">
-        <button type="button" :aria-pressed="!previewSelected" @click="previewSelected = false">{{ labels.conversationTab ?? labels.sessions }}</button>
-        <button v-if="visiblePrimaryArtifact || rootIsPrimary" type="button" :aria-pressed="previewSelected && rootIsPrimary" @click="showPrimaryArtifact">
-          {{ labels.reportTab }}
-        </button>
-        <button v-if="openArtifact && !rootIsPrimary" type="button" :aria-pressed="previewSelected" @click="previewSelected = true">
-          {{ labels.fileTab }}
-        </button>
-      </nav>
-      <header v-if="splitNavigation && sessionId && !display.page.value" v-show="conversationBackLabel || !inlinePreview" class="conversation-heading">
-        <button v-if="conversationBackLabel" type="button" class="conversation-back" @click="emit('conversationBack')">
-          <ArrowLeft :size="16" aria-hidden="true" />
-          {{ conversationBackLabel }}
-        </button>
-        <h1>{{ currentSession?.title || currentAgent?.name || labels.newConversation }}</h1>
-        <slot v-if="!inlinePreview && conversation.state.sessionId === sessionId && (firstVisibleQuestion || conversation.olderCursor.value)"
-          name="conversation-heading-actions" :session-id="sessionId" :agent-id="currentSession?.agentId ?? conversation.state.agentId"
-          :title="currentSession?.title" :origin="currentSession?.origin" :initial-instruction="initialInstruction" />
-      </header>
       <button
         v-if="closedPage && !display.target.value"
         type="button"
@@ -737,7 +580,6 @@ onMounted(() => {
       </div>
       <ShellConversation
         v-else
-        v-show="!inlinePreview"
         :items="conversation.items.value"
         :session-id="sessionId"
         :agent="currentAgent"
@@ -749,8 +591,6 @@ onMounted(() => {
         :history-revision="conversation.historyRevision.value"
         :send-error="conversation.sendError.value"
         :pending-input="conversation.pendingInput.value"
-        :reveal-latest-input="revealLatestInput"
-        :custom-input="slots.input ? customInput : undefined"
         :busy="conversation.busy.value"
         :sending="conversation.sending.value"
         :entry="entry"
@@ -760,9 +600,6 @@ onMounted(() => {
         @retry="conversation.open(sessionId)"
         @load-older="conversation.loadOlder"
       >
-        <template v-if="slots.input" #input="scope">
-          <slot name="input" v-bind="scope" :run="inputRun(scope.inputId)" :preparation-failed="inputPreparationFailed(scope.inputId)" />
-        </template>
         <template v-if="slots.welcome" #welcome="scope">
           <slot name="welcome" v-bind="scope" />
         </template>
@@ -770,14 +607,6 @@ onMounted(() => {
           <slot name="composer-context" :page-open="pairedPage" :inline="false" :unstarted="unstarted" />
         </template>
       </ShellConversation>
-      <ArtifactPreviewCore
-        v-if="inlineArtifacts"
-        :trail="artifactTrail"
-        :visible="inlinePreview"
-        inline
-        @close="display.closeArtifact($event)"
-        @loaded="showArtifactLoad"
-      />
     </main>
 
     <ElDrawer v-if="display.page.value && editorTitle" :model-value="true" class="shell-editor-drawer"
@@ -811,7 +640,6 @@ onMounted(() => {
     </ShellPagePane>
 
     <ArtifactPreviewCore
-      v-if="!inlineArtifacts"
       :trail="artifactTrail"
       @close="display.closeArtifact($event)"
       @loaded="showArtifactLoad"
@@ -822,99 +650,7 @@ onMounted(() => {
 <style scoped>
 .agent-shell :deep(.shell-editor-drawer > .el-drawer__body) { display: flex; padding: 0; overflow: hidden; }
 .shell-editor-body { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
-.agent-shell.split-navigation { container-type: inline-size; }
-.conversation-heading {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-  flex: none;
-  padding: var(--spacing-md) var(--spacing-lg);
-  border-block-end: 1px solid var(--el-border-color);
-}
-.conversation-back {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border: 0;
-  border-radius: var(--radius-sm);
-  font: inherit;
-  font-size: var(--text-sm);
-  background: transparent;
-  color: var(--el-text-color-secondary);
-  cursor: pointer;
-}
-.conversation-back:hover {
-  background: var(--el-fill-color);
-  color: var(--el-text-color-primary);
-}
-.conversation-back:focus-visible { outline: 2px solid var(--el-color-primary); }
-.conversation-heading h1 {
-  margin: 0;
-  font-size: var(--text-base);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.mobile-history-toggle { display: none; }
 .conversation-empty { display: grid; flex: 1; place-items: center; text-align: center; padding: 16px; }
-.artifact-switcher {
-  display: flex;
-  flex: none;
-  gap: 16px;
-  padding-inline: 16px;
-  border-bottom: 1px solid var(--el-border-color);
-}
-.artifact-switcher button {
-  padding: 9px 2px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--el-text-color-secondary);
-  font: inherit;
-  cursor: pointer;
-}
-.artifact-switcher button[aria-pressed="true"] {
-  color: var(--el-color-primary);
-  border-bottom-color: currentColor;
-}
-.shell-main:has(> :is(.conversation-heading, .artifact-switcher)) > :deep(.conversation) { flex: 1; height: auto; }
-@container (min-width: 960px) {
-  .split-navigation > :deep(.shell-column) {
-    flex: 0 0 min(48%, 654px);
-    width: min(48%, 654px);
-    padding: 14px 7px 14px 14px;
-    border: 0;
-    background: transparent;
-  }
-  .split-navigation > .shell-main {
-    --shell-conversation-ground: var(--el-bg-color);
-    margin: 14px 14px 14px 7px;
-    border-radius: 24px;
-    background: var(--el-bg-color);
-  }
-  .split-navigation > :deep(.side-panel),
-  .split-navigation > :deep(.page-pane.side) {
-    min-inline-size: 0;
-    max-inline-size: 38%;
-    block-size: auto;
-    margin: 14px 14px 14px 0;
-    border-radius: 24px;
-  }
-  .split-navigation > :deep(.side-panel) { animation: none; }
-  .split-navigation > :deep(.page-pane.full) {
-    block-size: auto;
-    margin: 14px 14px 14px 7px;
-    border-radius: 24px;
-    background: var(--el-bg-color);
-  }
-  .split-navigation:has(> .side-panel) > :deep(.shell-column),
-  .split-navigation:has(> .page-pane) > :deep(.shell-column) {
-    flex-basis: min(35%, 540px);
-    width: min(35%, 540px);
-  }
-}
 /*
  * The conversation application, filling the surface the platform gives it: its own column, then the conversation on one
  * flat area, no gutter, no border and no shadow of its own (DESIGN.md "Applications and shells"). Its composer is raised.

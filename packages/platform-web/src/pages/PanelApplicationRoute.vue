@@ -70,7 +70,6 @@ const props = defineProps<{
    * full, the router's address is the page's.
    */
   address?: string;
-  legacyDashboardLayout?: boolean;
   takeOpenedEntry?: () => ApplicationOpenResponse | undefined;
   objectRefresh?: DisplayObjectRefresh | null;
   liveState?: DisplayStateUpdate | null;
@@ -569,7 +568,6 @@ const activeBesideFrameManifest = computed(() => {
   return answer.frame.panel.manifest;
 });
 const frameState = computed((): FrameState => {
-  if (props.applicationId === "dashboards" && props.legacyDashboardLayout) return { legacyDashboardLayout: true };
   if (outerFrame) return outerFrame.frameState.value;
   const parsed = frameAddressState(opened.value, activeBesideFrameManifest.value);
   const named = parsed.named;
