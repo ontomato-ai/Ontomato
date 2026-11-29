@@ -46,9 +46,12 @@ import io.ontomato.dataengine.service.agent.OntologyAgentAccess;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Decision;
+import io.ontomato.dataengine.service.authorization.AuthorizationService.Entry;
+import io.ontomato.dataengine.service.authorization.AuthorizationService.ObjectAccess;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.VerifiedIdentity;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.ObjectTarget;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.RoleResolution;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import io.ontomato.dataengine.service.identity.AgentExecutionIdentity;
@@ -649,7 +652,8 @@ class WorkbenchPanelReadsTest {
         verify(identity, never()).getCurrentUser();
         verify(authorization).resolveSubject(subject.identity());
         verify(applications).panelReadRegistrations("d");
-        verify(authorization).decide(eq(readSubject), any());
+        verify(authorization).decide(eq(readSubject), any(Entry.class));
+        verify(authorization).decide(eq(readSubject), any(ObjectAccess.class));
         verify(handler).read(readSubject, Map.of("selected", "registered"));
     }
 
@@ -663,10 +667,39 @@ class WorkbenchPanelReadsTest {
     }
 
     @Test
+    void entryRevocationRefusesEveryPlacementBeforeUseOrOwnerReads() throws Exception {
+        authenticated();
+        registration();
+        var entry = new Entry(new ObjectTarget("d", Kind.ENTRY, "app-a/use"));
+        when(authorization.decide(same(subject), eq(entry))).thenReturn(new Decision(true, null, null));
+        when(authorization.decide(same(subject), any(ObjectAccess.class))).thenReturn(new Decision(true, null, null));
+        when(handler.read(same(subject), any())).thenReturn(Map.of("total", 1));
+        var body = batch(read("registered", "panel", "frame", "registered"), read("frame", "panel", "frame", "registered"));
+        http.perform(request(body)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[0].payload.total").value(1))
+            .andExpect(jsonPath("$.results[1].payload.total").value(1));
+        verify(authorization).decide(same(subject), eq(entry));
+        clearInvocations(authorization, handler);
+
+        when(authorization.decide(same(subject), eq(entry))).thenReturn(new Decision(false, "ENTRY_FORBIDDEN", "denied"));
+        http.perform(request(body)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[0].status").value("forbidden"))
+            .andExpect(jsonPath("$.results[0].code").value("ENTRY_FORBIDDEN"))
+            .andExpect(jsonPath("$.results[0].payload").doesNotExist())
+            .andExpect(jsonPath("$.results[1].status").value("forbidden"))
+            .andExpect(jsonPath("$.results[1].code").value("ENTRY_FORBIDDEN"))
+            .andExpect(jsonPath("$.results[1].payload").doesNotExist());
+        verify(authorization).decide(same(subject), eq(entry));
+        verify(authorization, never()).decide(any(), any(ObjectAccess.class));
+        verifyNoInteractions(handler);
+    }
+
+    @Test
     void deniedUseNeverCallsOwner() throws Exception {
         authenticated();
         registration();
-        when(authorization.decide(same(subject), any())).thenReturn(new Decision(false, "OBJECT_FORBIDDEN", "denied"));
+        when(authorization.decide(same(subject), any(Entry.class))).thenReturn(new Decision(true, null, null));
+        when(authorization.decide(same(subject), any(ObjectAccess.class))).thenReturn(new Decision(false, "OBJECT_FORBIDDEN", "denied"));
         http.perform(request(batch(read("registered", "panel", "frame", "registered"))))
             .andExpect(status().isOk()).andExpect(jsonPath("$.results[0].status").value("forbidden"))
             .andExpect(jsonPath("$.results[0].code").value("OBJECT_FORBIDDEN"));
@@ -684,7 +717,8 @@ class WorkbenchPanelReadsTest {
 
         http.perform(request(batch())).andExpect(status().isOk()).andExpect(jsonPath("$.results").isEmpty());
         verifyNoInteractions(applications, authorization, dataPermissions);
-        when(authorization.decide(same(subject), any())).thenReturn(new Decision(false, "OBJECT_FORBIDDEN", "denied"));
+        when(authorization.decide(same(subject), any(Entry.class))).thenReturn(new Decision(true, null, null));
+        when(authorization.decide(same(subject), any(ObjectAccess.class))).thenReturn(new Decision(false, "OBJECT_FORBIDDEN", "denied"));
         http.perform(request(batch(customerRead, metricMetadata))).andExpect(status().isOk())
             .andExpect(jsonPath("$.results[0].status").value("forbidden"))
             .andExpect(jsonPath("$.results[1].status").value("forbidden"));
