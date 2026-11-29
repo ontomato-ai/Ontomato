@@ -11,7 +11,18 @@ import org.springframework.scheduling.config.TaskManagementConfigUtils;
 public final class OfflineDataEngineMigration {
   private OfflineDataEngineMigration() {}
 
-  public static void main(String[] args) throws ClassNotFoundException {
+  public static void main(String[] args) {
+    int status = 0;
+    try {
+      run(args);
+    } catch (Exception failure) {
+      failure.printStackTrace(System.err);
+      status = 1;
+    }
+    System.exit(status);
+  }
+
+  static void run(String[] args) throws ClassNotFoundException {
     if (args.length < 2 || (args[1].equals("--all") && args.length != 2)) {
       throw new IllegalArgumentException(
           "Usage: OfflineDataEngineMigration <application-class> (--all | <migration-id>...)");

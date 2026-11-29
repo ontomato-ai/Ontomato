@@ -42,11 +42,11 @@ class OfflineDataEngineMigrationTest {
   @Test
   void runsSelectedThenRemainingWithTheSameLedgerAndWithoutScheduling() throws Exception {
     String app = Application.class.getName();
-    OfflineDataEngineMigration.main(new String[] {app, "second"});
+    OfflineDataEngineMigration.run(new String[] {app, "second"});
     assertEquals(List.of("second"), executed);
     assertEquals(Set.of("second"), applied);
 
-    OfflineDataEngineMigration.main(new String[] {app, "--all"});
+    OfflineDataEngineMigration.run(new String[] {app, "--all"});
     assertEquals(List.of("second", "first", "third"), executed);
     assertEquals(Set.of("first", "second", "third"), applied);
   }
@@ -55,7 +55,7 @@ class OfflineDataEngineMigrationTest {
   void rejectsUnknownIdsBeforeRunningAnySelectedMigration() {
     String app = Application.class.getName();
     assertThrows(IllegalArgumentException.class,
-        () -> OfflineDataEngineMigration.main(new String[] {app, "first", "--all"}));
+        () -> OfflineDataEngineMigration.run(new String[] {app, "first", "--all"}));
     assertEquals(List.of(), executed);
     assertEquals(Set.of(), applied);
   }
