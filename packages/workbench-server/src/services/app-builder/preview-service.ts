@@ -320,7 +320,13 @@ export async function resolveApplicationPreviewPath(
     return input && { ...input, id, domainId: owner.domainId, ownerId: owner.userId,
       revision: 1, createdAt: now, updatedAt: now, editable: true };
   });
-  return { ...placement, previewContext: { kind: "preview" as const } };
+  const entryApplication = {
+    applicationId: source.appId,
+    includePlatformAgentsInChat: source.parsed.kind === "panel-app"
+      ? source.parsed.application.declaration.includePlatformAgentsInChat
+      : undefined,
+  };
+  return { ...placement, entryApplication, previewContext: { kind: "preview" as const } };
 }
 
 export async function resolveApplicationPreviewMember(...args: Parameters<typeof resolveApplicationPreviewPath>) {

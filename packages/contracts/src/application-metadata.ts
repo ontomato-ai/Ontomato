@@ -30,5 +30,7 @@ export const applicationMetadataSchema = z.object({
   names,
   descriptions: z.record(z.string()),
   icon: z.string().min(1),
+  /** Whether conversation components may also offer agents owned by the agents platform. */
+  includePlatformAgentsInChat: z.boolean().optional(),
   groups: z.array(z.object({ key, names, sort: z.number().int() }).strict()),
 }).strict();
