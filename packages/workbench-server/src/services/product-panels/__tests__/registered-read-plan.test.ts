@@ -1647,11 +1647,11 @@ it("presents an owned card's saved metric facts in one batch and keeps refusal d
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("presents registered model settings from masked owner facts while keeping drafts in Node", async () => {
-  const connection = { provider: "openai", apiKey: "******1234" };
+it("presents registered model settings from masked owner facts and describes the changed model draft", async () => {
+  const connection = { provider: "deepseek", apiKey: "******1234" };
   const settings = {
     connections: { primary: connection },
-    models: { chat: { connection: "primary", model: "upstream-chat", type: "chat" } },
+    models: { chat: { connection: "primary", model: "deepseek-v4-flash", type: "chat" } },
     defaultModel: "chat", embeddingModel: null,
   };
   const connectionTarget = { typeId: MODEL_CONNECTION, primaryKey: "primary" };
@@ -1664,7 +1664,7 @@ it("presents registered model settings from masked owner facts while keeping dra
     { selection: { ...connectionTarget, method: "createModelForm" }, result: "panelFormDescription", values: { type: "embedding" } },
     { selection: { ...connectionTarget, method: "models" }, result: "panelRecordList" },
     { selection: { ...modelTarget, method: "record" }, result: "panelRecord" },
-    { selection: { ...modelTarget, method: "form" }, result: "panelFormDescription", values: { model: "draft-upstream" } },
+    { selection: { ...modelTarget, method: "form" }, result: "panelFormDescription", values: { type: "chat", model: "deepseek-v4-flash", capabilities: ["reasoning", "vision"] } },
     { selection: { ...modelTarget, method: "record", primaryKey: "missing" }, result: "panelRecord" },
     { selection: { ...connectionTarget, method: "form" }, result: "panelFormDescription" },
     { selection: { ...connectionTarget, method: "form" }, result: "panelFormDescription" },
@@ -1680,7 +1680,15 @@ it("presents registered model settings from masked owner facts while keeping dra
   const ready = { status: "ready", payload: settings };
   const unmasked = "synthetic-unmasked-key";
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    ...inputs.slice(0, 9).map(() => ready),
+    ...inputs.slice(0, 4).map(() => ready),
+    { status: "ready" }, ready,
+    ready, ready,
+    { status: "ready" }, ready, { status: "ready", payload: {
+      description: { match: "exact", directoryCapabilities: ["reasoning"], capabilities: ["reasoning", "vision"], levels: ["low"],
+        endpoints: [], wireOptions: [] },
+      preview: [{ endpoint: "openai-chat-completions", selected: "low", actual: "low", before: { reasoning_effort: "low" } }],
+    } },
+    ready,
     { status: "forbidden", error: "Model settings read denied" },
     { status: "ready", payload: { ...settings, connections: { primary: { ...connection, apiKey: unmasked } } } },
   ] });
@@ -1697,20 +1705,25 @@ it("presents registered model settings from masked owner facts while keeping dra
     { status: "ready", value: { values: { provider: "azure" },
       errors: expect.arrayContaining([expect.objectContaining({ field: "/apiBase", code: "required" })]) } },
     { status: "ready", value: { values: { type: "embedding" } } },
-    { status: "ready", value: [{ primaryKey: "chat", fields: { nameParts: ["chat", "upstream-chat", "Default chat"] } }] },
-    { status: "ready", value: { primaryKey: "chat", fields: { connection: "primary", upstreamModel: "upstream-chat" } } },
-    { status: "ready", value: { values: { name: "chat", model: "draft-upstream" } } },
+    { status: "ready", value: [{ primaryKey: "chat", fields: { nameParts: ["chat", "deepseek-v4-flash", "Default chat"] } }] },
+    { status: "ready", value: { primaryKey: "chat", fields: { connection: "primary", upstreamModel: "deepseek-v4-flash" } } },
+    { status: "ready", value: { values: { name: "chat", model: "deepseek-v4-flash", capabilities: ["reasoning", "vision"],
+      reasoningPreview: expect.stringContaining("reasoning_effort") } } },
     { status: "error", code: "NOT_FOUND" },
     { status: "forbidden", reason: "Model settings read denied" },
     { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID" },
   ]);
   expect(JSON.stringify(outcomes)).not.toContain(connection.apiKey);
   expect(JSON.stringify(outcomes)).not.toContain(unmasked);
-  expect(mocks.read.mock.lastCall![1]).toMatchObject(inputs.map(() => ({
-    uses: [{ target: { id: entry.use.panelId } }],
-    call: { type: MODEL_CONNECTION, name: "settings", parameters: {} },
-  })));
-  for (const read of mocks.read.mock.lastCall![1]) expect(read.call.parameters).toEqual({});
+  const calls = (mocks.read.mock.lastCall![1] as { call?: { name: string; parameters: unknown } }[]).map(({ call }) => call);
+  expect(calls.filter(call => call?.name === "describe")).toEqual([{
+    type: MODEL_CONNECTION,
+    name: "describe",
+    parameters: { target: { kind: "model", name: "chat" }, preview: true,
+      model: { type: "chat", model: "deepseek-v4-flash", connection: "draft",
+        overrides: { capabilities: ["reasoning", "vision"] } } },
+  }]);
+  expect(calls.filter(call => call?.name === "settings")).toHaveLength(inputs.length);
   expect(fetch).not.toHaveBeenCalled();
 });
 
