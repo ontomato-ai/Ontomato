@@ -18,11 +18,9 @@ import { resolveLocale, tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { backendDelete, backendGet, backendPost, backendPut, buildBackendHeaders } from "../../utils/backend-client";
 import { HttpError } from "../../utils/errors";
-import type { ProductOwner } from "../product-governance/service-authentication";
 import { listDefaultAgentOptions } from "../assistant/default-agents";
-import { listCurrentProductNames, readScopedPanelNames, readScopedPanels, readScopedProjectionNames } from "./catalog";
+import { readScopedPanelNames, readScopedPanels, readScopedProjectionNames } from "./catalog";
 import { definitionVisibleInRange, type DefinitionVisibilityRange } from "./access";
-import { readCurrentPanel } from "./current";
 import { assetGraphNode, createAssetGraph, panelGraphMembers } from "./asset-graph";
 import type { PanelReadVisibility } from "./java-panel-reads";
 import { defaultReadRegistration, formParams, localReadRegistration, ownerReadRegistration, readyPayload, renderReadPayload, type RegisteredDataReadRegistration, type RegisteredLocalDataRead } from "./registered-data-read";
@@ -219,33 +217,31 @@ function applicationPanelQuery({ rows, total, nextCursor }: ApplicationCatalogue
   };
 }
 
-export async function presentApplicationCatalogueRecord(
-  detail: ApplicationCatalogueDetail, locale: string | undefined,
-  loadPanelNames: (ids: readonly string[]) => Promise<ReadonlyMap<string, string>>,
-): Promise<PanelRecord> {
-  const framePanelLabel = detail.framePanelId ? (await loadPanelNames([detail.framePanelId])).get(detail.framePanelId) : undefined;
-  return toApplicationPanelRecord(detail, locale, { framePanelLabel });
-}
-
-export function presentRegisteredApplicationRecord(
+export async function presentRegisteredApplicationRecord(
   domainId: string, locale: string | undefined, payload: unknown, view: DefinitionVisibilityRange,
-) {
-  return presentApplicationCatalogueRecord(applicationCatalogueRecordSchema.parse(payload), locale,
-    ids => readScopedPanelNames(domainId, ids, view));
+): Promise<PanelRecord> {
+  const detail = applicationCatalogueRecordSchema.parse(payload);
+  const framePanelLabel = detail.framePanelId
+    ? (await readScopedPanelNames(domainId, [detail.framePanelId], view)).get(detail.framePanelId)
+    : undefined;
+  return toApplicationPanelRecord(detail, locale, { framePanelLabel });
 }
 
 const applicationEntryRowsFactsSchema = applicationCatalogueRecordSchema.pick({
   panelUses: true, groups: true, canEditEntries: true,
 });
 
-async function presentApplicationEntryRows(
-  detail: z.infer<typeof applicationEntryRowsFactsSchema>, domainId: string, locale: string | undefined,
-  loadPanelNames: (ids: readonly string[]) => Promise<ReadonlyMap<string, string>>,
+export async function presentRegisteredApplicationEntryRows(
+  domainId: string, locale: string | undefined, payload: unknown, view: DefinitionVisibilityRange,
 ): Promise<PanelRecord[]> {
+  const detail = applicationEntryRowsFactsSchema.parse(payload);
   const language = resolveLocale(locale);
   const word = (key: string) => tForLocale(language, `panels.productCatalog.application.${key}`);
   const panelIds = [...new Set(detail.panelUses.filter(isApplicationPanelUse).map(use => use.panelId))];
-  const [panels, agentOptions] = await Promise.all([loadPanelNames(panelIds), listDefaultAgentOptions(domainId, locale)]);
+  const [panels, agentOptions] = await Promise.all([
+    readScopedPanelNames(domainId, panelIds, view),
+    listDefaultAgentOptions(domainId, locale),
+  ]);
   const agents = new Map(agentOptions.map(({ value, label }) => [
     value.kind === "id" ? `id:${value.id}` : `preset:${value.agentKind}`, label,
   ]));
@@ -286,17 +282,6 @@ async function presentApplicationEntryRows(
       },
     };
   });
-}
-
-export function presentRegisteredApplicationEntryRows(
-  domainId: string, locale: string | undefined, payload: unknown, view: DefinitionVisibilityRange,
-) {
-  const detail = applicationEntryRowsFactsSchema.parse(payload);
-  return presentApplicationEntryRows(detail, domainId, locale, ids => readScopedPanelNames(domainId, ids, view));
-}
-
-function applicationPanelIds(detail: Pick<ApplicationCatalogueDetail, "panelUses">) {
-  return [...new Set(detail.panelUses.filter(isApplicationPanelUse).map(use => use.panelId))];
 }
 
 function applicationUsedPanelRows(ids: readonly string[], names: ReadonlyMap<string, string>, locale?: string): PanelRecord[] {
@@ -539,58 +524,6 @@ function applicationFormRead(
       }),
     },
     present: (payload: unknown) => presentCatalogueForm(panelFormDescriptionSchema.parse(payload), read, domainId, locale),
-  };
-}
-
-export function createApplicationReadAdapter(owner: ProductOwner, viewer: AssistantCredentials) {
-  const client = applicationCatalogueClient(viewer);
-  const { record } = client;
-  const language = resolveLocale(viewer.locale);
-  const word = (key: string) => tForLocale(language, `panels.productCatalog.application.${key}`);
-  function panelNameMap(): Promise<Map<string, string>> {
-    return listCurrentProductNames(owner, viewer, "panel");
-  }
-
-  return {
-    async count() {
-      const { total } = await client.count();
-      return { rows: [], total };
-    },
-    async query(params: Record<string, unknown>) {
-      return applicationPanelQuery(await client.query(params), viewer.locale);
-    },
-    async record(primaryKey: string) {
-      return presentApplicationCatalogueRecord(await record(primaryKey), viewer.locale, panelNameMap);
-    },
-    async entries(primaryKey: string) {
-      const { id, entry, panelUses, groups, framePanelId, theme } = await record(primaryKey);
-      return {
-        applicationId: id, entry, panelUses, groups,
-        ...(framePanelId !== undefined && { framePanelId }),
-        ...(theme !== undefined && { theme }),
-      };
-    },
-    async entryRows(primaryKey: string): Promise<PanelRecord[]> {
-      return presentApplicationEntryRows(await record(primaryKey), owner.domainId, viewer.locale, panelNameMap);
-    },
-    async usedPanels(primaryKey: string): Promise<PanelRecord[]> {
-      const detail = await record(primaryKey);
-      return applicationUsedPanelRows(applicationPanelIds(detail), await panelNameMap(), viewer.locale);
-    },
-    async referenceGraph(primaryKey: string): Promise<PanelRecord> {
-      const detail = await record(primaryKey);
-      const [panels, projectionNames] = await Promise.all([
-        panelNameMap(),
-        listCurrentProductNames(owner, viewer, "projection"),
-      ]);
-      const facts = { ...detail, panelIds: applicationPanelIds(detail) };
-      const rootIds = applicationGraphRootIds(facts);
-      const loadedPanels = await Promise.all(
-        rootIds.filter(id => panels.has(id)).map(id => readCurrentPanel(owner, viewer, id).catch(() => null)),
-      );
-      return applicationReferenceGraph(facts, rootIds, loadedPanels.flatMap(panel => panel ? applicationGraphMembers(panel) : []),
-        panels, projectionNames, viewer.locale);
-    },
   };
 }
 
