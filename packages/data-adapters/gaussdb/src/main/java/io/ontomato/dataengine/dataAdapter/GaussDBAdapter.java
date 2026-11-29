@@ -362,7 +362,7 @@ public class GaussDBAdapter implements DataAdapter {
 
 			if (steps.size() == 1) {
 				subSelectSql = appendGroupByHaving(firstStep, subSelectSql, null);
-				subSelectSql = appendOrderBy(firstStep, subSelectSql, null);
+				subSelectSql = appendOrderBy(firstStep, subSelectSql);
 				subSelectSql = appendLimit(firstStep, subSelectSql, rowLimit);
 				return subSelectSql;
 			} else {
@@ -400,7 +400,7 @@ public class GaussDBAdapter implements DataAdapter {
 						+ ") as \"" + tmpClassAs + "\"";
 
 				sql = appendGroupByHaving(secondStep, sql, tmpClassAs);
-				sql = appendOrderBy(secondStep, sql, tmpClassAs);
+				sql = appendOrderBy(secondStep, sql);
 				sql = appendLimit(secondStep, sql, rowLimit);
 				return sql;
 			}
@@ -450,7 +450,7 @@ public class GaussDBAdapter implements DataAdapter {
 		return sql;
 	}
 
-	private String appendOrderBy(JSONObject step, String sql, String tmpClassAs) {
+	private String appendOrderBy(JSONObject step, String sql) {
 		if (step.getJSONObject("output").getJSONObject("sort") == null) {
 			return sql;
 		}
@@ -459,7 +459,9 @@ public class GaussDBAdapter implements DataAdapter {
 			sql += "\norder by\n    ";
 			for (int i = 0; i < orderBy.getJSONArray("fields").size(); i++) {
 				JSONObject order = orderBy.getJSONArray("fields").getJSONObject(i);
-				sql += "\"" + order.getString("field") + "\" "
+				String variable = order.getString("variable");
+				sql += (variable == null ? "" : "\"" + variable + "\".")
+						+ "\"" + order.getString("field") + "\" "
 						+ ("desc".equals(order.getString("order")) ? "desc" : "")
 						+ (i == orderBy.getJSONArray("fields").size() - 1 ? "" : ",");
 			}

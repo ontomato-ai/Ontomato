@@ -79,7 +79,7 @@ function finiteNumber(value, field) {
     throw new Error(`${field}: expected a finite number; supply a numeric value such as 10`);
   return Number(value);
 }
-async function ontologyQueryCommand(cfg, argv, headers = {}) {
+async function ontologyQueryCommand(cfg, argv, headers = {}, print = (value) => console.log(JSON.stringify(value, null, 2))) {
   const [command, ...args] = argv;
   const ontology = (cfg.ontologyUrl || `${cfg.envUrl}/api/data-query`).replace(
     /\/$/,
@@ -125,12 +125,8 @@ async function ontologyQueryCommand(cfg, argv, headers = {}) {
     headers,
     body
   );
-  console.log(
-    JSON.stringify(
-      command === "dataset-desc" ? result.description : command === "classes" ? result.classes : command === "relationships" ? result.relationships : result,
-      null,
-      2
-    )
+  print(
+    command === "dataset-desc" ? result.description : command === "classes" ? result.classes : command === "relationships" ? result.relationships : result
   );
 }
 async function analystCommand(cfg, argv, headers = {}) {

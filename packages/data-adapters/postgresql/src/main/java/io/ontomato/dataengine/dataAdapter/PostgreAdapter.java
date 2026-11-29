@@ -598,7 +598,10 @@ public class PostgreAdapter extends SandboxDataAdapter {
 			sql += "\norder by\n    ";
 			for (int i = 0; i < orderBy.getJSONArray("fields").size(); i++) {
 				JSONObject order = orderBy.getJSONArray("fields").getJSONObject(i);
-				sql += quoteIdentifier(order.getString("field")) + " "
+				String variable = order.getString("variable");
+				String field = order.getString("field");
+				sql += (variable == null ? quoteIdentifier(field)
+						: columnReference(variable, tmpClassAs == null ? physicalIdentifier(field) : quoteIdentifier(field))) + " "
 						+ ("desc".equals(order.getString("order")) ? "desc" : "")
 						+ (i == orderBy.getJSONArray("fields").size() - 1 ? "" : ",");
 			}
