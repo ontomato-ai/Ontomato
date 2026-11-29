@@ -135,14 +135,9 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
     expect(parameters).toEqual({
       relationshipId: "person_to_org", node: { className: "person", primaryKey: "p1" }, limit: 10, offset: 0,
     });
-    const attributes = (className: string) => [
-      { className, name: "id", showName: "Identifier", type: "string", attrDesc: "", enable: true, businessKey: false, primaryKey: true },
-      { className, name: "name", showName: "Name", type: "string", attrDesc: "", enable: true, businessKey: true, primaryKey: false },
-    ];
     return {
-      anchor: { attributes: attributes("person"), answer: { success: true, data: { data: { name: "Alice" } } } },
-      label: "Contains", typeLabels: {}, targetAttributes: { org: attributes("org") },
-      directions: [{ targetClass: "org", direction: "outgoing", status: "ok", rows: [{ id: "org1", name: "Example Org" }] }],
+      anchorLabel: "Alice", label: "Contains", typeLabels: {},
+      directions: [{ targetClass: "org", direction: "outgoing", status: "ok", rows: [{ primaryKey: "org1", label: "Example Org" }] }],
     };
   }
   if (type === SKILL && name === "editorAccess") return pilotSkillEditorAccess(parameters);
