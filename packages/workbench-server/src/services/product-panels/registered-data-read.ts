@@ -83,6 +83,14 @@ export interface RegisteredContinuousReadSink {
   end(response: ProductPanelReadResponse): void;
 }
 
+export function continuousErrorResponse(error: unknown): Exclude<ProductPanelReadResponse, { status: "ready" }> {
+  if (error instanceof Error && "status" in error && error.status === 403) return { status: "forbidden", reason: error.message };
+  const code = error && typeof error === "object" && typeof (error as { code?: unknown }).code === "string"
+    ? (error as { code: string }).code
+    : undefined;
+  return { status: "error", message: error instanceof Error ? error.message : String(error), ...(code ? { code } : {}) };
+}
+
 /** Owner implementation of a continuous read. The returned function releases only this observation's source. */
 export type RegisteredContinuousReadOpen = (
   context: RegisteredDataReadContext,

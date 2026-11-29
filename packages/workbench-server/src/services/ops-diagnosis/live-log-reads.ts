@@ -6,7 +6,7 @@ import { subscribeLiveLogs } from "../../platform/diagnosis/observe/live-logs";
 import { assertManagement } from "../../identity/management";
 import { workbenchProduct } from "../../product/installed";
 import type { RegisteredContinuousReadSink, RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
-import { localReadRegistration } from "../product-panels/registered-data-read";
+import { continuousErrorResponse, localReadRegistration } from "../product-panels/registered-data-read";
 
 function filterFromParams(params: Record<string, unknown>) {
   return {
@@ -33,7 +33,7 @@ async function openLiveLogRead(
       const gap = seq === -1;
       sink.append([record], gap ? resumePosition! : seq, gap);
     },
-    () => sink.end({ status: "error", message: "Live log source ended" }),
+    error => sink.end(continuousErrorResponse(error)),
     { token: context.credentials.token },
   );
 }

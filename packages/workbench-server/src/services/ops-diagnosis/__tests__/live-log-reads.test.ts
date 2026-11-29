@@ -63,6 +63,7 @@ afterEach(async () => {
   shutdownLiveLogs();
   product.logSource = "ontomato";
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.resetModules();
 });
@@ -101,8 +102,9 @@ async function openLogs(source: ServiceLogSourceRole = "workbench", position?: s
     rowOperations: [],
   };
   const append = vi.fn<Parameters<RegisteredContinuousReadSink["append"]>, void>();
-  const stop = await open(context, position, { append, value: vi.fn(), end: vi.fn() });
-  return { append, stop };
+  const end = vi.fn<Parameters<RegisteredContinuousReadSink["end"]>, void>();
+  const stop = await open(context, position, { append, value: vi.fn(), end });
+  return { append, end, stop };
 }
 
 it("delivers a retention gap as a valid append without moving the reader position backwards", async () => {
@@ -169,6 +171,47 @@ it("keeps backend logs separate from the workbench edition", async () => {
 
   expect(workbench.append.mock.calls.map(([items]) => items)).toMatchObject([[{ source: "data-agent", logId: workbenchId }]]);
   expect(backend.append.mock.calls.map(([items]) => items)).toMatchObject([[{ source: "backend", logId: id }]]);
+});
+
+it.each([
+  {
+    case: "explicit reader refusal",
+    fetchResult: () => Response.json({ success: false, code: 403, message: "Log access was revoked" }, { status: 403 }),
+    expected: { status: "forbidden", reason: "Log access was revoked" },
+  },
+  {
+    case: "invalid log query",
+    fetchResult: () => Response.json({ error: { code: "INVALID_LOG_QUERY", message: "Invalid log query" } }, { status: 400 }),
+    expected: { status: "error", message: "Invalid log query", code: "INVALID_LOG_QUERY" },
+  },
+  {
+    case: "log store outage",
+    fetchResult: () => Response.json({
+      error: { code: "LOG_STORE_UNAVAILABLE", message: "Service log store is unavailable" },
+    }, { status: 503 }),
+    expected: { status: "error", message: "Service log store is unavailable", code: "LOG_STORE_UNAVAILABLE" },
+  },
+  {
+    case: "connection failure",
+    fetchResult: () => { throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") }); },
+    expected: { status: "error", message: "Backend service temporarily unavailable: /observe/logs" },
+  },
+])("ends the backend member with the original response for $case", async ({ fetchResult, expected }) => {
+  const { configureI18n } = await import("../../../i18n");
+  const { enLocaleMeta } = await import("../../../i18n/locales/en");
+  const { appTextEn } = await import("../../../i18n/app-text-en");
+  configureI18n({ defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false,
+    packs: { en: { ...enLocaleMeta, messages: appTextEn } } });
+  const fetch = vi.fn(async () => fetchResult());
+  vi.stubGlobal("fetch", fetch);
+  vi.useFakeTimers();
+
+  const backend = await openLogs("backend");
+  await vi.advanceTimersByTimeAsync(4_000);
+
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(backend.append).not.toHaveBeenCalled();
+  expect(backend.end.mock.calls).toEqual([[expected]]);
 });
 
 function logMessages(reader: Awaited<ReturnType<typeof openLogs>>) {

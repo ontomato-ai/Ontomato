@@ -10,7 +10,13 @@ function matches(record: ParsedLogRecord, filter: LiveLogFilter) {
     && (!filter.level?.length || (record.level && filter.level.includes(record.level)))
     && (!filter.keyword || record.message.toLowerCase().includes(filter.keyword.toLowerCase()));
 }
-export function subscribeLiveLogs(_id: string, filter: LiveLogFilter, send: (seq: number, record: ParsedLogRecord) => void, close: () => void, options: { token?: string } = {}): () => void {
+export function subscribeLiveLogs(
+  _id: string,
+  filter: LiveLogFilter,
+  send: (seq: number, record: ParsedLogRecord) => void,
+  onError: (error: unknown) => void,
+  options: { token?: string } = {},
+): () => void {
   const seen = new Set<string>();
   let stopped = false, running = false, since = Date.now();
   const emit = (record: ParsedLogRecord) => {
@@ -39,7 +45,11 @@ export function subscribeLiveLogs(_id: string, filter: LiveLogFilter, send: (seq
     void readServiceLogWindow({ from: new Date(since - 5000).toISOString(), to: new Date(until).toISOString() },
       q => queryOntologyServiceLogs(q, { ...options, signal: controller.signal }), controller.signal)
       .then(records => { records.forEach(emit); since = until; })
-      .catch(() => { if (!stopped) { cleanup(); close(); } })
+      .catch((error: unknown) => {
+        if (stopped) return;
+        cleanup();
+        onError(error);
+      })
       .finally(() => { running = false; });
   }, 2000).unref();
   function cleanup() { stopped = true; clearInterval(timer); unsubscribe(); controller.abort(); closers.delete(cleanup); }
