@@ -275,6 +275,8 @@ watch(() => [props.agentId, candidateData?.value] as const, ([id, data], _old, o
     report(t("assistant.agentUnavailable"));
     return;
   }
+  if (chat.agentTargetId.value === id) { agentAdmission.value = "ready"; return; }
+  agentAdmission.value = "loading";
   let requested = true;
   onCleanup(() => { requested = false; });
   // Move the existing target only after this placement's authorized candidate read includes it.
@@ -309,8 +311,8 @@ watch(() => [props.sessionId, props.sessionApplicationId] as const, ([next, appl
   if (previous === undefined && (next === null || currentSessionId.value)) return;
   if (chat && next !== currentSessionId.value) void chat.bindSession(next).catch(report);
 }, { immediate: true });
-watch(activeAgent, agent => {
-  if (agent && chat && !historyAgentId.value) void chat.bindAgent(agent.id).catch(report);
+watch(() => activeAgent.value?.id, id => {
+  if (id && chat && !historyAgentId.value && chat.agentTargetId.value !== id) void chat.bindAgent(id).catch(report);
 }, { immediate: true });
 watch(historyAgentId, id => {
   if (!id || !chat || id === requestedAgentId.value) return;
@@ -473,11 +475,13 @@ if (hasReads && panel && member && !member.scoped) {
     const sessionId = currentSessionId.value;
     const prompts = contextPrompts();
     const message = input.message;
-    const restore = takeDraft(writtenText(message, prompts));
+    // A page can send its own instruction while the composer holds a different question.
+    const text = draft.value;
+    const restore = text && (message === text || writtenText(message, prompts) === text) ? takeDraft(text) : undefined;
     return result => {
       if (scope !== draftScopeRevision || sessionId !== currentSessionId.value) return;
       const accepted = result.kind === "returned" ? successfulInvocation(result.value) : null;
-      if (!accepted) restore();
+      if (!accepted) restore?.();
       else if (accepted.sessionId === sessionId) {
         const delivery = accepted.delivery;
         const target = carriedTargetIn([message], prompts);
