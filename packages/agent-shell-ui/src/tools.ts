@@ -37,7 +37,6 @@ const ANALYST_ACTIVITY: Record<string, StepActivity> = {
   overview: "schema",
   schema: "schema",
   relationships: "schema",
-  "dsl-reference": "schema",
   "dataset-desc": "schema",
   metrics: "knowledge",
   knowledge: "knowledge",

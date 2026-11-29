@@ -26,7 +26,7 @@ The skills cover different tasks on this same platform: `ontomato-ontomap-builde
 
 ## This skill’s role
 
-Answer business questions using the current ontology and its permitted data. This package delegates data questions and acts on pending work; it does not change the data source, ontomap, permissions or business records. It needs no product checkout. Use the accessible retriever from `agent list` for a natural-language question, install `ontology-query` when you need to control the query, or use the separately configured analysis MCP service for a report.
+Answer business questions using the current ontology and its permitted data. This package delegates data questions and acts on pending work; it does not change the data source, ontomap, permissions or business records. It needs no product checkout. Use the accessible retriever from `agent list` for a natural-language question, use the DSL section of the ontology-query skill when you need to write the query yourself, or use the separately configured analysis MCP service for a report.
 
 ## Configuration
 
