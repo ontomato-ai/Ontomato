@@ -114,7 +114,8 @@ it("isolates a throwing consumer and a malformed indexed frame from a healthy me
   });
   const malformed = observe(member("malformed", "lines"));
   const healthyRead = member("healthy", "turn");
-  const healthy = observe(healthyRead);
+  const value = vi.fn<Parameters<NonNullable<PlatformLiveReadHandlers["value"]>>, void>();
+  const healthy = observe(healthyRead, { value });
   await flush();
   expect(request).toHaveBeenCalledTimes(1);
   const original = request.mock.calls[0]![1];
@@ -141,7 +142,7 @@ it("isolates a throwing consumer and a malformed indexed frame from a healthy me
   expect(malformed.end).toHaveBeenCalledWith(expect.objectContaining({
     status: "error", code: "PANEL_LIVE_READ_DELIVERY_INVALID",
   }));
-  expect(healthy.value.mock.calls).toEqual([[available, "working"]]);
+  expect(value.mock.calls).toEqual([[available, "working"]]);
   expect(healthy.end).not.toHaveBeenCalled();
   expect(original.signal?.aborted).toBe(true);
   expect(request).toHaveBeenCalledTimes(2);
@@ -156,7 +157,7 @@ it("isolates a throwing consumer and a malformed indexed frame from a healthy me
     { kind: "status", index: 0, response: failure },
   );
   await vi.advanceTimersByTimeAsync(sseReconnectDelay(0));
-  expect(healthy.value.mock.calls).toEqual([[available, "working"], [nextValue, "updated"]]);
+  expect(value.mock.calls).toEqual([[available, "working"], [nextValue, "updated"]]);
   expect(healthy.end).toHaveBeenCalledTimes(1);
   expect(healthy.end).toHaveBeenCalledWith(failure);
   expect(request).toHaveBeenCalledTimes(2);
