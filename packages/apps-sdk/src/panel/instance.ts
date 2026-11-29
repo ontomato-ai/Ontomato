@@ -337,6 +337,29 @@ export interface PanelOperationCompletion {
   readonly affected?: PanelOperationAffected;
 }
 
+type PanelInvocationSettlement =
+  | { kind: "returned"; value: unknown }
+  | { kind: "threw"; reason: unknown };
+
+type PanelInvocationObserver = (input: Readonly<Record<string, unknown>>) =>
+  void | ((settlement: PanelInvocationSettlement) => void);
+
+const invocationObservers = new WeakMap<PanelInstance, Map<string, PanelInvocationObserver>>();
+
+/** @internal Observe a mounted member's invocation without changing the operation or its receipt. */
+export function observePanelInvocation(instance: PanelInstance, id: string, observer: PanelInvocationObserver): () => void {
+  let observers = invocationObservers.get(instance);
+  if (!observers) {
+    observers = new Map();
+    invocationObservers.set(instance, observers);
+  }
+  const registered = observers;
+  registered.set(id, observer);
+  return () => {
+    if (registered.get(id) === observer) registered.delete(id);
+  };
+}
+
 export interface PanelInstance {
   /** Unique immutable identifier for this mounted panel instance; changes on remount or nested member swap. */
   readonly instanceId: string;
@@ -813,7 +836,23 @@ export function createPanelInstance(manifest: PanelManifest, options: PanelInsta
   async function invoke(id: string, input?: Readonly<Record<string, unknown>>) {
     const found = operations.value.find((operation) => operation.id === id);
     if (!found) throw new Error(`The panel offers no operation '${id}'`);
-    return found.invoke(input);
+    const pending = found.invoke(input);
+    const observe = invocationObservers.get(instance)?.get(id);
+    if (observe) {
+      // The registered operation has already bound its target and input. The original promise goes back to the caller.
+      try {
+        const settle = observe(input ?? {});
+        if (settle) {
+          void pending.then(
+            value => settle({ kind: "returned", value }),
+            reason => settle({ kind: "threw", reason }),
+          ).catch(reason => console.error(reason));
+        }
+      } catch (reason) {
+        console.error(reason);
+      }
+    }
+    return pending;
   }
   async function fillForm(request: FormFillRequestInput): Promise<FormFillOutcome> {
     if (request.expectedPanelInstanceId !== undefined && request.expectedPanelInstanceId !== instanceId) {

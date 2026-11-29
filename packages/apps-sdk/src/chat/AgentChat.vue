@@ -20,11 +20,13 @@ import {
   type ShellLabels,
 } from "@ontomato/agent-shell-ui";
 import type { AgentHostSession } from "@ontomato/contracts/agent-host";
+import { appBridgeConfirmPanelOperationResultSchema } from "@ontomato/contracts/app-bridge";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { panelRecordListSchema } from "@ontomato/contracts/panel-read-values";
 import { useShellLabels } from "@ontomato/workbench-ui/composables/useShellLabels";
 import { panelContextKey } from "../panel/context";
+import { observePanelInvocation } from "../panel/instance";
 import { panelMemberKey, useMemberData, useMemberOutput, useMemberParam } from "../panel/member";
 import { memberReadError, usePanelAgentConversation } from "./usePanelAgentConversation";
 
@@ -149,6 +151,8 @@ const incomingDraft = computed(() => {
 });
 const draft = ref(incomingDraft.value);
 let draftRevision = 0;
+let draftScopeRevision = 0;
+let createdSessionForDraft: string | null = null;
 
 function setDraft(value: string, publish = true) {
   if (value === draft.value) return;
@@ -166,7 +170,9 @@ function takeDraft(message: string) {
   const previous = draft.value || message;
   setDraft("");
   const revision = draftRevision;
-  return () => { if (revision === draftRevision) setDraft(previous); };
+  return () => {
+    if (revision === draftRevision && (!draftBinding || draftBinding.value.value === "")) setDraft(previous);
+  };
 }
 const candidates = computed(() => {
   const answer = candidateData?.value;
@@ -211,9 +217,12 @@ const requestedAgentId = computed(() => props.agentId ?? chat?.agentTargetId.val
 const draftAgentId = computed(() => historyAgentId.value ?? requestedAgentId.value);
 watch([draftAgentId, currentSessionId, incomingDraft], ([agent, session, text], [previousAgent, previousSession, previousText]) => {
   // The first accepted creation rebinds this same submission. A reader-opened session starts with its own draft.
-  const firstCreation = previousSession === null && session !== null && model.value?.sending;
+  const firstCreation = previousSession === null && session !== null
+    && (model.value?.sending || session === createdSessionForDraft);
   const changedScope = (previousAgent !== null && agent !== previousAgent) || (session !== previousSession && !firstCreation);
+  if (changedScope || session !== previousSession) createdSessionForDraft = null;
   if (changedScope) {
+    draftScopeRevision++;
     draftRevision++;
     if (text === previousText) {
       setDraft("");
@@ -327,7 +336,9 @@ async function reset() {
   if (!chat) return false;
   try {
     if (!await chat.bindSession(null, true)) return false;
+    draftScopeRevision++;
     draftRevision++;
+    createdSessionForDraft = null;
     prefill("");
     return true;
   } catch (reason) {
@@ -341,6 +352,44 @@ async function send(text: string) {
   const restore = takeDraft(text);
   if (!await chat?.deliver(text)) restore();
   return currentSessionId.value;
+}
+
+function successfulInvocation(value: unknown) {
+  if (!value || typeof value !== "object" || !("decision" in value)) return null;
+  const result = appBridgeConfirmPanelOperationResultSchema.safeParse({
+    decision: value.decision,
+    ...("response" in value ? { response: value.response } : {}),
+  });
+  if (!result.success || result.data.decision !== "confirm" || result.data.response.kind !== "dispatched") return null;
+  return result.data.response.outcome?.kind === "success" ? result.data.response.outcome.data : null;
+}
+
+if (hasReads && panel && member && !member.scoped) {
+  const instance = panel.instance;
+  const removeCreateObserver = observePanelInvocation(instance, instance.operationIdOf(member.key, "createSession"), () => {
+    const scope = draftScopeRevision;
+    return result => {
+      if (scope !== draftScopeRevision || currentSessionId.value !== null || result.kind !== "returned") return;
+      const id = successfulInvocation(result.value)?.sessionId;
+      if (typeof id === "string") createdSessionForDraft = id;
+    };
+  });
+  const removeSendObserver = observePanelInvocation(instance, instance.operationIdOf(member.key, "send"), input => {
+    if (typeof input.message !== "string") return;
+    const scope = draftScopeRevision;
+    const sessionId = currentSessionId.value;
+    const restore = takeDraft(input.message);
+    return result => {
+      if (scope !== draftScopeRevision || sessionId !== currentSessionId.value) return;
+      if (result.kind === "threw" || !successfulInvocation(result.value)) restore();
+    };
+  });
+  onBeforeUnmount(() => {
+    draftScopeRevision++;
+    draftRevision++;
+    removeCreateObserver();
+    removeSendObserver();
+  });
 }
 
 function retry() {
