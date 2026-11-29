@@ -19,21 +19,24 @@ function projectTaskSnapshot(snapshot: AgentTasksSnapshot): AgentSessionTaskSnap
   return {
     sessionId: snapshot.sessionId,
     tasks: snapshot.tasks.map(task => {
-      const { id, root, parentTaskId, status, error } = task;
+      const { id, root, status, error } = task;
       if (task.kind === "quality") {
+        const result = snapshot.qualityResults.find(result => result.taskId === id);
         return {
-          kind: "quality", id, root, parentTaskId, status, error, checks: task.checks,
-          result: snapshot.qualityResults.find(result => result.taskId === id) ?? null,
+          kind: "quality", id, root, status, error, checks: task.checks,
+          result: result ? {
+            score: result.score, summary: result.summary, conclusion: result.conclusion, fittedQuestion: result.fittedQuestion,
+          } : null,
         };
       }
-      const { createdAt, agentName, title, process } = task;
+      const { parentTaskId, createdAt, agentName, title, process } = task;
       const displayProcess = process.mode === "page" && agentSessionTaskPageHrefSchema.safeParse(process.href).success
         ? { mode: process.mode, href: process.href }
         : { mode: process.mode === "inline" ? "inline" as const : "none" as const };
       return { kind: "agent", id, root, parentTaskId, status, error, createdAt, agentName, title, process: displayProcess };
     }),
-    queuedRuns: snapshot.queuedRuns ?? [],
-    preparationFailures: snapshot.preparationFailures ?? [],
+    queuedRuns: (snapshot.queuedRuns ?? []).map(({ runId, inputIds }) => ({ runId, inputIds })),
+    preparationFailures: (snapshot.preparationFailures ?? []).map(({ runId, inputId, error }) => ({ runId, inputId, error })),
   };
 }
 
@@ -53,23 +56,24 @@ export async function admitAgentSessionTaskSnapshot(context: RegisteredDataReadC
 
 const taskStreamFrameSchema = z.union([z.object({ type: z.literal("ready") }).strict(), agentTasksFrameSchema]);
 
-async function deliverTaskSnapshots(
+export async function streamAssistantSessionTasks(
   sessionId: string,
   owner: ProductOwner,
-  sink: RegisteredContinuousReadSink,
-  signal: AbortSignal,
+  { signal, open, onSnapshot }: {
+    signal: AbortSignal;
+    open?(): void;
+    onSnapshot(snapshot: AgentTasksSnapshot): void;
+  },
 ) {
   const { assistantService } = await import("./service");
   signal.throwIfAborted();
   const upstream = await new RuntimeClient(owner.domainId, undefined, owner.userId)
     .channelStream(`/v1/channel/sessions/${sessionId}/events`, signal);
+  open?.();
   await readSseFrames(upstream, value => taskStreamFrameSchema.parse(value), async frame => {
     if (frame.type === "ready" || signal.aborted) return;
     const { snapshot } = await assistantService.tasks(sessionId, owner, frame);
-    if (!signal.aborted) {
-      // A task update can also signal a change to facts read through session history.
-      sink.value({ status: "ready", value: agentSessionTaskSnapshotSchema.parse(projectTaskSnapshot(snapshot)) });
-    }
+    if (!signal.aborted) onSnapshot(snapshot);
   }, signal);
 }
 
@@ -81,7 +85,13 @@ export function openAgentSessionTaskSnapshot(
   const sessionId = selectedSession(context);
   const controller = new AbortController();
   const { signal } = controller;
-  void deliverTaskSnapshots(sessionId, context.owner, sink, signal).then(() => {
+  void streamAssistantSessionTasks(sessionId, context.owner, {
+    signal,
+    onSnapshot(snapshot) {
+      // A task update can also signal a change to facts read through session history.
+      sink.value({ status: "ready", value: agentSessionTaskSnapshotSchema.parse(projectTaskSnapshot(snapshot)) });
+    },
+  }).then(() => {
     if (!signal.aborted) sink.end({ status: "error", message: "Agent session task stream closed" });
   }, error => {
     if (!signal.aborted) sink.end(continuousErrorResponse(error));

@@ -19,13 +19,17 @@ const agentTaskCardSchema = channelAgentTaskSchema.pick({
 });
 
 const qualityReviewCardSchema = qualityTaskSchema.pick({
-  kind: true, id: true, root: true, parentTaskId: true, status: true, error: true, checks: true,
-}).extend({ result: qualityResultSchema.nullable() });
+  kind: true, id: true, root: true, status: true, error: true, checks: true,
+}).extend({
+  result: qualityResultSchema.pick({ score: true, summary: true, conclusion: true, fittedQuestion: true }).nullable(),
+});
 
 export const agentSessionTaskSnapshotSchema = agentTasksSnapshotSchema.pick({ sessionId: true }).extend({
   tasks: z.array(z.discriminatedUnion("kind", [agentTaskCardSchema, qualityReviewCardSchema])),
-  queuedRuns: agentTasksSnapshotSchema.shape.queuedRuns.unwrap(),
-  preparationFailures: agentTasksSnapshotSchema.shape.preparationFailures.unwrap(),
+  queuedRuns: z.array(agentTasksSnapshotSchema.shape.queuedRuns.unwrap().element.pick({ runId: true, inputIds: true })),
+  preparationFailures: z.array(agentTasksSnapshotSchema.shape.preparationFailures.unwrap().element.pick({
+    runId: true, inputId: true, error: true,
+  })),
 });
 
 export type AgentSessionTaskSnapshot = z.infer<typeof agentSessionTaskSnapshotSchema>;

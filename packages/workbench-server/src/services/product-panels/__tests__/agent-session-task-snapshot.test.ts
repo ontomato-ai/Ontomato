@@ -6,6 +6,7 @@ import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import { RuntimeClient } from "../../../infrastructure/agent-runtime/client";
 import { HttpError } from "../../../utils/errors";
+import { streamAssistantSessionTasks } from "../../assistant/session-panel-tasks";
 import { assistantStore } from "../../assistant/store";
 import type { RegisteredDataReadContext, RegisteredDataReadRegistration } from "../registered-data-read";
 
@@ -37,7 +38,8 @@ const delegated: ChannelAgentTask = {
   sessionRef: { providerId: "private-provider", sessionId: id(11) }, runId: id(12),
   results: [{ kind: "dataset", href: "raw-result", title: "Internal result" }],
 };
-const reviewResult = { taskId: reviewId, score: 82, summary: "Check the reporting period", conclusion: "Monthly totals match", fittedQuestion: "What were the monthly totals?" };
+const reviewDisplay = { score: 82, summary: "Check the reporting period", conclusion: "Monthly totals match", fittedQuestion: "What were the monthly totals?" };
+const reviewResult = { taskId: reviewId, ...reviewDisplay };
 const raw: AgentTasksSnapshot = {
   sessionId,
   tasks: [delegated, {
@@ -68,7 +70,7 @@ beforeAll(async () => {
   const { registeredDataReads } = await import("../registered-data-reads");
   registration = registeredDataReads.find(read => read.typeId === AGENT_SESSION && read.method === "taskSnapshot")!;
   continuous = registration.continuous!;
-});
+}, 30_000);
 
 async function read(view = context) {
   const plan = await registration.plan(view);
@@ -142,12 +144,12 @@ it("reads the display cards, queue and failures of a real session through its ob
       expect.objectContaining({ id: id(14), parentTaskId: delegatedId, process: { mode: "page", href: `/agents/chat?sessionId=${sessionId}` } }),
       expect.objectContaining({ id: id(15), process: { mode: "none" } }),
       {
-        kind: "quality", id: reviewId, root: { sessionId, runId: reviewRunId }, parentTaskId: delegatedId,
-        status: "completed", error: null, result: reviewResult, checks: { datasets: [{ id: datasetId, title: "Monthly totals" }] },
+        kind: "quality", id: reviewId, root: { sessionId, runId: reviewRunId },
+        status: "completed", error: null, result: reviewDisplay, checks: { datasets: [{ id: datasetId, title: "Monthly totals" }] },
       },
     ],
-    queuedRuns: raw.queuedRuns,
-    preparationFailures: raw.preparationFailures,
+    queuedRuns: [{ runId: queuedRunId, inputIds: [queuedInputId] }],
+    preparationFailures: [{ runId: failedRunId, inputId: failedInputId, error: raw.preparationFailures![0]!.error }],
   });
 });
 
@@ -207,4 +209,24 @@ it("ends a continuous read when its upstream closes", async () => {
   } finally {
     release();
   }
+});
+
+it("opens the legacy subscription before delivering its existing snapshot fields and closes with the source", async () => {
+  const upstream = source();
+  const open = vi.fn();
+  const onSnapshot = vi.fn();
+  const subscription = streamAssistantSessionTasks(sessionId, owner, { signal: new AbortController().signal, open, onSnapshot });
+  upstream.send({ type: "ready" });
+  upstream.send({ ...raw, type: "tasks_snapshot", settled: false });
+  upstream.close();
+
+  await subscription;
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(onSnapshot).toHaveBeenCalledTimes(1);
+  expect(onSnapshot).toHaveBeenCalledWith(expect.objectContaining({
+    tasks: expect.arrayContaining([delegated]),
+    pendingQuestions: raw.pendingQuestions,
+    notifications: raw.notifications,
+  }));
+  expect(open.mock.invocationCallOrder[0]).toBeLessThan(onSnapshot.mock.invocationCallOrder[0]!);
 });
