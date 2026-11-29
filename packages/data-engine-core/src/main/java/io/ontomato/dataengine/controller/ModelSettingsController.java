@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionException;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
@@ -185,6 +186,17 @@ public class ModelSettingsController {
   private JSONObject readAgentModels(SubjectContext subject) {
     boolean retrieverVisible = retrieverAccess.decide(subject, Verb.VIEW).allowed();
     return agents.list(subject.identity().domainId(), retrieverVisible);
+  }
+
+  @Bean
+  WorkbenchPanelRead modelConnectionUsages(ModelUsagePanelReads panel) {
+    return new WorkbenchPanelRead("platform:ModelConnection", "usages", (subject, parameters) -> {
+      management.require(subject, READ);
+      management.require(subject, AGENTS_READ);
+      return panel.connectionUsages((String) parameters.get("primaryKey"),
+          panelSettings(subject.identity().domainId()), readAgentModels(subject),
+          LocaleContextHolder.getLocale().toLanguageTag());
+    });
   }
 
   @Bean

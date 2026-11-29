@@ -1229,25 +1229,11 @@ const modelUsageFormFactsSchema = modelUsageFactsSchema.extend({
   retrieverEditable: z.boolean(),
 });
 
-function prepareModelUsageFacts(
-  render: (settings: ModelSettingsData, agents: OntologyAgentModel[]) => PanelRecord[] | PanelFormDescription,
-) {
-  return {
-    call: { type: MODEL_USAGE, name: "settingsAndAgents", parameters: {} } satisfies NonNullable<JavaPanelRead["call"]>,
-    present(payload: unknown) {
-      const { settings, agentModels } = modelUsageFactsSchema.parse(payload);
-      return render(settings, agentModels.agents);
-    },
-  };
-}
-
 export function prepareModelSettingsRead(
   { typeId, method, primaryKey }: { typeId: string; method: string; primaryKey?: string },
   params: Record<string, unknown>,
   locale?: string,
 ) {
-  if (typeId === MODEL_CONNECTION && method === "usages")
-    return prepareModelUsageFacts((settings, agents) => presentConnectionUsages(primaryKey!, settings, agents, locale));
   if (typeId === MODEL_USAGE && method === "form") {
     const inputs = modelSettingsFormInputs(params);
     requireDomainKey(primaryKey!);
@@ -1391,50 +1377,6 @@ function parseUsageDraft(
   }
 
   return { next, taskUpdates, errors };
-}
-
-function presentConnectionUsages(
-  primaryKey: string, settings: ModelSettingsData, agents: readonly OntologyAgentModel[], locale?: string,
-): PanelRecord[] {
-  const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
-  if (!settings.connections[primaryKey]) throw new HttpError(404, `Connection '${primaryKey}' not found`, "NOT_FOUND");
-  const names = new Set(modelsForConnection(settings, primaryKey).map(([modelName]) => modelName));
-  const rows: PanelRecord[] = [];
-  const fieldLabels = {
-    where: t("panels.modelSettings.usages.where"),
-    model: t("panels.modelSettings.usages.model"),
-  };
-  if (settings.defaultModel && names.has(settings.defaultModel)) {
-    const where = t("panels.modelSettings.fields.defaultModel");
-    rows.push({
-      primaryKey: `default:${settings.defaultModel}`,
-      label: where,
-      fields: { where, model: settings.defaultModel },
-      fieldLabels,
-    });
-  }
-  if (settings.embeddingModel && names.has(settings.embeddingModel)) {
-    const where = t("panels.modelSettings.fields.embeddingModel");
-    rows.push({
-      primaryKey: `embedding:${settings.embeddingModel}`,
-      label: where,
-      fields: { where, model: settings.embeddingModel },
-      fieldLabels,
-    });
-  }
-  for (const agent of agents) {
-    const ref = agent.modelSelection.modelId;
-    if (ref && names.has(ref)) {
-      const where = ontologyAgentDisplayName(agent, locale);
-      rows.push({
-        primaryKey: `agent:${agent.id}`,
-        label: where,
-        fields: { where, model: ref },
-        fieldLabels,
-      });
-    }
-  }
-  return rows;
 }
 
 function presentModelUsageForm(
@@ -2272,7 +2214,7 @@ function prepareModelFormFacts(context: RegisteredDataReadContext, creating: boo
 export const modelSettingsDataReadRegistrations: RegisteredDataReadRegistration[] = [
   ownerFactsRegistration(MODEL_CONNECTION, "createModelForm", context => prepareModelFormFacts(context, true)),
   ownerFactsRegistration(MODEL_ENTRY, "form", context => prepareModelFormFacts(context, false)),
-  ...(["list", "record", "form", "createForm", "models", "usages"] as const).map(method =>
+  ...(["list", "record", "form", "createForm", "models"] as const).map(method =>
     ownerReadRegistration(MODEL_CONNECTION, method, prepareRegisteredModelSettingsRead)),
   ...(["record"] as const).map(method =>
     ownerReadRegistration(MODEL_ENTRY, method, prepareRegisteredModelSettingsRead)),
