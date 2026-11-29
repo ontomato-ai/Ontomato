@@ -2,8 +2,8 @@ import { presentedRegisteredDataRead, type RegisteredDataReadRegistration } from
 import { z } from "zod";
 import { sandboxCapabilitySchema } from "@ontomato/contracts/data-adapters";
 import {
-  actionBusinessMeaningSchema, actionCodeSegmentSchema, actionDefinitionSchema, actionExplanationSchema,
-  type ActionCodeSegment, type ActionDefinition, type ActionExplanation, type ActionSegmentKind,
+  actionBusinessMeaningSchema, actionCodeSegmentSchema, actionDefinitionSchema,
+  type ActionCodeSegment, type ActionDefinition, type ActionSegmentKind,
 } from "@ontomato/contracts/action-panel";
 import {
   annotatedCodeSchema, type AnnotatedCode, type AnnotatedCodeDetail, type AnnotatedCodeDetailPart,
@@ -26,37 +26,6 @@ import type { ProductOwner } from "../product-governance/service-authentication"
 import { objectActionDeclaration, readRefusal, storedObjectActionSchema } from "./object-actions";
 import { sandboxPermissionPresentation } from "../product-panels/sandbox-permission";
 import { describeServerOperation, panelServerOperation } from "../product-panels/server-operations";
-
-/*
- * The action catalog's named reads for a direct panel, read as the viewer: the list and one action as records, the
- * owner's definition form for one action, the definition the owner derives from its explained code and that
- * explanation, and the descriptions of the status change and the delete the panel offers,
- * described from their registered operations as every other platform operation is.
- * For an author's type table it also declares the published Actions that run on one customer object type.
- * The data engine answers the records' display names and the form in the reader's language; the column names are
- * this owner's text.
- */
-
-const actionSchema = z.object({
-  id: z.string().min(1),
-  name: z.string(),
-  description: z.string().nullish(),
-  status: z.string().nullish(),
-  statusLabel: z.string().nullish(),
-  trialStatus: z.enum(["passed", "failed", "notRun"]).nullish(),
-  trialStatusLabel: z.string().nullish(),
-  lastTrialAt: z.string().nullish(),
-  lastTrialError: z.string().nullish(),
-  publishBlockedCode: z.enum(["ACTION_EXPLANATION_REQUIRED", "ACTION_TRIAL_REQUIRED", "ACTION_TRIAL_FAILED"]).nullish(),
-  publishBlockedReason: z.string().nullish(),
-  origin: z.string().nullish(),
-  originLabel: z.string().nullish(),
-  createdByName: z.string().nullish(),
-  modifyTimestamp: z.number().int().nullish(),
-  reviewedByName: z.string().nullish(),
-  function: z.object({ name: z.string().nullish() }).passthrough().nullish(),
-}).passthrough();
-type ActionAsset = z.infer<typeof actionSchema>;
 
 const actionCountSchema = z.object({ total: z.number().int().nonnegative() }).strict();
 
@@ -98,15 +67,6 @@ const EFFECT_GROUPS: readonly { key: string; labelKey: string; kinds: readonly s
   { key: "other", labelKey: "panels.action.derived.groups.other", kinds: ["EXTERNAL_CALL"] },
 ];
 const GROUP_OF_EFFECT_KIND = new Map(EFFECT_GROUPS.flatMap(group => group.kinds.map(kind => [kind, group.key])));
-
-function actionStatusTone(status: string | null | undefined): PanelFieldTone | undefined {
-  switch (status) {
-    case "PUBLISHED": return "success";
-    case "PENDING_REVIEW": return "warning";
-    case "UNUSED": return "info";
-    default: return undefined;
-  }
-}
 
 function effectKindTone(kind: ActionSegmentKind): PanelFieldTone {
   switch (kind) {
@@ -436,39 +396,6 @@ function mapAnnotatedSegment(
   };
 }
 
-function actionTrialOutputs(action: ActionAsset) {
-  return {
-    actionStatus: action.status ?? null,
-    trialStatus: action.trialStatus ?? "notRun",
-    trialStatusLabel: action.trialStatusLabel ?? null,
-    lastTrialAt: action.lastTrialAt ?? null,
-    lastTrialError: action.lastTrialError ?? null,
-    publishBlockedCode: action.publishBlockedCode ?? null,
-    publishBlockedReason: action.publishBlockedReason ?? null,
-  };
-}
-
-function actionRecord(action: ActionAsset, fieldLabels: Record<string, string>): PanelRecord {
-  const statusTone = actionStatusTone(action.status);
-  const description = action.description?.trim() ?? "";
-  return {
-    primaryKey: action.id,
-    label: action.name,
-    ...(description ? { subtitle: description } : {}),
-    fieldLabels,
-    fields: {
-      status: action.statusLabel ?? "",
-      origin: action.originLabel ?? "",
-      createdBy: action.createdByName ?? "",
-      reviewedBy: action.reviewedByName ?? "",
-      function: action.function?.name ?? "",
-      updatedAt: action.modifyTimestamp == null ? "" : new Date(action.modifyTimestamp).toISOString(),
-    },
-    ...(statusTone ? { tones: { status: statusTone } } : {}),
-    outputs: actionTrialOutputs(action),
-  };
-}
-
 /** Reads the action owner's payload as the viewer, or raises its refusal. */
 function actionOwner(viewer: AssistantCredentials) {
   const options = { headers: buildBackendHeaders(viewer.token, undefined, viewer.locale, viewer.apiKey, viewer.headers) };
@@ -546,10 +473,6 @@ const derivedActionSchema = explainedActionSchema.extend({ definition: actionDef
 /** Presents successful action payloads without reading the owner again. */
 export function createActionPanelReadPresenter(locale?: string) {
   const translate = (key: string) => tForLocale(locale, key);
-  const fieldLabels = () => Object.fromEntries(
-    ["status", "origin", "createdBy", "reviewedBy", "function", "updatedAt"]
-      .map(name => [name, translate(`panels.action.fields.${name}`)]),
-  );
   return {
     sandboxCapability(payload: unknown): PanelRecord {
       const { status, supported, canCreateAndDrop, reason, probeNote } = sandboxCapabilitySchema.parse(payload);
@@ -570,47 +493,6 @@ export function createActionPanelReadPresenter(locale?: string) {
           sandboxReason: reason,
           sandboxProbeNote: probeNote,
         },
-      };
-    },
-    list(payload: unknown): PanelRecord[] {
-      const labels = fieldLabels();
-      return z.array(actionSchema).parse(payload).map(action => actionRecord(action, labels));
-    },
-    record(payload: unknown): PanelRecord {
-      return actionRecord(actionSchema.parse(payload), fieldLabels());
-    },
-    definition(payload: unknown): ActionDefinition {
-      return z.object({ definition: actionDefinitionSchema }).parse(payload).definition;
-    },
-    explanation(payload: unknown): ActionExplanation {
-      const action = explainedActionSchema.parse(payload);
-      return actionExplanationSchema.parse({
-        ...(action.function?.code != null && { code: action.function.code }),
-        ...(action.codeHash != null && { codeHash: action.codeHash }),
-        ...(action.explanationVersion != null && { explanationVersion: action.explanationVersion }),
-        codeSegments: action.codeSegments ?? [],
-        ...(action.businessMeaning != null && { businessMeaning: action.businessMeaning }),
-      });
-    },
-    trialSummary(payload: unknown): PanelRecord {
-      const action = actionSchema.parse(payload);
-      const outputs = actionTrialOutputs(action);
-      const { actionStatus, trialStatus, trialStatusLabel, lastTrialAt, lastTrialError, publishBlockedCode, publishBlockedReason } = outputs;
-      const trialText = (key: string) => translate(`panels.action.trial.${key}`);
-      const publishedOrReady = actionStatus === "PUBLISHED" ? trialText("alreadyPublished")
-        : trialStatus === "passed" && !publishBlockedCode ? trialText("readyToPublish") : "";
-      const trialDetail = (trialStatus === "failed" ? lastTrialError : null) ?? publishBlockedReason ?? publishedOrReady;
-      return {
-        primaryKey: action.id,
-        label: action.name,
-        fieldLabels: {
-          trialStatus: trialText("fields.status"),
-          lastTrialAt: trialText("fields.testedAt"),
-          trialDetail: trialText("fields.detail"),
-        },
-        fields: { trialStatus: trialStatusLabel ?? trialText(trialStatus), lastTrialAt: lastTrialAt ?? "—", trialDetail },
-        tones: { trialStatus: trialStatus === "passed" ? "success" : trialStatus === "failed" ? "danger" : "warning" },
-        outputs,
       };
     },
     derivedSummary(payload: unknown, { primaryKey }: { primaryKey: string }): PanelRecord {
@@ -886,22 +768,9 @@ export function createActionReadAdapter(_reader: ProductOwner, viewer: Assistant
     async sandboxCapability() {
       return present.sandboxCapability(await owner("action-sandbox-capability", "/action/sandboxCapability", undefined));
     },
-    async list() {
-      return present.list(await owner("action-list", "/action/queryList", {}));
-    },
     async count() {
       const { total } = actionCountSchema.parse(await owner("action-count", "/action/queryList", { countOnly: true }));
       return { rows: [], total };
-    },
-    async record(primaryKey: string) {
-      return present.record(await readAction("action-record", primaryKey));
-    },
-    async trialSummary(primaryKey: string) {
-      return present.trialSummary(await readAction("action-trial-summary", primaryKey));
-    },
-    /** What the data engine derives from the action's explained code: what it writes, reads, takes and checks. */
-    async definition(primaryKey: string): Promise<ActionDefinition> {
-      return present.definition(await readAction("action-definition", primaryKey));
     },
     async derivedSummary(primaryKey: string) {
       return present.derivedSummary(await readAction("action-derived-summary", primaryKey), { primaryKey });
@@ -918,9 +787,6 @@ export function createActionReadAdapter(_reader: ProductOwner, viewer: Assistant
     async annotatedExplanation(primaryKey: string) {
       return present.annotatedExplanation(await readAction("action-annotated-explanation", primaryKey));
     },
-    async explanation(primaryKey: string): Promise<ActionExplanation> {
-      return present.explanation(await readAction("action-explanation", primaryKey));
-    },
     /** The published object Actions for an author's type table: `readObjectActions` as this viewer. */
     objectActions: (objectType?: string) => readObjectActions(viewer, objectType),
     [`${TRIAL_ACTION}.describe`]() {
@@ -933,16 +799,8 @@ export function createActionReadAdapter(_reader: ProductOwner, viewer: Assistant
 }
 
 const actionPresenterMethods = [
-  "sandboxCapability", "list", "record", "definition", "explanation", "trialSummary",
-  "derivedSummary", "derivedEffects", "derivedParameters", "derivedConditions", "annotatedExplanation",
+  "sandboxCapability", "derivedSummary", "derivedEffects", "derivedParameters", "derivedConditions", "annotatedExplanation",
 ] as const;
 
-
 export const actionDataReadRegistrations: RegisteredDataReadRegistration[] = actionPresenterMethods.map(method =>
-  presentedRegisteredDataRead(ACTION, method, createActionPanelReadPresenter, undefined, undefined,
-    (method === "definition" || method === "explanation")
-      ? ({ selection, params }) => ({
-        type: ACTION, name: "record",
-        parameters: { ...params, ...(selection.primaryKey !== undefined && { primaryKey: selection.primaryKey }) },
-      })
-      : undefined));
+  presentedRegisteredDataRead(ACTION, method, createActionPanelReadPresenter));

@@ -32,6 +32,9 @@ import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.service.SubjectDirectory;
 import io.ontomato.dataengine.bean.action.Action;
+import io.ontomato.dataengine.bean.action.BusinessMeaning;
+import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.ontomato.dataengine.service.agent.AgentExecutionScope;
 import io.ontomato.dataengine.service.ActionTrialService;
@@ -39,6 +42,8 @@ import io.ontomato.dataengine.service.ActionTrialStore;
 import io.ontomato.dataengine.service.ActionTrialStore.PublishBlock;
 import io.ontomato.dataengine.service.ActionTrialStore.TrialSummary;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import io.ontomato.dataengine.util.SpringBeanUtil;
@@ -46,6 +51,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
@@ -310,33 +316,73 @@ class ActionPanelEndpointTest {
   }
 
   @Test
-  void aReadActionNamesEachExplainedSegmentAndDerivedEffectByItsKind() throws Exception {
+  void definitionAndExplanationReadsKeepTheOwnersFactsAndLocalizedKinds() {
     Action action = new Action();
     action.setId("a1");
     action.setName("Approve");
     action.setDomainId("domain");
+    var function = new Function();
+    function.setCode("# ontomato-python:2");
+    action.setFunction(function);
+    action.setCodeHash("a".repeat(64));
+    action.setExplanationVersion(3);
+    var meaning = new BusinessMeaning();
+    meaning.setOperations(List.of("Approve the order"));
+    meaning.setNegativeEffect("");
+    action.setBusinessMeaning(meaning);
     action.setCodeSegments(JSONArray.parseArray("""
         [{"kind":"TRY_CATCH","trySegs":[{"kind":"UPDATE_OBJECT"}],
           "catchs":[{"error":"any","segs":[{"kind":"ERROR_HANDLING"}]}]},
          {"kind":"BRANCH","branchArms":[{"condition":"open","segs":[{"kind":"LOOP","segs":[{"kind":"QUERY"}]}]}]}]"""));
     action.setDefinition(JSONObject.parseObject("""
-        {"effects":[{"kind":"UPDATE_OBJECT","className":"Order"}]}"""));
+        {"version":1,"source":"DERIVED","verified":false,"name":"Approve",
+         "effects":[{"kind":"UPDATE_OBJECT","className":"Order"}]}"""));
     when(actionService.queryById("a1")).thenReturn(action);
 
-    JSONObject data = perform("/action/queryById", """
-        {"id":"a1"}""").getJSONObject("data");
+    var reader = subject("domain", "user-1");
+    var target = Map.<String, Object>of("primaryKey", "a1");
+    var explanation = (JsonNode) controller.actionPanelExplanation().handler().read(reader, target);
+    var segments = explanation.path("codeSegments");
+    assertEquals("ActionSegment.kind.TRY_CATCH", segments.at("/0/kindLabel").asText());
+    assertEquals("ActionSegment.kind.UPDATE_OBJECT", segments.at("/0/trySegs/0/kindLabel").asText());
+    assertEquals("ActionSegment.kind.ERROR_HANDLING", segments.at("/0/catchs/0/segs/0/kindLabel").asText());
+    var loop = segments.at("/1/branchArms/0/segs/0");
+    assertEquals("ActionSegment.kind.LOOP", loop.path("kindLabel").asText());
+    assertEquals("ActionSegment.kind.QUERY", loop.at("/segs/0/kindLabel").asText());
+    assertEquals(function.getCode(), explanation.path("code").asText());
+    assertEquals(action.getCodeHash(), explanation.path("codeHash").asText());
+    assertEquals(3, explanation.path("explanationVersion").asInt());
+    assertEquals(meaning.getOperations().getFirst(), explanation.at("/businessMeaning/operations/0").asText());
 
-    JSONArray segments = data.getJSONArray("codeSegments");
-    assertEquals("ActionSegment.kind.TRY_CATCH", segments.getJSONObject(0).getString("kindLabel"));
-    assertEquals("ActionSegment.kind.UPDATE_OBJECT",
-        segments.getJSONObject(0).getJSONArray("trySegs").getJSONObject(0).getString("kindLabel"));
-    assertEquals("ActionSegment.kind.ERROR_HANDLING", segments.getJSONObject(0).getJSONArray("catchs").getJSONObject(0)
-        .getJSONArray("segs").getJSONObject(0).getString("kindLabel"));
-    JSONObject loop = segments.getJSONObject(1).getJSONArray("branchArms").getJSONObject(0).getJSONArray("segs").getJSONObject(0);
-    assertEquals("ActionSegment.kind.LOOP", loop.getString("kindLabel"));
-    assertEquals("ActionSegment.kind.QUERY", loop.getJSONArray("segs").getJSONObject(0).getString("kindLabel"));
-    assertEquals("ActionSegment.kind.UPDATE_OBJECT",
-        data.getJSONObject("definition").getJSONArray("effects").getJSONObject(0).getString("kindLabel"));
+    var definition = (JsonNode) controller.actionPanelDefinition().handler().read(reader, target);
+    assertEquals(action.getName(), definition.path("name").asText());
+    assertEquals("ActionSegment.kind.UPDATE_OBJECT", definition.at("/effects/0/kindLabel").asText());
+
+    action.setCodeHash(null);
+    action.setExplanationVersion(null);
+    action.setCodeSegments(null);
+    action.setBusinessMeaning(null);
+    var unexplained = (JsonNode) controller.actionPanelExplanation().handler().read(reader, target);
+    var expected = new ObjectMapper().createObjectNode().put("code", function.getCode());
+    expected.putArray("codeSegments");
+    assertEquals(expected, unexplained);
+  }
+
+  @Test
+  void selectedActionReadsKeepMissingAndForeignActionsEmptyAndSameDomainRefusals() {
+    var reader = subject("domain", "user-1");
+    var action = executionAction("a1");
+    when(actionService.queryById("a1")).thenReturn(action);
+    var target = Map.<String, Object>of("primaryKey", "a1");
+    var reads = List.of(controller.actionPanelRecord(), controller.actionPanelTrialSummary(),
+        controller.actionPanelDefinition(), controller.actionPanelExplanation());
+    var denied = new ActionAuthorization.Denied("ACTION_NOT_GRANTED", "Action definition not granted");
+    doThrow(denied).when(authorization).requireDefinition(reader, action);
+    for (WorkbenchPanelRead read : reads) {
+      assertNull(read.handler().read(reader, Map.of("primaryKey", "missing")));
+      assertNull(read.handler().read(subject("other-domain", "user-1"), target));
+      assertSame(denied, assertThrows(ActionAuthorization.Denied.class, () -> read.handler().read(reader, target)));
+    }
   }
 
   @Test
@@ -440,21 +486,41 @@ class ActionPanelEndpointTest {
   }
 
   @Test
-  void actionDetailAndListIncludeTrialAndPublicationFields() throws Exception {
+  void actionPanelRecordsAndPublicationReviewIncludeTrialAndPublicationFields() throws Exception {
     Action failed = new Action();
     failed.setId("a1");
+    failed.setName("Approve order");
     failed.setDomainId("domain");
+    failed.setStatus(Action.STATUS_PENDING_REVIEW);
+    failed.setOrigin(Action.ORIGIN_USER);
+    failed.setDescription("\u00a0Approve a pending order\uFEFF");
+    failed.setModifyTimestamp(Instant.parse("2026-11-20T08:30:00Z").toEpochMilli());
+    failed.setCreatedBy("u1");
+    var function = new Function();
+    function.setName("approve_order");
+    failed.setFunction(function);
     Action untested = new Action();
     untested.setId("a2");
+    untested.setName("Legacy order");
     untested.setDomainId("domain");
+    untested.setStatus(Action.STATUS_UNUSED);
+    untested.setDescription("  ");
+    Action published = new Action();
+    published.setId("a3");
+    published.setName("Published order");
+    published.setDomainId("domain");
+    published.setStatus(Action.STATUS_PUBLISHED);
+    var actions = List.of(failed, untested, published);
+    var subjects = (SubjectDirectory) ReflectionTestUtils.getField(controller, "subjectDirectory");
+    when(subjects.displayNamesInDomain(eq("domain"), anySet())).thenReturn(new HashMap<>(Map.of("u1", "Alice")));
     var trial = new TrialSummary("t1", "FAILED", null, "invalid order", 32L, Instant.EPOCH);
     when(actionService.queryById("a1")).thenReturn(failed);
-    when(actionService.listVisibleDefinitions(any(SubjectContext.class), isNull(), isNull()))
-        .thenReturn(List.of(failed, untested));
+    var reader = subject("domain", "user-1");
+    when(actionService.listVisibleDefinitions(same(reader), isNull(), isNull())).thenReturn(actions);
     when(actionTrialStore.latest(failed)).thenReturn(trial);
-    when(actionTrialStore.latestByActions("domain", List.of(failed, untested))).thenReturn(Map.of("a1", trial));
+    when(actionTrialStore.latestByActions("domain", actions)).thenReturn(Map.of("a1", trial));
     when(actionTrialStore.statusCode(trial)).thenReturn("failed");
-    when(actionTrialStore.publishBlock(failed, trial, "en")).thenReturn(new PublishBlock("ACTION_TRIAL_FAILED", "Try again"));
+    when(actionTrialStore.publishBlock(same(failed), same(trial), anyString())).thenReturn(new PublishBlock("ACTION_TRIAL_FAILED", "Try again"));
 
     var detail = perform("/action/queryById", """
         {"id":"a1","purpose":"publication-review"}""").getJSONObject("data");
@@ -462,15 +528,48 @@ class ActionPanelEndpointTest {
     assertEquals(detail.getString("trialStatusLabel"), detail.getString("sandboxTrialLabel"));
     assertEquals("Action.explanationMissing", detail.getString("explanationMissingLabel"));
 
-    var list = perform("/action/queryList", "{}").getJSONArray("data");
-    assertTrialDisplay(list.getJSONObject(0));
-    var noTrial = list.getJSONObject(1);
-    assertEquals("notRun", noTrial.getString("trialStatus"));
-    assertNull(noTrial.getString("lastTrialAt"));
-    assertNull(noTrial.getString("lastTrialError"));
-    verify(actionTrialStore).latest(failed);
+    var target = Map.<String, Object>of("primaryKey", "a1");
+    when(langService.get("fr", "panels.action.fields.status")).thenReturn("Statut");
+    var previousLocale = LocaleContextHolder.getLocaleContext();
+    LocaleContextHolder.setLocale(Locale.FRENCH);
+    try {
+      var record = (JsonNode) controller.actionPanelRecord().handler().read(reader, target);
+      var list = (JsonNode) controller.actionPanelList().handler().read(reader, Map.of());
+      assertEquals(record, list.get(0));
+      assertEquals("a1", record.path("primaryKey").asText());
+      assertEquals("Approve order", record.path("label").asText());
+      assertEquals("Approve a pending order", record.path("subtitle").asText());
+      assertEquals("Statut", record.at("/fieldLabels/status").asText());
+      assertEquals("PanelForm.status.pendingReview", record.at("/fields/status").asText());
+      assertEquals("PanelForm.origin.user", record.at("/fields/origin").asText());
+      assertEquals("Alice", record.at("/fields/createdBy").asText());
+      assertEquals("", record.at("/fields/reviewedBy").asText());
+      assertEquals("approve_order", record.at("/fields/function").asText());
+      assertEquals("2026-11-20T08:30:00.000Z", record.at("/fields/updatedAt").asText());
+      assertEquals("warning", record.at("/tones/status").asText());
+      assertEquals("info", list.at("/1/tones/status").asText());
+      assertEquals("success", list.at("/2/tones/status").asText());
+
+      var summary = (JsonNode) controller.actionPanelTrialSummary().handler().read(reader, target);
+      assertEquals(record.path("outputs"), summary.path("outputs"));
+      assertEquals("invalid order", summary.at("/fields/trialDetail").asText());
+      assertEquals("danger", summary.at("/tones/trialStatus").asText());
+      assertEquals("PENDING_REVIEW", record.at("/outputs/actionStatus").asText());
+      assertFalse(record.path("outputs").has("status"));
+      assertTrialDisplay(JSON.parseObject(record.path("outputs").toString()));
+
+      var noTrial = list.get(1);
+      assertEquals("a2", noTrial.path("primaryKey").asText());
+      assertFalse(noTrial.has("subtitle"));
+      assertEquals("", noTrial.at("/fields/updatedAt").asText());
+      assertEquals("notRun", noTrial.at("/outputs/trialStatus").asText());
+      assertTrue(noTrial.at("/outputs/lastTrialAt").isNull());
+      assertTrue(noTrial.at("/outputs/lastTrialError").isNull());
+    } finally {
+      LocaleContextHolder.setLocaleContext(previousLocale);
+    }
     verify(actionTrialStore, never()).latest(untested);
-    verify(actionTrialStore).latestByActions("domain", List.of(failed, untested));
+    verify(actionTrialStore).latestByActions("domain", actions);
   }
 
   private void assertTrialDisplay(JSONObject item) {

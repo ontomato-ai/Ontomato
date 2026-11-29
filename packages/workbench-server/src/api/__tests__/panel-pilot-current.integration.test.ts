@@ -246,9 +246,24 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
   }
   const root = type === ACTION ? "action" : catalogueOwner?.root;
   if (root) {
-    if (type === ACTION && (name === "list" || name === "query")) return ownerData(await owner.post("/action/queryList", {}));
-    if (type === ACTION && name === "record")
-      return ownerData(await owner.post("/action/queryById", { id: key }));
+    if (type === ACTION && (name === "list" || name === "record" || name === "definition" || name === "explanation")) {
+      type ActionRecordFact = { id: string; name: string; statusLabel: string };
+      const toRecord = (action: ActionRecordFact) => ({
+        primaryKey: action.id, label: action.name, fields: { status: action.statusLabel },
+      });
+      if (name === "list") {
+        const actions = ownerData(await owner.post("/action/queryList", {})) as ActionRecordFact[];
+        return actions.map(toRecord);
+      }
+      const action = ownerData(await owner.post("/action/queryById", { id: key })) as ActionRecordFact & {
+        definition: unknown; function: { code: string }; codeHash: string; explanationVersion: number; codeSegments: unknown;
+      };
+      if (name === "record") return toRecord(action);
+      if (name === "definition") return action.definition;
+      const { function: { code }, codeHash, explanationVersion, codeSegments } = action;
+      return { code, codeHash, explanationVersion, codeSegments };
+    }
+    if (type === ACTION && name === "query") return ownerData(await owner.post("/action/queryList", {}));
     if (name === "form" || name === "createForm") return ownerData(await owner.post(`/${root}/${type === ACTION ? "definitionForm" : "form"}`, {
       target: name === "createForm" ? { kind: "draft" } : { kind: "object", objectType: type, primaryKey: key },
       changedField: parameters.changedField ?? null, values: parameters.values,
