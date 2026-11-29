@@ -107,13 +107,13 @@ export function loadLocalError(): Recording {
     frameCount: number;
     initialCursor: RuntimeCursor;
     terminalCursor: RuntimeCursor;
-    source: { workbenchHistoryAvailable: boolean };
+    source: { moduleLoader: string };
     inputs: Record<"initial" | "terminal" | "end" | "frames" | "runtimeHistory", string>;
   }>(resolve(localErrorRoot, "manifest.json"));
   if (manifest.schemaVersion !== 1 || manifest.origin.kind !== "local-no-service-directed-evidence"
-      || manifest.origin.revision !== "d6e5792bc46f86261bb5a1f57914f40f732a2c94" || manifest.scenario !== "runtime-error"
-      || manifest.source.workbenchHistoryAvailable !== false) {
-    throw new Error("The local run-error receipt must name the fixed runtime and its non-128 origin");
+      || manifest.origin.revision !== "cc42622687817891be1152c5d890b77bbf3f0abf" || manifest.scenario !== "runtime-error"
+      || manifest.source.moduleLoader !== "stock Vitest, real contracts and catalogue imports; no plugins, aliases or stubs") {
+    throw new Error("The local run-error receipt must name the fixed runtime, its non-128 origin and unmodified contract loading");
   }
   const files = Object.fromEntries(Object.entries(manifest.inputs).map(([key, file]) => [key, resolve(localErrorRoot, file)]));
   const initial = agentHostRunSnapshotSchema.parse(readJson(files.initial!));
