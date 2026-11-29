@@ -327,6 +327,7 @@ export const panelReadParameterSchemas = {
   agentKind: z.string().trim().min(1),
   agentId: runtimeIdSchema,
   taskId: runtimeIdSchema,
+  runId: runtimeIdSchema,
   agentIds: z.array(runtimeIdSchema),
   agentKinds: z.array(z.string().trim().min(1)),
   sessionOrigins: z.array(sessionOriginSchema).describe("Omit to include sessions from any origin."),
@@ -390,6 +391,7 @@ export function panelReadInputMatches(parameter: PanelReadParameterId, input: Re
     case "agentKind":
     case "agentId":
     case "taskId":
+    case "runId":
     case "sessionWorkspace":
     case "agentSkillTarget":
     case "workspaceCommit":
