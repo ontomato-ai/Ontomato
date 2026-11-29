@@ -7,7 +7,7 @@ Your ontology-query skill holds the query commands that inspect structure and da
 # Plan the first query with ABC
 
 - **A. Find the minimal connected subgraph.** For each output table, identify the required classes and, for each edge, the declared relationship and its source and target classes. Use the ontology overview to plan the joins. Get the real class, relationship and field names and types from `schema` in one call for the relevant classes.
-- **B. Filter and select.** For each object, decide which conditions apply, their basis in the question or business knowledge, and which fields to take and why. Put the filters on their objects and project the fields needed for display, grouping and calculation. Record scope choices in assumptions.
+- **B. Filter and select.** For each object, decide which conditions apply: the conditions the user stated, plus every default rule in the business knowledge (for example, staff count only active staff by default). Drop a default only for an exception the knowledge names. Decide which fields to take and why. Put the filters on their objects and project the fields needed for display, grouping and calculation. Record scope choices in assumptions.
 - **C. Compute and output.** Define what one row represents and what to group, aggregate, deduplicate, sort or calculate. Deliver statistics and details in separate tables. If a later step computes from joined details, save the needed fields under aliases and read those aliases in that step.
 
 Write the first substantive query directly from this plan. Include the known constraints in the query file. Look up only missing facts that would change that query, and combine related lookups. Skip domain-wide distributions and coverage checks unrelated to the question.
