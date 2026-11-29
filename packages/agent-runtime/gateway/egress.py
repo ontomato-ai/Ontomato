@@ -1,10 +1,17 @@
-"""Final model JSON encoding, shared by the pinned LiteLLM client factories."""
+"""Encode final model JSON at the gateway's HTTP egress.
+
+The only private egress hook is httpx.AsyncClient._send_single_request.
+requirements-py310.txt pins LiteLLM 1.110.2 and httpx 0.28.1. Calls outside
+httpx can only be detected by Call.check() after the call. Gateway model calls
+are async. The synchronous model-list lookup runs in to_thread without a patch.
+"""
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 from copy import deepcopy
+from secrets import token_hex
 
 import httpx
 from litellm.constants import (
@@ -15,8 +22,8 @@ from litellm.constants import (
     DEFAULT_REASONING_EFFORT_XHIGH_THINKING_BUDGET,
     DEFAULT_REASONING_EFFORT_MAX_THINKING_BUDGET,
 )
-from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
-from litellm.llms.openai.common_utils import BaseOpenAILLM
+
+TICKET_HEADER = "x-ontomato-gateway-egress-ticket"
 
 BUDGETS = dict(
     minimal=DEFAULT_REASONING_EFFORT_MINIMAL_THINKING_BUDGET,
@@ -102,6 +109,12 @@ class Call:
     projection: dict | None = None
     selected: str | None = None
     actual: str | None = None
+    ticket: str = field(default_factory=lambda: token_hex(16), init=False, repr=False)
+
+    def tag_headers(self, params: dict) -> None:
+        headers = {name: value for name, value in params.get("extra_headers", {}).items()
+                   if name.lower() != TICKET_HEADER}
+        params["extra_headers"] = {**headers, TICKET_HEADER: self.ticket}
 
     @property
     def needs_egress(self) -> bool:
@@ -156,32 +169,19 @@ async def encode_request(request: httpx.Request, call: Call) -> httpx.Request:
 _original_send = httpx.AsyncClient._send_single_request
 
 
-def attach(client: httpx.AsyncClient) -> httpx.AsyncClient:
-    async def send(request: httpx.Request) -> httpx.Response:
-        call = current_call.get()
-        if call is not None and call.needs_egress and request.method == "POST":
-            request = await encode_request(request, call)
-        return await _original_send(client, request)
-    client._send_single_request = send
-    return client
+async def send(client: httpx.AsyncClient, request: httpx.Request) -> httpx.Response:
+    call = current_call.get()
+    ticket = request.headers.get(TICKET_HEADER)
+    if ticket is not None and (call is None or ticket != call.ticket):
+        raise MissingEgress("The model request carried a ticket outside its issuing call")
+    if call is not None and call.needs_egress and request.method == "POST":
+        if ticket is None:
+            raise MissingEgress("The model POST bypassed the gateway's JSON egress ticket")
+        request = await encode_request(request, call)
+    if ticket is not None:
+        del request.headers[TICKET_HEADER]
+    return await _original_send(client, request)
 
 
 def install() -> None:
-    sdk_client = BaseOpenAILLM._get_async_http_client
-    native_client = AsyncHTTPHandler.create_client
-
-    def sdk(*args, **kwargs):
-        return attach(sdk_client(*args, **kwargs))
-
-    def native(self, *args, **kwargs):
-        return attach(native_client(self, *args, **kwargs))
-
-    async def reject_bypass(client, request):
-        call = current_call.get()
-        if call is not None and call.needs_egress and request.method == "POST":
-            raise MissingEgress("The model POST bypassed the gateway's JSON egress")
-        return await _original_send(client, request)
-
-    httpx.AsyncClient._send_single_request = reject_bypass
-    BaseOpenAILLM._get_async_http_client = staticmethod(sdk)
-    AsyncHTTPHandler.create_client = native
+    httpx.AsyncClient._send_single_request = send
