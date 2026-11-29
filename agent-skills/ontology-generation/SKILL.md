@@ -5,7 +5,7 @@ description: Generate or explain ontology Actions and describe or quality-check 
 
 # Ontology generation
 
-Use the task-specific definition and its business rules. Use standard `read`, `write`, `edit` and `bash` tools for workspace files. Explore schema, relationships, distinct values and DSL with the `ontology-query` skill. Java paths are never workspace paths.
+Use the task-specific definition and its business rules. Use standard `read`, `write`, `edit` and `bash` tools for workspace files. Use the ontology-query skill to explore schema, relationships and distinct values. Follow its DSL section when writing a read query. Java paths are never workspace paths.
 
 Run `node <this-skill>/scripts/generation.mjs <command> [arguments]`. The script uses the session credential and `ONTOMATO_GENERATION_URL` to resolve the active Java gate. Metadata queries use the separate ontology callback. Java opens and closes the gate. When the user only asks to refresh the structured explanation, run `explain`; do not edit the action.
 

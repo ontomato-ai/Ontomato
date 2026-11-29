@@ -33,7 +33,7 @@ import type { RegisteredDataRead } from "../registered-read-plan";
 import { withReadDirective } from "../read-directive";
 
 const mocks = vi.hoisted(() => ({
-  locate: vi.fn(), read: vi.fn(), resolve: vi.fn(), prepare: vi.fn(), components: vi.fn(), skills: vi.fn(),
+  locate: vi.fn(), read: vi.fn(), resolve: vi.fn(), prepare: vi.fn(), skills: vi.fn(),
   dashboards: vi.fn(), dashboard: vi.fn(), favoriteKeys: vi.fn(), favoriteState: vi.fn(), isFavorite: vi.fn(), pinnedObjects: vi.fn(),
   sessions: vi.fn(), session: vi.fn(), agents: vi.fn(), knowledgeTree: vi.fn(), knowledgeFile: vi.fn(), getActiveRun: vi.fn(),
   detailMapping: vi.fn(), detailPanel: vi.fn(), currentProduct: vi.fn(), currentProducts: vi.fn(), policyCatalog: vi.fn(),
@@ -47,15 +47,11 @@ vi.mock("../../governance/policy-catalog", async original => ({
 }));
 vi.mock("../../governance/policy-access", async original => ({
   ...await original<typeof import("../../governance/policy-access")>(),
-  policyObjectEntryUsagePayload: mocks.policyObjectEntryUsage,
+  policyObjectEntryUsage: mocks.policyObjectEntryUsage,
 }));
 vi.mock("../data-reads", async original => ({
   ...await original<typeof import("../data-reads")>(),
   resolveReadMember: mocks.resolve, prepareProjectionDataRead: mocks.prepare,
-}));
-vi.mock("../component-catalogue", async original => ({
-  ...await original<typeof import("../component-catalogue")>(),
-  countSdkComponentsInRange: mocks.components,
 }));
 vi.mock("../object-detail", async original => ({
   ...await original<typeof import("../object-detail")>(),
@@ -339,17 +335,17 @@ it("plans both policy picker candidate reads with their field, draft and keyword
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("plans member and role effective-access reads with a catalog only for object categories or an unfiltered list", async () => {
+it("shares one Workbench catalog for member and role effective-access reads in the same batch", async () => {
   const { prepareProjectionDataRead } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
   const catalog = { panels: [{ id: "local-panel", label: "Named panel" }], projections: [], components: [], agents: [] };
   const access = "effectiveAccess";
   const counts = "effectiveAccessCounts";
   const fixtures = [
     { type: USER, method: access, primaryKey: "u1", category: undefined, needsCatalog: true },
-    { type: USER, method: access, primaryKey: "u1", category: "entry", needsCatalog: false },
+    { type: USER, method: access, primaryKey: "u1", category: "entry", needsCatalog: true },
     { type: USER, method: access, primaryKey: "u1", category: "productObject", needsCatalog: true },
     { type: ROLE, method: access, primaryKey: "r1", category: "capabilityObject", needsCatalog: true },
-    { type: ROLE, method: access, primaryKey: "r1", category: "workflowStep", needsCatalog: false },
+    { type: ROLE, method: access, primaryKey: "r1", category: "workflowStep", needsCatalog: true },
     { type: USER, method: counts, primaryKey: "u1", category: undefined, needsCatalog: false },
     { type: ROLE, method: counts, primaryKey: "r1", category: undefined, needsCatalog: false },
     { type: USER, method: counts, primaryKey: "u-denied", category: undefined, needsCatalog: false },
@@ -407,7 +403,7 @@ it("plans member and role effective-access reads with a catalog only for object 
       ...payloads.map(value => ({ status: "ready", value })),
       { status: "forbidden", reason: "Effective permissions read denied" },
     ]);
-    expect(mocks.policyCatalog).toHaveBeenCalledTimes(3);
+    expect(mocks.policyCatalog).toHaveBeenCalledTimes(1);
     expect(mocks.policyCatalog).toHaveBeenCalledWith(viewer.domainId, credentials.locale);
     expect(mocks.read).toHaveBeenCalledTimes(1);
     expect(fetch).not.toHaveBeenCalled();
@@ -600,7 +596,7 @@ it("sends the Workbench policy catalog only to edit forms and shares it within t
   const form = { submitOn: "manual", fields: [], values, errors: [],
     save: { method: "POST", path: "/panel/governance/policies/save", bodySchema: {} } };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: form }, { status: "forbidden", error: "No policy access" },
+    { status: "ready", payload: { form } }, { status: "forbidden", error: "No policy access" },
     ...Array.from({ length: 5 }, () => ({ status: "empty" })), { status: "ready" },
   ] });
 
@@ -628,7 +624,8 @@ it("includes object entry usage only in registered entry and object policy forms
   const items = [{ kind: "PANEL", id: "orders-panel", entries: [{ id: "orders/main", label: "Orders" }] }];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.policyCatalog.mockResolvedValueOnce({ panels: [], projections: [], components: [], agents: [] });
-  mocks.policyObjectEntryUsage.mockResolvedValueOnce({ policyId: "p3", items });
+  const entryRoots = { policyId: "p3" };
+  mocks.policyObjectEntryUsage.mockResolvedValueOnce(items);
   for (const postType of policyTypes) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
     mocks.prepare.mockResolvedValueOnce({
@@ -642,8 +639,11 @@ it("includes object entry usage only in registered entry and object policy forms
     results: policyTypes.map(postType => ({
       status: "ready",
       payload: {
-        submitOn: "manual", fields: [], values: { postType }, errors: [],
-        save: { method: "POST", path: "/panel/governance/policies/save", bodySchema: {} },
+        form: {
+          submitOn: "manual", fields: [], values: { postType }, errors: [],
+          save: { method: "POST", path: "/panel/governance/policies/save", bodySchema: {} },
+        },
+        ...(postType === 3 && { entryRoots }),
       },
     })),
   });
@@ -655,7 +655,7 @@ it("includes object entry usage only in registered entry and object policy forms
   expect(system).not.toHaveProperty("value.values.entryUsage");
   expect(data).toMatchObject({ status: "ready", value: { values: { postType: 2 } } });
   expect(data).not.toHaveProperty("value.values.entryUsage");
-  expect(mocks.policyObjectEntryUsage).toHaveBeenCalledWith(credentials, viewer.domainId, "p3");
+  expect(mocks.policyObjectEntryUsage.mock.calls).toEqual([[viewer.domainId, entryRoots]]);
 });
 
 it("preserves browser error replies for missing owner records and metric execution refusals", async () => {
@@ -1487,17 +1487,31 @@ it.each([0, 1])("adds the retriever count %i to the visible Workbench definition
 it("counts Node-owned components only using the second call's visibility range", async () => {
   const range = { fixed: false, all: false, objectIds: ["domain-component-one"], authorId: null };
   const ready = { status: "ready" as const, value: { rows: [], total: 2 } };
+  const sdk = await import("../../app-builder/sdk");
+  const packages = await import("../../component-packages/store");
+  const postgres = await import("../../../infrastructure/postgres");
+  const catalogueSpy = vi.spyOn(sdk, "readCurrentAppSdkComponents").mockResolvedValue({
+    version: "1.0.0", digest: "a".repeat(64), catalogue: { version: "1.0.0", components: [] },
+  });
+  const packageSpy = vi.spyOn(packages, "listComponentPackages").mockResolvedValue([]);
+  const query = vi.fn(async () => ({ rows: [{ total: 2 }] }));
+  const pool = vi.spyOn(postgres, "getPostgresPool").mockReturnValue({ query } as unknown as ReturnType<typeof postgres.getPostgresPool>);
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
   mocks.prepare.mockResolvedValueOnce({ declaration: { result: "panelRecordQuery" }, params: {}, selection: { typeId: SDK_COMPONENT, method: "count" } });
   mocks.read.mockResolvedValueOnce({ viewer, results: [{ status: "ready", visibility: { COMPONENT: { USE: range } } }] });
-  mocks.components.mockResolvedValueOnce(ready.value);
-  const prepared = await prepareRegisteredDataReads(credentials, [request]);
-  expect(mocks.components).not.toHaveBeenCalled();
-  expect(await runPreparedDataReads(credentials, prepared)).toEqual([ready]);
-  expect(mocks.read.mock.lastCall?.[1][0]).toMatchObject({ visibleKinds: [{ kind: "COMPONENT", verbs: ["USE"] }] });
-  expect(mocks.read.mock.lastCall?.[1][0]).not.toHaveProperty("call");
-  expect(mocks.components).toHaveBeenCalledWith(viewer.domainId, range);
+  try {
+    const prepared = await prepareRegisteredDataReads(credentials, [request]);
+    expect(query).not.toHaveBeenCalled();
+    expect(await runPreparedDataReads(credentials, prepared)).toEqual([ready]);
+    expect(mocks.read.mock.lastCall?.[1][0]).toMatchObject({ visibleKinds: [{ kind: "COMPONENT", verbs: ["USE"] }] });
+    expect(mocks.read.mock.lastCall?.[1][0]).not.toHaveProperty("call");
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("domain_components"), [viewer.domainId, range.all, range.objectIds, range.authorId]);
+  } finally {
+    catalogueSpy.mockRestore();
+    packageSpy.mockRestore();
+    pool.mockRestore();
+  }
 });
 
 it("counts the P1 skill library behind the Java read gate without locating sources", async () => {
