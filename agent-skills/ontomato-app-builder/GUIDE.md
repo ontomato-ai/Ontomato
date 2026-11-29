@@ -197,7 +197,13 @@ result.
 
 The checker can also read old single-panel roots containing `panel.json` and `panel.html`, with optional
 `panel.mjs`, `panel.css`, `recipes.md` and legacy registration material. Use this mode for existing sources.
-New apps and templates use the application tree above.
+New apps and templates use the application tree above (`application.json` + `panels/`), which can hold multiple panels.
+In legacy mode, one `registration.json` can register only one panel (`Workspace registration requires exactly one panel
+in the registration material`), single-panel `panel check` on a panel that nests another panel requires that child panel
+to already exist on the platform (or in an application tree, otherwise `panel <id> was not found in the material or on
+the platform`), and `mode: "update"` on an existing panel or projection requires fetching and supplying its positive
+current owner `revision` via `panel get` / `panel projection` (`Update requires a positive current owner revision` /
+`revision conflict`). See [register-and-open.md](references/panel-authoring/recipes/register-and-open.md).
 
 For built-in panel checks, see [platform development](references/platform-development.md#check-built-in-panels).
 

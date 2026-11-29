@@ -34,11 +34,24 @@ You need access to Application Builder and permission to publish the application
 
 For an existing root with `panel.json` and `panel.html` (where `panel.json` omits `name`, `description`, `visibility`
 and keeps them in the registration file), use a registration file that identifies the panel and, if it should open as an
-application entry, declares the application and its panel uses. In an application entry of `registration.json`,
-`mode: "create"` requires `declaration` and `initialOpenEntryIds` alongside `entry` and `panelUses`; `mode: "update"`
-accepts only `entry`, `panelUses`, and optional `framePanelId`, `theme`, `delivery`, and partial `declaration`
-(`names`, `descriptions`, `icon`, `allowStandalone` — no `initialOpenEntryIds` or `groups`). Run the following with
-the authorized credentials, the panel's source directory as `PANEL_DIR`, and the registration file as `MATERIAL`.
+application entry, declares the application and its panel uses. Keep these constraints in mind:
+
+- **One panel per workspace registration**: legacy `panel register` accepts **exactly one panel** per registration
+  material (`Workspace registration requires exactly one panel in the registration material`); split multiple panels
+  into separate registration materials, or use an `application.json` tree (`panels/<id>/`) for multi-panel apps.
+- **Check and register dependencies bottom-up**: when checking a standalone panel that nests another panel
+  (`target.panelId`), register the referenced child panel first (or check an application tree that contains both);
+  otherwise single-panel `panel check` fails with `panel <id> was not found in the material or on the platform`.
+- **Existing owner updates require current `revision`**: when `mode: "update"` updates an existing panel or
+  projection, fetch its current owner `revision` via `panel get <panel-id>` or `panel projection <projection-id>` and
+  include that positive integer in `registration.json` (omitting it causes
+  `Update requires a positive current owner revision`; a stale number causes `revision conflict`).
+- **Application entry fields**: `mode: "create"` requires `declaration` and `initialOpenEntryIds` alongside `entry`
+  and `panelUses`; `mode: "update"` accepts only `entry`, `panelUses`, and optional `framePanelId`, `theme`, `delivery`,
+  and partial `declaration` (`names`, `descriptions`, `icon`, `allowStandalone` — no `initialOpenEntryIds` or `groups`).
+
+Run the following with the authorized credentials, the panel's source directory as `PANEL_DIR`, and the registration
+file as `MATERIAL`.
 
 ```sh
 node "$SKILL/scripts/ontomato.mjs" panel check "$PANEL_DIR" --material "$MATERIAL"
