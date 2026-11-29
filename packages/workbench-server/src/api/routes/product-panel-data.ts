@@ -60,11 +60,13 @@ export function createProductPanelReadRouter(authenticate: RequestHandler) {
   }
 
 
-  const continuousErrorResponse = (error: unknown): Exclude<ProductPanelReadResponse, { status: "ready" }> => (
-    error instanceof Error && "status" in error && error.status === 403
-      ? { status: "forbidden", reason: error.message }
-      : { status: "error", message: error instanceof Error ? error.message : String(error) }
-  );
+  const continuousErrorResponse = (error: unknown): Exclude<ProductPanelReadResponse, { status: "ready" }> => {
+    if (error instanceof Error && "status" in error && error.status === 403) return { status: "forbidden", reason: error.message };
+    const code = error && typeof error === "object" && typeof (error as { code?: unknown }).code === "string"
+      ? (error as { code: string }).code
+      : undefined;
+    return { status: "error", message: error instanceof Error ? error.message : String(error), ...(code ? { code } : {}) };
+  };
 
   async function admitContinuousOwner(plan: Extract<Awaited<ReturnType<typeof prepareRegisteredDataReads>>["plans"][number], { ok: true; kind: "data" }>) {
     const registration = continuousRegistrationFor(plan);
@@ -92,6 +94,12 @@ export function createProductPanelReadRouter(authenticate: RequestHandler) {
       initializeSse(res);
       const closers = new Map<number, () => void>();
       const positions = items.map(item => item.position);
+      const versions = items.map(() => 0);
+      type PendingFrame =
+        | { kind: "append"; items: readonly unknown[]; position: string | number; gap?: boolean }
+        | { kind: "value"; response: ProductPanelReadResponse; position?: string | number }
+        | { kind: "end"; response: ProductPanelReadResponse };
+      const pending = new Map<number, PendingFrame[]>();
       const send = (frame: unknown) => {
         if (!res.writableEnded) res.write(`data: ${JSON.stringify(productPanelLiveReadFrameSchema.parse(frame))}
 
@@ -101,10 +109,18 @@ export function createProductPanelReadRouter(authenticate: RequestHandler) {
       const close = () => {
         if (stopped) return;
         stopped = true;
+        for (const index of closers.keys()) versions[index]! += 1;
         for (const closeSource of closers.values()) closeSource();
         closers.clear();
         clearInterval(heartbeat);
         if (!res.writableEnded) res.end();
+      };
+      const deliverEnd = (index: number, response: ProductPanelReadResponse) => {
+        versions[index]! += 1;
+        const closeSource = closers.get(index);
+        if (closeSource) closeSource();
+        closers.delete(index);
+        send({ kind: "status", index, response });
       };
       const open = async () => {
         const { prepared, admissions } = await admitted();
@@ -130,20 +146,36 @@ export function createProductPanelReadRouter(authenticate: RequestHandler) {
             send({ kind: "status", index, response: { status: "error", message: "Read does not support continuous delivery", code: "PANEL_LIVE_READ_UNSUPPORTED" } });
             return;
           }
+          const version = versions[index]!;
           const sink = {
             append: (batch: readonly unknown[], position: string | number, gap?: boolean) => {
+              if (version !== versions[index]) return;
+              const held = pending.get(index);
+              if (held) {
+                held.push({ kind: "append", items: batch, position, ...(gap ? { gap } : {}) });
+                return;
+              }
               positions[index] = position;
               send({ kind: "append", index, items: batch, position, ...(gap ? { gap } : {}) });
             },
             value: (response: ProductPanelReadResponse, position?: string | number) => {
+              if (version !== versions[index]) return;
+              const held = pending.get(index);
+              if (held) {
+                held.push({ kind: "value", response, ...(position !== undefined ? { position } : {}) });
+                return;
+              }
               if (position !== undefined) positions[index] = position;
               send({ kind: "value", index, response, ...(position !== undefined ? { position } : {}) });
             },
             end: (response: ProductPanelReadResponse) => {
-              const closeSource = closers.get(index);
-              if (closeSource) closeSource();
-              closers.delete(index);
-              send({ kind: "status", index, response });
+              if (version !== versions[index]) return;
+              const held = pending.get(index);
+              if (held) {
+                held.push({ kind: "end", response });
+                return;
+              }
+              deliverEnd(index, response);
             },
           };
           try {
@@ -153,34 +185,75 @@ export function createProductPanelReadRouter(authenticate: RequestHandler) {
           }
         }));
       };
+      let rechecking = false;
       const heartbeat = setInterval(() => {
+        if (rechecking) return;
+        rechecking = true;
         void (async () => {
           if (stopped) return;
-          const { prepared, admissions } = await admitted();
+          const checked = [...closers.keys()];
+          for (const index of checked) pending.set(index, []);
+          let prepared: Awaited<ReturnType<typeof admitted>>["prepared"];
+          let admissions: Awaited<ReturnType<typeof admitted>>["admissions"];
+          try {
+            ({ prepared, admissions } = await admitted());
+          } catch (error) {
+            const response = continuousErrorResponse(error);
+            for (const index of checked) {
+              pending.delete(index);
+              versions[index]! += 1;
+              const closeSource = closers.get(index);
+              if (closeSource) closeSource();
+              closers.delete(index);
+              send({ kind: "status", index, response });
+            }
+            return;
+          }
+          let renewed = false;
           await Promise.all(admissions.map(async (admission, index) => {
-            if (!closers.has(index)) return;
+            const held = pending.get(index);
+            if (!held) return;
             let refusal: Exclude<ProductPanelReadResponse, { status: "ready" }> | undefined;
             if (admission.status !== "ready") refusal = admission;
-            if (!refusal) {
-              const plan = prepared.plans[index];
-              if (plan?.ok && plan.kind === "data") {
-                try {
-                  await admitContinuousOwner(plan);
-                } catch (error) {
-                  refusal = continuousErrorResponse(error);
-                }
+            const plan = prepared.plans[index];
+            if (!refusal && (!plan?.ok || plan.kind !== "data")) {
+              refusal = { status: "error", message: "Continuous read is unavailable", code: "PANEL_LIVE_READ_UNAVAILABLE" };
+            }
+            if (!refusal && plan?.ok && plan.kind === "data") {
+              try {
+                await admitContinuousOwner(plan);
+              } catch (error) {
+                refusal = continuousErrorResponse(error);
               }
             }
-            if (!refusal) return;
-            const closeSource = closers.get(index)!;
-            closeSource();
-            closers.delete(index);
-            send({ kind: "status", index, response: refusal });
+            pending.delete(index);
+            if (refusal) {
+              held.length = 0;
+              versions[index]! += 1;
+              const closeSource = closers.get(index);
+              if (closeSource) closeSource();
+              closers.delete(index);
+              send({ kind: "status", index, response: refusal });
+              return;
+            }
+            for (const frame of held) {
+              if (frame.kind === "append") {
+                positions[index] = frame.position;
+                send({ kind: "append", index, items: frame.items, position: frame.position, ...(frame.gap ? { gap: frame.gap } : {}) });
+              } else if (frame.kind === "value") {
+                if (frame.position !== undefined) positions[index] = frame.position;
+                send({ kind: "value", index, response: frame.response, ...(frame.position !== undefined ? { position: frame.position } : {}) });
+              } else {
+                deliverEnd(index, frame.response);
+              }
+            }
+            if (closers.has(index)) renewed = true;
           }));
-          send({ kind: "heartbeat", at: Date.now() });
+          if (renewed) send({ kind: "heartbeat", at: Date.now() });
         })().catch(error => {
-          send({ kind: "heartbeat", at: Date.now() });
           console.error(error);
+        }).finally(() => {
+          rechecking = false;
         });
       }, 15000);
       heartbeat.unref();
