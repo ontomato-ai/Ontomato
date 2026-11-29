@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useFormFieldSlot } from "../panel/slot-context";
+import { useMember } from "../panel/member";
 import type { PanelObjectRef } from "../panel/state";
 import InlineReferencePicker from "./InlineReferencePicker.vue";
 import ReferenceChoice from "./ReferenceChoice.vue";
@@ -8,11 +9,13 @@ import ReferenceChoice from "./ReferenceChoice.vue";
 /**
  * Chooses a reference from the bound type's records or option catalogue.
  *
- * - **Form field mode**: when placed inside an `ObjectForm` field slot (`#field-<path>`, `#field-<arrayPath>/*<itemPath>`,
- *   or `#field`), automatically connects to the enclosing form field via `useFormFieldSlot()` and renders `ReferenceChoice`
- *   in place so edits are saved, discarded, and drafted with the form.
- * - **Standalone inline mode**: otherwise renders a compact filterable single-select dropdown directly in place, syncing
- *   the chosen `{ className, primaryKey }` (or `null` when cleared) through the `selected` member parameter.
+ * - **Form field mode**: inside an `ObjectForm` field slot (`#field-<path>`, `#field-<arrayPath>/*<itemPath>`,
+ *   or `#field`), a projection declaring `options` connects to the enclosing form field via `useFormFieldSlot()` and
+ *   renders `ReferenceChoice` in place so edits are saved, discarded, and drafted with the form. Only `options` carries
+ *   the owner's own value for that field.
+ * - **Standalone inline mode**: a projection declaring `rows` renders a compact filterable single-select dropdown
+ *   directly in place, even inside a form field slot, syncing the chosen `{ className, primaryKey }` (or `null` when
+ *   cleared) through the `selected` member parameter.
  */
 const props = withDefaults(
   defineProps<{
@@ -57,7 +60,9 @@ const emit = defineEmits<{
 }>();
 
 const fieldSlot = useFormFieldSlot();
-const choosesField = computed(() => fieldSlot !== null);
+const member = useMember();
+const declaresOptions = computed(() => "options" in member.projection.data);
+const choosesField = computed(() => fieldSlot !== null && declaresOptions.value);
 
 defineSlots<{
   /** Custom option row renderer inside the dropdown list (both form-field and standalone modes). */
