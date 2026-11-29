@@ -4,9 +4,6 @@ import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifact
 import ReportPptTurn from "../components/ReportPptTurn.vue";
 import { reportPptMessage } from "../report-ppt";
 
-vi.mock("@ontomato/agent-shell-ui/ppt-artifact-card", () => ({
-  default: { props: ["artifact"], template: '<span :data-artifact="artifact.id" />' },
-}));
 vi.mock("vue-i18n", () => ({ useI18n: () => ({ locale: { value: "zh-CN" } }) }));
 
 it("ignores an earlier PPT with the same path and retries with the original settings", async () => {
@@ -24,11 +21,11 @@ it("ignores an earlier PPT with the same path and retries with the original sett
     props: { message, request, resolve, run, pending: false, queued: false, preparationFailed: false, canRetry: true },
   });
   await flushPromises();
-  expect(wrapper.find("[data-artifact]").exists()).toBe(false);
+  expect(wrapper.find(".ppt-turn-summary.ready").exists()).toBe(false);
   await wrapper.get("button").trigger("click");
   await flushPromises();
   expect(request).toHaveBeenCalledWith(message);
   await wrapper.setProps({ run: { ...run, artifacts: [fresh] } });
   await flushPromises();
-  expect(wrapper.get("[data-artifact]").attributes("data-artifact")).toBe(fresh.id);
+  expect(wrapper.find(".ppt-turn-summary.ready").exists()).toBe(true);
 });

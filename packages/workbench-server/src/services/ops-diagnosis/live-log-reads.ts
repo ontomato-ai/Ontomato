@@ -1,18 +1,22 @@
 import { SERVICE_LOG } from "@ontomato/contracts/platform-object-types";
 import { workbenchManagement } from "@ontomato/contracts/workbench-management";
 import type { LogLevel, ParsedLogRecord } from "@ontomato/contracts/observe";
-import type { ServiceLogSourceRole } from "@ontomato/contracts/panel-projection";
 import { subscribeLiveLogs } from "../../platform/diagnosis/observe/live-logs";
 import { assertManagement } from "../../identity/management";
 import { workbenchProduct } from "../../product/installed";
+import { HttpError } from "../../utils/errors";
 import type { RegisteredContinuousReadSink, RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
-import { continuousErrorResponse, localReadRegistration } from "../product-panels/registered-data-read";
+import { localReadRegistration } from "../product-panels/registered-data-read";
+
+function requireWorkbenchSource(params: Record<string, unknown>) {
+  if (params.source !== "workbench")
+    throw new HttpError(422, "The workbench service log read requires the workbench source", "PANEL_READ_INPUT_INVALID");
+}
 
 function filterFromParams(params: Record<string, unknown>) {
   return {
     ...(params.level !== undefined ? { level: [params.level as LogLevel] } : {}),
     ...(params.keyword !== undefined ? { keyword: String(params.keyword) } : {}),
-    ...(params.position !== undefined ? { sinceSeq: Number(params.position) } : {}),
   };
 }
 
@@ -21,33 +25,33 @@ async function openLiveLogRead(
   position: string | number | undefined,
   sink: RegisteredContinuousReadSink,
 ) {
-  const role = context.params.source as ServiceLogSourceRole;
-  const source = role === "workbench" ? workbenchProduct().logSource : role;
+  requireWorkbenchSource(context.params);
+  const source = workbenchProduct().logSource;
   const filter = filterFromParams(context.params);
-  const resumePosition = position ?? filter.sinceSeq;
   return subscribeLiveLogs(
     `panel-${context.owner.userId ?? "reader"}-${Date.now()}`,
-    { ...filter, source: [source], ...(resumePosition !== undefined ? { sinceSeq: Number(resumePosition) } : {}) },
+    { ...filter, source: [source], ...(position !== undefined ? { sinceSeq: Number(position) } : {}) },
     (seq, record: ParsedLogRecord) => {
       // The source only reports a retention gap when resuming from a position.
       const gap = seq === -1;
-      sink.append([record], gap ? resumePosition! : seq, gap);
+      sink.append([record], gap ? position! : seq, gap);
     },
-    error => sink.end(continuousErrorResponse(error)),
-    { token: context.credentials.token },
   );
 }
 
 export const liveLogDataReadRegistrations: RegisteredDataReadRegistration[] = [
   {
-    ...localReadRegistration(SERVICE_LOG, "lines", {
+    ...localReadRegistration(SERVICE_LOG, "workbenchLines", {
       read: () => {
         throw new Error("Service log lines are delivered only as an append read");
       },
     }),
     continuous: {
       delivery: "append",
-      admit: context => assertManagement(workbenchManagement.opsLogsRead, context.owner, context.credentials),
+      admit: context => {
+        requireWorkbenchSource(context.params);
+        return assertManagement(workbenchManagement.opsLogsRead, context.owner, context.credentials);
+      },
       open: openLiveLogRead,
     },
   },

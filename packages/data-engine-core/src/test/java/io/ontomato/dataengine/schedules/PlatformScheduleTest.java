@@ -118,7 +118,7 @@ class PlatformScheduleTest extends PostgresTestDatabase {
     tasks = new PlatformTasks(store, identities, identity, credentials, applications, capabilities, definitions, transactions);
     ReflectionTestUtils.setField(tasks, "configuredZone", "Asia/Shanghai");
     scheduler = new PlatformScheduler(store, transactions, applications, capabilities, credentials, identity, mock(TaskMail.class));
-    http = MockMvcBuilders.standaloneSetup(new PlatformTaskController(tasks)).build();
+    http = MockMvcBuilders.standaloneSetup(new PlatformTaskController(tasks, mock(io.ontomato.dataengine.service.LangService.class))).build();
   }
 
   @AfterEach void stop() { scheduler.stop(); }
@@ -438,7 +438,7 @@ class PlatformScheduleTest extends PostgresTestDatabase {
     var input = actionInput().put("executorId", "bob");
     input.set("content", object("parameters", object("org_id", null, "up", null, "tags", array(), "amounts", array(), "dates", array()),
         "runStartParameters", List.of("cutoff")));
-    var mvc = MockMvcBuilders.standaloneSetup(new PlatformTaskController(service)).build();
+    var mvc = MockMvcBuilders.standaloneSetup(new PlatformTaskController(service, mock(io.ontomato.dataengine.service.LangService.class))).build();
     mvc.perform(post("/platform/triggers").header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
         .content(input.toString())).andExpect(status().isCreated())
         .andExpect(jsonPath("$.creatorId").value("alice")).andExpect(jsonPath("$.executorId").value("bob"));

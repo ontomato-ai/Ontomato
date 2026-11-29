@@ -1,19 +1,17 @@
 import { z } from "zod";
-import { panelAddress } from "@ontomato/contracts/panel-host";
 import { runtimeJsonObjectSchema, type RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import type { FormFieldError } from "@ontomato/contracts/form-fields";
 import {
   panelFieldToneSchema,
   panelFormDescriptionSchema,
   panelReadParameterSchemas,
+  panelRecordSchema,
   type recordFiltersSchema,
   type recordSortSchema,
   type PanelFieldTone,
   type PanelFormDescription,
   type PanelFormField,
   type PanelFormValues,
-  type PanelRecord,
-  type PanelRecordQuery,
   type PanelRelationNeighbors,
 } from "@ontomato/contracts/panel-projection";
 import type { PlatformOntologyNode } from "@ontomato/contracts/platform-ontology";
@@ -45,12 +43,6 @@ const classAttributesSchema = z.array(z.object({
   enum: z.array(z.string()).optional(),
 }));
 type ClassAttribute = z.infer<typeof classAttributesSchema>[number];
-
-/** POST /data/getWholeClassDataByPage: the class's rows with the real total, or the owner's refusal. */
-const classPageSchema = z.union([
-  z.object({ success: z.literal(true), data: z.array(z.record(z.unknown())), total_count: z.number(), readable_fields: z.array(z.string()) }),
-  z.object({ success: z.literal(false), code: z.literal("NO_VISIBLE_FIELDS"), message: z.string() }),
-]);
 
 /** POST /data/queryInfoByNode: the object's attribute values, or the owner's reason. */
 const objectRecordSchema = z.union([
@@ -91,59 +83,6 @@ function displayText(value: unknown): string {
 /** The class's primary-key attribute name; every stored class carries exactly one. */
 function primaryKeyName(attributes: readonly ClassAttribute[]): string {
   return attributes.find(attribute => attribute.primaryKey)!.name;
-}
-
-/** The label joins the enabled business-key values in attribute order, falling back to the primary key. */
-function recordLabel(attributes: readonly ClassAttribute[], primaryKey: string, row: Record<string, unknown>): string {
-  const values = attributes.filter(attribute => attribute.enable && attribute.businessKey)
-    .map(attribute => displayText(row[attribute.name]));
-  return values.some(value => value !== "") ? values.join(" / ") : primaryKey;
-}
-
-/**
- * The declared option an attribute value matches, if the attribute declares option values. The owner decides which
- * option a value is, by the attribute's own type: text compares strings and a number compares numbers, never their text
- * forms — `1.50` and `1.5` are the same number but not the same text.
- */
-function attributeOption(attribute: ClassAttribute | undefined, raw: unknown) {
-  if (!attribute?.options || attribute.options.length === 0 || raw == null) return undefined;
-  const type = normalizedAttributeType(attribute.type);
-  if (INTEGER_TYPES.has(type) || NUMBER_TYPES.has(type)) {
-    const number = typeof raw === "number"
-      ? raw
-      : (typeof raw === "string" && raw.trim() !== "" ? Number(raw) : Number.NaN);
-    if (!Number.isFinite(number)) return undefined;
-    return attribute.options.find(option => typeof option.value === "number" && option.value === number);
-  }
-  if (typeof raw !== "string") return undefined;
-  return attribute.options.find(option => option.value === raw);
-}
-
-/** Map one owner row to the panel record shape; only the columns the row carries become fields. */
-function panelRecord(className: string, attributes: readonly ClassAttribute[], row: Record<string, unknown>): PanelRecord {
-  const primaryKey = displayText(row[primaryKeyName(attributes)]);
-  const fields: Record<string, string> = {};
-  const fieldLabels: Record<string, string> = {};
-  const tones: Record<string, PanelFieldTone> = {};
-  const valueLabels: Record<string, string> = {};
-  for (const [name, value] of Object.entries(row)) {
-    const attribute = attributes.find(item => item.name === name);
-    fields[name] = displayText(value);
-    fieldLabels[name] = attribute?.showName ?? name;
-    const option = attributeOption(attribute, value);
-    if (option?.tone) tones[name] = option.tone;
-    // The value stays as stored; its declared display name rides beside it.
-    if (option) valueLabels[name] = option.label;
-  }
-  return {
-    className,
-    primaryKey,
-    label: recordLabel(attributes, primaryKey, row),
-    fields,
-    fieldLabels,
-    ...(Object.keys(tones).length > 0 ? { tones } : {}),
-    ...(Object.keys(valueLabels).length > 0 ? { valueLabels } : {}),
-  };
 }
 
 /** The owner's reason for an unreadable object, by its code: a permission refusal answers forbidden, a missing object keeps its reason. */
@@ -434,7 +373,7 @@ function buildCustomerFormDescription(
 type NeighborDirection = { direction: "outgoing" | "incoming"; targetClass: string };
 
 type NeighborQueryResult =
-  | { ok: true; rows: Record<string, unknown>[] }
+  | { ok: true; rows: { primaryKey: string; label: string }[] }
   | { ok: false; status: "refused" | "failed"; reason: string };
 
 /** One relation's executed plan for the assembly. */
@@ -450,7 +389,6 @@ function assembleCustomerNeighbors(
   limit: number,
   offset: number,
   read: NeighborRelationRead,
-  attributesOf: (className: string) => readonly ClassAttribute[],
   typeLabels: ReadonlyMap<string, string>,
 ): PanelRelationNeighbors {
   const severity = { ok: 0, refused: 1, failed: 2 } as const;
@@ -479,10 +417,7 @@ function assembleCustomerNeighbors(
     truncated = truncated || result.rows.length > skip + take;
     const page = result.rows.slice(skip, skip + take);
     skip = Math.max(0, skip - result.rows.length);
-    const attributes = attributesOf(targetClass);
-    const targetPrimaryKey = primaryKeyName(attributes);
-    for (const row of page) {
-      const neighborPrimaryKey = displayText(row[targetPrimaryKey]);
+    for (const { primaryKey: neighborPrimaryKey, label } of page) {
       const neighbor = { className: targetClass, primaryKey: neighborPrimaryKey };
       edges.push({
         id: `${read.relationKind}:${direction}:${anchor.primaryKey}:${neighborPrimaryKey}`,
@@ -498,7 +433,7 @@ function assembleCustomerNeighbors(
         const typeLabel = typeLabels.get(targetClass);
         neighbors.set(neighborKey, {
           ...neighbor,
-          label: recordLabel(attributes, neighborPrimaryKey, row),
+          label,
           ...(typeLabel && { typeLabel }),
           layer: "fact",
         });
@@ -534,21 +469,6 @@ export function customerQueryParams(params: Record<string, unknown>): CustomerOn
   };
 }
 
-function objectDetailPath(className: string, primaryKey: string) {
-  return panelAddress("/browser/views", { selected: { className, primaryKey } });
-}
-
-export function withInstanceDetailPaths(className: string, page: PanelRecordQuery): PanelRecordQuery {
-  return {
-    ...page,
-    rows: page.rows.map(row => ({ ...row, outputs: { detailPath: objectDetailPath(className, row.primaryKey) } })),
-  };
-}
-
-export function withInstanceDetail(record: PanelRecord, className: string, primaryKey: string, typeLabel: string): PanelRecord {
-  return { ...record, outputs: { typeLabel, detailPath: objectDetailPath(className, primaryKey) } };
-}
-
 export function customerClassPageRequest(typeId: string, { search, page, size, filters, sort }: CustomerOntologyQueryParams) {
   return {
     classname: typeId,
@@ -560,34 +480,15 @@ export function customerClassPageRequest(typeId: string, { search, page, size, f
   };
 }
 
-function customerClassPage(typeId: string, attributes: readonly ClassAttribute[], payload: unknown): PanelRecordQuery {
-  const answer = classPageSchema.parse(payload);
-  if (!answer.success) throw new HttpError(422, answer.message, answer.code);
-  if (answer.data.length && !answer.readable_fields.includes(primaryKeyName(attributes)))
-    throw new HttpError(422, "The object's primary key is unreadable", "NO_READABLE_OBJECT_KEY");
-  const readable = new Set(answer.readable_fields);
-  const fieldLabels = Object.fromEntries(attributes
-    .filter(attribute => attribute.enable && readable.has(attribute.name) && !ARRAY_TYPES.has(attribute.type.toLowerCase()))
-    .map(attribute => [attribute.name, attribute.showName]));
-  const rows = answer.data.map(row => ({ ...panelRecord(typeId, attributes, row), fieldLabels }));
-  return { rows, fieldLabels, total: answer.total_count };
-}
-
 export function customerObjectRecordCall(className: string, primaryKey: string) {
   return { type: "customer:ObjectType", name: "record", parameters: { className, primaryKey } };
 }
 
-function decodeCustomerObjectRow(primaryKey: string, attributes: readonly ClassAttribute[], payload: unknown) {
+function customerFormRow(primaryKey: string, attributes: readonly ClassAttribute[], payload: unknown) {
   const answer = objectRecordSchema.parse(payload);
-  if (!answer.success) return { ok: false as const, error: objectFailure(answer.code, answer.message) };
+  if (!answer.success) throw objectFailure(answer.code, answer.message);
   // Java omits a primary-key column named "id"; the requested value is authoritative.
-  return { ok: true as const, row: { ...answer.data.data, [primaryKeyName(attributes)]: primaryKey } };
-}
-
-function customerObjectRow(primaryKey: string, attributes: readonly ClassAttribute[], payload: unknown) {
-  const result = decodeCustomerObjectRow(primaryKey, attributes, payload);
-  if (!result.ok) throw result.error;
-  return result.row;
+  return { ...answer.data.data, [primaryKeyName(attributes)]: primaryKey };
 }
 
 const customerReadFacts = z.object({ attributes: classAttributesSchema, answer: z.unknown() });
@@ -595,15 +496,14 @@ const customerCreateFormFacts = customerReadFacts.pick({ attributes: true });
 
 const directionFacts = z.object({ direction: z.enum(["outgoing", "incoming"]), targetClass: z.string() })
   .and(z.discriminatedUnion("status", [
-    z.object({ status: z.literal("ok"), rows: z.array(z.record(z.unknown())) }),
+    z.object({ status: z.literal("ok"), rows: z.array(z.object({ primaryKey: z.string(), label: z.string() })) }),
     z.object({ status: z.literal("refused"), reason: z.string() }),
     z.object({ status: z.literal("failed") }),
   ]));
 const customerNeighborFacts = z.object({
-  anchor: customerReadFacts,
+  anchorLabel: z.string(),
   label: z.string().nullish(),
   typeLabels: z.record(z.string()),
-  targetAttributes: z.record(classAttributesSchema),
   directions: z.array(directionFacts),
 });
 
@@ -618,8 +518,7 @@ export function prepareCustomerNeighborsRead(relationshipId: string, params: Rec
   return {
     call: { type: "customer:Relationship", name: "neighbors", parameters: runtimeJsonObjectSchema.parse({ relationshipId, node, limit, offset }) },
     present(payload: unknown) {
-      const { anchor, directions, label, targetAttributes, typeLabels } = customerNeighborFacts.parse(payload);
-      const record = presentCustomerObjectRecord(node.className, node.primaryKey, anchor);
+      const { anchorLabel, directions, label, typeLabels } = customerNeighborFacts.parse(payload);
       const reads = directions.map(({ direction, targetClass, ...fact }): NeighborRelationRead["directions"][number] => ({
         direction, targetClass,
         result: fact.status === "ok" ? { ok: true, rows: fact.rows }
@@ -627,10 +526,9 @@ export function prepareCustomerNeighborsRead(relationshipId: string, params: Rec
             : tForLocale(locale, "panels.objectDetail.relationReadFailed") },
       }));
       return assembleCustomerNeighbors(
-        { ...node, label: record.label }, limit, offset,
+        { ...node, label: anchorLabel }, limit, offset,
         { relationKind: relationshipId, label: label ?? undefined, directions: reads,
           unknownReason: label == null ? "Relationship does not exist or does not touch this class" : undefined },
-        className => className === node.className ? anchor.attributes : targetAttributes[className],
         new Map(Object.entries(typeLabels)),
       );
     },
@@ -649,27 +547,10 @@ function customerCreateForm(typeId: string, attributes: readonly ClassAttribute[
   return buildCustomerFormDescription(typeId, attributes, "create", undefined, params);
 }
 
-export function presentCustomerClassPage(typeId: string, payload: unknown): PanelRecordQuery {
-  const { attributes, answer } = customerReadFacts.parse(payload);
-  return customerClassPage(typeId, attributes, answer);
-}
-
-function customerObjectRecordResult(typeId: string, primaryKey: string, payload: unknown) {
-  const { attributes, answer } = customerReadFacts.parse(payload);
-  const result = decodeCustomerObjectRow(primaryKey, attributes, answer);
-  return result.ok ? { ok: true as const, record: panelRecord(typeId, attributes, result.row) } : result;
-}
-
-export function presentCustomerObjectRecord(typeId: string, primaryKey: string, payload: unknown): PanelRecord {
-  const result = customerObjectRecordResult(typeId, primaryKey, payload);
-  if (!result.ok) throw result.error;
-  return result.record;
-}
-
 export function presentCustomerEditForm(typeId: string, primaryKey: string, payload: unknown, params: CustomerOntologyFormParams) {
   const { attributes, answer } = customerReadFacts.parse(payload);
   requireEditFormPrimaryKey(typeId, attributes);
-  return buildCustomerFormDescription(typeId, attributes, "edit", customerObjectRow(primaryKey, attributes, answer), params);
+  return buildCustomerFormDescription(typeId, attributes, "edit", customerFormRow(primaryKey, attributes, answer), params);
 }
 
 export function presentCustomerCreateForm(typeId: string, payload: unknown, params: CustomerOntologyFormParams) {
@@ -677,12 +558,12 @@ export function presentCustomerCreateForm(typeId: string, payload: unknown, para
 }
 
 /** Decode the same owner result for operation titles and favorites read in a batch. */
-export function customerRecordFact(className: string, primaryKey: string, fact: JavaPanelReadResult) {
-  if (fact.status === "ready") return customerObjectRecordResult(className, primaryKey, fact.payload);
+export function customerRecordFact(fact: JavaPanelReadResult) {
+  if (fact.status === "ready") return { ok: true as const, record: panelRecordSchema.parse(fact.payload) };
   let error: HttpError;
   if (fact.status === "empty") error = new HttpError(404, "Object not found", "OBJECT_NOT_FOUND");
   else if (fact.status === "forbidden") error = new HttpError(403, fact.error, fact.code ?? undefined);
-  else error = new HttpError(fact.code === "OBJECT_TYPE_NOT_FOUND" ? 404 : 502, fact.error, fact.code ?? undefined);
+  else error = new HttpError(fact.code === "OBJECT_TYPE_NOT_FOUND" || fact.code === "OBJECT_NOT_FOUND" ? 404 : 502, fact.error, fact.code ?? undefined);
   return { ok: false as const, error };
 }
 
@@ -690,5 +571,5 @@ export async function readCustomerRecord(owner: ProductOwner, credentials: Assis
   const { results } = await readViaJava(owner, [{
     source: { kind: "direct" }, call: customerObjectRecordCall(className, primaryKey),
   }], credentials);
-  return customerRecordFact(className, primaryKey, results[0]!);
+  return customerRecordFact(results[0]!);
 }

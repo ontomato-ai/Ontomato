@@ -4,6 +4,7 @@ import static io.ontomato.dataengine.schedules.ScheduleJson.*;
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions.access;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.ontomato.dataengine.bean.trigger.Trigger;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.service.IdentityService;
@@ -27,6 +28,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -143,14 +145,20 @@ public class PlatformTasks {
 
   private List<JsonNode> views(List<Trigger> tasks, String domainId, String member) {
     var names = capabilities.names(domainId, tasks);
-    var runs = store.runViews(tasks.stream().map(Trigger::id).toList(), member).stream()
+    var runs = runViews(tasks, member);
+    return orderedTasks(tasks, runs).map(task -> view(task, runs.get(task.id()), names, member)).toList();
+  }
+
+  private Map<String, TaskStore.RunViews> runViews(List<Trigger> tasks, String member) {
+    return store.runViews(tasks.stream().map(Trigger::id).toList(), member).stream()
         .collect(Collectors.toMap(TaskStore.RunViews::id, Function.identity()));
-    return tasks.stream().filter(task -> runs.containsKey(task.id()))
-        .sorted(listOrder(id -> {
-          var lastRun = runs.get(id).lastRun();
-          return lastRun == null ? null : lastRun.status();
-        }))
-        .map(task -> view(task, runs.get(task.id()), names, member)).toList();
+  }
+
+  private static Stream<Trigger> orderedTasks(List<Trigger> tasks, Map<String, TaskStore.RunViews> runs) {
+    return tasks.stream().filter(task -> runs.containsKey(task.id())).sorted(listOrder(id -> {
+      var lastRun = runs.get(id).lastRun();
+      return lastRun == null ? null : lastRun.status();
+    }));
   }
 
   private JsonNode view(Trigger task, User user) {
@@ -195,6 +203,81 @@ public class PlatformTasks {
     var result = object("tasks", views(tasks, domain, member), "timeZone", zone());
     if (includeCredentialStatus) result.put("credentialStatus", credentialStatus(domain, member));
     return result;
+  }
+
+  record PanelRow(JsonNode task, TaskAttention attention) {}
+  record TargetKindLabel(String key, String label) {}
+
+  private record TaskAttention(boolean isRunning, boolean needsIntervention, String attentionGroup) {
+    static TaskAttention of(Trigger task, TaskStore.RunViews runs) {
+      var lastRun = runs.lastRun();
+      var status = lastRun == null ? null : lastRun.status();
+      boolean running = runs.active() != null || "running".equals(status);
+      boolean intervention = task.pause() != null || (!running && "failed".equals(status));
+      var group = intervention ? "issues" : running ? "running" : "completed".equals(status) ? "results" : "idle";
+      return new TaskAttention(running, intervention, group);
+    }
+  }
+
+  List<PanelRow> panelRows(SubjectContext subject, String scope, String status, String workspace,
+      String selectedTask, String agentId) {
+    var tasks = readable(subject, null, null, status).stream()
+        .filter(task -> matchesScope(task.definition(), scope))
+        .filter(task -> matchesWorkspace(task, workspace, selectedTask, agentId)).toList();
+    return panelRows(subject, tasks);
+  }
+
+  private static boolean matchesScope(TaskDefinition task, String scope) {
+    return scope == null || scope.isEmpty() || scope.equals(task.targetKind()) || scope.equals(task.appId());
+  }
+
+  private static boolean matchesWorkspace(Trigger task, String workspace, String selectedTask, String agentId) {
+    if (!"agent".equals(workspace)) return true;
+    if (selectedTask != null) return selectedTask.equals(task.id());
+    return agentId == null || agentId.isEmpty() || (task.definition().application()
+        && "agents".equals(task.definition().appId()) && agentId.equals(task.definition().content().path("agentId").textValue()));
+  }
+
+  private List<PanelRow> panelRows(SubjectContext subject, List<Trigger> tasks) {
+    var actor = subject.identity();
+    var names = capabilities.names(actor.domainId(), tasks);
+    var runs = runViews(tasks, actor.userId());
+    return orderedTasks(tasks, runs).map(task -> {
+      var run = runs.get(task.id());
+      return new PanelRow(view(task, run, names, actor.userId()), TaskAttention.of(task, run));
+    }).toList();
+  }
+
+  PanelRow panelRecord(SubjectContext subject, String id) {
+    var task = accessible(id, subject, Verb.VIEW, false);
+    return panelRows(subject, List.of(task)).stream().findFirst().orElseThrow(PlatformTasks::missing);
+  }
+
+  JsonNode panelCounts(SubjectContext subject, String by, Function<String, String> label) {
+    var tasks = readable(subject, null, null, null);
+    var runs = runViews(tasks, subject.identity().userId());
+    var result = array();
+    if ("attention".equals(by)) {
+      var groups = tasks.stream().filter(task -> runs.containsKey(task.id())).map(task -> TaskAttention.of(task, runs.get(task.id())).attentionGroup())
+          .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
+      for (var key : List.of("issues", "results", "running"))
+        result.add(object("key", key, "label", label.apply("platformSchedules.attention." + key),
+            "count", groups.getOrDefault(key, 0L)));
+      return result;
+    }
+    var groups = tasks.stream().filter(task -> runs.containsKey(task.id())).map(task -> task.definition().targetKind())
+        .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
+    result.add(object("key", "", "label", label.apply("platformSchedules.panelFields.allApplications"),
+        "count", runs.size()));
+    for (var kind : targetKindLabels(label))
+      result.add(object("key", kind.key(), "label", kind.label(), "count", groups.getOrDefault(kind.key(), 0L)));
+    return result;
+  }
+
+  static List<TargetKindLabel> targetKindLabels(Function<String, String> label) {
+    return List.of(new TargetKindLabel("application", label.apply("platformSchedules.targetKind.application")),
+        new TargetKindLabel("action", label.apply("Trigger.effect.action")),
+        new TargetKindLabel("workflow", label.apply("platformSchedules.targetKind.workflow")));
   }
 
   JsonNode panelStatus(SubjectContext subject, String label) {
@@ -242,13 +325,13 @@ public class PlatformTasks {
 
   JsonNode targets(SubjectContext subject) { return capabilities.targets(subject); }
 
-  JsonNode panelForm(SubjectContext subject, String id) {
+  ObjectNode panelForm(SubjectContext subject, String id) {
     var task = accessible(id, subject, Verb.VIEW, false);
     return object("task", view(task, subject.identity().userId()),
         "edit", definitions.decide(subject, access(task, Verb.EDIT)));
   }
 
-  JsonNode panelCreateForm() { return object("timeZone", zone()); }
+  ObjectNode panelCreateForm() { return object("timeZone", zone()); }
 
   public JsonNode form(String appId, JsonNode input, String locale) {
     keys(input, "values", "changedField", "taskId", "timeZone");

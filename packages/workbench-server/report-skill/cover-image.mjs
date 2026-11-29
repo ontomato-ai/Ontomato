@@ -1,15 +1,7 @@
-import { z } from "zod";
-
 export const reportCoverMaxBytes = 5 * 1024 * 1024;
-export const reportCoverMaxPixels = 25_000_000;
-export const reportCoverDirectory = "report-covers";
-export const reportCoverPathSchema = z.string().regex(/^report-covers\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(?:png|jpg)$/);
-export const reportCoverUploadSchema = z.object({
-  image: z.string().min(4).max(Math.ceil(reportCoverMaxBytes / 3) * 4)
-    .regex(/^[A-Za-z0-9+/]+={0,2}$/),
-}).strict();
+const reportCoverMaxPixels = 25_000_000;
 
-export function reportCoverImage(bytes: Uint8Array): { extension: "png" | "jpg"; width: number; height: number } | undefined {
+export function reportCoverImage(bytes) {
   if (bytes.length > reportCoverMaxBytes) return;
   if (bytes.length >= 45 && [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value)
     && [0, 0, 0, 13, 73, 72, 68, 82].every((value, index) => bytes[index + 8] === value)

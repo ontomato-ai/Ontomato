@@ -12,6 +12,9 @@ via application entry `inputs`.
   `"sharing"` in the panel script.
 - `catalogPath` (`string`, `external: true`, `deepLink: false`): wired by the hosting application entry
   (`/ontology/agents` or `/agents/settings`) for the Back button and post-delete navigation.
+- `chatPath` (`string`, `external: true`, `deepLink: false`, default `"/agents/chat"`): optional chat entry path
+  configurable by any hosting application via entry `inputs`. Clicking `Chat with this agent` navigates via
+  `panelAddress` to `<chatPath>?agentId=<id>`, expecting the target entry to accept `agentId`.
 - `grantDialog`, `grantPolicy`, `grantPolicyId`, `grantVerb` (`deepLink: false`): state for the add-to-policy dialog
   (`grantVerb` is one of `"use"`, `"view"`, or `"edit"`; `grantPolicyId` mirrors the chosen object policy).
 - `classChecked` (`platform:ObjectType[]`, `deepLink: false`): transient checked rows of the by-name data-scope list;
@@ -29,7 +32,8 @@ without becoming a separate screen. At containers up to 720px the navigation bec
 the form is not remounted and unsaved edits stay in the same draft. After `/engine` is edited, the model picker is
 remounted for the current engine so its choices are read again rather than left stale.
 
-The page header has Back, the object title, `Chat with this agent`, and an overflow menu for delete. It has no Save
+The page header has Back, the object title, `Chat with this agent` (opening `<chatPath>?agentId=<id>`), and an
+overflow menu for delete. It has no Save
 button. Save and Discard live in the sticky save bar at the top of the right screen whenever the `form` draft is dirty;
 the bar is still backed by `usePanelFormDraft("form")`, so platform leave confirmation and stashed-draft behavior stay
 with the SDK form registry.

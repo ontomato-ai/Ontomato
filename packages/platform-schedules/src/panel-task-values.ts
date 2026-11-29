@@ -7,7 +7,6 @@ import { frequencyDraft, frequencyOf } from "./frequency";
 
 export const memberIdsSchema = z.array(z.string().min(1));
 const targetKindSchema = platformTaskListQuerySchema.shape.targetKind.unwrap();
-export const targetKinds = targetKindSchema.options;
 
 const settingsSchema = z.object({
   title: z.string(),
@@ -46,6 +45,13 @@ function groupPanelValues(values: Readonly<PanelFormValues>) {
 
 export function parseScheduledTaskPanelDraft(values: Readonly<PanelFormValues>) {
   return panelValuesSchema.safeParse(groupPanelValues(values));
+}
+
+export function scheduledTaskDraftFrequency(values: Readonly<PanelFormValues> | undefined) {
+  const task = values?.task;
+  if (task === null || typeof task !== "object" || Array.isArray(task)) return;
+  const parsed = platformTaskFrequencySchema.safeParse(task.frequency);
+  if (parsed.success) return parsed.data;
 }
 
 export function scheduledTaskPanelSettings(task: PlatformTask | undefined, timeZone: string): PanelSettings {

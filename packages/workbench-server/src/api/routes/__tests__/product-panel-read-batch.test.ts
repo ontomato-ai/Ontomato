@@ -115,10 +115,7 @@ beforeEach(() => {
             use: { id: useId, names: { en: String(useId) }, pageKey: "list", panelId: root, path: "/ontology/list" },
           } }) }) };
       }
-      const modelFacts = { fieldLabels: {}, views: [{
-        className: "sample", showName: "Sample", classDesc: "", attributeCount: 1,
-        businessKeyCount: 0, relationshipCount: 0, primaryKey: { status: "ok", count: 1, name: "id", showName: "ID" },
-      }] };
+      const modelRecords = [record];
       return { text: JSON.stringify({ viewer, results: body.reads.map((read: {
         call?: { type: string }; uses?: { target: { id: string } }[];
       }) => {
@@ -126,7 +123,7 @@ beforeEach(() => {
         if (!read.call) return { status: "ready" };
         if (read.call.type === ATTRIBUTE) return { status: "ready", payload: { views: [], fieldLabels: {}, classLabels: {} } };
         if (read.call.type === RELATIONSHIP) return { status: "error", error: "Could not read relationships" };
-        return { status: "ready", payload: modelFacts };
+        return { status: "ready", payload: modelRecords };
       }) }) };
     }
     throw new Error(`Unexpected backend POST: ${url}`);
@@ -266,12 +263,9 @@ function stubFormalOwner() {
     }
     expect(body.kind).toBe("read");
     expect(body.viewer).toEqual(viewer);
-    const modelFacts = { fieldLabels: {}, views: [{
-      className: "sample", showName: "Sample", classDesc: "", attributeCount: 1,
-      businessKeyCount: 0, relationshipCount: 0, primaryKey: { status: "ok", count: 1, name: "id", showName: "ID" },
-    }] };
+    const modelRecords = [record];
     const results = body.reads.map(({ call }: { call?: { type: string } }) => ({
-      status: "ready", ...(call && { payload: call.type === EXTERNAL_MCP_SERVICE ? workbenchManagement.mcpServicesRead.id : modelFacts }),
+      status: "ready", ...(call && { payload: call.type === EXTERNAL_MCP_SERVICE ? workbenchManagement.mcpServicesRead.id : modelRecords }),
     }));
     return { text: JSON.stringify({ viewer, results }) };
   });
@@ -510,11 +504,10 @@ it.each(["metric", "card result", "card form", "card metric source", "customer r
     if (ownerRefused) return { text: JSON.stringify({ viewer: body.viewer, results: [
       { status: "forbidden", error: "Execution exceeds the caller class scope" },
     ] }) };
-    const anchor = { attributes: [{ ...key, className: "org" }], answer: { success: true, data: { data: {} } } };
-    const payload = isModel ? modelForm : isAttributeList ? attributeFacts : isRecord ? anchor : isRelationship ? {
-      anchor,
-      label: "Staff", typeLabels: {}, targetAttributes: { person: [{ ...key, className: "person" }] },
-      directions: [{ targetClass: "person", direction: "incoming", status: "ok", rows: [{ id: "p1" }] }],
+    const record = { ...node, label: "o1", fields: { id: "o1" }, fieldLabels: { id: key.showName } };
+    const payload = isModel ? modelForm : isAttributeList ? attributeFacts : isRecord ? record : isRelationship ? {
+      anchorLabel: "o1", label: "Staff", typeLabels: {},
+      directions: [{ targetClass: "person", direction: "incoming", status: "ok", rows: [{ primaryKey: "p1", label: "p1" }] }],
     } : name === "describe" ? { status: "available", metric: {
       id: metricId, revision: "rev", status: "PUBLISHED", name: "Metric", parameterDefs: [], outputColumns: columns,
     } } : name === "parameterForm" ? { revision: "rev", fields: [], values: {}, readOnly: [] } : output;

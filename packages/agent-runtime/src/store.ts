@@ -600,6 +600,36 @@ export class RuntimeStore {
       message: row.message,
     }));
   }
+  /** Settled messages of several runs in one statement, returned in the caller's run order. */
+  async runMessages(scope: Scope, ids: string[]): Promise<{ runId: string; messages: MessageRow[] }[]> {
+    if (!ids.length) return [];
+    const requested = ids.map(id => id.toLowerCase());
+    const unique = [...new Set(requested)];
+    const { rows } = await this.pool.query(
+      `SELECT r.id AS run_id,m.id AS message_id,m.seq,m.context_seq,m.message
+       FROM ${this.table("runs")} r
+       LEFT JOIN ${this.table("messages")} m
+         ON m.host_id=r.host_id AND m.domain_id=r.domain_id AND m.session_id=r.session_id AND m.run_id=r.id
+       WHERE r.host_id=$1 AND r.domain_id=$2 AND r.id=ANY($3::uuid[])
+       ORDER BY r.id,m.seq`,
+      [...values(scope), unique],
+    );
+    const byId = new Map(unique.map(id => [id, { runId: id, messages: [] as MessageRow[] }]));
+    const found = new Set<string>();
+    for (const row of rows) {
+      found.add(row.run_id);
+      if (row.message_id === null) continue;
+      byId.get(row.run_id)!.messages.push({
+        id: row.message_id,
+        runId: row.run_id,
+        messageSeq: Number(row.seq),
+        contextSeq: row.context_seq === null ? null : Number(row.context_seq),
+        message: row.message,
+      });
+    }
+    if (found.size !== unique.length) missing();
+    return requested.map(id => byId.get(id)!);
+  }
   async consumedInputs(scope: Scope, sessionId: string, runId: string): Promise<MessageRow[]> {
     const {rows}=await this.pool.query(`SELECT id,run_id,seq,context_seq,message FROM ${this.table("messages")} WHERE host_id=$1 AND domain_id=$2 AND session_id=$3 AND run_id=$4 AND context_seq IS NOT NULL AND message->>'role' IN ('user','notification') ORDER BY context_seq`,[...values(scope),sessionId,runId]);
     return rows.map(row=>({id:row.id,runId:row.run_id,messageSeq:Number(row.seq),contextSeq:Number(row.context_seq),message:row.message}));

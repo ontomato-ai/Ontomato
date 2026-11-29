@@ -56,7 +56,7 @@ class OntologyModelPanelReadsTest {
     private final AuthorizationService authorization = mock(AuthorizationService.class);
     private final LangService messages = mock(LangService.class);
     private final OntologyModelService model = mock(OntologyModelService.class);
-    private final OntologyModelPanelReads panel = new OntologyModelPanelReads(model, authorization);
+    private final OntologyModelPanelReads panel = new OntologyModelPanelReads(model, authorization, messages);
     private final SubjectContext subject = new SubjectContext(new VerifiedIdentity("d1", "u1", CredentialLimit.UNRESTRICTED),
             null, Map.of(), Set.of(), Set.of());
 
@@ -77,7 +77,7 @@ class OntologyModelPanelReadsTest {
         var fields = new FieldLabels(Map.of(), Map.of(),
                 Map.of("fromclass", "Source", "toclass", "Target", "relationship", "Relationship"));
         when(model.fieldLabels(language)).thenReturn(fields);
-        var order = new ObjectTypeView("Order", "Order", "", 1, 0, 1, Map.of(), List.of());
+        var order = new ObjectTypeView("Order", "Order", "", 1, 0, 1, Map.of("status", "ok", "name", "id", "count", 1), List.of());
         var customer = new ObjectTypeView("Customer", "Customer", "", 1, 0, 1, Map.of(), List.of());
         when(model.objectTypes("d1", language)).thenReturn(List.of(order, customer));
         when(model.objectType("Order", "d1", language)).thenReturn(order);
@@ -93,10 +93,22 @@ class OntologyModelPanelReadsTest {
         var labels = Map.of("Order", "Order", "Customer", "Hidden label");
         when(model.attributeRows(null, "d1", language)).thenReturn(new AttributeRows(List.of(orderAttribute, customerAttribute), labels));
 
-        assertEquals(Map.of("views", List.of(order), "fieldLabels", Map.of()), scoped(panel.objectTypeList(), Map.of()));
-        assertEquals(List.of(order), scoped(panel.objectTypeOptions(), Map.of()));
-        assertEquals(List.of(order), scoped(panel.objectTypeResolve(), Map.of("values", List.of("Order", "Customer"))));
-        assertEquals(Map.of("view", order, "fieldLabels", Map.of()), scoped(panel.objectTypeRecord(), Map.of("primaryKey", "Order")));
+        var list = (List<?>) scoped(panel.objectTypeList(), Map.of());
+        assertEquals(1, list.size());
+        var row = (Map<?, ?>) list.getFirst();
+        assertEquals("Order", row.get("primaryKey"));
+        assertEquals(Map.of("primaryKey", "success"), row.get("tones"));
+        var option = Map.of("primaryKey", "Order", "label", "Order", "value", "Order");
+        assertEquals(Map.of("options", List.of(option)), scoped(panel.objectTypeOptions(), Map.of()));
+        when(messages.get(language, "panels.ontologyModel.objectTypeUnavailable")).thenReturn("Type no longer exists");
+        var unavailable = Map.of("primaryKey", "Customer", "label", "Customer", "value", "Customer",
+                "unavailable", Map.of("reason", "Type no longer exists"));
+        assertEquals(Map.of("options", List.of(option, unavailable)), scoped(panel.objectTypeResolve(),
+                Map.of("values", List.of("Order", "Customer"))));
+        var record = (Map<?, ?>) scoped(panel.objectTypeRecord(), Map.of("primaryKey", "Order"));
+        assertEquals(row.get("fields"), record.get("fields"));
+        assertEquals("/ontology/visual-modeling?selectedNode=Order&back=playground",
+                ((Map<?, ?>) record.get("outputs")).get("modelingPath"));
         assertScopeDenied(panel.objectTypeRecord(), Map.of("primaryKey", "Customer"));
         verify(model, never()).objectType("Customer", "d1", language);
         assertEquals(Map.of("views", List.of(orderAttribute), "classLabels", Map.of("Order", "Order"), "fieldLabels", Map.of()),
@@ -119,7 +131,8 @@ class OntologyModelPanelReadsTest {
         assertEquals(detail, scoped(panel.relationshipRecord(), Map.of("primaryKey", "items")));
         assertScopeDenied(panel.relationshipRecord(), Map.of("primaryKey", "customer"));
         assertScopeDenied(panel.relationshipRecord(), Map.of("primaryKey", "owns"));
-        assertEquals(List.of(order, customer), panel.objectTypeOptions().handler().read(subject, Map.of()));
+        assertEquals(Map.of("options", List.of(option, Map.of("primaryKey", "Customer", "label", "Customer", "value", "Customer"))),
+                panel.objectTypeOptions().handler().read(subject, Map.of()));
     }
 
     @Test
@@ -249,23 +262,47 @@ class OntologyModelPanelReadsTest {
         var captured = subject.withLiveDataPermission(permission);
         var data = mock(DataService.class);
         var owner = new CustomerRecordPanelReads(model, data, mock(DslService.class), messages);
-        record GraphRead(WorkbenchPanelRead read, String operation, Map<String, Object> parameters) {}
+        record GraphRead(WorkbenchPanelRead read, String operation, Map<String, Object> parameters,
+                         Map<String, Object> request, JSONObject data, Object expected) {}
         var sample = Map.<String, Object>of("version", "schema-v1", "sampleToken", "sample-v1");
-        var search = Map.<String, Object>of("term", "Pump", "class", "Device", "version", "schema-v1");
-        var node = Map.<String, Object>of("node", Map.of("className", "Device", "primaryKey", "p1"));
-        var reply = JSONObject.of("success", true, "status", "GENERATING");
+        var search = Map.<String, Object>of("search", "Pump", "className", "Device", "version", "schema-v1");
+        var searchRequest = Map.<String, Object>of("term", "Pump", "class", "Device", "version", "schema-v1");
+        var ref = Map.of("className", "Device", "primaryKey", "p1");
+        var node = Map.<String, Object>of("node", ref, "targetClass", "Device");
+        var nodeRequest = Map.<String, Object>of("node", ref, "neighborClass", "Device");
+        var rawNodes = JSONArray.of(JSONObject.of("class", "Device", "primaryKey", "p1", "name", "Pump"));
+        var graphNodes = List.of(JSONObject.of("className", "Device", "primaryKey", "p1", "label", "Pump",
+                "typeLabel", "Device", "layer", "fact"));
+        var groups = JSONArray.of(JSONObject.of("class", "Device", "instanceCount", 4, "sampleCount", 1));
+        var overview = JSONObject.of("version", "schema-v1", "sampleToken", "sample-v1", "nodeCount", 4,
+                "relationTypes", JSONArray.of(), "overviewNodes", rawNodes, "classes", groups);
+        for (String field : List.of("className", "classLabel", "primaryKey", "instanceCount", "sampleCount"))
+            when(messages.get(LocaleContextHolder.getLocale().toLanguageTag(), "panels.objectDetail." + field)).thenReturn(field);
         var reads = List.of(
-                new GraphRead(owner.objectTypeInstanceGraphOverview(), "nodes", Map.of()),
-                new GraphRead(owner.objectTypeInstanceGraphClasses(), "nodes", Map.of()),
-                new GraphRead(owner.objectTypeInstanceGraphConnections(), "connections", sample),
-                new GraphRead(owner.objectTypeInstanceGraphStatistics(), "statistics", Map.of()),
-                new GraphRead(owner.objectTypeInstanceGraphSearch(), "search", search),
-                new GraphRead(owner.objectTypeInstanceNeighbors(), "neighborhood", node));
+                new GraphRead(owner.objectTypeInstanceGraphOverview(), "nodes", Map.of(), Map.of(), overview, graphNodes),
+                new GraphRead(owner.objectTypeInstanceGraphClasses(), "nodes", Map.of(), Map.of(), overview, "Device"),
+                new GraphRead(owner.objectTypeInstanceGraphConnections(), "connections", sample, sample,
+                        JSONObject.of("version", "schema-v1", "overviewEdges", JSONArray.of(), "overviewEdgesTruncated", true), true),
+                new GraphRead(owner.objectTypeInstanceGraphStatistics(), "statistics", Map.of(), Map.of(), JSONObject.of("classes", groups), 4L),
+                new GraphRead(owner.objectTypeInstanceGraphSearch(), "search", search, searchRequest,
+                        JSONObject.of("nodes", rawNodes, "total", 8, "hasMore", true), 8L),
+                new GraphRead(owner.objectTypeInstanceNeighbors(), "neighborhood", node, nodeRequest,
+                        JSONObject.of("nodes", rawNodes, "edges", JSONArray.of(), "version", "schema-v1"), graphNodes.getFirst()));
         for (var graph : reads) {
-            when(data.queryInstanceGraph(graph.operation(), new JSONObject(graph.parameters()), permission, "d1", MODEL_SCOPE)).thenReturn(reply);
+            when(data.queryInstanceGraph(graph.operation(), new JSONObject(graph.request()), permission, "d1", MODEL_SCOPE))
+                    .thenReturn(JSONObject.of("success", true, "status", "READY", "data", graph.data()));
             assertTrue(graph.read().requiresLiveData());
-            assertSame(reply, ((WorkbenchPanelRead.CallerScopedHandler) graph.read().handler())
-                    .read(captured, graph.parameters(), MODEL_SCOPE));
+            var result = ((WorkbenchPanelRead.CallerScopedHandler) graph.read().handler())
+                    .read(captured, graph.parameters(), MODEL_SCOPE);
+            Object resultField = switch (graph.read().name()) {
+                case "instanceGraphOverview" -> ((Map<?, ?>) result).get("nodes");
+                case "instanceGraphClasses" -> ((Map<?, ?>) ((List<?>) result).getFirst()).get("primaryKey");
+                case "instanceGraphConnections" -> ((Map<?, ?>) result).get("truncated");
+                case "instanceGraphStatistics" -> ((Map<?, ?>) ((List<?>) ((Map<?, ?>) result).get("counts")).getFirst()).get("count");
+                case "instanceGraphSearch" -> ((Map<?, ?>) result).get("total");
+                default -> ((Map<?, ?>) result).get("node");
+            };
+            assertEquals(graph.expected(), resultField);
         }
         verifyNoInteractions(authorization, model);
     }
@@ -336,9 +373,9 @@ class OntologyModelPanelReadsTest {
         assertTrue(owner.requiresLiveData());
         var facts = (CustomerRecordPanelReads.NeighborFacts) owner.handler().read(captured, neighbors("staff", "org", "o1", 1, 1));
         assertEquals("Staff", facts.label());
-        assertEquals(Map.of("person", personAttributes), facts.targetAttributes());
-        assertEquals(List.of(new CustomerRecordPanelReads.DirectionFacts("incoming", "person", "ok", rows, null)), facts.directions());
-        assertEquals(JSONObject.of("data", JSONObject.of("name", "Center")), facts.anchor().answer().getJSONObject("data"));
+        assertEquals(List.of(new CustomerRecordPanelReads.DirectionFacts("incoming", "person", "ok",
+                List.of(new CustomerObjectPanelRows.Reference("p3", "Bob / Ops")), null)), facts.directions());
+        assertEquals("o1", facts.anchorLabel());
     }
 
     @Test
@@ -371,9 +408,9 @@ class OntologyModelPanelReadsTest {
         });
         var facts = (CustomerRecordPanelReads.NeighborFacts) owner.handler().read(captured, neighbors("friends", "person", "p1", 1, 1));
         assertEquals(List.of(0, 1), from);
-        assertEquals(Map.of(), facts.targetAttributes());
         assertEquals(List.of(
-                new CustomerRecordPanelReads.DirectionFacts("outgoing", "person", "ok", rows, null),
+                new CustomerRecordPanelReads.DirectionFacts("outgoing", "person", "ok",
+                        List.of(new CustomerObjectPanelRows.Reference("p1", "p1")), null),
                 new CustomerRecordPanelReads.DirectionFacts("incoming", "person", "refused", null, "Incoming refused")), facts.directions());
     }
 
@@ -388,9 +425,11 @@ class OntologyModelPanelReadsTest {
         when(model.attributes("person", "d1", lang)).thenReturn(List.of(attribute("person", "id", true, false)));
         var refusal = JSONObject.of("success", false, "code", "DATA_PERMISSION_DENIED", "message", "Hidden center");
         when(data.queryInfoByNode(JSONObject.of("class", "person", "id", "person:p1"), lang, permission, "d1")).thenReturn(refusal);
-        var facts = (CustomerRecordPanelReads.NeighborFacts) owner.handler().read(captured, neighbors("friends", "person", "p1", 1, 0));
-        assertEquals(refusal, facts.anchor().answer());
-        assertEquals(List.of(), facts.directions());
+        var error = assertThrows(OntologyModelException.class,
+                () -> owner.handler().read(captured, neighbors("friends", "person", "p1", 1, 0)));
+        assertEquals(403, error.status());
+        assertEquals("CUSTOMER_DATA_PERMISSION", error.code());
+        assertEquals("Hidden center", error.getMessage());
         verifyNoInteractions(dsl);
     }
 
@@ -419,11 +458,11 @@ class OntologyModelPanelReadsTest {
         var outside = new ExecutionTarget(null, null, List.of("person"), expiry, "u1", "initiator");
 
         var matching = (CustomerRecordPanelReads.NeighborFacts) handler.read(captured, params, both);
-        assertEquals(List.of(new CustomerRecordPanelReads.DirectionFacts("incoming", "person", "ok", rows, null)), matching.directions());
+        assertEquals(List.of(new CustomerRecordPanelReads.DirectionFacts("incoming", "person", "ok",
+                List.of(new CustomerObjectPanelRows.Reference("p1", "p1")), null)), matching.directions());
         var hidden = (CustomerRecordPanelReads.NeighborFacts) handler.read(captured, params, centerOnly);
         assertNull(hidden.label());
         assertEquals(List.of(), hidden.directions());
-        assertEquals(Map.of(), hidden.targetAttributes());
         assertEquals(Map.of(), hidden.typeLabels());
         assertEquals(403, assertThrows(ResponseStatusException.class, () -> handler.read(captured, params, outside))
                 .getStatusCode().value());
@@ -471,19 +510,19 @@ class OntologyModelPanelReadsTest {
         assertEquals(List.of(ticket, expense), catalogue.read(viewer, Map.of(), ExecutionTarget.LIVE));
         var scope = new ExecutionTarget(null, null, List.of("expense", "person"), null);
         assertEquals(List.of(expense), catalogue.read(viewer, Map.of(), scope));
-        var page = JSONObject.of("success", true, "data", JSONArray.of(), "total_count", 0);
+        var page = JSONObject.of("success", true, "data", JSONArray.of(), "total_count", 0, "readable_fields", JSONArray.of());
         for (var row : List.of(ticket, expense)) {
             var params = Map.<String, Object>of("classname", row.get("primaryKey"), "pagenum", 1, "pagecount", 20);
             when(data.getWholeClassDataByPage(new JSONObject(params), lang, permission, "d1")).thenReturn(page);
-            var facts = (CustomerRecordPanelReads.Facts) instances.read(viewer, params, ExecutionTarget.LIVE);
-            assertEquals(page, facts.answer());
+            assertEquals(Map.of("rows", List.of(), "fieldLabels", Map.of(), "total", 0L),
+                    instances.read(viewer, params, ExecutionTarget.LIVE));
         }
         var hidden = Map.<String, Object>of("classname", "person", "pagenum", 1, "pagecount", 20);
         assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
                 () -> instances.read(viewer, hidden, scope)).getStatusCode());
 
         when(authorization.decide(viewer, new Management("ontology-model.read"))).thenReturn(new Decision(true, null, null));
-        assertEquals(types, panel.objectTypeOptions().handler().read(viewer, Map.of()));
+        assertEquals(types.size(), ((List<?>) ((Map<?, ?>) panel.objectTypeOptions().handler().read(viewer, Map.of())).get("options")).size());
         assertEquals(List.of(ticket, expense), catalogue.read(viewer, Map.of(), ExecutionTarget.LIVE));
     }
 
@@ -540,6 +579,72 @@ class OntologyModelPanelReadsTest {
     }
 
     @Test
+    void customerRowsPreserveMasksKeysDisplayValuesAndOptions() {
+        var attributes = List.of(
+                attribute("order", "id", true, false),
+                attribute("order", "name", false, true),
+                new AttributeView("order", "amount", "Amount", "double", "", true, false, false, List.of(
+                        new OntologyModelService.AttributeOption(1.5, "One and a half", "info"),
+                        new OntologyModelService.AttributeOption(1, "One", null))),
+                new AttributeView("order", "code", "Code", "varchar", "", true, false, false, List.of(
+                        new OntologyModelService.AttributeOption("007", "Agent", "warning"))),
+                new AttributeView("order", "hidden", "Hidden", "varchar", "", true, false, false, List.of(
+                        new OntologyModelService.AttributeOption("secret-value", "Secret", "danger"))),
+                new AttributeView("order", "disabled", "Disabled", "varchar", "", false, true, false),
+                new AttributeView("order", "tags", "Tags", "array", "", true, false, false));
+        var owner = new CustomerObjectPanelRows("order", attributes);
+        var first = JSONObject.of("id", "o:1", "name", "Order", "amount", "1.50", "code", "007",
+                "hidden", "****", "disabled", "Disabled key", "tags", JSONArray.of("north", null));
+        var second = JSONObject.of("id", "o:2", "name", null, "amount", JSONObject.of("value", 30), "code", 7);
+        var visible = JSONArray.of("id", "name", "amount", "code", "disabled", "tags");
+        var payload = owner.page(JSONObject.of("success", true, "data", JSONArray.of(first, second),
+                "total_count", 42, "readable_fields", visible), true);
+        assertEquals(42L, payload.get("total"));
+        var rows = (List<?>) payload.get("rows");
+        var a = (Map<?, ?>) rows.getFirst();
+        var b = (Map<?, ?>) rows.getLast();
+        assertEquals("Order", a.get("label"));
+        assertEquals("o:2", b.get("label"));
+        assertEquals(Map.of("id", "o:1", "name", "Order", "amount", "1.50", "code", "007",
+                "hidden", "****", "disabled", "Disabled key", "tags", "[\"north\",null]"), a.get("fields"));
+        assertEquals(Map.of("id", "o:2", "name", "", "amount", "{\"value\":30}", "code", "7"), b.get("fields"));
+        assertEquals(Map.of("amount", "One and a half", "code", "Agent"), a.get("valueLabels"));
+        assertEquals(Map.of("amount", "info", "code", "warning"), a.get("tones"));
+        assertFalse(b.containsKey("valueLabels"));
+        assertFalse(b.containsKey("tones"));
+        assertEquals(Map.of("id", "id", "name", "name", "amount", "Amount", "code", "Code"), payload.get("fieldLabels"));
+        assertEquals(Map.of("detailPath", "/browser/views?selected=order~o:1"), a.get("outputs"));
+        assertEquals("/browser/views?selected=order~%E7%94%B2+%26%2F%2B:~", CustomerObjectPanelRows.detailPath("order", "甲 &/+:~"));
+        var detail = owner.record("o:1", JSONObject.of("success", true, "data", JSONObject.of("data",
+                JSONObject.of("name", "Order", "amount", "1.50", "code", "007",
+                        "hidden", "****", "disabled", "Disabled key", "tags", JSONArray.of("north", null)))));
+        assertEquals(a.get("fields"), detail.get("fields"));
+        assertEquals(a.get("tones"), detail.get("tones"));
+        var numericOption = owner.record("o:3", JSONObject.of("success", true, "data",
+                JSONObject.of("data", JSONObject.of("amount", 1))));
+        assertEquals(Map.of("amount", "One"), numericOption.get("valueLabels"));
+        assertFalse(numericOption.containsKey("tones"));
+        var malformedOption = owner.record("o:4", JSONObject.of("success", true, "data",
+                JSONObject.of("data", JSONObject.of("amount", "1f"))));
+        assertFalse(malformedOption.containsKey("valueLabels"));
+        var empty = owner.page(JSONObject.of("success", true, "data", JSONArray.of(),
+                "total_count", 0, "readable_fields", visible), false);
+        assertEquals(payload.get("fieldLabels"), empty.get("fieldLabels"));
+        var unreadableKey = assertThrows(OwnerRefusal.class, () -> owner.page(JSONObject.of("success", true,
+                "data", JSONArray.of(first), "total_count", 1, "readable_fields", JSONArray.of("name")), false));
+        assertEquals("NO_READABLE_OBJECT_KEY", unreadableKey.code());
+        var noFields = assertThrows(OwnerRefusal.class, () -> owner.page(JSONObject.of("success", false,
+                "code", "NO_VISIBLE_FIELDS", "message", "No visible fields"), false));
+        assertEquals("NO_VISIBLE_FIELDS", noFields.code());
+        for (var refused : Map.of("OBJECT_NOT_FOUND", "OBJECT_NOT_FOUND", "QUERY_FAILED", "CUSTOMER_OBJECT_READ_FAILED").entrySet()) {
+            var error = assertThrows(OwnerRefusal.class, () -> owner.record("o:5", JSONObject.of(
+                    "success", false, "code", refused.getKey(), "message", "Owner reason")));
+            assertEquals(refused.getValue(), error.code());
+            assertEquals("Owner reason", error.getMessage());
+        }
+    }
+
+    @Test
     void customerObjectRegistrationsUseExistingOwnersWithinScopeAndRejectOutsideIt() {
         var data = mock(DataService.class);
         var dsl = mock(DslService.class);
@@ -551,9 +656,9 @@ class OntologyModelPanelReadsTest {
         var owner = new CustomerRecordPanelReads(model, data, dsl, messages);
         String lang = LocaleContextHolder.getLocale().toLanguageTag();
         var attributes = List.of(attribute("org", "id", true, false), attribute("org", "name", false, true));
-        var type = mock(ObjectTypeView.class);
+        var type = new ObjectTypeView("org", "Organization", "", 2, 1, 0, Map.of(), List.of());
         var center = centerRecord();
-        var page = JSONObject.of("success", true, "data", JSONArray.of(), "total_count", 0);
+        var page = JSONObject.of("success", true, "data", JSONArray.of(), "total_count", 0, "readable_fields", JSONArray.of("id"));
         when(model.attributes("org", "d1", lang)).thenReturn(attributes);
         when(model.objectType("org", "d1", lang)).thenReturn(type);
         var pageParams = Map.<String, Object>of("classname", "org", "pagenum", 1, "pagecount", 20);
@@ -561,15 +666,19 @@ class OntologyModelPanelReadsTest {
         when(data.getWholeClassDataByPage(new JSONObject(pageParams), lang, permission, "d1")).thenReturn(page);
         when(data.queryInfoByNode(JSONObject.of("class", "org", "id", "org:o1"), lang, permission, "d1")).thenReturn(center);
         var record = new CustomerRecordPanelReads.Facts(attributes, center);
-        var rows = new CustomerRecordPanelReads.Facts(attributes, page);
+        var rows = Map.of("rows", List.of(), "fieldLabels", Map.of("id", "id"), "total", 0L);
+        var rendered = Map.of("className", "org", "primaryKey", "o1", "label", "Center",
+                "fields", Map.of("id", "o1", "name", "Center"), "fieldLabels", Map.of("id", "id", "name", "name"));
+        var instanceRecord = new java.util.HashMap<String, Object>(rendered);
+        instanceRecord.put("outputs", Map.of("typeLabel", "Organization", "detailPath", "/browser/views?selected=org~o1"));
         record Read(WorkbenchPanelRead registration, Map<String, Object> params, Object expected) {}
         var reads = List.of(
                 new Read(owner.customerQuery(), pageParams, rows),
-                new Read(owner.customerRecord(), recordParams, record),
+                new Read(owner.customerRecord(), recordParams, rendered),
                 new Read(owner.customerForm(), recordParams, record),
                 new Read(owner.customerCreateForm(), Map.of("className", "org"), Map.of("attributes", attributes)),
                 new Read(owner.objectTypeInstances(), pageParams, rows),
-                new Read(owner.objectTypeInstanceRecord(), recordParams, Map.of("record", record, "type", type)));
+                new Read(owner.objectTypeInstanceRecord(), recordParams, instanceRecord));
         long expiry = System.currentTimeMillis() + 60_000;
         var allowed = new ExecutionTarget(null, null, List.of("org"), expiry, "u1", "initiator");
         var outside = new ExecutionTarget(null, null, List.of("person"), expiry, "u1", "initiator");

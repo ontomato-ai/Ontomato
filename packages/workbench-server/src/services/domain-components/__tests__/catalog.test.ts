@@ -21,7 +21,8 @@ vi.mock("../../../infrastructure/postgres-transaction", () => ({
 }));
 vi.mock("../../../infrastructure/product-write-lock", () => ({ lockProducts: async () => {} }));
 vi.mock("../../product-panels/component-users", () => ({ findComponentUsers: vi.fn(), declarationChanges: vi.fn() }));
-vi.mock("../../product-governance/authorization", () => ({
+vi.mock("../../product-governance/authorization", async original => ({
+  ...await original<typeof import("../../product-governance/authorization")>(),
   requireObject: mocks.requireObject,
   writeFirstPublication: mocks.writeFirstPublication,
   decideObjects: mocks.decideObjects,

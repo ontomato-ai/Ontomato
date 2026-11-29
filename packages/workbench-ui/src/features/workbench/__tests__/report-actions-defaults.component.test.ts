@@ -11,7 +11,7 @@ vi.mock("element-plus", async importOriginal => {
 });
 vi.mock("lucide-vue-next", () => {
   const icon = { template: "<i />" };
-  return { ChevronDown: icon, Download: icon, ImagePlus: icon, LayoutDashboard: icon, Loader2: icon, Presentation: icon };
+  return { ChevronDown: icon, Download: icon, LayoutDashboard: icon, Loader2: icon, Presentation: icon };
 });
 
 it("keeps the draft available after the host refuses the PPT request", async () => {

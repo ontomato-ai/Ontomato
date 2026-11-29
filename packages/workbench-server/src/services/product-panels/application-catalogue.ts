@@ -6,29 +6,26 @@ import {
   applicationCatalogueRecordSchema, applicationEntriesUpdateSchema, applicationIdentityUpdateSchema,
   type ApplicationCatalogueFormRequest,
 } from "@ontomato/contracts/application-catalogue";
-import type { AssistantAgentList } from "@ontomato/contracts/assistant-chat";
 import type { PanelFormOption } from "@ontomato/contracts/form-fields";
 import { panelFormDescriptionSchema, panelReadParameterSchemas, panelRecordFieldText, type PanelFormDescription, type PanelFormField, type PanelRecord, type PanelRecordQuery } from "@ontomato/contracts/panel-projection";
-import { AGENT_DEFINITION, APPLICATION, APPLICATION_PANEL_USE, PRODUCT_PANEL } from "@ontomato/contracts/platform-object-types";
-import { allowsStandalone, applicationCatalogSchema, applicationRootPath, isPanelApplication, isPlatformCatalogApplication } from "@ontomato/contracts/platform-identity";
+import { APPLICATION, APPLICATION_PANEL_USE, PRODUCT_PANEL } from "@ontomato/contracts/platform-object-types";
+import { allowsStandalone, applicationCatalogSchema, applicationRootPath, isPlatformCatalogApplication } from "@ontomato/contracts/platform-identity";
 import { localizedApplicationText } from "@ontomato/contracts/application-metadata";
 import { applicationPanelUseSchema, isApplicationPanelUse, registerApplicationPanelUsesRequestSchema, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
 import { applicationCatalogueSortSchema } from "@ontomato/contracts/product-catalog-query";
-import { readFavorites } from "../platform-home/service";
 import { config } from "../../config/application";
 import { resolveLocale, tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
-import { createLogger } from "../../logging/logger";
 import { backendDelete, backendGet, backendPost, backendPut, buildBackendHeaders } from "../../utils/backend-client";
 import { HttpError } from "../../utils/errors";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { listDefaultAgentOptions } from "../assistant/default-agents";
 import { listCurrentProductNames, readScopedPanelNames, readScopedPanels, readScopedProjectionNames } from "./catalog";
+import { definitionVisibleInRange, type DefinitionVisibilityRange } from "./access";
 import { readCurrentPanel } from "./current";
 import { assetGraphNode, createAssetGraph, panelGraphMembers } from "./asset-graph";
-import type { PanelReadRanges, PanelReadVisibility } from "./java-panel-reads";
-import { defaultReadRegistration, localReadRegistration, ownerReadRegistration, readyPayload, renderReadPayload, type RegisteredDataReadRegistration, type RegisteredLocalDataRead } from "./registered-data-read";
-import type { PanelReadSelection } from "./registered-data-read";
+import type { PanelReadVisibility } from "./java-panel-reads";
+import { defaultReadRegistration, formParams, localReadRegistration, ownerReadRegistration, readyPayload, renderReadPayload, type RegisteredDataReadRegistration, type RegisteredLocalDataRead } from "./registered-data-read";
 
 export function formatApplicationOpeningAccess(
   access: z.infer<typeof initialEntryOpeningResultSchema>, locale?: string,
@@ -232,10 +229,10 @@ export async function presentApplicationCatalogueRecord(
 }
 
 export function presentRegisteredApplicationRecord(
-  domainId: string, locale: string | undefined, payload: unknown, ranges: Parameters<typeof readScopedPanelNames>[2],
+  domainId: string, locale: string | undefined, payload: unknown, view: DefinitionVisibilityRange,
 ) {
   return presentApplicationCatalogueRecord(applicationCatalogueRecordSchema.parse(payload), locale,
-    ids => readScopedPanelNames(domainId, ids, ranges));
+    ids => readScopedPanelNames(domainId, ids, view));
 }
 
 const applicationEntryRowsFactsSchema = applicationCatalogueRecordSchema.pick({
@@ -293,10 +290,10 @@ async function presentApplicationEntryRows(
 }
 
 export function presentRegisteredApplicationEntryRows(
-  domainId: string, locale: string | undefined, payload: unknown, ranges: Parameters<typeof readScopedPanelNames>[2],
+  domainId: string, locale: string | undefined, payload: unknown, view: DefinitionVisibilityRange,
 ) {
   const detail = applicationEntryRowsFactsSchema.parse(payload);
-  return presentApplicationEntryRows(detail, domainId, locale, ids => readScopedPanelNames(domainId, ids, ranges));
+  return presentApplicationEntryRows(detail, domainId, locale, ids => readScopedPanelNames(domainId, ids, view));
 }
 
 function applicationPanelIds(detail: Pick<ApplicationCatalogueDetail, "panelUses">) {
@@ -354,22 +351,22 @@ function applicationReferenceGraph(
 }
 
 export async function presentRegisteredApplicationUsedPanels(
-  domainId: string, locale: string | undefined, payload: unknown, ranges: Parameters<typeof readScopedPanelNames>[2],
+  domainId: string, locale: string | undefined, payload: unknown, view: DefinitionVisibilityRange,
 ) {
   const { panelIds } = usedPanelFactsSchema.parse(payload);
-  return applicationUsedPanelRows(panelIds, await readScopedPanelNames(domainId, panelIds, ranges), locale);
+  return applicationUsedPanelRows(panelIds, await readScopedPanelNames(domainId, panelIds, view), locale);
 }
 
 export async function presentRegisteredApplicationReferenceGraph(
-  domainId: string, locale: string | undefined, payload: unknown, ranges: Parameters<typeof readScopedPanelNames>[2],
-  projectionUse: Parameters<typeof readScopedProjectionNames>[2],
+  domainId: string, locale: string | undefined, payload: unknown, view: DefinitionVisibilityRange,
+  use: DefinitionVisibilityRange, projectionUse: DefinitionVisibilityRange,
 ) {
   const detail = referenceGraphFactsSchema.parse(payload);
   const rootIds = applicationGraphRootIds(detail);
-  const roots = await readScopedPanels(domainId, rootIds, ranges);
+  const roots = await readScopedPanels(domainId, rootIds, view);
   const members = rootIds.flatMap(id => {
     const root = roots.get(id);
-    return root?.usable ? applicationGraphMembers(root.panel) : [];
+    return root && definitionVisibleInRange(root, use, domainId) ? applicationGraphMembers(root) : [];
   });
   const panelIds = new Set<string>(), projectionIds = new Set<string>();
   for (const { kind, id } of members) {
@@ -377,10 +374,10 @@ export async function presentRegisteredApplicationReferenceGraph(
     else if (!rootIds.includes(id)) panelIds.add(id);
   }
   const [memberNames, projectionNames] = await Promise.all([
-    readScopedPanelNames(domainId, [...panelIds], ranges),
+    readScopedPanelNames(domainId, [...panelIds], view),
     readScopedProjectionNames(domainId, [...projectionIds], projectionUse),
   ]);
-  for (const [id, { panel }] of roots) memberNames.set(id, panel.name || id);
+  for (const [id, panel] of roots) memberNames.set(id, panel.name || id);
   return applicationReferenceGraph(detail, rootIds, members, memberNames, projectionNames, locale);
 }
 
@@ -389,10 +386,6 @@ export function createApplicationPanelReadPresenter(locale?: string) {
     query: (payload: unknown) => applicationPanelQuery(applicationCatalogueQueryResultSchema.parse(payload), locale),
   };
 }
-
-const GALLERY_EXCLUDED_APP_IDS = new Set(["home", "personal-workspace", "workplace", "application-gallery"]);
-const logger = createLogger("application-catalogue");
-const GALLERY_RAIL_ORDER = ["top", "apps", "bottom"] as const;
 
 export function applicationCatalogueClient(viewer: AssistantCredentials) {
   const options = () => ({
@@ -536,20 +529,12 @@ function presentCatalogueForm(
   return withDefaultAgentChoices(form, () => defaultAgentChoices(domainId, locale));
 }
 
-export function prepareApplicationPanelFormRead(
-  selection: PanelReadSelection, params: Record<string, unknown>, domainId: string, locale?: string,
+function applicationFormRead(
+  name: "form" | "createForm", read: CatalogueFormRead, domainId: string, locale?: string,
 ) {
-  if (selection.typeId !== APPLICATION || (selection.method !== "form" && selection.method !== "createForm")) return;
-  const values = panelReadParameterSchemas.panelFormValues.optional().parse(params.values);
-  const change = { values, changedField: panelReadParameterSchemas.changedField.optional().parse(params.changedField) };
-  const read = selection.method === "createForm" ? prepareCatalogueDraftForm(change) : prepareCatalogueEditForm(selection.primaryKey!, {
-    ...change,
-    section: panelReadParameterSchemas.applicationFormSection.parse(params.section),
-    entryId: panelReadParameterSchemas.applicationEntryId.optional().parse(params.entryId),
-  });
   return {
     call: {
-      type: APPLICATION, name: selection.method,
+      type: APPLICATION, name,
       parameters: runtimeJsonObjectSchema.parse({
         ...applicationCatalogueFormRequestSchema.parse(read.input), mergeCurrentValues: read.mergeCurrentValues,
       }),
@@ -558,171 +543,16 @@ export function prepareApplicationPanelFormRead(
   };
 }
 
-type ApplicationGalleryParams = { category?: string; search?: string; favoritesOnly?: boolean };
-type ApplicationGalleryDirectory = {
-  navigation(): Promise<z.infer<typeof applicationNavigationFactsSchema>>;
-  agents(): Promise<Pick<AssistantAgentList, "agents">>;
-};
-
-function applicationGallerySources(category = "all") {
-  return { includeApps: category !== "agents", includeAgents: category === "all" || category === "agents" };
-}
-
-export function prepareApplicationGalleryRead(
-  owner: ProductOwner, viewer: AssistantCredentials, selection: PanelReadSelection, params: Record<string, unknown>,
-) {
-  if (selection.typeId !== APPLICATION || selection.method !== "available") return;
-  const gallery = params as ApplicationGalleryParams;
-  const { includeApps, includeAgents } = applicationGallerySources(gallery.category);
-  return {
-    call: includeApps ? APPLICATION_NAVIGATION_READ : undefined,
-    ...(includeAgents && { visibility: [{ kind: "AGENT", verbs: ["USE"] }] satisfies PanelReadVisibility[] }),
-    present(payload: unknown, ranges?: PanelReadRanges) {
-      return createApplicationReadAdapter(owner, viewer).available(gallery, {
-        navigation: async () => applicationNavigationFactsSchema.parse(payload),
-        async agents() {
-          const range = ranges?.AGENT?.USE;
-          if (!range) throw new HttpError(502, "The panel read owner did not provide AGENT/USE visibility", "PANEL_READ_OWNER_RESPONSE_INVALID");
-          const { listAssistantAgentsInRange } = await import("../assistant/agents");
-          return listAssistantAgentsInRange(owner, viewer, range);
-        },
-      });
-    },
-  };
-}
-
 export function createApplicationReadAdapter(owner: ProductOwner, viewer: AssistantCredentials) {
   const client = applicationCatalogueClient(viewer);
   const { record } = client;
   const language = resolveLocale(viewer.locale);
   const word = (key: string) => tForLocale(language, `panels.productCatalog.application.${key}`);
-  async function form(read: CatalogueFormRead) {
-    let { input } = read;
-    if (read.mergeCurrentValues) {
-      const current = await client.form({ ...input, values: undefined, changedField: null });
-      input = { ...input, values: { ...current.values, ...input.values } };
-    }
-    return presentCatalogueForm(await client.form(input), read, owner.domainId, viewer.locale);
-  }
-
   function panelNameMap(): Promise<Map<string, string>> {
     return listCurrentProductNames(owner, viewer, "panel");
   }
 
   return {
-    async available(params: ApplicationGalleryParams, directory: ApplicationGalleryDirectory = {
-      navigation: client.navigation,
-      agents: () => import("../assistant/service").then(({ assistantService }) => assistantService.agents(owner, viewer)),
-    }): Promise<PanelRecordQuery> {
-      const category = params.category ?? "all";
-      const { includeApps, includeAgents } = applicationGallerySources(category);
-      const [catalog, agentResult, favoritesResult] = await Promise.all([
-        includeApps ? directory.navigation() : [],
-        includeAgents ? directory.agents() : { agents: [] },
-        readFavorites(owner).then(
-          items => ({ ok: true as const, items }),
-          error => ({ ok: false as const, error }),
-        ),
-      ]);
-      if (!favoritesResult.ok && params.favoritesOnly) {
-        throw favoritesResult.error;
-      }
-      if (!favoritesResult.ok) {
-        logger.warn("Failed to read personal favorites for application gallery", {
-          error: favoritesResult.error instanceof Error ? favoritesResult.error.message : String(favoritesResult.error),
-        });
-      }
-      const favorites = favoritesResult.ok ? favoritesResult.items : [];
-      const diagnostics = favoritesResult.ok
-        ? undefined
-        : [tForLocale(language, "panels.favorite.loadUnavailable")];
-      const favoriteAppSet = new Set(favorites.filter(item => item.kind === "application").map(item => item.id));
-      const favoriteAgentSet = new Set(favorites.filter(item => item.kind === "agent").map(item => item.id));
-      const visibleApps = catalog.filter(app => !GALLERY_EXCLUDED_APP_IDS.has(app.id));
-      const enabledAgents = agentResult.agents.filter(agent => agent.enabled);
-      const queryText = params.search?.trim().toLocaleLowerCase() ?? "";
-
-      const toAppRecord = (app: (typeof visibleApps)[number]): PanelRecord | undefined => {
-        if (category !== "all" && app.category !== category) return undefined;
-        const label = localizedApplicationText(app.names, language) ?? app.id;
-        const description = localizedApplicationText(app.descriptions, language);
-        if (queryText && !`${label}\n${description ?? ""}`.toLocaleLowerCase().includes(queryText)) {
-          return undefined;
-        }
-        const openPath = app.entry.path.startsWith("/__external/") || app.kind === "link"
-          ? app.entry.path
-          : isPanelApplication(app) || app.kind === "connected"
-            ? applicationRootPath(app.id)
-            : (app.entry.home ?? app.entry.path);
-        return {
-          primaryKey: app.id,
-          className: APPLICATION,
-          label,
-          ...(description && { subtitle: description }),
-          fields: {
-            category: app.category,
-            icon: app.icon,
-            ...(favoritesResult.ok && { favorite: favoriteAppSet.has(app.id) }),
-          },
-          outputs: { openPath },
-        };
-      };
-
-      const toAgentRecord = (agent: (typeof enabledAgents)[number]): PanelRecord | undefined => {
-        const description = agent.description?.trim() || undefined;
-        if (queryText && !`${agent.name}\n${description ?? ""}`.toLocaleLowerCase().includes(queryText)) {
-          return undefined;
-        }
-        return {
-          primaryKey: agent.id,
-          className: AGENT_DEFINITION,
-          label: agent.name,
-          ...(description && { subtitle: description }),
-          fields: {
-            category: "agents",
-            icon: agent.icon ?? "",
-            ...(favoritesResult.ok && { favorite: favoriteAgentSet.has(agent.id) }),
-          },
-          outputs: {
-            openPath: `/agents/chat?agentId=${encodeURIComponent(agent.id)}`,
-          },
-        };
-      };
-
-      if (params.favoritesOnly) {
-        const appById = new Map(visibleApps.map(app => [app.id, app]));
-        const agentById = new Map(enabledAgents.map(agent => [agent.id, agent]));
-        const rows: PanelRecord[] = [];
-        for (const item of favorites) {
-          if (item.kind === "application" && includeApps) {
-            const app = appById.get(item.id);
-            const record = app ? toAppRecord(app) : undefined;
-            if (record) rows.push(record);
-          } else if (item.kind === "agent" && includeAgents) {
-            const agent = agentById.get(item.id);
-            const record = agent ? toAgentRecord(agent) : undefined;
-            if (record) rows.push(record);
-          }
-        }
-        return { rows, total: rows.length };
-      }
-
-      const orderedApps = GALLERY_RAIL_ORDER.flatMap(rail => visibleApps.filter(app => (app.rail ?? "apps") === rail));
-      const appRecords = orderedApps.flatMap(app => {
-        const record = toAppRecord(app);
-        return record ? [record] : [];
-      });
-      const agentRecords = enabledAgents.flatMap(agent => {
-        const record = toAgentRecord(agent);
-        return record ? [record] : [];
-      });
-      const rows = [...appRecords, ...agentRecords];
-      return {
-        rows,
-        total: rows.length,
-        ...(diagnostics && { diagnostics }),
-      };
-    },
     async count() {
       const { total } = await client.count();
       return { rows: [], total };
@@ -733,8 +563,6 @@ export function createApplicationReadAdapter(owner: ProductOwner, viewer: Assist
     async record(primaryKey: string) {
       return presentApplicationCatalogueRecord(await record(primaryKey), viewer.locale, panelNameMap);
     },
-    form: (primaryKey: string, params: EditFormParams) => form(prepareCatalogueEditForm(primaryKey, params)),
-    createForm: (params: FormParams) => form(prepareCatalogueDraftForm(params)),
     async entries(primaryKey: string) {
       const { id, entry, panelUses, groups, framePanelId, theme } = await record(primaryKey);
       return {
@@ -767,21 +595,21 @@ export function createApplicationReadAdapter(owner: ProductOwner, viewer: Assist
   };
 }
 
-const applicationRegisteredPanelVisibility = [{ kind: "PANEL", verbs: ["USE", "EDIT"] }] as const;
+const applicationRegisteredPanelVisibility = [{ kind: "PANEL", verbs: ["VIEW"] }] as const;
 
 function applicationRegisteredLocalRead(
   visibility: readonly PanelReadVisibility[],
   read: (
     domainId: string, locale: string | undefined, facts: unknown,
-    panelRanges: Parameters<typeof readScopedPanelNames>[2], projectionUse?: Parameters<typeof readScopedProjectionNames>[2],
+    view: DefinitionVisibilityRange, use?: DefinitionVisibilityRange, projectionUse?: DefinitionVisibilityRange,
   ) => unknown | Promise<unknown>,
 ): RegisteredLocalDataRead {
   return {
     visibility,
     readJavaFacts: true,
     read(owner, ranges, facts, credentials) {
-      const { USE, EDIT } = ranges!.PANEL;
-      return read(owner.domainId, credentials.locale, facts, { USE, EDIT }, ranges!.PROJECTION?.USE);
+      const { USE, VIEW } = ranges!.PANEL;
+      return read(owner.domainId, credentials.locale, facts, VIEW, USE, ranges!.PROJECTION?.USE);
     },
   };
 }
@@ -789,11 +617,14 @@ function applicationRegisteredLocalRead(
 export const applicationCatalogueDataReadRegistrations: RegisteredDataReadRegistration[] = [
   defaultReadRegistration(APPLICATION, "entries"),
   defaultReadRegistration(APPLICATION_PANEL_USE, "visible"),
-  ...(["form", "createForm"] as const).map(method =>
-    ownerReadRegistration(APPLICATION, method, ({ selection, params, owner, credentials }) =>
-      prepareApplicationPanelFormRead(selection, params, owner.domainId, credentials.locale))),
-  ownerReadRegistration(APPLICATION, "available", ({ owner, credentials, selection, params }) =>
-    prepareApplicationGalleryRead(owner, credentials, selection, params)),
+  ownerReadRegistration(APPLICATION, "form", ({ selection, params, owner, credentials }) =>
+    applicationFormRead("form", prepareCatalogueEditForm(selection.primaryKey!, {
+      ...formParams(params),
+      section: panelReadParameterSchemas.applicationFormSection.parse(params.section),
+      entryId: panelReadParameterSchemas.applicationEntryId.optional().parse(params.entryId),
+    }), owner.domainId, credentials.locale)),
+  ownerReadRegistration(APPLICATION, "createForm", ({ params, owner, credentials }) =>
+    applicationFormRead("createForm", prepareCatalogueDraftForm(formParams(params)), owner.domainId, credentials.locale)),
   {
     typeId: APPLICATION, method: "query",
     plan: context => ({
@@ -803,14 +634,14 @@ export const applicationCatalogueDataReadRegistrations: RegisteredDataReadRegist
     }),
   },
   localReadRegistration(APPLICATION, "record", applicationRegisteredLocalRead(applicationRegisteredPanelVisibility,
-    (domainId, locale, facts, panelRanges) => presentRegisteredApplicationRecord(domainId, locale, facts, panelRanges))),
+    (domainId, locale, facts, view) => presentRegisteredApplicationRecord(domainId, locale, facts, view))),
   localReadRegistration(APPLICATION, "entryRows", applicationRegisteredLocalRead(applicationRegisteredPanelVisibility,
-    (domainId, locale, facts, panelRanges) => presentRegisteredApplicationEntryRows(domainId, locale, facts, panelRanges))),
+    (domainId, locale, facts, view) => presentRegisteredApplicationEntryRows(domainId, locale, facts, view))),
   localReadRegistration(APPLICATION, "usedPanels", applicationRegisteredLocalRead(applicationRegisteredPanelVisibility,
-    (domainId, locale, facts, panelRanges) => presentRegisteredApplicationUsedPanels(domainId, locale, facts, panelRanges))),
+    (domainId, locale, facts, view) => presentRegisteredApplicationUsedPanels(domainId, locale, facts, view))),
   localReadRegistration(APPLICATION, "referenceGraph", applicationRegisteredLocalRead(
-    [...applicationRegisteredPanelVisibility, { kind: "PROJECTION", verbs: ["USE"] }] as const,
-    (domainId, locale, facts, panelRanges, projectionUse) =>
-      presentRegisteredApplicationReferenceGraph(domainId, locale, facts, panelRanges, projectionUse!),
+    [{ kind: "PANEL", verbs: ["USE", "VIEW"] }, { kind: "PROJECTION", verbs: ["USE"] }],
+    (domainId, locale, facts, view, use, projectionUse) =>
+      presentRegisteredApplicationReferenceGraph(domainId, locale, facts, view, use!, projectionUse!),
   )),
 ];

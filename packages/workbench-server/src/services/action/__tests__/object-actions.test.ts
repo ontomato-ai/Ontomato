@@ -262,13 +262,8 @@ describe("executing an action on a customer object", () => {
     const { host } = hostWith({});
     const initiator = { owner: { userId: "confirming", domainId: "d" }, credentials: { token: "confirming-token" } };
     const confirmingHost = { ...host, initiator };
-    const attribute = { className: "Order", type: "varchar", attrDesc: "", enable: true };
-    const attributes = [
-      { ...attribute, name: "id", showName: "ID", primaryKey: true, businessKey: false },
-      { ...attribute, name: "name", showName: "Name", primaryKey: false, businessKey: true },
-    ];
     vi.mocked(readViaJava).mockResolvedValueOnce({ viewer: initiator.owner, results: [{
-      status: "ready", payload: { attributes, answer: { success: true, data: { data: { name: "Order 00123 · ACME" } } } },
+      status: "ready", payload: { className: "Order", primaryKey: "00123", label: "Order 00123 · ACME", fields: { name: "Order 00123 · ACME" } },
     }] });
     expect(await operation.targetLabel(confirmingHost, target)).toBe("Order 00123 · ACME");
     expect(readViaJava).toHaveBeenCalledWith(initiator.owner, [{

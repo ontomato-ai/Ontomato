@@ -285,6 +285,7 @@ function setFrequency(next: FrequencyDraft) {
     <schedule-frequency
       v-else-if="control.kind === 'frequency'"
       :model-value="frequency"
+      :value-schema="field.valueSchema"
       :disabled="off"
       @update:model-value="setFrequency"
     ></schedule-frequency>

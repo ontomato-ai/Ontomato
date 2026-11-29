@@ -1,9 +1,7 @@
 import { z } from "zod";
 import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
-import type { PanelFormDescription, PanelFormField, PanelFormValues } from "@ontomato/contracts/panel-projection";
 import { tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
-import { cachedZodToRuntimeJsonSchema as jsonSchema } from "../../utils/zod-json-schema";
 
 export const scopeKinds = ["all", "self_organization", "self_subtree", "self_descendants", "initiated_by_self", "assigned_to_self"] as const;
 const policyModes = ["none", "rule", "agent"] as const;
@@ -80,12 +78,6 @@ export type Workflow = z.infer<typeof workflowSchema>;
 export type WorkflowStep = z.infer<typeof storedStepSchema>;
 type FormStep = z.infer<typeof formStepSchema>;
 type Translate = (key: string, params?: Record<string, string | number>) => string;
-type Option = { value: string; label: string };
-
-const blankStep = {
-  name: "", roleCode: "", actionId: "", scope: "all", invocationChoice: "manual",
-  actorPolicy: { mode: "none" },
-} satisfies PanelFormValues;
 
 export function workflowText(locale?: string): Translate {
   return (key, params) => tForLocale(locale, `panels.workflow.${key}`, params);
@@ -101,33 +93,6 @@ export const canActivateWorkflow = (workflow: Pick<Workflow, "status" | "hasDraf
 
 export function stepInvocation(step: WorkflowStep) {
   return step.actionType === "execute" ? "fixed" : step.invocationMode ?? "manual";
-}
-
-export function workflowFormValues(workflow: Workflow): PanelFormValues {
-  const { id, name, description, runClassName, runContract, temporary, caseFormSchema, steps } = workflow;
-  return runtimeJsonObjectSchema.parse({
-    id,
-    name,
-    description: description ?? "",
-    runClassName: runClassName ?? null,
-    runContract: runContract ? { ...runContract, statusOpen: runContract.statusOpen ?? [] } : null,
-    temporary: temporary ?? null,
-    caseFormSchema: caseFormSchema ?? null,
-    steps: (steps ?? []).map(({ actionType, invocationMode, ...step }) => {
-      const policy = step.actorPolicy;
-      const mode = policy?.mode ?? "none";
-      return {
-        ...step,
-        invocationChoice: stepInvocation({ actionType, invocationMode }),
-        caseScoped: step.caseScoped === true,
-        actorPolicy: {
-          ...policy,
-          mode,
-          ...(mode === "rule" && Object.fromEntries(policyObjectFields.map(name => [name, policy?.[name] ?? {}]))),
-        },
-      };
-    }),
-  });
 }
 
 function savedPolicy(policy: FormStep["actorPolicy"]) {
@@ -169,85 +134,5 @@ export function workflowSaveValues(input: Record<string, unknown>) {
         caseScoped: Boolean(step.caseScoped),
         actorPolicy: savedPolicy(actorPolicy),
       })),
-  };
-}
-
-export function workflowForm(
-  t: Translate, actions: Option[], subjects: Option[], readOnly: boolean, values?: PanelFormValues,
-): PanelFormDescription {
-  const field = (
-    name: string, schema: z.ZodTypeAny, control: PanelFormField["control"],
-    options: Partial<Pick<PanelFormField, "required" | "help" | "warning" | "refreshOnChange">> = {}, label = name,
-  ): PanelFormField => ({
-    path: `/${name}`, label: t(`fields.${label}`), valueSchema: jsonSchema(schema),
-    required: false, help: null, readOnly, control, ...options,
-  });
-  const textField = (name: string, label = name) => field(name, optionalText, { kind: "text" }, {}, label);
-  const selectOptions = (options: Option[]) => options.map(option => ({
-    ...option, description: null, disabled: false, disabledReason: null,
-  }));
-  const choices = (group: string, names: readonly string[]) =>
-    selectOptions(names.map(value => ({ value, label: t(`${group}.${value}`) })));
-  const hasAutomaticStep = Array.isArray(values?.steps) && values.steps.some(
-    step => typeof step === "object" && step !== null && (step as Record<string, unknown>).invocationChoice === "automatic",
-  );
-  const principal = field("executionPrincipalId", optionalText, {
-    kind: "select", allowCreate: true, options: selectOptions(subjects), placeholder: t("systemPrincipal"),
-  }, { help: t("executionPrincipalHelp") });
-
-  const fields = [
-    field("name", workflowValuesSchema.shape.name, { kind: "text", placeholder: t("namePlaceholder") }, { required: true }),
-    field("description", optionalText, { kind: "text", multiline: true, rows: 2 }),
-    field("runContract", contractSchema.nullish(), {
-      kind: "object",
-      defaultObject: { className: "", statusOpen: [] },
-      fields: [
-        ...contractFields.map(name => textField(name)),
-        field("statusOpen", statusOpen.nullish(), { kind: "string-array" }),
-      ],
-    }),
-    field("steps", z.array(formStepSchema), {
-      kind: "object-array",
-      defaultItem: blankStep,
-      itemFields: [
-        textField("name", "stepName"),
-        textField("roleCode"),
-        field("actionId", optionalText, { kind: "select", allowCreate: true, options: selectOptions(actions) }, {}, "actionName"),
-        field("scope", scope, { kind: "select", options: choices("scope", scopeKinds) }),
-        field("invocationChoice", invocationChoice, {
-          kind: "select", options: choices("invocation", invocationChoices),
-        }, {
-          refreshOnChange: true,
-          ...(hasAutomaticStep ? { warning: t("automaticReserved") } : {}),
-        }),
-        field("actorPolicy", actorPolicySchema, {
-          kind: "object",
-          defaultObject: { mode: "none" },
-          variantBy: "/mode",
-          fields: [field("mode", policyMode, { kind: "select", options: choices("policy", policyModes) }, {}, "policyMode")],
-          variants: {
-            none: [],
-            rule: [
-              textField("metricViewId"),
-              textField("metricRevision"),
-              textField("principalField"),
-              principal,
-              ...policyObjectFields.map(name => field(name, runtimeJsonObjectSchema, { kind: "code", language: "json" })),
-            ],
-            agent: [
-              principal,
-              textField("agentId"),
-              field("instruction", optionalText, { kind: "text", multiline: true, rows: 3 }),
-            ],
-          },
-        }, { required: true }),
-      ],
-    }),
-  ];
-  return {
-    fields,
-    values: values ?? { name: "", description: "", runClassName: null, runContract: null, steps: [] },
-    errors: [],
-    save: { method: "POST", path: "/workflow/save", bodySchema: jsonSchema(workflowValuesSchema) },
   };
 }

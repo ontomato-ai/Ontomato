@@ -5,9 +5,14 @@ import {
   type AgentHostRunStatus,
 } from "@ontomato/contracts/agent-host";
 import { runtimeIdSchema } from "@ontomato/contracts/agent-runtime-values";
+import { panelDownloadReceiptSchema } from "@ontomato/contracts/panel-download";
+import { panelFileInputSchema } from "@ontomato/contracts/panel-upload";
+import { SESSION_FILE_MAX_BYTES, stagedSessionFileSchema } from "@ontomato/contracts/session-file";
+import { PREVIEW_WRITE_FORBIDDEN, PREVIEW_WRITE_MESSAGE } from "@ontomato/contracts/execution-context";
 import type { PanelRecord, PanelRecordQuery } from "@ontomato/contracts/panel-projection";
 import {
-  AGENT_SESSION, ANSWER_AGENT_SESSION, CANCEL_AGENT_SESSION, DELETE_AGENT_SESSION, FAVORITE, RENAME_AGENT_SESSION, SEND_AGENT_SESSION,
+  AGENT_SESSION, ANSWER_AGENT_SESSION, CANCEL_AGENT_SESSION, CREATE_REPORT_DASHBOARD, DASHBOARD, DELETE_AGENT_SESSION,
+  DOWNLOAD_REPORT_PDF, FAVORITE, RENAME_AGENT_SESSION, SEND_AGENT_SESSION, STAGE_SESSION_FILE,
 } from "@ontomato/contracts/platform-object-types";
 import { resolveLocale, tForLocale } from "../../i18n";
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
@@ -15,6 +20,7 @@ import { runOutcome } from "../../platform/agent-runtime/projection";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 import { assistantName } from "../assistant/labels";
+import { reportDashboardInputSchema } from "../assistant/report-input";
 import {
   admitAgentSessionReply,
   openAgentSessionReply,
@@ -31,7 +37,8 @@ import { assistantStore } from "../assistant/store";
 import { favoriteTargetKey, isFavoriteTarget, readFavoriteKeySet } from "../platform-home/service";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { panelOperationStore } from "./operation-store";
-import type { PanelOperationHost, PanelOperationTarget, PanelRecordTarget, PanelWriteServerOperation, SinglePanelOperationOutcome } from "./server-operations";
+import type { PanelOperationHost, PanelOperationTarget, PanelReadServerOperation, PanelRecordTarget, PanelServerOperation, SinglePanelOperationOutcome } from "./server-operations";
+import type { PanelUploadedFile } from "./upload-store";
 
 const sessionTargetSchema = z.object({
   kind: z.literal("object"),
@@ -273,7 +280,80 @@ async function sendSessionMessage(host: PanelOperationHost, target: PanelOperati
   return { kind: "success", data: { sessionId, delivery: { messageId, runId, delivery, status }, replayed } };
 }
 
-export const agentSessionServerOperations: readonly PanelWriteServerOperation[] = [
+const reportInputSchema = z.object({ artifactId: runtimeIdSchema }).strict();
+const createReportDashboardInputSchema = reportDashboardInputSchema.extend(reportInputSchema.shape);
+
+function refusedSessionWrite(error: unknown, code: string): SinglePanelOperationOutcome {
+  if (!(error instanceof HttpError) || error.status < 400 || error.status >= 500) throw error;
+  return { kind: "refusal", code: error.code ?? code, message: error.message };
+}
+
+export const agentSessionServerOperations: readonly PanelServerOperation[] = [
+  {
+    handlerRef: DOWNLOAD_REPORT_PDF,
+    labelKey: "panels.agentSession.downloadReportPdf",
+    binding: { kind: "PlatformOperation", id: DOWNLOAD_REPORT_PDF },
+    kind: "action",
+    effect: "read",
+    batch: false,
+    targetType: AGENT_SESSION,
+    target: { source: "input", input: "session" },
+    targetSchema: sessionTargetSchema,
+    inputSchema: reportInputSchema,
+    resultSchema: panelDownloadReceiptSchema,
+    async execute({ executor: { owner }, locale }, { target, input }) {
+      const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
+      const { artifactId } = input as z.infer<typeof reportInputSchema>;
+      const { downloadAssistantReport } = await import("../assistant/report-actions");
+      const { bytes, fileName } = await downloadAssistantReport(sessionId, artifactId, owner, locale);
+      return { kind: "file", bytes: new Uint8Array(bytes), suggestedName: fileName, mime: "application/pdf" };
+    },
+  } satisfies PanelReadServerOperation,
+  {
+    ...sessionAction,
+    handlerRef: STAGE_SESSION_FILE,
+    labelKey: "panels.agentSession.stageFile",
+    binding: { kind: "PlatformOperation", id: STAGE_SESSION_FILE },
+    inputSchema: z.object({ file: panelFileInputSchema }).strict(),
+    upload: { input: "file", accept: "any", maxBytes: SESSION_FILE_MAX_BYTES },
+    resultSchema: stagedSessionFileSchema,
+    async execute({ executor: { owner, credentials } }: PanelOperationHost, target: PanelOperationTarget,
+      input: Record<string, unknown>): Promise<SinglePanelOperationOutcome> {
+      if (credentials.executionKind === "preview")
+        return { kind: "refusal", code: PREVIEW_WRITE_FORBIDDEN, message: PREVIEW_WRITE_MESSAGE };
+      const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
+      const { file } = input as { file: PanelUploadedFile };
+      try {
+        await assistantStore.session(sessionId, owner);
+        const result = await new RuntimeClient(owner.domainId, undefined, owner.userId)
+          .request(`/v1/sessions/${sessionId}/files`, "POST", { bytes: file.bytes.toString("base64") });
+        return { kind: "success", data: stagedSessionFileSchema.parse(result) };
+      } catch (error) {
+        return refusedSessionWrite(error, "SESSION_FILE_REFUSED");
+      }
+    },
+  },
+  {
+    ...sessionAction,
+    handlerRef: CREATE_REPORT_DASHBOARD,
+    labelKey: "panels.agentSession.createReportDashboard",
+    binding: { kind: "PlatformOperation", id: CREATE_REPORT_DASHBOARD },
+    inputSchema: createReportDashboardInputSchema,
+    resultSchema: z.object({ id: runtimeIdSchema, name: z.string().min(1) }).strict(),
+    async execute({ executor: { owner, credentials } }: PanelOperationHost, target: PanelOperationTarget,
+      input: Record<string, unknown>): Promise<SinglePanelOperationOutcome> {
+      const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
+      const { artifactId, name } = createReportDashboardInputSchema.parse(input);
+      const { createDashboardFromReport } = await import("../assistant/report-actions");
+      try {
+        const data = await createDashboardFromReport(sessionId, artifactId, name, owner, credentials);
+        const created = { objectType: DASHBOARD, primaryKey: data.id };
+        return { kind: "success", data, created, affected: { objectTypes: [DASHBOARD], objects: [created] } };
+      } catch (error) {
+        return refusedSessionWrite(error, "REPORT_DASHBOARD_REFUSED");
+      }
+    },
+  },
   {
     ...sessionAction,
     handlerRef: SEND_AGENT_SESSION,

@@ -133,11 +133,8 @@ async function listFavorites(targetGroup: "objects" | "sessions" | "dashboardCar
     ? state.pinnedObjects.map(({ className, primaryKey }) => ({
       status: "ready",
       payload: {
-        attributes: [
-          { className, name: "id", showName: "ID", type: "varchar", attrDesc: "", enable: true, primaryKey: true, businessKey: false },
-          { className, name: "name", showName: "Name", type: "varchar", attrDesc: "", enable: true, primaryKey: false, businessKey: true },
-        ],
-        answer: { success: true, data: { data: { id: primaryKey, name: `${className} #${primaryKey}` } } },
+        className, primaryKey, label: `${className} #${primaryKey}`,
+        fields: { id: primaryKey, name: `${className} #${primaryKey}` },
       },
     }))
     : [];
@@ -174,8 +171,7 @@ it("lists real object identities, checks status, and adds/removes/reorders acros
 
   vi.mocked(readViaJava).mockResolvedValueOnce({ viewer: owner, results: [{
     status: "ready", payload: {
-      attributes: [{ className: "Order", name: "id", showName: "ID", type: "varchar", attrDesc: "", enable: true, primaryKey: true, businessKey: false }],
-      answer: { success: true, data: { data: {} } },
+      className: "Order", primaryKey: "ord-1", label: "ord-1", fields: { id: "ord-1" },
     },
   }] });
   const added = await addOp.execute(host, orderTarget as never, { title: "Order #1" }, "intent-1");

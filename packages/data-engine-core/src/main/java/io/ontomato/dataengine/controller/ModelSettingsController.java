@@ -3,6 +3,7 @@ package io.ontomato.dataengine.controller;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.applications.ApplicationCatalog;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Create;
@@ -104,7 +105,7 @@ public class ModelSettingsController {
     return panelRuntimeFacts(() -> readSettings(domain));
   }
 
-  private static JSONObject panelRuntimeFacts(Callable<JSONObject> readFacts) {
+  private static <T> T panelRuntimeFacts(Callable<T> readFacts) {
     try {
       return readFacts.call();
     } catch (Exception failure) {
@@ -190,17 +191,29 @@ public class ModelSettingsController {
   }
 
   @Bean
-  WorkbenchPanelRead modelUsagePanelFacts() {
-    return new WorkbenchPanelRead("platform:ModelUsage", "settingsAndAgents", (subject, parameters) -> {
+  WorkbenchPanelRead modelConnectionUsages(ModelUsagePanelReads panel) {
+    return new WorkbenchPanelRead("platform:ModelConnection", "usages", (subject, parameters) -> {
+      management.require(subject, READ);
+      management.require(subject, AGENTS_READ);
+      return panel.connectionUsages((String) parameters.get("primaryKey"),
+          panelSettings(subject.identity().domainId()), readAgentModels(subject),
+          LocaleContextHolder.getLocale().toLanguageTag());
+    });
+  }
+
+  @Bean
+  WorkbenchPanelRead modelUsagePanelForm(ModelUsagePanelReads panel) {
+    return new WorkbenchPanelRead("platform:ModelUsage", "form", (subject, parameters) -> {
+      if (!"domain".equals(parameters.get("primaryKey"))) {
+        throw new OwnerRefusal("NOT_FOUND", "Domain model usage not found");
+      }
       management.require(subject, READ);
       management.require(subject, AGENTS_READ);
       String domain = subject.identity().domainId();
-      var facts = JSONObject.of("settings", panelSettings(domain), "agentModels", readAgentModels(subject));
-      if (Boolean.TRUE.equals(parameters.get("usageForm"))) {
-        facts.put("modelOptions", panelRuntimeFacts(() -> readModelOptions(domain)));
-        facts.put("retrieverEditable", retrieverAccess.decide(subject, Verb.EDIT).allowed());
-      }
-      return facts;
+      return panel.form(panelSettings(domain), readAgentModels(subject),
+          retrieverAccess.decide(subject, Verb.EDIT).allowed(),
+          parameters.get("values"), LocaleContextHolder.getLocale().toLanguageTag(),
+          selections -> panelRuntimeFacts(() -> runtime.checkChatModelSelections(domain, selections)));
     });
   }
 
@@ -295,7 +308,8 @@ public class ModelSettingsController {
       return;
     }
     if (modelId != null)
-      facts.put("modelOptions", panelRuntimeFacts(() -> readModelOptions(subject.identity().domainId())));
+      facts.put("modelAllowed", panelRuntimeFacts(() ->
+          runtime.checkChatModelSelection(subject.identity().domainId(), modelId, null).modelAllowed()));
   }
 
   private static String nullableFormValue(Map<?, ?> validation, String key) {

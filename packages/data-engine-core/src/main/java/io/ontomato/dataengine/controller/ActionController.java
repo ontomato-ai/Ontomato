@@ -53,6 +53,7 @@ import io.ontomato.dataengine.service.ActionPreconditionService.CallerScopeDenie
 import io.ontomato.dataengine.service.ActionService;
 import io.ontomato.dataengine.service.ActionTrialService;
 import io.ontomato.dataengine.service.ActionTrialStore;
+import io.ontomato.dataengine.service.ActionDerivedPanelPresentation;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OwnerFieldRefusal;
 import io.ontomato.dataengine.service.OwnerRefusal;
@@ -436,27 +437,27 @@ public class ActionController {
 
 	@Bean
 	WorkbenchPanelRead actionPanelDerivedSummary() {
-		return actionDefinitionPanelRead("derivedSummary");
+		return actionDerivedPanelRead("derivedSummary", ActionDerivedPanelPresentation::derivedSummary);
 	}
 
 	@Bean
 	WorkbenchPanelRead actionPanelDerivedEffects() {
-		return actionDefinitionPanelRead("derivedEffects");
+		return actionDerivedPanelRead("derivedEffects", ActionDerivedPanelPresentation::derivedEffects);
 	}
 
 	@Bean
 	WorkbenchPanelRead actionPanelDerivedParameters() {
-		return actionDefinitionPanelRead("derivedParameters");
+		return actionDerivedPanelRead("derivedParameters", ActionDerivedPanelPresentation::derivedParameters);
 	}
 
 	@Bean
 	WorkbenchPanelRead actionPanelDerivedConditions() {
-		return actionDefinitionPanelRead("derivedConditions");
+		return actionDerivedPanelRead("derivedConditions", ActionDerivedPanelPresentation::derivedConditions);
 	}
 
 	@Bean
 	WorkbenchPanelRead actionPanelAnnotatedExplanation() {
-		return actionDefinitionPanelRead("annotatedExplanation");
+		return actionDerivedPanelRead("annotatedExplanation", ActionDerivedPanelPresentation::annotatedExplanation);
 	}
 
 	@Bean
@@ -551,8 +552,10 @@ public class ActionController {
 		return authorization.requireExecution(subject.get(), action, new Standalone(), target);
 	}
 
-	private WorkbenchPanelRead actionDefinitionPanelRead(String name) {
-		return actionDefinitionPanelRead(name, (action, lang) -> action);
+	private WorkbenchPanelRead actionDerivedPanelRead(String name,
+			java.util.function.Function<ActionDerivedPanelPresentation, JsonNode> present) {
+		return actionDefinitionPanelRead(name, (action, lang) ->
+				present.apply(new ActionDerivedPanelPresentation(action, key -> langService.get(lang, key))));
 	}
 
 	private WorkbenchPanelRead actionDefinitionPanelRead(String name, BiFunction<ObjectNode, String, JsonNode> present) {

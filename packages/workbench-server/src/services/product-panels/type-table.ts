@@ -12,9 +12,10 @@ import type { ProductOwner } from "../product-governance/service-authentication"
 import { registeredPanelOperation } from "./server-operations";
 import { allowsOperationDraft, boundProjectionOperations } from "./operation-bindings";
 
-async function customerTypeCatalogue(owner: ProductOwner, viewer: AssistantCredentials) {
+async function customerTypeCatalogue(owner: ProductOwner, viewer: AssistantCredentials):
+  Promise<{ names: string[] } | { unavailable: { reason: string } }> {
   try {
-    return await createOntologyModelReadAdapter(owner, viewer).objectTypeOptions();
+    return { names: await createOntologyModelReadAdapter(owner, viewer).objectTypeNames() };
   } catch (error) {
     if (!(error instanceof HttpError && (error.status === 401 || error.status === 403))) throw error;
     return { unavailable: { reason: error.message || `The customer type catalogue returned HTTP ${error.status}` } };
@@ -39,8 +40,8 @@ export async function readPanelTypeTable(owner: ProductOwner, viewer: AssistantC
     customerTypeCatalogue(owner, viewer),
     createActionReadAdapter(owner, viewer).objectActions(),
   ]);
-  if ("options" in catalogue) {
-    for (const { primaryKey } of catalogue.options) {
+  if ("names" in catalogue) {
+    for (const primaryKey of catalogue.names) {
       if (!objectTypes.has(primaryKey)) objectTypes.set(primaryKey, { reads: customerOntologyReads, operations: undefined });
     }
   }
