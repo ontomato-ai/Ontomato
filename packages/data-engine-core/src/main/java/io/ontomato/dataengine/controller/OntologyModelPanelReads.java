@@ -1,10 +1,12 @@
 package io.ontomato.dataengine.controller;
 
+import com.alibaba.fastjson2.JSONArray;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OntologyModelException;
 import io.ontomato.dataengine.service.OntologyModelService;
 import io.ontomato.dataengine.service.OntologyModelReadScope;
+import io.ontomato.dataengine.service.OntologyModelService.AttributeView;
 import io.ontomato.dataengine.service.OntologyModelService.RelationshipView;
 import io.ontomato.dataengine.service.OntologyModelService.ObjectTypeView;
 import io.ontomato.dataengine.service.OntologyModelService.FormDescription;
@@ -215,8 +217,8 @@ public class OntologyModelPanelReads {
         return scopedRead(ATTRIBUTE, "record", (domain, lang, p, scope) -> {
             var result = model.attributeRecord((String) p.get("primaryKey"), domain, lang);
             scope.requireClasses(result.view().className());
-            return Map.of("view", result.view(), "classLabels", result.classLabels(),
-                    "fieldLabels", model.fieldLabels(lang).attribute());
+            return attributePanelRecord(result.view(), result.classLabels().get(result.view().className()),
+                    model.fieldLabels(lang).attribute());
         });
     }
 
@@ -246,9 +248,11 @@ public class OntologyModelPanelReads {
 
     @Bean
     WorkbenchPanelRead relationshipList() {
-        return scopedRead(RELATIONSHIP, "list", (domain, lang, p, scope) -> Map.of(
-                "views", relationshipViews(domain, lang, (String) p.get("className"), scope),
-                "fieldLabels", model.fieldLabels(lang).relationship()));
+        return scopedRead(RELATIONSHIP, "list", (domain, lang, p, scope) -> {
+            var views = relationshipViews(domain, lang, (String) p.get("className"), scope);
+            var labels = model.fieldLabels(lang).relationship();
+            return views.stream().map(view -> relationshipPanelRecord(view, labels)).toList();
+        });
     }
 
     private List<RelationshipView> relationshipViews(String domain, String language, String className, OntologyModelReadScope scope) {
@@ -277,9 +281,13 @@ public class OntologyModelPanelReads {
     @Bean
     WorkbenchPanelRead relationshipRecord() {
         return scopedRead(RELATIONSHIP, "record", (domain, lang, p, scope) -> {
-            var view = model.relationship((String) p.get("primaryKey"), domain, lang);
+            String primaryKey = (String) p.get("primaryKey");
+            var view = model.relationship(primaryKey, domain, lang);
             scope.requireClasses(view.fromclass(), view.toclass());
-            return Map.of("view", view, "fieldLabels", model.fieldLabels(lang).relationship());
+            var record = relationshipPanelRecord(view, model.fieldLabels(lang).relationship());
+            record.put("outputs", Map.of("modelingPath", "/ontology/visual-modeling?selectedEdge="
+                    + URLEncoder.encode(primaryKey, StandardCharsets.UTF_8) + "&back=playground"));
+            return record;
         });
     }
 
@@ -297,6 +305,86 @@ public class OntologyModelPanelReads {
             scope.requireRelationshipForm(body, id -> model.relationship(id, domain, lang));
             return model.relationshipForm(body, domain, lang, true);
         });
+    }
+
+    private static Map<String, Object> attributePanelRecord(AttributeView view, String ownerLabel,
+            Map<String, String> labels) {
+        var fields = new LinkedHashMap<String, Object>();
+        fields.put("className", view.className());
+        fields.put("classNameLabel", ownerLabel);
+        putClassReference(fields, "ownerObject", view.className(), ownerLabel);
+        fields.put("name", view.name());
+        fields.put("type", view.type());
+        fields.put("attrDesc", view.attrDesc());
+        fields.put("enable", Boolean.toString(view.enable()));
+        fields.put("businessKey", Boolean.toString(view.businessKey()));
+        fields.put("primaryKey", Boolean.toString(view.primaryKey()));
+
+        var fieldLabels = recordFieldLabels(fields, labels);
+        copyFieldLabel(fieldLabels, fields, "className", "ownerObject", "classNameLabel");
+        return Map.of(
+                "primaryKey", JSONArray.of(view.className(), view.name()).toJSONString(),
+                "label", view.showName().isEmpty() ? view.name() : view.showName(),
+                "fields", fields,
+                "fieldLabels", fieldLabels,
+                "tones", Map.of("primaryKey", view.primaryKey() ? "success" : "default",
+                        "businessKey", view.businessKey() ? "info" : "default",
+                        "enable", view.enable() ? "success" : "warning"),
+                "outputs", Map.of("isPrimaryKey", view.primaryKey(), "className", view.className()));
+    }
+
+    private static Map<String, Object> relationshipPanelRecord(RelationshipView view, Map<String, String> labels) {
+        String fromLabel = relationshipEndLabel(view.fromShowName(), view.fromclass());
+        String toLabel = relationshipEndLabel(view.toShowName(), view.toclass());
+        var fields = new LinkedHashMap<String, Object>();
+        fields.put("fromclass", view.fromclass());
+        fields.put("toclass", view.toclass());
+        fields.put("fromclassLabel", fromLabel);
+        fields.put("toclassLabel", toLabel);
+        putClassReference(fields, "fromObject", view.fromclass(), fromLabel);
+        putClassReference(fields, "toObject", view.toclass(), toLabel);
+        fields.put("desc", view.desc());
+        fields.put("fromField", view.fromField());
+        fields.put("toField", view.toField());
+
+        var fieldLabels = recordFieldLabels(fields, labels);
+        copyFieldLabel(fieldLabels, fields, "fromclass", "fromObject", "fromclassLabel");
+        copyFieldLabel(fieldLabels, fields, "toclass", "toObject", "toclassLabel");
+        var record = new LinkedHashMap<String, Object>();
+        record.put("primaryKey", view.relationship());
+        record.put("label", view.desc().isEmpty() ? view.relationship() : view.desc());
+        if (!fromLabel.isEmpty() || !toLabel.isEmpty()) {
+            record.put("subtitle", fromLabel.isEmpty() ? toLabel : toLabel.isEmpty() ? fromLabel : fromLabel + " → " + toLabel);
+        }
+        record.put("fields", fields);
+        record.put("fieldLabels", fieldLabels);
+        return record;
+    }
+
+    private static String relationshipEndLabel(String displayName, String className) {
+        String label = displayName.replaceAll("^[\\s\\p{Z}\\uFEFF]+|[\\s\\p{Z}\\uFEFF]+$", "");
+        return label.isEmpty() ? className : label;
+    }
+
+    private static void putClassReference(Map<String, Object> fields, String key, String className, String label) {
+        if (!className.isEmpty()) {
+            fields.put(key, Map.of("kind", "reference", "className", OBJECT_TYPE, "primaryKey", className, "label", label));
+        }
+    }
+
+    private static Map<String, String> recordFieldLabels(Map<String, Object> fields, Map<String, String> labels) {
+        var fieldLabels = new LinkedHashMap<>(labels);
+        fieldLabels.keySet().retainAll(fields.keySet());
+        return fieldLabels;
+    }
+
+    private static void copyFieldLabel(Map<String, String> labels, Map<String, Object> fields, String original,
+            String reference, String display) {
+        String label = labels.get(original);
+        if (label != null && !label.isEmpty()) {
+            if (fields.containsKey(reference)) labels.put(reference, label);
+            labels.put(display, label);
+        }
     }
 
     private WorkbenchPanelRead count(String type, String field) {

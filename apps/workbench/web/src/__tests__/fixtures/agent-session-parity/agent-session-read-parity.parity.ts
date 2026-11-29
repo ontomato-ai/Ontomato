@@ -1,13 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it, vi } from "vitest";
-import type { AgentHostRunSnapshot } from "@ontomato/contracts/agent-host";
+import { agentHostRunSnapshotSchema, type AgentHostRunSnapshot } from "@ontomato/contracts/agent-host";
 import {
   agentSessionHistoryValueSchema,
   agentSessionReplyItemSchema,
   decodeAgentSessionRunPosition,
   encodeAgentSessionRunPosition,
 } from "@ontomato/contracts/agent-session-read-values";
-import type { RuntimeCursor, RuntimeStreamFrame } from "@ontomato/contracts/agent-runtime-events";
+import { runtimeEventEnvelopeSchema, type RuntimeCursor, type RuntimeStreamFrame } from "@ontomato/contracts/agent-runtime-events";
 import type { AgentSessionTaskSnapshot } from "@ontomato/contracts/agent-session-task-snapshot";
 import type { AgentTasksFrame, AgentTasksSnapshot } from "@ontomato/contracts/agent-tasks";
 import { AGENT_SESSION, platformObjectTypes, platformReadResultShapes } from "@ontomato/contracts/platform-object-types";
@@ -517,7 +517,7 @@ describe("128 original AgentSession page and registered SDK reads", () => {
         console.info(`[${scenario} reconnect] run ${start.runId}: independent acknowledged positions ${[...positions].join(", ")}.`);
       }
     }
-  }, 120_000);
+  });
 
   it.each(recordedScenarios)("%s: same independent snapshot and retained suffix at every observed cut", async scenario => {
     for (const recording of loadRecordings(scenario)) {
@@ -588,7 +588,7 @@ describe("128 original AgentSession page and registered SDK reads", () => {
         }
       }
     }
-  }, 120_000);
+  });
 
   it("compares a local runtime run error through history, live, reconnect and replacement (not a 128 recording)", async () => {
     const recording = loadLocalError();
@@ -657,6 +657,70 @@ describe("128 original AgentSession page and registered SDK reads", () => {
     console.info(`[local runtime error, not 128] terminal ${cursorKey(stopped.cursor)}; ${outcome.errorMessage}; history with host display metadata seam, uninterrupted reply, reconnect after ${acknowledged.seq}, replacement.`);
   });
 
+  it("keeps the original message-scoped and timed detail order across history, live and replacement (controlled four frames)", async () => {
+    const id = (value: number) => `cccccccc-cccc-4ccc-8ccc-${String(value).padStart(12, "0")}`;
+    const sessionId = id(1), runId = id(2), streamId = id(3), m1 = id(4), m2 = id(5);
+    const ms = (delta: number) => Date.UTC(2026, 10, 29, 12) + delta;
+    const iso = (delta: number) => new Date(ms(delta)).toISOString();
+    const cursor = (seq: number) => ({ runId, streamId, seq });
+    function assistantRow(messageId: string, text: string, seq: number, delta: number) {
+      return { id: messageId, runId, messageSeq: seq, contextSeq: seq, message: {
+        role: "assistant", api: null, provider: "fixture", model: null, usage: null,
+        stopReason: "stop", timestamp: ms(delta), content: [{ type: "text", text }],
+      } };
+    }
+    const first = assistantRow(m1, "M1", 1, 100), second = assistantRow(m2, "M2", 2, 300);
+    const timed = { key: "timed", category: "diagnostic", scope: "run", ref: null, text: "D@200", level: "info", action: null };
+    const scoped = { key: "scoped", category: "diagnostic", scope: "message", ref: m1, text: "D->M1", level: "info", action: null };
+    const details = [{ detail: timed, timestamp: ms(200) }, { detail: scoped, timestamp: ms(400) }];
+    const run = { id: runId, sessionId, status: "running", createdAt: iso(0), finishedAt: null, stopReason: null,
+      errorMessage: null, answerMessageId: null, workspaceCommit: null, resolvedSkills: [] };
+    const initial = agentHostRunSnapshotSchema.parse({ run, cursor: cursor(0), messages: [], details: [],
+      pendingQuestions: [], pendingMessages: [], toolExecutions: [], artifacts: [] });
+    const restored = agentHostRunSnapshotSchema.parse({ ...initial, cursor: cursor(4), messages: [first, second], details });
+    const frame = (seq: number, delta: number, event: unknown): RuntimeStreamFrame => ({
+      type: "event", envelope: runtimeEventEnvelopeSchema.parse({ sessionId, cursor: cursor(seq), timestamp: iso(delta), event }),
+    });
+    const endMessage = ({ id: messageId, message, messageSeq, contextSeq }: ReturnType<typeof assistantRow>) => ({
+      type: "message_end", messageId, message, messageSeq, contextSeq,
+    });
+    const frames = [frame(1, 100, endMessage(first)), frame(2, 200, { type: "run_detail", detail: timed }),
+      frame(3, 300, endMessage(second)), frame(4, 400, { type: "run_detail", detail: scoped })];
+    const ids = [runId];
+    const original = emptyConversation(sessionId);
+    const originalCut = emptyConversation(sessionId);
+    applyRunSnapshot(original, structuredClone(initial));
+    applyRunSnapshot(originalCut, structuredClone(restored));
+    for (const item of frames) if (item.type === "event") applyEnvelope(original, structuredClone(item.envelope));
+
+    const response = (cut: AgentHostRunSnapshot): HistoryRecording => ({ stage: "initial", query: {}, response: {
+      session: { id: sessionId, agentId: id(6), applicationId: null, title: "Detail order", createdAt: iso(0), updatedAt: iso(400),
+        latestRun: { id: runId, status: "running", stopReason: null } },
+      messages: cut.messages, pendingQuestions: [], runs: [{ ...cut.run, details: cut.details }], latestRun: cut,
+      page: { olderCursor: null, nextCursor: null, throughCursor: `${sessionId}:${cut.messages.length}`, messageSeq: cut.messages.length },
+    } });
+    const labels = (view: VisibleView) => (view.runs[0]?.response?.process ?? []).map(raw => {
+      const entry = raw as { kind: string; text?: string; detail?: { text: string } };
+      return entry.kind === "detail" ? entry.detail?.text : entry.text;
+    });
+    const expected = ["M1", "D->M1", "D@200", "M2"];
+    expect(labels(legacyView(original, ids, null)), "original uninterrupted order").toEqual(expected);
+    expect(labels(legacyView(originalCut, ids, null)), "original snapshot order").toEqual(expected);
+
+    const history = await readHistory(response(restored));
+    expect(labels(sdkView(history, [], ids)), "registered history via SDK order and shared renderer").toEqual(expected);
+    const opening = await readHistory(response(initial));
+    const reader = createAgentSessionReadState(opening.latestRun!, opening.messages);
+    const live = await driveReply(sessionId, reader, encodeAgentSessionRunPosition(cursor(0)), [{ after: cursor(0), frames }]);
+    expect(labels(sdkView(null, [reader.value], ids)), "registered append order").toEqual(expected);
+    await driveReply(sessionId, reader, live.position, [
+      { after: cursor(4), frames: [{ type: "snapshot_required", runId, reason: "buffer_lost" }] },
+      { after: cursor(4), frames: [] },
+    ], restored);
+    expect(labels(sdkView(null, [reader.value], ids)), "registered same-position replacement order").toEqual(expected);
+    console.info("[controlled detail order, not 128] original live and snapshot plus registered history, append and replacement: M1 -> D(ref=M1) -> D@200 -> M2.");
+  });
+
   it("compares the original task cards with the bound session task snapshot read and replacement stream", async () => {
     for (const recording of loadRecordings("collaboration")) {
       const { sessionId } = setupCase(recording);
@@ -680,7 +744,8 @@ describe("128 original AgentSession page and registered SDK reads", () => {
           if (task.kind === "quality") {
             const review = reply?.kind === "response" && reply.reviews.find(item => item.task.id === task.id);
             if (!review) throw new Error("Original view has no review card at the recorded reply");
-            const { id, root, status, error, checks } = review.task;
+            const { id, status, error } = review.task;
+            const { root, checks } = task;
             const result = review.result;
             cards.push({
               kind: "quality", id, root, status, error, checks, result: result && {
@@ -693,7 +758,7 @@ describe("128 original AgentSession page and registered SDK reads", () => {
           expect(matching).toMatchObject({
             kind: "task",
             task: {
-              id: task.id, root: task.root, title: task.title, agentName: task.agentName, status: task.status,
+              id: task.id, root: task.root, runId: task.runId, title: task.title, agentName: task.agentName, status: task.status,
               process: task.process, results: task.results,
             },
           });
@@ -703,7 +768,7 @@ describe("128 original AgentSession page and registered SDK reads", () => {
             kind: "agent", id, root, status, error, agentName, title, parentTaskId, createdAt,
             process: process.mode === "page" ? { mode: "page", href: process.href } : { mode: process.mode },
           });
-          visible.push({ taskId: task.id, replyRunId: task.root.runId, status: task.status, process: task.process.mode,
+          visible.push({ taskId: task.id, replyRunId: task.root.runId, delegatedRunId: task.runId, status: task.status, process: task.process.mode,
             ...(reference && { pairedSeq: reference.cursor.seq }), results: task.results.length });
         }
         oldValues.push({

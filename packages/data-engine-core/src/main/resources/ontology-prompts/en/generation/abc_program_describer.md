@@ -10,7 +10,7 @@ Object definitions:
 {{CLASS_DEF}}
 
 DSL rules:
-{{DSL_RULE}}
+Use the DSL section of the ontology-query skill.
 
 # Query logic
 
