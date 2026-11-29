@@ -200,13 +200,15 @@ it("mounts the chat panel from the navigation's admitted content without reopeni
 async function conversationFixture(wholeWorkbench = false) {
   const directory = join(__dirname, "../../../workbench-ui/resources/builtin-panels/agents-conversation");
   const read = (file: string) => readFileSync(join(directory, file), "utf8");
-  const [chat] = JSON.parse(read("projections.json"));
   const date = "2026-11-30T00:00:00Z";
   const metadata = { domainId: null, ownerId: null, editable: false, revision: 1, createdAt: date, updatedAt: date };
   const panel = { ...JSON.parse(read("registration.json")).panels[0].input, ...JSON.parse(read("panel.json")), ...metadata,
     id: chatUse.panelId, visibility: "platform", content: { html: read("panel.html"), module: read("panel.mjs") } };
-  const projection = { ...chat.input, ...metadata, id: chat.id };
-  const content = productPanelResponseSchema.parse({ panel, projections: { [chat.id]: { status: "ready", projection } } });
+  const projections = Object.fromEntries((JSON.parse(read("projections.json")) as { id: string; input: object }[])
+    .map(({ id, input }) => [id, { status: "ready", projection: { ...input, ...metadata, id } }]));
+  const content = productPanelResponseSchema.parse({ panel, projections });
+  const chat = content.projections?.["builtin-product-agents-conversation-chat"];
+  if (chat?.status !== "ready") throw new Error("Missing registered conversation projection");
   const opened: ApplicationOpenResponse = { applicationId: "agents", use: chatUse, content, frame: null, allowStandalone: false,
     menu: { names: chatUse.names, groups: [], singleEntry: true, panelUses: [chatUse] } };
   const agent = { className: "platform:AgentDefinition", primaryKey: randomUUID() };
@@ -223,7 +225,7 @@ async function conversationFixture(wholeWorkbench = false) {
     queuedRuns: queued ? [{ runId: queuedRunId, inputIds: [] }] : [], preparationFailures: [] });
   let publishTasks: (() => void) | undefined;
   const send = { confirmation: false, refusal: false, wait: Promise.resolve() };
-  const descriptors = Object.fromEntries(Object.entries(projection.operations as Record<string, {
+  const descriptors = Object.fromEntries(Object.entries(chat.projection.operations as Record<string, {
     operation: { id: string }; target: { input: string };
   }>).map(([name, binding]) => [name, { kind: "action", effect: "write", batch: false,
     label: name, handlerRef: binding.operation.id, target: { source: "input", input: binding.target.input },
@@ -244,7 +246,7 @@ async function conversationFixture(wholeWorkbench = false) {
       const body = request.body as { dataName?: string; operations?: boolean };
       const ready = (value: unknown) => Response.json({ status: "ready", value });
       if (body.operations) return ready(descriptors);
-      if (body.dataName === "candidates") return ready([{ ...agent, label: "Assistant", fields: {}, outputs: { kind: "regular", applicationId: "agents" } }]);
+      if (body.dataName === "candidates" || body.dataName === "rows") return ready([{ ...agent, label: "Assistant", fields: {}, outputs: { kind: "regular", applicationId: "agents" } }]);
       if (body.dataName === "taskSnapshot") return ready(tasks());
       const runs = acceptedInputs.map(({ runId }) => ({ id: runId, status: "stopped", stopReason: "stop",
         createdAt: date, finishedAt: date, errorMessage: null, answerMessageId: null, workspaceCommit: null, process: [] }));
@@ -256,7 +258,10 @@ async function conversationFixture(wholeWorkbench = false) {
         page: { olderCursor: null, nextCursor: null, throughCursor: session.primaryKey + ":" + acceptedInputs.length, messageSeq: acceptedInputs.length },
       });
     }
-    if (request.path.startsWith("/api/product-projections/")) return Response.json({ projection });
+    if (request.path.startsWith("/api/product-projections/")) {
+      const selected = content.projections?.[request.path.split("/").at(-1)!];
+      if (selected?.status === "ready") return Response.json({ projection: selected.projection });
+    }
     if (request.path === "/api/product-panels/live-reads") {
       const { reads } = request.body as { reads: ProductPanelLiveReadItem[] };
       return new Response(new ReadableStream({ start(controller) {
