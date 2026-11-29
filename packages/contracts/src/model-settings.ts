@@ -92,6 +92,8 @@ export const modelDescriptionSchema = z.object({
   providerId: z.string().optional(),
   modelId: z.string().optional(),
   directoryCapabilities: z.array(modelCapabilitySchema),
+  directoryReasoningLevels: z.array(reasoningLevelSchema).optional(),
+  directoryWire: z.object({ ref: z.string().optional(), fields: z.array(z.string()) }).strict().optional(),
   capabilities: z.array(modelCapabilitySchema),
   levels: z.array(reasoningLevelSchema),
   endpoints: z.array(z.object({

@@ -56,6 +56,7 @@ export type ReasoningControl =
 export interface DirectoryEndpoint {
   controls: ReasoningControl[];
   wire: EndpointWire;
+  wireRef?: WireRef;
 }
 
 export interface DirectoryModel {
@@ -95,6 +96,11 @@ export function compatibleProvider(apiBase: string): string | undefined {
     }))?.id;
 }
 
+function modelWireRef(row: { providerId: string; modelId: string; apiModelId?: string }, endpoint: Endpoint): WireRef {
+  const rowId = [row.modelId, row.apiModelId ?? ""].map(encodeURIComponent).join("/");
+  return `model/${row.providerId}/${rowId}/${endpoint}`;
+}
+
 export function lookupModel(providerId: string | undefined, upstreamId: string): DirectoryModel {
   const { presetModel, registryOverride } = providerId
     ? lookupRegistryModel(models, overrides, providerId, upstreamId)
@@ -118,8 +124,15 @@ export function lookupModel(providerId: string | undefined, upstreamId: string):
     const config = provider?.endpointConfigs?.[endpoint]?.reasoningFormat;
     const contract = registryOverride?.reasoningContracts?.[endpoint];
     const support = { ...reasoning, ...contract?.support };
-    const wire = contract?.wire ?? config?.wire
-      ?? selectFormatWire(REASONING_FORMAT_PROFILES[config?.type ?? formats[endpoint]], reasoning?.wireDialect);
+    const format = config?.type ?? formats[endpoint];
+    const profile = REASONING_FORMAT_PROFILES[format];
+    const wire = contract?.wire ?? config?.wire ?? selectFormatWire(profile, reasoning?.wireDialect);
+    const variant = globalVariants.find(key => profile[key] === wire);
+    const wireRef = contract?.wire
+      ? modelWireRef(registryOverride!, endpoint)
+      : config?.wire
+        ? `provider/${provider!.id}/${endpoint}`
+        : variant && `format/${format}/${variant}`;
     const controls = (support.controls ?? []).map((control): ReasoningControl => {
       switch (control.kind) {
         case "effort": return { kind: "effort", values: reasoningLevels.filter(level => control.values.includes(level)) };
@@ -127,7 +140,7 @@ export function lookupModel(providerId: string | undefined, upstreamId: string):
         case "toggle": return { kind: "toggle" };
       }
     });
-    return [endpoint, { controls, wire: endpointWire(endpoint, wire) }];
+    return [endpoint, { controls, wire: endpointWire(endpoint, wire), wireRef }];
   })) as Record<Endpoint, DirectoryEndpoint>;
   return {
     match: presetModel || registryOverride ? "exact" : family ? "family" : "unmatched",
@@ -247,8 +260,7 @@ function* directoryWires() {
   for (const row of overrides) for (const endpoint of endpoints) {
     const wire = row.reasoningContracts?.[endpoint]?.wire;
     if (wire) {
-      const rowId = [row.modelId, row.apiModelId ?? ""].map(encodeURIComponent).join("/");
-      yield option(`model/${row.providerId}/${rowId}/${endpoint}`, wire, [endpoint], row.providerId);
+      yield option(modelWireRef(row, endpoint), wire, [endpoint], row.providerId);
     }
   }
 }

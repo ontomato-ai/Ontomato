@@ -481,6 +481,7 @@ export const en = {
   "panels.modelSettings.capability.reasoning.help": "Supports model reasoning.",
   "panels.modelSettings.capability.toolUse": "Tool use",
   "panels.modelSettings.capability.toolUse.help": "Can call tools.",
+  "panels.modelSettings.followDirectory": "Follow directory",
   "panels.modelSettings.directoryBaseline": "Directory values · {values}",
   "panels.modelSettings.upstreamDefault": "Upstream default",
   "panels.modelSettings.preview.limit": "Example token limit · {n}",
