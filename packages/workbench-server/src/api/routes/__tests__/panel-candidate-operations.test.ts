@@ -463,7 +463,9 @@ it.each([
   const dispatched = await dispatch(intentId, source);
   expect(dispatched.status).toBe(200);
   const receipt = await dispatched.json();
-  expect(receipt).toMatchObject({ kind: "dispatched", intentId, outcome: { kind: "success" } });
+  expect(receipt).toMatchObject({ kind: "dispatched", intentId, outcome: {
+    kind: "success", data: { delivery: { messageId: key(8) } },
+  } });
 
   const path = `/panel-operation-intents/${intentId}`;
   for (let read = 0; read < 2; read += 1) {
@@ -480,6 +482,8 @@ it.each([
   const body = await denied.json();
   expect(body).toMatchObject({ error: { code } });
   expect(body).not.toHaveProperty("outcome");
+  // An error can carry details, so check that no part of the denial contains the receipt's message ID.
+  expect(JSON.stringify(body)).not.toContain(receipt.outcome.data.delivery.messageId);
   expect(callbacks).toHaveLength(1);
   expect(runtimeWrites).toHaveLength(1);
 });
