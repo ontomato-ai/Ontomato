@@ -26,6 +26,15 @@ it("exports a selected commit independently of the draft and restores without re
   expect(Buffer.from(exported.files.find(f => f.path === "index.html")!.content, "base64").toString()).toBe("first");
   expect(exported.files.find(f => f.path === "image.bin")!.content).toBe("AAEC/w==");
   expect(await git.diff(first, second)).toContain("+second");
+  expect(await git.sourceDiff("working")).toMatchObject({
+    patch: expect.stringContaining("+uncommitted"), from: second, to: "working", commit: null, materialized: true,
+  });
+  const latest = await git.sourceDiff("latest");
+  expect(latest).toMatchObject({
+    patch: expect.stringContaining("+second"), from: first, to: second, commit: { id: second, parentIds: [first] },
+  });
+  expect(await git.sourceDiff(first)).toMatchObject({ from: initial, to: first, commit: { id: first, parentIds: [initial] } });
+  expect(await git.sourceDiff(initial)).toMatchObject({ patch: "", from: null, to: initial, commit: { parentIds: [] } });
   await git.replace(exported.files);
   const restored = await git.commit(`Restore ${first}`);
   expect(restored).not.toBe(first);
@@ -69,6 +78,9 @@ it("reports that missing objects, non-commits, and unrelated commits are outside
       message: "Commit is not in this workspace's history",
     });
   }
+  await expect(git.sourceDiff(unrelated)).rejects.toMatchObject({
+    status: 404, code: "NOT_FOUND", message: "Commit not found",
+  });
   await expect(git.export(head)).resolves.toEqual({ commit: head, files: [] });
 });
 

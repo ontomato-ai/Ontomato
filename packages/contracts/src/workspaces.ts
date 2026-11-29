@@ -17,6 +17,24 @@ export const workspaceSchema = z.object({
   id: workspaceIdSchema, name: z.string(), headCommit: workspaceCommitSchema,
   activeRunId: workspaceIdSchema.nullable(), createdAt: z.string(), updatedAt: z.string(),
 }).strict();
+export const workspaceStateBatchRequestSchema = z.object({
+  workspaces: z.array(z.object({ id: workspaceIdSchema, owner: z.string().min(1) }).strict()),
+}).strict();
+export const workspaceStateBatchResponseSchema = z.object({
+  states: z.array(workspaceSchema.pick({ id: true, activeRunId: true, updatedAt: true })),
+}).strict();
+export const workspaceSourceDiffQuerySchema = z.object({
+  target: z.union([z.enum(["latest", "working"]), workspaceCommitSchema]),
+}).strict();
+export const workspaceSourceDiffResultSchema = z.object({
+  patch: z.string(),
+  from: workspaceCommitSchema.nullable(),
+  to: workspaceDiffSchema.shape.to,
+  commit: z.object({
+    id: workspaceCommitSchema, parentIds: z.array(workspaceCommitSchema), createdAt: z.string(), message: z.string(),
+  }).strict().nullable(),
+  materialized: z.boolean(),
+}).strict();
 export const workspaceExportSchema = z.object({ commit: workspaceCommitSchema, files: z.array(workspaceFileSchema) }).strict();
 export const hostedAppIdSchema = z.string().regex(/^app-[a-zA-Z0-9-]+$/);
 export type WorkspaceFile = z.infer<typeof workspaceFileSchema>;

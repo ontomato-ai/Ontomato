@@ -22,8 +22,6 @@ import type { AssistantCredentials } from "../../platform/agent-runtime/runtime"
 import { cachedZodToRuntimeJsonSchema as jsonSchema } from "../../utils/zod-json-schema";
 import type { AssistantOwner } from "../assistant/store";
 import { APPLICATION_NAVIGATION_READ } from "../product-panels/application-catalogue";
-import type { PreparedOwnerReadFacts } from "../product-panels/java-panel-reads";
-import type { PanelReadSelection } from "../product-panels/registered-data-read";
 import { localReadRegistration, ownerFactsRegistration, ownerReadRegistration, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { requireAppBuilderNavigation } from "./access";
 import {
@@ -523,63 +521,6 @@ function builderFormValues(params: Record<string, unknown>) {
   return paramsSchema.panelFormValues.optional().parse(params.values);
 }
 
-export async function prepareBuilderPanelRead(
-  owner: AssistantOwner, credentials: AssistantCredentials, selection: PanelReadSelection, params: Record<string, unknown>,
-) {
-  if (selection.typeId !== APPLICATION) return;
-  const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
-  if (selection.method === "builderProjects") {
-    const search = paramsSchema.keyword.optional().parse(params.search);
-    return {
-      call: { type: APPLICATION, name: selection.method, parameters: search === undefined ? {} : { search } },
-      async present(payload: unknown) {
-        const projects = await mergeBuilderProjects(owner, credentials.locale, builderProjectRowsSchema.parse(payload), search);
-        return adapter.presentBuilderProjects(projects);
-      },
-    };
-  }
-  if (selection.method === "builderSessions" || selection.method === "builderMetaForm") {
-    const project = await prepareBuilderProjectMetadataRead(owner, selection.primaryKey!);
-    if (selection.method === "builderSessions") {
-      return {
-        call: project.call,
-        present: (payload: unknown) => adapter.presentBuilderSessions(project.present(payload).project, params),
-      };
-    }
-    const values = builderFormValues(params);
-    return {
-      call: project.call,
-      async present(payload: unknown) {
-        const ctx = project.present(payload);
-        const detail = await readBuilderProjectStatus(ctx, credentials.locale);
-        return adapter.presentBuilderMetaForm(ctx.appId, detail, values);
-      },
-    };
-  }
-}
-
-export async function prepareBuilderPanelFacts(
-  owner: AssistantOwner, credentials: AssistantCredentials, selection: PanelReadSelection, params: Record<string, unknown>,
-): Promise<PreparedOwnerReadFacts | undefined> {
-  const { typeId, method, primaryKey } = selection;
-  if (typeId !== APPLICATION || (method !== "builderProject" && method !== "builderPublishForm")) return;
-  const project = await prepareBuilderProjectFacts(owner, primaryKey!, { live: true });
-  const values = method === "builderPublishForm" ? builderFormValues(params) : undefined;
-  const defaultCommit = method === "builderPublishForm" ? paramsSchema.workspaceCommit.optional().parse(params.defaultCommit) : undefined;
-  const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
-  return {
-    facts: project.facts,
-    async present(_viewer, results) {
-      const ctx = await project.context(results);
-      const detail = await readBuilderProjectDetail(owner.domainId, ctx, credentials.locale);
-      if (method === "builderProject") return adapter.presentBuilderProject(detail);
-      const { items } = await readBuilderCommitPage(ctx, 0, 50);
-      return adapter.presentBuilderPublishForm(detail, items, values, defaultCommit);
-    },
-  };
-}
-
-
 export function sourceCommitPage(params: Record<string, unknown>) {
   const cursor = paramsSchema.cursor.optional().parse(params.cursor);
   const parsedCursor = cursor !== undefined && /^\d+$/.test(cursor) ? Number(cursor) : undefined;
@@ -602,10 +543,62 @@ export const applicationBuilderPanelDataReadRegistrations: RegisteredDataReadReg
     ...builderCreateFormRead,
     plan: context => builderCreateFormRead.plan({ ...context, params: { values: builderFormValues(context.params) } }),
   },
-  ...(["builderProjects", "builderSessions", "builderMetaForm"] as const).map(method =>
-    ownerReadRegistration(APPLICATION, method, ({ owner, credentials, selection, params }) =>
-      prepareBuilderPanelRead(owner, credentials, selection, params))),
-  ...(["builderProject", "builderPublishForm"] as const).map(method =>
-    ownerFactsRegistration(APPLICATION, method, ({ owner, credentials, selection, params }) =>
-      prepareBuilderPanelFacts(owner, credentials, selection, params))),
+  ownerReadRegistration(APPLICATION, "builderProjects", ({ owner, credentials, params }) => {
+    const search = paramsSchema.keyword.optional().parse(params.search);
+    const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
+    return {
+      call: { type: APPLICATION, name: "builderProjects", parameters: search === undefined ? {} : { search } },
+      async present(payload: unknown) {
+        const projects = await mergeBuilderProjects(owner, credentials.locale, builderProjectRowsSchema.parse(payload), search);
+        return adapter.presentBuilderProjects(projects);
+      },
+    };
+  }),
+  ownerReadRegistration(APPLICATION, "builderSessions", async ({ owner, credentials, selection, params }) => {
+    const project = await prepareBuilderProjectMetadataRead(owner, selection.primaryKey!);
+    const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
+    return {
+      call: project.call,
+      present: (payload: unknown) => adapter.presentBuilderSessions(project.present(payload).project, params),
+    };
+  }),
+  ownerReadRegistration(APPLICATION, "builderMetaForm", async ({ owner, credentials, selection, params }) => {
+    const project = await prepareBuilderProjectMetadataRead(owner, selection.primaryKey!);
+    const values = builderFormValues(params);
+    const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
+    return {
+      call: project.call,
+      async present(payload: unknown) {
+        const context = project.present(payload);
+        const detail = await readBuilderProjectStatus(context, credentials.locale);
+        return adapter.presentBuilderMetaForm(context.appId, detail, values);
+      },
+    };
+  }),
+  ownerFactsRegistration(APPLICATION, "builderProject", async ({ owner, credentials, selection }) => {
+    const project = await prepareBuilderProjectFacts(owner, selection.primaryKey!, { live: true });
+    const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
+    return {
+      facts: project.facts,
+      async present(_viewer, results) {
+        const context = await project.context(results);
+        return adapter.presentBuilderProject(await readBuilderProjectDetail(owner.domainId, context, credentials.locale));
+      },
+    };
+  }),
+  ownerFactsRegistration(APPLICATION, "builderPublishForm", async ({ owner, credentials, selection, params }) => {
+    const project = await prepareBuilderProjectFacts(owner, selection.primaryKey!, { live: true });
+    const values = builderFormValues(params);
+    const defaultCommit = paramsSchema.workspaceCommit.optional().parse(params.defaultCommit);
+    const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
+    return {
+      facts: project.facts,
+      async present(_viewer, results) {
+        const context = await project.context(results);
+        const detail = await readBuilderProjectDetail(owner.domainId, context, credentials.locale);
+        const { items } = await readBuilderCommitPage(context, 0, 50);
+        return adapter.presentBuilderPublishForm(detail, items, values, defaultCommit);
+      },
+    };
+  }),
 ];

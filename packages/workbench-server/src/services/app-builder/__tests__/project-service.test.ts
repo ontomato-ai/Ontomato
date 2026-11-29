@@ -116,6 +116,14 @@ const request = vi.fn(async function (
 ) {
   const body = input as { name?: string; commit?: string; files?: WorkspaceFile[]; baseline?: WorkspaceFile[] } | undefined;
   const url = new URL(resource, "http://runtime.test");
+  if (url.pathname === "/v1/workspaces/states") {
+    const { workspaces: targets } = input as { workspaces: Array<{ id: string; owner: string }> };
+    return { states: targets.map(({ id, owner }) => {
+      const workspace = workspaces.get(id);
+      if (!workspace || workspace.slot !== owner) throw new HttpError(404, "Workspace not found", "NOT_FOUND");
+      return { id, activeRunId: null, updatedAt: date.toISOString() };
+    }) };
+  }
   const [, , , existingId, action] = url.pathname.split("/");
   const id = existingId ?? randomUUID();
   if (!existingId && method === "POST") {
@@ -233,6 +241,15 @@ beforeEach(() => {
     }
     const app = apps.get(id);
     if (!app) throw new HttpError(404, "No application", "NOT_FOUND");
+    if (searchParams.get("purpose") === "builder-snapshot" && options?.headers?.tk === "visitor") {
+      throw new HttpError(403, "Application edit permission required", "PRODUCT_FORBIDDEN");
+    }
+    if (searchParams.get("purpose") === "builder-edit") {
+      if (options?.headers?.tk === "visitor" || app.entry.renderer !== "panels")
+        throw new HttpError(403, "Application cannot be edited in App Builder", "FORBIDDEN");
+      const { names, descriptions, icon } = app.declaration;
+      return answer({ success: true, data: { names, descriptions, icon } });
+    }
     return answer({ success: true, data: { ...summary(id, app), groups: app.declaration.groups, entry: app.entry, panelUses: app.panelUses } });
   });
   vi.mocked(backendPut).mockImplementation(async (operation, raw, values) => {
@@ -309,7 +326,9 @@ it("lists without snapshots or source files and gates detail, publish and rollba
   expect(list[0].fields).not.toHaveProperty("hasDrift");
   expect(backendGet).not.toHaveBeenCalledWith("app-builder-panel-uses", expect.anything(), expect.anything());
   expect(findCurrentProducts).not.toHaveBeenCalled();
-  expect(request.mock.calls.every(([url]) => /^\/v1\/workspaces\/[^/]+$/.test(url))).toBe(true);
+  expect(request.mock.calls).toEqual([["/v1/workspaces/states", "POST", {
+    workspaces: [{ id: project.workspaceId, owner: "app:app-drift" }],
+  }]]);
   const detail = panelRecordSchema.parse(await new ApplicationBuilderReadAdapter(owner, credentials).builderProject("app-drift"));
   expect(detail.outputs?.hasDrift).toBe(true);
   expect(detail.fields.driftItems).toMatchObject({ kind: "json", value: [{ kind: "panel", id: panelId, status: "modified" }] });

@@ -3646,8 +3646,7 @@ it("admits the builder create form and merges only batch-maintainable projects w
   }]);
   const projects = vi.spyOn(appBuilderProjectStore, "listByAppIds").mockResolvedValue(new Map());
   const workspace = vi.spyOn(RuntimeClient.prototype, "request").mockResolvedValue({
-    id: workspaceId, name: "Match draft", headCommit: "a".repeat(40), activeRunId: workspaceId,
-    createdAt: updatedAt, updatedAt,
+    states: [{ id: workspaceId, activeRunId: workspaceId, updatedAt }],
   });
   const navigation = {
     id: "app-builder", kind: "native", names: { en: "App Builder" }, descriptions: {}, icon: "box",
@@ -3699,6 +3698,9 @@ it("admits the builder create form and merges only batch-maintainable projects w
     ]);
     expect(drafts.mock.calls).toEqual([[viewer.domainId, viewer.userId]]);
     expect(projects.mock.calls).toEqual([[viewer.domainId, ["app-live"]]]);
+    expect(workspace.mock.calls).toEqual([["/v1/workspaces/states", "POST", {
+      workspaces: [{ id: workspaceId, owner: "app:app-draft" }],
+    }]]);
     expect(javaHttp).not.toHaveBeenCalled();
   } finally {
     workspace.mockRestore();
@@ -5798,7 +5800,7 @@ it("uses admitted builder project facts for detail, publish and operations witho
       ready(), ready(catalog("app-live")),
       ready(), ready(catalog(primaryKey)),
       ready(), ready(catalog(primaryKey)),
-      ready(), ready(catalog("app-denied", false)),
+      ready(), { status: "forbidden", error: "Application edit permission required", code: "PRODUCT_FORBIDDEN" },
       ready(draftMeta),
       ready(draftMeta),
     ] };
@@ -5824,7 +5826,7 @@ it("uses admitted builder project facts for detail, publish and operations witho
     ]);
     const calls = mocks.read.mock.lastCall![1].map(({ call }: JavaPanelRead) => call);
     expect(calls.slice(0, 3)).toEqual([
-      undefined, { type: APPLICATION, name: "record", parameters: { primaryKey } },
+      undefined, { type: APPLICATION, name: "builderProjectRecord", parameters: { primaryKey } },
       undefined,
     ]);
     expect(calls.slice(-2)).toEqual([0, 1].map(() =>
@@ -5976,7 +5978,9 @@ it("reads builder source panes from admitted application facts and the original 
   const claim = vi.spyOn(appBuilderProjectStore, "claimUnclaimedResources").mockRejectedValue(new Error("Unexpected resource claim"));
   const materialize = vi.spyOn(appBuilderProjectStore, "insertProject").mockRejectedValue(new Error("Unexpected materialization"));
   const runtime = vi.spyOn(RuntimeClient.prototype, "request").mockImplementation(async path => {
-    if (path.includes("/diff?")) return { patch: "+ changed" };
+    if (path.includes("/source-diff?")) {
+      return { patch: "+ changed", from: headCommit, to: "working", commit: null, materialized: true };
+    }
     if (path.includes("/commits?")) return { items: [
       { id: headCommit, parentIds: ["b".repeat(40)], message: "Current source", createdAt: time },
       { id: "b".repeat(40), parentIds: [], message: "Initial source", createdAt: time },
@@ -6023,12 +6027,12 @@ it("reads builder source panes from admitted application facts and the original 
       content: expect.stringMatching(/"includePlatformAgentsInChat"\s*:\s*false/),
     } } });
     expect(mocks.read.mock.lastCall![1].map(({ call }: JavaPanelRead) => call)).toEqual([
-      undefined, { type: APPLICATION, name: "record", parameters: { primaryKey: appId } },
-      undefined, { type: APPLICATION, name: "record", parameters: { primaryKey: appId } },
+      undefined, { type: APPLICATION, name: "builderProjectRecord", parameters: { primaryKey: appId } },
+      undefined, { type: APPLICATION, name: "builderProjectRecord", parameters: { primaryKey: appId } },
       undefined, undefined,
       undefined, { type: APPLICATION, name: "builderProjectMetadata", parameters: { primaryKey: appId } },
     ]);
-    expect(runtime).toHaveBeenCalledWith(`/v1/workspaces/${workspaceId}/diff?from=${headCommit}&to=working`);
+    expect(runtime).toHaveBeenCalledWith(`/v1/workspaces/${workspaceId}/source-diff?target=working`);
     expect(runtime).toHaveBeenCalledWith(`/v1/workspaces/${workspaceId}/commits?offset=7&limit=2`);
     expect(mocks.read).toHaveBeenCalledTimes(1);
     expect(java).not.toHaveBeenCalled();
@@ -6151,7 +6155,7 @@ it("describes builder history row actions from the admitted workspace, drift and
     const calls = mocks.read.mock.lastCall![1].map(({ call }: JavaPanelRead) => call);
     expect(calls.filter(Boolean)).toEqual(["app-clean", "app-drift", "app-denied"].flatMap(primaryKey => [
       { type: APPLICATION, name: "builderProjectMetadata", parameters: { primaryKey } },
-      { type: APPLICATION, name: "record", parameters: { primaryKey } },
+      { type: APPLICATION, name: "builderProjectRecord", parameters: { primaryKey } },
     ]));
     // The commit pages' workspaces, then each fixed application's workspace for its restore or rollback rule.
     expect(runtime.mock.calls.filter(([path]) => !path.includes("/commits?"))).toHaveLength(6);

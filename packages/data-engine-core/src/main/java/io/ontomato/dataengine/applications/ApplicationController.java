@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.ontomato.dataengine.core.bean.R;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
+import io.ontomato.dataengine.service.agent.AgentHttpException;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import io.ontomato.dataengine.panelreads.OntologyNeighborScope;
 import io.ontomato.dataengine.service.IdentityService;
@@ -19,6 +20,7 @@ import java.util.Map;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.i18n.LocaleContextHolder;
@@ -153,6 +155,11 @@ public class ApplicationController {
     }
 
     @Bean
+    WorkbenchPanelRead applicationBuilderProjectRecord() {
+        return applicationDetailRead("builderProjectRecord", catalog::builderProjectRecord);
+    }
+
+    @Bean
     WorkbenchPanelRead applicationDeleteAvailability() {
         return applicationDetailRead("deleteAvailability", catalog::catalogueDeleteAvailability);
     }
@@ -235,6 +242,22 @@ public class ApplicationController {
     public R<JSONObject> catalogueRecord(@PathVariable String id, Locale locale) {
         return R.of(catalog.catalogueRecord(id, current(), locale));
     }
+
+    @GetMapping(value = "/platform/applications/catalogue/{id}", params = "purpose=builder-snapshot")
+    public R<JSONObject> builderSnapshot(@PathVariable String id, Locale locale) {
+        return R.of(catalog.builderProjectRecord(id, current(), locale, true));
+    }
+
+    @GetMapping(value = "/platform/applications/catalogue/{id}", params = "purpose=builder-edit")
+    public R<JSONObject> builderEdit(@PathVariable String id, Locale locale) {
+        return R.of(catalog.builderProjectRecord(id, current(), locale, false));
+    }
+
+    @ExceptionHandler(AgentHttpException.class)
+    public ResponseEntity<JSONObject> builderReadFailure(AgentHttpException failure) {
+        return ResponseEntity.status(failure.status()).body(JSONObject.of("code", failure.code(), "message", failure.getMessage()));
+    }
+
 
     @PostMapping("/platform/applications/catalogue/form")
     public R<JSONObject> catalogueForm(@RequestBody CatalogueFormRequest body, Locale locale) {

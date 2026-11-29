@@ -10,9 +10,9 @@ import {
   type ProductPanelInput, type ProductProjectionInput,
 } from "@ontomato/contracts/product-panels";
 import {
-  workspaceCommitSchema, workspaceExportSchema, workspaceSchema,
+  workspaceCommitSchema, workspaceExportSchema, workspaceSchema, workspaceSourceDiffResultSchema, workspaceStateBatchResponseSchema,
   type Workspace, type WorkspaceCommit, type WorkspaceCommitPage,
-  type WorkspaceDiff, type WorkspaceFile, type WorkspaceTree,
+  type WorkspaceFile, type WorkspaceTree,
 } from "@ontomato/contracts/workspaces";
 import { APPLICATION } from "@ontomato/contracts/platform-object-types";
 import { supportedLocales, resolveLocale } from "../../i18n";
@@ -26,7 +26,7 @@ import type { AssistantOwner } from "../assistant/store";
 import { applicationCatalogueClient } from "../product-panels/application-catalogue";
 import { saveCurrentPanel, saveCurrentProjection } from "../product-panels/current";
 import { assertAppBuilderAccess } from "./access";
-import { readAdmittedLiveApplicationSnapshot, readLiveApplicationSnapshot, type LiveSnapshotResult } from "./live-snapshot";
+import { readAdmittedLiveApplicationSnapshot, readBuilderApplicationMetadata, readLiveApplicationSnapshot, type LiveSnapshotResult } from "./live-snapshot";
 import {
   appBuilderProjectStore, appWorkspaceSlot, draftApplicationMetaSchema,
   type AppBuilderProjectRow, type AppBuilderReleaseRow, type DraftApplicationMeta, type OwnedResourceRef,
@@ -39,7 +39,6 @@ import {
 import { threeWayMergeFiles } from "./three-way-merge";
 
 const PREFERRED_FILES = [APPLICATION_SOURCE_FILE, "panel.json", "panel.html"];
-const PAGE_SIZE = 100;
 
 export interface BuilderProjectSummary {
   appId: string;
@@ -133,14 +132,8 @@ export async function authorizeBuilderProject(
   if (draft) return { appId, published: false, project, live: null, metadata: draft, runtime };
 
   if (options.skipLiveRead) {
-    const detail = await applicationCatalogueClient(credentials).record(appId);
-    if (detail.source === "builtin" || !detail.canEditEntries) {
-      throw new HttpError(403, "Application cannot be edited in App Builder", "FORBIDDEN");
-    }
-    if (!detail.canMaintain) {
-      throw new HttpError(403, "Application edit permission required", "PRODUCT_FORBIDDEN");
-    }
-    return { appId, published: true, project, live: null, metadata: detail, runtime };
+    const metadata = await readBuilderApplicationMetadata(appId, credentials);
+    return { appId, published: true, project, live: null, metadata, runtime };
   }
 
   let live: LiveSnapshotResult;
@@ -151,9 +144,6 @@ export async function authorizeBuilderProject(
       throw new HttpError(404, "Application project not found", "NOT_FOUND");
     }
     throw error;
-  }
-  if (!live.applicationMeta.canMaintain) {
-    throw new HttpError(403, "Application edit permission required", "PRODUCT_FORBIDDEN");
   }
   const metadata = live.snapshot.application.declaration;
   return { appId, published: true, project, live, metadata, runtime };
@@ -195,7 +185,7 @@ export async function prepareBuilderProjectFacts(
   const { project, draft } = await locateBuilderProject(owner, appId);
   const facts: { call: NonNullable<JavaPanelRead["call"]> }[] = [];
   const catalogueIndex = draft ? undefined : facts.push({
-    call: { type: APPLICATION, name: live ? "record" : "builderProjectMetadata", parameters: { primaryKey: appId } },
+    call: { type: APPLICATION, name: live ? "builderProjectRecord" : "builderProjectMetadata", parameters: { primaryKey: appId } },
   }) - 1;
   return {
     facts, catalogueIndex,
@@ -251,7 +241,6 @@ export async function mergeBuilderProjects(
   ]);
 
   const publishedIds = new Set(editableApps.map(row => row.id));
-  const workspaceStatus = new Map<string, Workspace>();
   const boundProjects = [
     ...drafts.filter(draft => !publishedIds.has(draft.appId)),
     ...editableApps.flatMap(row => {
@@ -260,12 +249,11 @@ export async function mergeBuilderProjects(
     }),
   ];
 
-  await Promise.all(boundProjects.map(async bound => {
-    const ws = workspaceSchema.parse(
-      await appRuntimeClient(owner, bound.appId).request(`/v1/workspaces/${bound.workspaceId}`),
-    );
-    workspaceStatus.set(bound.appId, ws);
-  }));
+  const workspaces = boundProjects.map(bound => ({ id: bound.workspaceId, owner: appWorkspaceSlot(bound.appId) }));
+  const states = workspaces.length === 0 ? [] : workspaceStateBatchResponseSchema.parse(
+    await new RuntimeClient(owner.domainId, undefined, owner.userId).request("/v1/workspaces/states", "POST", { workspaces }),
+  ).states;
+  const workspaceStatus = new Map(states.map(state => [state.id, state]));
 
   const items: BuilderProjectSummary[] = [];
 
@@ -273,7 +261,7 @@ export async function mergeBuilderProjects(
     if (publishedIds.has(draft.appId) || !draft.draftMeta) continue;
     if (search && ![draft.appId, ...Object.values(draft.draftMeta.names), ...Object.values(draft.draftMeta.descriptions)]
       .some(value => value.toLowerCase().includes(search.toLowerCase()))) continue;
-    const ws = workspaceStatus.get(draft.appId);
+    const ws = workspaceStatus.get(draft.workspaceId);
     items.push({
       appId: draft.appId,
       name: localizedNameOf(draft.draftMeta.names, locale, draft.appId),
@@ -291,7 +279,7 @@ export async function mergeBuilderProjects(
 
   for (const row of editableApps) {
     const bound = projectMap.get(row.id);
-    const ws = bound ? workspaceStatus.get(row.id) : undefined;
+    const ws = bound ? workspaceStatus.get(bound.workspaceId) : undefined;
     items.push({
       appId: row.id,
       name: localizedNameOf(row.names, locale, row.id),
@@ -661,17 +649,6 @@ export async function readBuilderCommitPage(ctx: AuthorizedProjectContext, offse
   return { items: page.items.slice(0, limit), hasMore: page.items.length > limit };
 }
 
-async function findCommitInWorkspace(runtime: RuntimeClient, workspaceId: string, targetCommit: string): Promise<WorkspaceCommit> {
-  for (let offset = 0; ; offset += PAGE_SIZE) {
-    const { items } = (await runtime.request(
-      `/v1/workspaces/${workspaceId}/commits?${new URLSearchParams({ offset: String(offset), limit: String(PAGE_SIZE) })}`,
-    )) as WorkspaceCommitPage;
-    const found = items.find(item => item.id === targetCommit);
-    if (found) return found;
-    if (items.length < PAGE_SIZE) throw new HttpError(404, "Commit not found", "NOT_FOUND");
-  }
-}
-
 export async function readApplicationSourceDiff(
   owner: AssistantOwner,
   credentials: AssistantCredentials,
@@ -684,17 +661,9 @@ export async function readApplicationSourceDiff(
 
 export async function readBuilderSourceDiff(ctx: AuthorizedProjectContext, target: string) {
   if (!ctx.project) return { patch: "", from: null, to: "working", commit: null, materialized: false };
-  const ws = workspaceSchema.parse(await ctx.runtime.request(`/v1/workspaces/${ctx.project.workspaceId}`));
-  const commit = target === "working"
-    ? null
-    : await findCommitInWorkspace(ctx.runtime, ctx.project.workspaceId, target === "latest" ? ws.headCommit : target);
-  const from = commit ? (commit.parentIds[0] ?? null) : ws.headCommit;
-  const to = commit?.id ?? "working";
-  if (!from) return { patch: "", from: null, to, commit, materialized: true };
-  const diff = (await ctx.runtime.request(
-    `/v1/workspaces/${ctx.project.workspaceId}/diff?${new URLSearchParams({ from, to })}`,
-  )) as WorkspaceDiff;
-  return { patch: diff.patch, from, to, commit, materialized: true };
+  return workspaceSourceDiffResultSchema.parse(await ctx.runtime.request(
+    `/v1/workspaces/${ctx.project.workspaceId}/source-diff?${new URLSearchParams({ target })}`,
+  ));
 }
 
 export async function restoreApplicationSourceCommit(
