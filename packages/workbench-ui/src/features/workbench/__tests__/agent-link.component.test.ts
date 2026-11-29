@@ -88,7 +88,6 @@ vi.mock("../components/ChartFileActions.vue", () => ({
   },
 }));
 vi.mock("../components/WorkbenchAppearanceDialog.vue", () => ({ default: { template: "<div />" } }));
-vi.mock("../../diagnosis/components/TurnDiagnoseButton.vue", () => ({ default: { template: "<div />" } }));
 
 const wrappers: ReturnType<typeof mount>[] = [];
 afterEach(() => {

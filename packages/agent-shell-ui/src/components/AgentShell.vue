@@ -34,8 +34,7 @@ import ShellPagePane from "./ShellPagePane.vue";
  * the conversation, so a conversation created while sending appears in the column and the agents and sessions are read
  * once.
  *
- * Rendering defaults live here; hosts pass overrides and fill the slots `feature` (feature pages), `artifact-actions` and
- * `message-actions`.
+ * Rendering defaults live here; hosts pass overrides and fill the slots `feature` (feature pages) and `artifact-actions`.
  *
  * What sits beside the conversation is the host's `display` (`useConversationDisplay`): this shell draws it and hands every
  * reader gesture on it — a card, a link, the column, closing, enlarging, collapsing — to that one controller.
@@ -202,9 +201,6 @@ provide(shellContextKey, {
     },
     get artifact() {
       return slots.artifact;
-    },
-    get messageActions() {
-      return slots["message-actions"];
     },
   },
   resolveArtifact: (runId, path) => sessionId.value ? props.client.resolveArtifact(sessionId.value, runId, path) : Promise.resolve(null),

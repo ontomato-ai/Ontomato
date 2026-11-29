@@ -45,8 +45,6 @@ export function startPlatform() {
     auth: anonymousAuthHost,
     errorPunctuation: { detailSeparator: ":", listSeparator: ";" },
     content: workbenchContent,
-    // The open-source /observe has no permission gate: the turn diagnosis entry is visible to all users.
-    turnDiagnosis: { prepare: () => {}, visible: () => true },
     // The open-source edition has no platform permissions: the Ontology Service entry is always shown.
     ontologyService: openOntologyServiceAccess,
     routes: (app, router) => [
