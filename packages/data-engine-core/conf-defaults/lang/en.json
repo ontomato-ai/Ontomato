@@ -1,5 +1,69 @@
 [
   {
+    "key": "panels.objectDetail.graphUnavailable",
+    "value": "The instance graph is unavailable."
+  },
+  {
+    "key": "panels.objectDetail.graphVersionChanged",
+    "value": "The ontology has changed. Reload the overview."
+  },
+  {
+    "key": "panels.objectDetail.graphSampleExpired",
+    "value": "The graph sample expired. Reload the overview."
+  },
+  {
+    "key": "panels.objectDetail.graphReadFailed",
+    "value": "Unable to read instance graph data. Please try again later."
+  },
+  {
+    "key": "panels.objectDetail.relationMissingJoinFields",
+    "value": "This relationship does not declare join fields; add them to read it."
+  },
+  {
+    "key": "panels.objectDetail.relationGraphTypeUnsupported",
+    "value": "This relationship is declared as a graph type, which this key-column source cannot traverse; configure join fields or a link table to read it."
+  },
+  {
+    "key": "panels.objectDetail.relationCrossSourceUnsupported",
+    "value": "This relationship spans different data sources, which cannot be traversed across sources."
+  },
+  {
+    "key": "panels.objectDetail.relationSourceUnsupported",
+    "value": "The current data source cannot traverse this relationship; check its definition and data source."
+  },
+  {
+    "key": "panels.objectDetail.relationForbidden",
+    "value": "You do not have permission to read this relationship."
+  },
+  {
+    "key": "panels.objectDetail.relationReadFailed",
+    "value": "Failed to read this relationship. Please try again later."
+  },
+  {
+    "key": "panels.objectDetail.className",
+    "value": "Class name"
+  },
+  {
+    "key": "panels.objectDetail.classLabel",
+    "value": "Class label"
+  },
+  {
+    "key": "panels.objectDetail.primaryKey",
+    "value": "Primary key"
+  },
+  {
+    "key": "panels.objectDetail.instanceCount",
+    "value": "Instances"
+  },
+  {
+    "key": "panels.objectDetail.sampleCount",
+    "value": "Sampled"
+  },
+  {
+    "key": "panels.ontologyModel.objectTypeUnavailable",
+    "value": "This object type no longer exists."
+  },
+  {
     "key": "panels.agentOptions.executionOwn",
     "value": "The reader's own permissions"
   },

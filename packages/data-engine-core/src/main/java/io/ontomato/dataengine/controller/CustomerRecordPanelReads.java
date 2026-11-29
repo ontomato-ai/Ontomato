@@ -250,8 +250,17 @@ class CustomerRecordPanelReads {
     }
 
     private WorkbenchPanelRead instanceGraph(String read, String operation) {
-        return WorkbenchPanelRead.callerScopedLiveData(OBJECT_TYPE, read, (subject, parameters, target) ->
-            data.queryInstanceGraph(operation, new JSONObject(parameters), subject.liveDataPermission(), subject.identity().domainId(), target));
+        return WorkbenchPanelRead.callerScopedLiveData(OBJECT_TYPE, read, (subject, parameters, target) -> {
+            var request = new JSONObject(parameters);
+            if ("neighborhood".equals(operation) && request.containsKey("targetClass"))
+                request.put("neighborClass", request.remove("targetClass"));
+            if ("search".equals(operation)) {
+                if (request.containsKey("search")) request.put("term", request.remove("search"));
+                if (request.containsKey("className")) request.put("class", request.remove("className"));
+            }
+            var reply = data.queryInstanceGraph(operation, request, subject.liveDataPermission(), subject.identity().domainId(), target);
+            return new InstanceGraphPanelResult(messages, language()).answer(read, request, reply);
+        });
     }
 
     private Facts query(SubjectContext subject, Map<String, Object> parameters, ExecutionTarget target) {

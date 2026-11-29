@@ -1,3 +1,5 @@
+import { readViaJava } from "../product-panels/java-panel-reads";
+import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
 import { defaultRegisteredJavaCall, readyPayload, renderReadPayload, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { z } from "zod";
 import { panelAddress } from "@ontomato/contracts/panel-host";
@@ -8,7 +10,9 @@ import {
   type PanelFormDescription,
   type PanelFormRequest,
   type PanelFormValues,
-  type PanelOption,
+  panelOptionListSchema,
+  panelRecordListSchema,
+  panelRecordSchema,
   type PanelOptionList,
   type PanelRecord,
   type PanelRecordQuery,
@@ -40,7 +44,6 @@ import {
   relationshipViewSchema,
   type AttributeView,
   type FieldLabels,
-  type ObjectTypeView,
   type RelationshipView,
 } from "./model-views";
 import { attributeFactsOf, ontologyModelServerOperations } from "./model-operations";
@@ -82,28 +85,9 @@ export interface OntologyModelReadAdapter {
   describe(operation: OntologyModelAction): PanelOwnerOperationDescriptor;
   /** `platform:ObjectType.options`: every class as a choice whose value is its class name. */
   objectTypeOptions(): Promise<PanelOptionList>;
+  objectTypeNames(): Promise<string[]>;
   /** `platform:ObjectType.resolve`: the chosen class names back as choices; a class that no longer exists stays, marked unavailable. */
   resolveObjectTypes(values: readonly unknown[]): Promise<PanelOptionList>;
-}
-
-function objectTypeOption(view: ObjectTypeView): PanelOption {
-  return {
-    primaryKey: view.className,
-    value: view.className,
-    label: view.showName && view.showName !== view.className ? `${view.showName} (${view.className})` : view.className,
-    ...(view.classDesc && { description: view.classDesc }),
-  };
-}
-
-function resolveObjectTypeOptions(views: readonly ObjectTypeView[], values: readonly unknown[], locale?: string): PanelOptionList {
-  const options = new Map(views.map(view => [view.className, objectTypeOption(view)]));
-  return { options: values.map(value => {
-    const className = String(value);
-    return options.get(className) ?? {
-      primaryKey: className, value: className, label: className,
-      unavailable: { reason: tForLocale(locale, "panels.ontologyModel.objectTypeUnavailable") },
-    };
-  }) };
 }
 
 export function withModelingPath(record: PanelRecord, focus: "object" | "relation", id: string): PanelRecord {
@@ -118,46 +102,12 @@ export function withModelingPath(record: PanelRecord, focus: "object" | "relatio
   };
 }
 
-function objectTypeLabel(view: ObjectTypeView) {
+function objectTypeLabel(view: z.infer<typeof objectTypeViewSchema>) {
   return view.showName || view.className;
 }
 
 export function presentObjectTypeLabel(payload: unknown): string {
   return objectTypeLabel(objectTypeViewSchema.parse(payload));
-}
-
-function objectTypeRecord(view: ObjectTypeView): Omit<PanelRecord, "fieldLabels"> {
-  const { status, name, showName, count } = view.primaryKey;
-  return {
-    primaryKey: view.className,
-    label: objectTypeLabel(view),
-    fields: {
-      className: view.className,
-      showName: view.showName,
-      classDesc: view.classDesc,
-      attributeCount: String(view.attributeCount),
-      businessKeyCount: String(view.businessKeyCount),
-      relationshipCount: String(view.relationshipCount),
-      // The owner's derived primary-key state: missing, multiple, disabled or ok.
-      primaryKey: status,
-      primaryKeyCount: String(count),
-      ...(name !== undefined && { primaryKeyName: name }),
-      ...(view.searchableAttributes && view.searchableAttributes.length > 0 && {
-        searchableAttributes: view.searchableAttributes,
-      }),
-    },
-    tones: { primaryKey: status === "ok" ? "success" : status === "multiple" ? "danger" : "warning" },
-    outputs: {
-      className: view.className,
-      primaryKeyStatus: status,
-      primaryKeyName: name ?? "",
-      primaryKeyShowName: showName ?? name ?? "",
-      primaryKeyCount: count,
-      attributeCount: view.attributeCount,
-      businessKeyCount: view.businessKeyCount,
-      relationshipCount: view.relationshipCount,
-    },
-  };
 }
 
 function attributeRecord(view: AttributeView, classLabels: ReadonlyMap<string, string>): Omit<PanelRecord, "fieldLabels"> {
@@ -241,19 +191,12 @@ function renderModelRecords<V>(
 }
 
 /** Turn the model owner's batch payload into the same panel record as its ordinary read. */
-export function renderModelRead(type: string, name: string, value: unknown, params: Record<string, unknown>, locale?: string) {
-  if (type === OBJECT_TYPE && (name === "options" || name === "resolve")) {
-    const views = z.array(objectTypeViewSchema).parse(value);
-    return name === "options"
-      ? { options: views.map(objectTypeOption) }
-      : resolveObjectTypeOptions(views, params.values as readonly unknown[], locale);
-  }
+function renderModelRead(type: string, name: string, value: unknown) {
   if (name === "form" || name === "createForm" || name === "inlineForm") {
     const form = panelFormDescriptionSchema.partial({ errors: true }).parse(value);
     return { ...form, errors: form.errors ?? [] };
   }
   if (name !== "list" && name !== "record") return value;
-  if (type === OBJECT_TYPE) return renderModelRecords(name, value, objectTypeViewSchema, objectTypeRecord);
   if (type === RELATIONSHIP) return renderModelRecords(name, value, relationshipViewSchema, relationshipRecord);
   if (type === ATTRIBUTE) {
     const { classLabels } = z.object({ classLabels: z.record(z.string()) }).parse(value);
@@ -288,7 +231,7 @@ interface ModelReads {
  * projections, running against the Java owner with the viewer's credentials and locale.
  */
 export function createOntologyModelReadAdapter(
-  _owner: ProductOwner,
+  owner: ProductOwner,
   viewer: AssistantCredentials,
   _callerUserName?: string,
 ): OntologyModelReadAdapter {
@@ -386,18 +329,21 @@ export function createOntologyModelReadAdapter(
     };
   }
 
-  const objectTypeReader: ModelTypeReader<ObjectTypeView> = {
-    formPath: "/ontology/model/object-type/form",
-    countPath: "/ontology/model/object-types",
-    labels: "objectType",
-    views: () => ownerGet("ontology-model-object-types", z.array(objectTypeViewSchema), "/ontology/model/object-types"),
-    one: primaryKey => ownerGet(
-      "ontology-model-object-type",
-      objectTypeViewSchema,
-      `/ontology/model/object-type?className=${encodeURIComponent(primaryKey)}`,
-    ),
-    record: objectTypeRecord,
-  };
+  function objectTypeViews() {
+    return ownerGet("ontology-model-object-types", z.array(objectTypeViewSchema), "/ontology/model/object-types");
+  }
+
+  async function objectTypeRead<T>(name: string, schema: z.ZodType<T>, parameters: Record<string, unknown> = {}): Promise<T> {
+    const { results: [reply] } = await readViaJava(owner, [{
+      source: { kind: "direct" },
+      call: { type: OBJECT_TYPE, name, parameters: runtimeJsonObjectSchema.parse(parameters) },
+    }], viewer);
+    if (reply.status === "forbidden") throw new HttpError(403, reply.error, reply.code ?? undefined);
+    if (reply.status === "empty") throw new HttpError(404, "Object type not found", "OBJECT_TYPE_NOT_FOUND");
+    if (reply.status === "error")
+      throw new HttpError(reply.code === "OBJECT_TYPE_NOT_FOUND" ? 404 : 502, reply.error, reply.code ?? undefined);
+    return schema.parse(reply.payload);
+  }
 
   function attributeViews(className?: string) {
     return ownerGet(
@@ -408,7 +354,7 @@ export function createOntologyModelReadAdapter(
   }
 
   async function objectTypeLabels() {
-    const views = await objectTypeReader.views();
+    const views = await objectTypeViews();
     return new Map(views.map(view => [view.className, view.showName || view.className]));
   }
 
@@ -451,7 +397,12 @@ export function createOntologyModelReadAdapter(
   };
 
   const reads: Readonly<Record<string, ModelReads>> = {
-    [OBJECT_TYPE]: typedReads(OBJECT_TYPE, objectTypeReader),
+    [OBJECT_TYPE]: {
+      ...modelForms(OBJECT_TYPE, "/ontology/model/object-type/form"),
+      count: () => modelCount("/ontology/model/object-types"),
+      list: () => objectTypeRead("list", panelRecordListSchema),
+      record: primaryKey => objectTypeRead("record", panelRecordSchema, { primaryKey }),
+    },
     [ATTRIBUTE]: attributeReader,
     [RELATIONSHIP]: typedReads(RELATIONSHIP, relationshipReader),
   };
@@ -478,18 +429,11 @@ export function createOntologyModelReadAdapter(
     });
   }
 
-  async function objectTypeOptions(): Promise<PanelOptionList> {
-    return { options: (await objectTypeReader.views()).map(objectTypeOption) };
-  }
-
-  async function resolveObjectTypes(values: readonly unknown[]): Promise<PanelOptionList> {
-    return resolveObjectTypeOptions(await objectTypeReader.views(), values, viewer.locale);
-  }
-
   return {
     describe,
-    objectTypeOptions,
-    resolveObjectTypes,
+    objectTypeNames: async () => (await objectTypeViews()).map(view => view.className),
+    objectTypeOptions: () => objectTypeRead("options", panelOptionListSchema),
+    resolveObjectTypes: values => objectTypeRead("resolve", panelOptionListSchema, { values }),
     list: async (typeId, params) => readerFor(typeId).list(params),
     count: typeId => readerFor(typeId).count(),
     record: async (typeId, primaryKey) => readerFor(typeId).record(primaryKey),
@@ -501,9 +445,9 @@ export function createOntologyModelReadAdapter(
 
 
 function presentOntologyModelRegisteredRead(typeId: string, method: string, payload: unknown, context: Parameters<RegisteredDataReadRegistration["plan"]>[0]) {
-  const value = renderModelRead(typeId, method, payload, context.params, context.credentials.locale);
+  const value = renderModelRead(typeId, method, payload);
   return method === "record" && typeId !== ATTRIBUTE
-    ? withModelingPath(value as Parameters<typeof withModelingPath>[0], typeId === OBJECT_TYPE ? "object" : "relation", context.selection.primaryKey!)
+    ? withModelingPath(value as Parameters<typeof withModelingPath>[0], "relation", context.selection.primaryKey!)
     : value;
 }
 
@@ -511,9 +455,7 @@ function ontologyModelRegistration(typeId: string, method: string): RegisteredDa
   return {
     typeId, method,
     plan(context) {
-      const call = typeId === OBJECT_TYPE && (method === "options" || method === "resolve")
-        ? { type: OBJECT_TYPE, name: "options", parameters: {} }
-        : defaultRegisteredJavaCall(context);
+      const call = defaultRegisteredJavaCall(context);
       return {
         reads: [{ call }],
         present: results => renderReadPayload(readyPayload(results[0]).payload,
@@ -543,8 +485,6 @@ const attributeListRegistration: RegisteredDataReadRegistration = {
 };
 
 export const ontologyModelDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  ...(["list", "record", "form", "createForm", "inlineForm", "options", "resolve"] as const).map(method =>
-    ontologyModelRegistration(OBJECT_TYPE, method)),
   attributeListRegistration,
   ...(["record", "form", "createForm", "inlineForm"] as const).map(method =>
     ontologyModelRegistration(ATTRIBUTE, method)),

@@ -1,3 +1,4 @@
+import { panelAddress } from "@ontomato/contracts/panel-host";
 import { ACTION, APPLICATION, ATTRIBUTE, METRIC_VIEW, OBJECT_TYPE, PRODUCT_PANEL, PRODUCT_PROJECTION, RELATIONSHIP, USER } from "@ontomato/contracts/platform-object-types";
 import { ownerData, type PanelFixtureRead } from "./workbench-panel-reads-owner";
 
@@ -10,22 +11,63 @@ export const modelOwnerRead: PanelFixtureRead = async ({ type, name, parameters 
   } as const;
   const route = routes[type as keyof typeof routes];
   if (!route) return;
-  if (name === "options" && type === OBJECT_TYPE) return owner.get("/ontology/model/object-types");
+  if ((name === "options" || name === "resolve") && type === OBJECT_TYPE) {
+    const views = await owner.get("/ontology/model/object-types") as { className: string; showName: string; classDesc: string }[];
+    const options = views.map(({ className, showName, classDesc }) => ({
+      primaryKey: className, value: className,
+      label: showName && showName !== className ? `${showName} (${className})` : className,
+      ...(classDesc && { description: classDesc }),
+    }));
+    if (name === "options") return { options };
+    return { options: (parameters.values as unknown[]).map(value => {
+      const key = String(value);
+      return options.find(option => option.value === key) ?? {
+        primaryKey: key, value: key, label: key, unavailable: { reason: "This object type no longer exists." },
+      };
+    }) };
+  }
   if (name === "list" || name === "record") {
     const [raw, labels] = await Promise.all([
       name === "list" ? owner.get(`/ontology/model/${route.list}`, className)
         : owner.get(`/ontology/model/${route.record}`, { [route.key]: String(parameters.primaryKey) }),
       owner.get("/ontology/model/field-labels"),
     ]);
+    if (type === OBJECT_TYPE) {
+      const rows = name === "list" ? raw : [raw];
+      const records = rows.map((view: {
+        className: string; showName: string; classDesc: string;
+        primaryKey: { status: string; name?: string; showName?: string; count: number };
+        attributeCount: number; businessKeyCount: number; relationshipCount: number; searchableAttributes?: string[];
+      }) => {
+        const { className, showName, classDesc, attributeCount, businessKeyCount, relationshipCount, primaryKey: key } = view;
+        const fields = { className, showName, classDesc, attributeCount: String(attributeCount),
+          businessKeyCount: String(businessKeyCount), relationshipCount: String(relationshipCount),
+          primaryKey: key.status, primaryKeyCount: String(key.count), ...(key.name && { primaryKeyName: key.name }),
+          ...(view.searchableAttributes?.length && { searchableAttributes: view.searchableAttributes }) };
+        return {
+          primaryKey: className, label: showName || className, fields,
+          fieldLabels: Object.fromEntries(Object.entries(labels.objectType).filter(([field]) => field in fields)),
+          tones: { primaryKey: key.status === "ok" ? "success" : key.status === "multiple" ? "danger" : "warning" },
+          outputs: { className, primaryKeyStatus: key.status, primaryKeyCount: key.count,
+            primaryKeyName: key.name ?? "", primaryKeyShowName: key.showName ?? key.name ?? "",
+            attributeCount, businessKeyCount, relationshipCount,
+            ...(name === "record" && { modelingPath: panelAddress("/ontology/visual-modeling", { selectedNode: className, back: "playground" }) }) },
+        };
+      });
+      return name === "list" ? records : records[0];
+    }
     const facts = { [name === "list" ? "views" : "view"]: raw, fieldLabels: labels[route.labels] };
     if (type !== ATTRIBUTE) return facts;
     const views = await owner.get("/ontology/model/object-types") as { className: string; showName?: string }[];
     return { ...facts, classLabels: Object.fromEntries(views.map(view => [view.className, view.showName || view.className])) };
   }
-  if (name === "createForm" || name === "form") return owner.post(`/ontology/model/${route.record}/form`, {
-    target: name === "createForm" ? { kind: "draft" } : { kind: "object", objectType: type, primaryKey: parameters.primaryKey },
-    values: parameters.values, changedField: parameters.changedField ?? null,
-  });
+  if (name === "createForm" || name === "form" || name === "inlineForm") {
+    const form = await owner.post(`/ontology/model/${route.record}/form${name === "inlineForm" ? "?mode=inline" : ""}`, {
+      target: name === "createForm" ? { kind: "draft" } : { kind: "object", objectType: type, primaryKey: parameters.primaryKey },
+      values: parameters.values, changedField: parameters.changedField ?? null,
+    });
+    return type === OBJECT_TYPE ? { ...form, errors: form.errors ?? [] } : form;
+  }
 };
 
 export const actionOwnerRead: PanelFixtureRead = async ({ type, name, parameters }, owner) => {
