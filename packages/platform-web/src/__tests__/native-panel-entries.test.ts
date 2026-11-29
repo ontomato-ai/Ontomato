@@ -412,7 +412,7 @@ async function openConversationWorkbench() {
     expect(box.element.value).toBe(prefill);
   });
   const mounted = app.getComponent(NativeConversationPanel);
-  expect(Object.keys(mounted.props("chat")).sort()).toEqual(["feedback", "panelOperations"]);
+  expect(Object.keys(mounted.props("chat")).sort()).toEqual(["artifactRenderers", "feedback", "pageLinks", "panelOperations"]);
   expect(prepared("chat.send")).toHaveLength(0);
   expect(router.currentRoute.value.fullPath).toBe(chatUse.path);
   const sendCentral = () => app.get(".native-conversation-panel .composer-button:not(.stop)").trigger("click");
