@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, shallowRef, watch } from "vue";
+import { cloneVNode, computed, inject, onBeforeUnmount, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import { usePageCounter, type ConversationDisplay, type PanelChatHost } from "@ontomato/agent-shell-ui";
+import type { DirectPanelMount } from "@ontomato/apps-sdk/direct";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { isApplicationPanelUse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
 import { PanelHost, type PanelHostLabels, type PanelInstanceView } from "@ontomato/platform-shell";
@@ -25,7 +26,10 @@ const route = useRoute();
 const frame = inject(applicationFrameHostKey, null);
 const pageCounter = usePageCounter();
 const { t, locale, fallbackLocale } = useI18n();
-type PublicPanel = Pick<PanelInstanceView, "refresh" | "applyState" | "invoke"> & { direct: PanelInstanceView["direct"]["value"] };
+type PublicPanel = Pick<PanelInstanceView, "refresh" | "applyState" | "invoke"> & {
+  direct: PanelInstanceView["direct"]["value"];
+  mountId: PanelInstanceView["mountId"]["value"];
+};
 const host = shallowRef<PublicPanel | null>(null);
 
 watch(() => Boolean(host.value?.direct), mounted => emit("ready", mounted), { immediate: true });
@@ -39,6 +43,15 @@ function mountedPanel() {
 defineExpose({
   applyState: (patch: Readonly<Record<string, RuntimeJsonValue>>) => mountedPanel().applyState(patch),
   invoke: (id: string, input?: Readonly<Record<string, unknown>>) => mountedPanel().invoke(id, input),
+  renderAgentPicker() {
+    const panel = host.value;
+    if (!panel?.direct) return null;
+    const { mount } = panel.direct;
+    if (!("member" in mount) || typeof mount.member !== "function") return null;
+    // Draw this instance's declared nested member in the native column using the SDK's usual member renderer.
+    const picker = (mount as Pick<DirectPanelMount, "member">).member("agentPicker");
+    return cloneVNode(picker, { key: `${panel.mountId}:${String(picker.key)}` });
+  },
 });
 
 function changed(change: PanelObjectChange) {

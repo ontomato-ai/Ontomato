@@ -4,16 +4,16 @@ import { randomUUID } from "node:crypto";
 import { flushPromises, mount } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 import { afterEach, expect, it, vi } from "vitest";
-import { defineComponent, h, onBeforeUnmount, onMounted, type Component, type PropType } from "vue";
+import { defineComponent, h, onBeforeUnmount, onMounted, shallowRef, type Component, type PropType } from "vue";
 import { createMemoryHistory, createRouter, RouterView, type LocationQueryRaw } from "vue-router";
 import { AGENT_DEFINITION, AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
 import type { AgentHostSession } from "@ontomato/contracts/agent-host";
 import type { AgentSessionHistoryValue } from "@ontomato/contracts/agent-session-read-values";
 import type { PanelHumanOperationPreparation } from "@ontomato/contracts/panel-agent";
-import { productPanelLiveReadsRequestSchema, productPanelReadBatchRequestSchema, productPanelReadRequestSchema } from "@ontomato/contracts/panel-host";
+import { productPanelLiveReadsRequestSchema, productPanelNestedReadRequestSchema, productPanelReadBatchRequestSchema, productPanelReadRequestSchema } from "@ontomato/contracts/panel-host";
 import { productPanelResponseSchema, type ApplicationOpenResponse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
 import { pilotPageKey, platformPageAccessKey } from "@ontomato/platform-shell";
-import type { DisplayPageController, PageContext } from "@ontomato/agent-shell-ui";
+import { useConversationDisplay, type DisplayPageController, type PageContext } from "@ontomato/agent-shell-ui";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { ontologyServiceAccessKey, openOntologyServiceAccess } from "../../../workbench-ui/src/app/ontology-service";
 import { BusinessWorkbench } from "@ontomato/workbench-ui/features/workbench";
@@ -64,12 +64,13 @@ const use: ApplicationPanelUse = {
   panelId: "builtin-product-agents-conversation", pageComposer: "none",
 };
 
-function registeredContent() {
-  const directory = join(__dirname, "../../../workbench-ui/resources/builtin-panels/agents-conversation");
+function registeredContent(name = "agents-conversation") {
+  const directory = join(__dirname, "../../../workbench-ui/resources/builtin-panels", name);
   const read = (name: string) => readFileSync(join(directory, name), "utf8");
   const metadata = { domainId: null, ownerId: null, editable: false, revision: 1, createdAt: date, updatedAt: date };
-  const panel = { ...JSON.parse(read("registration.json")).panels[0].input, ...JSON.parse(read("panel.json")), ...metadata,
-    id: use.panelId, visibility: "platform", content: { html: read("panel.html"), module: read("panel.mjs") } };
+  const { id, input } = JSON.parse(read("registration.json")).panels[0];
+  const panel = { ...input, ...JSON.parse(read("panel.json")), ...metadata,
+    id, visibility: "platform", content: { html: read("panel.html"), module: read("panel.mjs") } };
   const projections = Object.fromEntries((JSON.parse(read("projections.json")) as { id: string; input: object }[])
     .map(({ id, input }) => [id, { status: "ready", projection: { ...input, ...metadata, id } }]));
   return productPanelResponseSchema.parse({ panel, projections });
@@ -81,10 +82,12 @@ function sse(setup: (emit: (frame: unknown) => void) => void) {
   } }), { headers: { "content-type": "text/event-stream" } });
 }
 
-async function mountConsumer(query: LocationQueryRaw = {}) {
+async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component) {
   Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
   document.dispatchEvent(new Event("visibilitychange"));
   const content = registeredContent();
+  const picker = registeredContent("agents-picker");
+  const { id: pickerId, content: pickerContent, manifest: pickerManifest, revision: pickerRevision } = picker.panel;
   const opened: ApplicationOpenResponse = { applicationId: "agents", use, content, frame: null, allowStandalone: false,
     menu: { names: use.names, singleEntry: true, groups: [], panelUses: [use] } };
   const router = createRouter({ history: createMemoryHistory(), routes: workbenchPages(BusinessWorkbench) });
@@ -127,8 +130,15 @@ async function mountConsumer(query: LocationQueryRaw = {}) {
     if (request.path.endsWith("/analysis-scope")) return Response.json({ question: "Which orders closed?", assumptions: [], filters: [] });
     if (request.path.endsWith("/content") && request.path.includes("/artifacts/")) return new Response("id,total\n1,70");
     if (request.path.startsWith("/api/product-projections/")) {
-      const projection = content.projections?.[request.path.split("/").at(-1)!];
+      const id = request.path.split("/").at(-1)!;
+      const projection = content.projections?.[id] ?? picker.projections?.[id];
       if (projection?.status === "ready") return Response.json({ projection: projection.projection });
+    }
+    if (request.path === "/api/product-panels/nested") {
+      expect(productPanelNestedReadRequestSchema.parse(request.body)).toEqual({
+        source: { kind: "registered", applicationId: "agents", useId: "agents" }, memberPath: [{ member: "agentPicker" }],
+      });
+      return Response.json({ panel: { id: pickerId, content: pickerContent, manifest: pickerManifest, revision: pickerRevision }, projections: picker.projections });
     }
     if (request.path === "/api/product-panels/read") {
       const payload = request.body as { dataName?: string; operations?: boolean; inputs?: { sessionTarget?: { primaryKey: string } } };
@@ -224,7 +234,7 @@ async function mountConsumer(query: LocationQueryRaw = {}) {
       return () => h("div", "Mounted sales report");
     },
   });
-  const app = mount(defineComponent({ setup: () => () => h(RouterView, {}, {
+  const app = mount(layout ?? defineComponent({ setup: () => () => h(RouterView, {}, {
     default: ({ Component: view }: { Component: Component }) => view && h(view, { defaultLogo: "", defaultBrandName: "Agents" }),
   }) }), { attachTo: document.body, global: { plugins: [router, workbenchI18n(), ElementPlus],
     provide: { [platformPageAccessKey as symbol]: () => true, [ontologyServiceAccessKey as symbol]: openOntologyServiceAccess,
@@ -262,12 +272,81 @@ async function mountConsumer(query: LocationQueryRaw = {}) {
   };
 }
 
+function independentConversationMounts() {
+  return ["first", "second"].map(key => ({
+    key,
+    display: useConversationDisplay({
+      features: () => [],
+      context: page => ({ url: page.address, label: page.featureId, selection: [] }),
+      leave: { leaves: () => false, confirm: async () => true },
+    }),
+    feed: { stream: null, notices: shallowRef(null) },
+    chat: {},
+  }));
+}
+
+it("keeps unplaced pickers out of an unrelated column shared by two registered mounts", async () => {
+  const layout = defineComponent({
+    setup() {
+      const mounts = independentConversationMounts();
+      return () => h("div", { class: "agent-shell" }, [
+        h("div", { "data-agent-picker-placement": "unrelated" }),
+        ...mounts.map(props => h(NativeConversationPanel, props)),
+      ]);
+    },
+  });
+  const { app, reads } = await mountConsumer({}, layout);
+  await vi.waitFor(() => {
+    expect(reads("rows")).toHaveLength(2);
+    expect(app.findAll(".native-conversation-panel textarea")).toHaveLength(2);
+  });
+  expect(app.get("[data-agent-picker-placement='unrelated']").findAll(".sdk-inline-reference-picker")).toHaveLength(0);
+  expect(app.findAll(".native-conversation-panel .sdk-inline-reference-picker")).toHaveLength(0);
+});
+
+it("draws two registered picker boxes in their own columns and keeps the peer in place when one column changes", async () => {
+  const firstBox = shallowRef<string | null>("first");
+  const layout = defineComponent({
+    setup() {
+      const mounts = independentConversationMounts();
+      const first = shallowRef<InstanceType<typeof NativeConversationPanel> | null>(null);
+      const second = shallowRef<InstanceType<typeof NativeConversationPanel> | null>(null);
+      return () => h("div", { class: "agent-shell" }, [
+        firstBox.value && h("aside", { key: firstBox.value, "data-owned-picker": firstBox.value }, [first.value?.renderAgentPicker()]),
+        h("aside", { "data-owned-picker": "second" }, [second.value?.renderAgentPicker()]),
+        h(NativeConversationPanel, { ...mounts[0]!, ref: first }),
+        h(NativeConversationPanel, { ...mounts[1]!, ref: second }),
+      ]);
+    },
+  });
+  const { app, reads } = await mountConsumer({}, layout);
+  const picker = (owner: string) => app.get(`[data-owned-picker='${owner}'] .sdk-inline-reference-picker[data-state='ready']`).element;
+  const first = await vi.waitFor(() => picker("first"));
+  const second = await vi.waitFor(() => picker("second"));
+  expect(first).not.toBe(second);
+
+  const before = app.get("[data-owned-picker='first']").element;
+  firstBox.value = "replacement";
+  await vi.waitFor(() => expect(picker("replacement")).toBe(first));
+  expect(before.contains(first)).toBe(false);
+  expect(picker("second")).toBe(second);
+
+  firstBox.value = null;
+  await vi.waitFor(() => expect(first.isConnected).toBe(false));
+  expect(picker("second")).toBe(second);
+  expect(reads("rows")).toHaveLength(2);
+});
+
 it("uses the registered left picker and one selected conversation for the embedded entry", async () => {
   const suite = await mountConsumer();
   await vi.waitFor(() => expect(suite.input().element.disabled).toBe(false));
   await vi.waitFor(() => expect(suite.list().map(entry => entry.text())).toEqual(["Earlier chat"]));
   expect(suite.reads("candidates")).toHaveLength(1);
   expect(suite.reads("rows")).toHaveLength(1);
+  expect(suite.reads("rows")[0]).toMatchObject({
+    source: { kind: "registered", applicationId: "agents", useId: "agents" },
+    memberPath: [{ member: "agentPicker" }, { member: "picker" }],
+  });
   const picker = await vi.waitFor(() => suite.app.get("[data-agent-picker-placement] .el-select__wrapper"));
   expect(suite.sent.filter(request => request.path === "/api/assistant/agents")).toHaveLength(0);
   expect(suite.sent.filter(request => request.path === "/api/assistant/sessions")).toHaveLength(1);

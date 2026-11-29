@@ -161,22 +161,5 @@
       "description": "Read and continue the selected conversation in the agent platform.",
       "visibility": "platform"
     }
-  },
-  {
-    "id": "builtin-product-agents-conversation-picker",
-    "input": {
-      "componentId": "@ontomato/sdk:ReferencePicker",
-      "name": "Conversation agent",
-      "description": "Choose an agent available for this conversation entrance.",
-      "visibility": "platform",
-      "inputs": { "selected": { "kind": "object", "objectType": "platform:AgentDefinition" } },
-      "outputs": { "selected": { "kind": "object", "objectType": "platform:AgentDefinition" } },
-      "data": { "rows": {
-        "source": { "type": { "kind": "PlatformObjectType", "id": "platform:AgentDefinition" } },
-        "read": "conversationCandidates",
-        "params": {}
-      } },
-      "config": { "placeholderKey": "assistant.agent", "clearable": false, "fallbackToFirst": false }
-    }
   }
 ]

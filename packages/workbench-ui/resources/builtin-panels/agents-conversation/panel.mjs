@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, shallowRef, watch } from "vue";
+import { computed, watch } from "vue";
 import { mountPanel, usePanelContext, usePanelOutput } from "@ontomato/sdk/panel";
 
 await mountPanel({
@@ -6,23 +6,6 @@ await mountPanel({
     const panel = usePanelContext();
     const { state } = panel.instance;
     const diagnosisPath = computed(() => state.values.value.diagnosisPath);
-    const pickerPlacement = shallowRef(null);
-    let pickerObserver;
-    function placePicker(element) {
-      if (!element) return;
-      const place = () => {
-        if (!element.isConnected) return;
-        pickerObserver?.disconnect();
-        pickerPlacement.value = element.closest(".agent-shell")?.querySelector("[data-agent-picker-placement]") ?? null;
-      };
-      if (element.isConnected) place();
-      else {
-        pickerObserver?.disconnect();
-        pickerObserver = new MutationObserver(place);
-        pickerObserver.observe(element.ownerDocument, { childList: true, subtree: true });
-      }
-    }
-    onBeforeUnmount(() => pickerObserver?.disconnect());
     const busy = usePanelOutput("chat", "busy");
     const status = usePanelOutput("chat", "status");
     const sessionId = usePanelOutput("chat", "sessionId");
@@ -36,8 +19,6 @@ await mountPanel({
     }, { immediate: true });
     return {
       diagnosisPath,
-      placePicker,
-      pickerPlacement,
       reportConversationError(text) { panel.notify({ kind: "error", text }); },
       openDiagnosis(receipt) {
         if (receipt.kind === "success")

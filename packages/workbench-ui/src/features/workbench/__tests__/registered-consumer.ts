@@ -57,12 +57,13 @@ export function directoryValue(agents: readonly AgentHostAgent[]): ProductPanelR
   })) };
 }
 
-function registeredContent() {
-  const directory = join(__dirname, "../../../../resources/builtin-panels/agents-conversation");
+function registeredContent(name = "agents-conversation") {
+  const directory = join(__dirname, "../../../../resources/builtin-panels", name);
   const read = (name: string) => readFileSync(join(directory, name), "utf8");
   const metadata = { domainId: null, ownerId: null, editable: false, revision: 1, createdAt: date, updatedAt: date };
-  const panel = { ...JSON.parse(read("registration.json")).panels[0].input, ...JSON.parse(read("panel.json")), ...metadata,
-    id: use.panelId, visibility: "platform", content: { html: read("panel.html"), module: read("panel.mjs") } };
+  const { id, input } = JSON.parse(read("registration.json")).panels[0];
+  const panel = { ...input, ...JSON.parse(read("panel.json")), ...metadata,
+    id, visibility: "platform", content: { html: read("panel.html"), module: read("panel.mjs") } };
   const projections = Object.fromEntries((JSON.parse(read("projections.json")) as { id: string; input: object }[])
     .map(({ id, input }) => [id, { status: "ready", projection: { ...input, ...metadata, id } }]));
   return productPanelResponseSchema.parse({ panel, projections });
@@ -97,6 +98,7 @@ type Options = {
 
 export async function mountRegisteredConsumer(options: Options = {}) {
   const content = registeredContent();
+  const picker = registeredContent("agents-picker");
   const opened: ApplicationOpenResponse = { applicationId: "agents", use, content, frame: null, allowStandalone: false,
     menu: { names: use.names, singleEntry: true, groups: [], panelUses: [use] } };
   const entry = { render: () => null };
@@ -145,8 +147,14 @@ export async function mountRegisteredConsumer(options: Options = {}) {
     if (request.path === "/api/assistant/sessions/run-events") return eventStream({ type: "ready", connectionId: randomUUID() });
     if (request.path.startsWith("/api/panel-operation-settings/") || request.path.endsWith("/feedback")) return Response.json({ feedback: [] });
     if (request.path.startsWith("/api/product-projections/")) {
-      const projection = content.projections?.[request.path.split("/").at(-1)!];
+      const id = request.path.split("/").at(-1)!;
+      const projection = content.projections?.[id] ?? picker.projections?.[id];
       if (projection?.status === "ready") return Response.json({ projection: projection.projection });
+    }
+    if (request.path === "/api/product-panels/nested") {
+      expect(request.body).toEqual({ source: { kind: "registered", applicationId: "agents", useId: "agents" }, memberPath: [{ member: "agentPicker" }] });
+      const { id, revision, content, manifest } = picker.panel;
+      return Response.json({ panel: { id, revision, content, manifest }, projections: picker.projections });
     }
     if (request.path === "/api/product-panels/read") {
       const body = productPanelReadRequestSchema.parse(request.body);
