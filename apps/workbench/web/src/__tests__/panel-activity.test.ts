@@ -33,7 +33,7 @@ async function opened() {
   inside(frame);
   const { mountPanel } = await import("../../../../../packages/apps-sdk/src/panel/mount");
   await mountPanel(panelOf("summary"));
-  await vi.waitFor(() => expect(document.querySelector(".sdk-object-summary-title")?.textContent).toBe(task.title), { timeout: 5000 });
+  await vi.waitFor(() => expect(document.querySelector(".sdk-object-summary-title")?.textContent).toBe(task.title));
   const post = (message: object) => frame.postMessage({ channel: PANEL_HOST_CHANNEL, ...message }, "*");
   const reads = (matches: (request: Sent) => boolean) => sent.filter(matches).length;
   /** Lets every message posted so far reach the frame and everything it starts settle. */
@@ -46,7 +46,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it("reads nothing while inactive, and reads each changed object once when active again", { timeout: 15000 }, async () => {
+it("reads nothing while inactive, and reads each changed object once when active again", async () => {
   const { post, reads, settled } = await opened();
   const target = { objectType: TRIGGER, primaryKey: task.id };
   const recordRead = (request: Sent) => isPanelDatum(request, "record");
@@ -69,7 +69,7 @@ it("reads nothing while inactive, and reads each changed object once when active
   expect(reads(recordRead)).toBe(before + 2);
 });
 
-it("reads a projection that changed while inactive once, at its latest revision, when active again", { timeout: 15000 }, async () => {
+it("reads a projection that changed while inactive once, at its latest revision, when active again", async () => {
   const { post, reads, settled } = await opened();
   const projectionRead = (request: Sent) => request.path === `/api/product-projections/${summary.id}`;
   const before = reads(projectionRead);

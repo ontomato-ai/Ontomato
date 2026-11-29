@@ -24,7 +24,7 @@ import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
 import { noOperations, warmPanelComponents } from "./panel-frame";
 
-beforeAll(() => warmPanelComponents("InstanceGraph"), 30_000);
+beforeAll(() => warmPanelComponents("InstanceGraph"));
 
 /*
  * Component tests for InstanceGraph sampled overview, grouped headings, aggregated edges, deferred connections,

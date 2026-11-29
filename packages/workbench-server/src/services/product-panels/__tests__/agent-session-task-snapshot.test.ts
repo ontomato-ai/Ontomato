@@ -70,7 +70,7 @@ beforeAll(async () => {
   const { registeredDataReads } = await import("../registered-data-reads");
   registration = registeredDataReads.find(read => read.typeId === AGENT_SESSION && read.method === "taskSnapshot")!;
   continuous = registration.continuous!;
-}, 30_000);
+});
 
 async function read(view = context) {
   const plan = await registration.plan(view);

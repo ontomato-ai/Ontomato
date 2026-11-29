@@ -76,22 +76,22 @@ async function openDirtyForm(fixedScope = false) {
   edit.click();
 
   // Wait for the panel's form to mount and register its live controller.
-  await vi.waitFor(() => expect(root.querySelector('[data-field="/caseSetId"]')).not.toBeNull(), { timeout: 5000 });
+  await vi.waitFor(() => expect(root.querySelector('[data-field="/caseSetId"]')).not.toBeNull());
 
   // The page view's stream is ready; the agent fills the form live, leaving it unsaved and marked changed.
-  await vi.waitFor(() => expect(host.stream.opened.length).toBeGreaterThan(0), { timeout: 5000 });
+  await vi.waitFor(() => expect(host.stream.opened.length).toBeGreaterThan(0));
   await host.stream.current().frame({ type: "ready", connectionId: "dddddddd-dddd-4ddd-8ddd-ddddddddddd1" });
   host.stream.current().view!.frame({
     type: "presentation", sessionId: SESSION, runId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", toolCallId: "call-fill",
     target: { kind: "fill_form", member: "form", values: { "/caseSetId": "set-smoke" } },
   });
-  await vi.waitFor(() => expect(host.stream.receipts).toHaveLength(1), { timeout: 5000 });
+  await vi.waitFor(() => expect(host.stream.receipts).toHaveLength(1));
   expect(host.stream.receipts[0]!.receipt.result).toMatchObject({
     status: "filled",
     member: "form",
     filledFields: ["/caseSetId"],
   });
-  await vi.waitFor(() => expect(onDisplayDirty).toHaveBeenLastCalledWith(true), { timeout: 5000 });
+  await vi.waitFor(() => expect(onDisplayDirty).toHaveBeenLastCalledWith(true));
 
   const form = () => root.querySelector('[data-field="/caseSetId"]');
   const assertDirty = () => {
@@ -112,13 +112,13 @@ async function present(target: Omit<Extract<PresentationFrame["target"], { kind:
     const receipt = host.stream.receipts.find(({ receipt }) => receipt.toolCallId === toolCallId);
     expect(receipt).toBeDefined();
     return receipt!.receipt.result;
-  }, { timeout: 5000 });
+  });
 }
 
 const blockedUnsaved = { status: "not_opened", reason: "blocked_unsaved", error: { code: "UNSAVED_CHANGES" } };
 
 describe("an agent's presentation over a panel's unsaved form", () => {
-  it("returns blocked_unsaved when a state patch would change a fixed field", { timeout: 20000 }, async () => {
+  it("returns blocked_unsaved when a state patch would change a fixed field", async () => {
     const { scenario, assertDirty } = await openDirtyForm(true);
     const reads = scenario.formReads();
     expect(await present({ address: scenario.address, state: { scope: "local" } })).toMatchObject(blockedUnsaved);
@@ -127,7 +127,7 @@ describe("an agent's presentation over a panel's unsaved form", () => {
     expect(document.querySelector(".el-message-box")).toBeNull();
   });
 
-  it("blocks address and state target changes before unmounting or reading the form", { timeout: 20000 }, async () => {
+  it("blocks address and state target changes before unmounting or reading the form", async () => {
     const { router, scenario, form, assertDirty } = await openDirtyForm();
     const address = router.currentRoute.value.fullPath;
     const original = form();
@@ -155,7 +155,7 @@ describe("an agent's presentation over a panel's unsaved form", () => {
     }
   });
 
-  it("keeps edits when switching a v-show tab, filtering a list, and opening a sibling dialog", { timeout: 20000 }, async () => {
+  it("keeps edits when switching a v-show tab, filtering a list, and opening a sibling dialog", async () => {
     const { root, scenario, form, assertDirty } = await openDirtyForm();
     const original = form();
     const address = new URL(scenario.address, "https://page.invalid").pathname;
@@ -180,7 +180,7 @@ describe("an agent's presentation over a panel's unsaved form", () => {
     assertDirty();
   });
 
-  it("rolls back a v-if unmount with the draft and invalid JSON text intact before reporting the refusal", { timeout: 20000 }, async () => {
+  it("rolls back a v-if unmount with the draft and invalid JSON text intact before reporting the refusal", async () => {
     const { router, root, scenario, form, assertDirty } = await openDirtyForm();
     const original = form();
     const jsonInput = () => root.querySelector<HTMLTextAreaElement>('[data-field="/settings"] textarea');

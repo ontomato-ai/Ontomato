@@ -82,7 +82,7 @@ export async function warmPanelComponents(...componentIds: readonly string[]): P
 
 beforeAll(async () => {
   await warmPanelComponents(...CORE_PANEL_COMPONENTS);
-}, 30_000);
+});
 /*
  * A panel's frame inside the platform, for tests that run both ends for real: the platform's own app host and message
  * bridge, as the shell installs them, and on the frame's side the SDK's own modules. Only the browser is stood in for —
@@ -700,8 +700,7 @@ export async function panelHostFrame() {
       const found = document.querySelector<HTMLIFrameElement>("iframe.panel-host-frame");
       if (!found?.getAttribute("srcdoc")) throw new Error("The panel host has drawn no frame yet");
       return found;
-    },
-    { timeout: 5000 },
+    }
   );
 }
 

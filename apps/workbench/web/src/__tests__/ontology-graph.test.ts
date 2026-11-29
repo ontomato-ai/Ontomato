@@ -340,7 +340,7 @@ function mountOntologyGraph(options: {
   };
 }
 
-const waitFor = <T>(check: () => T | Promise<T>) => vi.waitFor(check, { timeout: 5000 });
+const waitFor = <T>(check: () => T | Promise<T>) => vi.waitFor(check);
 
 beforeAll(async () => {
   await Promise.all([
@@ -350,7 +350,7 @@ beforeAll(async () => {
       return load ? load() : Promise.resolve();
     }),
   ]);
-}, 30_000);
+});
 
 afterEach(() => {
   leaveFrame();

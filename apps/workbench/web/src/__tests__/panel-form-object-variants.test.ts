@@ -305,7 +305,7 @@ function mountVariantForm(options: MountOptions) {
       const found = item(path)?.querySelector<HTMLElement>(".cm-editor");
       if (!found) throw new Error(`No CodeMirror editor at ${path}`);
       return found;
-    }, { timeout: 5000 });
+    });
     const view = EditorView.findFromDOM(editor);
     if (!view) throw new Error(`No CodeMirror EditorView at ${path}`);
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
@@ -593,7 +593,7 @@ describe("ObjectForm discriminated object variants", () => {
       // Switch from `rule` -> `agent`, type invalid JSON in `/executor/config` -> blocks saving while `agent` is active.
       harness.form().set("/executor/kind", "agent");
       await nextTick();
-      await vi.waitFor(() => expect(harness.item("/executor/config")?.querySelector(".cm-editor")).toBeTruthy(), { timeout: 5000 });
+      await vi.waitFor(() => expect(harness.item("/executor/config")?.querySelector(".cm-editor")).toBeTruthy());
       await harness.typeText("/executor/agentId", "agent-1");
       await harness.typeCode("/executor/config", '{"bad": ');
       await vi.waitFor(() => expect(harness.errorOf("/executor/config")).toMatch(/^Not valid JSON/));

@@ -13,7 +13,7 @@ import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
 import { noOperations, warmPanelComponents } from "./panel-frame";
 
-beforeAll(() => warmPanelComponents("RecordGraph"), 30_000);
+beforeAll(() => warmPanelComponents("RecordGraph"));
 
 /*
  * The graph canvas a panel places as a member (2026-11-21, the ontology graph and visual modeling on one canvas): the
@@ -292,7 +292,7 @@ it("fits again once its container settles at a new size, not on every step of th
   canvas.emit!("resized", 900, 600);
   canvas.emit!("resized", 800, 600);
   canvas.emit!("resized", 700, 600);
-  await vi.waitFor(() => expect(canvas.fits).toHaveLength(2), { timeout: 2000 });
+  await vi.waitFor(() => expect(canvas.fits).toHaveLength(2));
   await new Promise((resolve) => setTimeout(resolve, 400));
   expect(canvas.fits).toHaveLength(2);
 });

@@ -686,7 +686,7 @@ describe("builtin-product-dashboards panel", () => {
       expect(element.querySelectorAll(".sdk-grouped-grid-group").length, element.innerHTML).toBe(2);
       expect(element.querySelector(".mock-echart"), element.innerHTML).not.toBeNull();
       expect(element.textContent).toContain("4,200");
-    }, { timeout: 4000 });
+    });
 
     // Empty group "Pipeline" is rendered with the restored group-empty guidance and highlight copy.
     const groups = [...element.querySelectorAll<HTMLElement>(".sdk-grouped-grid-group")];
@@ -761,7 +761,7 @@ describe("builtin-product-dashboards panel", () => {
 
     await vi.waitFor(() => {
       expect(dispatched.some((item) => item.operationId.endsWith("boardGrid.saveLayout"))).toBe(true);
-    }, { timeout: 1500 });
+    });
 
     const saveCall = dispatched.find((item) => item.operationId.endsWith("boardGrid.saveLayout"))!.call;
     expect(saveCall.target).toEqual({ kind: "object", objectType: DASHBOARD, primaryKey: "d1" });

@@ -184,7 +184,7 @@ beforeEach(async () => {
   // `afterEach` calls `vi.resetModules()`, which clears the catalogue-components cache; re-warm on the fresh module.
   const { componentFor } = await import("../../../../../packages/apps-sdk/src/catalogue-components");
   await componentFor("InstanceGraph");
-}, 30_000);
+});
 
 afterEach(() => {
   leaveFrame();
