@@ -47,7 +47,8 @@ it("reads and writes only the bound member and passes the history seed unchanged
   const objectInput = { kind: "object", objectType: AGENT_SESSION } as const;
   const selected = (primaryKey: string) => ({ className: AGENT_SESSION, primaryKey });
   const datum = (read: string) => ({ source: { object: { input: "sessionTarget" } }, read, params: {} });
-  const operationIds = { send: SEND_AGENT_SESSION, answer: ANSWER_AGENT_SESSION, cancel: CANCEL_AGENT_SESSION };
+  const operationIds = { send: SEND_AGENT_SESSION, answer: ANSWER_AGENT_SESSION, cancel: CANCEL_AGENT_SESSION,
+    batch: SEND_AGENT_SESSION, targetless: SEND_AGENT_SESSION, draft: SEND_AGENT_SESSION, denied: SEND_AGENT_SESSION };
   const projection: ProductProjection = {
     id: id(8), domainId: "author-fixture", ownerId: "author", createdAt: date, updatedAt: date,
     editable: false, visibility: "domain", revision: 1, name: "Author conversation", description: "Fixture", componentId,
@@ -78,6 +79,7 @@ it("reads and writes only the bound member and passes the history seed unchanged
         <button class="answer" @click="answer">Answer</button>
         <button class="cancel" @click="cancel">Cancel</button>
         <button class="missing" @click="missing">Missing</button>
+        <button class="check-scope" @click="checkScope">Check scope</button>
         <output>{{ transcript }}</output><pre>{{ receipt }}</pre>
       </section>`,
       module: `
@@ -92,6 +94,8 @@ it("reads and writes only the bound member and passes the history seed unchanged
             const answer = useMemberOperation("answer");
             const cancel = useMemberOperation("cancel");
             const missing = useMemberOperation("notRegistered");
+            const scopeChecks = Object.fromEntries(["batch", "targetless", "draft", "denied"]
+              .map(name => [name, useMemberOperation(name)]));
             const receipt = ref(null);
             const transcript = ref("");
             const scope = effectScope();
@@ -112,6 +116,15 @@ it("reads and writes only the bound member and passes the history seed unchanged
                 try { await missing.run({}); }
                 catch (error) { receipt.value = error.message; }
               },
+              checkScope: async () => {
+                const results = {};
+                for (const [name, handle] of Object.entries(scopeChecks)) {
+                  const described = handle.state.value.value?.unavailable?.reason;
+                  try { await handle.run({ message: "Out of scope" }); }
+                  catch (error) { results[name] = { described, refused: error.message }; }
+                }
+                receipt.value = results;
+              },
             };
           }
         };
@@ -123,8 +136,9 @@ it("reads and writes only the bound member and passes the history seed unchanged
       message: { type: "string" }, ...(name === "answer" && { replyTo: { type: "string" }, selectedOption: { type: "integer" } }),
     };
     return [name, {
-      kind: "action", effect: "write", batch: false, handlerRef, label: name,
-      target: { source: "input", input: "sessionTarget" },
+      kind: "action", effect: "write", batch: name === "batch", handlerRef, label: name,
+      target: name === "targetless" ? { source: "none" } : { source: "input", input: "sessionTarget" },
+      ...(name === "denied" && { unavailable: { reason: "Owner refused this operation" } }),
       inputSchema: { type: "object", properties }, resultSchema: { type: "object" },
     }];
   }));
@@ -143,7 +157,8 @@ it("reads and writes only the bound member and passes the history seed unchanged
       right: { type: objectInput, personal: false, deepLink: false, external: false },
     }, members: {
       left: { target: { projectionId: projection.id }, inputs: { sessionTarget: { state: "left" } } },
-      right: { target: { projectionId: projection.id }, inputs: { sessionTarget: { state: "right" } } },
+      right: { target: { projectionId: projection.id }, inputs: { sessionTarget: { state: "right" } },
+        operationDrafts: { draft: { slot: "right" } } },
     } },
     run: { pageKey: "member-sdk", url: () => "/member-sdk", label: () => "Member SDK",
       initial: { left: selected(left), right: selected(right) },
@@ -228,6 +243,15 @@ it("reads and writes only the bound member and passes the history seed unchanged
     await vi.waitFor(() => expect(member("right").querySelector("pre")!.textContent).toContain('"accepted": true'));
     click("right", "missing");
     await vi.waitFor(() => expect(member("right").querySelector("pre")!.textContent).toContain("notRegistered"));
+    click("right", "check-scope");
+    const outOfScope = (name: string) => `Operation '${name}' is not a single-object member write.`;
+    const sameReason = (reason: string) => ({ described: reason, refused: reason });
+    await vi.waitFor(() => expect(JSON.parse(member("right").querySelector("pre")!.textContent!)).toEqual({
+      batch: sameReason(outOfScope("batch")),
+      targetless: sameReason(outOfScope("targetless")),
+      draft: sameReason(outOfScope("draft")),
+      denied: sameReason("Owner refused this operation"),
+    }));
 
     const target = (primaryKey: string) => ({ kind: "object", objectType: AGENT_SESSION, primaryKey });
     expect([...calls.values()]).toEqual([

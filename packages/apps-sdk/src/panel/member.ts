@@ -139,7 +139,16 @@ export function useMemberOperation(name: string): MemberOperationHandle {
     if (operations.status !== "ready") return operations;
     const descriptor = Object.hasOwn(current.projection.operations ?? {}, name) && Object.hasOwn(operations.value, name)
       ? operations.value[name] : undefined;
-    return descriptor ? { status: "ready", value: descriptor } : { status: "empty" };
+    if (!descriptor) return { status: "empty" };
+    if (descriptor.unavailable) return { status: "ready", value: descriptor };
+    const target = resolveOperationTarget(panel, slot, current, descriptor, panel.instance.state.values.value);
+    const singleObjectWrite = descriptor.effect === "write" && !descriptor.batch &&
+      descriptor.target.source === "input" && target.checkedState === null &&
+      !panel.manifest.members[slot.slot]?.operationDrafts?.[name];
+    const reason = !singleObjectWrite
+      ? `Operation '${name}' is not a single-object member write.`
+      : isOperationReady(descriptor, target, false) ? undefined : `Operation '${name}' is not available now.`;
+    return { status: "ready", value: reason ? { ...descriptor, unavailable: { reason } } : descriptor };
   });
   return {
     state,
@@ -147,14 +156,7 @@ export function useMemberOperation(name: string): MemberOperationHandle {
       const operation = state.value;
       if (operation.status !== "ready") throw new Error(missingOperationDescriptorResult(current.operations.value, name).message);
       const descriptor = operation.value;
-      if (descriptor.effect !== "write" || descriptor.batch || descriptor.target.source !== "input" ||
-          panel.manifest.members[slot.slot]?.operationDrafts?.[name]) {
-        throw new Error(`Operation '${name}' is not a single-object member write.`);
-      }
-      const target = resolveOperationTarget(panel, slot, current, descriptor, panel.instance.state.values.value);
-      if (!isOperationReady(descriptor, target, runner.running.value)) {
-        throw new Error(descriptor.unavailable?.reason ?? `Operation '${name}' is not available now.`);
-      }
+      if (descriptor.unavailable) throw new Error(descriptor.unavailable.reason);
       return runner.runWrite(name, descriptor, input);
     },
   };

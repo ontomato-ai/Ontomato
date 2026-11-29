@@ -405,8 +405,11 @@ module with synchronous `setup()` for the component's own read, append consumpti
   `run(input): Promise<PanelWriteResult>` for a declared single-object write. Call it in
   `setup()` and invoke `run` in the reader's interaction. The projection binds the target,
   the host handles confirmation, and the result carries the cancellation or dispatch receipt.
-  Treat a ready descriptor with `value.unavailable` as unavailable. Handle preparation rejections
-  and check the returned dispatch outcome before reporting a successful write or clearing input.
+  Treat a ready descriptor with `value.unavailable` as unavailable. That field retains the owner's
+  reason when present and also reports operations outside this handle's scope, such as batch,
+  targetless, and form-draft writes. For those controls use the corresponding panel operation or
+  official control. Handle preparation rejections and check the returned dispatch outcome before
+  reporting a successful write or clearing input.
 
 Panel composition and cross-member operations belong to `panel.mjs`. See [custom conversation
 presentation](recipes/conversation-workbench.md#custom-conversation-presentation) for the history and reply sequence.
