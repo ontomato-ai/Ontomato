@@ -1,15 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import { createApp, defineComponent, h, nextTick, reactive, ref } from "vue";
+import { createApp, h, nextTick, reactive, ref } from "vue";
 import { MarkdownView } from "@ontomato/foundation-ui/markdown";
-import type { AgentArtifactTarget, AgentRunComplete } from "@ontomato/contracts/agent-host";
+import type { AgentArtifactTarget } from "@ontomato/contracts/agent-host";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import AgentArtifactPreview from "../components/AgentArtifactPreview.vue";
 import AgentChat from "../components/AgentChat.vue";
 import ArtifactLinkNode from "../components/ArtifactLinkNode.vue";
 import ArtifactView from "../components/ArtifactView.vue";
 import { messageContextKey, shellContextKey, type ShellContext } from "../context";
-import type { AgentHostClient } from "../host";
-import type { ArtifactLinkSlotScope, ArtifactSlotScope, MessageActionContext, OpenArtifact, ShellLabels } from "../types";
+import type { ArtifactLinkSlotScope, ArtifactSlotScope, ConversationArtifacts, MessageActionContext, OpenArtifact, RegisteredConversation, RegisteredConversationActions, ShellLabels } from "../types";
 
 const LABELS = {
   placeholder: "Message",
@@ -19,6 +18,7 @@ const LABELS = {
   backToFile: "Back",
   download: "Download",
   artifactMissing: "Artifact unavailable",
+  elapsed: (time: string) => time,
   working: "The conversation is busy",
 } as unknown as ShellLabels;
 
@@ -37,100 +37,12 @@ function makeArtifact(overrides: Partial<RuntimeArtifact> = {}): RuntimeArtifact
   };
 }
 
-function makeClient(overrides: Partial<AgentHostClient> = {}): AgentHostClient {
-  const defaultArtifact = makeArtifact();
+function artifactPort(overrides: Partial<ConversationArtifacts> = {}): ConversationArtifacts {
   return {
-    listAgents: vi.fn(async () => []),
-    listSessions: vi.fn(async () => ({ sessions: [], nextCursor: null })),
-    createSession: vi.fn(async () => ({
-      id: "sess-1",
-      agentId: "agent-a",
-      applicationId: "agents",
-      title: "New chat",
-      createdAt: "2026-11-28T00:00:00.000Z",
-      updatedAt: "2026-11-28T00:00:00.000Z",
-    })),
-    readHistory: vi.fn(async (id: string) => ({
-      session: { id, agentId: "agent-a", applicationId: "agents", title: "Session title", origin: "user" },
-      page: { messageSeq: 0, olderCursor: null },
-      runs: [],
-      messages: [],
-      pendingQuestions: [],
-      notifications: [],
-      latestRun: null,
-    })),
-    deleteSession: vi.fn(async () => undefined),
-    renameSession: vi.fn(async () => undefined),
-    send: vi.fn(async () => ({
-      delivery: {
-        messageId: "msg-1",
-        sessionRef: { providerId: "workbench", sessionId: "sess-1" },
-        runId: "run-1",
-        delivery: "run",
-        status: "stopped",
-      },
-      input: {
-        id: "msg-1",
-        runId: "run-1",
-        messageSeq: 1,
-        contextSeq: 1,
-        message: { role: "user", content: "Hello", timestamp: 1 },
-      },
-      snapshot: {
-        run: {
-          id: "run-1",
-          status: "stopped",
-          stopReason: "completed",
-          errorMessage: null,
-          answerMessageId: "ans-1",
-          finishedAt: "2026-11-28T00:00:01.000Z",
-        },
-        cursor: { seq: 1, streamId: "stream" },
-        messages: [{
-          id: "ans-1",
-          runId: "run-1",
-          messageSeq: 2,
-          contextSeq: 2,
-          message: { role: "assistant", content: [{ type: "text", text: "See [Report](outputs/report.md)" }], timestamp: 2 },
-        }],
-        pendingMessages: [],
-        toolExecutions: [],
-        artifacts: [defaultArtifact],
-        pendingQuestions: [],
-        outcome: { result: "complete" },
-      },
-      pendingQuestions: [],
-    })),
-    readRun: vi.fn(async () => ({
-      run: {
-        id: "run-1",
-        status: "stopped",
-        stopReason: "completed",
-        errorMessage: null,
-        answerMessageId: "ans-1",
-        finishedAt: "2026-11-28T00:00:01.000Z",
-      },
-      cursor: { seq: 1, streamId: "stream" },
-      messages: [],
-      pendingMessages: [],
-      toolExecutions: [],
-      artifacts: [defaultArtifact],
-      pendingQuestions: [],
-      outcome: { result: "complete" },
-    })),
-    subscribe: vi.fn(() => () => {}),
-    answerQuestion: vi.fn(),
-    cancel: vi.fn(),
-    resolveArtifact: vi.fn(async (_sessionId: string, runId: string, path: string) =>
-      makeArtifact({ runId, path }),
-    ),
+    resolveArtifact: vi.fn(async (_sessionId, runId, path) => makeArtifact({ runId, path })),
     readArtifact: vi.fn(async () => new Blob(["# Hello\n\nSee [Child](outputs/child.md)"], { type: "text/markdown" })),
-    sessionRuns: {
-      read: vi.fn(async () => ({ sessions: [] })),
-      subscribe: vi.fn(() => () => {}),
-    },
     ...overrides,
-  } as unknown as AgentHostClient;
+  };
 }
 
 async function flush() {
@@ -239,411 +151,110 @@ describe("ArtifactLinkNode #artifact-link and ArtifactView #artifact slots", () 
   });
 });
 
-describe("AgentChat Pack A enhancements", () => {
-  it("emits artifact v-model target without rendering preview inside chat, and attaches readRun artifacts to runComplete", async () => {
-    const root = document.createElement("div");
-    document.body.append(root);
-    const report = makeArtifact({ path: "outputs/report.md" });
-    const client = makeClient({ resolveArtifact: vi.fn(async () => report) });
-    const chatRef = ref<InstanceType<typeof AgentChat> | null>(null);
-    const artifact = ref<AgentArtifactTarget | null>(null);
-    const runCompletes: AgentRunComplete[] = [];
-    const artifactUpdates: Array<AgentArtifactTarget | null> = [];
+describe("AgentChat registered conversation rendering", () => {
+  function emptyConversation(): RegisteredConversation {
+    return {
+      sessionId: null, session: null, messages: [], runs: [], pendingMessages: [], pendingQuestions: [],
+      tasks: null, artifacts: [], busy: false, sending: false, loading: false, loadingOlder: false,
+      hasOlder: false, loadError: null, olderError: null, sendError: null, pendingInput: null, historyRevision: 0,
+    };
+  }
 
-    const app = createApp(defineComponent(() => () =>
-      h(AgentChat, {
-        ref: chatRef,
-        client,
-        agentId: "agent-a",
-        agent: null,
-        labels: LABELS,
-        artifact: artifact.value,
-        "onUpdate:artifact": (next: AgentArtifactTarget | null) => {
-          artifactUpdates.push(next);
-          artifact.value = next;
-        },
-        onRunComplete: (payload: AgentRunComplete) => runCompletes.push(payload),
-      }),
-    ));
+  function completedConversation(input: string, reply: string): RegisteredConversation {
+    const date = "2026-11-28T00:00:00.000Z";
+    const sessionId = "sess-1";
+    const runId = "run-1";
+    return {
+      ...emptyConversation(), sessionId,
+      session: { id: sessionId, agentId: "agent-a", applicationId: "agents", title: "Report", origin: "user",
+        workspaceId: "ws-1", latestRun: null, createdAt: date, updatedAt: date },
+      messages: [
+        { id: "m1", runId, messageSeq: 1, contextSeq: 1, message: { role: "user", content: input, timestamp: 1 } },
+        { id: "answer", runId, messageSeq: 2, contextSeq: 2, message: {
+          role: "assistant", content: [{ type: "text", text: reply }], timestamp: 2, stopReason: "stop",
+        } },
+      ],
+      runs: [{ id: runId, status: "stopped", stopReason: "stop", errorMessage: null, answerMessageId: "answer",
+        workspaceCommit: "a".repeat(40), createdAt: date, finishedAt: date, process: [] }],
+    };
+  }
+
+  const actions: RegisteredConversationActions = {
+    send: vi.fn(), cancel: vi.fn(), retry: vi.fn(), loadOlder: vi.fn(),
+    answerQuestion: vi.fn(), observeTaskProcess: vi.fn(),
+  };
+
+  it("selects an artifact in the transcript and leaves its preview to the enclosing panel", async () => {
+    const root = document.createElement("div");
+    const conversation = completedConversation("Generate report", "See [Report](outputs/report.md)");
+    const artifact = ref<AgentArtifactTarget | null>(null);
+    const artifacts = artifactPort();
+    const app = createApp(() => h(AgentChat, {
+      conversation, actions, artifacts, agent: null, labels: LABELS, artifact: artifact.value,
+      "onUpdate:artifact": target => { artifact.value = target; },
+    }));
     app.mount(root);
     try {
-      await flush();
-      await chatRef.value!.send("Generate report");
-      await vi.waitFor(() => expect(runCompletes).toHaveLength(1));
-
-      expect(client.readRun).toHaveBeenCalledWith("sess-1", "run-1");
-      expect(runCompletes[0]).toEqual({
-        sessionId: "sess-1",
-        runId: "run-1",
-        ok: true,
-        outcome: { result: "complete" },
-        artifacts: [report],
-      });
-
       await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>(".artifact-card")?.disabled).toBe(false));
       root.querySelector<HTMLButtonElement>(".artifact-card")!.click();
-      await flush();
-
-      expect(artifactUpdates[0]).toEqual({
-        sessionId: "sess-1",
-        runId: "run-1",
-        path: "outputs/report.md",
-        title: "Report",
-      });
+      await nextTick();
+      expect(artifacts.resolveArtifact).toHaveBeenCalledWith("sess-1", "run-1", "outputs/report.md");
+      expect(artifact.value).toEqual({ sessionId: "sess-1", runId: "run-1", path: "outputs/report.md", title: "Report" });
       expect(root.querySelector(".side-panel")).toBeNull();
       expect(root.querySelector(".artifact-card")?.classList.contains("active")).toBe(true);
-    } finally {
-      app.unmount();
-      root.remove();
-    }
+    } finally { app.unmount(); }
   });
 
-  it("reports readRun failure via error emit and still emits runComplete without artifacts", async () => {
+  it("supports a replacement empty page, a welcome above the composer and custom input with an inline artifact", async () => {
     const root = document.createElement("div");
-    document.body.append(root);
-    const client = makeClient({
-      readRun: vi.fn(async () => {
-        throw new Error("readRun network error");
-      }),
-    });
-    const chatRef = ref<InstanceType<typeof AgentChat> | null>(null);
-    const runCompletes: AgentRunComplete[] = [];
-    const errors: string[] = [];
-
-    const app = createApp(() =>
-      h(AgentChat, {
-        ref: chatRef,
-        client,
-        agentId: "agent-a",
-        agent: null,
-        labels: LABELS,
-        onError: (msg: string) => errors.push(msg),
-        onRunComplete: (payload: AgentRunComplete) => runCompletes.push(payload),
-      }),
-    );
+    const conversation = ref(emptyConversation());
+    const useEmpty = ref(true);
+    const artifacts = artifactPort();
+    const app = createApp(() => h(AgentChat, {
+      conversation: conversation.value, actions, artifacts, agent: null, labels: LABELS,
+      inlineArtifactAlreadyShown: (_runId, path) => path === "outputs/report.md",
+      customInput: text => text.startsWith("CUSTOM:"),
+    }, {
+      ...(useEmpty.value && { "conversation-empty": () => h("div", { class: "custom-empty-page" }, "Start from template") }),
+      welcome: () => h("div", { class: "custom-welcome" }, "Welcome panel"),
+      input: ({ text }: { text: string }) => h("div", { class: "custom-user-input" }, `Rendered:${text}`),
+    }));
     app.mount(root);
     try {
-      await flush();
-      await chatRef.value!.send("Run failing snapshot read");
-      await vi.waitFor(() => expect(runCompletes).toHaveLength(1));
-
-      expect(errors).toContain("readRun network error");
-      expect(runCompletes[0]).toEqual({
-        sessionId: "sess-1",
-        runId: "run-1",
-        ok: true,
-        outcome: { result: "complete" },
-      });
-      expect("artifacts" in runCompletes[0]!).toBe(false);
-    } finally {
-      app.unmount();
-      root.remove();
-    }
+      expect(root.querySelector(".custom-empty-page")?.textContent).toBe("Start from template");
+      expect(root.querySelector("textarea")).toBeNull();
+      useEmpty.value = false;
+      await nextTick();
+      expect(root.querySelector(".custom-welcome")?.textContent).toBe("Welcome panel");
+      expect(root.querySelector("textarea")).not.toBeNull();
+      conversation.value = completedConversation("CUSTOM:payload", "See [Report](outputs/report.md)");
+      await vi.waitFor(() => expect(root.querySelector(".custom-user-input")?.textContent).toBe("Rendered:CUSTOM:payload"));
+      expect(root.querySelector(".artifact-card")).toBeNull();
+      expect(root.textContent).toContain("Report");
+    } finally { app.unmount(); }
   });
 
-  it("emits update:agentId when opening a historical session owned by another agent and exposes session metadata + initialInstruction", async () => {
+  it("passes the message and workspace commit to a footer action alongside Copy", async () => {
     const root = document.createElement("div");
-    document.body.append(root);
-    const client = makeClient({
-      readHistory: vi.fn(async (id: string) => ({
-        session: {
-          id,
-          agentId: "agent-b",
-          applicationId: "agents",
-          title: "Cross-agent analysis",
-          origin: "user" as const,
-          createdAt: "2026-11-28T00:00:00.000Z",
-          updatedAt: "2026-11-28T00:00:00.000Z",
-          latestRun: null,
-        },
-        page: { messageSeq: 1, olderCursor: null, nextCursor: null, throughCursor: "cursor-1" },
-        runs: [],
-        messages: [{
-          id: "m1",
-          runId: "r1",
-          messageSeq: 1,
-          contextSeq: 1,
-          message: { role: "user" as const, content: "First question", timestamp: 1 },
-        }],
-        pendingQuestions: [],
-        notifications: [],
-        latestRun: null,
-      })),
-    });
-    const chatRef = ref<InstanceType<typeof AgentChat> | null>(null);
-    const agentUpdates: string[] = [];
-
-    const app = createApp(() =>
-      h(AgentChat, {
-        ref: chatRef,
-        client,
-        agentId: "agent-a",
-        agent: null,
-        sessionId: "sess-cross",
-        labels: LABELS,
-        "onUpdate:agentId": (next: string) => agentUpdates.push(next),
-      }),
-    );
-    app.mount(root);
-    try {
-      await vi.waitFor(() => expect(agentUpdates).toEqual(["agent-b"]));
-      expect(chatRef.value!.session).toMatchObject({
-        id: "sess-cross",
-        agentId: "agent-b",
-        title: "Cross-agent analysis",
-        origin: "user",
-      });
-      expect(chatRef.value!.hasInitialInstruction).toBe(true);
-      expect(await chatRef.value!.initialInstruction()).toBe("First question");
-    } finally {
-      app.unmount();
-      root.remove();
-    }
-  });
-
-  it("supports #conversation-empty, #welcome, inlineArtifactAlreadyShown, and customInput + #input", async () => {
-    const client = makeClient();
-
-    // 1. #conversation-empty replaces entire empty view without composer when unstarted && !collapsed.
-    const emptyRoot = document.createElement("div");
-    document.body.append(emptyRoot);
-    const emptyApp = createApp(() =>
-      h(AgentChat, { client, agentId: "agent-a", agent: null, labels: LABELS }, {
-        "conversation-empty": () => h("div", { class: "custom-empty-page" }, "Start from template"),
-      }),
-    );
-    emptyApp.mount(emptyRoot);
-    try {
-      await flush();
-      expect(emptyRoot.querySelector(".custom-empty-page")?.textContent).toBe("Start from template");
-      expect(emptyRoot.querySelector("textarea")).toBeNull();
-    } finally {
-      emptyApp.unmount();
-      emptyRoot.remove();
-    }
-
-    // 2. #welcome keeps composer; inlineArtifactAlreadyShown suppresses duplicate card; customInput renders #input.
-    const richRoot = document.createElement("div");
-    document.body.append(richRoot);
-    const chatRef = ref<InstanceType<typeof AgentChat> | null>(null);
-    const richApp = createApp(() =>
-      h(AgentChat, {
-        ref: chatRef,
-        client,
-        agentId: "agent-a",
-        agent: null,
-        labels: LABELS,
-        inlineArtifactAlreadyShown: (_runId: string, path: string) => path === "outputs/report.md",
-        customInput: (text: string) => text.startsWith("CUSTOM:"),
-      }, {
-        welcome: () => h("div", { class: "custom-welcome" }, "Welcome panel"),
-        input: ({ text }: { text: string }) => h("div", { class: "custom-user-input" }, `Rendered:${text}`),
-      }),
-    );
-    richApp.mount(richRoot);
-    try {
-      await flush();
-      expect(richRoot.querySelector(".custom-welcome")?.textContent).toBe("Welcome panel");
-      expect(richRoot.querySelector("textarea")).not.toBeNull();
-
-      (client.send as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => ({
-        delivery: {
-          messageId: "msg-custom",
-          sessionRef: { providerId: "workbench", sessionId: "sess-1" },
-          runId: "run-1",
-          delivery: "run",
-          status: "stopped",
-        },
-        input: {
-          id: "msg-custom",
-          runId: "run-1",
-          messageSeq: 1,
-          contextSeq: 1,
-          message: { role: "user", content: "CUSTOM:payload", timestamp: 1 },
-        },
-        snapshot: {
-          run: { id: "run-1", status: "stopped", stopReason: "completed", errorMessage: null, answerMessageId: "ans-1", finishedAt: "2026-11-28T00:00:01.000Z" },
-          cursor: { seq: 1, streamId: "stream" },
-          messages: [{
-            id: "ans-1",
-            runId: "run-1",
-            messageSeq: 2,
-            contextSeq: 2,
-            message: { role: "assistant", content: [{ type: "text", text: "See [Report](outputs/report.md)" }], timestamp: 2 },
-          }],
-          pendingMessages: [],
-          toolExecutions: [],
-          artifacts: [],
-          pendingQuestions: [],
-        },
-        pendingQuestions: [],
-      }));
-
-      await chatRef.value!.send("CUSTOM:payload");
-      await vi.waitFor(() => expect(richRoot.querySelector(".custom-user-input")?.textContent).toBe("Rendered:CUSTOM:payload"));
-      expect(richRoot.querySelector(".artifact-card")).toBeNull();
-      expect(richRoot.textContent).toContain("Report");
-    } finally {
-      richApp.unmount();
-      richRoot.remove();
-    }
-  });
-
-  it("renders #message-actions in ShellResponse footer actions with the unified shell scope including optional outcome", async () => {
-    const root = document.createElement("div");
-    document.body.append(root);
-    const commitSha = "a".repeat(40);
-    const client = makeClient({
-      readHistory: vi.fn(async (id: string) => ({
-        session: {
-          id,
-          agentId: "agent-a",
-          applicationId: "agents",
-          title: "Commit chat",
-          workspaceId: "ws-1",
-          createdAt: "2026-11-28T00:00:00.000Z",
-          updatedAt: "2026-11-28T00:00:00.000Z",
-          latestRun: null,
-        },
-        page: { messageSeq: 2, olderCursor: null, nextCursor: null, throughCursor: "cursor-1" },
-        runs: [{
-          id: "run-commit",
-          sessionId: id,
-          status: "stopped" as const,
-          stopReason: "stop" as const,
-          errorMessage: null,
-          answerMessageId: "ans-commit",
-          workspaceCommit: commitSha,
-          createdAt: "2026-11-28T00:00:00.000Z",
-          finishedAt: "2026-11-28T00:00:01.000Z",
-          resolvedSkills: [],
-          executionUserId: null,
-          outcome: { commit: commitSha },
-        }],
-        messages: [
-          { id: "m1", runId: "run-commit", messageSeq: 1, contextSeq: 1, message: { role: "user" as const, content: "Update panel", timestamp: 1 } },
-          {
-            id: "ans-commit",
-            runId: "run-commit",
-            messageSeq: 2,
-            contextSeq: 2,
-            message: {
-              role: "assistant" as const,
-              content: [{ type: "text" as const, text: "Panel updated." }],
-              provider: "test",
-              model: "test",
-              api: "test",
-              usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-              stopReason: "stop" as const,
-              timestamp: 2,
-            },
-          },
-        ],
-        pendingQuestions: [],
-        notifications: [],
-        latestRun: null,
-      })),
-    });
-
+    const conversation = completedConversation("Update panel", "Panel updated.");
     const received: MessageActionContext[] = [];
-    const app = createApp(() =>
-      h(
-        AgentChat,
-        {
-          client,
-          agentId: "agent-a",
-          agent: null,
-          sessionId: "sess-commit",
-          labels: { ...LABELS, copy: "Copy", elapsed: (time: string) => time },
-        },
-        {
-          "message-actions": (scope: MessageActionContext) => {
-            received.push(scope);
-            return h("button", { type: "button", class: "host-message-action" }, scope.runId);
-          },
-        },
-      ),
-    );
+    const app = createApp(() => h(AgentChat, {
+      conversation, actions, artifacts: artifactPort(), agent: null,
+      labels: { ...LABELS, copy: "Copy" },
+    }, {
+      "message-actions": (scope: MessageActionContext) => {
+        received.push(scope);
+        return h("button", { class: "host-message-action" }, scope.runId);
+      },
+    }));
     app.mount(root);
     try {
       await vi.waitFor(() => expect(root.querySelector(".response-footer .actions .host-message-action")).not.toBeNull());
       expect(root.querySelectorAll(".host-message-action")).toHaveLength(1);
       expect(root.querySelector('.response-footer .actions button[aria-label="Copy"]')).not.toBeNull();
-      expect(received.at(-1)).toEqual({
-        sessionId: "sess-commit",
-        runId: "run-commit",
-        messageId: "ans-commit",
-        text: "Panel updated.",
-        workspaceCommit: commitSha,
-        workspaceId: "ws-1",
-        outcome: { commit: commitSha },
-      });
-      expect("item" in (received.at(-1) as unknown as Record<string, unknown>)).toBe(false);
-    } finally {
-      app.unmount();
-      root.remove();
-    }
-  });
-  it("requestArtifactAction sends in the open session and resolves when a new run is admitted", async () => {
-    const root = document.createElement("div");
-    document.body.append(root);
-    const client = makeClient();
-    const chatRef = ref<InstanceType<typeof AgentChat> | null>(null);
-    const app = createApp(() =>
-      h(AgentChat, {
-        ref: chatRef,
-        client,
-        agentId: "agent-a",
-        agent: null,
-        labels: LABELS,
-      }),
-    );
-    app.mount(root);
-    try {
-      await flush();
-      await chatRef.value!.send("Create the source report");
-      await vi.waitFor(() => expect(client.send).toHaveBeenCalledTimes(1));
-      await chatRef.value!.requestArtifactAction("Generate PPT from outputs/report.md");
-      expect(client.send).toHaveBeenCalledTimes(2);
-      expect(client.send).toHaveBeenLastCalledWith("sess-1", {
-        message: "Generate PPT from outputs/report.md",
-      });
-    } finally {
-      app.unmount();
-      root.remove();
-    }
-  });
-
-  it("requestArtifactAction rejects when the conversation cannot admit a new run", async () => {
-    const root = document.createElement("div");
-    document.body.append(root);
-    const client = makeClient();
-    const chatRef = ref<InstanceType<typeof AgentChat> | null>(null);
-    const app = createApp(() =>
-      h(AgentChat, {
-        ref: chatRef,
-        client,
-        agentId: "agent-a",
-        agent: null,
-        labels: LABELS,
-      }),
-    );
-    app.mount(root);
-    try {
-      await flush();
-      await expect(chatRef.value!.requestArtifactAction("Generate PPT")).rejects.toThrow("The conversation is busy");
-      expect(client.send).not.toHaveBeenCalled();
-
-      await chatRef.value!.send("Create the source report");
-      await vi.waitFor(() => expect(client.send).toHaveBeenCalledTimes(1));
-      vi.mocked(client.send).mockImplementationOnce(async () => {
-        throw new Error("admission refused");
-      });
-      await expect(chatRef.value!.requestArtifactAction("Generate PPT")).rejects.toThrow("admission refused");
-    } finally {
-      app.unmount();
-      root.remove();
-    }
+      expect(received.at(-1)).toEqual({ sessionId: "sess-1", runId: "run-1", messageId: "answer",
+        text: "Panel updated.", workspaceId: "ws-1", workspaceCommit: "a".repeat(40) });
+    } finally { app.unmount(); }
   });
 });
 
@@ -662,7 +273,7 @@ describe("AgentArtifactPreview standalone component", () => {
       mediaType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     });
     const archiveArtifact = makeArtifact({ id: "art-archive", path: "outputs/archive.zip", mediaType: "application/zip" });
-    const client = makeClient({
+    const client = artifactPort({
       resolveArtifact: vi.fn(async (_sessionId: string, _runId: string, path: string) => {
         if (path === "outputs/parent.md") return parentArtifact;
         if (path === "outputs/child.md") return childArtifact;
@@ -754,7 +365,7 @@ describe("AgentArtifactPreview standalone component", () => {
       ["outputs/child.md", makeArtifact({ id: "art-child", path: "outputs/child.md" })],
       ["outputs/nested.zip", makeArtifact({ id: "art-nested", path: "outputs/nested.zip", mediaType: "application/zip" })],
     ]);
-    const client = makeClient({
+    const client = artifactPort({
       resolveArtifact: vi.fn(async (_sessionId: string, _runId: string, path: string) => artifacts.get(path) ?? null),
       readArtifact: vi.fn(async (artifact: RuntimeArtifact) => {
         if (artifact.path === "outputs/parent.md") {
@@ -797,7 +408,7 @@ describe("AgentArtifactPreview standalone component", () => {
 
   it("keeps exactly one frame download when the header is hidden", async () => {
     const archiveArtifact = makeArtifact({ id: "art-archive", path: "outputs/archive.zip", mediaType: "application/zip" });
-    const client = makeClient({
+    const client = artifactPort({
       resolveArtifact: vi.fn(async () => archiveArtifact),
       readArtifact: vi.fn(async () => new Blob(["zip"], { type: "application/zip" })),
     });

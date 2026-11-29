@@ -68,7 +68,7 @@ export interface ScheduledTaskPanelText {
   panelSettings: {
     title: string; description: string; targetKind: string; appId: string; targetId: string;
     frequency: string; timeZone: string; notifyEmail: string;
-    executorId: string; executorHelp: string; coauthorIds: string;
+    executorId: string; executorHelp: string; coauthorIds: string; coauthorHelp: string;
     enabled: string; createEnabledHelp: string;
     parameters: string; runStartParameters: string; runStartParametersHelp: string;
     inputs: string; requester: string; requesterHelp: string; goalText: string;
@@ -228,9 +228,10 @@ export const scheduledTaskPanelTextEn = {
     frequency: "Frequency",
     timeZone: "Time zone",
     notifyEmail: "Notification email",
-    executorId: "Executor",
-    executorHelp: "Member whose permissions and background credential the run uses. Leave empty to use the creator.",
+    executorId: "Scheduled run identity",
+    executorHelp: "Scheduled runs use this member’s permissions and background credential. Leave blank to use the creator.",
     coauthorIds: "Co-authors",
+    coauthorHelp: "Co-authors can view, edit, and run the task. Run now uses the person who clicks it. Publishing and enabling require separate permission.",
     enabled: "Run on schedule",
     createEnabledHelp: "Publish and enable scheduled runs immediately; turn off to save as pending review.",
     parameters: "Action parameters (JSON)",
@@ -379,9 +380,10 @@ export const scheduledTaskPanelTextZhCn = {
     frequency: "频率",
     timeZone: "时区",
     notifyEmail: "通知邮箱",
-    executorId: "执行主体",
-    executorHelp: "运行时使用的权限和后台凭证所属成员。留空则默认使用创建人。",
+    executorId: "定时执行身份",
+    executorHelp: "定时运行使用该成员的权限和后台凭证。留空时使用创建人身份。",
     coauthorIds: "协作者",
+    coauthorHelp: "协作者可查看、编辑任务，也可用自己的身份立即运行。发布和启用需要相应权限。",
     enabled: "启用定时",
     createEnabledHelp: "开启后立即发布并按计划运行；关闭则保存为待审核状态。",
     parameters: "动作参数（JSON）",

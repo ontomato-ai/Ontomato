@@ -1,16 +1,13 @@
 import type { ConversationDisplay } from "./conversation-display";
 import { inject, type InjectionKey } from "vue";
 import type { DefaultAgent } from "@ontomato/contracts/default-agent";
-import type { AgentHostClient } from "./host";
+import type { ConversationArtifacts, ShellFeedbackPort } from "./types";
 
-/**
- * Platform chat host provided to mounted panels so official `AgentChat` projections reuse the platform's own
- * authenticated `AgentHostClient` (same agent authorization and session history) without exposing raw transport
- * credentials to panel scripts.
- */
+/** Authenticated artifact access and page services for mounted conversation components. */
 export interface PanelChatHost {
-  /** Returns the authenticated AgentHostClient sharing the platform's own agent sessions and history. */
-  client(): AgentHostClient;
+  artifacts: ConversationArtifacts;
+  /** Available on authenticated hosts that support message feedback. */
+  feedback?: ShellFeedbackPort;
   display?: () => ConversationDisplay | null;
   shown?: () => boolean;
   /** Optional application entry default agent used when a projection declares `agent: "page-default"`. */

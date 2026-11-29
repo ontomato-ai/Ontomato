@@ -7,7 +7,7 @@ description: Generate one reusable MetricView query logic package from a natural
 
 Read the task's business rules and [query packages](references/query-package.md).
 Use ordinary read/write/edit/bash tools and ontology-query for permitted schema,
-relationships, values and DSL exploration.
+relationships and values. Follow the DSL section of the ontology-query skill when writing queries.
 
 Write the DSL and any necessary Python calculation under outputs/. Prefer DSL
 where it supports the calculation. Python uses `execute_dsl_file`, parameters
