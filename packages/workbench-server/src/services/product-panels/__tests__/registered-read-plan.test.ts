@@ -4081,9 +4081,12 @@ it("passes through Java model records and presents member row operations from th
   });
   mocks.read.mockResolvedValueOnce({ viewer, results: [
     { status: "ready", payload: withReadDirective(record, { rereadAfterMs: 500 }) },
-    { status: "ready", payload: { query, rowRefusals: { u1: {
-      remove: "Built-in administrator", generateApiKey: "Key exists", regenerateApiKey: null, revokeApiKey: null, resetPassword: null,
-    }, u2: { remove: "Protected external member" } } } },
+    { status: "ready", payload: query, rowOperations: { [USER]: { u1: {
+      [REMOVE_USER]: { available: false, unavailable: { reason: "Built-in administrator" } },
+      [GENERATE_USER_API_KEY]: { available: false, unavailable: { reason: "Key exists" } },
+      [REGENERATE_USER_API_KEY]: { available: true },
+      [REVOKE_USER_API_KEY]: { available: true },
+    } } } },
   ] });
 
   const prepared = await prepareRegisteredDataReads(credentials, [request, request]);
@@ -4096,7 +4099,10 @@ it("passes through Java model records and presents member row operations from th
     } } },
   ]);
   expect(mocks.read.mock.lastCall?.[1][1]).toMatchObject({
-    call: { type: USER, name: "query", parameters: { page: { number: 1, size: 20 }, inspectApiKeyRows: true } },
+    call: {
+      type: USER, name: "query", parameters: { page: { number: 1, size: 20 } },
+      rowOperations: [GENERATE_USER_API_KEY, REGENERATE_USER_API_KEY, REMOVE_USER, REVOKE_USER_API_KEY],
+    },
   });
   expect(mocks.read.mock.lastCall?.[1][1].call.parameters).not.toHaveProperty("fixedRowTargets");
 });
