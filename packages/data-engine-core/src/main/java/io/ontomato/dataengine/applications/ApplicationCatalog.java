@@ -62,7 +62,11 @@ public class ApplicationCatalog {
     }
     public record Group(String key, Map<String,String> names, int sort) {}
     public record Declaration(Map<String,String> names, Map<String,String> descriptions, String icon,
-                              List<Group> groups, List<ApplicationPanelUse> panelUses) {
+                              List<Group> groups, Boolean includePlatformAgentsInChat, List<ApplicationPanelUse> panelUses) {
+        public Declaration(Map<String,String> names, Map<String,String> descriptions, String icon,
+                           List<Group> groups, List<ApplicationPanelUse> panelUses) {
+            this(names, descriptions, icon, groups, null, panelUses);
+        }
         public Declaration {
             panelUses = panelUses == null ? List.of() : panelUses;
         }
@@ -89,6 +93,11 @@ public class ApplicationCatalog {
     static boolean allowsStandalone(JSONObject app) {
         return app == null || !Boolean.FALSE.equals(app.get("allowStandalone"));
     }
+
+    private static Boolean includePlatformAgentsInChat(JSONObject app) {
+        return app != null && app.get("includePlatformAgentsInChat") instanceof Boolean flag ? flag : null;
+    }
+
     private record BuiltinEntry(String applicationId, ApplicationPanelUse use) {
         String conflict(String domainId, String domainApplicationId) {
             return "Domain '" + domainId + "' application '" + domainApplicationId + "' uses page key '" + use.pageKey()
@@ -169,7 +178,8 @@ public class ApplicationCatalog {
                 "panelUses", JSON.parseArray(row.getString("panel_uses"), ApplicationPanelUse.class),
                 "groups", JSON.parseArray(row.getString("groups"), Group.class),
                 "panelSettings", JSON.parseObject(row.getString("panel_settings")),
-                "allowStandalone", row.getObject("allow_standalone") instanceof Boolean flag ? flag : true);
+                "allowStandalone", row.getObject("allow_standalone") instanceof Boolean flag ? flag : true,
+                "includePlatformAgentsInChat", row.getObject("include_platform_agents_in_chat") instanceof Boolean flag ? flag : null);
             var updated = row.getObject("updated_at", OffsetDateTime.class);
             if (updated != null) app.put("updatedAt", updated.toInstant());
             return app;
@@ -1068,6 +1078,7 @@ public class ApplicationCatalog {
     private static JSONObject summaryView(JSONObject app, BuiltinPageKeys pageKeys, List<ApplicationPanelUse> admitted) {
         var result = new JSONObject(app);
         result.remove("coauthorIds");
+        result.remove("includePlatformAgentsInChat");
         result.put("entry", publicEntry(app, admitted));
         result.put("entryPaths", admitted.stream().map(ApplicationPanelUse::path).toList());
         result.put("singleEntry", singleEntry(app, pageKeys));
@@ -1132,7 +1143,7 @@ public class ApplicationCatalog {
                 var mergedUses = new ArrayList<>(raw.panelUses());
                 mergedUses.addAll(access.builtinEntries(d.id()));
                 var declaration = new Declaration(raw.names(), raw.descriptions(), raw.icon(), raw.groups(),
-                    ApplicationPanelUse.canonical(mergedUses, true));
+                    raw.includePlatformAgentsInChat(), ApplicationPanelUse.canonical(mergedUses, true));
                 if (!List.of("native","link").contains(d.kind()) || !List.of("top","apps","bottom").contains(d.rail())
                     || d.category() == null || !List.of("business","build","admin").contains(d.category()))
                     throw bad("Invalid built-in application");
@@ -1217,13 +1228,13 @@ public class ApplicationCatalog {
     private void save(String id, String domain, String service, String owner, String kind, String rail, String category, int sort,
                       JSONObject entry, String adapter, String releaseId, Declaration d, JSONObject panelSettings, boolean allowStandalone) {
         db.update("""
-            INSERT INTO sys_application(id,domain_id,owner_service,owner_user_id,kind,names,descriptions,icon,rail,category,sort,entry,schedule_adapter,release_id,groups,entry_path,panel_uses,panel_settings,allow_standalone,updated_at)
-            VALUES(?,?,?,?,?,?::jsonb,?::jsonb,?,?,?,?,?::jsonb,?,?,?::jsonb,?,?::jsonb,?::jsonb,?,now()) ON CONFLICT(id) DO UPDATE SET
+            INSERT INTO sys_application(id,domain_id,owner_service,owner_user_id,kind,names,descriptions,icon,rail,category,sort,entry,schedule_adapter,release_id,groups,entry_path,panel_uses,panel_settings,allow_standalone,include_platform_agents_in_chat,updated_at)
+            VALUES(?,?,?,?,?,?::jsonb,?::jsonb,?,?,?,?,?::jsonb,?,?,?::jsonb,?,?::jsonb,?::jsonb,?,?,now()) ON CONFLICT(id) DO UPDATE SET
             names=excluded.names,descriptions=excluded.descriptions,icon=excluded.icon,rail=excluded.rail,category=excluded.category,sort=excluded.sort,
             entry=excluded.entry,schedule_adapter=excluded.schedule_adapter,
-            release_id=excluded.release_id,groups=excluded.groups,entry_path=excluded.entry_path,panel_uses=excluded.panel_uses,panel_settings=excluded.panel_settings,allow_standalone=excluded.allow_standalone,updated_at=now()
+            release_id=excluded.release_id,groups=excluded.groups,entry_path=excluded.entry_path,panel_uses=excluded.panel_uses,panel_settings=excluded.panel_settings,allow_standalone=excluded.allow_standalone,include_platform_agents_in_chat=excluded.include_platform_agents_in_chat,updated_at=now()
             """, id,domain,service,owner,kind,JSON.toJSONString(d.names()),JSON.toJSONString(d.descriptions()),d.icon(),rail,category,sort,
-            entry.toJSONString(),adapter,releaseId,JSON.toJSONString(d.groups()),entry.getString("path"),JSON.toJSONString(d.panelUses(), JSONWriter.Feature.WriteMapNullValue),panelSettings.toJSONString(),allowStandalone);
+            entry.toJSONString(),adapter,releaseId,JSON.toJSONString(d.groups()),entry.getString("path"),JSON.toJSONString(d.panelUses(), JSONWriter.Feature.WriteMapNullValue),panelSettings.toJSONString(),allowStandalone,d.includePlatformAgentsInChat());
     }
     public static void validateId(String id) {
         if (id == null || !id.matches("[a-z][a-z0-9-]{0,63}")) throw bad("Invalid application ID");
@@ -1427,7 +1438,12 @@ public class ApplicationCatalog {
         return JSONObject.of("applicationId", entry.applicationId(), "use", entry.use(), "framePanelId", entry.framePanelId());
     }
 
-    public record PanelReadRegistration(String applicationId, ApplicationPanelUse use, String framePanelId) {}
+    public record PanelReadRegistration(String applicationId, ApplicationPanelUse use, String framePanelId,
+                                        Boolean includePlatformAgentsInChat) {
+        public PanelReadRegistration(String applicationId, ApplicationPanelUse use, String framePanelId) {
+            this(applicationId, use, framePanelId, null);
+        }
+    }
 
     /** A request-local view of registrations, without admitting any entry or definition. */
     public BiFunction<String, String, PanelReadRegistration> panelReadRegistrations(String domainId) {
@@ -1437,7 +1453,7 @@ public class ApplicationCatalog {
             var app = apps.stream().filter(item -> applicationId.equals(item.getString("id"))).findFirst()
                 .orElseThrow(ApplicationCatalog::entryNotFound);
             var use = declaredPanelEntry(app, useId, pageKeys);
-            return new PanelReadRegistration(applicationId, use, entryFramePanelId(app));
+            return new PanelReadRegistration(applicationId, use, entryFramePanelId(app), includePlatformAgentsInChat(app));
         };
     }
 
@@ -1508,6 +1524,8 @@ public class ApplicationCatalog {
         if (!hasPanelUseRegistration(app)) throw bad("Application has no panel use registration");
         var declaration = JSONObject.of("names", app.getJSONObject("names"), "descriptions", app.getJSONObject("descriptions"),
             "icon", app.getString("icon"), "groups", app.getList("groups", Group.class));
+        if (includePlatformAgentsInChat(app) != null)
+            declaration.put("includePlatformAgentsInChat", includePlatformAgentsInChat(app));
         var result = JSONObject.of("applicationId", id, "entry", app.getJSONObject("entry"),
             "panelUses", app.getList("panelUses", ApplicationPanelUse.class), "declaration", declaration,
             "allowStandalone", allowsStandalone(app));
@@ -1588,7 +1606,8 @@ public class ApplicationCatalog {
                     settings.json().toJSONString(), allowStandalone, id);
                 stored = require(id);
             } else {
-                var declaration = new Declaration(supplied.names(), supplied.descriptions(), supplied.icon(), supplied.groups(), uses);
+                var declaration = new Declaration(supplied.names(), supplied.descriptions(), supplied.icon(), supplied.groups(),
+                    supplied.includePlatformAgentsInChat(), uses);
                 save(id, user.getDomainId(), "workbench", old == null ? user.getId() : old.getString("ownerUserId"),
                     "product", old == null ? "apps" : old.getString("rail"), old == null ? "business" : old.getString("category"),
                     old == null ? 100 : old.getIntValue("sort"), entry, null, null, declaration, settings.json(), allowStandalone);
