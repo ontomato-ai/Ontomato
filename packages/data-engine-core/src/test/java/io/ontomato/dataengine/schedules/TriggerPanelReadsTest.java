@@ -218,6 +218,7 @@ class TriggerPanelReadsTest {
     }
     for (var violation : List.of(
         new FrequencyCase(1001, Locale.ENGLISH, "Number must be less than or equal to 1000"),
+        new FrequencyCase(1e21, Locale.ENGLISH, "Number must be less than or equal to 1000"),
         new FrequencyCase(0, Locale.SIMPLIFIED_CHINESE, "数字必须大于或等于 1"))) {
       var form = (JsonNode) formReader.read(subject, Map.of("frequency",
           Map.of("kind", "interval", "every", violation.every(), "unit", "hour")));
@@ -233,9 +234,9 @@ class TriggerPanelReadsTest {
     }
   }
 
-  private record FrequencyCase(int every, Locale locale, String message) {}
+  private record FrequencyCase(Number every, Locale locale, String message) {}
 
-  private static JsonNode intervalDraft(int every) {
+  private static JsonNode intervalDraft(Number every) {
     return object("title", "Report", "targetKind", "workflow", "targetId", "workflow",
         "notifyEmail", null, "content", object("inputs", object()),
         "frequency", object("kind", "interval", "every", every, "unit", "hour"));

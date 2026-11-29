@@ -1,5 +1,5 @@
 import { zodToJsonSchema } from "zod-to-json-schema";
-import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
+import { runtimeJsonObjectSchema, type RuntimeJsonObject } from "@ontomato/contracts/agent-runtime-values";
 import { formFieldPointer, type FormFieldError, type FormValues } from "@ontomato/contracts/form-fields";
 import {
   platformSchedulesPath, platformTaskEnabledSchema, platformTaskInputSchema, platformTaskUpdateSchema,
@@ -14,16 +14,37 @@ export const scheduledTaskPanelSaveSchema = panelFormSaveInputSchema.extend({ re
 
 const taskCreateBody = runtimeJsonObjectSchema.parse(zodToJsonSchema(platformTaskInputSchema));
 const taskUpdateBody = runtimeJsonObjectSchema.parse(zodToJsonSchema(platformTaskUpdateSchema));
-export function scheduledTaskSaveDescription(id: string): PanelFormDescription["save"] {
+type FrequencyVariant = { properties: Record<string, RuntimeJsonObject> };
+
+function withFrequencyMetadata(body: RuntimeJsonObject, valueSchema: RuntimeJsonObject): RuntimeJsonObject {
+  const result = structuredClone(body);
+  // The action and workflow branches already reference the application branch's frequency definition.
+  const [application] = result.anyOf as { properties: { frequency: { anyOf: FrequencyVariant[] } } }[];
+  const variants = application!.properties.frequency.anyOf;
+  for (const { properties: ownerFields } of valueSchema.anyOf as FrequencyVariant[]) {
+    const variant = variants.find(({ properties }) => properties.kind!.const === ownerFields.kind!.const)!;
+    for (const [key, { minimum, maximum }] of Object.entries(ownerFields)) {
+      if (minimum !== undefined) variant.properties[key]!.minimum = minimum;
+      if (maximum !== undefined) variant.properties[key]!.maximum = maximum;
+    }
+  }
+  return result;
+}
+
+export function scheduledTaskSaveDescription(id: string, frequencyValueSchema: RuntimeJsonObject): PanelFormDescription["save"] {
   return {
     method: "PUT",
     path: `${platformSchedulesPath}/${encodeURIComponent(id)}`,
-    bodySchema: taskUpdateBody,
+    bodySchema: withFrequencyMetadata(taskUpdateBody, frequencyValueSchema),
   };
 }
 
-export function scheduledTaskCreateDescription(enabled: boolean): PanelFormDescription["save"] {
-  return { method: "POST", path: `${platformSchedulesPath}?enabled=${enabled}`, bodySchema: taskCreateBody };
+export function scheduledTaskCreateDescription(enabled: boolean, frequencyValueSchema: RuntimeJsonObject): PanelFormDescription["save"] {
+  return {
+    method: "POST",
+    path: `${platformSchedulesPath}?enabled=${enabled}`,
+    bodySchema: withFrequencyMetadata(taskCreateBody, frequencyValueSchema),
+  };
 }
 
 export function taskInput(

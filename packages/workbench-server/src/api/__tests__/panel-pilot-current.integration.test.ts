@@ -179,7 +179,7 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
       targetKindLabels: [
         { key: "application", label: "应用" }, { key: "action", label: "动作" }, { key: "workflow", label: "流程" },
       ],
-      frequencyValueSchema: {}, frequencyErrors: [],
+      frequencyValueSchema: { anyOf: [] }, frequencyErrors: [],
     };
     if (name === "status") return owner.get("/platform/triggers");
     if (name === "list") return platformTaskListSchema.parse(await owner.get("/platform/triggers")).tasks.map(row);

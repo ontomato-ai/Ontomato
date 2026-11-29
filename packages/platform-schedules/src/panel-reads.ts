@@ -465,7 +465,8 @@ export async function presentTriggerForm(
     values: { ...form?.values, task: settings },
     errors: form ? [...errors, ...applicationFormErrors(form)] : errors,
     ...(task && { revision: task.revision }),
-    save: task ? scheduledTaskSaveDescription(task.id) : scheduledTaskCreateDescription(settings.enabled!),
+    save: task ? scheduledTaskSaveDescription(task.id, frequencyValueSchema)
+      : scheduledTaskCreateDescription(settings.enabled!, frequencyValueSchema),
   };
 }
 

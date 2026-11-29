@@ -61,7 +61,7 @@ const targetKindLabels = [
   { key: "application", label: "Application" }, { key: "action", label: "Action" }, { key: "workflow", label: "Workflow" },
 ];
 
-const formFacts = { targetKindLabels, frequencyValueSchema: {}, frequencyErrors: [] };
+const formFacts = { targetKindLabels, frequencyValueSchema: { anyOf: [] }, frequencyErrors: [] };
 
 it("presents the registered trigger catalogue from the task owner and admitted application label facts", async () => {
   const fetch = vi.fn();
@@ -229,12 +229,20 @@ it("passes an explicit frequency to Java and retains its draft-field refusal and
   const plan = await prepareRegisteredTriggerRead({ kind: "platform", typeId: TRIGGER, method: "createForm" },
     { values: { task: { frequency } }, changedField: "/task/frequency" }, viewer);
   expect(plan.facts[0].call?.parameters).toEqual({ frequency });
-  const frequencyValueSchema = { anyOf: [{ properties: { kind: { const: "interval" }, every: { maximum: 1000 } } }] };
+  const frequencyValueSchema = { anyOf: [{ properties: { kind: { const: "interval" }, every: { maximum: 37 } } }] };
   const form = panelReadResultSchemas.panelFormDescription.parse(await plan.present(owner, [
     { status: "ready", payload: { timeZone: "UTC", ...formFacts, frequencyValueSchema, frequencyErrors: ["every"] } },
     ...triggerFormFacts(),
   ]));
   expect(form.fields.find(field => field.path === "/task/frequency")?.valueSchema).toEqual(frequencyValueSchema);
+  expect(form.save.bodySchema).toMatchObject({ anyOf: [
+    { properties: { frequency: { anyOf: [
+      { properties: { every: { type: "integer", maximum: 37 } } },
+      expect.any(Object), expect.any(Object), expect.any(Object), expect.any(Object),
+    ] } } },
+    { properties: { frequency: { $ref: "#/anyOf/0/properties/frequency" } } },
+    { properties: { frequency: { $ref: "#/anyOf/0/properties/frequency" } } },
+  ] });
   expect(form.errors).toContainEqual({ field: "/task/frequency/every", code: "invalid_format",
     message: "The draft has an invalid value for /task/frequency/every. Use the fields and values shown in the task form." });
 });

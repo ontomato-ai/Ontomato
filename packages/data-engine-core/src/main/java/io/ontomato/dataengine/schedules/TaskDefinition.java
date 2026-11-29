@@ -36,11 +36,11 @@ public record TaskDefinition(
   }
 
   private static FrequencyBound bound(JsonNode number, String field, int max) {
-    if (!number.isIntegralNumber()) return null;
-    var value = number.bigIntegerValue();
-    if (value.compareTo(java.math.BigInteger.valueOf(max)) > 0)
+    if (!number.canConvertToExactIntegral()) return null;
+    var value = number.decimalValue();
+    if (value.compareTo(java.math.BigDecimal.valueOf(max)) > 0)
       return new FrequencyBound(field, true, max);
-    if (value.compareTo(java.math.BigInteger.valueOf(FREQUENCY_MIN)) < 0)
+    if (value.compareTo(java.math.BigDecimal.valueOf(FREQUENCY_MIN)) < 0)
       return new FrequencyBound(field, false, FREQUENCY_MIN);
     return null;
   }
@@ -175,10 +175,10 @@ public record TaskDefinition(
 
   private int number(String field, int max) {
     var n = frequency.path(field);
-    if (!n.isIntegralNumber()) throw bad("Invalid " + field);
     var problem = bound(n, field, max);
     if (problem != null)
       throw new ScheduleException(400, "INVALID_REQUEST", "Invalid " + field, Map.of("fields", problem));
+    if (!n.isIntegralNumber()) throw bad("Invalid " + field);
     return n.intValue();
   }
 
