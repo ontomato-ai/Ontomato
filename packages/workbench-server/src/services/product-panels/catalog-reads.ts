@@ -58,7 +58,7 @@ import { readAuthorComponentCatalogue, readAuthorComponentCatalogueInRange } fro
 import { loadCurrentProduct, readCurrentContentInRange, readCurrentPanel, readCurrentProjection } from "./current";
 import { panelUsersInRange, panelsUsingPanelInRange, panelsUsingProjectionInRange } from "./used-by";
 import type { JavaPanelRead, JavaPanelReadResult, PanelReadRanges, PanelReadVisibility, PreparedOwnerReadFacts } from "./java-panel-reads";
-import { localReadRegistration, ownerFactsRegistration, ownerReadRegistration, type RegisteredDataReadRegistration, type RegisteredLocalDataRead } from "./registered-data-read";
+import { localReadRegistration, ownerFactsRegistration, ownerReadRegistration, type RegisteredDataReadRegistration, type RegisteredLocalDataRead, type RegisteredOwnerReadPlan } from "./registered-data-read";
 import type { PanelReadSelection } from "./registered-data-read";
 import {
   addProjectionGraphReferences, assetGraphNode, createAssetGraph, objectTypeGraphNode, panelGraphMembers, resolveObjectTypeLabel,
@@ -1378,7 +1378,7 @@ async function prepareProductPanelRecord(
 }
 
 export async function prepareProductCatalogueRead(
-  owner: ProductOwner, viewer: AssistantCredentials, selection: PanelReadSelection, params: Record<string, unknown>,
+  owner: ProductOwner, viewer: AssistantCredentials, selection: PanelReadSelection,
 ): Promise<{
   call: JavaPanelRead["call"];
   visibility?: readonly PanelReadVisibility[];
@@ -1387,54 +1387,6 @@ export async function prepareProductCatalogueRead(
   const { typeId, method } = selection;
   if (typeId !== PRODUCT_PANEL && typeId !== PRODUCT_PROJECTION) return;
   const kind = typeId === PRODUCT_PANEL ? "panel" : "projection";
-  if (typeId === PRODUCT_PROJECTION && method === "createForm") {
-    const values = params.values as PanelFormValues | undefined;
-    return {
-      call: { type: typeId, name: method, parameters: {} },
-      ...(values?.componentId !== METRIC_CHART_COMPONENT && {
-        visibility: [{ kind: "COMPONENT", verbs: ["USE"] }] satisfies PanelReadVisibility[],
-      }),
-      present(payload: unknown, ranges?: PanelReadRanges) {
-        z.literal(true).parse(payload);
-        return createProductProjectionReadAdapter(owner, viewer, {
-          ...projectionCatalogueContent(owner, viewer),
-          components: () => readAuthorComponentCatalogueInRange(owner.domainId, ranges!.COMPONENT.USE),
-        }).presentCreateForm({ values });
-      },
-    };
-  }
-  if (typeId === PRODUCT_PROJECTION && method === "record") {
-    const row = await loadCurrentProduct(owner.domainId, "projection", selection.primaryKey!);
-    const fixed = row.domainId === null;
-    const visibility: PanelReadVisibility[] = [
-      { kind: "PANEL", verbs: ["USE"] },
-      { kind: "COMPONENT", verbs: ["USE"] },
-      ...(fixed ? [{ kind: "PROJECTION" as const, verbs: ["USE" as const] }] : []),
-    ];
-    const { target, ownerFacts } = currentDefinition("projection", row, owner.domainId);
-    return {
-      call: fixed ? undefined : { type: PRODUCT_PROJECTION, name: "record", parameters: { target, ownerFacts, details: true } },
-      visibility,
-      async present(payload: unknown, ranges?: PanelReadRanges) {
-        if (fixed && !ranges!.PROJECTION.USE.fixed) {
-          throw new HttpError(403, "This platform definition cannot be used.", "OBJECT_FORBIDDEN");
-        }
-        const facts: z.infer<typeof productRecordFactsSchema> = fixed ? { editable: false } : productRecordFactsSchema.parse(payload);
-        const projection = projectionDefinition(row, facts.editable);
-        const [components, usage] = await Promise.all([
-          readAuthorComponentCatalogueInRange(owner.domainId, ranges!.COMPONENT.USE),
-          panelsUsingProjectionInRange(owner.domainId, row.id, ranges!.PANEL.USE),
-        ]);
-        return toProductProjectionPanelRecord(projection, viewer.locale, {
-          ownerLabel: facts.ownerLabel ?? projection.ownerId ?? undefined,
-          componentLabel: components.get(projection.componentId)?.label,
-          domainShared: facts.shared,
-          usedByCount: usage.panels.length + usage.hiddenCount,
-          hiddenUsedByCount: usage.hiddenCount,
-        });
-      },
-    };
-  }
   if (method === "grants" || method === "grantRows") {
     const { target, ownerFacts } = await catalogueObject(owner, kind, selection.primaryKey!);
     return {
@@ -1458,16 +1410,13 @@ function requireReadyCatalogueFact(result: JavaPanelReadResult) {
 export async function prepareProductCatalogueQuery(
   owner: ProductOwner, viewer: AssistantCredentials, selection: PanelReadSelection, params: Record<string, unknown>,
 ): Promise<PreparedOwnerReadFacts | undefined> {
-  if (selection.method !== "query" || (selection.typeId !== PRODUCT_PANEL && selection.typeId !== PRODUCT_PROJECTION)) return;
-  const panel = selection.typeId === PRODUCT_PANEL;
-  const kind = panel ? "panel" : "projection";
-  const input = panel ? panelCatalogueInput(params) : projectionCatalogueInput(params);
-  const includeAuthorSearch = panel && input.q.length > 0;
-  const ids = await catalogueAuthorCandidates(owner, kind, input, includeAuthorSearch);
+  if (selection.method !== "query" || selection.typeId !== PRODUCT_PANEL) return;
+  const input = panelCatalogueInput(params);
+  const includeAuthorSearch = input.q.length > 0;
+  const ids = await catalogueAuthorCandidates(owner, "panel", input, includeAuthorSearch);
   return {
     facts: [{
-      visibleKinds: panel ? [{ kind: "PANEL", verbs: ["USE", "EDIT"] }]
-        : [{ kind: "PROJECTION", verbs: ["USE", "EDIT"] }, { kind: "COMPONENT", verbs: ["USE"] }],
+      visibleKinds: [{ kind: "PANEL", verbs: ["USE", "EDIT"] }],
       ...(ids.length && { call: memberDirectoryCall({ kind: "member", ids }) }),
     }, ...(includeAuthorSearch ? [{ call: memberDirectoryCall({ kind: "member", keyword: input.q, limit: 100 }) }] : [])],
     async present(subject, [directoryFact, searchFact]) {
@@ -1476,14 +1425,11 @@ export async function prepareProductCatalogueQuery(
       const matchingAuthors = includeAuthorSearch
         ? principalDirectoryResponseSchema.parse(requireReadyCatalogueFact(searchFact).payload).options.map(({ id }) => id)
         : undefined;
-      const { USE, EDIT } = directory.visibility![panel ? "PANEL" : "PROJECTION"];
-      const listed = await listCurrentProductsInRanges(subject, kind, input, { USE, EDIT }, matchingAuthors);
+      const { USE, EDIT } = directory.visibility!.PANEL;
+      const listed = await listCurrentProductsInRanges(subject, "panel", input, { USE, EDIT }, matchingAuthors);
       const byId = new Map(names.map(({ id, name }) => [id, name]));
       const pageNames = new Map(listed.items.flatMap(({ ownerId }) => ownerId === null ? [] : [[ownerId, byId.get(ownerId) ?? ownerId] as const]));
-      if (panel) return createProductPanelReadAdapter(subject, viewer).presentQuery(listed, pageNames);
-      const components = await readAuthorComponentCatalogueInRange(subject.domainId, directory.visibility!.COMPONENT.USE);
-      const componentLabels = new Map([...components].map(([id, entry]) => [id, entry.label]));
-      return createProductProjectionReadAdapter(subject, viewer).presentQuery(listed, pageNames, componentLabels);
+      return createProductPanelReadAdapter(subject, viewer).presentQuery(listed, pageNames);
     },
   };
 }
@@ -1493,6 +1439,80 @@ const registeredPanelEdit = [{ kind: "PANEL", verbs: ["USE", "EDIT"] }] as const
 const registeredProjectionUse = [{ kind: "PROJECTION", verbs: ["USE"] }] as const;
 const registeredProjectionEdit = [{ kind: "PROJECTION", verbs: ["USE", "EDIT"] }] as const;
 const registeredComponentUse = [{ kind: "COMPONENT", verbs: ["USE"] }] as const;
+
+function prepareProductProjectionCreateFormRead(
+  owner: ProductOwner, viewer: AssistantCredentials, params: Record<string, unknown>,
+): RegisteredOwnerReadPlan {
+  const values = params.values as PanelFormValues | undefined;
+  return {
+    call: { type: PRODUCT_PROJECTION, name: "createForm", parameters: {} },
+    ...(values?.componentId !== METRIC_CHART_COMPONENT && { visibility: registeredComponentUse }),
+    present(payload: unknown, ranges?: PanelReadRanges) {
+      z.literal(true).parse(payload);
+      return createProductProjectionReadAdapter(owner, viewer, {
+        ...projectionCatalogueContent(owner, viewer),
+        components: () => readAuthorComponentCatalogueInRange(owner.domainId, ranges!.COMPONENT.USE),
+      }).presentCreateForm({ values });
+    },
+  };
+}
+
+async function prepareProductProjectionRecordRead(
+  owner: ProductOwner, viewer: AssistantCredentials, primaryKey: string,
+): Promise<RegisteredOwnerReadPlan> {
+  const row = await loadCurrentProduct(owner.domainId, "projection", primaryKey);
+  const fixed = row.domainId === null;
+  const { target, ownerFacts } = currentDefinition("projection", row, owner.domainId);
+  return {
+    call: fixed ? undefined : { type: PRODUCT_PROJECTION, name: "record", parameters: { target, ownerFacts, details: true } },
+    visibility: [
+      ...registeredPanelUse,
+      ...registeredComponentUse,
+      ...(fixed ? registeredProjectionUse : []),
+    ],
+    async present(payload: unknown, ranges?: PanelReadRanges) {
+      if (fixed && !ranges![target.kind].USE.fixed)
+        throw new HttpError(403, "This platform definition cannot be used.", "OBJECT_FORBIDDEN");
+      const facts: z.infer<typeof productRecordFactsSchema> = fixed ? { editable: false } : productRecordFactsSchema.parse(payload);
+      const projection = projectionDefinition(row, facts.editable);
+      const [components, usage] = await Promise.all([
+        readAuthorComponentCatalogueInRange(owner.domainId, ranges!.COMPONENT.USE),
+        panelsUsingProjectionInRange(owner.domainId, row.id, ranges!.PANEL.USE),
+      ]);
+      return toProductProjectionPanelRecord(projection, viewer.locale, {
+        ownerLabel: facts.ownerLabel ?? projection.ownerId ?? undefined,
+        componentLabel: components.get(projection.componentId)?.label,
+        domainShared: facts.shared,
+        usedByCount: usage.panels.length + usage.hiddenCount,
+        hiddenUsedByCount: usage.hiddenCount,
+      });
+    },
+  };
+}
+
+async function prepareProductProjectionCatalogueQuery(
+  owner: ProductOwner, viewer: AssistantCredentials, params: Record<string, unknown>,
+): Promise<PreparedOwnerReadFacts> {
+  const input = projectionCatalogueInput(params);
+  const ids = await catalogueAuthorCandidates(owner, "projection", input, false);
+  return {
+    facts: [{
+      visibleKinds: [...registeredProjectionEdit, ...registeredComponentUse],
+      ...(ids.length && { call: memberDirectoryCall({ kind: "member", ids }) }),
+    }],
+    async present(subject, [directoryFact]) {
+      const directory = requireReadyCatalogueFact(directoryFact);
+      const names = ids.length ? principalDirectoryResponseSchema.parse(directory.payload).options : [];
+      const { USE, EDIT } = directory.visibility!.PROJECTION;
+      const listed = await listCurrentProductsInRanges(subject, "projection", input, { USE, EDIT }, undefined);
+      const byId = new Map(names.map(({ id, name }) => [id, name]));
+      const pageNames = new Map(listed.items.flatMap(({ ownerId }) => ownerId === null ? [] : [[ownerId, byId.get(ownerId) ?? ownerId] as const]));
+      const components = await readAuthorComponentCatalogueInRange(subject.domainId, directory.visibility!.COMPONENT.USE);
+      const componentLabels = new Map([...components].map(([id, entry]) => [id, entry.label]));
+      return createProductProjectionReadAdapter(subject, viewer).presentQuery(listed, pageNames, componentLabels);
+    },
+  };
+}
 
 function panelCatalogueRegisteredRead(
   visibility: readonly PanelReadVisibility[],
@@ -1534,21 +1554,22 @@ export const productCatalogueDataReadRegistrations: RegisteredDataReadRegistrati
       return createProductPanelReadAdapter(owner, credentials).presentCreateForm({ values: params.values as PanelFormValues | undefined });
     },
   }, () => ({ type: PRODUCT_PANEL, name: "createForm", parameters: {} })),
-  ownerReadRegistration(PRODUCT_PROJECTION, "createForm", ({ owner, credentials, selection, params }) =>
-    prepareProductCatalogueRead(owner, credentials, selection, params)),
+  ownerReadRegistration(PRODUCT_PROJECTION, "createForm", ({ owner, credentials, params }) =>
+    prepareProductProjectionCreateFormRead(owner, credentials, params)),
   ownerReadRegistration(PRODUCT_PANEL, "record", ({ owner, credentials, selection }) =>
     prepareProductPanelRecord(owner, credentials, selection.primaryKey!)),
-  ownerReadRegistration(PRODUCT_PROJECTION, "record", ({ owner, credentials, selection, params }) =>
-    prepareProductCatalogueRead(owner, credentials, selection, params)),
+  ownerReadRegistration(PRODUCT_PROJECTION, "record", ({ owner, credentials, selection }) =>
+    prepareProductProjectionRecordRead(owner, credentials, selection.primaryKey!)),
   ...(["grants", "grantRows"] as const).flatMap(method => [
-    ownerReadRegistration(PRODUCT_PANEL, method, ({ owner, credentials, selection, params }) =>
-      prepareProductCatalogueRead(owner, credentials, selection, params)),
-    ownerReadRegistration(PRODUCT_PROJECTION, method, ({ owner, credentials, selection, params }) =>
-      prepareProductCatalogueRead(owner, credentials, selection, params)),
+    ownerReadRegistration(PRODUCT_PANEL, method, ({ owner, credentials, selection }) =>
+      prepareProductCatalogueRead(owner, credentials, selection)),
+    ownerReadRegistration(PRODUCT_PROJECTION, method, ({ owner, credentials, selection }) =>
+      prepareProductCatalogueRead(owner, credentials, selection)),
   ]),
-  ...([PRODUCT_PANEL, PRODUCT_PROJECTION] as const).map(typeId =>
-    ownerFactsRegistration(typeId, "query", ({ owner, credentials, selection, params }) =>
-      prepareProductCatalogueQuery(owner, credentials, selection, params))),
+  ownerFactsRegistration(PRODUCT_PANEL, "query", ({ owner, credentials, selection, params }) =>
+    prepareProductCatalogueQuery(owner, credentials, selection, params)),
+  ownerFactsRegistration(PRODUCT_PROJECTION, "query", ({ owner, credentials, params }) =>
+    prepareProductProjectionCatalogueQuery(owner, credentials, params)),
   localReadRegistration(PRODUCT_PANEL, "options", {
     visibility: registeredPanelUse,
     read: (owner, ranges, _facts, _credentials, _key, params) => readScopedPanelPickerOptions(
