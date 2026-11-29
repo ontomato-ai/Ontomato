@@ -117,6 +117,7 @@ const emit = defineEmits<{
 }>();
 const agentId = defineModel<string | null>("agentId", { default: null });
 const sessionId = defineModel<string | null>("sessionId", { default: null });
+const draft = defineModel<string>("draft");
 const display = props.display;
 const navOpen = ref(false);
 const navId = useId();
@@ -297,7 +298,8 @@ async function selectRailAgent(id: string) {
  */
 const entry = shallowRef<ComposerEntry | null>(null);
 function showEntry(text: string | null) {
-  entry.value = { text, seq: (entry.value?.seq ?? 0) + 1 };
+  if (text !== null) draft.value = text;
+  entry.value = { text: null, seq: (entry.value?.seq ?? 0) + 1 };
 }
 /** An entry that arrived while the page's agents were being read; it waits for them, the latest one counting. */
 let waitingEntry: PageComposerRequest | null = null;
@@ -348,15 +350,11 @@ onBeforeUnmount(() => withdrawEntry?.());
 function sendFromPage(text: string) {
   emit("send", text);
 }
-/** Holds a message for the floating composer, without submitting it. */
-function fill(text: string) {
-  showEntry(text);
-}
 function showHistory() {
   historyCollapsed.value = false;
 }
 
-defineExpose({ reloadAgents: () => nav.loadAgents().catch(report), fill, showHistory });
+defineExpose({ reloadAgents: () => nav.loadAgents().catch(report), showHistory });
 
 onMounted(() => {
   // An address that names both a conversation and a paired page reopens them side by side.
@@ -478,6 +476,8 @@ onMounted(() => {
 
     <ShellPagePane
       v-else-if="display.page.value && pairedPage"
+      :draft-scope="`${agentId ?? ''}:${sessionId ?? ''}`"
+      v-model:draft="draft"
       :feature="currentFeature"
       :view="display.view.value"
       :busy="conversationBusy ?? false"

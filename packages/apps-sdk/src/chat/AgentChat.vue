@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, shallowRef, watch } from "vue";
+import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   AgentChat as ShellAgentChat,
@@ -25,7 +25,7 @@ import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values"
 import { panelRecordListSchema } from "@ontomato/contracts/panel-read-values";
 import { useShellLabels } from "@ontomato/workbench-ui/composables/useShellLabels";
 import { panelContextKey } from "../panel/context";
-import { panelMemberKey, useMemberData, useMemberOutput } from "../panel/member";
+import { panelMemberKey, useMemberData, useMemberOutput, useMemberParam } from "../panel/member";
 import { memberReadError, usePanelAgentConversation } from "./usePanelAgentConversation";
 
 const props = withDefaults(
@@ -41,6 +41,8 @@ const props = withDefaults(
     /** Active artifact target selected from conversation cards; bind with `AgentArtifactPreview`. */
     artifact?: AgentArtifactTarget | null;
     sessionContext?: Record<string, RuntimeJsonValue>;
+    /** The unsent text, when the member binds it to panel state. */
+    draft?: string;
     collapsed?: boolean;
     greeting?: string;
     greetingKey?: string;
@@ -79,6 +81,7 @@ const emit = defineEmits<{
   "update:agentId": [id: string];
   /** Emitted when the reader opens an artifact card or an open artifact receives its title. */
   "update:artifact": [target: AgentArtifactTarget | null];
+  "update:draft": [value: string];
   /** Emitted when a run settles, carrying persisted run artifacts when available. */
   runComplete: [payload: AgentRunComplete];
   /** Emitted when loading the agent, reading run artifacts, or running a turn fails. */
@@ -137,6 +140,34 @@ const activeFeedback = computed(() => props.feedback ?? chatHost?.feedback);
 const hasReads = member && ["candidates", "history", "reply", "taskSnapshot", "taskProcess", "runArtifacts"]
   .every(name => Object.hasOwn(member.projection.data, name));
 const candidateData = hasReads ? useMemberData("candidates") : null;
+const draftBinding = member && (Object.hasOwn(member.projection.inputs, "draft") || Object.hasOwn(member.projection.outputs, "draft"))
+  ? useMemberParam("draft")
+  : null;
+const incomingDraft = computed(() => {
+  const value = draftBinding?.value.value;
+  return typeof value === "string" ? value : props.draft ?? "";
+});
+const draft = ref(incomingDraft.value);
+let draftRevision = 0;
+
+function setDraft(value: string, publish = true) {
+  if (value === draft.value) return;
+  draft.value = value;
+  draftRevision++;
+  if (!publish) return;
+  if (draftBinding && draftBinding.value.value !== value) void draftBinding.set(value);
+  emit("update:draft", value);
+}
+
+const composerDraft = computed({ get: () => draft.value, set: value => setDraft(value) });
+
+/** Only the still-empty draft of the same submission can be restored. */
+function takeDraft(message: string) {
+  const previous = draft.value || message;
+  setDraft("");
+  const revision = draftRevision;
+  return () => { if (revision === draftRevision) setDraft(previous); };
+}
 const candidates = computed(() => {
   const answer = candidateData?.value;
   return answer?.status === "ready" ? panelRecordListSchema.safeParse(answer.value) : null;
@@ -177,6 +208,20 @@ const currentSession = computed(() => model.value?.session ?? null);
 const entry = shallowRef<ComposerEntry | null>(null);
 const historyAgentId = computed(() => currentSession.value?.agentId ?? null);
 const requestedAgentId = computed(() => props.agentId ?? chat?.agentTargetId.value ?? null);
+const draftAgentId = computed(() => historyAgentId.value ?? requestedAgentId.value);
+watch([draftAgentId, currentSessionId, incomingDraft], ([agent, session, text], [previousAgent, previousSession, previousText]) => {
+  // The first accepted creation rebinds this same submission. A reader-opened session starts with its own draft.
+  const firstCreation = previousSession === null && session !== null && model.value?.sending;
+  const changedScope = (previousAgent !== null && agent !== previousAgent) || (session !== previousSession && !firstCreation);
+  if (changedScope) {
+    draftRevision++;
+    if (text === previousText) {
+      setDraft("");
+      return;
+    }
+  }
+  setDraft(text, false);
+});
 const activeAgent = computed(() => {
   const id = historyAgentId.value ?? requestedAgentId.value;
   const target = member?.projection.conversationEntry?.target;
@@ -274,13 +319,15 @@ function handleArtifactUpdate(target: AgentArtifactTarget | null) {
 }
 
 function prefill(text: string) {
-  entry.value = { text, seq: (entry.value?.seq ?? 0) + 1 };
+  setDraft(text);
+  entry.value = { text: null, seq: (entry.value?.seq ?? 0) + 1 };
 }
 
 async function reset() {
   if (!chat) return false;
   try {
     if (!await chat.bindSession(null, true)) return false;
+    draftRevision++;
     prefill("");
     return true;
   } catch (reason) {
@@ -291,7 +338,8 @@ async function reset() {
 
 async function send(text: string) {
   entry.value = null;
-  await chat?.deliver(text, undefined, () => prefill(text));
+  const restore = takeDraft(text);
+  if (!await chat?.deliver(text)) restore();
   return currentSessionId.value;
 }
 
@@ -406,6 +454,7 @@ defineExpose({
           :greeting="greeting"
           :description="description"
           :entry="entry"
+          v-model:draft="composerDraft"
           :feedback="activeFeedback"
           :panel-operations="chatHost?.panelOperations"
           :custom-input="customInput"

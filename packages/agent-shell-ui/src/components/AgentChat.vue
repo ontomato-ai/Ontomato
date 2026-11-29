@@ -48,6 +48,7 @@ const emit = defineEmits<{
   "update:artifact": [target: AgentArtifactTarget | null];
   expand: [];
 }>();
+const draft = defineModel<string>("draft");
 const slots = useSlots();
 
 const stream = inject(pageSessionStream, null);
@@ -157,6 +158,7 @@ provide(shellContextKey, {
       :greeting="greeting"
       :description="description"
       :entry="entry"
+      v-model:draft="draft"
       @expand="emit('expand')"
       @send="actions.send"
       @stop="actions.cancel"

@@ -27,10 +27,12 @@ const props = defineProps<{
   busy: boolean;
   /** A panel's conversation entry for the composer here; see ShellComposer. */
   entry?: ComposerEntry | null;
+  draftScope?: string;
   sending: boolean;
   disabled: boolean;
 }>();
 const emit = defineEmits<{ send: [text: string]; stop: []; expand: []; collapse: []; close: []; menu: [] }>();
+const draft = defineModel<string>("draft");
 const shell = inject(shellContextKey)!;
 const labels = computed(() => shell.labels.value);
 const layoutLabel = computed(() => props.view === "full" ? labels.value.collapse : labels.value.expand);
@@ -91,7 +93,7 @@ const paneStyle = computed(() => ({
     <div class="pane-body"><slot /></div>
     <div v-if="paired && view === 'full'" ref="dock" class="pane-dock">
       <ShellQuestions />
-      <ShellComposer floating :busy="busy" :sending="sending" :disabled="disabled" :labels="labels" :entry="entry" @send="emit('send', $event)" @stop="emit('stop')">
+      <ShellComposer :key="draftScope" v-model:draft="draft" floating :busy="busy" :sending="sending" :disabled="disabled" :labels="labels" :entry="entry" @send="emit('send', $event)" @stop="emit('stop')">
         <template v-if="slots['composer-context']" #context><slot name="composer-context" /></template>
       </ShellComposer>
     </div>

@@ -322,6 +322,18 @@ const conversationId = ref<string | null>(null);
 const conversationPanelHost = shallowRef<Pick<PanelInstanceView, "applyState" | "invoke"> | null>(null);
 const conversationPanelState = shallowRef<Readonly<Record<string, RuntimeJsonValue>>>({});
 const conversationPanelMounted = ref(false);
+let pendingPrefill: string | null = null;
+function writeConversationDraft(value: string) {
+  if (!conversationPanelMounted.value || !conversationPanelHost.value) {
+    pendingPrefill = value;
+  } else if (value !== conversationPanelState.value.draft) {
+    conversationPanelHost.value.applyState({ draft: value });
+  }
+}
+const conversationDraft = computed({
+  get: () => queryText(conversationPanelState.value.draft) ?? "",
+  set: writeConversationDraft,
+});
 const conversationReady = computed(() => conversationPanelMounted.value && conversationPanelState.value.status === "ready");
 const sendingFromPane = ref(false);
 const cancelRunId = computed(() => {
@@ -353,7 +365,9 @@ watch([agentId, conversationId, conversationPanelMounted], ([agent, session, rea
   const patch = {
     ...(old[0] !== agent || !old[2] ? { agentTarget: objectTarget(AGENT_DEFINITION, agent) } : {}),
     ...(old[1] !== session || !old[2] ? { sessionTarget: objectTarget(AGENT_SESSION, session) } : {}),
+    ...(pendingPrefill !== null ? { draft: pendingPrefill } : {}),
   };
+  pendingPrefill = null;
   conversationPanelHost.value!.applyState(patch);
 }, { flush: "sync" });
 
@@ -719,7 +733,7 @@ let placingFrom: string | null = null;
  */
 function giveBack(prompt: string | null) {
   pendingLink = null;
-  if (prompt) void nextTick(() => shell.value?.fill(prompt));
+  if (prompt) writeConversationDraft(prompt);
 }
 /**
  * The conversation knows the page beside it: the page has said which skill a message written beside it reaches (a
@@ -869,11 +883,15 @@ async function openRequestedAgent() {
   if (prompt) {
     await nextTick();
     if (stale()) return;
-    if (!await sendInConversation(prompt)) return giveBack(draft);
+    writeConversationDraft(prompt);
+    if (!await sendInConversation(prompt)) {
+      pendingLink = null;
+      return;
+    }
   } else if (prefill) {
     await nextTick();
     if (stale()) return;
-    shell.value!.fill(prefill);
+    writeConversationDraft(prefill);
   }
   if (stale()) return;
   // Placed: the address is spent, and the same one arriving again is the reader's next message.
@@ -1034,6 +1052,7 @@ function appearanceSaved(value: WorkbenchAppearance) {
     class="business-conversation-shell"
     v-model:agent-id="agentId"
     v-model:session-id="conversationId"
+    v-model:draft="conversationDraft"
     :display="display"
     :page-links="pageLinks"
     :workbench="workbench"
@@ -1056,7 +1075,7 @@ function appearanceSaved(value: WorkbenchAppearance) {
     :panel-operations="panelOperations"
     :artifact-renderers="artifactRenderers"
     @error="ElMessage.error($event)"
-    @send="(text) => sendInConversation(text).then(sent => { if (!sent) shell?.fill(text); })"
+    @send="sendInConversation"
     @new-conversation="resetPaneSubmission"
     @stop="cancelInConversation"
     @feature-action="emit('featureAction', $event)"

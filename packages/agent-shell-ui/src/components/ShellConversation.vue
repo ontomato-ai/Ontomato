@@ -38,6 +38,8 @@ const props = defineProps<{
   description?: string;
 }>();
 const emit = defineEmits<{ send: [text: string]; stop: []; retry: []; loadOlder: []; expand: [] }>();
+const draft = defineModel<string>("draft");
+const composerKey = computed(() => `${props.agent?.id ?? ""}:${props.sessionId ?? ""}`);
 const shell = inject(shellContextKey)!;
 const labels = computed(() => shell.labels.value);
 /** The reader's message as written: the page or file line it carries is the agent's, not shown in the bubble. */
@@ -234,7 +236,7 @@ async function send(text: string) {
         </slot>
         <ShellQuestions />
         <div v-if="$slots['composer-context']" class="composer-context"><slot name="composer-context" /></div>
-        <ShellComposer :busy="busy" :sending="sending" :disabled="!agent?.enabled" autofocus :labels="labels" :entry="entry" @send="send" @stop="emit('stop')" />
+        <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" autofocus :labels="labels" :entry="entry" @send="send" @stop="emit('stop')" />
         <p v-if="sendError" class="send-error" role="alert"><CircleAlert :size="14" />{{ sendError }}</p>
       </div>
     </div>
@@ -300,7 +302,7 @@ async function send(text: string) {
         <ShellQuestions />
         <div v-if="$slots['composer-context']" class="composer-context"><slot name="composer-context" /></div>
         <div @click="expandFromComposer">
-          <ShellComposer :busy="busy" :sending="sending" :disabled="!agent?.enabled" :min-lines="collapsed ? 1 : undefined" :labels="labels" :entry="entry" @send="send" @stop="emit('stop')" />
+          <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" :min-lines="collapsed ? 1 : undefined" :labels="labels" :entry="entry" @send="send" @stop="emit('stop')" />
         </div>
       </div>
     </template>
