@@ -20,6 +20,14 @@
     "value": "This user no longer belongs to this domain."
   },
   {
+    "key": "GeneralSettings.title",
+    "value": "General settings"
+  },
+  {
+    "key": "GeneralSettings.invalidValue",
+    "value": "Enter a valid setting value."
+  },
+  {
     "key": "GeneralSettings.knowledgeMaxResult",
     "value": "Knowledge Max Results"
   },
@@ -254,6 +262,18 @@
   {
     "key": "Admin.knowledge.form.invalidValues",
     "value": "Invalid business knowledge form values"
+  },
+  {
+    "key": "Admin.knowledge.panel.statusAll",
+    "value": "All"
+  },
+  {
+    "key": "Admin.knowledge.panel.submissionConversation",
+    "value": "Conversation"
+  },
+  {
+    "key": "Admin.knowledge.panel.submissionQuote",
+    "value": "User wording"
   },
   {
     "key": "Admin.knowledge.tag.general",

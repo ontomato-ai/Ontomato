@@ -50,7 +50,6 @@ import { agentTasksSnapshotSchema, type AgentTasksSnapshot } from "@ontomato/con
 import { citedDatasetPaths } from "./cited-datasets";
 import { transaction } from "../../infrastructure/postgres-transaction";
 import { HttpError } from "../../utils/errors";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import { createLogger } from "../../logging/logger";
 const db = () => getPostgresPool(),
   logger = createLogger("assistant"),

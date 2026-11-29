@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { applicationMetadataSchema } from "@ontomato/contracts/application-metadata";
 import type { ProductPanelReadSource } from "@ontomato/contracts/panel-host";
 import { AGENT_EXECUTION_HEADER } from "@ontomato/contracts/agent-runtime-business-callbacks";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
@@ -34,6 +35,9 @@ export interface JavaPanelRead {
  */
 export type JavaDirectPanelRead = Pick<JavaPanelRead, "call" | "visibleKinds"> & { source: { kind: "direct" } };
 
+/** Preview placements are admitted by Node. Their scope distinguishes batch items but is not part of the Java request. */
+export type JavaBatchRead = (JavaPanelRead | JavaDirectPanelRead) & { previewScope?: string };
+
 
 export function stableJson(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -45,7 +49,10 @@ export function stableJson(value: unknown): string {
 const viewerSchema = z.object({ userId: z.string().min(1), domainId: z.string().min(1), userName: z.string().nullish() });
 export type JavaPanelViewer = z.infer<typeof viewerSchema>;
 const registeredEntrySchema = applicationEntryResolutionSchema.pick({ applicationId: true, framePanelId: true })
-  .extend({ use: panelApplicationEntryUseSchema });
+  .extend({
+    use: panelApplicationEntryUseSchema,
+    includePlatformAgentsInChat: applicationMetadataSchema.shape.includePlatformAgentsInChat.nullish(),
+  });
 export type JavaRegisteredPanelEntry = z.infer<typeof registeredEntrySchema>;
 export type JavaPanelLocateRef = PanelUseRef & { kind?: "registered" | "frame" };
 const registeredResultSchema = z.discriminatedUnion("kind", [
@@ -113,13 +120,14 @@ export function locateViaJava(entries: readonly JavaPanelLocateRef[], credential
 }
 
 export async function readViaJava(
-  viewer: JavaPanelViewer, reads: readonly (JavaPanelRead | JavaDirectPanelRead)[], credentials: AssistantCredentials,
+  viewer: JavaPanelViewer, reads: readonly JavaBatchRead[], credentials: AssistantCredentials,
 ) {
   const { userId, domainId } = viewer;
   const uniqueReads: (JavaPanelRead | JavaDirectPanelRead)[] = [];
   const sharedReads = new Map<string, number>();
-  const indexes = reads.map(read => {
-    const key = stableJson(read);
+  // The viewer and execution credentials are fixed for this request and its local map.
+  const indexes = reads.map(({ previewScope, ...read }) => {
+    const key = stableJson([previewScope ?? null, read]);
     const previous = sharedReads.get(key);
     if (previous !== undefined) return previous;
     const index = uniqueReads.push(read) - 1;

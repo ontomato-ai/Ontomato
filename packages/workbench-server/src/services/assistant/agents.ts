@@ -1,10 +1,11 @@
 import { assistantAgentListSchema } from "@ontomato/contracts/assistant-chat";
-import type { AssistantAgentsQuery } from "@ontomato/contracts/page-context";
+import type { AssistantAgentsQuery, PageEntrance } from "@ontomato/contracts/page-context";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { isAppBuilderKind } from "../app-builder/definition";
 import { isOpsDiagnosisKind } from "../ops-diagnosis/definition";
-import { definitionVisibleInRange, type DefinitionVisibilityRange } from "../product-panels/access";
-import { allowedAgents } from "./authorization";
+import type { DefinitionVisibilityRange } from "../product-panels/access";
+import type { RegisteredDataReadContext } from "../product-panels/registered-data-read";
+import { agentInVisibilityRange, allowedAgents } from "./authorization";
 import { assistantStore, type AgentRow, type AssistantOwner } from "./store";
 import { isPresetAgentKind } from "./preset-definitions";
 import { assistantDescription, assistantName } from "./labels";
@@ -15,28 +16,38 @@ import { HttpError } from "../../utils/errors";
 
 const AGENTS_APPLICATION = "agents";
 
+type EntryApplication = RegisteredDataReadContext["entryApplication"];
+type CandidateContext = {
+  entryApplication?: EntryApplication;
+  legacyApplicationId?: string;
+  page?: PageEntrance;
+};
+
 export function listAssistantAgents(owner: AssistantOwner, credentials: AssistantCredentials, query: AssistantAgentsQuery = {}) {
-  return readAssistantAgents(owner, credentials, query, agents => allowedAgents(agents, "USE", credentials));
+  // The existing chat host sends only an application ID until it binds the registered candidate read.
+  const context = "pageKey" in query ? { page: query }
+    : "applicationId" in query ? { legacyApplicationId: query.applicationId } : {};
+  return readAssistantAgents(owner, credentials, context, agents => allowedAgents(agents, "USE", credentials));
 }
 
-export function listAssistantAgentsInRange(owner: AssistantOwner, credentials: AssistantCredentials, range: DefinitionVisibilityRange) {
-  return readAssistantAgents(owner, credentials, { applicationId: AGENTS_APPLICATION }, agents =>
-    agents.filter(agent => definitionVisibleInRange({
-      id: agent.id, domainId: agent.domain_id, ownerId: agent.owner_id,
-    }, range, owner.domainId)),
+export function listAssistantAgentsInRange(
+  owner: AssistantOwner, credentials: AssistantCredentials, range: DefinitionVisibilityRange, entryApplication?: EntryApplication,
+) {
+  return readAssistantAgents(owner, credentials, { entryApplication }, agents =>
+    agents.filter(agent => agent.enabled && agentInVisibilityRange(agent, range, owner.domainId)),
   );
 }
 
 async function readAssistantAgents(
-  owner: AssistantOwner, credentials: AssistantCredentials, query: AssistantAgentsQuery,
+  owner: AssistantOwner, credentials: AssistantCredentials, { entryApplication, legacyApplicationId, page }: CandidateContext,
   admit: (agents: AgentRow[]) => AgentRow[] | Promise<AgentRow[]>,
 ) {
   const admitted = await admit(await assistantStore.channelAgents(owner.domainId));
-  // A page composer always belongs to the agents platform; an application host names its own application explicitly.
-  // An application's conversation components offer the agents of two owners: the application itself and the agents
-  // platform; agents of other applications and system-level agents never become conversation candidates here.
-  const applicationId = "pageKey" in query ? AGENTS_APPLICATION : "applicationId" in query ? query.applicationId : AGENTS_APPLICATION;
-  const definitions = admitted.filter(agent => agent.application_id === applicationId || agent.application_id === AGENTS_APPLICATION);
+  // Page composers and reads without an application use the agents platform.
+  const applicationId = entryApplication?.applicationId ?? legacyApplicationId ?? AGENTS_APPLICATION;
+  const includePlatformAgents = entryApplication?.includePlatformAgentsInChat !== false;
+  const definitions = admitted.filter(agent => agent.application_id === applicationId ||
+    (includePlatformAgents && agent.application_id === AGENTS_APPLICATION));
   const builder = definitions.find(agent => isAppBuilderKind(agent.kind));
   const summary = (agent: AgentRow) => ({
     id: agent.id, name: assistantName(agent, credentials.locale), description: assistantDescription(agent, credentials.locale),
@@ -44,14 +55,14 @@ async function readAssistantAgents(
     ...(isPresetAgentKind(agent.kind) || isOpsDiagnosisKind(agent.kind) || isAppBuilderKind(agent.kind) ? { kind: agent.kind } : {}),
     ...(isAppBuilderKind(agent.kind) && { workspaceBound: true }),
   });
-  if (!("pageKey" in query)) return assistantAgentListSchema.parse({
+  if (!page) return assistantAgentListSchema.parse({
     agents: definitions.map(summary),
     ...(builder?.enabled && { presetAgentIds: { "app-builder": builder.id } }),
   });
 
   // The entry lookup itself is the admission check. Its defaultAgent registration selects the default candidate;
   // an entry without a registration naturally falls back to regular.
-  const entry = await requirePanelEntry(credentials, { applicationId: query.applicationId, useId: query.entryKey }, owner);
+  const entry = await requirePanelEntry(credentials, { applicationId: page.applicationId, useId: page.entryKey }, owner);
   const candidates = definitions.filter(agent => agent.enabled && effectiveAssistantSkills(agent).some(isPageOperatorSkill));
   const registration = "defaultAgent" in entry.use ? entry.use.defaultAgent : undefined;
   const defaultAgent = registration ?? { kind: "preset" as const, agentKind: "regular" };

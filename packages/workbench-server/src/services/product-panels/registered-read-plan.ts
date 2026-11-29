@@ -1,9 +1,11 @@
-import { platformReadResultShapes } from "@ontomato/contracts/platform-object-types";
+import { customerOntologyReads, platformObjectTypes, platformReadResultShapes } from "@ontomato/contracts/platform-object-types";
 import type { ProductPanelReadRequest, ProductPanelReadResponse, ProductPanelReadSource } from "@ontomato/contracts/panel-host";
 import type { PanelRecord, PanelRecordQuery } from "@ontomato/contracts/panel-projection";
+import type { PlatformReadDeclaration } from "@ontomato/contracts/platform-read-declarations";
 import { ZodError } from "zod";
 import type { AssistantCredentials } from "../../utils/assistant-credentials";
 import { HttpError } from "../../utils/errors";
+import { requireFormFieldNames } from "../../utils/form-field-names";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { createLogger } from "../../logging/logger";
 import { personalEntry, withPanelReadRegistration } from "./application-use";
@@ -11,13 +13,13 @@ import {
   effectiveInputs, panelMemberReadRefusal, panelReadUseCollector, prepareProjectionDataRead, projectionDataReadOutcome, resolveReadMember,
   rowFallbackClassName,
 } from "./data-reads";
-import { locateViaJava, readViaJava, type JavaDirectPanelRead, type JavaPanelLocateRef, type JavaPanelRead } from "./java-panel-reads";
+import { locateViaJava, readViaJava, stableJson, type JavaBatchRead, type JavaPanelLocateRef } from "./java-panel-reads";
 import { PanelReadBatchCache } from "./member-path";
 import { planRowOperations } from "./operation-availability";
 import { boundProjectionOperations } from "./operation-bindings";
 import {
   defaultRegisteredJavaCall, javaReadItem, readyPayload, RegisteredDataReadFailure, registeredDataReadKey,
-  type PanelReadSelection, type RegisteredDataReadContext, type RegisteredDataReadPlan,
+  type PanelReadSelection, type RegisteredDataReadContext, type RegisteredDataReadPlan, type RegisteredDataReadRegistration,
 } from "./registered-data-read";
 import { registeredDataReads } from "./registered-data-reads";
 import { prepareRegisteredOperationRead } from "./registered-operation-reads";
@@ -26,7 +28,7 @@ type RegisteredSource = Extract<ProductPanelReadSource, { kind: "registered" | "
 const logger = createLogger("registered-read-plan");
 export type RegisteredDataRead = ProductPanelReadRequest & { source: RegisteredSource };
 type RegisteredReadLocation = { protocol: string; headers: Record<string, unknown> };
-type PanelReadPath = JavaPanelRead | JavaDirectPanelRead;
+type PanelReadPath = JavaBatchRead;
 
 function entryKey({ applicationId, useId, kind }: JavaPanelLocateRef) {
   return JSON.stringify([applicationId, useId, kind ?? "registered"]);
@@ -61,7 +63,15 @@ function preparationFailure(error: unknown, directResolution = false): ProductPa
   return refusal(error);
 }
 
-function defaultDataReadPlan(context: RegisteredDataReadContext): RegisteredDataReadPlan {
+function planOwnerDataRead(
+  context: RegisteredDataReadContext, declaration: PlatformReadDeclaration | undefined,
+  registration: RegisteredDataReadRegistration | undefined,
+): RegisteredDataReadPlan | Promise<RegisteredDataReadPlan> {
+  if (declaration?.parameterMode === "fixed" && declaration.params.values === "panelFormValues"
+    && declaration.result === "panelFormDescription") {
+    requireFormFieldNames(context.params.values, "values");
+  }
+  if (registration) return registration.plan(context);
   return {
     reads: [{ call: defaultRegisteredJavaCall(context) }],
     present: results => readyPayload(results[0]).payload,
@@ -93,20 +103,29 @@ export async function prepareRegisteredDataReads(
     const { source } = request;
     const direct = source.kind === "candidate" || source.kind === "app-candidate";
     let panelRegistration: ReturnType<typeof withPanelReadRegistration>["registration"] | undefined;
+    let entryApplication: RegisteredDataReadContext["entryApplication"];
     if (!direct) {
       let locatedEntry: ReturnType<typeof lookup>;
       try { locatedEntry = lookup(source); }
       catch (error) { return { ok: false as const, result: refusal(error) }; }
       panelRegistration = withPanelReadRegistration(locatedEntry.entry).registration;
+      const { applicationId, includePlatformAgentsInChat } = locatedEntry.entry;
+      entryApplication = { applicationId, includePlatformAgentsInChat };
     }
     const { uses, collect: collectUse } = panelReadUseCollector(viewer.domainId, true);
+    let previewScope: string | undefined;
     const path = (): PanelReadPath => {
-      if (source.kind === "candidate" || source.kind === "app-candidate") return { source: { kind: "direct" } };
+      if (source.kind === "candidate" || source.kind === "app-candidate") return { source: { kind: "direct" }, previewScope };
       return { source, registration: panelRegistration!, uses: [...uses.values()] };
     };
     let resolved: Awaited<ReturnType<typeof resolveReadMember>>;
     try {
       resolved = await resolveReadMember(viewer, credentials, request, cache, collectUse);
+      if (direct) {
+        // The project/workspace resolver has admitted this source and resolved the actual placement.
+        const panelId = "id" in resolved.panel ? resolved.panel.id : null;
+        previewScope = stableJson([source, panelId, resolved.projection.id]);
+      }
     } catch (error) {
       return { ok: false as const, result: preparationFailure(error, direct), ...(direct ? {} : { read: path() }) };
     }
@@ -134,12 +153,16 @@ export async function prepareRegisteredDataReads(
         ? await planRowOperations(boundProjectionOperations(placement.projection), inputs,
           { owner: viewer, credentials, locale: credentials.locale }, registration?.carries ?? [])
         : undefined;
+      const admittedPath = path();
+      const application = "entryApplication" in resolved ? resolved.entryApplication : entryApplication;
       const readContext: RegisteredDataReadContext = {
         owner: viewer, credentials, selection, params, inputs, rowOperations: rows?.carried ?? [],
-        projection: placement.projection, cache, ...(location && { location }),
+        entryApplication: application,
+        projection: placement.projection, ...(location && { location }),
+        // This cache belongs to one viewer and execution identity; scope the owner's key to its admitted placement.
+        cache: { read: (key, load) => cache.read(stableJson([application ?? null, admittedPath, key]), load) },
       };
-      const dataPlan = registration ? await registration.plan(readContext) : defaultDataReadPlan(readContext);
-      const admittedPath = path();
+      const dataPlan = await planOwnerDataRead(readContext, declaration, registration);
       const readItems = [...dataPlan.reads, ...rows?.reads ?? []].map(item => ({ ...admittedPath, ...javaReadItem(item) }));
       return {
         ok: true as const, kind: "data" as const, reads: readItems, dataPlan, prepared: { ...prepared, resultShape }, readContext,
@@ -266,8 +289,10 @@ export async function readPanelOwnerData(
   const context: RegisteredDataReadContext = {
     owner, credentials, selection, params, inputs: {}, rowOperations: [], projection, cache,
   };
-  const registration = registrationFor(selection);
-  const plan = registration ? await registration.plan(context) : defaultDataReadPlan(context);
+  const declaration = selection.kind === "platform"
+    ? platformObjectTypes[selection.typeId]?.reads?.[selection.method]
+    : customerOntologyReads[selection.method];
+  const plan = await planOwnerDataRead(context, declaration, registrationFor(selection));
   const admittedPath = path ?? { source: { kind: "direct" as const } };
   const reads = plan.reads.map(item => ({ ...admittedPath, ...javaReadItem(item) }));
   const batch = await readViaJava(owner, reads, credentials);

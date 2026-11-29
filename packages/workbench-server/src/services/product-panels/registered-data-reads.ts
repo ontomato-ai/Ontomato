@@ -1,12 +1,10 @@
 import { actionDataReadRegistrations } from "../action/panel-reads";
 import { dataAdapterDataReadRegistrations } from "../admin/data-adapters-panel";
 import { feedbackDataReadRegistrations } from "../admin/feedback-panel-reads";
-import { generalSettingsDataReadRegistrations } from "../admin/general-settings-panel";
 import { modelSettingsDataReadRegistrations } from "../admin/model-settings-panel";
 import { applicationBuilderPanelDataReadRegistrations } from "../app-builder/application-panel-reads";
 import { applicationBuilderSourceDataReadRegistrations } from "../app-builder/registered-source-reads";
 import { assistantDataReadRegistrations } from "../assistant/panel-reads";
-import { businessKnowledgeDataReadRegistrations } from "../business-knowledge/panel-reads";
 import { dashboardMetricDataReadRegistrations } from "../dashboard/panel-chart-read-plan";
 import { dashboardLocalDataReadRegistrations } from "../dashboard/panel-reads";
 import { governanceDataReadRegistrations } from "../governance/registered-data-reads";
@@ -55,9 +53,7 @@ export const registeredDataReads: readonly RegisteredDataReadRegistration[] = [
   ...ontologyDataReadRegistrations,
   ...triggerDataReadRegistrations,
   ...actionDataReadRegistrations,
-  ...businessKnowledgeDataReadRegistrations,
   ...dataAdapterDataReadRegistrations,
-  ...generalSettingsDataReadRegistrations,
   ...metricFunctionDataReadRegistrations,
   ...ontologyModelDataReadRegistrations,
   ...objectDetailDataReadRegistrations,

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { panelAuthoringManifestSchema } from "@ontomato/contracts/panel-authoring";
@@ -35,8 +35,11 @@ import {
   panelAnswer,
   panelSnapshot,
   panelUse,
+  warmPanelComponents,
   type Sent,
 } from "./panel-frame";
+
+beforeAll(() => warmPanelComponents("InstanceGraph"), 30_000);
 
 const canvasRecorder = {
   nodes: [] as readonly GraphCanvasNode[],
@@ -379,8 +382,8 @@ function mountBrowserRoute(options: HarnessOptions = {}) {
       return {
         status: "ready",
         value: [
-          { className: OBJECT_TYPE, primaryKey: "Order", label: "Order Display", fields: { className: "Order", showName: "Order Display" } },
-          { className: OBJECT_TYPE, primaryKey: "Customer", label: "Customer Display", fields: { className: "Customer", showName: "Customer Display" } },
+          { primaryKey: "Order", label: "Order Display", fields: {} },
+          { primaryKey: "Customer", label: "Customer Display", fields: {} },
         ],
       };
     }
@@ -388,9 +391,9 @@ function mountBrowserRoute(options: HarnessOptions = {}) {
       return {
         status: "ready",
         value: [
-          { className: "platform:Attribute", primaryKey: JSON.stringify(["Order", "orderNo"]), label: "Order No", fields: { name: "orderNo" } },
-          { className: "platform:Attribute", primaryKey: JSON.stringify(["Order", "amount"]), label: "Amount", fields: { name: "amount" } },
-          { className: "platform:Attribute", primaryKey: JSON.stringify(["Order", "note"]), label: "Note", fields: { name: "note" } },
+          { primaryKey: JSON.stringify(["Order", "orderNo"]), label: "Order No", fields: {} },
+          { primaryKey: JSON.stringify(["Order", "amount"]), label: "Amount", fields: {} },
+          { primaryKey: JSON.stringify(["Order", "note"]), label: "Note", fields: {} },
         ],
       };
     }
@@ -1058,6 +1061,12 @@ describe("builtin-product-data-browser panel", () => {
         );
         expect(metas).toContain("12");
         expect(metas).toContain("5");
+      });
+      const orderOption = Array.from(document.querySelectorAll<HTMLElement>(".el-select-dropdown__item"))
+        .find(item => item.textContent?.includes("Order Display"))!;
+      orderOption.click();
+      await vi.waitFor(() => {
+        expect(element.querySelector("[data-graph-search-scope]")?.textContent).toContain("Order Display");
       });
     } finally {
       app.unmount();

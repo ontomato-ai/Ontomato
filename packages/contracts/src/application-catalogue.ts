@@ -30,7 +30,7 @@ export const applicationCatalogueRecordSchema = summary
   .merge(applicationPanelUsesManagementSchema.pick({
     framePanelId: true, theme: true, delivery: true,
   }).partial())
-  .extend({ groups: applicationMetadataSchema.shape.groups })
+  .extend(applicationMetadataSchema.shape)
   .strict();
 
 export const applicationCatalogueFormRequestSchema = panelFormRequestSchema.extend({

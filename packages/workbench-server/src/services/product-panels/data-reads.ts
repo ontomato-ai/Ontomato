@@ -51,10 +51,10 @@ export async function resolveReadMember(
   }
   if (source.kind === "app-candidate") {
     const { resolveApplicationPreviewMember } = await import("../app-builder/preview-service");
-    const { panel, member, projection } = await resolveApplicationPreviewMember(
+    const { panel, member, projection, entryApplication } = await resolveApplicationPreviewMember(
       owner, viewer, source.app.id, { ref: source.app.ref, entryId: source.app.entryId }, memberPath,
     );
-    return { member, projection, panel, inputs: request.inputs, viewer };
+    return { member, projection, panel, inputs: request.inputs, viewer, entryApplication };
   }
 
   const { uses, collect } = panelReadUseCollector(owner.domainId);

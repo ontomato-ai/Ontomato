@@ -3,11 +3,11 @@ package io.ontomato.dataengine.panelreads;
 import static io.ontomato.dataengine.panelreads.WorkbenchPanelReadsController.Status.*;
 import static io.ontomato.dataengine.service.authorization.AuthorizationTypes.*;
 
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.ontomato.dataengine.applications.ApplicationCatalog;
+import io.ontomato.dataengine.controller.ActionController;
 import io.ontomato.dataengine.controller.AuthorizationPolicyGovernanceController;
+import io.ontomato.dataengine.controller.OntologyModelPanelReads;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelReadsController.ItemResult;
-import io.ontomato.dataengine.service.OntologyModelService.ObjectTypeView;
 import io.ontomato.dataengine.service.OntologyQueryService;
 import io.ontomato.dataengine.service.QueryAccessService.Access;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
@@ -22,7 +22,6 @@ import java.util.concurrent.Callable;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -33,20 +32,20 @@ final class WorkbenchProductGraphRead implements WorkbenchReadRegistration {
     private final ApplicationCatalog applications;
     private final AuthorizationService authorization;
     private final AuthorizationPolicyGovernanceController grants;
-    private final WorkbenchPanelRead.Handler model;
-    private final WorkbenchPanelRead.Handler actions;
+    private final OntologyModelPanelReads model;
+    private final ActionController actions;
     private final OntologyQueryService metrics;
     private final WorkbenchPanelReadExecutor executor;
 
     WorkbenchProductGraphRead(ApplicationCatalog applications, AuthorizationService authorization,
-            AuthorizationPolicyGovernanceController grants, @Qualifier("objectTypeRecord") WorkbenchPanelRead model,
-            @Qualifier("actionPanelRecord") WorkbenchPanelRead actions, OntologyQueryService metrics,
+            AuthorizationPolicyGovernanceController grants, OntologyModelPanelReads model,
+            ActionController actions, OntologyQueryService metrics,
             WorkbenchPanelReadExecutor executor) {
         this.applications = applications;
         this.authorization = authorization;
         this.grants = grants;
-        this.model = model.handler();
-        this.actions = actions.handler();
+        this.model = model;
+        this.actions = actions;
         this.metrics = metrics;
         this.executor = executor;
     }
@@ -86,8 +85,8 @@ final class WorkbenchProductGraphRead implements WorkbenchReadRegistration {
         var projections = fact(deadline, false, () -> range(subject, Kind.PROJECTION, refs.projectionIds()));
         var directory = applicationFacts(subject, refs.panelIds(), deadline);
         return new Facts(panels, projections, directory.references(), directory.grants(),
-            labels(refs.objectTypes(), id -> fact(deadline, false, () -> objectTypeName(subject, id))),
-            labels(refs.actions(), id -> fact(deadline, false, () -> actionName(subject, id))),
+            labels(refs.objectTypes(), id -> fact(deadline, false, () -> model.productGraphLabel(subject, id))),
+            labels(refs.actions(), id -> fact(deadline, false, () -> actions.productGraphLabel(subject, id))),
             metricLabels(refs.metrics(), queryAccess, deadline));
     }
 
@@ -106,17 +105,6 @@ final class WorkbenchProductGraphRead implements WorkbenchReadRegistration {
         }
         return new ApplicationFacts(ready(candidates.stream().map(ApplicationCatalog.ProductGraphCandidate::references).toList()),
                 fact(deadline, false, () -> grants.productGraphAuthorization(subject, candidates)));
-    }
-
-    private String objectTypeName(SubjectContext subject, String id) {
-        var record = (Map<?, ?>) model.read(subject, Map.of("primaryKey", id));
-        var view = (ObjectTypeView) record.get("view");
-        return view.showName().isEmpty() ? view.classDesc() : view.showName();
-    }
-
-    private String actionName(SubjectContext subject, String id) {
-        var record = (ObjectNode) actions.read(subject, Map.of("primaryKey", id));
-        return record == null ? null : record.path("name").textValue();
     }
 
     private Map<String, ItemResult> metricLabels(Set<String> ids, Callable<Access> queryAccess, long deadline) {

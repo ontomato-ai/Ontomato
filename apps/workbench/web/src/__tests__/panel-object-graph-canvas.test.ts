@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { createApp, defineComponent, h, nextTick, ref } from "vue";
 import { createI18n } from "vue-i18n";
 import ElementPlus from "element-plus";
@@ -11,7 +11,9 @@ import { type GraphCanvasEdge, type GraphCanvasNode, type GraphCanvasPoint } fro
 import { createDirectPanelInstance } from "../../../../../packages/apps-sdk/src/panel/direct";
 import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.vue";
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
-import { noOperations } from "./panel-frame";
+import { noOperations, warmPanelComponents } from "./panel-frame";
+
+beforeAll(() => warmPanelComponents("RecordGraph"), 30_000);
 
 /*
  * The graph canvas a panel places as a member (2026-11-21, the ontology graph and visual modeling on one canvas): the
