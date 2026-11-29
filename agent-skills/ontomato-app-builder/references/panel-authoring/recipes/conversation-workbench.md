@@ -292,3 +292,66 @@ The platform supplies general artifact links, renderers, previews, downloads, an
 Prefer the nested schedules panel shown above. It already owns application/target choices, frequency control, validation, create operation, cancellation, and the created-object receipt. The parent supplies only session-derived `initialValues` and observes `createdTask` / `createCancelled`. After `createdTask`, return to the conversation or select the created task according to the application's own navigation rule.
 
 Use a standalone `ObjectForm` only when the page needs a materially different creation flow. In that case bind `platform:Trigger.createForm` and the `triggers.create` operation explicitly; do not copy the schedules panel's form logic into panel code.
+
+## Custom conversation presentation
+
+Use a domain component with `component.mjs` when you need a custom conversation layout. Declare
+`history` as a value datum with runtime parameter `before` and `reply` as an append datum with
+runtime parameter `position`. Bind both to the same `sessionTarget` object input. Bind the local
+operations `send`, `answer`, and `cancel` to `agentSessions.send`, `agentSessions.answer`, and
+`agentSessions.cancel` on that input. A template alone can render what it receives. The component
+module owns its member reads, live state, and event handlers.
+
+Read the tail with `useMemberRead("history")({})` from the handle created in `setup()`. Runtime
+selects its window using user and assistant messages. In a long tail it looks back for at least
+50 of those messages spanning at least two runs and cuts at a user message, subject to a ceiling
+of 500 such messages. Shorter sessions can fit in one page. The returned list can also contain
+other public facts, so its length does not predict paging. Offer “load earlier” only when
+`page.olderCursor` is present. Pass it unchanged as `{ before: page.olderCursor }` and merge that
+page by message identity into the same session. `olderCursor` exists when an earlier non-system
+message exists before the first returned message.
+
+For each selected session, stop its previous observation and discard any in-flight result for
+the former selection. Render the new history and use its running cut to open the reply. This
+example runs with a Vue effect scope for the selected session, kept in the component's `setup()`.
+
+For a pagination check, use a conversation you own with at least 26 completed turns, each with a user message and a final assistant message. Use the returned cursor to load earlier messages while the existing reply observation stays open.
+
+Keep each read’s error and retry UI with the datum that produced it. When a live value such as `taskSnapshot` returns to `ready`, render its new value and clear that datum’s error. A successful reply snapshot cannot settle a separate history or artifact request. Handle each explicit read’s result at its call site.
+
+```js
+import { observeMemberData } from "@ontomato/sdk/panel";
+import { createAgentSessionReadState } from "@ontomato/sdk/chat";
+
+// In synchronous setup.
+const observeReply = observeMemberData("reply");
+
+// After a ready history answer, while this session is still selected.
+const { latestRun, messages, replyPosition } = history.value;
+if (latestRun && replyPosition !== null) {
+  const reader = createAgentSessionReadState(latestRun, messages);
+  const stop = selectionScope.run(() => observeReply(items => {
+    for (const item of items) reader.apply(item);
+    renderReply(reader.value);
+    if (reader.value.run.status === "stopped") queueMicrotask(stop);
+  }, {
+    fixedParams: { position: replyPosition },
+    onEnd: showReadError,
+  }));
+}
+```
+
+Pass `replyPosition` unchanged, independently of the history paging cursor. It is absent as a
+usable position on older pages or when the latest run is stopped or unavailable. Use the reducer
+for both events and replacement snapshots. A temporary disconnect or hidden tab leaves the same
+observation's last consumed position with the host. Let the host resume that observation.
+An explicit stop ends it. A separately selected session starts from its own history.
+
+Create `const send = useMemberOperation("send")` in `setup()`. Use its `state` to show whether
+the owner offers the operation. On the reader's action, call `await send.run({ message })`.
+Use `answer.run({ message, replyTo, selectedOption })` for the question's request ID and optional
+zero-based option index. Use `cancel.run({ runId })` for the running operation. If
+`decision === "cancel"`, keep the draft. Otherwise check `response.kind` and the dispatched
+`outcome` before clearing it. Show refusal or preparation errors to the reader. A successful
+answer with `delivery.delivery === "receipt"` starts no new run. A successful cancel receipt
+means the request was accepted. Continue reading until the run's stopped state is consumed.

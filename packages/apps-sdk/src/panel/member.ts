@@ -3,11 +3,14 @@ import { useI18n } from "vue-i18n";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import type { PanelMemberItemKey } from "@ontomato/contracts/panel-manifest";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
+import type { PanelOwnerOperationDescriptor } from "@ontomato/contracts/panel-operations";
+import { isOperationReady, resolveOperationTarget, useOperationRunner } from "../base/operation-dispatch";
 import type { PanelStateChangeSource, PanelStateWriteResult } from "./state";
 import type { MemberData, MemberDataAppendConsume, MemberDataObserveOptions, MemberDataUseOptions, MemberInputs } from "./direct";
 import { withMemberReadRetry, type MemberDataState, type MemberReadyData } from "./member-data-state";
-import { panelContextKey, usePanelContext } from "./context";
-import type { MemberOperationsState } from "./member-operations";
+import { panelContextKey, usePanelContext, useProjectionSlot } from "./context";
+import type { PanelWriteResult } from "./instance";
+import { missingOperationDescriptorResult, type MemberOperationsState } from "./member-operations";
 
 /*
  * The member a component is drawn as in a directly rendered panel (design 4.2): its projection with the named data it
@@ -93,17 +96,68 @@ export function useMemberData(name: string, options?: MemberDataUseOptions): Com
  * Observes an append-delivered datum of this member in owner order. `consume` applies each batch synchronously;
  * the SDK records its position only after it returns. The returned function ends this explicit observation.
  */
+export function observeMemberData(name: string): (consume: MemberDataAppendConsume, options?: MemberDataObserveOptions) => () => void;
 export function observeMemberData(
   name: string,
   consume: MemberDataAppendConsume,
   options?: MemberDataObserveOptions,
-): () => void {
-  return member().data.observe(name, consume, options);
+): () => void;
+export function observeMemberData(
+  name: string,
+  consume?: MemberDataAppendConsume,
+  options?: MemberDataObserveOptions,
+) {
+  const { data } = member();
+  const observe = (callback: MemberDataAppendConsume, settings?: MemberDataObserveOptions) => data.observe(name, callback, settings);
+  return consume ? observe(consume, options) : observe;
 }
 
 /** This member's operations, as their owners admit them now, by the projection's local name. */
 export function useMemberOperations(): ComputedRef<MemberOperationsState> {
   return member().operations;
+}
+
+export type MemberOperationState = Exclude<MemberOperationsState, { status: "ready" }>
+  | { status: "ready"; value: PanelOwnerOperationDescriptor };
+
+export interface MemberOperationHandle {
+  readonly state: ComputedRef<MemberOperationState>;
+  run(input: Readonly<Record<string, RuntimeJsonValue>>): Promise<PanelWriteResult>;
+}
+
+/** Runs a declared single-object write for the component's current member through the panel's normal confirmation. */
+export function useMemberOperation(name: string): MemberOperationHandle {
+  const current = member();
+  const panel = usePanelContext();
+  const slot = useProjectionSlot();
+  const { t } = useI18n();
+  const runner = useOperationRunner({
+    panel: () => panel, slot: () => slot, member: () => current, t, notifySuccess: () => false,
+  });
+  const state = computed<MemberOperationState>(() => {
+    const operations = current.operations.value;
+    if (operations.status !== "ready") return operations;
+    const descriptor = Object.hasOwn(current.projection.operations ?? {}, name) && Object.hasOwn(operations.value, name)
+      ? operations.value[name] : undefined;
+    return descriptor ? { status: "ready", value: descriptor } : { status: "empty" };
+  });
+  return {
+    state,
+    async run(input) {
+      const operation = state.value;
+      if (operation.status !== "ready") throw new Error(missingOperationDescriptorResult(current.operations.value, name).message);
+      const descriptor = operation.value;
+      if (descriptor.effect !== "write" || descriptor.batch || descriptor.target.source !== "input" ||
+          panel.manifest.members[slot.slot]?.operationDrafts?.[name]) {
+        throw new Error(`Operation '${name}' is not a single-object member write.`);
+      }
+      const target = resolveOperationTarget(panel, slot, current, descriptor, panel.instance.state.values.value);
+      if (!isOperationReady(descriptor, target, runner.running.value)) {
+        throw new Error(descriptor.unavailable?.reason ?? `Operation '${name}' is not available now.`);
+      }
+      return runner.runWrite(name, descriptor, input);
+    },
+  };
 }
 
 /**

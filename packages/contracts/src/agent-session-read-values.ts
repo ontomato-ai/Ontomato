@@ -261,6 +261,8 @@ export const agentSessionHistoryValueSchema = z.object({
   pendingQuestions: z.array(agentSessionPendingQuestionSchema),
   runs: z.array(agentSessionRunValueSchema),
   latestRun: agentSessionRunSnapshotValueSchema.nullable(),
+  /** Opaque initial position for reply on a running tail page. Pass this string back unchanged. */
+  replyPosition: z.string().min(1).nullable(),
   page: agentSessionHistoryPageSchema,
 }).strict().superRefine((history, ctx) => {
   if (!history.latestRun) return;
@@ -410,7 +412,7 @@ export function decodeAgentSessionRunPosition(position: string): AgentSessionRun
 export const agentSessionHistoryShape = {
   id: "platform:AgentSession/History",
   schema: agentSessionHistoryValueSchema,
-  meaning: "One authorized page of public session messages and display facts with its history cursors; the tail page also carries the latest run snapshot and the runtime cursor from which reply delivery resumes.",
+  meaning: "One authorized page of public session messages and display facts with its history cursors. A running tail page carries the latest run snapshot and an opaque replyPosition for first observation.",
 } as const;
 
 export const agentSessionReplyItemShape = {

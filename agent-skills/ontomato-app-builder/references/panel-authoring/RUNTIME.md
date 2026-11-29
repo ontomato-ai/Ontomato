@@ -383,6 +383,31 @@ A value that follows the page therefore stays in `:values`. When the offline che
 places, delete the fixed copy from the member's `config` and keep the page's `:values`; dropping the placement's
 `:values` to silence the check leaves a fixed value that no longer follows the page.
 
+### Domain component member SDK
+
+A registered domain component's `component.mjs` imports the member SDK from `@ontomato/sdk/panel`. A
+template-only component can present the props and slots it receives. Use a module with synchronous
+`setup()` when the component needs to start reads, consume live batches, or run an operation.
+
+- `useMemberData(name)` keeps a value read current. `useMemberRead(name)` returns a one-shot
+  function taking the parameter object, including `{}` for a read with no parameters. Its underlying
+  call is `member.data.read(name, params)`.
+- `observeMemberData(name, consume, { fixedParams, onEnd })` observes an append datum. Apply all
+  items in the synchronous `consume(items, { position, gap })` callback. The host records the
+  successful batch position and uses it on reconnect. Call the returned stop function to end
+  this observation. For a new conversation, start a new observation from that conversation's history.
+  To start after an asynchronous initial read, capture `const observe = observeMemberData(name)`
+  in `setup()`, then call `observe(consume, options)` in the selected session's effect scope.
+- `useMemberOperations()` gives the current member's admission descriptors by local name.
+  `useMemberOperation(name)` gives the reactive `state` of one descriptor and
+  `run(input): Promise<PanelWriteResult>` for a declared single-object write. Call it in
+  `setup()` and invoke `run` in the reader's interaction. The projection binds the target,
+  the host handles confirmation, and the result carries the cancellation or dispatch receipt.
+  A failed preparation can reject the promise.
+
+Panel composition and cross-member operations belong to `panel.mjs`. See [custom conversation
+presentation](recipes/conversation-workbench.md#custom-conversation-presentation) for the history and reply sequence.
+
 ### usePanelOperation
 
 Binds a declared member operation (`operations.<name>`) to the calling component's synchronous `setup()`.
