@@ -23,6 +23,15 @@ describe("offline model reasoning", () => {
     expect(otherPath.match).not.toBe("exact");
   });
 
+  it("projects the actual selected directory wire and its levels independently of overrides", () => {
+    const model = describeModelReasoning("deepseek", undefined, "deepseek-v4-flash", { reasoningLevels: [] });
+    expect(model.directoryWire.fields).toContain("thinking.type");
+    expect(model.directoryWire.ref).toBeDefined();
+    expect(model.wireOptions).toEqual(expect.arrayContaining([expect.objectContaining({ ref: model.directoryWire.ref })]));
+    expect(model.directoryReasoningLevels).toContain("none");
+    expect(model.levels).toEqual([]);
+  });
+
   it("uses the DeepSeek V4 Flash catalog capability and applies the administrator override", () => {
     const baseline = describeModelReasoning("deepseek", undefined, "deepseek-v4-flash");
     expect(baseline.match).toBe("exact");
