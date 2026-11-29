@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import { describeModelReasoning, MissingReasoningWire, resolveModelReasoning } from "../model-reasoning";
+
+const chat = "openai-chat-completions";
+const responses = "openai-responses";
+
+describe("offline model reasoning", () => {
+  it("matches compatibility connections by normalized endpoint URL and applies exact endpoint controls", () => {
+    const official = resolveModelReasoning("custom_openai", "https://API.DEEPSEEK.COM/", "deepseek-flash", {}, "none");
+    expect(official.providerId).toBe("deepseek");
+    expect(official.match).toBe("exact");
+    expect(official.levels).toContain("low");
+    expect(official.reasoning_plan[chat]).toMatchObject({ kind: "wire", mode: { operations: [
+      { target: "thinking.type", value: { source: "literal", value: "disabled" } },
+    ] } });
+    const dashscope = resolveModelReasoning("dashscope", undefined, "deepseek-v4-flash", {}, "none");
+    expect(dashscope.levels).not.toContain("low");
+    expect(dashscope.reasoning_plan[chat]).toMatchObject({ kind: "wire", mode: { operations: [
+      { target: "enable_thinking", value: { source: "literal", value: false } },
+    ] } });
+    const otherPath = describeModelReasoning("custom_openai", "https://api.deepseek.com/private", "deepseek-flash");
+    expect(otherPath.providerId).toBeUndefined();
+    expect(otherPath.match).not.toBe("exact");
+  });
+
+  it("takes the union of endpoint levels and rounds equal distances down", () => {
+    const union = resolveModelReasoning("bigmodel", undefined, "glm-5-2", {}, "low");
+    expect(union.levels).toContain("low");
+    expect(union.endpoints.find(row => row.endpoint === chat)?.levels).not.toContain("low");
+    expect(union.reasoning_plan[chat]).toMatchObject({ actual: "high" });
+    expect(union.reasoning_plan[responses]).toMatchObject({ actual: "low" });
+    const tied = resolveModelReasoning("deepseek", undefined, "deepseek-flash", {}, "medium");
+    expect(tied.reasoning_plan[chat]).toMatchObject({ kind: "standard", actual: "low" });
+  });
+
+  it("lets administrators choose an endpoint wire and leaves an invalid saved address visible", () => {
+    const manual = "provider/dashscope/openai-chat-completions";
+    const modelWire = describeModelReasoning("openai", undefined, "gpt-5").wireOptions.find(option =>
+      option.provider === "dashscope" && option.fields.includes("enable_thinking"));
+    expect(modelWire).toBeDefined();
+    const selected = resolveModelReasoning("openai", undefined, "gpt-5", {
+      reasoningWire: modelWire!.ref, reasoningLevels: ["none", "high"],
+    }, "none");
+    expect(selected.reasoning_plan[chat]).toMatchObject({ kind: "wire", actual: "none" });
+    expect(selected.reasoning_plan[responses]).toHaveProperty("error");
+    const stale = { reasoningWire: manual + "/removed" };
+    expect(describeModelReasoning("openai", undefined, "gpt-5", stale).overrides).toEqual(stale);
+    expect(() => resolveModelReasoning("openai", undefined, "gpt-5", stale, "default")).toThrow(MissingReasoningWire);
+  });
+
+  it("keeps defaults empty, distinguishes missing and empty overrides, and excludes auto", () => {
+    const unmatched = describeModelReasoning("custom_openai", "https://private.test", "unlisted-model");
+    expect(unmatched.match).toBe("unmatched");
+    expect(unmatched.levels).toEqual([]);
+    const disabled = resolveModelReasoning("bigmodel", undefined, "glm-5", {}, "none");
+    expect(disabled.levels).toEqual(["none"]);
+    expect(disabled.reasoning_plan[chat]).toMatchObject({ kind: "wire", actual: "none" });
+    const empty = resolveModelReasoning("openai", undefined, "gpt-5", { reasoningLevels: [] }, "default");
+    expect(empty.levels).toEqual([]);
+    expect(empty.reasoning_plan[chat]).toEqual({ kind: "omit" });
+    expect(empty.reasoning_plan[responses]).toEqual({ kind: "omit" });
+    const noOff = resolveModelReasoning("openai", undefined, "gpt-5", {}, "none");
+    expect(noOff.reasoning_plan[chat]).toHaveProperty("error");
+  });
+
+  it("passes the catalog budget bounds into a manually selected native budget mode", () => {
+    const result = resolveModelReasoning("anthropic", undefined, "claude-sonnet-4-5", {
+      reasoningWire: "format/anthropic/budgetWire",
+    }, "medium");
+    expect(result.reasoning_plan["anthropic-messages"]).toMatchObject({
+      kind: "wire", actual: "medium",
+      mode: {
+        budget: { min: 1024, max: 64000, clampToMaxTokens: true },
+        operations: expect.arrayContaining([{
+          target: "thinking.budget_tokens", value: { source: "budget" },
+        }]),
+      },
+    });
+  });
+});

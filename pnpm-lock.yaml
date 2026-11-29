@@ -160,6 +160,9 @@ importers:
       '@ontomato/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@ontomato/model-directory':
+        specifier: workspace:*
+        version: link:../model-directory
       '@ontomato/service-logging':
         specifier: workspace:*
         version: link:../service-logging
@@ -424,6 +427,15 @@ importers:
       vitest:
         specifier: 1.6.0
         version: 1.6.0(@types/node@22.19.15)(happy-dom@20.14.3)(jsdom@30.1.3)
+
+  packages/model-directory:
+    dependencies:
+      '@cherrystudio/provider-registry':
+        specifier: 0.8.4
+        version: 0.8.4(zod@4.6.6)
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
 
   packages/ontology-manager:
     dependencies:
@@ -1146,6 +1158,11 @@ packages:
 
   '@chenglou/pretext@0.0.9':
     resolution: {integrity: sha512-vInlpC//3vjRfWTs78k2BBIq/0bUdpjIp8TIn9fXe0NvnChhTQZfjioVzERQQbkQvCVpPpw7PDOrTWMHpq27VA==}
+
+  '@cherrystudio/provider-registry@0.8.4':
+    resolution: {integrity: sha512-rgPBZlh5rE/aBLfiHd4WUx6h6VZXhwMEgcONhnfHPz8UTpQrJNGWrSSEgRxE/yO77+UhHpKqjTklKyJ3Z9ch+w==}
+    peerDependencies:
+      zod: ^4.4.3
 
   '@chevrotain/cst-dts-gen@11.1.2':
     resolution: {integrity: sha512-XTsjvDVB5nDZBQB8o0o/0ozNelQtn2KrUVteIHSlPd2VAV2utEb6JzyCJaJ8tGxACR4RiBNWy5uYUHX2eji88Q==}
@@ -4901,6 +4918,9 @@ packages:
   zod@3.25.76:
     resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
 
+  zod@4.6.6:
+    resolution: {integrity: sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA==}
+
   zrender@6.0.0:
     resolution: {integrity: sha512-41dFXEEXuJpNecuUQq6JlbybmnHaqqpGlbH1yxnA5V9MMP4SbohSVZsJIwz+zdjQXSSlR1Vc34EgH1zxyTDvhg==}
 
@@ -5311,6 +5331,11 @@ snapshots:
     optional: true
 
   '@chenglou/pretext@0.0.9': {}
+
+  '@cherrystudio/provider-registry@0.8.4(zod@4.6.6)':
+    dependencies:
+      semver: 7.8.5
+      zod: 4.6.6
 
   '@chevrotain/cst-dts-gen@11.1.2':
     dependencies:
@@ -9277,6 +9302,8 @@ snapshots:
       zod: 3.25.76
 
   zod@3.25.76: {}
+
+  zod@4.6.6: {}
 
   zrender@6.0.0:
     dependencies:
