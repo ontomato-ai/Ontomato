@@ -385,13 +385,14 @@ function projectEvent(envelope: RuntimeEventEnvelope): AgentSessionPublicEvent |
       if (change.type === "toolcall_start") {
         return { type: "tool_preparing", messageId: event.messageId, contentIndex: change.contentIndex };
       }
-      if (change.type !== "text_delta" && change.type !== "thinking_delta") return null;
+      if (change.type !== "text_delta" && change.type !== "thinking_delta" && change.type !== "thinking_start") return null;
       return {
         type: "message_content_changed",
         messageId: event.messageId,
         contentIndex: change.contentIndex,
         contentKind: change.type === "text_delta" ? "text" : "thinking",
-        delta: change.delta,
+        // The active thinking block is visible before it receives any text.
+        delta: change.type === "thinking_start" ? "" : change.delta,
       };
     }
     case "message_end": {
