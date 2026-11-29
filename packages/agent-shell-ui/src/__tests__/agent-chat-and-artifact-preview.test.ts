@@ -647,6 +647,11 @@ describe("AgentChat Pack A enhancements", () => {
   });
 });
 
+function visiblePanelDownloads(root: HTMLElement) {
+  return [...root.querySelectorAll<HTMLElement>(".panel-download-button")]
+    .filter((button) => button.closest<HTMLElement>(".side-panel")?.style.display !== "none");
+}
+
 describe("AgentArtifactPreview standalone component", () => {
   it("resolves target, navigates nested artifact links via shared trail, steps back, closes, and keeps the panel download for .pptx", async () => {
     const parentArtifact = makeArtifact({ id: "art-parent", path: "outputs/parent.md" });
@@ -716,11 +721,13 @@ describe("AgentArtifactPreview standalone component", () => {
         path: "outputs/child.md",
         title: "Child Report",
       }));
+      expect(visiblePanelDownloads(root)).toHaveLength(1);
 
       // Click Back to return to parent artifact.
       await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('button[aria-label="Back"]')).not.toBeNull());
       root.querySelector<HTMLButtonElement>('button[aria-label="Back"]')!.click();
       await vi.waitFor(() => expect(updates.at(-1)).toEqual(parentTarget));
+      expect(visiblePanelDownloads(root)).toHaveLength(1);
 
       // Click Close on root item to emit null.
       await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('button[aria-label="Close"]')).not.toBeNull());
@@ -730,8 +737,57 @@ describe("AgentArtifactPreview standalone component", () => {
       // Open a .pptx artifact; the preview frame still owns its download entry.
       state.artifact = { sessionId: "sess-1", runId: "run-1", path: "outputs/deck.pptx", title: "Deck" };
       await vi.waitFor(() => expect(root.querySelector(".panel-title")?.textContent).toBe("Deck"));
-      expect(root.querySelectorAll(".panel-download-button")).toHaveLength(1);
+      await vi.waitFor(() => expect(root.querySelector(".file-title")?.textContent).toBe("Deck"));
+      expect(visiblePanelDownloads(root)).toHaveLength(1);
       expect(root.querySelector(".file-download")).toBeNull();
+    } finally {
+      app.unmount();
+      root.remove();
+    }
+  });
+
+  it("keeps nested fallback and PPT cards inside a panel artifact from adding downloads", async () => {
+    const artifacts = new Map<string, RuntimeArtifact>([
+      ["outputs/parent.md", makeArtifact({ id: "art-parent", path: "outputs/parent.md" })],
+      ["outputs/archive.zip", makeArtifact({ id: "art-archive", path: "outputs/archive.zip", mediaType: "application/zip" })],
+      ["outputs/deck-link.pptx", makeArtifact({ id: "art-deck", path: "outputs/deck-link.pptx", mediaType: "application/vnd.openxmlformats-officedocument.presentationml.presentation" })],
+      ["outputs/child.md", makeArtifact({ id: "art-child", path: "outputs/child.md" })],
+      ["outputs/nested.zip", makeArtifact({ id: "art-nested", path: "outputs/nested.zip", mediaType: "application/zip" })],
+    ]);
+    const client = makeClient({
+      resolveArtifact: vi.fn(async (_sessionId: string, _runId: string, path: string) => artifacts.get(path) ?? null),
+      readArtifact: vi.fn(async (artifact: RuntimeArtifact) => {
+        if (artifact.path === "outputs/parent.md") {
+          return new Blob([
+            "Parent body\n\n![Archive](outputs/archive.zip)\n\n[Deck Link](outputs/deck-link.pptx)\n\n![Child Report](outputs/child.md)",
+          ], { type: "text/markdown" });
+        }
+        if (artifact.path === "outputs/child.md") {
+          return new Blob(["Child body\n\n![Nested Zip](outputs/nested.zip)"], { type: "text/markdown" });
+        }
+        return new Blob(["file"]);
+      }),
+    });
+    const root = document.createElement("div");
+    document.body.append(root);
+    const app = createApp(() =>
+      h(AgentArtifactPreview, {
+        client,
+        labels: LABELS,
+        artifact: { sessionId: "sess-1", runId: "run-1", path: "outputs/parent.md", title: "Parent" },
+        inline: true,
+      }),
+    );
+    app.mount(root);
+    try {
+      await vi.waitFor(() => {
+        const titles = [...root.querySelectorAll(".file-title")].map((node) => node.textContent);
+        expect(titles).toEqual(expect.arrayContaining(["Archive", "Nested Zip"]));
+        expect(root.querySelector(".ppt-artifact strong")?.textContent).toBe("Deck Link");
+      });
+      expect(root.querySelector(".file-download")).toBeNull();
+      expect(root.querySelector(".ppt-download")).toBeNull();
+      expect(visiblePanelDownloads(root)).toHaveLength(1);
     } finally {
       app.unmount();
       root.remove();

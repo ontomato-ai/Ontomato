@@ -242,7 +242,7 @@ const { saving, failed, download } = useArtifactDownload(shell.readArtifact);
   }
 }
 .side-panel.inline {
-  position: static;
+  position: relative;
   flex: 1;
   width: 100%;
   min-width: 0;
