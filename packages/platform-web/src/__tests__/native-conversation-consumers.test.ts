@@ -9,6 +9,8 @@ import { createMemoryHistory, createRouter, RouterView, type LocationQueryRaw } 
 import { AGENT_DEFINITION, AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
 import type { AgentHostSession } from "@ontomato/contracts/agent-host";
 import type { AgentSessionHistoryValue } from "@ontomato/contracts/agent-session-read-values";
+import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
+import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import type { PanelHumanOperationPreparation } from "@ontomato/contracts/panel-agent";
 import { productPanelLiveReadsRequestSchema, productPanelNestedReadRequestSchema, productPanelReadBatchRequestSchema, productPanelReadRequestSchema } from "@ontomato/contracts/panel-host";
 import { productPanelResponseSchema, type ApplicationOpenResponse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
@@ -46,6 +48,9 @@ const foreign = randomUUID();
 const denied = randomUUID();
 const broken = randomUUID();
 const created = randomUUID();
+const reportFile: RuntimeArtifact = { id: randomUUID(), sessionId: known, runId: randomUUID(), toolCallId: null,
+  path: "outputs/council-report.md", createdAt: date, seq: 1, mediaType: "text/markdown", sha256: "f".repeat(64), size: 30 };
+const reportMessageId = randomUUID();
 
 function row(id: string, title: string, agent = agentId, applicationId = "agents"): AgentHostSession {
   return { id, agentId: agent, applicationId, title, origin: "user", createdAt: date, updatedAt: date, latestRun: null };
@@ -82,7 +87,7 @@ function sse(setup: (emit: (frame: unknown) => void) => void) {
   } }), { headers: { "content-type": "text/event-stream" } });
 }
 
-async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component) {
+async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, options: { report?: boolean; conversationPanel?: Component } = {}) {
   Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
   document.dispatchEvent(new Event("visibilitychange"));
   const content = registeredContent();
@@ -90,7 +95,10 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component) {
   const { id: pickerId, content: pickerContent, manifest: pickerManifest, revision: pickerRevision } = picker.panel;
   const opened: ApplicationOpenResponse = { applicationId: "agents", use, content, frame: null, allowStandalone: false,
     menu: { names: use.names, singleEntry: true, groups: [], panelUses: [use] } };
-  const router = createRouter({ history: createMemoryHistory(), routes: workbenchPages(BusinessWorkbench) });
+  const routes = workbenchPages(BusinessWorkbench);
+  const chatRoute = routes.find(route => route.path === use.path);
+  if (options.conversationPanel && chatRoute?.component) chatRoute.props = { conversationPanel: options.conversationPanel };
+  const router = createRouter({ history: createMemoryHistory(), routes });
   router.beforeEach(to => { to.meta.openedPanelEntry = opened; });
   await router.push({ path: use.path, query });
   const chat = content.projections?.["builtin-product-agents-conversation-chat"];
@@ -128,6 +136,9 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component) {
     if (request.path.endsWith("/feedback")) return Response.json({ feedback: [] });
     if (request.path.endsWith("/dataset-source")) return Response.json({ retrievalId: randomUUID(), sourceArtifactId: randomUUID() });
     if (request.path.endsWith("/analysis-scope")) return Response.json({ question: "Which orders closed?", assumptions: [], filters: [] });
+    if (request.path === `/api/assistant/sessions/${known}/runs/${reportFile.runId}/artifacts/resolve`
+      && new URLSearchParams(request.search).get("path") === reportFile.path) return Response.json({ artifact: reportFile });
+    if (request.path === `/api/assistant/sessions/${known}/artifacts/${reportFile.id}/content`) return new Response("Council report text");
     if (request.path.endsWith("/content") && request.path.includes("/artifacts/")) return new Response("id,total\n1,70");
     if (request.path.startsWith("/api/product-projections/")) {
       const id = request.path.split("/").at(-1)!;
@@ -156,11 +167,16 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component) {
         if (sessionId === broken) return Response.json({ status: "error", message: "Owner history unavailable" });
         const data = records.get(sessionId);
         if (!data) return nothingAt(request);
-        const messages = history.get(sessionId) ?? (sessionId === unseen || sessionId === foreign
+        const report = options.report && sessionId === known;
+        const messages = report ? [{ id: reportMessageId, runId: reportFile.runId, messageSeq: 1, contextSeq: 1,
+          message: { role: "assistant", content: [{ type: "text", text: `Read [Council report](${reportFile.path})` }], timestamp: 1, stopReason: "stop" },
+        }] : history.get(sessionId) ?? (sessionId === unseen || sessionId === foreign
           ? [{ id: randomUUID(), runId: null, messageSeq: 1, contextSeq: 1,
               message: { role: "user" as const, content: data.title, timestamp: 1 } }] : []);
         return ready({
-          session: { ...data, origin: "user" }, messages, runs: [], pendingQuestions: questions.get(sessionId) ?? [], latestRun: null,
+          session: { ...data, origin: "user" }, messages, runs: report ? [{ id: reportFile.runId, status: "stopped", stopReason: "stop",
+            answerMessageId: reportMessageId, errorMessage: null, workspaceCommit: null, createdAt: date, finishedAt: date, process: [] }] : [],
+          pendingQuestions: questions.get(sessionId) ?? [], latestRun: null,
           replyPosition: null,
           page: { olderCursor: null, nextCursor: null, throughCursor: sessionId + ":" + messages.length, messageSeq: messages.length },
         });
@@ -366,6 +382,29 @@ it("uses the registered left picker and one selected conversation for the embedd
   });
 });
 
+it("reopens the same registered artifact twice and clears its selected card on every close", async () => {
+  const suite = await mountConsumer({ sessionId: known }, undefined, { report: true });
+  const card = await vi.waitFor(() => {
+    const button = suite.center().get<HTMLButtonElement>("button.artifact-card");
+    expect(button.element.disabled).toBe(false);
+    return button;
+  });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    expect.soft(card.attributes("aria-pressed")).toBe("false");
+    await card.trigger("click");
+    await vi.waitFor(() => {
+      expect(suite.app.get(".side-panel").text()).toContain("Council report");
+      expect(card.attributes("aria-pressed")).toBe("true");
+      expect(suite.display().target.value).toMatchObject({ kind: "artifact", open: { artifact: reportFile } });
+    });
+    await suite.app.get('.side-panel button[aria-label="Close"]').trigger("click");
+    await vi.waitFor(() => expect(suite.display().target.value).toBeNull());
+    await flushPromises();
+    expect.soft(card.attributes("aria-pressed")).toBe("false");
+    expect.soft(suite.app.getComponent(NativeConversationPanel).emitted("state")?.at(-1)?.[0]).toMatchObject({ artifact: null });
+  }
+});
+
 it("keeps a refused first session and refreshes its admitted title even after selecting another row", async () => {
   const suite = await mountConsumer();
   await vi.waitFor(() => expect(suite.input().element.disabled).toBe(false));
@@ -561,6 +600,50 @@ it("opens a session-only bookmark outside the loaded list through one authorized
   await vi.waitFor(() => expect(suite.app.get("[data-agent-picker-placement]").text()).toContain("Budget analyst"));
   expect(suite.reads("history")).toHaveLength(1);
   expect(suite.dispatches("chat.send")).toEqual([]);
+});
+
+it("settles a refused registered bookmark from its final context when host notifications are coalesced", async () => {
+  type Native = InstanceType<typeof NativeConversationPanel>;
+  type NativeProps = Native["$props"];
+  type State = Readonly<Record<string, RuntimeJsonValue>>;
+  const forwarded: State[] = [];
+  const pending: State[] = [];
+  const placement = defineComponent({
+    inheritAttrs: false,
+    props: {
+      display: { type: Object as PropType<NativeProps["display"]>, required: true },
+      feed: { type: Object as PropType<NativeProps["feed"]>, required: true },
+      chat: { type: Object as PropType<NativeProps["chat"]>, required: true },
+    },
+    setup(props, { attrs, expose }) {
+      const native = shallowRef<Native | null>(null);
+      expose({
+        applyState: (patch: State) => native.value!.applyState(patch),
+        invoke: (id: string, input?: Readonly<Record<string, unknown>>) => native.value!.invoke(id, input),
+        renderAgentPicker: () => native.value?.renderAgentPicker(),
+      });
+      return () => h(NativeConversationPanel, {
+        ...attrs, ...props, ref: native,
+        onState(state: State) {
+          if (state.requestedSessionId === foreign && state.status === "loading") {
+            pending.push(state);
+            return;
+          }
+          forwarded.push(state);
+          (attrs.onState as ((value: State) => void) | undefined)?.(state);
+        },
+      });
+    },
+  });
+  const suite = await mountConsumer({ sessionId: foreign }, undefined, { conversationPanel: placement });
+  await vi.waitFor(() => expect(forwarded).toEqual(expect.arrayContaining([
+    expect.objectContaining({ requestedSessionId: foreign, status: "other-application" }),
+  ])));
+  expect(pending).not.toHaveLength(0);
+  await vi.waitFor(() => expect(forwarded.at(-1)?.requestedSessionId).toBeNull());
+  expect(suite.center().text()).not.toContain(otherApp.title);
+  expect(suite.reads("history")).toHaveLength(1);
+  expect(suite.reads("taskSnapshot")).toEqual([]);
 });
 
 it("keeps a selected conversation while a bookmark is pending and ignores its stale receipt", async () => {

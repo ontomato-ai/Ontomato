@@ -86,6 +86,7 @@
           },
           "sessionId": { "state": "requestedSessionId" },
           "agentId": { "state": "requestedAgentId" },
+          "artifact": { "state": "artifact" },
           "draft": {
             "state": "draft"
           }

@@ -24,7 +24,7 @@ import { useShellLabels } from "../../../composables/useShellLabels";
 import { useDashboardStore } from "../../dashboard";
 import { formatRelativeTime } from "../../../utils/relative-time";
 import { ArrowLeft, CalendarClock, ChevronDown, ClipboardList, LayoutDashboard, ListTodo, MoreHorizontal, Plus, X } from "lucide-vue-next";
-import { agentArtifactTargetSchema, type AgentHostSession } from "@ontomato/contracts/agent-host";
+import { agentArtifactTargetSchema, type AgentArtifactTarget, type AgentHostSession } from "@ontomato/contracts/agent-host";
 import { panelOperationConfirmationResultSchema } from "@ontomato/contracts/panel-agent";
 import { AGENT_DEFINITION, AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
@@ -479,20 +479,22 @@ async function admitLinkedSession(id: string) {
   if (conversationId.value === id) return true;
   if (!await waitForConversationPanel() || admission !== linkedSessionAdmission || !conversationPanelHost.value) return false;
   const host = conversationPanelHost.value;
-  let loading = false;
-  const accepted = new Promise<boolean>(resolve => {
-    const stop = watch([conversationPanelState, conversationPanelMounted, unmounted], ([state, mounted, disposed]) => {
-      if (admission !== linkedSessionAdmission || disposed || !mounted) { stop(); resolve(false); return; }
-      if (state.requestedSessionId !== id) return;
-      if (state.status === "loading") loading = true;
-      else if (state.status === "ready" && state.sessionId === id) { stop(); resolve(true); }
-      else if (loading && (state.status === "forbidden" || state.status === "error" || state.status === "other-application")) {
-        stop(); resolve(false);
-      }
+  host.applyState({ requestedSessionId: id });
+  // Give the member the new request before interpreting its current report. Intermediate reports may be coalesced.
+  await nextTick();
+  const outcome = () => {
+    if (admission !== linkedSessionAdmission || unmounted.value || !conversationPanelMounted.value) return false;
+    const state = conversationPanelState.value;
+    if (state.requestedSessionId !== id) return null;
+    if (state.status === "ready" && state.sessionId === id) return true;
+    if (state.status === "forbidden" || state.status === "error" || state.status === "other-application") return false;
+    return null;
+  };
+  const ready = outcome() ?? await new Promise<boolean>(resolve => {
+    const stop = watch(outcome, result => {
+      if (result !== null) { stop(); resolve(result); }
     }, { flush: "sync" });
   });
-  host.applyState({ requestedSessionId: id });
-  const ready = await accepted;
   if (admission !== linkedSessionAdmission || unmounted.value) return false;
   host.applyState({ requestedSessionId: null });
   return ready;
@@ -517,18 +519,57 @@ watch(
   },
 );
 
+const displayedConversationArtifact = computed<AgentArtifactTarget | null>(() => {
+  const target = display.target.value;
+  if (target?.kind !== "artifact" || target.open.artifact.sessionId !== conversationId.value) return null;
+  const { artifact: { sessionId, runId, path }, title } = target.open;
+  return { sessionId, runId, path, ...(title && { title }) };
+});
+
+function sameArtifact(left: AgentArtifactTarget | null, right: AgentArtifactTarget | null) {
+  return left?.sessionId === right?.sessionId && left?.runId === right?.runId && left?.path === right?.path;
+}
+
+function reportDisplayedArtifact() {
+  if (!conversationPanelMounted.value) return;
+  const reported = agentArtifactTargetSchema.safeParse(conversationPanelState.value.artifact).data ?? null;
+  const displayed = displayedConversationArtifact.value;
+  if (!sameArtifact(reported, displayed) || reported?.title !== displayed?.title) {
+    conversationPanelHost.value?.applyState({ artifact: displayed });
+  }
+}
+
+watch(display.target, (target, previous) => {
+  if (target?.kind === "artifact" || previous?.kind === "artifact") reportDisplayedArtifact();
+});
+
 watch(() => conversationPanelState.value.artifact, async (value, _old, onCleanup) => {
+  const displayed = displayedConversationArtifact.value;
+  if (value === null && displayed) {
+    await display.close();
+    return;
+  }
   const parsed = agentArtifactTargetSchema.safeParse(value);
   if (!parsed.success || parsed.data.sessionId !== conversationId.value) return;
   const target = parsed.data;
+  if (sameArtifact(target, displayed)) {
+    const shown = display.target.value;
+    if (shown?.kind === "artifact" && target.title) display.nameArtifact(shown.open.key, target.title);
+    return;
+  }
   let watching = true;
   onCleanup(() => { watching = false; });
   try {
     const artifact = await client.resolveArtifact(target.sessionId, target.runId, target.path);
-    if (!watching || !artifact || conversationId.value !== target.sessionId) return;
-    await display.openArtifact({ artifact, key: `${artifact.runId}:${artifact.path}`, title: target.title ?? artifact.path.split("/").at(-1)! });
+    if (!watching || conversationId.value !== target.sessionId) return;
+    if (!artifact || !await display.openArtifact({ artifact, key: `${artifact.runId}:${artifact.path}`, title: target.title ?? artifact.path.split("/").at(-1)! })) {
+      if (watching) reportDisplayedArtifact();
+    }
   } catch (error) {
-    if (watching) ElMessage.error(error instanceof Error ? error.message : String(error));
+    if (watching) {
+      reportDisplayedArtifact();
+      ElMessage.error(error instanceof Error ? error.message : String(error));
+    }
   }
 });
 
