@@ -19,6 +19,7 @@ export async function ensureAssistantSchema(c: QueryableClient) {
   ALTER TABLE ${t("assistant_agents")} ADD COLUMN IF NOT EXISTS engine text NOT NULL DEFAULT 'pi';
   ALTER TABLE ${t("assistant_agents")} DROP COLUMN IF EXISTS graph_scope;
   ALTER TABLE ${t("assistant_agents")} ADD COLUMN IF NOT EXISTS enabled_mcp_service_ids jsonb NOT NULL DEFAULT '[]';
+  ALTER TABLE ${t("assistant_agents")} ADD COLUMN IF NOT EXISTS delegation_targets jsonb;
   CREATE TABLE IF NOT EXISTS ${t("ops_diagnosis_settings")} (
     domain_id text PRIMARY KEY, model_selection jsonb NOT NULL);
   CREATE TABLE IF NOT EXISTS ${t("assistant_sessions")} (

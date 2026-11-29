@@ -96,6 +96,7 @@ const localizedWorkflowNotFound = "Workflow not found in the selected locale";
 let prepareRegisteredDataReads: typeof import("../registered-read-plan").prepareRegisteredDataReads;
 let readPanelOwnerData: typeof import("../registered-read-plan").readPanelOwnerData;
 let runPreparedDataReads: typeof import("../registered-read-plan").runPreparedDataReads;
+let continuousRegistrationFor: typeof import("../registered-read-plan").continuousRegistrationFor;
 beforeAll(async () => {
   installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
   configureI18n({
@@ -105,7 +106,7 @@ beforeAll(async () => {
       fr: { ...enLocaleMeta, messages: { "panels.workflow.notFound": localizedWorkflowNotFound } },
     },
   });
-  ({ prepareRegisteredDataReads, readPanelOwnerData, runPreparedDataReads } = await import("../registered-read-plan"));
+  ({ continuousRegistrationFor, prepareRegisteredDataReads, readPanelOwnerData, runPreparedDataReads } = await import("../registered-read-plan"));
 });
 
 afterEach(() => {
@@ -6193,4 +6194,54 @@ it("forwards execution user options and selections from their Java owner in one 
   ]);
   expect(mocks.read).toHaveBeenCalledTimes(1);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("creates the generic append continuous delivery solely from the owner's declaration", () => {
+  const shape = { id: "example:BackendAppend/Line", meaning: "One backend append line.", schema: z.object({ message: z.string() }).strict() };
+  const call = { type: "example:BackendAppend", name: "tail", parameters: { term: "backend" } };
+  const registration = continuousRegistrationFor({
+    kind: "data",
+    readContext: { selection: { kind: "platform", typeId: call.type, method: call.name } },
+    prepared: { declaration: { delivery: "append" }, resultShape: shape },
+    reads: [{ call }],
+  } as unknown as Parameters<typeof continuousRegistrationFor>[0]);
+
+  expect(registration!.continuous!.delivery).toBe("append");
+  expect(registration!.continuous!.admit).toBeUndefined();
+});
+
+it("does not turn an explicit local registration without continuous delivery into a Java append", () => {
+  const shape = { id: "example:BackendAppend/Line", meaning: "One backend append line.", schema: z.object({ message: z.string() }).strict() };
+  const registration = continuousRegistrationFor({
+    kind: "data",
+    readContext: { selection: { kind: "platform", typeId: RECENT_VISIT, method: "list" } },
+    prepared: { declaration: { delivery: "append" }, resultShape: shape },
+    reads: [{ call: { type: "example:AnotherRead", name: "custom", parameters: {} } }],
+  } as unknown as Parameters<typeof continuousRegistrationFor>[0]);
+
+  expect(registration).toBeUndefined();
+});
+
+it("keeps append actions and opaque positions distinct in the Java reuse key", async () => {
+  const { readViaJava } = await vi.importActual<typeof import("../java-panel-reads")>("../java-panel-reads");
+  vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "batch-test");
+  const base = {
+    source, registration: { panelId: null, framePanelId: null, inputs: {} }, uses: [],
+    call: { type: "example:BackendAppend", name: "tail", parameters: { term: "backend" } },
+  } satisfies JavaPanelRead;
+  const post = vi.fn(async (_url: unknown, _init: globalThis.RequestInit) => Response.json({
+    viewer, results: [{ status: "ready", items: [], next: "Q" }, { status: "ready", items: [], next: "R" }, { status: "ready" }],
+  }));
+  vi.stubGlobal("fetch", post);
+
+  await readViaJava(viewer, [
+    { ...base, call: { ...base.call, action: "append", position: "P" } },
+    { ...base, call: { ...base.call, action: "append", position: "Q" } },
+    { ...base, call: { ...base.call, action: "admit" } },
+  ], credentials);
+
+  const body = JSON.parse(String(post.mock.calls[0]![1].body)) as { reads: JavaPanelRead[] };
+  expect(body.reads.map(read => [read.call?.action, read.call?.position])).toEqual([
+    ["append", "P"], ["append", "Q"], ["admit", undefined],
+  ]);
 });

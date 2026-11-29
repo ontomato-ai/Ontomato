@@ -10,9 +10,18 @@ import java.util.Map;
 import org.springframework.context.i18n.LocaleContextHolder;
 
 /** An owner's existing read, registered as a Spring bean under the projection's type and read name. */
-public record WorkbenchPanelRead(String type, String name, Handler handler, boolean requiresLiveData) implements WorkbenchReadRegistration {
+public record WorkbenchPanelRead(String type, String name, Handler handler, boolean requiresLiveData,
+                                 AdmissionHandler appendAdmission, AppendHandler appendHandler) implements WorkbenchReadRegistration {
     public WorkbenchPanelRead(String type, String name, Handler handler) {
         this(type, name, handler, false);
+    }
+
+    public WorkbenchPanelRead(String type, String name, Handler handler, boolean requiresLiveData) {
+        this(type, name, handler, requiresLiveData, null, null);
+    }
+
+    public static WorkbenchPanelRead append(String type, String name, AdmissionHandler admission, AppendHandler append) {
+        return new WorkbenchPanelRead(type, name, null, false, admission, append);
     }
 
     public static WorkbenchPanelRead liveData(String type, String name, Handler handler) {
@@ -78,6 +87,20 @@ public record WorkbenchPanelRead(String type, String name, Handler handler, bool
     public interface Handler {
         /** Uses the given subject, not servlet state. Null denotes an empty read. */
         Object read(SubjectContext subject, Map<String, Object> parameters);
+    }
+
+    /** Owner admission shared by admission-only checks and every append batch. */
+    @FunctionalInterface
+    public interface AdmissionHandler {
+        void admit(SubjectContext subject, Map<String, Object> parameters);
+    }
+
+    /** One ordered append batch. `next` is the connection's scan position; `position` is consumable with non-empty items. */
+    public record AppendBatch(List<Object> items, Object next, Object position, Boolean gap, Long readAfterMs) {}
+
+    @FunctionalInterface
+    public interface AppendHandler {
+        AppendBatch append(SubjectContext subject, Map<String, Object> parameters, Object position);
     }
 
     /** A handler that also answers the requested row operations when its read returns rows. */

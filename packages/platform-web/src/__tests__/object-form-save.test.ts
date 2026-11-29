@@ -861,7 +861,16 @@ describe("ReferenceChoice refresh", () => {
     type Read = PanelMemberContext["data"]["read"];
     const read = vi.fn<Parameters<Read>, ReturnType<Read>>()
       .mockResolvedValue({ status: "ready", value: { options: [option] } });
-    const projection = { ...member.projection, config: { refreshable: true } };
+    const referenceSource = { type: { kind: "PlatformObjectType" as const, id: platformType } };
+    const projection = {
+      ...member.projection,
+      config: { refreshable: true },
+      data: {
+        ...member.projection.data,
+        options: { read: "options", source: referenceSource, params: {} },
+        selected: { read: "selected", source: referenceSource, params: {} },
+      },
+    };
     const wrapper = mount(ReferenceChoice, {
       props: { formSlot: "form", path: "/name" },
       global: {

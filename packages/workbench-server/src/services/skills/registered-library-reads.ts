@@ -14,23 +14,6 @@ import { readSkillView } from "./view";
 
 const skillLibraryAccessCall = { type: SKILL, name: "count", parameters: {} };
 
-export function prepareSkillLibraryRead(
-  owner: ProductOwner, credentials: AssistantCredentials, selection: PanelReadSelection, params: Record<string, unknown>,
-) {
-  const { typeId, method, primaryKey } = selection;
-  if (typeId !== SKILL || (method !== "count" && method !== "query" && method !== "record" && method !== "files" && method !== "file")) return;
-  return {
-    call: skillLibraryAccessCall,
-    async present(payload: unknown) {
-      z.literal(true).parse(payload);
-      const reads = createSkillReadAdapter(owner, credentials, undefined, await readSkillView(owner.domainId, credentials));
-      if (method === "count") return reads.count();
-      if (method === "query") return reads.query(params);
-      return reads[method](primaryKey!, params);
-    },
-  };
-}
-
 export async function prepareSkillSelectorRead(
   owner: ProductOwner, credentials: AssistantCredentials, selection: PanelReadSelection, params: Record<string, unknown>,
 ) {
@@ -52,8 +35,16 @@ export async function prepareSkillSelectorRead(
 
 export const skillDataReadRegistrations: RegisteredDataReadRegistration[] = [
   ...(["count", "query", "record", "files", "file"] as const).map(method =>
-    ownerReadRegistration(SKILL, method, ({ owner, credentials, selection, params }) =>
-      prepareSkillLibraryRead(owner, credentials, selection, params))),
+    ownerReadRegistration(SKILL, method, ({ owner, credentials, selection: { primaryKey }, params }) => ({
+      call: skillLibraryAccessCall,
+      async present(payload: unknown) {
+        z.literal(true).parse(payload);
+        const reads = createSkillReadAdapter(owner, credentials, undefined, await readSkillView(owner.domainId, credentials));
+        if (method === "count") return reads.count();
+        if (method === "query") return reads.query(params);
+        return reads[method](primaryKey!, params);
+      },
+    }))),
   ...(["options", "resolve"] as const).map(method =>
     ownerReadRegistration(SKILL, method, ({ owner, credentials, selection, params }) =>
       prepareSkillSelectorRead(owner, credentials, selection, params))),
