@@ -33,7 +33,6 @@ export async function preparePanelMetricQuery(
   viewer: ProductOwner,
   projection: ProductProjection,
   { selection, params }: Pick<Awaited<ReturnType<typeof prepareProjectionDataRead>>, "selection" | "params">,
-  locale?: string,
 ): Promise<MetricReadPlan | undefined> {
   const { typeId, method, primaryKey } = selection;
   if (typeId === METRIC_VIEW && method === "result") {
@@ -42,8 +41,8 @@ export async function preparePanelMetricQuery(
       present: presentedMetricOutput,
     };
   }
-  if (typeId === DASHBOARD_CARD && (method === "form" || method === "metricSource"))
-    return prepareDashboardCardMetadataRead(viewer, primaryKey!, method, params, locale);
+  if (typeId === DASHBOARD_CARD && method === "form")
+    return prepareDashboardCardMetadataRead(viewer, primaryKey!, params);
   if (typeId !== DASHBOARD_CARD || method !== "result") return;
   const key = primaryKey!;
   const source = createDashboardCardReadSource(viewer);
@@ -67,11 +66,10 @@ export async function preparePanelMetricRead(
   viewer: ProductOwner,
   projection: ProductProjection,
   prepared: Pick<Awaited<ReturnType<typeof prepareProjectionDataRead>>, "selection" | "params">,
-  locale?: string,
 ): Promise<{ call?: JavaPanelRead["call"]; present(payload: unknown): unknown } | undefined> {
   const { typeId, method, primaryKey } = prepared.selection;
   if (typeId !== DASHBOARD_CARD || method !== "chartTemplate")
-    return preparePanelMetricQuery(viewer, projection, prepared, locale);
+    return preparePanelMetricQuery(viewer, projection, prepared);
   const key = primaryKey!;
   const source = createDashboardCardReadSource(viewer);
   const template = "metricId" in projection && projection.metricId !== undefined
@@ -81,10 +79,10 @@ export async function preparePanelMetricRead(
 }
 
 export const dashboardMetricDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  ownerReadRegistration(METRIC_VIEW, "result", ({ owner, projection, selection, params, credentials }) =>
-    preparePanelMetricRead(owner, projection, { selection, params }, credentials.locale),
+  ownerReadRegistration(METRIC_VIEW, "result", ({ owner, projection, selection, params }) =>
+    preparePanelMetricRead(owner, projection, { selection, params }),
     { messageOnlyCodes: ["ONTOLOGY_QUERY_FAILED", "METRIC_VIEW_NOT_FOUND", "METRIC_VIEW_NOT_EXECUTABLE"] }),
-  ...(["form", "metricSource", "result", "chartTemplate"] as const).map(method =>
-    ownerReadRegistration(DASHBOARD_CARD, method, ({ owner, projection, selection, params, credentials }) =>
-      preparePanelMetricRead(owner, projection, { selection, params }, credentials.locale))),
+  ...(["form", "result", "chartTemplate"] as const).map(method =>
+    ownerReadRegistration(DASHBOARD_CARD, method, ({ owner, projection, selection, params }) =>
+      preparePanelMetricRead(owner, projection, { selection, params }))),
 ];
