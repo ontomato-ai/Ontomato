@@ -28,7 +28,6 @@ import {
 } from "./state";
 import type { PanelText } from "./text";
 import { panelOperations } from "./operations";
-import { executeDeclaredPageAction } from "./panel-operation";
 import { memberInputValue, type PanelProjectionRegistration } from "./ports";
 import { PanelFormAdapters, type PanelDirtyFormEntry } from "./forms";
 import { jsonValuesEqual } from "./form-values";
@@ -1049,8 +1048,14 @@ export function createPanelInstance(manifest: PanelManifest, options: PanelInsta
       for (const registration of registrations.value) {
         const name = Object.keys(registration.operations).find(name => operationIdOf(registration.slot, name) === fullOperationId);
         if (name && registration.operations[name]?.kind === "action") {
-          return runAgentAction(request.operation, request.agentRun, agentContext =>
-            executeDeclaredPageAction(instance, registration.slot, name, { ...actionInput, agentContext }));
+          // The declared executor also consumes this module. Load it only on the caller-owned path.
+          const observed = group!.observedId();
+          return runAgentAction(request.operation, request.agentRun, async agentContext => {
+            const { executeDeclaredPageAction } = await import("./panel-operation");
+            if ((groupFor(fullOperationId) ?? groupFor(request.operation))?.observedId() !== observed)
+              return { ok: false, reason: "stale", message: "The observed action entries changed." };
+            return executeDeclaredPageAction(instance, registration.slot, name, { ...actionInput, agentContext });
+          });
         }
       }
     }
