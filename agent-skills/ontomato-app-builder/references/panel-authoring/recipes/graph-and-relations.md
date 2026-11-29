@@ -1,6 +1,9 @@
 # Connect a graph and its relations
 
 Inspect the graph and relation data ports in the component reference and the named reads in `panel type`.
+When naming object types in a graph or picker, use the record or option label from the ontology model.
+Use the raw `showName` when editing the object type.
+
 Declare a shared [graph selection type](../RUNTIME.md#graph-selection) in `manifest.state`. `InstanceGraph` uses
 `selected` as its selection port. To connect its selection and relation filters, write:
 
