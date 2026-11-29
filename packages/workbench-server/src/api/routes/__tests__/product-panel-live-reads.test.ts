@@ -103,6 +103,7 @@ function postReadRequest(path: string, body: unknown, token: string | null = "re
 
 const heartbeatMs = 15_000;
 let deniedProjection: string | undefined;
+let entryAllowed: boolean;
 let logsPermission: boolean;
 let workbenchSource: string;
 const admissions: JavaPanelRead[][] = [];
@@ -117,6 +118,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "reader-fixture");
   deniedProjection = undefined;
+  entryAllowed = true;
   logsPermission = true;
   workbenchSource = projections.workbench.source;
   admissions.length = 0;
@@ -145,10 +147,14 @@ beforeEach(() => {
     if (body.kind !== "read") throw new Error(`Unexpected panel read request: ${body.kind}`);
     const batch = body.reads as JavaPanelRead[];
     admissions.push(batch);
-    return { text: JSON.stringify({ viewer: reader, results: batch.map(read =>
-      deniedProjection && read.uses.some(use => use.target.id === deniedProjection)
-        ? { status: "forbidden", error: "Projection access denied" }
-        : { status: "ready" }) }) };
+    const results = batch.map(read => {
+      if (!entryAllowed && read.source.applicationId === source.applicationId && read.source.useId === source.useId)
+        return { status: "forbidden", code: "ENTRY_FORBIDDEN", error: "Entry access denied" };
+      if (deniedProjection && read.uses.some(use => use.target.id === deniedProjection))
+        return { status: "forbidden", error: "Projection access denied" };
+      return { status: "ready" };
+    });
+    return { text: JSON.stringify({ viewer: reader, results }) };
   });
 
   const time = new Date("2026-11-29T00:00:00Z");
@@ -417,6 +423,33 @@ it("rechecks placement and owner access on fixed heartbeats and closes only the 
   expect(workbench.close).toHaveBeenCalledTimes(1);
   expect(mocks.subscribe).toHaveBeenCalledTimes(2);
   expect(stream.next).not.toHaveBeenCalled();
+});
+
+it("ends all streaming members of an entry at the next heartbeat after entry access is revoked", async () => {
+  const stream = postReads();
+  await vi.advanceTimersByTimeAsync(0);
+  const workbench = tails.get("ontomato")!;
+  const backend = tails.get("backend")!;
+  const workbenchLine = { source: "ontomato", message: "Workbench line" } as const;
+  const backendLine = { source: "backend", message: "Backend line" } as const;
+  workbench.emit(21, workbenchLine);
+  backend.emit(31, backendLine);
+  expect(stream.frames()).toEqual([
+    { kind: "append", index: 0, items: [workbenchLine], position: 21 },
+    { kind: "append", index: 1, items: [backendLine], position: 31 },
+  ]);
+  entryAllowed = false;
+  await vi.advanceTimersByTimeAsync(heartbeatMs);
+  const refusal = { status: "forbidden", reason: "Entry access denied" };
+  expect(workbench.close).toHaveBeenCalledOnce();
+  expect(backend.close).toHaveBeenCalledOnce();
+  expect(stream.frames().slice(2)).toEqual([
+    { kind: "status", index: 0, response: refusal },
+    { kind: "status", index: 1, response: refusal },
+  ]);
+  workbench.emit(22, workbenchLine);
+  backend.emit(32, backendLine);
+  expect(stream.frames()).toHaveLength(4);
 });
 
 it("ends all affected sources with the batch admission error and sends no success heartbeat", async () => {
