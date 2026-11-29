@@ -170,6 +170,38 @@ it.each([
   else expect(answers[1]).toEqual(answers[0]);
 });
 
+it("forwards independent owner value directives through the Java batch and the panel answer", async () => {
+  const { readViaJava } = await vi.importActual<typeof import("../java-panel-reads")>("../java-panel-reads");
+  const cases = [
+    { rereadAfterMs: 5000 },
+    { sourceObjectTypes: [] },
+    { rereadAfterMs: 5000, sourceObjectTypes: ["Order"] },
+    {},
+  ];
+  const records = cases.map((_, index) => ({
+    primaryKey: `audit-${index}`, label: "Audit event", fields: { userName: "Alice" },
+  }));
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
+  for (const { primaryKey } of records) {
+    mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
+    mocks.prepare.mockResolvedValueOnce({
+      declaration: { result: "panelRecord" }, params: {}, inputs: {},
+      selection: { kind: "platform", typeId: AUDIT_LOG, method: "record", primaryKey },
+    });
+  }
+  mocks.read.mockImplementationOnce(readViaJava);
+  vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "batch-test");
+  const results = records.map((payload, index) => ({ status: "ready", payload, ...cases[index] }));
+  const post = vi.fn(async () => Response.json({ viewer, results }));
+  vi.stubGlobal("fetch", post);
+
+  const prepared = await prepareRegisteredDataReads(credentials, records.map(({ primaryKey }) =>
+    ({ ...request, memberPath: [{ member: primaryKey }] })));
+  expect(await runPreparedDataReads(credentials, prepared)).toEqual(records.map((value, index) =>
+    ({ status: "ready", value, ...cases[index] })));
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
 it("delivers a newly contributed result using only its owner's read declaration", async () => {
   const { assembleReadOwners } = await import("@ontomato/contracts/platform-object-types");
   const { projectionDataReadOutcome } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
