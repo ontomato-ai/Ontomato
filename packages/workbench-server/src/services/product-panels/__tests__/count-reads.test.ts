@@ -158,9 +158,10 @@ describe("platform count reads", () => {
       kind: "projection", projection, trail: [],
       member: { inputs: { className: { state: "selectedNode", field: "primaryKey" } } },
     });
-    mocks.read.mockImplementation(async () => ({ viewer: owner, results: [{ status: "ready", payload: {
-      views: [attribute], fieldLabels: {}, classLabels: { Device: "Device" },
-    } }] }));
+    mocks.read.mockImplementation(async () => ({ viewer: owner, results: [{ status: "ready", payload: [{
+      primaryKey: JSON.stringify([attribute.className, attribute.name]), label: attribute.showName,
+      fields: { className: attribute.className, name: attribute.name }, fieldLabels: {},
+    }] }] }));
 
     await expect(readPanelData(owner, viewer, {
       source: { ...source, kind: "registered" },
