@@ -550,11 +550,52 @@ export class AgentChannel {
     await this.facts.update(scope, intent);
     const next = await this.facts.claimNext(scope, run.sessionId);
     if (next) return next;
+    if (intent.cancelled || run.channel.requestedBy) return;
+    const [input] = await this.facts.pending(scope, run.sessionId);
+    if (!input) return;
+    const followUp = await this.facts.reserve(scope, run.sessionId, randomUUID(), input.id, run.channel, {
+      language: intent.language, context: intent.context, executionUserId: run.executionUserId,
+    });
+    this.retain(followUp);
+    return followUp;
+  }
+
+  private async settledDelegationLocked(scope: Scope, run: RuntimeRun) {
+    const channel = run.channel;
+    if (!channel?.requestedBy) return;
+    const session = await this.runtime.store.session(scope, run.sessionId);
+    if (session.activeRunId || session.latestRunId !== run.id || await this.facts.waiting(scope, run.sessionId)) return;
+    const intent = await this.facts.intent(scope, run.id);
     if (intent.cancelled) return;
-    const rows = await this.facts.pending(scope, run.sessionId);
-    if (!rows.length) return;
-    const followUp=await this.facts.reserve(scope, run.sessionId, randomUUID(), rows[0].id, run.channel, { language: intent.language,context: intent.context,executionUserId:run.executionUserId,agentName:intent.agentName });
-    this.retain(followUp);return followUp;
+    const [input] = await this.facts.pending(scope, run.sessionId);
+    if (!input) return;
+    const binding = await this.facts.binding(scope, run.sessionId);
+    if (!isDeepStrictEqual(binding.agent, channel.agent) || !isDeepStrictEqual(intent.channel, channel))
+      throw new RuntimeError(409, "AGENT_CHANGED", "The delegated session is bound to another agent or caller");
+    const lookup: AgentNameLookup = {
+      agent: binding.agent, actor: channel.actor, domainId: scope.domainId,
+      language: intent.language, executionUserId: run.executionUserId,
+    };
+    return { lookup, channel, binding, inputId: input.id, inputIntentId: input.intentId, context: intent.context };
+  }
+
+  async continueDelegationAfterStop(scope: Scope, run: RuntimeRun) {
+    const inspect = () => this.settledDelegationLocked(scope, run);
+    const candidate = await this.runtime.locked(scope, run.sessionId, inspect);
+    if (!candidate) return;
+    // The directory can call into this session. Keep the input pending until the same admission can be reserved.
+    const agentName = await this.directoryAgentName(candidate.lookup, this.credential(candidate.channel));
+    return this.runtime.locked(scope, run.sessionId, async () => {
+      const current = await inspect();
+      if (!current) return;
+      if (!isDeepStrictEqual(current, candidate))
+        throw new RuntimeError(409, "AGENT_CHANGED", "The delegated follow-up changed while reading its directory");
+      const followUp = await this.facts.reserve(scope, run.sessionId, randomUUID(), current.inputId, current.channel, {
+        language: current.lookup.language, context: current.context, executionUserId: current.lookup.executionUserId, agentName,
+      });
+      this.retain(followUp);
+      return followUp;
+    });
   }
   async stopped(scope: Scope, run: RuntimeRun, next?: AgentRunIntent) {
     if (!run.channel) return;
@@ -889,11 +930,14 @@ export class AgentChannel {
     const tasks: AgentTask[] = [];
     for (const { intent,rootRunId } of roots) {
       const requestedBy = intent.channel.requestedBy!;
+      const agentName = intent.agentName;
+      if (!agentName?.trim())
+        throw new RuntimeError(500, "DELEGATED_TASK_NAME_MISSING", "Stored delegated task has no display name");
       const delivery = await this.readTaskDelivery(intent, scope.domainId);
       const input = (await this.runtime.store.messages(this.scope(intent.session,scope.domainId),intent.session.sessionId)).find(row => row.id === intent.inputId)!.message;
       tasks.push({ id: intent.id, kind: "agent", root: { sessionId, runId: rootRunId }, requestedBy, parentTaskId: own(requestedBy) ? null : requestedBy.runId,
         title: intent.title ?? (typeof input.content === "string" ? input.content.split("\n")[0] : intent.channel.agent.agentId), status: delivery?.status ?? intent.status, error: intent.error ? { code: "AGENT_EXECUTION_FAILED", message: intent.error } : null,
-        createdAt: intent.createdAt, agentRef: intent.channel.agent, agentName: intent.agentName!, sessionRef: intent.session, runId: intent.id, process: delivery?.process ?? { mode: "none" }, results: delivery?.results ?? [] });
+        createdAt: intent.createdAt, agentRef: intent.channel.agent, agentName, sessionRef: intent.session, runId: intent.id, process: delivery?.process ?? { mode: "none" }, results: delivery?.results ?? [] });
     }
     // Quality checks belong to the host's replies; the host adds them to this projection.
     return { sessionId, tasks, qualityResults: [], preparationFailures: await this.facts.preparationFailures(scope,sessionId), queuedRuns: await this.facts.queuedRuns(scope,sessionId), pendingQuestions: await this.facts.pendingQuestions(scope,sessionId), notifications: (await this.runtime.store.messages(scope, sessionId)).filter(row => row.message.role === "notification") };

@@ -29,7 +29,7 @@ import type { PresentationReceipt } from "@ontomato/contracts/agent-presentation
 import { assistantAgentListSchema } from "@ontomato/contracts/assistant-chat";
 import type { PageSkillContext } from "@ontomato/contracts/page-context";
 import type { RuntimeCursor, RuntimeEventEnvelope, RuntimeStreamFrame } from "@ontomato/contracts/agent-runtime-events";
-import { agentTasksFrameSchema, type AgentTasksFrame } from "@ontomato/contracts/agent-tasks";
+import { agentTaskErrorSchema, agentTasksFrameSchema, type AgentTasksFrame } from "@ontomato/contracts/agent-tasks";
 
 /*
  * The one client of the agent-host proxy interface: every host that serves this shell exposes the
@@ -170,6 +170,13 @@ export interface AgentHostClientOptions {
 
 const enc = encodeURIComponent;
 
+function taskStreamError(value: unknown): Error | undefined {
+  if (typeof value !== "object" || value === null || !("error" in value)) return;
+  const error = agentTaskErrorSchema.safeParse(value.error);
+  if (error.success)
+    return Object.assign(new Error(error.data.message ?? "Agent session task read failed"), { code: error.data.code });
+}
+
 export function createAgentHostClient(options: AgentHostClientOptions): AgentHostClient {
   const call = (path: string, init: RequestInit = {}) => options.request(path, init);
   const json = async <T>(path: string, init: RequestInit = {}): Promise<T> =>
@@ -266,7 +273,15 @@ export function createAgentHostClient(options: AgentHostClientOptions): AgentHos
             headers: { Accept: "text/event-stream" },
             signal: controller.signal,
           });
+          if (!response.ok) {
+            const failure = await response.json().catch(() => undefined);
+            throw taskStreamError(failure) ?? new Error("Agent session task stream failed");
+          }
           const settled = await readSseData(response, (data) => {
+            if (typeof data === "object" && data !== null && "type" in data && data.type === "error") {
+              const error = taskStreamError(data);
+              if (error) throw error;
+            }
             const parsed = agentTasksFrameSchema.parse(data);
             handlers.frame(parsed);
             return parsed.settled;

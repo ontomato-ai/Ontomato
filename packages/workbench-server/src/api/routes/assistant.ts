@@ -41,6 +41,7 @@ const router: ReturnType<typeof Router> = Router(),
 
 import { context, id, wrap } from "../utils/agent-host";
 import { getRequestId } from "../../logging/log-context";
+import { HttpError } from "../../utils/errors";
 import { createAgentHostRouter } from "./agent-host";
 import { publishBrowserEvents } from "./browser-events";
 
@@ -126,11 +127,16 @@ router.post("/sessions/:sessionId/tasks/events", wrap(async (req, res) => {
   const sessionId = id(req, "sessionId"), { owner } = context(req);
   await publishBrowserEvents(req, res, async ({ signal, open, send }) => {
     await assistantService.snapshot(sessionId, owner);
-    await streamAssistantSessionTasks(sessionId, owner, {
-      signal,
-      open,
-      onSnapshot: snapshot => send({ type: "tasks_snapshot", ...snapshot, settled: false }),
-    });
+    try {
+      await streamAssistantSessionTasks(sessionId, owner, {
+        signal,
+        open,
+        onSnapshot: snapshot => send({ type: "tasks_snapshot", ...snapshot, settled: false }),
+      });
+    } catch (error) {
+      if (!res.headersSent || !(error instanceof HttpError) || error.code !== "DELEGATED_TASK_NAME_MISSING") throw error;
+      send({ type: "error", error: { code: error.code, message: error.message } });
+    }
   });
 }));
 router.get("/sessions/:sessionId/tasks/:taskId/process", wrap(async (req, res) => {

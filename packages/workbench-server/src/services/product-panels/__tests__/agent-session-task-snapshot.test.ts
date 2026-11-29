@@ -230,3 +230,24 @@ it("opens the legacy subscription before delivering its existing snapshot fields
   }));
   expect(open.mock.invocationCallOrder[0]).toBeLessThan(onSnapshot.mock.invocationCallOrder[0]!);
 });
+
+
+it("reports a Runtime task name failure to the registered read and continuous observer", async () => {
+  const failure = { code: "DELEGATED_TASK_NAME_MISSING", message: "Stored delegated task has no display name" };
+  vi.spyOn(RuntimeClient.prototype, "request").mockRejectedValue(new HttpError(500, failure.message, failure.code));
+  await expect(read()).rejects.toMatchObject({ status: 500, ...failure });
+
+  const upstream = source();
+  const sink = { append: vi.fn(), value: vi.fn(), end: vi.fn() };
+  await continuous.admit!(context);
+  const release = await continuous.open(context, undefined, sink);
+  try {
+    upstream.send({ type: "ready" });
+    upstream.send({ type: "error", error: failure });
+    await vi.waitFor(() => expect(sink.end).toHaveBeenCalledWith({ status: "error", ...failure }));
+    expect(sink.value).not.toHaveBeenCalled();
+    expect(sink.append).not.toHaveBeenCalled();
+  } finally {
+    release();
+  }
+});
