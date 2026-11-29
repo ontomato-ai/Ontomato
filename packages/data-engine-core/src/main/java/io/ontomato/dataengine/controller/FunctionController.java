@@ -202,6 +202,15 @@ public class FunctionController {
 		return ret;
 	}
 
+	private record FunctionInstance(String id, String name, String operation) {}
+
+	@Bean
+	WorkbenchPanelRead functionInstanceDirectory() {
+		return new WorkbenchPanelRead("platform:Function", "instanceDirectory", (subject, parameters) ->
+				functionService.listVisible(null, null, subject).stream()
+						.map(function -> new FunctionInstance(function.getId(), function.getName(), function.getOperation())).toList());
+	}
+
 	@Bean
 	WorkbenchPanelRead functionPanelList() {
 		return new WorkbenchPanelRead("platform:Function", "list", (subject, parameters) ->
