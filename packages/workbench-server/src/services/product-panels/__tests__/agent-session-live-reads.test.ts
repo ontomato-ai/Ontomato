@@ -486,7 +486,8 @@ describe("platform:AgentSession history and reply reads", () => {
       pendingMessages: [
         { id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", message: { role: "system", content: "private pending instructions", timestamp: 3 } },
       ],
-      toolExecutions: [],
+      outcome: { ownerOnlyProbe: 123 },
+      toolExecutions: [{ toolCallId: "active-tool", toolName: "read", args: { path: "report.md" }, status: "running", result: null }],
       artifacts: [],
     });
     runtime.frameSets = [
@@ -495,11 +496,14 @@ describe("platform:AgentSession history and reply reads", () => {
         type: "message_update",
         messageId: "66666666-6666-4666-8666-666666666666",
         assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "after replacement" },
+      }, replacementStreamId), envelope(14, {
+        type: "tool_execution_end", toolCallId: "active-tool", toolName: "read",
+        isError: false, outcome: "success", result: { content: [{ type: "text", text: "done" }], details: {} },
       }, replacementStreamId)],
     ];
     const reader = sink();
     const stop = await registration("reply").continuous!.open(context("reply"), encodeAgentSessionRunPosition(initial), reader);
-    await vi.waitFor(() => expect(reader.append).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(reader.append).toHaveBeenCalledTimes(3));
     stop();
 
     const [snapshotItems, snapshotPosition] = reader.append.mock.calls[0]!;
@@ -507,6 +511,14 @@ describe("platform:AgentSession history and reply reads", () => {
     expect(agentSessionReplyItemSchema.safeParse(replacementItem).success).toBe(true);
     expect(replacementItem).toMatchObject({ type: "snapshot", snapshot: { run: { id: runId } } });
     expect(replacementItem.snapshot.run).not.toHaveProperty("definition");
+    expect(replacementItem.snapshot.run).not.toHaveProperty("outcome");
+    expect(replacementItem.snapshot.run.process).toContainEqual(expect.objectContaining({
+      toolCallId: "active-tool", toolName: "read", input: JSON.stringify({ path: "report.md" }, null, 2),
+    }));
+    const endItem = reader.append.mock.calls[2]![0][0];
+    expect(agentSessionReplyItemSchema.safeParse(endItem).success).toBe(true);
+    expect(endItem.envelope.event.entry).toMatchObject({ toolCallId: "active-tool", status: "completed", output: "done" });
+    expect(endItem.envelope.event.entry).not.toHaveProperty("input");
     expect(replacementItem.snapshot.messages).toHaveLength(1);
     expect(replacementItem.snapshot.messages[0].message.role).toBe("user");
     expect(replacementItem.snapshot.pendingMessages).toEqual([]);
@@ -590,21 +602,21 @@ describe("platform:AgentSession history and reply reads", () => {
     expect(agentSessionReplyItemSchema.safeParse(item({
       type: "process_changed",
       entry: {
-        key: `detail:${runId}:d1`, runId, order: 0, kind: "detail",
+        key: `detail:${runId}:d1`, runId, kind: "detail",
         detail: { key: "d1", text: "A future step" },
       },
     })).success).toBe(false);
     expect(agentSessionReplyItemSchema.safeParse(item({
       type: "process_changed",
       entry: {
-        key: `detail:${runId}:d1`, runId, order: 0, kind: "detail",
+        key: `detail:${runId}:d1`, runId, kind: "detail",
         detail: { key: "d1", text: "A warning", category: "diagnostic", ref: null, scope: "run" },
       },
     })).success).toBe(false);
     expect(agentSessionReplyItemSchema.safeParse(item({
       type: "process_changed",
       entry: {
-        key: `detail:${runId}:d1`, runId, order: 0, kind: "detail",
+        key: `detail:${runId}:d1`, runId, kind: "detail",
         detail: { key: "d1", text: "A future step", category: "future_category", ref: null, scope: "run" },
       },
     })).success).toBe(true);
@@ -639,17 +651,54 @@ describe("platform:AgentSession history and reply reads", () => {
     await vi.waitFor(() => expect(reader.append).toHaveBeenCalledTimes(3));
     stop();
     const entries = reader.append.mock.calls.map(([items]) => items[0].envelope.event.entry);
-    expect(entries[0]).toMatchObject({ kind: "tool", status: "running", input: JSON.stringify(args, null, 2), output: "" });
+    expect(entries[0]).toMatchObject({ kind: "tool", status: "running", input: JSON.stringify(args, null, 2) });
     expect(entries[1]).toMatchObject({ kind: "tool", status: "running", output: "partial output" });
     expect(entries[2]).toMatchObject({ kind: "tool", status: "completed", output: "final output" });
+    expect(entries[0]).not.toHaveProperty("output");
+    expect(entries[1].input).toBe(JSON.stringify(args, null, 2));
+    expect(entries[2]).not.toHaveProperty("input");
     for (const entry of entries) {
-      expect(typeof entry.input).toBe("string");
-      expect(typeof entry.output).toBe("string");
       expect(entry).not.toHaveProperty("args");
       expect(entry).not.toHaveProperty("result");
       expect(entry).not.toHaveProperty("partialResult");
     }
     expect(JSON.stringify(reader.append.mock.calls)).not.toContain("structured-secret");
+  });
+
+  it("keeps a tool update valid after reopening after its start", async () => {
+    const args = { command: "status" };
+    runtime.frameSets = [[envelope(9, {
+      type: "tool_execution_update", toolCallId: "call-1", toolName: "bash",
+      args, partialResult: { text: "progress" },
+    })]];
+    const reader = sink();
+    const position = encodeAgentSessionRunPosition({ runId, streamId, seq: 8 });
+    const stop = await registration("reply").continuous!.open(context("reply"), position, reader);
+    await vi.waitFor(() => expect(reader.append).toHaveBeenCalledTimes(1));
+    stop();
+
+    const item = reader.append.mock.calls[0]![0][0];
+    expect(agentSessionReplyItemSchema.safeParse(item).success).toBe(true);
+    expect(item.envelope.event.entry).toMatchObject({
+      toolCallId: "call-1", toolName: "bash", output: "progress", input: JSON.stringify(args, null, 2),
+    });
+    expect(item.envelope.event.entry).not.toHaveProperty("order");
+  });
+
+  it("keeps unprojected business result properties out of the public end item", async () => {
+    runtime.frameSets = [[envelope(14, {
+      type: "agent_end", status: "stopped", stopReason: "stop", errorMessage: null,
+      answerMessageId: null, workspaceCommit: null, messages: [], outcome: { ownerOnlyProbe: 123 },
+    })]];
+    const reader = sink();
+    const position = encodeAgentSessionRunPosition({ runId, streamId, seq: 13 });
+    const stop = await registration("reply").continuous!.open(context("reply"), position, reader);
+    await vi.waitFor(() => expect(reader.append).toHaveBeenCalledTimes(1));
+    stop();
+
+    const item = reader.append.mock.calls[0]![0][0];
+    expect(item.envelope.event).not.toHaveProperty("outcome");
+    expect(agentSessionReplyItemSchema.safeParse(item).success).toBe(true);
   });
 
   it("refuses to open a reply without the position handed out by the history snapshot", async () => {

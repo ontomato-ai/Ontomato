@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createAgentSessionReadState } from "../session-read.ts";
+
+const runId = "33333333-3333-4333-8333-333333333333";
+const sessionId = "11111111-1111-4111-8111-111111111111";
+const streamId = "44444444-4444-4444-8444-444444444444";
+const timestamp = "2026-11-29T00:00:00.000Z";
+const stub = {
+  kind: "tool", runId, toolCallId: "call-1", key: "tool:call-1", toolName: "bash", input: '{"command":"status"}',
+  activity: "run", skill: null, text: "status", status: "running",
+};
+function snapshot(stream, seq, process = []) {
+  return { cursor: { runId, streamId: stream, seq },
+    run: { id: runId, status: "running", createdAt: timestamp, finishedAt: null, stopReason: null, errorMessage: null,
+      answerMessageId: null, workspaceCommit: null, process },
+    messages: [], pendingMessages: [], pendingQuestions: [], artifacts: [] };
+}
+function frame(stream, seq, event) {
+  return { type: "event", envelope: { sessionId, cursor: { runId, streamId: stream, seq }, timestamp, event } };
+}
+function finish(stream, seq) {
+  return frame(stream, seq, { type: "process_changed",
+    entry: { kind: "tool", key: stub.key, toolCallId: stub.toolCallId, runId, status: "completed", output: "finished" } });
+}
+
+test("keeps the first tool position, name and displayed input when a reopened observation gives only the result", () => {
+  const a = createAgentSessionReadState(snapshot(streamId, 2));
+  const b = createAgentSessionReadState(snapshot(streamId, 2));
+  const start = frame(streamId, 5, { type: "process_started", entry: stub });
+  a.apply(start);
+  b.apply(start);
+  const progress = frame(streamId, 8, { type: "process_changed", entry: { kind: "tool", key: stub.key, runId,
+    toolCallId: stub.toolCallId, status: "running", output: "progress" } });
+  a.apply(progress);
+  assert.equal(b.value.cursor.seq, 5);
+  b.apply(progress);
+  const end = finish(streamId, 11);
+  for (const reader of [a, b]) {
+    const delivered = reader.apply(end);
+    assert.equal(reader.apply(end), delivered);
+    assert.deepEqual(reader.value.run.process, [{ ...stub, order: 5, status: "completed", output: "finished" }]);
+  }
+});
+
+test("resumes a tool from a replacement snapshot and applies later partial updates in place", () => {
+  const reader = createAgentSessionReadState(snapshot(streamId, 8));
+  const newStream = "55555555-5555-4555-8555-555555555555";
+  const tool = { ...stub, order: 2, output: "already displayed" };
+  const cut = snapshot(newStream, 30, [tool]);
+  reader.apply({ type: "snapshot", snapshot: cut });
+  const result = reader.apply(finish(newStream, 34));
+  assert.deepEqual(result.run.process, [{ ...tool, status: "completed", output: "finished" }]);
+  assert.deepEqual(result.cursor, { runId, streamId: newStream, seq: 34 });
+  assert.equal(cut.run.process[0].output, "already displayed");
+});
+
+test("merges public message deltas at their original indices across sequence gaps", () => {
+  const reader = createAgentSessionReadState(snapshot(streamId, 0));
+  const messageId = "77777777-7777-4777-8777-777777777777";
+  const message = { role: "assistant", content: [], stopReason: "pending", timestamp: 1 };
+  reader.apply(frame(streamId, 1, { type: "message_start", messageId, message }));
+  const text = frame(streamId, 5, {
+    type: "message_content_changed", messageId, contentIndex: 2, contentKind: "text", delta: "First",
+  });
+  reader.apply(text);
+  reader.apply(text);
+  reader.apply(frame(streamId, 8, {
+    type: "message_content_changed", messageId, contentIndex: 2, contentKind: "text", delta: " line",
+  }));
+  const settled = { ...message, content: [{ type: "text", text: "First line" }], stopReason: "stop" };
+  assert.deepEqual(reader.value.pendingMessages[0].message.content, settled.content);
+  reader.apply(frame(streamId, 11, { type: "message_end", messageId, messageSeq: 4, contextSeq: 3, message: settled }));
+  assert.deepEqual(reader.value.pendingMessages, []);
+  assert.deepEqual(reader.value.messages.map(row => [row.id, row.message]), [[messageId, settled]]);
+});

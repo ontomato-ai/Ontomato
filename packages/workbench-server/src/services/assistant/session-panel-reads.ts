@@ -31,7 +31,6 @@ import { assistantStore } from "./store";
 
 type RuntimeToolExecution = AgentHostRunSnapshot["toolExecutions"][number];
 type RuntimeRunPresentation = {
-  outcome?: RuntimeJsonValue;
   details?: Array<{ detail: RuntimeRunDetail; timestamp: number }>;
   usageUpdate?: RuntimeUsageUpdate | null;
 };
@@ -231,6 +230,15 @@ function toolResultOutput(result: RuntimeToolExecution["result"]): string {
   return result ? result.content.map(part => part.type === "text" ? part.text : "").join("") : "";
 }
 
+function toolIdentity(runId: string, toolCallId: string) {
+  return { kind: "tool" as const, key: `tool:${toolCallId}`, runId, toolCallId };
+}
+
+function toolDisplay(toolName: string, args: Record<string, RuntimeJsonValue>) {
+  const skill = toolSkill(toolName, args);
+  return { toolName, activity: toolActivity(toolName, skill, args), skill, text: toolSummary(args), input: toolInputText(args) };
+}
+
 function toolEntry(
   runId: string,
   order: number,
@@ -240,20 +248,7 @@ function toolEntry(
   status: "running" | "completed" | "failed" | "unknown",
   output: string,
 ): Extract<AgentSessionProcessEntry, { kind: "tool" }> {
-  return {
-    key: `tool:${toolCallId}`,
-    runId,
-    order,
-    kind: "tool",
-    toolCallId,
-    toolName,
-    activity: toolActivity(toolName, toolSkill(toolName, args), args),
-    text: toolSummary(args),
-    skill: toolSkill(toolName, args),
-    status,
-    input: toolInputText(args),
-    output,
-  };
+  return { ...toolIdentity(runId, toolCallId), ...toolDisplay(toolName, args), order, status, output };
 }
 
 function projectProcess(
@@ -280,7 +275,7 @@ function projectProcess(
       ...(record.message.outcome !== undefined ? { outcome: record.message.outcome } : {}),
     });
   }
-  const pushTool = (messageId: string | null, part: { id: string; name: string; arguments: Record<string, RuntimeJsonValue> }, settled: boolean) => {
+  const pushTool = (part: { id: string; name: string; arguments: Record<string, RuntimeJsonValue> }, settled: boolean) => {
     const execution = part.id ? executionById.get(part.id) : undefined;
     const result = part.id ? resultById.get(part.id) : undefined;
     const args = execution?.args ?? part.arguments;
@@ -289,20 +284,8 @@ function projectProcess(
       : result
         ? result.outcome === "unknown" ? "unknown" : result.outcome === "failure" || result.isError ? "failed" : "completed"
         : settled ? "unknown" : "running";
-    push({
-      key: `tool:${part.id || messageId}`,
-      runId,
-      order,
-      kind: "tool",
-      toolCallId: part.id,
-      toolName: execution?.toolName ?? part.name,
-      activity: toolActivity(execution?.toolName ?? part.name, toolSkill(execution?.toolName ?? part.name, args), args),
-      text: toolSummary(args),
-      skill: toolSkill(execution?.toolName ?? part.name, args),
-      status,
-      input: toolInputText(args),
-      output: execution ? toolResultOutput(execution.result) : result?.output ?? "",
-    });
+    push(toolEntry(runId, order, part.id, execution?.toolName ?? part.name, args, status,
+      execution ? toolResultOutput(execution.result) : result?.output ?? ""));
   };
   const messageText = (message: RuntimeMessage) => message.role === "user" || message.role === "notification" ? textOf(message.content) : "";
   for (const record of records) {
@@ -335,7 +318,7 @@ function projectProcess(
         if (!part.thinking.trim()) return;
         push({ key: `thinking:${record.id}:${index}`, runId, order, kind: "thinking", messageId: record.id, text: part.thinking, status: "done" });
       } else if (part.type === "toolCall") {
-        pushTool(record.id, part, true);
+        pushTool(part, true);
       }
     });
   }
@@ -347,7 +330,7 @@ function projectProcess(
       } else if (part.type === "thinking") {
         push({ key: `thinking:${pending.id}:${index}`, runId, order, kind: "thinking", messageId: pending.id, text: part.thinking, status: "streaming" });
       } else if (part.type === "toolCall") {
-        pushTool(pending.id, part, false);
+        pushTool(part, false);
       }
     });
   }
@@ -384,7 +367,6 @@ function projectRun(
     workspaceCommit: run.workspaceCommit,
     createdAt: run.createdAt,
     finishedAt: run.finishedAt,
-    ...(run.outcome !== undefined ? { outcome: run.outcome } : {}),
     ...(usage ? { usage } : {}),
     process: projectProcess(run.id, run.answerMessageId, records, pendingMessages, toolExecutions, run.details),
   };
@@ -417,129 +399,84 @@ function projectHistory(page: AgentHostSessionHistory) {
   };
 }
 
-class LiveProjection {
-  private order = 0;
-  private readonly orderByKey = new Map<string, number>();
-  private readonly tools = new Map<string, { toolName: string; args: Record<string, RuntimeJsonValue>; output: string }>();
-
-  reset(snapshot: AgentSessionRunSnapshotValue, source?: AgentHostRunSnapshot) {
-    this.orderByKey.clear();
-    this.tools.clear();
-    this.order = 0;
-    for (const entry of snapshot.run.process) {
-      this.orderByKey.set(entry.key, entry.order);
-      this.order = Math.max(this.order, entry.order + 1);
-      if (entry.kind === "tool") {
-        const execution = source?.toolExecutions.find(item => item.toolCallId === entry.toolCallId);
-        this.tools.set(entry.toolCallId, {
-          toolName: execution?.toolName ?? entry.toolName,
-          args: execution?.args ?? {},
-          output: entry.output,
-        });
-      }
+function projectEvent(envelope: RuntimeEventEnvelope): AgentSessionPublicEvent | null {
+  const event = envelope.event;
+  switch (event.type) {
+    case "agent_start":
+      return { type: "run_started" };
+    case "input_received": {
+      const message = projectMessage(event.message);
+      return message ? { type: "input_received", messageId: event.messageId, messageSeq: event.messageSeq, message } : null;
     }
-  }
-
-  private positionOf(key: string): number {
-    const existing = this.orderByKey.get(key);
-    if (existing !== undefined) return existing;
-    const order = this.order++;
-    this.orderByKey.set(key, order);
-    return order;
-  }
-
-  event(envelope: RuntimeEventEnvelope): AgentSessionPublicEvent | null {
-    const event = envelope.event;
-    switch (event.type) {
-      case "agent_start":
-        return { type: "run_started" };
-      case "input_received": {
-        const message = projectMessage(event.message);
-        return message ? { type: "input_received", messageId: event.messageId, messageSeq: event.messageSeq, message } : null;
-      }
-      case "message_start": {
-        const message = projectMessage(event.message);
-        return message ? { type: "message_start", messageId: event.messageId, message } : null;
-      }
-      case "message_update": {
-        const change = event.assistantMessageEvent;
-        if (change.type !== "text_delta" && change.type !== "thinking_delta") return null;
-        return {
-          type: "message_content_changed",
-          messageId: event.messageId,
-          contentIndex: change.contentIndex,
-          contentKind: change.type === "text_delta" ? "text" : "thinking",
-          delta: change.delta,
-        };
-      }
-      case "message_end": {
-        const message = projectMessage(event.message);
-        return message ? {
-          type: "message_end",
-          messageId: event.messageId,
-          messageSeq: event.messageSeq,
-          contextSeq: event.contextSeq,
-          message,
-        } : null;
-      }
-      case "pending_questions_changed":
-        return { type: "pending_questions_changed", pendingQuestions: event.pendingQuestions.map(projectQuestion) };
-      case "artifact_registered":
-        return { type: "artifact_registered", artifact: event.artifact };
-      case "usage_updated": {
-        const usage = projectUsageUpdate(event.usage);
-        return usage ? { type: "usage_updated", usage } : null;
-      }
-      case "tool_execution_start": {
-        const args = event.args;
-        this.tools.set(event.toolCallId, { toolName: event.toolName, args, output: "" });
-        return { type: "process_changed", entry: this.toolProcess(envelope.cursor.runId, event.toolCallId, "running", "") };
-      }
-      case "tool_execution_update":
-        return { type: "process_changed", entry: this.toolProcess(envelope.cursor.runId, event.toolCallId, "running", event.partialResult.text) };
-      case "tool_execution_end":
-        return { type: "process_changed", entry: this.toolProcess(
-          envelope.cursor.runId,
-          event.toolCallId,
-          event.outcome === "unknown" ? "unknown" : event.outcome === "failure" || event.isError ? "failed" : "completed",
-          textOf(event.result.content),
-        ) };
-      case "run_detail":
-        return {
-          type: "process_changed",
-          entry: {
-            key: `detail:${envelope.cursor.runId}:${event.detail.key}`,
-            runId: envelope.cursor.runId,
-            order: this.positionOf(`detail:${envelope.cursor.runId}:${event.detail.key}`),
-            kind: "detail",
-            detail: event.detail,
-          },
-        };
-      case "agent_end":
-        return {
-          type: "agent_end",
-          status: event.status,
-          stopReason: event.stopReason,
-          errorMessage: event.errorMessage,
-          answerMessageId: event.answerMessageId,
-          workspaceCommit: event.workspaceCommit,
-          ...(event.outcome !== undefined ? { outcome: event.outcome } : {}),
-        };
-      default:
-        return null;
+    case "message_start": {
+      const message = projectMessage(event.message);
+      return message ? { type: "message_start", messageId: event.messageId, message } : null;
     }
-  }
-
-  private toolProcess(
-    runId: string,
-    toolCallId: string,
-    status: "running" | "completed" | "failed" | "unknown",
-    output: string,
-  ): Extract<AgentSessionProcessEntry, { kind: "tool" }> {
-    const known = this.tools.get(toolCallId) ?? { toolName: "", args: {}, output: "" };
-    known.output = output;
-    this.tools.set(toolCallId, known);
-    return toolEntry(runId, this.positionOf(`tool:${toolCallId}`), toolCallId, known.toolName, known.args, status, output);
+    case "message_update": {
+      const change = event.assistantMessageEvent;
+      if (change.type !== "text_delta" && change.type !== "thinking_delta") return null;
+      return {
+        type: "message_content_changed",
+        messageId: event.messageId,
+        contentIndex: change.contentIndex,
+        contentKind: change.type === "text_delta" ? "text" : "thinking",
+        delta: change.delta,
+      };
+    }
+    case "message_end": {
+      const message = projectMessage(event.message);
+      return message ? {
+        type: "message_end",
+        messageId: event.messageId,
+        messageSeq: event.messageSeq,
+        contextSeq: event.contextSeq,
+        message,
+      } : null;
+    }
+    case "pending_questions_changed":
+      return { type: "pending_questions_changed", pendingQuestions: event.pendingQuestions.map(projectQuestion) };
+    case "artifact_registered":
+      return { type: "artifact_registered", artifact: event.artifact };
+    case "usage_updated": {
+      const usage = projectUsageUpdate(event.usage);
+      return usage ? { type: "usage_updated", usage } : null;
+    }
+    case "tool_execution_start":
+      return { type: "process_started", entry: {
+        ...toolIdentity(envelope.cursor.runId, event.toolCallId), ...toolDisplay(event.toolName, event.args), status: "running",
+      } };
+    case "tool_execution_update":
+      return { type: "process_changed", entry: {
+        ...toolIdentity(envelope.cursor.runId, event.toolCallId), ...toolDisplay(event.toolName, event.args),
+        status: "running", output: event.partialResult.text,
+      } };
+    case "tool_execution_end":
+      return { type: "process_changed", entry: {
+        ...toolIdentity(envelope.cursor.runId, event.toolCallId), toolName: event.toolName,
+        status: event.outcome === "unknown" ? "unknown" : event.outcome === "failure" || event.isError ? "failed" : "completed",
+        output: textOf(event.result.content),
+      } };
+    case "run_detail":
+      return {
+        type: "process_changed",
+        entry: {
+          key: `detail:${envelope.cursor.runId}:${event.detail.key}`,
+          runId: envelope.cursor.runId,
+          kind: "detail",
+          detail: event.detail,
+        },
+      };
+    case "agent_end":
+      return {
+        type: "agent_end",
+        status: event.status,
+        stopReason: event.stopReason,
+        errorMessage: event.errorMessage,
+        answerMessageId: event.answerMessageId,
+        workspaceCommit: event.workspaceCommit,
+      };
+    default:
+      return null;
   }
 }
 
@@ -584,7 +521,6 @@ async function deliverRun(
   signal: AbortSignal,
 ) {
   let current = initial;
-  const projection = new LiveProjection();
   for (;;) {
     let snapshotRequired = false;
     await client.stream(current, async raw => {
@@ -594,7 +530,7 @@ async function deliverRun(
         snapshotRequired = true;
         return;
       }
-      const event = projection.event(frame.envelope);
+      const event = projectEvent(frame.envelope);
       if (!event) return;
       current = frame.envelope.cursor;
       sink.append([{ type: "event", envelope: { ...frame.envelope, event } }], encodeAgentSessionRunPosition(current));
@@ -605,7 +541,6 @@ async function deliverRun(
     const runtimeSnapshot = publicSnapshot(await client.run(initial.runId));
     const snapshot = projectSnapshot(runtimeSnapshot);
     if (signal.aborted) return;
-    projection.reset(snapshot, runtimeSnapshot);
     current = snapshot.cursor;
     sink.append([{ type: "snapshot", snapshot }], encodeAgentSessionRunPosition(current));
   }

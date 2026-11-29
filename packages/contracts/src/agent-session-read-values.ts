@@ -9,7 +9,6 @@ import {
   agentQuestionOptionsSchema,
   runtimeCursorSchema,
   runtimeIdSchema,
-  runtimeJsonValueSchema,
   runtimeKeySchema,
   runtimeRunStatusSchema,
   runtimeSequenceSchema,
@@ -137,6 +136,24 @@ const processBase = {
   /** Display order assigned by the session owner from the runtime order; it is not a run-event sequence. */
   order: runtimeSequenceSchema,
 };
+const toolProcessEntrySchema = z.object({
+  ...processBase,
+  kind: z.literal("tool"),
+  toolCallId: runtimeKeySchema,
+  toolName: runtimeKeySchema,
+  activity: z.enum(["read", "write", "edit", "run", "skill", "other", "schema", "values", "query", "knowledge", "dataset", "compute"]),
+  text: z.string(),
+  skill: runtimeKeySchema.nullable(),
+  status: z.enum(["running", "completed", "failed", "unknown"]),
+  input: z.string(),
+  output: z.string(),
+}).strict();
+const detailProcessEntrySchema = z.object({
+  ...processBase,
+  kind: z.literal("detail"),
+  detail: agentSessionProcessDetailSchema,
+}).strict();
+
 export const agentSessionProcessEntrySchema = z.discriminatedUnion("kind", [
   z.object({
     ...processBase,
@@ -152,23 +169,8 @@ export const agentSessionProcessEntrySchema = z.discriminatedUnion("kind", [
     text: z.string(),
     status: z.enum(["streaming", "done"]),
   }).strict(),
-  z.object({
-    ...processBase,
-    kind: z.literal("tool"),
-    toolCallId: runtimeKeySchema,
-    toolName: runtimeKeySchema,
-    activity: z.enum(["read", "write", "edit", "run", "skill", "other", "schema", "values", "query", "knowledge", "dataset", "compute"]),
-    text: z.string(),
-    skill: runtimeKeySchema.nullable(),
-    status: z.enum(["running", "completed", "failed", "unknown"]),
-    input: z.string(),
-    output: z.string(),
-  }).strict(),
-  z.object({
-    ...processBase,
-    kind: z.literal("detail"),
-    detail: agentSessionProcessDetailSchema,
-  }).strict(),
+  toolProcessEntrySchema,
+  detailProcessEntrySchema,
   z.object({
     ...processBase,
     kind: z.literal("input"),
@@ -189,7 +191,6 @@ export const agentSessionRunStateSchema = z.object({
   workspaceCommit: z.string().nullable(),
   createdAt: runtimeTimestampSchema,
   finishedAt: runtimeTimestampSchema.nullable(),
-  outcome: runtimeJsonValueSchema.optional(),
 }).strict();
 
 export const agentSessionRunValueSchema = agentSessionRunStateSchema.extend({
@@ -286,9 +287,15 @@ export const agentSessionPublicEventSchema = z.discriminatedUnion("type", [
     type: z.literal("pending_questions_changed"),
     pendingQuestions: z.array(agentSessionPendingQuestionSchema),
   }).strict(),
+  z.object({ type: z.literal("process_started"), entry: toolProcessEntrySchema.omit({ order: true, output: true }) }).strict(),
   z.object({
     type: z.literal("process_changed"),
-    entry: agentSessionProcessEntrySchema,
+    entry: z.discriminatedUnion("kind", [
+      toolProcessEntrySchema.omit({ order: true }).partial({
+        toolName: true, activity: true, text: true, skill: true, input: true, output: true,
+      }),
+      detailProcessEntrySchema.omit({ order: true }),
+    ]),
   }).strict(),
   z.object({ type: z.literal("artifact_registered"), artifact: runtimeArtifactSchema }).strict(),
   z.object({ type: z.literal("usage_updated"), usage: agentSessionUsageSchema }).strict(),
@@ -299,7 +306,6 @@ export const agentSessionPublicEventSchema = z.discriminatedUnion("type", [
     errorMessage: z.string().nullable(),
     answerMessageId: runtimeIdSchema.nullable(),
     workspaceCommit: z.string().nullable(),
-    outcome: runtimeJsonValueSchema.optional(),
   }).strict(),
 ]);
 export type AgentSessionPublicEvent = z.infer<typeof agentSessionPublicEventSchema>;

@@ -1,0 +1,103 @@
+import type {
+  AgentSessionMessage,
+  AgentSessionProcessEntry,
+  AgentSessionReplyItem,
+  AgentSessionRunSnapshotValue,
+} from "@ontomato/contracts/agent-session-read-values";
+
+type ReplyEvent = Extract<AgentSessionReplyItem, { type: "event" }>["envelope"]["event"];
+type ProcessEvent = Extract<ReplyEvent, { type: "process_started" | "process_changed" }>;
+type AssistantMessage = Extract<AgentSessionMessage, { role: "assistant" }>;
+
+function mergeProcess(entries: AgentSessionProcessEntry[], event: ProcessEvent, seq: number) {
+  const change = event.entry;
+  const index = entries.findIndex(entry => change.kind === "tool"
+    ? entry.kind === "tool" && entry.toolCallId === change.toolCallId
+    : entry.kind === "detail" && entry.detail.key === change.detail.key);
+  const previous = entries[index];
+  // An update has no new position of its own in the list. A snapshot's ordering wins over a later frame.
+  const order = previous?.order ?? seq;
+  let entry: AgentSessionProcessEntry;
+  if (event.type === "process_started") {
+    entry = { ...event.entry, order, output: previous?.kind === "tool" ? previous.output : "" };
+  } else if (change.kind === "detail") {
+    entry = { ...change, order };
+  } else {
+    if (previous?.kind !== "tool") throw new Error("Session tool update has no initial process entry");
+    entry = { ...previous, ...change, order };
+  }
+  const next = entries.slice();
+  if (index < 0) next.push(entry);
+  else next[index] = entry;
+  return next;
+}
+
+/** Start at the history cut. Keep this reader when an observation reopens at its last consumed cursor. */
+export function createAgentSessionReadState(initial: AgentSessionRunSnapshotValue) {
+  let value = initial;
+  // Runtime block indices can skip content that has no public delta. Keep those indices until the full message arrives.
+  const blocks = new Map<string, Map<number, AssistantMessage["content"][number]>>();
+  function apply(item: AgentSessionReplyItem): AgentSessionRunSnapshotValue {
+    if (item.type === "snapshot") {
+      const cut = item.snapshot;
+      if (cut.cursor.runId !== value.cursor.runId) throw new Error("Session snapshot belongs to another run");
+      if (cut.cursor.streamId === value.cursor.streamId && cut.cursor.seq < value.cursor.seq) return value;
+      blocks.clear();
+      return value = cut;
+    }
+    const { cursor, event, timestamp } = item.envelope;
+    if (cursor.runId !== value.cursor.runId || cursor.streamId !== value.cursor.streamId) {
+      throw new Error("Session event does not match the current run and stream");
+    }
+    if (cursor.seq <= value.cursor.seq) return value;
+    const next = { ...value, cursor };
+    switch (event.type) {
+      case "process_started":
+      case "process_changed":
+        next.run = { ...value.run, process: mergeProcess(value.run.process, event, cursor.seq) };
+        break;
+      case "message_start":
+        blocks.delete(event.messageId);
+        next.pendingMessages = [...value.pendingMessages.filter(message => message.id !== event.messageId),
+          { id: event.messageId, message: event.message }];
+        break;
+      case "message_content_changed": {
+        const pending = value.pendingMessages.find(message => message.id === event.messageId);
+        if (pending?.message.role !== "assistant") throw new Error("Session content update has no pending assistant message");
+        const parts = blocks.get(pending.id) ?? new Map(pending.message.content.map((part, index) => [index, part]));
+        const prior = parts.get(event.contentIndex);
+        if (prior && prior.type !== event.contentKind) throw new Error("Session content update changed its block type");
+        parts.set(event.contentIndex, event.contentKind === "text"
+          ? { type: "text", text: (prior?.type === "text" ? prior.text : "") + event.delta }
+          : { type: "thinking", thinking: (prior?.type === "thinking" ? prior.thinking : "") + event.delta });
+        blocks.set(pending.id, parts);
+        const content = [...parts].sort(([a], [b]) => a - b).map(([, part]) => part);
+        const changed = { ...pending, message: { ...pending.message, content } };
+        next.pendingMessages = value.pendingMessages.map(item => item.id === pending.id ? changed : item);
+        break;
+      }
+      case "input_received":
+      case "message_end": {
+        const previous = value.messages.find(message => message.id === event.messageId);
+        const message = { id: event.messageId, runId: cursor.runId, messageSeq: event.messageSeq,
+          contextSeq: event.type === "message_end" ? event.contextSeq : previous?.contextSeq ?? null, message: event.message };
+        next.messages = [...value.messages.filter(row => row.id !== message.id), message].sort((a, b) => a.messageSeq - b.messageSeq);
+        next.pendingMessages = value.pendingMessages.filter(pending => pending.id !== message.id);
+        blocks.delete(message.id);
+        break;
+      }
+      case "pending_questions_changed": next.pendingQuestions = event.pendingQuestions; break;
+      case "usage_updated": next.run = { ...value.run, usage: event.usage }; break;
+      case "artifact_registered":
+        next.artifacts = [...value.artifacts.filter(artifact => artifact.id !== event.artifact.id), event.artifact];
+        break;
+      case "run_started": next.run = { ...value.run, status: "running" }; break;
+      case "agent_end":
+        next.run = { ...value.run, status: event.status, stopReason: event.stopReason, errorMessage: event.errorMessage,
+          answerMessageId: event.answerMessageId, workspaceCommit: event.workspaceCommit, finishedAt: timestamp };
+        break;
+    }
+    return value = next;
+  }
+  return { get value() { return value; }, apply };
+}

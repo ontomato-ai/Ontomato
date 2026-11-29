@@ -35,3 +35,4 @@ export {
 } from "@ontomato/agent-shell-ui";
 export { createAssistantClient } from "../chat";
 export { useShellLabels } from "@ontomato/workbench-ui/composables/useShellLabels";
+export { createAgentSessionReadState } from "../chat/session-read";
