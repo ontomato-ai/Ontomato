@@ -4,22 +4,16 @@ import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values"
 import { dashboardMetricDescriptionSchema, dashboardMetricOutputSchema, type DashboardMetricOutput } from "@ontomato/contracts/dashboard";
 import { FUNCTION, METRIC_VIEW } from "@ontomato/contracts/panel-client-requests";
 import {
-  panelFormDescriptionSchema, panelReadParameterSchemas, type PanelFormValues, type PanelRecord,
-  type PanelRecordQuery,
+  panelReadParameterSchemas, type PanelRecord, type PanelRecordQuery,
 } from "@ontomato/contracts/panel-projection";
-import { config } from "../../config/application";
 import { tForLocale } from "../../i18n";
-import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
-import { backendPost, buildBackendHeaders } from "../../utils/backend-client";
 import { HttpError } from "../../utils/errors";
-import { ownerEnvelopeSchema, ownerWriteFailure } from "../product-panels/data-query-operations";
 import type { ProductOwner } from "../product-governance/service-authentication";
 
 /*
  * The metric and function owners' named reads for a panel, each read as the viewer. Both catalogues query the owner's
- * list, searched and paged here as the business knowledge list is, read one record and its definition form, for a saved
- * object or a new one; the data engine answers the display names, labels and form in the reader's language, and the
- * column names are this owner's text.
+ * list, searched and paged here as the business knowledge list is, and read one record. The data engine answers the
+ * display names and labels in the reader's language, and the column names are this owner's text.
  *
  * A metric also reads its `result`: it runs one selected metric and answers its output, the metric's declared columns,
  * its rows, and the truncation that marks a partial result. The owner's query surface judges everything: whether the
@@ -75,12 +69,6 @@ function queried(records: readonly PanelRecord[], { search, cursor, size }: z.in
   };
 }
 
-/** A definition form's values to check or recompute; without them, the owner's opening form. */
-export interface DefinitionFormParams {
-  values?: PanelFormValues;
-  changedField?: string | null;
-}
-
 const metricSchema = z.object({
   id: z.string().min(1),
   name: z.string(),
@@ -100,35 +88,6 @@ const functionSchema = z.object({
   description: z.string().nullish(),
   operationLabel: z.string().nullish(),
 }).passthrough();
-
-/** A negative owner answer to a read: an object it no longer has is missing, its other refusals conflict, the rest fail. */
-function readRefusal(envelope: z.infer<typeof ownerEnvelopeSchema>, failureCode: string, fallbackMessage: string): HttpError {
-  const outcome = ownerWriteFailure(envelope, failureCode, fallbackMessage);
-  if (outcome.kind === "failure") return new HttpError(500, outcome.message, outcome.code);
-  return new HttpError(outcome.code.endsWith("_NOT_FOUND") ? 404 : 409, outcome.message, outcome.code);
-}
-
-function ownerReads(viewer: AssistantCredentials, failureCode: string) {
-  const options = { headers: buildBackendHeaders(viewer.token, undefined, viewer.locale, viewer.apiKey, viewer.headers) };
-  const base = config.dataQuery.baseUrl.replace(/\/$/, "");
-  /** One data-query read: the owner's data, or its refusal or failure as an error. */
-  async function owner(name: string, path: string, body: unknown): Promise<unknown> {
-    const envelope = ownerEnvelopeSchema.parse(JSON.parse((await backendPost(name, base + path, body, options)).text));
-    if (!envelope.success) throw readRefusal(envelope, failureCode, "The owner could not read the definition");
-    return envelope.data;
-  }
-  /** The owner's form for a saved definition, or for a new one when there is no primary key. */
-  function form(
-    name: string, path: string, objectType: string, primaryKey: string | null, { values, changedField }: DefinitionFormParams,
-  ) {
-    return owner(name, path, {
-      target: primaryKey === null ? { kind: "draft" } : { kind: "object", objectType, primaryKey },
-      ...(values !== undefined && { values }),
-      changedField: changedField ?? null,
-    });
-  }
-  return { owner, form };
-}
 
 const METRIC_FIELDS = ["function", "origin", "status", "createdBy", "reviewedBy", "modified"] as const;
 
@@ -157,8 +116,6 @@ function fieldLabels(type: string, fields: readonly string[], locale?: string) {
   return Object.fromEntries(fields.map(field => [field, tForLocale(locale, `panels.${type}.fields.${field}`)]));
 }
 
-const presentForm = (payload: unknown) => panelFormDescriptionSchema.parse(payload);
-
 /** Presents successful metric payloads with the search and paging prepared for the read. */
 export function createMetricPanelReadPresenter(locale?: string) {
   const labels = () => fieldLabels("metricView", METRIC_FIELDS, locale);
@@ -170,8 +127,6 @@ export function createMetricPanelReadPresenter(locale?: string) {
     list: (payload: unknown, { search }: Pick<CataloguePaging, "search">) => query(payload, { search }),
     query,
     record: (payload: unknown) => metricRecord(metricSchema.parse(payload), labels()),
-    form: presentForm,
-    createForm: presentForm,
   };
 }
 
@@ -196,19 +151,17 @@ export function createFunctionPanelReadPresenter(locale?: string) {
     list: (payload: unknown, { search }: Pick<CataloguePaging, "search">) => presentFunctionCatalogue(payload, { search }, locale),
     query: (payload: unknown, paging: CataloguePaging) => presentFunctionCatalogue(payload, paging, locale),
     record: (payload: unknown) => functionRecord(functionSchema.parse(payload), fieldLabels("function", ["operation"], locale)),
-    form: presentForm,
-    createForm: presentForm,
   };
 }
 
 
 export const metricFunctionDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  ...(["list", "record", "form", "createForm"] as const).map(method =>
+  ...(["list", "record"] as const).map(method =>
     presentedRegisteredDataRead(FUNCTION, method, createFunctionPanelReadPresenter, undefined,
       method === "record" ? { messageOnlyCodes: ["FUNCTION_NOT_FOUND"] } : undefined)),
   presentedRegisteredDataRead(FUNCTION, "query", createFunctionPanelReadPresenter, undefined, undefined,
     ({ params }) => ({ type: FUNCTION, name: "list", parameters: { ...(params.operation !== undefined && { operation: params.operation }) } })),
-  ...(["list", "query", "record", "form", "createForm"] as const).map(method =>
+  ...(["list", "query", "record"] as const).map(method =>
     presentedRegisteredDataRead(METRIC_VIEW, method, createMetricPanelReadPresenter, undefined,
       method === "record" ? { messageOnlyCodes: ["METRIC_VIEW_NOT_FOUND"] } : undefined)),
 ];
