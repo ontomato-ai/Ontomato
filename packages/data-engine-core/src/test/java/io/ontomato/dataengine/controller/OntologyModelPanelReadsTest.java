@@ -19,6 +19,8 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import io.ontomato.dataengine.service.DataService;
+import io.ontomato.dataengine.service.LangService;
+import io.ontomato.dataengine.service.sys.bean.permission.FieldPermission;
 import io.ontomato.dataengine.service.DslService;
 import io.ontomato.dataengine.service.ExecutionTarget;
 import io.ontomato.dataengine.service.OntologyModelException;
@@ -51,6 +53,7 @@ import org.springframework.web.server.ResponseStatusException;
 class OntologyModelPanelReadsTest {
     private static final ExecutionTarget MODEL_SCOPE = new ExecutionTarget(null, null, List.of("Order", "Item"), null);
     private final AuthorizationService authorization = mock(AuthorizationService.class);
+    private final LangService messages = mock(LangService.class);
     private final OntologyModelService model = mock(OntologyModelService.class);
     private final OntologyModelPanelReads panel = new OntologyModelPanelReads(model, authorization);
     private final SubjectContext subject = new SubjectContext(new VerifiedIdentity("d1", "u1", CredentialLimit.UNRESTRICTED),
@@ -225,7 +228,7 @@ class OntologyModelPanelReadsTest {
         var permission = new UserDataPermission();
         var captured = subject.withLiveDataPermission(permission);
         var data = mock(DataService.class);
-        var owner = new CustomerRecordPanelReads(panel, data, mock(DslService.class));
+        var owner = new CustomerRecordPanelReads(model, data, mock(DslService.class), messages);
         record GraphRead(WorkbenchPanelRead read, String operation, Map<String, Object> parameters) {}
         var sample = Map.<String, Object>of("version", "schema-v1", "sampleToken", "sample-v1");
         var search = Map.<String, Object>of("term", "Pump", "class", "Device", "version", "schema-v1");
@@ -250,10 +253,8 @@ class OntologyModelPanelReadsTest {
     @Test
     void customerRecordReportsRemovedObjectTypesWithTheOwnerCode() {
         var data = mock(DataService.class);
-        var owner = new CustomerRecordPanelReads(panel, data, mock(DslService.class));
-        var captured = subject.withLiveDataPermission(new UserDataPermission());
-        when(authorization.decide(captured, new Management("ontology-model.read")))
-                .thenReturn(new Decision(true, null, null));
+        var owner = new CustomerRecordPanelReads(model, data, mock(DslService.class), messages);
+        var captured = subject.withLiveDataPermission(fullPermission());
         when(model.attributes("Removed", "d1", LocaleContextHolder.getLocale().toLanguageTag()))
                 .thenThrow(OntologyModelException.notFound("OBJECT_TYPE_NOT_FOUND", "Object type removed"));
         var refusal = assertThrows(OwnerRefusal.class, () -> owner.customerRecord().handler()
@@ -266,11 +267,10 @@ class OntologyModelPanelReadsTest {
     void customerRelationshipUsesTheStoredTargetKeyAndAllEnabledBusinessKeysFromTheIncomingEnd() {
         var data = mock(DataService.class);
         var dsl = mock(DslService.class);
-        var permission = new UserDataPermission();
+        var permission = fullPermission();
         var captured = subject.withLiveDataPermission(permission);
-        var owner = new CustomerRecordPanelReads(panel, data, dsl).customerRelationshipNeighbors();
+        var owner = new CustomerRecordPanelReads(model, data, dsl, messages).customerRelationshipNeighbors();
         String lang = LocaleContextHolder.getLocale().toLanguageTag();
-        when(authorization.decide(captured, new Management("ontology-model.read"))).thenReturn(new Decision(true, null, null));
         when(model.attributes("org", "d1", lang)).thenReturn(List.of(attribute("org", "orgId", true, false)));
         var personAttributes = List.of(attribute("person", "personId", true, false), attribute("person", "name", false, true),
                 attribute("person", "team", false, true), new AttributeView("person", "disabled", "", "varchar", "", false, true, false));
@@ -325,11 +325,10 @@ class OntologyModelPanelReadsTest {
     void customerSelfRelationshipReadsBothPrefixesAndKeepsTheOtherDirectionWhenOneIsRefused() {
         var data = mock(DataService.class);
         var dsl = mock(DslService.class);
-        var permission = new UserDataPermission();
+        var permission = fullPermission();
         var captured = subject.withLiveDataPermission(permission);
-        var owner = new CustomerRecordPanelReads(panel, data, dsl).customerRelationshipNeighbors();
+        var owner = new CustomerRecordPanelReads(model, data, dsl, messages).customerRelationshipNeighbors();
         String lang = LocaleContextHolder.getLocale().toLanguageTag();
-        when(authorization.decide(captured, new Management("ontology-model.read"))).thenReturn(new Decision(true, null, null));
         when(model.attributes("person", "d1", lang)).thenReturn(List.of(attribute("person", "id", true, false)));
         when(model.relationships("person", "d1", lang)).thenReturn(List.of(
                 new RelationshipView("friends", "person", "person", "", "id", "id", "Person", "Person")));
@@ -362,11 +361,10 @@ class OntologyModelPanelReadsTest {
     void customerRelationshipReturnsTheOwnersCenterRefusalBeforeAnyDirectionRead() {
         var data = mock(DataService.class);
         var dsl = mock(DslService.class);
-        var permission = new UserDataPermission();
+        var permission = fullPermission();
         var captured = subject.withLiveDataPermission(permission);
-        var owner = new CustomerRecordPanelReads(panel, data, dsl).customerRelationshipNeighbors();
+        var owner = new CustomerRecordPanelReads(model, data, dsl, messages).customerRelationshipNeighbors();
         String lang = LocaleContextHolder.getLocale().toLanguageTag();
-        when(authorization.decide(captured, new Management("ontology-model.read"))).thenReturn(new Decision(true, null, null));
         when(model.attributes("person", "d1", lang)).thenReturn(List.of(attribute("person", "id", true, false)));
         var refusal = JSONObject.of("success", false, "code", "DATA_PERMISSION_DENIED", "message", "Hidden center");
         when(data.queryInfoByNode(JSONObject.of("class", "person", "id", "person:p1"), lang, permission, "d1")).thenReturn(refusal);
@@ -380,12 +378,11 @@ class OntologyModelPanelReadsTest {
     void scopedCustomerRelationshipReadsOnlyWhenBothEndpointsAndCenterAreInScope() {
         var data = mock(DataService.class);
         var dsl = mock(DslService.class);
-        var permission = new UserDataPermission();
+        var permission = fullPermission();
         var captured = subject.withLiveDataPermission(permission);
-        var owner = new CustomerRecordPanelReads(panel, data, dsl).customerRelationshipNeighbors();
+        var owner = new CustomerRecordPanelReads(model, data, dsl, messages).customerRelationshipNeighbors();
         var handler = (WorkbenchPanelRead.CallerScopedHandler) owner.handler();
         String lang = LocaleContextHolder.getLocale().toLanguageTag();
-        when(authorization.decide(captured, new Management("ontology-model.read"))).thenReturn(new Decision(true, null, null));
         when(model.attributes("org", "d1", lang)).thenReturn(List.of(attribute("org", "id", true, false)));
         when(model.attributes("person", "d1", lang)).thenReturn(List.of(attribute("person", "id", true, false)));
         when(model.relationships("org", "d1", lang)).thenReturn(List.of(
@@ -415,6 +412,13 @@ class OntologyModelPanelReadsTest {
         verify(data, times(2)).queryInfoByNode(JSONObject.of("class", "org", "id", "org:o1"), lang, permission, "d1");
         verify(dsl).executeV1ForDomain(any(), eq(permission), eq("d1"));
         verify(dsl, never()).executeV1(any(), any(), any());
+
+        permission.setFullData(false);
+        var fields = new FieldPermission("org");
+        fields.getVisibleFields().add("id");
+        permission.addFieldPermission(fields);
+        assertEquals(hidden, handler.read(captured, params, both));
+        verify(dsl).executeV1ForDomain(any(), eq(permission), eq("d1"));
     }
 
     @Test
@@ -422,13 +426,13 @@ class OntologyModelPanelReadsTest {
         var data = mock(DataService.class);
         var dsl = mock(DslService.class);
         var permission = new UserDataPermission();
+        var fields = new FieldPermission("org");
+        fields.getVisibleFields().add("id");
+        permission.addFieldPermission(fields);
         var captured = subject.withLiveDataPermission(permission);
-        var owner = new CustomerRecordPanelReads(panel, data, dsl);
+        var owner = new CustomerRecordPanelReads(model, data, dsl, messages);
         String lang = LocaleContextHolder.getLocale().toLanguageTag();
-        var managementRead = new Management("ontology-model.read");
-        when(authorization.decide(captured, managementRead)).thenReturn(new Decision(true, null, null));
-        when(authorization.decide(subject, managementRead)).thenReturn(new Decision(true, null, null));
-        var attributes = List.of(attribute("org", "id", true, false));
+        var attributes = List.of(attribute("org", "id", true, false), attribute("org", "name", false, true));
         var type = mock(ObjectTypeView.class);
         var center = centerRecord();
         var page = JSONObject.of("success", true, "data", JSONArray.of(), "total_count", 0);
@@ -454,17 +458,33 @@ class OntologyModelPanelReadsTest {
         for (var read : reads) {
             var registration = read.registration();
             var handler = (WorkbenchPanelRead.CallerScopedHandler) registration.handler();
-            assertEquals(!"createForm".equals(registration.name()), registration.requiresLiveData());
-            var viewer = registration.requiresLiveData() ? captured : subject;
+            assertTrue(registration.requiresLiveData());
+            var viewer = captured;
             assertEquals(read.expected(), handler.read(viewer, read.params(), allowed), registration.name());
             assertEquals(403, assertThrows(ResponseStatusException.class,
                     () -> handler.read(viewer, read.params(), outside)).getStatusCode().value(), registration.name());
+        }
+        var noData = subject.withLiveDataPermission(new UserDataPermission());
+        when(authorization.decide(noData, new Management("ontology-model.read"))).thenReturn(new Decision(true, null, null));
+        when(messages.get(lang, "Data.dataPermission.noPermission")).thenReturn("No data permission");
+        var allReads = new ArrayList<>(reads);
+        allReads.add(new Read(owner.customerRelationshipNeighbors(), neighbors("staff", "org", "o1", 1, 0), null));
+        for (var read : allReads) {
+            var denied = assertThrows(ResponseStatusException.class, () -> read.registration().handler().read(noData, read.params()));
+            assertEquals(HttpStatus.FORBIDDEN, denied.getStatusCode());
+            assertEquals("No data permission", denied.getReason());
         }
         verify(model, times(6)).attributes("org", "d1", lang);
         verify(model).objectType("org", "d1", lang);
         verify(data, times(2)).getWholeClassDataByPage(new JSONObject(pageParams), lang, permission, "d1");
         verify(data, times(3)).queryInfoByNode(JSONObject.of("class", "org", "id", "org:o1"), lang, permission, "d1");
         verifyNoInteractions(dsl);
+    }
+
+    private static UserDataPermission fullPermission() {
+        var permission = new UserDataPermission();
+        permission.setFullData(true);
+        return permission;
     }
 
     private static Map<String, Object> neighbors(String relation, String className, String key, int limit, int offset) {

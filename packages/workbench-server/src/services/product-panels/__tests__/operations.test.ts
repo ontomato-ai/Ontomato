@@ -960,17 +960,18 @@ it.each([false, true])("handles an Action-backed form with another tab saving fi
  const originalBackend = mocks.backend.getMockImplementation()!;
  mocks.backend.mockImplementation(async (...args) => {
    const url = new URL(args[1]);
-   if (url.pathname === "/ontology/model/attributes") {
-     expect(args[2].headers.tk).toBe("U-token");
-     return { text: JSON.stringify([
-       { className: "Order", name: "id", showName: "ID", type: "varchar", attrDesc: "", enable: true, primaryKey: true, businessKey: false },
-       { className: "Order", name: "name", showName: "Name", type: "varchar", attrDesc: "", enable: true, primaryKey: false, businessKey: true },
-     ]) };
-   }
-   if (url.pathname === "/data/queryInfoByNode") {
+   if (url.pathname === "/internal/workbench-panel-reads") {
      expect(args[3].headers.tk).toBe("U-token");
-     expect(args[2]).toEqual({ class: "Order", id: "Order:o1" });
-     return { text: JSON.stringify({ success: true, data: { data: { name: "Purchase order" } } }) };
+     expect(args[2]).toMatchObject({ kind: "read", viewer: owner, reads: [{
+       source: { kind: "direct" }, call: { type: "customer:ObjectType", name: "record", parameters: { className: "Order", primaryKey: "o1" } },
+     }] });
+     return { text: JSON.stringify({ viewer: owner, results: [{ status: "ready", payload: {
+       attributes: [
+         { className: "Order", name: "id", showName: "ID", type: "varchar", attrDesc: "", enable: true, primaryKey: true, businessKey: false },
+         { className: "Order", name: "name", showName: "Name", type: "varchar", attrDesc: "", enable: true, primaryKey: false, businessKey: true },
+       ],
+       answer: { success: true, data: { data: { name: "Purchase order" } } },
+     } }] }) };
    }
    return originalBackend(...args);
  });

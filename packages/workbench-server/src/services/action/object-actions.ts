@@ -8,7 +8,7 @@ import {
 } from "@ontomato/contracts/panel-operations";
 import { HttpError } from "../../utils/errors";
 import { cachedZodToRuntimeJsonSchema } from "../../utils/zod-json-schema";
-import { createCustomerOntologyReadAdapter } from "../ontology-model/customer-reads";
+import { readCustomerRecord } from "../ontology-model/customer-reads";
 import {
   affected, ownerEnvelopeSchema, ownerPost, ownerWriteFailure, type DataQueryOperationHost as Host,
 } from "../product-panels/data-query-operations";
@@ -360,8 +360,11 @@ export function objectActionOperation<T extends ResolvedObjectAction>(resolved: 
     inputSchema,
     resultSchema: objectActionResultSchema,
     // The object's name as the confirming person reads it; the customer ontology owner answers a refusal or a missing one.
-    targetLabel: async (host: PanelOperationHost) =>
-      (await createCustomerOntologyReadAdapter(host.initiator.owner, host.initiator.credentials).record(objectType, primaryKey)).label,
+    async targetLabel(host: PanelOperationHost) {
+      const result = await readCustomerRecord(host.initiator.owner, host.initiator.credentials, objectType, primaryKey);
+      if (!result.ok) throw result.error;
+      return result.record.label;
+    },
     execute: (host: PanelOperationHost, _target: { kind: "object"; objectType: string; primaryKey: string }, input: Record<string, unknown>) =>
       execute(host, resolved, (input as z.infer<typeof objectActionInputSchema>).values),
   } satisfies TargetedObjectActionOperation;

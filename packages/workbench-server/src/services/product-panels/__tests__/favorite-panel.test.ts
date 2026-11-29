@@ -45,16 +45,7 @@ vi.mock("../../platform-home/store", () => ({
   },
 }));
 
-vi.mock("../../ontology-model/customer-reads", () => ({
-  createCustomerOntologyReadAdapter: () => ({
-    record: vi.fn(async (className: string, primaryKey: string) => ({
-      className,
-      primaryKey,
-      label: `${className} #${primaryKey}`,
-      fields: {},
-    })),
-  }),
-}));
+vi.mock("../java-panel-reads", () => ({ readViaJava: vi.fn() }));
 
 vi.mock("../../dashboard/access", () => ({
   getOwnedDashboard: vi.fn(async (_u, _d, id: string) => {
@@ -102,6 +93,7 @@ vi.mock("../../assistant/store", () => ({
   },
 }));
 
+import { readViaJava } from "../java-panel-reads";
 import { createFavoriteReadAdapter, favoriteServerOperations } from "../favorite-panel";
 
 configureI18n({
@@ -115,7 +107,7 @@ const owner = { domainId: "domain-1", userId: "user-1" };
 const credentials = { token: "tok", locale: "en" };
 const actor = { owner, credentials };
 const host: PanelOperationHost = {
-  initiator: actor,
+  initiator: { owner: { domainId: "domain-1", userId: "initiator" }, credentials: { token: "other-token" } },
   executor: actor,
   request: vi.fn(),
   requestWorkbench: vi.fn(),
@@ -167,7 +159,16 @@ it("lists real object identities, checks status, and adds/removes/reorders acros
     primaryKey: "ord-1",
   });
 
+  vi.mocked(readViaJava).mockResolvedValueOnce({ viewer: owner, results: [{
+    status: "ready", payload: {
+      attributes: [{ className: "Order", name: "id", showName: "ID", type: "varchar", attrDesc: "", enable: true, primaryKey: true, businessKey: false }],
+      answer: { success: true, data: { data: {} } },
+    },
+  }] });
   const added = await addOp.execute(host, orderTarget as never, { title: "Order #1" }, "intent-1");
+  expect(readViaJava).toHaveBeenCalledWith(host.executor.owner, [{
+    source: { kind: "direct" }, call: { type: "customer:ObjectType", name: "record", parameters: { className: "Order", primaryKey: "ord-1" } },
+  }], host.executor.credentials);
   expect(added).toMatchObject({
     kind: "success",
     data: { favorited: true },
@@ -291,4 +292,11 @@ it("lists dashboard card placements without querying metrics, preserving order, 
   expect((await adapter.dashboardCardsStatus()).outputs).toEqual({ missingCount: 3, metricCount: 6, chartCount: 4 });
   expect(state.metricDescribe).not.toHaveBeenCalled();
   expect(state.metricExecute).not.toHaveBeenCalled();
+});
+
+it("stops a favorite write when the record owner fails", async () => {
+  const target = { kind: "object", objectType: "Order", primaryKey: "ord-1" } as const;
+  vi.mocked(readViaJava).mockResolvedValueOnce({ viewer: owner, results: [{ status: "error", error: "Record owner failed" }] });
+  await expect(addOp.execute(host, target as never, {}, "intent")).rejects.toMatchObject({ status: 502 });
+  expect(state.pinnedObjects).toEqual([]);
 });

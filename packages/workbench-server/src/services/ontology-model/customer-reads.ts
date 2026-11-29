@@ -17,10 +17,9 @@ import {
   type PanelRelationNeighbors,
 } from "@ontomato/contracts/panel-projection";
 import type { PlatformOntologyNode } from "@ontomato/contracts/platform-ontology";
-import { config } from "../../config/application";
+import { readViaJava, type JavaPanelReadResult } from "../product-panels/java-panel-reads";
 import { tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
-import { backendGet, backendPost, buildBackendHeaders } from "../../utils/backend-client";
 import { HttpError } from "../../utils/errors";
 import type { ProductOwner } from "../product-governance/service-authentication";
 
@@ -79,18 +78,6 @@ export interface CustomerOntologyQueryParams {
 export interface CustomerOntologyFormParams {
   values?: PanelFormValues;
   changedField?: string | null;
-}
-
-/**
- * The customer-ontology reads a projection can name: a class's rows, one object and standard edit/create forms
- * (an ObjectType source).
- * Changes to an object go through actions.
- */
-export interface CustomerOntologyReadAdapter {
-  query(typeId: string, params: CustomerOntologyQueryParams): Promise<PanelRecordQuery>;
-  record(typeId: string, primaryKey: string): Promise<PanelRecord>;
-  form(typeId: string, primaryKey: string, params?: CustomerOntologyFormParams): Promise<PanelFormDescription>;
-  createForm(typeId: string, params?: CustomerOntologyFormParams): Promise<PanelFormDescription>;
 }
 
 const NEIGHBORS_LIMIT_DEFAULT = 50;
@@ -667,7 +654,7 @@ export function presentCustomerClassPage(typeId: string, payload: unknown): Pane
   return customerClassPage(typeId, attributes, answer);
 }
 
-export function customerObjectRecordResult(typeId: string, primaryKey: string, payload: unknown) {
+function customerObjectRecordResult(typeId: string, primaryKey: string, payload: unknown) {
   const { attributes, answer } = customerReadFacts.parse(payload);
   const result = decodeCustomerObjectRow(primaryKey, attributes, answer);
   return result.ok ? { ok: true as const, record: panelRecord(typeId, attributes, result.row) } : result;
@@ -689,72 +676,19 @@ export function presentCustomerCreateForm(typeId: string, payload: unknown, para
   return customerCreateForm(typeId, customerCreateFormFacts.parse(payload).attributes, params);
 }
 
-/**
- * Reads of the customer ontology for panel projections. Class, attribute and relationship identities come from the
- * Java model catalog of the current domain on every call; Java keeps cutting rows and columns by the viewer's data
- * permission. Calls run with the viewer's credentials and language.
- */
-export function createCustomerOntologyReadAdapter(
-  owner: ProductOwner,
-  viewer: AssistantCredentials,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the mounting convention passes the caller's user name; the Java owner resolves the viewer from the token.
-  callerUserName?: string,
-): CustomerOntologyReadAdapter {
-  const baseUrl = config.dataQuery.baseUrl;
-  const options = {
-    headers: buildBackendHeaders(viewer.token, undefined, viewer.locale, viewer.apiKey, viewer.headers),
-  };
+/** Decode the same owner result for operation titles and favorites read in a batch. */
+export function customerRecordFact(className: string, primaryKey: string, fact: JavaPanelReadResult) {
+  if (fact.status === "ready") return customerObjectRecordResult(className, primaryKey, fact.payload);
+  let error: HttpError;
+  if (fact.status === "empty") error = new HttpError(404, "Object not found", "OBJECT_NOT_FOUND");
+  else if (fact.status === "forbidden") error = new HttpError(403, fact.error, fact.code ?? undefined);
+  else error = new HttpError(fact.code === "OBJECT_TYPE_NOT_FOUND" ? 404 : 502, fact.error, fact.code ?? undefined);
+  return { ok: false as const, error };
+}
 
-  async function classAttributes(typeId: string): Promise<ClassAttribute[]> {
-    const response = await backendGet(
-      "customer-class-attributes",
-      `${baseUrl}/ontology/model/attributes?className=${encodeURIComponent(typeId)}`,
-      options,
-    );
-    return classAttributesSchema.parse(JSON.parse(response.text));
-  }
-
-  /** One object's raw attribute row from the owner; enforces viewer data permissions and preserves primary key. */
-  async function readRawObject(typeId: string, primaryKey: string, attributes: readonly ClassAttribute[]): Promise<Record<string, unknown>> {
-    const response = await backendPost(
-      "customer-object-record",
-      `${baseUrl}/data/queryInfoByNode`,
-      { class: typeId, id: `${typeId}:${primaryKey}` },
-      options,
-    );
-    return customerObjectRow(primaryKey, attributes, JSON.parse(response.text));
-  }
-
-  /** One object's attribute values; the attributes are read once per call and shared with the caller. */
-  async function readObject(typeId: string, primaryKey: string, attributes: readonly ClassAttribute[]): Promise<PanelRecord> {
-    return panelRecord(typeId, attributes, await readRawObject(typeId, primaryKey, attributes));
-  }
-
-  return {
-    async query(typeId, params) {
-      const attributes = await classAttributes(typeId);
-      const response = await backendPost(
-        "customer-class-page",
-        `${baseUrl}/data/getWholeClassDataByPage`,
-        customerClassPageRequest(typeId, params),
-        options,
-      );
-      return customerClassPage(typeId, attributes, JSON.parse(response.text));
-    },
-
-    async record(typeId, primaryKey) {
-      return readObject(typeId, primaryKey, await classAttributes(typeId));
-    },
-
-    async form(typeId, primaryKey, params) {
-      const attributes = await classAttributes(typeId);
-      requireEditFormPrimaryKey(typeId, attributes);
-      const row = await readRawObject(typeId, primaryKey, attributes);
-      return buildCustomerFormDescription(typeId, attributes, "edit", row, params);
-    },
-
-    async createForm(typeId, params) {
-      return customerCreateForm(typeId, await classAttributes(typeId), params);
-    },
-  };
+export async function readCustomerRecord(owner: ProductOwner, credentials: AssistantCredentials, className: string, primaryKey: string) {
+  const { results } = await readViaJava(owner, [{
+    source: { kind: "direct" }, call: customerObjectRecordCall(className, primaryKey),
+  }], credentials);
+  return customerRecordFact(className, primaryKey, results[0]!);
 }
