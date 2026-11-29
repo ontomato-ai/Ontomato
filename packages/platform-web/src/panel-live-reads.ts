@@ -113,7 +113,7 @@ function liveReadsIn(execution: ExecutionKind) {
     observer.queued.length = 0;
     observers.delete(observer);
     invokePanelLiveCallback(() => observer.handlers.end(response), error => reportObserverCallbackError(observer, error));
-    if (activeObservers().length === 0) releaseTransport();
+    if (!activeObservers().some(member => !member.rejoinAfterAck)) releaseTransport();
   }
 
   function endObserved(observed: LiveObserver[], response: ProductPanelReadResponse) {
@@ -124,7 +124,7 @@ function liveReadsIn(execution: ExecutionKind) {
     if (observer.ended) return;
     endObserver(observer, response);
     // Local failures leave a source open on the server. Finish dispatching this SSE chunk before replacing its read set.
-    if (transport && !observer.rejoinAfterAck) scheduleRestart(version, 0);
+    if (transport && !observer.paused && !observer.rejoinAfterAck) scheduleRestart(version, 0);
   }
 
   function consumed(observer: LiveObserver, position: Delivery["position"]) {
@@ -213,7 +213,7 @@ function liveReadsIn(execution: ExecutionKind) {
           const observer = index !== undefined ? observed[index] : undefined;
           if (!observer) throw new LiveReadContractError(error);
           failDelivery(observer, responseError(errorMessage(error)));
-          return activeObservers().length === 0;
+          return opening !== version;
         }
         if (frame.kind === "heartbeat") {
           attempt = 0;
@@ -224,7 +224,7 @@ function liveReadsIn(execution: ExecutionKind) {
         if (frame.kind === "status") endObserver(observer, frame.response);
         else if (observer.pending) observer.queued.push(frame);
         else deliver(observer, frame);
-        return activeObservers().length === 0;
+        return opening !== version;
       }, () => opening === version);
       if (!terminal) scheduleReconnect(opening);
     } catch (error) {
@@ -255,12 +255,12 @@ function liveReadsIn(execution: ExecutionKind) {
       observer.ended = true;
       observer.queued.length = 0;
       observers.delete(observer);
-      if (!observer.paused) restart();
+      if (!observer.paused && !observer.rejoinAfterAck) restart();
     };
     const setPaused = (paused: boolean) => {
       if (observer.ended || observer.paused === paused) return;
       observer.paused = paused;
-      restart();
+      if (!observer.rejoinAfterAck) restart();
     };
     return Object.assign(stop, { pause: () => setPaused(true), resume: () => setPaused(false) });
   };

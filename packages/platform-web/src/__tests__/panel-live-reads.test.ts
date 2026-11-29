@@ -260,6 +260,8 @@ it("does not apply a departed iframe's late acknowledgement to its replacement",
   observe(member("peer", "reply"));
   await flush(); // The old iframe is waiting alone for its acknowledgement.
   stop();
+  await flush();
+  expect(request).toHaveBeenCalledTimes(2);
   const replacement = observe(item);
   await flush();
   acknowledge();
@@ -273,4 +275,27 @@ it("does not apply a departed iframe's late acknowledgement to its replacement",
   next.send({ kind: "append", index: 1, items: ["new"], position: 3 });
   await flush();
   expect(replacement.append).toHaveBeenCalledWith(["new"], 3, undefined);
+});
+
+it("releases the stream when its last subscribed member ends while another waits for an ACK", async () => {
+  const first = eventStream();
+  const peerStream = eventStream();
+  eventStream();
+  const iframe = member("iframe", "lines");
+  let acknowledge!: () => void;
+  observe(iframe, { append: () => new Promise<void>(done => { acknowledge = done; }) });
+  await flush();
+  first.send({ kind: "append", index: 0, items: ["held"], position: 1 });
+  await flush();
+  observe(member("peer", "turn"));
+  await flush();
+  peerStream.send({ kind: "status", index: 0, response: { status: "empty" } });
+  await flush();
+  expect(request.mock.calls[1]![1].signal?.aborted).toBe(true);
+  expect(request).toHaveBeenCalledTimes(2);
+
+  acknowledge();
+  await flush();
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(String(request.mock.calls[2]![1].body)).reads).toEqual([{ ...iframe, position: 1 }]);
 });
