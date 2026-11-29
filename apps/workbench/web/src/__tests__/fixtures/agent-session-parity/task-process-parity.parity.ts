@@ -110,7 +110,7 @@ function ownerSurface(recording: TaskProcessRecording, supplied: readonly AgentH
   const context = {
     owner, credentials: { locale: "en" },
     selection: { kind: "platform", typeId: AGENT_SESSION, method: "taskProcess", primaryKey: parentSessionId },
-    params: { taskId }, inputs: {}, projection: {}, cache: {}, rowOperations: [],
+    params: { taskId }, inputs: {}, projection: {}, cache: {},
   } as unknown as RegisteredDataReadContext;
   const requests: Array<{ after: Pick<RuntimeCursor, "seq" | "streamId">; pipe: ReturnType<typeof eventPipe> }> = [];
   const endings: EndResponse[] = [];

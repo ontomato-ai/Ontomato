@@ -7,7 +7,7 @@ import {
 import { HttpError } from "../../utils/errors";
 import { readViaJava, type JavaPanelReadResult, type JavaPanelRowOperations } from "./java-panel-reads";
 import type { BoundProjectionOperation } from "./operation-bindings";
-import { javaReadItem, type CarriedRowFacts, type RegisteredDataReadItem } from "./registered-data-read";
+import { javaReadItem, type RegisteredDataReadItem } from "./registered-data-read";
 import type {
   PanelOperationAvailability, PanelOperationAvailabilityTarget, PanelOperationFactsContext, PanelOperationInputForm,
   PanelOperationRefusal, PanelOperationTarget, PanelRecordTarget,
@@ -115,15 +115,14 @@ export interface AvailabilityCall {
   row?: PanelRecord;
 }
 
-/** Where the per-target facts come from: read for targets known now, the row record, or the list read's rows. */
-export type FactsSource = { from: "targets"; targets: readonly PanelOperationAvailabilityTarget[] } | { from: "row" | "list" };
+/** Where the per-target facts come from: read for targets known now, or the row record. */
+export type FactsSource = { from: "targets"; targets: readonly PanelOperationAvailabilityTarget[] } | { from: "row" };
 
 export interface AvailabilityPlan {
   reads: readonly RegisteredDataReadItem[];
-  /** One refusal per call; the calls' targets are among the planned ones unless the facts come from rows or the list. */
+  /** One refusal per call; the calls' targets are among the planned ones unless the facts come from rows. */
   refuse(
     results: readonly JavaPanelReadResult[], calls: readonly AvailabilityCall[],
-    carried?: (target: NonNullable<PanelOperationAvailabilityTarget>) => unknown,
   ): Promise<(PanelOperationRefusal | undefined)[]>;
 }
 
@@ -144,11 +143,10 @@ export async function planAvailability(
   const read = source.from === "targets" && availability.read ? await availability.read(planned, context) : undefined;
   return {
     reads: [...shared?.reads ?? [], ...read?.reads ?? []],
-    async refuse(results, calls, carried) {
+    async refuse(results, calls) {
       const sharedFacts = shared && await shared.facts(results.slice(0, sharedCount));
       let facts: readonly unknown[];
       if (source.from === "row") facts = calls.map(({ row }) => availability.row!(row!));
-      else if (source.from === "list") facts = calls.map(({ target }) => carried!(target!));
       else if (read) {
         const byTarget = new Map((await read.facts(results.slice(sharedCount))).map((fact, index) => [targetKey(planned[index]!), fact]));
         facts = calls.map(({ target }) => byTarget.get(targetKey(target)));
@@ -246,8 +244,7 @@ function ownerConclusion(
 
 async function presentRows(
   operations: readonly RowOperation[], entries: readonly ReturnType<typeof rowEntries>[],
-  results: readonly (readonly JavaPanelReadResult[])[], carried?: CarriedRowFacts,
-  ownerRowOperations?: JavaPanelRowOperations,
+  results: readonly (readonly JavaPanelReadResult[])[], ownerRowOperations?: JavaPanelRowOperations,
 ): Promise<PanelRowOperationsMap | undefined> {
   const map: PanelRowOperationsMap = {};
   for (const [index, { bound: { name, owner }, plan, concluded }] of operations.entries()) {
@@ -260,7 +257,7 @@ async function presentRows(
     }
     const calls = entries[index]!.filter(entry => entry.compatible).map(entry => entry.call);
     const refusals = plan && calls.length
-      ? await plan.refuse(results[index]!, calls, carried && (target => carried(owner.handler.handlerRef, target)))
+      ? await plan.refuse(results[index]!, calls)
       : [];
     let next = 0;
     for (const { rowKey, compatible } of entries[index]!) {
@@ -274,14 +271,13 @@ async function presentRows(
 
 /**
  * Plan the row availability of a formal list read before its rows are known. A row's facts come from the row record,
- * else from the list read's existing carried facts, else from the list owner's row-operation conclusions, else from
- * Node with the shared reads in the same second read. A fixed target with row parameters is read now, like any known target.
+ * else from the list owner's row-operation conclusions, else from Node with the shared reads in the same second read.
+ * A fixed target with row parameters is read now, like any known target.
  */
 export async function planRowOperations(
   bounds: readonly BoundProjectionOperation[], inputs: Readonly<Record<string, unknown>>,
-  context: PanelOperationFactsContext, listCarries: readonly string[],
+  context: PanelOperationFactsContext,
 ) {
-  const carried = new Set<string>();
   const concludedRefs = new Set<string>();
   const operations = await Promise.all(rowOperations(bounds).map(async (bound): Promise<RowOperation> => {
     const { availability, handlerRef } = bound.owner.handler;
@@ -293,10 +289,6 @@ export async function planRowOperations(
         : { bound, plan: await planAvailability(availability, context, { from: "targets", targets: [fixed] }) };
     }
     if (availability.row) return { bound, plan: await planAvailability(availability, context, { from: "row" }) };
-    if (listCarries.includes(handlerRef)) {
-      carried.add(handlerRef);
-      return { bound, plan: await planAvailability(availability, context, { from: "list" }) };
-    }
     if (availability.read) {
       concludedRefs.add(handlerRef);
       return { bound, concluded: true };
@@ -306,17 +298,16 @@ export async function planRowOperations(
   if (!operations.length) return;
   const reads = operations.map(({ plan }) => plan?.reads ?? []);
   return {
-    carried: [...carried],
     requested: [...concludedRefs].sort(),
     reads: reads.flat(),
     present(
       results: readonly JavaPanelReadResult[], rows: readonly PanelRecord[], rowType: string | undefined,
-      carriedFacts?: CarriedRowFacts, ownerRowOperations?: JavaPanelRowOperations,
+      ownerRowOperations?: JavaPanelRowOperations,
     ) {
       if (!rows.length) return undefined;
       let index = 0;
       const own = reads.map(items => results.slice(index, index += items.length));
-      return presentRows(operations, operations.map(({ bound }) => rowEntries(bound, rows, rowType, inputs)), own, carriedFacts, ownerRowOperations);
+      return presentRows(operations, operations.map(({ bound }) => rowEntries(bound, rows, rowType, inputs)), own, ownerRowOperations);
     },
   };
 }

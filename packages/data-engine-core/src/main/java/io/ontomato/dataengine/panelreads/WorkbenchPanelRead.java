@@ -69,15 +69,11 @@ public record WorkbenchPanelRead(String type, String name, Handler handler, bool
     /** The owner may request another value read by time, by changed object type, or both. */
     public record ValueResult(Object payload, Integer rereadAfterMs, List<String> sourceObjectTypes) {}
 
-    /** One operation's conclusion for one object primary key. */
+    /** One operation's conclusion for one object primary key, from its final refusal text. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record RowOperationAvailability(boolean available, Unavailable unavailable) {
-        public static RowOperationAvailability allowed() {
-            return new RowOperationAvailability(true, null);
-        }
-
-        public static RowOperationAvailability unavailable(String reason) {
-            return new RowOperationAvailability(false, new Unavailable(reason));
+        public RowOperationAvailability(String reason) {
+            this(reason == null, reason == null ? null : new Unavailable(reason));
         }
 
         public record Unavailable(String reason) {}

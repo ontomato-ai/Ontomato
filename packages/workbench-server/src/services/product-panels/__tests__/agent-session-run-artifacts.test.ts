@@ -39,7 +39,7 @@ beforeAll(async () => {
 function readContext(params: Record<string, unknown> = { runId: current }, primaryKey: string | null = parent): RegisteredDataReadContext {
   return {
     owner, credentials, selection: { kind: "platform", typeId: AGENT_SESSION, method: "runArtifacts", ...(primaryKey && { primaryKey }) },
-    params, inputs: {}, rowOperations: [], cache: new PanelReadBatchCache(owner, credentials),
+    params, inputs: {}, cache: new PanelReadBatchCache(owner, credentials),
     projection: {
       id: "run-artifacts-fixture", name: "Run artifacts", description: "", componentId: "@ontomato/sdk:AgentChat",
       config: {}, inputs: {}, outputs: {}, data: {}, visibility: "platform", domainId: null, ownerId: null,

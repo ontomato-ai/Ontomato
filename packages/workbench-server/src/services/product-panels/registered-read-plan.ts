@@ -158,12 +158,12 @@ export async function prepareRegisteredDataReads(
       }
       const rows = declaration.result === "panelRecordList" || declaration.result === "panelRecordQuery"
         ? await planRowOperations(boundProjectionOperations(placement.projection), inputs,
-          { owner: viewer, credentials, locale: credentials.locale }, registration?.carries ?? [])
+          { owner: viewer, credentials, locale: credentials.locale })
         : undefined;
       const admittedPath = path();
       const application = "entryApplication" in resolved ? resolved.entryApplication : entryApplication;
       const readContext: RegisteredDataReadContext = {
-        owner: viewer, credentials, selection, params, inputs, rowOperations: rows?.carried ?? [],
+        owner: viewer, credentials, selection, params, inputs,
         entryApplication: application,
         projection: placement.projection, ...(location && { location }),
         // This cache belongs to one viewer and execution identity; scope the owner's key to its admitted placement.
@@ -231,7 +231,7 @@ export async function runPreparedDataReads(
       if (answer.status !== "ready" || !plan.rows) return answer;
       const rows = declaration.result === "panelRecordList" ? answer.value as PanelRecord[] : (answer.value as PanelRecordQuery).rows;
       const rowOperations = await plan.rows.present(readResults.slice(plan.dataPlan.reads.length), rows, plan.rows.rowType,
-        plan.dataPlan.rowFacts?.(dataResults), dataResults[0]?.status === "ready" ? dataResults[0].rowOperations : undefined);
+        dataResults[0]?.status === "ready" ? dataResults[0].rowOperations : undefined);
       return { ...answer, ...(rowOperations && { rowOperations }) };
     } catch (error) {
       return presentationFailure(error);
@@ -311,7 +311,7 @@ export async function readPanelOwnerData(
 ): Promise<unknown> {
   const cache = new PanelReadBatchCache(owner, credentials);
   const context: RegisteredDataReadContext = {
-    owner, credentials, selection, params, inputs: {}, rowOperations: [], projection, cache,
+    owner, credentials, selection, params, inputs: {}, projection, cache,
   };
   const declaration = selection.kind === "platform"
     ? platformObjectTypes[selection.typeId]?.reads?.[selection.method]

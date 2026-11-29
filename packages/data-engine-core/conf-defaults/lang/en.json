@@ -488,6 +488,26 @@
     "value": "This object type no longer exists."
   },
   {
+    "key": "panels.ontologyModel.unavailable.attributeUnavailable",
+    "value": "This attribute is unavailable."
+  },
+  {
+    "key": "panels.ontologyModel.unavailable.alreadyPrimaryKey",
+    "value": "This attribute is already a primary key."
+  },
+  {
+    "key": "panels.ontologyModel.unavailable.primaryKeyInvalid",
+    "value": "Only enabled text (varchar) attributes can become primary keys."
+  },
+  {
+    "key": "panels.ontologyModel.unavailable.cannotDeletePrimaryKey",
+    "value": "A primary key attribute cannot be deleted."
+  },
+  {
+    "key": "panels.ontologyModel.unavailable.attributeInUse",
+    "value": "This attribute is used by these relationships: {relationships}."
+  },
+  {
     "key": "panels.agentOptions.executionOwn",
     "value": "The reader's own permissions"
   },

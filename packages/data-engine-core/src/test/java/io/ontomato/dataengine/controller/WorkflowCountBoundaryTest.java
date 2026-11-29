@@ -286,8 +286,8 @@ class WorkflowCountBoundaryTest {
         var outcome = page.rowOperations().get("platform:Workflow");
         assertEquals(Set.of("revisable"), outcome.keySet());
         assertEquals(Map.of(
-                "workflows.activate", WorkbenchPanelRead.RowOperationAvailability.allowed(),
-                "workflows.delete", WorkbenchPanelRead.RowOperationAvailability.unavailable("unavailable.activeCannotDelete")),
+                "workflows.activate", new WorkbenchPanelRead.RowOperationAvailability(null),
+                "workflows.delete", new WorkbenchPanelRead.RowOperationAvailability("unavailable.activeCannotDelete")),
                 outcome.get("revisable"));
         var known = (JSONObject) controller.workflowPanelLifecycleState().handler()
                 .read(subject, Map.of("primaryKey", "revisable"));
@@ -304,8 +304,8 @@ class WorkflowCountBoundaryTest {
         assertEquals("unavailable.alreadyActive", outcomes.get("active").get("workflows.activate").unavailable().reason());
         for (var id : List.of("draft", "inactive")) {
             assertEquals("unavailable.notActive", outcomes.get(id).get("workflows.deactivate").unavailable().reason());
-            assertEquals(WorkbenchPanelRead.RowOperationAvailability.allowed(), outcomes.get(id).get("workflows.activate"));
-            assertEquals(WorkbenchPanelRead.RowOperationAvailability.allowed(), outcomes.get(id).get("workflows.delete"));
+            assertEquals(new WorkbenchPanelRead.RowOperationAvailability(null), outcomes.get(id).get("workflows.activate"));
+            assertEquals(new WorkbenchPanelRead.RowOperationAvailability(null), outcomes.get(id).get("workflows.delete"));
         }
         verifyNoInteractions(grants, subjects);
     }

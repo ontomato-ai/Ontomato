@@ -42,7 +42,7 @@ const time = "2026-11-29T00:10:00.000Z";
 const context: RegisteredDataReadContext = {
   owner: reader, credentials,
   selection: { kind: "platform", typeId: AGENT_SESSION, method: "taskProcess", primaryKey: parentSession },
-  params: { taskId }, inputs: {}, rowOperations: [],
+  params: { taskId }, inputs: {},
   cache: new PanelReadBatchCache(reader, credentials),
   projection: {
     id: "builtin-product-task-process-fixture", name: "Task process", description: "",

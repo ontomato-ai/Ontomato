@@ -248,7 +248,7 @@ describe("platform:AgentSession and platform:RecentVisit panel reads and rename"
     const context: RegisteredDataReadContext = {
       owner, credentials: viewer,
       selection: { kind: "platform", typeId: RECENT_VISIT, method: "list" },
-      params: { limit: 8 }, inputs: {}, rowOperations: [],
+      params: { limit: 8 }, inputs: {},
       projection: {} as ProductProjection, cache: new PanelReadBatchCache(owner, viewer),
     };
     const plan = await recentVisitDataReadRegistrations[0].plan(context);

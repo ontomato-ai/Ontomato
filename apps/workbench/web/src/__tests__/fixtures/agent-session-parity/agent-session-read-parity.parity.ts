@@ -80,7 +80,7 @@ function context(method: string, sessionId: string, params: Record<string, unkno
   return {
     owner, credentials: { locale: "en" },
     selection: { kind: "platform", typeId: AGENT_SESSION, method, primaryKey: sessionId },
-    params, inputs: {}, projection: {}, cache: {}, rowOperations: [],
+    params, inputs: {}, projection: {}, cache: {},
   } as unknown as RegisteredDataReadContext;
 }
 

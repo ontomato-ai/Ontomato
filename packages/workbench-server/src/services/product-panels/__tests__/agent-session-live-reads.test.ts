@@ -81,7 +81,6 @@ function context(method: string): RegisteredDataReadContext {
     inputs: {},
     projection: {},
     cache: {},
-    rowOperations: [],
   } as unknown as RegisteredDataReadContext;
 }
 

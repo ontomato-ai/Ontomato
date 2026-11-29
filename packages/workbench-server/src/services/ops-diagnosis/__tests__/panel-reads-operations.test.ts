@@ -177,7 +177,6 @@ async function presentRegisteredOpsRead(
     inputs: {},
     projection: {} as RegisteredDataReadContext["projection"],
     cache: undefined as unknown as RegisteredDataReadContext["cache"],
-    rowOperations: [],
   };
   const plan = await registration!.plan(context);
   return plan.present([result], context);
