@@ -59,22 +59,24 @@ const messageSourceSchema = z.union([
   z.object({ kind: z.enum(["external", "user"]) }).strict(),
 ]);
 
+const agentSessionAssistantMessageSchema = z.object({
+  role: z.literal("assistant"),
+  content: z.array(z.union([visibleTextSchema, visibleThinkingSchema, toolPreparingBlockSchema, visibleToolCallSchema])),
+  phase: z.enum(["process", "answer"]).optional(),
+  usageCounts: agentSessionUsageCountSchema.optional(),
+  stopReason: z.enum(["pending", "stop", "length", "toolUse", "error", "aborted"]),
+  errorMessage: z.string().optional(),
+  timestamp: timestampMsSchema,
+  durationMs: z.number().nonnegative().finite().optional(),
+}).strict();
+
 export const agentSessionMessageSchema = z.discriminatedUnion("role", [
   z.object({
     role: z.literal("user"),
     content: z.union([z.string(), z.array(z.union([visibleTextSchema, visibleImageSchema]))]),
     timestamp: timestampMsSchema,
   }).strict(),
-  z.object({
-    role: z.literal("assistant"),
-    content: z.array(z.union([visibleTextSchema, visibleThinkingSchema, toolPreparingBlockSchema, visibleToolCallSchema])),
-    phase: z.enum(["process", "answer"]).optional(),
-    usageCounts: agentSessionUsageCountSchema.optional(),
-    stopReason: z.enum(["pending", "stop", "length", "toolUse", "error", "aborted"]),
-    errorMessage: z.string().optional(),
-    timestamp: timestampMsSchema,
-    durationMs: z.number().nonnegative().finite().optional(),
-  }).strict(),
+  agentSessionAssistantMessageSchema,
   z.object({
     role: z.literal("notification"),
     kind: z.enum(["agent-message", "agent-result", "agent-question", "agent-answer"]),
@@ -159,6 +161,14 @@ const detailProcessEntrySchema = z.object({
   kind: z.literal("detail"),
   detail: agentSessionProcessDetailSchema,
 }).strict();
+const inputProcessEntrySchema = z.object({
+  ...processBase,
+  kind: z.literal("input"),
+  messageId: runtimeIdSchema,
+  text: z.string(),
+  replyTo: runtimeIdSchema.optional(),
+  question: z.string().optional(),
+}).strict();
 
 export const agentSessionProcessEntrySchema = z.discriminatedUnion("kind", [
   z.object({
@@ -180,14 +190,7 @@ export const agentSessionProcessEntrySchema = z.discriminatedUnion("kind", [
   }).strict(),
   toolProcessEntrySchema,
   detailProcessEntrySchema,
-  z.object({
-    ...processBase,
-    kind: z.literal("input"),
-    messageId: runtimeIdSchema,
-    text: z.string(),
-    replyTo: runtimeIdSchema.optional(),
-    question: z.string().optional(),
-  }).strict(),
+  inputProcessEntrySchema,
 ]);
 export type AgentSessionProcessEntry = z.infer<typeof agentSessionProcessEntrySchema>;
 
@@ -343,6 +346,56 @@ export const agentSessionReplyItemSchema = z.discriminatedUnion("type", [
 ]);
 export type AgentSessionReplyItem = z.infer<typeof agentSessionReplyItemSchema>;
 
+const taskProcessAssistantMessageSchema = agentSessionAssistantMessageSchema.omit({
+  usageCounts: true, errorMessage: true, durationMs: true,
+});
+export type AgentSessionTaskProcessAssistantMessage = z.infer<typeof taskProcessAssistantMessageSchema>;
+
+/** A child run's display cut. Delegation instructions, provider coordinates and shell-only data stay with the owner. */
+const agentSessionTaskProcessSnapshotSchema = z.object({
+  run: agentSessionRunValueSchema.pick({ id: true, status: true, stopReason: true, answerMessageId: true, process: true }),
+  cursor: agentSessionRunPositionSchema,
+  messages: z.array(agentSessionMessageRecordSchema.extend({ message: taskProcessAssistantMessageSchema })),
+  pendingMessages: z.array(agentSessionPendingMessageSchema.extend({ message: taskProcessAssistantMessageSchema })),
+}).strict().superRefine((snapshot, ctx) => {
+  if (snapshot.run.id !== snapshot.cursor.runId) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["cursor", "runId"], message: "A task process position names the same run as the snapshot" });
+  }
+});
+export type AgentSessionTaskProcessSnapshot = z.infer<typeof agentSessionTaskProcessSnapshotSchema>;
+
+const taskProcessSharedEventSchema = agentSessionPublicEventSchema.refine(event =>
+  event.type === "run_started" || event.type === "message_content_changed" || event.type === "tool_preparing"
+  || event.type === "process_started" || event.type === "process_changed");
+
+const agentSessionTaskProcessEventSchema = z.union([
+  taskProcessSharedEventSchema,
+  z.object({
+    type: z.literal("message_start"), messageId: runtimeIdSchema, message: taskProcessAssistantMessageSchema,
+  }).strict(),
+  z.object({
+    type: z.literal("message_end"), messageId: runtimeIdSchema, messageSeq: runtimeSequenceSchema,
+    contextSeq: runtimeSequenceSchema.nullable(), message: taskProcessAssistantMessageSchema,
+  }).strict(),
+  z.object({
+    type: z.literal("process_changed"), entry: inputProcessEntrySchema.omit({ order: true }),
+  }).strict(),
+  z.object({
+    type: z.literal("agent_end"), status: z.literal("stopped"), stopReason: runtimeStopReasonSchema,
+    answerMessageId: runtimeIdSchema.nullable(),
+  }).strict(),
+]);
+export type AgentSessionTaskProcessEvent = z.infer<typeof agentSessionTaskProcessEventSchema>;
+
+export const agentSessionTaskProcessItemSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("snapshot"), snapshot: agentSessionTaskProcessSnapshotSchema }).strict(),
+  z.object({
+    type: z.literal("event"),
+    envelope: agentSessionRunEventEnvelopeSchema.omit({ sessionId: true }).extend({ event: agentSessionTaskProcessEventSchema }),
+  }).strict(),
+]);
+export type AgentSessionTaskProcessItem = z.infer<typeof agentSessionTaskProcessItemSchema>;
+
 /** Continuous positions are strings on the panel transport; the cursor itself remains the runtime's unmodified identity. */
 export function encodeAgentSessionRunPosition(cursor: AgentSessionRunPosition): string {
   return JSON.stringify({ runId: cursor.runId, streamId: cursor.streamId, seq: cursor.seq });
@@ -362,4 +415,10 @@ export const agentSessionReplyItemShape = {
   id: "platform:AgentSession/ReplyItem",
   schema: agentSessionReplyItemSchema,
   meaning: "One public generation, display or lifecycle event envelope, or an authoritative replacement snapshot after the runtime reports snapshot_required; positions are the runtime's own runId, streamId and seq.",
+} as const;
+
+export const agentSessionTaskProcessItemShape = {
+  id: "platform:AgentSession/TaskProcessItem",
+  schema: agentSessionTaskProcessItemSchema,
+  meaning: "A delegated task card's authorized child run display snapshot or event, with its runtime position for continuous delivery.",
 } as const;

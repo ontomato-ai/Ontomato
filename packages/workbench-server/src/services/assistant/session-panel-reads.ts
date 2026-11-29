@@ -10,13 +10,16 @@ import {
   type AgentSessionPublicEvent,
   type AgentSessionRunSnapshotValue,
   type AgentSessionRunValue,
+  type AgentSessionTaskProcessAssistantMessage,
+  type AgentSessionTaskProcessEvent,
+  type AgentSessionTaskProcessSnapshot,
   type AgentSessionUsage,
   type AgentSessionUsageCount,
 } from "@ontomato/contracts/agent-session-read-values";
 import type { AgentHostRunSnapshot, AgentHostSessionHistory } from "@ontomato/contracts/agent-host";
 import type { RuntimeCursor, RuntimeEventEnvelope, RuntimeUsageUpdate } from "@ontomato/contracts/agent-runtime-events";
 import type { RuntimeMessage } from "@ontomato/contracts/agent-runtime-messages";
-import type { RuntimeMessageRecord } from "@ontomato/contracts/agent-runtime";
+import type { RuntimeMessageRecord, RuntimeRunSnapshot } from "@ontomato/contracts/agent-runtime";
 import type { RuntimeRunDetail } from "@ontomato/contracts/agent-runtime-details";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { sessionHistoryQuerySchema } from "@ontomato/contracts/session-history";
@@ -449,6 +452,80 @@ function projectEvent(envelope: RuntimeEventEnvelope): AgentSessionPublicEvent |
     default:
       return null;
   }
+}
+
+function taskProcessAssistantMessage(message: Extract<AgentSessionMessage, { role: "assistant" }>): AgentSessionTaskProcessAssistantMessage {
+  const { role, content, phase, stopReason, timestamp } = message;
+  return { role, content, ...(phase !== undefined && { phase }), stopReason, timestamp };
+}
+
+/** A task card uses the reply's display projection without the shell's messages, questions, usage or artifacts. */
+export function projectAgentSessionTaskProcess(raw: RuntimeRunSnapshot) {
+  const { run, cursor, messages, pendingMessages, toolExecutions, details } = raw;
+  const { id, status, stopReason, answerMessageId } = run;
+  const records = messages.filter(row => row.runId === id);
+  const snapshot: AgentSessionTaskProcessSnapshot = {
+    run: { id, status, stopReason, answerMessageId,
+      process: projectProcess(id, status, answerMessageId, records, pendingMessages, toolExecutions, details) },
+    cursor,
+    messages: records.flatMap(row => {
+      const record = projectRecord(row);
+      return record?.message.role === "assistant" ? [{ ...record, message: taskProcessAssistantMessage(record.message) }] : [];
+    }),
+    pendingMessages: pendingMessages.flatMap(({ id, message }) => {
+      const projected = projectMessage(message);
+      return projected?.role === "assistant" ? [{ id, message: taskProcessAssistantMessage(projected) }] : [];
+    }),
+  };
+
+  const questions = new Map<string, string>();
+  function rememberQuestion(messageId: string, message: RuntimeMessage | AgentSessionMessage) {
+    if (message.role === "notification" && message.kind === "agent-question") {
+      questions.set(messageId, message.content);
+    }
+  }
+  for (const record of records) rememberQuestion(record.id, record.message);
+  // Use model order even when a consumer asks for a replay from before this snapshot's first reply.
+  let responseContext = orderedSessionRecords(records)
+    .find(record => record.message.role === "assistant" && record.contextSeq !== null)?.contextSeq ?? undefined;
+
+  function eventOf(envelope: RuntimeEventEnvelope): AgentSessionTaskProcessEvent | null {
+    const event = projectEvent(envelope);
+    if (!event) return null;
+    switch (event.type) {
+      case "run_started":
+      case "message_content_changed":
+      case "tool_preparing":
+      case "process_started":
+      case "process_changed":
+        return event;
+      case "message_start":
+        return event.message.role === "assistant" ? { ...event, message: taskProcessAssistantMessage(event.message) } : null;
+      case "input_received":
+        rememberQuestion(event.messageId, event.message);
+        return null;
+      case "message_end": {
+        const { message, messageId, messageSeq, contextSeq } = event;
+        if (message.role === "assistant") {
+          responseContext ??= contextSeq ?? undefined;
+          return { ...event, message: taskProcessAssistantMessage(message) };
+        }
+        rememberQuestion(messageId, message);
+        const afterResponse = responseContext !== undefined && contextSeq !== null && contextSeq > responseContext;
+        const question = message.role === "notification" && message.replyTo ? questions.get(message.replyTo) : undefined;
+        const input = sessionProcessInput({ id: messageId, runId: id, messageSeq, contextSeq, message },
+          afterResponse, question, envelope.cursor.seq);
+        if (!input) return null;
+        const { order: _order, ...entry } = input;
+        return { type: "process_changed", entry };
+      }
+      case "agent_end":
+        return { type: event.type, status: event.status, stopReason: event.stopReason, answerMessageId: event.answerMessageId };
+      default:
+        return null;
+    }
+  }
+  return { snapshot, eventOf };
 }
 
 /** Read one authorized history page through the same service and public projection as the formal session host. */

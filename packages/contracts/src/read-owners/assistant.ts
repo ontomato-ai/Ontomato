@@ -1,4 +1,4 @@
-import { agentSessionHistoryShape, agentSessionReplyItemShape } from "../agent-session-read-values";
+import { agentSessionHistoryShape, agentSessionReplyItemShape, agentSessionTaskProcessItemShape } from "../agent-session-read-values";
 import { agentSessionTaskSnapshotShape } from "../agent-session-task-snapshot";
 import { agentObjectAccessSchema } from "../object-policy-access";
 import { sdkGenericPanelReadResultShapes as sdkResults } from "../panel-operations";
@@ -88,6 +88,15 @@ export const agentSessionTypes: Readonly<Record<string, OwnerObjectDeclaration>>
         params: {},
         delivery: "value",
         result: agentSessionTaskSnapshotShape,
+      },
+      taskProcess: {
+        source: "object",
+        parameterMode: "fixed",
+        params: { taskId: "taskId" },
+        requiredParams: ["taskId"],
+        delivery: "append",
+        result: agentSessionTaskProcessItemShape,
+        meaning: "The authorized inline process of one delegated task in this parent session, from its child run snapshot and resumable position.",
       },
       list: {
         source: "type",
