@@ -485,7 +485,8 @@ function registeredProcess(
       });
     } else {
       group.steps.push({
-        kind: "tool", key: `${entry.messageId}:${entry.contentIndex}`, status: "streaming",
+        kind: "tool", key: `${entry.messageId}:${entry.contentIndex}`,
+        status: run.status === "stopped" ? "unknown" : "streaming",
         toolName: "", skill: null, activity: "other", text: "", input: "{}", output: "",
       });
     }
@@ -507,6 +508,7 @@ function visibleAnswer(run: ProcessRun, messages: readonly AgentSessionMessageRe
 /** Task markdown uses the child run's own process and final reply. */
 export function registeredTaskResponse(snapshot: AgentSessionTaskProcessSnapshot) {
   const { run, messages, pendingMessages } = snapshot;
+  if (!messages.length && !pendingMessages.length && !run.process.length) return null;
   return {
     process: registeredProcess(run, [...messages, ...pendingMessages]),
     running: run.status === "running",
