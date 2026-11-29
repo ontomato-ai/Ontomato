@@ -45,11 +45,13 @@ import { platformTypeEntries } from "../../product-panels/type-table";
 import {
   createRegisteredAutotestCaseArtifactReadAdapter,
   createRegisteredAutotestRunReadAdapter,
+  encodeAutotestCaseArtifactKey,
+} from "../autotest-panel-reads";
+import {
   createRegisteredDslQueryReadAdapter,
   createRegisteredOpsKnowledgeReadAdapter,
   createRegisteredTurnEvidenceReadAdapter,
   DEFAULT_DSL_QUERY_TEXT,
-  encodeAutotestCaseArtifactKey,
   opsDiagnosisDataReadRegistrations,
 } from "../panel-reads";
 import { registerDslResultSectionProvider } from "../panel-operations";
