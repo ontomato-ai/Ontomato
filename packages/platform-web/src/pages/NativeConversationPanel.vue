@@ -2,13 +2,14 @@
 import { cloneVNode, computed, inject, onBeforeUnmount, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
-import { usePageCounter, type ConversationDisplay, type PanelChatHost } from "@ontomato/agent-shell-ui";
+import { usePageCounter, type ConversationDisplay, type PanelChatHost, type ServePageComposer } from "@ontomato/agent-shell-ui";
 import type { DirectPanelMount } from "@ontomato/apps-sdk/direct";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { isApplicationPanelUse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
 import { PanelHost, type PanelHostLabels, type PanelInstanceView } from "@ontomato/platform-shell";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { applicationFrameHostKey } from "../application-frame-context";
+import { servePageComposer } from "../app-host";
 import { panelEntryInputs, routeOpenedEntry } from "../panel-entries";
 import { platformPanelHost, type PanelObjectChange } from "../panel-host";
 import type { PanelSessionFeed } from "../panel-session-runs";
@@ -59,6 +60,15 @@ function changed(change: PanelObjectChange) {
   props.display.refreshObjects(change);
 }
 
+// The shell resolves entry targets while the adjacent page supplies its own candidate directory.
+const serveNativeComposer: ServePageComposer = expand => watch(
+  () => Boolean(props.display.pageSkill.value ?? props.display.feature.value?.pageSkill),
+  (pageOwnsEntry, _previous, onCleanup) => {
+    if (!pageOwnsEntry) onCleanup(servePageComposer(expand));
+  },
+  { immediate: true, flush: "sync" },
+);
+
 // The route guard already admitted this exact entry for this navigation, including the bundled content.
 const placement = shallowRef<{ use: ApplicationPanelUse; port: ReturnType<typeof platformPanelHost> } | null>(null);
 watch(() => routeOpenedEntry(route, platformRoutes.chat.path), opened => {
@@ -69,7 +79,7 @@ watch(() => routeOpenedEntry(route, platformRoutes.chat.path), opened => {
   placement.value = {
     use: opened.use,
     port: platformPanelHost(opened.applicationId, opened.use, changed, undefined, undefined, pageCounter,
-      undefined, undefined, () => props.display, props.feed, opened.content, props.chat),
+      undefined, undefined, () => props.display, props.feed, opened.content, props.chat, serveNativeComposer),
   };
 }, { immediate: true });
 const labels = computed<PanelHostLabels>(() => ({

@@ -8,14 +8,16 @@ import { defineComponent, h, onBeforeUnmount, onMounted, shallowRef, type Compon
 import { createMemoryHistory, createRouter, RouterView, type LocationQueryRaw } from "vue-router";
 import { AGENT_DEFINITION, AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
 import type { AgentHostSession } from "@ontomato/contracts/agent-host";
-import type { AgentSessionHistoryValue } from "@ontomato/contracts/agent-session-read-values";
+import type { AssistantAgentList } from "@ontomato/contracts/assistant-chat";
+import { encodeAgentSessionRunPosition, type AgentSessionHistoryValue } from "@ontomato/contracts/agent-session-read-values";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import type { PanelHumanOperationPreparation } from "@ontomato/contracts/panel-agent";
 import { productPanelLiveReadsRequestSchema, productPanelNestedReadRequestSchema, productPanelReadBatchRequestSchema, productPanelReadRequestSchema } from "@ontomato/contracts/panel-host";
 import { productPanelResponseSchema, type ApplicationOpenResponse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
 import { pilotPageKey, platformPageAccessKey } from "@ontomato/platform-shell";
-import { useConversationDisplay, type DisplayPageController, type PageContext } from "@ontomato/agent-shell-ui";
+import { servePageComposerKey, useConversationDisplay, type DisplayPageController, type PageContext } from "@ontomato/agent-shell-ui";
+import type { PageSkillContext } from "@ontomato/contracts/page-context";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { ontologyServiceAccessKey, openOntologyServiceAccess } from "../../../workbench-ui/src/app/ontology-service";
 import { BusinessWorkbench } from "@ontomato/workbench-ui/features/workbench";
@@ -24,6 +26,7 @@ import { installPlatform, nothingAt } from "../../../../apps/workbench/web/src/_
 import { resetApplicationCatalog } from "../catalog";
 import { workbenchPages } from "../workbench-routes";
 import NativeConversationPanel from "../pages/NativeConversationPanel.vue";
+import { expandDeclaredComposer, servePageComposer } from "../app-host";
 
 const disposals = new Set<() => void>();
 const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
@@ -64,6 +67,10 @@ const agents = [
   { id: agentId, name: "Council adviser", description: "", icon: null, enabled: true, applicationId: "agents", kind: "regular" },
   { id: peerAgentId, name: "Budget analyst", description: "", icon: null, enabled: true, applicationId: "agents", kind: "budget-analyst" },
 ];
+const outsidePageAgent = { id: randomUUID(), name: "Other authorized agent", description: "", icon: null, enabled: true, applicationId: "agents" };
+const pageSkill = (entryKey: string): PageSkillContext => ({
+  applicationId: "dashboards", entryKey, pageKey: entryKey, useId: entryKey, panelId: "panel-dashboards", path: "/dashboards", memberPath: [],
+});
 const use: ApplicationPanelUse = {
   id: "agents", pageKey: "agents", names: { en: "Agent platform" }, path: platformRoutes.chat.path,
   panelId: "builtin-product-agents-conversation", pageComposer: "none",
@@ -87,7 +94,12 @@ function sse(setup: (emit: (frame: unknown) => void) => void) {
   } }), { headers: { "content-type": "text/event-stream" } });
 }
 
-async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, options: { report?: boolean; conversationPanel?: Component } = {}) {
+async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, options: {
+  report?: boolean;
+  conversationPanel?: Component;
+  pageCandidates?: (entryKey: string) => AssistantAgentList | Promise<AssistantAgentList>;
+  activeRun?: boolean;
+} = {}) {
   Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
   document.dispatchEvent(new Event("visibilitychange"));
   const content = registeredContent();
@@ -108,7 +120,7 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, o
     target: { source: "input", input: binding.target && "input" in binding.target ? binding.target.input : "" },
     inputSchema: { type: "object" }, resultSchema: { type: "object" },
   }]));
-  const prepared = new Map<string, { descriptor: PanelHumanOperationPreparation; target: string; input: { message?: string; replyTo?: string; selectedOption?: number } }>();
+  const prepared = new Map<string, { descriptor: PanelHumanOperationPreparation; target: string; input: { message?: string; replyTo?: string; selectedOption?: number; pageSkillContext?: PageSkillContext } }>();
   const history = new Map<string, AgentSessionHistoryValue["messages"]>();
   const questions = new Map<string, AgentSessionHistoryValue["pendingQuestions"]>();
   const records = new Map([earlier, unlisted, otherApp, newSession].map(session => [session.id, session]));
@@ -124,9 +136,18 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, o
       isStillValid: () => ({ ok: true }), dispatch: inspect, cancel },
   });
   const taskFrames = new Map<string, () => void>();
+  const runId = randomUUID();
+  const running: AgentSessionHistoryValue["latestRun"] = options.activeRun ? {
+    run: { id: runId, status: "running", stopReason: null, answerMessageId: null, errorMessage: null, workspaceCommit: null, createdAt: date, finishedAt: null, process: [] },
+    cursor: { runId, streamId: randomUUID(), seq: 1 }, messages: [], pendingMessages: [], pendingQuestions: [], artifacts: [],
+  } : null;
+  const directory = options.pageCandidates ? [...agents, outsidePageAgent] : agents;
   const sent = installPlatform(async request => {
     if (request.path === "/api/workbench-appearance") return Response.json({ brand: { name: "Agents" } });
-    if (request.path === "/api/assistant/agents") return Response.json({ agents });
+    if (request.path === "/api/assistant/agents") {
+      const entryKey = new URLSearchParams(request.search).get("entryKey");
+      return Response.json(entryKey && options.pageCandidates ? await options.pageCandidates(entryKey) : { agents: directory });
+    }
     if (request.path === "/api/assistant/sessions") return Response.json({ sessions: page.rows, nextCursor: null });
     if (request.path === "/api/assistant/sessions/status") return Response.json({ sessions: [] });
     if (request.path === "/api/assistant/sessions/run-events") return sse(emit => emit({ type: "ready", connectionId: randomUUID() }));
@@ -156,9 +177,9 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, o
       const ready = (value: unknown) => Response.json({ status: "ready", value });
       const sessionId = payload.inputs?.sessionTarget?.primaryKey;
       if (payload.operations) return ready(descriptors);
-      if (payload.dataName === "candidates" || payload.dataName === "rows") return ready(agents.map(agent => ({
+      if (payload.dataName === "candidates" || payload.dataName === "rows") return ready(directory.map(agent => ({
         className: AGENT_DEFINITION, primaryKey: agent.id, label: agent.name, fields: {},
-        outputs: { applicationId: agent.applicationId, ...(agent.kind ? { kind: agent.kind } : {}) },
+        outputs: { applicationId: agent.applicationId, ...("kind" in agent && { kind: agent.kind }) },
       })));
       if (payload.dataName === "taskSnapshot") return ready({ sessionId, tasks: [], queuedRuns: [], preparationFailures: [] });
       if (payload.dataName === "history" && sessionId) {
@@ -167,6 +188,7 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, o
         if (sessionId === broken) return Response.json({ status: "error", message: "Owner history unavailable" });
         const data = records.get(sessionId);
         if (!data) return nothingAt(request);
+        const latestRun = sessionId === known ? running : null;
         const report = options.report && sessionId === known;
         const messages = report ? [{ id: reportMessageId, runId: reportFile.runId, messageSeq: 1, contextSeq: 1,
           message: { role: "assistant", content: [{ type: "text", text: `Read [Council report](${reportFile.path})` }], timestamp: 1, stopReason: "stop" },
@@ -174,10 +196,11 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, o
           ? [{ id: randomUUID(), runId: null, messageSeq: 1, contextSeq: 1,
               message: { role: "user" as const, content: data.title, timestamp: 1 } }] : []);
         return ready({
-          session: { ...data, origin: "user" }, messages, runs: report ? [{ id: reportFile.runId, status: "stopped", stopReason: "stop",
+          session: { ...data, origin: "user", ...(latestRun && { latestRun: { id: latestRun.run.id, status: latestRun.run.status, stopReason: latestRun.run.stopReason } }) },
+          messages, runs: report ? [{ id: reportFile.runId, status: "stopped", stopReason: "stop",
             answerMessageId: reportMessageId, errorMessage: null, workspaceCommit: null, createdAt: date, finishedAt: date, process: [] }] : [],
-          pendingQuestions: questions.get(sessionId) ?? [], latestRun: null,
-          replyPosition: null,
+          pendingQuestions: questions.get(sessionId) ?? [], latestRun,
+          replyPosition: latestRun ? encodeAgentSessionRunPosition(latestRun.cursor) : null,
           page: { olderCursor: null, nextCursor: null, throughCursor: sessionId + ":" + messages.length, messageSeq: messages.length },
         });
       }
@@ -203,7 +226,9 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, o
       const requestInfo = prepared.get(intentId)!;
       const { operationId } = requestInfo.descriptor;
       if (operationId === "chat.createSession") {
-        page.rows = [...page.rows, newSession];
+        const createdSession = { ...newSession, agentId: requestInfo.target };
+        records.set(created, createdSession);
+        page.rows = [...page.rows, createdSession];
         return Response.json({ kind: "dispatched", intentId, outcome: { kind: "success", data: { sessionId: created } } });
       }
       if (operationId === "chat.send") {
@@ -255,7 +280,8 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, o
     default: ({ Component: view }: { Component: Component }) => view && h(view, { defaultLogo: "", defaultBrandName: "Agents" }),
   }) }), { attachTo: document.body, global: { plugins: [router, workbenchI18n(), ElementPlus],
     provide: { [platformPageAccessKey as symbol]: () => true, [ontologyServiceAccessKey as symbol]: openOntologyServiceAccess,
-      [pilotPageKey as symbol]: () => (address: string) => address === "/dashboards"
+      [servePageComposerKey as symbol]: servePageComposer,
+      [pilotPageKey as symbol]: () => (address: string) => address.split("?")[0] === "/dashboards"
         ? { id: "panel-application", instance: address, component: paired, props: {} } : null,
     } } });
   disposals.add(() => app.unmount());
@@ -281,6 +307,7 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, o
   }
   return { app, router, sent, page, historyRead, dispatches, reads, list, center, input, type, submit,
     fullPage, questions, questionId, pageIntent, inspect, cancel, actions: () => [...prepared.values()],
+    running,
     display: () => app.getComponent(NativeConversationPanel).props("display"),
     async refreshTasks(sessionId: string) {
       await vi.waitFor(() => expect(taskFrames.has(sessionId)).toBe(true));
@@ -358,16 +385,22 @@ it("uses the registered left picker and one selected conversation for the embedd
   const suite = await mountConsumer();
   await vi.waitFor(() => expect(suite.input().element.disabled).toBe(false));
   await vi.waitFor(() => expect(suite.list().map(entry => entry.text())).toEqual(["Earlier chat"]));
+  const picker = await vi.waitFor(() => suite.app.get("[data-agent-picker-placement] .el-select__wrapper"));
   expect(suite.reads("candidates")).toHaveLength(1);
   expect(suite.reads("rows")).toHaveLength(1);
   expect(suite.reads("rows")[0]).toMatchObject({
     source: { kind: "registered", applicationId: "agents", useId: "agents" },
     memberPath: [{ member: "agentPicker" }, { member: "picker" }],
   });
-  const picker = await vi.waitFor(() => suite.app.get("[data-agent-picker-placement] .el-select__wrapper"));
   expect(suite.sent.filter(request => request.path === "/api/assistant/agents")).toHaveLength(0);
   expect(suite.sent.filter(request => request.path === "/api/assistant/sessions")).toHaveLength(1);
   expect(suite.app.findAll(".native-conversation-panel")).toHaveLength(1);
+  expect(suite.app.findAll(".shell-main .composer")).toHaveLength(1);
+  expect(suite.app.find(".shell-main .composer.floating").exists()).toBe(false);
+  expect(suite.app.find(".pane-dock .composer").exists()).toBe(false);
+  await expandDeclaredComposer({ target: { kind: "id", id: agentId }, prefill: "Continue in the central composer" });
+  await vi.waitFor(() => expect(suite.input().element.value).toBe("Continue in the central composer"));
+  expect(suite.dispatches("chat.send")).toEqual([]);
   await picker.trigger("click");
   const peer = await vi.waitFor(() => {
     const option = [...document.querySelectorAll<HTMLLIElement>(".el-select-dropdown__item")].find(row => row.textContent?.includes("Budget analyst"));
@@ -380,6 +413,154 @@ it("uses the registered left picker and one selected conversation for the embedd
     expect(suite.sent.some(request => request.path === "/api/assistant/sessions"
       && new URLSearchParams(request.search).get("agentId") === peerAgentId)).toBe(true);
   });
+});
+
+type Consumer = Awaited<ReturnType<typeof mountConsumer>>;
+
+function registeredState(suite: Consumer) {
+  return suite.app.getComponent(NativeConversationPanel).emitted("state")?.at(-1)?.[0];
+}
+
+async function pairedPage(suite: Consumer) {
+  await suite.fullPage();
+  await suite.display().setView("side");
+  return suite.app.get(".page-pane.side .pane-body").element;
+}
+
+async function choosePageAgent(suite: Consumer, labels: string[], select?: string) {
+  const trigger = await vi.waitFor(() => {
+    const button = suite.app.get<HTMLButtonElement>(".shell-nav-body .switch-trigger");
+    expect(button.element.disabled).toBe(false);
+    return button;
+  });
+  await trigger.trigger("click");
+  const options = () => [...document.querySelectorAll<HTMLButtonElement>(".agent-menu .agent-option")];
+  await vi.waitFor(() => expect(options().map(option => option.querySelector(".option-name")?.textContent)).toEqual(labels));
+  if (select) options().find(option => option.querySelector(".option-name")?.textContent === select)!.click();
+  else await trigger.trigger("click");
+}
+
+it("keeps a registered running reply on its agent when page skill excludes it and lets the reader switch", async () => {
+  const home = pageSkill("report-home");
+  const detail = { ...pageSkill("report-detail"), memberPath: [{ member: "detail" }] };
+  const suite = await mountConsumer({ sessionId: known }, undefined, {
+    activeRun: true,
+    pageCandidates: entryKey => entryKey === home.entryKey
+      ? { agents: [agents[0]!], defaultAgentId: agentId }
+      : { agents: [agents[1]!], defaultAgentId: peerAgentId },
+  });
+  const initial = { sessionId: known, agentTarget: { primaryKey: agentId }, cancelRunId: suite.running!.run.id };
+  await vi.waitFor(() => expect(registeredState(suite)).toMatchObject(initial));
+  await vi.waitFor(() => {
+    const reads = suite.sent.filter(request => request.path === "/api/product-panels/live-reads")
+      .flatMap(request => productPanelLiveReadsRequestSchema.parse(request.body).reads);
+    expect(reads).toContainEqual(expect.objectContaining({
+      dataName: "reply", inputs: expect.objectContaining({ sessionTarget: { className: AGENT_SESSION, primaryKey: known } }),
+      runtimeParams: { position: encodeAgentSessionRunPosition(suite.running!.cursor) },
+    }));
+  });
+  const originalPage = await pairedPage(suite);
+  suite.display().skill(home);
+  await vi.waitFor(() => expect(suite.app.get(".switch-name").text()).toBe("Council adviser"));
+  await choosePageAgent(suite, ["Council adviser"]);
+
+  suite.display().skill(detail);
+  await vi.waitFor(() => expect(suite.sent.some(request => request.path === "/api/assistant/agents" && new URLSearchParams(request.search).get("entryKey") === detail.entryKey)).toBe(true));
+  await choosePageAgent(suite, ["Budget analyst"]);
+  expect(suite.app.get(".switch-name").text()).toBe("Council adviser");
+  expect(registeredState(suite)).toMatchObject(initial);
+  expect(suite.app.get(".page-pane.side .pane-body").element).toBe(originalPage);
+  expect(suite.input().element.disabled).toBe(false);
+  await suite.type("Explain these figures");
+  await suite.submit();
+  await vi.waitFor(() => expect(suite.dispatches("chat.send")).toHaveLength(1));
+  expect(suite.actions().filter(action => action.descriptor.operationId === "chat.send")).toMatchObject([{
+    target: known,
+    input: { message: "Explain these figures\n\nCurrent page: Sales report (/dashboards)；Selected: Sales", pageSkillContext: detail },
+  }]);
+  expect(suite.dispatches("chat.createSession")).toEqual([]);
+
+  await suite.display().navigate("/dashboards?board=next", { view: "side", history: "push" });
+  const next = pageSkill("dashboard-next");
+  suite.display().skill(next);
+  await vi.waitFor(() => expect(suite.sent.some(request => request.path === "/api/assistant/agents" && new URLSearchParams(request.search).get("entryKey") === next.entryKey)).toBe(true));
+  expect(registeredState(suite)).toMatchObject(initial);
+  expect(suite.display().page.value?.address).toBe("/dashboards?board=next");
+  expect(suite.input().element.disabled).toBe(false);
+  await choosePageAgent(suite, ["Budget analyst"]);
+  expect(suite.app.get(".switch-name").text()).toBe("Council adviser");
+  await choosePageAgent(suite, ["Budget analyst"], "Budget analyst");
+  await vi.waitFor(() => {
+    expect(registeredState(suite)).toMatchObject({ sessionId: null, agentTarget: { primaryKey: peerAgentId }, cancelRunId: null });
+    expect(suite.display().page.value).toBeNull();
+    expect(suite.app.get("[data-agent-picker-placement]").text()).toContain("Budget analyst");
+  });
+  expect(suite.dispatches("chat.cancel")).toEqual([]);
+  await expandDeclaredComposer({ target: { kind: "id", id: peerAgentId }, prefill: "Continue after closing the page" });
+  await vi.waitFor(() => expect(suite.input().element.value).toBe("Continue after closing the page"));
+  expect(suite.dispatches("chat.send")).toHaveLength(1);
+});
+
+const entryCandidates = () => ({ agents: [...agents], defaultAgentId: peerAgentId, presetAgentIds: { regular: agentId } });
+
+it("prefills the registered held conversation and then the page's default agent without moving the page", async () => {
+  let release!: (value: AssistantAgentList) => void;
+  const candidates = new Promise<AssistantAgentList>(resolve => { release = resolve; });
+  const suite = await mountConsumer({ sessionId: known }, undefined, { pageCandidates: () => candidates });
+  await vi.waitFor(() => expect(registeredState(suite)).toMatchObject({ sessionId: known, agentTarget: { primaryKey: agentId } }));
+  const originalPage = await pairedPage(suite);
+  suite.display().skill(pageSkill("report-detail"));
+  await vi.waitFor(() => expect(suite.sent.some(request => request.path === "/api/assistant/agents" && new URLSearchParams(request.search).get("entryKey") === "report-detail")).toBe(true));
+  const firstPrefill = "About these figures";
+  try {
+    void expandDeclaredComposer({ target: { kind: "preset", agentKind: "regular" }, prefill: firstPrefill });
+    await flushPromises();
+    expect(suite.input().element.value).toBe("");
+  } finally {
+    release(entryCandidates());
+  }
+  await vi.waitFor(() => expect(suite.input().element.value).toBe(firstPrefill));
+  expect(registeredState(suite)).toMatchObject({ sessionId: known, agentTarget: { primaryKey: agentId } });
+  await expandDeclaredComposer({ target: { kind: "page-default" }, prefill: "Review this as the page's default" });
+  await vi.waitFor(() => {
+    expect(suite.input().element.value).toBe("Review this as the page's default");
+    expect(registeredState(suite)).toMatchObject({ sessionId: null, agentTarget: { primaryKey: peerAgentId } });
+  });
+  expect(suite.app.get(".page-pane.side .pane-body").element).toBe(originalPage);
+  expect(suite.dispatches("chat.createSession")).toEqual([]);
+  expect(suite.dispatches("chat.send")).toEqual([]);
+  await expandDeclaredComposer({ target: { kind: "preset", agentKind: "regular" }, prefill: "Back to the adviser" });
+  await vi.waitFor(() => {
+    expect(suite.input().element.value).toBe("Back to the adviser");
+    expect(registeredState(suite)).toMatchObject({ sessionId: null, agentTarget: { primaryKey: agentId } });
+  });
+  expect(suite.app.get(".page-pane.side .pane-body").element).toBe(originalPage);
+});
+
+it("submits an explicit registered page entry to its own newly created session and refuses an agent excluded by that page", async () => {
+  const suite = await mountConsumer({ sessionId: known }, undefined, { pageCandidates: entryCandidates });
+  await vi.waitFor(() => expect(registeredState(suite)).toMatchObject({ sessionId: known, agentTarget: { primaryKey: agentId } }));
+  const originalPage = await pairedPage(suite);
+  const skill = pageSkill("report-detail");
+  suite.display().skill(skill);
+  await vi.waitFor(() => expect(suite.app.get(".shell-nav-body .switch-trigger").attributes("disabled")).toBeUndefined());
+  await expandDeclaredComposer({ target: { kind: "id", id: peerAgentId }, prefill: "Send this page to the analyst", submit: true });
+  await vi.waitFor(() => expect(suite.dispatches("chat.send")).toHaveLength(1));
+  expect(suite.dispatches("chat.createSession")).toHaveLength(1);
+  expect(suite.actions()).toMatchObject([
+    { descriptor: { operationId: "chat.createSession" }, target: peerAgentId },
+    { descriptor: { operationId: "chat.send" }, target: created, input: { pageSkillContext: skill, message: expect.stringContaining("Send this page to the analyst") } },
+  ]);
+  await vi.waitFor(() => expect(registeredState(suite)).toMatchObject({ sessionId: created, agentTarget: { primaryKey: peerAgentId } }));
+  expect(suite.app.get(".page-pane.side .pane-body").element).toBe(originalPage);
+  await suite.type("Keep this draft");
+  await expandDeclaredComposer({ target: { kind: "id", id: outsidePageAgent.id }, prefill: "Not for this page", submit: true });
+  await vi.waitFor(() => expect(document.body.textContent).toContain("This page's agent is unavailable"));
+  expect(suite.input().element.value).toBe("Keep this draft");
+  expect(registeredState(suite)).toMatchObject({ sessionId: created, agentTarget: { primaryKey: peerAgentId } });
+  expect(suite.dispatches("chat.createSession")).toHaveLength(1);
+  expect(suite.dispatches("chat.send")).toHaveLength(1);
+  expect(suite.app.get(".page-pane.side .pane-body").element).toBe(originalPage);
 });
 
 it("reopens the same registered artifact twice and clears its selected card on every close", async () => {

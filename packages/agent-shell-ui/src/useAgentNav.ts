@@ -76,9 +76,9 @@ export function useAgentNav(options: AgentNavOptions) {
     if (page.value) return loadPageAgents();
     const load = ++agentsLoad;
     if (options.panelChoosesAgents?.()) {
+      retainedAgent.value = options.sessionId() !== null ? currentAgent.value : null;
       agents.value = [];
       pageAgents.value = null;
-      retainedAgent.value = null;
       initialAgentLoaded = true;
       agentsState.value = "ready";
       return;
