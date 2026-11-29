@@ -1738,7 +1738,12 @@ it("presents model usages and the usage draft from both authorized settings fact
     },
     defaultModel: "chat", embeddingModel: "embed",
   };
-  const facts = { settings, agentModels: { agents: [
+  const facts = { settings, retrieverEditable: true, modelOptions: {
+    defaultModel: "chat", embeddingModel: "embed", models: [
+      { name: "chat", type: "chat", levels: ["default", "low"] },
+      { name: "embed", type: "embedding", dimensions: 1024 },
+    ],
+  }, agentModels: { agents: [
     { id: agentId, kind: "quality", name: "Quality", applicationId: null, modelSelection: { modelId: "chat" } },
   ] } };
   const usages = { typeId: MODEL_CONNECTION, method: "usages", primaryKey: "primary" };
@@ -1789,7 +1794,8 @@ it("presents model usages and the usage draft from both authorized settings fact
   expect(JSON.stringify(outcomes)).not.toContain(apiKey);
   const calls = mocks.read.mock.lastCall![1].map(({ call }: { call?: unknown }) => call);
   const combined = { type: MODEL_USAGE, name: "settingsAndAgents", parameters: {} };
-  expect(calls).toEqual([combined, combined, combined, undefined, combined, combined]);
+  const usageForm = { ...combined, parameters: { usageForm: true } };
+  expect(calls).toEqual([combined, usageForm, combined, undefined, usageForm, combined]);
   expect(fetch).not.toHaveBeenCalled();
 });
 
