@@ -137,13 +137,29 @@ public class AgentRuntimeClient {
     return value.isBlank() ? new JSONObject() : JSON.parseObject(value);
   }
 
+  public record ChatModelSelection(String modelId, String reasoningLevel) {}
   public record ChatModelSelectionCheck(boolean modelAllowed, boolean reasoningAllowed) {}
 
   public ChatModelSelectionCheck checkChatModelSelection(String domain, String modelId, String reasoningLevel) throws Exception {
-    var body = JSONObject.of("modelId", modelId);
-    if (reasoningLevel != null) body.put("reasoningLevel", reasoningLevel);
-    var result = json(domain, "agent-model-selection", "/v1/models/chat-selection/check", "POST", body, null);
-    if (!(result.get("modelAllowed") instanceof Boolean modelAllowed)
+    return checkChatModelSelections(domain, List.of(new ChatModelSelection(modelId, reasoningLevel))).getFirst();
+  }
+
+  public List<ChatModelSelectionCheck> checkChatModelSelections(String domain, List<ChatModelSelection> selections) throws Exception {
+    var items = selections.stream().map(selection -> {
+      var item = JSONObject.of("modelId", selection.modelId());
+      if (selection.reasoningLevel() != null) item.put("reasoningLevel", selection.reasoningLevel());
+      return item;
+    }).toList();
+    var response = json(domain, "agent-model-selection", "/v1/models/chat-selection/check", "POST", Map.of("selections", items), null);
+    var results = response.getJSONArray("results");
+    if (results == null || results.size() != selections.size())
+      throw new AgentHttpException(502, "DEPENDENCY_UNAVAILABLE", "Runtime returned an invalid model selection check");
+    return results.stream().map(AgentRuntimeClient::chatModelSelectionCheck).toList();
+  }
+
+  private static ChatModelSelectionCheck chatModelSelectionCheck(Object value) {
+    if (!(value instanceof Map<?, ?> result)
+        || !(result.get("modelAllowed") instanceof Boolean modelAllowed)
         || !(result.get("reasoningAllowed") instanceof Boolean reasoningAllowed))
       throw new AgentHttpException(502, "DEPENDENCY_UNAVAILABLE", "Runtime returned an invalid model selection check");
     return new ChatModelSelectionCheck(modelAllowed, reasoningAllowed);

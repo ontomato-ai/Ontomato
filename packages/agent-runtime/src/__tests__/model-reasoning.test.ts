@@ -33,12 +33,23 @@ it("checks chat selection in the caller's domain and preserves the default model
   } as unknown as RuntimeStore;
   const settings = new RuntimeModelSettings(store, token);
 
-  await expect(settings.checkChatSelection("owner", "chat")).resolves.toEqual({ modelAllowed: true, reasoningAllowed: true });
-  await expect(settings.checkChatSelection("owner", "embedding")).resolves.toMatchObject({ modelAllowed: false });
-  await expect(settings.checkChatSelection("owner", "deleted")).resolves.toMatchObject({ modelAllowed: false });
-  await expect(settings.checkChatSelection("other", "chat")).resolves.toMatchObject({ modelAllowed: false });
-  await expect(settings.checkChatSelection("owner", null, "low")).resolves.toEqual({ modelAllowed: true, reasoningAllowed: true });
-  await expect(settings.checkChatSelection("owner", null, "minimal")).resolves.toEqual({ modelAllowed: true, reasoningAllowed: false });
+  await expect(settings.checkChatSelections("owner", [
+    { modelId: "chat" },
+    { modelId: "embedding" },
+    { modelId: "deleted" },
+    { modelId: null, reasoningLevel: "low" },
+    { modelId: null, reasoningLevel: "minimal" },
+  ])).resolves.toEqual([
+    { modelAllowed: true, reasoningAllowed: true },
+    { modelAllowed: false, reasoningAllowed: true },
+    { modelAllowed: false, reasoningAllowed: true },
+    { modelAllowed: true, reasoningAllowed: true },
+    { modelAllowed: true, reasoningAllowed: false },
+  ]);
+  expect(query.mock.calls.filter(([sql]) => sql.startsWith("SELECT settings"))).toHaveLength(1);
+  await expect(settings.checkChatSelections("other", [{ modelId: "chat" }])).resolves.toEqual([
+    { modelAllowed: false, reasoningAllowed: true },
+  ]);
 });
 
 describe("offline model reasoning", () => {

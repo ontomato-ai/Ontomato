@@ -169,8 +169,8 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
   }));
   app.post("/v1/models/chat-selection/check", route(async (req, res) => {
     const domain = scope(req).scope.domainId;
-    const { modelId, reasoningLevel } = chatModelSelectionCheckRequestSchema.parse(req.body);
-    res.json(await runtime.models.checkChatSelection(domain, modelId, reasoningLevel));
+    const { selections } = chatModelSelectionCheckRequestSchema.parse(req.body);
+    res.json({ results: await runtime.models.checkChatSelections(domain, selections) });
   }));
   app.get("/v1/models/options", route(async (req, res) => {
     res.json(await runtime.models.options(scope(req).scope.domainId));

@@ -2,7 +2,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { isMaskedSecret, maskModelKey, modelSettingsConfigurationSchema,
   modelSettingsWriteSchema, modelDescriptionRequestSchema, reasoningSelectionSchema,
-  type ModelDescription, type ModelDescriptionResponse, type ModelEntry, type ModelEntryChat, type ModelOption, type ModelOptions,
+  type ChatModelSelectionInput, type ModelDescription, type ModelDescriptionResponse, type ModelEntry, type ModelEntryChat, type ModelOption, type ModelOptions,
   type ModelSettingsData, type ModelSettingsWrite, type ReasoningSelection } from "@ontomato/contracts/model-settings";
 import { legacyEmbeddingImportSchema, type ModelMigrationMap } from "@ontomato/contracts/model-migration";
 import { openSealedModelKey, sealModelKey } from "@ontomato/contracts/model-key-seal";
@@ -98,16 +98,18 @@ export class RuntimeModelSettings {
     return { models, defaultModel: data.defaultModel, defaultReasoningLevel: data.defaultReasoningLevel ?? "default",
       embeddingModel: data.embeddingModel };
   }
-  async checkChatSelection(domain: string, modelId: string | null, reasoningLevel?: string) {
+  async checkChatSelections(domain: string, selections: readonly ChatModelSelectionInput[]) {
     const data = await this.read(domain);
-    const model = configuredModel(data, modelId ?? data.defaultModel, "chat");
-    const modelAllowed = modelId === null || model !== undefined;
-    if (reasoningLevel === undefined || reasoningLevel === "default")
-      return { modelAllowed, reasoningAllowed: true };
-    if (!model) return { modelAllowed, reasoningAllowed: false };
-    const { provider, apiBase } = data.connections[model.connection]!;
-    const reasoningAllowed = describe(provider, apiBase, model).levels.some(level => level === reasoningLevel);
-    return { modelAllowed, reasoningAllowed };
+    return selections.map(({ modelId, reasoningLevel }) => {
+      const model = configuredModel(data, modelId ?? data.defaultModel, "chat");
+      const modelAllowed = modelId === null || model !== undefined;
+      if (reasoningLevel === undefined || reasoningLevel === "default")
+        return { modelAllowed, reasoningAllowed: true };
+      if (!model) return { modelAllowed, reasoningAllowed: false };
+      const { provider, apiBase } = data.connections[model.connection]!;
+      const reasoningAllowed = describe(provider, apiBase, model).levels.some(level => level === reasoningLevel);
+      return { modelAllowed, reasoningAllowed };
+    });
   }
   async describeDraft(domain: string, body: unknown, gateway: ModelGatewayClient, signal: AbortSignal): Promise<ModelDescriptionResponse> {
     const { target, model: draft, preview } = modelDescriptionRequestSchema.parse(body);
