@@ -31,7 +31,6 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import io.ontomato.dataengine.service.agent.OntologyGenerationService;
-import io.ontomato.dataengine.util.DslRuleUtil;
 import java.util.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -62,12 +61,9 @@ class CheckServiceV2ImplTest {
 
   @InjectMocks CheckServiceV2Impl checks;
 
-  private MockedStatic<DslRuleUtil> dslRule;
 
   @BeforeEach
   void setUp() throws Exception {
-    dslRule = mockStatic(DslRuleUtil.class);
-    dslRule.when(() -> DslRuleUtil.generateWholeDslRule(any())).thenReturn("DSL syntax");
     BusinessConfig config = new BusinessConfig();
     config.setKnowledgeMaxResult(1);
     when(businessConfigService.get(DOMAIN)).thenReturn(config);
@@ -112,11 +108,6 @@ class CheckServiceV2ImplTest {
     when(generationService.generate(
             eq("quality"), anyString(), anyString(), anyString(), eq(DOMAIN)))
         .thenReturn(qualityGeneration);
-  }
-
-  @AfterEach
-  void tearDown() {
-    if (dslRule != null) dslRule.close();
   }
 
   @Test
