@@ -158,6 +158,65 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+function holdAdmission(stage: "placement" | "owner") {
+  let allow!: () => void;
+  let fail!: (error: Error) => void;
+  const pending = new Promise<void>((resolve, reject) => { allow = resolve; fail = reject; });
+  const entered = vi.fn();
+  const answer = mocks.post.getMockImplementation()!;
+  mocks.post.mockImplementation(async (...args) => {
+    const [, url, body] = args;
+    const matches = stage === "placement"
+      ? url.endsWith("/internal/workbench-panel-reads") && body.kind === "read"
+      : url.endsWith("/internal/workbench-management/require");
+    if (matches) {
+      entered();
+      await pending;
+    }
+    return answer(...args);
+  });
+  return { entered, allow, fail };
+}
+
+it("holds ordered appends throughout heartbeat admission and delivers them once after renewal", async () => {
+  const stream = postReads();
+  await vi.advanceTimersByTimeAsync(0);
+  const workbench = tails.get("ontomato")!;
+  const before = { source: "ontomato", message: "Before renewal" } as const;
+  const duringPlacement = { ...before, message: "While placement is pending" };
+  const duringOwner = { ...before, message: "While owner access is pending" };
+  const after = { ...before, message: "After renewal" };
+  workbench.emit(21, before);
+  const previousFrames = stream.frames();
+  const placement = holdAdmission("placement");
+  const owner = holdAdmission("owner");
+
+  await vi.advanceTimersByTimeAsync(heartbeatMs);
+  expect(placement.entered).toHaveBeenCalledTimes(1);
+  workbench.emit(22, duringPlacement);
+  const whilePlacementPending = stream.frames();
+  placement.allow();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(owner.entered).toHaveBeenCalled();
+  workbench.emit(23, duringOwner);
+  const whileOwnerPending = stream.frames();
+  owner.allow();
+  await vi.advanceTimersByTimeAsync(0);
+  workbench.emit(24, after);
+
+  expect({ whilePlacementPending, whileOwnerPending }).toEqual({
+    whilePlacementPending: previousFrames, whileOwnerPending: previousFrames,
+  });
+  expect(stream.frames().filter(frame => frame.kind === "append")).toEqual([
+    { kind: "append", index: 0, items: [before], position: 21 },
+    { kind: "append", index: 0, items: [duringPlacement], position: 22 },
+    { kind: "append", index: 0, items: [duringOwner], position: 23 },
+    { kind: "append", index: 0, items: [after], position: 24 },
+  ]);
+  expect(stream.frames().filter(frame => frame.kind === "heartbeat")).toHaveLength(1);
+  expect(workbench.close).not.toHaveBeenCalled();
+});
+
 it("rechecks placement and owner access on fixed heartbeats and closes only the refused source", async () => {
   const stream = postReads();
   await vi.advanceTimersByTimeAsync(0);
@@ -184,7 +243,17 @@ it("rechecks placement and owner access on fixed heartbeats and closes only the 
   expect(admissions).toHaveLength(1);
   expect(permissionChecks).toHaveLength(2);
 
+  const renewal = holdAdmission("placement");
   await vi.advanceTimersByTimeAsync(1);
+  expect(renewal.entered).toHaveBeenCalledTimes(1);
+  workbench.emit(23, { ...line, message: "Pending output for a refused placement" });
+  const whileRenewalPending = stream.frames();
+  renewal.allow();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(whileRenewalPending).toEqual([
+    { kind: "append", index: 0, items: [line], position: 21 },
+    { kind: "append", index: 0, items: [{ ...line, message: "More output" }], position: 22 },
+  ]);
   expect(stream.frames()).toEqual([
     { kind: "append", index: 0, items: [line], position: 21 },
     { kind: "append", index: 0, items: [{ ...line, message: "More output" }], position: 22 },
@@ -201,16 +270,50 @@ it("rechecks placement and owner access on fixed heartbeats and closes only the 
 
   // The owner also revokes access while the remaining source is idle.
   logsPermission = false;
+  const beforeOwnerRefusal = stream.frames().length;
   await vi.advanceTimersByTimeAsync(heartbeatMs);
-  expect(stream.frames().slice(-2)).toEqual([
+  expect(stream.frames().slice(beforeOwnerRefusal)).toEqual([
     { kind: "status", index: 1, response: { status: "forbidden", reason: "Log access revoked" } },
-    { kind: "heartbeat", at: expect.any(Number) },
   ]);
   expect(admissions).toHaveLength(3);
   expect(permissionChecks).toEqual(Array(4).fill(managementCheck));
   expect(backend.close).toHaveBeenCalledTimes(1);
   expect(workbench.close).toHaveBeenCalledTimes(1);
   expect(mocks.subscribe).toHaveBeenCalledTimes(2);
+  expect(stream.next).not.toHaveBeenCalled();
+});
+
+it("ends all affected sources with the batch admission error and sends no success heartbeat", async () => {
+  const stream = postReads();
+  await vi.advanceTimersByTimeAsync(0);
+  const workbench = tails.get("ontomato")!;
+  const backend = tails.get("backend")!;
+  const renewal = holdAdmission("placement");
+  await vi.advanceTimersByTimeAsync(heartbeatMs);
+  expect(renewal.entered).toHaveBeenCalledTimes(1);
+  const left = { source: "ontomato", message: "Workbench output during the failed check" } as const;
+  const right = { source: "backend", message: "Backend output during the failed check" } as const;
+  workbench.emit(21, left);
+  backend.emit(40, right);
+  const whileRenewalPending = stream.frames();
+  renewal.fail(new HttpError(503, "Panel admission service unavailable"));
+  await vi.advanceTimersByTimeAsync(0);
+  workbench.emit(22, { ...left, message: "Late workbench callback" });
+  backend.emit(41, { ...right, message: "Late backend callback" });
+
+  const response = { status: "error", message: "Panel admission service unavailable" };
+  expect({
+    whileRenewalPending,
+    finalFrames: stream.frames(),
+    closed: [workbench.close.mock.calls.length, backend.close.mock.calls.length],
+  }).toEqual({
+    whileRenewalPending: [],
+    finalFrames: [
+      { kind: "status", index: 0, response },
+      { kind: "status", index: 1, response },
+    ],
+    closed: [1, 1],
+  });
   expect(stream.next).not.toHaveBeenCalled();
 });
 
