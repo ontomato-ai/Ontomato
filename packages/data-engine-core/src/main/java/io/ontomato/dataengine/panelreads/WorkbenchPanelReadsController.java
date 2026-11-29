@@ -53,7 +53,7 @@ public final class WorkbenchPanelReadsController {
     public record Source(SourceKind kind, String applicationId, String useId) {}
     public record Registration(String panelId, String framePanelId, Map<String, Map<String, Object>> inputs) {}
     public record Use(ObjectTarget target, OwnerFacts ownerFacts) {}
-    public record Call(String type, String name, Map<String, Object> parameters) {}
+    public record Call(String type, String name, Map<String, Object> parameters, List<String> rowOperations) {}
     public record ReadItem(Source source, Registration registration, List<Use> uses, List<VisibleKind> visibleKinds,
                            Call call, Long timeoutMs) {}
 
@@ -72,7 +72,12 @@ public final class WorkbenchPanelReadsController {
     }
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ItemResult(Status status, String code, String error, Object payload,
-                             Map<Kind, Map<Verb, ObjectVisibilityRange>> visibility) {}
+                             Map<Kind, Map<Verb, ObjectVisibilityRange>> visibility, Object rowOperations) {
+        public ItemResult(Status status, String code, String error, Object payload,
+                          Map<Kind, Map<Verb, ObjectVisibilityRange>> visibility) {
+            this(status, code, error, payload, visibility, null);
+        }
+    }
 
     private final WorkbenchServiceAuthentication workbench;
     private final IdentityService identity;

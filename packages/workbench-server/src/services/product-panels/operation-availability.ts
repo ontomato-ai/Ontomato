@@ -5,7 +5,7 @@ import {
   operationAcceptsTargetType, panelRecordObjectRef, panelRowOperationKey, type PanelRecord, type ProjectionOperationBinding,
 } from "@ontomato/contracts/panel-projection";
 import { HttpError } from "../../utils/errors";
-import { readViaJava, type JavaPanelReadResult } from "./java-panel-reads";
+import { readViaJava, type JavaPanelReadResult, type JavaPanelRowOperations } from "./java-panel-reads";
 import type { BoundProjectionOperation } from "./operation-bindings";
 import { javaReadItem, type CarriedRowFacts, type RegisteredDataReadItem } from "./registered-data-read";
 import type {
@@ -205,6 +205,8 @@ export async function readDirectInputSchema(
 interface RowOperation {
   bound: BoundProjectionOperation & { owner: NonNullable<BoundProjectionOperation["owner"]> };
   plan?: AvailabilityPlan;
+  /** The list owner answers this operation itself beside the rows. */
+  concluded?: boolean;
 }
 
 function rowOperations(bounds: readonly BoundProjectionOperation[]): RowOperation["bound"][] {
@@ -232,12 +234,30 @@ function rowEntries(
   });
 }
 
+function ownerConclusion(
+  conclusions: JavaPanelRowOperations | undefined, target: PanelOperationAvailabilityTarget, handlerRef: string,
+) {
+  if (target === null) throw new HttpError(502, `The list owner cannot answer '${handlerRef}' without a row target`, "PANEL_READ_OWNER_RESPONSE_INVALID");
+  const conclusion = conclusions?.[target.objectType]?.[target.primaryKey]?.[handlerRef];
+  if (!conclusion)
+    throw new HttpError(502, `The list owner did not carry '${handlerRef}' availability for '${target.objectType}/${target.primaryKey}'`, "PANEL_READ_OWNER_RESPONSE_INVALID");
+  return conclusion;
+}
+
 async function presentRows(
   operations: readonly RowOperation[], entries: readonly ReturnType<typeof rowEntries>[],
   results: readonly (readonly JavaPanelReadResult[])[], carried?: CarriedRowFacts,
+  ownerRowOperations?: JavaPanelRowOperations,
 ): Promise<PanelRowOperationsMap | undefined> {
   const map: PanelRowOperationsMap = {};
-  for (const [index, { bound: { name, owner }, plan }] of operations.entries()) {
+  for (const [index, { bound: { name, owner }, plan, concluded }] of operations.entries()) {
+    if (concluded) {
+      for (const { rowKey, compatible, call } of entries[index]!) {
+        (map[rowKey] ??= {})[name] = !compatible ? { available: false }
+          : ownerConclusion(ownerRowOperations, call.target, owner.handler.handlerRef);
+      }
+      continue;
+    }
     const calls = entries[index]!.filter(entry => entry.compatible).map(entry => entry.call);
     const refusals = plan && calls.length
       ? await plan.refuse(results[index]!, calls, carried && (target => carried(owner.handler.handlerRef, target)))
@@ -254,15 +274,15 @@ async function presentRows(
 
 /**
  * Plan the row availability of a formal list read before its rows are known. A row's facts come from the row record,
- * else from the list read, else from Node with the shared reads in the same second read. An operation that needs
- * per-target Java facts its list does not carry back is refused here, never shown as available. A fixed target with
- * row parameters is read now, like any known target.
+ * else from the list read's existing carried facts, else from the list owner's row-operation conclusions, else from
+ * Node with the shared reads in the same second read. A fixed target with row parameters is read now, like any known target.
  */
 export async function planRowOperations(
   bounds: readonly BoundProjectionOperation[], inputs: Readonly<Record<string, unknown>>,
   context: PanelOperationFactsContext, listCarries: readonly string[],
 ) {
   const carried = new Set<string>();
+  const concludedRefs = new Set<string>();
   const operations = await Promise.all(rowOperations(bounds).map(async (bound): Promise<RowOperation> => {
     const { availability, handlerRef } = bound.owner.handler;
     if (!availability) return { bound };
@@ -277,20 +297,26 @@ export async function planRowOperations(
       carried.add(handlerRef);
       return { bound, plan: await planAvailability(availability, context, { from: "list" }) };
     }
-    if (!availability.read) return { bound, plan: await planAvailability(availability, context, { from: "targets", targets: [] }) };
-    throw new HttpError(422, `Operation '${handlerRef}' needs facts for each row that its list does not carry back`,
-      "PANEL_OPERATION_READ_UNAVAILABLE");
+    if (availability.read) {
+      concludedRefs.add(handlerRef);
+      return { bound, concluded: true };
+    }
+    return { bound, plan: await planAvailability(availability, context, { from: "targets", targets: [] }) };
   }));
   if (!operations.length) return;
   const reads = operations.map(({ plan }) => plan?.reads ?? []);
   return {
     carried: [...carried],
+    requested: [...concludedRefs].sort(),
     reads: reads.flat(),
-    present(results: readonly JavaPanelReadResult[], rows: readonly PanelRecord[], rowType: string | undefined, carriedFacts?: CarriedRowFacts) {
+    present(
+      results: readonly JavaPanelReadResult[], rows: readonly PanelRecord[], rowType: string | undefined,
+      carriedFacts?: CarriedRowFacts, ownerRowOperations?: JavaPanelRowOperations,
+    ) {
       if (!rows.length) return undefined;
       let index = 0;
       const own = reads.map(items => results.slice(index, index += items.length));
-      return presentRows(operations, operations.map(({ bound }) => rowEntries(bound, rows, rowType, inputs)), own, carriedFacts);
+      return presentRows(operations, operations.map(({ bound }) => rowEntries(bound, rows, rowType, inputs)), own, carriedFacts, ownerRowOperations);
     },
   };
 }

@@ -114,6 +114,7 @@ class WorkbenchPanelReadsTest {
     private final OntologyModelPanelReads graphModel = mock(OntologyModelPanelReads.class);
     private final ActionController graphAction = mock(ActionController.class);
     private final WorkbenchPanelRead.Handler handler = mock(WorkbenchPanelRead.Handler.class);
+    private final WorkbenchPanelRead.RowOperationsHandler rowAware = mock(WorkbenchPanelRead.RowOperationsHandler.class);
     private final SubjectContext subject = new SubjectContext(
         new VerifiedIdentity("d", "u", AuthorizationService.CredentialLimit.UNRESTRICTED), null, Map.of(), Set.of(), Set.of());
     private final User viewer = mock(User.class);
@@ -145,6 +146,7 @@ class WorkbenchPanelReadsTest {
             new AgentExecutionScope(new OntologyAgentAccess(null, identity, null, callers)),
             dataPermissions, new ObjectMapper(), List.of(
                 new WorkbenchPanelRead("example:type", "query", handler),
+                new WorkbenchPanelRead("example:rows", "query", rowAware),
                 new WorkbenchProductGraphRead(applications, authorization, graphGrants,
                     graphModel, graphAction, ontology, executor),
                 userOptions, userResolve,
@@ -202,6 +204,53 @@ class WorkbenchPanelReadsTest {
     private static String relationshipRead() {
         return read("registered", "panel", "frame", "registered")
                 .replace("example:type", "customer:Relationship").replace("\"query\"", "\"neighbors\"");
+    }
+
+
+    private static String rowRead(String type, String rowOperations) {
+        return read("registered", "panel", "frame", "registered")
+                .replace("example:type", type)
+                .replace("\"parameters\":{\"selected\":\"registered\"}}",
+                    "\"parameters\":{\"selected\":\"registered\"},\"rowOperations\":[" + rowOperations + "]}");
+    }
+
+    @Test
+    void rowOperationsTravelBesideTheReadyPayloadAndOmitEmptyConclusions() throws Exception {
+        authenticated();
+        registration();
+        when(authorization.decide(same(subject), any())).thenReturn(new Decision(true, null, null));
+        var conclusions = Map.of("platform:Role", Map.of("r1", Map.of("roles.delete",
+            new WorkbenchPanelRead.RowOperationAvailability(false, new WorkbenchPanelRead.RowOperationAvailability.Unavailable("Role has members")))));
+        when(rowAware.read(any(), any(), any())).thenReturn(
+            new WorkbenchPanelRead.RowOperationsResult(Map.of("rows", List.of(), "total", 1), conclusions),
+            new WorkbenchPanelRead.RowOperationsResult(Map.of("rows", List.of(), "total", 0), Map.of()));
+
+        http.perform(request(batch(rowRead("example:rows", "\"roles.delete\""))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[0].payload.total").value(1))
+            .andExpect(jsonPath("$.results[0].rowOperations['platform:Role'].r1['roles.delete'].available").value(false))
+            .andExpect(jsonPath("$.results[0].rowOperations['platform:Role'].r1['roles.delete'].unavailable.reason").value("Role has members"));
+        verify(rowAware).read(eq(subject), eq(Map.of("selected", "registered")), eq(List.of("roles.delete")));
+
+        reset(rowAware);
+        when(rowAware.read(any(), any(), any())).thenReturn(new WorkbenchPanelRead.RowOperationsResult(Map.of("rows", List.of(), "total", 0), Map.of()));
+        http.perform(request(batch(rowRead("example:rows", "\"roles.delete\""))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[0].payload.total").value(0))
+            .andExpect(jsonPath("$.results[0].rowOperations").doesNotHaveJsonPath());
+    }
+
+    @Test
+    void anOwnerThatDoesNotImplementRowOperationsRefusesTheSingleItem() throws Exception {
+        authenticated();
+        registration();
+        when(authorization.decide(same(subject), any())).thenReturn(new Decision(true, null, null));
+
+        http.perform(request(batch(rowRead("example:type", "\"roles.delete\""))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[0].status").value("error"))
+            .andExpect(jsonPath("$.results[0].code").value("PANEL_OPERATION_READ_UNAVAILABLE"));
+        verifyNoInteractions(handler);
     }
 
     @Test
