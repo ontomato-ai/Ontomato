@@ -3,7 +3,6 @@ import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 import { CalendarClock, Check, ExternalLink, SquarePen, Trash2, MoreHorizontal, Pencil, X } from "lucide-vue-next";
 import type { AgentHostAgent, AgentHostSession } from "@ontomato/contracts/agent-host";
 import type { ShellBottomEntry, ShellLabels, ShellWorkbenchDeclaration } from "../types";
-import { storedAgentAvatar } from "../avatar";
 import { featureIcon } from "../icons";
 import AgentPicker from "./AgentPicker.vue";
 

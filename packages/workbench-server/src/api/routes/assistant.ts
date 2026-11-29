@@ -1,7 +1,7 @@
 import { agentChainStatusSchema } from "@ontomato/contracts/agent-channel";
 import { panelFormRequestSchema } from "@ontomato/contracts/panel-projection";
 import { validateBody } from "../middleware/validate";
-import { asyncHandler, buildAttachmentContentDisposition } from "../utils/http";
+import { asyncHandler } from "../utils/http";
 import { describeAgentDefinitionForm } from "../../services/assistant/definition-form";
 import { AgentDefinitionFieldError } from "../../services/assistant/definition-form-schema";
 import { assistantAgentsQuerySchema } from "@ontomato/contracts/page-context";
@@ -29,8 +29,6 @@ import {
   assistantFeedbackWriteSchema,
 } from "@ontomato/contracts/assistant-chat";
 import { assistantService } from "../../services/assistant/service";
-import { createDashboardFromReport, downloadAssistantReport } from "../../services/assistant/report-actions";
-import { reportDashboardInputSchema } from "../../services/assistant/report-input";
 import { streamAssistantSessionTasks } from "../../services/assistant/session-panel-tasks";
 import { authoringKindSchema, authoringTestRecordSchema } from "@ontomato/contracts/authoring";
 import { executeAuthoring } from "../../services/assistant/authoring";
@@ -84,20 +82,6 @@ router.get("/sessions/:sessionId/runs/:runId/authoring/:kind/tests/:executionId"
 }));
 router.get("/sessions/:sessionId/artifacts/:artifactId/analysis-scope", wrap(async (req, res) => {
   res.json(await readAnalysisScope(id(req, "sessionId"), id(req, "artifactId"), context(req).owner, z.string().max(35).optional().parse(req.query.locale)));
-}));
-router.get("/sessions/:sessionId/artifacts/:artifactId/report/pdf", wrap(async (req, res) => {
-  const { owner, credentials } = context(req);
-  const { bytes, fileName } = await downloadAssistantReport(id(req, "sessionId"), id(req, "artifactId"), owner, credentials.locale);
-  res.set({
-    "Content-Type": "application/pdf",
-    "Content-Disposition": buildAttachmentContentDisposition(fileName),
-    "Cache-Control": "private, no-store",
-  }).send(bytes);
-}));
-router.post("/sessions/:sessionId/artifacts/:artifactId/report/dashboard", wrap(async (req, res) => {
-  const { owner, credentials } = context(req);
-  const { name } = reportDashboardInputSchema.parse(req.body);
-  res.json(await createDashboardFromReport(id(req, "sessionId"), id(req, "artifactId"), name, owner, credentials));
 }));
 const agentSkillsQuery = z.object({ agentTarget: agentSkillTargetSchema }).strict();
 router.get("/agent-skills", wrap(async (req, res) => {

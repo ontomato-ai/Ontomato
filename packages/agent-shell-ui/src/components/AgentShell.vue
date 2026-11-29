@@ -20,7 +20,6 @@ import type { AgentNav } from "../useAgentNav";
 import type { UserItem } from "../view";
 import type {
   ArtifactRendererOverride,
-  OpenArtifact,
   ShellBottomEntry,
   ShellFeedbackPort,
   ShellLabels,
