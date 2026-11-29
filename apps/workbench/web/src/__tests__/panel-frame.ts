@@ -1,5 +1,5 @@
 import { panelOverlayContainerKey, type DirectPanelRun } from "@ontomato/platform-shell";
-import { expect, vi } from "vitest";
+import { beforeAll, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +42,8 @@ import { messageConfig } from "element-plus/es/components/config-provider/index"
 import type { Router } from "vue-router";
 import elementEn from "element-plus/es/locale/lang/en";
 import { installAppHost, installProductEmbedding, servePageComposer } from "../../../../../packages/platform-web/src/app-host";
+import { useTemplateCompiler } from "../../../../../packages/platform-web/src/panel-module";
+import { componentFor } from "../../../../../packages/apps-sdk/src/catalogue-components";
 import { pageCounterKey, type PageCounter } from "../../../../../packages/agent-shell-ui/src/page-counter";
 import { servePageComposerKey } from "../../../../../packages/agent-shell-ui/src/page-composer-entry";
 
@@ -52,6 +54,35 @@ import { runtimeSkillKey, runtimeSkillRefSchema, type RuntimeSkillRef } from "@o
 // Disable ElMessage auto-close timers in frame tests so their 3s timeout cannot fire after
 // happy-dom tears down requestAnimationFrame and trigger Vue transition onLeave errors.
 messageConfig.duration = 0;
+
+/**
+ * Preloads the template compiler and heavy non-graph SDK components once per test file in `beforeAll`
+ * (after any hoisted `vi.mock()` declarations) so cold Vite SFC transforms do not consume the first
+ * test case's `vi.waitFor` / 5s budget. Tests that mock `@ontomato/foundation-ui/graph/g6` can call
+ * `warmPanelComponents(...)` in `beforeAll` for graph components (`InstanceGraph`, `RecordGraph`).
+ */
+const CORE_PANEL_COMPONENTS = [
+  "ObjectList",
+  "ObjectForm",
+  "ObjectSummary",
+  "ObjectHeader",
+  "InfoBanner",
+  "SegmentedControl",
+  "TypedValue",
+  "GroupedGrid",
+  "TestcaseWorkbench",
+] as const;
+
+export async function warmPanelComponents(...componentIds: readonly string[]): Promise<void> {
+  await Promise.all([
+    useTemplateCompiler(),
+    ...componentIds.map((id) => componentFor(id)),
+  ]);
+}
+
+beforeAll(async () => {
+  await warmPanelComponents(...CORE_PANEL_COMPONENTS);
+}, 30_000);
 /*
  * A panel's frame inside the platform, for tests that run both ends for real: the platform's own app host and message
  * bridge, as the shell installs them, and on the frame's side the SDK's own modules. Only the browser is stood in for —

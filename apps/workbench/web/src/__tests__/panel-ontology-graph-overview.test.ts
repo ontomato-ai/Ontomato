@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { createApp, defineComponent, h, nextTick, ref } from "vue";
 import { createI18n } from "vue-i18n";
 import ElementPlus from "element-plus";
@@ -22,7 +22,9 @@ import { encodeGraphNodeId } from "../../../../../packages/apps-sdk/src/base/ont
 import { isOverviewGroupAnchorId } from "../../../../../packages/apps-sdk/src/base/ontology-graph-overview";
 import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.vue";
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
-import { noOperations } from "./panel-frame";
+import { noOperations, warmPanelComponents } from "./panel-frame";
+
+beforeAll(() => warmPanelComponents("InstanceGraph"), 30_000);
 
 /*
  * Component tests for InstanceGraph sampled overview, grouped headings, aggregated edges, deferred connections,

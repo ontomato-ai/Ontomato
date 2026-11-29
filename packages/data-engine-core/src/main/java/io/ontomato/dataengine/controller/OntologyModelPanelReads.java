@@ -22,7 +22,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 @Configuration(proxyBeanMethods = false)
-class OntologyModelPanelReads {
+public class OntologyModelPanelReads {
     private static final String OBJECT_TYPE = "platform:ObjectType";
     private static final String ATTRIBUTE = "platform:Attribute";
     private static final String RELATIONSHIP = "platform:Relationship";
@@ -54,6 +54,13 @@ class OntologyModelPanelReads {
             return Map.of("view", model.objectType(className, domain, lang),
                     "fieldLabels", model.fieldLabels(lang).objectType());
         });
+    }
+
+    public String productGraphLabel(SubjectContext subject, String className) {
+        requireRead(subject);
+        var view = model.objectType(className, subject.identity().domainId(),
+                LocaleContextHolder.getLocale().toLanguageTag());
+        return view.showName().isEmpty() ? view.classDesc() : view.showName();
     }
 
     @Bean

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { computed, createApp, defineComponent, h, nextTick, provide, ref, shallowRef } from "vue";
 import { createI18n } from "vue-i18n";
 import ElementPlus from "element-plus";
@@ -27,7 +27,9 @@ import { createDirectPanelInstance, type MemberDataState } from "../../../../../
 import { encodeGraphNodeId } from "../../../../../packages/apps-sdk/src/base/ontology-graph-layout";
 import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.vue";
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
-import { noOperations } from "./panel-frame";
+import { noOperations, warmPanelComponents } from "./panel-frame";
+
+beforeAll(() => warmPanelComponents("RecordGraph", "InstanceGraph", "ObjectRelations"), 30_000);
 import type { PanelMemberReadRequest } from "../../../../../packages/apps-sdk/src/panel/direct";
 import { memberProjectionId } from "../../../../../packages/apps-sdk/src/panel/projection-element";
 

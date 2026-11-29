@@ -25,7 +25,7 @@ import { workbenchLogging } from "../../../../../packages/workbench-server/src/l
 import { installWorkbenchProduct } from "../../../../../packages/workbench-server/src/product/installed";
 import { useApplicationCatalog } from "../../../../../packages/platform-web/src/catalog";
 import { applicationId, expandLogsPanel, logColumns, mountLogsPanel, use } from "./ops-live-logs-fixture";
-import { leaveFrame, READER } from "./panel-frame";
+import { leaveFrame, READER, warmPanelComponents } from "./panel-frame";
 
 const { query } = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("../../../../../packages/workbench-server/src/infrastructure/postgres", async original => ({
@@ -48,6 +48,7 @@ const javaRightLine = "Ontology log before the source stopped";
 const previousQueryBase = config.dataQuery.baseUrl;
 let loopback: Awaited<ReturnType<typeof openPanelLiveReadLoopback>> | undefined;
 let unmount: (() => void) | undefined;
+let testEpoch = 0;
 let runtimeRoot: string;
 const responses: Promise<{ error: unknown } | undefined>[] = [];
 
@@ -60,11 +61,13 @@ beforeAll(async () => {
   runtimeRoot = await mkdtemp(join(tmpdir(), "live-log-terminal-"));
   installContentLayout({ runtimeRoot, publicSkillsRoot: runtimeRoot, prompts: [], knowledgeRoot: runtimeRoot, runtimeResources: [] });
   await writeBundledAppSdkFixture(runtimeRoot);
-});
+  await warmPanelComponents("ServiceLogColumn");
+}, 30_000);
 
 afterAll(() => rm(runtimeRoot, { recursive: true, force: true }));
 
 afterEach(async () => {
+  testEpoch += 1;
   unmount?.();
   unmount = undefined;
   useApplicationCatalog().applications.value = [];
@@ -192,9 +195,15 @@ it.each([
   vi.stubEnv("DATA_QUERY_BASE_URL", java);
   vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "loopback-workbench-fixture");
 
+  const epoch = testEpoch;
   const mounted = await mountLogsPanel(() => followLoopback(server.origin));
+  if (epoch !== testEpoch) {
+    mounted.unmount();
+    return;
+  }
   unmount = mounted.unmount;
   const [left, right] = await logColumns();
+  if (epoch !== testEpoch) return;
   button(left, "common.connect")!.click();
   await nextTick();
   button(right, "common.connect")!.click();

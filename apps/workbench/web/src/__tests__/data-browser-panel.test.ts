@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { panelAuthoringManifestSchema } from "@ontomato/contracts/panel-authoring";
@@ -35,8 +35,11 @@ import {
   panelAnswer,
   panelSnapshot,
   panelUse,
+  warmPanelComponents,
   type Sent,
 } from "./panel-frame";
+
+beforeAll(() => warmPanelComponents("InstanceGraph"), 30_000);
 
 const canvasRecorder = {
   nodes: [] as readonly GraphCanvasNode[],
