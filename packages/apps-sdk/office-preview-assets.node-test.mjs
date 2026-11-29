@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { officePreviewCopyTargets } from "../agent-shell-ui/build/office-preview-static-copy.mjs";
+import { workbenchBrowserPlugins } from "./workbench-web-plugins.mjs";
 
 test("the Office/PDF static asset manifest is shared, local, licensed and excludes the PDF sandbox", () => {
   const targets = officePreviewCopyTargets();
@@ -29,11 +31,14 @@ test("the Office/PDF static asset manifest is shared, local, licensed and exclud
   }
 });
 
-test("both browser product builds consume the one copy definition", () => {
+test("browser product builds consume the shared plugin chain carrying the copy definition", async () => {
   const sdkBuild = readFileSync(new URL("./build.mjs", import.meta.url), "utf8");
   const workbenchWeb = readFileSync(new URL("../../apps/workbench/web/vite.config.ts", import.meta.url), "utf8");
   for (const source of [sdkBuild, workbenchWeb]) {
-    assert.equal(source.includes("office-preview-static-copy.mjs"), true);
-    assert.equal(source.includes("officePreviewStaticCopyPlugin"), true);
+    assert.equal(source.includes("workbenchBrowserPlugins"), true);
+    assert.equal(source.includes("officePreviewStaticCopyPlugin"), false);
   }
+  const edition = fileURLToPath(new URL("../../apps/workbench/web/src/sdk-edition.ts", import.meta.url));
+  const plugins = (await workbenchBrowserPlugins(edition)).flat(Infinity);
+  assert.ok(plugins.some((plugin) => plugin?.name === "vite-plugin-static-copy:build"), "Office/PDF static copy plugin");
 });
