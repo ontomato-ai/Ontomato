@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => ({
   locate: vi.fn(),
   read: vi.fn(),
   query: vi.fn(),
-  components: vi.fn(),
   countAgents: vi.fn(),
 }));
 
@@ -28,10 +27,6 @@ vi.mock("../java-panel-reads", async importOriginal => ({
   ...await importOriginal<typeof import("../java-panel-reads")>(),
   locateViaJava: mocks.locate,
   readViaJava: mocks.read,
-}));
-vi.mock("../component-catalogue", async importOriginal => ({
-  ...await importOriginal<typeof import("../component-catalogue")>(),
-  countSdkComponentsInRange: mocks.components,
 }));
 vi.mock("../../assistant/store", async importOriginal => {
   const actual = await importOriginal<typeof import("../../assistant/store")>();
@@ -178,16 +173,27 @@ describe("platform count reads", () => {
 
   it("counts Node-owned components only through the Java visibility range", async () => {
     const range = { fixed: false, all: false, objectIds: ["domain-component:registered"], authorId: null };
+    const sdk = await import("../../app-builder/sdk");
+    const packages = await import("../../component-packages/store");
+    const catalogueSpy = vi.spyOn(sdk, "readCurrentAppSdkComponents").mockResolvedValue({
+      version: "1.0.0", digest: "a".repeat(64), catalogue: { version: "1.0.0", components: [] },
+    });
+    const packageSpy = vi.spyOn(packages, "listComponentPackages").mockResolvedValue([]);
     mocks.read.mockImplementation(async () => ({ viewer: owner, results: [
       { status: "ready", visibility: { COMPONENT: { USE: range } } },
     ] }));
-    mocks.components.mockResolvedValue({ rows: [], total: 3 });
+    mocks.query.mockResolvedValueOnce({ rows: [{ total: 3 }] });
 
-    await expect(readType(SDK_COMPONENT)).resolves.toEqual({ status: "ready", value: { rows: [], total: 3 } });
-    const item = mocks.read.mock.lastCall![1][0];
-    expect(item).not.toHaveProperty("call");
-    expect(item.visibleKinds).toEqual([{ kind: "COMPONENT", verbs: ["USE"] }]);
-    expect(mocks.components).toHaveBeenCalledWith(owner.domainId, range);
+    try {
+      await expect(readType(SDK_COMPONENT)).resolves.toEqual({ status: "ready", value: { rows: [], total: 3 } });
+      const item = mocks.read.mock.lastCall![1][0];
+      expect(item).not.toHaveProperty("call");
+      expect(item.visibleKinds).toEqual([{ kind: "COMPONENT", verbs: ["USE"] }]);
+      expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining("domain_components"), [owner.domainId, range.all, range.objectIds, range.authorId]);
+    } finally {
+      catalogueSpy.mockRestore();
+      packageSpy.mockRestore();
+    }
   });
 
   it.each([0, 1])("counts visible agent definitions and the retriever fact %i in one batch", async retrievers => {

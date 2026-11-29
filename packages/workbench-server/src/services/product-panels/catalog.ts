@@ -88,28 +88,23 @@ export async function readCataloguePanel(owner: ProductOwner, credentials: Assis
   return cataloguePanel(row, editable);
 }
 
-type PanelManagementRanges = { USE: DefinitionVisibilityRange; EDIT: DefinitionVisibilityRange };
+type PanelManagementRanges = { VIEW: DefinitionVisibilityRange; EDIT: DefinitionVisibilityRange };
 
-function panelManagementInRanges(row: CurrentProductRow, domainId: string, { USE, EDIT }: PanelManagementRanges) {
-  return {
-    editable: row.domainId !== null && definitionVisibleInRange(row, EDIT, domainId),
-    usable: definitionVisibleInRange(row, USE, domainId),
-  };
+function panelCatalogueEditable(row: CurrentProductRow, domainId: string, range: DefinitionVisibilityRange) {
+  return row.domainId !== null && definitionVisibleInRange(row, range, domainId);
 }
 
 export async function requireCataloguePanelInRanges(domainId: string, id: string, ranges: PanelManagementRanges) {
   const row = await loadCurrentProduct(domainId, "panel", id);
-  const { editable, usable } = panelManagementInRanges(row, domainId, ranges);
-  if (!editable && !usable) throw new HttpError(403, "Product use Grant required", "PRODUCT_FORBIDDEN");
-  return cataloguePanel(row, editable);
+  if (!definitionVisibleInRange(row, ranges.VIEW, domainId))
+    throw new HttpError(403, "Product use Grant required", "PRODUCT_FORBIDDEN");
+  return cataloguePanel(row, panelCatalogueEditable(row, domainId, ranges.EDIT));
 }
 
 export async function readCataloguePanelInRanges(domainId: string, id: string, ranges: PanelManagementRanges) {
   const row = await findCurrentProduct(domainId, "panel", id);
-  if (!row) return;
-  const { editable, usable } = panelManagementInRanges(row, domainId, ranges);
-  if (!editable && !usable) return;
-  return cataloguePanel(row, editable);
+  if (!row || !definitionVisibleInRange(row, ranges.VIEW, domainId)) return;
+  return cataloguePanel(row, panelCatalogueEditable(row, domainId, ranges.EDIT));
 }
 
 export async function listUnavailablePanels(owner: ProductOwner, credentials: AssistantCredentials) {
@@ -181,28 +176,26 @@ export async function listCurrentProductNames(
   return new Map([...records].map(([id, item]) => [id, item.name || id]));
 }
 
-/** Read the referenced catalogue panels and retain USE separately from label visibility. */
+/** Load valid referenced panels visible in the management catalogue. */
 export async function readScopedPanels(
-  domainId: string, ids: readonly string[], ranges: PanelManagementRanges,
+  domainId: string, ids: readonly string[], view: DefinitionVisibilityRange,
 ) {
-  const panels = new Map<string, { panel: ProductPanel; usable: boolean }>();
+  const panels = new Map<string, ProductPanel>();
   if (!ids.length) return panels;
   const rows = await findCurrentProducts(domainId, "panel", ids);
   for (const row of rows.values()) {
-    const { editable, usable } = panelManagementInRanges(row, domainId, ranges);
-    if (!editable && !usable) continue;
-    const { panel } = cataloguePanel(row, editable);
-    if (panel) panels.set(row.id, { panel, usable });
+    if (!definitionVisibleInRange(row, view, domainId)) continue;
+    const { panel } = cataloguePanel(row, false);
+    if (panel) panels.set(row.id, panel);
   }
   return panels;
 }
 
-/** Resolve labels for referenced panels with the management catalogue's USE-or-EDIT visibility. */
 export async function readScopedPanelNames(
-  domainId: string, ids: readonly string[], ranges: Parameters<typeof readScopedPanels>[2],
+  domainId: string, ids: readonly string[], view: DefinitionVisibilityRange,
 ): Promise<Map<string, string>> {
-  const panels = await readScopedPanels(domainId, ids, ranges);
-  return new Map([...panels].map(([id, { panel }]) => [id, panel.name || id]));
+  const panels = await readScopedPanels(domainId, ids, view);
+  return new Map([...panels].map(([id, panel]) => [id, panel.name || id]));
 }
 
 /** Use the projection catalogue's USE scope and label columns for the requested references. */
@@ -284,11 +277,18 @@ export async function listCurrentProducts(owner: ProductOwner, credentials: Assi
   return cataloguePage(owner, kind, input, visibility, cursor, undefined, picker);
 }
 
-export function listCurrentProductsInRanges(
-  owner: ProductOwner, kind: CurrentProductKind, input: CatalogueInput, ranges: ProductUseRanges, matchingAuthors?: readonly string[],
+export function listCurrentProjectionsInRanges(
+  owner: ProductOwner, input: CatalogueInput, ranges: ProductUseRanges,
 ) {
-  const visibility = currentProductVisibility(kind, owner.domainId, ranges.USE, ranges.EDIT);
-  return cataloguePage(owner, kind, input, visibility, readCursor(input), matchingAuthors);
+  const visibility = currentProductVisibility("projection", owner.domainId, ranges.USE, ranges.EDIT);
+  return cataloguePage(owner, "projection", input, visibility, readCursor(input));
+}
+
+export function listCurrentPanelsInRanges(
+  owner: ProductOwner, input: ProductPanelCatalogQuery, { VIEW, EDIT }: PanelManagementRanges, matchingAuthors?: readonly string[],
+) {
+  const visibility = currentProductVisibility("panel", owner.domainId, VIEW, EDIT);
+  return cataloguePage(owner, "panel", input, visibility, readCursor(input), matchingAuthors);
 }
 
 export function listPanelPickerInRange(

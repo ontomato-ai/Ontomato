@@ -302,7 +302,10 @@ public class AuthorizationAccessInspector {
                 || item.verb() != Verb.CREATE && blank(item.id()))
             throw badRequest("An object kind, ID and verb are required.");
         if (item.verb() == Verb.CREATE) AuthorizationPolicies.requireCreateDecision(item.kind());
-        else if (!isActionExecution(item)) AuthorizationPolicies.requireObjectDecision(item.kind(), item.id(), item.verb());
+        else if (!isActionExecution(item)) {
+            if (isDerivedReadVerb(item.kind(), item.verb())) throw badRequest("Invalid object access verb.");
+            AuthorizationPolicies.requireObjectDecision(item.kind(), item.id(), item.verb());
+        }
     }
 
     private static boolean isActionExecution(InspectItem item) {

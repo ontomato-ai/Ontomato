@@ -2,8 +2,8 @@
 import { computed, markRaw, provide, ref, shallowRef, watch, watchEffect, type ComputedRef } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { ElSkeleton } from "element-plus";
 import {
+  PageLoadingPlaceholder,
   PanelHost,
   type AppMenuGroup,
   type DirectPanelRun,
@@ -564,19 +564,10 @@ provide(applicationFrameHostKey, {
       @display-loaded="onLoaded"
       @surface-ready="frameSurfaceReady = $event"
     />
-    <div
+    <PageLoadingPlaceholder
       v-if="showFrameLoading"
-      class="application-frame-loading"
-      role="status"
-      aria-busy="true"
-      :aria-label="tr('common.loading', 'Loading...')"
-      data-panel-loading-placeholder
-    >
-      <div class="application-frame-loading-inner">
-        <ElSkeleton :rows="4" animated />
-        <span class="application-frame-loading-text">{{ tr("common.loading", "Loading...") }}</span>
-      </div>
-    </div>
+      :label="tr('common.loading', 'Loading...')"
+    />
     <div ref="holder" class="application-frame-holder" :hidden="frameActive && (frameReady || !matchingPanelEntry?.missing)">
       <div ref="slotRoot" class="application-frame-slot">
         <slot />
@@ -597,33 +588,6 @@ provide(applicationFrameHostKey, {
   flex: 1;
   min-width: 0;
   min-height: 0;
-}
-.application-frame-loading {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  min-width: 0;
-  padding: var(--page-content-gap, 16px) var(--page-gutter, 20px);
-  background: var(--el-bg-color);
-  box-sizing: border-box;
-}
-.application-frame-loading-inner {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-md, 12px);
-  width: 100%;
-  max-width: 960px;
-}
-.application-frame-loading-text {
-  color: var(--el-text-color-secondary);
-  font-size: var(--text-sm, 13px);
-}
-@media (prefers-reduced-motion: reduce) {
-  .application-frame-loading :deep(.el-skeleton__item) {
-    animation: none;
-  }
 }
 .application-frame-holder {
   display: flex;

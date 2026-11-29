@@ -168,11 +168,10 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
         requireProductKind(target);
         requireObjectDecision(target.kind(), target.id(), Verb.USE);
         requireObjectDecision(target.kind(), target.id(), Verb.EDIT);
-        var use = authorization.decide(ctx, new ObjectAccess(target, Verb.USE, facts));
+        var readVerb = target.kind() == Kind.PANEL ? Verb.VIEW : Verb.USE;
+        var read = authorization.decide(ctx, new ObjectAccess(target, readVerb, facts));
+        if (!read.allowed()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, read.reason());
         var edit = authorization.decide(ctx, new ObjectAccess(target, Verb.EDIT, facts));
-        if (!use.allowed() && !(target.kind() == Kind.PANEL && edit.allowed()))
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    target.kind() == Kind.PANEL ? "Product use Grant required" : use.reason());
         return new ProductRecordAccess(edit.allowed(), details && edit.allowed()
                 ? productDomainUseGranted(target, store.domainPolicy(target.domainId()).policyId()) : null);
     }
@@ -266,7 +265,7 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
     }
 
     public static void requireObjectReadVerb(Kind kind, Verb verb) {
-        if ((verb != Verb.USE && verb != Verb.VIEW && verb != Verb.EDIT) || !validVerb(kind, verb))
+        if ((verb != Verb.USE && verb != Verb.VIEW && verb != Verb.EDIT) || (!validVerb(kind, verb) && !AuthorizationService.isDerivedReadVerb(kind, verb)))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid object access verb.");
     }
 

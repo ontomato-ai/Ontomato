@@ -180,11 +180,11 @@ beforeAll(async () => {
     expect(req.header("X-Ontomato-Query-Service-Token")).toBe("governance");
     expect([viewer.token, "executor"]).toContain(req.header("tk"));
     expect(["PANEL", "PROJECTION"]).toContain(req.body.kind);
-    const { verbs } = req.body as { verbs: ("USE" | "EDIT")[] };
+    const { verbs } = req.body as { verbs: ("USE" | "VIEW" | "EDIT")[] };
     res.json({ ranges: Object.fromEntries(verbs.map(verb => [verb, {
-      fixed: verb === "USE" && state.fixed,
-      authorId: verb === "EDIT" ? state.editAuthorId : null,
-      objectIds: verb === "USE" ? state.use : state.edit,
+      fixed: verb !== "EDIT" && state.fixed,
+      authorId: verb === "USE" ? null : state.editAuthorId,
+      objectIds: verb === "VIEW" ? [...new Set([...state.use, ...state.edit])] : verb === "USE" ? state.use : state.edit,
       all: false,
     }])) });
   });

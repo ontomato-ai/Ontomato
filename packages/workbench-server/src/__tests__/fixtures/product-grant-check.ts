@@ -32,6 +32,10 @@ export function mountCurrentProductDecisions(app: Express, {
   allow: (request: CurrentRequest, token: string | undefined) => boolean;
 }) {
   const handles = (kind: string) => kinds.some(item => item === kind);
+  const permitted = (request: CurrentRequest, caller: string | undefined) =>
+    request.target.kind === "PANEL" && request.verb === "VIEW"
+      ? allow({ ...request, verb: "USE" }, caller) || allow({ ...request, verb: "EDIT" }, caller)
+      : allow(request, caller);
   app.post(prefix + "/authorization/objects/decide-batch", (req, res, next) => {
     const { requests } = req.body as { requests: ObjectDecisionRequest[] };
     if (requests.every(request => !handles("create" in request ? request.create : request.target.kind))) {
@@ -47,6 +51,6 @@ export function mountCurrentProductDecisions(app: Express, {
     res.json(objectDecisions({ requests }, request => "create" in request
       ? Boolean(caller && domainId && handles(request.create))
       : handles(request.target.kind) && request.target.domainId === domainId &&
-        request.ownerFacts.state === "PUBLISHED" && allow(request, caller)));
+        request.ownerFacts.state === "PUBLISHED" && permitted(request, caller)));
   });
 }

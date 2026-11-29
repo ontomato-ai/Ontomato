@@ -11,12 +11,12 @@ import {
   readBuilderSourceReleases,
 } from "./project-service";
 
-export async function prepareBuilderSourceFacts(
+async function prepareBuilderSourceFacts(
   owner: AssistantOwner, credentials: AssistantCredentials, selection: PanelReadSelection, params: Record<string, unknown>,
 ): Promise<PreparedOwnerReadFacts | undefined> {
   if (selection.typeId !== APPLICATION) return;
   const { method, primaryKey } = selection;
-  if (!["sourceFiles", "sourceFile", "sourceDiff", "sourceCommits", "sourceReleases"].includes(method)) return;
+  if (!["sourceFiles", "sourceFile", "sourceDiff", "sourceCommits"].includes(method)) return;
   const appId = primaryKey!;
   const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
   const project = await prepareBuilderProjectFacts(owner, appId, { live: method === "sourceFiles" || method === "sourceFile" });
@@ -43,15 +43,24 @@ export async function prepareBuilderSourceFacts(
           const { offset, limit } = sourceCommitPage(params);
           return adapter.presentSourceCommits(await readBuilderSourceCommits(ctx, offset, limit), offset);
         }
-        case "sourceReleases":
-          return adapter.presentSourceReleases(await readBuilderSourceReleases(owner.domainId, ctx));
       }
     },
   };
 }
 
 export const applicationBuilderSourceDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  ...(["sourceFiles", "sourceFile", "sourceCommits", "sourceDiff", "sourceReleases"] as const).map(method =>
+  ...(["sourceFiles", "sourceFile", "sourceCommits", "sourceDiff"] as const).map(method =>
     ownerFactsRegistration(APPLICATION, method, ({ owner, credentials, selection, params }) =>
       prepareBuilderSourceFacts(owner, credentials, selection, params))),
+  ownerFactsRegistration(APPLICATION, "sourceReleases", async ({ owner, credentials, selection }) => {
+    const project = await prepareBuilderProjectFacts(owner, selection.primaryKey!, { live: false });
+    const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
+    return {
+      facts: project.facts,
+      async present(_viewer, results) {
+        const context = await project.context(results);
+        return adapter.presentSourceReleases(await readBuilderSourceReleases(owner.domainId, context));
+      },
+    };
+  }),
 ];

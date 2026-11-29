@@ -123,7 +123,8 @@ vi.mock("../../domain-components/store", () => ({
   domainComponentForProjection: componentAccess.resolve,
   domainComponentRecord: (row: { definition: object }) => row.definition,
 }));
-vi.mock("../../product-governance/authorization", () => ({
+vi.mock("../../product-governance/authorization", async original => ({
+  ...await original<typeof import("../../product-governance/authorization")>(),
   decideObjects: componentAccess.decide,
   requireAllowed: (decision: { allowed: boolean }) => {
     if (!decision.allowed) throw Object.assign(new Error("Object use denied"), { status: 403 });

@@ -534,6 +534,8 @@ describe("ApplicationFrameHost single persistent outer frame", () => {
     expect(placeholder.exists()).toBe(true);
     expect(placeholder.attributes("role")).toBe("status");
     expect(placeholder.attributes("aria-busy")).toBe("true");
+    expect(placeholder.find(".el-skeleton").exists()).toBe(true);
+    expect(placeholder.text()).toBe("");
     expect((wrapper.get(`[data-frame-panel="${ontologyFrameId}"]`).element as HTMLElement).style.display).toBe("none");
 
     // The shell can be visible while its entry still waits for the opening decision.
