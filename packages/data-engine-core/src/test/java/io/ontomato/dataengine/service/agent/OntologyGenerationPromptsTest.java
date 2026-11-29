@@ -7,7 +7,6 @@ import java.util.Map;
 import com.alibaba.fastjson2.*;
 import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgram;
 import io.ontomato.dataengine.service.LangService;
-import io.ontomato.dataengine.util.DslRuleUtil;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 import org.junit.jupiter.api.Test;
@@ -29,13 +28,10 @@ class OntologyGenerationPromptsTest {
     program.setParameterValues(JSONObject.of("threshold", 25));
     var lang = mock(LangService.class); when(lang.get(anyString(), anyString())).thenReturn("English");
     Map<String, Object> rule = Map.of("datasetdesc", "Dataset", "classDef", List.of(), "relationship_rule", Map.of());
-    try (var syntax = mockStatic(DslRuleUtil.class)) {
-      syntax.when(() -> DslRuleUtil.generateWholeDslRule(any())).thenReturn("DSL syntax");
-      String blind = OntologyGenerationPrompts.getABCProgramDescriberUserMessage(program, "en", lang, List.of(), rule);
-      assertTrue(blind.contains("helper.py")); assertTrue(blind.contains("helper_value = 7"));
-      assertTrue(blind.contains("queries/employees.json")); assertTrue(blind.contains("calculate.py"));
-      assertFalse(blind.contains("AUTHOR_HINT")); assertFalse(blind.contains("USER_WORDS"));
-    }
+    String blind = OntologyGenerationPrompts.getABCProgramDescriberUserMessage(program, "en", lang, List.of(), rule);
+    assertTrue(blind.contains("helper.py")); assertTrue(blind.contains("helper_value = 7"));
+    assertTrue(blind.contains("queries/employees.json")); assertTrue(blind.contains("calculate.py"));
+    assertFalse(blind.contains("AUTHOR_HINT")); assertFalse(blind.contains("USER_WORDS"));
   }
 
   @Test

@@ -54,11 +54,6 @@ public class OntologyQueryController {
   public Object schema(@RequestBody JSONObject body, HttpServletRequest request) {
     return ontology.schema(body.getList("classNames", String.class), access(request));
   }
-  @PostMapping("/ontology/query/dsl-reference")
-  public Object reference(@RequestBody JSONObject body, HttpServletRequest request) {
-    return ontology.reference(
-        body.getList("classNames", String.class), access(request));
-  }
   @PostMapping("/ontology/query/metrics/recall")
   public Object recall(@RequestBody JSONObject body, HttpServletRequest request) {
     return ontology.recall(body, access(request));

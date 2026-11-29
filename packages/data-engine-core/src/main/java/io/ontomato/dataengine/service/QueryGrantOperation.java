@@ -12,7 +12,6 @@ import org.springframework.web.util.pattern.PathPatternParser;
 public enum QueryGrantOperation {
   DATA_OVERVIEW("GET", "/ontology/query/overview"),
   DATA_SCHEMA("/ontology/query/schema"),
-  DATA_DSL_REFERENCE("/ontology/query/dsl-reference"),
   DATA_QUERY("/ontology/query/execute-dsl"),
   DATA_DISTINCT("/ontology/query/distinct-values"),
   METRIC_RECALL("/ontology/query/metrics/recall"),
@@ -48,7 +47,7 @@ public enum QueryGrantOperation {
   ATTACH_VECTOR_RESOURCE("/vectorResource/upload"),
   DETACH_VECTOR_RESOURCE("/vectorResource/delete");
 
-  static final Set<QueryGrantOperation> QUERY = Set.of(DATA_OVERVIEW, DATA_SCHEMA, DATA_DSL_REFERENCE,
+  static final Set<QueryGrantOperation> QUERY = Set.of(DATA_OVERVIEW, DATA_SCHEMA,
       DATA_QUERY, DATA_DISTINCT, METRIC_RECALL, METRIC_SEARCH, METRIC_DESCRIBE, METRIC_FORM,
       METRIC_PARSE, METRIC_EXECUTE, KNOWLEDGE_SEARCH);
   static final Set<QueryGrantOperation> GENERATION = Set.of(GENERATION_CONTEXT, GENERATION_SOURCE,
@@ -61,7 +60,7 @@ public enum QueryGrantOperation {
       WRITE_VECTOR_DELETE);
 
   static final Set<QueryGrantOperation> SANDBOX = Set.of(
-      DATA_OVERVIEW, DATA_SCHEMA, DATA_DSL_REFERENCE, DATA_QUERY, DATA_DISTINCT, METRIC_RECALL,
+      DATA_OVERVIEW, DATA_SCHEMA, DATA_QUERY, DATA_DISTINCT, METRIC_RECALL,
       METRIC_SEARCH, METRIC_DESCRIBE, METRIC_FORM, METRIC_PARSE, KNOWLEDGE_SEARCH,
       RETRIEVAL_CONTEXT, GENERATION_CONTEXT, GENERATION_SOURCE, GENERATION_HELPERS,
       WRITE_INSERT, WRITE_UPDATE, WRITE_DELETE, WRITE_EDGE_CREATE, WRITE_EDGE_DELETE,

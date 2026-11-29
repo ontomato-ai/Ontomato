@@ -5,16 +5,11 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.alibaba.fastjson2.JSONObject;
-import io.ontomato.dataengine.service.AdminService;
-import io.ontomato.dataengine.service.OntologyQueryService;
-import io.ontomato.dataengine.service.QueryAccessService;
 import io.ontomato.dataengine.service.RuntimeCodeClient;
 import io.ontomato.dataengine.service.agent.AgentRuntimeClient.SkillVersion;
-import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -91,33 +86,6 @@ class OntologyAgentDefinitionsTest {
     assertTrue(metric.getFirst().preload());
     assertFalse(definitions.generation("d", "action", "prompt", "en", 1000, generationSkills)
         .getString("systemPrompt").contains("name: ontology-generation"));
-  }
-
-  @Test
-  void openingPromptIncludesCompleteDslObjectsAcceptedByTheQueryEntry() {
-    when(models.selection(eq("d"), anyString())).thenReturn(new JSONObject());
-    var permission = new UserDataPermission();
-    permission.setFullData(true);
-    var access = new QueryAccessService.Access(
-        new QueryAccessService.GrantUser("reader", "d"), permission, null, null, null);
-    var admin = mock(AdminService.class);
-    when(admin.getJSONRule("d")).thenReturn(Map.of(
-        "classDef", List.of(
-            JSONObject.of("className", "person", "attrs", List.of()),
-            JSONObject.of("className", "department", "attrs", List.of()),
-            JSONObject.of("className", "record", "attrs", List.of(
-                JSONObject.of("name", "metrics", "type", "bucket"))),
-            JSONObject.of("className", "collection", "attrs", List.of())),
-        "relationship_rule", JSONObject.of(
-            "belongs_to", JSONObject.of("fromclass", "person", "toclass", "department"),
-            "record_collection", JSONObject.of("fromclass", "record", "toclass", "collection"))));
-    var queries = new OntologyQueryService(admin, null, null, null);
-    var prompt = definitions.definition("d", "en", 1000, List.of()).getString("systemPrompt");
-    var examples = Pattern.compile("```json\\R((?s:.*?))\\R```").matcher(prompt).results()
-        .map(match -> JSONObject.parseObject(match.group(1))).toList();
-
-    assertEquals(4, examples.size());
-    examples.forEach(example -> queries.validateQuery(example, access));
   }
 
 }
