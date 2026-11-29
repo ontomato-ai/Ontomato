@@ -1,9 +1,11 @@
 package io.ontomato.dataengine.service.agent;
 
 import com.alibaba.fastjson2.JSONObject;
+import com.alibaba.fastjson2.JSONWriter;
 import jakarta.annotation.PostConstruct;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -40,14 +42,15 @@ public class OntologyAgentModelSettings {
     return catalog().stream().filter(item -> item.id().equals(id)).findFirst().orElseThrow(AgentHttpException::missing);
   }
 
-  public String modelId(String domain, String agent) {
+  public JSONObject selection(String domain, String agent) {
     var rows = jdbc.queryForList("SELECT model_selection FROM ontology_agent_settings WHERE domain_id=? AND agent_id=?::uuid", domain, agent);
-    return rows.isEmpty() ? null : JSONObject.parseObject(rows.getFirst().get("model_selection").toString()).getString("modelId");
+    return rows.isEmpty() ? JSONObject.of("modelId", null)
+        : JSONObject.parseObject(rows.getFirst().get("model_selection").toString());
   }
 
   private JSONObject view(String domain, Agent agent) {
     return JSONObject.of("id", agent.id(), "kind", agent.kind(), "name", agent.name(),
-        "applicationId", null, "modelSelection", JSONObject.of("modelId", modelId(domain, agent.id())));
+        "applicationId", null, "modelSelection", selection(domain, agent.id()));
   }
 
   public JSONObject list(String domain, boolean retrieverVisible) {
@@ -64,21 +67,32 @@ public class OntologyAgentModelSettings {
     var agent = agent(id);
     AgentJson.fields(input, "modelSelection");
     Object raw = input.get("modelSelection");
-    if (!(raw instanceof java.util.Map<?, ?>)) throw AgentHttpException.invalid("modelSelection must be an object");
-    // Spring may bind nested JSON objects as maps rather than JSONObject instances.
-    JSONObject selection = input.getJSONObject("modelSelection");
-    AgentJson.fields(selection, "modelId");
-    Object value = selection.get("modelId");
-    if (value != null && (!(value instanceof String) || ((String) value).isBlank()))
+    if (!(raw instanceof Map<?, ?> fields)) throw AgentHttpException.invalid("modelSelection must be an object");
+    var selection = input.getJSONObject("modelSelection");
+    AgentJson.fields(selection, "modelId", "reasoningLevel");
+    Object value = fields.get("modelId");
+    if (value != null && (!(value instanceof String name) || name.isBlank()))
       throw AgentHttpException.invalid("modelId must be a nonempty string or null");
     String model = value == null ? null : ((String) value).trim();
-    if (model != null) {
+    Object level = fields.get("reasoningLevel");
+    if (fields.containsKey("reasoningLevel") && !(level instanceof String))
+      throw AgentHttpException.invalid("reasoningLevel must be a string");
+    boolean needsLevels = level != null && !"default".equals(level);
+    if (model != null || needsLevels) {
       var options = runtime.json(domain, "agent-model-selection", "/v1/models/options", "GET", null, null);
-      boolean exists = options.getJSONArray("models").stream().anyMatch(item -> model.equals(((JSONObject) item).getString("name")) && "chat".equals(((JSONObject) item).getString("type")));
-      if (!exists) throw AgentHttpException.invalid("The selected model does not exist in this domain");
+      String name = model == null ? options.getString("defaultModel") : model;
+      var option = options.getJSONArray("models").stream()
+          .map(JSONObject.class::cast)
+          .filter(item -> "chat".equals(item.getString("type")) && item.getString("name").equals(name))
+          .findFirst();
+      if (model != null && option.isEmpty())
+        throw AgentHttpException.invalid("The selected model does not exist in this domain");
+      if (needsLevels && option.map(item -> item.getJSONArray("levels")).filter(levels -> levels.contains(level)).isEmpty())
+        throw AgentHttpException.invalid("The selected model does not support this reasoning level");
     }
+    selection.put("modelId", model);
     jdbc.update("INSERT INTO ontology_agent_settings(domain_id,agent_id,model_selection) VALUES(?,?::uuid,?::jsonb) ON CONFLICT(domain_id,agent_id) DO UPDATE SET model_selection=EXCLUDED.model_selection,model_reference_migrated=true",
-        domain, id, JSONObject.of("modelId", model).toJSONString(com.alibaba.fastjson2.JSONWriter.Feature.WriteMapNullValue));
+        domain, id, selection.toJSONString(JSONWriter.Feature.WriteMapNullValue));
     return view(domain, agent);
   }
 }

@@ -135,8 +135,7 @@ public class OntologyAgentDefinitions {
     var definition = baseDefinition(domain, remainingMs, preload(skills, GENERATION_SKILL));
     definition.put("toolCallPolicy", TOOL_LOOP_POLICY);
     definition.put("agentId", OntologyGenerationService.agentId(kind));
-    definition.put(
-        "modelId", models.modelId(domain, OntologyGenerationService.agentId(kind)));
+    definition.putAll(models.selection(domain, OntologyGenerationService.agentId(kind)));
     definition.put(
         "systemPrompt",
         prompt
@@ -164,7 +163,7 @@ public class OntologyAgentDefinitions {
     var definition = baseDefinition(domain, remainingMs, preload(skills, METRICVIEW_SKILL));
     definition.put("toolCallPolicy", TOOL_LOOP_POLICY);
     definition.put("agentId", METRICVIEW_AGENT);
-    definition.put("modelId", models.modelId(domain, METRICVIEW_AGENT));
+    definition.putAll(models.selection(domain, METRICVIEW_AGENT));
     definition.put(
         "systemPrompt",
         prompt
@@ -181,7 +180,7 @@ public class OntologyAgentDefinitions {
     var definition = baseDefinition(domain, remainingMs, preload(preload(skills, DATASET_SKILL), RuntimeCodeClient.SKILL));
     definition.put("agentId", OntologyAgentStore.RETRIEVER);
     definition.put("systemPrompt", prompt(language, "data-retrieval", "system") + "\n\n" + markdown);
-    definition.put("modelId", models.modelId(domain, OntologyAgentStore.RETRIEVER));
+    definition.putAll(models.selection(domain, OntologyAgentStore.RETRIEVER));
     return definition;
   }
   /**
@@ -192,7 +191,7 @@ public class OntologyAgentDefinitions {
     var value = baseDefinition(domain, remainingMs, preload(skills, GENERATION_SKILL));
     value.put("toolCallPolicy", TOOL_LOOP_POLICY);
     value.put("agentId", ActionCreationService.AGENT);
-    value.put("modelId", models.modelId(domain, ActionCreationService.AGENT));
+    value.putAll(models.selection(domain, ActionCreationService.AGENT));
     // The conversation guardrails go last: they are the rules the model must apply after reading
     // the action-maker task and the generation skill, not before them.
     value.put(
