@@ -164,7 +164,7 @@ async function click(slot: number) {
     const found = buttonOf(slot).querySelector<HTMLButtonElement>("button")!;
     if (found.disabled) throw new Error("The button is not ready");
     return found;
-  }, { timeout: 5000 });
+  });
   button.click();
 }
 const dialog = () => vi.waitFor(() => {

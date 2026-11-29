@@ -27,7 +27,7 @@ export interface ScheduledApplicationsStatus {
   missingIds: string[];
 }
 type TaskReadApi = Pick<SchedulesApi, "task" | "form" | "runs" | "run"> & {
-  list(includeCredentialStatus?: boolean): Promise<PlatformTaskList>;
+  list(): Promise<PlatformTaskList>;
   applicationsStatus(): Promise<ScheduledApplicationsStatus>;
   targets(): Promise<PlatformTriggerTargets & { applications: NamedApplication[] }>;
   describeTargets(tasks: readonly PlatformTask[], directory: ScheduledApplicationsStatus): Promise<PlatformTask[]>;
@@ -378,17 +378,6 @@ export function createTriggerReadPresenter(locale: string, translate: Translate)
       return query ? rows.filter(row => [row.label, row.fields.targetName, row.fields.settings, row.fields.frequency]
         .some(value => String(value).toLowerCase().includes(query))) : rows;
     },
-    status({ tasks, credentialStatus }: PlatformTaskList): PanelRecord {
-      return {
-        primaryKey: "schedules-status",
-        label: translate("platformSchedules.title"),
-        fields: {},
-        outputs: {
-          hasCredentialPaused: tasks.some(task => task.pause?.code === "credential_invalid"),
-          ...(credentialStatus && { credentialStatus }),
-        },
-      };
-    },
     counts(tasks: PlatformTask[], by?: string): PanelGroupCounts {
       if (by === "attention") {
         let issues = 0;
@@ -532,9 +521,6 @@ export function createScheduledTaskReads(api: TaskReadApi, locale: string, trans
   return {
     async list(params?: TriggerListParams) {
       return presenter.list((await api.list()).tasks, params, describeRows);
-    },
-    async status() {
-      return presenter.status(await api.list(true));
     },
     async counts(by?: string) {
       return presenter.counts((await api.list()).tasks, by);

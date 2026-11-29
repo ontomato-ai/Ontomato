@@ -57,7 +57,7 @@ async function connectWithin(milliseconds: number) {
 afterEach(leaveFrame);
 
 describe("a panel frame and the platform's message bridge", () => {
-  it("connects as its application's frame, and reads its projection and its task as the reader", { timeout: 15000 }, async () => {
+  it("connects as its application's frame, and reads its projection and its task as the reader", async () => {
     const sent = installPlatform(answer);
     const frame = panelFrame();
     // B's page shows Q: B's panel host registers the frame it draws, and writes Q opened at one task into it.
@@ -74,8 +74,7 @@ describe("a panel frame and the platform's message bridge", () => {
     expect(appContext.locale.value).toBe("en");
     // The SDK drew X from its current record and the task the address named, both read through the platform.
     await vi.waitFor(
-      () => expect(document.querySelector(".sdk-object-summary-title")?.textContent).toBe(task.title),
-      { timeout: 5000 },
+      () => expect(document.querySelector(".sdk-object-summary-title")?.textContent).toBe(task.title)
     );
     expect(sent.map(({ method, path, credential }) => ({ method, path, credential }))).toEqual([
       { method: "GET", path: `/api/product-projections/${summary.id}`, credential: READER },
@@ -101,7 +100,7 @@ describe("a panel frame and the platform's message bridge", () => {
     expect(sent).toHaveLength(2);
   });
 
-  it("gives no port to a frame no panel host registered, and one once a panel host does", { timeout: 15000 }, async () => {
+  it("gives no port to a frame no panel host registered, and one once a panel host does", async () => {
     const sent = installPlatform(answer);
     const frame = panelFrame();
     inside(frame);
@@ -114,7 +113,7 @@ describe("a panel frame and the platform's message bridge", () => {
     expect(await connectWithin(5000)).toBe("connected");
   });
 
-  it("stops answering for one application once the frame is another's", { timeout: 15000 }, async () => {
+  it("stops answering for one application once the frame is another's", async () => {
     const sent = installPlatform(answer);
     const frame = panelFrame();
     platformPanelHost("app-panels-trial-b", useOfQ, ignoreChanges).frame(frame, registered("app-panels-trial-b", useOfQ, panelQ), true);

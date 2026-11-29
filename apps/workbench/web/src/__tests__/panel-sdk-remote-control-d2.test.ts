@@ -251,8 +251,8 @@ describe("D2 regression suite: unified usePanelOperation, ObjectForm & ObjectLis
     );
 
     try {
-      await vi.waitFor(() => expect(controller).not.toBeNull(), { timeout: 5000 });
-      await vi.waitFor(() => expect(mounted.element.textContent).toContain("Export CSV"), { timeout: 5000 });
+      await vi.waitFor(() => expect(controller).not.toBeNull());
+      await vi.waitFor(() => expect(mounted.element.textContent).toContain("Export CSV"));
 
       const result = await controller!.executeAction!({
         operation: "exportCsv.export",
@@ -274,7 +274,7 @@ describe("D2 regression suite: unified usePanelOperation, ObjectForm & ObjectLis
     } finally {
       mounted.app.unmount();
     }
-  }, 15_000);
+  });
 
   it.each(["unchanged", "changed before loading", "changed after loading"] as const)(
     "binds the Run Now entry when the selected task is %s",

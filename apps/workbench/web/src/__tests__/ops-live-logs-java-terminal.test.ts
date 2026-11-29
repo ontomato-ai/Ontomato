@@ -62,7 +62,7 @@ beforeAll(async () => {
   installContentLayout({ runtimeRoot, publicSkillsRoot: runtimeRoot, prompts: [], knowledgeRoot: runtimeRoot, runtimeResources: [] });
   await writeBundledAppSdkFixture(runtimeRoot);
   await warmPanelComponents("ServiceLogColumn");
-}, 30_000);
+});
 
 afterAll(() => rm(runtimeRoot, { recursive: true, force: true }));
 
@@ -211,9 +211,9 @@ it.each([
     const stream = mounted.transport.find(item => !item.signal.aborted && item.reads.length === 2);
     expect(stream).toBeDefined();
     return stream!;
-  }, { timeout: 5000 });
+  });
   expect(shared.reads.map(read => read.runtimeParams?.source)).toEqual(["workbench", "backend"]);
-  await vi.waitFor(() => expect(logTexts(right)).toEqual([expect.stringContaining(javaRightLine)]), { timeout: 5000 });
+  await vi.waitFor(() => expect(logTexts(right)).toEqual([expect.stringContaining(javaRightLine)]));
   const before = logTexts(right);
   const leftBefore = "Workbench log before the Java source stopped";
   workbenchLogging.logger.info(leftBefore);
@@ -222,7 +222,7 @@ it.each([
 
   javaStatus = status;
   const statusFrames = () => shared.frames.filter((frame): frame is TerminalFrame => frame.kind === "status");
-  await vi.waitFor(() => expect(statusFrames()).toHaveLength(1), { timeout: 6000 });
+  await vi.waitFor(() => expect(statusFrames()).toHaveLength(1));
   expect(statusFrames()).toEqual([{ kind: "status", index: rightIndex, response }]);
   expect(javaReads).toContain(status);
   await vi.waitFor(() => {
@@ -239,4 +239,4 @@ it.each([
     expect.stringContaining(leftBefore), expect.stringContaining(next),
   ])));
   expect(right.textContent).not.toContain(next);
-}, 15000);
+});

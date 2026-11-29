@@ -104,6 +104,6 @@ export async function mountLogsPanel<Transport>(installLiveTransport: () => Tran
 }
 
 export async function logColumns() {
-  await vi.waitFor(() => expect(document.querySelectorAll(".sdk-service-log-column")).toHaveLength(2), { timeout: 5000 });
+  await vi.waitFor(() => expect(document.querySelectorAll(".sdk-service-log-column")).toHaveLength(2));
   return [...document.querySelectorAll<HTMLElement>(".sdk-service-log-column")] as [HTMLElement, HTMLElement];
 }

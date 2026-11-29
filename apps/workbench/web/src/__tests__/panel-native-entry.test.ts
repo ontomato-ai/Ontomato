@@ -336,7 +336,7 @@ it("explains the missing owner permission to a reader admitted to the ontology s
   }
 });
 
-it("opens another built-in application's entry from an entry, and back, without the page being loaded again", { timeout: 20000 }, async () => {
+it("opens another built-in application's entry from an entry, and back, without the page being loaded again", async () => {
   const catalog = catalogFixture();
   const ontology = catalog.find(app => app.id === "ontology")!;
   const agents = catalog.find(app => app.id === "agents")!;
@@ -361,11 +361,11 @@ it("opens another built-in application's entry from an entry, and back, without 
     // Another application's entry, by the address alone (a link, the address bar): its panel is drawn too.
     await router.push("/agents/settings");
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/agents/settings"));
-    await vi.waitFor(() => expect(element.querySelectorAll(".panel-host-coded").length).toBe(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(element.querySelectorAll(".panel-host-coded").length).toBe(1));
     // And back again.
     await router.push("/ontology/agents");
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/ontology/agents"));
-    await vi.waitFor(() => expect(element.querySelectorAll(".panel-host-coded").length).toBe(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(element.querySelectorAll(".panel-host-coded").length).toBe(1));
   } finally {
     app.unmount();
   }

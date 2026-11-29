@@ -257,7 +257,7 @@ describe("PI 1.4.0 RPC plugin", () => {
     } finally {
       await owner.close();
     }
-  }, 15000);
+  });
 
   it("resumes a rebuilt committed PI reference after idle release", async () => {
     const requests = await configure(() => ({ status: "answer", text: "From the model" }));
@@ -287,7 +287,7 @@ describe("PI 1.4.0 RPC plugin", () => {
       vi.useRealTimers();
       await owner.close();
     }
-  }, 15000);
+  });
 
   it("rebuilds a missing committed PI session from recorded history", async () => {
     const requests = await configure(() => ({ status: "answer", text: "From the model" }));
@@ -308,7 +308,7 @@ describe("PI 1.4.0 RPC plugin", () => {
     } finally {
       await owner.close();
     }
-  }, 15000);
+  });
 
   it("opens persisted native state, resumes the same ref and declarations, and signals missing state", async () => {
     const requests = await configure(() => ({ status: "answer", text: "Done" }));
@@ -326,7 +326,7 @@ describe("PI 1.4.0 RPC plugin", () => {
 
     await rm(join(directories.state, "pi.jsonl"));
     await expect(open({ engineRef: session.engineRef })).rejects.toBeInstanceOf(NativeSessionMissing);
-  }, 15000);
+  });
 
   it("keeps product sessions on platform tools after reopening", async () => {
     const requests = await configure(() => ({ status: "answer", text: "Done" }));
@@ -340,7 +340,7 @@ describe("PI 1.4.0 RPC plugin", () => {
 
     expect(requests.map(request => request.tools.map(tool => tool.function.name)))
       .toEqual([[declaration.name], [declaration.name]]);
-  }, 15000);
+  });
 
   it("awaits platform tool start and result, streams messages and usage, and consumes steer only at the next step", async () => {
     const requests = await configure((_request, index) => index === 0
@@ -430,7 +430,7 @@ describe("PI 1.4.0 RPC plugin", () => {
       result: { content: [text("platform result")], details: { data: { finished: true } } },
     }));
     await session.close();
-  }, 15000);
+  });
 
   it("gates native file effects on the same awaited tool hook", async () => {
     await configure((_request, index) => index === 0
@@ -454,7 +454,7 @@ describe("PI 1.4.0 RPC plugin", () => {
     expect((await completion).stopReason).toBe("stop");
     expect(await readFile(marker, "utf8")).toBe("native write");
     await session.close();
-  }, 15000);
+  });
 
   it("interrupts a platform call, leaves it unsettled, and resumes without replay", async () => {
     const requests = await configure((_request, index) => index === 0
@@ -489,7 +489,7 @@ describe("PI 1.4.0 RPC plugin", () => {
       role: "tool", tool_call_id: "call_abort", content: expect.stringContaining("outcome is unknown"),
     }));
     await resumed.close();
-  }, 15000);
+  });
 
   it("reports an invocation rejected without a result as unsettled and makes no further model request", async () => {
     const requests = await configure(() => ({
@@ -503,7 +503,7 @@ describe("PI 1.4.0 RPC plugin", () => {
     expect(target.events.some(event => event.type === "tool_execution_end")).toBe(false);
     expect(requests).toHaveLength(1);
     await session.close();
-  }, 15000);
+  });
 
   it("stops native bash during execution and reports its missing result", async () => {
     await configure(() => ({
@@ -531,7 +531,7 @@ describe("PI 1.4.0 RPC plugin", () => {
     const [exit] = await once(ps, "close");
     expect(exit === 1 || status.trim().startsWith("Z")).toBe(true);
     await session.close();
-  }, 15000);
+  });
 
   it("returns an explicit model failure without retrying it", async () => {
     const requests = await configure(() => ({ status: "error", text: "Gateway rejected this model request" }));
@@ -542,7 +542,7 @@ describe("PI 1.4.0 RPC plugin", () => {
     });
     expect(requests).toHaveLength(1);
     await session.close();
-  }, 15000);
+  });
 
   it("imports older context once before open returns and sends it with a resumed prompt", async () => {
     const requests = await configure(() => ({ status: "length", text: "Cut short" }));
@@ -553,7 +553,7 @@ describe("PI 1.4.0 RPC plugin", () => {
     expect(await turn(resumed, host(), input("new", "Continue the old turn"))).toMatchObject({ stopReason: "length" });
     expect(JSON.stringify(requests[0]!.messages)).toContain("Old context lifted from storage");
     await resumed.close();
-  }, 15000);
+  });
 
   it("discovers only the mounted skills and passes the explicit system prompt", async () => {
     const requests = await configure(() => ({ status: "answer", text: "Done" }));
@@ -572,7 +572,7 @@ describe("PI 1.4.0 RPC plugin", () => {
     expect(system).toContain("selected-probe");
     expect(system).not.toContain("unselected-probe");
     await session.close();
-  }, 15000);
+  });
 });
 
 it("maps native compaction and extension diagnostics with stable keys", async () => {

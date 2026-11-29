@@ -1,11 +1,10 @@
 import { panelFormDescriptionSchema } from "@ontomato/contracts/panel-projection";
 import {
-  DELETE_ORG_POSITION, DELETE_PERMISSION_POLICY, GENERATE_USER_API_KEY, ORG_UNIT, PERMISSION_POLICY,
+  DELETE_ORG_POSITION, GENERATE_USER_API_KEY, ORG_UNIT, PERMISSION_POLICY,
   REGENERATE_USER_API_KEY, REMOVE_ORG_MEMBERSHIP, REMOVE_USER, REVOKE_USER_API_KEY, ROLE, USER,
 } from "@ontomato/contracts/platform-object-types";
 import { z } from "zod";
 import { HttpError } from "../../utils/errors";
-import type { JavaPanelReadResult } from "../product-panels/java-panel-reads";
 import {
   defaultReadRegistration, defaultRegisteredJavaCall, readyPayload, renderReadPayload, type RegisteredDataReadContext,
   type RegisteredDataReadRegistration, type RegisteredJavaCall,
@@ -102,7 +101,7 @@ const memberQueryRegistration: RegisteredDataReadRegistration = {
 
 export const governanceDataReadRegistrations: RegisteredDataReadRegistration[] = [
   defaultReadRegistration(ROLE, "query"),
-  removalCarryingList(PERMISSION_POLICY, "query", DELETE_PERMISSION_POLICY),
+  defaultReadRegistration(PERMISSION_POLICY, "query"),
   removalCarryingList(ORG_UNIT, "members", REMOVE_ORG_MEMBERSHIP),
   removalCarryingList(ORG_UNIT, "positions", DELETE_ORG_POSITION),
   memberQueryRegistration,

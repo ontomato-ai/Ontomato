@@ -111,10 +111,7 @@ function ontologyAgentDisplayName(agent: OntologyAgentModel, locale?: string): s
   if (isBackgroundTaskKind(agent.kind)) {
     return tForLocale(locale, `panels.modelSettings.usage.tasks.${agent.kind}.label`);
   }
-  if (agent.kind === "retrieval") {
-    return tForLocale(locale, "panels.agentDefinition.retrievalName");
-  }
-  return agent.name;
+  return tForLocale(locale, `panels.agentDefinition.${agent.kind}Name`);
 }
 
 function decodeOptionalModelSelection(value: unknown): unknown {

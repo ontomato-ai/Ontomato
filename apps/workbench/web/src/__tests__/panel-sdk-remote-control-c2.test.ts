@@ -827,7 +827,7 @@ describe("C2-1: mounted custom panel operation entries (usePanelOperation) & sch
     } finally {
       mounted.app.unmount();
     }
-  }, 15_000);
+  });
 });
 
 describe("C2-2: owner unknown / refusal / failure outcomes never wrapped as executed", () => {

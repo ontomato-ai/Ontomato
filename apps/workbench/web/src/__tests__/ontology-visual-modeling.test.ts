@@ -45,7 +45,7 @@ import {
   type Sent,
 } from "./panel-frame";
 
-beforeAll(() => warmPanelComponents("RecordGraph"), 30_000);
+beforeAll(() => warmPanelComponents("RecordGraph"));
 
 const canvasState = {
   nodes: [] as readonly GraphCanvasNode[],
@@ -655,7 +655,7 @@ describe("ontology-visual-modeling builtin panel", () => {
         expect(element.querySelector("[data-member='classInlineForm']")).not.toBeNull();
         expect(element.querySelectorAll(".vm-attr-card")).toHaveLength(2);
         expect(element.querySelector(".vm-section-head")?.textContent).toMatch(/2/);
-      }, { timeout: 5000 });
+      });
 
       const cards = element.querySelectorAll<HTMLElement>(".vm-attr-card");
       expect(cards[0]!.textContent).toContain("订单编号");

@@ -102,7 +102,7 @@ async function open(shown: PanelFormValues = stored) {
   writePanelDocument(registered("ontology", use, panel), "/ontology/agents", { selectedAgent: { className: AGENT_DEFINITION, primaryKey: AGENT } } as never);
   inside(frame);
   const mounted = await mountPanel(panelWithSlots(["definition"], { definition: { "field-skills": "skills" } }));
-  await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('#app [data-field="/name"] input')?.value).toBeTruthy(), { timeout: 5000 });
+  await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('#app [data-field="/name"] input')?.value).toBeTruthy());
   const saves = () => formSaveCalls(sent);
   const submitted = (call: number) => saves()[call]!.input.submittedFields;
   return { ...mounted, form: mounted.context.instance.forms.handle("definition")!, saves, submitted };
@@ -194,7 +194,7 @@ it("keeps a field filled as the value shown, and saves it from the button", asyn
     values: { "/skills": [] },
   });
   expect(outcome).toMatchObject({ ok: true, member: "definition", filledFields: ["/skills"] });
-  await vi.waitFor(() => expect(saveButton().disabled).toBe(false), { timeout: 5000 });
+  await vi.waitFor(() => expect(saveButton().disabled).toBe(false));
   saveButton().click();
   await vi.waitFor(() => expect(saves()).toHaveLength(1));
   expect(submitted(0)).toEqual(["/skills"]);

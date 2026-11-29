@@ -12,9 +12,7 @@ const namedApp = { id: "agents", name: "Agents", icon: "bot", description: null,
 function setup(tasks: PlatformTask[] = [app, action]) {
   const directory = { applications: [namedApp], missingIds: [] };
   const api = {
-    list: vi.fn(async (includeCredentials?: boolean): Promise<PlatformTaskList> => ({
-      tasks, timeZone: action.timeZone, ...(includeCredentials && { credentialStatus: "renewal-required" as const }),
-    })),
+    list: vi.fn(async (): Promise<PlatformTaskList> => ({ tasks, timeZone: action.timeZone })),
     task: vi.fn(async (id: string) => tasks.find(task => task.id === id)!),
     form: vi.fn(async () => { throw new Error("Unexpected application form"); }),
     runs: vi.fn(async (_id: string, _cursor?: string | null) => ({ runs: [actionRun], nextCursor: "older" })),
@@ -45,11 +43,9 @@ it("uses the viewer's resolved application data for target searches and does not
   expect(await reads.list({ status: "PENDING_REVIEW" })).toEqual([]);
 });
 
-it("reads credentials and counts without loading target names", async () => {
+it("reads counts without loading target names", async () => {
   const issue = { ...action, enabled: true, pause: { code: "credential_invalid" as const, message: "Credential expired" }, nextRunAt: null };
   const { api, reads } = setup([issue, app]);
-  expect((await reads.status()).outputs).toMatchObject({ credentialStatus: "renewal-required", hasCredentialPaused: true });
-  expect(api.list).toHaveBeenCalledWith(true);
   expect((await reads.counts()).find(group => group.key === "action")?.count).toBe(1);
   expect((await reads.counts("attention")).find(group => group.key === "issues")?.count).toBe(1);
   expect(api.applicationsStatus).not.toHaveBeenCalled();

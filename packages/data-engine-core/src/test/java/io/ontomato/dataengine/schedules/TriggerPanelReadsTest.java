@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.ontomato.dataengine.applications.ApplicationCatalog;
 import io.ontomato.dataengine.bean.trigger.Trigger;
 import io.ontomato.dataengine.service.IdentityPrincipalDirectory;
 import io.ontomato.dataengine.service.IdentityPrincipalDirectory.PrincipalOption;
@@ -15,22 +16,26 @@ import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.RoleResolution;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
+import io.ontomato.dataengine.service.identity.UserCredentials;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 class TriggerPanelReadsTest {
   private final TaskStore store = mock(TaskStore.class);
   private final IdentityService identity = mock(IdentityService.class);
+  private final UserCredentials credentials = mock(UserCredentials.class);
   private final CapabilityDefinitions definitions = mock(CapabilityDefinitions.class);
   private final TriggerCapabilities capabilities = mock(TriggerCapabilities.class);
   private final TriggerPanelReads reads = new TriggerPanelReads(
-      new PlatformTasks(store, identity, null, null, null, capabilities, definitions, null));
+      new PlatformTasks(store, identity, null, credentials, null, capabilities, definitions, null));
   private final SubjectContext subject = new SubjectContext(
       new VerifiedIdentity("tenant", "system", CredentialLimit.UNRESTRICTED),
       new RoleResolution(Set.of(), Set.of(), List.of(), Set.of(), Map.of(), false),
@@ -53,6 +58,46 @@ class TriggerPanelReadsTest {
     assertEquals(1, result.get("total").asInt());
     verifyNoInteractions(identity);
     verify(definitions, never()).subject(any());
+  }
+
+  @Test
+  void statusUsesReadablePausesAndTheJavaActorsOwnCredentialsIndependently() {
+    var paused = trigger("paused");
+    var unpaused = trigger("unpaused");
+    when(paused.enabled()).thenReturn(true);
+    when(paused.pause()).thenReturn(new TaskStore.Failure("credential_invalid", "Expired"));
+    when(store.candidates("tenant", null, null, null)).thenReturn(List.of(paused, unpaused));
+    when(definitions.canRead(any(), any())).thenAnswer(call -> {
+      SubjectContext actor = call.getArgument(0);
+      ObjectAccess access = call.getArgument(1);
+      assertEquals("tenant", actor.identity().domainId());
+      assertSame(subject.roles(), actor.roles());
+      return "admin".equals(actor.identity().userId()) && "paused".equals(access.target().id());
+    });
+    when(store.executedBy("tenant", "admin")).thenReturn(List.of(unpaused));
+    when(credentials.hasValidKey("tenant", "admin")).thenReturn(true);
+    when(store.executedBy("tenant", "executor")).thenReturn(List.of(paused));
+    var db = mock(JdbcTemplate.class);
+    when(db.queryForObject(anyString(), eq(String.class), eq("schedules")))
+        .thenReturn("""
+            {"en":"Registered English name","zh-CN":"登记的中文名"}
+            """);
+    var applications = new ApplicationCatalog(db, null, null, "{}", null, null, null);
+    var handler = reads.triggerPanelStatus(applications).handler();
+
+    var previousLocale = LocaleContextHolder.getLocaleContext();
+    try {
+      LocaleContextHolder.setLocale(Locale.ENGLISH);
+      assertEquals(object("primaryKey", "schedules-status", "label", "Registered English name", "fields", object(),
+          "outputs", object("hasCredentialPaused", true, "credentialStatus", "valid")), handler.read(subject, Map.of()));
+      LocaleContextHolder.setLocale(Locale.SIMPLIFIED_CHINESE);
+      assertEquals(object("primaryKey", "schedules-status", "label", "登记的中文名", "fields", object(),
+          "outputs", object("hasCredentialPaused", false, "credentialStatus", "renewal-required")),
+          handler.read(subject.withJavaUserId("executor"), Map.of()));
+    } finally {
+      LocaleContextHolder.setLocaleContext(previousLocale);
+    }
+    verifyNoInteractions(identity);
   }
 
   @Test

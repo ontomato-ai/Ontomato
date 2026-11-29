@@ -220,7 +220,7 @@ it("edits the owner's JSON through one form, with the skill picker and the data 
     expect(node("Customer")).toBeTruthy();
     // The picker resolves the held skills by its own read, independent of the form's.
     expect(fieldItem("/skills")?.textContent).toContain("SQL");
-  }, { timeout: 5000 });
+  });
   // The owner's own rules: false stays false, a read-only field says why, a hidden one is not drawn. A reference no
   // member of this panel draws is named and says it cannot be edited here; the avatar is chosen in the form.
   expect(fieldItem("/enabled")?.querySelector(".el-switch")?.classList.contains("is-checked")).toBe(false);
@@ -266,7 +266,7 @@ it("edits the owner's JSON through one form, with the skill picker and the data 
 
 it("creates with the owner's defaults, and moves the panel onto the agent the owner created", async () => {
   const { context, sent } = await open("/ontology/agents", {});
-  await vi.waitFor(() => expect(fieldItem("/name")?.querySelector("input")).toBeTruthy(), { timeout: 5000 });
+  await vi.waitFor(() => expect(fieldItem("/name")?.querySelector("input")).toBeTruthy());
   const form = sentPanelReadItems(sent).flatMap(request => frameForm(request, "definition", projections["agent-definition-form"]!) ?? [])[0];
   expect(form).toMatchObject({ dataName: "createForm", inputs: {}, target: { kind: "draft" }, changedField: null });
   expect(fieldItem("/enabled")?.querySelector(".el-switch")?.classList.contains("is-checked")).toBe(true);
@@ -288,7 +288,7 @@ const button = (label: string) =>
 
 it("rejects read-only fields on live fillForm and leaves the form clean", async () => {
   const { context, failed, sent } = await open("/ontology/agents", { selectedAgent: { className: AGENT_DEFINITION, primaryKey: AGENT } });
-  await vi.waitFor(() => expect(fieldItem("/name")?.querySelector("input")?.value).toBe("Analyst"), { timeout: 5000 });
+  await vi.waitFor(() => expect(fieldItem("/name")?.querySelector("input")?.value).toBe("Analyst"));
   const outcome = await context.instance.fillForm({
     member: "definition",
     values: { "/executionUserId": "user-2" },
@@ -310,7 +310,7 @@ it("rejects read-only fields on live fillForm and leaves the form clean", async 
 
 it("fills editable fields live in the form and its field projections, marked and unsaved, and enforces overwriteUnsaved", async () => {
   const { context, sent } = await open("/ontology/agents", { selectedAgent: { className: AGENT_DEFINITION, primaryKey: AGENT } });
-  await vi.waitFor(() => expect(fieldItem("/name")?.querySelector("input")?.value).toBe("Analyst"), { timeout: 5000 });
+  await vi.waitFor(() => expect(fieldItem("/name")?.querySelector("input")?.value).toBe("Analyst"));
 
   const filled = await context.instance.fillForm({
     member: "definition",
@@ -372,7 +372,7 @@ it("shows a localized reason for a stored skill no longer in the catalogue", asy
   await vi.waitFor(() => {
     expect(document.querySelector('.el-select-dropdown__item[title="This skill is not available to you."]')?.textContent)
       .toContain("Unavailable skill");
-  }, { timeout: 1500 });
+  });
   expect(context.instance.dirty()).toBe(false);
 });
 
@@ -392,7 +392,7 @@ it("clears a single reference to the owner's null and a multiple one to an empty
   await vi.waitFor(() => {
     expect(fieldItem("/modelSelection/modelId")?.textContent).toContain("gpt-4o");
     expect(fieldItem("/skills")?.textContent).toContain("SQL");
-  }, { timeout: 5000 });
+  });
 
   // The one explicit model cleared: the agent follows the domain's default again, which the owner writes as null.
   await clearPicker("/modelSelection/modelId");

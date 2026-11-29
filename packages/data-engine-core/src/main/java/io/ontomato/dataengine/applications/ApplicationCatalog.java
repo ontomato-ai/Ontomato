@@ -521,6 +521,14 @@ public class ApplicationCatalog {
         return name != null ? name : app.getString("id");
     }
 
+    public String builtinName(String id, Locale locale) {
+        var names = db.queryForObject("""
+            SELECT names::text FROM sys_application
+            WHERE id=? AND domain_id IS NULL AND kind IN ('native','link')
+            """, String.class, id);
+        return localizedText(JSON.parseObject(names), locale);
+    }
+
     static boolean validLocalizedNames(Map<String, String> names) {
         return names != null && !names.isEmpty()
             && names.values().stream().allMatch(value -> value != null && !value.isBlank());

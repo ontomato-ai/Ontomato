@@ -476,7 +476,7 @@ describe("built-in model panels", () => {
       const apiKeyInput = document.querySelector<HTMLInputElement>('[data-field="/apiKey"] input');
       expect(apiKeyInput?.type).toBe("password");
       expect(apiKeyInput?.value).toBe("");
-    }, { timeout: 3000 });
+    });
 
     const testBtn = await vi.waitFor(() => {
       const btn = document.querySelector<HTMLButtonElement>('[data-operation="testModel"]');
@@ -510,7 +510,7 @@ describe("built-in model panels", () => {
       const buttons = [...actions!.querySelectorAll<HTMLButtonElement>("button")];
       expect(buttons.map((button) => button.textContent?.trim())).toEqual(["Cancel", "Add model"]);
       return buttons[0]!;
-    }, { timeout: 3000 });
+    });
     cancelBtn.click();
 
     await vi.waitFor(() => {
@@ -526,7 +526,7 @@ describe("built-in model panels", () => {
         .find((item) => item.textContent?.trim() === "Parameters");
       expect(tab).toBeDefined();
       return tab!;
-    }, { timeout: 3000 });
+    });
     parameterTab.click();
     await vi.waitFor(() => {
       expect(document.querySelector('[data-field="/model"] input')).not.toBeNull();
@@ -704,7 +704,7 @@ describe("built-in model panels", () => {
       const form = document.querySelector(".mu-form-wrap");
       expect(form?.querySelector('[data-field="/defaultModel"]'), form?.textContent?.trim()).toBeTruthy();
       expect(form?.querySelector('[data-field="/defaultReasoningLevel"]')).toBeTruthy();
-    }, { timeout: 3000 });
+    });
     const rebuildBtn = [...document.querySelectorAll<HTMLButtonElement>("button")]
       .find((button) => button.textContent?.trim() === "Rebuild vectors");
     expect(rebuildBtn).toBeDefined();

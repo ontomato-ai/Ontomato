@@ -3910,18 +3910,18 @@ it("presents removals for the four governance lists from the same owner batch", 
         declaration: { result: query ? "panelRecordQuery" : "panelRecordList", ...(!query && { rowType }) },
         selection: { typeId, method, ...primaryKey }, params, inputs: {},
       });
-      const migratedRole = typeId === ROLE && method === "query";
+      const ownerConcluded = (typeId === ROLE || typeId === PERMISSION_POLICY) && method === "query";
       results.push({
-        status: "ready", payload: migratedRole || !bound ? value : { value, rowRefusals: { blocked: "Owner reason", allowed: null } },
-        ...(migratedRole && bound && { rowOperations: { [ROLE]: {
+        status: "ready", payload: ownerConcluded || !bound ? value : { value, rowRefusals: { blocked: "Owner reason", allowed: null } },
+        ...(ownerConcluded && bound && { rowOperations: { [typeId]: {
           blocked: { [id]: { available: false, unavailable: { reason: "Owner reason" } } },
           allowed: { [id]: { available: true } },
         } } }),
       });
       calls.push({
         type: typeId, name: method,
-        parameters: { ...params, ...primaryKey, ...(!migratedRole && bound && { inspectRowRemoval: true }) },
-        ...(migratedRole && bound && { rowOperations: [id] }),
+        parameters: { ...params, ...primaryKey, ...(!ownerConcluded && bound && { inspectRowRemoval: true }) },
+        ...(ownerConcluded && bound && { rowOperations: [id] }),
       });
       expected.push({ status: "ready", value, ...(bound && { rowOperations: {
         [`${rowType}:blocked`]: { [button]: { available: false, unavailable: { reason: "Owner reason" } } },
