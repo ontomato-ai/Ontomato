@@ -81,10 +81,11 @@ class ServiceLogContractTest {
     stored.put("id", event.get("id")); stored.put("time", event.get("time")); stored.put("level", "FATAL"); stored.put("module", "http");
     stored.put("line", line); stored.put("instanceId", "node-a"); stored.put("correlationId", "corr"); stored.put("domainId", "domain");
     stored.put("userId", "user"); stored.put("runId", "run"); stored.put("sessionId", "session");
-    org.mockito.Mockito.when(store.readResumeBatch("r1:8:0", 200, java.util.Map.of("minLevel", "WARN")))
-      .thenReturn(new ServiceLogStore.ResumeBatch(java.util.List.of(new ServiceLogStore.ResumeRow(stored)), null, "r1:10:0", "r1:9:0", false));
+    var rows = new ServiceLogStore.ResumeBatch(java.util.List.of(new ServiceLogStore.ResumeRow(stored)), null, "r1:10:0", "r1:9:0", false);
+    org.mockito.Mockito.when(store.readResumeBatch("r1:8:0", 200, java.util.Map.of("minLevel", "ERROR"))).thenReturn(rows);
+    org.mockito.Mockito.when(store.readResumeBatch("r1:8:0", 200, java.util.Map.of("minLevel", "WARN"))).thenReturn(rows);
 
-    var batch = read.appendHandler().append(subject, java.util.Map.of("source", "backend", "level", "warn", "keyword", "FAILURE"), "r1:8:0");
+    var batch = read.appendHandler().append(subject, java.util.Map.of("source", "backend", "level", "error", "keyword", "FAILURE"), "r1:8:0");
     assertEquals("r1:10:0", batch.next()); assertEquals("r1:9:0", batch.position()); assertEquals(2000L, batch.readAfterMs());
     assertNull(batch.gap());
     assertEquals(fields(
@@ -92,6 +93,12 @@ class ServiceLogContractTest {
       "correlationId", "corr", "runId", "run", "domainId", "domain", "sessionId", "session",
       "context", "http", "backendNodeId", "node-a", "logId", event.get("id"),
       "message", "backend failure line", "error", "first line\nsecond line", "durationMs", 17L), batch.items().getFirst());
+
+    var filtered = read.appendHandler().append(subject, java.util.Map.of("source", "backend", "level", "warn", "keyword", "FAILURE"), "r1:8:0");
+    assertEquals(java.util.List.of(), filtered.items());
+    assertEquals("r1:10:0", filtered.next());
+    assertNull(filtered.position());
+    assertEquals(2000L, filtered.readAfterMs());
   }
 
   @Test void javaBackendAppendKeepsScanProgressWhenFiltersRemoveEveryRow() {

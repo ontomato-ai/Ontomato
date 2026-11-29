@@ -100,22 +100,28 @@ public class ObserveLogController {
       if (event == null) throw new IllegalStateException("Stored service log line violates the shared contract");
       String message = (String) event.get("message");
       if (keyword != null && !message.toLowerCase(Locale.ROOT).contains(keyword)) continue;
-      items.add(backendRecord(record, event, message));
+      String itemLevel = uiLevel((String) record.get("level"));
+      if (parameters.get("level") instanceof String level && !level.equals(itemLevel)) continue;
+      items.add(backendRecord(record, event, message, itemLevel));
     }
     return new WorkbenchPanelRead.AppendBatch(List.copyOf(items), batch.nextPosition(),
       items.isEmpty() ? null : batch.consumablePosition(), null, readAfterMs);
   }
 
-  private static Map<String, Object> backendRecord(Map<String, Object> record, Map<String, Object> event, String message) {
-    Map<String, Object> item = new LinkedHashMap<>();
-    item.put("source", "backend");
-    item.put("time", record.get("time"));
-    item.put("level", switch ((String) record.get("level")) {
+  private static String uiLevel(String storedLevel) {
+    return switch (storedLevel) {
       case "TRACE", "DEBUG" -> "debug";
       case "INFO" -> "info";
       case "WARN" -> "warn";
       default -> "error";
-    });
+    };
+  }
+
+  private static Map<String, Object> backendRecord(Map<String, Object> record, Map<String, Object> event, String message, String itemLevel) {
+    Map<String, Object> item = new LinkedHashMap<>();
+    item.put("source", "backend");
+    item.put("time", record.get("time"));
+    item.put("level", itemLevel);
     for (String field : List.of("correlationId", "runId", "domainId", "sessionId"))
       if (record.get(field) != null) item.put(field, record.get(field));
     item.put("context", record.get("module"));
