@@ -2334,5 +2334,81 @@
   {
     "key": "panels.workflow.automaticReserved",
     "value": "Automatic invocation is reserved for future use."
+  },
+  {
+    "key": "platformSchedules.runFields.status",
+    "value": "Status"
+  },
+  {
+    "key": "platformSchedules.runFields.trigger",
+    "value": "Trigger"
+  },
+  {
+    "key": "platformSchedules.runFields.startedAt",
+    "value": "Started"
+  },
+  {
+    "key": "platformSchedules.runFields.scheduledAt",
+    "value": "Planned for"
+  },
+  {
+    "key": "platformSchedules.runFields.duration",
+    "value": "Duration"
+  },
+  {
+    "key": "platformSchedules.runFields.error",
+    "value": "Error"
+  },
+  {
+    "key": "platformSchedules.runFields.resultSummary",
+    "value": "Summary"
+  },
+  {
+    "key": "platformSchedules.runFields.snapshotSummary",
+    "value": "Settings when it ran"
+  },
+  {
+    "key": "platformSchedules.runFields.result",
+    "value": "Result"
+  },
+  {
+    "key": "platformSchedules.runFields.executionDetails",
+    "value": "Execution details"
+  },
+  {
+    "key": "platformSchedules.runFields.resultPath",
+    "value": "Result link"
+  },
+  {
+    "key": "platformSchedules.runFields.timeZone",
+    "value": "Time zone"
+  },
+  {
+    "key": "platformSchedules.runFields.executorId",
+    "value": "Executor"
+  },
+  {
+    "key": "platformSchedules.runFields.unknownExecutor",
+    "value": "Unknown executor"
+  },
+  {
+    "key": "platformSchedules.runFields.version",
+    "value": "Version"
+  },
+  {
+    "key": "platformSchedules.runFields.workflowRunId",
+    "value": "Workflow run ID"
+  },
+  {
+    "key": "platformSchedules.trigger.manual",
+    "value": "Manual"
+  },
+  {
+    "key": "platformSchedules.trigger.schedule",
+    "value": "Scheduled"
+  },
+  {
+    "key": "platformSchedules.trigger.unknown",
+    "value": "Unknown trigger"
   }
 ]

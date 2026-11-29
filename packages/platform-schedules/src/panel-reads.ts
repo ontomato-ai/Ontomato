@@ -7,15 +7,13 @@ import type {
   PanelFormField,
   PanelFormValues,
   PanelRecord,
-  PanelRecordQuery,
 } from "@ontomato/contracts/panel-projection";
 import {
   PLATFORM_SCHEDULE_TITLE_MAX, platformTaskInputSchema,
-  type PlatformScheduleApplication, type PlatformTask, type PlatformTaskRun, type PlatformTaskRunPage, type PlatformTriggerTargets,
+  type PlatformScheduleApplication, type PlatformTask, type PlatformTaskRun, type PlatformTriggerTargets,
 } from "@ontomato/contracts/platform-schedules";
 import type { SchedulesApi } from "./api";
 import { applicationDraftErrors, applicationFormErrors, scheduledTaskCreateDescription, scheduledTaskSaveDescription, taskInput, taskInputField } from "./panel-operations";
-import { taskRunStatusKey } from "./run-status";
 import { scheduledTaskFieldLabels, scheduledTaskFrequencyText } from "./panel-text";
 import { mergeTaskSettings, parseScheduledTaskPanelDraft, scheduledTaskPanelSettings, type ScheduledTaskPanelSettings } from "./panel-task-values";
 
@@ -75,24 +73,6 @@ function previewMarkdownText(value: string): string {
     .replace(/^\s{0,3}(?:#{1,6}\s+|>\s*|[-*+]\s+)/gm, "")
     .replace(/(\*\*|__|`+)(.*?)\1/g, "$2")
     .replace(/\s+/g, " ").trim();
-}
-
-function cleanMarkdownParagraphs(value: string): string {
-  return value
-    .replace(/```[\s\S]*?```/g, (block) => block.replace(/^```[^\n]*\n?|\n?```$/g, ""))
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/(\*\*|__|`+)(.*?)\1/g, "$2")
-    .split(/\n{2,}/)
-    .map((paragraph) =>
-      paragraph
-        .split(/\n/)
-        .map((line) => line.replace(/^\s{0,3}(?:#{1,6}\s+|>\s*|[-*+]\s+)/, "").trim())
-        .filter(Boolean)
-        .join("\n"),
-    )
-    .filter(Boolean)
-    .join("\n\n");
 }
 
 function taskRecord(
@@ -223,67 +203,6 @@ function taskRecord(
   };
 }
 
-function runRecord(run: PlatformTaskRun, translate: Translate): PanelRecord {
-  const statusLabel = translate(taskRunStatusKey(run));
-  const workflowRunId = run.executionDetails?.workflowRunId;
-  const triggerLabel = translate(`platformSchedules.trigger.${run.trigger}`);
-  const errorText = run.error ? formatRunError(run.error, translate) : undefined;
-  const summaryPreview = run.resultSummary ? previewMarkdownText(run.resultSummary) : undefined;
-  const snapshotSummary = run.snapshot.summary.length > 0
-    ? run.snapshot.summary.map(item => `${item.label}: ${item.value}`).join("; ")
-    : undefined;
-  return {
-    primaryKey: run.id,
-    label: `${triggerLabel} · ${statusLabel}`,
-    ...(errorText || summaryPreview ? { subtitle: errorText ?? summaryPreview } : {}),
-    fieldLabels: {
-      status: translate("platformSchedules.runFields.status"),
-      trigger: translate("platformSchedules.runFields.trigger"),
-      startedAt: translate("platformSchedules.runFields.startedAt"),
-      scheduledAt: translate("platformSchedules.runFields.scheduledAt"),
-      duration: translate("platformSchedules.runFields.duration"),
-      error: translate("platformSchedules.runFields.error"),
-      resultSummary: translate("platformSchedules.runFields.resultSummary"),
-      snapshotSummary: translate("platformSchedules.runFields.snapshotSummary"),
-      result: translate("platformSchedules.runFields.result"),
-      executionDetails: translate("platformSchedules.runFields.executionDetails"),
-      resultPath: translate("platformSchedules.runFields.resultPath"),
-      executorId: translate("platformSchedules.runFields.executorId"),
-      version: translate("platformSchedules.runFields.version"),
-      workflowRunId: translate("platformSchedules.runFields.workflowRunId"),
-      timeZone: translate("platformSchedules.runFields.timeZone"),
-    },
-    fields: {
-      status: statusLabel,
-      executorId: run.snapshot.executorId ?? translate("platformSchedules.runFields.unknownExecutor"),
-      version: run.snapshot.version,
-      ...(typeof workflowRunId === "string" && { workflowRunId }),
-      timeZone: run.snapshot.timeZone,
-      ...(run.finishedAt && { finishedAt: run.finishedAt }),
-      trigger: triggerLabel,
-      startedAt: run.startedAt,
-      ...(run.scheduledAt && run.trigger === "schedule" ? { scheduledAt: run.scheduledAt } : {}),
-      ...(run.spendTime !== null ? { duration: formatDuration(run.spendTime, translate) } : {}),
-      ...(errorText ? { error: errorText } : {}),
-      ...(run.resultSummary ? { resultSummary: run.resultSummary } : {}),
-      ...(snapshotSummary ? { snapshotSummary } : {}),
-      ...(run.result !== null ? { result: run.result } : {}),
-      ...(run.executionDetails !== null ? { executionDetails: { kind: "json" as const, value: run.executionDetails } } : {}),
-      ...(run.resultLink?.path ? { resultPath: run.resultLink.path } : {}),
-      hasResultLink: run.resultLink !== null,
-    },
-    tones: {
-      status: runStatusTone(run.status),
-      ...(errorText && { error: run.status === "skipped" ? "warning" : "danger" }),
-    },
-    outputs: {
-      status: run.status,
-      resultPath: run.resultLink?.path ?? "",
-      isRunning: run.status === "running",
-    },
-  };
-}
-
 function typedField(field: FormField): PanelFormField {
   const { key, label, required, defaultValue, help } = field;
   const common = { path: taskFieldPath(key), label, required, help, readOnly: false, section: "application",
@@ -354,31 +273,6 @@ export function createTriggerReadPresenter(locale: string, translate: Translate)
       const icons = new Map(directory?.applications.map(app => [app.id, app.icon]));
       return facts.map(row => taskRecord(row, locale, translate,
         row.task.targetKind === "application" ? icons.get(row.task.appId) : undefined));
-    },
-    runRecords(page: PlatformTaskRunPage): PanelRecordQuery {
-      return {
-        rows: page.runs.map(run => runRecord(run, translate)),
-        ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
-      };
-    },
-    runRecord(primaryKey: string, latest?: PlatformTaskRun, task?: PlatformTask): PanelRecord {
-      const focused = (run: PlatformTaskRun): PanelRecord => {
-        const { label: _label, subtitle: _subtitle, ...record } = runRecord(run, translate);
-        const output = run.result ?? run.resultSummary;
-        // The small panel draws status and trigger in its header.
-        return { ...record, label: "", fields: { ...record.fields, ...(output !== null && { result: cleanMarkdownParagraphs(output) }) } };
-      };
-      const pause: Record<string, string> = task?.pause ? { pauseMessage: task.pause.message } : {};
-      if (latest) {
-        const record = focused(latest);
-        return { ...record, fields: { ...record.fields, ...pause } };
-      }
-      return {
-        primaryKey,
-        label: "",
-        fields: { ...pause, timeZone: task!.timeZone },
-        outputs: { status: "", resultPath: "", isRunning: false },
-      };
     },
   };
 }
@@ -467,21 +361,5 @@ export async function presentTriggerForm(
     ...(task && { revision: task.revision }),
     save: task ? scheduledTaskSaveDescription(task.id, frequencyValueSchema)
       : scheduledTaskCreateDescription(settings.enabled!, frequencyValueSchema),
-  };
-}
-
-export function createScheduledTaskReads(api: Pick<SchedulesApi, "task" | "runs" | "run">, locale: string, translate: Translate) {
-  const presenter = createTriggerReadPresenter(locale, translate);
-  return {
-    runs: api.runs,
-    run: api.run,
-    async runRecords(primaryKey: string, cursor?: string) {
-      return presenter.runRecords(await api.runs(primaryKey, cursor));
-    },
-    async runRecord(primaryKey: string, requestedRunId?: string) {
-      if (requestedRunId) return presenter.runRecord(primaryKey, await api.run(primaryKey, requestedRunId));
-      const [task, { runs: [latest] }] = await Promise.all([api.task(primaryKey), api.runs(primaryKey)]);
-      return presenter.runRecord(primaryKey, latest, task);
-    },
   };
 }

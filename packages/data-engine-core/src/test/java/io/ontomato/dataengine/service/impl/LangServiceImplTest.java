@@ -50,6 +50,19 @@ class LangServiceImplTest {
     }
 
     @Test
+    void sharedTriggerRunTextUsesOnlyTheLanguagePacksInstalledForAnEdition() throws Exception {
+        Files.createDirectories(temp.resolve("lang"));
+        Files.copy(LANG.resolve("en.json"), temp.resolve("lang/en.json"));
+        var shared = Files.createDirectories(temp.resolve("schedule-run-lang"));
+        for (var locale : List.of("en.json", "zh-CN.json"))
+            Files.copy(LANG.resolveSibling("schedule-run-lang").resolve(locale), shared.resolve(locale));
+        var lang = langService(temp);
+        assertEquals("Workflow started", lang.apply("en", "platformSchedules.runStatus.workflowStarted"));
+        assertEquals("Workflow started", lang.apply("zh-CN", "platformSchedules.runStatus.workflowStarted"));
+        assertEquals("Workflow run ID", lang.apply("en", "platformSchedules.runFields.workflowRunId"));
+    }
+
+    @Test
     void aPackWithoutTheKeyFallsBackToEnglish() throws Exception {
         Files.createDirectories(temp.resolve("lang"));
         Files.copy(LANG.resolve("en.json"), temp.resolve("lang/en.json"));

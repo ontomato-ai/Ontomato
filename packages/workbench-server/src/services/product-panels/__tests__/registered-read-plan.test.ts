@@ -202,6 +202,43 @@ it("forwards independent owner value directives through the Java batch and the p
   expect(post).toHaveBeenCalledTimes(1);
 });
 
+it("uses same-name Trigger run reads and preserves a focused result link and refusal", async () => {
+  const runId = "11111111-1111-4111-8111-111111111111";
+  const resultLink = { appId: "agents", path: "/agents/chat?sessionId=old", object: { className: AGENT_SESSION, primaryKey: "old" } };
+  const detail = { primaryKey: runId, label: "", fields: {
+    resultPath: resultLink.path, resultLink: { kind: "json", value: resultLink },
+    resultObject: { kind: "reference", ...resultLink.object, label: "View result" },
+  }, outputs: { status: "completed", resultPath: resultLink.path, isRunning: false } };
+  const history = { rows: [{ primaryKey: runId, label: "Manual · Running", fields: {} }], nextCursor: "older" };
+  const reads = [
+    { method: "runRecords", result: "panelRecordQuery", params: { cursor: "first" }, primaryKey: "schedule" },
+    { method: "runRecord", result: "panelRecord", params: { runId }, primaryKey: "schedule" },
+    { method: "runRecord", result: "panelRecord", params: {}, primaryKey: "other" },
+  ];
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
+  for (const { method, result, params, primaryKey } of reads) {
+    mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
+    mocks.prepare.mockResolvedValueOnce({
+      declaration: { result }, params, inputs: {},
+      selection: { kind: "platform", typeId: TRIGGER, method, primaryKey },
+    });
+  }
+  mocks.read.mockResolvedValueOnce({ viewer, results: [
+    { status: "ready", payload: history, rereadAfterMs: 5000 },
+    { status: "ready", payload: detail },
+    { status: "error", code: "TASK_NOT_FOUND", error: "Trigger or run not found" },
+  ] });
+  const prepared = await prepareRegisteredDataReads(credentials, reads.map(() => request));
+  expect(await runPreparedDataReads(credentials, prepared)).toEqual([
+    { status: "ready", value: history, rereadAfterMs: 5000 },
+    { status: "ready", value: detail },
+    { status: "error", code: "TASK_NOT_FOUND", message: "Trigger or run not found" },
+  ]);
+  expect(mocks.read.mock.calls[0]![1].map((item: JavaPanelRead) => item.call)).toEqual(
+    reads.map(({ method, params, primaryKey }) => ({ type: TRIGGER, name: method, parameters: { ...params, primaryKey } })),
+  );
+});
+
 it("delivers a newly contributed result using only its owner's read declaration", async () => {
   const { assembleReadOwners } = await import("@ontomato/contracts/platform-object-types");
   const { projectionDataReadOutcome } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
