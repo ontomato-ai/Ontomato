@@ -584,6 +584,12 @@ it("reads the registered owner descriptor for an admitted human panel use", asyn
   expect(intents.size).toBe(0);
 });
 
+it("rejects an owner declaring a staged file on a batch operation", () => {
+  const { handler } = serverOperations.registeredPanelOperation("agentSessions.stageFile")!;
+  const invalidBatch = { ...handler, batch: true } as serverOperations.PanelServerOperation;
+  expect(() => serverOperations.operationDeclaration(invalidBatch)).toThrow(/cannot declare an upload for a batch/);
+});
+
 it("adds owner availability only to a live descriptor for the selected record", async () => {
   const registration = serverOperations.registeredPanelOperation("triggers.runNow");
   if (registration?.handler.effect !== "write") throw new Error("Expected the runtime task write handler");

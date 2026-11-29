@@ -1,12 +1,13 @@
 import { z } from "zod";
 
-export const panelDownloadMimeSchema = z.enum(["image/png", "text/csv", "application/zip"]);
+export const panelDownloadMimeSchema = z.enum(["image/png", "text/csv", "application/zip", "application/pdf"]);
 export type PanelDownloadMime = z.infer<typeof panelDownloadMimeSchema>;
 
 const extensions: Record<PanelDownloadMime, string> = {
   "image/png": ".png",
   "text/csv": ".csv",
   "application/zip": ".zip",
+  "application/pdf": ".pdf",
 };
 
 export const panelDownloadBasenameSchema = z.string().min(1).max(255).refine(

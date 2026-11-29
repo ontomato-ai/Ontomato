@@ -56,7 +56,7 @@ import { connectMcp } from "./tools";
 import { RuntimeMcpServices } from "./mcp";
 import { RuntimeModelSettings } from "./model-settings";
 import { modelKeySealKey } from "@ontomato/contracts/model-key-seal";
-import { stageReportCover } from "./report-cover";
+import { stageSessionFile } from "./session-file";
 
 type Subscriber = (frame: RuntimeStreamFrame) => void;
 type SessionRunSubscriber = (frame: RuntimeSessionRunFrame) => void;
@@ -358,11 +358,11 @@ export class AgentRuntime {
       return { run: accepted.run, replayed: false };
     });
   }
-  async uploadReportCover(scope: Scope, sessionId: string, image: string) {
+  async stageFile(scope: Scope, sessionId: string, bytes: Buffer) {
     return this.locked(scope, sessionId, async () => {
       await this.store.session(scope, sessionId);
       const workspace = path.join(sessionSandboxDirectory(this.options.root, scope, sessionId), "workspace");
-      return stageReportCover(workspace, image);
+      return stageSessionFile(workspace, bytes);
     });
   }
   /** Map a child delivery into the parent session workspace as read-only hard links and register resolvable references. */

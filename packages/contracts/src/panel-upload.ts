@@ -20,7 +20,8 @@ export const panelUploadAcceptSchema = z.object({
 /** The owner's declaration that the operation input `input` is a file, which kinds it takes and how large it may be. */
 export const panelUploadDeclarationSchema = z.object({
   input: runtimeKeySchema,
-  accept: z.array(panelUploadAcceptSchema).nonempty(),
+  /** An empty list accepts any file as application/octet-stream. */
+  accept: z.array(panelUploadAcceptSchema),
   maxBytes: z.number().int().positive().max(PANEL_UPLOAD_MAX_BYTES),
 }).strict();
 export type PanelUploadDeclaration = z.infer<typeof panelUploadDeclarationSchema>;
@@ -48,6 +49,7 @@ export type PanelUploadReceipt = z.infer<typeof panelUploadReceiptSchema>;
 
 /** Whether `name` ends in one of the declared extensions; the first match names the recorded MIME type. */
 export function panelUploadAccepted(declaration: { accept: readonly z.infer<typeof panelUploadAcceptSchema>[] }, name: string) {
+  if (declaration.accept.length === 0) return { mime: "application/octet-stream" };
   const lower = name.toLowerCase();
   return declaration.accept.find(kind => lower.endsWith(kind.extension));
 }

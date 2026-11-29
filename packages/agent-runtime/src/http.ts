@@ -34,7 +34,12 @@ import { AgentRuntime } from "./runtime";
 import { RuntimeError } from "./errors";
 import { runtimeEmbeddingsRequestSchema } from "@ontomato/contracts/runtime-embeddings";
 import { litellmEntry } from "./model";
-import { reportCoverUploadSchema } from "@ontomato/contracts/report-cover";
+import { PANEL_UPLOAD_MAX_BYTES } from "@ontomato/contracts/panel-upload";
+
+const maxSessionFileBase64Length = Math.ceil(PANEL_UPLOAD_MAX_BYTES / 3) * 4;
+const sessionFileUploadSchema = z.object({
+  bytes: z.string().min(4).max(maxSessionFileBase64Length).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+}).strict();
 
 function readEventSubscription(query: Request["query"]) {
   const { afterSeq } = query;
@@ -62,7 +67,6 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
       next();
     });
   });
-  app.use(express.json({ limit: "32mb" }));
   const identity = (req: Request) => {
     if (
       typeof req.headers.authorization !== "string" ||
@@ -111,6 +115,14 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     (req: Request, res: Response, next: NextFunction) => {
       void fn(req, res).catch(next);
     };
+  app.post("/v1/sessions/:sessionId/files", express.json({ limit: maxSessionFileBase64Length + 12 }), route(async (req, res) => {
+    const ctx = scope(req), sessionId = runtimeIdSchema.parse(req.params.sessionId);
+    const bytes = Buffer.from(sessionFileUploadSchema.parse(req.body).bytes, "base64");
+    if (bytes.length === 0 || bytes.length > PANEL_UPLOAD_MAX_BYTES)
+      throw new RuntimeError(400, "INVALID_SESSION_FILE", "The session file size is invalid");
+    res.status(201).json(await runtime.stageFile(ctx.scope, sessionId, bytes));
+  }));
+  app.use(express.json({ limit: "32mb" }));
   app.use("/v1/workspaces", workspaceRouter(runtime, req => scope(req).scope));
   app.get("/v1/logs", route(async (req, res) => {
     identity(req);
@@ -498,11 +510,6 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     res.write('event: ready\ndata: {"type":"ready"}\n\n'); send();
     const timer = setInterval(() => res.write(": heartbeat\n\n"), 15000); timer.unref();
     res.on("close", () => { closed = true; clearInterval(timer); detach(); });
-  }));
-  app.post("/v1/sessions/:sessionId/report-covers", route(async (req, res) => {
-    const ctx = scope(req);
-    const { image } = reportCoverUploadSchema.parse(req.body);
-    res.status(201).json(await runtime.uploadReportCover(ctx.scope, runtimeIdSchema.parse(req.params.sessionId), image));
   }));
   app.get("/v1/sessions/:sessionId/history", route(async (req, res) => {
     res.json(await runtime.history(scope(req).scope, runtimeIdSchema.parse(req.params.sessionId), sessionHistoryQuerySchema.parse(req.query)));

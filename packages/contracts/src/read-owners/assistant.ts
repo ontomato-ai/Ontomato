@@ -4,7 +4,7 @@ import { agentObjectAccessSchema } from "../object-policy-access";
 import { sdkGenericPanelReadResultShapes as sdkResults } from "../panel-operations";
 import {
   AGENT_DEFINITION, AGENT_SESSION, ANSWER_AGENT_SESSION, CANCEL_AGENT_SESSION, CREATE_AGENT_SESSION, DELETE_AGENT, DELETE_AGENT_SESSION,
-  RENAME_AGENT_SESSION, SEND_AGENT_SESSION,
+  CREATE_REPORT_DASHBOARD, DOWNLOAD_REPORT_PDF, RENAME_AGENT_SESSION, SEND_AGENT_SESSION, STAGE_SESSION_FILE,
 } from "../platform-object-identifiers";
 import {
   catalogueRecord, countRead, definitionFormParams, describeType, type OwnerObjectDeclaration,
@@ -138,6 +138,9 @@ export const agentSessionTypes: Readonly<Record<string, OwnerObjectDeclaration>>
         meaning: "Public generation and lifecycle items of the run named by the snapshot position supplied as position, then resumed from each consumer's last position without renumbering.",
       },
     },
-    operations: [RENAME_AGENT_SESSION, DELETE_AGENT_SESSION, SEND_AGENT_SESSION, CANCEL_AGENT_SESSION, ANSWER_AGENT_SESSION],
+    operations: [
+      RENAME_AGENT_SESSION, DELETE_AGENT_SESSION, SEND_AGENT_SESSION, CANCEL_AGENT_SESSION, ANSWER_AGENT_SESSION,
+      DOWNLOAD_REPORT_PDF, STAGE_SESSION_FILE, CREATE_REPORT_DASHBOARD,
+    ],
   },
 };

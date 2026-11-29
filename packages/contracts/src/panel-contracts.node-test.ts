@@ -2243,6 +2243,10 @@ test("a panel download validates the same basename and media type for the file a
   assert.deepEqual(panelReadOperationResultSchema.parse(receipt), receipt);
   assert.equal(panelReadOperationResultSchema.safeParse({ ...receipt, name: "feedback.zip" }).success, false);
   assert.equal(readPanelOperationResponseSchema.safeParse(receipt).success, false);
+  const pdf = { bytes, mime: "application/pdf", suggestedName: "销售报告.pdf" };
+  assert.equal(panelDownloadFileSchema.safeParse(pdf).success, true);
+  assert.equal(panelDownloadFileSchema.safeParse({ ...pdf, suggestedName: "销售报告.md" }).success, false);
+  assert.equal(panelReadOperationResultSchema.safeParse({ kind: "file", name: pdf.suggestedName, mime: pdf.mime }).success, true);
 });
 
 test("an upload declaration names a file input whose value is a staged upload, and the confirmation names the file", async () => {
@@ -2250,12 +2254,21 @@ test("an upload declaration names a file input whose value is a staged upload, a
     PANEL_UPLOAD_MAX_BYTES, panelFileInputSchema, panelUploadAccepted, panelUploadDeclarationSchema, panelUploadReceiptSchema,
   } = await import("./panel-upload");
   const { panelHumanOperationConfirmationSchema, panelUploadRequestSchema } = await import("./panel-agent");
+  const { panelOperationDeclarationSchema, describePanelOperationFromDeclaration } = await import("./panel-operations");
   const declaration = { input: "file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024 };
   assert.deepEqual(panelUploadDeclarationSchema.parse(declaration), declaration);
-  for (const invalid of [{ maxBytes: PANEL_UPLOAD_MAX_BYTES + 1 }, { accept: [] }, { accept: [{ mime: "application/zip", extension: "zip" }] }])
+  for (const invalid of [{ maxBytes: PANEL_UPLOAD_MAX_BYTES + 1 }, { accept: [{ mime: "application/zip", extension: "zip" }] }])
     assert.equal(panelUploadDeclarationSchema.safeParse({ ...declaration, ...invalid }).success, false);
   assert.equal(panelUploadAccepted(declaration, "Report.ZIP")?.mime, "application/zip");
   assert.equal(panelUploadAccepted(declaration, "report.zip.exe"), undefined);
+  const stage = panelOperationDeclarationSchema.parse({
+    id: "agentSessions.stageFile", kind: "action", effect: "write", batch: false,
+    target: { source: "input", input: "session" }, inputSchema: { type: "object" },
+    upload: { input: "file", accept: [], maxBytes: PANEL_UPLOAD_MAX_BYTES },
+  });
+  const descriptor = describePanelOperationFromDeclaration(stage, { label: "Stage file", resultSchema: {} });
+  assert.deepEqual(descriptor.target, { source: "input", input: "session" });
+  assert.equal(panelUploadAccepted(descriptor.upload!, "README")?.mime, "application/octet-stream");
 
   const uploadId = "00000000-0000-4000-8000-000000000001";
   assert.deepEqual(panelFileInputSchema.parse({ kind: "upload", uploadId }), { kind: "upload", uploadId });
