@@ -87,7 +87,8 @@ export async function mountPanel(component: PanelComponent): Promise<PanelMount>
   };
   const instance = createPanelInstance(message.panel.manifest, {
     text,
-    operations: panelHumanOperations(message.use, { request: (path, init, service) => transport.request(path, init, service) }),
+    operations: panelHumanOperations(message.use, transport,
+      !message.use && appContext.executionContext.kind === "preview" ? "host-frame" : undefined),
     confirmOperation: (preparation) => panelBridgeHost().confirmPanelOperation(preparation),
     pageKey: message.pageKey,
     url: () => address.value,
