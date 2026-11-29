@@ -1864,6 +1864,7 @@ it("presents an owned card's saved metric facts in one batch and keeps refusal d
 it("presents registered model settings from masked owner facts and describes the changed model draft", async () => {
   const connection = { provider: "deepseek", apiKey: "******1234" };
   const settings = {
+    providers: {}, defaultContextWindow: 262144,
     connections: { primary: connection },
     models: { chat: { connection: "primary", model: "deepseek-v4-flash", type: "chat" } },
     defaultModel: "chat", embeddingModel: null,
@@ -1894,15 +1895,19 @@ it("presents registered model settings from masked owner facts and describes the
   const ready = { status: "ready", payload: settings };
   const unmasked = "synthetic-unmasked-key";
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    ...inputs.slice(0, 4).map(() => ready),
-    { status: "ready" }, ready,
+    { status: "ready", payload: [{ primaryKey: "primary", label: "primary", fields: { status: "ready" } }] },
+    { status: "ready", payload: { primaryKey: "primary", label: "primary", fields: {}, outputs: { modelCount: 1 } } },
     ready, ready,
-    { status: "ready" }, ready, { status: "ready", payload: {
+    { status: "ready" }, ready,
+    { status: "ready", payload: [{ primaryKey: "chat", label: "chat", fields: { nameParts: ["chat", "deepseek-v4-flash", "Default chat"] } }] },
+    { status: "ready", payload: { primaryKey: "chat", label: "chat", fields: { connection: "primary", upstreamModel: "deepseek-v4-flash" } } },
+    { status: "ready" },
+    ready, { status: "ready", payload: {
       description: { match: "exact", directoryCapabilities: ["reasoning"], capabilities: ["reasoning", "vision"], levels: ["low"],
         endpoints: [], wireOptions: [] },
       preview: [{ endpoint: "openai-chat-completions", selected: "low", actual: "low", before: { reasoning_effort: "low" } }],
     } },
-    ready,
+    { status: "error", code: "NOT_FOUND", error: "Model 'missing' not found" },
     { status: "forbidden", error: "Model settings read denied" },
     { status: "ready", payload: { ...settings, connections: { primary: { ...connection, apiKey: unmasked } } } },
   ] });
@@ -1937,7 +1942,12 @@ it("presents registered model settings from masked owner facts and describes the
       model: { type: "chat", model: "deepseek-v4-flash", connection: "draft",
         overrides: { capabilities: ["reasoning", "vision"] } } },
   }]);
-  expect(calls.filter(call => call?.name === "settings")).toHaveLength(inputs.length);
+  expect(calls.filter(call => call?.name === "settings")).toHaveLength(6);
+  expect(calls.filter(call => call?.name === "record")).toEqual([
+    { type: MODEL_CONNECTION, name: "record", parameters: { primaryKey: "primary" } },
+    { type: MODEL_ENTRY, name: "record", parameters: { primaryKey: "chat" } },
+    { type: MODEL_ENTRY, name: "record", parameters: { primaryKey: "missing" } },
+  ]);
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -4530,11 +4540,6 @@ it("presents masked adapter facts without coupling the connection form to the on
 });
 
 it("presents registered model options and resolves the selected references in their original order", async () => {
-  const facts = {
-    models: [{ name: "chat-a", type: "chat" }, { name: "embed", type: "embedding", dimensions: 8 }, { name: "chat-b", type: "chat" }],
-    defaultModel: "chat-b",
-    embeddingModel: "embed",
-  };
   const values = ["gone", "chat-b", null, "chat-a", "chat-b"];
   const declaration = { result: "panelOptionList" };
   const options = { declaration, selection: { kind: "platform", typeId: MODEL_OPTION, method: "options" }, params: {} };
@@ -4546,16 +4551,17 @@ it("presents registered model options and resolves the selected references in th
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
     mocks.prepare.mockResolvedValueOnce(plan);
   }
-  mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: facts },
-    { status: "ready", payload: facts },
-    { status: "ready", payload: { ...facts, models: [{ name: "chat-a", type: "chat", apiKeys: ["unexpected"] }] } },
-  ] });
-
-  const prepared = await prepareRegisteredDataReads(credentials, [request, request, request]);
   const defaultOption = { primaryKey: "@default", value: null, label: "Domain default (chat-b)" };
   const chatA = { primaryKey: "chat-a", value: "chat-a", label: "chat-a" };
   const chatB = { primaryKey: "chat-b", value: "chat-b", label: "chat-b" };
+  const unavailable = { primaryKey: "gone", value: "gone", label: "gone", unavailable: { reason: "This option is no longer available." } };
+  mocks.read.mockResolvedValueOnce({ viewer, results: [
+    { status: "ready", payload: { options: [defaultOption, chatA, chatB] } },
+    { status: "ready", payload: { options: [unavailable, chatB, defaultOption, chatA, chatB] } },
+    { status: "ready", payload: { options: [{ ...chatA, apiKeys: ["unexpected"] }] } },
+  ] });
+
+  const prepared = await prepareRegisteredDataReads(credentials, [request, request, request]);
   expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
     { status: "ready", value: { options: [defaultOption, chatA, chatB] } },
     { status: "ready", value: { options: [

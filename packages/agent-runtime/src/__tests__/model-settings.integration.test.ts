@@ -108,7 +108,7 @@ describe("persisted domain model settings and upgrade", () => {
     const input = { baseUrl: "https://gateway/v1", apiKey: "key", modelName: "embed", dimensions: 2 };
     const first = await models.importEmbedding("upgrade", input);
     expect(first).toEqual({ importedModelId: "embed", embeddingModelId: "embed" });
-    const { descriptions: _descriptions, ...saved } = await models.get("upgrade");
+    const { descriptions: _descriptions, providers: _providers, defaultContextWindow: _defaultContextWindow, ...saved } = await models.get("upgrade");
     await models.save("upgrade", { ...saved, embeddingModel: null });
     await models.initialize();
     expect(await models.importEmbedding("upgrade", input)).toEqual({ importedModelId: "embed", embeddingModelId: null });

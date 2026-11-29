@@ -135,6 +135,8 @@ beforeEach(() => {
     selections.map(({ modelId }) => ({ modelAllowed: storedSettings.models[modelId]?.type === "chat", reasoningAllowed: true })));
   readModelDescription.mockReset().mockResolvedValue({ results: [{ status: "ready", payload: { description: directory, preview: [] } }] });
   storedSettings = {
+    providers: { openai: { requiresApiBase: false, supportsEmbeddings: true } },
+    defaultContextWindow: 262144,
     connections: {
       "openai-main": {
         provider: "openai",
@@ -187,7 +189,8 @@ beforeEach(() => {
     if (path === "/api/data-query/model-settings/save" && init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       savedBodies.push(body);
-      storedSettings = { ...structuredClone(body), descriptions: storedSettings.descriptions };
+      storedSettings = { ...structuredClone(body), descriptions: storedSettings.descriptions,
+        providers: storedSettings.providers, defaultContextWindow: storedSettings.defaultContextWindow };
       for (const connection of Object.values(storedSettings.connections)) {
         if (connection.apiKey) connection.apiKey = `******${connection.apiKey.slice(-4)}`;
       }

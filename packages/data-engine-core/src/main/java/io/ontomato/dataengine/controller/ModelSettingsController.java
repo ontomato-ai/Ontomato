@@ -101,6 +101,40 @@ public class ModelSettingsController {
     });
   }
 
+  @Bean
+  WorkbenchPanelRead modelConnectionPanelList(ModelLibraryPanelReads panel) {
+    return modelLibraryPanelRead("platform:ModelConnection", "list",
+        (key, settings, language) -> panel.connections(settings, language));
+  }
+
+  @Bean
+  WorkbenchPanelRead modelConnectionPanelRecord(ModelLibraryPanelReads panel) {
+    return modelLibraryPanelRead("platform:ModelConnection", "record", panel::connection);
+  }
+
+  @Bean
+  WorkbenchPanelRead modelConnectionPanelModels(ModelLibraryPanelReads panel) {
+    return modelLibraryPanelRead("platform:ModelConnection", "models", panel::connectionModels);
+  }
+
+  @Bean
+  WorkbenchPanelRead modelEntryPanelRecord(ModelLibraryPanelReads panel) {
+    return modelLibraryPanelRead("platform:ModelEntry", "record", panel::model);
+  }
+
+  private WorkbenchPanelRead modelLibraryPanelRead(String type, String name, ModelLibraryRead reader) {
+    return new WorkbenchPanelRead(type, name, (subject, parameters) -> {
+      management.require(subject, READ);
+      return reader.read((String) parameters.get("primaryKey"), panelSettings(subject.identity().domainId()),
+          LocaleContextHolder.getLocale().toLanguageTag());
+    });
+  }
+
+  @FunctionalInterface
+  private interface ModelLibraryRead {
+    Object read(String key, JSONObject settings, String language);
+  }
+
   private JSONObject panelSettings(String domain) {
     return panelRuntimeFacts(() -> readSettings(domain));
   }
@@ -149,18 +183,17 @@ public class ModelSettingsController {
   }
 
   @Bean
-  WorkbenchPanelRead modelOptionPanelOptions() {
-    return modelOptionPanelRead("options");
+  WorkbenchPanelRead modelOptionPanelOptions(ModelOptionPanelReads panel) {
+    return new WorkbenchPanelRead("platform:ModelOption", "options", (subject, parameters) ->
+        panel.options(panelRuntimeFacts(() -> readModelOptions(subject.identity().domainId())),
+            LocaleContextHolder.getLocale().toLanguageTag()));
   }
 
   @Bean
-  WorkbenchPanelRead modelOptionPanelResolve() {
-    return modelOptionPanelRead("resolve");
-  }
-
-  private WorkbenchPanelRead modelOptionPanelRead(String name) {
-    return new WorkbenchPanelRead("platform:ModelOption", name,
-        (subject, parameters) -> panelRuntimeFacts(() -> readModelOptions(subject.identity().domainId())));
+  WorkbenchPanelRead modelOptionPanelResolve(ModelOptionPanelReads panel) {
+    return new WorkbenchPanelRead("platform:ModelOption", "resolve", (subject, parameters) ->
+        panel.resolve(panelRuntimeFacts(() -> readModelOptions(subject.identity().domainId())), parameters,
+            LocaleContextHolder.getLocale().toLanguageTag()));
   }
 
   @PostMapping("/model-settings/test")
