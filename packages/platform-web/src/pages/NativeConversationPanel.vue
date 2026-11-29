@@ -16,7 +16,7 @@ import type { PanelSessionFeed } from "../panel-session-runs";
 const props = defineProps<{
   display: ConversationDisplay;
   feed: PanelSessionFeed;
-  chat: Pick<PanelChatHost, "feedback" | "panelOperations">;
+  chat: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers">;
 }>();
 const emit = defineEmits<{
   state: [values: Readonly<Record<string, RuntimeJsonValue>>];
@@ -69,7 +69,7 @@ watch(() => routeOpenedEntry(route, platformRoutes.chat.path), opened => {
   placement.value = {
     use: opened.use,
     port: platformPanelHost(opened.applicationId, opened.use, changed, undefined, undefined, pageCounter,
-      undefined, undefined, () => props.display, props.feed, opened.content, { feedback: props.chat.feedback, panelOperations: props.chat.panelOperations }),
+      undefined, undefined, () => props.display, props.feed, opened.content, props.chat),
   };
 }, { immediate: true });
 const labels = computed<PanelHostLabels>(() => ({

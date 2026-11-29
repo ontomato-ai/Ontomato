@@ -32,6 +32,7 @@ const props = withDefaults(
     labels: ShellLabels;
     artifact?: AgentArtifactTarget | null;
     display?: () => ConversationDisplay | null;
+    pageLinks?: ShellContext["pageLink"];
     collapsed?: boolean;
     greeting?: string;
     description?: string;
@@ -126,7 +127,7 @@ provide(shellContextKey, {
   },
   pageLink: (href) => {
     const current = display();
-    return current ? displayLink(current)(href) : null;
+    return current ? displayLink(current, props.pageLinks)(href) : props.pageLinks?.(href) ?? null;
   },
   questions: displayQuestions(questions, display, () => props.conversation.sessionId, props.panelOperations),
 });

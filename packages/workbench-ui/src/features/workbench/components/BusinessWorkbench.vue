@@ -346,7 +346,9 @@ const cancelRunId = computed(() => {
     && sessionTarget.primaryKey === conversationId.value ? queryText(cancelRunId) : null;
 });
 const shell = ref<InstanceType<typeof AgentShell> | null>(null);
-const conversationServices: Pick<PanelChatHost, "feedback" | "panelOperations"> = { feedback, panelOperations };
+const conversationServices: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers"> = {
+  feedback, panelOperations, pageLinks, artifactRenderers,
+};
 
 function objectTarget(className: string, primaryKey: string | null) {
   return primaryKey ? { className, primaryKey } : null;
