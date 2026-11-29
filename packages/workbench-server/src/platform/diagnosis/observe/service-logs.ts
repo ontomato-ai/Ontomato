@@ -15,10 +15,16 @@ export function observedRecord(record: ServiceLogRecord, service: string): Parse
   return {
     source: service === "ontology" ? "backend" : service === "agent-runtime" ? "agent-runtime" : workbenchProduct().logSource,
     time: record.time, level: record.level === "TRACE" ? "debug" : record.level === "FATAL" ? "error" : record.level.toLowerCase() as ParsedLogRecord["level"],
-    correlationId: record.correlationId ?? undefined, runId: record.runId ?? undefined,
-    domainId: record.domainId ?? undefined, sessionId: record.sessionId ?? undefined,
-    context: record.module, backendNodeId: record.instanceId ?? undefined, logId: record.id,
-    message: event.message, error: event.stack ?? undefined, durationMs: event.durationMs,
+    ...(record.correlationId != null && { correlationId: record.correlationId }),
+    ...(record.runId != null && { runId: record.runId }),
+    ...(record.domainId != null && { domainId: record.domainId }),
+    ...(record.sessionId != null && { sessionId: record.sessionId }),
+    context: record.module,
+    ...(record.instanceId != null && { backendNodeId: record.instanceId }),
+    logId: record.id,
+    message: event.message,
+    ...(event.stack != null && { error: event.stack }),
+    ...(event.durationMs != null && { durationMs: event.durationMs }),
   };
 }
 export async function queryOntologyServiceLogs(query: ServiceLogQuery, options: BackendNodeRequestOptions = {}, baseUrl = getApiConfig().baseUrl): Promise<ServiceLogPage> {
