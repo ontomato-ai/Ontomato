@@ -131,6 +131,8 @@ it("delivers a retention gap as a valid append without moving the reader positio
     kind: "append", index: 0, items, position: next, ...(gap ? { gap } : {}),
   }));
   expect(frames[0]).toMatchObject({ gap: true });
+  expect(frames.filter(frame => frame.gap)).toHaveLength(1);
+  expect(frames[0]?.items).toEqual([{ source: "ontomato", level: "warn", message: GAP_MESSAGE }]);
   const invalidGap = productPanelLiveReadFrameSchema.safeParse(frames[0]).success ? undefined : frames[0]?.position;
   const invalidReplay = frames.slice(1).find(frame => !productPanelLiveReadFrameSchema.safeParse(frame).success)?.position;
   const backward = frames.find((frame, i) => Number(frame.position) < Number(frames[i - 1]?.position ?? position))?.position;
@@ -233,12 +235,12 @@ it("resumes two UUID log observers independently from their own delivered positi
   expect(logMessages(left)).toEqual(["one shared event", "seen only by left"]);
   const leftPosition = left.append.mock.calls[1]![1];
   expect(Number(leftPosition)).toBeGreaterThan(Number(rightPosition));
-  left.stop();
 
-  // An independent observer keeps collection active while both readers are disconnected.
+  // An independent observer must overlap the disconnection so collection never actually stops:
+  // a fully closed reader set is a real zero-collection interval, not a continuous-collection control.
   const collector = await openLogs();
+  left.stop();
   publishWorkbenchLog("retained while both disconnected");
-  collector.stop();
 
   const resumedLeft = await openLogs("workbench", leftPosition);
   const resumedRight = await openLogs("workbench", rightPosition);
@@ -249,4 +251,182 @@ it("resumes two UUID log observers independently from their own delivered positi
   expect(logMessages(resumedRight)).toEqual([
     "seen only by left", "retained while both disconnected", "next live event",
   ]);
+  const gaps = (reader: Awaited<ReturnType<typeof openLogs>>) => reader.append.mock.calls.filter(([, , gap]) => gap).length;
+  expect({ leftGaps: gaps(resumedLeft), rightGaps: gaps(resumedRight) }).toEqual({ leftGaps: 0, rightGaps: 0 });
+  collector.stop();
+});
+
+function ontologyLogRecords(...messages: string[]) {
+  return messages.map(message => {
+    const { service: _service, id, ...event } = serviceLogEvent("ontology", message);
+    return { ...event, id };
+  });
+}
+
+const GAP_MESSAGE = "live log history is incomplete; some lines may be missing";
+
+it("does not redeliver rows at or below the resume position when backend polling windows overlap", async () => {
+  vi.useFakeTimers();
+  const serviceLogs = await import("../../../platform/diagnosis/observe/service-logs");
+  const records = ontologyLogRecords("earlier", "last consumed");
+  vi.spyOn(serviceLogs, "queryOntologyServiceLogs").mockImplementation(async query => ({
+    service: "ontology", records, window: { from: query.from!, to: query.to! }, nextCursor: null,
+    storage: { mode: "best-effort", retentionDays: 7 },
+  }));
+  const reader = await openLogs("backend");
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(logMessages(reader)).toEqual(["earlier", "last consumed"]);
+  const position = Number(reader.append.mock.calls[1]![1]);
+  reader.stop();
+
+  const resumed = await openLogs("backend", position);
+  records.push(...ontologyLogRecords("new row"));
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(logMessages(resumed)).toEqual([GAP_MESSAGE, "new row"]);
+  expect(resumed.append.mock.calls.map(([, next, gap]) => [next, gap])).toEqual([
+    [position, true], [position + 1, false],
+  ]);
+});
+
+function gapFrames(reader: Awaited<ReturnType<typeof openLogs>>) {
+  return reader.append.mock.calls.filter(([, , gap]) => gap);
+}
+
+function frameAt(reader: Awaited<ReturnType<typeof openLogs>>, index: number) {
+  const [items, position, gap] = reader.append.mock.calls[index]!;
+  return { items, position, gap: gap ?? false };
+}
+
+it("reports a collection gap when resuming from the exact position where collection stopped", async () => {
+  const reader = await openLogs();
+  publishWorkbenchLog("last line before everyone left");
+  const position = reader.append.mock.calls[0]![1];
+  reader.stop();
+  // No records enter the buffer while no reader is connected, so the sequence stays at the reader position.
+
+  const resumed = await openLogs("workbench", position);
+  const gapFrame = frameAt(resumed, 0);
+  expect({ gap: gapFrame.gap, position: Number(gapFrame.position) }).toEqual({ gap: true, position: Number(position) });
+  expect(gapFrame.items[0]).toEqual({ source: "ontomato", level: "warn", message: GAP_MESSAGE });
+
+  publishWorkbenchLog("first line after reopening");
+  const liveFrame = frameAt(resumed, 1);
+  expect(liveFrame.gap).toBe(false);
+  expect(Number(liveFrame.position)).toBeGreaterThan(Number(position));
+  expect(parsedLogRecordSchema.parse(liveFrame.items[0]).message).toBe("first line after reopening");
+  expect(gapFrames(resumed)).toHaveLength(1);
+});
+
+it("formats the warning row with the edition workbench source of the read", async () => {
+  product.logSource = "data-agent";
+  const reader = await openLogs();
+  publishWorkbenchLog("enterprise line before everyone left");
+  const position = reader.append.mock.calls[0]![1];
+  reader.stop();
+
+  const resumed = await openLogs("workbench", position);
+  expect(frameAt(resumed, 0).items[0]).toEqual({ source: "data-agent", level: "warn", message: GAP_MESSAGE });
+  expect(gapFrames(resumed)).toHaveLength(1);
+});
+
+it("reports a collection gap only for backend readers when backend collection stops while workbench collection continues", async () => {
+  vi.useFakeTimers();
+  const serviceLogs = await import("../../../platform/diagnosis/observe/service-logs");
+  let backendRecords = ontologyLogRecords();
+  vi.spyOn(serviceLogs, "queryOntologyServiceLogs").mockImplementation(async () => ({
+    service: "ontology",
+    records: backendRecords,
+    window: { from: "2026-11-29T00:00:00.000Z", to: "2026-11-29T00:00:00.000Z" },
+    nextCursor: null,
+    storage: { mode: "best-effort", retentionDays: 7 },
+  }));
+
+  const anchor = await openLogs();
+  const workbenchReader = await openLogs();
+  const backend = await openLogs("backend");
+  publishWorkbenchLog("workbench line before backend stop");
+  const workbenchPosition = workbenchReader.append.mock.calls[0]![1];
+  backendRecords = ontologyLogRecords("backend line before everyone left");
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(backend.append).toHaveBeenCalledTimes(1);
+  const backendPosition = backend.append.mock.calls[0]![1];
+
+  backend.stop();
+  workbenchReader.stop();
+  backendRecords = ontologyLogRecords();
+  publishWorkbenchLog("workbench line during the backend outage");
+
+  const resumedWorkbench = await openLogs("workbench", workbenchPosition);
+  const resumedBackend = await openLogs("backend", backendPosition);
+  expect(resumedWorkbench.append.mock.calls.filter(([, , gap]) => gap)).toEqual([]);
+  expect(logMessages(resumedWorkbench)).toEqual(["workbench line during the backend outage"]);
+  const gapFrame = frameAt(resumedBackend, 0);
+  expect({ gap: gapFrame.gap, position: Number(gapFrame.position) }).toEqual({ gap: true, position: Number(backendPosition) });
+  expect(gapFrame.items[0]).toEqual({ source: "backend", level: "warn", message: GAP_MESSAGE });
+  expect(gapFrames(resumedBackend)).toHaveLength(1);
+  anchor.stop();
+});
+
+it("reports the collection gap again only after collection stops again past the reader position", async () => {
+  const reader = await openLogs();
+  publishWorkbenchLog("line before the first stop");
+  const firstPosition = reader.append.mock.calls[0]![1];
+  reader.stop();
+
+  const anchor = await openLogs();
+  const firstResume = await openLogs("workbench", firstPosition);
+  expect(frameAt(firstResume, 0).gap).toBe(true);
+  publishWorkbenchLog("line after the first reopening");
+  const laterPosition = firstResume.append.mock.calls[1]![1];
+  firstResume.stop();
+
+  // The reader position is past the first stop, so resuming within the same collection period reports no gap.
+  const secondResume = await openLogs("workbench", laterPosition);
+  expect(secondResume.append.mock.calls.filter(([, , gap]) => gap)).toEqual([]);
+  publishWorkbenchLog("line before the second stop");
+  const lastPosition = secondResume.append.mock.calls[0]![1];
+  secondResume.stop();
+  anchor.stop();
+
+  // Every reader left again, so the same resume position forms a second real zero-collection interval.
+  const thirdResume = await openLogs("workbench", lastPosition);
+  const gapFrame = frameAt(thirdResume, 0);
+  expect({ gap: gapFrame.gap, position: Number(gapFrame.position) }).toEqual({ gap: true, position: Number(lastPosition) });
+  expect(gapFrame.items[0]).toEqual({ source: "ontomato", level: "warn", message: GAP_MESSAGE });
+  expect(gapFrames(thirdResume)).toHaveLength(1);
+  expect(gapFrames(secondResume)).toHaveLength(0);
+});
+
+it.each([
+  { boundary: "below the new process start", timeShift: 1_000 },
+  { boundary: "ahead of the new process after clock rollback", timeShift: -1_000 },
+])("resumes a pre-restart position $boundary with one gap and the retained rows in order", async ({ timeShift }) => {
+  vi.useFakeTimers();
+  const oldProcessStarted = new Date("2026-11-29T00:00:01.000Z");
+  vi.setSystemTime(oldProcessStarted);
+  const oldLeft = await openLogs();
+  publishWorkbenchLog("old process line before restart");
+  publishWorkbenchLog("old process last line before restart");
+  const restartPosition = oldLeft.append.mock.calls.at(-1)![1];
+  const { shutdownLiveLogs } = await import("../../../platform/diagnosis/observe/live-logs");
+  shutdownLiveLogs();
+  vi.resetModules();
+  vi.setSystemTime(new Date(oldProcessStarted.getTime() + timeShift));
+
+  await openLogs("backend");
+  publishWorkbenchLog("retained before the left column reconnects");
+  const resumedLeft = await openLogs("workbench", restartPosition);
+  publishWorkbenchLog("new workbench line after reconnecting");
+
+  expect({
+    messages: logMessages(resumedLeft),
+    gaps: gapFrames(resumedLeft).map(([, position]) => position),
+  }).toEqual({
+    messages: [
+      GAP_MESSAGE,
+      "retained before the left column reconnects",
+      "new workbench line after reconnecting",
+    ],
+    gaps: [restartPosition],
+  });
 });

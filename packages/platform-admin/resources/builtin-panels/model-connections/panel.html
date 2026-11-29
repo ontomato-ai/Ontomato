@@ -407,14 +407,14 @@
               <sdk-button text :disabled="disabled" @click="set(1048576)">1M</sdk-button>
             </div>
           </template>
-          <template #field-after-capabilities="{ value, disabled, set }">
-            <sdk-button v-if="value !== null" text :disabled="disabled" @click="set(null)">{{ t('models.followDirectory') }}</sdk-button>
+          <template #field-after-capabilities="{ disabled, set }">
+            <sdk-button v-if="canRestoreDirectory('capabilities')" text :disabled="disabled" @click="set(null)">{{ t('models.followDirectory') }}</sdk-button>
           </template>
-          <template #field-after-reasoningWire="{ value, disabled, set }">
-            <sdk-button v-if="value !== null" text :disabled="disabled" @click="set(null)">{{ t('models.followDirectory') }}</sdk-button>
+          <template #field-after-reasoningWire="{ disabled, set }">
+            <sdk-button v-if="canRestoreDirectory('reasoningWire')" text :disabled="disabled" @click="set(null)">{{ t('models.followDirectory') }}</sdk-button>
           </template>
-          <template #field-after-reasoningLevels="{ value, disabled, set }">
-            <sdk-button v-if="value !== null" text :disabled="disabled" @click="set(null)">{{ t('models.followDirectory') }}</sdk-button>
+          <template #field-after-reasoningLevels="{ disabled, set }">
+            <sdk-button v-if="canRestoreDirectory('reasoningLevels')" text :disabled="disabled" @click="set(null)">{{ t('models.followDirectory') }}</sdk-button>
           </template>
           <template #actions="{ saving, asking, save, cancel }">
             <sdk-button text :disabled="saving" @click="cancel()">{{ $t('platform.cancel') }}</sdk-button>

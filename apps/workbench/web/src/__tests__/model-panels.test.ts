@@ -434,17 +434,25 @@ describe("built-in model panels", () => {
           return Response.json({ status: "empty" });
         }
         if (slot === "createModelForm") {
+          const restored = request.runtimeParams?.changedField === "/capabilities";
           return Response.json({
             status: "ready",
             value: {
-              values: { name: "", model: "", contextWindow: null, capabilities: null },
+              values: {
+                name: "", model: "", contextWindow: null, capabilities: restored ? ["reasoning"] : ["vision"],
+                directoryOverrides: restored ? [] : ["capabilities"],
+              },
               sections: [{ key: "capabilities", title: "Capabilities" }, { key: "parameters", title: "Parameters" },
                 { key: "request", title: "Headers and request body" }],
               fields: [
                 { path: "/name", label: "Public name", required: true, readOnly: false, valueSchema: { type: "string" }, control: { kind: "text" } },
                 { path: "/model", label: "Upstream model ID", required: true, readOnly: false, valueSchema: { type: "string" }, control: { kind: "text" } },
                 { path: "/capabilities", label: "Capabilities", section: "capabilities", required: false, readOnly: false,
-                  valueSchema: { type: ["array", "null"] }, control: { kind: "select", multiple: true, options: [] } },
+                  valueSchema: { type: ["array", "null"] }, refreshOnChange: true,
+                  control: { kind: "select", multiple: true, options: [
+                    { value: "vision", label: "Image input", description: null, disabled: false, disabledReason: null },
+                    { value: "reasoning", label: "Reasoning", description: null, disabled: false, disabledReason: null },
+                  ] } },
                 { path: "/contextWindow", label: "Context window", section: "parameters", required: false, readOnly: false,
                   valueSchema: { type: ["number", "null"] }, control: { kind: "number", presentation: "stepper", placeholder: "262144" } },
               ],
@@ -530,6 +538,21 @@ describe("built-in model panels", () => {
     await vi.waitFor(() =>
       expect(document.querySelector<HTMLInputElement>('[data-field="/contextWindow"] input')?.value).toBe("131072"));
 
+    const capabilityTab = [...document.querySelectorAll<HTMLButtonElement>(".mc-model-form-tabs [role=tab]")]
+      .find(button => button.textContent?.trim() === "Capabilities")!;
+    capabilityTab.click();
+    const restoreDirectory = () => [...document.querySelectorAll<HTMLButtonElement>('[data-field="/capabilities"] button')]
+      .find(button => button.textContent?.trim() === "Follow directory");
+    const restoreButton = await vi.waitFor(() => {
+      expect(document.querySelector('[data-field="/capabilities"]')?.textContent).toContain("Image input");
+      expect(restoreDirectory()).toBeDefined();
+      return restoreDirectory()!;
+    });
+    restoreButton.click();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-field="/capabilities"]')?.textContent).toContain("Reasoning");
+      expect(restoreDirectory()).toBeUndefined();
+    });
   });
 
   it("mounts model-usage panel, shows domain defaults, vector rebuild banner/button from owner outputs, and agent usages", async () => {

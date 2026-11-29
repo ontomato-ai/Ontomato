@@ -17,7 +17,7 @@ class AnonymousAgentExecutionIdentityTest {
     assertNull(options.selected());
     org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
       new io.ontomato.dataengine.controller.AgentExecutionController(
-        new io.ontomato.dataengine.service.WorkbenchServiceAuthentication("service"), settings))
+        new io.ontomato.dataengine.service.WorkbenchServiceAuthentication("service"), settings, (language, key) -> key))
       .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter()).build()
       .perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/platform/agent-execution/options").param("selected", "unknown"))
       .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())

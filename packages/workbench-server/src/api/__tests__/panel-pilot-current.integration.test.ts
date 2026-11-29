@@ -179,15 +179,21 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
   }
   if (type === MODEL_OPTION && (name === "options" || name === "resolve")) return ownerData(await owner.get("/model-options"));
   if (type === USER && name === "options") {
-    const query = parameters.keyword ? {
-      keyword: String(parameters.keyword), pageNum: String(parameters.pageNum), pageSize: String(parameters.pageSize),
-    } : undefined;
-    const { users } = await owner.get("/platform/agent-execution/options", query);
-    return users;
+    expect(parameters).toEqual({ keyword: "Ada", page: { number: 2, size: 5 } });
+    const { keyword, page } = parameters as { keyword: string; page: { number: number; size: number } };
+    const { users: [user] } = await owner.get("/platform/agent-execution/options", {
+      keyword, pageNum: String(page.number), pageSize: String(page.size),
+    });
+    return { options: [{ primaryKey: user.id, value: user.id, label: user.name }] };
   }
   if (type === USER && name === "resolve") {
-    return Promise.all((parameters.ids as string[]).map(async selected =>
-      (await owner.get("/platform/agent-execution/options", { selected })).selected));
+    expect(parameters).toEqual({ values: ["former", null] });
+    const [id] = parameters.values as [string, null];
+    const { selected } = await owner.get("/platform/agent-execution/options", { selected: id });
+    return { options: [
+      { primaryKey: selected.id, value: selected.id, label: selected.name, unavailable: { reason: "This user is disabled." } },
+      { primaryKey: "@default", value: null, label: "The reader's own permissions" },
+    ] };
   }
   if (type === AGENT_DEFINITION) {
     if (name === "list" || ((name === "record" || name === "form") && key === RETRIEVAL_AGENT_ID))
@@ -1296,7 +1302,8 @@ it("reads agent settings and reference options with the panel viewer", async () 
   const users = panelOptionListSchema.parse(await ready("users", "options", { keyword: "Ada", page: { number: 2, size: 5 } }));
   expect(users).toEqual({ options: [{ primaryKey: "ada", value: "ada", label: "Ada" }] });
   expect(panelOptionListSchema.parse(await ready("users", "selected", { values: ["former", null] })).options).toMatchObject([
-    { value: "former", label: "Former reader", unavailable: { reason: expect.any(String) } }, { value: null },
+    { primaryKey: "former", value: "former", label: "Former reader", unavailable: { reason: expect.stringMatching(/\S/u) } },
+    { primaryKey: "@default", value: null },
   ]);
   const governance = { namespace: { kind: "provider", provider: "ontology" }, name: "knowledge-governance" };
   const missing = { namespace: { kind: "domain", domainId: "elsewhere" }, name: "private-skill" };

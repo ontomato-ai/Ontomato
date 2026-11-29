@@ -7,14 +7,11 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import vue from "@vitejs/plugin-vue";
 import { build, normalizePath } from "vite";
 import { finalizeSdk, VERSION_PLACEHOLDER } from "./content-version.mjs";
 import { CHECK, ENTRIES, STYLESHEET } from "./release-entries.mjs";
-import { elementComponents } from "./element-components.mjs";
-import { panelAppearance } from "./panel-appearance.mjs";
+import { workbenchBrowserPlugins } from "./workbench-web-plugins.mjs";
 import { writePackageComponentsRelease } from "./package-components-release.mjs";
-import { officePreviewStaticCopyPlugin } from "../agent-shell-ui/build/office-preview-static-copy.mjs";
 import { sdkChunks } from "./sdk-chunks.mjs";
 import {
   catalogueMarkdown,
@@ -170,7 +167,7 @@ async function main() {
     configFile: false,
     root: HERE,
     base: "./",
-    plugins: [vue(), officePreviewStaticCopyPlugin(), elementComponents(), await panelAppearance(resolve(editionArg)), oneVueRuntime()],
+    plugins: await workbenchBrowserPlugins(resolve(editionArg), { additional: [oneVueRuntime()] }),
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
     resolve: {
       alias: [

@@ -36,6 +36,10 @@ await mountPanel({
     const editingModelKey = computed(() => values.value.editingModel?.primaryKey ?? "");
 
     const modelFormSlot = computed(() => modelDialogMode.value === "edit" ? "editModelForm" : "createModelForm");
+    function canRestoreDirectory(field) {
+      return instance.forms.handle(modelFormSlot.value)?.values.value.directoryOverrides?.includes(field);
+    }
+
     function visibleModelGroup(groups) {
       const selected = values.value.modelTab;
       return groups.find(group => group.title && group.key === selected)?.key
@@ -306,6 +310,7 @@ await mountPanel({
       formatModelTestResult,
       modelFormSlot,
       visibleModelGroup,
+      canRestoreDirectory,
       setModelTab,
     };
   },
