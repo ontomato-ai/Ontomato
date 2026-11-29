@@ -8,7 +8,7 @@ import { agentDefinitionDirectoryReadRegistrations } from "../assistant/definiti
 import { agentDefinitionGrantReadRegistrations } from "../assistant/definition-grant-reads";
 import { assistantDataReadRegistrations } from "../assistant/panel-reads";
 import { dashboardMetricDataReadRegistrations } from "../dashboard/panel-chart-read-plan";
-import { dashboardLocalDataReadRegistrations } from "../dashboard/panel-reads";
+import { dashboardDataReadRegistrations } from "../dashboard/panel-reads";
 import { governanceDataReadRegistrations } from "../governance/registered-data-reads";
 import { externalMcpDataReadRegistrations } from "../mcp/external-mcp-panel";
 import { publishedMcpDataReadRegistrations } from "../mcp/panel-reads";
@@ -27,7 +27,7 @@ import { assetGraphDataReadRegistrations } from "./asset-graph-read";
 import { productCatalogueDataReadRegistrations } from "./catalog-reads";
 import { sdkComponentDataReadRegistrations } from "./sdk-component-data-reads";
 import { customerDataReadRegistrations } from "./customer-data-read-plan";
-import { favoriteDataReadRegistrations } from "./favorite-panel";
+import { favoriteDataReadRegistrations } from "../platform-home/panel-reads";
 import { objectDetailDataReadRegistrations } from "./object-detail-reads";
 import { recentVisitDataReadRegistrations } from "../personal-workspace/recent-visits";
 import type { RegisteredDataReadRegistration } from "./registered-data-read";
@@ -47,7 +47,7 @@ export const registeredDataReads: readonly RegisteredDataReadRegistration[] = [
   ...applicationBuilderPanelDataReadRegistrations,
   ...applicationBuilderSourceDataReadRegistrations,
   ...dashboardMetricDataReadRegistrations,
-  ...dashboardLocalDataReadRegistrations,
+  ...dashboardDataReadRegistrations,
   ...publishedMcpDataReadRegistrations,
   ...externalMcpDataReadRegistrations,
   ...modelSettingsDataReadRegistrations,

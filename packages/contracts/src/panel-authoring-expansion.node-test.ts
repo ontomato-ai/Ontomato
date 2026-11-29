@@ -1213,67 +1213,24 @@ test("customer ObjectList expands json state bindings for server filters and sor
   }));
 });
 
-test("AgentChat short member expands declared agent target and optional sessionId state", async () => {
-  const { builtinProductProjectionInputSchema, productProjectionInputSchema } = await import("./product-panels");
-  const chatComponent = buildComponent("AgentChat", {
-    data: {},
-    inputs: { sessionId: { kind: "scalar", type: "string" } },
-    outputs: { sessionId: { kind: "scalar", type: "string" } },
-  });
-  const chatState = panelManifestSchema.parse({
-    state: {
-      sessionId: { type: { kind: "scalar", type: "string" }, deepLink: true },
-    },
-    members: {},
-  }).state;
-  const agentId = "11111111-1111-4111-8111-111111111111";
+test("a chat member without bindings reports the required data from the SDK catalogue", async () => {
+  const { components: catalogue } = await import("../../apps-sdk/src/catalogue");
+  const chat = catalogue.find(component => component.componentId === "AgentChat");
+  assert.ok(chat);
+  const oldMember = panelAuthoringMemberSchema.safeParse({ component: "AgentChat", agent: "page-default" });
+  assert.equal(oldMember.success, false);
+  assert.ok(oldMember.error.issues.some(issue => issue.path[0] === "data" && issue.message.includes("explicit projection")));
 
-  const withId = panelAuthoringMemberSchema.parse({
-    component: "AgentChat",
-    agent: { kind: "id", id: agentId },
-    state: { sessionId: "sessionId" },
-    config: { showHeader: false },
+  const incomplete = panelAuthoringMemberSchema.parse({ component: "AgentChat", operations: { send: "agentSessions.send" } });
+  assert.ok("component" in incomplete);
+  assert.throws(() => expandPanelAuthoringMember("chat", incomplete, {
+    state: {}, components: [appsSdkComponentCatalogEntrySchema.parse({ ...chat, ports: { props: [], events: [], slots: [] } })], typeTable,
+  }), (error: Error) => {
+    for (const name of ["candidates", "history", "reply", "taskSnapshot", "taskProcess", "runArtifacts"]) {
+      assert.ok(error.message.includes(name), error.message);
+    }
+    return error.message.includes("explicit projection");
   });
-  assert("component" in withId);
-  const expanded = expandPanelAuthoringMember("chat", withId, {
-    state: chatState, components: [chatComponent], typeTable,
-  });
-  assert.deepEqual(expanded.projection, {
-    componentId: "@ontomato/sdk:AgentChat",
-    inputs: { sessionId: { kind: "scalar", type: "string" } },
-    outputs: { sessionId: { kind: "scalar", type: "string" } },
-    data: {},
-    config: { showHeader: false },
-    conversationEntry: { target: { kind: "id", id: agentId } },
-  });
-  assert.deepEqual(expanded.placement.inputs, { sessionId: { state: "sessionId" } });
-  assert.deepEqual(expanded.placement.outputs, { sessionId: { state: "sessionId" } });
-  assert.doesNotThrow(() => productProjectionInputSchema.parse({
-    ...expanded.projection, name: "Assistant chat", description: "", visibility: "domain",
-  }));
-  // Built-in projections still forbid domain-specific agent IDs.
-  assert.equal(builtinProductProjectionInputSchema.safeParse({
-    ...expanded.projection, name: "Assistant chat", description: "", visibility: "platform",
-  }).success, false);
-
-  const withDefault = panelAuthoringMemberSchema.parse({
-    component: "AgentChat",
-    agent: "page-default",
-  });
-  assert("component" in withDefault);
-  const defaultExpanded = expandPanelAuthoringMember("chat", withDefault, {
-    state: {}, components: [chatComponent], typeTable,
-  });
-  assert.deepEqual(defaultExpanded.projection.conversationEntry, { target: { kind: "page-default" } });
-
-  // AgentChat requires agent and forbids prefill/prefillKey/data.
-  assert.equal(panelAuthoringMemberSchema.safeParse({ component: "AgentChat" }).success, false);
-  assert.equal(panelAuthoringMemberSchema.safeParse({
-    component: "AgentChat", agent: "page-default", prefill: "hi",
-  }).success, false);
-  assert.equal(panelAuthoringMemberSchema.safeParse({
-    component: "AgentChat", agent: "page-default", data: { rows: "list" },
-  }).success, false);
 });
 
 test("read parameter named target allocates a distinct input port when member.target already uses port target", () => {

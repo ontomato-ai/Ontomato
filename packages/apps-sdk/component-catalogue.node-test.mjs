@@ -94,7 +94,14 @@ const DECLARED_DATA = {
   SegmentedControl: { counts: ["panelGroupCounts"] },
   // Readable as a member it reads nothing; an empty table says so, and Node registers it on that declaration.
   ConversationEntry: {},
-  AgentChat: {},
+  AgentChat: {
+    candidates: ["panelRecordList"],
+    history: ["platform:AgentSession/History"],
+    reply: ["platform:AgentSession/ReplyItem"],
+    taskSnapshot: ["platform:AgentSession/TaskSnapshot"],
+    taskProcess: ["platform:AgentSession/TaskProcessItem"],
+    runArtifacts: ["platform:AgentSession/RunArtifacts"],
+  },
   AgentArtifactPreview: {},
   AppPreview: {},
   ObjectTree: { files: ["panelRecordList", "panelRecordQuery"], rows: ["panelRecordList", "panelRecordQuery"] },
@@ -658,12 +665,23 @@ test("the built SDK's components.json is the catalogue its contract declares", (
     for (const removed of ["DashboardMetricPreview", "ScheduledTaskAppFilterBar", "ScheduledTaskRunDetail", "DataAdapterTestReport"]) {
       assert.equal(catalogue.components.find((c) => c.componentId === removed), undefined, `${removed} must be removed from the SDK catalogue`);
     }
-    assert.deepEqual(declared.get("AgentChat").inputs, {
+    const chat = declared.get("AgentChat");
+    assert.equal(chat.data.reply.delivery, "append");
+    assert.equal(chat.data.taskSnapshot.delivery, "value");
+    assert.equal(chat.data.taskProcess.delivery, "append");
+    for (const [slot, parameter] of [["history", "before"], ["reply", "position"], ["taskProcess", "taskId"], ["runArtifacts", "runId"]]) {
+      assert.deepEqual(chat.data[slot].runtimeParams, [parameter]);
+    }
+    assert.deepEqual(chat.inputs, {
+      agentTarget: { kind: "object", objectType: "platform:AgentDefinition" },
+      sessionTarget: { kind: "object", objectType: "platform:AgentSession" },
       sessionId: { kind: "scalar", type: "string" },
       agentId: { kind: "scalar", type: "string" },
       artifact: { kind: "json" },
     });
-    assert.deepEqual(declared.get("AgentChat").outputs, {
+    assert.deepEqual(chat.outputs, {
+      agentTarget: { kind: "object", objectType: "platform:AgentDefinition" },
+      sessionTarget: { kind: "object", objectType: "platform:AgentSession" },
       sessionId: { kind: "scalar", type: "string" },
       agentId: { kind: "scalar", type: "string" },
       artifact: { kind: "json" },

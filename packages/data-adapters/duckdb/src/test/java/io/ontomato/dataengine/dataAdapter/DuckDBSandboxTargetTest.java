@@ -56,8 +56,8 @@ class DuckDBSandboxTargetTest {
             {"answer":{"steps":[
               {"graph":{"patterns":[{"objects":[{"class":"%s","variable":"a"}]}]},
                "output":{"fields":[{"variable":"a","field":"value_varchar","as":"staged"}],
-                         "to_user":false,"save_table":"/intermediate"}},
-              {"graph":{"patterns":[{"objects":[{"class":"/intermediate","variable":"b"}]}]},
+                         "to_user":false,"save_table":"intermediate"}},
+              {"graph":{"patterns":[{"objects":[{"class":"intermediate","variable":"b"}]}]},
                "output":{"fields":[{"variable":"b","field":"staged","as":"value"}],"to_user":true}}]}}
             """.formatted(chinese)), target.sandboxId(), "test", null, config));
         assertEquals("written", result.getJSONArray("data").getJSONObject(0)

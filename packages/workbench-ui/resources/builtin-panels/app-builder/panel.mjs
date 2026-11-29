@@ -31,7 +31,6 @@ await mountPanel({
 
     const projectsRef = ref(null);
     const projectRef = ref(null);
-    const chatRef = ref(null);
     const sourceFilesRef = ref(null);
     const sourceFileRef = ref(null);
     const sourceDiffRef = ref(null);
@@ -114,15 +113,12 @@ await mountPanel({
       { immediate: true },
     );
 
-    // Keep selectedSession synchronized with session string state.
+    // Restore the selected session from the session deep link.
     watch(
       () => values.value.session,
       (sessionId) => {
-        const currentKey = values.value.selectedSession?.primaryKey ?? null;
-        if (typeof sessionId === "string" && sessionId && currentKey !== sessionId) {
-          instance.state.set("selectedSession", { className: AGENT_SESSION_TYPE, primaryKey: sessionId });
-        } else if ((!sessionId || typeof sessionId !== "string") && currentKey !== null) {
-          instance.state.set("selectedSession", null);
+        if ((values.value.selectedSession?.primaryKey ?? null) !== sessionId) {
+          instance.state.set("selectedSession", sessionId ? { className: AGENT_SESSION_TYPE, primaryKey: sessionId } : null);
         }
       },
       { immediate: true },
@@ -167,11 +163,8 @@ await mountPanel({
       { immediate: true },
     );
 
-    // Reset per-app transient view state when switching applications.
-    let previousAppId = currentAppId.value;
-    watch(currentAppId, (nextAppId) => {
-      if (nextAppId === previousAppId) return;
-      previousAppId = nextAppId;
+    // Read the keys from the app switch itself before another state write replaces them.
+    watch(currentAppId, () => {
       previewSelection.value = [];
       const patch = {
         file: null,
@@ -185,7 +178,7 @@ await mountPanel({
         patch.selectedSession = null;
       }
       instance.state.setState(patch);
-    });
+    }, { flush: "sync" });
 
     // ---- Project outputs ----
     const currentAppName = computed(() => {
@@ -296,11 +289,6 @@ await mountPanel({
     // ---- Helper functions & actions ----
     function shortCommit(sha) {
       return typeof sha === "string" ? sha.slice(0, 7) : "";
-    }
-
-    function outcomeCommit(outcome) {
-      if (!outcome || typeof outcome !== "object" || Array.isArray(outcome)) return "";
-      return typeof outcome.commit === "string" ? outcome.commit : "";
     }
 
     function setTab(nextTab) {
@@ -503,7 +491,6 @@ await mountPanel({
       t,
       projectsRef,
       projectRef,
-      chatRef,
       sourceFilesRef,
       sourceFileRef,
       sourceDiffRef,
@@ -543,7 +530,6 @@ await mountPanel({
       refreshTooltip,
       syncSourceRunning,
       shortCommit,
-      outcomeCommit,
       setTab,
       setPane,
       toggleFullPane,

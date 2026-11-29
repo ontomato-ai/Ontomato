@@ -11,6 +11,11 @@ import { tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 import type { ProductOwner } from "../product-governance/service-authentication";
+import {
+  ownerReadRegistration,
+  type RegisteredDataReadContext,
+  type RegisteredDataReadRegistration,
+} from "../product-panels/registered-data-read";
 import { readPlatformOntologyCounts } from "./query";
 import {
   AGENT_DEFINITION,
@@ -420,3 +425,26 @@ export function createPlatformOntologyCatalogueReads(owner: ProductOwner, viewer
     },
   };
 }
+
+function catalogueRead(
+  type: string,
+  name: string,
+  read: (catalogue: ReturnType<typeof createPlatformOntologyCatalogueReads>, context: RegisteredDataReadContext) => unknown,
+): RegisteredDataReadRegistration {
+  return ownerReadRegistration(type, name, context => ({
+    present: () => read(createPlatformOntologyCatalogueReads(context.owner, context.credentials), context),
+  }));
+}
+
+export const ontologyCatalogueDataReadRegistrations: RegisteredDataReadRegistration[] = [
+  catalogueRead(ONTOLOGY_TYPE, "list", catalogue => catalogue.list()),
+  catalogueRead(ONTOLOGY_TYPE, "count", catalogue => catalogue.count()),
+  catalogueRead(ONTOLOGY_TYPE, "properties", (catalogue, { params }) => catalogue.properties(params.type as string)),
+  catalogueRead(ONTOLOGY_TYPE, "typeRelations", (catalogue, { params }) => catalogue.typeRelations(params.type as string)),
+  catalogueRead(ONTOLOGY_TYPE, "reads", (catalogue, { params }) => catalogue.reads(params.type as string)),
+  catalogueRead(ONTOLOGY_TYPE, "operations", (catalogue, { params }) => catalogue.operations(params.type as string)),
+  catalogueRead(ONTOLOGY_RELATION_KIND, "list", catalogue => catalogue.relationKinds()),
+  catalogueRead(ONTOLOGY_RELATION_KIND, "count", catalogue => catalogue.relationCount()),
+  catalogueRead(ONTOLOGY_RELATION_KIND, "graphEdges", catalogue => catalogue.graphEdges()),
+  catalogueRead(ONTOLOGY_RELATION_KIND, "record", (catalogue, { selection }) => catalogue.relationRecord(selection.primaryKey!)),
+];

@@ -475,7 +475,7 @@ describe("token usage display", () => {
     const item = conversationItems(state).find((entry): entry is ResponseItem => entry.kind === "response")!;
     expect(item.usage).toEqual({
       counts: { input: 300, output: 130, cacheRead: 20, cacheWrite: 0, reasoning: 10, totalTokens: 460 },
-      last: { input: 200, output: 80, cacheRead: 20, cacheWrite: 0, reasoning: 10, totalTokens: 310 },
+      lastCallTokens: 310,
     });
 
     const root = mountResponse(item);

@@ -25,7 +25,7 @@ class OntologyApplicationSearchFactsTest {
         when(store.objectKeysByVerb("domain-a", Kind.AGENT, Set.of(Verb.USE), Set.of("domain-policy")))
             .thenReturn(Map.of());
         var controller = new AuthorizationPolicyGovernanceController(null, null, null, null, null,
-            null, null, store, null, null, null);
+            null, store, null, null, null);
         var read = controller.ontologyDomainSharedProducts().handler();
         assertEquals(Set.of("panel-a"), read.read(subject, Map.of("kind", "PANEL")));
         assertEquals(Set.of(), read.read(subject, Map.of("kind", "AGENT")));
@@ -56,7 +56,7 @@ class OntologyApplicationSearchFactsTest {
             .thenReturn(List.of(new ObjectGrant(policyId, shared, Verb.ENTER, null)));
 
         var controller = new AuthorizationPolicyGovernanceController(null, null, null, null, null,
-            catalog, null, store, null, null, null);
+            catalog, store, null, null, null);
         assertEquals(Set.of("ontology"), controller.ontologyDomainSharedApplications().handler().read(subject, Map.of()));
         verify(catalog).visibleEntries(subject);
         verify(store).domainPolicy(domain);
@@ -84,7 +84,7 @@ class OntologyApplicationSearchFactsTest {
             .thenReturn(List.of(new ObjectGrant(policy, panel, Verb.USE, null)));
 
         var controller = new AuthorizationPolicyGovernanceController(null, null, null, null, null,
-            catalog, null, store, null, null, null);
+            catalog, store, null, null, null);
         assertEquals(Set.of("shared"), controller.ontologyDomainSharedApplications().handler()
             .read(subject, Map.of("ids", List.of("hidden", "shared"))));
         assertEquals(Set.of("panel-a"), controller.ontologyDomainSharedProducts().handler()
