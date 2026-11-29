@@ -32,13 +32,7 @@ final class WorkbenchPanelReadExecutor {
         return enqueue(deadline, () -> inReadTransaction(deadline, read));
     }
 
-    CompletableFuture<WorkbenchPanelReadsController.ItemResult> submitProductGraph(
-            long deadline, Supplier<WorkbenchPanelReadsController.ItemResult> read) {
-        // The graph uses the same worker slot and deadline, with each owner fact in its own read transaction.
-        return enqueue(deadline, read);
-    }
-
-    private <T> CompletableFuture<T> enqueue(long deadline, Supplier<T> read) {
+    <T> CompletableFuture<T> enqueue(long deadline, Supplier<T> read) {
         var contextMap = ThreadContext.getImmutableContext();
         var contextStack = ThreadContext.getImmutableStack();
         var result = new CompletableFuture<T>();

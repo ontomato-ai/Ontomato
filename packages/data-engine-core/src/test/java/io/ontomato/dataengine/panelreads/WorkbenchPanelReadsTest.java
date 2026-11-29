@@ -137,7 +137,7 @@ class WorkbenchPanelReadsTest {
         var executor = mock(WorkbenchPanelReadExecutor.class);
         when(executor.submit(anyLong(), any())).thenAnswer(call ->
             CompletableFuture.supplyAsync(call.<Supplier<?>>getArgument(1), worker));
-        when(executor.submitProductGraph(anyLong(), any())).thenAnswer(call ->
+        when(executor.enqueue(anyLong(), any())).thenAnswer(call ->
             CompletableFuture.supplyAsync(call.<Supplier<?>>getArgument(1), worker));
         when(executor.inReadTransaction(anyLong(), any())).thenAnswer(call -> call.<Supplier<?>>getArgument(1).get());
         class LoggingInterceptors extends InterceptorRegistry {
