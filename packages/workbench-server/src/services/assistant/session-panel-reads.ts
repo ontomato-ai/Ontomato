@@ -36,7 +36,7 @@ import { assistantStore } from "./store";
 
 type RuntimeToolExecution = AgentHostRunSnapshot["toolExecutions"][number];
 type RuntimeRunPresentation = {
-  details?: Array<{ detail: RuntimeRunDetail; timestamp: number }>;
+  details?: Array<{ detail: RuntimeRunDetail; timestamp?: number | null }>;
   usageUpdate?: RuntimeUsageUpdate | null;
 };
 type RuntimeRunLike = Pick<AgentHostRunSnapshot["run"], "id" | "status" | "stopReason" | "errorMessage" | "answerMessageId" | "workspaceCommit" | "createdAt" | "finishedAt"> & RuntimeRunPresentation;
@@ -315,6 +315,7 @@ function projectProcess(
       runId,
       order,
       kind: "detail",
+      ...(entry.timestamp != null && { timestamp: entry.timestamp }),
       detail: agentSessionProcessDetailSchema.parse(entry.detail),
     });
   }
@@ -437,6 +438,7 @@ function projectEvent(envelope: RuntimeEventEnvelope): AgentSessionPublicEvent |
           key: `detail:${envelope.cursor.runId}:${event.detail.key}`,
           runId: envelope.cursor.runId,
           kind: "detail",
+          timestamp: Date.parse(envelope.timestamp),
           detail: agentSessionProcessDetailSchema.parse(event.detail),
         },
       };

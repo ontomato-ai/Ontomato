@@ -43,8 +43,63 @@ export function agentSessionRunUsage(
   return hasTokens(sum) ? { counts: sum } : undefined;
 }
 
+type PendingMessage = AgentSessionRunSnapshotValue["pendingMessages"][number];
+
+/** Place details against messages without changing any entry's identity or first position. */
+export function orderAgentSessionProcess(
+  entries: readonly AgentSessionProcessEntry[],
+  messages: readonly AgentSessionMessageRecord[],
+  pendingMessages: readonly PendingMessage[] = [],
+): AgentSessionProcessEntry[] {
+  const runId = entries[0]?.runId;
+  const runMessages = [...orderedSessionRecords(messages.filter(record => record.runId === runId)), ...pendingMessages];
+  const anchors = new Map(runMessages.map(({ id, message }, index) => [id, {
+    timestamp: message.timestamp, index, first: Infinity, last: -Infinity,
+  }]));
+  const toolMessages = new Map<string, string>();
+  for (const { id, message } of runMessages) {
+    if (message.role !== "assistant") continue;
+    for (const part of message.content) {
+      if (part.type === "toolCall") toolMessages.set(part.id, id);
+    }
+  }
+  for (const entry of entries) {
+    if (entry.kind === "detail") continue;
+    const id = entry.kind === "tool" ? toolMessages.get(entry.toolCallId) : entry.messageId;
+    const anchor = id === undefined ? undefined : anchors.get(id);
+    if (anchor) {
+      anchor.first = Math.min(anchor.first, entry.order);
+      anchor.last = Math.max(anchor.last, entry.order);
+    }
+  }
+
+  // A message with no visible block still has a boundary before the next visible message.
+  const timeline = [...anchors.values()];
+  let next = Infinity;
+  for (const anchor of [...timeline].reverse()) {
+    if (anchor.first === Infinity) anchor.first = next;
+    next = anchor.first;
+  }
+
+  const placed = entries.map(entry => {
+    if (entry.kind !== "detail") return { entry, at: entry.order, side: 0, boundary: 0, time: 0 };
+    if (entry.detail.scope === "message" && entry.detail.ref) {
+      const anchor = anchors.get(entry.detail.ref);
+      if (!anchor) return { entry, at: Infinity, side: 0, boundary: 0, time: 0 };
+      const hasBlock = anchor.last !== -Infinity;
+      return { entry, at: hasBlock ? anchor.last : anchor.first, side: hasBlock ? 1 : -1, boundary: anchor.index * 2 + 1, time: 0 };
+    }
+    const time = entry.timestamp ?? Infinity;
+    const anchor = timeline.find(message => time <= message.timestamp);
+    return { entry, at: anchor?.first ?? Infinity, side: anchor ? -1 : 1, boundary: anchor ? anchor.index * 2 : 0, time };
+  });
+  // Placement metadata is local to the sort; the entries keep their original order values.
+  return placed.sort((a, b) => a.at - b.at || a.side - b.side || a.boundary - b.boundary
+    || a.time - b.time || a.entry.order - b.entry.order).map(({ entry }) => entry);
+}
+
 function nextOrder(entries: readonly AgentSessionProcessEntry[], seq: number) {
-  return Math.max(seq, (entries.at(-1)?.order ?? -1) + 1);
+  return entries.reduce((next, entry) => Math.max(next, entry.order + 1), seq);
 }
 
 function updateMessageProcess(
@@ -100,7 +155,7 @@ function updateMessageProcess(
       projected.delete(entry.key);
     }
   }
-  return next.concat([...projected.values()]).sort((a, b) => a.order - b.order);
+  return next.concat([...projected.values()]);
 }
 
 function mergeProcess(entries: AgentSessionProcessEntry[], event: ProcessEvent, seq: number) {
@@ -115,7 +170,11 @@ function mergeProcess(entries: AgentSessionProcessEntry[], event: ProcessEvent, 
   let entry: AgentSessionProcessEntry;
   if (event.type === "process_started") {
     entry = { ...event.entry, order, output: previous?.kind === "tool" ? previous.output : "" };
-  } else if (event.entry.kind === "detail" || event.entry.kind === "input") {
+  } else if (event.entry.kind === "detail") {
+    const { timestamp, ...detail } = event.entry;
+    const firstTimestamp = previous?.kind === "detail" ? previous.timestamp : timestamp;
+    entry = { ...detail, order, ...(firstTimestamp !== undefined && { timestamp: firstTimestamp }) };
+  } else if (event.entry.kind === "input") {
     entry = { ...event.entry, order };
   } else {
     if (previous?.kind !== "tool") throw new Error("Session tool update has no initial process entry");
@@ -148,12 +207,19 @@ export function createAgentSessionReadState(
   initial: AgentSessionRunSnapshotValue | AgentSessionTaskProcessSnapshot,
   historyMessages: readonly AgentSessionMessageRecord[] = [],
 ): SessionReader<DisplaySnapshot | AgentSessionTaskProcessSnapshot, AgentSessionReplyItem | AgentSessionTaskProcessItem> {
-  const settled = new Map(historyMessages.map(row => [row.id, row]));
+  const history = new Map(historyMessages.map(row => [row.id, row]));
+  const settled = new Map(history);
+  function displayProcess(cut: AgentSessionRunSnapshotValue | AgentSessionTaskProcessSnapshot) {
+    const records = new Map(history);
+    for (const row of cut.messages) records.set(row.id, row);
+    return orderAgentSessionProcess(cut.run.process, [...records.values()], cut.pendingMessages);
+  }
   function fromSnapshot(cut: AgentSessionRunSnapshotValue | AgentSessionTaskProcessSnapshot): DisplaySnapshot | AgentSessionTaskProcessSnapshot {
-    if (!("pendingQuestions" in cut)) return { ...cut, messages: orderedSessionRecords(cut.messages) };
+    const process = displayProcess(cut);
+    if (!("pendingQuestions" in cut)) return { ...cut, messages: orderedSessionRecords(cut.messages), run: { ...cut.run, process } };
     for (const row of cut.messages) settled.set(row.id, row);
     return { ...cut, messages: orderedSessionRecords(cut.messages),
-      run: { ...cut.run, usage: agentSessionRunUsage(cut.run, [...settled.values()]) } };
+      run: { ...cut.run, process, usage: agentSessionRunUsage(cut.run, [...settled.values()]) } };
   }
   let value = fromSnapshot(initial);
   // Runtime block indices can skip content that has no public delta. Keep those indices until the full message arrives.
@@ -259,6 +325,9 @@ export function createAgentSessionReadState(
           process: value.run.process.filter(entry => entry.kind !== "note" || entry.messageId !== event.answerMessageId)
             .map(entry => entry.kind === "tool" && entry.status === "running" ? { ...entry, status: "unknown" } : entry) };
         break;
+    }
+    if (next.run.process !== value.run.process || next.messages !== value.messages || next.pendingMessages !== value.pendingMessages) {
+      next.run = { ...next.run, process: displayProcess(next) };
     }
     return value = next;
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createAgentSessionReadState } from "../session-read.ts";
+import { createAgentSessionReadState, orderAgentSessionProcess } from "../session-read.ts";
 
 const runId = "33333333-3333-4333-8333-333333333333";
 const sessionId = "11111111-1111-4111-8111-111111111111";
@@ -171,4 +171,74 @@ test("a task card merges its narrow snapshot and frames without adding session f
     ...cut.run, status: "stopped", stopReason: "stop", process: [{ ...partial.run.process[0], status: "unknown" }],
   });
   assert.deepEqual(Object.keys(reader.value).sort(), Object.keys(cut).sort());
+});
+
+const firstMessageId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const secondMessageId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const firstNoteKey = `note:${firstMessageId}:0`;
+const secondNoteKey = `note:${secondMessageId}:0`;
+
+function note(id, messageSeq, timestamp) {
+  return { id, runId, contextSeq: messageSeq, messageSeq,
+    message: { role: "assistant", timestamp, stopReason: "toolUse", content: [{ type: "text", text: id }] } };
+}
+
+function detailEntry(key, ref, timestamp) {
+  return { key: `detail:${runId}:${key}`, runId, kind: "detail",
+    ...(timestamp === undefined ? {} : { timestamp }),
+    detail: { key, scope: ref ? "message" : "run", ref, category: "diagnostic", text: key, level: "info", action: null } };
+}
+
+const messages = [note(firstMessageId, 1, 100), note(secondMessageId, 2, 300)];
+const generalDetail = detailEntry("general", null, 200);
+const attachedDetail = detailEntry("attached", firstMessageId, 400);
+
+function messageEnd(seq, { id, contextSeq, messageSeq, message }) {
+  return frame(streamId, seq, { type: "message_end", messageId: id, contextSeq, messageSeq, message });
+}
+
+test("a late message detail goes after the referenced message in continuous delivery", () => {
+  const reader = createAgentSessionReadState(snapshot(streamId, 0));
+  reader.apply(messageEnd(1, messages[0]));
+  reader.apply(messageEnd(2, messages[1]));
+  reader.apply(frame(streamId, 3, { type: "process_changed", entry: detailEntry("linked-without-time", firstMessageId) }));
+  assert.deepEqual(reader.value.run.process.map(entry => entry.kind === "detail" ? entry.detail.key : entry.key),
+    [firstNoteKey, "linked-without-time", secondNoteKey]);
+  assert.equal(Object.hasOwn(reader.value.run.process[1], "timestamp"), false);
+});
+
+test("first display times give history, initial and replacement snapshots and live delivery the same process order", () => {
+  const noTime = detailEntry("without-time", null);
+  const raw = [
+    ...messages.map(({ id }, order) => ({ kind: "note", key: `note:${id}:0`, runId, messageId: id, order, text: id, final: true })),
+    { ...generalDetail, order: 2 }, { ...attachedDetail, order: 3 }, { ...noTime, order: 4 },
+  ];
+  const cut = { ...snapshot(streamId, 9, raw), messages };
+  const expected = [firstNoteKey, attachedDetail.key, generalDetail.key, secondNoteKey, noTime.key];
+  const keys = entries => entries.map(entry => entry.key);
+  const initial = createAgentSessionReadState(cut);
+  assert.deepEqual(keys(initial.value.run.process), expected);
+  assert.deepEqual(initial.value.run.process.map(entry => entry.order), [0, 3, 2, 1, 4]);
+  const historyCut = { ...cut, messages: [] };
+  assert.deepEqual(keys(createAgentSessionReadState(historyCut, messages).value.run.process), expected);
+  assert.deepEqual(keys(orderAgentSessionProcess(cut.run.process, messages)), expected);
+  assert.deepEqual(keys(cut.run.process), keys(raw));
+
+  const reader = createAgentSessionReadState(snapshot(streamId, 0));
+  const pushDetail = (seq, entry) => reader.apply(frame(streamId, seq, { type: "process_changed", entry }));
+  reader.apply(messageEnd(1, messages[0]));
+  pushDetail(2, generalDetail);
+  reader.apply(messageEnd(3, messages[1]));
+  pushDetail(4, attachedDetail);
+  pushDetail(5, noTime);
+  assert.deepEqual(keys(reader.value.run.process), expected);
+  pushDetail(6, { ...generalDetail, timestamp: 600, detail: { ...generalDetail.detail, text: "updated" } });
+  pushDetail(7, { ...noTime, timestamp: 700 });
+  assert.deepEqual(keys(reader.value.run.process), expected);
+  assert.equal(reader.value.run.process[2].timestamp, 200);
+  assert.equal(reader.value.run.process[2].detail.text, "updated");
+  assert.equal(Object.hasOwn(reader.value.run.process[4], "timestamp"), false);
+
+  reader.apply({ type: "snapshot", snapshot: cut });
+  assert.deepEqual(keys(reader.value.run.process), expected);
 });
