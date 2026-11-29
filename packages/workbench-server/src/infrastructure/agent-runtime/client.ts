@@ -1,7 +1,7 @@
 import { agentRunIntentSchema } from "@ontomato/contracts/agent-channel";
 import { runtimeMessageSchema } from "@ontomato/contracts/agent-runtime-messages";
 import { runtimeSessionHistorySchema, type SessionHistoryQuery } from "@ontomato/contracts/session-history";
-import { modelOptionsSchema } from "@ontomato/contracts/model-settings";
+import { chatModelSelectionCheckResponseSchema } from "@ontomato/contracts/model-settings";
 import { correlationId as normalizeCorrelationId, getServiceLogContext, logHeaders, withServiceLogContext } from "@ontomato/service-logging";
 import { createLogger } from "../../logging/logger";
 const logger = createLogger("runtime-client");
@@ -108,8 +108,9 @@ export class RuntimeClient {
       }
     }
   }
-  async modelOptions() {
-    return modelOptionsSchema.parse(await this.request("/v1/models/options"));
+  async checkChatModelSelection(modelId: string) {
+    const result = await this.request("/v1/models/chat-selection/check", "POST", { selections: [{ modelId }] });
+    return chatModelSelectionCheckResponseSchema.parse(result).results[0].modelAllowed;
   }
   async mcpOptions() {
     return mcpServiceOptionsSchema.parse(await this.request("/v1/mcp/services/names"));
