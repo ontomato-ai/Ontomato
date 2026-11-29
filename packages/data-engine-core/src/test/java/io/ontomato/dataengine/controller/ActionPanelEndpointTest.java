@@ -29,6 +29,7 @@ import io.ontomato.dataengine.service.IdentityService;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OwnerFieldRefusal;
 import io.ontomato.dataengine.service.OwnerRefusal;
+import io.ontomato.dataengine.service.SandboxPermissionPresentation;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.service.SubjectDirectory;
 import io.ontomato.dataengine.bean.action.Action;
@@ -312,6 +313,32 @@ class ActionPanelEndpointTest {
     assertTrue(body.getBooleanValue("success"));
     assertEquals("unchecked", body.getJSONObject("data").getString("status"));
     verify(sandboxPermissions).read("domain");
+    verifyNoMoreInteractions(sandboxPermissions);
+  }
+
+  @Test
+  void sandboxPanelReadPresentsTheSubjectsPersistedCapabilityWithoutProbing() {
+    var capability = JSONObject.of("status", "failed", "supported", true, "canCreateAndDrop", false,
+        "reason", "CREATE TABLE denied", "probeNote", "Creates and drops a probe table");
+    when(sandboxPermissions.read("reader-domain")).thenReturn(capability);
+    ReflectionTestUtils.setField(controller, "sandboxPermissionPresentation",
+        new SandboxPermissionPresentation(langService));
+    when(langService.get("fr", "panels.dataAdapters.sandbox.failedDetail")).thenReturn("Raison : {reason}");
+    var previousLocale = LocaleContextHolder.getLocaleContext();
+    LocaleContextHolder.setLocale(Locale.FRENCH);
+    try {
+      var read = controller.actionPanelSandboxCapability();
+      var record = (JSONObject) read.handler().read(subject("reader-domain", "reader"), Map.of());
+      assertEquals("domain", record.getString("primaryKey"));
+      assertEquals("Raison : CREATE TABLE denied", record.getJSONObject("fields").getString("sandboxDetail"));
+      assertEquals("danger", record.getJSONObject("tones").getString("sandboxStatus"));
+      assertEquals(JSONObject.of("sandboxStatus", "failed", "sandboxSupported", true, "sandboxCanCreateAndDrop", false,
+          "sandboxReason", "CREATE TABLE denied", "sandboxProbeNote", "Creates and drops a probe table"),
+          record.getJSONObject("outputs"));
+    } finally {
+      LocaleContextHolder.setLocaleContext(previousLocale);
+    }
+    verify(sandboxPermissions).read("reader-domain");
     verifyNoMoreInteractions(sandboxPermissions);
   }
 

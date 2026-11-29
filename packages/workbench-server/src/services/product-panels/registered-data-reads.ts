@@ -1,4 +1,3 @@
-import { actionDataReadRegistrations } from "../action/panel-reads";
 import { dataAdapterDataReadRegistrations } from "../admin/data-adapters-panel";
 import { feedbackDataReadRegistrations } from "../admin/feedback-panel-reads";
 import { modelSettingsDataReadRegistrations } from "../admin/model-settings-panel";
@@ -58,7 +57,6 @@ export const registeredDataReads: readonly RegisteredDataReadRegistration[] = [
   ...skillDataReadRegistrations,
   ...ontologyDataReadRegistrations,
   ...triggerDataReadRegistrations,
-  ...actionDataReadRegistrations,
   ...dataAdapterDataReadRegistrations,
   ...ontologyModelDataReadRegistrations,
   ...objectDetailDataReadRegistrations,
