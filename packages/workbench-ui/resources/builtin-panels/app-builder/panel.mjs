@@ -163,11 +163,8 @@ await mountPanel({
       { immediate: true },
     );
 
-    // Reset per-app transient view state when switching applications.
-    let previousAppId = currentAppId.value;
-    watch(currentAppId, (nextAppId) => {
-      if (nextAppId === previousAppId) return;
-      previousAppId = nextAppId;
+    // Read the keys from the app switch itself before another state write replaces them.
+    watch(currentAppId, () => {
       previewSelection.value = [];
       const patch = {
         file: null,
@@ -181,7 +178,7 @@ await mountPanel({
         patch.selectedSession = null;
       }
       instance.state.setState(patch);
-    });
+    }, { flush: "sync" });
 
     // ---- Project outputs ----
     const currentAppName = computed(() => {
