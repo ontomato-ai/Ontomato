@@ -26,7 +26,6 @@ import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import io.ontomato.dataengine.service.agent.OntologyGenerationService;
 import io.ontomato.dataengine.util.CodeHashUtil;
 import io.ontomato.dataengine.util.DBSchemaUtil;
-import jakarta.annotation.PostConstruct;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -37,6 +36,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -46,6 +46,7 @@ import org.springframework.stereotype.Service;
  * harness workspace: program, parameters, return definition, raw result and the explanation.
  */
 @Service
+@DependsOn("actionDraftSchema")
 public class ActionDraftService {
   private static final Logger log = LoggerFactory.getLogger(ActionDraftService.class);
   private static final long TTL_HOURS = 12;
@@ -73,33 +74,6 @@ public class ActionDraftService {
     this.langService = langService;
     this.identity = identity;
     this.actionDao = actionDao;
-  }
-
-  @PostConstruct
-  public void initialize() {
-    store.update(
-        """
-        CREATE TABLE IF NOT EXISTS action_drafts (
-          id uuid PRIMARY KEY,
-          domain_id text NOT NULL,
-          owner_id text NOT NULL,
-          session_id uuid,
-          run_id uuid,
-          code_hash text NOT NULL,
-          draft_hash text,
-          program text NOT NULL,
-          parameters jsonb NOT NULL,
-          return_def jsonb NOT NULL,
-          result jsonb NOT NULL,
-          action jsonb NOT NULL,
-          definition jsonb NOT NULL,
-          explanation_missing boolean NOT NULL DEFAULT false,
-          created_at timestamptz NOT NULL DEFAULT now(),
-          expires_at timestamptz NOT NULL,
-          consumed_at timestamptz);
-        CREATE INDEX IF NOT EXISTS action_drafts_owner ON action_drafts(domain_id,owner_id,created_at DESC);
-        ALTER TABLE action_drafts ADD COLUMN IF NOT EXISTS draft_hash text;
-        """);
   }
 
   private Owner owner() {
