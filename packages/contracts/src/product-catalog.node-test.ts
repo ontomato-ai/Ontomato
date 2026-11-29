@@ -676,3 +676,25 @@ test("applicationPanelUseSchema accepts pageComposer bottom/none and rejects inv
     pageComposer: "none",
   }).success, false);
 });
+
+test("applicationSourceManifestSchema rejects author-supplied entry.home and matches panel entry contract", async () => {
+  const { applicationSourceManifestSchema } = await import("./application-catalogue");
+  const validManifest = {
+    declaration: { names: { en: "Inventory" }, descriptions: {}, icon: "builder", groups: [] },
+    entry: { path: "/applications/inventory", renderer: "panels" as const },
+    panelUses: [],
+  };
+  assert.deepEqual(applicationSourceManifestSchema.parse(validManifest).entry, {
+    path: "/applications/inventory",
+    renderer: "panels",
+  });
+
+  const withHome = applicationSourceManifestSchema.safeParse({
+    ...validManifest,
+    entry: { ...validManifest.entry, home: "/applications/inventory/main" },
+  });
+  assert.equal(withHome.success, false);
+  if (!withHome.success) {
+    assert.match(withHome.error.issues[0]?.message ?? "", /derived by the platform/i);
+  }
+});
