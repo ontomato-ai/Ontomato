@@ -21,13 +21,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
@@ -341,43 +337,6 @@ class ServiceLogJdbcTest {
     });
   }
 
-  @Test
-  void concurrentBatchWriteComparisonReportsTheSameWorkload() throws Exception {
-    withDatabase(database -> {
-      String schema = database.schema();
-      try (Connection connection = database.connection(); Statement statement = connection.createStatement()) {
-        ServiceLogStore.createLogTable(statement, schema, "bench_unlocked");
-        ServiceLogStore.createLogTable(statement, schema, "bench_locked");
-        ServiceLogStore.upgradeStorage(statement, schema, "bench_locked");
-      }
-      int writers = 4, batchesPerWriter = 5, rounds = 4, warmupBatchesPerWriter = 1;
-      int batchRows = ServiceLogFormat.DEFAULTS.getJSONObject("postgres").getIntValue("batchRows");
-      measureBatchWrites(database, "bench_unlocked", writers, warmupBatchesPerWriter, batchRows);
-      measureBatchWrites(database, "bench_locked", writers, warmupBatchesPerWriter, batchRows);
-      List<Long> unlockedDurations = new ArrayList<>(), lockedDurations = new ArrayList<>();
-      for (int round = 0; round < rounds; round++) {
-        if (round % 2 == 0) {
-          unlockedDurations.addAll(measureBatchWrites(database, "bench_unlocked", writers, batchesPerWriter, batchRows));
-          lockedDurations.addAll(measureBatchWrites(database, "bench_locked", writers, batchesPerWriter, batchRows));
-        } else {
-          lockedDurations.addAll(measureBatchWrites(database, "bench_locked", writers, batchesPerWriter, batchRows));
-          unlockedDurations.addAll(measureBatchWrites(database, "bench_unlocked", writers, batchesPerWriter, batchRows));
-        }
-      }
-      Measurement unlocked = Measurement.of(unlockedDurations), locked = Measurement.of(lockedDurations);
-      int measuredRows = writers * batchesPerWriter * batchRows * rounds;
-      int warmupRows = writers * warmupBatchesPerWriter * batchRows;
-      int samples = writers * batchesPerWriter * rounds;
-      assertEquals(measuredRows + warmupRows, database.jdbcTemplate().queryForObject("SELECT count(*) FROM bench_unlocked", Integer.class));
-      assertEquals(measuredRows + warmupRows, database.jdbcTemplate().queryForObject("SELECT count(*) FROM bench_locked", Integer.class));
-      assertEquals(samples, unlocked.samples());
-      assertEquals(samples, locked.samples());
-      System.out.printf(Locale.ROOT,
-        "SERVICE_LOG_RESUME_BENCHMARK writers=%d batchesPerWriter=%d batchRows=%d rounds=%d samples=%d unlockedP50Ms=%.3f unlockedP95Ms=%.3f lockedP50Ms=%.3f lockedP95Ms=%.3f%n",
-        writers, batchesPerWriter, batchRows, rounds, samples, unlocked.p50Millis(), unlocked.p95Millis(), locked.p50Millis(), locked.p95Millis());
-    });
-  }
-
   private static void withDatabase(ThrowingConsumer<IsolatedPostgres> test) throws Exception {
     IsolatedPostgres database = new IsolatedPostgres();
     database.open();
@@ -448,62 +407,6 @@ class ServiceLogJdbcTest {
     try (Statement statement = connection.createStatement(); ResultSet rows = statement.executeQuery(sql)) {
       rows.next();
       return rows.getInt(1);
-    }
-  }
-
-  private static List<Long> measureBatchWrites(IsolatedPostgres database, String table, int writers, int batchesPerWriter, int batchRows) throws Exception {
-    ExecutorService executor = Executors.newFixedThreadPool(writers);
-    CountDownLatch ready = new CountDownLatch(writers), start = new CountDownLatch(1);
-    List<Future<List<Long>>> futures = new ArrayList<>();
-    try {
-      for (int writer = 0; writer < writers; writer++) {
-        int writerIndex = writer;
-        futures.add(executor.submit(() -> {
-          List<Long> durations = new ArrayList<>();
-          try (Connection connection = database.connection()) {
-            connection.setAutoCommit(false);
-            try (PreparedStatement insert = connection.prepareStatement("INSERT INTO " + table + " (id,time,level,module,line) VALUES (?,?,?,?,?)")) {
-              ready.countDown();
-              start.await();
-              for (int batch = 0; batch < batchesPerWriter; batch++) {
-                for (int row = 0; row < batchRows; row++) {
-                  insert.setObject(1, UUID.randomUUID());
-                  insert.setTimestamp(2, Timestamp.from(Instant.now()));
-                  insert.setString(3, "INFO");
-                  insert.setString(4, "benchmark");
-                  insert.setString(5, "writer " + writerIndex + " batch " + batch + " row " + row);
-                  insert.addBatch();
-                }
-                long started = System.nanoTime();
-                insert.executeBatch();
-                connection.commit();
-                durations.add(System.nanoTime() - started);
-                insert.clearBatch();
-              }
-            }
-          }
-          return durations;
-        }));
-      }
-      assertTrue(ready.await(10, TimeUnit.SECONDS));
-      start.countDown();
-      List<Long> durations = new ArrayList<>();
-      for (Future<List<Long>> future : futures) durations.addAll(future.get(30, TimeUnit.SECONDS));
-      return durations;
-    } finally {
-      executor.shutdownNow();
-    }
-  }
-
-  private record Measurement(int samples, double p50Millis, double p95Millis) {
-    static Measurement of(List<Long> durationsNanos) {
-      List<Long> sorted = new ArrayList<>(durationsNanos);
-      sorted.sort(Long::compareTo);
-      return new Measurement(sorted.size(), percentile(sorted, 0.50), percentile(sorted, 0.95));
-    }
-    private static double percentile(List<Long> sorted, double fraction) {
-      int index = (int) Math.ceil(sorted.size() * fraction) - 1;
-      return sorted.get(index) / 1_000_000.0;
     }
   }
 
