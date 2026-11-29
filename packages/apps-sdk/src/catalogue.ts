@@ -131,7 +131,7 @@ const components: readonly ComponentMetadata[] = [
     role: "control",
     group: "conversation",
     meaning:
-      "Displays the selected agent's conversation. Bind candidates to AgentDefinition.conversationCandidates and history, reply, taskSnapshot, taskProcess and runArtifacts to the selected AgentSession. The member's agent declaration supplies the initial selection. Bind createSession to the selected agent, and send, answer and cancel to the selected session. Session and agent IDs support reopening a conversation; artifact identifies the selected file for AgentArtifactPreview. Use the projection ref to call component.requestArtifactAction(message) to request an artifact action in the open session; it requires acceptance of a new run. The component claims the page composer while mounted. sessionContext supplies the creation context.",
+      "Displays the selected agent's conversation. Bind candidates to AgentDefinition.conversationCandidates and history, reply, taskSnapshot, taskProcess and runArtifacts to the selected AgentSession. The member's agent declaration supplies the initial selection. Bind the draft input and output to the same string state to prefill and observe the current composer text. The read-only cancelRunId identifies the run that the selected session can stop; offer a stop action only when it has a value. Bind createSession to the selected agent, and send, answer and cancel to the selected session. Session and agent IDs support reopening a conversation; artifact identifies the selected file for AgentArtifactPreview. Use the projection ref to call component.requestArtifactAction(message) to request an artifact action in the open session; it requires acceptance of a new run. The component claims the page composer while mounted. sessionContext supplies the creation context.",
     effects: "Creates conversations and sends, answers or cancels through the member's registered operations. Reads and operations use the current reader's permissions.",
     bindsElement: ["PlatformObjectType:platform:AgentDefinition", "PlatformObjectType:platform:AgentSession"],
     data: {
@@ -148,6 +148,7 @@ const components: readonly ComponentMetadata[] = [
       sessionId: { kind: "scalar", type: "string" },
       agentId: { kind: "scalar", type: "string" },
       artifact: { kind: "json" },
+      draft: { kind: "scalar", type: "string" },
     },
     outputs: {
       agentTarget: { kind: "object", objectType: "platform:AgentDefinition" },
@@ -155,11 +156,13 @@ const components: readonly ComponentMetadata[] = [
       sessionId: { kind: "scalar", type: "string" },
       agentId: { kind: "scalar", type: "string" },
       artifact: { kind: "json" },
+      draft: { kind: "scalar", type: "string" },
     },
     readOnlyOutputs: {
       status: { kind: "scalar", type: "string" },
       sessionId: { kind: "scalar", type: "string" },
       busy: { kind: "scalar", type: "boolean" },
+      cancelRunId: { kind: "scalar", type: "string" },
     },
     configProps: [
       "showHeader", "placeholderKey", "sessionContext", "collapsed", "greeting", "greetingKey", "description",

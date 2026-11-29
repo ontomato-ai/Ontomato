@@ -49,3 +49,5 @@ Inside a registered panel, choose between two official projection members:
   "names": { "en": "Home", "zh-CN": "首页" }
 }
 ```
+
+For an entry that places a full AgentChat, bind the optional `draft` input and output to one nonpersistent string state field. An application can write link text there to prefill the composer. For a Stop control elsewhere on that page, pass the chat's read-only `cancelRunId` to its registered `cancel` operation when the output has a value. [Conversation workbench](conversation-workbench.md#draft-text-and-an-external-stop-button)

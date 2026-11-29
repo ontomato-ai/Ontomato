@@ -672,12 +672,14 @@ test("the built SDK's components.json is the catalogue its contract declares", (
     for (const [slot, parameter] of [["history", "before"], ["reply", "position"], ["taskProcess", "taskId"], ["runArtifacts", "runId"]]) {
       assert.deepEqual(chat.data[slot].runtimeParams, [parameter]);
     }
+    assert.deepEqual(chat.readOnlyOutputs.cancelRunId, { kind: "scalar", type: "string" });
     assert.deepEqual(chat.inputs, {
       agentTarget: { kind: "object", objectType: "platform:AgentDefinition" },
       sessionTarget: { kind: "object", objectType: "platform:AgentSession" },
       sessionId: { kind: "scalar", type: "string" },
       agentId: { kind: "scalar", type: "string" },
       artifact: { kind: "json" },
+      draft: { kind: "scalar", type: "string" },
     });
     assert.deepEqual(chat.outputs, {
       agentTarget: { kind: "object", objectType: "platform:AgentDefinition" },
@@ -685,6 +687,7 @@ test("the built SDK's components.json is the catalogue its contract declares", (
       sessionId: { kind: "scalar", type: "string" },
       agentId: { kind: "scalar", type: "string" },
       artifact: { kind: "json" },
+      draft: { kind: "scalar", type: "string" },
     });
     assert.deepEqual(declared.get("AgentArtifactPreview").inputs, {
       artifact: { kind: "json" },
