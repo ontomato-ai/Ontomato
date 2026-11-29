@@ -1,18 +1,29 @@
 import { z } from "zod";
 import { panelDownloadReceiptSchema } from "@ontomato/contracts/panel-download";
 import { panelReadOperationJsonResultSchema } from "@ontomato/contracts/panel-operations";
-import { EXPORT_FEEDBACK, FEEDBACK_RECORD } from "@ontomato/contracts/platform-object-types";
+import { EXPORT_FEEDBACK, FEEDBACK_RECORD, USER } from "@ontomato/contracts/platform-object-types";
 import type { FeedbackRecord } from "@ontomato/contracts/feedback";
 import { panelReadParameterSchemas, type PanelGroupCounts, type PanelRecord, type PanelRecordQuery } from "@ontomato/contracts/panel-projection";
+import { principalDirectoryResponseSchema } from "@ontomato/contracts/principal-directory";
 import { tForLocale } from "../../i18n";
 import { workbenchManagement } from "@ontomato/contracts/workbench-management";
 import { assertManagement } from "../../identity/management";
-import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 import type { PanelReadServerOperation } from "../product-panels/server-operations";
-import { localReadRegistration, type RegisteredDataReadRegistration, type RegisteredLocalDataRead } from "../product-panels/registered-data-read";
-import type { ProductOwner } from "../product-governance/service-authentication";
-import { countFeedback, listFeedback } from "./feedback-store";
+import {
+  defaultRegisteredJavaCall,
+  ownerReadRegistration,
+  readyPayload,
+  type RegisteredDataReadRegistration,
+} from "../product-panels/registered-data-read";
+import {
+  completeFeedbackRows,
+  countFeedback,
+  feedbackUserIds,
+  readFeedbackRunMessages,
+  selectFeedbackRows,
+  type FeedbackRowPage,
+} from "./feedback-store";
 import { exportFeedback, feedbackExportTimeZone } from "./feedback-export";
 
 /*
@@ -73,10 +84,9 @@ function feedbackRow(record: FeedbackRecord, fieldLabels: Record<string, string>
   };
 }
 
-function feedbackReads(owner: ProductOwner, viewer: AssistantCredentials, requireAccess: () => Promise<void> | void) {
-  const locale = viewer.locale;
+function feedbackFieldLabels(locale: string | undefined) {
   const t = (key: string) => tForLocale(locale, key);
-  const fieldLabels = () => ({
+  return {
     sourceType: t("api.feedback.filters.sourceType"),
     rating: t("api.feedback.filters.rating"),
     userId: t("api.feedbackExport.columns.user"),
@@ -89,84 +99,106 @@ function feedbackReads(owner: ProductOwner, viewer: AssistantCredentials, requir
     turnKey: t("api.feedbackExport.columns.turnKey"),
     relatedId: t("api.feedbackExport.columns.relatedId"),
     updatedAt: t("api.feedbackExport.columns.updatedAt"),
-  });
-
-  return {
-    async query(params: Record<string, unknown>): Promise<PanelRecordQuery> {
-      await requireAccess();
-      const { search, sourceType, rating, page: pageParam, cursor, size } = queryInputSchema.parse(params);
-      const effectiveSize = pageParam?.size ?? size;
-      const offset = pageParam
-        ? (pageParam.number - 1) * pageParam.size
-        : (cursor === undefined ? 0 : Number(cursor));
-      const page = await listFeedback({
-        domainId: owner.domainId,
-        keyword: search || undefined,
-        sourceType: sourceType && sourceType !== "all" ? sourceType : undefined,
-        rating: rating && rating !== "all" ? rating : undefined,
-        limit: effectiveSize,
-        offset,
-        locale,
-        viewer,
-      });
-      const labels = fieldLabels();
-      return {
-        rows: page.records.map((item) => feedbackRow(item, labels)),
-        ...(offset + page.limit < page.total ? { nextCursor: String(offset + page.limit) } : {}),
-        total: page.total,
-      };
-    },
-
-    async counts(params: Record<string, unknown>): Promise<PanelGroupCounts> {
-      await requireAccess();
-      const { by, search, sourceType, rating } = countsInputSchema.parse(params);
-      const grouped = await countFeedback({
-        domainId: owner.domainId,
-        by,
-        keyword: search || undefined,
-        sourceType: sourceType && sourceType !== "all" ? sourceType : undefined,
-        rating: rating && rating !== "all" ? rating : undefined,
-      });
-      const keys = by === "sourceType" ? (["qa", "analysis_task"] as const) : (["like", "dislike"] as const);
-      const prefix = by === "sourceType" ? "api.feedback.sources" : "api.feedback.ratings";
-      const total = keys.reduce((sum, key) => sum + (grouped[key] ?? 0), 0);
-      return [
-        { key: "all", label: t("panels.feedback.all"), count: total },
-        ...keys.map((key) => ({ key, label: t(`${prefix}.${key}`), count: grouped[key] ?? 0 })),
-      ];
-    },
-
-    async record(primaryKey: string): Promise<PanelRecord> {
-      await requireAccess();
-      if (!UUID_PATTERN.test(primaryKey)) throw new HttpError(400, "Invalid feedback ID", "INVALID_REQUEST");
-      const page = await listFeedback({
-        domainId: owner.domainId,
-        feedbackId: primaryKey,
-        all: true,
-        locale,
-        viewer,
-      });
-      const found = page.records[0];
-      if (!found) throw new HttpError(404, "Feedback record not found", "NOT_FOUND");
-      return feedbackRow(found, fieldLabels());
-    },
   };
 }
 
-export function createRegisteredFeedbackReadAdapter(owner: ProductOwner, viewer: AssistantCredentials, javaFacts: unknown) {
-  return feedbackReads(owner, viewer, () => {
-    if (javaFacts !== workbenchManagement.feedbackRead.id)
-      throw new HttpError(502, "Invalid feedback read approval", "PANEL_READ_OWNER_RESPONSE_INVALID");
-  });
+function requireFeedbackApproval(payload: unknown) {
+  if (payload !== workbenchManagement.feedbackRead.id)
+    throw new HttpError(502, "Invalid feedback read approval", "PANEL_READ_OWNER_RESPONSE_INVALID");
 }
 
-function managedFeedbackRead(
-  read: (adapter: ReturnType<typeof createRegisteredFeedbackReadAdapter>, primaryKey: string, params: Record<string, unknown>) => Promise<unknown>,
-): RegisteredLocalDataRead {
+async function readFeedbackCounts(domainId: string, locale: string | undefined, params: Record<string, unknown>): Promise<PanelGroupCounts> {
+  const { by, search, sourceType, rating } = countsInputSchema.parse(params);
+  const grouped = await countFeedback({
+    domainId,
+    by,
+    keyword: search || undefined,
+    sourceType: sourceType && sourceType !== "all" ? sourceType : undefined,
+    rating: rating && rating !== "all" ? rating : undefined,
+  });
+  const keys = by === "sourceType" ? (["qa", "analysis_task"] as const) : (["like", "dislike"] as const);
+  const prefix = by === "sourceType" ? "api.feedback.sources" : "api.feedback.ratings";
+  const total = keys.reduce((sum, key) => sum + (grouped[key] ?? 0), 0);
+  return [
+    { key: "all", label: tForLocale(locale, "panels.feedback.all"), count: total },
+    ...keys.map((key) => ({ key, label: tForLocale(locale, `${prefix}.${key}`), count: grouped[key] ?? 0 })),
+  ];
+}
+
+function memberNames(payload: unknown) {
+  return new Map(
+    principalDirectoryResponseSchema.parse(payload).options
+      .map(({ id, name }) => [id, name] as const),
+  );
+}
+
+function feedbackRecordReadRegistration(method: "query" | "record"): RegisteredDataReadRegistration {
   return {
-    readJavaFacts: true,
-    read: (owner, _ranges, facts, credentials, primaryKey, params) =>
-      read(createRegisteredFeedbackReadAdapter(owner, credentials, facts), primaryKey!, params),
+    typeId: FEEDBACK_RECORD,
+    method,
+    async plan(context) {
+      const locale = context.credentials.locale;
+      let selected: FeedbackRowPage | undefined;
+      let selectionFailure: unknown;
+      let query: { offset: number } | undefined;
+      try {
+        if (method === "query") {
+          const { search, sourceType, rating, page: pageParam, cursor, size } = queryInputSchema.parse(context.params);
+          const effectiveSize = pageParam?.size ?? size;
+          const offset = pageParam
+            ? (pageParam.number - 1) * pageParam.size
+            : (cursor === undefined ? 0 : Number(cursor));
+          selected = await selectFeedbackRows({
+            domainId: context.owner.domainId,
+            keyword: search || undefined,
+            sourceType: sourceType && sourceType !== "all" ? sourceType : undefined,
+            rating: rating && rating !== "all" ? rating : undefined,
+            limit: effectiveSize,
+            offset,
+            locale,
+          });
+          query = { offset };
+        } else {
+          const primaryKey = context.selection.primaryKey!;
+          if (!UUID_PATTERN.test(primaryKey)) throw new HttpError(400, "Invalid feedback ID", "INVALID_REQUEST");
+          selected = await selectFeedbackRows({
+            domainId: context.owner.domainId,
+            feedbackId: primaryKey,
+            all: true,
+            locale,
+          });
+        }
+      } catch (error) {
+        if (error instanceof HttpError || error instanceof z.ZodError) throw error;
+        selectionFailure = error;
+      }
+      const userIds = feedbackUserIds(selected?.rows ?? []);
+      return {
+        reads: [
+          { call: defaultRegisteredJavaCall(context) },
+          ...(userIds.length ? [{ call: { type: USER, name: "principalDirectory", parameters: { kind: "member", ids: userIds } } }] : []),
+        ],
+        async present(results) {
+          requireFeedbackApproval(readyPayload(results[0]).payload);
+          if (selectionFailure) throw selectionFailure;
+          const userNames = userIds.length
+            ? memberNames(readyPayload(results[1]!).payload)
+            : new Map<string, string>();
+          const runMessages = await readFeedbackRunMessages(selected!.rows);
+          const page = completeFeedbackRows(selected!, { runMessages, userNames }, locale);
+          if (method === "query") {
+            return {
+              rows: page.records.map((item) => feedbackRow(item, feedbackFieldLabels(locale))),
+              ...(query!.offset + page.limit < page.total ? { nextCursor: String(query!.offset + page.limit) } : {}),
+              total: page.total,
+            } satisfies PanelRecordQuery;
+          }
+          const found = page.records[0];
+          if (!found) throw new HttpError(404, "Feedback record not found", "NOT_FOUND");
+          return feedbackRow(found, feedbackFieldLabels(locale));
+        },
+      };
+    },
   };
 }
 
@@ -208,10 +240,13 @@ export const feedbackExportOperation = {
 } satisfies PanelReadServerOperation & { labelKey: string };
 
 export const feedbackDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  localReadRegistration(FEEDBACK_RECORD, "query",
-    managedFeedbackRead((reads, _key, params) => reads.query(params))),
-  localReadRegistration(FEEDBACK_RECORD, "counts",
-    managedFeedbackRead((reads, _key, params) => reads.counts(params))),
-  localReadRegistration(FEEDBACK_RECORD, "record",
-    managedFeedbackRead((reads, key) => reads.record(key))),
+  feedbackRecordReadRegistration("query"),
+  ownerReadRegistration(FEEDBACK_RECORD, "counts", context => ({
+    call: defaultRegisteredJavaCall(context),
+    present: async payload => {
+      requireFeedbackApproval(payload);
+      return readFeedbackCounts(context.owner.domainId, context.credentials.locale, context.params);
+    },
+  })),
+  feedbackRecordReadRegistration("record"),
 ];

@@ -17,7 +17,7 @@ Business knowledge:
 {{BUSSINESS_KNOWLEDGE}}
 
 DSL rules:
-{{DSL_RULE}}
+Use the DSL section of the ontology-query skill.
 
 Prefer DSL for filtering, joins, aggregation, grouping, deduplication and sorting
 where supported. A plain DSL JSON is a complete simple package. Use Python only

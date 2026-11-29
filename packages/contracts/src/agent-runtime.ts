@@ -241,6 +241,21 @@ export const runtimeSessionStatusesResponseSchema = z
     sessions: z.array(runtimeSessionStatusSchema),
   })
   .strict();
+export const runtimeRunMessagesRequestSchema = z
+  .object({
+    runIds: z.array(runtimeIdSchema),
+  })
+  .strict();
+export const runtimeRunMessagesResponseSchema = z
+  .object({
+    // Same order as runIds; any missing/inaccessible run rejects the entire request.
+    runs: z.array(z.object({
+      runId: runtimeIdSchema,
+      messages: z.array(runtimeMessageRecordSchema),
+    }).strict()),
+  })
+  .strict();
+export type RuntimeRunMessages = z.infer<typeof runtimeRunMessagesResponseSchema>["runs"];
 /** Without waitFor the current state is returned at once; with it, at stop or after timeoutMs. */
 export const runtimeRunStatusQuerySchema = z
   .object({

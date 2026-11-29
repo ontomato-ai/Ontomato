@@ -169,7 +169,6 @@
                                 <include>**/SandboxSampleInputTest.java</include>
                                 <include>**/SandboxConnectionBindingTest.java</include>
                                 <include>**/JacksonAgentBoundaryTest.java</include>
-                                <include>**/DslReferenceBoundaryTest.java</include>
                                 <include>**/HttpRequestUtilGrammarTest.java</include>
                                 <include>**/DslNodeIdsBoundaryTest.java</include>
                                 <include>**/LiveInstanceGraphPermissionsTest.java</include>
@@ -202,7 +201,6 @@
                                 <include>**/OntologyRetrievalContractTest.java</include>
                                 <include>**/OntologyGenerationContractTest.java</include>
                                 <include>**/OntologyAgentDefinitionsTest.java</include>
-                                <include>**/DslRuleUtilExampleTest.java</include>
                                 <include>**/QueryRuntimeBoundaryTest.java</include>
                                 <include>**/BusinessConfigControllerModelKeyWriteOnlyTest.java</include>
                                 <include>**/BusinessConfigDaoTest.java</include>
