@@ -354,10 +354,14 @@ it("follows appended log lines only when the viewport was at the bottom", async 
 
 it("keeps the latest log window in arrival order when an append crosses the buffer limit", async () => {
   const { left, stream } = await connectBoth();
-  const remaining = Array.from({ length: 4999 }, (_, index) => `line ${index + 2}`);
-  stream.append("workbenchLogs", "ontomato", 5000, ["line 1", ...remaining]);
+  const firstBatch: [string, ...string[]] = [
+    "line 1", ...Array.from({ length: 4999 }, (_, index) => `line ${index + 2}`),
+  ];
+  const lastMessage = "line 5001";
+  const messages = [...firstBatch, lastMessage];
+  stream.append("workbenchLogs", "ontomato", 5000, firstBatch);
   await vi.waitFor(() => expect(lines(left)).toHaveLength(5000), { timeout: 5000 });
-  stream.append("workbenchLogs", "ontomato", 5001, ["line 5001"]);
+  stream.append("workbenchLogs", "ontomato", 5001, [lastMessage]);
   await vi.waitFor(() => {
     const visible = lines(left);
     expect(visible).toHaveLength(4000);
