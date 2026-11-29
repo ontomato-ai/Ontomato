@@ -260,6 +260,16 @@ it("invokes the four published operations on the mounted chat and reports its no
     await vi.waitFor(() => expect(state).toHaveBeenLastCalledWith(expect.objectContaining({
       status: "ready", busy: false, sessionId: session.primaryKey, sessionTarget: session, agentTarget: agent,
     })));
+    const draft = "Please check these figures before sending.";
+    expect(content.panel.manifest.state.draft).toMatchObject({ type: { kind: "scalar", type: "string" }, personal: false, deepLink: false });
+    expect(content.panel.manifest.members.chat).toMatchObject({
+      inputs: { draft: { state: "draft" } }, outputs: { draft: { state: "draft" } },
+    });
+    app.vm.applyState({ draft });
+    await vi.waitFor(() => expect(state).toHaveBeenLastCalledWith(expect.objectContaining({ draft })));
+    expect(router.currentRoute.value.fullPath).toBe(chatUse.path);
+    expect(sent.filter(r => r.path === "/api/panel-operations/intents")).toEqual([]);
+
     const calls = [
       { name: "createSession", target: agent, input: {} },
       { name: "send", target: session, input: { message: "hello", presentationBinding: { viewId: randomUUID() } } },

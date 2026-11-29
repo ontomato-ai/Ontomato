@@ -11,6 +11,10 @@
         "sessionTarget": {
           "kind": "object",
           "objectType": "platform:AgentSession"
+        },
+        "draft": {
+          "kind": "scalar",
+          "type": "string"
         }
       },
       "outputs": {
@@ -32,6 +36,10 @@
         },
         "artifact": {
           "kind": "json"
+        },
+        "draft": {
+          "kind": "scalar",
+          "type": "string"
         }
       },
       "data": {
