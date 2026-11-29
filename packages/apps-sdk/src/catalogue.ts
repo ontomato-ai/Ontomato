@@ -383,7 +383,7 @@ const components: readonly ComponentMetadata[] = [
     },
     configProps: [
       "fixedFields", "initialValues", "layout", "labelPosition", "labelWidth", "actions", "presentation", "groups", "cardColumns",
-      "activeGroup", "allowStepJump", "unassignedFields", "showToc", "columns", "showChangeSummary",
+      "activeGroup", "allowStepJump", "unassignedFields", "showToc", "columns", "showChangeSummary", "emptyText",
       "changeSummaryTitle", "persistDraft", "unsavedSwitchMode",
     ],
   }),

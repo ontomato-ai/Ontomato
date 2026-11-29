@@ -210,6 +210,33 @@
     justify-content: flex-end;
     gap: var(--spacing-xs, 8px);
   }
+  .db-style-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm, 8px);
+  }
+  .db-style-select {
+    width: 100%;
+    max-width: 260px;
+    min-height: 32px;
+    padding-inline: 8px;
+    border: 1px solid var(--sdk-border-color);
+    border-radius: var(--radius-sm, 6px);
+    background: var(--sdk-bg-color);
+    color: var(--sdk-text-color-primary);
+    font: inherit;
+  }
+  .db-style-preview {
+    height: min(360px, 50vh);
+    min-height: 220px;
+    min-width: 0;
+  }
+  .db-style-hint {
+    margin: 0;
+    padding-block: var(--spacing-sm, 8px);
+    color: var(--sdk-text-color-secondary);
+    font-size: var(--text-sm, 13px);
+  }
   .db-form-wrap {
     width: 100%;
     min-width: 0;
@@ -403,6 +430,19 @@
           <button
             type="button"
             class="db-icon-btn"
+            :title="t('card.style')"
+            :aria-label="t('card.style')"
+            :disabled="locked"
+            data-action="card-style"
+            @click.stop="openChartStyle(itemRef, row, title || row.label)"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 3v18h18M8 16v-4m5 4V7m5 9v-7" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="db-icon-btn"
             :title="t('card.parameters')"
             :aria-label="t('card.parameters')"
             :disabled="locked"
@@ -478,6 +518,47 @@
         @discarded="closeCardDialog"
       ></projection>
     </div>
+  </sdk-dialog>
+
+  <sdk-dialog
+    v-model="styleDialogOpen"
+    :title="styleDialogTitle"
+    width="min(680px, calc(100vw - 24px))"
+    :close-on-click-modal="false"
+    :close-on-press-escape="!styleSaving"
+    :show-close="!styleSaving"
+    append-to-body
+    destroy-on-close
+  >
+    <div v-if="styleDialogOpen && styleOptions" class="db-style-body">
+      <label class="db-dialog-label" for="db-style-type">{{ t('dialog.styleType') }}</label>
+      <select id="db-style-type" v-model="styleSelection" :disabled="styleSaving" class="db-style-select">
+        <option v-for="choice in styleOptions.choices" :key="choice" :value="choice">{{ t('style.' + choice) }}</option>
+      </select>
+      <projection
+        slot="chartStylePreview"
+        :values="{ fileOverride: stylePreview }"
+        class="db-style-preview"
+      ></projection>
+    </div>
+    <p v-else class="db-style-hint" role="status">{{ t('dialog.styleUnavailable') }}</p>
+    <template #footer>
+      <div class="db-dialog-footer">
+        <sdk-button :disabled="styleSaving" data-action="cancel-style" @click="closeCardDialog">
+          {{ t(styleOptions ? 'dialog.cancel' : 'dialog.close') }}
+        </sdk-button>
+        <sdk-button
+          v-if="styleOptions"
+          type="primary"
+          :loading="styleSaving"
+          :disabled="!canSaveStyle"
+          data-action="save-style"
+          @click="saveChartStyle"
+        >
+          {{ t('dialog.confirm') }}
+        </sdk-button>
+      </div>
+    </template>
   </sdk-dialog>
 
   <sdk-dialog
