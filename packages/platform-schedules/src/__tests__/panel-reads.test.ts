@@ -1,76 +1,61 @@
 import { expect, it, vi } from "vitest";
 import { panelFormDescriptionSchema } from "@ontomato/contracts/panel-projection";
-import { platformTaskRunSchema, platformTaskSchema, type PlatformTask, type PlatformTaskList } from "@ontomato/contracts/platform-schedules";
+import { platformTaskRunSchema, platformTaskSchema, type PlatformTask, type PlatformTriggerTargets } from "@ontomato/contracts/platform-schedules";
 import examples from "../../../contracts/examples/platform-schedules.json";
-import { createScheduledTaskReads } from "../panel-reads";
+import { createScheduledTaskReads, createTriggerReadPresenter, presentTriggerForm } from "../panel-reads";
 
 const action = platformTaskSchema.parse(examples.creates[0].response);
 const app = platformTaskSchema.parse(examples.creates.find(item => item.name === "agents-instruction")!.response);
 const actionRun = platformTaskRunSchema.parse(examples.runs[0].response);
 const namedApp = { id: "agents", name: "Agents", icon: "bot", description: null, available: true, unavailableReason: null, taskCount: 1 };
 
+const targetKindLabels = [
+  { key: "application", label: "Application" }, { key: "action", label: "Action" }, { key: "workflow", label: "Workflow" },
+];
+const targets: PlatformTriggerTargets & { applications: typeof namedApp[] } = {
+  actions: [{ id: "correct-status", name: "Update status", description: null }],
+  workflows: [{ id: "daily-report", name: "Daily report", description: null }],
+  applications: [namedApp],
+};
+const translate = (key: string) => key;
+
 function setup(tasks: PlatformTask[] = [app, action]) {
-  const directory = { applications: [namedApp], missingIds: [] };
   const api = {
-    list: vi.fn(async (): Promise<PlatformTaskList> => ({ tasks, timeZone: action.timeZone })),
     task: vi.fn(async (id: string) => tasks.find(task => task.id === id)!),
-    form: vi.fn(async () => { throw new Error("Unexpected application form"); }),
     runs: vi.fn(async (_id: string, _cursor?: string | null) => ({ runs: [actionRun], nextCursor: "older" })),
     run: vi.fn(async (_id: string, _runId: string) => actionRun),
-    applicationsStatus: vi.fn(async () => directory),
-    targets: vi.fn(async () => ({
-      actions: [{ id: "correct-status", name: "Update status", description: null }],
-      workflows: [{ id: "daily-report", name: "Daily report", description: null }],
-      applications: [namedApp],
-    })),
-    describeTargets: vi.fn(async (rows: readonly PlatformTask[], _directory: typeof directory) => rows.map(row => row.targetKind !== "application" ? row : ({
-      ...row, targetName: "Warehouse assistant", summary: [{ key: "instruction", label: "Instructions", value: "Check stock levels" }],
-    }))),
   };
-  return { api, reads: createScheduledTaskReads(api, "en", key => key) };
+  return { api, reads: createScheduledTaskReads(api, "en", translate) };
 }
 
-it("uses the viewer's resolved application data for target searches and does not look it up for native-only lists", async () => {
-  const { api, reads } = setup();
-  expect((await reads.list({ scope: "action" })).map(row => row.primaryKey)).toEqual([action.id]);
-  expect(api.applicationsStatus).not.toHaveBeenCalled();
-  const [row] = await reads.list({ scope: "application", search: "stock levels" });
-  expect(row.fields).toMatchObject({ targetName: "Warehouse assistant", targetIcon: "bot", targetId: "agents" });
-  expect(row.outputs).toMatchObject({ definitionStatus: "PUBLISHED", targetKind: "application" });
-  expect(api.describeTargets).toHaveBeenCalledOnce();
-  expect(api.describeTargets.mock.calls[0][0].map(task => task.id)).toEqual([app.id]);
-  expect((await reads.record(app.id)).fields.targetName).toBe("Warehouse assistant");
-  expect(await reads.list({ status: "PENDING_REVIEW" })).toEqual([]);
-});
-
-it("reads counts without loading target names", async () => {
-  const issue = { ...action, enabled: true, pause: { code: "credential_invalid" as const, message: "Credential expired" }, nextRunAt: null };
-  const { api, reads } = setup([issue, app]);
-  expect((await reads.counts()).find(group => group.key === "action")?.count).toBe(1);
-  expect((await reads.counts("attention")).find(group => group.key === "issues")?.count).toBe(1);
-  expect(api.applicationsStatus).not.toHaveBeenCalled();
-  expect(api.describeTargets).not.toHaveBeenCalled();
-  expect(api.targets).not.toHaveBeenCalled();
+it("presents resolved application fields and passes through the owner's attention", () => {
+  const [row] = createTriggerReadPresenter("en", translate).rows([{
+    task: { ...app, targetName: "Warehouse assistant" },
+    attention: { isRunning: false, needsIntervention: true, attentionGroup: "issues" },
+  }], { applications: [namedApp], missingIds: [] });
+  expect(row.fields).toMatchObject({ targetName: "Warehouse assistant", targetIcon: "bot", targetId: "agents", attentionGroup: "issues" });
+  expect(row.outputs).toMatchObject({ definitionStatus: "PUBLISHED", targetKind: "application", needsIntervention: true });
 });
 
 it("projects typed native inputs, clears them when changing the target, and lets an author choose a pending draft", async () => {
-  const { api, reads } = setup();
-  const edit = panelFormDescriptionSchema.parse(await reads.form(action.id, {}));
+  const readApplicationForm = vi.fn(async () => { throw new Error("Unexpected application form"); });
+  const form = (task: PlatformTask | undefined, params: Parameters<typeof presentTriggerForm>[2]) =>
+    presentTriggerForm(task, action.timeZone, params, targets, { targetKindLabels, frequencyValueSchema: {}, frequencyErrors: [] }, readApplicationForm, translate);
+  const edit = panelFormDescriptionSchema.parse(await form(action, {}));
   expect(edit.fields.find(field => field.path === "/task/capabilityContent/runStartParameters")?.control.kind).toBe("string-array");
   expect(edit.values.task).toMatchObject({ capabilityContent: action.content });
-  const changed = panelFormDescriptionSchema.parse(await reads.form(action.id, {
+  const changed = panelFormDescriptionSchema.parse(await form(action, {
     changedField: "/task/targetKind", values: { task: { targetKind: "workflow", capabilityContent: action.content } },
   }));
   expect(changed.values.task).toMatchObject({ targetId: "", capabilityContent: { inputs: {} } });
   expect(changed.fields.some(field => field.path.endsWith("runStartParameters"))).toBe(false);
-  const create = panelFormDescriptionSchema.parse(await reads.createForm({
+  const create = panelFormDescriptionSchema.parse(await form(undefined, {
     values: { task: { title: "Nightly report", targetKind: "workflow", targetId: "daily-report", enabled: false } },
   }));
   expect(create.errors).toEqual([]);
   expect(create.save.path).toContain("enabled=false");
   expect(create.fields.find(field => field.path === "/task/coauthorIds")?.control).toMatchObject({ kind: "reference", multiple: true });
-  expect(api.form).not.toHaveBeenCalled();
-  expect(api.describeTargets).not.toHaveBeenCalled();
+  expect(readApplicationForm).not.toHaveBeenCalled();
 });
 
 it("uses the viewer's history for the default drawer and never substitutes another run for an explicit id", async () => {
@@ -88,6 +73,4 @@ it("uses the viewer's history for the default drawer and never substitutes anoth
   api.run.mockRejectedValueOnce(new Error("read refused"));
   await expect(reads.runRecord(action.id, "another-member-run")).rejects.toThrow("read refused");
   expect(api.run).toHaveBeenCalledWith(action.id, "another-member-run");
-  expect(api.applicationsStatus).not.toHaveBeenCalled();
-  expect(api.describeTargets).not.toHaveBeenCalled();
 });

@@ -55,6 +55,14 @@ export function applicationDraftErrors(form: PlatformScheduleForm, parameters: F
   return errors;
 }
 
+function presentFrequencyRefusal(error: unknown): never {
+  if (!(error instanceof ScheduleRequestError) || error.code !== "INVALID_REQUEST") throw error;
+  const fields = error.refusal?.fields;
+  if (!fields?.length || !fields.every(field => field.code === "invalid_number" && field.field.startsWith("/frequency/"))) throw error;
+  const panelFields = fields.map(field => ({ ...field, field: `/task${field.field}`, code: "invalid_format" as const }));
+  throw new ScheduleRequestError(422, { code: "FIELD_VALIDATION_FAILED", message: panelFields[0]!.message, fields: panelFields });
+}
+
 /** The same panel submission is executed for a human or an agent. */
 export function scheduledTaskPanelOperations(host: Pick<PlatformSchedulesHost, "request">) {
   const api = createSchedulesApi(host);
@@ -96,14 +104,14 @@ export function scheduledTaskPanelOperations(host: Pick<PlatformSchedulesHost, "
   return {
     async create(values: Readonly<PanelFormValues>, intentId: string) {
       const { input, enabled } = await submission(values);
-      return api.create(input, intentId, enabled);
+      return api.create(input, intentId, enabled).catch(presentFrequencyRefusal);
     },
     async save(id: string, values: Readonly<PanelFormValues>, revision: number, submittedFields?: readonly string[]) {
       const task = await api.task(id);
       const selection = scheduledTaskPanelSubmission(values, submittedFields);
       const { input } = await submission(selection, task, submittedFields !== undefined);
       // Echo the observed revision, not the one returned by the preparatory read.
-      return api.update(id, { ...input, revision });
+      return api.update(id, { ...input, revision }).catch(presentFrequencyRefusal);
     },
     renewCredential: api.renewCredential,
     setEnabled: api.setEnabled,

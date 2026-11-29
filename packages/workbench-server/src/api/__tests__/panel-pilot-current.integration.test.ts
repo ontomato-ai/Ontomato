@@ -22,7 +22,7 @@ import {
   SKILL, TEST_EXECUTE_METRIC_VIEW, TEST_METRIC_VIEW, TRIGGER, USER,
 } from "@ontomato/contracts/platform-object-types";
 import { skillEditorAccessRequestSchema } from "@ontomato/contracts/skill-editor-access";
-import { platformScheduleFormSchema, platformTaskRunSchema, platformTaskSchema } from "@ontomato/contracts/platform-schedules";
+import { platformScheduleFormSchema, platformTaskListSchema, platformTaskRunSchema, platformTaskSchema, type PlatformTask } from "@ontomato/contracts/platform-schedules";
 import { scheduledTaskPanelMessages, scheduledTaskPanelTextZhCn } from "@ontomato/platform-schedules/panel-text";
 import examples from "../../../../contracts/examples/platform-schedules.json";
 import { writeBundledAppSdkFixture } from "../../__tests__/fixtures/bundled-app-sdk";
@@ -170,11 +170,24 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
   if (type === APPLICATION && name === "scheduleTargets")
     return ownerData(await owner.get("/platform/applications", { purpose: "schedules" }));
   if (type === TRIGGER) {
-    if (name === "list" || name === "status") return owner.get("/platform/triggers");
+    const row = (item: PlatformTask) => ({
+      task: item, attention: item.activeRunId == null
+        ? { isRunning: false, needsIntervention: false, attentionGroup: "idle" }
+        : { isRunning: true, needsIntervention: false, attentionGroup: "running" },
+    });
+    const formFacts = {
+      targetKindLabels: [
+        { key: "application", label: "应用" }, { key: "action", label: "动作" }, { key: "workflow", label: "流程" },
+      ],
+      frequencyValueSchema: {}, frequencyErrors: [],
+    };
+    if (name === "status") return owner.get("/platform/triggers");
+    if (name === "list") return platformTaskListSchema.parse(await owner.get("/platform/triggers")).tasks.map(row);
     if (name === "record") return owner.get(`/platform/triggers/${key}`);
+    if (name === "panelRecord") return row(platformTaskSchema.parse(await owner.get(`/platform/triggers/${key}`)));
     if (name === "targets") return owner.get("/platform/triggers/targets");
-    if (name === "form") return { task: await owner.get(`/platform/triggers/${key}`), edit: { allowed: true } };
-    if (name === "createForm") return { timeZone: task.timeZone };
+    if (name === "form") return { task: await owner.get(`/platform/triggers/${key}`), edit: { allowed: true }, ...formFacts };
+    if (name === "createForm") return { timeZone: task.timeZone, ...formFacts };
     if (name === "applicationLabelAccess") return { inspection: { allowed: false }, caseSets: { allowed: false } };
     if (name === "runs") return owner.get(`/platform/triggers/${key}/runs`, { cursor: String(parameters.cursor) });
     if (name === "run") return owner.get(`/platform/triggers/${key}/runs/${parameters.runId}`);

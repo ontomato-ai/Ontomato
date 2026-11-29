@@ -1356,6 +1356,38 @@
     "value": "Workflow"
   },
   {
+    "key": "platformSchedules.panelFields.allApplications",
+    "value": "All"
+  },
+  {
+    "key": "platformSchedules.targetKind.application",
+    "value": "Application"
+  },
+  {
+    "key": "platformSchedules.targetKind.workflow",
+    "value": "Workflow"
+  },
+  {
+    "key": "platformSchedules.attention.issues",
+    "value": "Needs attention"
+  },
+  {
+    "key": "platformSchedules.attention.results",
+    "value": "Recent results"
+  },
+  {
+    "key": "platformSchedules.attention.running",
+    "value": "Running"
+  },
+  {
+    "key": "platformSchedules.frequency.aboveMaximum",
+    "value": "Number must be less than or equal to {limit}"
+  },
+  {
+    "key": "platformSchedules.frequency.belowMinimum",
+    "value": "Number must be greater than or equal to {limit}"
+  },
+  {
     "key": "Trigger.effect.unsupported",
     "value": "Only action and workflow effects are supported"
   },
