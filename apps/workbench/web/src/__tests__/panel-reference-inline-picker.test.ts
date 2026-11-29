@@ -205,6 +205,208 @@ it("keeps form field mode intact when formField is declared and renders nothing 
   expect(container.querySelector(".sdk-inline-reference-picker")).toBeNull();
 });
 
+it("keeps a rows picker inline inside a form field slot and writes its selected state", async () => {
+  const formProjection: DirectProjection = {
+    ...meta,
+    id: "binding-form",
+    name: "Binding form",
+    componentId: "@ontomato/sdk:ObjectForm",
+    inputs: {
+      agent: { kind: "object", objectType: AGENT_DEFINITION },
+      values: { kind: "json" },
+      changedField: { kind: "scalar", type: "string" },
+    },
+    outputs: {},
+    config: {},
+    data: {
+      form: {
+        source: { object: { input: "agent" } },
+        read: "form",
+        params: { values: { input: "values" }, changedField: { input: "changedField" } },
+      },
+    },
+    operations: {
+      save: { operation: { kind: "PlatformOperation", id: `${AGENT_DEFINITION}.save` }, target: { input: "agent" } },
+    },
+  };
+  const pickerProjection: DirectProjection = {
+    ...meta,
+    id: "binding-rows-picker",
+    name: "Binding rows picker",
+    componentId: "@ontomato/sdk:ReferencePicker",
+    inputs: {},
+    outputs: { selected: { kind: "object", objectType: OBJECT_TYPE } },
+    config: {},
+    data: {
+      rows: { source: { type: { kind: "PlatformObjectType", id: OBJECT_TYPE } }, read: "list", params: {} },
+    },
+    operations: {},
+  };
+  const manifest: DirectPanelManifest = {
+    state: {
+      agent: { type: { kind: "object", objectType: AGENT_DEFINITION }, personal: false, deepLink: false, external: false },
+      picked: { type: { kind: "object", objectType: OBJECT_TYPE }, personal: false, deepLink: false, external: false },
+    },
+    members: {
+      form: { target: { projectionId: formProjection.id }, inputs: { agent: { state: "agent" } } },
+      picker: { target: { projectionId: pickerProjection.id }, outputs: { selected: { state: "picked" } } },
+    },
+  };
+  const fields = [
+    {
+      path: "/model",
+      label: "Model",
+      required: false,
+      readOnly: false,
+      valueSchema: {},
+      control: { kind: "reference", objectType: MODEL_OPTION, multiple: false },
+    },
+  ];
+  const rows = [
+    { primaryKey: "Person", label: "Person", fields: {} },
+    { primaryKey: "Order", label: "Order", fields: {} },
+  ];
+
+  const { container, reads, instance } = mountPanel(
+    manifest,
+    { [formProjection.id]: formProjection, [pickerProjection.id]: pickerProjection },
+    (request) => {
+      if ("operations" in request) {
+        return ready({
+          save: {
+            kind: "form.save",
+            handlerRef: `${AGENT_DEFINITION}.save`,
+            label: "Save",
+            effect: "write",
+            target: { source: "input", input: "agent" },
+            inputSchema: {},
+            resultSchema: {},
+            batch: false,
+          },
+        });
+      }
+      if (request.dataName === "rows") return ready(rows);
+      return ready({ fields, values: {}, errors: [], revision: 1, save: { method: "PUT", path: "/agents/:id", bodySchema: {} } });
+    },
+    {
+      initial: { agent: { className: AGENT_DEFINITION, primaryKey: "a-1" } },
+      members: ["form"],
+      memberSlots: (instance) => ({ form: { "field-model": () => [h(PanelMember, { instance, member: "picker" })] } }),
+    },
+  );
+
+  await vi.waitFor(() => {
+    expect(container.querySelector(".sdk-owner-form-field-list .sdk-inline-reference-picker")?.getAttribute("data-state")).toBe("ready");
+  });
+  expect(container.querySelector(".sdk-reference-picker")).toBeNull();
+  expect(reads.some((request) => request.dataName === "options" || request.dataName === "selected")).toBe(false);
+
+  container.querySelector<HTMLElement>(".sdk-inline-reference-picker .el-select__wrapper")!
+    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await vi.waitFor(() => {
+    const order = [...document.querySelectorAll<HTMLElement>(".el-select-dropdown__item")]
+      .find((el) => el.textContent?.includes("Order"));
+    expect(order).toBeTruthy();
+    order!.click();
+  });
+  await vi.waitFor(() => {
+    expect(instance.state.values.value.picked).toEqual({ className: OBJECT_TYPE, primaryKey: "Order" });
+  });
+});
+
+it("does not read an undeclared selected datum in form field mode", async () => {
+  const formProjection: DirectProjection = {
+    ...meta,
+    id: "agent-form",
+    name: "Agent form",
+    componentId: "@ontomato/sdk:ObjectForm",
+    inputs: {
+      agent: { kind: "object", objectType: AGENT_DEFINITION },
+      values: { kind: "json" },
+      changedField: { kind: "scalar", type: "string" },
+    },
+    outputs: {},
+    config: {},
+    data: {
+      form: {
+        source: { object: { input: "agent" } },
+        read: "form",
+        params: { values: { input: "values" }, changedField: { input: "changedField" } },
+      },
+    },
+    operations: {
+      save: { operation: { kind: "PlatformOperation", id: `${AGENT_DEFINITION}.save` }, target: { input: "agent" } },
+    },
+  };
+  const pickerProjection: DirectProjection = {
+    ...meta,
+    id: "model-picker",
+    name: "Model picker",
+    componentId: "@ontomato/sdk:ReferencePicker",
+    inputs: {},
+    outputs: {},
+    config: {},
+    data: {
+      options: { source: { type: { kind: "PlatformObjectType", id: MODEL_OPTION } }, read: "options", params: {} },
+    },
+    operations: {},
+  };
+  const manifest: DirectPanelManifest = {
+    state: {
+      agent: { type: { kind: "object", objectType: AGENT_DEFINITION }, personal: false, deepLink: false, external: false },
+    },
+    members: {
+      form: { target: { projectionId: formProjection.id }, inputs: { agent: { state: "agent" } } },
+      model: { target: { projectionId: pickerProjection.id }, inputs: {} },
+    },
+  };
+  const fields = [
+    {
+      path: "/model",
+      label: "Model",
+      required: false,
+      readOnly: false,
+      valueSchema: {},
+      control: { kind: "reference", objectType: MODEL_OPTION, multiple: false },
+    },
+  ];
+  const gpt = { primaryKey: "openai/gpt", value: "openai/gpt", label: "GPT" };
+
+  const { container, reads } = mountPanel(
+    manifest,
+    { [formProjection.id]: formProjection, [pickerProjection.id]: pickerProjection },
+    (request) => {
+      if ("operations" in request) {
+        return ready({
+          save: {
+            kind: "form.save",
+            handlerRef: `${AGENT_DEFINITION}.save`,
+            label: "Save",
+            effect: "write",
+            target: { source: "input", input: "agent" },
+            inputSchema: {},
+            resultSchema: {},
+            batch: false,
+          },
+        });
+      }
+      if (request.dataName === "options") return ready({ options: [gpt] });
+      return ready({ fields, values: { model: "openai/gpt" }, errors: [], revision: 1, save: { method: "PUT", path: "/agents/:id", bodySchema: {} } });
+    },
+    {
+      initial: { agent: { className: AGENT_DEFINITION, primaryKey: "a-1" } },
+      members: ["form"],
+      memberSlots: (instance) => ({ form: { "field-model": () => [h(PanelMember, { instance, member: "model" })] } }),
+    },
+  );
+
+  await vi.waitFor(() => {
+    expect(container.querySelector('[data-field="/model"] .el-select__selected-item:not(.is-hidden)')?.textContent?.trim()).toBe("GPT");
+  });
+  expect(reads.some((request) => request.dataName === "selected")).toBe(false);
+  expect(container.querySelector(".sdk-reference-picker-error")).toBeNull();
+});
+
 it("inline rows mode selects, clears, echoes controlled state, and filters locally with 0 extra requests", async () => {
   const startPicker: DirectProjection = {
     ...meta,
