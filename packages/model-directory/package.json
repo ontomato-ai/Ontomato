@@ -1,0 +1,11 @@
+{
+  "name": "@ontomato/model-directory",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@cherrystudio/provider-registry": "0.8.4",
+    "zod": "4.6.6"
+  }
+}
