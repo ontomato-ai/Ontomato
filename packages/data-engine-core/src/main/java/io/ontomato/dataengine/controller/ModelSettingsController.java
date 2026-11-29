@@ -2,6 +2,7 @@ package io.ontomato.dataengine.controller;
 
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
+import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Create;
@@ -23,7 +24,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionException;
+import java.util.function.Function;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
@@ -314,12 +317,25 @@ public class ModelSettingsController {
   }
 
   @Bean
-  WorkbenchPanelRead agentDefinitionPanelGrantRows(AuthorizationPolicies policies) {
-    return new WorkbenchPanelRead("platform:AgentDefinition", "grantRows", (subject, parameters) -> {
+  WorkbenchPanelRead agentDefinitionPanelGrants(AuthorizationPolicies policies) {
+    return agentDefinitionGrantRead("grants", policies, access -> access);
+  }
+
+  @Bean
+  WorkbenchPanelRead agentDefinitionPanelGrantRows(AuthorizationPolicies policies, LangService messages) {
+    return agentDefinitionGrantRead("grantRows", policies, access -> {
+      var locale = LocaleContextHolder.getLocale().toLanguageTag();
+      return AuthorizationPolicies.agentGrantRows(access, key -> messages.get(locale, "panels.productCatalog." + key));
+    });
+  }
+
+  private WorkbenchPanelRead agentDefinitionGrantRead(String method, AuthorizationPolicies policies,
+      Function<AuthorizationPolicies.AgentAccess, ?> answer) {
+    return new WorkbenchPanelRead("platform:AgentDefinition", method, (subject, parameters) -> {
       var definition = agentDefinitionFacts(subject, parameters);
       if (OntologyAgentStore.RETRIEVER.equals(definition.target().id()))
         retrieverAccess.require(subject, Verb.VIEW);
-      return policies.agentAccess(subject, definition.target(), definition.ownerFacts());
+      return answer.apply(policies.agentAccess(subject, definition.target(), definition.ownerFacts()));
     });
   }
 

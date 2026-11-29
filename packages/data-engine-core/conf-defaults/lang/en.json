@@ -1500,6 +1500,10 @@
     "value": "{name} · {endpoint}"
   },
   {
+    "key": "panels.productCatalog.grantView",
+    "value": "View"
+  },
+  {
     "key": "panels.productCatalog.application.grantDomain",
     "value": "Domain members"
   },
