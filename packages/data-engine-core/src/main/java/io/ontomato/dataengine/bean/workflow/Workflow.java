@@ -47,6 +47,9 @@ public class Workflow {
 
     private List<WorkflowStep> steps;
 
+    /** Canonical v2 graph. Legacy steps are migration input only. */
+    private JSONObject definition;
+
     private Long createTimestamp;
     private Long modifyTimestamp;
 

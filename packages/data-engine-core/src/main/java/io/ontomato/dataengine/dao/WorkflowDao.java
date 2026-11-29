@@ -22,6 +22,7 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 
 import io.ontomato.dataengine.bean.workflow.Workflow;
+import io.ontomato.dataengine.bean.workflow.GrantScope;
 import io.ontomato.dataengine.service.UserDefinitionProvenance;
 import io.ontomato.dataengine.bean.workflow.WorkflowDirectoryEntry;
 import io.ontomato.dataengine.bean.workflow.WorkflowStep;
@@ -47,12 +48,12 @@ public class WorkflowDao {
 	private static final String EVENT_TABLE = "workflow_event";
 
 	private static final String COLUMNS =
-			"id, name, description, domain_id, status, version, steps, run_class_name, run_contract, temporary, case_form_schema, create_timestamp, modify_timestamp, created_by, coauthor_ids";
+			"id, name, description, domain_id, status, version, steps, definition, run_class_name, run_contract, temporary, case_form_schema, create_timestamp, modify_timestamp, created_by, coauthor_ids";
 
 	private static final String HAS_DRAFT = """
-			(w.status = 'ACTIVE' AND ROW(w.name, w.description, w.steps, w.run_class_name,
+			(w.status = 'ACTIVE' AND ROW(w.name, w.description, w.steps, w.definition, w.run_class_name,
 				w.run_contract, w.temporary, w.case_form_schema) IS DISTINCT FROM
-				ROW(v.name, v.description, v.steps, v.run_class_name,
+				ROW(v.name, v.description, v.steps, v.definition, v.run_class_name,
 					v.run_contract, v.temporary, v.case_form_schema)) AS has_draft
 			""";
 
@@ -65,12 +66,15 @@ public class WorkflowDao {
 
 	// The default workflow directory reads the editable row, including edits to an active workflow.
 	static final String EDITABLE_STEP_ACTIONS = """
-			SELECT NULLIF(BTRIM(step.value ->> 'actionId'), '') AS action_id, step.position
-			FROM jsonb_array_elements(NULLIF(BTRIM(w.steps), '')::jsonb) WITH ORDINALITY AS step(value, position)
+			SELECT NULLIF(REGEXP_REPLACE(BTRIM(step.value ->> 'capability'), '^action:', ''), '') AS action_id,
+			       step.position
+			FROM jsonb_array_elements(
+				(NULLIF(BTRIM(w.definition), '')::jsonb) -> 'nodes'
+			) WITH ORDINALITY AS step(value, position)
 			""";
 
 	private static final String ACTIVE = """
-			SELECT w.id, v.name, v.description, w.domain_id, w.status, w.version, v.steps,
+			SELECT w.id, v.name, v.description, w.domain_id, w.status, w.version, v.steps, v.definition,
 				v.run_class_name, v.run_contract, v.temporary, v.case_form_schema,
 				w.create_timestamp, v.create_timestamp AS modify_timestamp, w.created_by, w.coauthor_ids,
 			""" + HAS_DRAFT + " FROM workflow w " + REVISION_JOIN;
@@ -88,6 +92,7 @@ public class WorkflowDao {
 				+ "status VARCHAR(32), "
 				+ "version INTEGER, "
 				+ "steps TEXT, "
+				+ "definition TEXT, "
 				+ "run_class_name VARCHAR(255), "
 				+ "run_contract TEXT, "
 				+ "temporary BOOLEAN, "
@@ -99,6 +104,7 @@ public class WorkflowDao {
 				+ ")");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE + " ADD COLUMN IF NOT EXISTS created_by VARCHAR(64)");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE + " ADD COLUMN IF NOT EXISTS coauthor_ids TEXT");
+		jdbcTemplate.execute("ALTER TABLE " + TABLE + " ADD COLUMN IF NOT EXISTS definition TEXT");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE + " ADD COLUMN IF NOT EXISTS run_contract TEXT");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE + " ADD COLUMN IF NOT EXISTS temporary BOOLEAN");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE + " ADD COLUMN IF NOT EXISTS case_form_schema TEXT");
@@ -113,6 +119,7 @@ public class WorkflowDao {
 				+ "name VARCHAR(255), "
 				+ "description TEXT, "
 				+ "steps TEXT, "
+				+ "definition TEXT, "
 				+ "run_class_name VARCHAR(255), "
 				+ "run_contract TEXT, "
 				+ "temporary BOOLEAN, "
@@ -120,6 +127,7 @@ public class WorkflowDao {
 				+ "create_timestamp BIGINT"
 				+ ")");
 		jdbcTemplate.execute("ALTER TABLE " + VERSION_TABLE + " ADD COLUMN IF NOT EXISTS run_contract TEXT");
+		jdbcTemplate.execute("ALTER TABLE " + VERSION_TABLE + " ADD COLUMN IF NOT EXISTS definition TEXT");
 		jdbcTemplate.execute("ALTER TABLE " + VERSION_TABLE + " ADD COLUMN IF NOT EXISTS temporary BOOLEAN");
 		jdbcTemplate.execute("ALTER TABLE " + VERSION_TABLE + " ADD COLUMN IF NOT EXISTS case_form_schema TEXT");
 		jdbcTemplate.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_" + VERSION_TABLE
@@ -154,10 +162,10 @@ public class WorkflowDao {
 		if (workflow.getId() == null) workflow.setId(UUID.randomUUID().toString());
 		long now = System.currentTimeMillis();
 		int saved = jdbcTemplate.update(
-				"INSERT INTO " + TABLE + " (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+				"INSERT INTO " + TABLE + " (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
 						+ "ON CONFLICT (id) DO NOTHING",
 				workflow.getId(), workflow.getName(), workflow.getDescription(), workflow.getDomainId(),
-				Workflow.STATUS_DRAFT, 0, stepsJson(workflow), workflow.getRunClassName(),
+				Workflow.STATUS_DRAFT, 0, stepsJson(workflow), definitionJson(workflow), workflow.getRunClassName(),
 				runContractJson(workflow), workflow.getTemporary(), caseFormSchemaJson(workflow),
 				now, now, workflow.getCreatedBy(), JSON.toJSONString(workflow.getCoauthorIds()));
 		if (saved == 0) throw new IllegalArgumentException("Workflow not found");
@@ -167,11 +175,12 @@ public class WorkflowDao {
 	/** Update the definition of a workflow the service has locked and admitted for editing. */
 	public Workflow updateDraft(Workflow workflow) {
 		jdbcTemplate.update("""
-				UPDATE workflow SET name = ?, description = ?, steps = ?, run_class_name = ?,
+				UPDATE workflow SET name = ?, description = ?, steps = ?, definition = ?, run_class_name = ?,
 					run_contract = ?, temporary = ?, case_form_schema = ?, modify_timestamp = ?
 				WHERE id = ? AND domain_id = ?
 				""",
-				workflow.getName(), workflow.getDescription(), stepsJson(workflow), workflow.getRunClassName(),
+				workflow.getName(), workflow.getDescription(), stepsJson(workflow), definitionJson(workflow),
+				workflow.getRunClassName(),
 				runContractJson(workflow), workflow.getTemporary(), caseFormSchemaJson(workflow),
 				System.currentTimeMillis(), workflow.getId(), workflow.getDomainId());
 		return queryById(workflow.getId());
@@ -184,6 +193,10 @@ public class WorkflowDao {
 
 	private String stepsJson(Workflow workflow) {
 		return JSON.toJSONString(workflow.getSteps() == null ? List.of() : workflow.getSteps());
+	}
+
+	private String definitionJson(Workflow workflow) {
+		return workflow.getDefinition() == null ? null : JSON.toJSONString(workflow.getDefinition());
 	}
 
 	private String runContractJson(Workflow workflow) {
@@ -207,11 +220,12 @@ public class WorkflowDao {
 		int version = nextVersion(workflow.getId());
 		jdbcTemplate.update("""
 				INSERT INTO workflow_version (id, workflow_id, domain_id, version, name, description,
-					steps, run_class_name, run_contract, temporary, case_form_schema, create_timestamp)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					steps, definition, run_class_name, run_contract, temporary, case_form_schema, create_timestamp)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				""",
 				UUID.randomUUID().toString(), workflow.getId(), workflow.getDomainId(), version,
-				workflow.getName(), workflow.getDescription(), stepsJson(workflow), workflow.getRunClassName(),
+				workflow.getName(), workflow.getDescription(), stepsJson(workflow), definitionJson(workflow),
+				workflow.getRunClassName(),
 				runContractJson(workflow), workflow.getTemporary(), caseFormSchemaJson(workflow),
 				System.currentTimeMillis());
 		return version;
@@ -334,13 +348,14 @@ public class WorkflowDao {
     /** Use the active frozen snapshot, not the editable definition. Past processes can still have rows in a shared class. */
     public PendingRevision pendingRevision(String domain, String id, int version) {
         var rows = jdbcTemplate.query("""
-                SELECT v.run_contract, v.steps, EXISTS (
+                SELECT v.run_contract, v.definition, EXISTS (
                     SELECT 1 FROM workflow_version other WHERE other.domain_id=v.domain_id
                     AND other.workflow_id<>v.workflow_id AND other.run_class_name=v.run_class_name) AS shared_class
                 FROM workflow_version v JOIN workflow w ON w.id=v.workflow_id AND w.domain_id=v.domain_id AND w.version=v.version
                 WHERE v.domain_id=? AND v.workflow_id=? AND v.version=? AND w.status='ACTIVE'
                 """, (rs, n) -> new PendingRevision(JSON.parseObject(rs.getString("run_contract"),
-                        io.ontomato.dataengine.bean.workflow.RunContract.class).normalized(), parseSteps(rs.getString("steps")),
+                        io.ontomato.dataengine.bean.workflow.RunContract.class).normalized(),
+                        parseDefinitionSteps(rs.getString("definition")),
                         rs.getBoolean("shared_class")), domain, id, version);
         return rows.isEmpty() ? null : rows.get(0);
     }
@@ -391,7 +406,10 @@ public class WorkflowDao {
 		workflow.setStatus(rs.getString("status"));
 		workflow.setVersion(rs.getInt("version"));
 		workflow.setHasDraft(rs.getBoolean("has_draft"));
-		workflow.setSteps(parseSteps(rs.getString("steps")));
+		String definition = rs.getString("definition");
+		JSONObject canonical = definition == null || definition.isBlank() ? null : JSON.parseObject(definition);
+		workflow.setDefinition(canonical);
+		workflow.setSteps(parseDefinitionSteps(canonical));
 		workflow.setRunClassName(rs.getString("run_class_name"));
 		String runContract = rs.getString("run_contract");
 		workflow.setRunContract(
@@ -413,6 +431,35 @@ public class WorkflowDao {
 		JSONArray array = JSON.parseArray(json);
 		List<WorkflowStep> steps = new ArrayList<>(array.size());
 		for (Object value : array) steps.add(JSONObject.from(value).to(WorkflowStep.class));
+		return steps;
+	}
+
+	static List<WorkflowStep> parseDefinitionSteps(String json) {
+		return parseDefinitionSteps(json == null || json.isBlank() ? null : JSON.parseObject(json));
+	}
+
+	/** Internal read projection derived from the canonical v2 graph, never from legacy steps. */
+	static List<WorkflowStep> parseDefinitionSteps(JSONObject definition) {
+		if (definition == null) return List.of();
+		JSONArray nodes = definition.getJSONArray("nodes");
+		if (nodes == null) return List.of();
+		List<WorkflowStep> steps = new ArrayList<>(nodes.size());
+		int stepNo = 0;
+		for (Object value : nodes) {
+			JSONObject node = JSONObject.from(value);
+			JSONObject authorization = node.getJSONObject("authorization");
+			WorkflowStep step = new WorkflowStep();
+			step.setStepNo(++stepNo);
+			step.setName(node.getString("name"));
+			step.setActionId(String.valueOf(node.getString("capability")).replaceFirst("^action:", ""));
+			step.setActionType("human".equals(node.getString("performer"))
+					? WorkflowStep.ACTION_TYPE_APPROVE : WorkflowStep.ACTION_TYPE_EXECUTE);
+			step.setRoleCode(authorization == null ? null : authorization.getString("roleCode"));
+			if (authorization != null && authorization.getString("scope") != null) {
+				step.setScope(GrantScope.Kind.valueOf(authorization.getString("scope")));
+			}
+			steps.add(step);
+		}
 		return steps;
 	}
 }
