@@ -1,6 +1,7 @@
 package io.ontomato.dataengine.controller;
 
 import com.alibaba.fastjson2.JSONObject;
+import io.ontomato.dataengine.applications.ApplicationCatalog;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
@@ -224,9 +225,10 @@ public class ModelSettingsController {
   }
 
   @Bean
-  WorkbenchPanelRead agentDefinitionPanelList() {
+  WorkbenchPanelRead agentDefinitionPanelList(ApplicationCatalog applications) {
     return new WorkbenchPanelRead("platform:AgentDefinition", "list", (subject, parameters) ->
-        JSONObject.of("retriever", retrieverAccess.decide(subject, Verb.VIEW).allowed() ? readVisibleRetriever(subject) : null));
+        JSONObject.of("retriever", retrieverAccess.decide(subject, Verb.VIEW).allowed() ? readVisibleRetriever(subject) : null,
+            "applicationNames", applications.catalogueApplicationNames(subject, LocaleContextHolder.getLocale())));
   }
 
   private JSONObject readVisibleRetriever(SubjectContext subject) {
@@ -236,7 +238,8 @@ public class ModelSettingsController {
   }
 
   @Bean
-  WorkbenchPanelRead agentDefinitionPanelRecord(AuthorizationService authorization, AuthorizationPolicies policies) {
+  WorkbenchPanelRead agentDefinitionPanelRecord(AuthorizationService authorization, AuthorizationPolicies policies,
+      ApplicationCatalog applications) {
     return new WorkbenchPanelRead("platform:AgentDefinition", "record", (subject, parameters) -> {
       var definition = agentDefinitionFacts(subject, parameters);
       var target = definition.target();
@@ -247,11 +250,19 @@ public class ModelSettingsController {
         var result = JSONObject.of("retriever", model);
         if (model.getBooleanValue("editable"))
           result.put("shared", policies.agentAccess(subject, target, facts).shared());
+        var applicationId = model.getString("applicationId");
+        if (applicationId != null)
+          result.put("applicationName", applications.catalogueApplicationName(applicationId, subject, LocaleContextHolder.getLocale()));
         return result;
       }
+      var applicationId = parameters.get("applicationId");
+      if (parameters.containsKey("applicationId") && (!(applicationId instanceof String id) || id.isBlank()))
+        throw AgentHttpException.invalid("Invalid agent definition application ID");
       boolean editable = agentDefinitionEditable(authorization, subject, definition);
       var result = JSONObject.of("editable", editable);
       if (editable) result.put("shared", policies.agentAccess(subject, target, facts).shared());
+      if (applicationId != null)
+        result.put("applicationName", applications.catalogueApplicationName((String) applicationId, subject, LocaleContextHolder.getLocale()));
       return result;
     });
   }
