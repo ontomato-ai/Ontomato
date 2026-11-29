@@ -4,7 +4,7 @@ import {
   AgentArtifactPreview as ShellAgentArtifactPreview,
   usePanelChatHost,
   type AgentArtifactTarget,
-  type AgentHostClient,
+  type PanelChatHost,
   type ArtifactLinkSlotScope,
   type ArtifactRendererOverride,
   type ArtifactSlotScope,
@@ -18,7 +18,7 @@ import { panelMemberKey } from "../panel/member";
 
 /**
  * Official standalone artifact preview block:
- * - As a panel projection (`<Projection slot="...">`), resolves the platform chat host's `AgentHostClient` and
+ * - As a panel projection (`<Projection slot="...">`), resolves the platform host's artifact port and
  *   localized shell labels, binds optional `artifact` panel state, and delegates rendering/trail/download to the
  *   shared shell preview core.
  * - In standalone pages (`@ontomato/sdk/chat`, passing explicit `client` and optional `labels`), delegates directly
@@ -36,8 +36,8 @@ const props = withDefaults(
     artifactRenderers?: readonly ArtifactRendererOverride[];
     /** Optional continuation callback for renderers that support continuing a conversation. */
     continueConversation?: (message: string) => Promise<void>;
-    /** Standalone mode only: authenticated `AgentHostClient`. */
-    client?: AgentHostClient;
+    /** Standalone mode only: authenticated artifact port. */
+    client?: PanelChatHost["artifacts"];
     /** Standalone mode only: localized shell labels from `useShellLabels()`. */
     labels?: ShellLabels;
   }>(),
@@ -84,10 +84,7 @@ watch(
   },
 );
 
-const activeClient = computed<AgentHostClient | null>(() => {
-  if (props.client) return props.client;
-  return chatHost ? chatHost.client() : null;
-});
+const artifacts = computed(() => props.client ?? chatHost?.artifacts);
 const effectiveLabels = computed<ShellLabels>(() => props.labels ?? defaultLabels.value);
 
 function handleArtifactUpdate(next: AgentArtifactTarget | null) {
@@ -101,9 +98,9 @@ function handleArtifactUpdate(next: AgentArtifactTarget | null) {
 </script>
 
 <template>
-  <div v-if="activeClient && currentArtifact" class="sdk-agent-artifact-preview" :class="{ inline }">
+  <div v-if="artifacts && currentArtifact" class="sdk-agent-artifact-preview" :class="{ inline }">
     <ShellAgentArtifactPreview
-      :client="activeClient"
+      :client="artifacts"
       :labels="effectiveLabels"
       :artifact="currentArtifact"
       :inline="inline"

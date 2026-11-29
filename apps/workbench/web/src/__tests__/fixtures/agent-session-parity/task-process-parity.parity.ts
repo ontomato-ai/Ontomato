@@ -13,7 +13,7 @@ import { createAgentSessionReadState } from "../../../../../../../packages/apps-
 import { agentSessionDataReadRegistrations } from "../../../../../../../packages/workbench-server/src/services/product-panels/agent-session-panel";
 import type { RegisteredContinuousReadSink, RegisteredDataReadContext } from "../../../../../../../packages/workbench-server/src/services/product-panels/registered-data-read";
 import { loadTaskProcessRecording, type TaskProcessRecording } from "./task-process-recording";
-import { originalTaskCard, sdkTaskCard } from "./task-process-visible";
+import { sdkTaskCard, visibleTaskCard } from "./task-process-visible";
 
 const source = vi.hoisted(() => ({ taskProcess: vi.fn(), session: vi.fn() }));
 vi.mock("../../../../../../../packages/workbench-server/src/services/assistant/service", () => ({
@@ -80,7 +80,7 @@ function originalSurface(recording: TaskProcessRecording, supplied: readonly Age
   }));
   app.mount(root);
   return {
-    view: () => originalTaskCard(response.value),
+    view: () => visibleTaskCard(response.value),
     get reads() { return reads; },
     async subscription(index: number, cursor: RuntimeCursor) {
       await vi.waitFor(() => expect(requests).toHaveLength(index + 1));
@@ -214,6 +214,26 @@ function ownerSurface(recording: TaskProcessRecording, supplied: readonly AgentH
     dispose: () => detachments.forEach(close => close()),
   };
 }
+
+it("shows an unfinished tool as unknown when the child stops during preparation (controlled)", () => {
+  const runId = "11111111-1111-4111-8111-111111111111";
+  const streamId = "22222222-2222-4222-8222-222222222222";
+  const messageId = "33333333-3333-4333-8333-333333333333";
+  const snapshot: AgentSessionTaskProcessSnapshot = {
+    cursor: { runId, streamId, seq: 2 },
+    run: { id: runId, status: "running", stopReason: null, answerMessageId: null, process: [{
+      key: "preparing", kind: "toolPreparing", order: 2, messageId, runId, contentIndex: 0,
+    }] },
+    messages: [], pendingMessages: [],
+  };
+  const reader = openTaskReader(snapshot);
+  expect(sdkTaskCard(reader.value)?.process).toMatchObject([{ kind: "tool", status: "running", input: "{}" }]);
+  reader.apply({ type: "event", envelope: {
+    cursor: { runId, streamId, seq: 3 }, timestamp: "2026-11-29T00:00:00.000Z",
+    event: { type: "agent_end", status: "stopped", stopReason: "aborted", answerMessageId: null },
+  } });
+  expect(sdkTaskCard(reader.value)?.process).toMatchObject([{ kind: "tool", status: "unknown", input: "{}" }]);
+});
 
 async function compareSuffix(
   old: ReturnType<typeof originalSurface>, sdk: ReturnType<typeof ownerSurface>,

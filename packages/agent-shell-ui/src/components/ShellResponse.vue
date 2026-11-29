@@ -8,7 +8,7 @@ import SlotOutlet from "./SlotOutlet.vue";
 import TaskCard from "./tasks/TaskCard.vue";
 import QualityReview from "./tasks/QualityReview.vue";
 import { shellContextKey } from "../context";
-import type { ResponseItem } from "../view";
+import { usageTotal, type ResponseItem } from "../view";
 import ShellMarkdown from "./ShellMarkdown.vue";
 import ShellProcess from "./ShellProcess.vue";
 import ProcessDetail from "./ProcessDetail.vue";
@@ -36,10 +36,6 @@ const hasUnknownTools = computed(() =>
   ),
 );
 
-function usageTotal(counts: { input: number; output: number; cacheRead: number; cacheWrite: number; reasoning?: number; totalTokens: number }) {
-  return counts.totalTokens || (counts.input + counts.output + counts.cacheRead + counts.cacheWrite + (counts.reasoning ?? 0));
-}
-
 const usageSummary = computed(() => {
   const usage = props.item.usage;
   if (!usage) return null;
@@ -56,9 +52,8 @@ const usageSummary = computed(() => {
     parts.push(format ? format.cacheWrite(usage.counts.cacheWrite) : `Cache write ${usage.counts.cacheWrite.toLocaleString()}`);
   if ((usage.counts.reasoning ?? 0) > 0)
     parts.push(format ? format.reasoning(usage.counts.reasoning!) : `Reasoning ${usage.counts.reasoning!.toLocaleString()}`);
-  if (usage.last) {
-    const lastTotal = usageTotal(usage.last);
-    parts.push(format ? format.lastCall(lastTotal) : `Last call ${lastTotal.toLocaleString()}`);
+  if (usage.lastCallTokens !== undefined) {
+    parts.push(format ? format.lastCall(usage.lastCallTokens) : `Last call ${usage.lastCallTokens.toLocaleString()}`);
   }
   return { label, parts, title: parts.join(" · ") };
 });

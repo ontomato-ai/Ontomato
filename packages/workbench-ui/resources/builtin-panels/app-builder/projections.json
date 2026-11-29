@@ -1,0 +1,158 @@
+[
+  {
+    "id": "builtin-product-app-builder-chat",
+    "input": {
+      "componentId": "@ontomato/sdk:AgentChat",
+      "inputs": {
+        "agentTarget": {
+          "kind": "object",
+          "objectType": "platform:AgentDefinition"
+        },
+        "sessionTarget": {
+          "kind": "object",
+          "objectType": "platform:AgentSession"
+        },
+        "agentId": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "sessionId": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "artifact": {
+          "kind": "json"
+        }
+      },
+      "outputs": {
+        "agentTarget": {
+          "kind": "object",
+          "objectType": "platform:AgentDefinition"
+        },
+        "sessionTarget": {
+          "kind": "object",
+          "objectType": "platform:AgentSession"
+        },
+        "agentId": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "sessionId": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "artifact": {
+          "kind": "json"
+        }
+      },
+      "data": {
+        "candidates": {
+          "source": {
+            "type": {
+              "kind": "PlatformObjectType",
+              "id": "platform:AgentDefinition"
+            }
+          },
+          "read": "conversationCandidates",
+          "params": {}
+        },
+        "history": {
+          "source": {
+            "object": {
+              "input": "sessionTarget"
+            }
+          },
+          "read": "history",
+          "params": {}
+        },
+        "reply": {
+          "source": {
+            "object": {
+              "input": "sessionTarget"
+            }
+          },
+          "read": "reply",
+          "params": {}
+        },
+        "taskSnapshot": {
+          "source": {
+            "object": {
+              "input": "sessionTarget"
+            }
+          },
+          "read": "taskSnapshot",
+          "params": {}
+        },
+        "taskProcess": {
+          "source": {
+            "object": {
+              "input": "sessionTarget"
+            }
+          },
+          "read": "taskProcess",
+          "params": {}
+        },
+        "runArtifacts": {
+          "source": {
+            "object": {
+              "input": "sessionTarget"
+            }
+          },
+          "read": "runArtifacts",
+          "params": {}
+        }
+      },
+      "operations": {
+        "createSession": {
+          "operation": {
+            "kind": "PlatformOperation",
+            "id": "agents.createSession"
+          },
+          "target": {
+            "input": "agentTarget"
+          }
+        },
+        "send": {
+          "operation": {
+            "kind": "PlatformOperation",
+            "id": "agentSessions.send"
+          },
+          "target": {
+            "input": "sessionTarget"
+          }
+        },
+        "cancel": {
+          "operation": {
+            "kind": "PlatformOperation",
+            "id": "agentSessions.cancel"
+          },
+          "target": {
+            "input": "sessionTarget"
+          }
+        },
+        "answer": {
+          "operation": {
+            "kind": "PlatformOperation",
+            "id": "agentSessions.answer"
+          },
+          "target": {
+            "input": "sessionTarget"
+          }
+        }
+      },
+      "config": {
+        "showHeader": false,
+        "placeholderKey": "chat.placeholder"
+      },
+      "conversationEntry": {
+        "target": {
+          "kind": "preset",
+          "agentKind": "app-builder"
+        }
+      },
+      "name": "Application builder conversation",
+      "description": "Conversation with the application builder agent in the selected application's workspace.",
+      "visibility": "platform"
+    }
+  }
+]
