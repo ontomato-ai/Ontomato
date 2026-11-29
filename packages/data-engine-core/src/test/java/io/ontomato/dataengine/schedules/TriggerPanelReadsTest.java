@@ -315,8 +315,9 @@ class TriggerPanelReadsTest {
     assertEquals("platformSchedules.runStatus.workflowStarted", focused.at("/fields/status").asText());
     assertEquals("Earlier result\n\nSecond paragraph", focused.at("/fields/result").asText());
     assertEquals("/agents/chat?sessionId=old", focused.at("/outputs/resultPath").asText());
-    assertEquals("old", focused.at("/fields/resultLink/value/object/primaryKey").asText());
-    assertEquals("old", focused.at("/fields/resultObject/primaryKey").asText());
+    assertEquals(object("kind", "json", "value", completed.resultLink()), focused.at("/fields/resultLink"));
+    assertEquals(object("kind", "reference", "className", "platform:AgentSession", "primaryKey", "old",
+        "label", "platformSchedules.card.viewResult"), focused.at("/fields/resultObject"));
     assertTrue(focused.at("/fields/pauseMessage").isMissingNode());
 
     var empty = assertInstanceOf(JsonNode.class, record.read(subject, Map.of("primaryKey", task.id())));
