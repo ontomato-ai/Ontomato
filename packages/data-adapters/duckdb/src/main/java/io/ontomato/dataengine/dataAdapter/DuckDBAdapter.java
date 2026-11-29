@@ -671,17 +671,21 @@ public class DuckDBAdapter extends SandboxDataAdapter {
 	}
 
 	private String appendOrderBy(JSONObject step, String sql) {
-		if (step.getJSONObject("output").getJSONObject("sort") == null) {
+		JSONObject output = step.getJSONObject("output");
+		JSONObject orderBy = output.getJSONObject("sort");
+		if (orderBy == null) {
 			return sql;
 		}
-		JSONObject orderBy = step.getJSONObject("output").getJSONObject("sort");
+		JSONArray fields = output.getJSONArray("fields");
 		if (orderBy.getJSONArray("fields") != null && orderBy.getJSONArray("fields").size() > 0) {
 			sql += "\norder by\n    ";
 			for (int i = 0; i < orderBy.getJSONArray("fields").size(); i++) {
 				JSONObject order = orderBy.getJSONArray("fields").getJSONObject(i);
 				String variable = order.getString("variable");
-				sql += (variable == null ? "" : quoteIdentifier(variable) + ".")
-						+ quoteIdentifier(order.getString("field")) + " "
+				String field = order.getString("field");
+				boolean outputAlias = fields.stream().anyMatch(projection -> field.equals(((JSONObject) projection).getString("as")));
+				sql += (variable == null || outputAlias ? "" : quoteIdentifier(variable) + ".")
+						+ quoteIdentifier(field) + " "
 						+ ("desc".equals(order.getString("order")) ? "desc" : "")
 						+ (i == orderBy.getJSONArray("fields").size() - 1 ? "" : ",");
 			}

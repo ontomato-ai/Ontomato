@@ -837,16 +837,20 @@ public class MysqlAdapter extends SandboxDataAdapter {
 	}
 
 	private String appendOrderBy(JSONObject step, String sql) {
-		JSONObject sort = step.getJSONObject("output").getJSONObject("sort");
+		JSONObject output = step.getJSONObject("output");
+		JSONObject sort = output.getJSONObject("sort");
 		if (sort == null || sort.getJSONArray("fields") == null || sort.getJSONArray("fields").isEmpty()) {
 			return sql;
 		}
+		JSONArray fields = output.getJSONArray("fields");
 		List<String> keys = new ArrayList<>();
 		for (Object value : sort.getJSONArray("fields")) {
 			JSONObject order = (JSONObject) value;
 			String variable = order.getString("variable");
-			String field = quoteIdentifier(order.getString("field"));
-			String column = variable == null ? field : quoteIdentifier(variable) + "." + field;
+			String field = order.getString("field");
+			boolean outputAlias = fields.stream().anyMatch(projection -> field.equals(((JSONObject) projection).getString("as")));
+			String column = variable == null || outputAlias ? quoteIdentifier(field)
+					: quoteIdentifier(variable) + "." + quoteIdentifier(field);
 			keys.add(column + ("desc".equals(order.getString("order")) ? " desc" : ""));
 		}
 		return sql + "\norder by\n    " + String.join(",", keys);
