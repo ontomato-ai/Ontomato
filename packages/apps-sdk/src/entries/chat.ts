@@ -35,7 +35,7 @@ export {
 } from "@ontomato/agent-shell-ui";
 export { createAssistantClient } from "../chat";
 export { useShellLabels } from "@ontomato/workbench-ui/composables/useShellLabels";
-export { agentSessionRunUsage, createAgentSessionReadState } from "../chat/session-read";
+export { agentSessionRunUsage, createAgentSessionReadState, orderAgentSessionProcess } from "../chat/session-read";
 export {
   encodeAgentSessionRunPosition,
   type AgentSessionHistoryValue,

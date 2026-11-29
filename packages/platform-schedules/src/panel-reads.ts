@@ -296,7 +296,8 @@ function runRecord(run: PlatformTaskRun, translate: Translate): PanelRecord {
 
 function typedField(field: FormField): PanelFormField {
   const { key, label, required, defaultValue, help } = field;
-  const common = { path: taskFieldPath(key), label, required, defaultValue, help, readOnly: false, section: "application" };
+  const common = { path: taskFieldPath(key), label, required, help, readOnly: false, section: "application",
+    ...(defaultValue === null || defaultValue === "" ? {} : { defaultValue }) };
   return field.type === "select"
     ? { ...common, control: { kind: "select", options: field.options }, valueSchema: { type: "string" },
       refreshOnChange: field.refreshOnChange }
@@ -346,7 +347,8 @@ function settingsFields(
     ] : []),
     { ...field("executorId"), control: { kind: "reference", objectType: USER, multiple: false },
       valueSchema: { type: ["string", "null"] }, help: translate("platformSchedules.panelSettings.executorHelp") },
-    { ...field("coauthorIds"), control: { kind: "reference", objectType: USER, multiple: true }, valueSchema: stringArraySchema },
+    { ...field("coauthorIds"), control: { kind: "reference", objectType: USER, multiple: true }, valueSchema: stringArraySchema,
+      help: translate("platformSchedules.panelSettings.coauthorHelp") },
     { ...field("frequency", true), control: { kind: "frequency" }, valueSchema: taskFrequencyValueSchema, help: frequencyHelp },
     { ...field("timeZone"), readOnly: true, control: { kind: "text" }, help: frequencyHelp },
     ...(creating ? [{ ...field("enabled"), control: { kind: "switch" as const }, valueSchema: { type: "boolean" },

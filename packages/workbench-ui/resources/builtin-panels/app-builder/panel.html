@@ -1053,7 +1053,6 @@
           </button>
         </sdk-tooltip>
         <Projection
-          ref="chatRef"
           slot="chat"
           class="ab-chat-slot"
           :values="{ sessionContext: chatSessionContext, greeting: chatGreeting, description: t('chat.description') }"
@@ -1081,8 +1080,8 @@
             </div>
           </template>
 
-          <template #message-actions="{ outcome }">
-            <div v-if="outcomeCommit(outcome)" class="ab-commit-mark">
+          <template #message-actions="{ workspaceCommit }">
+            <div v-if="workspaceCommit" class="ab-commit-mark">
               <svg class="ab-commit-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="3" />
                 <line x1="3" y1="12" x2="9" y2="12" />
@@ -1093,14 +1092,14 @@
                 type="button"
                 class="ab-commit-hash"
                 :title="t('chat.viewThisChange')"
-                @click="openCommitChanges(outcomeCommit(outcome))"
+                @click="openCommitChanges(workspaceCommit)"
               >
-                {{ shortCommit(outcomeCommit(outcome)) }}
+                {{ shortCommit(workspaceCommit) }}
               </button>
               <button
                 type="button"
                 class="ab-inline-link"
-                @click="openCommitChanges(outcomeCommit(outcome))"
+                @click="openCommitChanges(workspaceCommit)"
               >
                 {{ t("chat.viewThisChange") }}
               </button>

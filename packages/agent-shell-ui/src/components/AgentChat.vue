@@ -1,40 +1,35 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, provide, ref, toRef, useSlots, watch } from "vue";
-import type { AgentArtifactTarget, AgentHostAgent, AgentRunComplete } from "@ontomato/contracts/agent-host";
-import type { AgentHostClient } from "../host";
+import { computed, inject, provide, ref, toRef, useSlots, watch } from "vue";
+import type { AgentArtifactTarget, AgentHostAgent } from "@ontomato/contracts/agent-host";
+import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import { fileName } from "../artifacts";
 import { artifactTargetOf } from "../artifact-trail";
-import { conversationQuestions, displayQuestions, shellContextKey, type ShellContext } from "../context";
-import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
+import { displayQuestions, shellContextKey, shellQuestions, type ShellContext } from "../context";
 import { displayLink, type ConversationDisplay } from "../conversation-display";
-import { findFirstVisibleQuestion, readInitialInstruction } from "../initial-instruction";
-import { conversationStreamShell, pageSessionStream, sessionRunNotices } from "../session-run-notices";
+import { conversationStreamShell, pageSessionStream } from "../session-run-notices";
 import type { ComposerEntry } from "../page-composer-entry";
-import type { ConversationItem } from "../view";
+import { registeredConversationItems } from "../view";
 import type {
   ArtifactRendererOverride,
+  ConversationArtifacts,
   ConversationInputRun,
-  ProcessStepView,
+  RegisteredConversation,
+  RegisteredConversationActions,
   ShellFeedbackPort,
   ShellLabels,
   ToolRendererOverride,
 } from "../types";
-import { useAgentConversation } from "../useAgentConversation";
 import ShellConversation from "./ShellConversation.vue";
 
-/**
- * A conversation without the shell navigation. Hosts embed it in dialogs and side panels where
- * the session is owned by the host: it still subscribes to run events, so tool steps appear live.
- */
+/** The shared conversation surface for a registered AgentChat member. */
 const props = withDefaults(
   defineProps<{
-    client: AgentHostClient;
-    agentId: string;
+    conversation: RegisteredConversation;
+    actions: RegisteredConversationActions;
+    artifacts: ConversationArtifacts;
     agent: AgentHostAgent | null;
     labels: ShellLabels;
-    sessionId?: string | null;
     artifact?: AgentArtifactTarget | null;
-    sessionContext?: Record<string, RuntimeJsonValue>;
     display?: () => ConversationDisplay | null;
     collapsed?: boolean;
     greeting?: string;
@@ -45,138 +40,80 @@ const props = withDefaults(
     artifactRenderers?: readonly ArtifactRendererOverride[];
     inlineArtifactAlreadyShown?: ShellContext["inlineArtifactAlreadyShown"];
   }>(),
-  { sessionId: null, artifact: null },
+  { artifact: null },
 );
 const emit = defineEmits<{
-  "update:sessionId": [id: string | null];
-  "update:agentId": [id: string];
   "update:artifact": [target: AgentArtifactTarget | null];
-  /** A run produced its final state; the host may now consume the run's files. */
-  runComplete: [payload: AgentRunComplete];
-  error: [message: string];
   expand: [];
 }>();
 const slots = useSlots();
 
 const stream = inject(pageSessionStream, null);
-const notice = inject(sessionRunNotices, null);
 const display = () => props.display?.() ?? null;
-const conversation = useAgentConversation(
-  () => props.client,
-  () => props.agentId,
-  () => display() ? stream?.binding ?? null : null,
-  () => display()?.pageSkill.value ?? null,
-  () => props.sessionContext,
-);
-let detach: (() => void) | undefined;
-watch(display, (current) => {
-  detach?.();
-  detach = current ? stream?.attach(conversationStreamShell(current, () => conversation.state.sessionId)) : undefined;
+watch(display, (current, _, onCleanup) => {
+  if (current && stream) {
+    onCleanup(stream.attach(conversationStreamShell(current, () => props.conversation.sessionId)));
+  }
 }, { immediate: true });
-onBeforeUnmount(() => detach?.());
-if (notice) watch(notice, (frame) => {
-  if (frame?.type === "run_started" && frame.sessionId === conversation.state.sessionId)
-    void conversation.followRun(frame.runId).catch(report);
+
+const items = computed(() => registeredConversationItems(props.conversation));
+const artifactRevision = ref(0);
+watch(() => props.conversation.artifacts.map((artifact) => artifact.id).join(":"), () => {
+  artifactRevision.value++;
 });
-
-/** Host paths are execution details, never user-facing content. */
-function redact(value: string): string {
-  return value
-    .replace(/\/Users\/[^\s"'`]*\/workspace/g, "workspace")
-    .replace(/\/Users\/[^\s"'`]*/g, "<path>")
-    .replace(/\/home\/[^\s"'`]*/g, "<path>")
-    .replace(/\/private\/(?:tmp|var)\/[^\s"'`]*/g, "<path>")
-    .replace(/[A-Za-z]:\\Users\\[^\s"'`]*/g, "<path>");
-}
-
-function redactValue(value: unknown): unknown {
-  if (typeof value === "string") return redact(value);
-  if (Array.isArray(value)) return value.map(redactValue);
-  if (value && typeof value === "object")
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, redactValue(item)])
-    );
-  return value;
-}
-
-function sanitizeStep(step: ProcessStepView): ProcessStepView {
-  return {
-    ...step,
-    text: redact(step.text),
-    output: redact(step.output),
-    args: redactValue(step.args) as ProcessStepView["args"],
-  };
-}
-
-function sanitizeItem(item: ConversationItem): ConversationItem {
-  if (item.kind !== "response") return item;
-  return {
-    ...item,
-    process: item.process.map((block) =>
-      block.kind === "steps" ? { ...block, steps: block.steps.map(sanitizeStep) } : block
-    ),
-  };
-}
-
-const safeItems = computed(() => conversation.items.value.map(sanitizeItem));
-const artifactRevision = computed(() => conversation.artifactRevision.value);
-const artifactRenderers = computed<readonly ArtifactRendererOverride[]>(() => props.artifactRenderers ?? []);
-const noTools = computed<readonly ToolRendererOverride[]>(() => []);
+const artifactRenderers = computed(() => props.artifactRenderers ?? []);
+const toolRenderers = ref<readonly ToolRendererOverride[]>([]);
 const openArtifactKey = computed(() => (props.artifact ? `${props.artifact.runId}:${props.artifact.path}` : null));
-const unstarted = computed(() => !conversation.sending.value && conversation.state.sessionId === null);
-const currentSession = computed(() => conversation.state.session);
-const firstVisibleQuestion = computed(() => findFirstVisibleQuestion(conversation.items.value));
-const hasInitialInstruction = computed(() =>
-  Boolean(conversation.state.sessionId && (firstVisibleQuestion.value || conversation.olderCursor.value)),
-);
-
-function initialInstruction() {
-  return readInitialInstruction({
-    client: props.client,
-    labels: () => props.labels,
-    getSessionId: () => conversation.state.sessionId,
-    getConversationSessionId: () => conversation.state.sessionId,
-    getOlderCursor: () => conversation.olderCursor.value,
-    getFirstVisibleQuestion: () => firstVisibleQuestion.value,
-  });
-}
+const unstarted = computed(() => !props.conversation.sending && props.conversation.sessionId === null);
 
 function inputRun(inputId: string | null): ConversationInputRun | null {
-  const id = inputId ? conversation.state.messages[inputId]?.runId : null;
-  return id ? conversation.state.runs[id] ?? null : null;
+  const { messages, runs, artifacts, sessionId } = props.conversation;
+  const runId = messages.find((record) => record.id === inputId)?.runId;
+  const run = runs.find((record) => record.id === runId);
+  return run ? {
+    id: run.id, status: run.status, stopReason: run.stopReason, errorMessage: run.errorMessage,
+    artifacts: artifacts.filter((artifact) => artifact.sessionId === sessionId && artifact.runId === run.id),
+  } : null;
 }
 
 function inputPreparationFailed(inputId: string | null) {
-  return conversation.tasks.value?.preparationFailures?.some((failure) => failure.inputId === inputId) ?? false;
+  const { sessionId, tasks } = props.conversation;
+  return tasks?.sessionId === sessionId && tasks.preparationFailures.some((failure) => failure.inputId === inputId);
 }
 
+async function resolveArtifact(runId: string, path: string) {
+  const { sessionId, artifacts } = props.conversation;
+  if (sessionId === null) return null;
+  let found: RuntimeArtifact | null = null;
+  for (const artifact of artifacts) {
+    if (artifact.sessionId === sessionId && artifact.runId === runId && artifact.path === path
+      && (!found || artifact.seq >= found.seq)) found = artifact;
+  }
+  return found ?? props.artifacts.resolveArtifact(sessionId, runId, path);
+}
+
+const questions = shellQuestions(
+  computed(() => props.conversation.pendingQuestions),
+  computed(() => props.conversation.sending),
+  (requestId, text, selectedOption) => props.actions.answerQuestion(requestId, text, selectedOption),
+);
 provide(shellContextKey, {
   labels: toRef(props, "labels"),
-  get workspaceId() { return conversation.state.workspaceId; },
+  get workspaceId() { return props.conversation.session?.workspaceId ?? null; },
   artifactRenderers,
-  toolRenderers: noTools,
+  toolRenderers,
   slots: {
-    get artifactActions() {
-      return slots["artifact-actions"];
-    },
-    get artifactLink() {
-      return slots["artifact-link"];
-    },
-    get artifact() {
-      return slots.artifact;
-    },
-    get messageActions() {
-      return slots["message-actions"];
-    },
+    get artifactActions() { return slots["artifact-actions"]; },
+    get artifactLink() { return slots["artifact-link"]; },
+    get artifact() { return slots.artifact; },
+    get messageActions() { return slots["message-actions"]; },
   },
-  resolveArtifact: conversation.resolveArtifact,
+  resolveArtifact,
   inlineArtifactAlreadyShown: (runId, path) => props.inlineArtifactAlreadyShown?.(runId, path) ?? false,
   artifactRevision,
-  readArtifact: (artifact) => props.client.readArtifact(artifact),
-  tasks: props.client.tasks,
-  openArtifact: (open) => {
-    emit("update:artifact", artifactTargetOf(open));
-  },
+  readArtifact: (artifact) => props.artifacts.readArtifact(artifact),
+  observeTaskProcess: (target, consume, fail) => props.actions.observeTaskProcess(target, consume, fail),
+  openArtifact: (open) => emit("update:artifact", artifactTargetOf(open)),
   openArtifactKey,
   nameOpenArtifact: (key, title) => {
     const current = props.artifact;
@@ -188,116 +125,7 @@ provide(shellContextKey, {
     const current = display();
     return current ? displayLink(current)(href) : null;
   },
-  questions: displayQuestions(conversationQuestions(conversation), display, () => conversation.state.sessionId),
-});
-
-const lastRunId = ref<string | null>(null);
-let reportedRunId: string | null = null;
-
-watch(
-  () => props.sessionId,
-  (id) => {
-    if (id !== conversation.state.sessionId) {
-      lastRunId.value = null;
-      reportedRunId = null;
-      void conversation.open(id);
-    }
-  },
-  { immediate: true },
-);
-
-watch(
-  [() => conversation.state.sessionId, () => conversation.state.agentId],
-  ([loadedSessionId, loadedAgentId]) => {
-    if (
-      loadedSessionId !== null
-      && loadedSessionId === props.sessionId
-      && loadedAgentId
-      && loadedAgentId !== props.agentId
-    ) {
-      emit("update:agentId", loadedAgentId);
-    }
-  },
-);
-
-async function emitRunComplete(sessionId: string, runId: string, ok: boolean, outcome?: RuntimeJsonValue) {
-  if (reportedRunId === runId) return;
-  reportedRunId = runId;
-  const payload: AgentRunComplete = { sessionId, runId, ok, ...(outcome === undefined ? {} : { outcome }) };
-  try {
-    const snapshot = await props.client.readRun(sessionId, runId);
-    emit("runComplete", { ...payload, artifacts: snapshot.artifacts });
-  } catch (error) {
-    report(error);
-    emit("runComplete", payload);
-  }
-}
-
-watch(conversation.activeRunId, (id) => {
-  if (id) lastRunId.value = id;
-});
-
-watch(
-  [lastRunId, () => lastRunId.value ? conversation.state.runs[lastRunId.value]?.status : undefined],
-  ([runId, status]) => {
-    const sessionId = conversation.state.sessionId;
-    if (!runId || !sessionId || status !== "stopped") return;
-    const run = conversation.state.runs[runId];
-    void emitRunComplete(sessionId, runId, run.stopReason !== "aborted" && !run.errorMessage, run.outcome);
-  },
-);
-
-async function sendDetailed(text: string) {
-  const observed = display()?.snapshot();
-  const initialPage = observed?.known && observed.target?.kind === "page" ? observed.target : undefined;
-  const result = await conversation.send(props.agentId, text, { initialPage });
-  const sessionId = conversation.state.sessionId;
-  if (result?.createdSession && result.createdSession.id === sessionId) emit("update:sessionId", sessionId);
-  if (result?.delivery?.sessionRef.sessionId === sessionId) lastRunId.value = result.delivery.runId;
-  return { sessionId, result };
-}
-
-async function send(text: string) {
-  return (await sendDetailed(text)).sessionId;
-}
-
-/** Artifact actions need a new run the reader can watch; a queued answer or refused admission is an error here. */
-async function requestArtifactAction(message: string) {
-  if (!conversation.state.sessionId || conversation.busy.value || conversation.sending.value) {
-    throw new Error(props.labels.working);
-  }
-  const { result } = await sendDetailed(message);
-  if (result?.delivery?.delivery !== "run") {
-    throw new Error(conversation.sendError.value ?? props.labels.working);
-  }
-}
-
-function report(error: unknown) {
-  emit("error", error instanceof Error ? error.message : String(error));
-}
-
-watch(
-  () => conversation.loadError.value,
-  (value) => {
-    if (value) report(value);
-  },
-);
-watch(
-  () => conversation.sendError.value,
-  (value) => {
-    if (value) report(value);
-  },
-);
-
-defineExpose({
-  reset: () => conversation.open(null),
-  cancel: conversation.cancel,
-  send,
-  requestArtifactAction,
-  busy: conversation.busy,
-  session: currentSession,
-  hasInitialInstruction,
-  initialInstruction,
+  questions: displayQuestions(questions, display, () => props.conversation.sessionId),
 });
 </script>
 
@@ -308,30 +136,30 @@ defineExpose({
     </div>
     <ShellConversation
       v-else
-      :items="safeItems"
-      :session-id="conversation.state.sessionId"
+      :items="items"
+      :session-id="conversation.sessionId"
       :agent="agent"
-      :loading="conversation.loading.value"
-      :load-error="conversation.loadError.value"
-      :has-older="conversation.olderCursor.value !== null"
-      :loading-older="conversation.loadingOlder.value"
-      :older-error="conversation.olderError.value"
-      :history-revision="conversation.historyRevision.value"
-      :send-error="conversation.sendError.value"
-      :pending-input="conversation.pendingInput.value"
+      :loading="conversation.loading"
+      :load-error="conversation.loadError"
+      :has-older="conversation.hasOlder"
+      :loading-older="conversation.loadingOlder"
+      :older-error="conversation.olderError"
+      :history-revision="conversation.historyRevision"
+      :send-error="conversation.sendError"
+      :pending-input="conversation.pendingInput"
       :custom-input="slots.input ? customInput : undefined"
-      :busy="conversation.busy.value"
-      :sending="conversation.sending.value"
+      :busy="conversation.busy"
+      :sending="conversation.sending"
       :feedback="feedback"
       :collapsed="collapsed"
       :greeting="greeting"
       :description="description"
       :entry="entry"
       @expand="emit('expand')"
-      @send="send"
-      @stop="conversation.cancel"
-      @retry="conversation.open(conversation.state.sessionId)"
-      @load-older="conversation.loadOlder"
+      @send="actions.send"
+      @stop="actions.cancel"
+      @retry="actions.retry"
+      @load-older="actions.loadOlder"
     >
       <template v-if="slots.welcome" #welcome="scope"><slot name="welcome" v-bind="scope" /></template>
       <template v-if="slots.input" #input="scope">

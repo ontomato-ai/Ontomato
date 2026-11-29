@@ -63,9 +63,8 @@ export function expandPanelAuthoringMember(
   const componentId = qualifiedId(component);
   const isObjectRelations = componentId === "@ontomato/sdk:ObjectRelations";
   const isOntologyGraph = componentId === "@ontomato/sdk:InstanceGraph";
-  const allowsAgentTarget = componentId === "@ontomato/sdk:ConversationEntry" || componentId === "@ontomato/sdk:AgentChat";
-  if (member.agent !== undefined && !allowsAgentTarget)
-    return fail("agent", "The agent target belongs to the official ConversationEntry or AgentChat component");
+  if (member.agent !== undefined && componentId !== "@ontomato/sdk:ConversationEntry")
+    return fail("agent", "The agent target belongs to the official ConversationEntry component");
   if ((member.prefill !== undefined || member.prefillKey !== undefined) && componentId !== "@ontomato/sdk:ConversationEntry")
     return fail(member.prefill !== undefined ? "prefill" : "prefillKey", "The opening sentence belongs to the official ConversationEntry component");
   if ((member.submit !== undefined || member.newSession !== undefined) && componentId !== "@ontomato/sdk:ConversationEntry")
@@ -299,8 +298,10 @@ export function expandPanelAuthoringMember(
     if (missing !== undefined) fail(`${path}.params.${missing}`, "Required parameter has no binding or component runtime source");
     return [name, { source, read, params }] as const;
   }));
-  for (const [name, datum] of Object.entries(componentData))
-    if (datum.required && !Object.hasOwn(data, name)) fail(`data.${name}`, "The component requires this datum");
+  const missingData = Object.keys(componentData).filter(name => componentData[name].required && !Object.hasOwn(data, name));
+  if (missingData.length) {
+    fail(`data.${missingData[0]}`, `Bind the required component data in the member or an explicit projection: ${missingData.join(", ")}`);
+  }
   if (
     componentId === "@ontomato/sdk:GroupedGrid"
     && !Object.hasOwn(data, "rows")

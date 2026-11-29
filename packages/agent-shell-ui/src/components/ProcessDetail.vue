@@ -16,25 +16,32 @@ import {
   TriangleAlert,
   Zap,
 } from "lucide-vue-next";
-import type { RuntimeRunDetail } from "@ontomato/contracts/agent-runtime-details";
+import { runtimeRunDetailCategorySchema, type RuntimeRunDetail } from "@ontomato/contracts/agent-runtime-details";
+import type { AgentSessionProcessDetail } from "@ontomato/contracts/agent-session-read-values";
 import { shellContextKey } from "../context";
 
 /** Engine-neutral view of one `run_detail` process entry, reusing the shell's tool-step row styling. */
 const props = defineProps<{
-  detail: RuntimeRunDetail;
+  detail: AgentSessionProcessDetail;
   running?: boolean;
 }>();
 
 const shell = inject(shellContextKey)!;
 const open = ref(false);
 
+function isKnownDetail(detail: AgentSessionProcessDetail): detail is RuntimeRunDetail {
+  return runtimeRunDetailCategorySchema.options.some((category) => category === detail.category);
+}
+const knownDetail = computed(() => isKnownDetail(props.detail) ? props.detail : null);
+
 const inProgress = computed(() => {
   if (props.running === false) return false;
-  switch (props.detail.category) {
+  const detail = knownDetail.value;
+  switch (detail?.category) {
     case "compaction":
     case "hook":
     case "review":
-      return props.detail.status === "started";
+      return detail.status === "started";
     default:
       return false;
   }
@@ -42,16 +49,17 @@ const inProgress = computed(() => {
 
 const icon = computed(() => {
   if (inProgress.value) return LoaderCircle;
-  switch (props.detail.category) {
+  const detail = knownDetail.value;
+  switch (detail?.category) {
     case "file_change":
-      if (props.detail.operation === "added") return FilePlus;
-      if (props.detail.operation === "deleted") return FileMinus;
+      if (detail.operation === "added") return FilePlus;
+      if (detail.operation === "deleted") return FileMinus;
       return FilePen;
     case "compaction":
       return Minimize2;
     case "diagnostic":
-      if (props.detail.level === "error") return CircleAlert;
-      if (props.detail.level === "warning") return TriangleAlert;
+      if (detail.level === "error") return CircleAlert;
+      if (detail.level === "warning") return TriangleAlert;
       return Info;
     case "attachment":
       return Paperclip;
@@ -69,20 +77,22 @@ const icon = computed(() => {
 });
 
 const tone = computed<"neutral" | "warning" | "error">(() => {
-  if (props.detail.category === "diagnostic") {
-    if (props.detail.level === "error") return "error";
-    if (props.detail.level === "warning") return "warning";
+  const detail = knownDetail.value;
+  if (detail?.category === "diagnostic") {
+    if (detail.level === "error") return "error";
+    if (detail.level === "warning") return "warning";
   }
-  if (props.detail.category === "moderation") return "warning";
+  if (detail?.category === "moderation") return "warning";
   return "neutral";
 });
 
 const label = computed(() => {
   const dict = shell.labels.value.runDetails;
-  switch (props.detail.category) {
+  const detail = knownDetail.value;
+  switch (detail?.category) {
     case "file_change":
-      if (props.detail.operation === "added") return dict?.fileAdded ?? "Added file";
-      if (props.detail.operation === "deleted") return dict?.fileDeleted ?? "Deleted file";
+      if (detail.operation === "added") return dict?.fileAdded ?? "Added file";
+      if (detail.operation === "deleted") return dict?.fileDeleted ?? "Deleted file";
       return dict?.fileModified ?? "Modified file";
     case "compaction":
       return dict?.compaction ?? "Context compaction";
@@ -99,37 +109,40 @@ const label = computed(() => {
     case "review":
       return dict?.review ?? "Review";
     default:
-      return dict?.diagnostic ?? "Diagnostic";
+      return dict?.other ?? "Other process";
   }
 });
 
 const subject = computed(() => {
-  switch (props.detail.category) {
+  const detail = knownDetail.value;
+  switch (detail?.category) {
     case "file_change":
-      return props.detail.path;
+      return detail.path;
     case "attachment":
-      return props.detail.object;
+      return detail.object;
     case "hook":
     case "review":
-      return props.detail.name;
+      return detail.name;
     case "model":
-      return props.detail.model;
+      return detail.model;
     case "moderation":
-      return props.detail.stage;
+      return detail.stage;
     default:
       return "";
   }
 });
 
 const subtext = computed(() => {
-  if (props.detail.category === "diagnostic" && props.detail.action) return props.detail.action;
-  if (props.detail.category === "moderation" && props.detail.reason) return props.detail.reason;
+  const detail = knownDetail.value;
+  if (detail?.category === "diagnostic" && detail.action) return detail.action;
+  if (detail?.category === "moderation" && detail.reason) return detail.reason;
   return "";
 });
 
-const patch = computed(() =>
-  props.detail.category === "file_change" && props.detail.patch ? props.detail.patch : "",
-);
+const patch = computed(() => {
+  const detail = knownDetail.value;
+  return detail?.category === "file_change" ? detail.patch : null;
+});
 </script>
 
 <template>
