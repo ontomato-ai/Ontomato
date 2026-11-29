@@ -1493,21 +1493,20 @@ export async function prepareProductCatalogueRead(
   const { typeId, method } = selection;
   if (typeId !== PRODUCT_PANEL && typeId !== PRODUCT_PROJECTION) return;
   const kind = typeId === PRODUCT_PANEL ? "panel" : "projection";
-  if (method === "createForm") {
+  if (typeId === PRODUCT_PROJECTION && method === "createForm") {
     const values = params.values as PanelFormValues | undefined;
     requireFormFieldNames(values, "values");
     return {
       call: { type: typeId, name: method, parameters: {} },
-      ...(kind === "projection" && values?.componentId !== METRIC_CHART_COMPONENT && {
+      ...(values?.componentId !== METRIC_CHART_COMPONENT && {
         visibility: [{ kind: "COMPONENT", verbs: ["USE"] }] satisfies PanelReadVisibility[],
       }),
       present(payload: unknown, ranges?: PanelReadRanges) {
         z.literal(true).parse(payload);
-        return kind === "panel" ? createProductPanelReadAdapter(owner, viewer).presentCreateForm({ values })
-          : createProductProjectionReadAdapter(owner, viewer, {
-            ...projectionCatalogueContent(owner, viewer),
-            components: () => readAuthorComponentCatalogueInRange(owner.domainId, ranges!.COMPONENT.USE),
-          }).presentCreateForm({ values });
+        return createProductProjectionReadAdapter(owner, viewer, {
+          ...projectionCatalogueContent(owner, viewer),
+          components: () => readAuthorComponentCatalogueInRange(owner.domainId, ranges!.COMPONENT.USE),
+        }).presentCreateForm({ values });
       },
     };
   }
@@ -1651,7 +1650,18 @@ function registeredCatalogueFormValues(params: Record<string, unknown>) {
 }
 
 export const productCatalogueDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  ...(["createForm", "record", "grants", "grantRows"] as const).flatMap(method => [
+  localReadRegistration(PRODUCT_PANEL, "createForm", {
+    read(owner, _ranges, facts, credentials, _key, params) {
+      z.literal(true).parse(facts);
+      return createProductPanelReadAdapter(owner, credentials).presentCreateForm({ values: params.values as PanelFormValues | undefined });
+    },
+  }, ({ params }) => {
+    registeredCatalogueFormValues(params);
+    return { type: PRODUCT_PANEL, name: "createForm", parameters: {} };
+  }),
+  ownerReadRegistration(PRODUCT_PROJECTION, "createForm", ({ owner, credentials, selection, params }) =>
+    prepareProductCatalogueRead(owner, credentials, selection, params)),
+  ...(["record", "grants", "grantRows"] as const).flatMap(method => [
     ownerReadRegistration(PRODUCT_PANEL, method, ({ owner, credentials, selection, params }) =>
       prepareProductCatalogueRead(owner, credentials, selection, params)),
     ownerReadRegistration(PRODUCT_PROJECTION, method, ({ owner, credentials, selection, params }) =>

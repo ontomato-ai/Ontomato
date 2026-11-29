@@ -925,15 +925,18 @@ public class ApplicationCatalog {
 
         private Decision decision(String applicationId, String entryKey) {
             var subject = context();
-            var targetKey = ApplicationEntryEvents.entryId(applicationId, entryKey);
-            return decisions.computeIfAbsent(targetKey, key ->
-                authorization.decide(subject, new Entry(new ObjectTarget(actor.domainId(), Kind.ENTRY, key))));
+            var target = entryTarget(actor.domainId(), applicationId, entryKey);
+            return decisions.computeIfAbsent(target.id(), key -> authorization.decide(subject, new Entry(target)));
         }
 
         private void require(String applicationId, String entryKey) {
             var result = decision(applicationId, entryKey);
             if (!result.allowed()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, result.reason());
         }
+    }
+
+    public static ObjectTarget entryTarget(String domainId, String applicationId, String useId) {
+        return new ObjectTarget(domainId, Kind.ENTRY, ApplicationEntryEvents.entryId(applicationId, useId));
     }
 
     static boolean validEntryKey(String key) {

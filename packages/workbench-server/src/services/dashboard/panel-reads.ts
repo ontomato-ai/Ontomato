@@ -28,7 +28,7 @@ import { requireFormFieldNames } from "../../utils/form-field-names";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { favoriteTargetKey, readFavoriteKeySet } from "../platform-home/service";
 import type { JavaPanelRead } from "../product-panels/java-panel-reads";
-import { localReadRegistration, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
+import { localReadRegistration, ownerReadRegistration, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { getOwnedDashboard } from "./access";
 import { DashboardMetricClient } from "./metric-client";
 import { metricCardParameterForm, ownedCard } from "./metric-data";
@@ -383,24 +383,14 @@ const metricSourceFacts = z.discriminatedUnion("status", [
 ]);
 
 export async function prepareDashboardCardMetadataRead(
-  owner: ProductOwner, primaryKey: string, method: "form" | "metricSource", params: Record<string, unknown>, locale?: string,
-): Promise<{ call: NonNullable<JavaPanelRead["call"]>; present(payload: unknown): PanelFormDescription | PanelRecord }> {
-  if (method === "form") {
-    const values = panelReadParameterSchemas.panelFormValues.optional().parse(params.values);
-    requireFormFieldNames(values, "values");
-    const { card } = await ownedCard(owner, parseDashboardCardPrimaryKey(primaryKey));
-    return {
-      call: { type: METRIC_VIEW, name: "parameterForm", parameters: { primaryKey: card.query.metricId, parameters: card.query.parameters } },
-      present: payload => presentCardParameterForm(dashboardParameterFormSchema.parse(payload), values),
-    };
-  }
-  const card = await readOwnedMetricSourceCard(owner, primaryKey);
+  owner: ProductOwner, primaryKey: string, params: Record<string, unknown>,
+): Promise<{ call: NonNullable<JavaPanelRead["call"]>; present(payload: unknown): PanelFormDescription }> {
+  const values = panelReadParameterSchemas.panelFormValues.optional().parse(params.values);
+  requireFormFieldNames(values, "values");
+  const { card } = await ownedCard(owner, parseDashboardCardPrimaryKey(primaryKey));
   return {
-    call: { type: METRIC_VIEW, name: "describe", parameters: { primaryKey: card.query.metricId } },
-    present(payload) {
-      const facts = metricSourceFacts.parse(payload);
-      return presentCardMetricSource(primaryKey, card, facts.status === "available" ? facts.metric : null, locale);
-    },
+    call: { type: METRIC_VIEW, name: "parameterForm", parameters: { primaryKey: card.query.metricId, parameters: card.query.parameters } },
+    present: payload => presentCardParameterForm(dashboardParameterFormSchema.parse(payload), values),
   };
 }
 
@@ -433,20 +423,6 @@ export function createDashboardCardOwnerReadAdapter(owner: ProductOwner, viewer:
       );
       return presentCardParameterForm(loaded, params.values);
     },
-
-    async metricSource(primaryKey: string): Promise<PanelRecord> {
-      const card = await readOwnedMetricSourceCard(owner, primaryKey);
-      const client = new DashboardMetricClient(domainId, viewer);
-      let spec: DashboardMetricDescription | null = null;
-      try {
-        spec = await client.describe(card.query.metricId);
-      } catch (error) {
-        if (!(error instanceof HttpError) || (error.status !== 404 && error.code !== "METRIC_UNAVAILABLE")) {
-          throw error;
-        }
-      }
-      return presentCardMetricSource(primaryKey, card, spec, locale);
-    },
   };
 }
 
@@ -462,5 +438,16 @@ export const dashboardLocalDataReadRegistrations: RegisteredDataReadRegistration
   }),
   localReadRegistration(DASHBOARD_CARD, "record", {
     read: (owner, _ranges, _facts, credentials, primaryKey) => createDashboardCardOwnerReadAdapter(owner, credentials).record(primaryKey!),
+  }),
+  ownerReadRegistration(DASHBOARD_CARD, "metricSource", async ({ owner, credentials, selection }) => {
+    const primaryKey = selection.primaryKey!;
+    const card = await readOwnedMetricSourceCard(owner, primaryKey);
+    return {
+      call: { type: METRIC_VIEW, name: "describe", parameters: { primaryKey: card.query.metricId } },
+      present(payload) {
+        const facts = metricSourceFacts.parse(payload);
+        return presentCardMetricSource(primaryKey, card, facts.status === "available" ? facts.metric : null, credentials.locale);
+      },
+    };
   }),
 ];

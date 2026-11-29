@@ -56,6 +56,7 @@ export const runtimeAgentDefinitionSchema = z
     systemPrompt: z.string(),
     context: z.string().optional(),
     modelId: modelSelectionSchema.shape.modelId,
+    reasoningLevel: modelSelectionSchema.shape.reasoningLevel,
     skills: z.array(runtimeSkillVersionSchema),
     sandbox: z.object({ limits: codeLimitsSchema }).strict(),
     // Optional loop protection, counted per run: the run stops as aborted with the reason once the

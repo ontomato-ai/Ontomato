@@ -1,15 +1,27 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { isMaskedSecret, maskModelKey, modelSettingsConfigurationSchema,
-  modelSettingsWriteSchema, type ModelSettingsData, type ModelSettingsWrite } from "@ontomato/contracts/model-settings";
+  modelSettingsWriteSchema, modelDescriptionRequestSchema, reasoningSelectionSchema,
+  type ModelDescription, type ModelDescriptionResponse, type ModelEntryChat, type ModelOption, type ModelOptions,
+  type ModelSettingsData, type ModelSettingsWrite, type ReasoningSelection } from "@ontomato/contracts/model-settings";
 import { legacyEmbeddingImportSchema, type ModelMigrationMap } from "@ontomato/contracts/model-migration";
 import { openSealedModelKey, sealModelKey } from "@ontomato/contracts/model-key-seal";
 import { runtimeModelTestRequestSchema, runtimeModelDiscoveryRequestSchema } from "@ontomato/contracts/runtime-model-test";
 import { RuntimeStore } from "./store";
 import { RuntimeError } from "./errors";
-import { resolvedModel, type ResolvedChatModel, type ResolvedEmbeddingModel, type ResolvedModel } from "./model";
+import { litellmEntry, resolvedModel, type ResolvedChatModel, type ResolvedEmbeddingModel, type ResolvedModel } from "./model";
 import { emptyModelSettings, migrateLegacyModelSettings, importLegacyEmbedding, unavailableReferencePrefix } from "./model-migration";
 import { runtimeLogger } from "./logging";
+import { describeModelReasoning, MissingReasoningWire } from "./model-reasoning";
+import type { ModelGatewayClient } from "./gateway-client";
+
+function describe(provider: Parameters<typeof describeModelReasoning>[0], apiBase: string | undefined,
+  model: ModelEntryChat): ModelDescription {
+  const { overrides: _overrides, wireError, endpoints, ...description } =
+    describeModelReasoning(provider, apiBase, model.model, model.overrides);
+  return { ...description, endpoints: endpoints.map(({ endpoint, directoryLevels, levels }) => ({ endpoint, directoryLevels, levels })),
+    ...(wireError && { wireError: wireError.message }) };
+}
 
 /** One model library per domain; every mutation and upgrade shares the same transaction lock. */
 export class RuntimeModelSettings {
@@ -27,11 +39,11 @@ export class RuntimeModelSettings {
   }
   private open(raw: unknown) {
     const stored = z.object({
-      connections: z.record(z.object({ provider: z.string(), apiBase: z.string().optional(),
-        extraHeaders: z.record(z.string()).optional(), apiKey: z.string() }).passthrough()),
+      connections: z.record(z.object({ apiKey: z.string() }).passthrough()),
       models: z.record(z.unknown()),
-      defaultModel: z.string().nullable().optional(),
-      embeddingModel: z.string().nullable().optional(),
+      defaultModel: z.string().nullable(),
+      defaultReasoningLevel: reasoningSelectionSchema.optional(),
+      embeddingModel: z.string().nullable(),
     }).parse(raw);
     return modelSettingsConfigurationSchema.parse({ ...stored, connections: Object.fromEntries(Object.entries(stored.connections)
       .map(([name, connection]) => [name, { ...connection, apiKey: openSealedModelKey(connection.apiKey, this.token) }])) });
@@ -58,12 +70,63 @@ export class RuntimeModelSettings {
     return settings;
   }
   private read(domain: string) { return this.store.transaction(c => this.current(c, domain)); }
-  async get(domain: string): Promise<ModelSettingsData> { return this.keys(await this.read(domain), maskModelKey); }
-  async options(domain: string) {
+  private projection(data: ModelSettingsWrite): ModelSettingsData {
+    const descriptions = Object.fromEntries(Object.entries(data.models).flatMap(([name, model]) => {
+      if (model.type === "embedding") return [];
+      const { provider, apiBase } = data.connections[model.connection]!;
+      return [[name, describe(provider, apiBase, model)]];
+    }));
+    return { ...this.keys(data, maskModelKey), descriptions };
+  }
+  async get(domain: string): Promise<ModelSettingsData> { return this.projection(await this.read(domain)); }
+  async options(domain: string): Promise<ModelOptions> {
     const data = await this.read(domain);
-    return { models: Object.entries(data.models).map(([name, model]) => ({
-      name, type: model.type, ...(model.type === "embedding" ? { dimensions: model.dimensions } : {}),
-    })), defaultModel: data.defaultModel, embeddingModel: data.embeddingModel };
+    const models = Object.entries(data.models).map(([name, model]): ModelOption => {
+      if (model.type === "embedding") return { name, type: model.type, dimensions: model.dimensions };
+      const { provider, apiBase } = data.connections[model.connection]!;
+      return { name, type: model.type, levels: ["default", ...describe(provider, apiBase, model).levels] };
+    });
+    return { models, defaultModel: data.defaultModel, defaultReasoningLevel: data.defaultReasoningLevel ?? "default",
+      embeddingModel: data.embeddingModel };
+  }
+  async describeDraft(domain: string, body: unknown, gateway: ModelGatewayClient, signal: AbortSignal): Promise<ModelDescriptionResponse> {
+    const { target, model: draft, preview } = modelDescriptionRequestSchema.parse(body);
+    const settings = await this.read(domain);
+    const saved = target.kind === "model" ? settings.models[target.name] : undefined;
+    const connectionName = target.kind === "connection" ? target.name : saved?.connection;
+    const connection = connectionName && settings.connections[connectionName];
+    const model = draft ?? saved;
+    if (!connection || !model)
+      throw new RuntimeError(404, "MODEL_NOT_CONFIGURED", "The model or its connection is not configured");
+    const safeConnection = { provider: connection.provider, apiBase: connection.apiBase, apiKey: "preview-key" };
+    if (model.type === "embedding") {
+      if (!preview || !Object.keys(model.additionalRequestParameters ?? {}).length) return { preview: [] };
+      const entry = litellmEntry(resolvedModel(model.model, connectionName, safeConnection, model));
+      const row = await gateway.preview(entry, "embeddings", signal);
+      return { preview: [{ endpoint: "embeddings", ...row }] };
+    }
+    const description = describe(connection.provider, connection.apiBase, model);
+    if (!preview || description.wireError) return { description, preview: [] };
+
+    const rows = [];
+    const requested = model.overrides?.reasoningLevels ?? description.endpoints.flatMap(endpoint => endpoint.directoryLevels);
+    const selections: ReasoningSelection[] = description.capabilities.includes("reasoning")
+      ? ["default", ...new Set(requested)]
+      : ["default"];
+    for (const selected of selections) {
+      const entry = litellmEntry(resolvedModel(model.model, connectionName, safeConnection, model, selected));
+      for (const [endpoint, plan] of Object.entries(entry.model_info.reasoning_plan!)) {
+        if ("error" in plan) {
+          rows.push({ endpoint, ...plan });
+        } else if (plan.kind === "omit" && !Object.keys(model.additionalRequestParameters ?? {}).length) {
+          rows.push({ endpoint, selected, actual: null, before: {}, after: {} });
+        } else {
+          const api = endpoint === "openai-responses" ? "responses" : "chat";
+          rows.push({ endpoint, ...await gateway.preview(entry, api, signal) });
+        }
+      }
+    }
+    return { description, preview: rows };
   }
   private restoreKey(name: string, key: string, previous: ModelSettingsWrite) {
     if (!isMaskedSecret(key)) return key;
@@ -79,24 +142,34 @@ export class RuntimeModelSettings {
       const data = { ...input, connections: Object.fromEntries(Object.entries(input.connections)
         .map(([name, connection]) => [name, { ...connection, apiKey: this.restoreKey(name, connection.apiKey, previous) }])) };
       await this.write(c, domain, data);
-      return this.keys(data, maskModelKey);
+      return this.projection(data);
     });
   }
   async resolve(domain: string, name: string | null | undefined, kind: "embedding"): Promise<ResolvedEmbeddingModel>;
-  async resolve(domain: string, name?: string | null, kind?: "chat"): Promise<ResolvedChatModel>;
-  async resolve(domain: string, name?: string | null, kind: "chat" | "embedding" = "chat"): Promise<ResolvedModel> {
+  async resolve(domain: string, name?: string | null, kind?: "chat", selection?: ReasoningSelection): Promise<ResolvedChatModel>;
+  async resolve(domain: string, name?: string | null, kind: "chat" | "embedding" = "chat", selection?: ReasoningSelection): Promise<ResolvedModel> {
     const data = await this.read(domain);
     const chosen = name ?? (kind === "chat" ? data.defaultModel : data.embeddingModel);
     const model = chosen === null ? undefined : data.models[chosen];
     if (!model || model.type !== kind)
       throw new RuntimeError(422, "MODEL_NOT_CONFIGURED", `The selected ${kind} model is not configured`);
-    return resolvedModel(chosen!, model.connection, data.connections[model.connection]!, model) as never;
+    return this.resolveConfigured(chosen!, model.connection, data.connections[model.connection]!, model,
+      selection ?? (name == null ? data.defaultReasoningLevel : undefined));
   }
   async testDraft(domain: string, body: unknown): Promise<{ config: ResolvedModel; prompt: string }> {
     const { connectionName, connection, model, prompt } = runtimeModelTestRequestSchema.parse(body);
     const saved = isMaskedSecret(connection.apiKey) ? await this.read(domain) : emptyModelSettings();
     const apiKey = this.restoreKey(connectionName, connection.apiKey, saved);
-    return { config: resolvedModel(model.model, connectionName, { ...connection, apiKey }, model), prompt };
+    return { config: this.resolveConfigured(model.model, connectionName, { ...connection, apiKey }, model), prompt };
+  }
+  private resolveConfigured(...args: Parameters<typeof resolvedModel>): ResolvedModel {
+    try {
+      return resolvedModel(...args);
+    } catch (error) {
+      if (error instanceof MissingReasoningWire)
+        throw new RuntimeError(422, "MODEL_REASONING_WIRE_UNAVAILABLE", error.message);
+      throw error;
+    }
   }
   async discoveryDraft(domain: string, body: unknown) {
     const draft = runtimeModelDiscoveryRequestSchema.parse(body);

@@ -31,16 +31,14 @@ it("turns providers into connections and names each model by its upstream ID", (
     unavailablePrefix: unavailableReferencePrefix,
   });
   expect(result.settings.connections).toEqual({
-    gateway: { provider: "custom_openai", apiBase: "https://gateway/v1", apiKey: "effective-key",
-      extraHeaders: { "X-Deployment": "fixture" } },
+    gateway: { provider: "custom_openai", apiBase: "https://gateway/v1", apiKey: "effective-key" },
     native: { provider: "openai", apiBase: "https://api.openai.com/v1", apiKey: "second-key" },
   });
-  // Chat values carry over; seed and other free-form parameters have no place in the new shape.
   expect(result.settings.models.chat).toEqual({ connection: "gateway", model: "chat", type: "chat",
     contextWindow: 32000, maxOutputTokens: 4096, timeoutSeconds: 120, maxRetries: 4,
-    temperature: 0.25, topP: 0.9, supportsVision: true, supportsReasoning: true });
+    temperature: 0.25, topP: 0.9, extraHeaders: { "X-Deployment": "fixture" } });
   expect(result.settings.models.embed).toEqual({ connection: "gateway", model: "embed", type: "embedding",
-    dimensions: 2, timeoutSeconds: 120, maxRetries: 4 });
+    dimensions: 2, timeoutSeconds: 120, maxRetries: 4, extraHeaders: { "X-Deployment": "fixture" } });
   expect(result.settings.defaultModel).toBe("chat");
   expect(result.settings.embeddingModel).toBe("embed");
 });
@@ -68,20 +66,23 @@ it("reads pi's flat model list as connections of its own", () => {
   const result = migrateLegacyModelSettings({ models: [
     { name: "main", modelName: "chat", baseUrl: "https://gateway/v1", apiKeys: [sealed("first"), sealed("dropped")],
       timeout: "PT30S", maxRetries: 1, temperature: 0, topP: 0.2, organizationId: "org",
-      customRequestParameters: { temperature: 0.7 } },
+      customRequestParameters: { temperature: 0.7, top_p: null, stop: ["stop", null], thinking: { enabled: false } } },
     { name: "other-headers", modelName: "chat", baseUrl: "https://gateway/v1", apiKeys: [sealed("first")],
       customHeaders: { "OpenAI-Organization": "other" } },
+    { name: "third-headers", modelName: "chat", baseUrl: "https://gateway/v1", apiKeys: [sealed("first")],
+      customHeaders: { "OpenAI-Organization": "third" } },
     { name: "nested", modelName: "vendor/chat", baseUrl: "https://gateway-2/v1", apiKeys: [sealed("third")] },
   ], defaultModelId: "main" }, open);
   expect(result.mapping.references).toEqual({
-    main: "chat", "other-headers": "chat (gateway-2)", nested: "vendor/chat",
+    main: "chat", "other-headers": "chat (gateway)", "third-headers": "chat (gateway-2)", nested: "vendor/chat",
   });
-  // One connection per distinct upstream: keys, headers and addresses decide.
-  expect(Object.keys(result.settings.connections)).toEqual(["gateway", "gateway-2", "gateway-2-2"]);
+  expect(Object.keys(result.settings.connections)).toEqual(["gateway", "gateway-2"]);
   expect(result.discardedKeys).toBe(1);
   expect(result.settings.models.chat).toMatchObject({ connection: "gateway", model: "chat", timeoutSeconds: 30,
-    maxRetries: 1, temperature: 0.7, topP: 0.2 });
-  expect(result.settings.connections.gateway!.extraHeaders).toEqual({ "openai-organization": "org" });
+    maxRetries: 1, temperature: 0, topP: 0.2, extraHeaders: { "openai-organization": "org" },
+    additionalRequestParameters: { temperature: 0.7, top_p: null, stop: ["stop", null], thinking: { enabled: false } } });
+  expect(result.settings.models["chat (gateway)"]).toMatchObject({ extraHeaders: { "openai-organization": "other" } });
+  expect(result.settings.connections.gateway).not.toHaveProperty("extraHeaders");
   expect(result.settings.defaultModel).toBe("chat");
   expect(result.settings.embeddingModel).toBeNull();
 });
@@ -93,9 +94,9 @@ it("imports a domain's old embedding settings once, as a connection of its own",
   expect(imported).toBe("embed");
   expect(settings.embeddingModel).toBe("embed");
   expect(settings.connections.gateway).toEqual({ provider: "custom_openai", apiBase: "https://gateway/v1",
-    apiKey: "key", extraHeaders: { "openai-organization": "org" } });
+    apiKey: "key" });
   expect(settings.models.embed).toEqual({ connection: "gateway", model: "embed", type: "embedding",
-    dimensions: 1024, timeoutSeconds: 180, maxRetries: 2 });
+    dimensions: 1024, timeoutSeconds: 180, maxRetries: 2, extraHeaders: { "openai-organization": "org" } });
   // A name already taken by a chat model of the same connection gets the connection's name appended.
   importLegacyEmbedding(settings, { baseUrl: "https://gateway/v1", apiKey: "key", modelName: "embed", dimensions: 1024 });
   expect(settings.embeddingModel).toBe("embed");
