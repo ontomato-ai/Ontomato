@@ -31,9 +31,6 @@ import { agentObject, allowedAgents } from "../assistant/authorization";
 import { ownerEnvelopeSchema } from "./data-query-operations";
 import { operationHost } from "./operation-host";
 import { formParams, type PanelReadSelection } from "./registered-data-read";
-import { localizedText } from "./localized-text";
-import { config } from "../../config/application";
-import { backendGet, buildBackendHeaders } from "../../utils/backend-client";
 import { localReadRegistration, ownerReadRegistration, type RegisteredDataReadRegistration } from "./registered-data-read";
 import { stableJson, type PanelReadVisibility } from "./java-panel-reads";
 
@@ -47,7 +44,11 @@ type SystemOwner = {
 };
 
 const retrieverFactsSchema = ontologyAgentModelSchema.extend({ editable: z.boolean() }).strict();
-const agentListFactsSchema = z.object({ retriever: retrieverFactsSchema.nullable() });
+const agentListFactsSchema = z.object({
+  retriever: retrieverFactsSchema.nullable(),
+  applicationNames: z.record(z.string(), z.string()),
+});
+const recordApplicationNameSchema = z.object({ applicationName: z.string().min(1) });
 const retrieverCountSchema = z.union([z.literal(0), z.literal(1)]);
 const localRecordFactsSchema = z.object({ editable: z.boolean(), shared: z.boolean().optional() });
 const localFormFactsSchema = agentFormExecutionFactsSchema.extend({ editable: z.boolean() });
@@ -197,25 +198,6 @@ function visibleAgentMcpUsage(
 
 type FormInputs = Pick<PanelFormRequest, "values" | "changedField">;
 
-const catalogueApplicationSchema = z.object({
-  success: z.literal(true),
-  data: z.object({
-    id: z.string().min(1),
-    names: z.record(z.string(), z.string()).optional(),
-  }).passthrough(),
-}).passthrough();
-
-/** The management catalogue owns application names for management views; the agent directory resolves ids there. */
-async function catalogueApplicationName(applicationId: string, viewer: AssistantCredentials) {
-  const response = await backendGet(
-    "agent-definition-application",
-    `${config.dataQuery.baseUrl}/platform/applications/catalogue/${encodeURIComponent(applicationId)}`,
-    { headers: buildBackendHeaders(viewer.token, undefined, viewer.locale, viewer.apiKey), retries: 1 },
-  );
-  const { data } = catalogueApplicationSchema.parse(JSON.parse(response.text));
-  return localizedText(data.names, viewer.locale) ?? applicationId;
-}
-
 function conversationAgentRow(agent: AgentHostAgent): PanelRecord {
   const description = agent.description?.trim();
   return {
@@ -230,20 +212,13 @@ function conversationAgentRow(agent: AgentHostAgent): PanelRecord {
 
 export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: AssistantCredentials) {
   const systems = createSystemAgentOwners(owner, viewer);
-  const applicationNames = new Map<string, Promise<string>>();
-  const applicationLabel = (applicationId: string | null) => {
-    if (applicationId === null) return Promise.resolve(tForLocale(viewer.locale, "panels.agentDefinition.systemLevel"));
-    let pending = applicationNames.get(applicationId);
-    if (!pending) {
-      pending = catalogueApplicationName(applicationId, viewer);
-      applicationNames.set(applicationId, pending);
-    }
-    return pending;
-  };
+  const systemLevel = () => tForLocale(viewer.locale, "panels.agentDefinition.systemLevel");
+  const recordApplicationName = (applicationId: string | null, payload: unknown) =>
+    applicationId === null ? systemLevel() : recordApplicationNameSchema.parse(payload).applicationName;
   const word = (key: string) => tForLocale(viewer.locale, `panels.productCatalog.${key}`);
   const catalogueWord = (key: string) => word(`application.${key}`);
-  const storedRecord = async (agent: Pick<AgentRow, "id" | "kind" | "name" | "description" | "enabled" | "icon" | "application_id">,
-    canEdit: boolean, domainShared?: boolean,
+  const storedRecord = (agent: Pick<AgentRow, "id" | "kind" | "name" | "description" | "enabled" | "icon" | "application_id">,
+    canEdit: boolean, applicationName: string, domainShared?: boolean,
   ) => agentDefinitionRecord({
     id: agent.id,
     name: assistantName(agent, viewer.locale),
@@ -252,23 +227,15 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     icon: agent.icon,
     applicationId: agent.application_id,
   }, isPresetAgentKind(agent.kind) ? "preset" : "custom", viewer.locale, canEdit, domainShared,
-    await applicationLabel(agent.application_id), "workbench");
-  const systemRecord = async (agent: SystemAgent, canEdit: boolean, domainShared?: boolean) =>
+    applicationName, "workbench");
+  const systemRecord = (agent: SystemAgent, canEdit: boolean, applicationName: string, domainShared?: boolean) =>
     agentDefinitionRecord({ ...agent, enabled: true }, "system", viewer.locale, canEdit, domainShared,
-      await applicationLabel(agent.applicationId), agent.delegationProviderId);
+      applicationName, agent.delegationProviderId);
 
-  async function localRecord(agent: Parameters<typeof storedRecord>[0], canEdit: boolean, domainShared?: boolean) {
+  async function localRecord(agent: Parameters<typeof storedRecord>[0], canEdit: boolean, applicationName: string, domainShared?: boolean) {
     const source = isAppBuilderKind(agent.kind) ? systems.builder : isOpsDiagnosisKind(agent.kind) ? systems.diagnosis : undefined;
-    return source ? source.read().then(definition => systemRecord(definition, canEdit, domainShared))
-      : storedRecord(agent, canEdit, domainShared);
-  }
-
-  async function listInRanges({ VIEW, EDIT }: Record<"VIEW" | "EDIT", ObjectVisibilityRange>, readRetriever: () => Promise<SystemAgent | undefined>, applicationId?: string) {
-    const agents = await assistantStore.agentDefinitionSummaries(owner.domainId, VIEW, { includeSystem: true, editRange: EDIT });
-    const owned = applicationId === undefined ? agents : agents.filter(agent => agent.application_id === applicationId);
-    const local = await Promise.all(owned.map(agent => localRecord(agent, agent.editable)));
-    const retriever = applicationId === undefined ? await readRetriever() : undefined;
-    return retriever ? [...local, await systemRecord(retriever, retriever.editable === true)] : local;
+    return source ? source.read().then(definition => systemRecord(definition, canEdit, applicationName, domainShared))
+      : storedRecord(agent, canEdit, applicationName, domainShared);
   }
 
   const countLocal = (view: ObjectVisibilityRange) =>
@@ -353,20 +320,24 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
         }];
       });
     },
-    async list(params: { applicationId?: string } = {}) {
-      return listInRanges(await readObjectRanges("AGENT", ["VIEW", "EDIT"], viewer), viewRetrieval, params.applicationId);
-    },
-    listFromBatch(ranges: Record<"VIEW" | "EDIT", ObjectVisibilityRange>, payload: unknown, params: { applicationId?: string } = {}) {
-      const { retriever } = agentListFactsSchema.parse(payload);
-      return listInRanges(ranges, async () => retriever ? retrievalDefinition(retriever, viewer.locale) : undefined, params.applicationId);
+    async listFromBatch({ VIEW, EDIT }: Record<"VIEW" | "EDIT", ObjectVisibilityRange>, payload: unknown, { applicationId }: { applicationId?: string } = {}) {
+      const { retriever, applicationNames } = agentListFactsSchema.parse(payload);
+      const applicationLabel = (id: string | null) =>
+        id === null ? systemLevel() : Object.hasOwn(applicationNames, id) ? applicationNames[id] : id;
+      const agents = await assistantStore.agentDefinitionSummaries(owner.domainId, VIEW, { includeSystem: true, editRange: EDIT });
+      const owned = applicationId === undefined ? agents : agents.filter(agent => agent.application_id === applicationId);
+      const rows = await Promise.all(owned.map(agent => localRecord(agent, agent.editable, applicationLabel(agent.application_id))));
+      if (retriever && applicationId === undefined)
+        rows.push(systemRecord(retrievalDefinition(retriever, viewer.locale), retriever.editable, applicationLabel(retriever.applicationId)));
+      return rows;
     },
     localRecordFromBatch(agent: AgentRow, payload: unknown) {
       const { editable, shared } = localRecordFactsSchema.parse(payload);
-      return localRecord(agent, editable, shared);
+      return localRecord(agent, editable, recordApplicationName(agent.application_id, payload), shared);
     },
     retrievalRecordFromBatch(payload: unknown) {
       const { retriever, shared } = retrievalRecordFactsSchema.parse(payload);
-      return systemRecord(retrievalDefinition(retriever, viewer.locale), retriever.editable, shared);
+      return systemRecord(retrievalDefinition(retriever, viewer.locale), retriever.editable, recordApplicationName(retriever.applicationId, payload), shared);
     },
     async count() {
       const [total, retriever] = await Promise.all([
@@ -378,17 +349,6 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     async countFromBatch(view: ObjectVisibilityRange, payload: unknown) {
       const retrievers = retrieverCountSchema.parse(payload);
       return presentCount(await countLocal(view), retrievers);
-    },
-    async record(primaryKey: string) {
-      validateId(primaryKey);
-      if (primaryKey === RETRIEVAL_AGENT_ID) {
-        const retriever = await systems.retrieval.read();
-        const shared = retriever.editable ? (await grants(primaryKey)).shared : undefined;
-        return systemRecord(retriever, retriever.editable === true, shared);
-      }
-      const { agent, object, canEdit } = await viewLocal(primaryKey);
-      const shared = canEdit ? (await readAgentAccess(object, viewer)).shared : undefined;
-      return localRecord(agent, canEdit, shared);
     },
     async form(primaryKey: string, inputs: FormInputs) {
       validateId(primaryKey);
@@ -477,7 +437,10 @@ export async function prepareAgentDefinitionRead(
   }
   const agent = await assistantStore.agent(primaryKey, owner);
   return {
-    call: { type: AGENT_DEFINITION, name: method === "grants" ? "grantRows" : method, parameters: { primaryKey, ownerId: agent.owner_id } },
+    call: { type: AGENT_DEFINITION, name: method === "grants" ? "grantRows" : method, parameters: {
+      primaryKey, ownerId: agent.owner_id,
+      ...(method === "record" && agent.application_id !== null && { applicationId: agent.application_id }),
+    } },
     present: method === "grantRows" ? directory.grantRowsFromBatch
       : method === "grants" ? (payload: unknown) => agentObjectAccessSchema.parse(payload)
         : (payload: unknown) => directory.localRecordFromBatch(agent, payload),

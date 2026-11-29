@@ -1193,44 +1193,46 @@ it("reads registered gallery sources by category and preserves favorites orderin
 
 it("keeps agent directory scopes and exact record grants in the registered batch", async () => {
   const { assistantStore } = await import("../../assistant/store");
-  const [editableId, readOnlyId, deniedId, missingId] = [1, 2, 3, 4].map(value => `10000000-0000-4000-8000-00000000000${value}`);
+  const [editableId, readOnlyId, deniedId, missingId, hiddenAppId] = [1, 2, 3, 4, 5].map(value => `10000000-0000-4000-8000-00000000000${value}`);
   const agent = (id: string) => ({
     id, domain_id: viewer.domainId, owner_id: `author-${id.at(-1)}`, kind: "custom", name: "Directory agent",
-    description: "", enabled: true, icon: null, application_id: "agents",
+    description: "", enabled: true, icon: null, application_id: id === hiddenAppId ? "hidden-app" : "agents",
   });
   const stored = vi.spyOn(assistantStore, "agent").mockImplementation(async id => {
     if (id === missingId) throw new HttpError(404, "Agent not found", "NOT_FOUND");
     return agent(id) as Awaited<ReturnType<typeof assistantStore.agent>>;
   });
-  const summaries = vi.spyOn(assistantStore, "agentDefinitionSummaries").mockResolvedValue([
-    { ...agent(readOnlyId), sort_order: 0, editable: false },
-  ]);
-  const fetch = vi.fn(async (url: string) => {
-    const path = new URL(String(url), "http://owner.test").pathname;
-    if (!path.startsWith("/platform/applications/catalogue/")) throw new Error(`Unexpected owner request: ${path}`);
-    return Response.json({ success: true, data: { id: "agents", names: { en: "Agents" } } });
-  });
+  const summaries = vi.spyOn(assistantStore, "agentDefinitionSummaries").mockImplementation(async (_domain, view) =>
+    view.objectIds.map(id => ({ ...agent(id), sort_order: 0, editable: false })));
+  const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const range = (...objectIds: string[]) => ({ fixed: false, all: false, authorId: null, objectIds });
-  const AGENT = { VIEW: range(readOnlyId), EDIT: range() };
+  const AGENT = { VIEW: range(readOnlyId, editableId), EDIT: range() };
+  const list = { method: "list", result: "panelRecordList", params: {} };
+  const facts = { retriever: null, applicationNames: { agents: "Agents", other: "Other application" } };
+  const recordIds = [editableId, readOnlyId, deniedId, missingId, hiddenAppId, RETRIEVAL_AGENT_ID];
   const cases = [
-    { method: "list", result: "panelRecordList" },
-    ...[editableId, readOnlyId, deniedId, missingId, RETRIEVAL_AGENT_ID].map(primaryKey =>
-      ({ method: "record", result: "panelRecord", primaryKey })),
+    list, { ...list, params: { applicationId: "other" } }, list, list,
+    ...recordIds.map(primaryKey =>
+      ({ method: "record", result: "panelRecord", params: {}, primaryKey })),
   ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
-  for (const { result, ...selection } of cases) {
+  for (const { result, params = {}, ...selection } of cases) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
-    mocks.prepare.mockResolvedValueOnce({ declaration: { result }, params: {}, selection: { ...selection, typeId: AGENT_DEFINITION } });
+    mocks.prepare.mockResolvedValueOnce({ declaration: { result }, params, selection: { ...selection, typeId: AGENT_DEFINITION } });
   }
   mocks.read.mockImplementationOnce(async () => {
     expect(summaries).not.toHaveBeenCalled();
     return { viewer, results: [
-      { status: "ready", payload: { retriever: null }, visibility: { AGENT } },
-      { status: "ready", payload: { editable: true, shared: true } },
-      { status: "ready", payload: { editable: false } },
+      { status: "ready", payload: facts, visibility: { AGENT } },
+      { status: "ready", payload: facts, visibility: { AGENT } },
+      { status: "ready", payload: facts, visibility: { AGENT: { VIEW: range(), EDIT: range() } } },
+      { status: "error", error: "Directory unavailable" },
+      { status: "ready", payload: { editable: true, shared: true, applicationName: "Agents" } },
+      { status: "ready", payload: { editable: false, applicationName: "Agents" } },
       { status: "forbidden", error: "Agent VIEW required" },
       { status: "ready" },
+      { status: "error", error: "Application unavailable" },
       { status: "ready", payload: { retriever: {
         id: RETRIEVAL_AGENT_ID, kind: "retrieval", name: "Retriever", applicationId: null, modelSelection: { modelId: "chat" }, editable: true,
       }, shared: false } },
@@ -1240,28 +1242,34 @@ it("keeps agent directory scopes and exact record grants in the registered batch
     const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
     const results = await runPreparedDataReads(credentials, prepared);
     expect(results).toMatchObject([
-      { status: "ready", value: [{ primaryKey: readOnlyId }] },
-      { status: "ready", value: { primaryKey: editableId, outputs: { canEdit: true, domainShared: true } } },
-      { status: "ready", value: { primaryKey: readOnlyId, outputs: { canEdit: false } } },
+      { status: "ready", value: [readOnlyId, editableId].map(primaryKey => ({ primaryKey, fields: { applicationName: "Agents" } })) },
+      { status: "empty" },
+      { status: "empty" },
+      { status: "error", message: "Directory unavailable" },
+      { status: "ready", value: { primaryKey: editableId, fields: { applicationName: "Agents" }, outputs: { canEdit: true, domainShared: true } } },
+      { status: "ready", value: { primaryKey: readOnlyId, fields: { applicationName: "Agents" }, outputs: { canEdit: false } } },
       { status: "forbidden", reason: "Agent VIEW required" },
       { status: "error", code: "NOT_FOUND", message: "Agent not found" },
-      { status: "ready", value: { primaryKey: RETRIEVAL_AGENT_ID, label: "Data retrieval", outputs: { canEdit: true, domainShared: false } } },
+      { status: "error", message: "Application unavailable" },
+      { status: "ready", value: { primaryKey: RETRIEVAL_AGENT_ID, fields: { applicationName: en["panels.agentDefinition.systemLevel"] },
+        outputs: { canEdit: true, domainShared: false } } },
     ]);
-    expect(results[2]).not.toHaveProperty("value.outputs.domainShared");
+    expect(results[5]).not.toHaveProperty("value.outputs.domainShared");
     const items: JavaPanelRead[] = mocks.read.mock.lastCall![1];
     expect(items[0].visibleKinds).toEqual([{ kind: "AGENT", verbs: ["VIEW", "EDIT"] }]);
     expect(items.map(item => item.call)).toEqual([
-      { type: AGENT_DEFINITION, name: "list", parameters: {} },
+      ...cases.slice(0, 4).map(({ params }) => ({ type: AGENT_DEFINITION, name: "list", parameters: params })),
       ...[editableId, readOnlyId, deniedId].map(primaryKey => ({ type: AGENT_DEFINITION,
-        name: "record", parameters: { primaryKey, ownerId: agent(primaryKey).owner_id } })),
+        name: "record", parameters: { primaryKey, ownerId: agent(primaryKey).owner_id, applicationId: "agents" } })),
       undefined,
+      { type: AGENT_DEFINITION, name: "record", parameters: { primaryKey: hiddenAppId, ownerId: agent(hiddenAppId).owner_id, applicationId: "hidden-app" } },
       { type: AGENT_DEFINITION, name: "record", parameters: { primaryKey: RETRIEVAL_AGENT_ID } },
     ]);
-    expect(stored.mock.calls).toEqual([editableId, readOnlyId, deniedId, missingId].map(id => [id, viewer]));
+    expect(stored.mock.calls).toEqual(recordIds.filter(id => id !== RETRIEVAL_AGENT_ID).map(id => [id, viewer]));
     expect(summaries).toHaveBeenCalledWith(viewer.domainId, AGENT.VIEW, { includeSystem: true, editRange: AGENT.EDIT });
     expect(mocks.locate).toHaveBeenCalledOnce();
     expect(mocks.read).toHaveBeenCalledOnce();
-    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/platform/applications/catalogue/agents"), expect.anything());
+    expect(fetch).not.toHaveBeenCalled();
   } finally {
     stored.mockRestore();
     summaries.mockRestore();

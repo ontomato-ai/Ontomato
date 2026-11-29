@@ -13,6 +13,8 @@ import com.alibaba.fastjson2.JSONObject;
 import static io.ontomato.dataengine.service.authorization.AuthorizationService.*;
 import static io.ontomato.dataengine.service.authorization.AuthorizationTypes.*;
 
+import io.ontomato.dataengine.applications.ApplicationCatalog;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationStore;
@@ -259,11 +261,15 @@ class ModelSettingsControllerTest {
   }
 
   @Test void panelListContributesTheRetrieverOnlyWhenTheBatchSubjectMayViewIt() {
-    var read = controller.agentDefinitionPanelList();
+    var applications = mock(ApplicationCatalog.class);
+    var names = Map.of("agents", "Agents", "ops", "Operations");
+    when(applications.catalogueApplicationNames(eq(subject), any())).thenReturn(names);
+    var read = controller.agentDefinitionPanelList(applications);
     permit(Verb.VIEW, false);
     var denied = (JSONObject) read.handler().read(subject, java.util.Map.of());
     assertTrue(denied.containsKey("retriever"));
     assertNull(denied.get("retriever"));
+    assertEquals(names, denied.get("applicationNames"));
     verifyNoInteractions(agents, access, management);
 
     permit(Verb.VIEW, true);
@@ -275,13 +281,18 @@ class ModelSettingsControllerTest {
     assertFalse(model.getBooleanValue("editable"));
     verify(agents).read("verified-domain", OntologyAgentStore.RETRIEVER);
     verifyNoInteractions(access, management, runtime);
+
+    var directoryFailure = new IllegalStateException("Directory unavailable");
+    when(applications.catalogueApplicationNames(eq(subject), any())).thenThrow(directoryFailure);
+    assertSame(directoryFailure, assertThrows(IllegalStateException.class, () -> read.handler().read(subject, Map.of())));
   }
 
   @Test void panelRecordRequiresViewAndReadsSharingOnlyForEditorsOfTheStoredTarget() {
     var policies = mock(AuthorizationPolicies.class);
-    var read = controller.agentDefinitionPanelRecord(authorization, policies);
+    var applications = mock(ApplicationCatalog.class);
+    var read = controller.agentDefinitionPanelRecord(authorization, policies, applications);
     var id = "11111111-1111-4111-8111-111111111111";
-    var parameters = Map.<String, Object>of("primaryKey", id, "ownerId", "stored-author");
+    var parameters = Map.<String, Object>of("primaryKey", id, "ownerId", "stored-author", "applicationId", "agents");
     var target = new ObjectTarget("verified-domain", Kind.AGENT, id);
     var facts = new OwnerFacts("stored-author", DefinitionState.PUBLISHED);
     var view = new ObjectAccess(target, Verb.VIEW, facts);
@@ -291,26 +302,37 @@ class ModelSettingsControllerTest {
     var denied = assertThrows(AgentHttpException.class, () -> read.handler().read(subject, parameters));
     assertEquals("View required", denied.getMessage());
     verify(authorization, never()).decide(subject, edit);
-    verifyNoInteractions(policies);
+    verifyNoInteractions(policies, applications);
 
     when(authorization.decide(subject, view)).thenReturn(new Decision(true, null, null));
     when(authorization.decide(subject, edit)).thenReturn(new Decision(false, "OBJECT_FORBIDDEN", "Edit required"));
+    when(applications.catalogueApplicationName(eq("agents"), eq(subject), any())).thenReturn("Agents");
     var readOnly = (JSONObject) read.handler().read(subject, parameters);
     assertFalse(readOnly.getBooleanValue("editable"));
     assertFalse(readOnly.containsKey("shared"));
+    assertEquals("Agents", readOnly.getString("applicationName"));
     verifyNoInteractions(policies);
 
     when(authorization.decide(subject, edit)).thenReturn(new Decision(true, null, null));
     when(policies.agentAccess(subject, target, facts)).thenReturn(new AuthorizationPolicies.AgentAccess(true, List.of()));
     var edited = (JSONObject) read.handler().read(subject, parameters);
-    assertEquals(JSONObject.of("editable", true, "shared", true), edited);
+    assertTrue(edited.getBooleanValue("editable"));
+    assertTrue(edited.getBooleanValue("shared"));
+    assertEquals("Agents", edited.getString("applicationName"));
     verify(policies).agentAccess(subject, target, facts);
     verifyNoInteractions(agents, access, management, runtime);
+
+    var refusal = new OwnerRefusal(null, "Application unavailable");
+    when(applications.catalogueApplicationName(eq("agents"), eq(subject), any())).thenThrow(refusal);
+    assertSame(refusal, assertThrows(OwnerRefusal.class, () -> read.handler().read(subject, parameters)));
+    var invalid = Map.<String, Object>of("primaryKey", id, "ownerId", "stored-author", "applicationId", List.of("agents"));
+    assertEquals(400, assertThrows(AgentHttpException.class, () -> read.handler().read(subject, invalid)).status());
   }
 
   @Test void panelRetrieverRecordUsesTheVerifiedDomainAndKeepsSharingSeparateFromTheModel() {
     var policies = mock(AuthorizationPolicies.class);
-    var read = controller.agentDefinitionPanelRecord(authorization, policies);
+    var applications = mock(ApplicationCatalog.class);
+    var read = controller.agentDefinitionPanelRecord(authorization, policies, applications);
     var id = OntologyAgentStore.RETRIEVER;
     var parameters = Map.<String, Object>of("primaryKey", id);
     permit(Verb.VIEW, false);
@@ -327,8 +349,9 @@ class ModelSettingsControllerTest {
     assertEquals(false, result.getBoolean("shared"));
     assertTrue(result.getJSONObject("retriever").getBooleanValue("editable"));
     assertFalse(result.getJSONObject("retriever").containsKey("shared"));
+    assertFalse(result.containsKey("applicationName"));
     verify(agents).read("verified-domain", id);
-    verifyNoInteractions(access, management, runtime);
+    verifyNoInteractions(access, management, runtime, applications);
   }
 
   @Test void agentDeletionAvailabilityUsesOnlyEditOnTheStoredAgentInTheVerifiedDomain() {
