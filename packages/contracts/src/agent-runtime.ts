@@ -9,7 +9,6 @@ import { runtimeArtifactSchema } from "./agent-runtime-artifacts";
 import { runtimeBusinessCallbacksSchema } from "./agent-runtime-business-callbacks";
 import { runtimePresentationCallbackSchema } from "./agent-presentation";
 import {
-  runtimeCursorSchema,
   runtimeToolExecutionSchema,
   runtimeUsageUpdateSchema,
 } from "./agent-runtime-events";
@@ -24,6 +23,7 @@ import {
   runtimeSkillVersionSchema,
 } from "./agent-runtime-skills";
 import {
+  runtimeCursorSchema,
   runtimeIdSchema,
   runtimeJsonValueSchema,
   runtimeKeySchema,

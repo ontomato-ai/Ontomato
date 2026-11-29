@@ -612,6 +612,12 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
       res.send(bytes);
     }),
   );
+  app.get("/v1/runs/:runId/produced-artifacts", route(async (req, res) => {
+    const caller = scope(req).scope;
+    const runId = runtimeIdSchema.parse(req.params.runId);
+    await runtime.store.run(caller, runId);
+    res.json(await runtime.store.artifacts(caller, runId));
+  }));
   app.get(
     "/v1/runs/:runId/artifacts",
     route(async (req, res) => {
