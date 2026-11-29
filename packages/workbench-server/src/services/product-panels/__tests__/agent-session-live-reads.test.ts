@@ -197,9 +197,11 @@ describe("platform:AgentSession history and reply reads", () => {
         agentId: "22222222-2222-4222-8222-222222222222",
         applicationId: null,
         title: "Session",
+        workspaceId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
         createdAt: "2026-11-29T00:00:00.000Z",
         updatedAt: "2026-11-29T00:00:00.000Z",
         latestRun: { id: runId, status: "running", stopReason: null },
+        origin: "user",
       },
       messages: [record],
       pendingQuestions: [question],
@@ -211,6 +213,9 @@ describe("platform:AgentSession history and reply reads", () => {
     const privateHistory = structuredClone(history);
     privateHistory.messages[0].message.role = "system";
     expect(agentSessionHistoryValueSchema.safeParse(privateHistory).success).toBe(false);
+    const mismatchedRun = structuredClone(history);
+    mismatchedRun.latestRun!.cursor.runId = replacementStreamId;
+    expect(agentSessionHistoryValueSchema.safeParse(mismatchedRun).success).toBe(false);
   });
 
   it("reads history through the formal service with the page cursor unchanged", async () => {

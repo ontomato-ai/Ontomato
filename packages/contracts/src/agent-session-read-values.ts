@@ -113,6 +113,9 @@ const runSnapshotWireSchema = z.object({
   artifacts: z.array(runtimeJsonValueSchema),
   ...presentationValues,
 }).strict().superRefine((snapshot, ctx) => {
+  if (snapshot.run.id !== snapshot.cursor.runId) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["cursor", "runId"], message: "A run snapshot position names the same run as the snapshot" });
+  }
   snapshot.pendingMessages.forEach((record, index) => rejectSystem(record.message, ctx, ["pendingMessages", index, "message"]));
 });
 export const agentSessionRunSnapshotValueSchema = runSnapshotWireSchema as unknown as z.ZodType<AgentHostRunSnapshot>;
@@ -132,7 +135,12 @@ const historyWireSchema = z.object({
   runs: z.array(agentSessionRunValueSchema),
   latestRun: agentSessionRunSnapshotValueSchema.nullable(),
   page: agentSessionHistoryPageSchema,
-}).strict();
+}).strict().superRefine((history, ctx) => {
+  if (!history.latestRun) return;
+  if (history.session.latestRun?.id !== history.latestRun.run.id) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["session", "latestRun", "id"], message: "The tail history snapshot is for the session's latest run" });
+  }
+});
 export const agentSessionHistoryValueSchema = historyWireSchema as unknown as z.ZodType<AgentHostSessionHistory>;
 
 /** Public run envelopes keep the runtime's own cursor; filtered private events can leave sequence gaps. */
