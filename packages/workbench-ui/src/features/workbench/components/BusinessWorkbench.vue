@@ -421,11 +421,11 @@ const labels = computed(() => {
   const base = shellLabels.value;
   if (!props.splitNavigation) return base;
   if (locale.value === "zh-CN") return { ...base, newConversation: "新建会话", sessions: "历史会话", conversationTab: "会话", reportTab: "报告", fileTab: "文件预览",
-    downloadPptx: "下载 PPTX", fileDetails: "文件详情", downloadFailed: "下载失败，请重试。" };
+    downloadFailed: "下载失败，请重试。" };
   if (locale.value === "zh-TW") return { ...base, newConversation: "新增會話", sessions: "歷史會話", conversationTab: "會話", reportTab: "報告", fileTab: "檔案預覽",
-    downloadPptx: "下載 PPTX", fileDetails: "檔案詳細資訊", downloadFailed: "下載失敗，請重試。" };
+    downloadFailed: "下載失敗，請重試。" };
   return { ...base, conversationTab: "Conversation", reportTab: "Report", fileTab: "File preview",
-    downloadPptx: "Download PPTX", fileDetails: "File details", downloadFailed: "Download failed. Try again." };
+    downloadFailed: "Download failed. Try again." };
 });
 function isReportPath(path: string) {
   return path.startsWith("outputs/") && /\.md$/i.test(path);
@@ -440,16 +440,6 @@ async function requestReportPpt(sessionId: string, message: string) {
 
 function isReportPptInput(message: string) {
   return Boolean(readReportPptMessage(message));
-}
-
-const inlinePptFiles = ref(new Map<string, { runId: string; path: string }>());
-function showPptFile(inputId: string | null, artifact: { runId: string; path: string } | null) {
-  if (!inputId) return;
-  if (artifact) inlinePptFiles.value.set(inputId, artifact);
-  else inlinePptFiles.value.delete(inputId);
-}
-function inlinePptAlreadyShown(runId: string, path: string) {
-  return [...inlinePptFiles.value.values()].some(file => file.runId === runId && file.path === path);
 }
 
 const dashboards = props.internalPages ? useDashboardStore() : null;
@@ -971,7 +961,6 @@ function appearanceSaved(value: WorkbenchAppearance) {
     :inline-artifacts="splitNavigation"
     :primary-artifact-path="internalPages && splitNavigation ? isReportPath : undefined"
     :custom-input="splitNavigation ? isReportPptInput : undefined"
-    :inline-artifact-already-shown="splitNavigation ? inlinePptAlreadyShown : undefined"
     :history-page-selected="inStandaloneSchedules || inStandaloneDashboard || Boolean(internalPages && inAgentSettings)"
     :conversation-back-label="scheduleReturnPage ? t('common.back') : undefined"
     :neutral-agent-selection="showingTasks || inStandaloneDashboard"
@@ -1115,7 +1104,6 @@ function appearanceSaved(value: WorkbenchAppearance) {
         :can-retry="Boolean(shell?.canRequestArtifactAction)"
         :request="(message) => requestReportPpt(conversationId!, message)"
         :resolve="(runId, path) => client.resolveArtifact(conversationId!, runId, path)"
-        @result="showPptFile(inputId, $event)"
       />
     </template>
     <template #artifact-actions="{ artifact, title, caption }">
