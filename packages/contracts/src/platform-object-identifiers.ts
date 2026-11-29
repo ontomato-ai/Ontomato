@@ -74,6 +74,7 @@ export const REMOVE_FAVORITE = "favorites.remove";
 export const MOVE_FAVORITE = "favorites.move";
 export const RENAME_AGENT_SESSION = "agentSessions.rename";
 export const DELETE_AGENT_SESSION = "agentSessions.delete";
+export const DIAGNOSE_AGENT_SESSION_TURN = "agentSessions.diagnoseTurn";
 export const SEND_AGENT_SESSION = "agentSessions.send";
 export const CANCEL_AGENT_SESSION = "agentSessions.cancel";
 export const ANSWER_AGENT_SESSION = "agentSessions.answer";

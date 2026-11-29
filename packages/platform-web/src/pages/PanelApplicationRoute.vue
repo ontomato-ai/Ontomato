@@ -14,7 +14,6 @@ import {
 } from "@ontomato/contracts/panel-host";
 import { applicationRootPath } from "@ontomato/contracts/platform-identity";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
-import type { PanelDeepLinkStateValue } from "@ontomato/contracts/panel-manifest";
 import { localizedApplicationText } from "@ontomato/contracts/application-metadata";
 import { applicationFrameContextOf, isApplicationPanelUse, isFrameConversationEntry, isNativeApplicationEntry, type ApplicationOpenResponse, type ApplicationPanelUse, type BundledPanelProjection, type ProductPanel } from "@ontomato/contracts/product-panels";
 import type { DisplayLoad, DisplayPageAddressInput } from "@ontomato/contracts/agent-presentation";
@@ -25,7 +24,7 @@ import type { PageSkillContext } from "@ontomato/contracts/page-context";
 import { APPLICATION, FAVORITE, PRODUCT_PANEL } from "@ontomato/contracts/platform-object-types";
 import { HOME_PREFERENCES_CHANGED, readHomePanel, saveHomePanel } from "../features/home/api";
 import { panelHasInlineConversationEntry, platformPanelHost, resolveApplicationEntry, type PanelObjectChange } from "../panel-host";
-import { routeOpenedEntry } from "../panel-entries";
+import { panelEntryInputs, routeOpenedEntry } from "../panel-entries";
 import {
   applicationFrameHostKey,
   frameAddressState,
@@ -676,12 +675,6 @@ function reportAddress(input: DisplayPageAddressInput) {
  * entry's, so the panel takes the passed value whatever the address or the reader's saved state says, and the address
  * does not carry it. Only fixed values (\`literal\`) are passed for now: a value from a frame's state comes with frames.
  */
-function entryInputs(use: ApplicationPanelUse): Record<string, PanelDeepLinkStateValue> {
-  return Object.fromEntries(Object.entries(use.inputs ?? {}).flatMap(([field, input]) =>
-    "literal" in input ? [[field, input.literal as PanelDeepLinkStateValue]]
-      // A value the frame shares: its state as the address's \`frame\` segment carries it, framed or beside a conversation.
-      : Object.hasOwn(frameState.value, input.frameState) ? [[field, frameState.value[input.frameState]!]] : []));
-}
 /** An address without the state fields the entry wires: those are the entry's to give, not the address's. */
 function withoutEntryInputs(address: string, use: ApplicationPanelUse) {
   const wired = Object.keys(use.inputs ?? {});
@@ -999,7 +992,7 @@ function reportDirty(page: KeptPage, dirty: boolean) {
         :wired="Object.keys(page.use.inputs ?? {})"
         :address="addressOf(page)"
         :initial="stateOf(page)"
-        :entry-inputs="entryInputs(page.use)"
+        :entry-inputs="panelEntryInputs(page.use, frameState)"
         :live-state="page === shownPage ? (liveStatePatch ?? frameLiveStatePatch) : null"
         :frame-state="frameState"
         :history-back="!props.navigate"

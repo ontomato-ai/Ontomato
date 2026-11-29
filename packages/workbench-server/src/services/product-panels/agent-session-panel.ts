@@ -252,7 +252,7 @@ const messageReceipt = z.object({
   replayed: agentHostSendResultSchema.shape.replayed,
 }).strict();
 const cancelRunReceipt = cancelRunInput.extend({ sessionId: runtimeIdSchema, accepted: z.literal(true) });
-const sessionAction = {
+export const sessionAction = {
   kind: "action", effect: "write", batch: false,
   targetType: AGENT_SESSION, targetInput: "session", targetSchema: sessionTargetSchema,
   targetLabel: (host: PanelOperationHost, target: PanelRecordTarget) => ownedSessionLabel(host, target.primaryKey),
@@ -263,7 +263,7 @@ async function refusedSessionOperation(response: Response): Promise<SinglePanelO
   return { kind: response.status >= 500 ? "failure" : "refusal", ...error };
 }
 
-async function sendSessionMessage(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>,
+export async function sendSessionMessage(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>,
   intentId: string): Promise<SinglePanelOperationOutcome> {
   const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
   // The browser dispatches automatic page intents with its own credentials; the frozen intent still identifies the agent.

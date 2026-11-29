@@ -273,22 +273,24 @@ export const agentDefinitionOperations = [
       const { agent } = await assistantService.admitAgent(primaryKey, initiator.owner, initiator.credentials);
       return assistantName(agent, initiator.credentials.locale);
     },
-    async execute(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>, intentId: string): Promise<SinglePanelOperationOutcome> {
-      const { primaryKey: agentId } = targetSchema.parse(target);
-      const record = await panelOperationStore.get(host.initiator.owner, intentId);
-      if (record.kind === "current" && record.intent.source.kind === "agent-page" && record.intent.source.autoMode) {
-        return { kind: "refusal", code: "FORBIDDEN", message: tForLocale(host.locale, "panels.agentDefinition.humanCreateSessionRequired") };
-      }
-      const response = await host.requestWorkbench("/assistant/sessions", {
-        method: "POST", headers: { "Idempotency-Key": intentId }, body: JSON.stringify({ ...input, agentId }),
-      });
-      if (!response.ok) return unsuccessfulWrite(response);
-      const { session } = agentHostCreateSessionResponseSchema.parse(await response.json());
-      return {
-        kind: "success",
-        data: { sessionId: session.id },
-        created: { objectType: AGENT_SESSION, primaryKey: session.id },
-      };
-    },
+    execute: createPanelAgentSession,
   },
 ] as const satisfies readonly PanelServerOperation[];
+
+export async function createPanelAgentSession(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>, intentId: string): Promise<SinglePanelOperationOutcome> {
+  const { primaryKey: agentId } = targetSchema.parse(target);
+  const record = await panelOperationStore.get(host.initiator.owner, intentId);
+  if (record.kind === "current" && record.intent.source.kind === "agent-page" && record.intent.source.autoMode) {
+    return { kind: "refusal", code: "FORBIDDEN", message: tForLocale(host.locale, "panels.agentDefinition.humanCreateSessionRequired") };
+  }
+  const response = await host.requestWorkbench("/assistant/sessions", {
+    method: "POST", headers: { "Idempotency-Key": intentId }, body: JSON.stringify({ ...input, agentId }),
+  });
+  if (!response.ok) return unsuccessfulWrite(response);
+  const { session } = agentHostCreateSessionResponseSchema.parse(await response.json());
+  return {
+    kind: "success",
+    data: { sessionId: session.id },
+    created: { objectType: AGENT_SESSION, primaryKey: session.id },
+  };
+}

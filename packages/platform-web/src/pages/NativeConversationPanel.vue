@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, shallowRef, watch } from "vue";
+import { computed, inject, onBeforeUnmount, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import { usePageCounter, type ConversationDisplay, type PanelChatHost } from "@ontomato/agent-shell-ui";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
-import { isApplicationPanelUse } from "@ontomato/contracts/product-panels";
+import { isApplicationPanelUse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
 import { PanelHost, type PanelHostLabels, type PanelInstanceView } from "@ontomato/platform-shell";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
-import { routeOpenedEntry } from "../panel-entries";
+import { applicationFrameHostKey } from "../application-frame-context";
+import { panelEntryInputs, routeOpenedEntry } from "../panel-entries";
 import { platformPanelHost, type PanelObjectChange } from "../panel-host";
 import type { PanelSessionFeed } from "../panel-session-runs";
 
@@ -21,6 +22,7 @@ const emit = defineEmits<{
   ready: [mounted: boolean];
 }>();
 const route = useRoute();
+const frame = inject(applicationFrameHostKey, null);
 const pageCounter = usePageCounter();
 const { t, locale, fallbackLocale } = useI18n();
 type PublicPanel = Pick<PanelInstanceView, "refresh" | "applyState" | "invoke"> & { direct: PanelInstanceView["direct"]["value"] };
@@ -45,14 +47,14 @@ function changed(change: PanelObjectChange) {
 }
 
 // The route guard already admitted this exact entry for this navigation, including the bundled content.
-const placement = shallowRef<{ panelId: string; port: ReturnType<typeof platformPanelHost> } | null>(null);
+const placement = shallowRef<{ use: ApplicationPanelUse; port: ReturnType<typeof platformPanelHost> } | null>(null);
 watch(() => routeOpenedEntry(route, platformRoutes.chat.path), opened => {
   if (!opened || opened.applicationId !== "agents" || opened.use.id !== "agents" || !isApplicationPanelUse(opened.use)) {
     placement.value = null;
     return;
   }
   placement.value = {
-    panelId: opened.use.panelId,
+    use: opened.use,
     port: platformPanelHost(opened.applicationId, opened.use, changed, undefined, undefined, pageCounter,
       undefined, undefined, () => props.display, props.feed, opened.content, { feedback: props.chat.feedback, panelOperations: props.chat.panelOperations }),
   };
@@ -73,7 +75,8 @@ const language = computed(() => ({ locale: locale.value, fallback: String(fallba
 <template>
   <PanelHost
     v-if="placement"
-    :key="placement.panelId"
+    :key="placement.use.panelId"
+    :entry-inputs="panelEntryInputs(placement.use, frame?.frameState.value ?? {})"
     ref="host"
     class="native-conversation-panel"
     :port="placement.port"

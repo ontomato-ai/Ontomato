@@ -135,6 +135,15 @@
           "target": {
             "input": "sessionTarget"
           }
+        },
+        "diagnoseTurn": {
+          "operation": {
+            "kind": "PlatformOperation",
+            "id": "agentSessions.diagnoseTurn"
+          },
+          "target": {
+            "input": "sessionTarget"
+          }
         }
       },
       "config": {

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import AdmZip from "adm-zip";
 import { z } from "zod";
-import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
+import { runtimeIdSchema, type RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { panelDownloadReceiptSchema } from "@ontomato/contracts/panel-download";
 import { panelFormTargetSchema } from "@ontomato/contracts/panel-manifest";
 import {
@@ -14,6 +14,8 @@ import {
   type PanelReadOperationRecordColumn,
 } from "@ontomato/contracts/panel-operations";
 import {
+  AGENT_DEFINITION,
+  DIAGNOSE_AGENT_SESSION_TURN,
   AUTOTEST_CASE_ARTIFACT,
   AUTOTEST_RUN,
   BUILD_TURN_EVIDENCE,
@@ -66,6 +68,15 @@ import { assistantEvidenceReader } from "../../platform/diagnosis/observe/worksp
 import { buildTurnWorkspace } from "../../platform/diagnosis/observe/workspaces/builder";
 import { deleteWorkspace, isWorkspaceId, loadManifest } from "../../platform/diagnosis/observe/workspaces/store";
 import { HttpError } from "../../utils/errors";
+import { assistantStore } from "../assistant/store";
+import { assistantService } from "../assistant/service";
+import type { ObjectVisibilityRange } from "../product-governance/authorization";
+import { agentInVisibilityRange } from "../assistant/authorization";
+import { opsDiagnosisPath } from "../applications/builtins";
+import { APPLICATION_NAVIGATION_READ, applicationNavigationFactsSchema } from "../product-panels/application-catalogue";
+import { requirePanelEntry } from "../product-panels/application-use";
+import { createPanelAgentSession } from "../product-panels/agent-definition-operations";
+import { sendSessionMessage, sessionAction } from "../product-panels/agent-session-panel";
 import { readyPayload } from "../product-panels/registered-data-read";
 import type {
   PanelImpactInspector,
@@ -313,7 +324,56 @@ function isRunBusy(runId: string, status?: string): boolean {
   return getActiveRun()?.runId === runId || status === "running" || status === "stopping" || hasActiveRunArtifactWrites(runId);
 }
 
+const diagnosisTurnInput = z.object({ runId: runtimeIdSchema }).strict();
+
 export const opsDiagnosisWriteOperations = [
+  {
+    ...sessionAction,
+    handlerRef: DIAGNOSE_AGENT_SESSION_TURN,
+    labelKey: "panels.ops.actions.diagnoseTurn",
+    binding: { kind: "PlatformOperation", id: DIAGNOSE_AGENT_SESSION_TURN },
+    inputSchema: diagnosisTurnInput,
+    resultSchema: z.object({ sessionId: runtimeIdSchema }).strict(),
+    availability: {
+      shared: {
+        reads: [{ call: APPLICATION_NAVIGATION_READ, visibleKinds: [{ kind: "AGENT", verbs: ["USE"] }] }],
+        facts([result]) {
+          const { payload, visibility } = readyPayload(result!);
+          const entry = applicationNavigationFactsSchema.parse(payload)
+            .some(app => app.id === "operations" && app.entryPaths?.includes(opsDiagnosisPath));
+          const use = visibility?.AGENT?.USE;
+          if (!use) throw new HttpError(502, "Missing AGENT/USE visibility for turn diagnosis", "PANEL_READ_OWNER_RESPONSE_INVALID");
+          return { entry, use };
+        },
+      },
+      async local(targets, { owner }, shared) {
+        const doctor = await assistantStore.opsDiagnosis(owner.domainId);
+        const canUse = shared.entry && doctor?.enabled && agentInVisibilityRange(doctor, shared.use, owner.domainId);
+        const readable = await assistantService.readableSessions(owner, targets.flatMap(t => t ? [t.primaryKey] : []));
+        return targets.map(target => Boolean(canUse && target && readable.has(target.primaryKey)));
+      },
+      refuse: ({ facts, locale }) => facts ? undefined : { reason: tForLocale(locale, "panels.ops.turnDiagnosisUnavailable") },
+    } satisfies PanelOperationAvailability<{ entry: boolean; use: ObjectVisibilityRange }, boolean>,
+    async execute(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>, intentId: string) {
+      const { owner, credentials } = host.executor;
+      const sessionId = sessionAction.targetSchema.parse(target).primaryKey;
+      const { runId } = diagnosisTurnInput.parse(input);
+      try {
+        await assistantService.ownRun(sessionId, runId, owner);
+        await requirePanelEntry(credentials, { applicationId: "operations", useId: "ops-diagnosis" }, owner);
+        const doctor = await assistantStore.opsDiagnosis(owner.domainId);
+        if (!doctor) throw new HttpError(404, tForLocale(host.locale, "panels.ops.turnDiagnosisUnavailable"), "NOT_FOUND");
+        const created = await createPanelAgentSession(host, { kind: "object", objectType: AGENT_DEFINITION, primaryKey: doctor.id }, {}, intentId);
+        if (created.kind !== "success") return created;
+        const diagnosis = { kind: "object" as const, ...created.created! };
+        const message = tForLocale(host.locale, "panels.ops.diagnoseTurnPrefill", { sessionId, runId });
+        const sent = await sendSessionMessage(host, diagnosis, { message }, intentId);
+        return sent.kind === "success" ? created : sent;
+      } catch (error) {
+        return refusalFromError(error, "TURN_DIAGNOSIS_REFUSED", tForLocale(host.locale, "panels.ops.turnDiagnosisUnavailable"));
+      }
+    },
+  },
   {
     handlerRef: BUILD_TURN_EVIDENCE,
     labelKey: "panels.ops.actions.buildTurn",

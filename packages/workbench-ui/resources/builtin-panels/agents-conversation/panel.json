@@ -55,6 +55,13 @@
           "kind": "scalar",
           "type": "string"
         }
+      },
+      "diagnosisPath": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "external": true
       }
     },
     "members": {

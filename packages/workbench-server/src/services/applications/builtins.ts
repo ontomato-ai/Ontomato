@@ -11,6 +11,8 @@ const taskTriggerNames = {
   "ar": "مشغّلات المهام",
 };
 
+export const opsDiagnosisPath = "/ops/diagnosis";
+
 const agentPlatformNames = { en: "Agent platform", "zh-CN": "智能体平台" };
 
 export const workbenchApplications: BuiltinApplication[] = [
@@ -142,6 +144,7 @@ export const workbenchApplications: BuiltinApplication[] = [
         "pageKey": "agents",
         "path": "/agents/chat",
         "panelId": "builtin-product-agents-conversation",
+        "inputs": { "diagnosisPath": { "literal": opsDiagnosisPath } },
         "pageComposer": "none",
         "names": agentPlatformNames,
       }, {
@@ -336,7 +339,7 @@ export const workbenchApplications: BuiltinApplication[] = [
           "ar": "محادثة جديدة"
         },
         "kind": "frame-conversation",
-        "path": "/ops/diagnosis",
+        "path": opsDiagnosisPath,
       }, {
         "id": "ops-turn-evidence",
         "pageKey": "ops-turn-evidence",
