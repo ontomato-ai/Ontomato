@@ -5,6 +5,11 @@ name: Checks
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      arangodb:
+        description: Run the ArangoDB adapter contract against a real database
+        type: boolean
+        default: false
   pull_request:
     branches: ["develop", "stable", "main", "feature/agent-session-engine"]
 
@@ -140,3 +145,37 @@ jobs:
         env:
           APPS_SDK_BUILD: '{"release":false,"product":"ontomato"}'
         run: pnpm build:sdk
+
+  arangodb:
+    if: inputs.arangodb
+    runs-on: ubuntu-24.04
+    services:
+      arangodb:
+        image: arangodb:3.12.4
+        env:
+          ARANGO_ROOT_PASSWORD: ontomato
+        ports: ["18529:8529"]
+        options: >-
+          --health-cmd "arangosh --server.password ontomato --javascript.execute-string 'db._version()'"
+          --health-interval 3s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      - name: Run the ArangoDB adapter contract
+        env:
+          ONTOMATO_TEST_ARANGO_URL: http://127.0.0.1:18529
+          ONTOMATO_TEST_ARANGO_USER: root
+          ONTOMATO_TEST_ARANGO_PASSWORD: ontomato
+        run: |
+          maven_repo_url=$(cat .github/maven-wrapper-repo-url)
+          MVNW_REPOURL="$maven_repo_url" ./mvnw -B -ntp -s .github/maven-settings.xml \
+            -pl packages/data-adapters/arangodb -am \
+            -Dtest=ArangoAdapterTest,ArangoJsonRuntimeTest -Dsurefire.failIfNoSpecifiedTests=false test

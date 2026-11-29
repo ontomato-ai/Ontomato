@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ObjectPublicationAccess } from "@ontomato/contracts/object-publication";
-import { agentObjectAccessSchema, productObjectAccessSchema, type ChangeProductObjectGrant } from "@ontomato/contracts/object-policy-access";
+import { productObjectAccessSchema, type ChangeProductObjectGrant } from "@ontomato/contracts/object-policy-access";
 import { config } from "../../config/application";
 import { isQueryRuntimeGrant, type AssistantCredentials } from "../../utils/assistant-credentials";
 import { backendPost } from "../../utils/backend-client";
@@ -93,10 +93,6 @@ export async function writeFirstPublication(
 ) {
   return z.object({ status: z.enum(["granted", "pending"]) })
     .parse(await post("first-publication", { ...definition, access }, credentials));
-}
-
-export async function readAgentAccess(definition: ObjectDefinition, credentials: AssistantCredentials) {
-  return agentObjectAccessSchema.parse(await post("agent-access", definition, credentials));
 }
 
 export async function replaceAgentLevel(

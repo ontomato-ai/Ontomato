@@ -26,6 +26,9 @@
         <module>packages/data-adapters/duckdb</module>
         <module>packages/data-adapters/neo4j</module>
         <module>packages/data-adapters/elasticsearch</module>
+        <module>packages/data-adapters/mongodb</module>
+        <module>packages/data-adapters/clickhouse</module>
+        <module>packages/data-adapters/arangodb</module>
         <module>apps/data-engine</module>
     </modules>
 
@@ -102,6 +105,17 @@
                 <groupId>cn.hutool</groupId>
                 <artifactId>hutool-crypto</artifactId>
                 <version>5.8.36</version>
+            </dependency>
+            <dependency>
+                <groupId>com.clickhouse</groupId>
+                <artifactId>clickhouse-jdbc</artifactId>
+                <version>0.7.2</version>
+                <classifier>all</classifier>
+            </dependency>
+            <dependency>
+                <groupId>com.arangodb</groupId>
+                <artifactId>arangodb-java-driver</artifactId>
+                <version>7.20.0</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

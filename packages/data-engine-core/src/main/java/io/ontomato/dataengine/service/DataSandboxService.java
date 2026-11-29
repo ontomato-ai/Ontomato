@@ -164,7 +164,8 @@ public class DataSandboxService {
 
   @SuppressWarnings("unchecked")
   private JSONObject plan(String id, String shortId, String domain, List<String> classes, JSONObject sample) {
-    var binding = bindClasses(classes, domain);
+    DataAdapter adapter = getDataAdapter(domain);
+    var binding = bindClasses(classes, domain, adapter);
     var rule = binding.getJSONObject("rule");
     var classMap = new JSONObject();
     var edgeMap = new JSONObject();
@@ -182,8 +183,10 @@ public class DataSandboxService {
     }
     rule.getJSONObject("relationship_rule").forEach((name, rel) -> {
       var relation = OntologyRelation.of(name, rel, "relationship_rule[" + name + "]");
-      if (OntologyRelation.KIND_NN.equals(relation.kind()) && classMap.containsKey(relation.fromClass()) && classMap.containsKey(relation.toClass()))
+      if (classMap.containsKey(relation.fromClass()) && classMap.containsKey(relation.toClass())
+          && adapter.requiresSandboxEdgeResource(relation)) {
         edgeMap.put(name, physicalName(prefix, 'r', edgeMap.size() + 1));
+      }
     });
     return JSONObject.of("classMap", classMap, "edgeMap", edgeMap, "vectorMap", vectorMap,
         "classNames", classes, "sample", sample,
@@ -370,12 +373,11 @@ public class DataSandboxService {
     @SuppressWarnings("unchecked")
     JSONObject bindSample(JSONObject sample, String domain) {
       return bindClasses(sample.getJSONArray("objDatas").toJavaList(JSONObject.class).stream()
-          .map(row -> row.getString("className")).toList(), domain);
+          .map(row -> row.getString("className")).toList(), domain, getDataAdapter(domain));
     }
 
-    private JSONObject bindClasses(List<String> classes, String domain) {
+    private JSONObject bindClasses(List<String> classes, String domain, DataAdapter adapter) {
       var config = com.alibaba.fastjson2.JSON.parseObject(com.alibaba.fastjson2.JSON.toJSONString(configs.get(domain)));
-      var adapter=getDataAdapter(domain);
       if(!adapter.supportsSandbox(classes)) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,"SANDBOX_UNSUPPORTED");
       var hashes = new JSONObject();
       var connections=config.getJSONObject("dataAdapterConnections");

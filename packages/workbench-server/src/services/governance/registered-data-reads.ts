@@ -1,11 +1,6 @@
+import { ORG_UNIT, PERMISSION_POLICY, ROLE, USER } from "@ontomato/contracts/platform-object-types";
 import {
-  GENERATE_USER_API_KEY, ORG_UNIT, PERMISSION_POLICY,
-  REGENERATE_USER_API_KEY, REMOVE_USER, REVOKE_USER_API_KEY, ROLE, USER,
-} from "@ontomato/contracts/platform-object-types";
-import { z } from "zod";
-import { HttpError } from "../../utils/errors";
-import {
-  defaultReadRegistration, defaultRegisteredJavaCall, readyPayload, renderReadPayload, type RegisteredDataReadContext,
+  defaultReadRegistration, readyPayload, renderReadPayload, type RegisteredDataReadContext,
   type RegisteredDataReadRegistration, type RegisteredJavaCall,
 } from "../product-panels/registered-data-read";
 import { presentPolicyForm } from "./panel-reads";
@@ -40,48 +35,12 @@ function customJavaRead(
   };
 }
 
-const refusalSchema = z.string().min(1).max(500).nullable();
-
-/** A refusal the list owner carried back for one row, the same `{ reason }` the operation's own refusal read gives. */
-function carriedRefusal(reason: string | null | undefined, operation: string, primaryKey: string) {
-  if (reason === undefined)
-    throw new HttpError(502, `The list owner did not carry '${operation}' facts for '${primaryKey}'`, "PANEL_READ_OWNER_RESPONSE_INVALID");
-  return { reason };
-}
-
-/** The member owner's refusal field of each operation the member list carries for its rows. */
-const memberRefusalFields: Readonly<Record<string, string>> = {
-  [REMOVE_USER]: "remove",
-  [GENERATE_USER_API_KEY]: "generateApiKey",
-  [REGENERATE_USER_API_KEY]: "regenerateApiKey",
-  [REVOKE_USER_API_KEY]: "revokeApiKey",
-};
-const memberQuerySchema = z.object({ query: z.unknown(), rowRefusals: z.record(z.record(refusalSchema)) });
-
-/** The member list carries each row's member operation refusals; the API key ones only when asked with `inspectApiKeyRows`. */
-const memberQueryRegistration: RegisteredDataReadRegistration = {
-  typeId: USER, method: "query", carries: Object.keys(memberRefusalFields),
-  plan(context) {
-    const call = defaultRegisteredJavaCall(context);
-    const inspectApiKeyRows = context.rowOperations.some(operation => operation !== REMOVE_USER);
-    return {
-      reads: [{ call: inspectApiKeyRows ? { ...call, parameters: { ...call.parameters, inspectApiKeyRows } } : call }],
-      present: results => memberQuerySchema.parse(readyPayload(results[0]).payload).query,
-      rowFacts(results) {
-        const { rowRefusals } = memberQuerySchema.parse(readyPayload(results[0]).payload);
-        return (operation, { primaryKey }) =>
-          carriedRefusal(rowRefusals[primaryKey]?.[memberRefusalFields[operation]!], operation, primaryKey);
-      },
-    };
-  },
-};
-
 export const governanceDataReadRegistrations: RegisteredDataReadRegistration[] = [
   defaultReadRegistration(ROLE, "query"),
   defaultReadRegistration(PERMISSION_POLICY, "query"),
   defaultReadRegistration(ORG_UNIT, "members"),
   defaultReadRegistration(ORG_UNIT, "positions"),
-  memberQueryRegistration,
+  defaultReadRegistration(USER, "query"),
   customJavaRead(USER, "effectiveAccess", effectiveAccessCall),
   customJavaRead(ROLE, "effectiveAccess", effectiveAccessCall),
   defaultReadRegistration(ROLE, "options"),

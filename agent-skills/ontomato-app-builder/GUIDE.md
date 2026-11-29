@@ -113,13 +113,32 @@ registered `target.projectionId`.
 
 ### Custom components
 
-Use official SDK components and `config` first. For first registration, set `publicationAccess` in `component.json` to `{"kind":"domain"}` or `{"kind":"policy","policyId":"..."}`. When a dedicated custom component is truly needed, register a single
-domain component with `node "$SKILL/scripts/ontomato.mjs" component register <directory>` (which assigns
-`domain-component:<uuid>` into `component.json`, inspectable via `component list` / `component read <id>`). Declare it
-under `manifest.components` in `panel.json` and place it directly inside an official component's Vue slot (see the
-[end-to-end Vue slots, built-in row actions, and domain component example](references/panel-authoring/recipes/list-slots-and-row-operations.md)).
-Third-party component package installation is not currently available to authors (`sdk package <name>` is read-only
-inspection only; there is no author package upload endpoint).
+Use official SDK components and `config` first. For first registration, set `publicationAccess` in `component.json` to `{"kind":"domain"}` or `{"kind":"policy","policyId":"..."}` (omit `publicationAccess` on `--revision <n>` updates). When a dedicated custom component is truly needed, register a single domain component with `node "$SKILL/scripts/ontomato.mjs" component register <directory>` (which assigns `domain-component:<uuid>` into `component.json`, inspectable via `component list` / `component read <id>`). Declare it under `manifest.components` in `panel.json` and place it directly inside an official component's Vue slot (see the [end-to-end Vue slots, built-in row actions, and domain component example](references/panel-authoring/recipes/list-slots-and-row-operations.md)).
+Third-party component package installation is not currently available to authors (`sdk package <name>` is read-only inspection only; there is no author package upload endpoint).
+
+**`component.json` contract highlights** (no top-level `description`, no `declaration.visibility`):
+- Top-level accepts `name`, `publicationAccess` (required on create only), and `declaration`. Source HTML (`component.html`) and optional module (`component.mjs`) are read from files in the directory.
+- `declaration` requires `role` (`"presentation" | "input" | "action"`), `meaning`, and `ports` (`{ "props": [], "events": [], "slots": [] }`). `componentId` is assigned on create and required on update.
+- `config`, `operations`, and optional `bindsElement` are arrays (`[]` when empty — never `{}`).
+- `data`, `inputs`, `outputs`, and optional `readOnlyOutputs` are maps (`{}` allowed when empty). Omit `data` to make the component slot-only (`manifest.components`); keep `data` (at least `{}`) when registered as a standalone projection component.
+- Every `data.<key>.results` entry must use an actual result ID from `panel type <type-id>` (for example `"panelRecord"`, `"panelRecordList"`, `"panelRecordQuery"`, `"panelRecordForm"`, `"panelGroupCounts"`, `"panelMetrics"` — never invented names).
+
+```json
+{
+  "name": "ExampleBadge",
+  "publicationAccess": { "kind": "domain" },
+  "declaration": {
+    "role": "presentation",
+    "meaning": "Display a single formatted status badge",
+    "config": [],
+    "inputs": {},
+    "outputs": {},
+    "readOnlyOutputs": {},
+    "operations": [],
+    "ports": { "props": [], "events": [], "slots": [] }
+  }
+}
+```
 
 ## Application source
 
@@ -140,13 +159,11 @@ projections/
 ```
 
 - `application.json` contains the complete application definition. `declaration` contains localized `names`
-  and `descriptions`, `icon` and `groups`. `entry` contains `path`, `renderer: "panels"`
-  and optional `home`. Keep `panelUses`, and preserve `allowStandalone`, `framePanelId`,
+  and `descriptions`, `icon` (choose with `sdk icons`, e.g. `"app-window"` — `"chat"` and `"settings"` are platform-only) and `groups`. `entry` contains **only** `path` and `renderer: "panels"` — never write `entry.home` or `entryKey` (the platform derives `entry.home` from admitted `panelUses`). Keep `panelUses`, and preserve `allowStandalone`, `framePanelId`,
   `theme` (theme overrides) and `delivery` whenever present. The host supplies the application ID from the
   project identity. Retain all declared values, including translations, so a source round trip preserves the definition.
-- A panel's directory name is its ID. `panel.json` contains `name`, `description`, `visibility` and
-  `manifest`, plus optional `template`, `theme` and `content.messages`. HTML, module, stylesheet and recipes
-  travel as source files. In an application tree, `manifest.members` places a formal projection with
+- A panel's directory name is its ID. In an application tree, `panels/<panelId>/panel.json` requires `name`, `description`, `visibility` (`"private"` or `"domain"`, never `publicationAccess`), and `manifest`, plus optional `template`, `theme` and `content.messages`. HTML, module, stylesheet and recipes
+  travel as source files. In legacy single-panel registration material (`panel.json` + `registration.json`), `name`, `description`, and `visibility` belong in `registration.json` instead of `panel.json`. In an application tree, `manifest.members` places a formal projection with
   `target: { projectionId: "…" }` or places a panel by ID. The short inline member syntax is only for platform
   built-in panels and legacy single-panel registration material. Use the
   [member field reference](references/panel-authoring/FIELDS.md) for bindings.
@@ -161,7 +178,7 @@ projections/
 Each panel use has `id`, `pageKey`, `panelId` and `path`. Keep `id` stable when renaming or moving an entry
 and keep the page key unique in the domain. Give every use localized `names`: it is the entry's name wherever the platform shows it — the menu, the page title, and permission policies. Set `inMenu: false` on a use that should not appear in the application menu, such as a detail page. On first publication, set
 `initialOpenEntryIds` to the IDs that domain members should be able to enter. An empty array starts the application
-with restricted entries. Choose the icon with `sdk icons`.
+with restricted entries. Choose the icon with `sdk icons`. For legacy single-panel `registration.json` files: application `create` requires `entry`, `panelUses`, `declaration`, and `initialOpenEntryIds`; application `update` accepts only `entry`, `panelUses`, and optional `framePanelId`, `theme`, `delivery`, and partial `declaration` (`names`, `descriptions`, `icon`, `allowStandalone` — no `initialOpenEntryIds` and no `groups`).
 
 ### Check, preview, and publish
 

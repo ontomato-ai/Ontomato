@@ -50,7 +50,6 @@ public final class FunctionForm {
     String operation = values.getString("operation");
     boolean write = Function.OPERATION_WRITE.equals(operation);
     boolean product = Function.OPERATION_PRODUCT.equals(operation);
-    boolean legacy = !write && !product && legacy(values);
     JSONArray fields = new JSONArray();
     fields.add(
         PanelFormFields.field(
@@ -152,18 +151,6 @@ public final class FunctionForm {
               readOnlyReason,
               null,
               false));
-      if (legacy)
-        fields.add(
-            PanelFormFields.field(
-                "/code",
-                text(langService, lang, "PanelForm.legacyCode"),
-                PanelFormFields.code("python"),
-                PanelFormFields.schema("string"),
-                false,
-                true,
-                readOnlyReason,
-                text(langService, lang, "PanelForm.legacyCodeHint"),
-                false));
     }
     if (!product) {
       fields.add(
@@ -360,11 +347,6 @@ public final class FunctionForm {
       if ("output".equals(node.getString("kind"))) labels.put(node.getString("key"), node.getString("label"));
     }
     returnDef.put("columnLabels", labels);
-  }
-
-  private static boolean legacy(JSONObject function) {
-    Object code = function.get("code");
-    return function.get("queryPackage") == null && code instanceof String text && !text.isBlank();
   }
 
   private static JSONObject save() {

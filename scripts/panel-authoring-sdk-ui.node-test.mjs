@@ -756,7 +756,7 @@ test("panel check accepts standalone ordinary projections that omit data", () =>
     mkdirSync(projectionsDir, { recursive: true });
     writeFileSync(join(dir, "application.json"), JSON.stringify({
       declaration: { names: { en: "Orders" }, descriptions: { en: "" }, icon: "app-window", groups: [] },
-      entry: { path: "/applications/app-orders", renderer: "panels", home: "/applications/app-orders/orders" },
+      entry: { path: "/applications/app-orders", renderer: "panels" },
       panelUses: [{
         id: "orders",
         pageKey: "orders",

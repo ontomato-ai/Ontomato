@@ -39,6 +39,7 @@ import { domainProductIdParamsSchema, domainProductIdSchema } from "@ontomato/co
 import { mountProductCatalog } from "./product-catalog";
 import { mountPanelPersonalState } from "./panel-personal-state";
 import { context, wrap } from "../utils/agent-host";
+import { parseRegistration } from "../utils/registration";
 import { getApiKeyFromRequest, getLocaleFromRequest, getTokenFromRequest } from "../utils/request";
 import { buildAttachmentContentDisposition } from "../utils/http";
 import { platformService } from "../middleware/platform-service";
@@ -96,29 +97,6 @@ function renderPanelJson(
   }
   if (domainComponents !== undefined) fields.push(`"domainComponents":${JSON.stringify(domainComponents)}`);
   return `{${fields.join(",")}}`;
-}
-
-function registrationIssue(issue: z.ZodIssue, branch?: number): string {
-  if (issue.code === z.ZodIssueCode.invalid_union) {
-    const choices = issue.unionErrors;
-    const closest = branch === undefined
-      ? choices.reduce((best, choice) => choice.issues.length < best.issues.length ? choice : best)
-      : choices[branch];
-    return registrationIssue(closest.issues[0]!);
-  }
-  const field = (path: (string | number)[]) => path.length ? `field '${path.join(".")}'` : "request body";
-  if (issue.code === z.ZodIssueCode.unrecognized_keys)
-    return issue.keys.map(key => `${field([...issue.path, key])} is not allowed`).join(", ");
-  if (issue.code === z.ZodIssueCode.invalid_type && issue.received === "undefined")
-    return `${field(issue.path)} is required`;
-  return `${field(issue.path)} – ${issue.message}`;
-}
-
-function parseRegistration<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknown, record: string, branch?: number): T {
-  const request = schema.safeParse(body);
-  if (!request.success)
-    throw new HttpError(400, `${record}, ${registrationIssue(request.error.issues[0]!, branch)}`, "INVALID_REQUEST");
-  return request.data;
 }
 
 export const productPanelsRouter = Router();

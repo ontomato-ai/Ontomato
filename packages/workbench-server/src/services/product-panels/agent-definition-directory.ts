@@ -1,12 +1,10 @@
 import { z } from "zod";
-import { agentObjectAccessSchema } from "@ontomato/contracts/object-policy-access";
 import {
   ontologyAgentModelSchema, ontologyAgentModelWriteSchema, type ModelSelection,
 } from "@ontomato/contracts/model-settings";
 import { DATA_QUERY_GATEWAY } from "@ontomato/contracts/panel-client-requests";
 import { RETRIEVAL_AGENT_ID } from "@ontomato/contracts/product-governance";
 import { AGENT_DEFINITION } from "@ontomato/contracts/platform-object-types";
-import type { PanelRecord } from "@ontomato/contracts/panel-projection";
 import { tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
@@ -20,11 +18,10 @@ import { assistantDescription, assistantName } from "../assistant/labels";
 import { isPresetAgentKind } from "../assistant/preset-definitions";
 import { assistantStore, type AssistantOwner, type AgentRow } from "../assistant/store";
 import { createOpsDiagnosisDefinition } from "../ops-diagnosis/panel-model";
-import { readAgentAccess, type ObjectVisibilityRange } from "../product-governance/authorization";
+import type { ObjectVisibilityRange } from "../product-governance/authorization";
 import { agentObject, allowedAgents } from "../assistant/authorization";
 import { ownerEnvelopeSchema } from "./data-query-operations";
 import { operationHost } from "./operation-host";
-import type { PanelReadSelection } from "./registered-data-read";
 import { localReadRegistration, ownerReadRegistration, type RegisteredDataReadRegistration } from "./registered-data-read";
 import { stableJson, type PanelReadVisibility } from "./java-panel-reads";
 
@@ -155,8 +152,6 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
   const systemLevel = () => tForLocale(viewer.locale, "panels.agentDefinition.systemLevel");
   const recordApplicationName = (applicationId: string | null, payload: unknown) =>
     applicationId === null ? systemLevel() : recordApplicationNameSchema.parse(payload).applicationName;
-  const word = (key: string) => tForLocale(viewer.locale, `panels.productCatalog.${key}`);
-  const catalogueWord = (key: string) => word(`application.${key}`);
   const storedRecord = (agent: Pick<AgentRow, "id" | "kind" | "name" | "description" | "enabled" | "icon" | "application_id">,
     canEdit: boolean, applicationName: string, domainShared?: boolean,
   ) => agentDefinitionRecord({
@@ -176,32 +171,6 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     const source = isAppBuilderKind(agent.kind) ? systems.builder : isOpsDiagnosisKind(agent.kind) ? systems.diagnosis : undefined;
     return source ? source.read().then(definition => systemRecord(definition, canEdit, applicationName, domainShared))
       : storedRecord(agent, canEdit, applicationName, domainShared);
-  }
-
-  async function grants(id: string) {
-    validateAgentDefinitionId(id);
-    return readAgentAccess(await agentPolicyDefinition(owner, viewer, id), viewer);
-  }
-
-  function presentGrantRows({ grants: policyGrants, shared }: z.infer<typeof agentObjectAccessSchema>): PanelRecord[] {
-    return [
-      ...policyGrants.map(({ policyId, name, level }): PanelRecord => {
-        const verb = level.toLowerCase();
-        const levelLabel = level === "VIEW" ? word("grantView") : catalogueWord(level === "EDIT" ? "grantEdit" : "grantUse");
-        return {
-          primaryKey: policyId,
-          className: AGENT_DEFINITION,
-          label: name,
-          fields: { policyId, level: verb, levelLabel, verb, verbLabel: levelLabel, revocable: true },
-          fieldLabels: { levelLabel: catalogueWord("grantVerb"), verbLabel: catalogueWord("grantVerb") },
-          tones: { levelLabel: level === "EDIT" ? "warning" : level === "VIEW" ? "info" : "default" },
-        };
-      }),
-      ...(shared ? [{
-        primaryKey: "domain", className: AGENT_DEFINITION, label: word("grantDomain"),
-        fields: { level: "use", levelLabel: catalogueWord("grantUse"), revocable: false },
-      }] : []),
-    ];
   }
 
   return {
@@ -224,47 +193,31 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
       const { retriever, shared } = retrievalRecordFactsSchema.parse(payload);
       return systemRecord(retrievalDefinition(retriever, viewer.locale), retriever.editable, recordApplicationName(retriever.applicationId, payload), shared);
     },
-    grants,
-    async grantRows(primaryKey: string): Promise<PanelRecord[]> {
-      return presentGrantRows(await grants(primaryKey));
-    },
-    grantRowsFromBatch(payload: unknown) {
-      return presentGrantRows(agentObjectAccessSchema.parse(payload));
-    },
   };
 }
 
-export async function prepareAgentDefinitionRead(
-  owner: AssistantOwner, viewer: AssistantCredentials, selection: PanelReadSelection,
+async function prepareAgentDefinitionRecord(
+  owner: AssistantOwner, viewer: AssistantCredentials, primaryKey: string,
 ) {
-  const { typeId, method } = selection;
-  if (typeId !== AGENT_DEFINITION || !["record", "grants", "grantRows"].includes(method)) return;
   const directory = createAgentDefinitionDirectory(owner, viewer);
-  const primaryKey = selection.primaryKey!;
   validateAgentDefinitionId(primaryKey);
-  if (primaryKey === RETRIEVAL_AGENT_ID) {
-    return {
-      call: { type: AGENT_DEFINITION, name: method === "grants" ? "grantRows" : method, parameters: { primaryKey } },
-      present: method === "grantRows" ? directory.grantRowsFromBatch
-        : method === "grants" ? (payload: unknown) => agentObjectAccessSchema.parse(payload) : directory.retrievalRecordFromBatch,
-    };
-  }
+  if (primaryKey === RETRIEVAL_AGENT_ID) return {
+    call: { type: AGENT_DEFINITION, name: "record", parameters: { primaryKey } },
+    present: directory.retrievalRecordFromBatch,
+  };
   const agent = await assistantStore.agent(primaryKey, owner);
   return {
-    call: { type: AGENT_DEFINITION, name: method === "grants" ? "grantRows" : method, parameters: {
+    call: { type: AGENT_DEFINITION, name: "record", parameters: {
       primaryKey, ownerId: agent.owner_id,
-      ...(method === "record" && agent.application_id !== null && { applicationId: agent.application_id }),
+      ...(agent.application_id !== null && { applicationId: agent.application_id }),
     } },
-    present: method === "grantRows" ? directory.grantRowsFromBatch
-      : method === "grants" ? (payload: unknown) => agentObjectAccessSchema.parse(payload)
-        : (payload: unknown) => directory.localRecordFromBatch(agent, payload),
+    present: (payload: unknown) => directory.localRecordFromBatch(agent, payload),
   };
 }
 
 export const agentDefinitionDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  ...(["record", "grants", "grantRows"] as const).map(method =>
-    ownerReadRegistration(AGENT_DEFINITION, method, ({ owner, credentials, selection }) =>
-      prepareAgentDefinitionRead(owner, credentials, selection))),
+  ownerReadRegistration(AGENT_DEFINITION, "record", ({ owner, credentials, selection }) =>
+    prepareAgentDefinitionRecord(owner, credentials, selection.primaryKey!)),
   ownerReadRegistration(AGENT_DEFINITION, "conversationCandidates", ({ owner, credentials, entryApplication, selection, params, cache }) => ({
     visibility: agentUseVisibility,
     present(_payload, ranges) {

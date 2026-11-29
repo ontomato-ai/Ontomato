@@ -5,6 +5,7 @@ import { applicationBuilderPanelDataReadRegistrations } from "../app-builder/app
 import { applicationBuilderSourceDataReadRegistrations } from "../app-builder/registered-source-reads";
 import { agentDefinitionDirectoryReadRegistrations } from "../assistant/definition-directory-reads";
 import { agentDefinitionFormReadRegistrations } from "../assistant/definition-form-reads";
+import { agentDefinitionGrantReadRegistrations } from "../assistant/definition-grant-reads";
 import { dashboardMetricDataReadRegistrations } from "../dashboard/panel-chart-read-plan";
 import { dashboardDataReadRegistrations } from "../dashboard/panel-reads";
 import { governanceDataReadRegistrations } from "../governance/registered-data-reads";
@@ -41,6 +42,7 @@ export const registeredDataReads: readonly RegisteredDataReadRegistration[] = [
   ...agentDefinitionDataReadRegistrations,
   ...agentDefinitionDirectoryReadRegistrations,
   ...agentDefinitionFormReadRegistrations,
+  ...agentDefinitionGrantReadRegistrations,
   ...productCatalogueDataReadRegistrations,
   ...homePanelDataReadRegistrations,
   ...assetGraphDataReadRegistrations,

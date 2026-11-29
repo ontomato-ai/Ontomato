@@ -30,7 +30,7 @@ Scripts read environment first and `application.yml` beside the skill directory 
 
 `--binding` selects an owned parameter set. `--params` supplies a JSON object; it is mutually exclusive with `--binding`.
 
-A command that succeeds prints its result on stdout and exits 0. A command that fails prints only the error message on stderr, nothing on stdout, and exits 1; the message is the service's own error, for example `limit must be between 1 and 100`. A script that parses a command's output checks the exit status first and parses stdout only after success. Keep stderr out of a file you parse (no `2>&1`): parsing an error message as JSON fails with `JSONDecodeError` and hides the real error.
+A command that succeeds prints its result on stdout and exits 0. A command that fails prints only the error message on stderr, nothing on stdout, and exits 1; the message is the service's own error, for example `limit must be between 1 and 100`. A script that parses a command's output checks the exit status first and parses stdout only after success. Keep stderr out of a file you parse (no `2>&1`): parsing an error message as JSON fails with `JSONDecodeError` and hides the real error. Parse JSON output with `node` or `python3`; `jq` is not installed.
 
 ## DSL
 
@@ -67,7 +67,9 @@ without adding a leading slash.
   array. Put exactly one predicate in `not`; to negate multiple conditions,
   put a single `and` or `or` predicate inside it. Text compares
   lexicographically (`'100' < '45'`). Convert numbers stored as text in a
-  Python package before numeric comparisons or `avg`/`sum`.
+  Python package before numeric comparisons or `avg`/`sum`. A null value
+  matches none of `=`, `!=`, `like`, `not like` or `in`, even under `not`;
+  add an `is` null predicate with `or` when null rows belong in the result.
 - Full-text `text` takes `fields` (an array), `query`, `operator` (`match`,
   `phrase` or `fuzzy`) and `boost` (the weight).
 - Vector `vector.properties` uses `operator: "logic"` and an `and` or `or`

@@ -109,16 +109,12 @@ the table.
 
 ### Build assembly
 
-Both poms are necessary but not sufficient for the container image. The image build stages only the
-paths listed in `apps/data-engine/build.mjs`, not the whole repository:
-`scripts/data-engine/build-images.mjs` `stageContext()` copies `contextTrees` one path at a time. Add
-the engine in all four places:
-
-- `PUBLIC_ADAPTERS` — the list that feeds the staged adapter paths;
-- `appLibModules` — the modules Maven installs into the image;
-- `excludeArtifactIds` — must stay consistent with `appLibModules`;
-- `contextTrees` — `packages/data-adapters/<engine>/pom.xml` and `.../src/main` (`adapterTrees(...)`
-  expands this from `PUBLIC_ADAPTERS`; verify the new entry appears).
+The root POM declares the Maven reactor modules. The application POM selects the adapters
+installed in the open-source image. In `apps/data-engine/build.mjs`, add an installed adapter to
+`INSTALLED_ADAPTERS`. That list supplies `appLibModules` and `excludeArtifactIds`, and is included
+in the exported `PUBLIC_ADAPTER_MODULES` list for staging. List public modules excluded from the
+open-source image, such as GaussDB, only in `PUBLIC_ADAPTER_MODULES`. The enterprise build imports
+that public module list.
 
 If the root pom references a module whose directory is not in the staged context, the reactor fails
 with "Child module ... does not exist" before any adapter code compiles. The application pom only
@@ -212,8 +208,9 @@ every write method; it must not leave an empty method that reports success.
 | `String querySampleDataByClassName(...)` | Sample-data support, or throw unsupported. |
 | `void validateClassNameFormat(String)` | Reject names the engine cannot quote/case-fold. |
 | `void validatePrimaryKeyName(String)` | Reject an attribute the engine cannot key on. The admin layer already enforces exactly one `varchar` primary key; most adapters no-op this. |
-| `String sandboxClassName(String sandboxId, String className)` | The physical class/table name under a sandbox. Relational: `sandboxId + className`; M3: `/sandbox/Class`. |
+| `String sandboxClassName(String sandboxId, String className)` | Resolve the physical class through the bound `SandboxTarget`. The namespace argument serves environment import. |
 | `String sandboxObjectId(String sandboxId, String objectId)` | M3 prefixes ids; relational returns the id unchanged. |
+| `boolean requiresSandboxEdgeResource(OntologyRelation relation)` | Declare whether the relationship needs an independent physical carrier. The sandbox planner assigns and records the name. |
 | `List<ConfigurationProblem> validateOntoMap(Map<String,Object> jsonRule)` | Default empty. Only a composite adapter imposes ontomap constraints. |
 
 ### Query
@@ -396,17 +393,13 @@ is not a schema, keyspace or database that the adapter creates.
   `SELECT SCHEMA_NAME()`), lists `information_schema.tables` where `table_type = 'BASE TABLE'`, and
   deletes rows from every table whose lower-cased name starts with the lower-cased namespace.
 - `dropNamespace` does the same enumeration and drops those tables.
-- Use one helper everywhere:
-  `physicalName(namespace, className) = (namespace == null ? "" : namespace) + className`.
-  `createClass` concatenates unconditionally; `insertObjects` checks `namespace != null &&
-  !namespace.isBlank()` first. With an empty namespace both produce `className`, so they are
-  equivalent; with a non-empty namespace both produce the prefix. Do not implement two different
-  rules. `executeDsl` has no namespace parameter: its `objects[].class` is already the physical
-  name. Only `query()` applies the sandbox prefix to the DSL.
-- `sandboxClassName`/`sandboxObjectId` are the single source of truth for those names. Do not
-  duplicate the prefix rule in `createClass`, `insertObjects` and the read path.
-- For M3 the namespace is a path segment and the parent must exist; for ES it is an index prefix;
-  for Neo4j it is applied through the label/naming helper.
+- The sandbox planner assigns physical names. Read a bound class name through `sandboxClassName`
+  and an independent edge carrier through `SandboxTarget.edgeTable(name)`. The environment-import
+  namespace follows the adapter's own naming rules.
+- Override `requiresSandboxEdgeResource` when the store needs an independent carrier beyond the
+  default `n:n` junction. ArangoDB declares this for native graph edge collections. Return the
+  carrier from `sandboxEdgeArtifact` and drop it through `dropRecordedResource`.
+- `executeDsl` consumes physical class names. `query()` rewrites logical names with the bound target.
 
 Type maps differ by dialect and are part of the contract, not an implementation detail:
 
@@ -955,7 +948,7 @@ Checklist for the UI:
 ## 11. Review gate
 
 - [ ] Module in root pom, application pom, and `apps/data-engine/build.mjs`
-      (`PUBLIC_ADAPTERS`/`appLibModules`/`excludeArtifactIds`/`contextTrees`).
+      (`INSTALLED_ADAPTERS` for the open-source image, `PUBLIC_ADAPTER_MODULES` for staging).
 - [ ] `type()` stable; provider test asserts type/label/join-fields/fields/examples.
 - [ ] Provider `create` forwards the real `jsonRule`.
 - [ ] Every `DataAdapter` method implemented or throws a typed unsupported error.

@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { panelAuthoringManifestSchema, panelAuthoringMemberSchema } from "../src/panel-authoring.ts";
-import { panelDefinitionContentSchema } from "../src/product-panels.ts";
+import { panelDefinitionContentSchema, registerProductPanelRequestSchema } from "../src/product-panels.ts";
 
 const guide = new URL("../../../agent-skills/ontomato-app-builder/references/panel-authoring/FIELDS.md", import.meta.url);
 const descriptorKeys = new Set(Object.keys(panelDefinitionContentSchema.shape));
+const appPanelKeys = new Set(Object.keys(registerProductPanelRequestSchema.shape));
 const manifestKeys = new Set(Object.keys(panelAuthoringManifestSchema.shape));
+for (const key of ["name", "description", "visibility"]) {
+  assert.ok(appPanelKeys.has(key), `App panel descriptor contract is missing '${key}'`);
+}
 for (const key of ["manifest", "content", "theme", "template"]) {
   assert.ok(descriptorKeys.has(key), `Panel descriptor contract is missing '${key}'`);
 }
@@ -15,6 +19,9 @@ for (const key of ["state", "members"]) {
 }
 
 const descriptorRows = [
+  ["`name`", "App tree: Yes; Legacy single-panel: No", "Display name of the panel. Required in `panels/<panelId>/panel.json`; omitted in legacy single-panel `panel.json` (supplied in `registration.json`)."],
+  ["`description`", "App tree: Yes; Legacy single-panel: No", "Panel description (may be `\"\"`). Required in `panels/<panelId>/panel.json`; omitted in legacy `panel.json` (supplied in `registration.json`)."],
+  ["`visibility`", "App tree: Yes; Legacy single-panel: No", "Panel visibility (`\"private\"` or `\"domain\"`). Required in `panels/<panelId>/panel.json`; omitted in legacy `panel.json` (`publicationAccess` is not accepted in `panels/<panelId>/panel.json`)."],
   ["`manifest`", "Yes", "Panel declaration object (`{ state, members }`). Both keys inside `manifest` are required."],
   ["`manifest.state`", "Yes", "Declared typed public state fields. Write `{}` when the panel has no public state (for example, a read-only stateless page)."],
   ["`manifest.members`", "Yes", "Map of member keys to short inline member declarations (table below) or formal placements (`{ target: { projectionId } }`). Write `{}` when the panel has no members."],
