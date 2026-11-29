@@ -71,7 +71,7 @@ it("rejects blank workflow names and non-object policy JSON before writing", asy
   expect(request).not.toHaveBeenCalled();
 });
 
-it("describes the lifecycle impact and provides the availability reason for the selected workflow", async () => {
+it("describes the lifecycle impact for the selected workflow", async () => {
   const host = (status: string, hasDraft = false) =>
     fakeHost(() => ({ success: true, data: { id: "wf-1", name: "Restock", status, hasDraft } })).host;
   for (const id of [ACTIVATE_WORKFLOW, DEACTIVATE_WORKFLOW, DELETE_WORKFLOW]) {
@@ -83,36 +83,30 @@ it("describes the lifecycle impact and provides the availability reason for the 
       total: 1,
     });
   }
-  const refusal = async (id: string, status: string, hasDraft = false) =>
-    (await refusalsOf(write(id), [target], () => ready({ id: "wf-1", status, hasDraft }))).refusals[0];
-  expect(await refusal(ACTIVATE_WORKFLOW, "ACTIVE")).toMatchObject({ reason: expect.stringContaining("already active") });
-  expect(await refusal(ACTIVATE_WORKFLOW, "ACTIVE", true)).toBeUndefined();
-  expect(await refusal(DEACTIVATE_WORKFLOW, "DRAFT")).toMatchObject({ reason: expect.stringContaining("active workflow") });
-  expect(await refusal(DELETE_WORKFLOW, "ACTIVE")).toMatchObject({ reason: expect.stringContaining("before deleting") });
 });
 
-
-it("reads each workflow's lifecycle state, takes it from rows, and finds a selection with any missing workflow not found", async () => {
+it("forwards owner conclusions for known workflows and keeps an incomplete selection unavailable", async () => {
+  const allowed = { available: true };
+  const refused = { available: false, unavailable: { reason: "Already active, from the owner" } };
+  const state = (id: string, activate: object) => ({ id, operations: {
+    [ACTIVATE_WORKFLOW]: activate, [DEACTIVATE_WORKFLOW]: allowed, [DELETE_WORKFLOW]: allowed,
+  } });
   const states: Record<string, object> = {
-    "wf-1": { id: "wf-1", status: "ACTIVE", hasDraft: false }, "wf-2": { id: "wf-2", status: "DRAFT", hasDraft: false },
+    "wf-1": state("wf-1", refused), "wf-2": state("wf-2", allowed),
   };
   const answer = (item: RegisteredDataReadItem): JavaPanelReadResult => {
-    const state = states[item.call!.parameters.primaryKey as string];
-    return state ? ready(state) : { status: "error", code: "WORKFLOW_NOT_FOUND", error: "Workflow not found" };
+    const result = states[item.call!.parameters.primaryKey as string];
+    return result ? ready(result) : { status: "error", code: "WORKFLOW_NOT_FOUND", error: "Workflow not found" };
   };
   const operation = write(ACTIVATE_WORKFLOW);
   const second = { ...target, primaryKey: "wf-2" };
   const page = await refusalsOf(operation, [target, second], answer);
   expect(page.reads).toEqual(["wf-1", "wf-2"].map(primaryKey =>
     ({ call: { type: WORKFLOW, name: "lifecycleState", parameters: { primaryKey } } })));
-  expect(page.refusals[0]?.reason).toContain("already active");
-  expect(page.refusals[1]).toBeUndefined();
+  expect(page.refusals).toEqual([refused.unavailable, undefined]);
 
   const missing = await refusalsOf(operation, [second, { ...target, primaryKey: "wf-gone" }], answer);
   expect(missing.refusals).toEqual([{ reason: en["panels.workflow.notFound"] }, { reason: en["panels.workflow.notFound"] }]);
-
-  expect(operation.availability!.row!({ primaryKey: "wf-1", label: "Restock", fields: { statusCode: "ACTIVE", hasDraft: true } }))
-    .toEqual({ status: "ACTIVE", hasDraft: true });
 });
 
 it("reports activation notes and submits each lifecycle action to its owner", async () => {

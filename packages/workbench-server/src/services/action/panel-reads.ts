@@ -1,19 +1,14 @@
-import { presentedRegisteredDataRead, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { z } from "zod";
-import { sandboxCapabilitySchema } from "@ontomato/contracts/data-adapters";
-import { ACTION, DELETE_ACTION, TRIAL_ACTION } from "@ontomato/contracts/panel-client-requests";
+import { DELETE_ACTION, TRIAL_ACTION } from "@ontomato/contracts/panel-client-requests";
 import type { UnavailableObjectAction } from "@ontomato/contracts/platform-type-table";
 import type { PanelOperationDeclaration } from "@ontomato/contracts/panel-operations";
-import type { PanelRecord } from "@ontomato/contracts/panel-projection";
 import { config } from "../../config/application";
 import { createLogger } from "../../logging/logger";
-import { tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
-import { backendGet, backendPost, buildBackendHeaders } from "../../utils/backend-client";
+import { backendPost, buildBackendHeaders } from "../../utils/backend-client";
 import { ownerEnvelopeSchema } from "../product-panels/data-query-operations";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { objectActionDeclaration, readRefusal, storedObjectActionSchema } from "./object-actions";
-import { sandboxPermissionPresentation } from "../product-panels/sandbox-permission";
 import { describeServerOperation, panelServerOperation } from "../product-panels/server-operations";
 
 const actionCountSchema = z.object({ total: z.number().int().nonnegative() }).strict();
@@ -39,9 +34,7 @@ function actionOwner(viewer: AssistantCredentials) {
   const options = { headers: buildBackendHeaders(viewer.token, undefined, viewer.locale, viewer.apiKey, viewer.headers) };
   const base = config.dataQuery.baseUrl.replace(/\/$/, "");
   return async function owner(name: string, path: string, body: unknown): Promise<unknown> {
-    const response = body === undefined
-      ? await backendGet(name, base + path, options)
-      : await backendPost(name, base + path, body, options);
+    const response = await backendPost(name, base + path, body, options);
     const envelope = ownerEnvelopeSchema.parse(JSON.parse(response.text));
     if (!envelope.success) throw readRefusal(envelope, "ACTION_READ_FAILED", "The owner could not read the actions");
     return envelope.data;
@@ -106,41 +99,9 @@ export function presentObjectActionCatalog(payload: unknown, objectType?: string
   return { actions, unavailableActions };
 }
 
-/** Presents successful action payloads without reading the owner again. */
-export function createActionPanelReadPresenter(locale?: string) {
-  const translate = (key: string) => tForLocale(locale, key);
-  return {
-    sandboxCapability(payload: unknown): PanelRecord {
-      const { status, supported, canCreateAndDrop, reason, probeNote } = sandboxCapabilitySchema.parse(payload);
-      const sandbox = sandboxPermissionPresentation({ status, reason }, locale);
-      return {
-        primaryKey: "domain",
-        label: translate("panels.dataAdapters.sandbox.title"),
-        fields: { sandboxStatus: sandbox.status, sandboxDetail: sandbox.detail },
-        fieldLabels: {
-          sandboxStatus: translate("panels.dataAdapters.sandbox.status"),
-          sandboxDetail: translate("panels.dataAdapters.sandbox.detail"),
-        },
-        tones: { sandboxStatus: sandbox.tone },
-        outputs: {
-          sandboxStatus: status,
-          sandboxSupported: supported,
-          sandboxCanCreateAndDrop: canCreateAndDrop,
-          sandboxReason: reason,
-          sandboxProbeNote: probeNote,
-        },
-      };
-    },
-  };
-}
-
 export function createActionReadAdapter(_reader: ProductOwner, viewer: AssistantCredentials, _callerUserName?: string) {
   const owner = actionOwner(viewer);
-  const present = createActionPanelReadPresenter(viewer.locale);
   return {
-    async sandboxCapability() {
-      return present.sandboxCapability(await owner("action-sandbox-capability", "/action/sandboxCapability", undefined));
-    },
     async count() {
       const { total } = actionCountSchema.parse(await owner("action-count", "/action/queryList", { countOnly: true }));
       return { rows: [], total };
@@ -155,10 +116,3 @@ export function createActionReadAdapter(_reader: ProductOwner, viewer: Assistant
     },
   };
 }
-
-const actionPresenterMethods = [
-  "sandboxCapability",
-] as const;
-
-export const actionDataReadRegistrations: RegisteredDataReadRegistration[] = actionPresenterMethods.map(method =>
-  presentedRegisteredDataRead(ACTION, method, createActionPanelReadPresenter));

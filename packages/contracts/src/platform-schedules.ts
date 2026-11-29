@@ -164,6 +164,11 @@ export const platformScheduleResultLinkSchema = z.object({
       return false;
     }
   }, "Expected an unprefixed same-origin result path"),
+  /** Structured result object when the provider result is a platform object, such as a conversation session. */
+  object: z.object({
+    className: nonempty,
+    primaryKey: nonempty,
+  }).strict().optional(),
 }).strict();
 
 export const platformTaskStatusSchema = z.enum(["PENDING_REVIEW", "PUBLISHED", "UNUSED"]);

@@ -13,7 +13,7 @@ export async function scheduledConversationStatus(host: Pick<AgentHostService, "
   const outcome = runOutcome(run);
   const state = emptyExecution(outcome === "cancelled" ? "failed" : outcome);
   state.handle = { sessionId };
-  state.resultLink = { appId, path };
+  state.resultLink = { appId, path, object: { className: "platform:AgentSession", primaryKey: sessionId } };
   if (outcome === "completed") {
     const reply = await client.finalReply(runId);
     state.result = reply ? messageText(reply) : "";

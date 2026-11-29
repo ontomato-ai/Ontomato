@@ -152,6 +152,7 @@ function taskRecord(
       lastRunAt: translate("platformSchedules.panelFields.lastRunAt"),
       lastRunSummary: translate("platformSchedules.panelFields.lastRunSummary"),
       latestResultPath: translate("platformSchedules.panelFields.latestResultPath"),
+      latestResultLink: translate("platformSchedules.panelFields.latestResultPath"),
       resultStateLabel: translate("platformSchedules.panelFields.resultStateLabel"),
     },
     fields: {
@@ -191,6 +192,7 @@ function taskRecord(
       ...(task.lastRun?.error?.message ? { lastRunError: task.lastRun.error.message } : {}),
       lastRunSummary,
       latestResultPath: task.latestResult?.link.path ?? "",
+      ...(task.latestResult ? { latestResultLink: { kind: "json" as const, value: task.latestResult.link } } : {}),
       hasLatestResult,
       hasEarlierResult,
       resultActionState,
@@ -248,6 +250,8 @@ function runRecord(run: PlatformTaskRun, translate: Translate): PanelRecord {
       result: translate("platformSchedules.runFields.result"),
       executionDetails: translate("platformSchedules.runFields.executionDetails"),
       resultPath: translate("platformSchedules.runFields.resultPath"),
+      resultLink: translate("platformSchedules.runFields.resultPath"),
+      resultObject: translate("platformSchedules.card.viewResult"),
       executorId: translate("platformSchedules.runFields.executorId"),
       version: translate("platformSchedules.runFields.version"),
       workflowRunId: translate("platformSchedules.runFields.workflowRunId"),
@@ -270,6 +274,10 @@ function runRecord(run: PlatformTaskRun, translate: Translate): PanelRecord {
       ...(run.result !== null ? { result: run.result } : {}),
       ...(run.executionDetails !== null ? { executionDetails: { kind: "json" as const, value: run.executionDetails } } : {}),
       ...(run.resultLink?.path ? { resultPath: run.resultLink.path } : {}),
+      ...(run.resultLink ? { resultLink: { kind: "json" as const, value: run.resultLink } } : {}),
+      ...(run.resultLink?.object
+        ? { resultObject: { kind: "reference" as const, ...run.resultLink.object, label: translate("platformSchedules.card.viewResult") } }
+        : {}),
       hasResultLink: run.resultLink !== null,
     },
     tones: {

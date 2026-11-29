@@ -99,6 +99,48 @@ class ModelSettingsControllerTest {
     assertEquals("PANEL_READ_OWNER_RESPONSE_INVALID", invalid.code());
   }
 
+  @Test void modelLibraryReadsReturnRecordsFromRuntimeFacts() throws Exception {
+    when(runtime.json("verified-domain", "model-settings", "/v1/models/settings", "GET", null, null))
+        .thenReturn(JSONObject.parseObject("""
+            {
+              "connections":{"api":{"provider":"openai","apiKey":"******1234"}},
+              "models":{"chat":{"connection":"api","model":"upstream","type":"chat"}},
+              "descriptions":{},"defaultModel":"chat","embeddingModel":null,
+              "providers":{"openai":{"requiresApiBase":true,"supportsEmbeddings":false}},
+              "defaultContextWindow":3072
+            }
+            """));
+    var panel = new ModelLibraryPanelReads((language, key) -> key);
+    var target = Map.<String, Object>of("primaryKey", "api");
+    var record = (Map<?, ?>) controller.modelConnectionPanelRecord(panel).handler().read(subject, target);
+    assertEquals(false, ((Map<?, ?>) record.get("outputs")).get("supportsEmbeddings"));
+    assertEquals("incomplete", ((Map<?, ?>) record.get("fields")).get("status"));
+    assertEquals(List.of(record), controller.modelConnectionPanelList(panel).handler().read(subject, Map.of()));
+    var model = controller.modelEntryPanelRecord(panel).handler().read(subject, Map.of("primaryKey", "chat"));
+    assertTrue(model.toString().contains("text=3K"));
+    assertEquals("chat", ((Map<?, ?>) ((List<?>) controller.modelConnectionPanelModels(panel)
+        .handler().read(subject, target)).getFirst()).get("primaryKey"));
+    verify(management, times(4)).require(subject, "settings.models.read");
+    assertFalse(record.toString().contains("******1234"));
+  }
+
+  @Test void modelOptionReadsReturnTheDomainDefaultAndResolveRequestedChoicesInOrder() throws Exception {
+    when(runtime.json("verified-domain", "model-options", "/v1/models/options", "GET", null, null))
+        .thenReturn(JSONObject.parseObject("""
+            {"models":[{"name":"embed","type":"embedding"},{"name":"chat","type":"chat"}],"defaultModel":"chat"}
+            """));
+    var panel = new ModelOptionPanelReads((language, key) -> key);
+    var items = ((JSONObject) controller.modelOptionPanelOptions(panel).handler().read(subject, Map.of())).getJSONArray("options");
+    assertEquals(List.of("@default", "chat"), items.stream().map(item -> ((JSONObject) item).getString("primaryKey")).toList());
+    assertNull(items.getJSONObject(0).get("value"));
+    var selected = (JSONObject) controller.modelOptionPanelResolve(panel).handler().read(subject,
+        Map.of("values", java.util.Arrays.asList("gone", " chat ", null, "chat")));
+    var options = selected.getJSONArray("options");
+    assertEquals(List.of("gone", "chat", "@default", "chat"),
+        options.stream().map(item -> ((JSONObject) item).getString("primaryKey")).toList());
+    assertTrue(options.getJSONObject(0).containsKey("unavailable"));
+  }
+
   @Test void agentDefinitionFormsUseTheCurrentCreateViewEditAndExecutionIdentityFacts() {
     var roles = new RoleResolution(Set.of(), Set.of(), List.of(), Set.of(), Map.of(), true);
     var admin = new SubjectContext(viewer, roles, Map.of(), Set.of(), Set.of());

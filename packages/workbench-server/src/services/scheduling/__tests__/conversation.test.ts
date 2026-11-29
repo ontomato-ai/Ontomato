@@ -19,9 +19,10 @@ it("reads lifecycle only until stopped and reads just the final reply on success
   const snapshot = vi.spyOn(RuntimeClient.prototype, "run");
   const wait = vi.spyOn(RuntimeClient.prototype, "waitStopped");
   const read = () => scheduledConversationStatus(assistantService, owner, sessionId, runId, "agents", `/agents/chat?sessionId=${sessionId}`);
-  expect(await read()).toMatchObject({ status: "running", result: null });
+  const object = { className: "platform:AgentSession", primaryKey: sessionId };
+  expect(await read()).toMatchObject({ status: "running", result: null, resultLink: { appId: "agents", object } });
   expect(reply).not.toHaveBeenCalled();
-  expect(await read()).toMatchObject({ status: "completed", result: "Result" });
+  expect(await read()).toMatchObject({ status: "completed", result: "Result", resultLink: { appId: "agents", object } });
   expect(reply).toHaveBeenCalledTimes(1);
   expect(reply).toHaveBeenCalledWith(runId);
   expect(own).toHaveBeenCalledWith(sessionId, runId, owner);

@@ -59,6 +59,7 @@ import io.ontomato.dataengine.service.OwnerFieldRefusal;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.PanelFormFields;
 import io.ontomato.dataengine.service.PreviewExecution;
+import io.ontomato.dataengine.service.SandboxPermissionPresentation;
 import io.ontomato.dataengine.service.SubjectDirectory;
 import io.ontomato.dataengine.service.agent.ActionCreationService;
 import io.ontomato.dataengine.service.impl.ActionDraftService;
@@ -119,6 +120,9 @@ public class ActionController {
 
 	@Autowired
 	private LangService langService;
+
+	@Autowired
+	private SandboxPermissionPresentation sandboxPermissionPresentation;
 
 	@Autowired
 	private ActionDraftService actionDraftService;
@@ -404,8 +408,23 @@ public class ActionController {
 
 	@Bean
 	WorkbenchPanelRead actionPanelSandboxCapability() {
-		return new WorkbenchPanelRead("platform:Action", "sandboxCapability", (subject, parameters) ->
-				sandboxPermissions.read(subject.identity().domainId()));
+		return new WorkbenchPanelRead("platform:Action", "sandboxCapability", (subject, parameters) -> {
+			String lang = LocaleContextHolder.getLocale().toLanguageTag();
+			var capability = sandboxPermissions.read(subject.identity().domainId());
+			var sandbox = sandboxPermissionPresentation.present(capability, lang);
+			return JSONObject.of("primaryKey", "domain",
+					"label", langService.get(lang, "panels.dataAdapters.sandbox.title"),
+					"fields", JSONObject.of("sandboxStatus", sandbox.status(), "sandboxDetail", sandbox.detail()),
+					"fieldLabels", JSONObject.of(
+							"sandboxStatus", langService.get(lang, "panels.dataAdapters.sandbox.status"),
+							"sandboxDetail", langService.get(lang, "panels.dataAdapters.sandbox.detail")),
+					"tones", JSONObject.of("sandboxStatus", sandbox.tone()),
+					"outputs", JSONObject.of("sandboxStatus", capability.getString("status"),
+							"sandboxSupported", capability.getBoolean("supported"),
+							"sandboxCanCreateAndDrop", capability.getBoolean("canCreateAndDrop"),
+							"sandboxReason", capability.getString("reason"),
+							"sandboxProbeNote", capability.getString("probeNote")));
+		});
 	}
 
 	@Bean
