@@ -25,7 +25,7 @@ import { usePanelContext } from "../panel/context";
 import { useMember, useMemberData, useMemberParam, useMemberRead } from "../panel/member";
 import type { MemberDataAppendConsume, MemberDataObserveOptions } from "../panel/direct";
 import type { MemberDataState } from "../panel/member-data-state";
-import { agentSessionRunUsage, createAgentSessionReadState } from "./session-read";
+import { agentSessionRunUsage, createAgentSessionReadState, orderAgentSessionProcess } from "./session-read";
 
 type ReadPage = AgentSessionHistoryValue;
 type PendingQuestion = ReadPage["pendingQuestions"][number];
@@ -52,13 +52,13 @@ interface Selection {
   observedRuns: Set<string>;
 }
 
-function prependProcess(older: AgentSessionRunValue | undefined, newer: AgentSessionRunValue) {
+function mergeHistoryProcess(older: AgentSessionRunValue | undefined, newer: AgentSessionRunValue) {
   if (!older) return newer;
   const keys = new Set(newer.process.map(entry => entry.key));
   const prefix = older.process.filter(entry =>
     !keys.has(entry.key) && (entry.kind !== "note" || entry.messageId !== newer.answerMessageId));
   if (!prefix.length) return newer;
-  return { ...newer, process: [...prefix, ...newer.process].map((entry, order) => ({ ...entry, order })) };
+  return { ...newer, process: [...prefix, ...newer.process] };
 }
 
 function targetId(value: RuntimeJsonValue | undefined, type: string) {
@@ -110,14 +110,15 @@ export function usePanelAgentConversation(options: ConversationOptions) {
   const submittedRun = ref<string | null>(null);
   const reported = new Set<string>();
   const runs = computed(() => {
-    const history = runValues.value;
     const live = liveRun.value;
-    const visible = live
-      ? history.filter(run => run.id !== live.id).concat(prependProcess(history.find(run => run.id === live.id), live))
-      : history;
+    const records = messages.value;
+    const visible = runValues.value
+      .filter(run => run.id !== live?.id)
+      .map(run => ({ ...run, process: orderAgentSessionProcess(run.process, records) }));
+    if (live) visible.push(live);
     return visible.map(run => ({
       ...run,
-      usage: agentSessionRunUsage(run, messages.value),
+      usage: agentSessionRunUsage(run, records),
     }));
   });
   const activeRun = computed(() => liveRun.value?.status === "running" ? liveRun.value.id : null);
@@ -194,7 +195,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     for (const run of page.runs) {
       const known = byId.get(run.id);
       const keepKnown = known && (older || (known.status === "stopped" && run.status !== "stopped"));
-      byId.set(run.id, keepKnown ? prependProcess(run, known) : prependProcess(known, run));
+      byId.set(run.id, keepKnown ? mergeHistoryProcess(run, known) : mergeHistoryProcess(known, run));
     }
     runValues.value = [...byId.values()];
   }
@@ -357,12 +358,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
           livePosition.streamId !== pagePosition.streamId || livePosition.seq <= pagePosition.seq) {
         pendingQuestions.value = page.pendingQuestions;
       }
-      const previousRun = liveRun.value;
-      if (previousRun && previousRun.id !== page.latestRun?.run.id) {
-        // Keep the last live response until its authoritative history page replaces it.
-        if (!runValues.value.some(run => run.id === previousRun.id)) {
-          runValues.value = [...runValues.value, previousRun];
-        }
+      if (liveRun.value && liveRun.value.id !== page.latestRun?.run.id) {
         releaseReply();
         replyReader = undefined;
         liveRun.value = null;
