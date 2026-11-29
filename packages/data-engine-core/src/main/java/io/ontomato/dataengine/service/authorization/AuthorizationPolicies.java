@@ -384,6 +384,7 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
         String domain = publisher.identity().domainId();
         String policyId = store.domainPolicy(domain).policyId();
         boolean mayManage = authorization.decide(publisher, new Management(CHANGE)).allowed();
+        var restrictions = store.objectGrantRestrictions(domain, policyId);
         var existing = new LinkedHashSet<>(store.policyObjectGrants(domain, policyId));
         var entries = entryIds.stream().map(id -> new ObjectTarget(domain, Kind.ENTRY, id)).toList();
         var granted = new LinkedHashMap<ObjectGrant, String>();
@@ -394,7 +395,7 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Opening candidates must belong to the requested entries.");
             var entry = new ObjectTarget(domain, Kind.ENTRY, candidate.entryId());
             for (var object : candidate.objects()) {
-                if (object.fixed()) continue;
+                if (object.fixed() || restrictions.containsKey(object.verb())) continue;
                 var target = new ObjectTarget(domain, object.kind(), object.id());
                 var grant = new ObjectGrant(policyId, target, object.verb(), object.scope());
                 if (existing.stream().anyMatch(prior -> prior.target().equals(target) && prior.verb() == object.verb())) continue;

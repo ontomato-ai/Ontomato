@@ -63,7 +63,7 @@ public class PanelResources {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private record UseReference(String id, String panelId, Map<String, Map<String, Object>> inputs,
                                 DefaultAgentTarget defaultAgent, String icon, String pageComposer) {}
-    record InitialEntryRoot(String entryId, ApplicationEntryEvents.Roots roots) {}
+    public record InitialEntryRoot(String entryId, ApplicationEntryEvents.Roots roots) {}
     private record DeliveryReferences(List<String> panels, List<String> projections) {}
     private record IconReference(String kind, String domainId, String icon) {}
     @JsonInclude(JsonInclude.Include.NON_NULL)

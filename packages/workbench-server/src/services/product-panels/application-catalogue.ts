@@ -31,6 +31,19 @@ import type { PanelReadRanges, PanelReadVisibility } from "./java-panel-reads";
 import { defaultReadRegistration, localReadRegistration, ownerReadRegistration, readyPayload, renderReadPayload, type RegisteredDataReadRegistration, type RegisteredLocalDataRead } from "./registered-data-read";
 import type { PanelReadSelection } from "./registered-data-read";
 
+export function formatApplicationOpeningAccess(
+  access: z.infer<typeof initialEntryOpeningResultSchema>, locale?: string,
+): string | undefined {
+  const paragraphs = [];
+  if (access.granted.length) {
+    paragraphs.push(tForLocale(locale, "panels.appBuilder.openingGranted", { objects: access.granted.join(", ") }));
+  }
+  if (access.pending.length) {
+    paragraphs.push(tForLocale(locale, "panels.appBuilder.openingPending", { objects: access.pending.join(", ") }));
+  }
+  return paragraphs.length ? paragraphs.join(" ") : undefined;
+}
+
 const applicationPath = "/platform/applications";
 export const APPLICATION_NAVIGATION_READ = { type: APPLICATION, name: "navigation", parameters: {} } as const;
 export const applicationNavigationFactsSchema = applicationCatalogSchema.transform(apps => apps.filter(isPlatformCatalogApplication));

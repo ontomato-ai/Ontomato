@@ -17,7 +17,7 @@ import {
 import { workspaceIdSchema, workspaceRestoreSchema } from "@ontomato/contracts/workspaces";
 import { supportedLocales, tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
-import { applicationCatalogueClient } from "../product-panels/application-catalogue";
+import { applicationCatalogueClient, formatApplicationOpeningAccess } from "../product-panels/application-catalogue";
 import type { JavaPanelReadResult } from "../product-panels/java-panel-reads";
 import type {
   PanelOperationAvailability,
@@ -386,12 +386,8 @@ export const applicationBuilderServerOperations = [
         const result = success(primaryKey, release);
         const { openingAccess } = release;
         if (!openingAccess) return result;
-        const locale = executor.credentials.locale;
-        const summary = [
-          openingAccess.granted.length ? text(locale, "openingGranted", { objects: openingAccess.granted.join(", ") }) : "",
-          openingAccess.pending.length ? text(locale, "openingPending", { objects: openingAccess.pending.join(", ") }) : "",
-        ].filter(Boolean).join(" ");
-        return summary ? { ...result, message: summary } : result;
+        const message = formatApplicationOpeningAccess(openingAccess, executor.credentials.locale);
+        return message ? { ...result, message } : result;
       });
     },
   },

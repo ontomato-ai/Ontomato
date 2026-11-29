@@ -5,8 +5,10 @@ import static io.ontomato.dataengine.service.authorization.AuthorizationTypes.*;
 import io.ontomato.dataengine.applications.ApplicationCatalog;
 import io.ontomato.dataengine.bean.workflow.GrantScope;
 import io.ontomato.dataengine.migration.DataEngineMigration;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -108,10 +110,14 @@ public final class EntryDependencyChanges implements DataEngineMigration {
             store.closePendingGrants(entry, entry, Verb.ENTER, null);
             return;
         }
+        var restrictionsByPolicy = new HashMap<String, Map<Verb, String>>();
         for (var added : difference(change.after(), change.before())) {
             AuthorizationPolicies.requireGrant(added.objectType(), added.objectKey(), added.verb(), added.scope(), true);
             var target = new ObjectTarget(domainId, added.objectType(), added.objectKey());
             for (var policy : affectedPolicies) {
+                var restrictions = restrictionsByPolicy.computeIfAbsent(policy,
+                        id -> store.objectGrantRestrictions(domainId, id));
+                if (restrictions.containsKey(added.verb())) continue;
                 if (store.objectGrants(target, added.verb(), Set.of(policy)).stream()
                         .anyMatch(grant -> added.scope() == null || java.util.Objects.equals(grant.scope(), added.scope()))) continue;
                 var grant = new ObjectGrant(policy, target, added.verb(), added.scope());

@@ -225,7 +225,7 @@ beforeAll(async () => {
     }
     writes.push({ path: req.originalUrl, actor: req.header("tk"), body: req.body });
     if (req.query.create === "true") {
-      res.json({ success: true, data: { openingAccess: { granted: [], pending: [] } } });
+      res.json({ success: true, data: { openingAccess: { granted: ["Reports"], pending: ["Borrowed metric"] } } });
       return;
     }
     res.json({ success: true });
@@ -517,8 +517,10 @@ it("reuses the allocated draft ID and dispatches a create-only application save 
   expect(refreshed).toMatchObject({ values, save: { path: initial.save.path } });
 
   const args = { values: initial.values, submittedFields: ["/declaration/names"] };
-  expect(await submitApplicationForm({ kind: "draft" }, args))
-    .toMatchObject({ kind: "dispatched", outcome: { kind: "success", data: { id: draftId } } });
+  const dispatched = await submitApplicationForm({ kind: "draft" }, args);
+  expect(dispatched).toMatchObject({ kind: "dispatched", outcome: { kind: "success", data: { id: draftId } } });
+  expect(dispatched.outcome.message).toContain("Reports");
+  expect(dispatched.outcome.message).toContain("Borrowed metric");
   expect(writes.at(-1)).toEqual({
     path: `/java/platform/applications/${draftId}/panel-uses?create=true`, actor: viewer.token, body: initialCreateValues,
   });

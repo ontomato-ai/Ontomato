@@ -82,6 +82,7 @@ const entryRootsResultSchema = z.object({
   })),
   existingGrants: z.array(policyGrantSchema),
   targetPolicyRoleIds: z.array(id),
+  grantRestrictions: z.record(id, z.string()),
   publishedActions: z.array(publishedActionSchema),
   workflowStepActions: z.array(workflowStepSchema),
 });
@@ -364,11 +365,13 @@ export async function previewEntryGrantPayload(
     const alreadyGranted = existing.length > 0;
     const fixed = fixedByDistribution(item, objects);
     const workflowSteps = context.steps.get(key);
-    const grantable = !fixed && context.direct.has(key);
+    const restriction = context.grantRestrictions[item.verb];
+    const grantable = !restriction && !fixed && context.direct.has(key);
     const action = executeAction(item) ? actions.get(item.id) : undefined;
     return {
       ...item, label: label(item.kind, item.id), grantable, alreadyGranted,
       defaultSelected: grantable && !alreadyGranted,
+      ...(restriction && { restriction }),
       ...(fixed ? { fixedByDistribution: true, distributionRule: "builtin_asset" } : {}),
       ...(workflowSteps ? { workflowAuthorized: true, workflowSteps } : {}),
       ...(executeAction(item) ? { existingScopes: existing.flatMap(grant => grant.scope ? [grant.scope] : []) } : {}),
