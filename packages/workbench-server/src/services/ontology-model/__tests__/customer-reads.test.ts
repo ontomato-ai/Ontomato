@@ -1,18 +1,13 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { panelFormDescriptionSchema, panelRecordQuerySchema, panelRecordSchema, panelRelationNeighborsSchema } from "@ontomato/contracts/panel-projection";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
-import { createCustomerOntologyReadAdapter, prepareCustomerNeighborsRead } from "../customer-reads";
-
-vi.mock("../../../config/application", () => ({ config: { dataQuery: { baseUrl: "http://owner.test" } } }));
+import { customerClassPageRequest, prepareCustomerNeighborsRead, presentCustomerClassPage, presentCustomerCreateForm, presentCustomerEditForm, presentCustomerObjectRecord } from "../customer-reads";
 
 configureI18n({
   defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false,
   packs: { en: { ...enLocaleMeta, messages: en } },
 });
-
-const owner = { domainId: "test-domain", userId: "test-owner" };
-const viewer = { token: "test-viewer", locale: "en" };
 
 const personAttributes = [
   { className: "person", name: "id", showName: "ID", type: "varchar", attrDesc: "", enable: true, businessKey: false, primaryKey: true },
@@ -26,67 +21,27 @@ const orgAttributes = [
 const logAttributes = [
   { className: "log", name: "id", showName: "ID", type: "varchar", attrDesc: "", enable: true, businessKey: false, primaryKey: true },
 ];
-const classAttributes: Record<string, typeof personAttributes> = {
-  person: personAttributes,
-  org: orgAttributes,
-  log: logAttributes,
-};
-type OwnerRequest = { url: URL; body?: Record<string, any> };
-type OwnerHandler = (request: OwnerRequest) => Response | undefined;
-
-/** Stubs the owner calls with one router; every request must carry the viewer's token and language. */
-function stubOwner(handle: OwnerHandler) {
-  vi.stubGlobal("fetch", vi.fn(async (url: string | URL, init: NonNullable<Parameters<typeof fetch>[1]>) => {
-    expect(new Headers(init.headers).get("tk")).toBe(viewer.token);
-    expect(new Headers(init.headers).get("Accept-Language")).toBe("en");
-    const request: OwnerRequest = { url: new URL(url) };
-    if (init.body) request.body = JSON.parse(String(init.body));
-    const response = handle(request);
-    if (response) return response;
-    throw new Error(`Unexpected owner request ${init.method} ${request.url.pathname}`);
-  }));
-}
-
-function catalogRoute(request: OwnerRequest): Response | undefined {
-  if (request.url.pathname !== "/ontology/model/attributes") return undefined;
-  const attributes = classAttributes[request.url.searchParams.get("className")!];
-  return attributes
-    ? Response.json(attributes)
-    : Response.json({ error: { code: "OBJECT_TYPE_NOT_FOUND", message: "Class not found" } }, { status: 404 });
-}
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
-it("queries a class's page with the declared paging and maps each row the owner returns", async () => {
-  stubOwner(request => {
-    const route = catalogRoute(request);
-    if (route) return route;
-    if (request.url.pathname === "/data/getWholeClassDataByPage") {
-      expect(request.body).toEqual({
-        classname: "person", pagenum: 2, pagecount: 3, search: "ali",
-        filters: [{ field: "age", operator: "gte", value: 30 }], sort: { field: "name", order: "desc" },
-      });
-      return Response.json({
-        success: true,
-        data: [
-          { id: "p1", name: "Alice", age: 30 },
-          { id: "p2", name: null, age: null },
-          { id: "p3", name: "Zed", age: { years: 30 } },
-        ],
-        total_count: 42, readable_fields: ["id", "name", "age"],
-        total_page: 14,
-        cur_page: 2,
-      });
-    }
-    return undefined;
-  });
-
-  const page = await createCustomerOntologyReadAdapter(owner, viewer).query("person", {
+it("queries a class's page with the declared paging and maps each row the owner returns", () => {
+  const pageFacts = { attributes: personAttributes, answer: {
+    success: true,
+    data: [
+      { id: "p1", name: "Alice", age: 30 },
+      { id: "p2", name: null, age: null },
+      { id: "p3", name: "Zed", age: { years: 30 } },
+    ],
+    total_count: 42, readable_fields: ["id", "name", "age"],
+    total_page: 14,
+    cur_page: 2,
+  } };
+  expect(customerClassPageRequest("person", {
     search: "ali", page: { number: 2, size: 5 }, size: 3,
     filters: [{ field: "age", operator: "gte", value: 30 }], sort: { field: "name", order: "desc" },
+  })).toEqual({
+    classname: "person", pagenum: 2, pagecount: 3, search: "ali",
+    filters: [{ field: "age", operator: "gte", value: 30 }], sort: { field: "name", order: "desc" },
   });
+
+  const page = presentCustomerClassPage("person", pageFacts);
   // The total is the owner's count, not the rows this page happens to hold.
   expect(page.total).toBe(42);
   panelRecordQuerySchema.parse(page);
@@ -110,45 +65,23 @@ it("queries a class's page with the declared paging and maps each row the owner 
   ]);
 });
 
-it("labels a class without business keys by the primary key", async () => {
-  stubOwner(request => {
-    const route = catalogRoute(request);
-    if (route) return route;
-    if (request.url.pathname === "/data/getWholeClassDataByPage")
-      return Response.json({ success: true, data: [{ id: "l9", message: "started" }], total_count: 1, readable_fields: ["id", "message"] });
-    return undefined;
-  });
+it("labels a class without business keys by the primary key", () => {
+  const pageFacts = { attributes: logAttributes, answer: { success: true, data: [{ id: "l9", message: "started" }], total_count: 1, readable_fields: ["id", "message"] } };
 
-  const page = await createCustomerOntologyReadAdapter(owner, viewer).query("log", {});
+  const page = presentCustomerClassPage("log", pageFacts);
   expect(page.rows[0]).toMatchObject({ primaryKey: "l9", label: "l9" });
 });
 
-it("keeps no visible fields distinct from forbidden and an empty page", async () => {
-  stubOwner(request => {
-    const route = catalogRoute(request);
-    if (route) return route;
-    if (request.url.pathname === "/data/getWholeClassDataByPage")
-      return Response.json({ success: false, code: "NO_VISIBLE_FIELDS", message: "您没有数据权限" });
-    return undefined;
-  });
+it("keeps no visible fields distinct from forbidden and an empty page", () => {
+  const pageFacts = { attributes: personAttributes, answer: { success: false, code: "NO_VISIBLE_FIELDS", message: "您没有数据权限" } };
 
-  await expect(createCustomerOntologyReadAdapter(owner, viewer).query("person", {}))
-    .rejects.toMatchObject({ status: 422, code: "NO_VISIBLE_FIELDS" });
+  expect(() => presentCustomerClassPage("person", pageFacts)).toThrowError(expect.objectContaining({ status: 422, code: "NO_VISIBLE_FIELDS" }));
 });
 
-it("reads one object and restores the primary-key value the owner omits", async () => {
-  stubOwner(request => {
-    const route = catalogRoute(request);
-    if (route) return route;
-    if (request.url.pathname === "/data/queryInfoByNode") {
-      expect(request.body).toEqual({ class: "person", id: "person:p1" });
-      // Java drops a primary-key column literally named "id" from the answer.
-      return Response.json({ success: true, data: { classDef: { className: "person" }, data: { name: "Alice", age: 30 } } });
-    }
-    return undefined;
-  });
+it("reads one object and restores the primary-key value the owner omits", () => {
+  const recordFacts = { attributes: personAttributes, answer: { success: true, data: { classDef: { className: "person" }, data: { name: "Alice", age: 30 } } } };
 
-  const record = panelRecordSchema.parse(await createCustomerOntologyReadAdapter(owner, viewer).record("person", "p1"));
+  const record = panelRecordSchema.parse(presentCustomerObjectRecord("person", "p1", recordFacts));
   expect(record).toEqual({
     className: "person", primaryKey: "p1", label: "Alice",
     fields: { id: "p1", name: "Alice", age: "30" },
@@ -156,25 +89,16 @@ it("reads one object and restores the primary-key value the owner omits", async 
   });
 });
 
-it("tells the owner's missing object, permission refusal and query failure apart by code, whatever the language", async () => {
-  stubOwner(request => {
-    const route = catalogRoute(request);
-    if (route) return route;
-    if (request.url.pathname === "/data/queryInfoByNode") {
-      const answers: Record<string, unknown> = {
-        "person:p9": { success: false, code: "OBJECT_NOT_FOUND", message: "对象不存在" },
-        "person:p1": { success: false, code: "DATA_PERMISSION_DENIED", message: "您没有数据权限" },
-        "person:p5": { success: false, code: "QUERY_FAILED", message: "查询出错" },
-      };
-      return Response.json(answers[request.body?.id as string]);
-    }
-    return undefined;
-  });
+it("tells the owner's missing object, permission refusal and query failure apart by code, whatever the language", () => {
+  const answers: Record<string, unknown> = {
+    "person:p9": { success: false, code: "OBJECT_NOT_FOUND", message: "对象不存在" },
+    "person:p1": { success: false, code: "DATA_PERMISSION_DENIED", message: "您没有数据权限" },
+    "person:p5": { success: false, code: "QUERY_FAILED", message: "查询出错" },
+  };
 
-  const reads = createCustomerOntologyReadAdapter(owner, viewer);
-  await expect(reads.record("person", "p9")).rejects.toMatchObject({ status: 404, code: "OBJECT_NOT_FOUND", message: "对象不存在" });
-  await expect(reads.record("person", "p1")).rejects.toMatchObject({ status: 403, code: "CUSTOMER_DATA_PERMISSION" });
-  await expect(reads.record("person", "p5")).rejects.toMatchObject({ status: 502, code: "CUSTOMER_OBJECT_READ_FAILED" });
+  expect(() => presentCustomerObjectRecord("person", "p9", { attributes: personAttributes, answer: answers["person:p9"] })).toThrowError(expect.objectContaining({ status: 404, code: "OBJECT_NOT_FOUND", message: "对象不存在" }));
+  expect(() => presentCustomerObjectRecord("person", "p1", { attributes: personAttributes, answer: answers["person:p1"] })).toThrowError(expect.objectContaining({ status: 403, code: "CUSTOMER_DATA_PERMISSION" }));
+  expect(() => presentCustomerObjectRecord("person", "p5", { attributes: personAttributes, answer: answers["person:p5"] })).toThrowError(expect.objectContaining({ status: 502, code: "CUSTOMER_OBJECT_READ_FAILED" }));
 });
 
 const anchor = { className: "person", primaryKey: "p1" };
@@ -284,7 +208,7 @@ it.each([
   }
 });
 
-it("reads an ordinary customer class edit form from attribute metadata and current object values", async () => {
+it("reads an ordinary customer class edit form from attribute metadata and current object values", () => {
   const richAttributes = [
     { className: "student", name: "id", showName: "Student ID", type: "varchar", attrDesc: "Unique ID", enable: true, businessKey: false, primaryKey: true },
     { className: "student", name: "name", showName: "Full Name", type: "varchar", attrDesc: "Display name", enable: true, businessKey: true, primaryKey: false },
@@ -295,19 +219,12 @@ it("reads an ordinary customer class edit form from attribute metadata and curre
     { className: "student", name: "status", showName: "Status", type: "varchar", attrDesc: "", enable: true, businessKey: false, primaryKey: false, enum: ["pending", "approved"] },
     { className: "student", name: "legacy", showName: "Legacy", type: "varchar", attrDesc: "", enable: false, businessKey: false, primaryKey: false },
   ];
-  stubOwner(request => {
-    if (request.url.pathname === "/ontology/model/attributes") return Response.json(richAttributes);
-    if (request.url.pathname === "/data/queryInfoByNode") {
-      expect(request.body).toEqual({ class: "student", id: "student:s-1" });
-      return Response.json({
-        success: true,
-        data: { data: { name: "Li Ming", age: "16", score: 92.5, active: "true", bio: "Track A", status: "pending" } },
-      });
-    }
-    return undefined;
-  });
+  const recordFacts = { attributes: richAttributes, answer: {
+    success: true,
+    data: { data: { name: "Li Ming", age: "16", score: 92.5, active: "true", bio: "Track A", status: "pending" } },
+  } };
 
-  const form = await createCustomerOntologyReadAdapter(owner, viewer).form("student", "s-1");
+  const form = presentCustomerEditForm("student", "s-1", recordFacts, {});
   expect(panelFormDescriptionSchema.parse(form)).toEqual(form);
   // Disabled attribute 'legacy' is excluded; primary key is readOnly in edit mode.
   expect(form.fields.map(field => field.path)).toEqual(["/id", "/name", "/age", "/score", "/active", "/bio", "/status"]);
@@ -332,7 +249,7 @@ it("reads an ordinary customer class edit form from attribute metadata and curre
   expect(form.save.method).toBe("PUT");
 
   // Draft validation merges editable values, keeps read-only PK, and reports type/option violations.
-  const checked = await createCustomerOntologyReadAdapter(owner, viewer).form("student", "s-1", {
+  const checked = presentCustomerEditForm("student", "s-1", recordFacts, {
     values: { id: "hacked", name: "Li Hua", age: 16.5, status: "unknown" },
     changedField: null,
   });
@@ -344,10 +261,10 @@ it("reads an ordinary customer class edit form from attribute metadata and curre
   ]);
 });
 
-it("reads an ordinary customer class createForm with editable primary key and validates required/typed draft fields", async () => {
-  stubOwner(request => catalogRoute(request));
+it("reads an ordinary customer class createForm with editable primary key and validates required/typed draft fields", () => {
 
-  const form = await createCustomerOntologyReadAdapter(owner, viewer).createForm("person");
+
+  const form = presentCustomerCreateForm("person", { attributes: personAttributes }, {});
   expect(panelFormDescriptionSchema.parse(form)).toEqual(form);
   expect(form.fields.map(field => field.path)).toEqual(["/id", "/name", "/age"]);
   expect(form.fields[0]).toMatchObject({ path: "/id", required: true, readOnly: false });
@@ -355,39 +272,28 @@ it("reads an ordinary customer class createForm with editable primary key and va
   expect(form.errors).toEqual([]);
   expect(form.save.method).toBe("POST");
 
-  const missingPk = await createCustomerOntologyReadAdapter(owner, viewer).createForm("person", {
+  const missingPk = presentCustomerCreateForm("person", { attributes: personAttributes }, {
     values: { id: "", name: "Bob", age: 25 },
     changedField: null,
   });
   expect(missingPk.errors).toEqual([expect.objectContaining({ field: "/id", code: "required" })]);
 });
 
-it("propagates owner data permission refusals and missing objects on customer form reads", async () => {
-  stubOwner(request => {
-    const route = catalogRoute(request);
-    if (route) return route;
-    if (request.url.pathname === "/data/queryInfoByNode")
-      return Response.json({ success: false, code: "DATA_PERMISSION_DENIED", message: "No read permission" });
-    return undefined;
-  });
+it("propagates owner data permission refusals and missing objects on customer form reads", () => {
+  const recordFacts = { attributes: personAttributes, answer: { success: false, code: "DATA_PERMISSION_DENIED", message: "No read permission" } };
 
-  await expect(createCustomerOntologyReadAdapter(owner, viewer).form("person", "p1"))
-    .rejects.toMatchObject({ status: 403, code: "CUSTOMER_DATA_PERMISSION" });
+  expect(() => presentCustomerEditForm("person", "p1", recordFacts, {})).toThrowError(expect.objectContaining({ status: 403, code: "CUSTOMER_DATA_PERMISSION" }));
 });
 
 
-it("keeps Java-authorized scalar column labels on empty pages", async () => {
-  stubOwner(request => catalogRoute(request) ?? (
-    request.url.pathname === "/data/getWholeClassDataByPage"
-      ? Response.json({ success: true, data: [], total_count: 0, readable_fields: ["id", "name"] })
-      : undefined
-  ));
-  expect(await createCustomerOntologyReadAdapter(owner, viewer).query("person", {})).toEqual({
+it("keeps Java-authorized scalar column labels on empty pages", () => {
+  const pageFacts = { attributes: personAttributes, answer: { success: true, data: [], total_count: 0, readable_fields: ["id", "name"] } };
+  expect(presentCustomerClassPage("person", pageFacts)).toEqual({
     rows: [], total: 0, fieldLabels: { id: "ID", name: "Name" },
   });
 });
 
-it("propagates semantic tones declared on attribute options to query rows, single records, and form options", async () => {
+it("propagates semantic tones declared on attribute options to query rows, single records, and form options", () => {
   const tonedAttributes = [
     { className: "order", name: "id", showName: "Order ID", type: "varchar", attrDesc: "", enable: true, businessKey: false, primaryKey: true },
     { className: "order", name: "title", showName: "Title", type: "varchar", attrDesc: "", enable: true, businessKey: true, primaryKey: false },
@@ -407,36 +313,27 @@ it("propagates semantic tones declared on attribute options to query rows, singl
       ],
     },
   ];
-  stubOwner(request => {
-    if (request.url.pathname === "/ontology/model/attributes") return Response.json(tonedAttributes);
-    if (request.url.pathname === "/data/getWholeClassDataByPage") {
-      return Response.json({
-        success: true,
-        data: [
-          { id: "o-1", title: "Order 1", status: "APPROVED" },
-          { id: "o-2", title: "Order 2", status: "REJECTED" },
-          { id: "o-3", title: "Order 3", status: "DRAFT" },
-        ],
-        total_count: 3,
-        readable_fields: ["id", "title", "status"],
-      });
-    }
-    if (request.url.pathname === "/data/queryInfoByNode") {
-      return Response.json({ success: true, data: { data: { id: "o-1", title: "Order 1", status: "APPROVED" } } });
-    }
-    return undefined;
-  });
+  const pageFacts = { attributes: tonedAttributes, answer: {
+    success: true,
+    data: [
+      { id: "o-1", title: "Order 1", status: "APPROVED" },
+      { id: "o-2", title: "Order 2", status: "REJECTED" },
+      { id: "o-3", title: "Order 3", status: "DRAFT" },
+    ],
+    total_count: 3,
+    readable_fields: ["id", "title", "status"],
+  } };
+  const recordFacts = { attributes: tonedAttributes, answer: { success: true, data: { data: { id: "o-1", title: "Order 1", status: "APPROVED" } } } };
 
-  const adapter = createCustomerOntologyReadAdapter(owner, viewer);
-  const page = await adapter.query("order", {});
+  const page = presentCustomerClassPage("order", pageFacts);
   expect(page.rows[0]!.tones).toEqual({ status: "success" });
   expect(page.rows[1]!.tones).toEqual({ status: "danger" });
   expect(page.rows[2]!.tones).toBeUndefined();
 
-  const detail = await adapter.record("order", "o-1");
+  const detail = presentCustomerObjectRecord("order", "o-1", recordFacts);
   expect(detail.tones).toEqual({ status: "success" });
 
-  const form = await adapter.form("order", "o-1");
+  const form = presentCustomerEditForm("order", "o-1", recordFacts, {});
   expect(form.fields.find(f => f.path === "/status")?.control).toMatchObject({
     kind: "select",
     options: [
@@ -447,7 +344,7 @@ it("propagates semantic tones declared on attribute options to query rows, singl
   });
 });
 
-it("accepts and saves a value outside an attribute's declared options without rejecting the write", async () => {
+it("accepts and saves a value outside an attribute's declared options without rejecting the write", () => {
   const attributes = [
     { className: "order", name: "id", showName: "ID", type: "varchar", attrDesc: "", enable: true, businessKey: false, primaryKey: true },
     {
@@ -461,15 +358,9 @@ it("accepts and saves a value outside an attribute's declared options without re
       options: [{ value: 1, label: "One", tone: "info" }, { value: 2.5, label: "Two and a half" }],
     },
   ];
-  stubOwner(request => {
-    if (request.url.pathname === "/ontology/model/attributes") return Response.json(attributes);
-    if (request.url.pathname === "/data/queryInfoByNode")
-      return Response.json({ success: true, data: { data: { id: "o-1", status: "SHIPPED", amount: "7.5" } } });
-    return undefined;
-  });
-  const adapter = createCustomerOntologyReadAdapter(owner, viewer);
+  const recordFacts = { attributes, answer: { success: true, data: { data: { id: "o-1", status: "SHIPPED", amount: "7.5" } } } };
 
-  const form = await adapter.form("order", "o-1");
+  const form = presentCustomerEditForm("order", "o-1", recordFacts, {});
   expect(panelFormDescriptionSchema.parse(form)).toEqual(form);
   // Declared choices allow typing another value; the value keeps the attribute's own type.
   expect(form.fields.find(field => field.path === "/status")?.control)
@@ -479,21 +370,21 @@ it("accepts and saves a value outside an attribute's declared options without re
   // Values already outside the declared options are shown as they are.
   expect(form.values).toMatchObject({ status: "SHIPPED", amount: 7.5 });
 
-  const undeclared = await adapter.form("order", "o-1", {
+  const undeclared = presentCustomerEditForm("order", "o-1", recordFacts, {
     values: { status: "CANCELLED", amount: "12.5" },
     changedField: null,
   });
   expect(undeclared.values).toMatchObject({ status: "CANCELLED", amount: 12.5 });
   expect(undeclared.errors).toEqual([]);
 
-  const notANumber = await adapter.form("order", "o-1", {
+  const notANumber = presentCustomerEditForm("order", "o-1", recordFacts, {
     values: { status: "APPROVED", amount: "twelve" },
     changedField: null,
   });
   expect(notANumber.errors).toEqual([expect.objectContaining({ field: "/amount", code: "invalid_number" })]);
 });
 
-it("shows a declared option's display name and keeps the raw value in the record", async () => {
+it("shows a declared option's display name and keeps the raw value in the record", () => {
   const attributes = [
     { className: "order", name: "id", showName: "ID", type: "varchar", attrDesc: "", enable: true, businessKey: false, primaryKey: true },
     {
@@ -505,19 +396,14 @@ it("shows a declared option's display name and keeps the raw value in the record
       ],
     },
   ];
-  stubOwner(request => {
-    if (request.url.pathname === "/ontology/model/attributes") return Response.json(attributes);
-    if (request.url.pathname === "/data/getWholeClassDataByPage")
-      return Response.json({
-        success: true,
-        total_count: 2,
-        readable_fields: ["id", "status"],
-        data: [{ id: "o-1", status: "APPROVED" }, { id: "o-2", status: "SHIPPED" }],
-      });
-    return undefined;
-  });
+  const pageFacts = { attributes, answer: {
+    success: true,
+    total_count: 2,
+    readable_fields: ["id", "status"],
+    data: [{ id: "o-1", status: "APPROVED" }, { id: "o-2", status: "SHIPPED" }],
+  } };
 
-  const page = await createCustomerOntologyReadAdapter(owner, viewer).query("order", {});
+  const page = presentCustomerClassPage("order", pageFacts);
   expect(page.rows[0]).toMatchObject({
     fields: { id: "o-1", status: "APPROVED" },
     valueLabels: { status: "Approved" },
@@ -529,7 +415,7 @@ it("shows a declared option's display name and keeps the raw value in the record
   expect(page.rows[1]!.tones).toBeUndefined();
 });
 
-it("matches a declared option by the attribute's type, not by the value's text form", async () => {
+it("matches a declared option by the attribute's type, not by the value's text form", () => {
   const attributes = [
     { className: "order", name: "id", showName: "ID", type: "varchar", attrDesc: "", enable: true, businessKey: false, primaryKey: true },
     {
@@ -543,20 +429,15 @@ it("matches a declared option by the attribute's type, not by the value's text f
       options: [{ value: "007", label: "Agent", tone: "warning" }],
     },
   ];
-  stubOwner(request => {
-    if (request.url.pathname === "/ontology/model/attributes") return Response.json(attributes);
-    if (request.url.pathname === "/data/getWholeClassDataByPage")
-      return Response.json({
-        success: true,
-        total_count: 2,
-        readable_fields: ["id", "amount", "code"],
-        // The owner writes the same number differently, and a text value that looks like a number.
-        data: [{ id: "o-1", amount: "1.50", code: "007" }, { id: "o-2", amount: 2, code: 7 }],
-      });
-    return undefined;
-  });
+  const pageFacts = { attributes, answer: {
+    success: true,
+    total_count: 2,
+    readable_fields: ["id", "amount", "code"],
+    // The owner writes the same number differently, and a text value that looks like a number.
+    data: [{ id: "o-1", amount: "1.50", code: "007" }, { id: "o-2", amount: 2, code: 7 }],
+  } };
 
-  const page = await createCustomerOntologyReadAdapter(owner, viewer).query("order", {});
+  const page = presentCustomerClassPage("order", pageFacts);
   // 1.50 and 1.5 are the same number, so the option matches; the value itself is left as stored.
   expect(page.rows[0]).toMatchObject({
     fields: { amount: "1.50", code: "007" },

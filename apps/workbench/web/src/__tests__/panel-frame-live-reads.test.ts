@@ -5,6 +5,7 @@ import {
 } from "@ontomato/contracts/app-bridge";
 import { EXECUTION_CONTEXT_HEADER, previewExecutionContextHeader } from "@ontomato/contracts/execution-context";
 import { parsedLogRecordSchema, type ParsedLogSource } from "@ontomato/contracts/observe";
+import type { ServiceLogSourceRole } from "@ontomato/contracts/panel-projection";
 import {
   PANEL_LIVE_READS_PATH,
   productPanelLiveReadFrameSchema,
@@ -95,7 +96,7 @@ async function openFrame(kind: "live" | "preview") {
 }
 
 type Frame = Awaited<ReturnType<typeof openFrame>>;
-function observe(frame: Frame, member: "workbenchLogs" | "backendLogs", source: ParsedLogSource, consume = vi.fn()) {
+function observe(frame: Frame, member: "workbenchLogs" | "backendLogs", source: ServiceLogSourceRole, consume = vi.fn()) {
   const append = (items: readonly unknown[], position: string | number) => {
     consume(items.map(item => parsedLogRecordSchema.parse(item).message), position);
   };
@@ -152,7 +153,7 @@ it("waits for iframe consumption and resumes only the healthy frame after a memb
   const wire = network();
   const failingFrame = await openFrame("live");
   const healthyFrame = await openFrame("live");
-  const failing = observe(failingFrame, "workbenchLogs", "ontomato", vi.fn((_items, position) => {
+  const failing = observe(failingFrame, "workbenchLogs", "workbench", vi.fn((_items, position) => {
     if (position === 6) throw new Error("Frame cannot apply batch 6");
   }));
   const healthy = observe(healthyFrame, "backendLogs", "backend");
@@ -210,7 +211,7 @@ it("carries the registered source and separates live and preview iframe observat
   const previewFrame = await openFrame("preview");
   expect(liveFrame.host.executionContext(liveFrame.frame)).toEqual({ kind: "live" });
   expect(previewFrame.host.executionContext(previewFrame.frame)).toEqual({ kind: "preview" });
-  const live = observe(liveFrame, "workbenchLogs", "ontomato");
+  const live = observe(liveFrame, "workbenchLogs", "workbench");
   const preview = observe(previewFrame, "backendLogs", "backend");
 
   const active = await vi.waitFor(() => {
@@ -222,7 +223,7 @@ it("carries the registered source and separates live and preview iframe observat
   const previewStream = active.find(stream => stream.execution === previewExecutionContextHeader)!;
   expect(liveStream?.reads).toEqual([{
     source: { kind: "registered", ...use },
-    memberPath: [{ member: "workbenchLogs" }], dataName: "lines", inputs: {}, runtimeParams: { source: "ontomato" },
+    memberPath: [{ member: "workbenchLogs" }], dataName: "lines", inputs: {}, runtimeParams: { source: "workbench" },
   }]);
   expect(previewStream?.reads).toEqual([{
     source: { kind: "candidate", workspace: previewWorkspace },

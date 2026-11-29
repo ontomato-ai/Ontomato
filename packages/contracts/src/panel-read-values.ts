@@ -297,6 +297,7 @@ const simpleControls = [
     max: z.number().finite().optional(),
     step: z.number().finite().positive().optional(),
     precision: z.number().int().nonnegative().optional(),
+    placeholder: z.string().nullish(),
     /** Presentation only changes how the numeric value is drawn (`input` default or `stepper`). */
     presentation: z.enum(["input", "stepper"]).optional(),
   }).strict(),

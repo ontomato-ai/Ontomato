@@ -2,14 +2,17 @@ import { randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { parsedLogRecordSchema } from "@ontomato/contracts/observe";
 import { productPanelLiveReadFrameSchema } from "@ontomato/contracts/panel-host";
+import type { ServiceLogSourceRole } from "@ontomato/contracts/panel-projection";
 import { SERVICE_LOG } from "@ontomato/contracts/platform-object-types";
 import type { ServiceLogEvent } from "@ontomato/contracts/service-logging";
 import { formatLine } from "@ontomato/service-logging";
+import type { WorkbenchProduct } from "../../../product/types";
 import type { RegisteredContinuousReadSink, RegisteredDataReadContext } from "../../product-panels/registered-data-read";
 
 type WorkbenchEvent = ServiceLogEvent & { line: string };
 type LogContext = Pick<ServiceLogEvent, "kind" | "correlationId" | "domainId" | "runId" | "sessionId" | "durationMs" | "stack">;
-const { listeners } = vi.hoisted(() => ({
+const { listeners, product } = vi.hoisted(() => ({
+  product: { logSource: "ontomato" } as Pick<WorkbenchProduct, "logSource">,
   listeners: new Set<(record: WorkbenchEvent) => void>(),
 }));
 vi.mock("../../../logging/logger", async (original) => {
@@ -26,13 +29,12 @@ vi.mock("../../../logging/logger", async (original) => {
   };
 });
 vi.mock("../../../product/installed", () => ({
-  workbenchProduct: () => ({ logSource: "ontomato" }),
+  workbenchProduct: () => product,
 }));
 
-function publishWorkbenchLog(message: string, context?: LogContext) {
-  const id = randomUUID();
+function serviceLogEvent(service: string, message: string, context?: LogContext): WorkbenchEvent {
   const record: ServiceLogEvent = {
-    id,
+    id: randomUUID(),
     time: "2026-11-29T00:00:00.000Z",
     level: "INFO",
     module: "test",
@@ -42,23 +44,31 @@ function publishWorkbenchLog(message: string, context?: LogContext) {
     userId: null,
     runId: null,
     sessionId: null,
-    service: "workbench",
+    service,
     kind: "app",
     ...context,
     message,
   };
-  const event = { ...record, line: formatLine(record) };
+  return { ...record, line: formatLine(record) };
+}
+
+function publishWorkbenchLog(message: string, context?: LogContext) {
+  const event = serviceLogEvent("workbench", message, context);
   for (const listener of listeners) listener(event);
-  return id;
+  return event.id;
 }
 
 afterEach(async () => {
   const { shutdownLiveLogs } = await import("../../../platform/diagnosis/observe/live-logs");
   shutdownLiveLogs();
+  product.logSource = "ontomato";
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.resetModules();
 });
 
-async function openWorkbenchLogs(position?: string | number) {
+async function openLogs(source: ServiceLogSourceRole = "workbench", position?: string | number) {
   const { liveLogDataReadRegistrations } = await import("../live-log-reads");
   const { PanelReadBatchCache } = await import("../../product-panels/member-path");
   const { open } = liveLogDataReadRegistrations[0]!.continuous!;
@@ -67,14 +77,14 @@ async function openWorkbenchLogs(position?: string | number) {
   const context: RegisteredDataReadContext = {
     owner, credentials,
     selection: { kind: "platform", typeId: SERVICE_LOG, method: "lines" },
-    params: { source: "ontomato" },
+    params: { source },
     inputs: {},
     projection: {
-      id: "builtin-product-ops-live-logs-workbench",
-      name: "Workbench logs",
+      id: `builtin-product-ops-live-logs-${source}`,
+      name: "Service logs",
       description: "",
       componentId: "@ontomato/sdk:ServiceLogColumn",
-      config: { source: "ontomato" },
+      config: { source },
       inputs: {},
       outputs: {},
       data: {
@@ -92,8 +102,9 @@ async function openWorkbenchLogs(position?: string | number) {
     rowOperations: [],
   };
   const append = vi.fn<Parameters<RegisteredContinuousReadSink["append"]>, void>();
-  const stop = await open(context, position, { append, value: vi.fn(), end: vi.fn() });
-  return { append, stop };
+  const end = vi.fn<Parameters<RegisteredContinuousReadSink["end"]>, void>();
+  const stop = await open(context, position, { append, value: vi.fn(), end });
+  return { append, end, stop };
 }
 
 it("delivers a retention gap as a valid append without moving the reader position backwards", async () => {
@@ -107,13 +118,13 @@ it("delivers a retention gap as a valid append without moving the reader positio
     durationMs: 0,
     stack: "fixture stack",
   };
-  const initial = await openWorkbenchLogs();
+  const initial = await openLogs();
   publishWorkbenchLog("last line seen by reader", context);
   const position = Number(initial.append.mock.calls[0]![1]);
   for (let i = 0; i < 2001; i++) publishWorkbenchLog(`later line ${i}`, context);
   initial.stop();
 
-  const resumed = await openWorkbenchLogs(position);
+  const resumed = await openLogs("workbench", position);
   const replayCount = resumed.append.mock.calls.length;
   publishWorkbenchLog("new live line after the gap", context);
   const frames = resumed.append.mock.calls.map(([items, next, gap]) => ({
@@ -130,26 +141,86 @@ it("delivers a retention gap as a valid append without moving the reader positio
   expect(frames.at(-1)?.items).toMatchObject([{ message: "new live line after the gap" }]);
 });
 
-it("delivers an ordinary UUID log without optional context as a valid append frame", async () => {
-  const reader = await openWorkbenchLogs();
+it.each(["ontomato", "data-agent"] as const)("delivers a workbench UUID log with the configured %s source", async source => {
+  product.logSource = source;
+  const reader = await openLogs();
   const logId = publishWorkbenchLog("plain workbench line");
   expect(reader.append).toHaveBeenCalledTimes(1);
   const [items, position] = reader.append.mock.calls[0]!;
   const frame = productPanelLiveReadFrameSchema.parse({ kind: "append", index: 0, items, position });
   expect(frame).toMatchObject({
-    kind: "append", items: [{ source: "ontomato", message: "plain workbench line", logId }],
+    kind: "append", items: [{ source, message: "plain workbench line", logId }],
   });
   expect(items[0]).not.toHaveProperty("correlationId");
   expect(items[0]).not.toHaveProperty("durationMs");
 });
 
-function logMessages(reader: Awaited<ReturnType<typeof openWorkbenchLogs>>) {
+it("keeps backend logs separate from the workbench edition", async () => {
+  product.logSource = "data-agent";
+  vi.useFakeTimers();
+  const serviceLogs = await import("../../../platform/diagnosis/observe/service-logs");
+  const { service, id, ...event } = serviceLogEvent("ontology", "ontology log");
+  vi.spyOn(serviceLogs, "queryOntologyServiceLogs").mockResolvedValue({
+    service, records: [{ ...event, id }], window: { from: event.time, to: event.time }, nextCursor: null,
+    storage: { mode: "best-effort", retentionDays: 7 },
+  });
+  const workbench = await openLogs();
+  const backend = await openLogs("backend");
+  const workbenchId = publishWorkbenchLog("enterprise workbench log");
+  await vi.advanceTimersByTimeAsync(2_000);
+
+  expect(workbench.append.mock.calls.map(([items]) => items)).toMatchObject([[{ source: "data-agent", logId: workbenchId }]]);
+  expect(backend.append.mock.calls.map(([items]) => items)).toMatchObject([[{ source: "backend", logId: id }]]);
+});
+
+it.each([
+  {
+    case: "explicit reader refusal",
+    fetchResult: () => Response.json({ success: false, code: 403, message: "Log access was revoked" }, { status: 403 }),
+    expected: { status: "forbidden", reason: "Log access was revoked" },
+  },
+  {
+    case: "invalid log query",
+    fetchResult: () => Response.json({ error: { code: "INVALID_LOG_QUERY", message: "Invalid log query" } }, { status: 400 }),
+    expected: { status: "error", message: "Invalid log query", code: "INVALID_LOG_QUERY" },
+  },
+  {
+    case: "log store outage",
+    fetchResult: () => Response.json({
+      error: { code: "LOG_STORE_UNAVAILABLE", message: "Service log store is unavailable" },
+    }, { status: 503 }),
+    expected: { status: "error", message: "Service log store is unavailable", code: "LOG_STORE_UNAVAILABLE" },
+  },
+  {
+    case: "connection failure",
+    fetchResult: () => { throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") }); },
+    expected: { status: "error", message: "Backend service temporarily unavailable: /observe/logs" },
+  },
+])("ends the backend member with the original response for $case", async ({ fetchResult, expected }) => {
+  const { configureI18n } = await import("../../../i18n");
+  const { enLocaleMeta } = await import("../../../i18n/locales/en");
+  const { appTextEn } = await import("../../../i18n/app-text-en");
+  configureI18n({ defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false,
+    packs: { en: { ...enLocaleMeta, messages: appTextEn } } });
+  const fetch = vi.fn(async () => fetchResult());
+  vi.stubGlobal("fetch", fetch);
+  vi.useFakeTimers();
+
+  const backend = await openLogs("backend");
+  await vi.advanceTimersByTimeAsync(4_000);
+
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(backend.append).not.toHaveBeenCalled();
+  expect(backend.end.mock.calls).toEqual([[expected]]);
+});
+
+function logMessages(reader: Awaited<ReturnType<typeof openLogs>>) {
   return reader.append.mock.calls.flatMap(([lines]) => lines.map(line => parsedLogRecordSchema.parse(line).message));
 }
 
 it("resumes two UUID log observers independently from their own delivered positions", async () => {
-  const left = await openWorkbenchLogs();
-  const right = await openWorkbenchLogs();
+  const left = await openLogs();
+  const right = await openLogs();
   const sharedId = publishWorkbenchLog("one shared event");
   expect(left.append).toHaveBeenCalledTimes(1);
   expect(right.append).toHaveBeenCalledTimes(1);
@@ -165,12 +236,12 @@ it("resumes two UUID log observers independently from their own delivered positi
   left.stop();
 
   // An independent observer keeps collection active while both readers are disconnected.
-  const collector = await openWorkbenchLogs();
+  const collector = await openLogs();
   publishWorkbenchLog("retained while both disconnected");
   collector.stop();
 
-  const resumedLeft = await openWorkbenchLogs(leftPosition);
-  const resumedRight = await openWorkbenchLogs(rightPosition);
+  const resumedLeft = await openLogs("workbench", leftPosition);
+  const resumedRight = await openLogs("workbench", rightPosition);
   expect(logMessages(resumedLeft)).toEqual(["retained while both disconnected"]);
   expect(logMessages(resumedRight)).toEqual(["seen only by left", "retained while both disconnected"]);
   publishWorkbenchLog("next live event");

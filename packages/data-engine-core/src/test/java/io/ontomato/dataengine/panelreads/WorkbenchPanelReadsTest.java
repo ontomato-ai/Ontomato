@@ -145,7 +145,7 @@ class WorkbenchPanelReadsTest {
                 userOptions, userResolve,
                 WorkbenchPanelRead.liveData("customer:ObjectType", "query", customer),
                 WorkbenchPanelRead.callerScopedLiveData("customer:Relationship", "neighbors", relationship),
-                WorkbenchPanelRead.callerScopedMetadata("customer:ObjectType", "createForm", customerCreate),
+                WorkbenchPanelRead.callerScopedLiveData("customer:ObjectType", "createForm", customerCreate),
                 new WorkbenchMetricMetadata().workbenchMetricDescription(ontology),
                 WorkbenchPanelRead.Query.callerScoped("platform:MetricView", "parameterForm", WorkbenchPanelRead.QueryExecution.METADATA, metricForm),
                 WorkbenchPanelRead.Query.callerScoped("platform:MetricView", "result", WorkbenchPanelRead.QueryExecution.REQUEST_THREAD, metricResult),
@@ -260,19 +260,21 @@ class WorkbenchPanelReadsTest {
     }
 
     @Test
-    void scopedCustomerCreateFormKeepsMetadataAdmissionWithoutLoadingDataPermission() throws Exception {
+    void scopedCustomerCreateFormReceivesDataPermissionAfterAdmission() throws Exception {
         authenticated();
         registration();
         when(authorization.decide(same(subject), any())).thenReturn(new Decision(true, null, null));
         when(callers.serviceCaller(CALLER, "d")).thenReturn(caller("u", List.of("org"), Instant.now().plusSeconds(60)));
-        when(customerCreate.read(same(subject), any(), any())).thenReturn("model facts");
+        var permission = new UserDataPermission();
+        when(dataPermissions.getDataPermission("u", "d")).thenReturn(permission);
+        when(customerCreate.read(eq(subject.withLiveDataPermission(permission)), any(), any())).thenReturn("model facts");
         String item = read("registered", "panel", "frame", "registered")
                 .replace("example:type", "customer:ObjectType").replace("\"query\"", "\"createForm\"");
 
         http.perform(request(batch(item)).header(AgentExecutionScope.CALLER_HEADER, CALLER))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.results[0].payload").value("model facts"));
-        verify(customerCreate).read(same(subject), any(), argThat(target -> target.classNames().equals(List.of("org"))));
-        verifyNoInteractions(dataPermissions);
+        verify(customerCreate).read(eq(subject.withLiveDataPermission(permission)), any(), argThat(target -> target.classNames().equals(List.of("org"))));
+        verify(dataPermissions).getDataPermission("u", "d");
         verify(identity, never()).requireQueryAccess(anyString(), anyString());
     }
 
@@ -373,7 +375,7 @@ class WorkbenchPanelReadsTest {
             .thenReturn(Map.of(Verb.USE, new ObjectVisibilityRange(true, "u", Set.of("panel"), false)));
         when(relationship.read(eq(subject.withLiveDataPermission(permission)), any(), any())).thenAnswer(call ->
             call.<io.ontomato.dataengine.service.ExecutionTarget>getArgument(2).classNames());
-        when(customerCreate.read(same(subject), any(), any())).thenAnswer(call ->
+        when(customerCreate.read(eq(subject.withLiveDataPermission(permission)), any(), any())).thenAnswer(call ->
             call.<io.ontomato.dataengine.service.ExecutionTarget>getArgument(2).classNames());
         when(metricForm.read(any(), any(), any())).thenAnswer(call ->
             call.<QueryAccessService.Access>getArgument(0).classNames());
