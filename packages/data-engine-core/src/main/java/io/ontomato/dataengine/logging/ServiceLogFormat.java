@@ -17,7 +17,6 @@ public final class ServiceLogFormat {
   private static final JSONObject LIMITS = DEFINITION.getJSONObject("limits");
   private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
   private static final Pattern LINE_PREFIX = Pattern.compile("^(\\S+) (\\S+) ");
-  private static final Pattern LINE_TOKEN = Pattern.compile("\\G([A-Za-z]+)=(\"(?:\\\\.|[^\"\\\\])*\"|[^ ]+)(?: |$)");
   private ServiceLogFormat() {}
   private static JSONObject load() {
     try (InputStream in = ServiceLogFormat.class.getResourceAsStream("/service-logging-format.json")) {
@@ -106,15 +105,43 @@ public final class ServiceLogFormat {
     if (!prefix.lookingAt() || !fields("levels").contains(prefix.group(2))) return null;
     Map<String, Object> values = new LinkedHashMap<>();
     values.put("time", prefix.group(1)); values.put("level", prefix.group(2));
-    var tokens = LINE_TOKEN.matcher(line).region(prefix.end(), line.length());
-    int end = prefix.end();
+    int end = prefix.end(), index = end;
     try {
-      while (tokens.find()) {
-        String key = tokens.group(1), value = tokens.group(2);
+      while (index < line.length()) {
+        int keyStart = index;
+        while (index < line.length() && (line.charAt(index) >= 'A' && line.charAt(index) <= 'Z'
+            || line.charAt(index) >= 'a' && line.charAt(index) <= 'z')) index++;
+        if (index == keyStart || index >= line.length() || line.charAt(index) != '=') break;
+        String key = line.substring(keyStart, index++);
+        int valueStart = index;
+        if (index < line.length() && line.charAt(index) == '"') {
+          index++;
+          boolean closed = false;
+          while (index < line.length()) {
+            char current = line.charAt(index);
+            if (current == '\\') {
+              if (index + 1 >= line.length()) break;
+              index += 2;
+            } else if (current == '"') {
+              index++;
+              closed = true;
+              break;
+            } else index++;
+          }
+          if (!closed) break;
+        } else {
+          while (index < line.length() && line.charAt(index) != ' ') index++;
+          if (index == valueStart) break;
+        }
+        String value = line.substring(valueStart, index);
+        if (index < line.length()) {
+          if (line.charAt(index) != ' ') break;
+          index++;
+        }
         values.put(key, value.equals(DEFINITION.getString("missingValue")) ? null
           : value.startsWith("\"") ? JSON.parse(value)
           : fields("integerFields").contains(key) ? Long.parseLong(value) : value);
-        end = tokens.end();
+        end = index;
       }
     } catch (RuntimeException invalid) { return null; }
     if (end != line.length() || !fields("services").contains(String.valueOf(values.get("service")))
