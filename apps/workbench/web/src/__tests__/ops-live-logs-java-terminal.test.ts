@@ -36,7 +36,7 @@ vi.mock("../../../../../packages/workbench-server/src/infrastructure/postgres", 
 const nativeFetch = globalThis.fetch;
 
 // Happy DOM and Node expose different AbortSignal brands at the real HTTP boundary.
-function fetchFromLoopback(url: string, init?: RequestInit) {
+function fetchFromLoopback(url: string, init?: globalThis.RequestInit) {
   const controller = transferableAbortController();
   const signal = init?.signal;
   if (signal?.aborted) controller.abort(signal.reason);
