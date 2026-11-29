@@ -1,7 +1,6 @@
 import { actionDataReadRegistrations } from "../action/panel-reads";
 import { dataAdapterDataReadRegistrations } from "../admin/data-adapters-panel";
 import { feedbackDataReadRegistrations } from "../admin/feedback-panel-reads";
-import { generalSettingsDataReadRegistrations } from "../admin/general-settings-panel";
 import { modelSettingsDataReadRegistrations } from "../admin/model-settings-panel";
 import { applicationBuilderPanelDataReadRegistrations } from "../app-builder/application-panel-reads";
 import { applicationBuilderSourceDataReadRegistrations } from "../app-builder/registered-source-reads";
@@ -55,7 +54,6 @@ export const registeredDataReads: readonly RegisteredDataReadRegistration[] = [
   ...triggerDataReadRegistrations,
   ...actionDataReadRegistrations,
   ...dataAdapterDataReadRegistrations,
-  ...generalSettingsDataReadRegistrations,
   ...metricFunctionDataReadRegistrations,
   ...ontologyModelDataReadRegistrations,
   ...objectDetailDataReadRegistrations,

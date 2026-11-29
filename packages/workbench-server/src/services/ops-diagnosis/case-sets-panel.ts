@@ -33,7 +33,6 @@ import {
 } from "../../platform/diagnosis/autotest/cases/repository";
 import { loadEvaluationProtocol } from "../../platform/diagnosis/autotest/evaluation/conclusion-parser";
 import { HttpError } from "../../utils/errors";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import { cachedZodToRuntimeJsonSchema } from "../../utils/zod-json-schema";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import type {
@@ -768,8 +767,6 @@ export const autotestCaseSetDataReadRegistrations: RegisteredDataReadRegistratio
   localReadRegistration(AUTOTEST_CASE_SET, "record",
     managedRegisteredOpsRead(createRegisteredAutotestCaseSetReadAdapter, (reads, key) => reads.record(key))),
   localReadRegistration(AUTOTEST_CASE_SET, "form",
-    managedRegisteredOpsRead(createRegisteredAutotestCaseSetReadAdapter, (reads, key, params) => {
-      requireFormFieldNames(params.values, "values");
-      return reads.form(key, params as NonNullable<Parameters<typeof reads.form>[1]>);
-    })),
+    managedRegisteredOpsRead(createRegisteredAutotestCaseSetReadAdapter, (reads, key, params) =>
+      reads.form(key, params as NonNullable<Parameters<typeof reads.form>[1]>))),
 ];

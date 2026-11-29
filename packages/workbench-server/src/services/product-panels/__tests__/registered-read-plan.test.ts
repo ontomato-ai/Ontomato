@@ -13,10 +13,11 @@ import {
   ONTOLOGY_RELATION_KIND, ONTOLOGY_TYPE, OPS_KNOWLEDGE, ORG_MEMBERSHIP, ORG_POSITION, ORG_UNIT,
   PERMISSION_POLICY, PRODUCT_PANEL, PRODUCT_PROJECTION, PUBLISHED_MCP_SERVICE, RECENT_VISIT, REGENERATE_USER_API_KEY,
   RELATIONSHIP, REMOVE_ORG_MEMBERSHIP, REMOVE_ROLE_MEMBERS, REMOVE_ROLE_POLICIES, REMOVE_USER, RESET_USER_PASSWORD, REVOKE_USER_API_KEY, ROLE, SDK_COMPONENT, SET_ACTION_STATUS,
-  SET_PRIMARY_KEY, SKILL, TRIGGER, TURN_EVIDENCE, UNKEEP_AUTOTEST_RUN, UNKEEP_TURN_EVIDENCE, USER, WORKFLOW,
+  SET_PRIMARY_KEY, SKILL, TRIGGER, TURN_EVIDENCE, UNKEEP_AUTOTEST_RUN, UNKEEP_TURN_EVIDENCE, USER, WORKFLOW, platformObjectTypes,
 } from "@ontomato/contracts/platform-object-types";
 import { dashboardCardPrimaryKey } from "@ontomato/contracts/dashboard";
-import { panelAddress, productPanelReadRequestSchema } from "@ontomato/contracts/panel-host";
+import { panelAddress, productPanelReadRequestSchema, type ProductPanelReadRequest } from "@ontomato/contracts/panel-host";
+import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import { RETRIEVAL_AGENT_ID } from "@ontomato/contracts/product-governance";
 import { workbenchManagement } from "@ontomato/contracts/workbench-management";
 import type { RuntimeSkillRef } from "@ontomato/contracts/agent-runtime-skills";
@@ -93,6 +94,7 @@ vi.mock("../../../platform/diagnosis/autotest/runner/run-controller", async orig
 const localizedWorkflowNotFound = "Workflow not found in the selected locale";
 
 let prepareRegisteredDataReads: typeof import("../registered-read-plan").prepareRegisteredDataReads;
+let readPanelOwnerData: typeof import("../registered-read-plan").readPanelOwnerData;
 let runPreparedDataReads: typeof import("../registered-read-plan").runPreparedDataReads;
 beforeAll(async () => {
   installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
@@ -103,7 +105,7 @@ beforeAll(async () => {
       fr: { ...enLocaleMeta, messages: { "panels.workflow.notFound": localizedWorkflowNotFound } },
     },
   });
-  ({ prepareRegisteredDataReads, runPreparedDataReads } = await import("../registered-read-plan"));
+  ({ prepareRegisteredDataReads, readPanelOwnerData, runPreparedDataReads } = await import("../registered-read-plan"));
 });
 
 afterEach(() => {
@@ -269,13 +271,17 @@ it("plans both policy picker candidate reads with their field, draft and keyword
   const catalog = { panels: [{ id: "p-new", label: "North panel" }], projections: [], components: [], agents: [] };
   const objectValues = { panelGrants: { "p-granted": "use" } };
   const dataValues = { dataPermissions: { Order: { fieldPermissions: { id: 1 }, rowPermission: "" } } };
+  const candidate = { kind: "candidate", workspace: { id: "9b168d0d-295b-4d7f-909d-8d4d195d45af", ref: "working" } } as const;
+  const panelId = "policy-picker-preview";
   const fixtures = [
     { name: "objectGrantCandidates", id: "p-object", field: "panelGrants", values: objectValues, keyword: "north" },
     { name: "dataClassCandidates", id: "p-data", values: dataValues, keyword: "customer" },
     { name: "dataClassCandidates", id: "p-denied", values: dataValues, keyword: "customer" },
+    { name: "dataClassCandidates", id: "p-preview", values: { ...dataValues, "/owner-draft": true }, keyword: "preview", source: candidate },
   ];
-  const requests = fixtures.map(({ id, field, values, keyword }): RegisteredDataRead => ({
-    ...request, dataName: "options", inputs: { selected: { className: PERMISSION_POLICY, primaryKey: id }, values, ...(field && { field }) },
+  const requests = fixtures.map(({ id, field, values, keyword, source: readSource = source }): ProductPanelReadRequest => ({
+    ...request, source: readSource, dataName: "options",
+    inputs: { selected: { className: PERMISSION_POLICY, primaryKey: id }, values, ...(field && { field }) },
     runtimeParams: { keyword },
   }));
   const payloads = [
@@ -287,7 +293,8 @@ it("plans both policy picker candidate reads with their field, draft and keyword
   for (const { name, field } of fixtures) {
     mocks.resolve.mockImplementationOnce(async (_owner, _credentials, read, _cache, collectUse) => {
       collectUse("projection", { id: name, domainId: viewer.domainId, ownerId: "author" });
-      return { inputs: read.inputs, member: {}, projection: {
+      return { inputs: read.inputs, member: {}, panel: { id: panelId }, projection: {
+        id: name,
         componentId: "@ontomato/sdk:PickerDialog",
         inputs: {
           selected: { kind: "object", objectType: PERMISSION_POLICY },
@@ -303,6 +310,9 @@ it("plans both policy picker candidate reads with their field, draft and keyword
     mocks.prepare.mockImplementationOnce(prepareProjectionDataRead);
   }
   mocks.read.mockImplementationOnce(async (_actor, reads: JavaPanelRead[]) => {
+    expect(reads[3]).toMatchObject({
+      source: { kind: "direct" }, previewScope: JSON.stringify([candidate, panelId, "dataClassCandidates"]),
+    });
     expect(reads.map(({ call }) => call)).toEqual(fixtures.map(({ name, id, field, values, keyword }) => ({
       type: PERMISSION_POLICY, name,
       parameters: { primaryKey: id, values, keyword, ...(field && { field, workbenchCatalog: catalog }) },
@@ -310,6 +320,7 @@ it("plans both policy picker candidate reads with their field, draft and keyword
     return { viewer, results: [
       ...payloads.map(payload => ({ status: "ready", payload })),
       { status: "forbidden", error: "Policy read denied" },
+      { status: "ready", payload: payloads[1] },
     ] };
   });
   const fetch = vi.fn();
@@ -319,6 +330,7 @@ it("plans both policy picker candidate reads with their field, draft and keyword
   expect(await runPreparedDataReads(credentials, plan)).toEqual([
     ...payloads.map(value => ({ status: "ready", value })),
     { status: "forbidden", reason: "Policy read denied" },
+    { status: "ready", value: payloads[1] },
   ]);
   expect(mocks.policyCatalog).toHaveBeenCalledTimes(1);
   expect(mocks.policyCatalog).toHaveBeenCalledWith(viewer.domainId, credentials.locale);
@@ -470,31 +482,67 @@ it("does not reveal a planning error from a definition denied by its owner", asy
   expect(mocks.read.mock.lastCall?.[1][0]).not.toHaveProperty("call");
 });
 
-it.each(["form", "createForm"] as const)("keeps the role %s draft key contract in the registered batch", async method => {
+it.each([
+  [ROLE, "form"], [ROLE, "createForm"], [PERMISSION_POLICY, "createForm"], [ACTION, "createForm"],
+] as const)("keeps the %s %s draft key contract in the registered batch", async (type, method) => {
+  const { prepareProjectionDataRead } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
   const target = method === "form" ? { primaryKey: "role-1" } : {};
-  const values = { roleName: "Analyst", userIds: ["u2"] };
+  const values = { roleName: "Analyst", userIds: ["u2"], settings: { scope: "domain" } };
+  const invalid = { "/roleName": "Analyst" };
+  const reads = [values, invalid, invalid].map((draft): RegisteredDataRead => ({
+    ...request, dataName: "form",
+    inputs: { draft, ...(method === "form" && { selected: { className: type, primaryKey: target.primaryKey! } }) },
+  }));
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
-  for (const supplied of [values, { "/roleName": "Analyst" }]) {
-    mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
-    mocks.prepare.mockResolvedValueOnce({
-      declaration: { result: "panelFormDescription" },
-      selection: { typeId: ROLE, method, ...target },
-      params: { values: supplied },
-    });
+  for (const _read of reads) {
+    mocks.resolve.mockImplementationOnce(async (_owner, _credentials, read) => ({
+      inputs: read.inputs, member: {}, projection: {
+        componentId: "@ontomato/sdk:ObjectForm",
+        inputs: { draft: { kind: "json" }, ...(method === "form" && { selected: { kind: "object", objectType: type } }) },
+        data: { form: {
+          source: method === "form" ? { object: { input: "selected" } } : { type: { kind: "PlatformObjectType", id: type } },
+          read: method, params: { values: { input: "draft" } },
+        } },
+      },
+    }));
+    mocks.prepare.mockImplementationOnce(prepareProjectionDataRead);
   }
   const form = { submitOn: "manual", fields: [], values, errors: [],
     save: { method: "POST", path: "/panel/governance/roles/save", bodySchema: {} } };
-  mocks.read.mockResolvedValueOnce({ viewer, results: [{ status: "ready", payload: form }, { status: "ready" }] });
+  mocks.read.mockResolvedValueOnce({ viewer, results: [
+    { status: "ready", payload: form }, { status: "ready" }, { status: "forbidden", error: "Owner denied definition" },
+  ] });
 
-  const prepared = await prepareRegisteredDataReads(credentials, [request, request]);
+  const prepared = await prepareRegisteredDataReads(credentials, reads);
   expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
     { status: "ready", value: form },
-    { status: "error", code: "INVALID_REQUEST" },
+    { status: "error", code: "INVALID_REQUEST",
+      message: 'Invalid values key "/roleName". Use field names and nested JSON without a leading slash in value keys.' },
+    { status: "forbidden", reason: "Owner denied definition" },
   ]);
   expect(mocks.read).toHaveBeenCalledTimes(1);
   const batch = mocks.read.mock.lastCall![1];
-  expect(batch[0].call).toEqual({ type: ROLE, name: method, parameters: { values, ...target } });
+  expect(batch[0].call).toEqual({ type, name: method, parameters: { values, ...target } });
   expect(batch[1]).not.toHaveProperty("call");
+  expect(batch[2]).not.toHaveProperty("call");
+});
+
+it("checks direct owner form value keys before reaching Java", async () => {
+  const selection = { kind: "platform", typeId: ACTION, method: "createForm" } as const;
+  const projection = { id: "draft-action" } as ProductProjection;
+  const values = { name: "Approve", metadata: { label: "Visible" } };
+  const form = { submitOn: "manual", fields: [], values, errors: [], save: { method: "POST", path: "/actions", bodySchema: {} } };
+  mocks.read.mockResolvedValueOnce({ viewer, results: [{ status: "ready", payload: form }] });
+  await expect(readPanelOwnerData(viewer, credentials, selection, { values: { "/name": "Approve" } }, projection)).rejects.toMatchObject({
+    status: 400, code: "INVALID_REQUEST",
+    message: 'Invalid values key "/name". Use field names and nested JSON without a leading slash in value keys.',
+  });
+  expect(mocks.read).not.toHaveBeenCalled();
+
+  await expect(readPanelOwnerData(viewer, credentials, selection, { values }, projection)).resolves.toEqual(form);
+  expect(mocks.read).toHaveBeenCalledWith(viewer, [{
+    source: { kind: "direct" }, call: { type: ACTION, name: "createForm", parameters: { values } },
+  }], credentials);
 });
 
 it("reads declared ontology definitions locally and asks Java only for the selected type's count", async () => {
@@ -544,7 +592,8 @@ it("sends the Workbench policy catalog only to edit forms and shares it within t
   for (const [method, primaryKey, params] of reads) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
     mocks.prepare.mockResolvedValueOnce({
-      declaration: { result: "panelFormDescription" }, selection: { typeId: PERMISSION_POLICY, method, primaryKey }, params,
+      declaration: platformObjectTypes[PERMISSION_POLICY].reads![method],
+      selection: { kind: "platform", typeId: PERMISSION_POLICY, method, primaryKey }, params,
     });
   }
   const form = { submitOn: "manual", fields: [], values, errors: [],
@@ -558,7 +607,7 @@ it("sends the Workbench policy catalog only to edit forms and shares it within t
   const results = await runPreparedDataReads(credentials, prepared);
   expect(results[0]).toEqual({ status: "ready", value: form });
   expect(results[1]).toEqual({ status: "forbidden", reason: "No policy access" });
-  expect(results.at(-1)).toMatchObject({ status: "error", code: "INVALID_REQUEST" });
+  expect(results.at(-1)).toMatchObject({ status: "error", code: "INVALID_REQUEST", message: expect.stringContaining('values key "/postName"') });
   expect(mocks.policyCatalog.mock.calls).toEqual([[viewer.domainId, credentials.locale]]);
   expect(mocks.read).toHaveBeenCalledTimes(1);
   expect(mocks.read.mock.lastCall![1].map((item: JavaPanelRead) => item.call)).toEqual([
@@ -2529,7 +2578,10 @@ it("presents registered audit and settings facts without extra owner requests", 
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const { params, result, response: _response, ...selection } of cases) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
-    mocks.prepare.mockResolvedValueOnce({ declaration: { result }, params, selection });
+    const declaration = selection.typeId === GENERAL_SETTINGS && selection.method === "form"
+      ? platformObjectTypes[GENERAL_SETTINGS].reads!.form
+      : { result };
+    mocks.prepare.mockResolvedValueOnce({ declaration, params, selection });
   }
   mocks.read.mockResolvedValueOnce({ viewer, results: cases.map(({ response }) => response) });
 
@@ -4248,9 +4300,10 @@ it("presents masked adapter facts without coupling the connection form to the on
   const facts = { config, catalogue };
   const outline = { classDefs: [{ name: "Person" }], relationshipDefs: {} };
   const selection = { kind: "platform", typeId: DATA_ADAPTER_CONFIG, primaryKey: "domain" };
-  const form = { selection: { ...selection, method: "form" }, declaration: { result: "panelFormDescription" }, params: {} };
-  const routing = { ...form, selection: { ...selection, method: "routingForm" }, params: {} };
-  const record = { ...form, selection: { ...selection, method: "record" }, declaration: { result: "panelRecord" } };
+  const declarations = platformObjectTypes[DATA_ADAPTER_CONFIG].reads!;
+  const form = { selection: { ...selection, method: "form" }, declaration: declarations.form, params: {} };
+  const routing = { ...form, selection: { ...selection, method: "routingForm" }, declaration: declarations.routingForm };
+  const record = { ...form, selection: { ...selection, method: "record" }, declaration: declarations.record };
   const invalid = { ...routing, params: { values: { "/classRoutes": [] } } };
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
@@ -4278,7 +4331,7 @@ it("presents masked adapter facts without coupling the connection form to the on
     { status: "forbidden", reason: "Ontology model read denied" },
     { status: "ready", value: { values: { classRoutes: [{ className: "Person", sourceId: "crm" }] },
       save: { path: "/api/data-query/businessConfig/useMultiDataSource" } } },
-    { status: "error", code: "INVALID_REQUEST" },
+    { status: "error", code: "INVALID_REQUEST", message: expect.stringContaining('values key "/classRoutes"') },
   ]);
   expect(mocks.read.mock.lastCall?.[1].map((item: { call?: unknown }) => item.call)).toEqual([
     { type: DATA_ADAPTER_CONFIG, name: "record", parameters: { primaryKey: "domain" } },

@@ -29,7 +29,6 @@ import { cachedZodToJsonSchema } from "../../utils/zod-json-schema";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { BackendResponseError, backendGet, backendPost, buildBackendHeaders } from "../../utils/backend-client";
 import { HttpError } from "../../utils/errors";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import type { PanelWriteServerOperation } from "../product-panels/server-operations";
 import {
@@ -508,15 +507,10 @@ function presentOntologyModelRegisteredRead(typeId: string, method: string, payl
     : value;
 }
 
-const validateOntologyModelForm = ({ params }: { params: Record<string, unknown> }) => {
-  requireFormFieldNames(params.values, "values");
-};
-
 function ontologyModelRegistration(typeId: string, method: string): RegisteredDataReadRegistration {
   return {
     typeId, method,
     plan(context) {
-      if (method === "form" || method === "createForm" || method === "inlineForm") validateOntologyModelForm(context);
       const call = typeId === OBJECT_TYPE && (method === "options" || method === "resolve")
         ? { type: OBJECT_TYPE, name: "options", parameters: {} }
         : defaultRegisteredJavaCall(context);

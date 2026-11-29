@@ -21,7 +21,6 @@ import { tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { cachedZodToRuntimeJsonSchema as jsonSchema } from "../../utils/zod-json-schema";
 import type { AssistantOwner } from "../assistant/store";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import { APPLICATION_NAVIGATION_READ } from "../product-panels/application-catalogue";
 import type { PreparedOwnerReadFacts } from "../product-panels/java-panel-reads";
 import type { PanelReadSelection } from "../product-panels/registered-data-read";
@@ -521,9 +520,7 @@ export class ApplicationBuilderReadAdapter {
 }
 
 function builderFormValues(params: Record<string, unknown>) {
-  const values = paramsSchema.panelFormValues.optional().parse(params.values);
-  requireFormFieldNames(values, "values");
-  return values;
+  return paramsSchema.panelFormValues.optional().parse(params.values);
 }
 
 export async function prepareBuilderPanelRead(
