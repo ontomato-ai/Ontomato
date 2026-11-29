@@ -64,6 +64,39 @@ class ModelSettingsControllerTest {
         new OntologyAgentStore.Owner("user", "verified-domain"), null, null, null, "en", null, null));
   }
 
+  @Test void modelUsageFormKeepsAnUnavailableReasoningLevelWhenTheDraftDefaultChanges() throws Exception {
+    permit(Verb.VIEW, true);
+    permit(Verb.EDIT, true);
+    when(runtime.json("verified-domain", "model-settings", "/v1/models/settings", "GET", null, null))
+        .thenReturn(JSONObject.parseObject("""
+            {"models":{"chat":{"connection":"one","model":"chat","type":"chat"},
+              "next":{"connection":"two","model":"next","type":"chat"}},"defaultModel":"chat",
+              "descriptions":{"chat":{"levels":["high"]},"next":{"levels":["low"]}}}
+            """));
+    when(agents.list("verified-domain", true)).thenReturn(JSONObject.parseObject("""
+        {"agents":[{"id":"retriever","kind":"retrieval","modelSelection":{"modelId":"chat"}}]}
+        """));
+    when(runtime.checkChatModelSelections("verified-domain", List.of(new AgentRuntimeClient.ChatModelSelection("next", null))))
+        .thenReturn(List.of(new AgentRuntimeClient.ChatModelSelectionCheck(true, true)));
+    var panel = new ModelUsagePanelReads((language, key) -> key);
+    var draft = Map.of("defaultModel", "next", "defaultReasoningLevel", "high",
+        "taskModels", Map.of("retrieval", "@default"), "taskReasoningLevels", Map.of("retrieval", "high"));
+    var form = (JSONObject) controller.modelUsagePanelForm(panel).handler().read(subject,
+        Map.of("primaryKey", "domain", "values", draft));
+    var fields = form.getJSONArray("fields").toJavaList(JSONObject.class);
+    for (var path : List.of("/defaultReasoningLevel", "/taskReasoningLevels/retrieval")) {
+      var field = fields.stream().filter(candidate -> path.equals(candidate.getString("path"))).findFirst().orElseThrow();
+      assertNotNull(field.getString("warning"));
+      var choices = field.getJSONObject("control").getJSONArray("options").toJavaList(JSONObject.class);
+      assertEquals(List.of("default", "low"), choices.stream().map(choice -> choice.getString("value")).toList());
+    }
+    assertEquals("high", form.getJSONObject("values").getJSONObject("taskReasoningLevels").getString("retrieval"));
+    var invalid = assertThrows(io.ontomato.dataengine.service.OwnerRefusal.class,
+        () -> controller.modelUsagePanelForm(panel).handler().read(subject,
+            Map.of("primaryKey", "domain", "values", Map.of("taskModels", Map.of("retrieval", false)))));
+    assertEquals("PANEL_READ_OWNER_RESPONSE_INVALID", invalid.code());
+  }
+
   @Test void agentDefinitionFormsUseTheCurrentCreateViewEditAndExecutionIdentityFacts() {
     var roles = new RoleResolution(Set.of(), Set.of(), List.of(), Set.of(), Map.of(), true);
     var admin = new SubjectContext(viewer, roles, Map.of(), Set.of(), Set.of());
@@ -423,8 +456,12 @@ class ModelSettingsControllerTest {
 
   private MockMvc selectionMvc(String storedSelection) throws Exception {
     identity();
-    when(runtime.json(eq("verified-domain"), anyString(), eq("/v1/models/options"), eq("GET"), isNull(), isNull()))
-        .thenReturn(JSONObject.parseObject("{\"defaultModel\":\"alt1\",\"models\":[{\"name\":\"alt1\",\"type\":\"chat\",\"levels\":[\"default\",\"low\"]}]}"));
+    when(runtime.checkChatModelSelection("verified-domain", "alt1", "low"))
+        .thenReturn(new AgentRuntimeClient.ChatModelSelectionCheck(true, true));
+    when(runtime.checkChatModelSelection("verified-domain", null, "high"))
+        .thenReturn(new AgentRuntimeClient.ChatModelSelectionCheck(true, false));
+    when(runtime.checkChatModelSelection("verified-domain", "missing", null))
+        .thenReturn(new AgentRuntimeClient.ChatModelSelectionCheck(false, true));
     when(jdbc.queryForList(anyString(), eq("verified-domain"), eq(OntologyAgentStore.RETRIEVER)))
         .thenReturn(java.util.List.of(java.util.Map.of("model_selection", storedSelection)));
     permit(Verb.EDIT, true);
