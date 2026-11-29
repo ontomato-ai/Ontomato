@@ -1,3 +1,5 @@
+import { agentSessionHistoryShape, agentSessionReplyItemShape } from "../agent-session-read-values";
+import { agentSessionTaskSnapshotShape } from "../agent-session-task-snapshot";
 import { agentObjectAccessSchema } from "../object-policy-access";
 import { sdkGenericPanelReadResultShapes as sdkResults } from "../panel-operations";
 import {
@@ -79,6 +81,13 @@ export const agentSessionTypes: Readonly<Record<string, OwnerObjectDeclaration>>
         rowType: AGENT_SESSION,
         outputs: agentSessionOutputs,
       },
+      taskSnapshot: {
+        source: "object",
+        parameterMode: "fixed",
+        params: {},
+        delivery: "value",
+        result: agentSessionTaskSnapshotShape,
+      },
       list: {
         source: "type",
         parameterMode: "fixed",
@@ -92,6 +101,22 @@ export const agentSessionTypes: Readonly<Record<string, OwnerObjectDeclaration>>
         params: {},
         result: sdkResults.panelRecord,
         outputs: agentSessionOutputs,
+      },
+      history: {
+        source: "object",
+        parameterMode: "fixed",
+        params: { before: "cursor" },
+        result: agentSessionHistoryShape,
+        meaning: "One authorized page of public session messages; omit before for the tail page, which also carries the latest run snapshot and reply position.",
+      },
+      reply: {
+        source: "object",
+        parameterMode: "fixed",
+        params: { position: "cursor" },
+        requiredParams: ["position"],
+        delivery: "append",
+        result: agentSessionReplyItemShape,
+        meaning: "Public generation and lifecycle items of the run named by the snapshot position supplied as position, then resumed from each consumer's last position without renumbering.",
       },
     },
     operations: [RENAME_AGENT_SESSION, DELETE_AGENT_SESSION],

@@ -1,8 +1,11 @@
 import { z } from "zod";
 import { runtimeMessageRecordSchema } from "./agent-runtime";
 import { agentRefSchema, agentSessionRefSchema, agentExecutionRefSchema, agentNotificationSchema, agentPendingQuestionSchema } from "./agent-channel";
-import { agentTaskStatusSchema,agentTaskErrorSchema,qualityChecksSchema,qualityResultSchema } from "./agent-task-results";
-export { agentTaskStatusSchema,agentTaskErrorSchema,qualityResultSchema } from "./agent-task-results";
+import {
+  agentTaskCardFieldsSchema, agentTaskErrorSchema, agentTaskStatusSchema, qualityResultSchema,
+  qualityTaskFieldsSchema, sessionPreparationFailureSchema, sessionQueuedRunSchema,
+} from "./agent-task-results";
+export { agentTaskStatusSchema, agentTaskErrorSchema, agentTaskRootSchema, qualityResultSchema } from "./agent-task-results";
 import { runtimeIdSchema, runtimeTimestampSchema } from "./agent-runtime-values";
 
 /**
@@ -10,38 +13,21 @@ import { runtimeIdSchema, runtimeTimestampSchema } from "./agent-runtime-values"
  * cited the checked outputs. Each projection is read from its existing owner; nothing here is stored as a task.
  */
 const id = runtimeIdSchema;
-/** The reply a task belongs to: the host's conversation and the run that is its reply. */
-export const agentTaskRootSchema = z.object({ sessionId: id, runId: id }).strict();
 /** A task's own agent run, readable while and after it runs; none before the run was admitted, or for a job. */
 export const agentTaskProcessSchema = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("inline"), runtimeSessionId: id, runtimeRunId: id }).strict(),
   z.object({ mode: z.literal("page"), href: z.string().min(1) }).strict(),
   z.object({ mode: z.literal("none") }).strict(),
 ]);
-const taskFields = {
-  id,
-  root: agentTaskRootSchema,
-  status: agentTaskStatusSchema,
-  error: agentTaskErrorSchema.nullable(),
-  /** Absent for jobs admitted before their start times were kept. */
-  createdAt: runtimeTimestampSchema.nullable(),
-};
-export const qualityTaskSchema = z.object({
-  ...taskFields,
-  kind: z.literal("quality"),
-  /** The retriever task that delivered the checked outputs; null for a metric the assistant ran itself. */
-  parentTaskId: id.nullable(),
+export const qualityTaskSchema = qualityTaskFieldsSchema.extend({
   process: z.object({ mode: z.literal("none") }).strict(),
-  /** The formal outputs the reply cited from one retrieval; uncited outputs of that retrieval are not checked. */
-  checks: qualityChecksSchema,
-}).strict();
-export const channelAgentTaskSchema = z.object({
-  ...taskFields, kind: z.literal("agent"), title: z.string(),
-  requestedBy: agentExecutionRefSchema, parentTaskId: id.nullable(),
-  agentRef: agentRefSchema, agentName: z.string().min(1), sessionRef: agentSessionRefSchema, runId: id,
+});
+export const channelAgentTaskSchema = agentTaskCardFieldsSchema.extend({
+  requestedBy: agentExecutionRefSchema,
+  agentRef: agentRefSchema, sessionRef: agentSessionRefSchema, runId: id,
   process: agentTaskProcessSchema,
   results: z.array(z.object({ kind: z.string(), href: z.string(), title: z.string() }).strict()),
-}).strict();
+});
 export const agentTaskSchema = z.discriminatedUnion("kind", [qualityTaskSchema,channelAgentTaskSchema]);
 export const agentTasksSnapshotSchema = z.object({
   sessionId: id,
@@ -51,9 +37,9 @@ export const agentTasksSnapshotSchema = z.object({
   qualityResults: z.array(qualityResultSchema),
   notifications: z.array(runtimeMessageRecordSchema.extend({ message: agentNotificationSchema })).optional(),
   /** Failed preparations have no run; the intent owns this diagnostic, never a synthetic user message. */
-  preparationFailures: z.array(z.object({ runId: id, inputId: id, error: z.string(), createdAt: runtimeTimestampSchema }).strict()).optional(),
+  preparationFailures: z.array(sessionPreparationFailureSchema.extend({ createdAt: runtimeTimestampSchema })).optional(),
   /** Runs accepted and waiting in the session queue before starting (`status === "starting"`). */
-  queuedRuns: z.array(z.object({ runId: id, inputIds: z.array(id), createdAt: runtimeTimestampSchema }).strict()).optional(),
+  queuedRuns: z.array(sessionQueuedRunSchema.extend({ createdAt: runtimeTimestampSchema })).optional(),
 }).strict();
 /**
  * One `event: tasks` frame of a session's task stream: always the complete snapshot. `settled` says nothing will change

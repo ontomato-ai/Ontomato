@@ -25,6 +25,25 @@ export type RuntimeJsonObject = Record<string, RuntimeJsonValue>;
 export const runtimeIdSchema = z.string().uuid();
 export const runtimeKeySchema = z.string().min(1);
 export const runtimeSequenceSchema = z.number().int().nonnegative().safe();
+
+/** seq is run-local and monotonic, not contiguous. Never substitute a session messageSeq. */
+export const runtimeCursorSchema = z
+  .object({
+    runId: runtimeIdSchema,
+    seq: runtimeSequenceSchema,
+    // Changes when volatile replay state is lost, including a runtime restart.
+    streamId: runtimeIdSchema,
+  })
+  .strict();
+
+export const agentQuestionOptionSchema = z.object({
+  label: runtimeKeySchema,
+  description: z.string().optional(),
+  isDefault: z.boolean().optional(),
+}).strict();
+export const agentQuestionOptionsSchema = z.array(agentQuestionOptionSchema).min(1)
+  .refine(options => options.filter(option => option.isDefault).length === 1, "Exactly one option must be the default");
+
 export const runtimeTimestampSchema = z.string().datetime({ offset: true });
 export const runtimeHttpUrlSchema = z
   .string()

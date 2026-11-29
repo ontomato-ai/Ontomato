@@ -9,6 +9,16 @@ import { runOutcome } from "../../platform/agent-runtime/projection";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 import { assistantName } from "../assistant/labels";
+import {
+  admitAgentSessionReply,
+  openAgentSessionReply,
+  readAgentSessionHistory,
+} from "../assistant/session-panel-reads";
+import {
+  admitAgentSessionTaskSnapshot,
+  openAgentSessionTaskSnapshot,
+  readAgentSessionTaskSnapshot,
+} from "../assistant/session-panel-tasks";
 import { assistantStore } from "../assistant/store";
 import { favoriteTargetKey, isFavoriteTarget, readFavoriteKeySet } from "../platform-home/service";
 import type { ProductOwner } from "../product-governance/service-authentication";
@@ -312,10 +322,36 @@ export const agentSessionServerOperations: readonly PanelWriteServerOperation[] 
 ];
 
 export const agentSessionDataReadRegistrations: RegisteredDataReadRegistration[] = [
+  localReadRegistration(AGENT_SESSION, "history", {
+    read: (owner, _ranges, _facts, _credentials, primaryKey, params) =>
+      readAgentSessionHistory(owner, primaryKey!, params),
+  }),
+  {
+    ...localReadRegistration(AGENT_SESSION, "reply", {
+      read: () => {
+        throw new Error("Agent session replies are delivered only as an append read");
+      },
+    }),
+    continuous: {
+      delivery: "append",
+      admit: admitAgentSessionReply,
+      open: openAgentSessionReply,
+    },
+  },
   localReadRegistration(AGENT_SESSION, "tasks", {
     read: (owner, _ranges, _facts, credentials, _key, params) =>
       createAgentSessionReadAdapter(owner, credentials).tasks(params as SessionTaskParams),
   }),
+  {
+    ...localReadRegistration(AGENT_SESSION, "taskSnapshot", {
+      read: (owner, _ranges, _facts, _credentials, primaryKey) => readAgentSessionTaskSnapshot(owner, primaryKey!),
+    }),
+    continuous: {
+      delivery: "value",
+      admit: admitAgentSessionTaskSnapshot,
+      open: openAgentSessionTaskSnapshot,
+    },
+  },
   localReadRegistration(AGENT_SESSION, "list", {
     read: (owner, _ranges, _facts, credentials, _key, params) => createAgentSessionReadAdapter(owner, credentials)
       .list(params as Parameters<ReturnType<typeof createAgentSessionReadAdapter>["list"]>[0]),
