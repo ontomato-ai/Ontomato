@@ -1370,5 +1370,89 @@
   {
     "key": "Trigger.weekday.7",
     "value": "Sun"
+  },
+  {
+    "key": "panels.dataAdapters.sandbox.status",
+    "value": "Status"
+  },
+  {
+    "key": "panels.dataAdapters.sandbox.detail",
+    "value": "Details"
+  },
+  {
+    "key": "panels.dataAdapters.sandbox.passed",
+    "value": "Passed"
+  },
+  {
+    "key": "panels.dataAdapters.sandbox.failed",
+    "value": "Failed"
+  },
+  {
+    "key": "panels.dataAdapters.sandbox.unsupported",
+    "value": "Read-only"
+  },
+  {
+    "key": "panels.dataAdapters.sandbox.unchecked",
+    "value": "Not checked yet"
+  },
+  {
+    "key": "panels.dataAdapters.sandbox.passedDetail",
+    "value": "The probe table was created and deleted successfully."
+  },
+  {
+    "key": "panels.dataAdapters.sandbox.failedDetail",
+    "value": "Action trials cannot run and actions cannot be published until create and drop permission is granted. {reason}"
+  },
+  {
+    "key": "panels.dataAdapters.sandbox.unsupportedDetail",
+    "value": "This data source type does not support write actions. No probe object is created for a read-only source."
+  },
+  {
+    "key": "panels.dataAdapters.sandbox.uncheckedDetail",
+    "value": "Sandbox permissions have not been checked for this connection."
+  },
+  {
+    "key": "panels.dataAdapters.sandbox.unconfiguredDetail",
+    "value": "Configure a business data source before checking permissions."
+  },
+  {
+    "key": "panels.dataAdapters.multiSourceNoSources",
+    "value": "No data sources configured yet."
+  },
+  {
+    "key": "panels.dataAdapters.record.adapterType",
+    "value": "Adapter type"
+  },
+  {
+    "key": "panels.dataAdapters.record.displayName",
+    "value": "Adapter"
+  },
+  {
+    "key": "panels.dataAdapters.record.mode",
+    "value": "Mode"
+  },
+  {
+    "key": "panels.dataAdapters.record.summary",
+    "value": "Summary"
+  },
+  {
+    "key": "panels.dataAdapters.record.unconfigured",
+    "value": "Not configured"
+  },
+  {
+    "key": "panels.dataAdapters.record.modeSingle",
+    "value": "Single source"
+  },
+  {
+    "key": "panels.dataAdapters.record.modeMulti",
+    "value": "Multi-source"
+  },
+  {
+    "key": "panels.dataAdapters.record.multiSummary",
+    "value": "{count} source(s): {sources}"
+  },
+  {
+    "key": "panels.dataAdapters.record.singleSummaryWithEndpoint",
+    "value": "{name} · {endpoint}"
   }
 ]

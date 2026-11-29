@@ -4325,7 +4325,19 @@ it("presents masked adapter facts without coupling the connection form to the on
     mocks.prepare.mockResolvedValueOnce(plan);
   }
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: facts },
+    { status: "ready", payload: {
+      primaryKey: "domain", label: "PostgreSQL",
+      fields: { adapterType: "postgresql", displayName: "PostgreSQL", mode: "Single source",
+        summary: "PostgreSQL · jdbc:postgresql://db/app", sandboxStatus: "Not checked yet",
+        sandboxDetail: "Sandbox permissions have not been checked for this connection." },
+      fieldLabels: { adapterType: "Adapter type", displayName: "Adapter", mode: "Mode",
+        summary: "Summary", sandboxStatus: "Status", sandboxDetail: "Details" },
+      tones: { sandboxStatus: "warning" },
+      outputs: { currentType: "postgresql", mode: "single", configured: true,
+        sandboxStatus: "unchecked", sandboxSupported: true, sandboxCanCreateAndDrop: false,
+        sandboxReason: "Sandbox permissions have not been checked for this connection.",
+        sandboxProbeNote: "This check creates and deletes one empty table or its equivalent in the business data source." },
+    } },
     { status: "ready", payload: facts },
     { status: "forbidden", error: "Ontology model read denied" },
     { status: "ready", payload: { catalogue, config: { multiDataSource: {
