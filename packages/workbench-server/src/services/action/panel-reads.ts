@@ -10,11 +10,10 @@ import {
   type AnnotatedCodeSegment, type AnnotatedCodeSummarySection, type AnnotatedCodeTone,
 } from "@ontomato/contracts/annotated-code";
 import { ACTION, DELETE_ACTION, TRIAL_ACTION } from "@ontomato/contracts/panel-client-requests";
-import type { PanelFormTarget } from "@ontomato/contracts/panel-manifest";
 import type { UnavailableObjectAction } from "@ontomato/contracts/platform-type-table";
 import type { PanelOperationDeclaration } from "@ontomato/contracts/panel-operations";
 import {
-  panelFormDescriptionSchema, type PanelFieldTone, type PanelFormValues, type PanelRecord,
+  type PanelFieldTone, type PanelRecord,
   type PanelRecordChildReferenceFieldValue, type PanelRecordFieldArrayItem, type PanelRecordFieldValue,
 } from "@ontomato/contracts/panel-projection";
 import { config } from "../../config/application";
@@ -89,11 +88,6 @@ const explainedActionSchema = z.object({
   codeSegments: z.array(z.unknown()).nullish(),
   businessMeaning: z.unknown().optional(),
 }).passthrough();
-
-interface ActionFormParams {
-  values?: PanelFormValues;
-  changedField?: string | null;
-}
 
 const EFFECT_GROUPS: readonly { key: string; labelKey: string; kinds: readonly string[] }[] = [
   { key: "create", labelKey: "panels.action.derived.groups.create", kinds: ["CREATE_OBJECT"] },
@@ -556,10 +550,7 @@ export function createActionPanelReadPresenter(locale?: string) {
     ["status", "origin", "createdBy", "reviewedBy", "function", "updatedAt"]
       .map(name => [name, translate(`panels.action.fields.${name}`)]),
   );
-  const form = (payload: unknown) => panelFormDescriptionSchema.parse(payload);
   return {
-    form,
-    createForm: form,
     sandboxCapability(payload: unknown): PanelRecord {
       const { status, supported, canCreateAndDrop, reason, probeNote } = sandboxCapabilitySchema.parse(payload);
       const sandbox = sandboxPermissionPresentation({ status, reason }, locale);
@@ -891,11 +882,6 @@ export function createActionReadAdapter(_reader: ProductOwner, viewer: Assistant
   const owner = actionOwner(viewer);
   const present = createActionPanelReadPresenter(viewer.locale);
   const readAction = (name: string, id: string) => owner(name, "/action/queryById", { id });
-  function definitionForm(name: string, target: PanelFormTarget, { values, changedField }: ActionFormParams) {
-    return owner(name, "/action/definitionForm", {
-      target, ...(values !== undefined && { values }), changedField: changedField ?? null,
-    });
-  }
   return {
     async sandboxCapability() {
       return present.sandboxCapability(await owner("action-sandbox-capability", "/action/sandboxCapability", undefined));
@@ -912,9 +898,6 @@ export function createActionReadAdapter(_reader: ProductOwner, viewer: Assistant
     },
     async trialSummary(primaryKey: string) {
       return present.trialSummary(await readAction("action-trial-summary", primaryKey));
-    },
-    async form(primaryKey: string, params: ActionFormParams) {
-      return present.form(await definitionForm("action-form", { kind: "object", objectType: ACTION, primaryKey }, params));
     },
     /** What the data engine derives from the action's explained code: what it writes, reads, takes and checks. */
     async definition(primaryKey: string): Promise<ActionDefinition> {
@@ -938,9 +921,6 @@ export function createActionReadAdapter(_reader: ProductOwner, viewer: Assistant
     async explanation(primaryKey: string): Promise<ActionExplanation> {
       return present.explanation(await readAction("action-explanation", primaryKey));
     },
-    async createForm(params: ActionFormParams) {
-      return present.createForm(await definitionForm("action-create-form", { kind: "draft" }, params));
-    },
     /** The published object Actions for an author's type table: `readObjectActions` as this viewer. */
     objectActions: (objectType?: string) => readObjectActions(viewer, objectType),
     [`${TRIAL_ACTION}.describe`]() {
@@ -953,7 +933,7 @@ export function createActionReadAdapter(_reader: ProductOwner, viewer: Assistant
 }
 
 const actionPresenterMethods = [
-  "form", "createForm", "sandboxCapability", "list", "record", "definition", "explanation", "trialSummary",
+  "sandboxCapability", "list", "record", "definition", "explanation", "trialSummary",
   "derivedSummary", "derivedEffects", "derivedParameters", "derivedConditions", "annotatedExplanation",
 ] as const;
 
