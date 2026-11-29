@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { agentHostRunSnapshotSchema } from "@ontomato/contracts/agent-host";
-import { runtimeCursorSchema, runtimeStreamFrameSchema, type RuntimeCursor, type RuntimeStreamFrame } from "@ontomato/contracts/agent-runtime-events";
+import { runtimeCursorSchema } from "@ontomato/contracts/agent-runtime-values";
+import { runtimeStreamFrameSchema, type RuntimeCursor, type RuntimeStreamFrame } from "@ontomato/contracts/agent-runtime-events";
 
 type EventFrame = Extract<RuntimeStreamFrame, { type: "event" }>;
 type RecoveryControl = Extract<RuntimeStreamFrame, { type: "snapshot_required" }>;

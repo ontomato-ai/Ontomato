@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { agentTasksSnapshotSchema } from "@ontomato/contracts/agent-tasks";
 import { codeLimitsSchema } from "@ontomato/contracts/agent-runtime-code";
+import { PREVIEW_CONVERSATION_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN } from "@ontomato/contracts/execution-context";
 import { MID_ROUND_RESULT_NOTIFICATION_FACT } from "@ontomato/contracts/agent-visibility";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentChannel } from "../channel";
@@ -359,6 +360,100 @@ it("accepts a delegated process cursor from the URL and rejects invalid cursor q
     await new Promise<void>(done => server.close(() => done()));
   }
 });
+
+type ExecutionKind = AgentRunContext["authority"]["executionKind"];
+
+function cancelIntentRoute(selectedKind: ExecutionKind, queued: boolean, storedIntent: boolean) {
+  const { runtime, channel: port } = channel();
+  const selected = {
+    id: runId, session: source.session, inputId, language: "en",
+    status: queued ? "starting" : "running", createdAt: new Date(0).toISOString(), error: null, cancelled: false,
+    channel: { ...humanChannel, authority: { ...humanChannel.authority, executionKind: selectedKind } },
+  } satisfies AgentRunIntent;
+  const latest = {
+    ...selected, id: inputId,
+    channel: { ...selected.channel, authority: { ...selected.channel.authority, executionKind: selectedKind === "live" ? "preview" : "live" } },
+  } satisfies AgentRunIntent;
+  vi.mocked(port.facts.intent).mockResolvedValue(selected);
+  const latestRun = vi.mocked(port.facts.latestOrNull).mockResolvedValue(latest);
+  const cancel = vi.spyOn(port, "cancel").mockResolvedValue();
+  const closeAdmission = vi.fn().mockResolvedValue(true);
+  const cancelRun = vi.fn().mockResolvedValue({});
+  const readRun = vi.fn().mockResolvedValue({ run: { ...run, channel: selected.channel } });
+  Object.assign(runtime.store, {
+    pool: { query: vi.fn().mockResolvedValue({ rows: storedIntent ? [{ intent: selected }] : [{}] }) },
+    table: (name: string) => name,
+    session: vi.fn().mockResolvedValue({ id: sessionId }),
+    run: readRun,
+    closeAdmission,
+  });
+  runtime.options.hosts = [{ id: scope.hostId, token: "fixture-host-token", providers: [source.session.providerId] }];
+  Object.assign(runtime, { channel: port, cancel: cancelRun, closeRunIntent: AgentRuntime.prototype.closeRunIntent });
+  const server = createRuntimeHttp(runtime).listen(0, "127.0.0.1");
+  const started = new Promise<void>(done => server.once("listening", done));
+  async function request(callerKind?: ExecutionKind) {
+    await started;
+    return fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/sessions/${sessionId}/run-intents/${runId}/cancel`, {
+      method: "POST",
+      headers: { authorization: "Bearer fixture-host-token", "x-domain-id": scope.domainId, "x-correlation-id": "fixture",
+        "Content-Type": "application/json" },
+      body: JSON.stringify(callerKind ? { executionKind: callerKind } : {}),
+    });
+  }
+  async function close() {
+    server.closeAllConnections();
+    await new Promise<void>(done => server.close(() => done()));
+  }
+  return { selected, latestRun, cancel, closeAdmission, cancelRun, readRun, request, close };
+}
+
+it.each([
+  { selected: "live", queued: false, caller: "preview", status: 422 },
+  { selected: "preview", queued: false, caller: "preview", status: 204 },
+  { selected: "live", queued: true, caller: "preview", status: 422 },
+  { selected: "preview", queued: true, caller: "preview", status: 204 },
+  { selected: "live", queued: true, caller: undefined, status: 204 },
+] as const)("admits cancellation by the selected $selected intent regardless of latest identity (queued: $queued, caller: $caller)",
+  async ({ selected, queued, caller, status }) => {
+    const fixture = cancelIntentRoute(selected, queued, true);
+    try {
+      const response = await fixture.request(caller);
+      expect(response.status).toBe(status);
+      if (status === 422) {
+        expect(await response.json()).toMatchObject({ error: { code: PREVIEW_WRITE_FORBIDDEN, message: PREVIEW_CONVERSATION_WRITE_MESSAGE } });
+        expect(fixture.cancel).not.toHaveBeenCalled();
+      } else {
+        expect(await response.text()).toBe("");
+        expect(fixture.cancel.mock.calls).toEqual([[scope, fixture.selected]]);
+      }
+      expect(fixture.latestRun).not.toHaveBeenCalled();
+      expect(fixture.closeAdmission).not.toHaveBeenCalled();
+      expect(fixture.cancelRun).not.toHaveBeenCalled();
+    } finally {
+      await fixture.close();
+    }
+  });
+
+it.each([["live", 422], ["preview", 204]] as const)("uses a stored %s run's actual identity without a channel intent",
+  async (selected, status) => {
+    const fixture = cancelIntentRoute(selected, false, false);
+    try {
+      const response = await fixture.request("preview");
+      expect(response.status).toBe(status);
+      expect(fixture.readRun.mock.calls).toEqual([[scope, runId]]);
+      expect(fixture.latestRun).not.toHaveBeenCalled();
+      if (status === 422) {
+        expect(await response.json()).toMatchObject({ error: { code: PREVIEW_WRITE_FORBIDDEN } });
+        expect(fixture.closeAdmission).not.toHaveBeenCalled();
+        expect(fixture.cancelRun).not.toHaveBeenCalled();
+      } else {
+        expect(fixture.closeAdmission.mock.calls).toEqual([[scope, runId, "run", sessionId]]);
+        expect(fixture.cancelRun.mock.calls).toEqual([[scope, runId]]);
+      }
+    } finally {
+      await fixture.close();
+    }
+  });
 
 function processFixture(order: "A then B" | "B then A", bMode: "inline" | "page" | "none" = "inline") {
   const { runtime, channel: port } = channel();

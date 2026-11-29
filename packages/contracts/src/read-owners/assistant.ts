@@ -1,4 +1,4 @@
-import { agentSessionHistoryShape, agentSessionReplyItemShape, agentSessionTaskProcessItemShape } from "../agent-session-read-values";
+import { agentSessionHistoryShape, agentSessionReplyItemShape, agentSessionRunArtifactsShape, agentSessionTaskProcessItemShape } from "../agent-session-read-values";
 import { agentSessionTaskSnapshotShape } from "../agent-session-task-snapshot";
 import { agentObjectAccessSchema } from "../object-policy-access";
 import { sdkGenericPanelReadResultShapes as sdkResults } from "../panel-operations";
@@ -88,6 +88,14 @@ export const agentSessionTypes: Readonly<Record<string, OwnerObjectDeclaration>>
         params: {},
         delivery: "value",
         result: agentSessionTaskSnapshotShape,
+      },
+      runArtifacts: {
+        source: "object",
+        parameterMode: "fixed",
+        params: { runId: "runId" },
+        requiredParams: ["runId"],
+        result: agentSessionRunArtifactsShape,
+        meaning: "All artifacts produced by the selected session's run up to this read, ordered by sequence and ID.",
       },
       taskProcess: {
         source: "object",

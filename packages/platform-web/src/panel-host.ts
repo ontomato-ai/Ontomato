@@ -17,12 +17,12 @@ import {
   PANEL_READ_BATCH_MAX, PANEL_READ_BATCH_PATH,
   panelPersonalStateResponseSchema, productPanelNestedReadResponseSchema, productPanelReadBatchResponseSchema, productPanelReadResponseSchema,
   type AppCandidatePanelSource, type PanelCurrentUser, type ProductPanelNestedReadRequest,
-  type CandidatePanelSource, type DirectPanelHostSource, type PanelHostSource, type PanelAuthorDefinitions, type PanelDefinitionMode,
+  type CandidatePanelSource, type PanelCandidateOperationSource, type DirectPanelHostSource, type PanelHostSource, type PanelAuthorDefinitions, type PanelDefinitionMode,
   type ProductPanelReadRequest, type ProductPanelReadResponse,
 } from "@ontomato/contracts/panel-host";
 import { panelModuleSpecifiers } from "@ontomato/contracts/panel-module";
 import {
-  EXECUTION_CONTEXT_HEADER, PREVIEW_WRITE_FORBIDDEN, PREVIEW_WRITE_MESSAGE, previewExecutionContextHeader,
+  EXECUTION_CONTEXT_HEADER, previewExecutionContextHeader,
 } from "@ontomato/contracts/execution-context";
 import { documentVisible, onDocumentVisibility } from "@ontomato/foundation-ui/visibility";
 import { readSseData, sseReconnectDelay } from "@ontomato/contracts/sse";
@@ -722,6 +722,16 @@ export function builtinFramePanelHost(
   };
 }
 
+function confirmCandidateOperation(source: PanelCandidateOperationSource, run: DirectPanelRun): DirectPanelMountOptions["confirmOperation"] {
+  return (preparation, hooks) => confirmPanelIntent(source, preparation.intentId, undefined, undefined, {
+    ...hooks, appendTo: run.overlayRoot,
+    async beforeDispatch() {
+      await hooks?.beforeDispatch?.();
+      if (run.shown?.() === false) throw new Error("This candidate is no longer shown");
+    },
+  });
+}
+
 /**
  * The author's preview of a workspace candidate (design 6.2): the same host, reading the candidate instead of a use
  * relation. The preview is an author's host, so it declares author mode: the registered projections the candidate names
@@ -742,10 +752,9 @@ export function candidatePanelHost(candidate: CandidatePanelSource["workspace"] 
       pageKey: candidate.pageKey,
       manifest: source.panel.manifest,
     }, open),
-    // A candidate runs in this document as a registered one does. It runs as no application use, so it
-    // runs no operation, and its members read as the candidate's workspace.
     coded: (source, run, target) => {
       const { global } = workbenchI18n();
+      const locator = { kind: "candidate" as const, workspace: source.workspace };
       return mountCoded(withNested({
         manifest: source.panel.manifest,
         run,
@@ -753,9 +762,10 @@ export function candidatePanelHost(candidate: CandidatePanelSource["workspace"] 
         readProjection: readPlatformProjection,
         ...(source.domainComponents ? { panelDomainComponents: source.domainComponents } : {}),
         use: null,
-        read: request => readPanelData({ source: { kind: "candidate", workspace: source.workspace }, ...request }),
-        observe: (request, handlers) => observePlatformPanelLiveRead({ source: { kind: "candidate", workspace: source.workspace }, ...request }, { ...handlers, reportError: run.failed }, "preview"),
-        confirmOperation: () => Promise.reject(Object.assign(new Error(PREVIEW_WRITE_MESSAGE), { code: PREVIEW_WRITE_FORBIDDEN })),
+        operationSource: locator,
+        read: request => readPanelData({ source: locator, ...request }),
+        observe: (request, handlers) => observePlatformPanelLiveRead({ source: locator, ...request }, { ...handlers, reportError: run.failed }, "preview"),
+        confirmOperation: confirmCandidateOperation(locator, run),
         // Its conversation entries open the preview's own conversation, whichever composer on the page takes them.
         expandPageComposer: entry => expandDeclaredComposer({ ...entry, preview: true }),
         navigate: panelNavigator(platformRouter()),
@@ -763,7 +773,7 @@ export function candidatePanelHost(candidate: CandidatePanelSource["workspace"] 
         locale: global.locale,
         defaultLocale: String(global.fallbackLocale.value),
         translate: (key, params) => global.t(key, params ?? {}),
-      }, { kind: "candidate", workspace: source.workspace }), target, source.panel.content.module, undefined, previewPanelChatHost());
+      }, locator), target, source.panel.content.module, undefined, previewPanelChatHost());
     },
     snapshot,
     mode: { kind: "author", definitions: panelAuthorDefinitions() },
@@ -808,6 +818,7 @@ export function appCandidatePanelHost(
     ),
     coded: (source, run, target) => {
       const { global } = workbenchI18n();
+      const locator = { kind: "app-candidate" as const, app: source.app };
       return mountCoded(withNested({
         manifest: source.panel.manifest,
         run,
@@ -815,9 +826,10 @@ export function appCandidatePanelHost(
         readProjection: readPlatformProjection,
         ...(source.domainComponents ? { panelDomainComponents: source.domainComponents } : {}),
         use: null,
-        read: request => readPanelData({ source: { kind: "app-candidate", app: source.app }, ...request }),
-        observe: (request, handlers) => observePlatformPanelLiveRead({ source: { kind: "app-candidate", app: source.app }, ...request }, { ...handlers, reportError: run.failed }, "preview"),
-        confirmOperation: () => Promise.reject(Object.assign(new Error(PREVIEW_WRITE_MESSAGE), { code: PREVIEW_WRITE_FORBIDDEN })),
+        operationSource: locator,
+        read: request => readPanelData({ source: locator, ...request }),
+        observe: (request, handlers) => observePlatformPanelLiveRead({ source: locator, ...request }, { ...handlers, reportError: run.failed }, "preview"),
+        confirmOperation: confirmCandidateOperation(locator, run),
         // Its conversation entries open the preview's own conversation, whichever composer on the page takes them.
         expandPageComposer: entry => expandDeclaredComposer({ ...entry, preview: true }),
         navigate: panelNavigator(platformRouter()),
@@ -825,7 +837,7 @@ export function appCandidatePanelHost(
         locale: global.locale,
         defaultLocale: String(global.fallbackLocale.value),
         translate: (key, params) => global.t(key, params ?? {}),
-      }, { kind: "app-candidate", app: source.app }), target, source.panel.content.module, undefined, previewPanelChatHost());
+      }, locator), target, source.panel.content.module, undefined, previewPanelChatHost());
     },
     snapshot,
     mode: { kind: "author", definitions: panelAuthorDefinitions() },

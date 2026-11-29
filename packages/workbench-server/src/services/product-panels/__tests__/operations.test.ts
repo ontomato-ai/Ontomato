@@ -1095,7 +1095,6 @@ it("uses the owner form's display labels in the confirmation input summary", asy
 });
 
 it("admits a cross-member form.save write operation bound to another form member via operationDrafts", async () => {
-  const { readRegisteredProjectionOperations } = await import("./registered-operations-fixture");
   const saveId = "test.cross.save";
   mockRegisteredOperation({
     handlerRef: saveId,

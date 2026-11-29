@@ -45,6 +45,9 @@ import { entryDependencyCompiler } from "../entry-dependency-compiler";
 import { readBoundEntryDependencies, saveBoundEntryDependencies } from "../entry-dependency-store";
 import { readNestedPanel } from "../member-path";
 
+installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
+const { generatePanelPageDescription } = await import("../skill-package");
+
 const owner = { domainId: "domain", userId: "author" }, credentials = { token: "caller", locale: "en" };
 let rows: Map<string, CurrentProductRow>;
 let dependencies: Map<string, EntryDependency[]>;
@@ -91,10 +94,7 @@ function seedDescriptionCandidates() {
       ...projectionInput, name: id, data: { [`record-${id}`]: projectionInput.data.record }, operations,
     });
   }
-  return async () => {
-    const { generatePanelPageDescription } = await import("../skill-package");
-    return generatePanelPageDescription(owner, credentials, "p", descriptionEntrance);
-  };
+  return () => generatePanelPageDescription(owner, credentials, "p", descriptionEntrance);
 }
 
 it("describes explicit USE-admitted candidates once and does not disclose a denied state default", async () => {

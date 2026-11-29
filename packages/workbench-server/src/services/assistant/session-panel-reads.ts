@@ -528,6 +528,13 @@ export function projectAgentSessionTaskProcess(raw: RuntimeRunSnapshot) {
   return { snapshot, eventOf };
 }
 
+/** Read only artifacts produced by this run; the session-wide path resolver answers a different question. */
+export async function readAgentSessionRunArtifacts(owner: ProductOwner, sessionId: string, runId: string) {
+  const { assistantService } = await import("./service");
+  await assistantService.ownRun(sessionId, runId, owner);
+  return new RuntimeClient(owner.domainId, undefined, owner.userId).request(`/v1/runs/${runId}/produced-artifacts`);
+}
+
 /** Read one authorized history page through the same service and public projection as the formal session host. */
 export async function readAgentSessionHistory(
   owner: ProductOwner,
