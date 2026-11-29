@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp, h, nextTick, reactive, ref, type App } from "vue";
-import type { AgentHostRun, AgentHostRunSnapshot, AgentHostSessionHistory } from "@ontomato/contracts/agent-host";
-import type { RuntimeEventEnvelope } from "@ontomato/contracts/agent-runtime-events";
-import type { RuntimeAssistantMessage } from "@ontomato/contracts/agent-runtime-messages";
-import { applyEnvelope, applyHistoryPage, applyRunSnapshot, emptyConversation } from "../conversation";
-import { conversationItems, type ResponseItem } from "../view";
+import type {
+  AgentSessionMessageRecord, AgentSessionProcessDetail, AgentSessionProcessEntry, AgentSessionReplyItem,
+  AgentSessionRunSnapshotValue, AgentSessionUsageCount,
+} from "@ontomato/contracts/agent-session-read-values";
+import { createAgentSessionReadState } from "../../../apps-sdk/src/chat/session-read";
+import type { ResponseItem } from "../view";
+import { viewSnapshot } from "./registered-view";
 import ShellResponse from "../components/ShellResponse.vue";
 import { shellContextKey, type ShellContext } from "../context";
 
@@ -71,52 +73,43 @@ const labels = {
   cancel: "Cancel",
 };
 
-function envelope(seq: number, event: RuntimeEventEnvelope["event"], tsMs = seq * 1000): RuntimeEventEnvelope {
-  return { sessionId, cursor: { runId, seq, streamId }, timestamp: new Date(tsMs).toISOString(), event };
+type ReplyEvent = Extract<AgentSessionReplyItem, { type: "event" }>["envelope"]["event"];
+type Tool = Extract<AgentSessionProcessEntry, { kind: "tool" }>;
+
+const time = new Date(0).toISOString();
+const cut: AgentSessionRunSnapshotValue = {
+  run: { id: runId, status: "running", stopReason: null, errorMessage: null, answerMessageId: null,
+    workspaceCommit: null, createdAt: time, finishedAt: null, process: [] },
+  cursor: { runId, seq: 1, streamId },
+  messages: [{ id: userId, runId, contextSeq: 0, messageSeq: 0, message: { role: "user", content: "Run check", timestamp: 1 } }],
+  pendingMessages: [], pendingQuestions: [], artifacts: [],
+};
+
+function event(seq: number, change: ReplyEvent): AgentSessionReplyItem {
+  return { type: "event", envelope: { sessionId, cursor: { runId, seq, streamId }, timestamp: new Date(seq * 1000).toISOString(), event: change } };
 }
 
-function makeRun(overrides: Partial<AgentHostRun> = {}): AgentHostRun {
-  return {
-    id: runId,
-    sessionId,
-    status: "running",
-    stopReason: null,
-    errorMessage: null,
-    answerMessageId: null,
-    workspaceCommit: null,
-    createdAt: new Date(0).toISOString(),
-    finishedAt: null,
-    resolvedSkills: [],
-    ...overrides,
-  };
+function reply(source: AgentSessionRunSnapshotValue & { run: AgentSessionRunSnapshotValue["run"] & { usage?: NonNullable<ResponseItem["usage"]> } }) {
+  return viewSnapshot(sessionId, source).find(item => item.kind === "response")!;
 }
 
-function makeSnapshot(overrides: Partial<AgentHostRunSnapshot> = {}): AgentHostRunSnapshot {
-  return {
-    run: makeRun(),
-    cursor: { runId, seq: 1, streamId },
-    messages: [
-      { id: userId, runId, messageSeq: 0, contextSeq: 0, message: { role: "user", content: "Run check", timestamp: 1 } },
-    ],
-    pendingQuestions: [],
-    pendingMessages: [],
-    toolExecutions: [],
-    artifacts: [],
-    ...overrides,
-  };
+function tool(id: string, status: Tool["status"], order: number): Tool {
+  return { key: id, toolCallId: id, runId, kind: "tool", toolName: "bash", activity: "run",
+    text: id, skill: null, input: id, output: "", status, order };
 }
 
-function makeHistory(
-  messages: AgentHostSessionHistory["messages"],
-  runs: AgentHostSessionHistory["runs"],
-): AgentHostSessionHistory {
+function stopped(
+  process: AgentSessionProcessEntry[],
+  stopReason: "aborted" | "error" | "stop",
+): AgentSessionRunSnapshotValue["run"] {
+  return { ...cut.run, process, status: "stopped", stopReason, finishedAt: new Date(5000).toISOString() };
+}
+
+function assistant(id: string, seq: number, text: string, usageCounts?: AgentSessionUsageCount): AgentSessionMessageRecord {
   return {
-    session: { id: sessionId, agentId: "agent-1" } as unknown as AgentHostSessionHistory["session"],
-    messages,
-    pendingQuestions: [],
-    runs,
-    latestRun: null,
-    page: { messageSeq: messages.length, olderCursor: null, nextCursor: null, throughCursor: "" },
+    id, runId, messageSeq: seq, contextSeq: seq,
+    message: { role: "assistant", timestamp: seq * 1000, stopReason: "stop",
+      content: [{ type: "text", text }], ...(usageCounts && { usageCounts }) },
   };
 }
 
@@ -147,166 +140,25 @@ function mountResponse(item: ResponseItem) {
 }
 
 describe("tool outcome tri-state", () => {
-  it("projects outcome=unknown distinctly from failure in live stream, snapshot, and history", () => {
-    const assistantTools: RuntimeAssistantMessage = {
-      role: "assistant",
-      content: [
-        { type: "toolCall", id: "call-ok", name: "read", arguments: { path: "a.txt" } },
-        { type: "toolCall", id: "call-fail", name: "bash", arguments: { command: "false" } },
-        { type: "toolCall", id: "call-unknown", name: "bash", arguments: { command: "deploy.sh" } },
-        { type: "toolCall", id: "call-legacy", name: "bash", arguments: { command: "legacy" } },
-      ],
-      api: null,
-      provider: null,
-      model: null,
-      usage: null,
-      stopReason: "toolUse",
-      timestamp: 2000,
-    };
-
-    // 1. Live stream: outcome=unknown wins even when isError=true; omitted outcome falls back to isError.
-    const live = emptyConversation(sessionId);
-    applyRunSnapshot(live, makeSnapshot());
-    applyEnvelope(live, envelope(2, { type: "message_end", messageId: replyId, messageSeq: 1, contextSeq: 1, message: assistantTools }));
-    applyEnvelope(live, envelope(3, { type: "tool_execution_start", toolCallId: "call-ok", toolName: "read", args: { path: "a.txt" } }));
-    applyEnvelope(live, envelope(4, {
-      type: "tool_execution_end", toolCallId: "call-ok", toolName: "read",
-      result: { content: [{ type: "text", text: "ok" }], details: { artifactIds: [] } },
-      isError: false, outcome: "success",
-    }));
-    applyEnvelope(live, envelope(5, { type: "tool_execution_start", toolCallId: "call-fail", toolName: "bash", args: { command: "false" } }));
-    applyEnvelope(live, envelope(6, {
-      type: "tool_execution_end", toolCallId: "call-fail", toolName: "bash",
-      result: { content: [{ type: "text", text: "exit 1" }], details: { artifactIds: [] } },
-      isError: true, outcome: "failure",
-    }));
-    applyEnvelope(live, envelope(7, { type: "tool_execution_start", toolCallId: "call-unknown", toolName: "bash", args: { command: "deploy.sh" } }));
-    applyEnvelope(live, envelope(8, {
-      type: "tool_execution_end", toolCallId: "call-unknown", toolName: "bash",
-      result: { content: [], details: { artifactIds: [] } },
-      isError: true, outcome: "unknown",
-    }));
-    applyEnvelope(live, envelope(9, { type: "tool_execution_start", toolCallId: "call-legacy", toolName: "bash", args: { command: "legacy" } }));
-    applyEnvelope(live, envelope(10, {
-      type: "tool_execution_end", toolCallId: "call-legacy", toolName: "bash",
-      result: { content: [{ type: "text", text: "boom" }], details: { artifactIds: [] } },
-      isError: true,
-    }));
-    applyEnvelope(live, envelope(11, {
-      type: "agent_end", messages: [], status: "stopped", stopReason: "aborted",
-      errorMessage: null, answerMessageId: null, workspaceCommit: null,
-    }));
-
-    const liveResponse = conversationItems(live).find((item): item is ResponseItem => item.kind === "response")!;
-    const liveSteps = liveResponse.process.find((block) => block.kind === "steps")!;
-    expect(liveSteps.kind === "steps" && liveSteps.steps.map((s) => s.status)).toEqual([
-      "completed",
-      "failed",
-      "unknown",
-      "failed",
-    ]);
-
-    // 2. Snapshot projection matches live statuses.
-    const snap = emptyConversation(sessionId);
-    applyRunSnapshot(snap, makeSnapshot({
-      run: makeRun({ status: "stopped", stopReason: "aborted", finishedAt: new Date(11000).toISOString() }),
-      messages: [
-        { id: userId, runId, messageSeq: 0, contextSeq: 0, message: { role: "user", content: "Run check", timestamp: 1 } },
-        { id: replyId, runId, messageSeq: 1, contextSeq: 1, message: assistantTools },
-      ],
-      toolExecutions: [
-        { toolCallId: "call-ok", toolName: "read", args: { path: "a.txt" }, status: "completed", result: { content: [{ type: "text", text: "ok" }], details: { artifactIds: [] } } },
-        { toolCallId: "call-fail", toolName: "bash", args: { command: "false" }, status: "failed", result: { content: [{ type: "text", text: "exit 1" }], details: { artifactIds: [] } } },
-        { toolCallId: "call-unknown", toolName: "bash", args: { command: "deploy.sh" }, status: "unknown", result: null },
-        { toolCallId: "call-legacy", toolName: "bash", args: { command: "legacy" }, status: "failed", result: { content: [{ type: "text", text: "boom" }], details: { artifactIds: [] } } },
-      ],
-    }));
-    const snapResponse = conversationItems(snap).find((item): item is ResponseItem => item.kind === "response")!;
-    const snapSteps = snapResponse.process.find((block) => block.kind === "steps")!;
-    expect(snapSteps.kind === "steps" && snapSteps.steps.map((s) => s.status)).toEqual([
-      "completed",
-      "failed",
-      "unknown",
-      "failed",
-    ]);
-
-    // 3. History replay (unsettled tool call with no toolResult) matches live statuses.
-    const hist = emptyConversation(sessionId);
-    applyHistoryPage(hist, makeHistory([
-      { id: userId, runId, messageSeq: 0, contextSeq: 0, message: { role: "user", content: "Run check", timestamp: 1 } },
-      { id: replyId, runId, messageSeq: 1, contextSeq: 1, message: assistantTools },
-      { id: "77777777-7777-4777-8777-777777777771", runId, messageSeq: 2, contextSeq: 2, message: { role: "toolResult", toolCallId: "call-ok", toolName: "read", content: [{ type: "text", text: "ok" }], isError: false, timestamp: 4000 } },
-      { id: "77777777-7777-4777-8777-777777777772", runId, messageSeq: 3, contextSeq: 3, message: { role: "toolResult", toolCallId: "call-fail", toolName: "bash", content: [{ type: "text", text: "exit 1" }], isError: true, timestamp: 6000 } },
-      { id: "77777777-7777-4777-8777-777777777773", runId, messageSeq: 4, contextSeq: 4, message: { role: "toolResult", toolCallId: "call-legacy", toolName: "bash", content: [{ type: "text", text: "boom" }], isError: true, timestamp: 10000 } },
-    ], [makeRun({ status: "stopped", stopReason: "aborted", finishedAt: new Date(11000).toISOString() })]));
-    const histResponse = conversationItems(hist).find((item): item is ResponseItem => item.kind === "response")!;
-    const histSteps = histResponse.process.find((block) => block.kind === "steps")!;
-    expect(histSteps.kind === "steps" && histSteps.steps.map((s) => s.status)).toEqual([
-      "completed",
-      "failed",
-      "unknown",
-      "failed",
-    ]);
-
-    // 4. History replay with runtime-settled toolResult (isError=true, outcome="unknown") matches live snapshot.
-    const settledHist = emptyConversation(sessionId);
-    applyHistoryPage(settledHist, makeHistory([
-      { id: userId, runId, messageSeq: 0, contextSeq: 0, message: { role: "user", content: "Run check", timestamp: 1 } },
-      { id: replyId, runId, messageSeq: 1, contextSeq: 1, message: assistantTools },
-      { id: "77777777-7777-4777-8777-777777777771", runId, messageSeq: 2, contextSeq: 2, message: { role: "toolResult", toolCallId: "call-ok", toolName: "read", content: [{ type: "text", text: "ok" }], isError: false, timestamp: 4000 } },
-      { id: "77777777-7777-4777-8777-777777777772", runId, messageSeq: 3, contextSeq: 3, message: { role: "toolResult", toolCallId: "call-fail", toolName: "bash", content: [{ type: "text", text: "exit 1" }], isError: true, timestamp: 6000 } },
-      {
-        id: "77777777-7777-4777-8777-777777777774",
-        runId,
-        messageSeq: 4,
-        contextSeq: null,
-        message: {
-          role: "toolResult",
-          toolCallId: "call-unknown",
-          toolName: "bash",
-          content: [{ type: "text", text: "Execution ended before its result was recorded. Its external outcome is unknown. Do not repeat this action automatically." }],
-          isError: true,
-          outcome: "unknown",
-          timestamp: 8000,
-        },
-      },
-      { id: "77777777-7777-4777-8777-777777777773", runId, messageSeq: 5, contextSeq: 5, message: { role: "toolResult", toolCallId: "call-legacy", toolName: "bash", content: [{ type: "text", text: "boom" }], isError: true, timestamp: 10000 } },
-    ], [makeRun({ status: "stopped", stopReason: "aborted", finishedAt: new Date(11000).toISOString() })]));
-    const settledHistResponse = conversationItems(settledHist).find((item): item is ResponseItem => item.kind === "response")!;
-    const settledHistSteps = settledHistResponse.process.find((block) => block.kind === "steps")!;
-    expect(settledHistSteps.kind === "steps" && settledHistSteps.steps.map((s) => s.status)).toEqual([
-      "completed",
-      "failed",
-      "unknown",
-      "failed",
-    ]);
+  it("displays unknown distinctly from failure in live, snapshot, and history", () => {
+    const reader = createAgentSessionReadState(cut);
+    const tools = [tool("failed", "failed", 1), tool("unknown", "unknown", 2), tool("completed", "completed", 3)];
+    for (const [i, { order, output, ...entry }] of tools.entries()) {
+      reader.apply(event(i * 2 + 2, { type: "process_started", entry: { ...entry, status: "running" } }));
+      reader.apply(event(i * 2 + 3, { type: "process_changed", entry: { ...entry, output } }));
+    }
+    const statuses = (item: ResponseItem) => item.process.flatMap(block =>
+      block.kind === "steps" ? block.steps.map(step => step.status) : []);
+    const expected = ["failed", "unknown", "completed"];
+    expect(statuses(reply(reader.value))).toEqual(expected);
+    const snapshot = { ...cut, cursor: { ...cut.cursor, seq: 8 }, run: stopped(tools, "error") };
+    reader.apply({ type: "snapshot", snapshot });
+    expect(statuses(reply(reader.value))).toEqual(expected);
+    expect(statuses(reply(snapshot))).toEqual(expected);
   });
 
   it("renders unknown outcome visually distinct from failed and completed in ShellResponse", async () => {
-    const state = emptyConversation(sessionId);
-    applyRunSnapshot(state, makeSnapshot({
-      run: makeRun({ status: "stopped", stopReason: "error", errorMessage: "Engine failed", finishedAt: new Date(5000).toISOString() }),
-      messages: [
-        { id: userId, runId, messageSeq: 0, contextSeq: 0, message: { role: "user", content: "Deploy", timestamp: 1 } },
-        {
-          id: replyId, runId, messageSeq: 1, contextSeq: 1,
-          message: {
-            role: "assistant",
-            content: [
-              { type: "toolCall", id: "c1", name: "bash", arguments: { command: "false" } },
-              { type: "toolCall", id: "c2", name: "bash", arguments: { command: "deploy.sh" } },
-            ],
-            api: null, provider: null, model: null, usage: null, stopReason: "toolUse", timestamp: 2000,
-          },
-        },
-      ],
-      toolExecutions: [
-        { toolCallId: "c1", toolName: "bash", args: { command: "false" }, status: "failed", result: { content: [{ type: "text", text: "err" }], details: { artifactIds: [] } } },
-        { toolCallId: "c2", toolName: "bash", args: { command: "deploy.sh" }, status: "unknown", result: null },
-      ],
-    }));
-
-    const item = conversationItems(state).find((entry): entry is ResponseItem => entry.kind === "response")!;
+    const item = reply({ ...cut, run: stopped([tool("failed", "failed", 1), tool("unknown", "unknown", 2)], "error") });
     const root = mountResponse(item);
     await nextTick();
 
@@ -340,72 +192,28 @@ describe("tool outcome tri-state", () => {
 
 describe("generic process entries (run_detail)", () => {
   it("replaces details by key in place, accumulates distinct keys, and renders patches and diagnostics", async () => {
-    const state = emptyConversation(sessionId);
-    applyRunSnapshot(state, makeSnapshot());
-    applyEnvelope(state, envelope(2, {
-      type: "run_detail",
-      detail: {
-        key: "compaction:1",
-        category: "compaction",
-        scope: "run",
-        ref: null,
-        status: "started",
-        text: "Compacting context (threshold)",
-      },
-    }, 1000));
-    applyEnvelope(state, envelope(3, {
-      type: "run_detail",
-      detail: {
-        key: "compaction:1",
-        category: "compaction",
-        scope: "run",
-        ref: null,
-        status: "completed",
-        text: "Context compacted",
-      },
-    }, 2000));
-    applyEnvelope(state, envelope(4, {
-      type: "run_detail",
-      detail: {
-        key: "file:src/app.ts",
-        category: "file_change",
-        scope: "run",
-        ref: null,
-        path: "src/app.ts",
-        operation: "modified",
-        patch: "@@ -1 +1 @@\n-old\n+new",
-        text: "Updated app entry",
-      },
-    }, 3000));
-    applyEnvelope(state, envelope(5, {
-      type: "run_detail",
-      detail: {
-        key: "diag:1",
-        category: "diagnostic",
-        scope: "run",
-        ref: null,
-        level: "warning",
-        action: "Check the workspace permissions.",
-        text: "Skipped unwritable cache file",
-      },
-    }, 4000));
-    applyEnvelope(state, envelope(6, {
-      type: "message_end",
-      messageId: replyId,
-      messageSeq: 1,
-      contextSeq: 1,
-      message: {
-        role: "assistant",
-        content: [{ type: "text", text: "Done." }],
-        api: null, provider: null, model: null, usage: null, stopReason: "stop", timestamp: 5000,
-      },
-    }, 5000));
-    applyEnvelope(state, envelope(7, {
-      type: "agent_end", messages: [], status: "stopped", stopReason: "stop",
-      errorMessage: null, answerMessageId: replyId, workspaceCommit: null,
-    }, 6000));
-
-    const item = conversationItems(state).find((entry): entry is ResponseItem => entry.kind === "response")!;
+    const reader = createAgentSessionReadState(cut);
+    const compaction = { key: "compaction:1", category: "compaction", scope: "run", ref: null } as const;
+    function detail(seq: number, value: AgentSessionProcessDetail) {
+      reader.apply(event(seq, { type: "process_changed", entry: {
+        key: value.key, runId, kind: "detail", detail: value, timestamp: seq * 1000,
+      } }));
+    }
+    detail(2, { ...compaction, status: "started", text: "Compacting context (threshold)" });
+    detail(3, { ...compaction, status: "completed", text: "Context compacted" });
+    detail(4, {
+      key: "file:src/app.ts", category: "file_change", scope: "run", ref: null,
+      path: "src/app.ts", operation: "modified", patch: "@@ -1 +1 @@\n-old\n+new", text: "Updated app entry",
+    });
+    detail(5, {
+      key: "diag:1", category: "diagnostic", scope: "run", ref: null, level: "warning",
+      action: "Check the workspace permissions.", text: "Skipped unwritable cache file",
+    });
+    const { message } = assistant(replyId, 1, "Done.");
+    reader.apply(event(6, { type: "message_end", messageId: replyId, messageSeq: 1, contextSeq: 1, message }));
+    reader.apply(event(7, { type: "agent_end", status: "stopped", stopReason: "stop",
+      errorMessage: null, answerMessageId: replyId, workspaceCommit: null }));
+    const item = reply(reader.value);
     const detailBlocks = item.process.filter((block) => block.kind === "detail");
     expect(detailBlocks).toHaveLength(3);
     expect(detailBlocks.map((b) => b.kind === "detail" ? b.detail.text : "")).toEqual([
@@ -432,47 +240,19 @@ describe("generic process entries (run_detail)", () => {
 });
 
 describe("token usage display", () => {
-  it("replaces standalone usage_updated reports without summing them with assistant.usage", async () => {
-    const state = emptyConversation(sessionId);
-    applyRunSnapshot(state, makeSnapshot());
-    applyEnvelope(state, envelope(2, {
-      type: "usage_updated",
-      usage: {
-        last: { input: 100, output: 50, cacheRead: 0, cacheWrite: 0, totalTokens: 150 },
-        total: { input: 100, output: 50, cacheRead: 0, cacheWrite: 0, totalTokens: 150 },
-        turn: "t1",
-        messageId: null,
-      },
-    }));
-    applyEnvelope(state, envelope(3, {
-      type: "usage_updated",
-      usage: {
-        last: { input: 200, output: 80, cacheRead: 20, cacheWrite: 0, reasoning: 10, totalTokens: 310 },
-        total: { input: 300, output: 130, cacheRead: 20, cacheWrite: 0, reasoning: 10, totalTokens: 460 },
-        turn: "t1",
-        messageId: replyId,
-      },
-    }));
-    applyEnvelope(state, envelope(4, {
-      type: "message_end",
-      messageId: replyId,
-      messageSeq: 1,
-      contextSeq: 1,
-      message: {
-        role: "assistant",
-        content: [{ type: "text", text: "Answer" }],
-        api: null, provider: null, model: null,
-        usage: { input: 999, output: 999, cacheRead: 0, cacheWrite: 0, totalTokens: 1998, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-        stopReason: "stop",
-        timestamp: 5000,
-      },
-    }));
-    applyEnvelope(state, envelope(5, {
-      type: "agent_end", messages: [], status: "stopped", stopReason: "stop",
-      errorMessage: null, answerMessageId: replyId, workspaceCommit: null,
-    }));
-
-    const item = conversationItems(state).find((entry): entry is ResponseItem => entry.kind === "response")!;
+  it("replaces standalone usage_updated reports without summing them with assistant usage", async () => {
+    const reader = createAgentSessionReadState(cut);
+    reader.apply(event(2, { type: "usage_updated", usage: {
+      counts: { input: 100, output: 50, cacheRead: 0, cacheWrite: 0, totalTokens: 150 },
+    } }));
+    reader.apply(event(3, { type: "usage_updated", usage: {
+      counts: { input: 300, output: 130, cacheRead: 20, cacheWrite: 0, reasoning: 10, totalTokens: 460 }, lastCallTokens: 310,
+    } }));
+    const { message } = assistant(replyId, 1, "Answer", { input: 999, output: 999, cacheRead: 0, cacheWrite: 0, totalTokens: 1998 });
+    reader.apply(event(4, { type: "message_end", messageId: replyId, messageSeq: 1, contextSeq: 1, message }));
+    reader.apply(event(5, { type: "agent_end", status: "stopped", stopReason: "stop",
+      errorMessage: null, answerMessageId: replyId, workspaceCommit: null }));
+    const item = reply(reader.value);
     expect(item.usage).toEqual({
       counts: { input: 300, output: 130, cacheRead: 20, cacheWrite: 0, reasoning: 10, totalTokens: 460 },
       lastCallTokens: 310,
@@ -500,26 +280,12 @@ describe("token usage display", () => {
   });
 
   it("shows completion timestamp and expandable tokens in the footer for a stopped run without an answer", async () => {
-    const state = emptyConversation(sessionId);
-    const zeroCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
-    applyRunSnapshot(state, makeSnapshot({
-      run: makeRun({ status: "stopped", stopReason: "aborted", answerMessageId: null, finishedAt: new Date(5000).toISOString() }),
-      messages: [
-        { id: userId, runId, messageSeq: 0, contextSeq: 0, message: { role: "user", content: "Hi", timestamp: 1 } },
-        {
-          id: replyId, runId, messageSeq: 1, contextSeq: 1,
-          message: {
-            role: "assistant",
-            content: [{ type: "thinking", thinking: "Working" }],
-            api: null, provider: null, model: null,
-            usage: { input: 120, output: 30, cacheRead: 0, cacheWrite: 0, totalTokens: 150, cost: zeroCost },
-            stopReason: "aborted", timestamp: 4000,
-          },
-        },
-      ],
-    }));
-
-    const item = conversationItems(state).find((entry): entry is ResponseItem => entry.kind === "response")!;
+    const counts = { input: 120, output: 30, cacheRead: 0, cacheWrite: 0, totalTokens: 150 };
+    const reader = createAgentSessionReadState({
+      ...cut, run: stopped([{ kind: "thinking", key: "think", messageId: replyId, text: "Working", status: "done", runId, order: 1 }], "aborted"),
+      messages: [...cut.messages, assistant(replyId, 1, "", counts)],
+    });
+    const item = reply(reader.value);
     const root = mountResponse(item);
     await nextTick();
 
@@ -533,59 +299,22 @@ describe("token usage display", () => {
     expect(root.querySelector(".usage-breakdown")?.textContent).toContain("Input 120");
   });
 
-  it("sums settled assistant.usage across steps of a run in history replay", () => {
-    const state = emptyConversation(sessionId);
-    const zeroCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
-    applyHistoryPage(state, makeHistory([
-      { id: userId, runId, messageSeq: 0, contextSeq: 0, message: { role: "user", content: "Hi", timestamp: 1 } },
-      {
-        id: replyId, runId, messageSeq: 1, contextSeq: 1,
-        message: {
-          role: "assistant",
-          content: [{ type: "toolCall", id: "c1", name: "read", arguments: { path: "a.txt" } }],
-          api: null, provider: null, model: null,
-          usage: { input: 400, output: 50, cacheRead: 100, cacheWrite: 0, totalTokens: 550, cost: zeroCost },
-          stopReason: "toolUse", timestamp: 2000,
-        },
-      },
-      { id: "77777777-7777-4777-8777-777777777774", runId, messageSeq: 2, contextSeq: 2, message: { role: "toolResult", toolCallId: "c1", toolName: "read", content: [{ type: "text", text: "ok" }], isError: false, timestamp: 3000 } },
-      {
-        id: reply2Id, runId, messageSeq: 3, contextSeq: 3,
-        message: {
-          role: "assistant",
-          content: [{ type: "text", text: "Final answer" }],
-          api: null, provider: null, model: null,
-          usage: { input: 500, output: 120, cacheRead: 200, cacheWrite: 30, totalTokens: 850, cost: zeroCost },
-          stopReason: "stop", timestamp: 4000,
-        },
-      },
-    ], [makeRun({ status: "stopped", stopReason: "stop", answerMessageId: reply2Id, finishedAt: new Date(5000).toISOString() })]));
-
-    const item = conversationItems(state).find((entry): entry is ResponseItem => entry.kind === "response")!;
-    expect(item.usage).toEqual({
+  it("sums settled assistant usage across steps of a run in history replay", () => {
+    const reader = createAgentSessionReadState({
+      ...cut, run: { ...stopped([], "stop"), answerMessageId: reply2Id },
+      messages: [
+        ...cut.messages,
+        assistant(replyId, 1, "First step", { input: 400, output: 50, cacheRead: 100, cacheWrite: 0, totalTokens: 550 }),
+        assistant(reply2Id, 3, "Final answer", { input: 500, output: 120, cacheRead: 200, cacheWrite: 30, totalTokens: 850 }),
+      ],
+    });
+    expect(reply(reader.value).usage).toEqual({
       counts: { input: 900, output: 170, cacheRead: 300, cacheWrite: 30, totalTokens: 1400 },
     });
   });
 
   it("does not warn about unknown tool outcomes when the reader stopped the run", async () => {
-    const state = emptyConversation(sessionId);
-    applyRunSnapshot(state, makeSnapshot({
-      run: makeRun({ status: "stopped", stopReason: "aborted", finishedAt: new Date(5000).toISOString() }),
-      messages: [
-        { id: userId, runId, messageSeq: 0, contextSeq: 0, message: { role: "user", content: "Deploy", timestamp: 1 } },
-        {
-          id: replyId, runId, messageSeq: 1, contextSeq: 1,
-          message: {
-            role: "assistant",
-            content: [{ type: "toolCall", id: "c1", name: "agent", arguments: { op: "wait", taskId: "33333333-3333-4333-8333-333333333333" } }],
-            api: null, provider: null, model: null, usage: null, stopReason: "toolUse", timestamp: 2000,
-          },
-        },
-      ],
-      toolExecutions: [{ toolCallId: "c1", toolName: "agent", args: { op: "wait" }, status: "unknown", result: null }],
-    }));
-
-    const item = conversationItems(state).find((entry): entry is ResponseItem => entry.kind === "response")!;
+    const item = reply({ ...cut, run: stopped([tool("unknown", "unknown", 1)], "aborted") });
     const root = mountResponse(item);
     await nextTick();
 

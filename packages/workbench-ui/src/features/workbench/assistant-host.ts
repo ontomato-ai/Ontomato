@@ -43,7 +43,6 @@ export function createAssistantClient(
     request: (path, init) => request(`${PREFIX}${path}`, init),
     applicationId,
     workspaceIdForAgent,
-    tasks: true,
   });
 }
 

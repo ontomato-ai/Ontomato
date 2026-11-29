@@ -3,14 +3,14 @@ import { computed, inject, ref } from "vue";
 import { Brain, ChevronRight, CircleHelp, LoaderCircle, Wrench } from "lucide-vue-next";
 import { shellContextKey } from "../context";
 import { activitySummary, describeTool, resolveToolRenderer } from "../tools";
-import type { DisplayProcessStep } from "../types";
+import type { ProcessStepView } from "../types";
 import ToolStep from "./ToolStep.vue";
 
 /**
  * Consecutive thinking and tool steps as one line, folded whether they run or not: the reader opens it to see them, and
  * it stays as they left it. Tool steps use host overrides or ToolStep.
  */
-const props = defineProps<{ steps: DisplayProcessStep[]; active: boolean }>();
+const props = defineProps<{ steps: ProcessStepView[]; active: boolean }>();
 const shell = inject(shellContextKey)!;
 const open = ref(false);
 
@@ -34,8 +34,8 @@ const summary = computed(() => {
     : { label: labels.steps(toolCount.value), subject: "", detail: "" };
 });
 
-function stepComponent(step: DisplayProcessStep) {
-  return step.args === undefined ? null : resolveToolRenderer(step, shell.toolRenderers.value);
+function stepComponent(step: ProcessStepView) {
+  return step.toolName ? resolveToolRenderer(step, shell.toolRenderers.value) : null;
 }
 </script>
 

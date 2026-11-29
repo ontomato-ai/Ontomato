@@ -2,7 +2,6 @@
 import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import type { AgentSessionTaskProcessSnapshot } from "@ontomato/contracts/agent-session-read-values";
 import { shellContextKey } from "../../context";
-import { useTaskProcess } from "../../useTaskProcess";
 import { registeredTaskResponse } from "../../view";
 import ProcessDetail from "../ProcessDetail.vue";
 import ProcessInput from "../ProcessInput.vue";
@@ -10,15 +9,12 @@ import ShellProcess from "../ShellProcess.vue";
 import TaskMarkdown from "./TaskMarkdown.vue";
 
 /** A delegated task's own thinking, notes and steps, live while it runs; its answer is its last note here. */
-const props = defineProps<{ sessionId: string; taskId: string; open: boolean; nativeRunId?: string }>();
+const props = defineProps<{ sessionId: string; taskId: string; open: boolean }>();
 const shell = inject(shellContextKey)!;
 const observe = shell.observeTaskProcess;
-const native = !observe && shell.tasks && props.nativeRunId
-  ? useTaskProcess(shell.tasks, props.sessionId, props.taskId, props.nativeRunId)
-  : null;
 const snapshot = shallowRef<AgentSessionTaskProcessSnapshot | null>(null);
 const error = ref<string | null>(null);
-const response = computed(() => snapshot.value ? registeredTaskResponse(snapshot.value) : native?.response.value ?? null);
+const response = computed(() => snapshot.value ? registeredTaskResponse(snapshot.value) : null);
 
 if (observe) {
   let release: (() => void) | undefined;

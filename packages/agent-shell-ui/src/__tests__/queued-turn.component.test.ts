@@ -1,12 +1,18 @@
+/// <reference path="../../../apps-sdk/src/env.d.ts" />
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createApp, h, nextTick, reactive, ref, type App } from "vue";
-import type { AgentHostClient } from "../host";
-import type { AgentHostRunSnapshot, AgentHostSendResult } from "@ontomato/contracts/agent-host";
-import type { AgentTasksFrame } from "@ontomato/contracts/agent-tasks";
-import type { RuntimeEventEnvelope } from "@ontomato/contracts/agent-runtime-events";
-import { useAgentConversation } from "../useAgentConversation";
-import ShellConversation from "../components/ShellConversation.vue";
-import { shellContextKey, type ShellContext } from "../context";
+import { computed, createApp, defineComponent, h, onScopeDispose, shallowRef, type App } from "vue";
+import type { AgentSessionHistoryValue, AgentSessionMessageRecord, AgentSessionReplyItem, AgentSessionRunValue } from "@ontomato/contracts/agent-session-read-values";
+import { encodeAgentSessionRunPosition } from "@ontomato/contracts/agent-session-read-values";
+import type { AgentSessionTaskSnapshot } from "@ontomato/contracts/agent-session-task-snapshot";
+import { AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
+import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
+import { usePanelAgentConversation } from "../../../apps-sdk/src/chat/usePanelAgentConversation";
+import { panelContextKey, type PanelContext } from "../../../apps-sdk/src/panel/context";
+import type { MemberData, MemberDataAppendConsume } from "../../../apps-sdk/src/panel/direct";
+import { panelMemberKey, type PanelMemberContext } from "../../../apps-sdk/src/panel/member";
+import type { MemberDataState } from "../../../apps-sdk/src/panel/member-data-state";
+import AgentChat from "../components/AgentChat.vue";
+import type { RegisteredConversationActions, ShellLabels } from "../types";
 
 const sessionId = "11111111-1111-4111-8111-111111111111";
 const queuedRunId = "22222222-2222-4222-8222-222222222222";
@@ -49,309 +55,181 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function createClient(options?: { onTasksSubscribe?: (emit: (frame: AgentTasksFrame) => void) => void }) {
-  let taskFrameHandler: ((frame: AgentTasksFrame) => void) | null = null;
-  let streamFrameHandler: ((frame: { type: "event"; envelope: RuntimeEventEnvelope }) => void) | null = null;
-  const send = vi.fn<Parameters<AgentHostClient["send"]>, ReturnType<AgentHostClient["send"]>>();
-  const readRun = vi.fn<Parameters<AgentHostClient["readRun"]>, ReturnType<AgentHostClient["readRun"]>>();
-  const readHistory = vi.fn<Parameters<AgentHostClient["readHistory"]>, ReturnType<AgentHostClient["readHistory"]>>().mockResolvedValue({
-    session: { id: sessionId, agentId: "agent-1", applicationId: "agents", title: "Scheduled", createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(), latestRun: null },
-    messages: [],
-    runs: [],
-    latestRun: null,
-    pendingQuestions: [],
-    page: { olderCursor: null, nextCursor: null, throughCursor: `${sessionId}:0`, messageSeq: 0 },
-  });
-  const client = {
-    send,
-    readRun,
-    readHistory,
-    createSession: vi.fn(),
-    cancel: vi.fn(async () => ({ run: null })),
-    subscribe: vi.fn((_sid, _rid, _after, handlers) => {
-      streamFrameHandler = (frame) => handlers.frame(frame);
-      return () => {
-        streamFrameHandler = null;
-      };
-    }),
-    tasks: {
-      subscribe: vi.fn((_sid, handlers) => {
-        taskFrameHandler = handlers.frame;
-        options?.onTasksSubscribe?.(handlers.frame);
-        return () => {
-          taskFrameHandler = null;
-        };
-      }),
-    },
-  } as unknown as AgentHostClient;
+const time = new Date(0).toISOString();
+const agentId = "55555555-5555-4555-8555-555555555555";
+const streamId = "66666666-6666-4666-8666-666666666666";
 
+const queued = (...inputIds: string[]): AgentSessionTaskSnapshot => ({
+  sessionId, tasks: [], preparationFailures: [],
+  queuedRuns: inputIds.length ? [{ runId: queuedRunId, inputIds }] : [],
+});
+const input = (id: string, text: string, messageSeq: number): AgentSessionMessageRecord => ({
+  id, runId: null, messageSeq, contextSeq: null, message: { role: "user", content: text, timestamp: messageSeq },
+});
+const running: AgentSessionRunValue = {
+  id: queuedRunId, status: "running",
+  stopReason: null, errorMessage: null, answerMessageId: null, workspaceCommit: null,
+  createdAt: time, finishedAt: null, process: [],
+};
+const position = (seq: number) => ({ runId: queuedRunId, streamId, seq });
+
+function page(messages: AgentSessionMessageRecord[], run?: AgentSessionRunValue, seq = 1): AgentSessionHistoryValue {
+  const messageSeq = messages.at(-1)?.messageSeq ?? 0;
   return {
-    client,
-    send,
-    readRun,
-    readHistory,
-    emitTasks: (frame: AgentTasksFrame) => taskFrameHandler?.(frame),
-    emitRunEvent: (envelope: RuntimeEventEnvelope) =>
-      streamFrameHandler?.({ type: "event", envelope }),
+    session: {
+      id: sessionId, agentId, applicationId: "agents", title: "Scheduled",
+      createdAt: time, updatedAt: time, latestRun: run ? { id: run.id, status: run.status, stopReason: run.stopReason } : null,
+    },
+    messages, runs: run ? [run] : [], pendingQuestions: [],
+    latestRun: run ? { run, cursor: position(seq), messages, pendingQuestions: [], pendingMessages: [], artifacts: [] } : null,
+    page: { olderCursor: null, nextCursor: null, throughCursor: `${sessionId}:${messageSeq}`, messageSeq },
   };
 }
 
-function mountShell(client: AgentHostClient) {
-  let conversation!: ReturnType<typeof useAgentConversation>;
+const delivery = (messageId: string, mode: "run" | "steer", status: "starting" | "running") => ({
+  delivery: { messageId, delivery: mode, runId: queuedRunId, status },
+});
+
+function mountMember(initial: AgentSessionHistoryValue) {
+  const history = shallowRef(initial);
+  const taskState = shallowRef<MemberDataState>({ status: "ready", value: queued() });
+  const activeTaskReads = new Set<symbol>();
+  const observed = new Map<string, MemberDataAppendConsume>();
+  const send = vi.fn<[string], Promise<RuntimeJsonValue>>();
+  const data: MemberData = {
+    use(name) {
+      expect(name).toBe("taskSnapshot");
+      const token = Symbol();
+      activeTaskReads.add(token);
+      onScopeDispose(() => { activeTaskReads.delete(token); });
+      return computed(() => taskState.value);
+    },
+    async read(name) {
+      if (name === "history") return { status: "ready", value: history.value };
+      expect(name).toBe("runArtifacts");
+      return { status: "ready", value: [] };
+    },
+    observe(name, consume) {
+      observed.set(name, consume);
+      return () => { if (observed.get(name) === consume) observed.delete(name); };
+    },
+  };
+  const member = {
+    key: "chat", projection: { operations: { send: {} } }, data,
+    inputs: computed(() => ({ sessionTarget: { className: AGENT_SESSION, primaryKey: sessionId } })),
+    param: () => ({ value: computed(() => null), set: () => true }),
+  } as unknown as PanelMemberContext;
+  const panel = {
+    instance: {
+      operationIdOf: (_member: string, name: string) => name,
+      memberPathOf: () => [{ member: "chat" }],
+      async writeOperation(name: string, request: { call: { input: { message: string } } }) {
+        expect(name).toBe("send");
+        return { decision: "confirm", response: {
+          kind: "dispatched", outcome: { kind: "success", data: await send(request.call.input.message) },
+        } };
+      },
+    },
+  } as unknown as PanelContext;
+  let chat!: ReturnType<typeof usePanelAgentConversation>;
+  const errors = vi.fn();
   const root = document.createElement("div");
   document.body.append(root);
-  app = createApp({
+  app = createApp(defineComponent({
     setup() {
-      conversation = useAgentConversation(() => client, () => "agent-1");
-      return () =>
-        h(ShellConversation, {
-          items: conversation.items.value,
-          sessionId: conversation.state.sessionId,
-          agent: { id: "agent-1", name: "Analyst", description: "", icon: null, enabled: true, applicationId: "agents" },
-          loading: conversation.loading.value,
-          loadError: conversation.loadError.value,
-          hasOlder: Boolean(conversation.olderCursor.value),
-          loadingOlder: conversation.loadingOlder.value,
-          olderError: conversation.olderError.value,
-          historyRevision: conversation.historyRevision.value,
-          sendError: conversation.sendError.value,
-          pendingInput: conversation.pendingInput.value,
-          busy: conversation.busy.value,
-          sending: conversation.sending.value,
-          onSend: (text: string) => void conversation.send("agent-1", text),
-          onStop: () => void conversation.cancel(),
-        });
+      chat = usePanelAgentConversation({
+        agentId: () => agentId, createInput: () => ({}), display: () => null, loadFailed: () => "Read failed",
+        error: errors, complete() {}, sessionChanged() {}, sessionRevoked() {},
+      });
+      const actions: RegisteredConversationActions = {
+        send: async (text) => await chat.deliver(text) ? sessionId : null,
+        cancel: chat.cancel, retry: chat.retry, loadOlder: chat.loadOlder, observeTaskProcess: chat.observeTaskProcess,
+        answerQuestion: async () => false,
+      };
+      return () => h(AgentChat, {
+        conversation: chat.conversation.value, actions, agent: null, labels: labels as ShellLabels,
+        artifacts: { resolveArtifact: async () => null, readArtifact: async () => new Blob() },
+      });
     },
-  });
-  app.provide(shellContextKey, {
-    labels: ref(labels),
-    slots: {},
-    toolRenderers: ref([]),
-    questions: {
-      pending: ref([]),
-      sending: ref(false),
-      answer: vi.fn(),
-      view: reactive({ open: true, current: null, drafts: {}, skipped: [] }),
-    },
-  } as unknown as ShellContext);
+  }));
+  app.provide(panelContextKey, panel);
+  app.provide(panelMemberKey, () => member);
   app.mount(root);
-  return { root, conversation };
+  return {
+    root, chat, errors, history, send, activeTaskReads, observed,
+    updateTasks: (value: AgentSessionTaskSnapshot) => { taskState.value = { status: "ready", value }; },
+  };
 }
 
-const runningSnapshot: AgentHostRunSnapshot = {
-  run: {
-    id: queuedRunId,
-    sessionId,
-    status: "running",
-    stopReason: null,
-    errorMessage: null,
-    answerMessageId: null,
-    workspaceCommit: null,
-    createdAt: new Date(30).toISOString(),
-    finishedAt: null,
-    resolvedSkills: [],
-  },
-  cursor: { seq: 3, streamId: "stream-1", runId: queuedRunId },
-  messages: [
-    {
-      id: firstInputId,
-      runId: queuedRunId,
-      messageSeq: 2,
-      contextSeq: 2,
-      message: { role: "user", content: "Check monthly revenue", timestamp: 10 },
-    },
-  ],
-  pendingMessages: [],
-  toolExecutions: [],
-  artifacts: [],
-  pendingQuestions: [],
-};
-
 it("shows a queued waiting indicator on delivery status 'starting' and transitions cleanly through running to completed", async () => {
-  const { client, send, readRun, emitRunEvent } = createClient();
-  const { root, conversation } = mountShell(client);
-  await conversation.open(sessionId);
-  await nextTick();
+  const member = mountMember(page([]));
+  const first = input(firstInputId, "Check monthly revenue", 2);
+  const second = input(secondInputId, "Include refunds too", 3);
+  await vi.waitFor(() => expect(member.chat.conversation.value.session?.id).toBe(sessionId));
+  member.send
+    .mockImplementationOnce(async () => {
+      member.history.value = page([first]);
+      member.updateTasks(queued(firstInputId));
+      return delivery(firstInputId, "run", "starting");
+    })
+    .mockImplementationOnce(async () => {
+      member.history.value = page([first, second]);
+      member.updateTasks(queued(firstInputId, secondInputId));
+      return delivery(secondInputId, "steer", "starting");
+    });
+  await member.chat.deliver("Check monthly revenue");
+  await vi.waitFor(() => expect(member.root.querySelector(".user-queued")?.textContent).toContain(labels.queuedWaiting));
+  expect(member.chat.conversation.value.busy).toBe(true);
+  await member.chat.deliver("Include refunds too");
+  await vi.waitFor(() => expect(member.root.querySelectorAll(".user-queued")).toHaveLength(2));
 
-  const firstResult: AgentHostSendResult = {
-    delivery: {
-      messageId: firstInputId,
-      sessionRef: { providerId: "workbench", sessionId },
-      runId: queuedRunId,
-      delivery: "run",
-      status: "starting",
-    },
-    input: {
-      id: firstInputId,
-      runId: null,
-      messageSeq: 2,
-      contextSeq: null,
-      message: { role: "user", content: "Check monthly revenue", timestamp: 10 },
-    },
-    pendingQuestions: [],
-    replayed: false,
-    snapshot: null,
+  const consumed = [first, second].map(row => ({ ...row, runId: queuedRunId, contextSeq: row.messageSeq }));
+  member.history.value = page(consumed, running, 3);
+  member.updateTasks(queued());
+  await vi.waitFor(() => expect(member.observed.has("reply")).toBe(true));
+  await vi.waitFor(() => expect(member.root.querySelectorAll(".user-queued")).toHaveLength(0));
+  expect(member.chat.conversation.value.busy).toBe(true);
+
+  member.history.value = page(consumed, { ...running, status: "stopped", stopReason: "stop", finishedAt: time }, 4);
+  const end: AgentSessionReplyItem = {
+    type: "event", envelope: { sessionId, cursor: position(4), timestamp: time, event: {
+      type: "agent_end", status: "stopped", stopReason: "stop", errorMessage: null, answerMessageId: null, workspaceCommit: null,
+    } },
   };
-  send.mockResolvedValueOnce(firstResult);
-
-  await conversation.send("agent-1", "Check monthly revenue");
-  await nextTick();
-
-  expect(conversation.busy.value).toBe(true);
-  expect(conversation.queuedRunId.value).toBe(queuedRunId);
-  expect(conversation.items.value).toEqual([
-    { kind: "user", key: firstInputId, text: "Check monthly revenue", answer: false, queued: true },
-  ]);
-  expect(root.querySelector(".user-queued")?.textContent).toContain(labels.queuedWaiting);
-
-  // A second message coalescing into the same queued run also displays the queued waiting state.
-  const secondResult: AgentHostSendResult = {
-    delivery: {
-      messageId: secondInputId,
-      sessionRef: { providerId: "workbench", sessionId },
-      runId: queuedRunId,
-      delivery: "steer",
-      status: "starting",
-    },
-    input: {
-      id: secondInputId,
-      runId: null,
-      messageSeq: 3,
-      contextSeq: null,
-      message: { role: "user", content: "Include refunds too", timestamp: 20 },
-    },
-    pendingQuestions: [],
-    replayed: false,
-    snapshot: null,
-  };
-  send.mockResolvedValueOnce(secondResult);
-
-  await conversation.send("agent-1", "Include refunds too");
-  await nextTick();
-
-  expect(root.querySelectorAll(".user-queued")).toHaveLength(2);
-
-  // When the queued run starts running, queued indicators clear and active run takes over.
-  readRun.mockResolvedValueOnce(runningSnapshot);
-  await conversation.followRun(queuedRunId);
-  await nextTick();
-
-  expect(conversation.queuedRunId.value).toBeNull();
-  expect(conversation.activeRunId.value).toBe(queuedRunId);
-  expect(conversation.busy.value).toBe(true);
-  expect(root.querySelectorAll(".user-queued")).toHaveLength(0);
-
-  // Once the run completes, busy returns to false.
-  emitRunEvent({
-    sessionId,
-    cursor: { seq: 4, streamId: "stream-1", runId: queuedRunId },
-    timestamp: new Date(40).toISOString(),
-    event: {
-      type: "agent_end",
-      status: "stopped",
-      stopReason: "stop",
-      errorMessage: null,
-      answerMessageId: null,
-      workspaceCommit: null,
-      messages: [],
-    },
-  });
-  await new Promise((resolve) => requestAnimationFrame(resolve));
-  await nextTick();
-
-  expect(conversation.activeRunId.value).toBeNull();
-  expect(conversation.busy.value).toBe(false);
+  member.observed.get("reply")!([end], { position: encodeAgentSessionRunPosition(position(4)) });
+  await vi.waitFor(() => expect(member.chat.conversation.value.busy).toBe(false));
+  expect(member.errors).not.toHaveBeenCalled();
 });
 
-it("keeps task updates connected throughout a steer POST", async () => {
-  const { client, send, readRun } = createClient();
-  let tasksConnected = false;
-  client.tasks!.subscribe = () => {
-    tasksConnected = true;
-    return () => { tasksConnected = false; };
-  };
-  const { conversation } = mountShell(client);
-  await conversation.open(sessionId);
-  readRun.mockResolvedValueOnce(runningSnapshot);
-  await conversation.followRun(queuedRunId);
-  expect(tasksConnected).toBe(true);
+it("keeps registered task updates connected throughout an in-flight steer operation", async () => {
+  const member = mountMember(page([], running));
+  await vi.waitFor(() => expect(member.observed.has("reply")).toBe(true));
+  const taskReads = [...member.activeTaskReads];
+  expect(taskReads).toHaveLength(1);
+  const steer = delivery(secondInputId, "steer", "running");
+  let finishSend!: (result: RuntimeJsonValue) => void;
+  member.send.mockImplementationOnce(() => new Promise(resolve => { finishSend = resolve; }));
 
-  const receipt: AgentHostSendResult = {
-    delivery: {
-      messageId: secondInputId,
-      sessionRef: { providerId: "workbench", sessionId },
-      runId: queuedRunId,
-      delivery: "steer",
-      status: "running",
-    },
-    input: {
-      id: secondInputId, runId: null, messageSeq: 3, contextSeq: null,
-      message: { role: "user", content: "Use ultramarine", timestamp: 35 },
-    },
-    pendingQuestions: [],
-    replayed: false,
-    snapshot: null,
-  };
-  let finishSend!: (result: AgentHostSendResult) => void;
-  const pendingReceipt = new Promise<AgentHostSendResult>(resolve => { finishSend = resolve; });
-  let connectedAtPost: boolean | undefined;
-  send.mockImplementationOnce(() => {
-    connectedAtPost = tasksConnected;
-    return pendingReceipt;
-  });
-
-  const sending = conversation.send("agent-1", "Use ultramarine");
-  expect(connectedAtPost).toBe(true);
-  expect(tasksConnected).toBe(true);
-  expect(conversation.activeRunId.value).toBe(queuedRunId);
-  finishSend(receipt);
-  expect((await sending)?.delivery).toEqual(receipt.delivery);
-  expect(tasksConnected).toBe(true);
+  const sending = member.chat.deliver("Use ultramarine");
+  await vi.waitFor(() => expect(member.send).toHaveBeenCalledWith("Use ultramarine"));
+  expect([...member.activeTaskReads]).toEqual(taskReads);
+  const next = queued(firstInputId);
+  member.updateTasks(next);
+  await vi.waitFor(() => expect(member.chat.conversation.value.tasks).toEqual(next));
+  expect([...member.activeTaskReads]).toEqual(taskReads);
+  finishSend(steer);
+  expect(await sending).toEqual(steer.delivery);
+  expect([...member.activeTaskReads]).toEqual(taskReads);
+  expect(member.errors).not.toHaveBeenCalled();
 });
 
-it("projects server-reported queuedRuns on session open and clears when the task stream removes them", async () => {
-  const { client, readHistory, emitTasks } = createClient();
-  readHistory.mockResolvedValueOnce({
-    session: { id: sessionId, agentId: "agent-1", applicationId: "agents", title: "Scheduled", createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(), latestRun: null },
-    messages: [
-      {
-        id: firstInputId,
-        runId: null,
-        messageSeq: 2,
-        contextSeq: null,
-        message: { role: "user", content: "Waiting after reload", timestamp: 10 },
-      },
-    ],
-    runs: [],
-    latestRun: null,
-    pendingQuestions: [],
-    page: { olderCursor: null, nextCursor: null, throughCursor: `${sessionId}:2`, messageSeq: 2 },
-  });
-  const { root, conversation } = mountShell(client);
-  await conversation.open(sessionId);
-  emitTasks({
-    type: "tasks_snapshot",
-    sessionId,
-    tasks: [],
-    qualityResults: [],
-    queuedRuns: [{ runId: queuedRunId, inputIds: [firstInputId], createdAt: new Date(10).toISOString() }],
-    settled: false,
-  });
-  await nextTick();
-
-  expect(conversation.busy.value).toBe(true);
-  expect(root.querySelector(".user-queued")?.textContent).toContain(labels.queuedWaiting);
-
-  emitTasks({
-    type: "tasks_snapshot",
-    sessionId,
-    tasks: [],
-    qualityResults: [],
-    queuedRuns: [],
-    settled: false,
-  });
-  await nextTick();
-
-  expect(conversation.busy.value).toBe(false);
-  expect(root.querySelector(".user-queued")).toBeNull();
+it("projects server-reported queuedRuns on session open and clears when the registered task snapshot removes them", async () => {
+  const member = mountMember(page([input(firstInputId, "Waiting after reload", 2)]));
+  member.updateTasks(queued(firstInputId));
+  await vi.waitFor(() => expect(member.root.querySelector(".user-queued")?.textContent).toContain(labels.queuedWaiting));
+  expect(member.chat.conversation.value.busy).toBe(true);
+  member.updateTasks(queued());
+  await vi.waitFor(() => expect(member.root.querySelector(".user-queued")).toBeNull());
+  expect(member.chat.conversation.value.busy).toBe(false);
+  expect(member.errors).not.toHaveBeenCalled();
 });

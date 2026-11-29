@@ -2,7 +2,6 @@
 import { computed, inject, onBeforeUnmount, ref, watch } from "vue";
 import { copyText } from "@ontomato/foundation-ui/clipboard";
 import { Check, ChevronRight, CircleAlert, CircleHelp, Copy, LoaderCircle, Square, ThumbsDown, ThumbsUp, TriangleAlert } from "lucide-vue-next";
-import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import type { MessageActionContext, ShellFeedbackPort, ShellFeedbackValue } from "../types";
 import SlotOutlet from "./SlotOutlet.vue";
 import TaskCard from "./tasks/TaskCard.vue";
@@ -67,7 +66,6 @@ const messageActionScope = computed<MessageActionContext>(() => ({
   text: props.item.answerText,
   workspaceCommit: props.item.workspaceCommit,
   workspaceId: shell.workspaceId,
-  ...(props.item.outcome === undefined ? {} : { outcome: props.item.outcome as RuntimeJsonValue }),
 }));
 const target = computed(() =>
   props.sessionId && !props.item.running && hasActions.value

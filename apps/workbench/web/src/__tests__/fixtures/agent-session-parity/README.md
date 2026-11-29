@@ -13,7 +13,12 @@ pnpm --dir apps/workbench exec vitest run --root web \
   --config src/__tests__/fixtures/agent-session-parity/vitest.parity.config.ts --reporter=verbose
 ```
 
-The dedicated Vitest configuration includes only the `.parity.ts` test and reuses the production Web aliases and plugins. The default Web test glob leaves out this suffix. The full recordings stay in rollout.
+The dedicated Vitest configuration includes only the `.parity.ts` test and reuses the production Web aliases and plugins. The default Web test glob leaves out this suffix. The full recordings stay in rollout. The original comparison lane reads the production Shell source from cutover revision
+`16dd5a832722da9fdaa3e73e4e5f861360c7d2c4` in Git through the dedicated Vitest configuration. Fetch that revision if it is missing
+from a shallow checkout. The legacy reducer and client are neither copied into the test tree nor imported from the current product.
+The registered lane uses the current owner, SDK and shared renderer. The session comparison also
+loads the original invariants spec from that revision. Its client queue-overflow and terminal drain checks describe
+the retired transport and remain runnable as reference evidence.
 
 The additional isolated 128:3010 recording uses only the reviewed `bench-3010-真实快照边界/cases` export, configurable with `ONTOMATO_AGENT_SESSION_PARITY_BENCH_CASES`. It retains content slots in the sanitized captures and documents empty thinking text, same-cursor tool updates, and official task GETs bracketing the parent run GET in `隔离录制交接.md`. That task alignment is independent evidence of the same observed running task around the parent snapshot. The task calls were separate HTTP reads. Earlier numbered 3000 GETs are also fed to both sides. As documented in `实录交接.md`, those captures can omit thinking slots, so an index-dependent discrepancy on those cuts needs an index-preserving witness before it supports a product conclusion.
 

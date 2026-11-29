@@ -3,7 +3,6 @@ import { createApp, defineComponent, h, nextTick, type PropType } from "vue";
 import { artifactPath } from "@ontomato/contracts/agent-artifact-markdown";
 import { MarkdownView } from "@ontomato/foundation-ui/markdown";
 import { linkedArtifacts, resolveArtifactRenderer } from "../artifacts";
-import { skillOfCommand, stepActivity } from "../tools";
 
 /** The artifact Markdown contract: which destinations are files, and which renderer gets them. */
 describe("artifact references", () => {
@@ -41,18 +40,6 @@ describe("artifact references", () => {
       fallback: table.component,
     });
     expect(resolveArtifactRenderer("outputs/a.csv", [csv, report], defaults).component).toBe(csv.component);
-  });
-
-  it("names the skill whose script a bash command runs", () => {
-    expect(skillOfCommand("python skills/ontomato-analyst/scripts/query.py --q x")).toBe("ontomato-analyst");
-    expect(skillOfCommand("cd /w && node ./skills/report-writer/run.mjs")).toBe("report-writer");
-    expect(skillOfCommand("python outputs/skills.py")).toBeNull();
-  });
-
-  it("shows asking for data as calling the skill, and reading the script as neither", () => {
-    const step = (command: string) => ({ toolName: "bash", skill: "ontomato-analyst", args: { command } });
-    expect(stepActivity(step("cd skills/ontomato-analyst && node ontomato.mjs ask --question q"))).toBe("skill");
-    expect(stepActivity(step("cat skills/ontomato-analyst/ontomato.mjs"))).toBe("run");
   });
 
   it("keeps unclosed references pending while streaming", async () => {

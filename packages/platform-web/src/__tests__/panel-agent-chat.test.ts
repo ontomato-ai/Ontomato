@@ -724,6 +724,88 @@ describe("AgentChat registered member", () => {
     expect(chat.complete).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { pick: "Run", selectedOption: 1, own: false, late: true },
+    { pick: "Do not run", selectedOption: 0, own: false, late: false },
+    { pick: "Run", selectedOption: undefined, own: true, late: false },
+  ])("answers an operation confirmation through the registered member ($pick, own=$own, late=$late)", async ({ pick, selectedOption, own, late }) => {
+    const question = {
+      requestId: questionId, source: { session: { providerId: "workbench", sessionId: registeredSession }, runId: oldRun },
+      message: "Run **Inspect now** on e2e task as Alice?", defaultAssumption: "Do not run",
+      options: [{ label: "Do not run", isDefault: true }, { label: "Run" }],
+    };
+    const questionRecord: AgentSessionHistoryValue["messages"][number] = {
+      id: questionId, runId: oldRun, messageSeq: 2, contextSeq: null,
+      message: { role: "notification", kind: "agent-question", source: question.source, content: question.message,
+        defaultAssumption: question.defaultAssumption, options: question.options, timestamp: 2 },
+    };
+    let asked = !late;
+    let answer: RegisteredCall["input"] | null = null;
+    const chat = await mountRegisteredChat({
+      sessionId: registeredSession,
+      history: sid => tail(sid, {
+        runs: [makeRun(oldRun, "stopped", oldMessage)],
+        pendingQuestions: asked && !answer ? [question] : [],
+        messages: [
+          assistantMessage(oldMessage, oldRun, 1, "The previous reply finished."),
+          ...(asked ? [questionRecord] : []),
+          ...(answer ? [{
+            id: chatId(31), runId: null, messageSeq: 3, contextSeq: null,
+            message: { role: "notification" as const, kind: "agent-answer" as const, content: String(answer.message),
+              replyTo: questionId, source: { kind: "user" as const }, timestamp: 3 },
+          }] : []),
+        ],
+      }),
+      invoke(name, call) {
+        expect(name).toBe("answer");
+        answer = call.input;
+        return sent("receipt");
+      },
+    });
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("The previous reply finished."));
+    if (late) {
+      expect(chat.member().querySelector(".questions-toggle")).toBeNull();
+      const taskRead = chat.observed.find(observer => observer.request.dataName === "taskSnapshot")!;
+      expect(taskRead.request.inputs.sessionTarget).toEqual(objectRef(AGENT_SESSION, registeredSession));
+      asked = true;
+      taskRead.handlers.value?.({ status: "ready", value: { sessionId: registeredSession, tasks: [], queuedRuns: [], preparationFailures: [] } });
+    }
+    const toggle = await vi.waitFor(() => {
+      const button = chat.member().querySelector<HTMLButtonElement>(".questions-toggle");
+      expect(button).toBeTruthy();
+      return button!;
+    });
+    if (!chat.member().querySelector(".questions-body")) toggle.click();
+    await vi.waitFor(() => expect(chat.member().querySelector(".question-text strong")?.textContent).toBe("Inspect now"));
+    const responses = chat.member().querySelectorAll(".response").length;
+    const option = [...chat.member().querySelectorAll<HTMLButtonElement>("button.question-option")]
+      .find(button => button.querySelector(".option-label")?.textContent?.trim().startsWith(pick))!;
+    option.click();
+    await flushPromises();
+    if (own) {
+      const field = chat.member().querySelector<HTMLInputElement>(".question-option input")!;
+      field.value = pick;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      await flushPromises();
+    }
+    chat.member().querySelector(".questions-body")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(chat.calls).toMatchObject([{ name: "answer", call: {
+      target: { objectType: AGENT_SESSION, primaryKey: registeredSession }, input: { message: pick, replyTo: questionId },
+    } }]));
+    const call = chat.calls[0]!.call.input;
+    if (selectedOption === undefined) expect(call).not.toHaveProperty("selectedOption");
+    else expect(call.selectedOption).toBe(selectedOption);
+    await vi.waitFor(() => expect(chat.member().querySelector(".answer-text")?.textContent).toBe(en.assistant.answered.replace("{text}", pick)));
+    expect(chat.member().querySelector(".answer-question")?.textContent).toBe(question.message);
+    expect(chat.member().querySelector(".questions-toggle")).toBeNull();
+    expect(chat.member().querySelector(".waiting")).toBeNull();
+    expect(chat.member().querySelectorAll(".response")).toHaveLength(responses);
+    expect(chat.observed.some(item => item.request.dataName === "reply")).toBe(false);
+    expect(chat.reads.some(item => item.dataName === "runArtifacts")).toBe(false);
+    expect(chat.complete).not.toHaveBeenCalled();
+    expect(chat.directMount.instance.state.values.value.session).toEqual(objectRef(AGENT_SESSION, registeredSession));
+  });
+
   it("replaces the live history cut, cancels the selected run and clears only the revoked member", async () => {
     const privateNote = "This member's live detail";
     const peerNote = "The other member's answer remains visible";
