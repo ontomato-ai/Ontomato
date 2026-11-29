@@ -501,8 +501,18 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     return createAgentSessionReadState(snapshot);
   }
 
+  function discardPendingSend() {
+    sendSequence++;
+    sending.value = false;
+    pendingInput.value = null;
+    sendError.value = null;
+  }
+
   async function bindSession(id: string | null, publish = false) {
-    if (sessionId.value === id) return true;
+    if (sessionId.value === id) {
+      if (id === null && publish) discardPendingSend();
+      return true;
+    }
     if (!await sessionTarget.set(id === null ? null : { className: AGENT_SESSION, primaryKey: id }) ||
         sessionId.value !== id) return false;
     if (publish) options.sessionChanged(id);
@@ -645,12 +655,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
       firstSend: isFirstSend ? "pending" : null,
       observedRuns: new Set(),
     } : null;
-    if (!isFirstSend) {
-      sendSequence++;
-      sending.value = false;
-      pendingInput.value = null;
-      sendError.value = null;
-    }
+    if (!isFirstSend) discardPendingSend();
     loadError.value = null;
     accessDenied.value = false;
     loading.value = false;
