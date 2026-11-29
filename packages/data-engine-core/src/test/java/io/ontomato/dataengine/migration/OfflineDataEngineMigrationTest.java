@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -23,6 +24,7 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.config.TaskManagementConfigUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -72,6 +74,18 @@ class OfflineDataEngineMigrationTest {
     assertEquals(List.of("second"), assembled);
     assertEquals(List.of(), executed);
     assertEquals(Set.of(), applied);
+  }
+
+  @Test
+  void normalStartupRunsTheMigrationListInIdOrder() {
+    var application = new Application();
+    var runner = new DataEngineMigrationRunner();
+    ReflectionTestUtils.setField(runner, "jdbcTemplate", application.jdbcTemplate());
+    ReflectionTestUtils.setField(runner, "transactions", application.transactions());
+    ReflectionTestUtils.setField(runner, "migrations", List.of(application.third(), application.first()));
+    runner.run(new DefaultApplicationArguments());
+    assertEquals(List.of("first", "third"), executed);
+    assertEquals(Set.of("first", "third"), applied);
   }
 
   @Configuration(proxyBeanMethods = false)

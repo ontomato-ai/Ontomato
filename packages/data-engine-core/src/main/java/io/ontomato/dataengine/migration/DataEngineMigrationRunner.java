@@ -4,10 +4,10 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.function.Supplier;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -34,8 +34,9 @@ public class DataEngineMigrationRunner implements ApplicationRunner {
 	@Autowired
 	private TransactionTemplate transactions;
 
-	@Autowired
-	private ObjectProvider<DataEngineMigration> migrations;
+	@Lazy
+	@Autowired(required = false)
+	private List<DataEngineMigration> migrations = List.of();
 
 	record Selection(String id, Supplier<DataEngineMigration> bean) {}
 
