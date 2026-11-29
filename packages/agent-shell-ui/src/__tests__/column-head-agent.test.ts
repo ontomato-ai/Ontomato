@@ -74,7 +74,7 @@ function client(): AgentHostClient {
 }
 
 /** The agent platform's shell, opened at an address that may already carry a page beside the conversation. */
-function render(options: { page: string | null; agentPicker?: boolean; title?: string; historyPageSelected?: boolean }) {
+function render(options: { page: string | null; agentPicker?: boolean; title?: string }) {
   const display = testDisplay(workbench, {
     initial: options.page ? { page: { featureId: options.page, address: `/${options.page}`, instance: options.page }, view: "side" } : undefined,
   });
@@ -96,7 +96,6 @@ function render(options: { page: string | null; agentPicker?: boolean; title?: s
         h(AgentShell, {
           workbench: { ...workbench, label: options.title ?? workbench.label }, client: host, labels, nav,
           agentPicker: options.agentPicker ?? true, title: options.title ?? workbench.label,
-          historyPageSelected: options.historyPageSelected,
           agentId: agentId.value, "onUpdate:agentId": (id: string | null) => (agentId.value = id),
           display,
         });

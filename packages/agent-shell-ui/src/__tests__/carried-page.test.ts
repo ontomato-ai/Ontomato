@@ -77,7 +77,6 @@ function render(
   history?: { agentId: string; messages: { id: string; content: string }[] },
   beside: PageContext = page,
   bindStream = false,
-  inlineArtifacts = false,
 ) {
   const sent: string[] = [];
   const send = vi.fn(async (_sessionId: string, input: AgentHostSendRequest) => {
@@ -127,7 +126,7 @@ function render(
       return () => h(AgentShell, {
         ref: shell, workbench, client, labels, nav, agentId: shownAgent.value,
         "onUpdate:agentId": (id: string | null) => (shownAgent.value = id),
-        display, inlineArtifacts,
+        display,
         sessionId: sessionId.value, "onUpdate:sessionId": (id: string | null) => (sessionId.value = id),
       });
     },
@@ -379,7 +378,7 @@ it("does not say again that the page is closed in a conversation that already sa
 });
 
 it("keeps a report mounted while its linked file is previewed, and restores it on close", async () => {
-  const { root, display, client } = render({ agentId, messages: [] }, page, false, true);
+  const { root, display, client } = render({ agentId, messages: [] }, page, false);
   await settle();
   const report = { id: "report", runId, path: "outputs/reports/test/report.md" };
   await display.openArtifact({ key: "report", artifact: report as never, title: "Report" });
