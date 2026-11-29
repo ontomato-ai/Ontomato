@@ -6,6 +6,7 @@ import { ElInput } from "element-plus/es/components/input/index";
 import { ElOption } from "element-plus/es/components/select/index";
 import { ElSelect } from "element-plus/es/components/select/index";
 import type { ParsedLogRecord } from "@ontomato/contracts/observe";
+import type { ServiceLogSourceRole } from "@ontomato/contracts/panel-projection";
 import { appIcon } from "@ontomato/platform-shell";
 import { observeMemberData, useMemberParam } from "../panel/member";
 import { usePanelContext } from "../panel/context";
@@ -17,8 +18,8 @@ const FLUSH_INTERVAL_MS = 100;
 type LogEntry = ParsedLogRecord & { key: number };
 
 const props = withDefaults(defineProps<{
-  /** Service log source this column observes (`ontomato`, `data-agent` or `backend`). */
-  source: string;
+  /** Service role this column observes (`workbench` for the current edition or `backend` for ontology). */
+  source: ServiceLogSourceRole;
   /** Column title text. */
   title: string;
   /** Small source label beside the title. */
@@ -182,12 +183,13 @@ onBeforeUnmount(() => {
         class="keyword-input"
       />
       <span class="panel-spacer" />
-      <el-button size="small" :type="paused ? 'warning' : 'default'" @click="togglePause">
+      <el-button size="small" :type="connected ? 'danger' : 'primary'" @click="connected ? disconnect() : connect()">
+        {{ connected ? t("common.disconnect") : t("common.connect") }}
+      </el-button>
+      <el-button size="small" :disabled="!connected" @click="togglePause">
         {{ paused ? t("common.continue") : t("common.pause") }}
       </el-button>
       <el-button size="small" @click="clearLogs">{{ t("common.clear") }}</el-button>
-      <el-button v-if="!connected" size="small" type="primary" @click="connect">{{ t("common.connect") }}</el-button>
-      <el-button v-else size="small" type="danger" plain @click="disconnect">{{ t("common.disconnect") }}</el-button>
     </div>
 
     <div ref="container" class="log-content">
@@ -270,9 +272,10 @@ onBeforeUnmount(() => {
   word-break: break-all;
   color: var(--sdk-text-color-regular);
 }
-.log-line.log-error { color: var(--el-color-error); }
+.log-line.log-error { color: var(--el-color-danger); }
 .log-line.log-warn { color: var(--el-color-warning); }
-.log-line.log-debug { color: var(--sdk-text-color-secondary); }
+.log-line.log-debug { color: var(--el-text-color-placeholder); }
+.log-line.log-info { color: var(--el-color-success); }
 .empty-state {
   display: flex;
   align-items: center;

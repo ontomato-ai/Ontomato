@@ -77,7 +77,7 @@ type LiveRequest = ProductPanelLiveReadsRequest["reads"][number];
 interface LogStream {
   reads: LiveRequest[];
   signal: AbortSignal;
-  append(source: ParsedLogSource, position: number, messages: readonly string[]): void;
+  append(member: "workbenchLogs" | "backendLogs", source: ParsedLogSource, position: number, messages: readonly string[]): void;
 }
 
 /** Only the fetch response is replaced. The real host opens, cancels and restores the member stream. */
@@ -99,8 +99,8 @@ function captureLogStreams() {
         streams.push({
           reads,
           signal,
-          append(source, position, messages) {
-            const index = reads.findIndex(read => read.runtimeParams?.source === source);
+          append(member, source, position, messages) {
+            const index = reads.findIndex(read => read.memberPath[0]?.member === member);
             expect(index).toBeGreaterThanOrEqual(0);
             const frame = productPanelLiveReadFrameSchema.parse({
               kind: "append", index, position,
@@ -207,24 +207,24 @@ async function connectBoth() {
 it("mounts the registered logs panel and routes each source only to its own column", async () => {
   const { left, right, stream } = await connectBoth();
   expect(stream.reads).toEqual([
-    { source: { kind: "registered", applicationId, useId: use.id }, memberPath: [{ member: "workbenchLogs" }], dataName: "lines", inputs: {}, runtimeParams: { source: "ontomato" } },
+    { source: { kind: "registered", applicationId, useId: use.id }, memberPath: [{ member: "workbenchLogs" }], dataName: "lines", inputs: {}, runtimeParams: { source: "workbench" } },
     { source: { kind: "registered", applicationId, useId: use.id }, memberPath: [{ member: "backendLogs" }], dataName: "lines", inputs: {}, runtimeParams: { source: "backend" } },
   ]);
-  stream.append("ontomato", 11, ["workbench only"]);
-  stream.append("backend", 21, ["ontology only"]);
+  stream.append("workbenchLogs", "ontomato", 11, ["workbench only"]);
+  stream.append("backendLogs", "backend", 21, ["ontology only"]);
   await vi.waitFor(() => expect(lines(right).map(line => line.textContent)).toEqual(["[INFO] [backend] ontology only"]));
   expect(lines(left).map(line => line.textContent)).toEqual(["[INFO] [ontomato] workbench only"]);
 });
 
 it("restores both log positions after hiding and keeps the paused column paused", async () => {
   const { left, right, active, stream } = await connectBoth();
-  stream.append("ontomato", 11, ["left before hiding"]);
-  stream.append("backend", 12, ["right before hiding"]);
+  stream.append("workbenchLogs", "ontomato", 11, ["left before hiding"]);
+  stream.append("backendLogs", "backend", 12, ["right before hiding"]);
   await vi.waitFor(() => expect(right.textContent).toContain("right before hiding"));
   await click(right, "common.pause");
-  stream.append("backend", 13, ["right delivered while paused"]);
+  stream.append("backendLogs", "backend", 13, ["right delivered while paused"]);
   // A visible line after the paused batch proves the live reader handled that batch before hiding.
-  stream.append("ontomato", 14, ["left after paused batch"]);
+  stream.append("workbenchLogs", "ontomato", 14, ["left after paused batch"]);
   await vi.waitFor(() => expect(left.textContent).toContain("left after paused batch"));
 
   await reportVisibility("hidden");
@@ -232,17 +232,17 @@ it("restores both log positions after hiding and keeps the paused column paused"
   await reportVisibility("visible");
   const resumed = await vi.waitFor(() => {
     const [current] = active();
-    expect(current?.reads.map(read => [read.runtimeParams?.source, read.position])).toEqual([["ontomato", 14], ["backend", 13]]);
+    expect(current?.reads.map(read => [read.runtimeParams?.source, read.position])).toEqual([["workbench", 14], ["backend", 13]]);
     return current!;
   });
   expect(button(right, "common.continue")).toBeDefined();
-  resumed.append("backend", 15, ["right after showing"]);
-  resumed.append("ontomato", 16, ["left after showing"]);
+  resumed.append("backendLogs", "backend", 15, ["right after showing"]);
+  resumed.append("workbenchLogs", "ontomato", 16, ["left after showing"]);
   await vi.waitFor(() => expect(left.textContent).toContain("left after showing"));
   expect(left.textContent).toContain("left before hiding");
   expect(lines(right).map(line => line.textContent)).toEqual(["[INFO] [backend] right before hiding"]);
   await click(right, "common.continue");
-  resumed.append("backend", 17, ["right after resuming"]);
+  resumed.append("backendLogs", "backend", 17, ["right after resuming"]);
   await vi.waitFor(() => expect(lines(right).map(line => line.textContent)).toEqual([
     "[INFO] [backend] right before hiding", "[INFO] [backend] right after resuming",
   ]));
@@ -250,17 +250,23 @@ it("restores both log positions after hiding and keeps the paused column paused"
 
 it("leaves a user-disconnected column off after hiding and showing", async () => {
   const { left, right, active, streams } = await connectBoth();
+  const pause = button(right, "common.pause")!;
+  const clear = button(right, "common.clear");
+  expect([...right.querySelectorAll(".panel-toolbar > button")]).toEqual([button(right, "common.disconnect"), pause, clear]);
+  expect(pause.disabled).toBe(false);
   await click(right, "common.disconnect");
-  await vi.waitFor(() => expect(active()[0]?.reads.map(read => read.runtimeParams?.source)).toEqual(["ontomato"]));
+  expect([...right.querySelectorAll(".panel-toolbar > button")]).toEqual([button(right, "common.connect"), pause, clear]);
+  expect(pause.disabled).toBe(true);
+  await vi.waitFor(() => expect(active()[0]?.reads.map(read => read.runtimeParams?.source)).toEqual(["workbench"]));
   await reportVisibility("hidden");
   expect(active()).toHaveLength(0);
 
   const beforeShowing = streams.length;
   await reportVisibility("visible");
-  await vi.waitFor(() => expect(active()[0]?.reads.map(read => read.runtimeParams?.source)).toEqual(["ontomato"]));
-  expect(streams.slice(beforeShowing).flatMap(stream => stream.reads.map(read => read.runtimeParams?.source))).toEqual(["ontomato"]);
+  await vi.waitFor(() => expect(active()[0]?.reads.map(read => read.runtimeParams?.source)).toEqual(["workbench"]));
+  expect(streams.slice(beforeShowing).flatMap(stream => stream.reads.map(read => read.runtimeParams?.source))).toEqual(["workbench"]);
   expect(button(right, "common.connect")).toBeDefined();
-  active()[0]!.append("ontomato", 11, ["connected after showing"]);
+  active()[0]!.append("workbenchLogs", "ontomato", 11, ["connected after showing"]);
   await vi.waitFor(() => expect(left.textContent).toContain("connected after showing"));
   expect(lines(right)).toHaveLength(0);
 });
@@ -273,12 +279,12 @@ it("follows appended log lines only when the viewport was at the bottom", async 
     clientHeight: { value: 20 },
   });
   viewport.scrollTop = 77;
-  stream.append("ontomato", 11, ["while reading older lines"]);
+  stream.append("workbenchLogs", "ontomato", 11, ["while reading older lines"]);
   await vi.waitFor(() => expect(left.textContent).toContain("while reading older lines"));
   expect(viewport.scrollTop).toBe(77);
 
   viewport.scrollTop = 78;
-  stream.append("ontomato", 12, ["while following the end"]);
+  stream.append("workbenchLogs", "ontomato", 12, ["while following the end"]);
   await vi.waitFor(() => expect(left.textContent).toContain("while following the end"));
   await nextTick();
   expect(viewport.scrollTop).toBeGreaterThan(78);
@@ -287,9 +293,9 @@ it("follows appended log lines only when the viewport was at the bottom", async 
 it("keeps the latest log window in arrival order when an append crosses the buffer limit", async () => {
   const { left, stream } = await connectBoth();
   const messages = Array.from({ length: 5001 }, (_, index) => `line ${index + 1}`);
-  stream.append("ontomato", 5000, messages.slice(0, 5000));
+  stream.append("workbenchLogs", "ontomato", 5000, messages.slice(0, 5000));
   await vi.waitFor(() => expect(lines(left)).toHaveLength(5000), { timeout: 5000 });
-  stream.append("ontomato", 5001, messages.slice(5000));
+  stream.append("workbenchLogs", "ontomato", 5001, messages.slice(5000));
   await vi.waitFor(() => {
     const visible = lines(left);
     expect(visible).toHaveLength(4000);

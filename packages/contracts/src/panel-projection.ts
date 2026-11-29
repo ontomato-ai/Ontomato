@@ -321,7 +321,7 @@ export const panelReadParameterSchemas = {
   panelFormValues: panelFormValuesSchema,
   changedField: fieldPath.nullable(),
   keyword: z.string(),
-  logSource: z.enum(["data-agent", "ontomato", "backend"]),
+  logSource: z.enum(["workbench", "backend"]),
   logLevel: z.enum(["debug", "info", "warn", "error"]),
   objectGrantField: z.string().min(1),
   agentKind: z.string().trim().min(1),
@@ -370,6 +370,8 @@ export const panelReadParameterSchemas = {
   metricViewStatus: z.enum(["PENDING_REVIEW", "PUBLISHED", "UNUSED"]),
   metricViewOrigin: z.enum(["USER", "SYSTEM"]),
 };
+
+export type ServiceLogSourceRole = z.infer<typeof panelReadParameterSchemas.logSource>;
 
 type ReadInput = DirectProjectionPorts["inputs"][string];
 
