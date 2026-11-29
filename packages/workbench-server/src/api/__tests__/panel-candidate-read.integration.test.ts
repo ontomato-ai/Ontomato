@@ -108,7 +108,7 @@ beforeAll(async () => {
     ownerReads += req.body.reads.length;
     res.json({
       viewer: req.body.viewer,
-      results: [{ status: "ready", payload: { id: "review", name: "Review candidate" } }],
+      results: [{ status: "ready", payload: { primaryKey: "review", label: "Review candidate", fields: { status: "Pending review" } } }],
     });
   });
   const authenticate: express.RequestHandler = (req, _res, next) => {
