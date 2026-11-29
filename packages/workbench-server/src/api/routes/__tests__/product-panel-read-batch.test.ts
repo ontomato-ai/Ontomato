@@ -504,11 +504,10 @@ it.each(["metric", "card result", "card form", "card metric source", "customer r
     if (ownerRefused) return { text: JSON.stringify({ viewer: body.viewer, results: [
       { status: "forbidden", error: "Execution exceeds the caller class scope" },
     ] }) };
-    const anchor = { attributes: [{ ...key, className: "org" }], answer: { success: true, data: { data: {} } } };
-    const payload = isModel ? modelForm : isAttributeList ? attributeFacts : isRecord ? anchor : isRelationship ? {
-      anchor,
-      label: "Staff", typeLabels: {}, targetAttributes: { person: [{ ...key, className: "person" }] },
-      directions: [{ targetClass: "person", direction: "incoming", status: "ok", rows: [{ id: "p1" }] }],
+    const record = { ...node, label: "o1", fields: { id: "o1" }, fieldLabels: { id: key.showName } };
+    const payload = isModel ? modelForm : isAttributeList ? attributeFacts : isRecord ? record : isRelationship ? {
+      anchorLabel: "o1", label: "Staff", typeLabels: {},
+      directions: [{ targetClass: "person", direction: "incoming", status: "ok", rows: [{ primaryKey: "p1", label: "p1" }] }],
     } : name === "describe" ? { status: "available", metric: {
       id: metricId, revision: "rev", status: "PUBLISHED", name: "Metric", parameterDefs: [], outputColumns: columns,
     } } : name === "parameterForm" ? { revision: "rev", fields: [], values: {}, readOnly: [] } : output;
