@@ -3,7 +3,10 @@ import {
   DEFAULT_CHAT_CONTEXT_WINDOW,
   DEFAULT_MODEL_MAX_RETRIES,
   DEFAULT_MODEL_TIMEOUT_SECONDS,
+  modelCapabilitySchema,
+  modelDescriptionResponseSchema,
   modelConnectionNameSchema,
+  reasoningLevelSchema,
   modelConnectionWriteSchema,
   modelEntrySchema,
   modelNameSchema,
@@ -15,9 +18,12 @@ import {
   ontologyAgentModelWriteSchema,
   requiresApiBase,
   supportsEmbeddings,
+  type ModelDescription,
+  type ModelDescriptionResponse,
   type ModelConnection,
   type ModelConnectionWrite,
   type ModelEntry,
+  type ModelOverrides,
   type ModelProvider,
   type ModelSettingsData,
   type ModelSettingsWrite,
@@ -64,8 +70,8 @@ import {
   ownerWriteFailure,
   type DataQueryOperationHost,
 } from "../product-panels/data-query-operations";
-import type { JavaPanelRead } from "../product-panels/java-panel-reads";
-import { ownerReadRegistration, type RegisteredDataReadContext, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
+import { readViaJava, type JavaPanelRead } from "../product-panels/java-panel-reads";
+import { ownerFactsRegistration, ownerReadRegistration, readyPayload, type RegisteredDataReadContext, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { operationHost } from "../product-panels/operation-host";
 import type {
   PanelImpactInspector,
@@ -159,10 +165,17 @@ const connectionFormValuesSchema = z.object({
   provider: modelProviderSchema,
   apiBase: z.string().optional(),
   apiKey: z.string(),
-  extraHeaders: z.array(headerRowSchema).optional(),
 }).strict();
 const connectionEditFormValuesSchema = connectionFormValuesSchema.partial({ apiKey: true });
 type ConnectionFormValues = z.infer<typeof connectionFormValuesSchema>;
+
+const DIRECTORY_WIRE = "@directory";
+const directoryValueFields = ["capabilities", "reasoningWire", "reasoningLevels"] as const;
+const directoryValuesSchema = z.object({
+  capabilities: z.array(modelCapabilitySchema),
+  reasoningWire: z.string(),
+  reasoningLevels: z.array(reasoningLevelSchema),
+}).strict();
 
 const modelFormValuesSchema = z.object({
   name: z.string(),
@@ -170,8 +183,15 @@ const modelFormValuesSchema = z.object({
   type: z.enum(["chat", "embedding"]),
   contextWindow: z.number().nullable().optional(),
   maxOutputTokens: z.number().nullable().optional(),
-  supportsReasoning: z.boolean().optional(),
-  supportsVision: z.boolean().optional(),
+  capabilities: z.array(modelCapabilitySchema).nullish(),
+  reasoningWire: z.string().nullish(),
+  reasoningLevels: z.array(reasoningLevelSchema).nullish(),
+  extraHeaders: z.array(headerRowSchema).optional(),
+  additionalRequestParameters: z.string().optional(),
+  modelMatch: z.string().optional(),
+  reasoningPreview: z.string().optional(),
+  directoryValues: directoryValuesSchema.optional(),
+  directoryOverrides: z.array(z.enum(directoryValueFields)).optional(),
   temperature: z.number().nullable().optional(),
   topP: z.number().nullable().optional(),
   dimensions: z.number().nullable().optional(),
@@ -401,7 +421,6 @@ function toConnectionFormValues(name: string, connection: ModelConnection): Conn
     provider: connection.provider,
     apiBase: connection.apiBase ?? "",
     apiKey: "",
-    extraHeaders: Object.entries(connection.extraHeaders ?? {}).map(([headerName, value]) => ({ name: headerName, value })),
   };
 }
 
@@ -440,9 +459,6 @@ function parseConnectionDraft(
     }
   }
 
-  const headers = parseExtraHeaders(values.extraHeaders, locale);
-  errors.push(...headers.errors);
-
   const apiBase = values.apiBase === "" || values.apiBase === null || values.apiBase === undefined
     ? undefined
     : values.apiBase;
@@ -450,19 +466,14 @@ function parseConnectionDraft(
     provider: values.provider,
     ...(apiBase !== undefined ? { apiBase } : {}),
     apiKey: connectionDraftApiKey(values.apiKey, existingName === null ? undefined : settings.connections[existingName]),
-    ...(headers.extraHeaders ? { extraHeaders: headers.extraHeaders } : {}),
   });
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
-      if (issue.path[0] === "extraHeaders" && typeof issue.path[1] === "string" && headers.headerIndexByName.has(issue.path[1])) {
-        errors.push({ field: `/extraHeaders/${headers.headerIndexByName.get(issue.path[1])}/value`, code: issueCode(issue), message: issue.message });
-      } else {
-        const field = issue.path.length > 0 ? `/${issue.path.join("/")}` : "/apiKey";
-        const code = issue.code === z.ZodIssueCode.custom && issue.path[0] === "apiBase" && apiBase === undefined
-          ? "required"
-          : issueCode(issue);
-        errors.push({ field, code, message: issue.message });
-      }
+      const field = issue.path.length > 0 ? `/${issue.path.join("/")}` : "/apiKey";
+      const code = issue.code === z.ZodIssueCode.custom && issue.path[0] === "apiBase" && apiBase === undefined
+        ? "required"
+        : issueCode(issue);
+      errors.push({ field, code, message: issue.message });
     }
   }
 
@@ -489,7 +500,7 @@ function buildConnectionForm(
   locale?: string,
 ): PanelFormDescription {
   const baseValues: ConnectionFormValues = creating
-    ? { name: "", provider: "openai", apiBase: "", apiKey: "", extraHeaders: [] }
+    ? { name: "", provider: "openai", apiBase: "", apiKey: "" }
     : toConnectionFormValues(existingName!, settings.connections[existingName!]!);
   const merged = { ...baseValues, ...(inputs.values ?? {}) };
   const evaluated = parseConnectionDraft(merged, creating, existingName, settings, locale);
@@ -502,9 +513,6 @@ function buildConnectionForm(
   const embeddingProviderMismatch = hasExistingEmbedding
     && parsedProvider.success
     && !supportsEmbeddings(parsedProvider.data);
-  const hasSavedHeaders = !creating
-    && existingName !== null
-    && Object.keys(settings.connections[existingName]?.extraHeaders ?? {}).length > 0;
   const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
 
   const fields: PanelFormField[] = [
@@ -563,39 +571,7 @@ function buildConnectionForm(
       valueSchema: cachedZodToRuntimeJsonSchema(creating ? z.string().min(1) : z.string()),
       control: { kind: "text", secret: true, placeholder: "sk-..." },
     },
-    {
-      path: "/extraHeaders",
-      label: t("panels.modelSettings.fields.extraHeaders"),
-      help: t("panels.modelSettings.fields.extraHeadersHelp"),
-      required: false,
-      readOnly: false,
-      fullWidth: true,
-      ...(hasSavedHeaders ? {} : { advanced: true as const }),
-      valueSchema: cachedZodToRuntimeJsonSchema(z.array(headerRowSchema)),
-      control: {
-        kind: "object-array",
-        presentation: "inline",
-        addLabel: t("panels.modelSettings.fields.addHeader"),
-        itemFields: [
-          {
-            path: "/name",
-            label: t("panels.modelSettings.fields.headerName"),
-            required: true,
-            readOnly: false,
-            valueSchema: cachedZodToRuntimeJsonSchema(z.string().min(1)),
-            control: { kind: "text", placeholder: "X-Custom-Header" },
-          },
-          {
-            path: "/value",
-            label: t("panels.modelSettings.fields.headerValue"),
-            required: false,
-            readOnly: false,
-            valueSchema: cachedZodToRuntimeJsonSchema(z.string()),
-            control: { kind: "text", placeholder: "value" },
-          },
-        ],
-      },
-    },
+
   ];
 
   // Report errors only once the user has started editing (or on existing invalid values).
@@ -619,14 +595,117 @@ function toModelFormValues(name: string, entry: ModelEntry): ModelFormValues {
     type: entry.type,
     contextWindow: entry.contextWindow ?? null,
     maxOutputTokens: entry.maxOutputTokens ?? null,
-    supportsReasoning: entry.supportsReasoning ?? false,
-    supportsVision: entry.supportsVision ?? false,
+    capabilities: entry.type === "chat" ? entry.overrides?.capabilities ?? null : null,
+    reasoningWire: entry.type === "chat" ? entry.overrides?.reasoningWire ?? null : null,
+    reasoningLevels: entry.type === "chat" ? entry.overrides?.reasoningLevels ?? null : null,
+    extraHeaders: Object.entries(entry.extraHeaders ?? {}).map(([headerName, value]) => ({ name: headerName, value })),
+    additionalRequestParameters: entry.additionalRequestParameters ? JSON.stringify(entry.additionalRequestParameters, null, 2) : "",
     temperature: entry.temperature ?? null,
     topP: entry.topP ?? null,
     dimensions: entry.type === "embedding" ? entry.dimensions : null,
     timeoutSeconds: entry.timeoutSeconds ?? null,
     maxRetries: entry.maxRetries ?? null,
   };
+}
+
+function directoryValues(description: ModelDescription | undefined): z.infer<typeof directoryValuesSchema> {
+  return {
+    capabilities: description?.directoryCapabilities ?? [],
+    reasoningWire: description?.directoryWire?.ref ?? DIRECTORY_WIRE,
+    reasoningLevels: description?.directoryReasoningLevels ?? [],
+  };
+}
+
+function sameDirectoryValue(value: unknown, baseline: unknown): boolean {
+  if (Array.isArray(value) && Array.isArray(baseline))
+    return value.length === baseline.length && baseline.every(item => value.includes(item));
+  return value === baseline;
+}
+
+function normalizeDraftDirectoryValues(raw: Record<string, unknown>, changedField?: string | null): Record<string, unknown> {
+  const previous = directoryValuesSchema.optional().parse(raw.directoryValues);
+  if (!previous) return raw;
+  const priorOverrides = z.array(z.enum(directoryValueFields)).optional().parse(raw.directoryOverrides);
+  return { ...raw, ...Object.fromEntries(directoryValueFields
+    .filter(field => sameDirectoryValue(raw[field], previous[field])
+      && (changedField === `/${field}` || !priorOverrides?.includes(field)))
+    .map(field => [field, null])) };
+}
+
+async function normalizeSavedOverrides(
+  host: PanelOperationHost, target: { kind: "connection" | "model"; name: string }, entry: ModelEntry,
+): Promise<ModelEntry> {
+  if (entry.type !== "chat" || !entry.overrides) return entry;
+  const { owner, credentials } = host.executor;
+  const { results } = await readViaJava(owner, [{
+    source: { kind: "direct" },
+    call: { type: MODEL_CONNECTION, name: "describe", parameters: { target, model: entry } },
+  }], credentials);
+  const { description } = modelDescriptionResponseSchema.parse(readyPayload(results[0]!).payload);
+  const baseline = directoryValues(description);
+  const overrides = Object.fromEntries(Object.entries(entry.overrides)
+    .filter(([key, value]) => !sameDirectoryValue(value, baseline[key as keyof ModelOverrides])));
+  const { overrides: _overrides, ...model } = entry;
+  return Object.keys(overrides).length ? { ...model, overrides } : model;
+}
+
+function parseModelEntryDraft(raw: Record<string, unknown>, connectionName: string, locale?: string) {
+  const defined = (value: unknown) => value !== null && value !== undefined;
+  const errors: FormFieldError[] = [];
+  const headers = parseExtraHeaders(raw.extraHeaders, locale);
+  errors.push(...headers.errors);
+  let additionalRequestParameters: RuntimeJsonValue | undefined;
+  const requestParameters = z.string().optional().safeParse(raw.additionalRequestParameters);
+  if (!requestParameters.success) {
+    errors.push(...mapZodIssues(requestParameters.error.issues, () => "/additionalRequestParameters"));
+  } else if (requestParameters.data?.trim()) {
+    try {
+      additionalRequestParameters = JSON.parse(requestParameters.data);
+    } catch (error) {
+      errors.push({ field: "/additionalRequestParameters", code: "invalid_format", message: (error as SyntaxError).message });
+    }
+  }
+  const overrides = {
+    ...(defined(raw.capabilities) && { capabilities: raw.capabilities }),
+    ...(defined(raw.reasoningWire) && raw.reasoningWire !== DIRECTORY_WIRE && { reasoningWire: raw.reasoningWire }),
+    ...(defined(raw.reasoningLevels) && { reasoningLevels: raw.reasoningLevels }),
+  };
+  const common = {
+    connection: connectionName,
+    model: raw.model,
+    ...(headers.extraHeaders && { extraHeaders: headers.extraHeaders }),
+    ...(additionalRequestParameters !== undefined && { additionalRequestParameters }),
+    ...(defined(raw.timeoutSeconds) ? { timeoutSeconds: raw.timeoutSeconds } : {}),
+    ...(defined(raw.maxRetries) ? { maxRetries: raw.maxRetries } : {}),
+  };
+  const candidate = raw.type === "embedding"
+    ? {
+      ...common,
+      type: raw.type,
+      dimensions: raw.dimensions === null ? undefined : raw.dimensions,
+    }
+    : {
+      ...common,
+      type: raw.type,
+      ...(defined(raw.contextWindow) ? { contextWindow: raw.contextWindow } : {}),
+      ...(defined(raw.maxOutputTokens) ? { maxOutputTokens: raw.maxOutputTokens } : {}),
+      ...(Object.keys(overrides).length && { overrides }),
+      ...(defined(raw.temperature) ? { temperature: raw.temperature } : {}),
+      ...(defined(raw.topP) ? { topP: raw.topP } : {}),
+    };
+
+  const parsedEntry = modelEntrySchema.safeParse(candidate);
+  if (!parsedEntry.success) {
+    errors.push(...mapZodIssues(parsedEntry.error.issues, (path) => {
+      const [first, second] = path;
+      if (first === "extraHeaders" && typeof second === "string")
+        return `/extraHeaders/${headers.headerIndexByName.get(second)}/value`;
+      if (first === "overrides") return `/${second}`;
+      return `/${path.length ? path.join("/") : "type"}`;
+    }));
+  }
+
+  return { parsedEntry, errors };
 }
 
 function parseModelDraft(
@@ -656,34 +735,8 @@ function parseModelDraft(
     modelName = parsedName.data;
   }
 
-  const defined = (value: unknown) => value !== null && value !== undefined;
-  const common = {
-    connection: connectionName,
-    model: raw.model,
-    ...(defined(raw.timeoutSeconds) ? { timeoutSeconds: raw.timeoutSeconds } : {}),
-    ...(defined(raw.maxRetries) ? { maxRetries: raw.maxRetries } : {}),
-  };
-  const candidate = raw.type === "embedding"
-    ? {
-      ...common,
-      type: raw.type,
-      dimensions: raw.dimensions === null ? undefined : raw.dimensions,
-    }
-    : {
-      ...common,
-      type: raw.type,
-      ...(defined(raw.contextWindow) ? { contextWindow: raw.contextWindow } : {}),
-      ...(defined(raw.maxOutputTokens) ? { maxOutputTokens: raw.maxOutputTokens } : {}),
-      ...(raw.supportsReasoning !== undefined ? { supportsReasoning: raw.supportsReasoning } : {}),
-      ...(raw.supportsVision !== undefined ? { supportsVision: raw.supportsVision } : {}),
-      ...(defined(raw.temperature) ? { temperature: raw.temperature } : {}),
-      ...(defined(raw.topP) ? { topP: raw.topP } : {}),
-    };
-
-  const parsedEntry = modelEntrySchema.safeParse(candidate);
-  if (!parsedEntry.success) {
-    errors.push(...mapZodIssues(parsedEntry.error.issues, (path) => `/${path.length ? path.join("/") : "type"}`));
-  }
+  const { parsedEntry, errors: entryErrors } = parseModelEntryDraft(raw, connectionName, locale);
+  errors.push(...entryErrors);
 
   if (parsedEntry.success && modelName) {
     const check = modelSettingsWriteSchema.safeParse({
@@ -718,8 +771,9 @@ function buildModelForm(
   connectionName: string,
   existingModelName: string | null,
   settings: ModelSettingsData,
-  inputs: Pick<PanelFormRequest, "values">,
+  inputs: { values?: PanelFormRequest["values"]; changedField?: string | null },
   locale?: string,
+  described?: ModelDescriptionResponse,
 ): PanelFormDescription {
   const connection = settings.connections[connectionName];
   if (!connection) throw new HttpError(404, `Connection '${connectionName}' not found`, "NOT_FOUND");
@@ -731,8 +785,11 @@ function buildModelForm(
       type: "chat",
       contextWindow: null,
       maxOutputTokens: null,
-      supportsReasoning: false,
-      supportsVision: false,
+      capabilities: null,
+      reasoningWire: null,
+      reasoningLevels: null,
+      extraHeaders: [],
+      additionalRequestParameters: "",
       temperature: null,
       topP: null,
       dimensions: null,
@@ -741,12 +798,42 @@ function buildModelForm(
     }
     : toModelFormValues(existingModelName, settings.models[existingModelName]!);
 
-  const merged = { ...baseValues, ...(inputs.values ?? {}) };
+  const merged = { ...baseValues, ...normalizeDraftDirectoryValues(inputs.values ?? {}, inputs.changedField) };
   const evaluated = parseModelDraft(merged, connectionName, existingModelName, settings, locale);
   const embeddingAllowed = supportsEmbeddings(connection.provider);
   const isEmbedding = evaluated.values.type === "embedding";
   const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
 
+  const directory = described?.description ?? (existingModelName !== null ? settings.descriptions?.[existingModelName] : undefined);
+  const baseline = directoryValues(directory);
+  const draftValues = evaluated.values as PanelFormDescription["values"];
+  const current = {
+    capabilities: draftValues.capabilities ?? baseline.capabilities,
+    reasoningWire: draftValues.reasoningWire ?? baseline.reasoningWire,
+    reasoningLevels: draftValues.reasoningLevels ?? baseline.reasoningLevels,
+  };
+  const overridden = directoryValueFields.filter(field => draftValues[field] != null && draftValues[field] !== DIRECTORY_WIRE);
+  const followDirectory = t("panels.modelSettings.followDirectory");
+  const directoryHelp = (field: typeof directoryValueFields[number], values: string) =>
+    overridden.includes(field) ? t("panels.modelSettings.directoryBaseline", { values }) : followDirectory;
+  const directoryProvider = modelProviderSchema.safeParse(directory?.providerId);
+  const directoryWireLabel = directory?.directoryWire?.fields.length
+    ? [
+      directoryProvider.success ? providerLabel(directoryProvider.data, locale) : directory?.providerId,
+      directory.directoryWire.fields.join(", "),
+    ].filter(Boolean).join(" · ")
+    : followDirectory;
+  const options = (values: readonly string[], label: (value: string) => string): PanelFormOption[] =>
+    values.map(value => ({ value, label: label(value), description: null, disabled: false, disabledReason: null }));
+  const reasoningOptions = options(reasoningLevelSchema.options, value => t(`panels.modelSettings.reasoning.${value}`));
+  const showReasoning = !isEmbedding && directory?.capabilities.includes("reasoning");
+  const previewText = described?.preview.map(row => [
+    `${row.endpoint} · ${row.selected ? t(`panels.modelSettings.reasoning.${row.selected}`) : "—"} → ${row.actual ? t(`panels.modelSettings.reasoning.${row.actual}`) : "—"}`,
+    ...(row.max_tokens != null ? [t("panels.modelSettings.preview.limit", { n: row.max_tokens })] : []),
+    row.error ?? (Object.keys(row.before ?? {}).length || Object.keys(row.after ?? {}).length
+      ? JSON.stringify({ before: row.before, after: row.after }, null, 2)
+      : t("panels.modelSettings.preview.omit")),
+  ].join("\n")).join("\n\n") ?? "";
   const fields: PanelFormField[] = [
     {
       path: "/type",
@@ -782,6 +869,7 @@ function buildModelForm(
     },
     {
       path: "/model",
+      refreshOnChange: true,
       label: t("panels.modelSettings.fields.upstreamModel"),
       help: t("panels.modelSettings.fields.upstreamModelHelp"),
       required: true,
@@ -789,12 +877,43 @@ function buildModelForm(
       valueSchema: cachedZodToRuntimeJsonSchema(z.string().trim().min(1)),
       control: { kind: "text", placeholder: "gpt-4o" },
     },
+    {
+      path: "/modelMatch",
+      ...(!showReasoning && directory?.wireError && { warning: directory.wireError }),
+      label: t("panels.modelSettings.fields.modelMatch"),
+      readOnly: true,
+      required: false,
+      fullWidth: true,
+      valueSchema: { type: "string" },
+      control: { kind: "text" },
+    },
+    ...(!isEmbedding ? [{
+      path: "/capabilities",
+      label: t("panels.modelSettings.fields.capabilities"),
+      help: directoryHelp("capabilities", baseline.capabilities.map(value =>
+        `${MODEL_CAPABILITY_ICONS[value]} ${t(`panels.modelSettings.capability.${value}`)}`).join(", ") || "—"),
+      readOnly: false,
+      required: false,
+      fullWidth: true,
+      section: "capabilities",
+      refreshOnChange: true,
+      valueSchema: cachedZodToRuntimeJsonSchema(z.array(modelCapabilitySchema).nullable()),
+      control: {
+        kind: "select" as const, multiple: true, collapseTags: false,
+        placeholder: overridden.includes("capabilities") ? "—" : followDirectory,
+        options: modelCapabilitySchema.options.map(value => ({
+          value, label: `${MODEL_CAPABILITY_ICONS[value]} ${t(`panels.modelSettings.capability.${value}`)}`,
+          description: t(`panels.modelSettings.capability.${value}.help`), disabled: false, disabledReason: null,
+        })),
+      },
+    }] : []),
     ...(isEmbedding
       ? [{
         path: "/dimensions",
         label: t("panels.modelSettings.fields.dimensions"),
         help: t("panels.modelSettings.fields.dimensionsHelp"),
-        required: true,
+        section: "parameters",
+          required: true,
         readOnly: false,
         fullWidth: true,
         valueSchema: cachedZodToRuntimeJsonSchema(z.number().int().positive()),
@@ -805,82 +924,172 @@ function buildModelForm(
           path: "/contextWindow",
           label: t("panels.modelSettings.fields.contextWindow"),
           help: t("panels.modelSettings.fields.contextWindowHelp", { defaultWindow: DEFAULT_CHAT_CONTEXT_WINDOW.toLocaleString() }),
-          required: false,
+          section: "parameters",
+      required: false,
           readOnly: false,
           valueSchema: cachedZodToRuntimeJsonSchema(z.number().int().positive().nullable()),
-          control: { kind: "number" as const, presentation: "stepper" as const, min: 1, precision: 0 },
+          control: { kind: "number" as const, presentation: "stepper" as const, placeholder: String(DEFAULT_CHAT_CONTEXT_WINDOW), min: 1, precision: 0 },
         },
         {
           path: "/maxOutputTokens",
+          refreshOnChange: true,
           label: t("panels.modelSettings.fields.maxOutputTokens"),
           help: t("panels.modelSettings.fields.maxOutputTokensHelp"),
-          required: false,
+          section: "parameters",
+      required: false,
           readOnly: false,
           valueSchema: cachedZodToRuntimeJsonSchema(z.number().int().positive().nullable()),
-          control: { kind: "number" as const, presentation: "stepper" as const, min: 1, precision: 0 },
-        },
-        {
-          path: "/supportsReasoning",
-          label: t("panels.modelSettings.fields.supportsReasoning"),
-          required: false,
-          readOnly: false,
-          valueSchema: cachedZodToRuntimeJsonSchema(z.boolean()),
-          control: { kind: "switch" as const },
-        },
-        {
-          path: "/supportsVision",
-          label: t("panels.modelSettings.fields.supportsVision"),
-          required: false,
-          readOnly: false,
-          valueSchema: cachedZodToRuntimeJsonSchema(z.boolean()),
-          control: { kind: "switch" as const },
+          control: { kind: "number" as const, presentation: "stepper" as const, placeholder: t("panels.modelSettings.upstreamDefault"), min: 1, precision: 0 },
         },
         {
           path: "/temperature",
           label: t("panels.modelSettings.fields.temperature"),
           help: t("panels.modelSettings.fields.temperatureHelp"),
-          required: false,
+          section: "parameters",
+      required: false,
           readOnly: false,
-          advanced: true as const,
           valueSchema: cachedZodToRuntimeJsonSchema(z.number().min(0).max(2).nullable()),
-          control: { kind: "number" as const, presentation: "stepper" as const, min: 0, max: 2, step: 0.1 },
+          control: { kind: "number" as const, presentation: "stepper" as const, placeholder: t("panels.modelSettings.upstreamDefault"), min: 0, max: 2, step: 0.1 },
         },
         {
           path: "/topP",
           label: t("panels.modelSettings.fields.topP"),
           help: t("panels.modelSettings.fields.topPHelp"),
-          required: false,
+          section: "parameters",
+      required: false,
           readOnly: false,
-          advanced: true as const,
           valueSchema: cachedZodToRuntimeJsonSchema(z.number().min(0).max(1).nullable()),
-          control: { kind: "number" as const, presentation: "stepper" as const, min: 0, max: 1, step: 0.1 },
+          control: { kind: "number" as const, presentation: "stepper" as const, placeholder: t("panels.modelSettings.upstreamDefault"), min: 0, max: 1, step: 0.1 },
         },
       ]),
     {
       path: "/timeoutSeconds",
       label: t("panels.modelSettings.fields.timeoutSeconds"),
       help: t("panels.modelSettings.fields.timeoutSecondsHelp", { seconds: DEFAULT_MODEL_TIMEOUT_SECONDS }),
+      section: "parameters",
       required: false,
       readOnly: false,
-      advanced: true as const,
       valueSchema: cachedZodToRuntimeJsonSchema(z.number().int().positive().nullable()),
-      control: { kind: "number", presentation: "stepper", min: 1, step: 10, precision: 0 },
+      control: { kind: "number", presentation: "stepper", placeholder: String(DEFAULT_MODEL_TIMEOUT_SECONDS), min: 1, step: 10, precision: 0 },
     },
     {
       path: "/maxRetries",
       label: t("panels.modelSettings.fields.maxRetries"),
       help: t("panels.modelSettings.fields.maxRetriesHelp", { count: DEFAULT_MODEL_MAX_RETRIES }),
+      section: "parameters",
       required: false,
       readOnly: false,
-      advanced: true as const,
       valueSchema: cachedZodToRuntimeJsonSchema(z.number().int().nonnegative().nullable()),
-      control: { kind: "number", presentation: "stepper", min: 0, precision: 0 },
+      control: { kind: "number", presentation: "stepper", placeholder: String(DEFAULT_MODEL_MAX_RETRIES), min: 0, precision: 0 },
+    },
+    ...(showReasoning ? [{
+      path: "/reasoningWire",
+      label: t("panels.modelSettings.fields.reasoningWire"),
+      warning: directory?.wireError,
+      help: directoryHelp("reasoningWire", directoryWireLabel),
+      required: false,
+      readOnly: false,
+      fullWidth: true,
+      section: "reasoning",
+      refreshOnChange: true,
+      valueSchema: cachedZodToRuntimeJsonSchema(z.string().nullable()),
+      control: {
+        kind: "select" as const, filterable: true,
+        options: [
+          { value: baseline.reasoningWire, label: directoryWireLabel, description: null, disabled: false, disabledReason: null },
+          ...(directory?.wireOptions.filter(wire => wire.ref !== baseline.reasoningWire).map(wire => ({
+            value: wire.ref, label: [wire.provider, wire.endpoints.join(", "), wire.fields.join(", ")].filter(Boolean).join(" · "),
+            description: wire.fields.join(", "), disabled: false, disabledReason: null,
+          })) ?? []),
+        ],
+      },
+    }, {
+      path: "/reasoningLevels",
+      label: t("panels.modelSettings.fields.reasoningLevels"),
+      help: directoryHelp("reasoningLevels", baseline.reasoningLevels.map(value =>
+        t(`panels.modelSettings.reasoning.${value}`)).join(", ") || "—"),
+      required: false,
+      readOnly: false,
+      fullWidth: true,
+      section: "reasoning",
+      refreshOnChange: true,
+      valueSchema: cachedZodToRuntimeJsonSchema(z.array(reasoningLevelSchema).nullable()),
+      control: {
+        kind: "select" as const, multiple: true, collapseTags: false, options: reasoningOptions,
+        placeholder: overridden.includes("reasoningLevels") ? "—" : followDirectory,
+      },
+    }, {
+      path: "/reasoningPreview",
+      label: t("panels.modelSettings.fields.reasoningPreview"),
+      required: false,
+      readOnly: true,
+      fullWidth: true,
+      section: "reasoning",
+      valueSchema: { type: "string" } as const,
+      control: { kind: "code" as const, language: "text" as const },
+    }] : []),
+    {
+      path: "/extraHeaders",
+      label: t("panels.modelSettings.fields.extraHeaders"),
+      help: t("panels.modelSettings.fields.modelExtraHeadersHelp"),
+      required: false,
+      readOnly: false,
+      fullWidth: true,
+      section: "request",
+      valueSchema: cachedZodToRuntimeJsonSchema(z.array(headerRowSchema)),
+      control: {
+        kind: "object-array",
+        presentation: "inline",
+        addLabel: t("panels.modelSettings.fields.addHeader"),
+        itemFields: [
+          {
+            path: "/name",
+            label: t("panels.modelSettings.fields.headerName"),
+            required: true,
+            readOnly: false,
+            valueSchema: cachedZodToRuntimeJsonSchema(z.string().min(1)),
+            control: { kind: "text", placeholder: "X-Custom-Header" },
+          },
+          {
+            path: "/value",
+            label: t("panels.modelSettings.fields.headerValue"),
+            required: false,
+            readOnly: false,
+            valueSchema: cachedZodToRuntimeJsonSchema(z.string()),
+            control: { kind: "text", placeholder: "value" },
+          },
+        ],
+      },
+    },
+    {
+      path: "/additionalRequestParameters",
+      label: t("panels.modelSettings.fields.additionalRequestParameters"),
+      help: t("panels.modelSettings.fields.additionalRequestParametersHelp"),
+      required: false,
+      readOnly: false,
+      fullWidth: true,
+      section: "request",
+      refreshOnChange: true,
+      valueSchema: { type: "string" },
+      control: { kind: "code", language: "json" },
     },
   ];
 
   const errors = inputs.values ? evaluated.errors : [];
   return {
-    values: evaluated.values as unknown as Record<string, RuntimeJsonValue>,
+    values: {
+      ...draftValues,
+      ...(!isEmbedding && { ...current, directoryValues: baseline, directoryOverrides: overridden }),
+      modelMatch: directory ? [t(`panels.modelSettings.match.${directory.match}`), directory.providerId, directory.modelId]
+        .filter(Boolean).join(" · ") : "",
+      reasoningPreview: previewText,
+    },
+    sections: [
+      ...(!isEmbedding ? [{ key: "capabilities", title: t("panels.modelSettings.tabs.capabilities") }] : []),
+      { key: "parameters", title: t("panels.modelSettings.tabs.parameters") },
+      ...(showReasoning ? [{ key: "reasoning", title: t("panels.modelSettings.tabs.reasoning") }] : []),
+      { key: "request", title: t("panels.modelSettings.tabs.request") },
+    ],
     fields,
     errors,
     save: {
@@ -891,17 +1100,19 @@ function buildModelForm(
   };
 }
 
-function modelSpecsSummary(entry: ModelEntry, locale?: string): string {
+const MODEL_CAPABILITY_ICONS = { vision: "◉", reasoning: "✦", toolUse: "⚒" } as const;
+
+function modelSpecsSummary(entry: ModelEntry, description: ModelDescription | undefined, locale?: string): PanelRecord["fields"][string] {
   const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
-  if (entry.type === "embedding") {
-    return t("panels.modelSettings.specs.dimensions", { n: entry.dimensions });
-  }
-  const parts = [
-    t("panels.modelSettings.specs.context", { n: (entry.contextWindow ?? DEFAULT_CHAT_CONTEXT_WINDOW).toLocaleString() }),
-  ];
-  if (entry.supportsReasoning) parts.push(t("panels.modelSettings.fields.supportsReasoning"));
-  if (entry.supportsVision) parts.push(t("panels.modelSettings.fields.supportsVision"));
-  return parts.join(" · ");
+  if (entry.type === "embedding")
+    return { kind: "json", value: { text: t("panels.modelSettings.specs.dimensions", { n: entry.dimensions }) } };
+  const window = entry.contextWindow ?? DEFAULT_CHAT_CONTEXT_WINDOW;
+  return { kind: "json", value: {
+    text: window % 1024 === 0 ? `${window / 1024}K` : window.toLocaleString(),
+    capabilities: description?.capabilities.map(value => ({
+      icon: MODEL_CAPABILITY_ICONS[value], label: t(`panels.modelSettings.capability.${value}`),
+    })) ?? [],
+  } };
 }
 
 function vectorRebuildMessage(status: VectorRebuildStatus, locale?: string): string {
@@ -998,10 +1209,6 @@ function presentModelConnections(locale?: string) {
       return buildConnectionForm(true, null, settings, inputs, locale);
     },
 
-    createModelForm(settings: ModelSettingsData, inputs: ModelSettingsReadParams): PanelFormDescription {
-      return buildModelForm(inputs.primaryKey, null, settings, inputs, locale);
-    },
-
     models(settings: ModelSettingsData, { primaryKey }: ModelSettingsReadParams): PanelRecord[] {
       if (!settings.connections[primaryKey]) throw new HttpError(404, `Connection '${primaryKey}' not found`, "NOT_FOUND");
       return modelsForConnection(settings, primaryKey).map(([modelName, entry]): PanelRecord => {
@@ -1020,7 +1227,7 @@ function presentModelConnections(locale?: string) {
             upstreamModel: entry.model,
             type: entry.type,
             typeLabel: t(`panels.modelSettings.types.${entry.type}`),
-            specs: modelSpecsSummary(entry, locale),
+            specs: modelSpecsSummary(entry, settings.descriptions?.[modelName], locale),
             defaultTag,
           },
           fieldLabels: {
@@ -1050,7 +1257,7 @@ function presentModelEntries(locale?: string) {
           connection: entry.connection,
           upstreamModel: entry.model,
           typeLabel: t(`panels.modelSettings.types.${entry.type}`),
-          specs: modelSpecsSummary(entry, locale),
+          specs: modelSpecsSummary(entry, settings.descriptions?.[primaryKey], locale),
         },
         fieldLabels: {
           connection: t("panels.modelSettings.fields.connectionName"),
@@ -1059,13 +1266,6 @@ function presentModelEntries(locale?: string) {
           specs: t("panels.modelSettings.fields.specs"),
         },
       };
-    },
-
-    form(settings: ModelSettingsData, inputs: ModelSettingsReadParams): PanelFormDescription {
-      const { primaryKey } = inputs;
-      const entry = settings.models[primaryKey];
-      if (!entry) throw new HttpError(404, `Model '${primaryKey}' not found`, "NOT_FOUND");
-      return buildModelForm(entry.connection, primaryKey, settings, inputs, locale);
     },
   };
 }
@@ -1114,7 +1314,7 @@ export function prepareModelSettingsRead(
     : typeId === MODEL_ENTRY ? presentModelEntries(locale) : undefined;
   if (!presenters || !Object.hasOwn(presenters, method)) return;
   const render = presenters[method];
-  const form = method === "form" || method === "createForm" || method === "createModelForm";
+  const form = method === "form" || method === "createForm";
   const inputs = form ? modelSettingsFormInputs(params) : {};
   return {
     // The owner reads domain settings. Draft form values are used only for presentation in Node.
@@ -1495,12 +1695,7 @@ function presentVectorRebuild(status: VectorRebuildStatus, locale?: string): Pan
 function buildConnectionDraftFromForm(
   draft: Record<string, unknown>,
   settings: ModelSettingsData,
-  locale?: string,
 ): { connectionName: string; connection: ModelConnectionWrite } {
-  const headers = parseExtraHeaders(draft.extraHeaders, locale);
-  if (headers.errors.length > 0) {
-    throw new HttpError(400, headers.errors[0]!.message, "INVALID_REQUEST");
-  }
   const apiBase = draft.apiBase === "" || draft.apiBase === null || draft.apiBase === undefined
     ? undefined
     : draft.apiBase;
@@ -1511,7 +1706,6 @@ function buildConnectionDraftFromForm(
       provider: draft.provider,
       ...(apiBase !== undefined ? { apiBase } : {}),
       apiKey: connectionDraftApiKey(draft.apiKey, saved),
-      ...(headers.extraHeaders ? { extraHeaders: headers.extraHeaders } : {}),
     },
   });
   if (!parsed.success) {
@@ -1693,6 +1887,7 @@ function settingsWriteFromData(settings: ModelSettingsData): ModelSettingsWrite 
     connections: { ...settings.connections },
     models: { ...settings.models },
     defaultModel: settings.defaultModel,
+    defaultReasoningLevel: settings.defaultReasoningLevel,
     embeddingModel: settings.embeddingModel,
   };
 }
@@ -1802,7 +1997,7 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
     async execute(host: PanelOperationHost, call) {
       const settings = await readSettings(host);
       const { draft } = discoverInputSchema.parse(call.input);
-      const request = buildConnectionDraftFromForm(draft, settings, host.locale);
+      const request = buildConnectionDraftFromForm(draft, settings);
       const value = await ownerData(host, "/model-settings/discover", runtimeModelDiscoveryResponseSchema, request);
       return { kind: "json", value };
     },
@@ -1826,7 +2021,7 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
       let modelName: string;
       let prompt: string | undefined;
       if ("draft" in parsed) {
-        const built = buildConnectionDraftFromForm(parsed.draft, settings, host.locale);
+        const built = buildConnectionDraftFromForm(parsed.draft, settings);
         connectionName = built.connectionName;
         connection = built.connection;
         modelName = parsed.parameters.modelName;
@@ -1882,7 +2077,7 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
         };
       }
       const next = settingsWriteFromData(settings);
-      next.models[evaluated.modelName] = evaluated.entry;
+      next.models[evaluated.modelName] = await normalizeSavedOverrides(host, { kind: "connection", name: target.primaryKey }, evaluated.entry);
       const checked = modelSettingsWriteSchema.safeParse(next);
       if (!checked.success) {
         return { kind: "refusal", code: "INVALID_MODEL_SETTINGS", message: checked.error.issues[0]?.message ?? "Invalid model settings" };
@@ -1935,7 +2130,7 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
         if (next.defaultModel === target.primaryKey) next.defaultModel = evaluated.modelName;
         if (next.embeddingModel === target.primaryKey) next.embeddingModel = evaluated.modelName;
       }
-      next.models[evaluated.modelName] = evaluated.entry;
+      next.models[evaluated.modelName] = await normalizeSavedOverrides(host, { kind: "model", name: target.primaryKey }, evaluated.entry);
       if (next.defaultModel && next.models[next.defaultModel]?.type !== "chat") next.defaultModel = null;
       if (next.embeddingModel && next.models[next.embeddingModel]?.type !== "embedding") next.embeddingModel = null;
 
@@ -2083,10 +2278,39 @@ function prepareRegisteredModelSettingsRead(context: RegisteredDataReadContext) 
   return prepareModelSettingsRead(context.selection, context.params, context.credentials.locale);
 }
 
+function prepareModelFormFacts(context: RegisteredDataReadContext, creating: boolean) {
+  const name = context.selection.primaryKey!;
+  const target = { kind: creating ? "connection" : "model", name };
+  const inputs = modelSettingsFormInputs(context.params);
+  const values = inputs.values;
+  const changedField = z.string().nullish().parse(context.params.changedField);
+  const locale = context.credentials.locale;
+  const draft = values && parseModelEntryDraft(normalizeDraftDirectoryValues(values, changedField), creating ? name : "draft", locale);
+  const parameters = draft?.parsedEntry.success && draft.errors.length === 0
+    ? { target, model: draft.parsedEntry.data, preview: true }
+    : (!creating && !values ? { target, preview: true } : undefined);
+  return {
+    facts: [
+      { call: { type: MODEL_CONNECTION, name: "settings", parameters: {} } },
+      ...(parameters ? [{ call: { type: MODEL_CONNECTION, name: "describe",
+        parameters: runtimeJsonObjectSchema.parse(parameters) } }] : []),
+    ],
+    present(_viewer: unknown, results: readonly Parameters<typeof readyPayload>[0][]) {
+      const settings = modelSettingsSchema.parse(readyPayload(results[0]!).payload);
+      const model = creating ? undefined : settings.models[name];
+      if (!creating && !model) throw new HttpError(404, `Model '${name}' not found`, "NOT_FOUND");
+      const preview = parameters ? modelDescriptionResponseSchema.parse(readyPayload(results[1]!).payload) : undefined;
+      return buildModelForm(creating ? name : model!.connection, creating ? null : name, settings, { ...inputs, changedField }, locale, preview);
+    },
+  };
+}
+
 export const modelSettingsDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  ...(["list", "record", "form", "createForm", "createModelForm", "models", "usages"] as const).map(method =>
+  ownerFactsRegistration(MODEL_CONNECTION, "createModelForm", context => prepareModelFormFacts(context, true)),
+  ownerFactsRegistration(MODEL_ENTRY, "form", context => prepareModelFormFacts(context, false)),
+  ...(["list", "record", "form", "createForm", "models", "usages"] as const).map(method =>
     ownerReadRegistration(MODEL_CONNECTION, method, prepareRegisteredModelSettingsRead)),
-  ...(["record", "form"] as const).map(method =>
+  ...(["record"] as const).map(method =>
     ownerReadRegistration(MODEL_ENTRY, method, prepareRegisteredModelSettingsRead)),
   ...(["form", "vectorRebuild"] as const).map(method =>
     ownerReadRegistration(MODEL_USAGE, method, prepareRegisteredModelSettingsRead)),

@@ -16,16 +16,18 @@ import {
   REBUILD_VECTORS,
   TEST_MODEL_CONNECTION,
 } from "@ontomato/contracts/platform-object-types";
-import type { ModelSettingsData } from "@ontomato/contracts/model-settings";
+import type { ModelDescription, ModelSettingsData } from "@ontomato/contracts/model-settings";
 import { panelFormDescriptionSchema, type PanelFormValues } from "@ontomato/contracts/panel-projection";
 import { configureI18n } from "../../../i18n";
 import { en } from "../../../i18n/locales/en";
 import {
+  modelSettingsDataReadRegistrations,
   modelSettingsServerOperations,
   PROVIDER_SPECS,
 } from "../model-settings-panel";
 import { platformTypeEntries } from "../../product-panels/type-table";
 import { validateBuiltinProductReferences } from "../../product-panels/references";
+import type { RegisteredDataReadContext } from "../../product-panels/registered-data-read";
 import { validateProjectionComponent } from "../../product-panels/component-catalogue";
 import type {
   PanelImpactInspector,
@@ -36,6 +38,24 @@ import type {
 } from "../../product-panels/server-operations";
 
 vi.mock("../../assistant/skills", () => ({}));
+
+const readModelDescription = vi.hoisted(() => vi.fn());
+vi.mock("../../product-panels/java-panel-reads", async importOriginal => ({
+  ...await importOriginal<typeof import("../../product-panels/java-panel-reads")>(),
+  readViaJava: readModelDescription,
+}));
+
+const directory: ModelDescription = {
+  match: "exact",
+  providerId: "deepseek",
+  directoryCapabilities: ["reasoning", "toolUse"],
+  capabilities: ["reasoning", "toolUse"],
+  directoryReasoningLevels: ["none", "low"],
+  directoryWire: { ref: "provider/deepseek/openai-chat-completions", fields: ["thinking.type"] },
+  levels: ["none", "low"],
+  endpoints: [],
+  wireOptions: [],
+};
 
 type FetchInit = NonNullable<Parameters<typeof fetch>[1]>;
 
@@ -105,13 +125,13 @@ beforeAll(() => {
 beforeEach(() => {
   savedBodies = [];
   savedAgentModels = [];
+  readModelDescription.mockReset().mockResolvedValue({ results: [{ status: "ready", payload: { description: directory, preview: [] } }] });
   storedSettings = {
     connections: {
       "openai-main": {
         provider: "openai",
         apiBase: "https://api.openai.com/v1",
         apiKey: "******1234",
-        extraHeaders: { "X-Org": "demo" },
       },
       "claude-main": {
         provider: "anthropic",
@@ -124,7 +144,8 @@ beforeEach(() => {
         model: "gpt-4o",
         type: "chat",
         contextWindow: 128000,
-        supportsVision: true,
+        overrides: { capabilities: ["vision"] },
+        extraHeaders: { "X-Org": "demo" },
       },
       "embed-3": {
         connection: "openai-main",
@@ -136,7 +157,7 @@ beforeEach(() => {
         connection: "claude-main",
         model: "claude-3-7-sonnet",
         type: "chat",
-        supportsReasoning: true,
+        overrides: { capabilities: ["reasoning"] },
       },
     },
     defaultModel: "gpt-4o",
@@ -303,6 +324,93 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
     );
     expect(deleted.kind).toBe("success");
     expect(storedSettings.defaultModel).toBeNull();
+  });
+
+  it("displays directory values and lets a restored field follow the next directory match", async () => {
+    const model = storedSettings.models["gpt-4o"]!;
+    if (model.type !== "chat") throw new Error("Expected a chat fixture");
+    delete model.overrides;
+    const registration = modelSettingsDataReadRegistrations.find(read => read.typeId === MODEL_ENTRY && read.method === "form")!;
+    const render = async (params: Record<string, unknown>, description = directory) => {
+      const context = {
+        ...actor, params, selection: { kind: "platform", typeId: MODEL_ENTRY, method: "form", primaryKey: "gpt-4o" },
+        inputs: {}, rowOperations: [],
+        projection: {} as RegisteredDataReadContext["projection"],
+        cache: {} as RegisteredDataReadContext["cache"],
+      } satisfies RegisteredDataReadContext;
+      const plan = await registration.plan(context);
+      const result = await plan.present([
+        { status: "ready" },
+        { status: "ready", payload: storedSettings },
+        { status: "ready", payload: { description, preview: [] } },
+      ], context);
+      return { form: panelFormDescriptionSchema.parse(result), reads: plan.reads };
+    };
+    const opened = (await render({})).form;
+    expect(opened.values).toMatchObject({
+      capabilities: ["reasoning", "toolUse"], reasoningLevels: ["none", "low"],
+      reasoningWire: directory.directoryWire!.ref, directoryOverrides: [],
+    });
+    expect(opened.fields.find(field => field.path === "/reasoningWire")).toMatchObject({
+      help: "Follow directory",
+      control: { options: expect.arrayContaining([expect.objectContaining({
+        value: directory.directoryWire!.ref, label: expect.stringContaining("thinking.type"),
+      })]) },
+    });
+    const edited = (await render({
+      changedField: "/capabilities",
+      values: { ...opened.values, capabilities: ["reasoning"] },
+    }, { ...directory, capabilities: ["reasoning"] })).form;
+    expect(edited.values.directoryOverrides).toEqual(["capabilities"]);
+    expect(edited.fields.find(field => field.path === "/capabilities")?.help).toContain("Directory values");
+
+    const restored = await render({
+      changedField: "/capabilities", values: { ...edited.values, capabilities: null },
+    });
+    expect(restored.form.values.capabilities).toEqual(directory.directoryCapabilities);
+    expect(restored.form.values.directoryOverrides).toEqual([]);
+
+    const changedModel = await render({ changedField: "/model", values: { ...restored.form.values, model: "another-model" } });
+    expect(changedModel.reads.at(-1)?.call?.parameters.model).not.toHaveProperty("overrides");
+  });
+
+  it("compares submitted values with the owner's current directory before saving", async () => {
+    const editModel = writeOp(`${MODEL_ENTRY}.save`);
+    const target = { kind: "object" as const, objectType: MODEL_ENTRY, primaryKey: "gpt-4o" };
+    const saved = await editModel.execute(makeHost(), target, { values: {
+      model: "deepseek-v4-flash",
+      capabilities: ["toolUse", "reasoning"], reasoningLevels: ["low", "none"],
+      reasoningWire: directory.directoryWire!.ref,
+      directoryValues: { capabilities: [], reasoningLevels: [], reasoningWire: "stale" },
+    } }, "directory-values");
+    expect(saved.kind).toBe("success");
+    expect(storedSettings.models["gpt-4o"]).not.toHaveProperty("overrides");
+    expect(readModelDescription).toHaveBeenCalledWith(actor.owner, expect.arrayContaining([
+      expect.objectContaining({ call: expect.objectContaining({ parameters: expect.objectContaining({
+        target: { kind: "model", name: "gpt-4o" }, model: expect.objectContaining({ model: "deepseek-v4-flash" }),
+      }) }) }),
+    ]), actor.credentials);
+  });
+
+  it("writes only explicit overrides and rejects non-object request patches", async () => {
+    const editModel = writeOp(`${MODEL_ENTRY}.save`);
+    const target = { kind: "object" as const, objectType: MODEL_ENTRY, primaryKey: "gpt-4o" };
+    const malformed = await editModel.execute(makeHost(), target,
+      { values: { additionalRequestParameters: "[]" } }, "invalid-patch");
+    expect(malformed).toMatchObject({ kind: "refusal", errors: [{ field: "/additionalRequestParameters" }] });
+    const edited = await editModel.execute(makeHost(), target, {
+      values: { capabilities: [], reasoningLevels: [], additionalRequestParameters: '{"stop":[null],"stream_options":null}' },
+    }, "explicit-overrides");
+    expect(edited.kind).toBe("success");
+    expect(storedSettings.models["gpt-4o"]).toMatchObject({
+      overrides: { capabilities: [], reasoningLevels: [] },
+      additionalRequestParameters: { stop: [null], stream_options: null },
+      extraHeaders: { "X-Org": "demo" },
+    });
+    const restored = await editModel.execute(makeHost(), target,
+      { values: { capabilities: null, reasoningLevels: null } }, "restore-overrides");
+    expect(restored.kind).toBe("success");
+    expect(storedSettings.models["gpt-4o"]).not.toHaveProperty("overrides");
   });
 
   it.each<{ description: string; values: PanelFormValues }>([

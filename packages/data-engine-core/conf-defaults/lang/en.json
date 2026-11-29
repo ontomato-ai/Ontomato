@@ -1,5 +1,25 @@
 [
   {
+    "key": "panels.agentOptions.executionOwn",
+    "value": "The reader's own permissions"
+  },
+  {
+    "key": "panels.agentOptions.unavailable",
+    "value": "This option is no longer available."
+  },
+  {
+    "key": "panels.agentOptions.disabled",
+    "value": "This user is disabled."
+  },
+  {
+    "key": "panels.agentOptions.deleted",
+    "value": "This user has been deleted."
+  },
+  {
+    "key": "panels.agentOptions.not-member",
+    "value": "This user no longer belongs to this domain."
+  },
+  {
     "key": "GeneralSettings.knowledgeMaxResult",
     "value": "Knowledge Max Results"
   },

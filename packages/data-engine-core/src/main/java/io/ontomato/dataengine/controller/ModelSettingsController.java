@@ -114,6 +114,15 @@ public class ModelSettingsController {
   @org.springframework.beans.factory.annotation.Autowired
   private io.ontomato.dataengine.service.vector.VectorRebuildService vectors;
 
+  @Bean
+  WorkbenchPanelRead modelSettingsDescribe() {
+    return new WorkbenchPanelRead("platform:ModelConnection", "describe", (subject, parameters) -> {
+      management.require(subject, TEST);
+      return panelRuntimeFacts(() -> runtime.json(subject.identity().domainId(), "model-describe",
+          "/v1/models/describe", "POST", parameters, null));
+    });
+  }
+
   @PostMapping("/model-settings/discover")
   @Owned
   public Object discover(@RequestBody JSONObject body) throws Exception {

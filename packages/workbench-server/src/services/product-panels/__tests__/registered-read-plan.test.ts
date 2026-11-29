@@ -576,6 +576,55 @@ it("preserves browser error replies for missing owner records and metric executi
   ]);
 });
 
+it.each([
+  {
+    method: "form", target: { primaryKey: "approve-order" },
+    initialParams: { changedField: null },
+    refreshParams: { values: { name: "Approve" }, changedField: "/function/parameters" },
+  },
+  {
+    method: "createForm", target: {},
+    initialParams: { values: { name: "Approve" }, changedField: null },
+  },
+])("passes Action $method parameters and owner replies through the registered batch", async ({
+  method, target, initialParams, refreshParams,
+}) => {
+  const form = {
+    submitOn: "manual",
+    fields: [{
+      path: "/name", label: "Name", required: true, defaultValue: null, help: null, readOnly: false,
+      control: { kind: "text" }, valueSchema: { type: "string" },
+    }],
+    values: initialParams.values ?? { name: "Approve order" },
+    errors: [],
+    save: { method: "POST", path: "/api/data-query/action/save", bodySchema: {} },
+  };
+  const parameters = refreshParams ? [initialParams, refreshParams] : [initialParams];
+  const refusal = "Action edit denied";
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
+  for (const params of parameters) {
+    mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
+    mocks.prepare.mockResolvedValueOnce({
+      declaration: { result: "panelFormDescription" },
+      selection: { typeId: ACTION, method, ...target },
+      params,
+    });
+  }
+  mocks.read.mockResolvedValueOnce({ viewer, results: [
+    { status: "ready", payload: form },
+    ...(refreshParams ? [{ status: "forbidden", error: refusal }] : []),
+  ] });
+
+  const prepared = await prepareRegisteredDataReads(credentials, parameters.map(() => request));
+  expect(await runPreparedDataReads(credentials, prepared)).toEqual([
+    { status: "ready", value: form },
+    ...(refreshParams ? [{ status: "forbidden", reason: refusal }] : []),
+  ]);
+  expect((mocks.read.mock.lastCall![1] as JavaPanelRead[]).map(read => read.call)).toEqual(parameters.map(params => ({
+    type: ACTION, name: method, parameters: { ...params, ...target },
+  })));
+});
+
 it("presents both Action explanation reads from the registered record fact", async () => {
   const primaryKey = "approve-order";
   const definition = {
@@ -1598,11 +1647,11 @@ it("presents an owned card's saved metric facts in one batch and keeps refusal d
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("presents registered model settings from masked owner facts while keeping drafts in Node", async () => {
-  const connection = { provider: "openai", apiKey: "******1234" };
+it("presents registered model settings from masked owner facts and describes the changed model draft", async () => {
+  const connection = { provider: "deepseek", apiKey: "******1234" };
   const settings = {
     connections: { primary: connection },
-    models: { chat: { connection: "primary", model: "upstream-chat", type: "chat" } },
+    models: { chat: { connection: "primary", model: "deepseek-v4-flash", type: "chat" } },
     defaultModel: "chat", embeddingModel: null,
   };
   const connectionTarget = { typeId: MODEL_CONNECTION, primaryKey: "primary" };
@@ -1615,7 +1664,7 @@ it("presents registered model settings from masked owner facts while keeping dra
     { selection: { ...connectionTarget, method: "createModelForm" }, result: "panelFormDescription", values: { type: "embedding" } },
     { selection: { ...connectionTarget, method: "models" }, result: "panelRecordList" },
     { selection: { ...modelTarget, method: "record" }, result: "panelRecord" },
-    { selection: { ...modelTarget, method: "form" }, result: "panelFormDescription", values: { model: "draft-upstream" } },
+    { selection: { ...modelTarget, method: "form" }, result: "panelFormDescription", values: { type: "chat", model: "deepseek-v4-flash", capabilities: ["reasoning", "vision"] } },
     { selection: { ...modelTarget, method: "record", primaryKey: "missing" }, result: "panelRecord" },
     { selection: { ...connectionTarget, method: "form" }, result: "panelFormDescription" },
     { selection: { ...connectionTarget, method: "form" }, result: "panelFormDescription" },
@@ -1631,7 +1680,15 @@ it("presents registered model settings from masked owner facts while keeping dra
   const ready = { status: "ready", payload: settings };
   const unmasked = "synthetic-unmasked-key";
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    ...inputs.slice(0, 9).map(() => ready),
+    ...inputs.slice(0, 4).map(() => ready),
+    { status: "ready" }, ready,
+    ready, ready,
+    { status: "ready" }, ready, { status: "ready", payload: {
+      description: { match: "exact", directoryCapabilities: ["reasoning"], capabilities: ["reasoning", "vision"], levels: ["low"],
+        endpoints: [], wireOptions: [] },
+      preview: [{ endpoint: "openai-chat-completions", selected: "low", actual: "low", before: { reasoning_effort: "low" } }],
+    } },
+    ready,
     { status: "forbidden", error: "Model settings read denied" },
     { status: "ready", payload: { ...settings, connections: { primary: { ...connection, apiKey: unmasked } } } },
   ] });
@@ -1648,20 +1705,25 @@ it("presents registered model settings from masked owner facts while keeping dra
     { status: "ready", value: { values: { provider: "azure" },
       errors: expect.arrayContaining([expect.objectContaining({ field: "/apiBase", code: "required" })]) } },
     { status: "ready", value: { values: { type: "embedding" } } },
-    { status: "ready", value: [{ primaryKey: "chat", fields: { nameParts: ["chat", "upstream-chat", "Default chat"] } }] },
-    { status: "ready", value: { primaryKey: "chat", fields: { connection: "primary", upstreamModel: "upstream-chat" } } },
-    { status: "ready", value: { values: { name: "chat", model: "draft-upstream" } } },
+    { status: "ready", value: [{ primaryKey: "chat", fields: { nameParts: ["chat", "deepseek-v4-flash", "Default chat"] } }] },
+    { status: "ready", value: { primaryKey: "chat", fields: { connection: "primary", upstreamModel: "deepseek-v4-flash" } } },
+    { status: "ready", value: { values: { name: "chat", model: "deepseek-v4-flash", capabilities: ["reasoning", "vision"],
+      reasoningPreview: expect.stringContaining("reasoning_effort") } } },
     { status: "error", code: "NOT_FOUND" },
     { status: "forbidden", reason: "Model settings read denied" },
     { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID" },
   ]);
   expect(JSON.stringify(outcomes)).not.toContain(connection.apiKey);
   expect(JSON.stringify(outcomes)).not.toContain(unmasked);
-  expect(mocks.read.mock.lastCall![1]).toMatchObject(inputs.map(() => ({
-    uses: [{ target: { id: entry.use.panelId } }],
-    call: { type: MODEL_CONNECTION, name: "settings", parameters: {} },
-  })));
-  for (const read of mocks.read.mock.lastCall![1]) expect(read.call.parameters).toEqual({});
+  const calls = (mocks.read.mock.lastCall![1] as { call?: { name: string; parameters: unknown } }[]).map(({ call }) => call);
+  expect(calls.filter(call => call?.name === "describe")).toEqual([{
+    type: MODEL_CONNECTION,
+    name: "describe",
+    parameters: { target: { kind: "model", name: "chat" }, preview: true,
+      model: { type: "chat", model: "deepseek-v4-flash", connection: "draft",
+        overrides: { capabilities: ["reasoning", "vision"] } } },
+  }]);
+  expect(calls.filter(call => call?.name === "settings")).toHaveLength(inputs.length);
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -2431,10 +2493,12 @@ it("presents BusinessKnowledge entries, counts and forms from the registered bat
   }];
   const form = {
     fields, values: { ...knowledge, knowledgeTitle: "Edited" },
+    errors: [],
     save: { method: "POST", path: "/admin/editBussinessKnowledge", bodySchema: { type: "object" } },
   };
   const draft = {
     fields, values: { knowledgeID: "", knowledgeTitle: "", knowledgeText: "", knowledgeTags: [], status: 1 },
+    errors: [],
     save: { ...form.save, path: "/admin/addBussinessKnowledge" },
   };
   const cases = [
@@ -5043,6 +5107,45 @@ it("uses the exact Trigger detail and the P1 library gate for platform browser r
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("forwards both business table type projections to the browsable owner and keeps the four-layer catalogue", async () => {
+  const base = new URL("../../../../../ontology-manager/resources/builtin-panels/data-browser/", import.meta.url);
+  const panel = JSON.parse(readFileSync(new URL("panel.json", base), "utf8"));
+  const projections = JSON.parse(readFileSync(new URL("projections.json", base), "utf8")) as {
+    id: string; input: Record<string, unknown>;
+  }[];
+  const { projectionDefinition } = await import("../render-definitions");
+  const { prepareProjectionDataRead } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
+  const rows = [{ primaryKey: "expense", label: "Expenses", fields: {} }];
+  const requests: RegisteredDataRead[] = [];
+  for (const slot of ["classPicker", "classCatalogProbe"]) {
+    const member = panel.manifest.members[slot];
+    const candidates: string[] = member.target.candidates.projectionIds;
+    for (const { id, input } of projections.filter(candidate => candidates.includes(candidate.id))) {
+      const projection = projectionDefinition({
+        id, domainId: null, ownerId: null, definition: input, revision: 1, createdAt: new Date(0), updatedAt: new Date(0),
+      }, false);
+      if (id.startsWith("builtin-product-db-capability-")) {
+        const prepared = await prepareProjectionDataRead(credentials, { slot, member, projection }, "rows", {});
+        expect(prepared.selection).toMatchObject({ typeId: ONTOLOGY_TYPE, method: "list" });
+        if (slot === "classPicker") expect(projection.config?.groupBy).toBe("layer");
+      } else {
+        mocks.resolve.mockResolvedValueOnce({ inputs: {}, member, projection });
+        mocks.prepare.mockImplementationOnce(prepareProjectionDataRead);
+        requests.push({ ...request, memberPath: [{ member: slot }] });
+      }
+    }
+  }
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
+  mocks.read.mockResolvedValueOnce({ viewer, results: [
+    { status: "ready", payload: rows }, { status: "ready", payload: rows },
+  ] });
+  const plan = await prepareRegisteredDataReads(credentials, requests);
+  const results = await runPreparedDataReads(credentials, plan);
+  const call = { type: OBJECT_TYPE, name: "browsable", parameters: {} };
+  expect((mocks.read.mock.lastCall![1] as JavaPanelRead[]).map(item => item.call)).toEqual([call, call]);
+  expect(results).toEqual([{ status: "ready", value: rows }, { status: "ready", value: rows }]);
+});
+
 it("keeps data-browser instance paths, type labels and owner read states in the registered batch", async () => {
   const object = { className: "Person", primaryKey: "p:1" };
   const attributes = [
@@ -5832,16 +5935,15 @@ it("describes builder history row actions from the admitted workspace, drift and
   }
 });
 
-it("maps execution user option pages and repeated selected IDs from one registered batch", async () => {
+it("forwards execution user options and selections from their Java owner in one registered batch", async () => {
   const user = "11111111-1111-4111-8111-111111111111";
   const deleted = "22222222-2222-4222-8222-222222222222";
   const first = { keyword: "ali", page: { number: 1, size: 10 } };
   const second = { ...first, page: { number: 2, size: 10 } };
   const values = [deleted, null, user, deleted];
-  const texts = (key: string) => tForLocale(credentials.locale, `panels.agentOptions.${key}`);
-  const own = { primaryKey: "@default", value: null, label: texts("executionOwn") };
+  const own = { primaryKey: "@default", value: null, label: "The reader's own permissions" };
   const member = { primaryKey: user, value: user, label: "Alice" };
-  const unavailable = { primaryKey: deleted, value: deleted, label: deleted, unavailable: { reason: texts("deleted") } };
+  const unavailable = { primaryKey: deleted, value: deleted, label: deleted, unavailable: { reason: "This user has been deleted." } };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const [method, params] of [["options", first], ["options", second], ["resolve", { values }]] as const) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
@@ -5850,11 +5952,10 @@ it("maps execution user option pages and repeated selected IDs from one register
   }
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  const unavailableSelection = { id: deleted, name: deleted, available: false, reason: "deleted" };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: [{ id: user, name: "Alice" }] },
-    { status: "ready", payload: [{ id: user, name: "Alice" }] },
-    { status: "ready", payload: [unavailableSelection, { id: user, name: "Alice", available: true }, unavailableSelection] },
+    { status: "ready", payload: { options: [own, member] } },
+    { status: "ready", payload: { options: [member] } },
+    { status: "ready", payload: { options: [unavailable, own, member, unavailable] } },
   ] });
 
   const prepared = await prepareRegisteredDataReads(credentials, [request, request, request]);
@@ -5864,9 +5965,9 @@ it("maps execution user option pages and repeated selected IDs from one register
     { status: "ready", value: { options: [unavailable, own, member, unavailable] } },
   ]);
   expect(mocks.read.mock.lastCall![1].map(({ call }: JavaPanelRead) => call)).toEqual([
-    { type: USER, name: "options", parameters: { keyword: "ali", pageNum: 1, pageSize: 10 } },
-    { type: USER, name: "options", parameters: { keyword: "ali", pageNum: 2, pageSize: 10 } },
-    { type: USER, name: "resolve", parameters: { ids: [deleted, user, deleted] } },
+    { type: USER, name: "options", parameters: first },
+    { type: USER, name: "options", parameters: second },
+    { type: USER, name: "resolve", parameters: { values } },
   ]);
   expect(mocks.read).toHaveBeenCalledTimes(1);
   expect(fetch).not.toHaveBeenCalled();

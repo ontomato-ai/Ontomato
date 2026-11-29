@@ -71,6 +71,7 @@ export const ontologyModelTypes: Readonly<Record<string, OwnerObjectDeclaration>
     ...describeType("objectType", "fact"),
     reads: {
       ...modelReads, ...metadataList, ...referenceReads, count: countRead,
+      browsable: metadataList.list,
       instances: {
         ...customerQuery, params: { className: "className", ...customerQueryParams }, requiredParams: ["className"],
         outputs: { detailPath: ontologyInstanceDetailPath },

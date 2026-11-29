@@ -25,7 +25,7 @@ import {
   type PlatformRelationKindDeclaration,
 } from "@ontomato/contracts/platform-object-types";
 import { runtimeSkillKey } from "@ontomato/contracts/agent-runtime-skills";
-import { platformTaskListSchema, type PlatformTask } from "@ontomato/contracts/platform-schedules";
+import { platformTaskStatusSchema } from "@ontomato/contracts/platform-schedules";
 import { tForLocale } from "../../i18n";
 import { createLogger } from "../../logging/logger";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
@@ -589,13 +589,22 @@ export function userOntologyObject(member: RawMemberIdentity, provenance: readon
   };
 }
 
-const workflowProvenanceSchema = z.array(z.object({
+const triggerDirectorySchema = z.array(z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  targetKind: z.enum(["workflow", "action", "application"]),
+  enabled: z.boolean(),
+  status: platformTaskStatusSchema,
+  version: z.number().int().positive().safe(),
+}));
+
+const userProvenanceSchema = z.array(z.object({
   name: z.string().trim(),
   createdBy: z.string().trim().nullish(),
   reviewedBy: z.string().trim().nullish(),
 }));
 
-type UserProvenance = z.infer<typeof workflowProvenanceSchema>[number];
+type UserProvenance = z.infer<typeof userProvenanceSchema>[number];
 
 /**
  * The actions, workflows and metric views a user created or reviewed, summarised onto the user node.
@@ -850,7 +859,7 @@ export function planPlatformOntologyInstanceDirectory(
           };
         });
     case METRIC_VIEW:
-      return planJavaInstanceDirectory(type, "list", metricViewDirectorySchema,
+      return planJavaInstanceDirectory(type, "instanceDirectory", metricViewDirectorySchema,
         () => readers.metricViews(), (m) => ({
           node: { className: METRIC_VIEW, primaryKey: m.id },
           label: m.name,
@@ -858,14 +867,14 @@ export function planPlatformOntologyInstanceDirectory(
           ...(m.status !== undefined && { metadata: { status: m.status } }),
         }));
     case FUNCTION:
-      return planJavaInstanceDirectory(type, "list", functionDirectorySchema,
+      return planJavaInstanceDirectory(type, "instanceDirectory", functionDirectorySchema,
         () => readers.functions(), (fn) => ({
           node: { className: FUNCTION, primaryKey: fn.id },
           label: fn.name,
           detail: fn.operation,
         }));
     case ACTION:
-      return planJavaInstanceDirectory(type, "list", actionDirectorySchema,
+      return planJavaInstanceDirectory(type, "instanceDirectory", actionDirectorySchema,
         () => readers.actions(), (action) => ({
           node: { className: ACTION, primaryKey: action.id },
           label: action.name,
@@ -876,10 +885,10 @@ export function planPlatformOntologyInstanceDirectory(
       return planJavaInstanceDirectory(type, "instanceDirectory", workflowDirectorySchema,
         () => readers.workflows(), workflowOntologyObject);
     case TRIGGER:
-      return planJavaInstanceDirectory(type, "list", platformTaskListSchema.transform(({ tasks }) => tasks),
+      return planJavaInstanceDirectory(type, "instanceDirectory", triggerDirectorySchema,
         () => readers.triggers(), triggerObject);
     case BUSINESS_KNOWLEDGE:
-      return planJavaInstanceDirectory(type, "query", knowledgeDirectorySchema,
+      return planJavaInstanceDirectory(type, "instanceDirectory", knowledgeDirectorySchema,
         () => readers.knowledge(), (k) => ({
           node: { className: BUSINESS_KNOWLEDGE, primaryKey: k.id },
           label: k.title,
@@ -957,9 +966,9 @@ export function planPlatformOntologyInstanceDirectory(
         }), grant => organizationGrantObject(grant, locale));
     case USER: {
       const directory = { type, name: "instanceDirectory", parameters: {} };
-      const actions = { type: ACTION, name: "list", parameters: {} };
+      const actions = { type: ACTION, name: "instanceProvenance", parameters: {} };
       const workflows = { type: WORKFLOW, name: "instanceProvenance", parameters: {} };
-      const metrics = { type: METRIC_VIEW, name: "list", parameters: {} };
+      const metrics = { type: METRIC_VIEW, name: "instanceProvenance", parameters: {} };
       return {
         facts: [{ call: directory }, { call: actions }, { call: workflows }, { call: metrics }],
         async read(results) {
@@ -969,9 +978,9 @@ export function planPlatformOntologyInstanceDirectory(
           if (!members.ok) return members;
           const sources: readonly OwnerReadResult<UserProvenance[]>[] = results
             ? [
-              readOntologyOwnerFact(results[1], actionDirectorySchema, actions.name),
-              readOntologyOwnerFact(results[2], workflowProvenanceSchema, workflows.name),
-              readOntologyOwnerFact(results[3], metricViewDirectorySchema, metrics.name),
+              readOntologyOwnerFact(results[1], userProvenanceSchema, actions.name),
+              readOntologyOwnerFact(results[2], userProvenanceSchema, workflows.name),
+              readOntologyOwnerFact(results[3], userProvenanceSchema, metrics.name),
             ]
             : await Promise.all([readers.actions(), readers.workflows(), readers.metricViews()]);
           const provenance = await collectUserProvenance(readers, members.data,
@@ -1262,7 +1271,7 @@ export async function searchPlatformOntologyInstancePage(
   };
 }
 
-export function triggerObject(tr: PlatformTask): SearchableOntologyObjectItem {
+export function triggerObject(tr: z.infer<typeof triggerDirectorySchema>[number]): SearchableOntologyObjectItem {
   return {
     node: { className: TRIGGER, primaryKey: tr.id },
     label: tr.title,
