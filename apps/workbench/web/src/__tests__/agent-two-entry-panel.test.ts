@@ -210,6 +210,9 @@ function agentRecord(agent: MockAgent) {
       icon: "",
       agentTitle: [agent.name, ""],
       enabled: agent.enabled ? "Enabled" : "Disabled",
+      enabledValue: agent.enabled,
+      delegationProviderId: "workbench",
+      delegationAgentId: agent.id,
       category: categoryLabel[agent.category],
       ...(domainShared !== undefined && { domainShared }),
     },
@@ -553,7 +556,7 @@ function mountTwoEntryApp(options: {
         }
         return Response.json({ status: "ready", value: {} });
       }
-      if (member === "list") {
+      if (member === "list" || member === "delegationPicker" || member === "delegationTargets") {
         if (options.listForbidden) return Response.json({ status: "forbidden" });
         return Response.json({ status: "ready", value: agentList.map(agentRecord) });
       }
@@ -882,6 +885,8 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     expect(Object.keys(detailSource.manifest.state).sort()).toEqual([
       "catalogPath",
       "classChecked",
+      "delegationPickerOpen",
+      "delegationPickerSelected",
       "grantDialog",
       "grantPolicy",
       "grantPolicyId",
@@ -898,6 +903,8 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     expect(detailSource.manifest.state.catalogPath.external).toBe(true);
     for (const key of [
       "classChecked",
+      "delegationPickerOpen",
+      "delegationPickerSelected",
       "grantDialog",
       "grantPolicy",
       "grantPolicyId",

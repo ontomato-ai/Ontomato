@@ -9,6 +9,7 @@ export function agentDefinitionRecord(
   canEdit: boolean,
   domainShared?: boolean,
   applicationName?: string,
+  delegationProviderId?: string,
 ): PanelRecord {
   return {
     primaryKey: id,
@@ -18,6 +19,8 @@ export function agentDefinitionRecord(
       icon: icon ?? "",
       agentTitle: [name, icon ?? ""],
       enabled: tForLocale(locale, enabled ? "panels.agentForm.enabledOn" : "panels.agentForm.enabledOff"),
+      enabledValue: enabled,
+      ...(delegationProviderId !== undefined && { delegationProviderId, delegationAgentId: id }),
       category: tForLocale(locale, `panels.agentDefinition.category.${category}`),
       ...(applicationName !== undefined && { applicationName }),
       ...(domainShared !== undefined && { domainShared }),

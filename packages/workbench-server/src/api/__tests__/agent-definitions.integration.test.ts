@@ -82,7 +82,7 @@ describe("agent definitions on PostgreSQL", () => {
     await state.pool.query(`CREATE TABLE "${state.schema}".assistant_agents (
       id uuid PRIMARY KEY, domain_id text, kind text, name text, description text, enabled boolean,
       system_prompt text, engine text NOT NULL DEFAULT 'pi', model_selection jsonb, skills jsonb, icon text, class_names jsonb,
-      enabled_mcp_service_ids jsonb, sort_order integer, execution_user_id text, model_reference_migrated boolean,
+      enabled_mcp_service_ids jsonb, delegation_targets jsonb, sort_order integer, execution_user_id text, model_reference_migrated boolean,
       owner_id text, application_id text NOT NULL DEFAULT 'agents')`);
     await state.pool.query(`CREATE TABLE "${state.schema}".ops_diagnosis_settings (domain_id text PRIMARY KEY, model_selection jsonb NOT NULL, model_reference_migrated boolean)`);
     await state.pool.query(`CREATE TABLE "${state.schema}".skill_writes (agent_id uuid);
@@ -277,6 +277,52 @@ describe("agent definitions on PostgreSQL", () => {
     expect((await saveAgentDefinition(id, { ...input, name: "Renamed" }, owner, {})).sortOrder).toBe(7);
     expect((await saveAgentDefinition(id, { ...input, sortOrder: 0 }, owner, {})).sortOrder).toBe(0);
   });
+  it("round-trips delegation target null, empty, and configured lists through full and panel partial saves", async () => {
+    const id = randomUUID();
+    const targets = [
+      { providerId: "workbench", agentId: randomUUID() },
+      { providerId: "ontology", agentId: "dd3b91b9-9214-4aa6-9937-fb07fd37b232" },
+    ];
+    const input = assistantAgentInputSchema.parse({ ...form, skills: [] });
+    expect((await createAgentDefinition(id, input, owner, {})).delegationTargets).toBeNull();
+    expect((await stored(id)).delegation_targets).toBeNull();
+    const sqlNull = async () => (await state.pool!.query(
+      `SELECT delegation_targets IS NULL AS is_null FROM "${state.schema}".assistant_agents WHERE id=$1`, [id],
+    )).rows[0].is_null;
+    expect(await sqlNull()).toBe(true);
+
+    const configured = { ...input, delegationTargets: targets };
+    expect((await saveAgentDefinition(id, configured, owner, {})).delegationTargets).toEqual(targets);
+    expect((await stored(id)).delegation_targets).toEqual(targets);
+
+    const { delegationTargets: _delegationTargets, ...omitted } = configured;
+    expect((await saveAgentDefinition(id, omitted, owner, {})).delegationTargets).toEqual(targets);
+    expect((await stored(id)).delegation_targets).toEqual(targets);
+
+    const selection = { credentials: { token: "editor" }, view: certainSkillView as unknown as AgentDefinitionSkillSelection["view"] };
+    const { delegationTargets: _panelTargets, ...valuesWithoutTargets } = configured;
+    await saveAgentDefinitionSnapshot(id, {
+      values: { ...valuesWithoutTargets, name: "Panel rename" },
+      submittedFields: ["/name"],
+    }, owner, { token: "editor" }, selection);
+    expect((await stored(id)).delegation_targets).toEqual(targets);
+
+    const cleared = await saveAgentDefinitionSnapshot(id, {
+      values: { ...configured, delegationTargets: null },
+      submittedFields: ["/delegationTargets"],
+    }, owner, { token: "editor" }, selection);
+    expect(cleared.definition.delegationTargets).toBeNull();
+    expect((await stored(id)).delegation_targets).toBeNull();
+    expect(await sqlNull()).toBe(true);
+
+    const empty = await saveAgentDefinitionSnapshot(id, {
+      values: { ...configured, delegationTargets: [] },
+      submittedFields: ["/delegationTargets"],
+    }, owner, { token: "editor" }, selection);
+    expect(empty.definition.delegationTargets).toEqual([]);
+    expect((await stored(id)).delegation_targets).toEqual([]);
+  });
+
   it("updates other fields without validating or writing the absent skills column", async () => {
     const id = randomUUID();
     expect((await write("POST", id, { ...form, skills: [savedSkill] })).status).toBe(201);
@@ -314,7 +360,12 @@ describe("agent definitions on PostgreSQL", () => {
 
     const draft = await describeForm(values);
     expect(draft.status).toBe(200);
-    expect(panelFormDescriptionSchema.parse(await draft.json())).toMatchObject({ values, errors });
+    const draftForm = panelFormDescriptionSchema.parse(await draft.json());
+    expect(draftForm).toMatchObject({ values, errors });
+    expect(draftForm.fields.find(field => field.path === "/delegationTargets")).toMatchObject({
+      section: "capabilities",
+      control: { kind: "reference", objectType: AGENT_DEFINITION, multiple: true },
+    });
     expect(panelFormDescriptionSchema.parse(await (await describeForm()).json()).errors).toEqual([]);
 
     const credentials = { token: "editor", locale: "en" };

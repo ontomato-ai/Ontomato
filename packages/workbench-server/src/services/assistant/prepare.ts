@@ -107,6 +107,7 @@ export async function prepareAnalystRun({ a, session, turn, input, inputId, onto
         a.enabled_mcp_service_ids.map(id => ({ id })),
         pageControl,
       ),
+      delegationTargets: a.delegation_targets ?? null,
     },
     businessCallbacks,
   };

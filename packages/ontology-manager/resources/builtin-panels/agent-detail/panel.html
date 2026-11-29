@@ -1016,6 +1016,44 @@
                   </div>
                 </sdk-form-item>
               </template>
+              <template #field-delegationTargets="{ field, value, error, changed, disabled, set }">
+                <sdk-form-item :error="error" :class="{ 'sdk-form-field-changed': changed }" data-field="/delegationTargets">
+                  <div class="agent-detail-choice-field" :class="{ 'is-changed': changed }">
+                    <div class="agent-detail-choice-head">
+                      <span class="agent-detail-choice-label">{{ field.label }}</span>
+                      <sdk-button v-if="delegationModeValue(value) === 'restricted'" type="primary" size="small" icon="plus" :disabled="disabled" @click="openDelegationPicker(value)">
+                        {{ t("delegation.addTitle") }}
+                      </sdk-button>
+                    </div>
+                    <p v-if="field.help" class="agent-detail-choice-help">{{ field.help }}</p>
+                    <sdk-segmented :model-value="delegationModeValue(value)" :options="delegationModeOptions" :disabled="disabled" @update:model-value="setDelegationMode(value, $event, set)"></sdk-segmented>
+                    <template v-if="delegationModeValue(value) === 'restricted'">
+                      <info-banner v-if="delegationError" tone="danger" :text="delegationError" compact></info-banner>
+                      <info-banner v-if="delegationLoading" tone="info" :text="t('delegation.loading')" compact></info-banner>
+                      <p v-else-if="selectedDelegationRows(value).length === 0" class="agent-detail-choice-empty">{{ t("delegation.emptyRestricted") }}</p>
+                      <div v-else class="agent-detail-choice-table-wrap">
+                        <table class="agent-detail-choice-table">
+                          <thead><tr><th>{{ t("capabilities.nameColumn") }}</th><th>{{ t("delegation.providerColumn") }}</th><th>{{ t("delegation.applicationColumn") }}</th><th class="agent-detail-choice-actions">{{ t("capabilities.actionsColumn") }}</th></tr></thead>
+                          <tbody>
+                            <tr v-for="row in selectedDelegationRows(value)" :key="row.key">
+                              <td>
+                                <div class="agent-detail-choice-name">
+                                  <span>{{ row.label }}</span>
+                                  <sdk-tag v-if="row.missing" size="small" type="warning">{{ t("delegation.statusMissing") }}</sdk-tag>
+                                  <sdk-tag v-else-if="row.disabled" size="small" type="warning">{{ t("delegation.statusDisabled") }}</sdk-tag>
+                                </div>
+                              </td>
+                              <td>{{ row.provider }}</td>
+                              <td class="agent-detail-choice-description">{{ row.description || t("capabilities.noDescription") }}</td>
+                              <td class="agent-detail-choice-actions"><sdk-button size="small" text type="danger" :disabled="disabled" @click="removeDelegationTarget(value, row.key, set)">{{ t("capabilities.remove") }}</sdk-button></td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </template>
+                  </div>
+                </sdk-form-item>
+              </template>
               <template #field-executionUserId>
                 <div class="agent-detail-execution-field">
                   <projection slot="executor"></projection>
@@ -1095,6 +1133,7 @@
     <!-- Shared multi-select capability pickers; confirming them fills owner form fields. -->
     <projection v-if="detailReady" slot="skillPicker" @confirm="onSkillPickerConfirm"></projection>
     <projection v-if="detailReady" slot="toolPicker" @confirm="onToolPickerConfirm"></projection>
+    <projection v-if="detailReady" slot="delegationPicker" @confirm="onDelegationPickerConfirm"></projection>
 
     <!-- Single-select 3-level add-to-policy dialog backed by ReferencePicker & bound OperationButton -->
     <sdk-dialog

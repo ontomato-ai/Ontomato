@@ -73,6 +73,7 @@ export interface AgentRow {
   skills: RuntimeSkillRef[];
   class_names: string[];
   enabled_mcp_service_ids: string[];
+  delegation_targets?: AssistantAgentDefinition["delegationTargets"] | null;
   sort_order: number;
   application_id: string;
 }

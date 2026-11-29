@@ -1,12 +1,15 @@
 import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
+import type { PanelReadResultShape } from "@ontomato/contracts/panel-read-results";
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import { panelReadParameterSchemas } from "@ontomato/contracts/panel-projection";
 import type { AssistantCredentials } from "../../utils/assistant-credentials";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { HttpError } from "../../utils/errors";
+import { readViaJava, successfulJavaAppendResult } from "./java-panel-reads";
 import type {
-  JavaPanelRead, JavaPanelReadResult, JavaPanelViewer, JavaRegisteredPanelEntry, PanelReadRanges, PanelReadVisibility, PreparedOwnerReadFacts,
+  JavaBatchRead, JavaPanelRead, JavaPanelReadAction, JavaPanelReadResult, JavaPanelViewer, JavaRegisteredPanelEntry,
+  PanelReadRanges, PanelReadVisibility, PreparedOwnerReadFacts,
 } from "./java-panel-reads";
 import type { PanelReadBatchCache } from "./member-path";
 import { unwrapReadDirective, withReadDirective } from "./read-directive";
@@ -116,6 +119,107 @@ export interface RegisteredDataReadRegistration {
     open: RegisteredContinuousReadOpen;
   };
   plan(context: RegisteredDataReadContext): RegisteredDataReadPlan | Promise<RegisteredDataReadPlan>;
+}
+
+export type RegisteredContinuousRead = NonNullable<RegisteredDataReadRegistration["continuous"]>;
+
+function invalidAppendResponse(): never {
+  throw new HttpError(502, "Invalid response from the panel read owner", "PANEL_READ_OWNER_RESPONSE_INVALID");
+}
+
+export function javaAppendItem(read: JavaBatchRead, action: JavaPanelReadAction, position?: string | number): JavaBatchRead {
+  if (!read.call) throw new HttpError(422, "Read does not support continuous delivery", "PANEL_LIVE_READ_UNSUPPORTED");
+  const call = { ...read.call };
+  delete call.rowOperations;
+  return {
+    ...read,
+    call: {
+      ...call,
+      action,
+      ...(position !== undefined ? { position } : {}),
+    },
+  };
+}
+
+function appendAnswer(result: JavaPanelReadResult) {
+  readyPayload(result);
+  if (!successfulJavaAppendResult(result)) invalidAppendResponse();
+  const { items, next, position, gap, readAfterMs } = result;
+  return { items, next, position, gap, readAfterMs };
+}
+
+function openJavaAppendRead(
+  read: JavaBatchRead, resultShape: PanelReadResultShape,
+  context: RegisteredDataReadContext, position: string | number | undefined,
+  sink: RegisteredContinuousReadSink,
+) {
+  const controller = new AbortController();
+  let scanPosition = position;
+  let closed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let wake: (() => void) | undefined;
+  const release = () => {
+    if (closed) return;
+    closed = true;
+    controller.abort();
+    if (timer) clearTimeout(timer);
+    timer = undefined;
+    wake?.();
+  };
+  const pause = (ms: number) => new Promise<void>(resolve => {
+    wake = resolve;
+    timer = setTimeout(() => {
+      timer = undefined;
+      wake = undefined;
+      resolve();
+    }, ms);
+    timer.unref?.();
+  });
+  const run = async () => {
+    try {
+      for (;;) {
+        if (closed) return;
+        let appendItems: unknown[] | undefined;
+        let appendItemsValidated = false;
+        const validateAppendItems = (items: readonly unknown[]) => {
+          appendItems = undefined;
+          appendItemsValidated = true;
+          const parsedItems: unknown[] = [];
+          for (const item of items) {
+            const parsed = resultShape.schema.safeParse(item);
+            if (!parsed.success) return false;
+            parsedItems.push(parsed.data);
+          }
+          appendItems = parsedItems;
+          return true;
+        };
+        const batch = await readViaJava(context.owner, [javaAppendItem(read, "append", scanPosition)], context.credentials,
+          { signal: controller.signal, validAppendItems: validateAppendItems });
+        if (closed) return;
+        const answer = appendAnswer(batch.results[0]!);
+        scanPosition = answer.next;
+        if (answer.items.length) {
+          if (!appendItemsValidated) validateAppendItems(answer.items);
+          if (!appendItems) invalidAppendResponse();
+          sink.append(appendItems, answer.position!, answer.gap);
+        }
+        const wait = answer.readAfterMs;
+        if (wait > 0) await pause(wait);
+      }
+    } catch (error) {
+      if (!closed) sink.end(continuousErrorResponse(error));
+    }
+  };
+  void run();
+  return release;
+}
+
+/** Continuous delivery of a Java owner's same-name append registration, with no read-specific Node implementation. */
+export function javaAppendContinuousRead(read: JavaBatchRead, resultShape: PanelReadResultShape): RegisteredContinuousRead {
+  return {
+    delivery: "append",
+    open: (context, position, sink) => openJavaAppendRead(read, resultShape, context, position, sink),
+  };
 }
 
 /**

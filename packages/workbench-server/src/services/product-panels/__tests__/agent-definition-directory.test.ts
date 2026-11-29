@@ -270,6 +270,21 @@ it("combines four sources with localized category fields and stable outputs", as
   await expect(directory.count()).resolves.toEqual({ rows: [], total: 5 });
 });
 
+it("projects delegation candidate owner references without a duplicate observe row", async () => {
+  const directory = createAgentDefinitionDirectory(owner, credentials);
+  const rows = await directory.list();
+  const refs = rows.map(row => [row.primaryKey, row.fields?.delegationProviderId, row.fields?.delegationAgentId]);
+  expect(refs).toEqual([
+    [presetId, "workbench", presetId],
+    [customId, "workbench", customId],
+    [builderId, "workbench", builderId],
+    [DIAGNOSIS_AGENT_ID, "workbench", DIAGNOSIS_AGENT_ID],
+    [retrievalId, "ontology", retrievalId],
+  ]);
+  expect(refs.filter(([, providerId, agentId]) => providerId === "observe" || (agentId === DIAGNOSIS_AGENT_ID && providerId !== "workbench"))).toEqual([]);
+  expect(rows.find(row => row.primaryKey === customId)?.fields?.enabledValue).toBe(false);
+});
+
 it("omits hidden local system agents without loading their model settings and keeps the other sources", async () => {
   const directory = createAgentDefinitionDirectory(owner, credentials);
   decision.mockImplementation(request => "target" in request &&
@@ -423,6 +438,7 @@ it("keeps the history-preservation notice in the delete confirmation impact", as
     skills: [],
     classNames: [],
     enabledMcpServiceIds: [],
+    delegationTargets: null,
     executionUserId: null,
     applicationId: "agents",
     sortOrder: 0,
