@@ -112,9 +112,15 @@ it("gives component packages @ontomato/sdk/ui with untouched primitive identity 
     .rejects.toThrow(/imports 'element-plus'/u);
 });
 
-it("shares member reads and operations with installed component packages and blocks bare echarts", async () => {
+it("exposes member reads and execution to installed components, keeps the panel script boundary, and blocks bare echarts", async () => {
   const { packageComponent } = await import("../../../../../packages/apps-sdk/src/panel/component-packages");
   const panelEntry = await import("../../../../../packages/apps-sdk/src/entries/panel");
+
+  const memberApi = await import("../../../../../packages/apps-sdk/src/panel/member-api");
+  expect("useMemberData" in panelEntry).toBe(false);
+  expect("useMemberRead" in panelEntry).toBe(false);
+  expect("useMemberOperation" in panelEntry).toBe(false);
+  expect(panelEntry.observeMemberData).toBe(memberApi.observeMemberData);
 
   const guardRoot = "/apps-sdk/component-packages/example-guard/1.0.0-ghi/";
   const guardRelease: ComponentPackageResponse = {
@@ -140,10 +146,10 @@ it("shares member reads and operations with installed component packages and blo
 
   const loaded = await packageComponent("@example/guard-pkg:MemberReader", async () => guardRelease);
   expect(loaded).toEqual({
-    useMemberData: panelEntry.useMemberData,
-    useMemberRead: panelEntry.useMemberRead,
-    observeMemberData: panelEntry.observeMemberData,
-    useMemberOperation: panelEntry.useMemberOperation,
+    useMemberData: memberApi.useMemberData,
+    useMemberRead: memberApi.useMemberRead,
+    observeMemberData: memberApi.observeMemberData,
+    useMemberOperation: memberApi.useMemberOperation,
   });
 
   await expect(packageComponent("@example/guard-pkg:BareEcharts", async () => guardRelease))
