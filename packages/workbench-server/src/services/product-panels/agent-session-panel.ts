@@ -1,8 +1,14 @@
 import { localReadRegistration, type RegisteredDataReadRegistration } from "./registered-data-read";
 import { z } from "zod";
-import type { AgentHostRunStatus } from "@ontomato/contracts/agent-host";
+import {
+  agentHostCancelResponseSchema, agentHostErrorSchema, agentHostSendRequestSchema, agentHostSendResultSchema,
+  type AgentHostRunStatus,
+} from "@ontomato/contracts/agent-host";
+import { runtimeIdSchema } from "@ontomato/contracts/agent-runtime-values";
 import type { PanelRecord, PanelRecordQuery } from "@ontomato/contracts/panel-projection";
-import { AGENT_SESSION, DELETE_AGENT_SESSION, FAVORITE, RENAME_AGENT_SESSION } from "@ontomato/contracts/platform-object-types";
+import {
+  AGENT_SESSION, ANSWER_AGENT_SESSION, CANCEL_AGENT_SESSION, DELETE_AGENT_SESSION, FAVORITE, RENAME_AGENT_SESSION, SEND_AGENT_SESSION,
+} from "@ontomato/contracts/platform-object-types";
 import { resolveLocale, tForLocale } from "../../i18n";
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
 import { runOutcome } from "../../platform/agent-runtime/projection";
@@ -22,7 +28,8 @@ import {
 import { assistantStore } from "../assistant/store";
 import { favoriteTargetKey, isFavoriteTarget, readFavoriteKeySet } from "../platform-home/service";
 import type { ProductOwner } from "../product-governance/service-authentication";
-import type { PanelOperationHost, PanelWriteServerOperation, SinglePanelOperationOutcome } from "./server-operations";
+import { panelOperationStore } from "./operation-store";
+import type { PanelOperationHost, PanelOperationTarget, PanelRecordTarget, PanelWriteServerOperation, SinglePanelOperationOutcome } from "./server-operations";
 
 const sessionTargetSchema = z.object({
   kind: z.literal("object"),
@@ -228,7 +235,79 @@ async function ownedSessionLabel(host: PanelOperationHost, primaryKey: string): 
   return cleanSessionDisplayTitle(session.title, sessionText(host.locale, "untitled"));
 }
 
+const messageInput = agentHostSendRequestSchema.innerType();
+const cancelRunInput = z.object({ runId: runtimeIdSchema }).strict();
+const messageReceipt = z.object({
+  sessionId: runtimeIdSchema,
+  delivery: agentHostSendResultSchema.shape.delivery.pick({ messageId: true, runId: true, delivery: true, status: true }),
+  replayed: agentHostSendResultSchema.shape.replayed,
+}).strict();
+const cancelRunReceipt = cancelRunInput.extend({ sessionId: runtimeIdSchema, accepted: z.literal(true) });
+const sessionAction = {
+  kind: "action", effect: "write", batch: false,
+  targetType: AGENT_SESSION, targetInput: "session", targetSchema: sessionTargetSchema,
+  targetLabel: (host: PanelOperationHost, target: PanelRecordTarget) => ownedSessionLabel(host, target.primaryKey),
+} as const;
+
+async function refusedSessionOperation(response: Response): Promise<SinglePanelOperationOutcome> {
+  const { error } = agentHostErrorSchema.pick({ error: true }).strip().parse(await response.json());
+  return { kind: response.status >= 500 ? "failure" : "refusal", ...error };
+}
+
+async function sendSessionMessage(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>,
+  intentId: string): Promise<SinglePanelOperationOutcome> {
+  const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
+  // The browser dispatches automatic page intents with its own credentials; the frozen intent still identifies the agent.
+  const record = await panelOperationStore.get(host.initiator.owner, intentId);
+  if (record.kind === "current" && record.intent.source.kind === "agent-page" && record.intent.source.autoMode) {
+    return { kind: "refusal", code: "FORBIDDEN", message: sessionText(host.locale, "humanSendRequired") };
+  }
+  // Use the existing human entry so the executor's agent marker and the runtime's idempotency both stay in force.
+  const response = await host.requestWorkbench(`/assistant/sessions/${sessionId}/runs`, {
+    method: "POST", headers: { "Idempotency-Key": intentId }, body: JSON.stringify(input),
+  });
+  if (!response.ok) return refusedSessionOperation(response);
+  const { delivery: { messageId, runId, delivery, status }, replayed } = agentHostSendResultSchema.parse(await response.json());
+  return { kind: "success", data: { sessionId, delivery: { messageId, runId, delivery, status }, replayed } };
+}
+
 export const agentSessionServerOperations: readonly PanelWriteServerOperation[] = [
+  {
+    ...sessionAction,
+    handlerRef: SEND_AGENT_SESSION,
+    labelKey: "panels.agentSession.send",
+    binding: { kind: "PlatformOperation", id: SEND_AGENT_SESSION },
+    inputSchema: messageInput.omit({ replyTo: true, selectedOption: true }),
+    resultSchema: messageReceipt,
+    execute: sendSessionMessage,
+  },
+  {
+    ...sessionAction,
+    handlerRef: CANCEL_AGENT_SESSION,
+    labelKey: "panels.agentSession.cancel",
+    binding: { kind: "PlatformOperation", id: CANCEL_AGENT_SESSION },
+    inputSchema: cancelRunInput,
+    resultSchema: cancelRunReceipt,
+    async execute(host, target, input) {
+      const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
+      const { runId } = cancelRunInput.parse(input);
+      const response = await host.requestWorkbench(`/assistant/sessions/${sessionId}/runs/${runId}/cancel`, {
+        method: "POST", body: "{}",
+      });
+      if (!response.ok) return refusedSessionOperation(response);
+      agentHostCancelResponseSchema.parse(await response.json());
+      return { kind: "success", data: { sessionId, runId, accepted: true } };
+    },
+  },
+  {
+    ...sessionAction,
+    handlerRef: ANSWER_AGENT_SESSION,
+    labelKey: "panels.agentSession.answer",
+    binding: { kind: "PlatformOperation", id: ANSWER_AGENT_SESSION },
+    inputSchema: messageInput.required({ replyTo: true }),
+    resultSchema: messageReceipt,
+    execute: sendSessionMessage,
+  },
   {
     handlerRef: RENAME_AGENT_SESSION,
     labelKey: "panels.agentSession.rename",
