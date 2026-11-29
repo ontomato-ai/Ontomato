@@ -14,6 +14,10 @@ const AUTH_COLUMNS = { ownerId: "p.owner_id", id: "p.id" };
 export async function readCurrentProductVisibility(
   kind: CurrentProductKind, domainId: string, credentials: AssistantCredentials, readEdits: boolean,
 ) {
+  if (readEdits && kind === "panel") {
+    const { VIEW, EDIT } = await readObjectRanges("PANEL", ["VIEW", "EDIT"], credentials);
+    return currentProductVisibility(kind, domainId, VIEW, EDIT);
+  }
   const { USE, EDIT } = readEdits
     ? await readObjectRanges(definitionKinds[kind], ["USE", "EDIT"], credentials)
     : { ...await readObjectRanges(definitionKinds[kind], ["USE"], credentials), EDIT: undefined };
@@ -21,21 +25,19 @@ export async function readCurrentProductVisibility(
 }
 
 export function currentProductVisibility(
-  kind: CurrentProductKind, domainId: string, USE: ObjectVisibilityRange, EDIT?: ObjectVisibilityRange,
+  kind: CurrentProductKind, domainId: string, range: ObjectVisibilityRange, EDIT?: ObjectVisibilityRange,
 ) {
   const values: unknown[] = [domainId];
-  const use = objectVisibilitySql(USE, AUTH_COLUMNS, values);
-  // Only panel management includes EDIT in visibility; projection EDIT annotates the page.
-  const managed = kind === "panel" && EDIT ? objectVisibilitySql(EDIT, AUTH_COLUMNS, values) : null;
+  const visible = objectVisibilitySql(range, AUTH_COLUMNS, values);
   const source = currentProductRows(kind, {
-    domainWhere: `p.domain_id=$1 AND (${managed === null ? use : `(${use}) OR (${managed})`})`,
-    includeBuiltins: USE.fixed,
+    domainWhere: `p.domain_id=$1 AND (${visible})`,
+    includeBuiltins: range.fixed,
   });
   return {
     source,
     values,
     editPredicate: (pageValues: unknown[]) => EDIT
-      ? `p.domain_id IS NOT NULL AND (${managed ?? objectVisibilitySql(EDIT, AUTH_COLUMNS, pageValues)})`
+      ? `p.domain_id IS NOT NULL AND (${objectVisibilitySql(EDIT, AUTH_COLUMNS, pageValues)})`
       : "FALSE",
   };
 }

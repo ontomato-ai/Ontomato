@@ -4,7 +4,6 @@ import { platformTaskSchema } from "@ontomato/contracts/platform-schedules";
 import { HttpError } from "../../utils/errors";
 import type { AssistantCredentials } from "../../utils/assistant-credentials";
 import type { JavaPanelReadResult, JavaPanelViewer, PreparedOwnerReadFacts } from "../product-panels/java-panel-reads";
-import type { PanelReadSelection } from "../product-panels/registered-data-read";
 import { ownerFactsRegistration, type RegisteredDataReadContext, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import {
   createPlatformOntologyCatalogueReads, ontologyCatalogueDataReadRegistrations, requireOntologyCatalogueType,
@@ -21,17 +20,7 @@ import {
 import { prepareRegisteredOntologyNeighbors } from "./registered-neighbors";
 import { ONTOLOGY_TYPE, PLATFORM_ONTOLOGY_TYPES, TRIGGER } from "./schema";
 
-export async function prepareRegisteredOntologyRead(
-  selection: PanelReadSelection, viewer: JavaPanelViewer, credentials: AssistantCredentials, params: Record<string, unknown> = {},
-): Promise<PreparedOwnerReadFacts | undefined> {
-  if (selection.typeId !== ONTOLOGY_TYPE) return;
-  switch (selection.method) {
-    case "instances": return prepareInstances(viewer, credentials, params);
-    case "instanceRecord": return prepareInstanceRecord(viewer, credentials, params);
-  }
-  if (selection.method === "neighbors") return prepareRegisteredOntologyNeighbors(viewer, credentials, params);
-  if (selection.method === "instanceSearch") return prepareInstanceSearch(viewer, credentials, params);
-  if (selection.method !== "start") return;
+function prepareStart(): PreparedOwnerReadFacts {
   return {
     facts: [{ call: { type: ONTOLOGY_TYPE, name: "start", parameters: {} } }],
     present(viewer, [name]) {
@@ -166,10 +155,6 @@ function catalogueCountRead(
       present(createPlatformOntologyCatalogueReads(viewer, context.credentials), counts)));
 }
 
-function prepareRegisteredOntologyEntry(context: RegisteredDataReadContext) {
-  return prepareRegisteredOntologyRead(context.selection, context.owner, context.credentials, context.params);
-}
-
 export const ontologyDataReadRegistrations: RegisteredDataReadRegistration[] = [
   ...ontologyCatalogueDataReadRegistrations,
   ownerFactsRegistration(ONTOLOGY_TYPE, "counts", context =>
@@ -182,6 +167,13 @@ export const ontologyDataReadRegistrations: RegisteredDataReadRegistration[] = [
     return prepareCounts(context, [type], ({ counts: [count] }, viewer) =>
       createPlatformOntologyCatalogueReads(viewer, context.credentials).presentTypeRecord(type, count));
   }),
-  ...(["instances", "instanceRecord", "neighbors", "instanceSearch", "start"] as const).map(method =>
-    ownerFactsRegistration(ONTOLOGY_TYPE, method, prepareRegisteredOntologyEntry)),
+  ownerFactsRegistration(ONTOLOGY_TYPE, "instances", ({ owner, credentials, params }) =>
+    prepareInstances(owner, credentials, params)),
+  ownerFactsRegistration(ONTOLOGY_TYPE, "instanceRecord", ({ owner, credentials, params }) =>
+    prepareInstanceRecord(owner, credentials, params)),
+  ownerFactsRegistration(ONTOLOGY_TYPE, "neighbors", ({ owner, credentials, params }) =>
+    prepareRegisteredOntologyNeighbors(owner, credentials, params)),
+  ownerFactsRegistration(ONTOLOGY_TYPE, "instanceSearch", ({ owner, credentials, params }) =>
+    prepareInstanceSearch(owner, credentials, params)),
+  ownerFactsRegistration(ONTOLOGY_TYPE, "start", prepareStart),
 ];

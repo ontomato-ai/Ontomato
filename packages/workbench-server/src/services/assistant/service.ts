@@ -58,8 +58,6 @@ const db = () => getPostgresPool(),
   RECONCILE_PAGE = 200;
 export { publicSnapshot } from "../../platform/agent-runtime/projection";
 import { publicHistoryRuns, publicMessages, publicSnapshot, publicRun, runStatusView } from "../../platform/agent-runtime/projection";
-// Analysis tasks are agents-platform conversations, except knowledge-governance reviews with their own lifecycle.
-const nonAnalysisAgentKinds = ["knowledge-governance"];
 type LatestRun = Parameters<typeof runStatusView>[0];
 const sessionView = (s: SessionRow, latestRun: LatestRun | null) =>
   agentHostSessionSchema.parse({
@@ -123,7 +121,6 @@ export const assistantService = {
     input: {
       agentId?: string;
       workspaceId?: string;
-      analysisOnly?: boolean;
       limit: number;
       cursor?: string;
     },
@@ -137,19 +134,18 @@ export const assistantService = {
             id: z.string().uuid(),
             agentId: z.string().optional(),
             workspaceId: z.string().optional(),
-            analysisOnly: z.boolean().optional(),
           })
+          .strict()
           .parse(JSON.parse(Buffer.from(input.cursor, "base64url").toString()));
       } catch {
         throw new HttpError(400, "Invalid session cursor", "INVALID_REQUEST");
       }
     }
-    if (cursor && (cursor.agentId !== input.agentId || cursor.workspaceId !== input.workspaceId || cursor.analysisOnly !== input.analysisOnly))
+    if (cursor && (cursor.agentId !== input.agentId || cursor.workspaceId !== input.workspaceId))
       throw new HttpError(400, "Cursor filters differ");
     const rows = (
       await db().query(
         `SELECT s.*, a.application_id FROM ${table("assistant_sessions")} s LEFT JOIN ${table("assistant_agents")} a ON a.id=s.agent_id AND a.domain_id=s.domain_id WHERE s.domain_id=$1 AND s.owner_id=$2 AND ($3::uuid IS NULL OR s.agent_id=$3) AND ($7::uuid IS NULL OR s.workspace_id=$7) AND ($4::timestamptz IS NULL OR (s.updated_at,s.id)<($4,$5::uuid))
-         AND (NOT $8::boolean OR (s.workspace_id IS NULL AND EXISTS (SELECT 1 FROM ${table("assistant_agents")} a2 WHERE a2.id=s.agent_id AND a2.domain_id=s.domain_id AND a2.application_id='agents' AND a2.kind <> ALL($9::text[]))))
          ORDER BY s.updated_at DESC,s.id DESC LIMIT $6`,
         [
           owner.domainId,
@@ -159,8 +155,6 @@ export const assistantService = {
           cursor?.id ?? null,
           input.limit + 1,
           input.workspaceId ?? null,
-          input.analysisOnly ?? false,
-          nonAnalysisAgentKinds,
         ],
       )
     ).rows as SessionRow[];
@@ -188,8 +182,7 @@ export const assistantService = {
                 updatedAt: new Date(last.updated_at).toISOString(),
                 id: last.id,
                 agentId: input.agentId,
-                 workspaceId: input.workspaceId,
-                 analysisOnly: input.analysisOnly,
+                workspaceId: input.workspaceId,
               }),
             ).toString("base64url")
           : null,

@@ -13,7 +13,6 @@ import { readSseData } from "@ontomato/contracts/sse";
 import { workbenchManagement } from "@ontomato/contracts/workbench-management";
 import { workbenchI18n } from "@ontomato/workbench-ui/i18n";
 import { ossProduct } from "../../../src/product";
-import { formatLine } from "../../../../../packages/service-logging/src/format";
 import { writeBundledAppSdkFixture } from "../../../../../packages/workbench-server/src/__tests__/fixtures/bundled-app-sdk";
 import { openPanelLiveReadLoopback } from "../../../../../packages/workbench-server/src/__tests__/fixtures/panel-live-read-loopback";
 import { config } from "../../../../../packages/workbench-server/src/config/application";
@@ -132,17 +131,15 @@ const storeError = { code: "LOG_STORE_UNAVAILABLE", message: "Service log store 
 it.each([
   {
     status: 403,
-    payload: { success: false, code: 403, message: deniedMessage },
     response: { status: "forbidden", reason: deniedMessage },
     oldRows: 0,
   },
   {
     status: 503,
-    payload: { error: storeError, correlationId: randomUUID() },
     response: { status: "error", ...storeError },
     oldRows: 1,
   },
-] as const)("delivers Java HTTP $status only to the right column", async ({ status, payload, response, oldRows }) => {
+] as const)("delivers Java HTTP $status only to the right column", async ({ status, response, oldRows }) => {
   const reason = response.status === "forbidden" ? response.reason : response.message;
   const { panel, projections } = expandLogsPanel();
   const definitions = { ...projections, [panel.id]: panel };
@@ -160,7 +157,9 @@ it.each([
     id: randomUUID(), time: new Date().toISOString(), level: "INFO" as const, module: "java-fixture", instanceId: null,
     correlationId: null, domainId: null, userId: null, runId: null, sessionId: null,
   };
-  const javaLog = { ...first, line: formatLine({ ...first, service: "ontology", kind: "app", message: javaRightLine }) };
+  const javaRow = {
+    source: "backend", level: "info", message: javaRightLine, logId: first.id, time: first.time,
+  };
   let javaStatus = 200;
   const javaReads: number[] = [];
   const server = await openPanelLiveReadLoopback((req, res) => {
@@ -174,17 +173,23 @@ it.each([
         }
         expect(req.body.kind).toBe("read");
         expect(req.body.viewer).toEqual(viewer);
-        return res.json({ viewer, results: req.body.reads.map(() => ({ status: "ready" })) });
+        return res.json({ viewer, results: req.body.reads.map((read: any) => {
+          javaReads.push(javaStatus);
+          if (read.call?.action === "admit") {
+            if (javaStatus === 403) return { status: "forbidden", error: deniedMessage };
+            return { status: "ready" };
+          }
+          if (read.call?.action !== "append") return { status: "ready" };
+          if (javaStatus === 403) return { status: "forbidden", error: deniedMessage };
+          if (javaStatus === 503) return { status: "error", code: storeError.code, error: storeError.message };
+          if (javaStatus !== 200) return { status: "error", message: `Unexpected fixture status ${javaStatus}` };
+          return read.call.position === undefined
+            ? { status: "ready", items: [javaRow], next: "scan-1", position: "consume-1", readAfterMs: 20 }
+            : { status: "ready", items: [], next: read.call.position, readAfterMs: 20 };
+        }) });
       case "/internal/workbench-management/require":
         expect(req.body).toEqual({ domainId: viewer.domainId, operationId: workbenchManagement.opsLogsRead.id });
         return res.status(204).end();
-      case "/observe/logs":
-        javaReads.push(javaStatus);
-        if (javaStatus !== 200) return res.status(javaStatus).json(payload);
-        return res.json({
-          service: "ontology", window: { from: req.query.from, to: req.query.to }, records: [javaLog],
-          nextCursor: null, storage: { mode: "best-effort", retentionDays: 7 },
-        });
       default:
         return res.status(404).end();
     }

@@ -32,9 +32,13 @@ import type {
 } from "@ontomato/contracts/agent-runtime-events";
 import { AgentRuntime } from "./runtime";
 import { RuntimeError } from "./errors";
+import { chatModelSelectionCheckRequestSchema } from "@ontomato/contracts/model-settings";
 import { runtimeEmbeddingsRequestSchema } from "@ontomato/contracts/runtime-embeddings";
 import { litellmEntry } from "./model";
-import { reportCoverUploadSchema } from "@ontomato/contracts/report-cover";
+import { SESSION_FILE_MAX_BYTES } from "@ontomato/contracts/session-file";
+
+const maxSessionFileBase64Length = Math.ceil(SESSION_FILE_MAX_BYTES / 3) * 4;
+const sessionFileUploadSchema = z.object({ bytes: z.string() }).strict();
 
 function readEventSubscription(query: Request["query"]) {
   const { afterSeq } = query;
@@ -62,7 +66,6 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
       next();
     });
   });
-  app.use(express.json({ limit: "32mb" }));
   const identity = (req: Request) => {
     if (
       typeof req.headers.authorization !== "string" ||
@@ -111,6 +114,22 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     (req: Request, res: Response, next: NextFunction) => {
       void fn(req, res).catch(next);
     };
+  // Allow JSON syntax and formatting in addition to a full-size encoded file.
+  app.post("/v1/sessions/:sessionId/files", express.json({ limit: maxSessionFileBase64Length + 1024 }), route(async (req, res) => {
+    const ctx = scope(req), sessionId = runtimeIdSchema.parse(req.params.sessionId);
+    const { bytes: encoded } = sessionFileUploadSchema.parse(req.body);
+    if (encoded.length > maxSessionFileBase64Length)
+      throw new RuntimeError(413, "SESSION_FILE_TOO_LARGE", "The session file exceeds the size limit");
+    if (encoded.length === 0 || encoded.length % 4 !== 0)
+      throw new RuntimeError(400, "INVALID_SESSION_FILE", "Expected a nonempty canonical base64 file");
+    const bytes = Buffer.from(encoded, "base64");
+    if (bytes.toString("base64") !== encoded)
+      throw new RuntimeError(400, "INVALID_SESSION_FILE", "Expected a nonempty canonical base64 file");
+    if (bytes.length > SESSION_FILE_MAX_BYTES)
+      throw new RuntimeError(413, "SESSION_FILE_TOO_LARGE", "The session file exceeds the size limit");
+    res.status(201).json(await runtime.stageFile(ctx.scope, sessionId, bytes));
+  }));
+  app.use(express.json({ limit: "32mb" }));
   app.use("/v1/workspaces", workspaceRouter(runtime, req => scope(req).scope));
   app.get("/v1/logs", route(async (req, res) => {
     identity(req);
@@ -166,6 +185,11 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     } finally {
       await runtime.gateway.release(lease);
     }
+  }));
+  app.post("/v1/models/chat-selection/check", route(async (req, res) => {
+    const domain = scope(req).scope.domainId;
+    const { selections } = chatModelSelectionCheckRequestSchema.parse(req.body);
+    res.json({ results: await runtime.models.checkChatSelections(domain, selections) });
   }));
   app.get("/v1/models/options", route(async (req, res) => {
     res.json(await runtime.models.options(scope(req).scope.domainId));
@@ -499,11 +523,6 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     const timer = setInterval(() => res.write(": heartbeat\n\n"), 15000); timer.unref();
     res.on("close", () => { closed = true; clearInterval(timer); detach(); });
   }));
-  app.post("/v1/sessions/:sessionId/report-covers", route(async (req, res) => {
-    const ctx = scope(req);
-    const { image } = reportCoverUploadSchema.parse(req.body);
-    res.status(201).json(await runtime.uploadReportCover(ctx.scope, runtimeIdSchema.parse(req.params.sessionId), image));
-  }));
   app.get("/v1/sessions/:sessionId/history", route(async (req, res) => {
     res.json(await runtime.history(scope(req).scope, runtimeIdSchema.parse(req.params.sessionId), sessionHistoryQuerySchema.parse(req.query)));
   }));
@@ -737,6 +756,8 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
       }
       if ((error as { code?: string }).code === "55P03")
         error = new RuntimeError(409, "WORKSPACE_BUSY", "Workspace is being modified");
+      if ((error as { type?: string }).type === "entity.too.large")
+        error = new RuntimeError(413, "REQUEST_TOO_LARGE", "The request body exceeds the size limit");
       const status =
         (error instanceof RuntimeError || error instanceof LogQueryError)
           ? error.status

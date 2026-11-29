@@ -62,7 +62,7 @@ public final class ServiceLogFilter extends OncePerRequestFilter implements WebM
     catch (IOException | ServletException | RuntimeException error) { failure = error; throw error; }
     finally {
       Map<String, String> captured = ServiceLogContext.capture();
-      if (!request.getRequestURI().startsWith("/observe/logs") && !request.getRequestURI().equals("/health")) {
+      if (!request.getRequestURI().equals("/health")) {
         if (request.isAsyncStarted()) {
           AtomicBoolean finished = new AtomicBoolean(), timedOut = new AtomicBoolean();
           AtomicReference<Throwable> error = new AtomicReference<>(failure);

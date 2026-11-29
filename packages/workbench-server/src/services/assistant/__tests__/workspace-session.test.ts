@@ -96,15 +96,24 @@ it("binds session filters inside the owner's query before applying the page limi
   mocks.query.mockResolvedValue({ rows: [] });
   const after = { updatedAt: "2026-11-25T00:00:00.000123Z", id: sessionId };
   await assistantStore.listSessions(owner, {
-    agentIds: [agentId], agentKinds: ["regular", "custom"], origins: ["user", "scheduled"],
-    workspaceId: null, after, search: "%Plan", limit: 3,
+    agentIds: [agentId], agentKinds: ["regular", "custom"], applicationId: "agents", excludeAgentKinds: ["knowledge-governance"],
+    origins: ["user", "scheduled", "delegated"], workspaceId: null, after, search: "%Plan", limit: 3,
   });
   const [sql, params] = mocks.query.mock.lastCall!;
+  expect(sql).toContain("LEFT JOIN assistant_agents a ON a.id = s.agent_id AND a.domain_id = s.domain_id");
   expect(sql).toContain("s.domain_id=$1 AND s.owner_id=$2 AND s.origin=ANY($3::text[])");
-  expect(sql).toContain("s.agent_id=ANY($5::uuid[]) AND a.kind=ANY($6::text[])");
-  expect(sql).toContain("s.workspace_id IS NULL AND (s.updated_at,s.id)<($7::timestamptz,$8::uuid)");
+  expect(sql).toContain("s.agent_id=ANY($5::uuid[]) AND a.kind=ANY($6::text[]) AND a.application_id=$7 AND a.kind <> ALL($8::text[])");
+  expect(sql).toContain("s.workspace_id IS NULL AND (s.updated_at,s.id)<($9::timestamptz,$10::uuid)");
   expect(sql).toContain("ORDER BY s.updated_at DESC, s.id DESC");
-  expect(params).toEqual([owner.domainId, owner.userId, ["user", "scheduled"], "%\\%Plan%", [agentId], ["regular", "custom"], after.updatedAt, after.id, 3]);
+  expect(sql.indexOf("a.application_id=$7")).toBeLessThan(sql.indexOf("LIMIT $11"));
+  expect(sql.indexOf("a.kind <> ALL($8::text[])")).toBeLessThan(sql.indexOf("LIMIT $11"));
+  expect(sql).not.toContain("a.enabled");
+  expect(sql).not.toContain("'agents'");
+  expect(sql).not.toContain("'knowledge-governance'");
+  expect(params).toEqual([
+    owner.domainId, owner.userId, ["user", "scheduled", "delegated"], "%\\%Plan%", [agentId], ["regular", "custom"],
+    "agents", ["knowledge-governance"], after.updatedAt, after.id, 3,
+  ]);
 
   await assistantStore.listSessions(owner, { agentId, workspaceId, limit: 3 });
   const [unfilteredSql, unfilteredParams] = mocks.query.mock.lastCall!;

@@ -24,7 +24,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -170,7 +170,9 @@ class BusinessConfigControllerVectorRebuildTest {
         var gate = installVectorService();
         gate.requireRetrievable("d1");
         verifyNoInteractions(knowledge, tracker);
-        assertEquals("READY", controller.vectorRebuildStatus().getJSONObject("data").getString("state"));
+        var ready = controller.vectorRebuildStatus().getJSONObject("data");
+        assertEquals("READY", ready.getString("state"));
+        assertFalse(ready.getBooleanValue("canRebuild"));
         clearInvocations(knowledge, tracker);
         when(states.find("d1")).thenReturn(VectorRebuildState.of(generation, VectorRebuildState.Status.READY, true));
         gate.requireRetrievable("d1");
@@ -188,7 +190,9 @@ class BusinessConfigControllerVectorRebuildTest {
         assertEquals("READY", controller.vectorRebuildStatus().getJSONObject("data").getString("state"));
         when(knowledge.countDomainRows("d1")).thenReturn(1);
         assertThrows(VectorNotReadyException.class, () -> gate.requireRetrievable("d1"));
-        assertEquals("PENDING", controller.vectorRebuildStatus().getJSONObject("data").getString("state"));
+        var pending = controller.vectorRebuildStatus().getJSONObject("data");
+        assertEquals("PENDING", pending.getString("state"));
+        assertTrue(pending.getBooleanValue("canRebuild"));
         when(knowledge.countDomainRows("d1")).thenReturn(0);
         tracker.tryStart("d1");
         assertThrows(VectorNotReadyException.class, () -> gate.requireRetrievable("d1"));
@@ -215,15 +219,19 @@ class BusinessConfigControllerVectorRebuildTest {
         var resources = mock(VectorResourceDao.class);
         when(resources.listDomainTables("d1")).thenReturn(List.of());
         var sources = new VectorRebuildSources(knowledge, mock(ActionDao.class), mock(MetricViewDao.class), resources);
-        var beans = new StaticListableBeanFactory();
-        beans.addBean("vectorRebuildSources", sources);
+        ObjectProvider<VectorRebuildSources> sourceProvider = new ObjectProvider<>() {
+            @Override
+            public VectorRebuildSources getObject() {
+                return sources;
+            }
+        };
         var gate = new VectorRetrievalGate();
         ReflectionTestUtils.setField(gate, "stateDao", states);
         ReflectionTestUtils.setField(gate, "businessConfigService", businessConfigService);
         ReflectionTestUtils.setField(gate, "langService", langService);
         ReflectionTestUtils.setField(gate, "embeddingService", embeddingService);
         ReflectionTestUtils.setField(gate, "rebuildTracker", tracker);
-        ReflectionTestUtils.setField(gate, "vectorSources", beans.getBeanProvider(VectorRebuildSources.class));
+        ReflectionTestUtils.setField(gate, "vectorSources", sourceProvider);
         var service = new VectorRebuildService();
         ReflectionTestUtils.setField(service, "businessConfigService", businessConfigService);
         ReflectionTestUtils.setField(service, "embeddingService", embeddingService);

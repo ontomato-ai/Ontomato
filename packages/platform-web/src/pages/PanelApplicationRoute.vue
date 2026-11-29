@@ -2,10 +2,10 @@
 import { computed, inject, markRaw, onBeforeUnmount, provide, reactive, ref, shallowRef, toRaw, watch, type Ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { ElButton, ElSkeleton } from "element-plus";
+import { ElButton } from "element-plus";
 import { DataState } from "@ontomato/foundation-ui/data-state";
 import { onDocumentVisibility } from "@ontomato/foundation-ui/visibility";
-import { PanelHost, PlatformPageHeader, panelOverlayContainerKey, panelUnavailable, useApplicationFrame, useApplicationTheme, useAppTheme, useUnsavedChanges, type PanelHostLabels, type PanelHostPort, type PanelInstanceView } from "@ontomato/platform-shell";
+import { PageLoadingPlaceholder, PanelHost, PlatformPageHeader, panelOverlayContainerKey, panelUnavailable, useApplicationFrame, useApplicationTheme, useAppTheme, useUnsavedChanges, type PanelHostLabels, type PanelHostPort, type PanelInstanceView } from "@ontomato/platform-shell";
 import {
   applicationPanelAddress,
   panelAddressState,
@@ -1020,19 +1020,10 @@ function reportDirty(page: KeptPage, dirty: boolean) {
           </section>
         </template>
       </PanelHost>
-      <div
+      <PageLoadingPlaceholder
         v-if="showContentLoading"
-        class="panel-application-loading"
-        role="status"
-        aria-busy="true"
-        :aria-label="t('common.loading')"
-        data-panel-loading-placeholder
-      >
-        <div class="panel-application-loading-inner">
-          <ElSkeleton :rows="4" animated />
-          <span class="panel-application-loading-text">{{ t("common.loading") }}</span>
-        </div>
-      </div>
+        :label="t('common.loading')"
+      />
       <!-- Offered once the panel's read named the page's skill: the agents are the ones that skill reaches. -->
       <template v-if="!props.navigate && (use?.pageComposer ?? shownPage?.use.pageComposer) !== 'none' && !frameConversation && !outerFrame?.ownsComposer?.value && !(shownPage && embeddedChatCounts[shownPage.use.id]) && ((shownPage && shownSkill) || composerProblem)" #foot>
         <PageComposer
@@ -1086,33 +1077,6 @@ function reportDirty(page: KeptPage, dirty: boolean) {
   margin: 0;
   color: var(--el-text-color-primary);
   font-size: var(--text-sm, 14px);
-}
-.panel-application-loading {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  min-width: 0;
-  padding: var(--page-content-gap, 16px) var(--page-gutter, 20px);
-  background: var(--el-bg-color);
-  box-sizing: border-box;
-}
-.panel-application-loading-inner {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-md, 12px);
-  width: 100%;
-  max-width: 960px;
-}
-.panel-application-loading-text {
-  color: var(--el-text-color-secondary);
-  font-size: var(--text-sm, 13px);
-}
-@media (prefers-reduced-motion: reduce) {
-  .panel-application-loading :deep(.el-skeleton__item) {
-    animation: none;
-  }
 }
 /* The page's own configuration error, where its composer would be: the reader is told, not left guessing. */
 .page-composer-error {

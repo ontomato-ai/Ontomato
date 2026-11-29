@@ -23,7 +23,6 @@ import { en } from "../../../i18n/locales/en";
 import {
   modelSettingsDataReadRegistrations,
   modelSettingsServerOperations,
-  prepareModelSettingsRead,
   PROVIDER_SPECS,
 } from "../model-settings-panel";
 import { platformTypeEntries } from "../../product-panels/type-table";
@@ -39,6 +38,12 @@ import type {
 } from "../../product-panels/server-operations";
 
 vi.mock("../../assistant/skills", () => ({}));
+const checkChatModelSelections = vi.hoisted(() => vi.fn());
+vi.mock("../../../infrastructure/agent-runtime/client", () => ({
+  RuntimeClient: class {
+    checkChatModelSelections = checkChatModelSelections;
+  },
+}));
 
 const readModelDescription = vi.hoisted(() => vi.fn());
 vi.mock("../../product-panels/java-panel-reads", async importOriginal => ({
@@ -126,6 +131,8 @@ beforeAll(() => {
 beforeEach(() => {
   savedBodies = [];
   savedAgentModels = [];
+  checkChatModelSelections.mockReset().mockImplementation(async (selections: { modelId: string }[]) =>
+    selections.map(({ modelId }) => ({ modelAllowed: storedSettings.models[modelId]?.type === "chat", reasoningAllowed: true })));
   readModelDescription.mockReset().mockResolvedValue({ results: [{ status: "ready", payload: { description: directory, preview: [] } }] });
   storedSettings = {
     connections: {
@@ -171,7 +178,7 @@ beforeEach(() => {
     { id: "44444444-4444-4444-8444-444444444444", kind: "metric", applicationId: null, name: "Metric crystallization", modelSelection: { modelId: null } },
     { id: "dd3b91b9-9214-4aa6-9937-fb07fd37b232", kind: "retrieval", applicationId: null, name: "Data retrieval", modelSelection: { modelId: "gpt-4o" } },
   ];
-  storedRebuild = { configured: true, state: "PENDING", total: 10, done: 0, error: null };
+  storedRebuild = { configured: true, state: "PENDING", total: 10, done: 0, error: null, canRebuild: true };
 
   mockFetch.mockImplementation(async (path: string, init?: FetchInit) => {
     if (path === "/api/data-query/model-settings" && init?.method === "GET") {
@@ -212,11 +219,11 @@ beforeEach(() => {
       return Response.json({ success: true, data: storedRebuild });
     }
     if (path === "/api/data-query/businessConfig/rebuildVectors") {
-      storedRebuild = { configured: true, state: "RUNNING", total: 10, done: 0, error: null };
+      storedRebuild = { configured: true, state: "RUNNING", total: 10, done: 0, error: null, canRebuild: false };
       return Response.json({ success: true, data: {} });
     }
     if (path === "/api/data-query/businessConfig/pauseVectorRebuild") {
-      storedRebuild = { configured: true, state: "PAUSING", total: 10, done: 4, error: null };
+      storedRebuild = { configured: true, state: "PAUSING", total: 10, done: 4, error: null, canRebuild: false };
       return Response.json({ success: true, data: {} });
     }
     throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${path}`);
@@ -433,29 +440,6 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
       taskModels: expect.objectContaining({ quality: "gpt-4o" }),
     });
     expect(savedBodies).toEqual([expect.objectContaining({ defaultModel: null, embeddingModel: null })]);
-  });
-
-  it("refreshes the reasoning options against the draft default without replacing an unavailable level", () => {
-    const read = prepareModelSettingsRead(
-      { typeId: MODEL_USAGE, method: "form", primaryKey: "domain" },
-      { values: {
-        defaultModel: "claude-sonnet", defaultReasoningLevel: "high",
-        taskModels: { retrieval: "@default" }, taskReasoningLevels: { retrieval: "high" },
-      } },
-    )!;
-    const form = panelFormDescriptionSchema.parse(read.present({
-      settings: storedSettings, agentModels: { agents: storedAgents }, retrieverEditable: true,
-      modelOptions: { defaultModel: "gpt-4o", embeddingModel: "embed-3", models: [
-        { name: "gpt-4o", type: "chat", levels: ["default", "high"] },
-        { name: "claude-sonnet", type: "chat", levels: ["default", "low"] },
-      ] },
-    }));
-    for (const path of ["/defaultReasoningLevel", "/taskReasoningLevels/retrieval"]) {
-      const field = form.fields.find(candidate => candidate.path === path)!;
-      expect(field.warning).toBeDefined();
-      expect(field.control.kind === "select" && field.control.options.map(({ value }) => value)).toEqual(["default", "low"]);
-    }
-    expect(form.values.taskReasoningLevels).toEqual({ retrieval: "high" });
   });
 
   it("writes reasoning-only changes, preserves a supported level on model changes, and clears the override", async () => {

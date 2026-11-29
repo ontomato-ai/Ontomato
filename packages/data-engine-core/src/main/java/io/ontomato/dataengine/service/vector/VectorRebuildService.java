@@ -71,17 +71,23 @@ public class VectorRebuildService {
             state = retrievalGate.snapshot(domainId).effective(() -> running, () -> empty);
         }
         VectorRebuildStatus status = new VectorRebuildStatus();
-        status.setState(reported(domainId, state.getStatus(), running));
+        boolean pauseRequested = running && rebuildTracker.isPauseRequested(domainId);
+        status.setState(reported(state.getStatus(), running, pauseRequested));
         status.setTotal(total);
         // Before the clear, the stored vectors belong to another generation and count as not done.
         status.setDone(state.isCleared() ? total - pending : 0);
         status.setError(status.getState() == VectorRebuildStatus.State.FAILED ? state.getError() : null);
+        StartAvailability start = startAvailability(state.getStatus(), running);
+        status.setCanRebuild(start == StartAvailability.REBUILD);
+        status.setCanResume(start == StartAvailability.RESUME);
+        status.setCanPause(VectorRebuildTracker.pauseAvailability(running, pauseRequested)
+                == VectorRebuildTracker.PauseAvailability.AVAILABLE);
         return status;
     }
 
-    private VectorRebuildStatus.State reported(String domainId, Status status, boolean running) {
+    private VectorRebuildStatus.State reported(Status status, boolean running, boolean pauseRequested) {
         if (running) {
-            return rebuildTracker.isPauseRequested(domainId)
+            return pauseRequested
                     ? VectorRebuildStatus.State.PAUSING
                     : VectorRebuildStatus.State.RUNNING;
         }
@@ -92,6 +98,16 @@ public class VectorRebuildService {
             case PAUSED -> VectorRebuildStatus.State.PAUSED;
             case FAILED -> VectorRebuildStatus.State.FAILED;
         };
+    }
+
+    private enum StartAvailability {
+        REBUILD, RESUME, NOT_NEEDED, ALREADY_RUNNING
+    }
+
+    private static StartAvailability startAvailability(Status status, boolean running) {
+        if (status == Status.READY) return StartAvailability.NOT_NEEDED;
+        if (running) return StartAvailability.ALREADY_RUNNING;
+        return status == Status.PENDING ? StartAvailability.REBUILD : StartAvailability.RESUME;
     }
 
     /** Capture the previous selection for a settings save when no generation was recorded yet. */
@@ -140,11 +156,13 @@ public class VectorRebuildService {
     public void start(String domainId, String lang) {
         rebuildTracker.exclusively(domainId, () -> {
             var snapshot = retrievalGate.snapshot(domainId);
-            var state = snapshot.effective(() -> rebuildTracker.isRunning(domainId), () -> vectorSources.isEmpty(domainId));
-            if (state.getStatus() == Status.READY) {
+            boolean live = rebuildTracker.isRunning(domainId);
+            var state = snapshot.effective(() -> live, () -> vectorSources.isEmpty(domainId));
+            var availability = startAvailability(state.getStatus(), live);
+            if (availability == StartAvailability.NOT_NEEDED) {
                 throw new IllegalStateException(langService.get(lang, "Vector.rebuildNotNeeded"));
             }
-            if (!rebuildTracker.tryStart(domainId)) {
+            if (availability == StartAvailability.ALREADY_RUNNING || !rebuildTracker.tryStart(domainId)) {
                 throw new IllegalStateException(langService.get(lang, "Vector.rebuildAlreadyRunning"));
             }
             EmbeddingSelection properties = snapshot.generation();

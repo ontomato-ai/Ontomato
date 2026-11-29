@@ -274,6 +274,8 @@ describe("entry-table admission, refresh, and transition experience", () => {
     expect(wrapper.find("[data-panel-loading-placeholder]").exists()).toBe(true);
     expect(wrapper.get("[data-panel-loading-placeholder]").attributes("role")).toBe("status");
     expect(wrapper.get("[data-panel-loading-placeholder]").attributes("aria-busy")).toBe("true");
+    expect(wrapper.get("[data-panel-loading-placeholder]").find(".el-skeleton").exists()).toBe(true);
+    expect(wrapper.get("[data-panel-loading-placeholder]").text()).toBe("");
     expect(wrapper.find('[data-content-use="use-hidden"]').exists()).toBe(false);
     expect(mountedHosts).toHaveLength(0);
     expect(onContext).not.toHaveBeenCalled();

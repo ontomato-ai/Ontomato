@@ -19,7 +19,7 @@ import { panelFormDescriptionSchema, panelOptionListSchema } from "@ontomato/con
 import { productPanelReadResponseSchema } from "@ontomato/contracts/panel-host";
 import {
   ACTION, AGENT_DEFINITION, APPLICATION, DELETE_FUNCTION, FUNCTION, METRIC_VIEW, MODEL_OPTION, OBJECT_TYPE, ONTOLOGY_TYPE,
-  SKILL, TEST_EXECUTE_METRIC_VIEW, TEST_METRIC_VIEW, TRIGGER, USER,
+  RELATIONSHIP, SKILL, TEST_EXECUTE_METRIC_VIEW, TEST_METRIC_VIEW, TRIGGER, USER,
 } from "@ontomato/contracts/platform-object-types";
 import { skillEditorAccessRequestSchema } from "@ontomato/contracts/skill-editor-access";
 import { platformScheduleFormSchema, platformTaskListSchema, platformTaskRunSchema, platformTaskSchema, type PlatformTask } from "@ontomato/contracts/platform-schedules";
@@ -135,14 +135,9 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
     expect(parameters).toEqual({
       relationshipId: "person_to_org", node: { className: "person", primaryKey: "p1" }, limit: 10, offset: 0,
     });
-    const attributes = (className: string) => [
-      { className, name: "id", showName: "Identifier", type: "string", attrDesc: "", enable: true, businessKey: false, primaryKey: true },
-      { className, name: "name", showName: "Name", type: "string", attrDesc: "", enable: true, businessKey: true, primaryKey: false },
-    ];
     return {
-      anchor: { attributes: attributes("person"), answer: { success: true, data: { data: { name: "Alice" } } } },
-      label: "Contains", typeLabels: {}, targetAttributes: { org: attributes("org") },
-      directions: [{ targetClass: "org", direction: "outgoing", status: "ok", rows: [{ id: "org1", name: "Example Org" }] }],
+      anchorLabel: "Alice", label: "Contains", typeLabels: {},
+      directions: [{ targetClass: "org", direction: "outgoing", status: "ok", rows: [{ primaryKey: "org1", label: "Example Org" }] }],
     };
   }
   if (type === SKILL && name === "editorAccess") return pilotSkillEditorAccess(parameters);
@@ -157,12 +152,18 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
     if (name === "modelNeighbors") {
       expect(parameters.className).toBe(OBJECT_TYPE);
       const classDef = pilotModel.classDef.filter(row => row.className === key);
-      const requested = parameters.relations as { kind: string }[];
-      const relations = Object.fromEntries(requested.map(({ kind }) => {
-        if (kind === "object-type.has-attribute") return [kind, { classDef, relationDef: [] }];
+      const requested = parameters.relations as string[];
+      const relations = Object.fromEntries(requested.map(kind => {
+        if (kind === "object-type.has-attribute") return [kind, { classDef, relationDef: [], edges: [] }];
         const field = kind === "relationship.from-object-type" ? "fromclass" : "toclass";
-        const relationDef = Object.fromEntries(Object.entries(pilotModel.relationship_rule).filter(([, relation]) => relation[field] === key));
-        return [kind, { classDef: [], relationDef }];
+        const relationDef = Object.entries(pilotModel.relationship_rule)
+          .filter(([, relation]) => relation[field] === key)
+          .map(([relationship, relation]) => ({ relationship, ...relation }));
+        const edges = relationDef.map(relation => ({
+          from: { className: RELATIONSHIP, primaryKey: relation.relationship },
+          to: { className: OBJECT_TYPE, primaryKey: relation[field] },
+        }));
+        return [kind, { classDef: [], relationDef, edges }];
       }));
       return { center: { classDef, relationDef: [] }, relations };
     }

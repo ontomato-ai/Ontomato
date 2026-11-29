@@ -248,10 +248,10 @@ type PanelRanges = Parameters<typeof readCataloguePanelInRanges>[2];
 /** A panel deletes for whoever may edit it, judged on the stored panel within the reader's panel ranges. */
 const panelDeletion: PanelOperationAvailability<PanelRanges, Awaited<ReturnType<typeof readCataloguePanelInRanges>>> = {
   shared: {
-    reads: [{ visibleKinds: [{ kind: "PANEL", verbs: ["USE", "EDIT"] }] }],
+    reads: [{ visibleKinds: [{ kind: "PANEL", verbs: ["VIEW", "EDIT"] }] }],
     facts: ([result]) => {
-      const { USE, EDIT } = readyPayload(result!).visibility!.PANEL!;
-      return { USE: USE!, EDIT: EDIT! };
+      const { VIEW, EDIT } = readyPayload(result!).visibility!.PANEL!;
+      return { VIEW: VIEW!, EDIT: EDIT! };
     },
   },
   local: (targets, { owner }, ranges) =>
