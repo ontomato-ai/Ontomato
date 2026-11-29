@@ -49,14 +49,14 @@ import { readPrincipalDirectory } from "../identity/principal-directory";
 import { requireObject } from "../product-governance/authorization";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import {
-  catalogueAuthorCandidates, catalogueObject, cataloguePanel, currentProductGrants, currentProductUsedBy, currentProjectionUsedBy, listCurrentProductNames, listCurrentProductRecords, listCurrentPanelsInRanges, listCurrentProducts, listCurrentProjectionsInRanges, listPanelPickerInRange, listProjectionFilterFacets, listUnavailablePanels,
+  catalogueAuthorCandidates, catalogueObject, cataloguePanel, currentProductGrants, currentProductUsedBy, listCurrentProductNames, listCurrentProductRecords, listCurrentPanelsInRanges, listCurrentProducts, listCurrentProjectionsInRanges, listPanelPickerInRange, listProjectionFilterFacets, listUnavailablePanels,
   readCataloguePanel, readProjectionFilterFacets, readScopedPanelNames, readScopedProjectionNames, readScopedProjectionSummaries, readUnavailablePanels, requireCataloguePanelInRanges,
 } from "./catalog";
 import { currentDefinition, currentProductVisibility, type DefinitionVisibilityRange, type ProductUseRanges } from "./access";
 import { panelDefinition, projectionDefinition } from "./render-definitions";
 import { readAuthorComponentCatalogue, readAuthorComponentCatalogueInRange } from "./component-catalogue";
 import { loadCurrentProduct, readCurrentContentInRange, readCurrentPanel, readCurrentProjection } from "./current";
-import { panelUsersInRange, panelsUsingPanelInRange, panelsUsingProjectionInRange } from "./used-by";
+import { panelUsersInRange, panelsUsingPanelInRange, panelsUsingProjection, panelsUsingProjectionInRange } from "./used-by";
 import type { JavaPanelRead, JavaPanelReadResult, PanelReadRanges, PanelReadVisibility, PreparedOwnerReadFacts } from "./java-panel-reads";
 import { localReadRegistration, ownerFactsRegistration, ownerReadRegistration, type RegisteredDataReadRegistration, type RegisteredLocalDataRead, type RegisteredOwnerReadPlan } from "./registered-data-read";
 import type { PanelReadSelection } from "./registered-data-read";
@@ -1028,7 +1028,7 @@ type ProjectionCatalogueContent = {
 };
 
 function projectionCatalogueContent(owner: ProductOwner, viewer: AssistantCredentials): ProjectionCatalogueContent {
-  const usage = (id: string) => currentProjectionUsedBy(owner, viewer, id);
+  const usage = (id: string) => panelsUsingProjection(owner.domainId, id, viewer);
   return {
     record: id => readCurrentProjection(owner, viewer, id),
     facets: () => listProjectionFilterFacets(owner, viewer),

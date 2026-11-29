@@ -421,11 +421,12 @@ it("rejects delete and lists only the projection's readable using panels, counti
   seed("product_panels", "visible", "alice", panelDefinition("metric"));
   seed("product_panels", "hidden", "bob", { ...panelDefinition("metric"), name: "Private panel" });
   const path = "product-projections/metric";
-  const used = await (await request(path + "/used-by")).json();
-  expect(used).toEqual({ panels: [{ id: "visible", name: "Overview" }], hiddenCount: 1 });
+  expect((await request(path + "/used-by")).status).toBe(404);
   const denied = await request(path + "?revision=2", "DELETE");
   expect(denied.status).toBe(409);
-  expect(productProjectionInUseErrorSchema.parse(await denied.json()).details).toEqual(used);
+  expect(productProjectionInUseErrorSchema.parse(await denied.json()).details).toEqual({
+    panels: [{ id: "visible", name: "Overview" }], hiddenCount: 1,
+  });
   expect(deregistered).toEqual([]);
 });
 

@@ -5,7 +5,6 @@ import {
   productCatalogQuerySchema, productCurrentIdParamsSchema,
   productPanelListResponseSchema, productPanelResponseSchema, productPanelUsedBySchema,
   productProjectionCatalogQuerySchema, productProjectionListResponseSchema, productProjectionResponseSchema,
-  productProjectionUsedBySchema,
 } from "@ontomato/contracts/product-panels";
 import {
   changeProductDomainGrantRequestSchema, productGrantChangeResponseSchema,
@@ -31,13 +30,14 @@ export function mountProductCatalog(router: Router, kind: CurrentProductKind) {
     const schema = kind === "projection" ? productProjectionListResponseSchema : productPanelListResponseSchema;
     res.json(schema.parse(result));
   }));
-  router.get("/:id/used-by", wrap(async (req, res) => {
-    const { owner, credentials } = context(req);
-    const { id } = productCurrentIdParamsSchema.parse(req.params);
-    const result = await currentProductUsedBy(owner, credentials, kind, id);
-    const schema = kind === "projection" ? productProjectionUsedBySchema : productPanelUsedBySchema;
-    res.json(schema.parse(result));
-  }));
+  if (kind === "panel") {
+    router.get("/:id/used-by", wrap(async (req, res) => {
+      const { owner, credentials } = context(req);
+      const { id } = productCurrentIdParamsSchema.parse(req.params);
+      const result = await currentProductUsedBy(owner, credentials, kind, id);
+      res.json(productPanelUsedBySchema.parse(result));
+    }));
+  }
   router.delete("/:id", validateParams(productCurrentIdParamsSchema), asyncHandler(async (req, res) => {
     const { owner, credentials } = context(req);
     const query = (kind === "panel" ? deleteProductPanelQuerySchema : deleteProductCurrentQuerySchema).safeParse(req.query);
