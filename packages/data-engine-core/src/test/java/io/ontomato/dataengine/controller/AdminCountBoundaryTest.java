@@ -313,7 +313,8 @@ class AdminCountBoundaryTest {
         verify(admin).getJSONRule("current-domain");
         assertEquals(List.of(Map.of("className", "Order", "classDesc", "Orders")), order.center().classDef());
         assertEquals(List.of(Map.of("className", "Order", "classDesc", "Orders",
-                "attrs", List.of(Map.of("name", "code", "showName", "Code"), Map.of("name", "amount")))),
+                "attrs", List.of(Map.of("name", "code", "showName", "Code", "primaryKey", "[\"Order\",\"code\"]"),
+                        Map.of("name", "amount", "primaryKey", "[\"Order\",\"amount\"]")))),
                 order.relations().get(hasAttribute).classDef());
         assertEquals(Set.of("SHIPS", "DANGLING"), order.relations().get(from).relationDef().stream()
                 .map(row -> row.getString("relationship")).collect(java.util.stream.Collectors.toSet()));
@@ -325,10 +326,10 @@ class AdminCountBoundaryTest {
                 order.relations().get(to).edges());
 
         var code = (OntologyModelPanelReads.ModelNeighborFacts) read.read(subject, Map.of(
-                "className", attribute, "primaryKey", "[\"Order\",\"code\"]", "attributeKey", List.of("Order", "code"),
+                "className", attribute, "primaryKey", "[\"Order\",\"code\"]",
                 "relations", List.of(hasAttribute)));
         assertEquals(List.of(Map.of("className", "Order", "classDesc", "Orders",
-                "attrs", List.of(Map.of("name", "code", "showName", "Code")))),
+                "attrs", List.of(Map.of("name", "code", "showName", "Code", "primaryKey", "[\"Order\",\"code\"]")))),
                 code.relations().get(hasAttribute).classDef());
 
         var ships = (OntologyModelPanelReads.ModelNeighborFacts) read.read(subject, Map.of(

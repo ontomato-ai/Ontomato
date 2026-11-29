@@ -3,6 +3,7 @@ package io.ontomato.dataengine.controller;
 import static io.ontomato.dataengine.service.OntologyNeighborFacts.ID_PADDING;
 
 import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONException;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
@@ -66,8 +67,8 @@ public class OntologyModelPanelReads {
             if (RELATIONSHIP.equals(type)) {
                 return JSONObject.of("relationDef", modelRelationships(rule, (id, row) -> true));
             }
-            var classes = ruleRows(rule.get("classDef")).map(row -> {
-                var fields = ATTRIBUTE.equals(type) ? directoryFields(row, "className") : objectTypeFields(row);
+            var classes = classRows(rule, name -> true).map(row -> {
+                var fields = ATTRIBUTE.equals(type) ? classIdentity(row) : objectTypeFields(row);
                 if (!OBJECT_TYPE.equals(type)) fields.put("attrs", attributeFields(row, name -> true));
                 return fields;
             }).toList();
@@ -96,7 +97,7 @@ public class OntologyModelPanelReads {
                     || !List.of(OBJECT_TYPE, ATTRIBUTE, RELATIONSHIP).contains(type)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid ontology model center");
             }
-            var attribute = ATTRIBUTE.equals(type) ? attributeCenterKey(parameters) : null;
+            var attribute = ATTRIBUTE.equals(type) ? attributeCenterKey(id) : null;
             var requested = modelRelations(parameters.get("relations"), type);
             requireRead(subject);
             var rule = admin.getJSONRule(subject.identity().domainId());
@@ -158,10 +159,9 @@ public class OntologyModelPanelReads {
                 }).toList()
                 : modelAttributes(rule, attribute, true);
         var edges = classes.stream().flatMap(row -> {
-            var name = ruleId(row.get("className"));
-            var from = new ModelNode(OBJECT_TYPE, name);
-            return ruleRows(row.get("attrs")).map(attr -> ruleId(attr.get("name"))).filter(attrName -> !attrName.isEmpty())
-                    .map(attrName -> new ModelEdge(from, new ModelNode(ATTRIBUTE, JSON.toJSONString(List.of(name, attrName)))));
+            var from = new ModelNode(OBJECT_TYPE, row.getString("className"));
+            return ruleRows(row.get("attrs"))
+                    .map(attr -> new ModelEdge(from, new ModelNode(ATTRIBUTE, (String) attr.get("primaryKey"))));
         }).toList();
         return new ModelRelationFacts(classes, List.of(), edges);
     }
@@ -178,25 +178,32 @@ public class OntologyModelPanelReads {
         var classes = outgoing ? modelClasses(rule, endpointIds::contains) : List.<JSONObject>of();
         var edges = relationships.stream().map(row -> {
             var relationship = row.getString("relationship");
-            return new ModelEdge(new ModelNode(RELATIONSHIP, relationship), new ModelNode(OBJECT_TYPE, ruleId(row.get(endpoint))));
+            return new ModelEdge(new ModelNode(RELATIONSHIP, relationship), new ModelNode(OBJECT_TYPE, row.getString(endpoint)));
         }).toList();
         return new ModelRelationFacts(classes, relationships, edges);
     }
 
     private record AttributeCenterKey(String className, String name) {}
 
-    private static AttributeCenterKey attributeCenterKey(Map<String, Object> parameters) {
-        var key = parameters.get("attributeKey");
-        if (key == null) return null;
-        if (key instanceof List<?> parts && parts.size() == 2
+    private static AttributeCenterKey attributeCenterKey(String primaryKey) {
+        Object value;
+        try {
+            value = JSON.parse(primaryKey);
+        } catch (JSONException invalidKey) {
+            return null;
+        }
+        if (value instanceof List<?> parts && parts.size() == 2
                 && parts.get(0) instanceof String className && parts.get(1) instanceof String name) {
             return new AttributeCenterKey(className, name);
         }
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected an attribute key tuple");
+        return null;
     }
 
     private static Stream<Map<?, ?>> classRows(Map<String, Object> rule, Predicate<String> select) {
-        return ruleRows(rule.get("classDef")).filter(row -> select.test(ruleId(row.get("className"))));
+        return ruleRows(rule.get("classDef")).filter(row -> {
+            var name = ruleId(row.get("className"));
+            return !name.isEmpty() && select.test(name);
+        });
     }
 
     static List<JSONObject> modelClasses(Map<String, Object> rule, Predicate<String> select) {
@@ -206,19 +213,32 @@ public class OntologyModelPanelReads {
     private static List<JSONObject> modelAttributes(Map<String, Object> rule, AttributeCenterKey key, boolean includeClassLabel) {
         if (key == null) return List.of();
         return classRows(rule, key.className()::equals).map(row -> {
-            var fields = includeClassLabel ? objectTypeFields(row) : directoryFields(row, "className");
+            var fields = includeClassLabel ? objectTypeFields(row) : classIdentity(row);
             fields.put("attrs", attributeFields(row, key.name()::equals));
             return fields;
         }).toList();
     }
 
     private static JSONObject objectTypeFields(Map<?, ?> row) {
-        return directoryFields(row, "className", "showName", "classDesc");
+        var fields = directoryFields(row, "showName", "classDesc");
+        fields.put("className", ruleId(row.get("className")));
+        return fields;
+    }
+
+    private static JSONObject classIdentity(Map<?, ?> row) {
+        return JSONObject.of("className", ruleId(row.get("className")));
     }
 
     private static List<JSONObject> attributeFields(Map<?, ?> row, Predicate<String> select) {
-        return ruleRows(row.get("attrs")).filter(attr -> select.test(ruleId(attr.get("name"))))
-                .map(attr -> directoryFields(attr, "name", "showName")).toList();
+        var className = ruleId(row.get("className"));
+        return ruleRows(row.get("attrs")).<JSONObject>mapMulti((attr, add) -> {
+            var name = ruleId(attr.get("name"));
+            if (name.isEmpty() || !select.test(name)) return;
+            var fields = directoryFields(attr, "showName");
+            fields.put("name", name);
+            fields.put("primaryKey", JSON.toJSONString(List.of(className, name)));
+            add.accept(fields);
+        }).toList();
     }
 
     private static List<JSONObject> modelRelationships(Map<String, Object> rule, BiPredicate<String, Map<?, ?>> select) {
@@ -241,8 +261,16 @@ public class OntologyModelPanelReads {
         var name = ruleId(fields.get("relationship"));
         if (name.isEmpty()) name = mappingId;
         if (name.isEmpty() || !select.test(name, fields)) return;
-        var row = directoryFields(fields, "showName", "relationShowName", "relationshipShowName", "desc", "fromclass", "toclass");
+        var row = directoryFields(fields, "desc");
         row.put("relationship", name);
+        row.put("fromclass", ruleId(fields.get("fromclass")));
+        row.put("toclass", ruleId(fields.get("toclass")));
+        for (String key : List.of("showName", "relationShowName", "relationshipShowName")) {
+            var showName = ruleId(fields.get(key));
+            if (showName.isEmpty()) continue;
+            row.put("showName", showName);
+            break;
+        }
         rows.add(row);
     }
 

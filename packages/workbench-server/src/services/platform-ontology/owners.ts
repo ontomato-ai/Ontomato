@@ -32,7 +32,7 @@ import type { ProductOwner } from "../product-governance/service-authentication"
 import { countCurrentDefinitionsInRange, countUsableCurrentDefinitions, currentProductVisibility, usableCurrentDefinitionIds, type DefinitionVisibilityRange } from "../product-panels/access";
 import type { ObjectKind, ObjectVerb } from "../product-governance/authorization";
 import { readPanelComponentCatalogue } from "../product-panels/component-catalogue";
-import { readViaJava, type JavaPanelRead, type JavaPanelReadResult } from "../product-panels/java-panel-reads";
+import { readViaJava, stableJson, type JavaPanelRead, type JavaPanelReadResult } from "../product-panels/java-panel-reads";
 import { listObjectDetailPanelMappings } from "../product-panels/object-detail";
 import { triggerClient } from "../scheduling/trigger-client";
 
@@ -108,7 +108,7 @@ export interface RawClassMeta {
   className: string;
   showName?: string;
   classDesc?: string;
-  attrs: Array<{ name: string; showName?: string; type?: string; enable?: boolean }>;
+  attrs: Array<{ primaryKey: string; name: string; showName?: string }>;
 }
 
 export interface RawRelationshipMeta {
@@ -603,10 +603,24 @@ export const actionDirectorySchema = directoryRowsSchema.transform(parseActions)
 export const knowledgeDirectorySchema = z.object({ entries: z.record(z.record(z.unknown())) })
   .transform(({ entries }) => parseKnowledgeEntries(Object.values(entries)));
 
-const modelRelationshipSchema = z.object({ relationship: z.string().min(1) }).passthrough();
+const modelClassSchema = z.object({
+  className: z.string().min(1),
+  showName: z.unknown().transform(asString),
+  classDesc: z.unknown().transform(asString),
+  attrs: z.array(z.object({
+    primaryKey: z.string().min(1), name: z.string().min(1), showName: z.unknown().transform(asString),
+  })).default([]),
+});
+const modelRelationshipSchema = z.object({
+  relationship: z.string().min(1),
+  showName: z.string().optional(),
+  desc: z.unknown().transform(asString),
+  fromclass: z.string().optional(),
+  toclass: z.string().optional(),
+});
 const modelScopeSchema = z.object({
-  classDef: z.array(z.unknown()),
-  relationDef: z.array(modelRelationshipSchema),
+  classDef: modelClassSchema.array(),
+  relationDef: modelRelationshipSchema.array(),
 });
 const modelEdgeSchema = z.object({
   from: platformOntologyNodeRefSchema,
@@ -614,25 +628,7 @@ const modelEdgeSchema = z.object({
 });
 
 function parseModelScope({ classDef, relationDef }: z.infer<typeof modelScopeSchema>): RawOntologyMeta {
-  const classes: RawClassMeta[] = asArray(classDef).flatMap(item => {
-    const className = asString(item.className);
-    if (!className) return [];
-    const attrs = asArray(item.attrs).flatMap(attr => {
-      const name = asString(attr.name);
-      if (!name) return [];
-      const enabled = attr.enable !== false && String(attr.enable ?? "").toLowerCase() !== "false";
-      return [{ name, showName: asString(attr.showName), type: asString(attr.type), enable: enabled }];
-    });
-    return [{ className, showName: asString(item.showName), classDesc: asString(item.classDesc), attrs }];
-  });
-  const relationships: RawRelationshipMeta[] = relationDef.map(item => ({
-    relationship: item.relationship,
-    showName: asString(item.showName) ?? asString(item.relationShowName) ?? asString(item.relationshipShowName),
-    desc: asString(item.desc),
-    fromclass: asString(item.fromclass),
-    toclass: asString(item.toclass),
-  }));
-  return { classes, relationships };
+  return { classes: classDef, relationships: relationDef };
 }
 
 export const modelScopeFactsSchema = modelScopeSchema.transform(parseModelScope);
@@ -874,14 +870,10 @@ export class PlatformOntologyOwnerReaders {
     return this.planCount(type).read();
   }
 
-  modelFacts(neighbors?: OntologyReadFact): Promise<OwnerReadResult<JavaPanelReadResult[]>> {
-    return this.memo(neighbors ? "java:ontology-model-graph" : "java:ontology-model-directory", async () => {
-      const facts: OntologyReadFact[] = [{ call: { type: ONTOLOGY_TYPE, name: modelDirectoryRead, parameters: {} } }];
-      if (neighbors) facts.push(neighbors);
-      const { results } = await readViaJava(this.owner, facts.map(fact => ({ source: { kind: "direct" }, ...fact })), this.credentials);
-      const authenticationFailure = results.find(result => result.status === "error" && result.code === "UNAUTHENTICATED");
-      if (authenticationFailure?.status === "error") throw new HttpError(401, authenticationFailure.error, "UNAUTHENTICATED");
-      return results;
+  modelFact(fact: OntologyReadFact): Promise<OwnerReadResult<JavaPanelReadResult>> {
+    return this.memo(`java:ontology-model:${stableJson(fact)}`, async () => {
+      const { results: [result] } = await readViaJava(this.owner, [{ source: { kind: "direct" }, ...fact }], this.credentials);
+      return result;
     });
   }
 

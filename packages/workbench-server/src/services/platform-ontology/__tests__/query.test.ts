@@ -310,8 +310,8 @@ beforeEach(() => {
       const { reads } = body as { reads: { call: { name: string; parameters: { relations: string[] } } }[] };
       const order = { className: OBJECT_TYPE, primaryKey: "Order" };
       const classDef = [
-        { className: "Order", showName: "Order", attrs: [{ name: "id", showName: "Order ID" }, { name: "amount", showName: "Amount" }] },
-        { className: "Customer", showName: "Customer", attrs: [{ name: "id", showName: "Customer ID" }] },
+        { className: "Order", showName: "Order", attrs: [{ name: "id", primaryKey: '["Order","id"]', showName: "Order ID" }, { name: "amount", primaryKey: '["Order","amount"]', showName: "Amount" }] },
+        { className: "Customer", showName: "Customer", attrs: [{ name: "id", primaryKey: '["Customer","id"]', showName: "Customer ID" }] },
       ];
       const relationDef = [{ relationship: "PLACED_BY", fromclass: "Order", toclass: "Customer", showName: "Placed By" }];
       const results = reads.map(({ call }) => {
@@ -839,8 +839,8 @@ describe("platform-ontology composite query", () => {
     const attributeId = JSON.stringify(["Order", 'line"code']);
     const order = { className: "Order", classDesc: "Orders" };
     const customer = { className: "Customer", showName: "Customers" };
-    const attributes = { ...order, attrs: [{ name: 'line"code', showName: "Line code" }, { name: "amount" }] };
-    const relationship = { relationship: "SHIPS", relationShowName: "Ships to", fromclass: "Order", toclass: "Customer" };
+    const attributes = { ...order, attrs: [{ name: 'line"code', primaryKey: attributeId, showName: "Line code" }, { name: "amount", primaryKey: '["Order","amount"]' }] };
+    const relationship = { relationship: "SHIPS", showName: "Ships to", fromclass: "Order", toclass: "Customer" };
     const model = (classDef: unknown[], relationDef: object = []) => ({ classDef, relationDef });
     const links = [
       ["object-type.has-attribute", OBJECT_TYPE, ATTRIBUTE, "Order", attributeId, model([attributes]), model([attributes]), "Orders", "Line code"],
@@ -859,9 +859,8 @@ describe("platform-ontology composite query", () => {
         const plan = (await prepareRegisteredOntologyRead(selection, owner, credentials, {
           node, direction, relationKinds: [kind], targetClass: outgoing ? to : from, limit: 1,
         }))!;
-        const center = node.className === ATTRIBUTE ? { ...node, attributeKey: ["Order", 'line"code'] } : node;
         expect(plan.facts).toEqual([{ call: { type: ONTOLOGY_TYPE, name: "modelNeighbors", parameters: {
-          ...center, relations: [kind],
+          ...node, relations: [kind],
         } } }]);
         const fromRef = { className: from, primaryKey: fromId };
         const toRef = { className: to, primaryKey: toId };
@@ -1918,10 +1917,10 @@ describe("platform-ontology composite query", () => {
 
   it.each([
     [OBJECT_TYPE, "orders", { classDef: [{ className: "Order", classDesc: "Orders" }] }, "Order", "Orders", "Order"],
-    ["platform:Attribute", "amount", { classDef: [{ className: "Order", attrs: [{ name: "amount", showName: "Amount" }] }] },
+    ["platform:Attribute", "amount", { classDef: [{ className: "Order", attrs: [{ name: "amount", primaryKey: '["Order","amount"]', showName: "Amount" }] }] },
       '["Order","amount"]', "Amount", "Order"],
     ["platform:Relationship", "contains", { relationDef: [{
-      relationship: "contains", relationShowName: "Contains", fromclass: "Order", toclass: "Item",
+      relationship: "contains", showName: "Contains", fromclass: "Order", toclass: "Item",
     }] }, "contains", "Contains", "Order → Item"],
   ])("searches the original model display fields from the selected %s directory", async (
     className, search, payload, primaryKey, label, detail,
@@ -2293,6 +2292,12 @@ describe("platform-ontology composite query", () => {
       node: { className: "platform:ObjectType", primaryKey: "Order" },
     });
 
+    const modelCalls = vi.mocked(backendPost).mock.calls.filter(([, url]) => url.endsWith("/internal/workbench-panel-reads"));
+    expect(modelCalls).toHaveLength(1);
+    expect(modelCalls[0][2]).toMatchObject({
+      reads: [{ source: { kind: "direct" }, call: { name: "modelNeighbors" } }],
+    });
+    expect((modelCalls[0][2] as { reads: unknown[] }).reads).toHaveLength(1);
     const kinds = res.edges.map((e) => e.relationKind).sort();
     expect(kinds).toEqual([
       "action.targets-object-type",

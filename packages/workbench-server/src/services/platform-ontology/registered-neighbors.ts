@@ -19,7 +19,7 @@ import {
   evaluatePolicyActionGrants, evaluatePolicyDataPermissions, evaluatePolicyEntryGrants, evaluatePolicyObjectGrants, evaluateProjectionBindings,
   evaluateProjectionComponent, evaluateWorkflowStepOwnership,
   isModelInstanceType, isPanelContainmentKind, modelInstanceObjects, modelNeighborFact, neighborCandidate, ontologyAgentDefinitionObject,
-  ontologyDefinitionObjects, organizationGrantObject, planPlatformOntologyInstanceDirectory, readModelRelationFact, selectPlatformOntologyRelations,
+  ontologyDefinitionObjects, organizationGrantObject, planPlatformOntologyInstanceDirectory, readModelRelationFact, readModelScopeFact, selectPlatformOntologyRelations,
   policyCreateKindsSchema, policyCreationDetail, policyObjectTargetKinds, sdkComponentObjects,
   PROVENANCE_NAME_LIMIT, summarizeUserProvenance, userOntologyObject, withDomainSharedDetail, workflowOntologyObject, type ModelInstanceType, type OwnerObjectsResult, type RelationEvalResult,
 } from "./query";
@@ -83,10 +83,6 @@ function ownerFact<T>(reply: JavaPanelReadResult | undefined, schema: z.ZodType<
   if (reply?.status !== "ready") return failed(`Missing ontology fact: ${fact}`);
   const parsed = schema.safeParse(reply.payload);
   return parsed.success ? { ok: true, data: parsed.data } : failed(parsed.error.message);
-}
-
-function modelSection(payload: unknown, name: string) {
-  return readOntologyOwnerFact(payload === undefined ? undefined : { status: "ready", payload }, modelScopeFactsSchema, name);
 }
 
 function relationFailure(fact: { status: "refused" | "failed" | "unavailable"; reason: string }): RelationEvalResult {
@@ -519,7 +515,7 @@ async function presentNeighbors(
   const modelObjects = (type: ModelInstanceType): OwnerObjectsResult => {
     const reply = model!;
     if (!reply.ok) return reply;
-    const res = modelSection(reply.data.center, "model center");
+    const res = readModelScopeFact(reply.data.center, "model center");
     return res.ok ? { ok: true, data: modelInstanceObjects(type, res.data) } : res;
   };
 
@@ -638,7 +634,7 @@ async function presentNeighbors(
         if (isModelInstanceType(type)) {
           const fact = readOntologyOwnerFact(reply, modelNeighborFactsSchema, modelNeighborsRead);
           if (!fact.ok) continue;
-          const res = modelSection(fact.data.center, "binding model target");
+          const res = readModelScopeFact(fact.data.center, "binding model target");
           objects = res.ok ? { ok: true, data: modelInstanceObjects(type, res.data) } : res;
         } else if (bindingLabelTypes.has(type)) {
           if (type === WORKFLOW) objects = workflowObjects(reply);

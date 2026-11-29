@@ -48,6 +48,7 @@ import {
   ontologyApplicationName,
   modelClassDirectoryFactsSchema,
   modelRelationshipDirectoryFactsSchema,
+  modelScopeFactsSchema,
   modelDirectoryRead,
   modelNeighborFactsSchema,
   modelNeighborsRead,
@@ -128,22 +129,6 @@ export interface RelationEvalResult {
 
 function nodeKey(ref: PlatformOntologyNodeRef): string {
   return `${ref.className}\u0000${ref.primaryKey}`;
-}
-
-function attributeKey(className: string, attrName: string): string {
-  return JSON.stringify([className, attrName]);
-}
-
-export function parseAttributeKey(primaryKey: string): [string, string] | null {
-  try {
-    const parsed = JSON.parse(primaryKey);
-    if (Array.isArray(parsed) && parsed.length === 2 && typeof parsed[0] === "string" && typeof parsed[1] === "string") {
-      return [parsed[0], parsed[1]];
-    }
-  } catch {
-    // Non-tuple primary key does not match any attribute.
-  }
-  return null;
 }
 
 function requireTypeSpec(typeId: string): PlatformOntologyType {
@@ -742,7 +727,7 @@ export function modelInstanceObjects(type: ModelInstanceType, metadata: RawOntol
       }));
     case ATTRIBUTE:
       return metadata.classes.flatMap(cls => cls.attrs.map(attr => ({
-        node: { className: ATTRIBUTE, primaryKey: attributeKey(cls.className, attr.name) },
+        node: { className: ATTRIBUTE, primaryKey: attr.primaryKey },
         label: attr.showName || attr.name,
         detail: cls.className,
       })));
@@ -771,8 +756,8 @@ function planModelInstanceDirectory(
     facts: [{ call: { type: ONTOLOGY_TYPE, name: modelDirectoryRead, parameters: { type } } }],
     async read(results) {
       if (results) return modelDirectoryObjects(type, results[0]);
-      const model = await readers.modelFacts();
-      return model.ok ? modelDirectoryObjects(type, model.data[0]) : model;
+      const model = await readers.modelFact({ call: { type: ONTOLOGY_TYPE, name: modelDirectoryRead, parameters: {} } });
+      return model.ok ? modelDirectoryObjects(type, model.data) : model;
     },
   };
 }
@@ -780,8 +765,12 @@ function planModelInstanceDirectory(
 export function modelNeighborFact(node: PlatformOntologyNodeRef, relations: readonly string[]): OntologyReadFact {
   const { className, primaryKey } = node;
   return { call: { type: ONTOLOGY_TYPE, name: modelNeighborsRead, parameters: {
-    className, primaryKey, relations: [...relations], ...(className === ATTRIBUTE && { attributeKey: parseAttributeKey(primaryKey) }),
+    className, primaryKey, relations: [...relations],
   } } };
+}
+
+export function readModelScopeFact(payload: unknown, name: string) {
+  return readOntologyOwnerFact(payload === undefined ? undefined : { status: "ready", payload }, modelScopeFactsSchema, name);
 }
 
 export function readModelRelationFact(payload: unknown, relation: string) {
@@ -1907,24 +1896,34 @@ export async function readPlatformOntologyNeighbors(
   const started = performance.now();
   const readers = new PlatformOntologyOwnerReaders(owner, credentials);
   const applicable = selectPlatformOntologyRelations(input);
-  const modelCenter = isModelInstanceType(input.node.className);
   const modelRelations = applicable.filter(spec => spec.owner === "java-ontology").map(spec => spec.id);
-  const modelGraph = () => readers.modelFacts(modelRelations.length ? modelNeighborFact(input.node, modelRelations) : undefined);
-  const objects = async (type: string) => {
-    if (!modelCenter || !isModelInstanceType(type)) return readObjectsOfType(readers, type);
-    const model = await modelGraph();
-    return model.ok ? modelDirectoryObjects(type, model.data[0]) : model;
+  const modelGraph = isModelInstanceType(input.node.className)
+    ? readers.modelFact(modelNeighborFact(input.node, modelRelations)).then(reply =>
+      reply.ok ? readOntologyOwnerFact(reply.data, modelNeighborFactsSchema, modelNeighborsRead) : reply)
+    : undefined;
+  const objects = async (type: string): Promise<OwnerObjectsResult> => {
+    if (!modelGraph || !isModelInstanceType(type)) return readObjectsOfType(readers, type);
+    const model = await modelGraph;
+    if (!model.ok) return model;
+    if (type === input.node.className) {
+      const center = readModelScopeFact(model.data.center, "model center");
+      return center.ok ? { ok: true, data: modelInstanceObjects(type, center.data) } : center;
+    }
+    const { relations } = model.data;
+    if (!relations.success) return { ok: false, status: "failed", reason: relations.error.message };
+    return { ok: true, data: Object.entries(relations.data).flatMap(([kind, payload]) => {
+      const section = readModelRelationFact(payload, kind);
+      return section.ok ? modelInstanceObjects(type, section.data.metadata) : [];
+    }) };
   };
   const response = await assemblePlatformOntologyNeighbors(owner, input, callerUserName, applicable, {
     center: () => objects(input.node.className),
     objects,
     async relation(spec) {
-      if (spec.owner !== "java-ontology") return evaluateRelationKind(readers, spec, input.node);
-      const model = await modelGraph();
+      if (!modelGraph || spec.owner !== "java-ontology") return evaluateRelationKind(readers, spec, input.node);
+      const model = await modelGraph;
       if (!model.ok) return { status: model.status, reason: model.reason, edges: [] };
-      const read = readOntologyOwnerFact(model.data[1], modelNeighborFactsSchema, modelNeighborsRead);
-      if (!read.ok) return { status: read.status, reason: read.reason, edges: [] };
-      const sections = read.data.relations;
+      const sections = model.data.relations;
       if (!sections.success) return { status: "failed", reason: sections.error.message, edges: [] };
       const relation = readModelRelationFact(sections.data[spec.id], spec.id);
       return relation.ok ? { status: "ok", edges: relation.data.edges }
