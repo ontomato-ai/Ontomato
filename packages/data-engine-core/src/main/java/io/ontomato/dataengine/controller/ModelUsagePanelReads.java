@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 
@@ -26,6 +27,8 @@ final class ModelUsagePanelReads {
     private static final String FOLLOW_DEFAULT = "@default";
     private static final String NO_MODEL = "@none";
     private static final List<String> LEVELS = reasoningLevels();
+    private static final Pattern MODEL_NAME_EDGE_WHITESPACE =
+            Pattern.compile("^[\\s\\p{Zs}\\x{2028}\\x{2029}\\x{FEFF}]|[\\s\\p{Zs}\\x{2028}\\x{2029}\\x{FEFF}]$");
 
     private final LangService messages;
 
@@ -86,7 +89,7 @@ final class ModelUsagePanelReads {
             String name = selected.getString(agent.getString("kind"));
             if (!FOLLOW_DEFAULT.equals(name)) explicit.add(name);
         }
-        var requests = explicit.stream().filter(name -> !name.isBlank() && name.equals(name.strip()))
+        var requests = explicit.stream().filter(name -> !name.isEmpty() && !MODEL_NAME_EDGE_WHITESPACE.matcher(name).find())
                 .map(name -> new ChatModelSelection(name, null)).toList();
         var allowed = new LinkedHashSet<String>();
         if (!requests.isEmpty()) {
@@ -186,8 +189,16 @@ final class ModelUsagePanelReads {
         }
         if (draft instanceof Map<?, ?> fields) {
             var values = JSONObject.from(fields);
-            var draftTasks = values.getJSONObject("taskModels");
-            if (draftTasks != null) tasks.putAll(draftTasks);
+            if (values.containsKey("taskModels")) {
+                if (!(values.get("taskModels") instanceof Map<?, ?> draftTasks)
+                        || draftTasks.values().stream().anyMatch(model -> !(model instanceof String))) {
+                    throw new OwnerRefusal("PANEL_READ_OWNER_RESPONSE_INVALID", "Task models must be an object of model names");
+                }
+                tasks.putAll(JSONObject.from(draftTasks));
+            }
+            if (values.containsKey("taskReasoningLevels") && !(values.get("taskReasoningLevels") instanceof Map<?, ?>)) {
+                throw new OwnerRefusal("PANEL_READ_OWNER_RESPONSE_INVALID", "Task reasoning levels must be an object");
+            }
             values.put("taskModels", tasks);
             return values;
         }

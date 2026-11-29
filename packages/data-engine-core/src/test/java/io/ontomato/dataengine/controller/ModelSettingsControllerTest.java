@@ -91,6 +91,10 @@ class ModelSettingsControllerTest {
       assertEquals(List.of("default", "low"), choices.stream().map(choice -> choice.getString("value")).toList());
     }
     assertEquals("high", form.getJSONObject("values").getJSONObject("taskReasoningLevels").getString("retrieval"));
+    var invalid = assertThrows(io.ontomato.dataengine.service.OwnerRefusal.class,
+        () -> controller.modelUsagePanelForm(panel).handler().read(subject,
+            Map.of("primaryKey", "domain", "values", Map.of("taskModels", Map.of("retrieval", false)))));
+    assertEquals("PANEL_READ_OWNER_RESPONSE_INVALID", invalid.code());
   }
 
   @Test void agentDefinitionFormsUseTheCurrentCreateViewEditAndExecutionIdentityFacts() {
