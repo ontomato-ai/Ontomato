@@ -33,6 +33,7 @@ import io.ontomato.dataengine.service.authorization.ManagementRequestAccess;
 import io.ontomato.dataengine.service.impl.AdminServiceImpl;
 import io.ontomato.dataengine.util.SpringBeanUtil;
 import jakarta.servlet.ServletException;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -186,6 +187,31 @@ class AdminCountBoundaryTest {
         var missing = assertThrows(OwnerRefusal.class,
                 () -> record.read(subject, Map.of("primaryKey", "outside")));
         assertEquals("KNOWLEDGE_UNAVAILABLE", missing.code());
+    }
+
+    @Test
+    void namedKnowledgeReadsRejectNullTagElementsInTheirReadScope() {
+        var authorization = mock(AuthorizationService.class);
+        var subject = new SubjectContext(new VerifiedIdentity("current-domain", "reader", CredentialLimit.UNRESTRICTED),
+                null, Map.of(), Set.of(), Set.of());
+        when(authorization.decide(subject, new Management("business-knowledge.read"))).thenReturn(new Decision(true, null, null));
+        var management = new ManagementRequestAccess(null, authorization, null);
+        ReflectionTestUtils.setField(controller, "langService", (LangService) (lang, key) -> key);
+        when(knowledge.getBussinessKnowledge("current-domain")).thenReturn(Map.of(
+                "valid", knowledgeEntry("valid", "Current rule", "", List.of("policy"), 1),
+                "invalid", knowledgeEntry("invalid", "Old entry", "", Arrays.asList("topic", null), 0)));
+        var query = controller.businessKnowledgePanelQuery(management).handler();
+        var counts = controller.businessKnowledgePanelCounts(management).handler();
+        var record = controller.businessKnowledgePanelRecord(management).handler();
+
+        for (var refusal : List.of(
+                assertThrows(OwnerRefusal.class, () -> query.read(subject, Map.of("status", "approved", "search", "rule"))),
+                assertThrows(OwnerRefusal.class, () -> counts.read(subject, Map.of("by", "status"))),
+                assertThrows(OwnerRefusal.class, () -> record.read(subject, Map.of("primaryKey", "invalid"))))) {
+            assertEquals("PANEL_READ_OWNER_RESPONSE_INVALID", refusal.code());
+        }
+        var valid = (JSONObject) record.read(subject, Map.of("primaryKey", "valid"));
+        assertEquals("policy", valid.getJSONObject("fields").getString("knowledgeTags"));
     }
 
     @ParameterizedTest

@@ -3,11 +3,13 @@ package io.ontomato.dataengine.controller;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.dao.KnowledgeEntity;
 import io.ontomato.dataengine.service.LangService;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 final class BusinessKnowledgePanelReads {
@@ -20,6 +22,7 @@ final class BusinessKnowledgePanelReads {
 
     static JSONObject query(Map<String, KnowledgeEntity> entries, Map<String, JSONObject> submissions,
             String search, String status, String lang, LangService langService) {
+        entries.values().forEach(BusinessKnowledgePanelReads::requireCompleteTags);
         var terms = searchTerms(search);
         var text = BussinessKnowledgeForm.entryText(lang, langService);
         var rows = entries.entrySet().stream()
@@ -33,6 +36,7 @@ final class BusinessKnowledgePanelReads {
     }
 
     static List<JSONObject> counts(Collection<KnowledgeEntity> entries, String search, String lang, LangService langService) {
+        entries.forEach(BusinessKnowledgePanelReads::requireCompleteTags);
         var terms = searchTerms(search);
         int all = 0;
         int approved = 0;
@@ -50,6 +54,7 @@ final class BusinessKnowledgePanelReads {
     }
 
     static JSONObject record(KnowledgeEntity entry, JSONObject submission, String search, String lang, LangService langService) {
+        requireCompleteTags(entry);
         var terms = searchTerms(search);
         return row(entry, submission, terms, matches(entry, terms), BussinessKnowledgeForm.entryText(lang, langService), lang, langService);
     }
@@ -60,6 +65,12 @@ final class BusinessKnowledgePanelReads {
 
     private static List<String> tags(KnowledgeEntity entry) {
         return entry.getKnowledgeTags() == null ? List.of() : entry.getKnowledgeTags();
+    }
+
+    private static void requireCompleteTags(KnowledgeEntity entry) {
+        if (tags(entry).stream().anyMatch(Objects::isNull)) {
+            throw new OwnerRefusal("PANEL_READ_OWNER_RESPONSE_INVALID", "Business knowledge has invalid tags.");
+        }
     }
 
     private static boolean isApproved(KnowledgeEntity entry) {
