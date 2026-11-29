@@ -2,10 +2,11 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElButton } from "element-plus/es/components/button/index";
-import { ElInput } from "element-plus/es/components/input/index";
+import { ElInput, type InputEmits } from "element-plus/es/components/input/index";
 import { ElOption } from "element-plus/es/components/select/index";
 import { ElSelect } from "element-plus/es/components/select/index";
 import type { ParsedLogRecord } from "@ontomato/contracts/observe";
+import type { ServiceLogSourceRole } from "@ontomato/contracts/panel-projection";
 import { appIcon } from "@ontomato/platform-shell";
 import { observeMemberData, useMemberParam } from "../panel/member";
 import { usePanelContext } from "../panel/context";
@@ -17,8 +18,8 @@ const FLUSH_INTERVAL_MS = 100;
 type LogEntry = ParsedLogRecord & { key: number };
 
 const props = withDefaults(defineProps<{
-  /** Service log source this column observes (`ontomato`, `data-agent` or `backend`). */
-  source: string;
+  /** Service role this column observes (`workbench` for the current edition or `backend` for ontology). */
+  source: ServiceLogSourceRole;
   /** Column title text. */
   title: string;
   /** Small source label beside the title. */
@@ -58,7 +59,14 @@ const levelOptions = computed(() => [
 const iconComponent = computed(() => appIcon(props.icon));
 
 watch(filterLevel, value => levelParam.set(value || null), { immediate: true });
-watch(filterKeyword, value => keywordParam.set(value || null), { immediate: true });
+
+function applyKeyword(value: string) {
+  keywordParam.set(value || null);
+}
+
+function applyKeywordOnEnter(event: Parameters<InputEmits["keydown"]>[0]) {
+  if (event instanceof KeyboardEvent && !event.isComposing) applyKeyword(filterKeyword.value);
+}
 
 function isAtBottom() {
   const view = container.value;
@@ -102,7 +110,7 @@ const LogObservation = defineComponent({
     }, {
       onEnd: (state) => {
         connected.value = false;
-        clearShown();
+        if (state.status === "forbidden") clearShown();
         endMessage.value = state.status === "error"
           ? state.message
           : state.status === "forbidden"
@@ -180,22 +188,26 @@ onBeforeUnmount(() => {
         size="small"
         clearable
         class="keyword-input"
+        @change="applyKeyword"
+        @keydown.enter="applyKeywordOnEnter"
       />
       <span class="panel-spacer" />
-      <el-button size="small" :type="paused ? 'warning' : 'default'" @click="togglePause">
+      <el-button size="small" :type="connected ? 'danger' : 'primary'" @click="connected ? disconnect() : connect()">
+        {{ connected ? t("common.disconnect") : t("common.connect") }}
+      </el-button>
+      <el-button size="small" :disabled="!connected" @click="togglePause">
         {{ paused ? t("common.continue") : t("common.pause") }}
       </el-button>
       <el-button size="small" @click="clearLogs">{{ t("common.clear") }}</el-button>
-      <el-button v-if="!connected" size="small" type="primary" @click="connect">{{ t("common.connect") }}</el-button>
-      <el-button v-else size="small" type="danger" plain @click="disconnect">{{ t("common.disconnect") }}</el-button>
     </div>
 
-    <div ref="container" class="log-content">
+    <div v-if="endMessage" class="end-state" role="status">{{ endMessage }}</div>
+    <div ref="container" class="log-content" :class="{ 'shell-dock-room': logs.length > 0 }">
       <div v-for="entry in logs" :key="entry.key" class="log-line" :class="logLevelClass(entry.level)">
         {{ formatLogLine(entry) }}
       </div>
-      <div v-if="logs.length === 0" class="empty-state">
-        {{ endMessage || (connected ? t("observe.waitingForLogs") : t("observe.clickConnectToStart")) }}
+      <div v-if="!endMessage && logs.length === 0" class="empty-state">
+        {{ connected ? t("observe.waitingForLogs") : t("observe.clickConnectToStart") }}
       </div>
     </div>
   </section>
@@ -218,22 +230,24 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--ui-divider, var(--sdk-border-color-lighter));
+  padding: 8px 12px;
+  background: var(--el-fill-color-light);
+  border-bottom: 1px solid var(--el-border-color);
 }
 .panel-icon {
-  width: 16px;
-  height: 16px;
-  color: var(--sdk-color-primary);
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--el-text-color-secondary);
 }
 .panel-title {
-  font-size: var(--text-sm, 14px);
+  font-size: 13px;
   font-weight: 600;
-  color: var(--sdk-text-color-primary);
+  color: var(--el-text-color-primary);
 }
 .panel-subtitle {
   font-size: var(--text-xs, 12px);
-  color: var(--sdk-text-color-secondary);
+  color: var(--el-text-color-secondary);
 }
 .panel-spacer { flex: 1 1 auto; }
 .status-dot {
@@ -241,19 +255,34 @@ onBeforeUnmount(() => {
   height: 8px;
   border-radius: 50%;
   flex: 0 0 auto;
+  transition: background 0.3s;
 }
-.status-dot.is-connected { background: var(--el-color-success); }
-.status-dot.is-disconnected { background: var(--el-text-color-placeholder); }
+.status-dot.is-connected {
+  background: var(--el-color-success);
+  animation: pulse-dot 1.5s ease-in-out infinite;
+}
+.status-dot.is-disconnected { background: var(--el-text-color-disabled); }
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
 .panel-toolbar {
   display: flex;
   flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--ui-divider, var(--sdk-border-color-lighter));
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--observe-border, var(--el-border-color-lighter));
 }
 .level-select { width: 90px; }
 .keyword-input { width: 140px; }
+.end-state {
+  flex: none;
+  padding: 6px 12px;
+  color: var(--el-color-danger);
+  overflow-wrap: anywhere;
+}
 .log-content {
   flex: 1 1 auto;
   min-height: 0;
@@ -270,9 +299,10 @@ onBeforeUnmount(() => {
   word-break: break-all;
   color: var(--sdk-text-color-regular);
 }
-.log-line.log-error { color: var(--el-color-error); }
+.log-line.log-error { color: var(--el-color-danger); }
 .log-line.log-warn { color: var(--el-color-warning); }
-.log-line.log-debug { color: var(--sdk-text-color-secondary); }
+.log-line.log-debug { color: var(--el-text-color-placeholder); }
+.log-line.log-info { color: var(--el-color-success); }
 .empty-state {
   display: flex;
   align-items: center;

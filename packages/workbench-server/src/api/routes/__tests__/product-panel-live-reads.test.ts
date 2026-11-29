@@ -30,6 +30,9 @@ vi.mock("../../../infrastructure/postgres", async original => ({
   ...await original<typeof import("../../../infrastructure/postgres")>(), getPostgresPool: () => ({ query: mocks.query }),
 }));
 vi.mock("../../../platform/diagnosis/observe/live-logs", () => ({ subscribeLiveLogs: mocks.subscribe }));
+vi.mock("../../../product/installed", () => ({
+  workbenchProduct: () => ({ logSource: "ontomato" }),
+}));
 vi.mock("../../../utils/request-identity", async original => ({
   ...await original<typeof import("../../../utils/request-identity")>(),
   requireDomainId: (identity: typeof reader) => identity.domainId,
@@ -39,7 +42,7 @@ const reader = { userId: "reader", domainId: "domain-a" };
 const source = { kind: "frame", applicationId: "operations", useId: "live-logs" } as const;
 const panelId = "live-log-panel";
 const projections = {
-  workbench: { id: "workbench-log-column", source: "ontomato" },
+  workbench: { id: "workbench-log-column", source: "workbench" },
   backend: { id: "backend-log-column", source: "backend" },
 } as const;
 const reads: ProductPanelLiveReadItem[] = [
@@ -101,6 +104,7 @@ function postReadRequest(path: string, body: unknown, token: string | null = "re
 const heartbeatMs = 15_000;
 let deniedProjection: string | undefined;
 let logsPermission: boolean;
+let workbenchSource: string;
 const admissions: JavaPanelRead[][] = [];
 const permissionChecks: unknown[] = [];
 const tails = new Map<ParsedLogSource, {
@@ -114,6 +118,7 @@ beforeEach(() => {
   vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "reader-fixture");
   deniedProjection = undefined;
   logsPermission = true;
+  workbenchSource = projections.workbench.source;
   admissions.length = 0;
   permissionChecks.length = 0;
   tails.clear();
@@ -162,7 +167,7 @@ beforeEach(() => {
         ...base, componentId: "@ontomato/sdk:ServiceLogColumn", config: {}, inputs: {}, outputs: {},
         data: { lines: {
           source: { type: { kind: "PlatformObjectType", id: SERVICE_LOG } },
-          read: "lines", params: { source: { literal: projection.source } },
+          read: "lines", params: { source: { literal: projection === projections.workbench ? workbenchSource : projection.source } },
         } },
       },
     })) };
@@ -210,6 +215,16 @@ function holdAdmission(stage: "placement" | "owner") {
   });
   return { entered, started: started.reached, answered: answered.reached, allow, fail };
 }
+
+it("rejects a branded workbench source without stopping the backend member", async () => {
+  workbenchSource = "ontomato";
+  const stream = postReads();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(stream.frames()).toMatchObject([{ kind: "status", index: 0, response: { status: "error" } }]);
+  expect(mocks.subscribe).toHaveBeenCalledTimes(1);
+  expect(mocks.subscribe).toHaveBeenCalledWith(expect.any(String), { source: ["backend"] },
+    expect.any(Function), expect.any(Function), { token: "reader-token" });
+});
 
 it("streams member frames after the HTTP request body completes and releases on response abort", async () => {
   vi.useRealTimers();
