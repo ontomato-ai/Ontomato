@@ -295,8 +295,8 @@ async def preview(request: Request) -> Response:
             call.check()
     except PreviewCaptured:
         return JSONResponse(call.projection)
-    except Exception as error:  # noqa: BLE001
-        return failure(error)
+    except Exception as error:
+        raise GatewayError(502, "The model request could not be encoded for preview") from error
 
 
 async def issue_lease(request: Request) -> Response:
@@ -304,6 +304,16 @@ async def issue_lease(request: Request) -> Response:
     models = {name: Model(**entry) for name, entry in body["models"].items()}
     lease = request.app.state.leases.issue(models)
     return JSONResponse({"id": lease.id, "token": lease.token})
+
+
+async def replace_lease(request: Request) -> Response:
+    body = await request.json()
+    models = {name: Model(**entry) for name, entry in body["models"].items()}
+    try:
+        request.app.state.leases.replace(request.path_params["id"], models)
+    except KeyError:
+        raise GatewayError(404, "Unknown or revoked model lease")
+    return Response(status_code=204)
 
 
 async def revoke_lease(request: Request) -> Response:
@@ -315,6 +325,7 @@ async def discover(request: Request) -> Response:
     body = await request.json()
     connection = body["connection"]
     provider = connection["provider"]
+    # All model calls are async; listing models is the only sync call and runs in to_thread without patches.
     names = await asyncio.to_thread(
         litellm.get_valid_models,
         custom_llm_provider="openai" if provider == "custom_openai" else provider,
@@ -344,6 +355,7 @@ DATA = [
 ]
 CONTROL = [
     Route("/leases", issue_lease, methods=["POST"]),
+    Route("/leases/{id}", replace_lease, methods=["PUT"]),
     Route("/leases/{id}", revoke_lease, methods=["DELETE"]),
     Route("/discover", discover, methods=["POST"]),
     Route("/preview", preview, methods=["POST"]),

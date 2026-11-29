@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { RuntimeStore } from "../store";
 import { RuntimeModelSettings } from "../model-settings";
+import { litellmEntry } from "../model";
 import { emptyModelSettings } from "../model-migration";
 import { sealModelKey } from "@ontomato/contracts/model-key-seal";
 const database = process.env.RUNTIME_TEST_DATABASE_URL;
@@ -28,13 +29,37 @@ describe("persisted domain model settings and upgrade", () => {
     const raw = (await store.pool.query(`SELECT settings FROM ${store.table("model_settings")} WHERE domain_id='d1'`)).rows[0].settings;
     expect(raw.connections.gateway.apiKey).toMatch(/^enc:v1:/);
     expect(JSON.stringify(raw)).not.toContain("sk-first");
-    await models.save("d1", saved);
-    await expect(models.save("d2", saved)).rejects.toMatchObject({ code: "INVALID_REQUEST" });
-    await expect(models.save("d1", { ...saved, connections: { gateway: { ...saved.connections.gateway, apiKey: "******9999" } } })).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    const { descriptions: _descriptions, ...write } = saved;
+    await models.save("d1", write);
+    await expect(models.save("d2", write)).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    await expect(models.save("d1", { ...write, connections: { gateway: { ...saved.connections.gateway, apiKey: "******9999" } } })).rejects.toMatchObject({ code: "INVALID_REQUEST" });
     expect(await models.get("d1")).toEqual(saved);
     expect((await models.resolve("d1", null)).name).toBe("vendor/chat");
     await expect(models.resolve("d1", "missing/chat")).rejects.toMatchObject({ code: "MODEL_NOT_CONFIGURED" });
     expect(JSON.stringify(await models.options("d1"))).not.toContain("apiKey");
+  });
+  it("keeps overrides and private model parameters out of model options", async () => {
+    const model = { type: "chat" as const, model: "deepseek-flash", connection: "official",
+      extraHeaders: { "X-Model": "private-header" }, additionalRequestParameters: { stop: ["private", null] } };
+    const config = { ...emptyModelSettings(),
+      connections: { official: { provider: "deepseek" as const, apiKey: "private-key" } },
+      models: { main: model, hidden: { ...model, overrides: { capabilities: [] } },
+        stale: { ...model, overrides: { reasoningWire: "removed/wire" } } },
+      defaultModel: "main", defaultReasoningLevel: "none" as const };
+    await models.save("directory", config);
+    const read = await models.get("directory");
+    expect(read.descriptions?.stale?.wireError).toContain("removed/wire");
+    expect(read.descriptions?.hidden?.capabilities).toEqual([]);
+    const options = await models.options("directory");
+    expect(options.models).toContainEqual({ name: "main", type: "chat", levels: ["default", "none", "low", "high", "max"] });
+    expect(JSON.stringify(options)).not.toContain("private");
+    const lease = litellmEntry(await models.resolve("directory"));
+    expect(lease.model_info).toMatchObject({
+      reasoning_plan: { "openai-chat-completions": { kind: "standard", actual: "none" } },
+      additional_request_parameters: model.additionalRequestParameters,
+    });
+    expect(lease.litellm_params.extra_headers).toEqual(model.extraHeaders);
+    await expect(models.resolve("directory", "stale")).rejects.toMatchObject({ code: "MODEL_REASONING_WIRE_UNAVAILABLE" });
   });
   it("upgrades once, exposes the mapping, and acknowledges repeated Java imports without overwriting edits", async () => {
     const legacy = { models: [{ name: "main", modelName: "chat", baseUrl: "https://gateway/v1",
@@ -45,8 +70,8 @@ describe("persisted domain model settings and upgrade", () => {
     const input = { baseUrl: "https://gateway/v1", apiKey: "key", modelName: "embed", dimensions: 2 };
     const first = await models.importEmbedding("upgrade", input);
     expect(first).toEqual({ importedModelId: "embed", embeddingModelId: "embed" });
-    const saved = await models.get("upgrade"); saved.embeddingModel = null;
-    await models.save("upgrade", saved);
+    const { descriptions: _descriptions, ...saved } = await models.get("upgrade");
+    await models.save("upgrade", { ...saved, embeddingModel: null });
     await models.initialize();
     expect(await models.importEmbedding("upgrade", input)).toEqual({ importedModelId: "embed", embeddingModelId: null });
     expect(Object.keys((await models.get("upgrade")).models)).toEqual(["chat", "embed"]);
