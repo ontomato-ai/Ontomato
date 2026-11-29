@@ -31,7 +31,7 @@ class MetricRecallPostgresBoundaryTest extends PostgresTestDatabase {
     when(gate.write(eq("d1"), any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(1)).get());
     when(gate.read(eq("d1"), any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(1)).get());
     ReflectionTestUtils.setField(views, "retrievalGate", gate);
-    views.initIndex();
+    new MetricViewSchema(jdbc).initialize();
     return views;
   }
 
