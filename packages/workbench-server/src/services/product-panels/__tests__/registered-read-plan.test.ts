@@ -5145,7 +5145,7 @@ it("uses the exact Trigger detail and the P1 library gate for platform browser r
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("forwards both business table type projections to the browsable owner and keeps the four-layer catalogue", async () => {
+it("forwards the business browser catalogues to their browsable owners and keeps the four-layer catalogue", async () => {
   const base = new URL("../../../../../ontology-manager/resources/builtin-panels/data-browser/", import.meta.url);
   const panel = JSON.parse(readFileSync(new URL("panel.json", base), "utf8"));
   const projections = JSON.parse(readFileSync(new URL("projections.json", base), "utf8")) as {
@@ -5154,8 +5154,9 @@ it("forwards both business table type projections to the browsable owner and kee
   const { projectionDefinition } = await import("../render-definitions");
   const { prepareProjectionDataRead } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
   const rows = [{ primaryKey: "expense", label: "Expenses", fields: {} }];
+  const attributes = [{ primaryKey: JSON.stringify(["expense", "amount"]), label: "Amount", fields: {} }];
   const requests: RegisteredDataRead[] = [];
-  for (const slot of ["classPicker", "classCatalogProbe"]) {
+  for (const slot of ["classPicker", "classCatalogProbe", "classNamesProbe", "classAttributesProbe"]) {
     const member = panel.manifest.members[slot];
     const candidates: string[] = member.target.candidates.projectionIds;
     for (const { id, input } of projections.filter(candidate => candidates.includes(candidate.id))) {
@@ -5167,21 +5168,30 @@ it("forwards both business table type projections to the browsable owner and kee
         expect(prepared.selection).toMatchObject({ typeId: ONTOLOGY_TYPE, method: "list" });
         if (slot === "classPicker") expect(projection.config?.groupBy).toBe("layer");
       } else {
-        mocks.resolve.mockResolvedValueOnce({ inputs: {}, member, projection });
+        const inputs: RegisteredDataRead["inputs"] = {};
+        if (slot === "classAttributesProbe") {
+          expect(member.inputs.className).toEqual({ state: "selectedClass", field: "primaryKey" });
+          await expect(prepareProjectionDataRead(credentials, { slot, member, projection }, "rows", inputs))
+            .rejects.toMatchObject({ code: "PANEL_INPUT_REQUIRED" });
+          inputs.className = "expense";
+        }
+        mocks.resolve.mockResolvedValueOnce({ inputs, member, projection });
         mocks.prepare.mockImplementationOnce(prepareProjectionDataRead);
-        requests.push({ ...request, memberPath: [{ member: slot }] });
+        requests.push({ ...request, inputs, memberPath: [{ member: slot }] });
       }
     }
   }
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: rows }, { status: "ready", payload: rows },
+    ...[rows, rows, rows, attributes].map(payload => ({ status: "ready", payload })),
   ] });
   const plan = await prepareRegisteredDataReads(credentials, requests);
   const results = await runPreparedDataReads(credentials, plan);
   const call = { type: OBJECT_TYPE, name: "browsable", parameters: {} };
-  expect((mocks.read.mock.lastCall![1] as JavaPanelRead[]).map(item => item.call)).toEqual([call, call]);
-  expect(results).toEqual([{ status: "ready", value: rows }, { status: "ready", value: rows }]);
+  expect((mocks.read.mock.lastCall![1] as JavaPanelRead[]).map(item => item.call)).toEqual([
+    call, call, call, { type: ATTRIBUTE, name: "browsable", parameters: { className: "expense" } },
+  ]);
+  expect(results).toEqual([rows, rows, rows, attributes].map(value => ({ status: "ready", value })));
 });
 
 it("keeps data-browser instance paths, type labels and owner read states in the registered batch", async () => {
