@@ -144,19 +144,15 @@ export function prepareRegisteredTriggerRead(
     case "counts": return read("list", {}, payload =>
       presenter.counts(platformTaskListSchema.parse(payload).tasks, panelReadParameterSchemas.keyword.optional().parse(params.by)));
     case "status": return read("status", {}, payload => presenter.status(platformTaskListSchema.parse(payload)));
-    case "runs":
     case "runRecords": {
       const cursor = panelReadParameterSchemas.cursor.optional().parse(params.cursor);
       return read("runs", { primaryKey: selection.primaryKey!, ...(cursor !== undefined && { cursor }) }, payload => {
         const page = platformTaskRunPageSchema.parse(payload);
-        if (selection.method === "runs") return page;
         const records = presenter.runRecords(page);
         return records.rows.some(row => row.outputs?.isRunning === true)
           ? withReadDirective(records, { rereadAfterMs: SCHEDULE_RUN_REREAD_MS }) : records;
       });
     }
-    case "run": return read("run", { primaryKey: selection.primaryKey!, runId: panelReadParameterSchemas.scheduledRunId.parse(params.runId) },
-      payload => platformTaskRunSchema.parse(payload));
     case "runRecord": {
       const runId = panelReadParameterSchemas.scheduledRunId.optional().parse(params.runId);
       const id = selection.primaryKey!;
@@ -199,7 +195,7 @@ function prepareRegisteredTriggerEntry(context: RegisteredDataReadContext) {
 
 export const triggerDataReadRegistrations: RegisteredDataReadRegistration[] = [
   ...([
-    "form", "createForm", "list", "catalogue", "record", "counts", "status", "runs", "runRecords", "run", "runRecord",
+    "form", "createForm", "list", "catalogue", "record", "counts", "status", "runRecords", "runRecord",
     "memberOptions", "memberResolve",
   ] as const).map(method => ownerFactsRegistration(TRIGGER, method, prepareRegisteredTriggerEntry,
     method === "record" ? { messageOnlyCodes: ["TASK_NOT_FOUND"] } : undefined)),

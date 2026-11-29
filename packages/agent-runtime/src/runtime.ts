@@ -252,8 +252,7 @@ export class AgentRuntime {
       if (!admitted.rowCount || reserved) {
         const binding = await this.store.sessionEngine(scope, sessionId);
         plugin = this.sessionEngines.plugin(binding.engine ?? request.definition.engine ?? defaultEngineId);
-        if (this.sessionEngines.needsOpen(scope, sessionId))
-          config = await this.models.resolve(scope.domainId, request.definition.modelId);
+        config = await this.models.resolve(scope.domainId, request.definition.modelId, "chat", request.definition.reasoningLevel);
         skills = await Promise.all(
           request.definition.skills.map((version) =>
             this.registry.resolve(host, scope.domainId, version),
@@ -345,7 +344,7 @@ export class AgentRuntime {
         await loading;
         const presentation = reserved ? presentationCallback : undefined;
         await withServiceLogContext(logContext, () =>
-          this.execute(active, plugin!, config, accepted.inputId!, request, skills, presentation));
+          this.execute(active, plugin!, config!, accepted.inputId!, request, skills, presentation));
       })().finally(() => this.active.delete(key(scope, runId)));
       void active.done.catch(() =>
         withServiceLogContext(logContext, () => runtimeLogger.error("Runtime execution finalization failed")),
@@ -715,7 +714,7 @@ export class AgentRuntime {
   private async execute(
     active: Active,
     plugin: HarnessPlugin,
-    config: ResolvedChatModel | undefined,
+    config: ResolvedChatModel,
     openingInputId: string,
     request: RuntimeStartRunRequest,
     skills: InstalledSkill[],
@@ -745,7 +744,7 @@ export class AgentRuntime {
       const delegated = (await this.channel.facts.findIntent(scope, run.id))?.channel.requestedBy != null;
       const engine = await this.sessionEngines.open(scope, run.sessionId, {
         plugin,
-        config: () => config ? Promise.resolve(config) : this.models.resolve(scope.domainId, request.definition.modelId),
+        config,
         skills: skills.map(skill => ({ name: skill.skill.name, directory: skill.directory })),
         language: run.language,
         limits: request.definition.sandbox.limits,

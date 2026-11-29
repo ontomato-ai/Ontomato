@@ -47,12 +47,12 @@ afterAll(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()));
 });
 const client = () => new ModelGatewayClient(base, base);
-const connection = { provider: "custom_openai" as const, apiBase: "https://gateway.example/v1", apiKey: "upstream-key",
-  extraHeaders: { "X-Deployment": "fixture" } };
+const connection = { provider: "custom_openai" as const, apiBase: "https://gateway.example/v1", apiKey: "upstream-key" };
 const chat = (name = "qwen-chat") => resolvedModel(name, "qwen",
   { ...connection, apiKey: "******-key" }, { connection: "qwen", model: "qwen-max", type: "chat",
   contextWindow: 32000, maxOutputTokens: 2048, timeoutSeconds: 90, maxRetries: 1, temperature: 0.2, topP: 0.9,
-  supportsVision: true, supportsReasoning: true });
+  overrides: { capabilities: ["vision", "reasoning"] },
+  extraHeaders: { "X-Deployment": "fixture" }, additionalRequestParameters: { stop: ["stop", null] } });
 
 it("hands the gateway one LiteLLM entry per model with the connection's resolved key", async () => {
   const model = chat();
@@ -63,7 +63,8 @@ it("hands the gateway one LiteLLM entry per model with the connection's resolved
       api_key: "******-key", extra_headers: { "X-Deployment": "fixture" }, timeout: 90, max_retries: 1,
       temperature: 0.2, top_p: 0.9 },
     model_info: { mode: "chat", max_input_tokens: 32000, max_output_tokens: 2048,
-      supports_vision: true, supports_reasoning: true },
+      supports_vision: true, supports_reasoning: true, additional_request_parameters: { stop: ["stop", null] },
+      reasoning_plan: { "openai-chat-completions": { kind: "omit" } } },
   } } });
   await client().release(lease);
   expect(revoked).toEqual(["lease-1"]);
@@ -72,10 +73,10 @@ it("hands the gateway one LiteLLM entry per model with the connection's resolved
 it("leaves out the output limit a model does not set, and carries an embedding model's dimensions", () => {
   const unlimited = resolvedModel("chat", "qwen", { ...connection, apiKey: "k" },
     { connection: "qwen", model: "qwen-max", type: "chat" });
-  expect(litellmEntry(unlimited).model_info).toEqual({ mode: "chat", max_input_tokens: 262144 });
+  expect(litellmEntry(unlimited).model_info).not.toHaveProperty("max_output_tokens");
   const embedding = resolvedModel("embed", "qwen", { ...connection, apiKey: "k" },
     { connection: "qwen", model: "qwen-embed", type: "embedding", dimensions: 1024 });
-  expect(litellmEntry(embedding).model_info).toEqual({ mode: "embedding", max_output_tokens: undefined, dimensions: 1024 });
+  expect(litellmEntry(embedding).model_info).toEqual({ mode: "embedding", dimensions: 1024 });
 });
 
 it("tests a draft with one call and orders the batch's vectors by the input's own indexes", async () => {

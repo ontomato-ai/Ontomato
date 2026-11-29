@@ -10,7 +10,7 @@ import { HarnessRegistry } from "./adapters/registry";
 import { RuntimeError } from "./errors";
 import { runtimeLogger } from "./logging";
 import type { ModelGatewayClient } from "./gateway-client";
-import { litellmEntry, type ModelLease, type ResolvedChatModel } from "./model";
+import { litellmEntry, type LitellmEntry, type ModelLease, type ResolvedChatModel } from "./model";
 import { canonical, type RuntimeStore, type Scope } from "./store";
 import { sessionSandboxDirectory, type OpenSessionSandbox } from "./sandbox";
 import { businessCallbackEnvironment } from "./business-callback";
@@ -34,7 +34,7 @@ type SessionLock = <T>(scope: Scope, id: string, operation: () => Promise<T>) =>
 
 type EngineOpen = Pick<HarnessOpenRequest, "language" | "limits" | "signal" | "tools" | "engineTools"> & {
   plugin: HarnessPlugin;
-  config(): Promise<ResolvedChatModel>;
+  config: ResolvedChatModel;
   skills: SessionEngineSandboxRequest["skills"];
   previousContext(): Promise<RuntimeMessage[] | null>;
   prompt(directories: HarnessOpenRequest["directories"]): HarnessOpenRequest["prompt"];
@@ -46,6 +46,8 @@ interface LiveSession {
   handle: HarnessSession;
   sandbox: OpenSessionSandbox;
   lease: ModelLease;
+  launchModel: Pick<ResolvedChatModel, "name" | "contextWindow" | "maxOutputTokens">;
+  leaseEntry: LitellmEntry;
   exited(): boolean;
   credential: Buffer;
   runId?: string;
@@ -101,12 +103,21 @@ export class SessionEngines {
   async open(scope: Scope, id: string, request: EngineOpen) {
     const sessionKey = key(scope, id);
     const existing = this.live.get(sessionKey);
-    if (existing && !existing.exited()) return existing;
+    const config = request.config;
+    const launchModel = { name: config.name, contextWindow: config.contextWindow, maxOutputTokens: config.maxOutputTokens };
+    const leaseEntry = litellmEntry(config);
+    const models = { [config.name]: leaseEntry };
+    if (existing && !this.needsOpen(scope, id) && canonical(existing.launchModel) === canonical(launchModel)) {
+      if (canonical(existing.leaseEntry) !== canonical(leaseEntry)) {
+        await this.gateway.replace(existing.lease, models);
+        existing.leaseEntry = leaseEntry;
+      }
+      return existing;
+    }
     if (existing) await this.release(scope, id);
 
-    const config = await request.config();
     const { workspaceId } = await this.store.session(scope, id);
-    const lease = await this.gateway.lease({ [config.name]: litellmEntry(config) });
+    const lease = await this.gateway.lease(models);
     let sandbox: OpenSessionSandbox | undefined;
     let handle: HarnessSession | undefined;
     try {
@@ -198,7 +209,7 @@ export class SessionEngines {
         if (rebuilt)
           runtimeLogger.warn(`NATIVE_SESSION_REBUILT ${request.plugin.id} ${engineRef} -> ${handle.engineRef}`);
       }
-      const entry = { scope, id, lease, credential, ...opened };
+      const entry = { scope, id, lease, launchModel, leaseEntry, credential, ...opened };
       this.live.set(sessionKey, entry);
       return entry;
     } catch (error) {
