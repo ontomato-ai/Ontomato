@@ -44,18 +44,23 @@ vi.mock("../../platform-home/service", () => ({
   }),
 }));
 
-vi.mock("../../../utils/backend-client", async (actual) => ({
-  ...await actual<typeof import("../../../utils/backend-client")>(),
-  backendGet: vi.fn(async () => ({
-    status: 200,
-    text: JSON.stringify({ success: true, data: state.catalog }),
-  })),
+vi.mock("../../assistant/agents", async (actual) => ({
+  ...await actual<typeof import("../../assistant/agents")>(),
+  listAssistantAgentsInRange: vi.fn(async () => ({ agents: state.agents })),
 }));
 
 vi.mock("../../assistant/service", () => ({
   assistantService: {
     agents: vi.fn(async () => ({ agents: state.agents })),
   },
+}));
+
+vi.mock("../../../utils/backend-client", async (actual) => ({
+  ...await actual<typeof import("../../../utils/backend-client")>(),
+  backendGet: vi.fn(async () => ({
+    status: 200,
+    text: JSON.stringify({ success: true, data: state.catalog }),
+  })),
 }));
 
 vi.mock("../catalog", () => ({
@@ -66,13 +71,23 @@ import { configureI18n } from "../../../i18n";
 import { appTextEn } from "../../../i18n/app-text-en";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import type { PanelOperationHost, PanelRecordTarget, SinglePanelOperationOutcome } from "../server-operations";
-import { createApplicationReadAdapter } from "../application-catalogue";
+import { applicationGalleryDataReadRegistration } from "../../applications/gallery";
 import { favoriteServerOperations } from "../favorite-panel";
 
 let availableAgentDefinitions: typeof import("../../assistant/definition-directory-reads").availableAgentDefinitions;
 
 const owner = { domainId: "domain-a", userId: "reader-1" };
 const viewer = { token: "tok", locale: "en" };
+
+async function readAvailable(params: Record<string, unknown>) {
+  const context = { owner, credentials: viewer, selection: { kind: "platform", typeId: APPLICATION, method: "available" }, params } as never;
+  const plan = await applicationGalleryDataReadRegistration.plan(context);
+  return panelRecordQuerySchema.parse(await plan.present([{
+    status: "ready",
+    payload: state.catalog,
+    visibility: { AGENT: { USE: { all: true, authorId: null, fixed: false, objectIds: [] } } },
+  }], context));
+}
 
 beforeAll(async () => {
   installContentLayout({
@@ -186,8 +201,7 @@ beforeEach(() => {
 
 describe("application gallery real-object reads and favorite operations", () => {
   it("lists visible applications in rail order followed by enabled agents with real identities, openPath outputs, category and search filters", async () => {
-    const adapter = createApplicationReadAdapter(owner, viewer);
-    const all = panelRecordQuerySchema.parse(await adapter.available({ category: "all" }));
+    const all = await readAvailable({ category: "all" });
     expect(all.total).toBe(4);
     expect(all.diagnostics).toBeUndefined();
     expect(all.rows.map(row => ({
@@ -207,7 +221,7 @@ describe("application gallery real-object reads and favorite operations", () => 
       },
     ]);
 
-    expect((await adapter.available({ category: "agents" })).rows.map(row => ({
+    expect((await readAvailable({ category: "agents" })).rows.map(row => ({
       id: row.primaryKey,
       className: row.className,
       favorite: row.fields.favorite,
@@ -218,16 +232,16 @@ describe("application gallery real-object reads and favorite operations", () => 
       favorite: true,
       openPath: "/agents/chat?agentId=11111111-1111-4111-8111-111111111111",
     }]);
-    expect((await adapter.available({ category: "admin" })).rows.map(row => row.primaryKey)).toEqual([
+    expect((await readAvailable({ category: "admin" })).rows.map(row => row.primaryKey)).toEqual([
       "data-governance",
       "settings",
     ]);
-    expect((await adapter.available({ search: "metrics" })).rows.map(row => row.primaryKey)).toEqual(["dashboards"]);
-    expect((await adapter.available({ search: "analyst" })).rows.map(row => ({
+    expect((await readAvailable({ search: "metrics" })).rows.map(row => row.primaryKey)).toEqual(["dashboards"]);
+    expect((await readAvailable({ search: "analyst" })).rows.map(row => ({
       id: row.primaryKey,
       className: row.className,
     }))).toEqual([{ id: "11111111-1111-4111-8111-111111111111", className: AGENT_DEFINITION }]);
-    expect((await adapter.available({ favoritesOnly: true })).rows.map(row => ({
+    expect((await readAvailable({ favoritesOnly: true })).rows.map(row => ({
       id: row.primaryKey,
       className: row.className,
     }))).toEqual([
@@ -238,8 +252,7 @@ describe("application gallery real-object reads and favorite operations", () => 
 
   it("still returns applications and agents with a localized diagnostic notice when favorites fail to load", async () => {
     state.favoritesError = new Error("preferences storage offline");
-    const adapter = createApplicationReadAdapter(owner, viewer);
-    const degraded = panelRecordQuerySchema.parse(await adapter.available({ category: "all" }));
+    const degraded = await readAvailable({ category: "all" });
     expect(degraded.diagnostics).toEqual([en["panels.favorite.loadUnavailable"]]);
     expect(degraded.total).toBe(4);
     expect(degraded.rows.map(row => ({
@@ -259,7 +272,7 @@ describe("application gallery real-object reads and favorite operations", () => 
       },
     ]);
 
-    await expect(adapter.available({ favoritesOnly: true })).rejects.toThrow("preferences storage offline");
+    await expect(readAvailable({ favoritesOnly: true })).rejects.toThrow("preferences storage offline");
   });
 
   it("lists enabled agents with real AgentDefinition identities and openPath outputs", async () => {

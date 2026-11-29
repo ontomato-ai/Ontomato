@@ -27,7 +27,7 @@ class OntologyModelSearchFactsTest {
                 "attrs", List.of(Map.of("name", "amount", "showName", "Amount", "enable", false)))),
             "relationship_rule", Map.of("contains", Map.of("relationShowName", "Contains",
                 "fromclass", "Order", "toclass", "Item", "privateMetadata", "hidden"))));
-        var handler = new OntologyModelPanelReads(null, authorization).ontologyModelInstanceDirectory(admin).handler();
+        var handler = new OntologyModelPanelReads(null, authorization, null).ontologyModelInstanceDirectory(admin).handler();
 
         assertEquals(Map.of("classDef", List.of(Map.of("className", "Order", "classDesc", "Orders"))),
             handler.read(subject, Map.of("type", "platform:ObjectType")));

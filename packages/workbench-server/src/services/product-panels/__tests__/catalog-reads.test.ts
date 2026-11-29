@@ -53,6 +53,7 @@ vi.mock("../../platform-home/service", () => ({
 
 import { listCurrentProducts, listProjectionFilterFacets } from "../catalog";
 import { createProductPanelReadAdapter, createProductProjectionReadAdapter, productCatalogueDataReadRegistrations } from "../catalog-reads";
+import { readHomePanelRecord } from "../../platform-home/panel-reads";
 
 const owner = { domainId: "domain", userId: "author" };
 const credentials = { token: "reader-token", locale: "en" };
@@ -310,7 +311,7 @@ it("allows the author to confirm and delete a broken panel after its Grants are 
 });
 
 it("resolves ProductPanel.homePanel across default, usable custom, and unavailable custom states, and updates via setAsHome/resetHome", async () => {
-  const defaultHome = panelRecordSchema.parse(await adapter.homePanel());
+  const defaultHome = panelRecordSchema.parse(await readHomePanelRecord(owner, credentials));
   expect(defaultHome).toMatchObject({
     primaryKey: "default",
     className: PRODUCT_PANEL,
@@ -328,7 +329,7 @@ it("resolves ProductPanel.homePanel across default, usable custom, and unavailab
     content: healthyDefinition.content,
     manifest: healthyDefinition.manifest,
   });
-  const customHome = panelRecordSchema.parse(await adapter.homePanel());
+  const customHome = panelRecordSchema.parse(await readHomePanelRecord(owner, credentials));
   expect(customHome).toMatchObject({
     primaryKey: "healthy-panel",
     label: "Orders",
@@ -337,7 +338,7 @@ it("resolves ProductPanel.homePanel across default, usable custom, and unavailab
 
   mocks.homePanelId.mockResolvedValueOnce("hidden-panel");
   mocks.readHomePanel.mockRejectedValueOnce(new HttpError(403, "Use Grant required", "PRODUCT_FORBIDDEN"));
-  const forbiddenHome = panelRecordSchema.parse(await adapter.homePanel());
+  const forbiddenHome = panelRecordSchema.parse(await readHomePanelRecord(owner, credentials));
   expect(forbiddenHome).toMatchObject({
     primaryKey: "hidden-panel",
     outputs: { isCustomHome: true, panelId: "hidden-panel", unavailable: true },

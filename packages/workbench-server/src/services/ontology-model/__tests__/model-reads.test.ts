@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ATTRIBUTE,
   DELETE_ATTRIBUTE,
@@ -12,10 +12,9 @@ import {
 import { panelFormDescriptionSchema, panelOptionListSchema, panelRecordListSchema, panelRecordSchema } from "@ontomato/contracts/panel-projection";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
-import { PanelReadBatchCache } from "../../product-panels/member-path";
 import type { RegisteredDataReadContext } from "../../product-panels/registered-data-read";
 import { installContentLayout } from "../../../content/layout";
-import { createOntologyModelReadAdapter, ontologyModelDataReadRegistrations, renderModelRead } from "../model-reads";
+import { createOntologyModelReadAdapter } from "../model-reads";
 
 vi.mock("../../../config/application", () => ({ config: { dataQuery: { baseUrl: "http://owner.test/" } } }));
 
@@ -154,7 +153,64 @@ function stubOwner(handler: (request: RecordedRequest) => Response | undefined) 
   return requests;
 }
 
+const objectTypeRows = [
+  {
+    primaryKey: "Device",
+    label: "Device",
+    fields: {
+      className: "Device",
+      showName: "",
+      classDesc: "A device",
+      attributeCount: "3",
+      businessKeyCount: "1",
+      relationshipCount: "2",
+      primaryKey: "ok",
+      primaryKeyCount: "1",
+      primaryKeyName: "id",
+      searchableAttributes: ["id", "Site", "site_id"],
+    },
+    fieldLabels: { className: "API name", primaryKeyName: "Primary key name", showName: "Display name", classDesc: "Description" },
+    tones: { primaryKey: "success" },
+    outputs: {
+      className: "Device", primaryKeyStatus: "ok", primaryKeyName: "id", primaryKeyShowName: "Device ID",
+      primaryKeyCount: 1, attributeCount: 3, businessKeyCount: 1, relationshipCount: 2,
+    },
+  },
+  {
+    primaryKey: "Site",
+    label: "Site",
+    fields: {
+      className: "Site",
+      showName: "Site",
+      classDesc: "A site",
+      attributeCount: "1",
+      businessKeyCount: "0",
+      relationshipCount: "1",
+      primaryKey: "missing",
+      primaryKeyCount: "0",
+    },
+    fieldLabels: { className: "API name", showName: "Display name", classDesc: "Description" },
+    tones: { primaryKey: "warning" },
+    outputs: {
+      className: "Site", primaryKeyStatus: "missing", primaryKeyName: "", primaryKeyShowName: "",
+      primaryKeyCount: 0, attributeCount: 1, businessKeyCount: 0, relationshipCount: 1,
+    },
+  },
+];
+
 function catalogRoute(request: RecordedRequest): Response | undefined {
+  if (request.url.pathname === "/internal/workbench-panel-reads") {
+    const { name, parameters } = (request.body!.reads as { call: { name: string; parameters: Record<string, unknown> } }[])[0]!.call;
+    const device = { primaryKey: "Device", value: "Device", label: "Site (Device)", description: "A device" };
+    const payload = name === "list" ? objectTypeRows : name === "options"
+      ? { options: [device, { primaryKey: "Site", value: "Site", label: "Site", description: "A site" }] }
+      : name === "resolve" ? { options: [device, { primaryKey: "Gone", value: "Gone", label: "Gone",
+        unavailable: { reason: "This object type no longer exists." } }] }
+      : { ...objectTypeRows[0], outputs: { ...objectTypeRows[0]!.outputs, modelingPath: "/ontology/visual-modeling?selectedNode=Device&back=playground" } };
+    const result = parameters.primaryKey === "Missing"
+      ? { status: "error", code: "OBJECT_TYPE_NOT_FOUND", error: "Object type not found" } : { status: "ready", payload };
+    return Response.json({ viewer: owner, results: [result] });
+  }
   if (request.method !== "GET") return undefined;
   const className = request.url.searchParams.get("className");
   switch (request.url.pathname) {
@@ -181,29 +237,21 @@ function formRoute(request: RecordedRequest): Response | undefined {
   return form ? Response.json(form) : undefined;
 }
 
+beforeEach(() => {
+  vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "fixture-service");
+});
+
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
 
 describe("ontology model read adapter", () => {
   it("publishes object type detail outputs alongside the modeling path", async () => {
-    const registration = ontologyModelDataReadRegistrations.find(item =>
-      item.typeId === OBJECT_TYPE && item.method === "record")!;
-    const context: RegisteredDataReadContext = {
-      owner,
-      credentials: viewer,
-      selection: { kind: "platform", typeId: OBJECT_TYPE, method: "record", primaryKey: "Device" },
-      params: {},
-      inputs: {},
-      projection: {} as RegisteredDataReadContext["projection"],
-      cache: new PanelReadBatchCache(owner, viewer),
-      rowOperations: [],
-    };
-    const plan = await registration.plan(context);
-    const detail = await plan.present([{
-      status: "ready", payload: { view: objectTypes[0], fieldLabels: fieldLabels.objectType },
-    }], context);
+    stubOwner(catalogRoute);
+    const adapter = createOntologyModelReadAdapter(owner, viewer);
+    const detail = await adapter.record(OBJECT_TYPE, "Device");
 
     expect(detail).toMatchObject({
       outputs: {
@@ -221,72 +269,20 @@ describe("ontology model read adapter", () => {
   });
 
   it("lists object types and attributes with owner labels, viewer headers and no cross-call label cache", async () => {
-    let labelSuffix = "";
-    const requests = stubOwner(request => {
-      if (request.url.pathname === "/ontology/model/field-labels") {
-        const objectType = Object.fromEntries(
-          Object.entries(fieldLabels.objectType).map(([key, label]) => [key, `${label}${labelSuffix}`]),
-        );
-        return Response.json({ ...fieldLabels, objectType });
-      }
-      return catalogRoute(request);
-    });
+    let refreshed = false;
+    const requests = stubOwner(request => refreshed && request.url.pathname === "/internal/workbench-panel-reads"
+      ? Response.json({ viewer: owner, results: [{
+        status: "ready", payload: objectTypeRows.map(row => ({
+          ...row, fieldLabels: { ...row.fieldLabels, className: "API name v2" },
+        })),
+      }] })
+      : catalogRoute(request));
     const adapter = createOntologyModelReadAdapter(owner, viewer, "alice");
 
     const types = panelRecordListSchema.parse(await adapter.list(OBJECT_TYPE));
-    expect(types).toEqual([
-      {
-        primaryKey: "Device",
-        label: "Device",
-        fields: {
-          className: "Device",
-          showName: "",
-          classDesc: "A device",
-          attributeCount: "3",
-          businessKeyCount: "1",
-          relationshipCount: "2",
-          primaryKey: "ok",
-          primaryKeyCount: "1",
-          primaryKeyName: "id",
-          searchableAttributes: ["id", "Site", "site_id"],
-        },
-        fieldLabels: { className: "API name", primaryKeyName: "Primary key name", showName: "Display name", classDesc: "Description" },
-        tones: { primaryKey: "success" },
-        outputs: {
-          className: "Device", primaryKeyStatus: "ok", primaryKeyName: "id", primaryKeyShowName: "Device ID",
-          primaryKeyCount: 1, attributeCount: 3, businessKeyCount: 1, relationshipCount: 2,
-        },
-      },
-      {
-        primaryKey: "Site",
-        label: "Site",
-        fields: {
-          className: "Site",
-          showName: "Site",
-          classDesc: "A site",
-          attributeCount: "1",
-          businessKeyCount: "0",
-          relationshipCount: "1",
-          primaryKey: "missing",
-          primaryKeyCount: "0",
-        },
-        fieldLabels: { className: "API name", showName: "Display name", classDesc: "Description" },
-        tones: { primaryKey: "warning" },
-        outputs: {
-          className: "Site", primaryKeyStatus: "missing", primaryKeyName: "", primaryKeyShowName: "",
-          primaryKeyCount: 0, attributeCount: 1, businessKeyCount: 0, relationshipCount: 1,
-        },
-      },
-    ]);
-
-    labelSuffix = " v2";
-    const refreshedTypes = await adapter.list(OBJECT_TYPE);
-    expect(refreshedTypes[0]?.fieldLabels).toEqual({
-      className: "API name v2",
-      primaryKeyName: "Primary key name v2",
-      showName: "Display name v2",
-      classDesc: "Description v2",
-    });
+    expect(types).toEqual(objectTypeRows);
+    refreshed = true;
+    expect((await adapter.list(OBJECT_TYPE))[0]?.fieldLabels?.className).toBe("API name v2");
 
     const attrs = panelRecordListSchema.parse(await adapter.list(ATTRIBUTE));
     expect(attrs).toEqual([
@@ -349,13 +345,17 @@ describe("ontology model read adapter", () => {
     ]);
     expect("references" in (attrs[0] ?? {})).toBe(false);
 
-    // Lists read under the readers' GET permission; no form description is posted for labels.
-    expect(requests.every(req => req.method === "GET")).toBe(true);
+    // The direct panel read uses the original viewer token and the service credential.
+    expect(requests.every(req => req.method === "GET" || req.url.pathname === "/internal/workbench-panel-reads")).toBe(true);
     for (const req of requests) {
       expect(req.headers.get("tk")).toBe(viewer.token);
       expect(req.headers.get("Accept-Language")).toBe(viewer.locale);
-      expect(req.headers.get("X-API-Key")).toBe(viewer.apiKey);
-      expect(req.headers.get("x-scope")).toBe("domain");
+      if (req.url.pathname === "/internal/workbench-panel-reads") {
+        expect(req.headers.get("X-Ontomato-Query-Service-Token")).toBe("fixture-service");
+      } else {
+        expect(req.headers.get("X-API-Key")).toBe(viewer.apiKey);
+        expect(req.headers.get("x-scope")).toBe("domain");
+      }
     }
   });
 
@@ -392,8 +392,11 @@ describe("ontology model read adapter", () => {
     [{ status: "multiple", count: 2 }, "danger"],
     [{ status: "disabled", count: 1, name: "id", showName: "Device ID" }, "warning"],
   ])("reports the owner's primary key state and count", async (primaryKey, tone) => {
-    stubOwner(request => request.url.pathname === "/ontology/model/object-type"
-      ? Response.json({ ...objectTypes[0], primaryKey })
+    stubOwner(request => request.url.pathname === "/internal/workbench-panel-reads"
+      ? Response.json({ viewer: owner, results: [{ status: "ready", payload: {
+        ...objectTypeRows[0], tones: { primaryKey: tone }, fields: { primaryKeyCount: String(primaryKey.count) },
+        outputs: { primaryKeyStatus: primaryKey.status, primaryKeyCount: primaryKey.count },
+      } }] })
       : catalogRoute(request));
     const adapter = createOntologyModelReadAdapter(owner, viewer);
 
@@ -556,8 +559,6 @@ describe("ontology model read adapter", () => {
       { primaryKey: "Device", value: "Device", label: "Site (Device)", description: "A device" },
       { primaryKey: "Gone", value: "Gone", label: "Gone", unavailable: { reason: "This object type no longer exists." } },
     ] });
-    expect(renderModelRead(OBJECT_TYPE, "options", views, {}, viewer.locale)).toEqual(options);
-    expect(renderModelRead(OBJECT_TYPE, "resolve", views, { values }, viewer.locale)).toEqual(resolved);
   });
 });
 

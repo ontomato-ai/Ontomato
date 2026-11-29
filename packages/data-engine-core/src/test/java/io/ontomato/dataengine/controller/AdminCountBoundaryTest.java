@@ -274,7 +274,7 @@ class AdminCountBoundaryTest {
         var subject = new SubjectContext(new VerifiedIdentity("current-domain", "reader", CredentialLimit.UNRESTRICTED),
                 null, Map.of(), Set.of(), Set.of());
         var operation = new Management(OntologyModelController.Operations.READ);
-        var read = new OntologyModelPanelReads(null, authorization).ontologyModelNeighbors(admin).handler();
+        var read = new OntologyModelPanelReads(null, authorization, null).ontologyModelNeighbors(admin).handler();
         var params = Map.<String, Object>of("className", "platform:ObjectType", "primaryKey", "Order",
                 "domainId", "outside", "relations", List.of());
         when(authorization.decide(subject, operation)).thenReturn(new Decision(false, "MANAGEMENT_FORBIDDEN", "denied"));
@@ -304,7 +304,7 @@ class AdminCountBoundaryTest {
 
         String object = "platform:ObjectType", attribute = "platform:Attribute", relationship = "platform:Relationship";
         String hasAttribute = "object-type.has-attribute", from = "relationship.from-object-type", to = "relationship.to-object-type";
-        var read = new OntologyModelPanelReads(null, authorization).ontologyModelNeighbors(admin).handler();
+        var read = new OntologyModelPanelReads(null, authorization, null).ontologyModelNeighbors(admin).handler();
         var order = (OntologyModelPanelReads.ModelNeighborFacts) read.read(subject, Map.of(
                 "className", object, "primaryKey", "Order", "domainId", "outside",
                 "relations", List.of(hasAttribute,
