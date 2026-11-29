@@ -18,6 +18,7 @@ const runtime = vi.hoisted(() => ({
   streamCalls: [] as Array<Record<string, unknown>>,
   frameSets: [] as Array<Array<Record<string, unknown>>>,
   snapshots: new Map<string, Record<string, unknown>>(),
+  runCalls: [] as string[],
 }));
 const service = vi.hoisted(() => ({
   history: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock("../../../infrastructure/agent-runtime/client", () => ({
       }
     }
     async run(id: string) {
+      runtime.runCalls.push(id);
       return runtime.snapshots.get(id);
     }
     async sessionStatuses() {
@@ -118,6 +120,110 @@ const pendingAssistant = {
   timestamp: 1,
 };
 
+
+const agentId = "22222222-2222-4222-8222-222222222222";
+const userMessage = { role: "user", content: "question", timestamp: 2 };
+const userRecord = {
+  id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  runId,
+  messageSeq: 2,
+  contextSeq: 2,
+  message: userMessage,
+};
+
+
+const toolCallId = "call-history-1";
+const assistantRecord = {
+  id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+  runId,
+  messageSeq: 3,
+  contextSeq: 3,
+  message: {
+    role: "assistant",
+    content: [
+      { type: "thinking", thinking: "checking the workspace" },
+      { type: "text", text: "I will inspect it." },
+      { type: "toolCall", id: toolCallId, name: "bash", arguments: { command: "node skills/demo/run.mjs" } },
+    ],
+    api: null,
+    provider: null,
+    model: null,
+    usage: {
+      input: 3,
+      output: 5,
+      cacheRead: 2,
+      cacheWrite: 1,
+      reasoning: 4,
+      totalTokens: 15,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: "stop",
+    timestamp: 3,
+  },
+};
+const toolResultRecord = {
+  id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+  runId,
+  messageSeq: 4,
+  contextSeq: 4,
+  message: {
+    role: "toolResult",
+    toolCallId,
+    toolName: "bash",
+    content: [{ type: "text", text: "history tool output" }],
+    isError: false,
+    outcome: "success",
+    timestamp: 4,
+  },
+};
+
+function internalRun() {
+  return {
+    id: runId,
+    sessionId,
+    status: "running",
+    stopReason: null,
+    errorMessage: null,
+    answerMessageId: null,
+    workspaceCommit: null,
+    createdAt: "2026-11-29T00:00:00.000Z",
+    finishedAt: null,
+    resolvedSkills: [],
+    executionUserId: null,
+    definition: { systemPrompt: "private definition" },
+  };
+}
+
+function serviceHistoryPage() {
+  const run = internalRun();
+  return {
+    session: {
+      id: sessionId,
+      agentId,
+      applicationId: null,
+      title: "Session",
+      workspaceId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      createdAt: "2026-11-29T00:00:00.000Z",
+      updatedAt: "2026-11-29T00:00:00.000Z",
+      latestRun: { id: runId, status: "running", stopReason: null },
+      origin: "user",
+    },
+    messages: [userRecord, assistantRecord, toolResultRecord],
+    pendingQuestions: [],
+    runs: [{ ...run, details: [], usageUpdate: null }],
+    latestRun: {
+      run,
+      cursor: { runId, streamId, seq: 4 },
+      messages: [userRecord],
+      pendingQuestions: [],
+      pendingMessages: [],
+      toolExecutions: [],
+      artifacts: [],
+    },
+    page: { olderCursor: null, nextCursor: null, throughCursor: `${sessionId}:2`, messageSeq: 2 },
+  };
+}
+
 function registration(method: string) {
   return agentSessionDataReadRegistrations.find(item => item.typeId === AGENT_SESSION && item.method === method)!;
 }
@@ -126,6 +232,7 @@ beforeEach(() => {
   runtime.streamCalls = [];
   runtime.frameSets = [];
   runtime.snapshots.clear();
+  runtime.runCalls = [];
   service.history.mockReset();
   service.ownRun.mockReset();
   service.ownRun.mockResolvedValue(undefined);
@@ -157,7 +264,6 @@ describe("platform:AgentSession history and reply reads", () => {
   it("validates a complete public history page and rejects system messages in the owner payload", () => {
     const run = {
       id: runId,
-      sessionId,
       status: "running",
       stopReason: null,
       errorMessage: null,
@@ -165,8 +271,7 @@ describe("platform:AgentSession history and reply reads", () => {
       workspaceCommit: null,
       createdAt: "2026-11-29T00:00:00.000Z",
       finishedAt: null,
-      resolvedSkills: [],
-      executionUserId: null,
+      process: [],
     };
     const record = {
       id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -188,7 +293,6 @@ describe("platform:AgentSession history and reply reads", () => {
       messages: [record],
       pendingQuestions: [question],
       pendingMessages: [],
-      toolExecutions: [],
       artifacts: [],
     };
     const history = {
@@ -220,18 +324,50 @@ describe("platform:AgentSession history and reply reads", () => {
 
   it("reads history through the formal service with the page cursor unchanged", async () => {
     const before = `${sessionId}:80`;
-    const page = { first: true };
-    service.history.mockResolvedValue(page);
+    service.history.mockResolvedValue(serviceHistoryPage());
     const readContext = context("history");
     readContext.params.before = before;
     const plan = await registration("history").plan(readContext);
     expect(plan.reads).toEqual([{}]);
-    await expect(plan.present([{ status: "ready", payload: null }], readContext)).resolves.toBe(page);
+    const result = agentSessionHistoryValueSchema.parse(await plan.present([{ status: "ready", payload: null }], readContext));
     expect(service.history).toHaveBeenCalledWith(sessionId, owner, { before });
+    expect(agentSessionHistoryValueSchema.safeParse(result).success).toBe(true);
+    expect(result.messages[0].message).toEqual(userMessage);
+    expect(result.runs[0]).not.toHaveProperty("resolvedSkills");
+    expect(result.runs[0]).not.toHaveProperty("executionUserId");
+    expect(result.latestRun!.run).not.toHaveProperty("definition");
+  });
+
+  it("projects run times, token usage and display-only process entries into history", async () => {
+    service.history.mockResolvedValue(serviceHistoryPage());
+    const readContext = context("history");
+    const plan = await registration("history").plan(readContext);
+    const result = agentSessionHistoryValueSchema.parse(await plan.present([{ status: "ready", payload: null }], readContext));
+    const run = result.runs[0]!;
+    expect(run.createdAt).toBe("2026-11-29T00:00:00.000Z");
+    expect(run).toHaveProperty("finishedAt");
+    expect(run.usage).toEqual({ counts: { input: 3, output: 5, cacheRead: 2, cacheWrite: 1, reasoning: 4, totalTokens: 15 } });
+    expect(run.process).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "thinking", text: "checking the workspace", status: "done" }),
+      expect.objectContaining({ kind: "note", text: "I will inspect it.", final: true }),
+      expect.objectContaining({
+        kind: "tool",
+        toolCallId,
+        toolName: "bash",
+        skill: "demo",
+        status: "completed",
+        input: JSON.stringify({ command: "node skills/demo/run.mjs" }, null, 2),
+        output: "history tool output",
+      }),
+    ]));
+    expect(result.messages).toHaveLength(2);
+    expect(JSON.stringify(result.messages)).not.toContain('"role":"toolResult"');
+    expect(JSON.stringify(run.process)).not.toContain('"arguments"');
+    expect(result.latestRun!.run.process).toEqual(run.process);
   });
 
   it("resumes the exact runtime cursor, filters private system messages and does not renumber public frames", async () => {
-    const initial = { runId, streamId, seq: 7 };
+    const initial = { runId, streamId, seq: 5 };
     runtime.frameSets = [[
       envelope(8, {
         type: "message_start",
@@ -267,6 +403,7 @@ describe("platform:AgentSession history and reply reads", () => {
       expect(agentSessionReplyItemSchema.safeParse(items[0]).success).toBe(true);
     }
     expect(JSON.stringify(delivered)).not.toContain("private supervisor instructions");
+    expect(runtime.runCalls).toEqual([]);
     expect(reader.end).not.toHaveBeenCalled();
   });
 
@@ -367,6 +504,140 @@ describe("platform:AgentSession history and reply reads", () => {
     const [eventItems, eventPosition] = reader.append.mock.calls[1]!;
     expect(eventItems[0]).toMatchObject({ type: "event", envelope: { cursor: { seq: 13, streamId: replacementStreamId } } });
     expect(decodeAgentSessionRunPosition(eventPosition)).toEqual({ ...replacement, seq: 13 });
+  });
+
+
+  it("projects the same public message in history and append delivery", async () => {
+    service.history.mockResolvedValue(serviceHistoryPage());
+    const historyContext = context("history");
+    const historyPlan = await registration("history").plan(historyContext);
+    const history = agentSessionHistoryValueSchema.parse(
+      await historyPlan.present([{ status: "ready", payload: null }], historyContext),
+    );
+    runtime.frameSets = [[envelope(8, {
+      type: "message_end",
+      messageId: userRecord.id,
+      messageSeq: 2,
+      contextSeq: 2,
+      message: userMessage,
+    })]];
+    const reader = sink();
+    const stop = await registration("reply").continuous!.open(
+      context("reply"),
+      encodeAgentSessionRunPosition({ runId, streamId, seq: 5 }),
+      reader,
+    );
+    await vi.waitFor(() => expect(reader.append).toHaveBeenCalledTimes(1));
+    stop();
+    const appended = reader.append.mock.calls[0]![0][0];
+    expect(appended.envelope.event.type).toBe("message_end");
+    expect(appended.envelope.event.message).toEqual(history.messages[0]!.message);
+  });
+
+
+  it("delivers the most recent call as one owner-computed token number", async () => {
+    runtime.frameSets = [[envelope(8, {
+      type: "usage_updated",
+      usage: {
+        total: { input: 300, output: 100, cacheRead: 40, cacheWrite: 20, totalTokens: 460 },
+        last: { input: 11, output: 7, cacheRead: 5, cacheWrite: 3, reasoning: 2, totalTokens: 0 },
+        turn: null,
+        messageId: null,
+      },
+    })]];
+    const reader = sink();
+    const stop = await registration("reply").continuous!.open(
+      context("reply"),
+      encodeAgentSessionRunPosition({ runId, streamId, seq: 5 }),
+      reader,
+    );
+    await vi.waitFor(() => expect(reader.append).toHaveBeenCalledTimes(1));
+    stop();
+    const usage = reader.append.mock.calls[0]![0][0].envelope.event.usage;
+    expect(usage).toEqual({
+      counts: { input: 300, output: 100, cacheRead: 40, cacheWrite: 20, totalTokens: 460 },
+      lastCallTokens: 28,
+    });
+    expect(usage).not.toHaveProperty("last");
+  });
+
+  it("rejects scalar, system and category-less append values while admitting an unknown process category", () => {
+    const cursor = { runId, streamId, seq: 8 };
+    const item = (event: unknown) => ({
+      type: "event",
+      envelope: { sessionId, cursor, timestamp: "2026-11-29T00:00:00.000Z", event },
+    });
+    expect(agentSessionReplyItemSchema.safeParse(item(42)).success).toBe(false);
+    expect(agentSessionReplyItemSchema.safeParse(item({
+      type: "message_end",
+      messageId: userRecord.id,
+      messageSeq: 2,
+      contextSeq: 2,
+      message: { role: "system", content: "private", timestamp: 2 },
+    })).success).toBe(false);
+    expect(agentSessionReplyItemSchema.safeParse(item({
+      type: "process_changed",
+      entry: {
+        key: `detail:${runId}:d1`, runId, order: 0, kind: "detail",
+        detail: { key: "d1", text: "A future step" },
+      },
+    })).success).toBe(false);
+    expect(agentSessionReplyItemSchema.safeParse(item({
+      type: "process_changed",
+      entry: {
+        key: `detail:${runId}:d1`, runId, order: 0, kind: "detail",
+        detail: { key: "d1", text: "A warning", category: "diagnostic", ref: null, scope: "run" },
+      },
+    })).success).toBe(false);
+    expect(agentSessionReplyItemSchema.safeParse(item({
+      type: "process_changed",
+      entry: {
+        key: `detail:${runId}:d1`, runId, order: 0, kind: "detail",
+        detail: { key: "d1", text: "A future step", category: "future_category", ref: null, scope: "run" },
+      },
+    })).success).toBe(true);
+  });
+
+  it("delivers tool input and output as display text without structured arguments or result payloads", async () => {
+    const args = { command: "node skills/demo/run.mjs", secretInput: "visible-input" };
+    runtime.frameSets = [[
+      envelope(8, { type: "tool_execution_start", toolCallId: "call-1", toolName: "bash", args }),
+      envelope(9, {
+        type: "tool_execution_update",
+        toolCallId: "call-1",
+        toolName: "bash",
+        args,
+        partialResult: { text: "partial output", data: { hidden: "structured-secret" } },
+      }),
+      envelope(10, {
+        type: "tool_execution_end",
+        toolCallId: "call-1",
+        toolName: "bash",
+        result: { content: [{ type: "text", text: "final output" }], details: {} },
+        isError: false,
+        outcome: "success",
+      }),
+    ]];
+    const reader = sink();
+    const stop = await registration("reply").continuous!.open(
+      context("reply"),
+      encodeAgentSessionRunPosition({ runId, streamId, seq: 5 }),
+      reader,
+    );
+    await vi.waitFor(() => expect(reader.append).toHaveBeenCalledTimes(3));
+    stop();
+    const entries = reader.append.mock.calls.map(([items]) => items[0].envelope.event.entry);
+    expect(entries[0]).toMatchObject({ kind: "tool", status: "running", input: JSON.stringify(args, null, 2), output: "" });
+    expect(entries[1]).toMatchObject({ kind: "tool", status: "running", output: "partial output" });
+    expect(entries[2]).toMatchObject({ kind: "tool", status: "completed", output: "final output" });
+    for (const entry of entries) {
+      expect(typeof entry.input).toBe("string");
+      expect(typeof entry.output).toBe("string");
+      expect(entry).not.toHaveProperty("args");
+      expect(entry).not.toHaveProperty("result");
+      expect(entry).not.toHaveProperty("partialResult");
+    }
+    expect(JSON.stringify(reader.append.mock.calls)).not.toContain("structured-secret");
   });
 
   it("refuses to open a reply without the position handed out by the history snapshot", async () => {

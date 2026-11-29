@@ -1,55 +1,95 @@
 import { z } from "zod";
-import type { AgentHostRunSnapshot, AgentHostSessionHistory } from "./agent-host";
-import type { RuntimeCursor, RuntimeEventEnvelope } from "./agent-runtime-events";
+import { runtimeArtifactSchema } from "./agent-runtime-artifacts";
 import {
+  runtimeRunDetailCategorySchema,
+  runtimeRunDetailSchema,
+  runtimeRunDetailScopeSchema,
+} from "./agent-runtime-details";
+import {
+  agentQuestionOptionsSchema,
+  runtimeCursorSchema,
   runtimeIdSchema,
   runtimeJsonValueSchema,
   runtimeKeySchema,
+  runtimeRunStatusSchema,
   runtimeSequenceSchema,
+  runtimeStopReasonSchema,
   runtimeTimestampSchema,
   sessionOriginSchema,
 } from "./agent-runtime-values";
 
-/*
- * RuntimeClient already validates canonical runtime messages, run snapshots and stream events with the runtime-owned
- * schemas. Those schema modules cannot be imported for value evaluation here without routing owner assembly back
- * through the platform catalogue, so the wire schemas below validate this read's envelope, position and privacy
- * invariants while type-only imports keep the canonical public types visible instead of copied.
- */
 /** The runtime-owned run position carried by this read. The workbench neither renumbers nor reassigns it. */
-export const agentSessionRunPositionSchema = z.object({
-  runId: runtimeIdSchema,
-  streamId: runtimeIdSchema,
-  seq: runtimeSequenceSchema,
+export const agentSessionRunPositionSchema = runtimeCursorSchema;
+export type AgentSessionRunPosition = z.infer<typeof agentSessionRunPositionSchema>;
+
+const timestampMsSchema = runtimeSequenceSchema;
+const visibleTextSchema = z.object({ type: z.literal("text"), text: z.string() }).strict();
+const visibleImageSchema = z.object({
+  type: z.literal("image"),
+  data: z.string(),
+  mimeType: runtimeKeySchema,
 }).strict();
-export type AgentSessionRunPosition = RuntimeCursor;
+const visibleThinkingSchema = z.object({ type: z.literal("thinking"), thinking: z.string() }).strict();
+/** Tool input is the same display text the former page showed; it is not admitted as structured arguments. */
+const visibleToolCallSchema = z.object({
+  type: z.literal("toolCall"),
+  id: runtimeKeySchema,
+  name: runtimeKeySchema,
+  input: z.string(),
+}).strict();
 
-function isSystemMessage(value: unknown): boolean {
-  return Boolean(value && typeof value === "object" && (value as { role?: unknown }).role === "system");
-}
+const messageSourceSchema = z.union([
+  z.object({
+    session: z.object({ providerId: runtimeKeySchema, sessionId: runtimeIdSchema }).strict(),
+    runId: runtimeIdSchema,
+  }).strict(),
+  z.object({ kind: z.enum(["external", "user"]) }).strict(),
+]);
 
-function rejectSystem(value: unknown, ctx: z.RefinementCtx, path: (string | number)[]) {
-  if (isSystemMessage(value)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path, message: "Private system messages are not part of the session read model" });
-  }
-}
+export const agentSessionMessageSchema = z.discriminatedUnion("role", [
+  z.object({
+    role: z.literal("user"),
+    content: z.union([z.string(), z.array(z.union([visibleTextSchema, visibleImageSchema]))]),
+    timestamp: timestampMsSchema,
+  }).strict(),
+  z.object({
+    role: z.literal("assistant"),
+    content: z.array(z.union([visibleTextSchema, visibleThinkingSchema, visibleToolCallSchema])),
+    phase: z.enum(["process", "answer"]).optional(),
+    stopReason: z.enum(["pending", "stop", "length", "toolUse", "error", "aborted"]),
+    errorMessage: z.string().optional(),
+    timestamp: timestampMsSchema,
+    durationMs: z.number().nonnegative().finite().optional(),
+  }).strict(),
+  z.object({
+    role: z.literal("notification"),
+    kind: z.enum(["agent-message", "agent-result", "agent-question", "agent-answer"]),
+    source: messageSourceSchema,
+    replyTo: runtimeIdSchema.optional(),
+    selectedOption: z.number().int().nonnegative().optional(),
+    answerId: runtimeIdSchema.optional(),
+    defaultAssumption: z.string().optional(),
+    options: agentQuestionOptionsSchema.optional(),
+    outcome: z.enum(["completed", "failed", "cancelled"]).optional(),
+    content: z.string(),
+    timestamp: timestampMsSchema,
+  }).strict(),
+]);
+export type AgentSessionMessage = z.infer<typeof agentSessionMessageSchema>;
 
-/** Message bodies are validated by the runtime at its service boundary; this owner shape carries only their public record envelope. */
 export const agentSessionMessageRecordSchema = z.object({
   id: runtimeIdSchema,
   runId: runtimeIdSchema.nullable(),
   messageSeq: runtimeSequenceSchema,
   contextSeq: runtimeSequenceSchema.nullable(),
-  message: runtimeJsonValueSchema,
-}).strict().superRefine((record, ctx) => rejectSystem(record.message, ctx, ["message"]));
-
-const agentQuestionOptionSchema = z.object({
-  label: runtimeKeySchema,
-  description: z.string().optional(),
-  isDefault: z.boolean().optional(),
+  message: agentSessionMessageSchema,
 }).strict();
-export const agentSessionQuestionOptionsSchema = z.array(agentQuestionOptionSchema).min(1)
-  .refine(options => options.filter(option => option.isDefault).length === 1, "Exactly one option must be the default");
+export type AgentSessionMessageRecord = z.infer<typeof agentSessionMessageRecordSchema>;
+
+export const agentSessionPendingMessageSchema = z.object({
+  id: runtimeIdSchema,
+  message: agentSessionMessageSchema,
+}).strict();
 
 export const agentSessionPendingQuestionSchema = z.object({
   requestId: runtimeIdSchema,
@@ -59,34 +99,109 @@ export const agentSessionPendingQuestionSchema = z.object({
   }).strict(),
   message: z.string(),
   defaultAssumption: z.string(),
-  options: agentSessionQuestionOptionsSchema.optional(),
+  options: agentQuestionOptionsSchema.optional(),
 }).strict();
+export type AgentSessionPendingQuestion = z.infer<typeof agentSessionPendingQuestionSchema>;
 
-const presentationValues = {
-  outcome: runtimeJsonValueSchema.optional(),
-  details: z.array(runtimeJsonValueSchema).optional(),
-  usageUpdate: runtimeJsonValueSchema.nullable().optional(),
+export const agentSessionUsageCountSchema = z.object({
+  input: runtimeSequenceSchema,
+  output: runtimeSequenceSchema,
+  cacheRead: runtimeSequenceSchema,
+  cacheWrite: runtimeSequenceSchema,
+  reasoning: runtimeSequenceSchema.optional(),
+  totalTokens: runtimeSequenceSchema,
+}).strict();
+export type AgentSessionUsageCount = z.infer<typeof agentSessionUsageCountSchema>;
+export const agentSessionUsageSchema = z.object({
+  counts: agentSessionUsageCountSchema,
+  /** One display-ready number for the most recent call; its per-kind breakdown stays inside the owner. */
+  lastCallTokens: runtimeSequenceSchema.optional(),
+}).strict();
+export type AgentSessionUsage = z.infer<typeof agentSessionUsageSchema>;
+
+const knownDetailCategory = (category: string) => runtimeRunDetailCategorySchema.safeParse(category).success;
+const otherProcessDetailSchema = z.object({
+  key: runtimeKeySchema,
+  text: z.string().min(1),
+  ref: z.string().min(1).nullable(),
+  scope: runtimeRunDetailScopeSchema,
+  category: z.string().min(1).refine(category => !knownDetailCategory(category), "Known process categories use their declared fields"),
+}).strict();
+/** Known categories keep the runtime's validated display shape; future categories keep only their common display facts. */
+export const agentSessionProcessDetailSchema = z.union([runtimeRunDetailSchema, otherProcessDetailSchema]);
+export type AgentSessionProcessDetail = z.infer<typeof agentSessionProcessDetailSchema>;
+
+const processBase = {
+  key: runtimeKeySchema,
+  runId: runtimeIdSchema,
+  /** Display order assigned by the session owner from the runtime order; it is not a run-event sequence. */
+  order: runtimeSequenceSchema,
 };
+export const agentSessionProcessEntrySchema = z.discriminatedUnion("kind", [
+  z.object({
+    ...processBase,
+    kind: z.literal("note"),
+    messageId: runtimeIdSchema,
+    text: z.string(),
+    final: z.boolean(),
+  }).strict(),
+  z.object({
+    ...processBase,
+    kind: z.literal("thinking"),
+    messageId: runtimeIdSchema,
+    text: z.string(),
+    status: z.enum(["streaming", "done"]),
+  }).strict(),
+  z.object({
+    ...processBase,
+    kind: z.literal("tool"),
+    toolCallId: runtimeKeySchema,
+    toolName: runtimeKeySchema,
+    activity: z.enum(["read", "write", "edit", "run", "skill", "other", "schema", "values", "query", "knowledge", "dataset", "compute"]),
+    text: z.string(),
+    skill: runtimeKeySchema.nullable(),
+    status: z.enum(["running", "completed", "failed", "unknown"]),
+    input: z.string(),
+    output: z.string(),
+  }).strict(),
+  z.object({
+    ...processBase,
+    kind: z.literal("detail"),
+    detail: agentSessionProcessDetailSchema,
+  }).strict(),
+  z.object({
+    ...processBase,
+    kind: z.literal("input"),
+    messageId: runtimeIdSchema,
+    text: z.string(),
+    replyTo: runtimeIdSchema.optional(),
+    question: z.string().optional(),
+  }).strict(),
+]);
+export type AgentSessionProcessEntry = z.infer<typeof agentSessionProcessEntrySchema>;
 
-export const agentSessionRunValueSchema = z.object({
+export const agentSessionRunStateSchema = z.object({
   id: runtimeIdSchema,
-  sessionId: runtimeIdSchema,
-  status: z.enum(["running", "stopped"]),
-  stopReason: z.enum(["stop", "length", "toolUse", "error", "aborted"]).nullable(),
+  status: runtimeRunStatusSchema,
+  stopReason: runtimeStopReasonSchema.nullable(),
   errorMessage: z.string().nullable(),
   answerMessageId: runtimeIdSchema.nullable(),
   workspaceCommit: z.string().nullable(),
   createdAt: runtimeTimestampSchema,
   finishedAt: runtimeTimestampSchema.nullable(),
-  resolvedSkills: z.array(runtimeJsonValueSchema),
-  executionUserId: runtimeKeySchema.nullable().optional(),
-  ...presentationValues,
+  outcome: runtimeJsonValueSchema.optional(),
 }).strict();
+
+export const agentSessionRunValueSchema = agentSessionRunStateSchema.extend({
+  usage: agentSessionUsageSchema.optional(),
+  process: z.array(agentSessionProcessEntrySchema),
+}).strict();
+export type AgentSessionRunValue = z.infer<typeof agentSessionRunValueSchema>;
 
 export const agentSessionRunStatusSchema = z.object({
   id: runtimeIdSchema,
-  status: z.enum(["running", "stopped"]),
-  stopReason: z.enum(["stop", "length", "toolUse", "error", "aborted"]).nullable(),
+  status: runtimeRunStatusSchema,
+  stopReason: runtimeStopReasonSchema.nullable(),
   delegatedRunning: z.boolean().optional(),
 }).strict();
 
@@ -103,22 +218,19 @@ export const agentSessionSessionValueSchema = z.object({
 }).strict();
 
 /** The authoritative cut of one run. Snapshots replace the volatile partial state at exactly `position`. */
-const runSnapshotWireSchema = z.object({
+export const agentSessionRunSnapshotValueSchema = z.object({
   run: agentSessionRunValueSchema,
   cursor: agentSessionRunPositionSchema,
   messages: z.array(agentSessionMessageRecordSchema),
   pendingQuestions: z.array(agentSessionPendingQuestionSchema),
-  pendingMessages: z.array(z.object({ id: runtimeIdSchema, message: runtimeJsonValueSchema }).strict()),
-  toolExecutions: z.array(runtimeJsonValueSchema),
-  artifacts: z.array(runtimeJsonValueSchema),
-  ...presentationValues,
+  pendingMessages: z.array(agentSessionPendingMessageSchema),
+  artifacts: z.array(runtimeArtifactSchema),
 }).strict().superRefine((snapshot, ctx) => {
   if (snapshot.run.id !== snapshot.cursor.runId) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["cursor", "runId"], message: "A run snapshot position names the same run as the snapshot" });
   }
-  snapshot.pendingMessages.forEach((record, index) => rejectSystem(record.message, ctx, ["pendingMessages", index, "message"]));
 });
-export const agentSessionRunSnapshotValueSchema = runSnapshotWireSchema as unknown as z.ZodType<AgentHostRunSnapshot>;
+export type AgentSessionRunSnapshotValue = z.infer<typeof agentSessionRunSnapshotValueSchema>;
 
 export const agentSessionHistoryPageSchema = z.object({
   olderCursor: z.string().nullable(),
@@ -128,7 +240,7 @@ export const agentSessionHistoryPageSchema = z.object({
 }).strict();
 
 /** One authorized history page; the tail page also carries the latest run snapshot and its resumable position. */
-const historyWireSchema = z.object({
+export const agentSessionHistoryValueSchema = z.object({
   session: agentSessionSessionValueSchema,
   messages: z.array(agentSessionMessageRecordSchema),
   pendingQuestions: z.array(agentSessionPendingQuestionSchema),
@@ -141,27 +253,80 @@ const historyWireSchema = z.object({
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["session", "latestRun", "id"], message: "The tail history snapshot is for the session's latest run" });
   }
 });
-export const agentSessionHistoryValueSchema = historyWireSchema as unknown as z.ZodType<AgentHostSessionHistory>;
+export type AgentSessionHistoryValue = z.infer<typeof agentSessionHistoryValueSchema>;
 
-/** Public run envelopes keep the runtime's own cursor; filtered private events can leave sequence gaps. */
-const runEventEnvelopeWireSchema = z.object({
+/** Generation fragments use display text only; tool input fragments are text, never structured arguments. */
+export const agentSessionGenerationEventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("start") }).strict(),
+  z.object({ type: z.literal("text_start"), contentIndex: runtimeSequenceSchema }).strict(),
+  z.object({ type: z.literal("text_delta"), contentIndex: runtimeSequenceSchema, delta: z.string() }).strict(),
+  z.object({ type: z.literal("text_end"), contentIndex: runtimeSequenceSchema }).strict(),
+  z.object({ type: z.literal("thinking_start"), contentIndex: runtimeSequenceSchema }).strict(),
+  z.object({ type: z.literal("thinking_delta"), contentIndex: runtimeSequenceSchema, delta: z.string() }).strict(),
+  z.object({ type: z.literal("thinking_end"), contentIndex: runtimeSequenceSchema }).strict(),
+  z.object({ type: z.literal("toolcall_start"), contentIndex: runtimeSequenceSchema }).strict(),
+  z.object({ type: z.literal("toolcall_delta"), contentIndex: runtimeSequenceSchema, delta: z.string() }).strict(),
+  z.object({ type: z.literal("toolcall_end"), contentIndex: runtimeSequenceSchema }).strict(),
+  z.object({ type: z.literal("done"), reason: z.enum(["stop", "length", "toolUse"]) }).strict(),
+  z.object({ type: z.literal("error"), reason: z.enum(["error", "aborted"]) }).strict(),
+]);
+export type AgentSessionGenerationEvent = z.infer<typeof agentSessionGenerationEventSchema>;
+
+export const agentSessionPublicEventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("run_started") }).strict(),
+  z.object({
+    type: z.literal("input_received"),
+    messageId: runtimeIdSchema,
+    messageSeq: runtimeSequenceSchema,
+    message: agentSessionMessageSchema,
+  }).strict(),
+  z.object({
+    type: z.literal("message_start"),
+    messageId: runtimeIdSchema,
+    message: agentSessionMessageSchema,
+  }).strict(),
+  z.object({
+    type: z.literal("message_update"),
+    messageId: runtimeIdSchema,
+    generation: agentSessionGenerationEventSchema,
+  }).strict(),
+  z.object({
+    type: z.literal("message_end"),
+    messageId: runtimeIdSchema,
+    messageSeq: runtimeSequenceSchema,
+    contextSeq: runtimeSequenceSchema.nullable(),
+    message: agentSessionMessageSchema,
+  }).strict(),
+  z.object({
+    type: z.literal("pending_questions_changed"),
+    pendingQuestions: z.array(agentSessionPendingQuestionSchema),
+  }).strict(),
+  z.object({
+    type: z.literal("process_changed"),
+    entry: agentSessionProcessEntrySchema,
+  }).strict(),
+  z.object({ type: z.literal("artifact_registered"), artifact: runtimeArtifactSchema }).strict(),
+  z.object({ type: z.literal("usage_updated"), usage: agentSessionUsageSchema }).strict(),
+  z.object({
+    type: z.literal("agent_end"),
+    status: z.literal("stopped"),
+    stopReason: runtimeStopReasonSchema,
+    errorMessage: z.string().nullable(),
+    answerMessageId: runtimeIdSchema.nullable(),
+    workspaceCommit: z.string().nullable(),
+    outcome: runtimeJsonValueSchema.optional(),
+  }).strict(),
+]);
+export type AgentSessionPublicEvent = z.infer<typeof agentSessionPublicEventSchema>;
+
+/** Public run envelopes keep the runtime's own cursor; filtered private or internal events can leave sequence gaps. */
+export const agentSessionRunEventEnvelopeSchema = z.object({
   sessionId: runtimeIdSchema,
   cursor: agentSessionRunPositionSchema,
   timestamp: runtimeTimestampSchema,
-  event: runtimeJsonValueSchema,
-}).strict().superRefine((envelope, ctx) => {
-  const event = envelope.event;
-  if (!event || typeof event !== "object" || Array.isArray(event)) return;
-  const type = (event as { type?: unknown }).type;
-  if (type === "message_start" || type === "message_end" || type === "turn_end") {
-    rejectSystem((event as { message?: unknown }).message, ctx, ["event", "message"]);
-  }
-  if (type === "agent_end") {
-    const messages = (event as { messages?: unknown }).messages;
-    if (Array.isArray(messages)) messages.forEach((message, index) => rejectSystem(message, ctx, ["event", "messages", index]));
-  }
-});
-export const agentSessionRunEventEnvelopeSchema = runEventEnvelopeWireSchema as unknown as z.ZodType<RuntimeEventEnvelope>;
+  event: agentSessionPublicEventSchema,
+}).strict();
+export type AgentSessionRunEventEnvelope = z.infer<typeof agentSessionRunEventEnvelopeSchema>;
 
 export const agentSessionReplyItemSchema = z.discriminatedUnion("type", [
   z.object({
@@ -173,6 +338,7 @@ export const agentSessionReplyItemSchema = z.discriminatedUnion("type", [
     envelope: agentSessionRunEventEnvelopeSchema,
   }).strict(),
 ]);
+export type AgentSessionReplyItem = z.infer<typeof agentSessionReplyItemSchema>;
 
 /** Continuous positions are strings on the panel transport; the cursor itself remains the runtime's unmodified identity. */
 export function encodeAgentSessionRunPosition(cursor: AgentSessionRunPosition): string {
@@ -186,15 +352,11 @@ export function decodeAgentSessionRunPosition(position: string): AgentSessionRun
 export const agentSessionHistoryShape = {
   id: "platform:AgentSession/History",
   schema: agentSessionHistoryValueSchema,
-  meaning: "One authorized page of public session messages with its history cursors; the tail page also carries the latest run snapshot and the runtime cursor from which reply delivery resumes.",
+  meaning: "One authorized page of public session messages and display facts with its history cursors; the tail page also carries the latest run snapshot and the runtime cursor from which reply delivery resumes.",
 } as const;
 
 export const agentSessionReplyItemShape = {
   id: "platform:AgentSession/ReplyItem",
   schema: agentSessionReplyItemSchema,
-  meaning: "One public run event envelope, or an authoritative replacement snapshot after the runtime reports snapshot_required; positions are the runtime's own runId, streamId and seq.",
+  meaning: "One public generation, display or lifecycle event envelope, or an authoritative replacement snapshot after the runtime reports snapshot_required; positions are the runtime's own runId, streamId and seq.",
 } as const;
-
-export type AgentSessionHistoryValue = AgentHostSessionHistory;
-export type AgentSessionReplyItem = z.infer<typeof agentSessionReplyItemSchema>;
-export type AgentSessionRunSnapshotValue = AgentHostRunSnapshot;
