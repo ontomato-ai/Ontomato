@@ -461,7 +461,7 @@ public class SqlServerAdapter extends SandboxDataAdapter {
 
 			if (steps.size() == 1) {
 				subSelectSql = appendGroupByHaving(firstStep, subSelectSql, null);
-				subSelectSql = appendOrderBy(firstStep, subSelectSql, null);
+				subSelectSql = appendOrderBy(firstStep, subSelectSql);
 				subSelectSql = appendOffsetFetch(firstStep, subSelectSql, rowLimit);
 				return subSelectSql;
 			} else {
@@ -499,7 +499,7 @@ public class SqlServerAdapter extends SandboxDataAdapter {
 						+ ") as [" + tmpClassAs + "]";
 
 				sql = appendGroupByHaving(secondStep, sql, tmpClassAs);
-				sql = appendOrderBy(secondStep, sql, tmpClassAs);
+				sql = appendOrderBy(secondStep, sql);
 				sql = appendOffsetFetch(secondStep, sql, rowLimit);
 				return sql;
 			}
@@ -549,7 +549,7 @@ public class SqlServerAdapter extends SandboxDataAdapter {
 		return sql;
 	}
 
-	private String appendOrderBy(JSONObject step, String sql, String tmpClassAs) {
+	private String appendOrderBy(JSONObject step, String sql) {
 		if (step.getJSONObject("output").getJSONObject("sort") == null) {
 			return sql;
 		}
@@ -558,7 +558,9 @@ public class SqlServerAdapter extends SandboxDataAdapter {
 			sql += "\norder by\n    ";
 			for (int i = 0; i < orderBy.getJSONArray("fields").size(); i++) {
 				JSONObject order = orderBy.getJSONArray("fields").getJSONObject(i);
-				sql += "[" + order.getString("field") + "] "
+				String variable = order.getString("variable");
+				sql += (variable == null ? "" : quoteIdentifier(variable) + ".")
+						+ quoteIdentifier(order.getString("field")) + " "
 						+ ("desc".equals(order.getString("order")) ? "desc" : "")
 						+ (i == orderBy.getJSONArray("fields").size() - 1 ? "" : ",");
 			}

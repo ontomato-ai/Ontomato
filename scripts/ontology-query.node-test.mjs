@@ -101,6 +101,12 @@ test("run-metric opens one retrieval run, delivers one table and writes the retu
 test("read-only query commands run from the self-contained output", async () => {
   await withQueryPackage((request, res) => {
     if (request.url === "/ontology/query/execute-dsl") reply(res, 200, { rows: [{ total: 2 }] });
+    else if (request.url === "/ontology/query/schema") reply(res, 200, {
+      classes: [{ className: "item", classDesc: "", attrs: [
+        { name: "name", type: "varchar", primaryKey: false, attrDesc: null, indicators: [], options: {} },
+      ] }],
+      relationships: [],
+    });
     else reply(res, 404, { error: "Unexpected request " + request.url });
   }, async ({ requests, base, workspace, script }) => {
     const query = path.join(workspace, "query.json");
@@ -111,6 +117,15 @@ test("read-only query commands run from the self-contained output", async () => 
     });
     assert.deepEqual(JSON.parse(stdout), { rows: [{ total: 2 }] });
     assert.deepEqual(requests[0].body, { dsl: { answer: { steps: [] } } });
+    const schema = await run(process.execPath, [script, "schema", "item"], {
+      cwd: workspace,
+      env: { PATH: process.env.PATH, ONTOMATO_ONTOLOGY_URL: base, ONTOMATO_TK: "fixture" },
+    });
+    assert.equal(schema.stdout.trim(), JSON.stringify({
+      classes: [{ className: "item", attrs: [{ name: "name", type: "varchar", primaryKey: false }] }],
+      relationships: [],
+    }));
+    assert.deepEqual(requests[1].body, { classNames: ["item"] });
     await assert.rejects(run(process.execPath, [script, "agent", "list"], {
       cwd: workspace,
       env: { PATH: process.env.PATH, ONTOMATO_ONTOLOGY_URL: base },
