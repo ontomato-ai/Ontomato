@@ -354,20 +354,24 @@ async function reset() {
 }
 
 // Retain the last accepted context only until its message reaches the registered history.
-let acceptedContext: { messageId: string; target: string } | null = null;
-watch(currentSessionId, () => { acceptedContext = null; }, { flush: "sync" });
+const acceptedContext = shallowRef<{ messageId: string; target: string } | null>(null);
+watch(currentSessionId, () => { acceptedContext.value = null; }, { flush: "sync" });
 
-function messageContext() {
+const lastCarriedTarget = computed(() => {
+  const records = model.value?.messages ?? [];
+  const observed = acceptedContext.value;
+  if (observed && !records.some(record => record.id === observed.messageId)) return observed.target;
+  return carriedTargetIn(
+    records.flatMap(({ message }) => message.role === "user" && typeof message.content === "string" ? [message.content] : []),
+    contextPrompts(),
+  );
+});
+
+const messageContext = computed(() => {
   const display = chatHost?.display?.();
   if (!display) return null;
-  const records = model.value?.messages ?? [];
-  const acceptedId = acceptedContext?.messageId;
-  if (acceptedId && records.some(record => record.id === acceptedId)) acceptedContext = null;
   const prompts = contextPrompts();
-  const previous = acceptedContext?.target ?? carriedTargetIn(
-    records.flatMap(({ message }) => message.role === "user" && typeof message.content === "string" ? [message.content] : []),
-    prompts,
-  );
+  const previous = lastCarriedTarget.value;
   const page = display.feature.value?.withConversation ? display.pageContext.value : null;
   if (page) {
     const target = samePageAddress(page.url);
@@ -381,16 +385,16 @@ function messageContext() {
   }
   if (previous !== null && previous !== CLOSED_TARGET) return { target: CLOSED_TARGET, line: prompts.closed };
   return null;
-}
+});
 
 async function send(text: string) {
   entry.value = null;
   if (!text.trim()) return currentSessionId.value;
   const restore = takeDraft(text);
-  const context = messageContext();
+  const context = messageContext.value;
   const delivery = await chat?.deliver(context?.line ? `${text}\n\n${context.line}` : text);
   if (!delivery) restore();
-  else if (context?.line) acceptedContext = { messageId: delivery.messageId, target: context.target };
+  else if (context?.line) acceptedContext.value = { messageId: delivery.messageId, target: context.target };
   return currentSessionId.value;
 }
 
@@ -424,11 +428,20 @@ if (hasReads && panel && member && !member.scoped) {
       if (result.kind === "threw" || !successfulInvocation(result.value)) restore();
     };
   });
+  const removeAnswerObserver = observePanelInvocation(instance, instance.operationIdOf(member.key, "answer"), () => {
+    const scope = draftScopeRevision;
+    const sessionId = currentSessionId.value;
+    return result => {
+      if (scope === draftScopeRevision && sessionId && sessionId === currentSessionId.value && result.kind === "returned"
+        && successfulInvocation(result.value)?.sessionId === sessionId) void chat?.refresh();
+    };
+  });
   onBeforeUnmount(() => {
     draftScopeRevision++;
     draftRevision++;
     removeCreateObserver();
     removeSendObserver();
+    removeAnswerObserver();
   });
 }
 

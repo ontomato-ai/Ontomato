@@ -757,6 +757,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     cancel,
     cancelRun,
     loadOlder,
+    refresh,
     retry: () => refresh(true),
     observeTaskProcess,
   };

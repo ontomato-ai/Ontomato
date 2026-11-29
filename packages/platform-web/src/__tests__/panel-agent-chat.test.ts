@@ -21,6 +21,7 @@ import { createPanelChatHost, previewPanelChatHost } from "../panel-host";
 import { observePlatformPanelLiveRead } from "../panel-live-reads";
 import * as workbenchHost from "@ontomato/workbench-ui";
 import type { AgentArtifactTarget } from "@ontomato/contracts/agent-host";
+import type { SessionStreamShell } from "../../../agent-shell-ui/src/session-run-notices";
 import type { PanelConversationEntry } from "@ontomato/contracts/panel-conversation-entry";
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
@@ -956,6 +957,28 @@ describe("registered conversation consumers", () => {
   const replies = (chat: Awaited<ReturnType<typeof mountRegisteredChat>>) =>
     chat.observed.filter(item => item.request.dataName === "reply");
 
+  it("refreshes the selected member after a registered external answer without starting a run", async () => {
+    const question = { requestId: questionId, source: { session: { providerId: "workbench", sessionId: registeredSession }, runId: oldRun },
+      message: "Approve this page action?", defaultAssumption: "Decline",
+      options: [{ label: "Decline", isDefault: true }, { label: "Approve" }],
+    };
+    let answered = false;
+    const chat = await mountRegisteredChat({ sessionId: registeredSession,
+      history: sid => tail(sid, { pendingQuestions: answered ? [] : [question] }),
+      invoke: name => {
+        expect(name).toBe("answer");
+        answered = true;
+        return sent("receipt");
+      },
+    });
+    await vi.waitFor(() => expect(chat.member().querySelector(".questions-toggle")).toBeTruthy());
+    await chat.directMount.instance.invoke("chat.answer", { replyTo: questionId, message: "Approve", selectedOption: 1 });
+    await vi.waitFor(() => expect(chat.member().querySelector(".questions-toggle")).toBeNull());
+    expect(chat.calls).toMatchObject([{ name: "answer", call: { target: { primaryKey: registeredSession } } }]);
+    expect(replies(chat)).toEqual([]);
+    expect(chat.complete).not.toHaveBeenCalled();
+  });
+
   it("leaves a running reply on its own session when the selected agent changes", async () => {
     const chat = await mountRegisteredChat({ sessionId: registeredSession, agents: [DEPT_AGENT, REGULAR_AGENT],
       history: sid => tail(sid, { latestRun: cut() }) });
@@ -1278,6 +1301,38 @@ describe("registered conversation consumers", () => {
     await vi.waitFor(() => expect(chat.calls[3]).toMatchObject({ name: "send", call: {
       input: { message: "What is open here?\n\nCurrent page: Report (/report)" }, target: { primaryKey: registeredPeer },
     } }));
+  });
+
+  it("carries the page on the first created message, a file presented by the run, then the page again", async () => {
+    const work = { featureId: "report", instance: "report", address: "/report" };
+    const display = useConversationDisplay({
+      features: () => [{ id: "report", label: "Report", icon: "dashboard", availability: "page", withConversation: true }],
+      initial: { page: work, view: "side" }, resolve: address => address === work.address ? work : null,
+      context: shown => ({ url: shown.address, label: "Report", selection: [{ kind: "chart", id: "chart", label: "Sales" }] }),
+      leave: { leaves: () => false, confirm: async () => true },
+    });
+    let shell: SessionStreamShell | undefined;
+    const chat = await mountRegisteredChat({ display: () => display,
+      provided: { [pageSessionStream as symbol]: { binding: { viewId: "live-view" },
+        attach(value: SessionStreamShell) { shell = value; return () => { shell = undefined; }; } } },
+      invoke: name => name === "createSession" ? { kind: "success", data: { sessionId: registeredSession } } : sent("receipt"),
+    });
+    await vi.waitFor(() => expect(chat.member().textContent).toContain(DEPT_AGENT.name));
+    await chat.send("First question");
+    await vi.waitFor(() => expect(chat.calls[1]?.call.input.message).toBe("First question\n\nCurrent page: Report (/report)；Selected: Sales"));
+    await chat.send("On the same board");
+    await vi.waitFor(() => expect(chat.calls[2]?.call.input.message).toBe("On the same board\n\nSelected: Sales"));
+    const artifact = await makeArtifactPort().resolveArtifact(registeredSession, oldRun, "outputs/result.dataset.json");
+    expect(await shell!.present({ type: "presentation", sessionId: registeredSession, runId: oldRun, toolCallId: "present-artifact",
+      target: { kind: "artifact", artifact } })).toMatchObject({ status: "opened", current: { target: { kind: "artifact", path: artifact.path } } });
+    await chat.send("What did you present?");
+    await vi.waitFor(() => expect(chat.calls[3]?.call.input.message)
+      .toBe("What did you present?\n\nCurrent file: result.dataset.json (outputs/result.dataset.json)"));
+    await display.navigate(work.address, { view: "side", history: "replace" });
+    await chat.send("Back to the board");
+    await vi.waitFor(() => expect(chat.calls[4]?.call.input.message)
+      .toBe("Back to the board\n\nCurrent page: Report (/report)；Selected: Sales"));
+    expect(chat.calls.slice(1).map(({ call }) => call.target.primaryKey)).toEqual(Array(4).fill(registeredSession));
   });
 
   it.each(["file", "closed"] as const)("does not repeat the %s footer from reopened history", async previous => {
