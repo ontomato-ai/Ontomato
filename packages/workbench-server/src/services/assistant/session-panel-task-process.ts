@@ -31,7 +31,8 @@ function resumePosition(position: string | number | undefined): AgentSessionRunP
 export async function admitAgentSessionTaskProcess(context: RegisteredDataReadContext) {
   const { sessionId, taskId } = selectedTask(context);
   const { assistantService } = await import("./service");
-  await assistantService.taskProcess(sessionId, taskId, context.owner);
+  const client = await assistantService.taskProcess(sessionId, taskId, context.owner);
+  await client.admit();
 }
 
 async function deliverTaskProcess(
@@ -46,9 +47,15 @@ async function deliverTaskProcess(
   let boundSession: string | undefined;
   for (;;) {
     if (signal.aborted) return;
-    const { client, process } = await assistantService.taskProcess(sessionId, taskId, owner);
+    const client = await assistantService.taskProcess(sessionId, taskId, owner);
     if (signal.aborted) return;
-    const { runtimeSessionId, runtimeRunId } = process;
+    // The same authorized cut identifies the child and supplies the private context needed to filter replayed inputs.
+    const raw = await client.run(signal);
+    if (signal.aborted) return;
+    const { sessionId: runtimeSessionId, id: runtimeRunId } = raw.run;
+    if (raw.cursor.runId !== runtimeRunId) {
+      throw new HttpError(502, "The task process snapshot does not belong to the authorized run", "PANEL_READ_OWNER_RESPONSE_INVALID");
+    }
     if (boundRun !== undefined && boundRun !== runtimeRunId) invalidPosition();
     if (boundSession !== undefined && boundSession !== runtimeSessionId) {
       throw new HttpError(404, "Task process not found", "NOT_FOUND");
@@ -56,12 +63,6 @@ async function deliverTaskProcess(
     boundRun = runtimeRunId;
     boundSession = runtimeSessionId;
 
-    // The authoritative cut is also needed on resume to keep pre-reply inputs private during replay.
-    const raw = await client.run(runtimeSessionId, runtimeRunId);
-    if (signal.aborted) return;
-    if (raw.run.id !== runtimeRunId || raw.run.sessionId !== runtimeSessionId || raw.cursor.runId !== runtimeRunId) {
-      throw new HttpError(502, "The task process snapshot does not belong to the authorized run", "PANEL_READ_OWNER_RESPONSE_INVALID");
-    }
     const { snapshot, eventOf } = projectAgentSessionTaskProcess(raw);
     if (cursor && cursor.streamId === snapshot.cursor.streamId && cursor.seq > snapshot.cursor.seq) invalidPosition();
     if (!cursor || cursor.streamId !== snapshot.cursor.streamId || snapshot.run.status === "stopped") {
@@ -75,7 +76,7 @@ async function deliverTaskProcess(
     let ended = false;
     const stream = new AbortController();
     const upstreamSignal = AbortSignal.any([signal, stream.signal]);
-    const upstream = await client.events(runtimeSessionId, runtimeRunId, current, upstreamSignal);
+    const upstream = await client.events(current, upstreamSignal);
     await readRuntimeFrames(upstream, async frame => {
       if (upstreamSignal.aborted) return;
       if (frame.type === "snapshot_required") {
