@@ -3937,16 +3937,19 @@ it("presents removals for the four governance lists from the same owner batch", 
     { typeId: ORG_UNIT, method: "members", rowType: ORG_MEMBERSHIP, id: REMOVE_ORG_MEMBERSHIP, button: "removeMember" },
     { typeId: ORG_UNIT, method: "positions", rowType: ORG_POSITION, id: DELETE_ORG_POSITION, button: "deletePosition" },
   ];
-  const rows = [
-    { primaryKey: "blocked", label: "Blocked", fields: {} },
-    { primaryKey: "allowed", label: "Allowed", fields: {} },
-  ];
   const results: JavaPanelReadResult[] = [];
   const calls = [];
   const expected = [];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const { typeId, method, rowType, id, button } of cases) {
     const query = method === "query";
+    const membershipKeys = typeId === ORG_UNIT && method === "members"
+      ? { blocked: "selected-unit:u-blocked", allowed: "selected-unit:u-allowed" }
+      : { blocked: "blocked", allowed: "allowed" };
+    const rows = [
+      { primaryKey: membershipKeys.blocked, label: "Blocked", fields: {} },
+      { primaryKey: membershipKeys.allowed, label: "Allowed", fields: {} },
+    ];
     const value = query ? { rows, total: 23 } : rows;
     const params = query ? { search: "filtered", page: { number: 2, size: 5 } } : {};
     const primaryKey = query ? {} : { primaryKey: "selected-unit" };
@@ -3961,12 +3964,15 @@ it("presents removals for the four governance lists from the same owner batch", 
         declaration: { result: query ? "panelRecordQuery" : "panelRecordList", ...(!query && { rowType }) },
         selection: { typeId, method, ...primaryKey }, params, inputs: {},
       });
-      const ownerConcluded = (typeId === ROLE || typeId === PERMISSION_POLICY) && method === "query";
+      const ownerConcluded = ((typeId === ROLE || typeId === PERMISSION_POLICY) && method === "query")
+        || (typeId === ORG_UNIT && method === "members");
       results.push({
-        status: "ready", payload: ownerConcluded || !bound ? value : { value, rowRefusals: { blocked: "Owner reason", allowed: null } },
-        ...(ownerConcluded && bound && { rowOperations: { [typeId]: {
-          blocked: { [id]: { available: false, unavailable: { reason: "Owner reason" } } },
-          allowed: { [id]: { available: true } },
+        status: "ready", payload: ownerConcluded || !bound ? value : { value, rowRefusals: {
+          [membershipKeys.blocked]: "Owner reason", [membershipKeys.allowed]: null,
+        } },
+        ...(ownerConcluded && bound && { rowOperations: { [rowType]: {
+          [membershipKeys.blocked]: { [id]: { available: false, unavailable: { reason: "Owner reason" } } },
+          [membershipKeys.allowed]: { [id]: { available: true } },
         } } }),
       });
       calls.push({
@@ -3975,8 +3981,8 @@ it("presents removals for the four governance lists from the same owner batch", 
         ...(ownerConcluded && bound && { rowOperations: [id] }),
       });
       expected.push({ status: "ready", value, ...(bound && { rowOperations: {
-        [`${rowType}:blocked`]: { [button]: { available: false, unavailable: { reason: "Owner reason" } } },
-        [`${rowType}:allowed`]: { [button]: { available: true } },
+        [`${rowType}:${membershipKeys.blocked}`]: { [button]: { available: false, unavailable: { reason: "Owner reason" } } },
+        [`${rowType}:${membershipKeys.allowed}`]: { [button]: { available: true } },
       } }) });
     }
   }
