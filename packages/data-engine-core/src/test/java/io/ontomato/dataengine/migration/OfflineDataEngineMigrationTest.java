@@ -211,6 +211,7 @@ class OfflineDataEngineMigrationTest {
       when(dao.query("domain")).thenReturn(Map.of("classDef", List.of(
           JSONObject.of("className", "/Employee", "attrs",
               JSONArray.of(JSONObject.of("name", "salary", "type", "number"))))));
+      when(dao.query("missing")).thenReturn(null);
       return dao;
     }
 

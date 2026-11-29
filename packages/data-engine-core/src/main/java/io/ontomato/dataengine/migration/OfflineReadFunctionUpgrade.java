@@ -66,6 +66,9 @@ final class OfflineReadFunctionUpgrade {
     if (rule == null) {
       return unconvertible(result, "The source domain has no stored ontology rule");
     }
+    if (!(rule.get("classDef") instanceof List<?> definitions)) {
+      return unconvertible(result, "The source ontology rule has no class definition list");
+    }
 
     if (returns != null && returns.getColumnLabels() == null && returns.getSourceAnalysis() == null
         && returns.getOutKeyRefs() != null) {
@@ -77,7 +80,7 @@ final class OfflineReadFunctionUpgrade {
     }
     function.setQueryPackage(QueryPackage.fromDsl(dsl.toJSONString()));
     function.setCode(null);
-    var classes = (List<Map<String, Object>>) rule.get("classDef");
+    var classes = (List<Map<String, Object>>) definitions;
     try {
       QueryPackage.prepareReadFunction(function, classes);
       functions.save(function, "en");
