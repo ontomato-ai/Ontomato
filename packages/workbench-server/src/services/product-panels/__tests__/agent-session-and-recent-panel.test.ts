@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT_SESSION, FAVORITE, RECENT_VISIT, RENAME_AGENT_SESSION } from "@ontomato/contracts/platform-object-types";
 import type { AgentHostRunStatus } from "@ontomato/contracts/agent-host";
+import type { CatalogApplication } from "@ontomato/contracts/platform-identity";
+import type { PanelRecord } from "@ontomato/contracts/panel-projection";
+import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import { assistantStore } from "../../assistant/store";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
@@ -11,7 +14,6 @@ const state = vi.hoisted(() => ({
   runs: new Map<string, AgentHostRunStatus>(),
   favoriteKeys: new Set<string>(),
   visits: [] as Array<{ appId: string; title: string; path: string; context?: string; visitedAt: string }>,
-  catalog: [] as Array<{ id: string; names: Record<string, string>; icon: string }>,
 }));
 
 vi.mock("../../../infrastructure/agent-runtime/client", () => ({
@@ -74,19 +76,15 @@ vi.mock("../../personal-workspace/store", () => ({
   },
 }));
 
-vi.mock("../application-catalogue", () => ({
-  applicationCatalogueClient: () => ({
-    navigation: vi.fn(async () => state.catalog),
-  }),
-}));
-
 import {
   agentSessionServerOperations,
   cleanSessionDisplayTitle,
   createAgentSessionReadAdapter,
   formatShortDateTime,
 } from "../agent-session-panel";
-import { createRecentVisitReadAdapter } from "../recent-visit-panel";
+import { recentVisitDataReadRegistrations } from "../../personal-workspace/recent-visits";
+import { PanelReadBatchCache } from "../member-path";
+import type { RegisteredDataReadContext } from "../registered-data-read";
 
 configureI18n({
   defaultLocale: "en",
@@ -124,10 +122,6 @@ beforeEach(() => {
     { appId: "dashboards", title: "Sales Board", path: "/dashboards?dashboardId=b1", visitedAt: "2026-11-25T01:00:00.000Z" },
     { appId: "browser", title: "Order Detail", path: "/browser/views/Order?key=ORD-42", visitedAt: "2026-11-25T02:30:00.000Z" },
     { appId: "hidden-app", title: "Hidden", path: "/hidden", visitedAt: "2026-11-25T00:00:00.000Z" },
-  ];
-  state.catalog = [
-    { id: "dashboards", names: { en: "Dashboards" }, icon: "layout-dashboard" },
-    { id: "browser", names: { en: "Object Browser" }, icon: "objects" },
   ];
 });
 
@@ -199,8 +193,26 @@ describe("platform:AgentSession and platform:RecentVisit panel reads and rename"
   });
 
   it("filters recent visits to currently visible applications and exposes context, formatted time, and openPath", async () => {
-    const adapter = createRecentVisitReadAdapter(owner, viewer);
-    const rows = await adapter.list({ limit: 8 });
+    const catalog: CatalogApplication[] = [
+      {
+        id: "dashboards", names: { en: "Dashboards" }, icon: "layout-dashboard",
+        kind: "native", descriptions: {}, rail: "apps", category: "business", sort: 0,
+        entry: { path: "/dashboards" }, scheduleAdapter: null, releaseId: null,
+      },
+      {
+        id: "browser", names: { en: "Object Browser" }, icon: "objects",
+        kind: "native", descriptions: {}, rail: "apps", category: "business", sort: 1,
+        entry: { path: "/browser" }, scheduleAdapter: null, releaseId: null,
+      },
+    ];
+    const context: RegisteredDataReadContext = {
+      owner, credentials: viewer,
+      selection: { kind: "platform", typeId: RECENT_VISIT, method: "list" },
+      params: { limit: 8 }, inputs: {}, rowOperations: [],
+      projection: {} as ProductProjection, cache: new PanelReadBatchCache(owner, viewer),
+    };
+    const plan = await recentVisitDataReadRegistrations[0].plan(context);
+    const rows = await plan.present([{ status: "ready", payload: catalog }], context) as PanelRecord[];
     const expectedBoardTime = formatShortDateTime("2026-11-25T01:00:00.000Z", "en");
     const expectedObjectTime = formatShortDateTime("2026-11-25T02:30:00.000Z", "en");
     expect(rows).toHaveLength(2);
