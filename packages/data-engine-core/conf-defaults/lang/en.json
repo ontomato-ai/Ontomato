@@ -792,6 +792,234 @@
     "value": "Last updated"
   },
   {
+    "key": "panels.action.derived.fields.derivationStatus",
+    "value": "Verification"
+  },
+  {
+    "key": "panels.action.derived.fields.declaredTarget",
+    "value": "Declared target"
+  },
+  {
+    "key": "panels.action.derived.fields.affects",
+    "value": "Changes these object types"
+  },
+  {
+    "key": "panels.action.derived.fields.group",
+    "value": "Category"
+  },
+  {
+    "key": "panels.action.derived.fields.kind",
+    "value": "Kind"
+  },
+  {
+    "key": "panels.action.derived.fields.target",
+    "value": "Target"
+  },
+  {
+    "key": "panels.action.derived.fields.locate",
+    "value": "Locate"
+  },
+  {
+    "key": "panels.action.derived.fields.fields",
+    "value": "Fields"
+  },
+  {
+    "key": "panels.action.derived.fields.guards",
+    "value": "Checks"
+  },
+  {
+    "key": "panels.action.derived.fields.paramType",
+    "value": "Type"
+  },
+  {
+    "key": "panels.action.derived.fields.required",
+    "value": "Required"
+  },
+  {
+    "key": "panels.action.derived.fields.objectTypes",
+    "value": "Object types"
+  },
+  {
+    "key": "panels.action.derived.fields.sample",
+    "value": "Sample"
+  },
+  {
+    "key": "panels.action.derived.fields.constraints",
+    "value": "Constraints"
+  },
+  {
+    "key": "panels.action.derived.fields.codeLocations",
+    "value": "Used in code"
+  },
+  {
+    "key": "panels.action.derived.fields.conditionKind",
+    "value": "Type"
+  },
+  {
+    "key": "panels.action.derived.fields.conditionJoin",
+    "value": "Combination"
+  },
+  {
+    "key": "panels.action.derived.fields.conditionExpression",
+    "value": "Condition"
+  },
+  {
+    "key": "panels.action.derived.fields.conditionDetail",
+    "value": "Details"
+  },
+  {
+    "key": "panels.action.derived.unverified",
+    "value": "Derived · unverified"
+  },
+  {
+    "key": "panels.action.derived.noTarget",
+    "value": "No target: the action runs on parameters alone"
+  },
+  {
+    "key": "panels.action.derived.noAffects",
+    "value": "None"
+  },
+  {
+    "key": "panels.action.derived.groups.create",
+    "value": "Creates"
+  },
+  {
+    "key": "panels.action.derived.groups.update",
+    "value": "Updates"
+  },
+  {
+    "key": "panels.action.derived.groups.delete",
+    "value": "Deletes"
+  },
+  {
+    "key": "panels.action.derived.groups.link",
+    "value": "Relations"
+  },
+  {
+    "key": "panels.action.derived.groups.vector",
+    "value": "Vector fields"
+  },
+  {
+    "key": "panels.action.derived.groups.other",
+    "value": "Other effects"
+  },
+  {
+    "key": "panels.action.derived.targetObject",
+    "value": "Object"
+  },
+  {
+    "key": "panels.action.derived.targetSource",
+    "value": "Source"
+  },
+  {
+    "key": "panels.action.derived.targetTarget",
+    "value": "Target"
+  },
+  {
+    "key": "panels.action.derived.targetText",
+    "value": "Text"
+  },
+  {
+    "key": "panels.action.derived.targetFile",
+    "value": "File"
+  },
+  {
+    "key": "panels.action.derived.and",
+    "value": "AND"
+  },
+  {
+    "key": "panels.action.derived.or",
+    "value": "OR"
+  },
+  {
+    "key": "panels.action.derived.conditionKind.rule",
+    "value": "Rule"
+  },
+  {
+    "key": "panels.action.derived.conditionKind.custom",
+    "value": "Custom check"
+  },
+  {
+    "key": "panels.action.derived.yes",
+    "value": "Yes"
+  },
+  {
+    "key": "panels.action.derived.no",
+    "value": "No"
+  },
+  {
+    "key": "panels.action.explanation.details.class",
+    "value": "Class"
+  },
+  {
+    "key": "panels.action.explanation.details.sourceClass",
+    "value": "Source class"
+  },
+  {
+    "key": "panels.action.explanation.details.targetClass",
+    "value": "Target class"
+  },
+  {
+    "key": "panels.action.explanation.details.relation",
+    "value": "Relation"
+  },
+  {
+    "key": "panels.action.explanation.details.fields",
+    "value": "Fields"
+  },
+  {
+    "key": "panels.action.explanation.details.checks",
+    "value": "Checks"
+  },
+  {
+    "key": "panels.action.explanation.details.objectFrom",
+    "value": "Object from"
+  },
+  {
+    "key": "panels.action.explanation.details.sourceFrom",
+    "value": "Source id from"
+  },
+  {
+    "key": "panels.action.explanation.details.targetFrom",
+    "value": "Target id from"
+  },
+  {
+    "key": "panels.action.explanation.details.textFrom",
+    "value": "Text from"
+  },
+  {
+    "key": "panels.action.explanation.details.fileFrom",
+    "value": "File from"
+  },
+  {
+    "key": "panels.action.explanation.details.objects",
+    "value": "Objects read"
+  },
+  {
+    "key": "panels.action.explanation.details.outputFields",
+    "value": "Output fields"
+  },
+  {
+    "key": "panels.action.explanation.details.groupBy",
+    "value": "Group by"
+  },
+  {
+    "key": "panels.action.explanation.details.sortBy",
+    "value": "Sort"
+  },
+  {
+    "key": "panels.action.explanation.details.limit",
+    "value": "Limit"
+  },
+  {
+    "key": "panels.action.explanation.summary.operations",
+    "value": "What it does"
+  },
+  {
+    "key": "panels.action.explanation.summary.negativeEffect",
+    "value": "What can go wrong"
+  },
+  {
     "key": "panels.action.trial.fields.status",
     "value": "Sandbox trial"
   },
