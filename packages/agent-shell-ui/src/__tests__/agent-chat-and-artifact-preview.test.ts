@@ -648,7 +648,7 @@ describe("AgentChat Pack A enhancements", () => {
 });
 
 describe("AgentArtifactPreview standalone component", () => {
-  it("resolves target, navigates nested artifact links via shared trail, steps back, closes, and preserves .pptx download suppression", async () => {
+  it("resolves target, navigates nested artifact links via shared trail, steps back, closes, and keeps the panel download for .pptx", async () => {
     const parentArtifact = makeArtifact({ id: "art-parent", path: "outputs/parent.md" });
     const childArtifact = makeArtifact({ id: "art-child", path: "outputs/child.md" });
     const pptArtifact = makeArtifact({
@@ -723,10 +723,11 @@ describe("AgentArtifactPreview standalone component", () => {
       root.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
       await vi.waitFor(() => expect(updates.at(-1)).toBeNull());
 
-      // Open .pptx artifact and verify download button stays suppressed.
+      // Open a .pptx artifact; the preview frame still owns its download entry.
       state.artifact = { sessionId: "sess-1", runId: "run-1", path: "outputs/deck.pptx", title: "Deck" };
       await vi.waitFor(() => expect(root.querySelector(".panel-title")?.textContent).toBe("Deck"));
-      expect(root.querySelector(".panel-download-button")).toBeNull();
+      expect(root.querySelector(".panel-download-button")).not.toBeNull();
+      expect(root.querySelector(".file-download")).toBeNull();
     } finally {
       app.unmount();
       root.remove();

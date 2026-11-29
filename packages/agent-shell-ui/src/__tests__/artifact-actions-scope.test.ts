@@ -31,6 +31,27 @@ it("gives the artifact-actions slot the title the panel shows", async () => {
   }
 });
 
+it("keeps the native panel download entry for a .pptx artifact", async () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const artifact = { id: "a1", runId: "r1", path: "outputs/deck.pptx" };
+  const app = createApp({
+    render: () => h(ShellSidePanel, { open: { key: "k", artifact: artifact as never, title: "Deck" } }),
+  });
+  app.provide(shellContextKey, {
+    labels: ref({ download: "Download", close: "Close" }),
+    slots: {},
+  } as unknown as ShellContext);
+  app.mount(root);
+  try {
+    await nextTick();
+    expect(root.querySelector(".panel-download-button")).not.toBeNull();
+  } finally {
+    app.unmount();
+    root.remove();
+  }
+});
+
 it.each([
   ["Staff by department", "Staff by department", "Staff by department"],
   ["", "staff.chart.json", undefined],

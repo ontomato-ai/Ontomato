@@ -610,6 +610,7 @@ describe("AgentChat projection member", () => {
     await flushPromises();
     await vi.waitFor(() => expect(wrapper.find(".panel-title").text()).toBe("Summary"));
     expect(client.resolveArtifact).toHaveBeenCalledWith("sess-1", "run-1", "outputs/summary.md");
+    expect(wrapper.find(".panel-download-button").exists()).toBe(true);
 
     await wrapper.get('button[aria-label="Close"]').trigger("click");
     expect(wrapper.emitted("update:artifact")?.at(-1)).toEqual([null]);
