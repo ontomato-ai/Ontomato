@@ -92,7 +92,7 @@ class WorkbenchPanelReadsTest {
         new ApplicationPanelUse("use", "page", "panel", "/applications/app-a", null, Map.of("en", "Page"), null,
             Map.of("selected", Map.of("literal", Map.of("key", "registered", "number", new BigDecimal("1.00")))),
             null, null, null, null, false),
-        "frame");
+        "frame", false);
     private final ApplicationCatalog applications = mock(ApplicationCatalog.class);
     private final AuthorizationService authorization = mock(AuthorizationService.class);
     private final IdentityService identity = mock(IdentityService.class);
@@ -618,6 +618,7 @@ class WorkbenchPanelReadsTest {
             .andExpect(jsonPath("$.entries[1].entry.use.panelId").value("panel"))
             .andExpect(jsonPath("$.entries[1].entry.use.inputs.selected.literal.key").value("registered"))
             .andExpect(jsonPath("$.entries[1].entry.framePanelId").value("frame"))
+            .andExpect(jsonPath("$.entries[1].entry.includePlatformAgentsInChat").value(false))
             .andExpect(jsonPath("$.entries[1].skillSourceRefs").doesNotExist())
             .andExpect(jsonPath("$.entries[2].status").value(400));
         verify(identity).verifyWorkbenchPanelViewer();

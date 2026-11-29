@@ -133,6 +133,44 @@ const entry = {
   },
 };
 
+it.each([
+  { title: "returns a forbidden item only to its denied entrance", differentEntrance: true },
+  { title: "sends one Java read for two members with identical admission inputs", differentEntrance: false },
+])("$title", async ({ differentEntrance }) => {
+  const { readViaJava } = await vi.importActual<typeof import("../java-panel-reads")>("../java-panel-reads");
+  const otherSource = differentEntrance ? { ...source, applicationId: "app-private" } : source;
+  const admittedRecord = { className: AUDIT_LOG, primaryKey: "audit-1", label: "Audit event", fields: { userName: "Alice" } };
+  const ready = { status: "ready", payload: admittedRecord };
+  const refused = { status: "forbidden", error: "Entry access denied" };
+  const registrations = differentEntrance
+    ? [entry, { ...entry, applicationId: otherSource.applicationId, includePlatformAgentsInChat: false }]
+    : [entry];
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: registrations.map(item => ({ kind: "ready", entry: item })) });
+  for (let i = 0; i < 2; i++) {
+    mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
+    mocks.prepare.mockResolvedValueOnce({
+      declaration: { result: "panelRecord" }, params: {}, inputs: {},
+      selection: { kind: "platform", typeId: AUDIT_LOG, method: "record", primaryKey: "audit-1" },
+    });
+  }
+  mocks.read.mockImplementationOnce(readViaJava);
+  vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "batch-test");
+  const post = vi.fn(async (_url: unknown, init: globalThis.RequestInit) => {
+    const body = JSON.parse(String(init.body)) as { reads: { source: { applicationId: string } }[] };
+    return Response.json({ viewer, results: body.reads.map(item => item.source.applicationId === "app-private" ? refused : ready) });
+  });
+  vi.stubGlobal("fetch", post);
+  const prepared = await prepareRegisteredDataReads(credentials, [
+    request, { ...request, source: otherSource, memberPath: [{ member: "second" }] },
+  ]);
+  const answers = await runPreparedDataReads(credentials, prepared);
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(post.mock.calls[0]![1].body)).reads).toHaveLength(differentEntrance ? 2 : 1);
+  expect(answers[0]).toMatchObject({ status: "ready", value: admittedRecord });
+  if (differentEntrance) expect(answers[1]).toEqual({ status: "forbidden", reason: "Entry access denied" });
+  else expect(answers[1]).toEqual(answers[0]);
+});
+
 it("delivers a newly contributed result using only its owner's read declaration", async () => {
   const { assembleReadOwners } = await import("@ontomato/contracts/platform-object-types");
   const { projectionDataReadOutcome } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
@@ -147,6 +185,44 @@ it("delivers a newly contributed result using only its owner's read declaration"
   expect(selected).toBe(catalogue.readOwnerDeclaration("PlatformObjectType", "example:Station", "latest")!.result);
   expect(projectionDataReadOutcome(selected, { celsius: 18 })).toEqual({ status: "ready", value: { celsius: 18 } });
   expect(() => projectionDataReadOutcome(selected, { celsius: "eighteen" })).toThrow();
+});
+
+it("isolates the same owner fact and direct Java call across admitted preview revisions", async () => {
+  const refs = ["working", "f".repeat(40), "working"];
+  const app = { applicationId: "preview-app", includePlatformAgentsInChat: false };
+  const { readViaJava } = await vi.importActual<typeof import("../java-panel-reads")>("../java-panel-reads");
+  const requests = refs.map(ref => ({
+    ...request, source: { kind: "app-candidate" as const, app: { id: app.applicationId, ref } },
+  }));
+  refs.forEach(() => {
+    mocks.resolve.mockResolvedValueOnce({
+      inputs: {}, panel: { id: "panel" }, projection: { id: "projection" }, entryApplication: app,
+    });
+    mocks.prepare.mockResolvedValueOnce({
+      declaration: { result: "panelRecord" }, params: {}, inputs: {},
+      selection: { kind: "platform", typeId: AUDIT_LOG, method: "record", primaryKey: "audit-1" },
+    });
+  });
+  const batch = await prepareRegisteredDataReads(credentials, requests, { owner: viewer });
+  const cached = await Promise.all(batch.plans.map(async (plan, index) => {
+    if (!plan.ok || plan.kind !== "data") throw new Error("Expected an admitted preview member");
+    expect(plan.readContext.entryApplication).toEqual(app);
+    return plan.readContext.cache.read("same-fact", async () => index);
+  }));
+  expect(cached).toEqual([0, 1, 0]);
+  mocks.read.mockImplementationOnce(readViaJava);
+  vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "batch-test");
+  const record = { label: "Audit event", primaryKey: "audit-1", fields: {} };
+  const post = vi.fn(async (_url: unknown, _init: globalThis.RequestInit) =>
+    Response.json({ viewer, results: [record, record].map(payload => ({ status: "ready", payload })) }));
+  vi.stubGlobal("fetch", post);
+  const replies = await runPreparedDataReads(credentials, batch);
+  expect(replies.map(reply => reply.status)).toEqual(["ready", "ready", "ready"]);
+  const sent = JSON.parse(String(post.mock.calls[0]![1].body)).reads;
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toEqual(sent[1]);
+  expect(sent[0].source).toEqual({ kind: "direct" });
+  expect(sent[0]).not.toHaveProperty("previewScope");
 });
 
 it("does not prepare a placement until the identity owner has accepted the request", async () => {
@@ -5733,6 +5809,7 @@ it("reads builder source panes from admitted application facts and the original 
   }
   const catalogue = {
     ...meta, id: appId, source: "domain", canMaintain: true, canEditEntries: true, allowStandalone: true,
+    includePlatformAgentsInChat: false,
     entryCount: 0, entry: { path: "/applications/app-live", renderer: "panels" }, groups: [], panelUses: [],
   };
   const ready = (payload?: object) => ({ status: "ready", payload });
@@ -5745,13 +5822,17 @@ it("reads builder source panes from admitted application facts and the original 
 
   try {
     const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
-    expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
+    const answers = await runPreparedDataReads(credentials, prepared);
+    expect(answers).toMatchObject([
       { status: "ready", value: [{ primaryKey: APPLICATION_SOURCE_FILE }] },
       { status: "ready", value: { primaryKey: APPLICATION_SOURCE_FILE, fields: { content: expect.stringContaining("Source application") } } },
       { status: "ready", value: { fields: { content: "+ changed", materialized: true } } },
       { status: "ready", value: { rows: [{ primaryKey: headCommit, fields: { isHead: true } }], nextCursor: "8", hasMore: true } },
       { status: "ready", value: [{ primaryKey: releaseId, fields: { isCurrent: true } }] },
     ]);
+    expect(answers[1]).toMatchObject({ value: { fields: {
+      content: expect.stringMatching(/"includePlatformAgentsInChat"\s*:\s*false/),
+    } } });
     expect(mocks.read.mock.lastCall![1].map(({ call }: JavaPanelRead) => call)).toEqual([
       undefined, { type: APPLICATION, name: "record", parameters: { primaryKey: appId } },
       undefined, { type: APPLICATION, name: "record", parameters: { primaryKey: appId } },

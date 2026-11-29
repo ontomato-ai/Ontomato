@@ -38,6 +38,7 @@ public class ApplicationCatalogUpgrade implements InitializingBean {
             ALTER TABLE sys_application ADD COLUMN IF NOT EXISTS panel_uses jsonb NOT NULL DEFAULT '[]'::jsonb;
             ALTER TABLE sys_application ADD COLUMN IF NOT EXISTS panel_settings jsonb NOT NULL DEFAULT '{}'::jsonb;
             ALTER TABLE sys_application ADD COLUMN IF NOT EXISTS allow_standalone boolean NOT NULL DEFAULT true;
+            ALTER TABLE sys_application ADD COLUMN IF NOT EXISTS include_platform_agents_in_chat boolean;
             ALTER TABLE sys_application DROP COLUMN IF EXISTS page_skills;
             """);
         db.execute("""

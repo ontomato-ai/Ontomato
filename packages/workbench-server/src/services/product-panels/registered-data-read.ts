@@ -7,7 +7,7 @@ import type { ProductOwner } from "../product-governance/service-authentication"
 import { HttpError } from "../../utils/errors";
 import { requireFormFieldNames } from "../../utils/form-field-names";
 import type {
-  JavaPanelRead, JavaPanelReadResult, JavaPanelViewer, PanelReadRanges, PanelReadVisibility, PreparedOwnerReadFacts,
+  JavaPanelRead, JavaPanelReadResult, JavaPanelViewer, JavaRegisteredPanelEntry, PanelReadRanges, PanelReadVisibility, PreparedOwnerReadFacts,
 } from "./java-panel-reads";
 import type { PanelReadBatchCache } from "./member-path";
 import { unwrapReadDirective, withReadDirective } from "./read-directive";
@@ -25,12 +25,14 @@ export function formParams(params: Record<string, unknown>) {
 
 export interface RegisteredDataReadContext {
   owner: ProductOwner;
+  /** Application facts from the located entrance or the authorized application preview. */
+  entryApplication?: Pick<JavaRegisteredPanelEntry, "applicationId" | "includePlatformAgentsInChat">;
   credentials: AssistantCredentials;
   selection: PanelReadSelection;
   params: Record<string, unknown>;
   inputs: Readonly<Record<string, unknown>>;
   projection: ProductProjection;
-  cache: PanelReadBatchCache;
+  cache: Pick<PanelReadBatchCache, "read">;
   /** The viewer identity returned by the Java read batch, when presentment happens after that batch. */
   javaViewer?: JavaPanelViewer;
   location?: { protocol: string; headers: Record<string, unknown> };
