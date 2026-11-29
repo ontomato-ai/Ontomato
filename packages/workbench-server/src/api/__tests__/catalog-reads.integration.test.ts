@@ -28,6 +28,9 @@ import { config } from "../../config/application";
 import { createProductPanelReadAdapter, createProductProjectionReadAdapter } from "../../services/product-panels/catalog-reads";
 import { readCurrentProjection } from "../../services/product-panels/current";
 import { mountEntryDependencyOwner } from "../../__tests__/fixtures/entry-dependency-owner";
+import type { applicationCatalogueClient } from "../../services/product-panels/application-catalogue";
+
+type OpeningAccess = Awaited<ReturnType<ReturnType<typeof applicationCatalogueClient>["create"]>>;
 
 const state = vi.hoisted(() => ({
   pool: undefined as pg.Pool | undefined,
@@ -224,6 +227,13 @@ beforeAll(async () => {
       createdApplications.add(req.params.id);
     }
     writes.push({ path: req.originalUrl, actor: req.header("tk"), body: req.body });
+    if (req.query.create === "true") {
+      const data: { openingAccess: OpeningAccess } = {
+        openingAccess: { granted: ["Reports"], pending: ["Borrowed metric"] },
+      };
+      res.json({ success: true, data });
+      return;
+    }
     res.json({ success: true });
   });
   const authenticate: express.RequestHandler = (req, _res, next) => {
@@ -513,8 +523,10 @@ it("reuses the allocated draft ID and dispatches a create-only application save 
   expect(refreshed).toMatchObject({ values, save: { path: initial.save.path } });
 
   const args = { values: initial.values, submittedFields: ["/declaration/names"] };
-  expect(await submitApplicationForm({ kind: "draft" }, args))
-    .toMatchObject({ kind: "dispatched", outcome: { kind: "success", data: { id: draftId } } });
+  const dispatched = await submitApplicationForm({ kind: "draft" }, args);
+  expect(dispatched).toMatchObject({ kind: "dispatched", outcome: { kind: "success", data: { id: draftId } } });
+  expect(dispatched.outcome.message).toContain("Reports");
+  expect(dispatched.outcome.message).toContain("Borrowed metric");
   expect(writes.at(-1)).toEqual({
     path: `/java/platform/applications/${draftId}/panel-uses?create=true`, actor: viewer.token, body: initialCreateValues,
   });

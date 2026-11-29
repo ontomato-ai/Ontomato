@@ -96,11 +96,11 @@ const ApplicationsCatalogPanel = {
       instance.state.set("copySource", null);
     }
 
-    function onCopied(saved) {
+    function onCopied(saved, result) {
       copyNameSeededFor.value = "";
       instance.state.set("copySource", null);
       instance.refreshObjects();
-      notify({ kind: "success", text: t("notify.copied") });
+      notify({ kind: "success", text: result?.message ?? t("notify.copied") });
       if (saved?.primaryKey) {
         void navigateToDetail(saved.primaryKey);
       }
@@ -114,10 +114,10 @@ const ApplicationsCatalogPanel = {
       instance.state.set("creating", null);
     }
 
-    function onCreated(saved) {
+    function onCreated(saved, result) {
       instance.state.set("creating", null);
       instance.refreshObjects();
-      notify({ kind: "success", text: t("notify.created") });
+      notify({ kind: "success", text: result?.message ?? t("notify.created") });
       if (saved?.primaryKey) {
         void navigateToDetail(saved.primaryKey);
       }

@@ -1478,6 +1478,7 @@
           slot="publishForm"
           @saved="onPublished"
         />
+        <p v-if="publishAccessMessage" role="status">{{ publishAccessMessage }}</p>
       </section>
 
       <section class="ab-drawer-section">

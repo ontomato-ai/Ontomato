@@ -47,7 +47,7 @@ const entries = [
   { entryId: detailId, appId: "Shop", useId: "detail", label: "Order details", panelIds: [], agentIds: [], entryEntitlement: false },
 ];
 const rootFacts = {
-  policyId, entries, targetPolicyRoleIds: ["role-1", "role-2"],
+  policyId, entries, targetPolicyRoleIds: ["role-1", "role-2"], grantRestrictions: {},
   existingGrants: [
     { policyId, kind: "ENTRY", id: entryId, verb: "ENTER", scope: null },
     { policyId, kind: "PANEL", id: "orders-panel", verb: "USE", scope: null },
@@ -128,6 +128,16 @@ afterEach(() => {
 });
 
 describe("policy access", () => {
+  it("keeps a candidate visible but unselectable when Java says the policy cannot accept it", async () => {
+    const reason = "The default domain policy cannot grant VIEW or EDIT.";
+    post.mockResolvedValueOnce(json({ ...rootFacts, grantRestrictions: { VIEW: reason } }));
+    const record = await previewEntryGrant(viewer, domainId, policyId, [entryId]);
+    expect(structuredField(record, "candidates")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "approval", verb: "VIEW", restriction: reason, grantable: false, defaultSelected: false }),
+      expect.objectContaining({ id: "order-list", verb: "USE", grantable: true, defaultSelected: true }),
+    ]));
+  });
+
   it("combines registered roots, scoped detail mappings and the saved closure in a grant preview", async () => {
     const record = panelRecordSchema.parse(await previewEntryGrant(viewer, domainId, policyId, [entryId, detailId]));
     expect(record.primaryKey).toBe(policyId);

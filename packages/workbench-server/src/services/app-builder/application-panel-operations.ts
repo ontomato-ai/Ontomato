@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { initialEntryOpeningResultSchema } from "@ontomato/contracts/entry-dependencies";
 import type { RuntimeJsonObject } from "@ontomato/contracts/agent-runtime-values";
 import { domainApplicationIconSchema } from "@ontomato/contracts/application-icons";
 import { panelFormSaveInputSchema } from "@ontomato/contracts/panel-projection";
@@ -16,7 +17,7 @@ import {
 import { workspaceIdSchema, workspaceRestoreSchema } from "@ontomato/contracts/workspaces";
 import { supportedLocales, tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
-import { applicationCatalogueClient } from "../product-panels/application-catalogue";
+import { applicationCatalogueClient, formatApplicationOpeningAccess } from "../product-panels/application-catalogue";
 import type { JavaPanelReadResult } from "../product-panels/java-panel-reads";
 import type {
   PanelOperationAvailability,
@@ -66,6 +67,7 @@ const publicationResult = z.object({
   appId: z.string(),
   releaseId: workspaceIdSchema,
   commit: workspaceRestoreSchema.shape.commit,
+  openingAccess: initialEntryOpeningResultSchema.optional(),
 }).strict();
 const syncResult = z.object({
   commit: z.string(),
@@ -381,7 +383,11 @@ export const applicationBuilderServerOperations = [
         const { primaryKey } = appTarget.parse(target);
         const body = builderPublishFieldsSchema.parse(draftInput(input));
         const release = await publishApplicationBuilderSource(executor.owner, executor.credentials, primaryKey, body);
-        return success(primaryKey, release);
+        const result = success(primaryKey, release);
+        const { openingAccess } = release;
+        if (!openingAccess) return result;
+        const message = formatApplicationOpeningAccess(openingAccess, executor.credentials.locale);
+        return message ? { ...result, message } : result;
       });
     },
   },

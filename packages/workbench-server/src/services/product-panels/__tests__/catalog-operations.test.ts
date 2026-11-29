@@ -3,9 +3,14 @@ import { panelOperationImpactSchema } from "@ontomato/contracts/panel-operations
 import type { PanelFormField } from "@ontomato/contracts/panel-projection";
 import { productProjectionSchema } from "@ontomato/contracts/product-panels";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
+import type { applicationCatalogueClient } from "../application-catalogue";
+
+type CreateApplication = ReturnType<typeof applicationCatalogueClient>["create"];
 
 const applicationRecord = vi.hoisted(() => vi.fn());
-const applicationCreate = vi.hoisted(() => vi.fn());
+const applicationCreate = vi.hoisted(() => vi.fn<Parameters<CreateApplication>, ReturnType<CreateApplication>>(
+  async () => ({ granted: ["Orders panel"], pending: ["Borrowed metric"] }),
+));
 const applicationForm = vi.hoisted(() => vi.fn());
 const applicationSaveEntries = vi.hoisted(() => vi.fn());
 const javaReads = vi.hoisted(() => ({ answer: (() => ({})) as () => object, items: [] as unknown[] }));
@@ -63,6 +68,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   applicationRecord.mockReset();
+  applicationCreate.mockClear();
   applicationForm.mockReset();
   applicationSaveEntries.mockReset();
 });
@@ -143,6 +149,10 @@ it.each([
   const outcome = await save.execute(impactHost, { kind: "draft", id: primaryKey }, { values }, "intent-1");
 
   expect(outcome).toMatchObject({ kind: "success", created: { objectType, primaryKey } });
+  if (objectType === APPLICATION) {
+    expect(outcome).toMatchObject({ message: expect.stringContaining("Orders panel") });
+    expect(outcome).toMatchObject({ message: expect.stringContaining("Borrowed metric") });
+  }
 });
 
 it.each([PRODUCT_PROJECTION, PRODUCT_PANEL, APPLICATION])("describes %s save in the reader's language", async type => {

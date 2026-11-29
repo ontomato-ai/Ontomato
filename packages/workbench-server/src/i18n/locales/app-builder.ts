@@ -17,6 +17,8 @@ export const appBuilderEn: TranslationMessages = {
   "panels.appBuilder.syncImpact": ({ name } = {}) =>
     `Merge the current definition into “${name}” source while preserving unpublished edits.`,
   "panels.appBuilder.publish": "Publish",
+  "panels.appBuilder.openingGranted": ({ objects } = {}) => `Shared with domain members: ${objects}.`,
+  "panels.appBuilder.openingPending": ({ objects } = {}) => `These items need an administrator’s approval: ${objects}.`,
   "panels.appBuilder.rollbackRelease": "Roll back release",
   "panels.appBuilder.rollbackImpact": ({ name, commit } = {}) =>
     `Switch the published application “${name}” to the release of ${commit}.`,
@@ -69,6 +71,8 @@ export const appBuilderZhCN: TranslationMessages = {
   "panels.appBuilder.syncImpact": ({ name } = {}) =>
     `将当前定义合并到「${name}」源码中，并保留源里尚未发布的修改。`,
   "panels.appBuilder.publish": "发布",
+  "panels.appBuilder.openingGranted": ({ objects } = {}) => `本域成员已获使用权：${objects}。`,
+  "panels.appBuilder.openingPending": ({ objects } = {}) => `以下内容需要管理员确认授权：${objects}。`,
   "panels.appBuilder.rollbackRelease": "回滚发布版本",
   "panels.appBuilder.rollbackImpact": ({ name, commit } = {}) =>
     `将已发布应用「${name}」切换到提交 ${commit} 对应的发布版本。`,

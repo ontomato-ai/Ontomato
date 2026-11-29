@@ -72,7 +72,8 @@ import org.springframework.web.server.ResponseStatusException;
 public class AuthorizationPolicyGovernanceController {
     public record EntryRootsRequest(String policyId, Set<String> entryIds) {}
     public record EntryRootsResult(String policyId, List<EntryRoot> entries, List<ExistingGrant> existingGrants,
-                                   Set<String> targetPolicyRoleIds, List<PublishedAction> publishedActions,
+                                   Set<String> targetPolicyRoleIds, Map<Verb, String> grantRestrictions,
+                                   List<PublishedAction> publishedActions,
                                    List<WorkflowStepAction> workflowStepActions) {}
     public record PublishedAction(String id, String name, String targetClass, String targetKeyField) {}
     public record GrantItem(Kind kind, String id, Verb verb, GrantScope scope) {}
@@ -143,7 +144,8 @@ public class AuthorizationPolicyGovernanceController {
                     .toList();
             roles = policies.policyRoleIds(ctx, policyId);
         }
-        return new EntryRootsResult(policyId, entries, existing, roles,
+        var restrictions = policyId == null ? Map.<Verb, String>of() : store.objectGrantRestrictions(domainId, policyId);
+        return new EntryRootsResult(policyId, entries, existing, roles, restrictions,
                 publishedActions(domainId), inspector.workflowStepActions(domainId));
     }
 

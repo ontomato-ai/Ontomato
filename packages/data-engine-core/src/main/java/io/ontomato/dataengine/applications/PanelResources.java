@@ -6,6 +6,7 @@ import io.ontomato.dataengine.service.DataSandboxService;
 import io.ontomato.dataengine.service.IdentityService;
 import io.ontomato.dataengine.service.QueryGrantService;
 import io.ontomato.dataengine.service.agent.OntologyAgentAccess;
+import io.ontomato.dataengine.service.authorization.AuthorizationPolicies.EntryContentCandidates;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -62,29 +63,36 @@ public class PanelResources {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private record UseReference(String id, String panelId, Map<String, Map<String, Object>> inputs,
                                 DefaultAgentTarget defaultAgent, String icon, String pageComposer) {}
+    public record InitialEntryRoot(String entryId, ApplicationEntryEvents.Roots roots) {}
     private record DeliveryReferences(List<String> panels, List<String> projections) {}
     private record IconReference(String kind, String domainId, String icon) {}
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private record References(String domainId, String framePanelId, List<UseReference> uses, List<String> frameConversationEntryIds, DeliveryReferences delivery,
-                              JsonNode theme, String icon) {}
+                              JsonNode theme, String icon, List<InitialEntryRoot> initialOpenEntries) {}
 
     public void requireCurrent(String domain, String framePanelId, List<ApplicationPanelUse> uses,
                                ApplicationCatalog.Delivery delivery, JsonNode theme, String icon, Locale locale) {
         if (framePanelId != null || !uses.isEmpty() || delivery != null || theme != null)
             throw new IllegalArgumentException("Only an application icon can be checked without a registrant");
-        if (icon != null) submit(new IconReference("icon", domain, icon), List.of(), new HttpHeaders(), locale);
+        if (icon != null) submit(new IconReference("icon", domain, icon), List.of(), new HttpHeaders(), locale, Void.class);
     }
 
     /** Requires the current Java registrant to be able to use each declared root and the application frame. */
-    public void requireUsableRegistration(String domain, String framePanelId, List<ApplicationPanelUse> uses,
-                                          ApplicationCatalog.Delivery delivery, JsonNode theme, String icon, Locale locale) {
+    public List<EntryContentCandidates> requireUsableRegistration(String domain, String framePanelId, List<ApplicationPanelUse> uses,
+            ApplicationCatalog.Delivery delivery, JsonNode theme, String icon, Locale locale,
+            List<InitialEntryRoot> initialOpenEntries) {
         var headers = registrationHeaders(domain);
         var references = new References(domain, framePanelId,
             uses.stream().filter(ApplicationPanelUse::panelEntry).map(use -> new UseReference(use.id(), use.panelId(), use.inputs(), use.defaultAgent(), use.icon(), use.pageComposer())).toList(),
             uses.stream().filter(ApplicationPanelUse::frameConversationEntry).map(ApplicationPanelUse::id).toList(),
             delivery == null ? new DeliveryReferences(List.of(), List.of())
-                : new DeliveryReferences(delivery.panels(), delivery.projections()), theme, icon);
-        submit(references, uses, headers, locale);
+                : new DeliveryReferences(delivery.panels(), delivery.projections()), theme, icon,
+            initialOpenEntries.isEmpty() ? null : initialOpenEntries);
+        if (initialOpenEntries.isEmpty()) {
+            submit(references, uses, headers, locale, Void.class);
+            return List.of();
+        }
+        return List.of(submit(references, uses, headers, locale, EntryContentCandidates[].class));
     }
 
     private HttpHeaders registrationHeaders(String domain) {
@@ -109,12 +117,12 @@ public class PanelResources {
         return headers;
     }
 
-    private void submit(Object references, List<ApplicationPanelUse> uses, HttpHeaders headers, Locale locale) {
+    private <T> T submit(Object references, List<ApplicationPanelUse> uses, HttpHeaders headers, Locale locale, Class<T> result) {
         try {
             var request = http.post().uri("/internal/product-panels/validate-references").contentType(MediaType.APPLICATION_JSON)
                 .headers(outgoing -> outgoing.addAll(headers));
             if (locale != null) request.header(HttpHeaders.ACCEPT_LANGUAGE, locale.toLanguageTag());
-            request.body(references).retrieve().toBodilessEntity();
+            return request.body(references).retrieve().body(result);
         } catch (RestClientResponseException failure) {
             var responseHeaders = failure.getResponseHeaders();
             var contentType = responseHeaders == null ? null : responseHeaders.getContentType();

@@ -231,14 +231,14 @@ const ApplicationDetailPanel = {
       instance.state.set("copyDialog", false);
     }
 
-    function onCopied(saved) {
+    function onCopied(saved, result) {
       copyNameSeededFor.value = "";
       instance.state.setState({
         copyDialog: false,
         ...(saved?.primaryKey ? { selected: { className: APPLICATION, primaryKey: saved.primaryKey } } : {}),
       });
       instance.refreshObjects();
-      notify({ kind: "success", text: t("notify.copied") });
+      notify({ kind: "success", text: result?.message ?? t("notify.copied") });
     }
 
     function onUsedPanelRowAction({ id, ref: rowRef }) {

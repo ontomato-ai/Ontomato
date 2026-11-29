@@ -90,7 +90,7 @@ public class ActionAuthorization {
         return new ObjectTarget(action.getDomainId(), Kind.ACTION, action.getId());
     }
 
-    private static OwnerFacts ownership(Action action) {
+    static OwnerFacts ownership(Action action) {
         var state = Action.STATUS_PENDING_REVIEW.equals(action.getStatus()) ? DefinitionState.DRAFT : DefinitionState.PUBLISHED;
         return new OwnerFacts(action.getCreatedBy(), state, action.getCoauthorIds());
     }

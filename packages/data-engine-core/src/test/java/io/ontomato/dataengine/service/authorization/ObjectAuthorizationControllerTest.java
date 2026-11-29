@@ -52,7 +52,7 @@ class ObjectAuthorizationControllerTest {
         var operations = new ManagementOperations(List.of(new AuthorizationPolicies.Operations()));
         var authorization = new AuthorizationService(subjects, store, operations,
                 mock(CapabilityGrantLookup.class), mock(DataPermissionLookup.class));
-        var policies = new AuthorizationPolicies(store, operations, authorization, null, null);
+        var policies = new AuthorizationPolicies(store, operations, authorization, null, null, null, null, null);
         http = MockMvcBuilders.standaloneSetup(new ObjectAuthorizationController(
                 new WorkbenchServiceAuthentication("workbench"), identity, authorization, policies))
                 .setControllerAdvice(new BaseControllerAdvice()).build();
@@ -200,7 +200,7 @@ class ObjectAuthorizationControllerTest {
         var operations = new ManagementOperations(List.of(new AuthorizationPolicies.Operations()));
         var authorization = new AuthorizationService(subjects, store, operations,
                 mock(CapabilityGrantLookup.class), mock(DataPermissionLookup.class));
-        var policies = new AuthorizationPolicies(store, operations, authorization, null, null);
+        var policies = new AuthorizationPolicies(store, operations, authorization, null, null, null, null, null);
         var subject = authorization.resolveSubject(new AuthorizationService.VerifiedIdentity(
                 "domain", "user", AuthorizationService.CredentialLimit.UNRESTRICTED));
         var panel = new ObjectTarget("domain", Kind.PANEL, "panel");

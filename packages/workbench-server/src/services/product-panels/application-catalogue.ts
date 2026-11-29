@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { initialEntryOpeningResultSchema } from "@ontomato/contracts/entry-dependencies";
 import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
 import {
   applicationCatalogueCreateSchema, applicationCatalogueFormRequestSchema, applicationCatalogueQueryResultSchema,
@@ -29,6 +30,19 @@ import { assetGraphNode, createAssetGraph, panelGraphMembers } from "./asset-gra
 import type { PanelReadRanges, PanelReadVisibility } from "./java-panel-reads";
 import { defaultReadRegistration, localReadRegistration, ownerReadRegistration, readyPayload, renderReadPayload, type RegisteredDataReadRegistration, type RegisteredLocalDataRead } from "./registered-data-read";
 import type { PanelReadSelection } from "./registered-data-read";
+
+export function formatApplicationOpeningAccess(
+  access: z.infer<typeof initialEntryOpeningResultSchema>, locale?: string,
+): string | undefined {
+  const paragraphs = [];
+  if (access.granted.length) {
+    paragraphs.push(tForLocale(locale, "panels.appBuilder.openingGranted", { objects: access.granted.join(", ") }));
+  }
+  if (access.pending.length) {
+    paragraphs.push(tForLocale(locale, "panels.appBuilder.openingPending", { objects: access.pending.join(", ") }));
+  }
+  return paragraphs.length ? paragraphs.join(" ") : undefined;
+}
 
 const applicationPath = "/platform/applications";
 export const APPLICATION_NAVIGATION_READ = { type: APPLICATION, name: "navigation", parameters: {} } as const;
@@ -418,7 +432,7 @@ export function applicationCatalogueClient(viewer: AssistantCredentials) {
     async create(id: string, values: unknown) {
       const response = await backendPut("application-catalogue-create", url(`${entryPath(id)}/panel-uses?create=true`),
         applicationCatalogueCreateSchema.parse(values), options());
-      ownerSuccessSchema.parse(JSON.parse(response.text));
+      return ownerData(response.text, z.object({ openingAccess: initialEntryOpeningResultSchema })).openingAccess;
     },
     async saveIdentity(id: string, values: unknown) {
       const response = await backendPut("application-catalogue-identity", url(`${entryPath(id)}/identity`),

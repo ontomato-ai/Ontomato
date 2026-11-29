@@ -12,6 +12,7 @@ import { backendDelete, backendGet, backendPut } from "../../../utils/backend-cl
 import { HttpError } from "../../../utils/errors";
 import { assistantService } from "../../assistant/service";
 import { saveCurrentPanel, saveCurrentProjection } from "../../product-panels/current";
+import type { applicationCatalogueClient } from "../../product-panels/application-catalogue";
 import { panelServerOperation, registeredPanelOperation, type PanelOperationHost } from "../../product-panels/server-operations";
 import { ApplicationBuilderReadAdapter } from "../application-panel-reads";
 import { applicationBuilderServerOperations } from "../application-panel-operations";
@@ -21,7 +22,7 @@ import {
   publishApplicationBuilderSource, readApplicationSourceFiles, rollbackApplicationBuilderRelease, syncApplicationBuilderSource,
   updateDraftProjectMeta,
 } from "../project-service";
-import { decodeFileText, parseApplicationSource, type ApplicationSourceManifest } from "../source-codec";
+import { decodeFileText, parseApplicationSource, serializeApplicationSource, type ApplicationSourceManifest } from "../source-codec";
 
 vi.mock("../../../core/skills/registry/manager", () => ({ skillRegistryManager: {} }));
 vi.mock("../../../infrastructure/postgres", async original => ({
@@ -44,6 +45,8 @@ vi.mock("../../product-panels/current", async importOriginal => ({
 vi.mock("../../assistant/service", () => ({ assistantService: { deleteWorkspaceSessions: vi.fn() } }));
 
 configureI18n({ defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false, packs: { en: { ...enLocaleMeta, messages: en } } });
+
+type OpeningAccess = Awaited<ReturnType<ReturnType<typeof applicationCatalogueClient>["create"]>>;
 
 const owner = { domainId: "school", userId: "alice" };
 const other = { ...owner, userId: "bob" };
@@ -232,9 +235,15 @@ beforeEach(() => {
     if (!app) throw new HttpError(404, "No application", "NOT_FOUND");
     return answer({ success: true, data: { ...summary(id, app), groups: app.declaration.groups, entry: app.entry, panelUses: app.panelUses } });
   });
-  vi.mocked(backendPut).mockImplementation(async (_operation, raw, values) => {
+  vi.mocked(backendPut).mockImplementation(async (operation, raw, values) => {
     const id = new URL(raw, "http://java.test").pathname.split("/").at(-2)!;
     apps.set(id, values as ApplicationSourceManifest);
+    if (operation === "application-catalogue-create") {
+      const data: { openingAccess: OpeningAccess } = {
+        openingAccess: { granted: ["Current panel"], pending: ["Borrowed metric"] },
+      };
+      return answer({ success: true, data });
+    }
     return answer({ success: true });
   });
   vi.mocked(backendDelete).mockImplementation(async (_operation, raw) => {
@@ -317,6 +326,25 @@ it("lists without snapshots or source files and gates detail, publish and rollba
     .rejects.toMatchObject({ code: "APPLICATION_SOURCE_DRIFT", status: 409 });
 });
 
+it("passes the selected entries to the application owner and returns its first opening receipt", async () => {
+  const draft = await createDraftProject(owner, credentials, { name: "Inventory" });
+  const manifest = { ...application(draft.appId), initialOpenEntryIds: ["main"] };
+  const workspace = workspaces.get(draft.workspaceId)!;
+  const files = serializeApplicationSource({
+    kind: "panel", appId: draft.appId, application: manifest,
+    panels: [{ id: panelId, revision: 1, input: originalPanel }],
+    projections: [{ id: projectionId, revision: 1, input: projection }],
+  });
+  workspace.commits.set(workspace.head, files);
+  const receipt = await publishApplicationBuilderSource(owner, credentials, draft.appId, { commit: workspace.head });
+
+  expect(backendPut).toHaveBeenCalledWith(
+    "application-catalogue-create", expect.stringContaining("/panel-uses?create=true"),
+    expect.objectContaining({ initialOpenEntryIds: ["main"] }), expect.anything(),
+  );
+  expect(receipt.openingAccess).toEqual({ granted: ["Current panel"], pending: ["Borrowed metric"] });
+});
+
 it("publishes a derived source with identical application payload, panel, projection and fingerprint", async () => {
   const original = published("app-roundtrip");
   const context = await ensureMaterializedWorkspace(owner, credentials, "app-roundtrip");
@@ -327,7 +355,9 @@ it("publishes a derived source with identical application payload, panel, projec
     kind: "panel-app", application: storedApplication,
     panels: [{ id: panelId, input: originalPanel }], projections: [{ id: projectionId, input: projection }],
   });
-  await publishApplicationBuilderSource(owner, credentials, "app-roundtrip", { commit: context.lastSyncedCommit! });
+  const republished = await publishApplicationBuilderSource(owner, credentials, "app-roundtrip", { commit: context.lastSyncedCommit! });
+  expect(republished).not.toHaveProperty("openingAccess");
+  expect(backendPut).not.toHaveBeenCalledWith("application-catalogue-create", expect.anything(), expect.anything(), expect.anything());
   expect(backendPut).toHaveBeenCalledWith("application-catalogue-publish-source", expect.stringContaining("/panel-uses"), storedApplication, expect.anything());
   expect(apps.get("app-roundtrip")).toEqual(storedApplication);
   expect(context.lastSyncedFingerprint).toEqual(baseline);

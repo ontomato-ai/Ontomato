@@ -37,6 +37,7 @@ await mountPanel({
     const sourceDiffRef = ref(null);
     const sourceCommitsRef = ref(null);
     const publishFormRef = ref(null);
+    const publishAccessMessage = ref("");
     const releasesRef = ref(null);
 
     const previewReloadKey = ref(0);
@@ -414,6 +415,7 @@ await mountPanel({
     }
 
     function openPublishDrawer(commitSha = null) {
+      publishAccessMessage.value = "";
       instance.state.setState({
         publishCommit: commitSha || null,
         publishDrawerOpen: true,
@@ -421,7 +423,8 @@ await mountPanel({
       projectRef.value?.refresh?.();
     }
 
-    function onPublished() {
+    function onPublished(_application, saved) {
+      publishAccessMessage.value = saved.data?.openingAccess ? saved.message ?? "" : "";
       projectsRef.value?.refresh?.();
       projectRef.value?.refresh?.();
       releasesRef.value?.refresh?.();
@@ -506,6 +509,7 @@ await mountPanel({
       sourceDiffRef,
       sourceCommitsRef,
       publishFormRef,
+      publishAccessMessage,
       releasesRef,
       currentAppId,
       currentAppName,
