@@ -25,8 +25,8 @@ import { requireFormFieldNames } from "../../utils/form-field-names";
 import { APPLICATION_NAVIGATION_READ } from "../product-panels/application-catalogue";
 import type { PreparedOwnerReadFacts } from "../product-panels/java-panel-reads";
 import type { PanelReadSelection } from "../product-panels/registered-data-read";
-import { ownerFactsRegistration, ownerReadRegistration, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
-import { assertAppBuilderAccess, requireAppBuilderNavigation } from "./access";
+import { localReadRegistration, ownerFactsRegistration, ownerReadRegistration, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
+import { requireAppBuilderNavigation } from "./access";
 import {
   authorizeBuilderProject,
   builderProjectRowsSchema,
@@ -368,11 +368,6 @@ export class ApplicationBuilderReadAdapter {
     });
   }
 
-  async builderCreateForm(values?: PanelFormValues): Promise<PanelFormDescription> {
-    await assertAppBuilderAccess(this.credentials);
-    return this.presentBuilderCreateForm(values);
-  }
-
   presentBuilderCreateForm(values?: PanelFormValues): PanelFormDescription {
     const fields: PanelFormField[] = [
       {
@@ -536,16 +531,6 @@ export async function prepareBuilderPanelRead(
 ) {
   if (selection.typeId !== APPLICATION) return;
   const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
-  if (selection.method === "builderCreateForm") {
-    const values = builderFormValues(params);
-    return {
-      call: APPLICATION_NAVIGATION_READ,
-      present(payload: unknown) {
-        requireAppBuilderNavigation(applicationCatalogSchema.parse(payload));
-        return adapter.presentBuilderCreateForm(values);
-      },
-    };
-  }
   if (selection.method === "builderProjects") {
     const search = paramsSchema.keyword.optional().parse(params.search);
     return {
@@ -608,8 +593,19 @@ export function sourceCommitPage(params: Record<string, unknown>) {
   });
 }
 
+const builderCreateFormRead = localReadRegistration(APPLICATION, "builderCreateForm", {
+  read(owner, _ranges, facts, credentials, _key, params) {
+    requireAppBuilderNavigation(applicationCatalogSchema.parse(facts));
+    return new ApplicationBuilderReadAdapter(owner, credentials).presentBuilderCreateForm(params.values as PanelFormValues | undefined);
+  },
+}, () => APPLICATION_NAVIGATION_READ);
+
 export const applicationBuilderPanelDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  ...(["builderCreateForm", "builderProjects", "builderSessions", "builderMetaForm"] as const).map(method =>
+  {
+    ...builderCreateFormRead,
+    plan: context => builderCreateFormRead.plan({ ...context, params: { values: builderFormValues(context.params) } }),
+  },
+  ...(["builderProjects", "builderSessions", "builderMetaForm"] as const).map(method =>
     ownerReadRegistration(APPLICATION, method, ({ owner, credentials, selection, params }) =>
       prepareBuilderPanelRead(owner, credentials, selection, params))),
   ...(["builderProject", "builderPublishForm"] as const).map(method =>
