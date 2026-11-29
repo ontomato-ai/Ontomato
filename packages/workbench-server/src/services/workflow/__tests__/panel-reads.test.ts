@@ -1,9 +1,8 @@
 import { WORKFLOW } from "@ontomato/contracts/platform-object-types";
 import { expect, it } from "vitest";
-import { panelFormDescriptionSchema, type PanelFormField } from "@ontomato/contracts/panel-projection";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
-import { createWorkflowPanelReadPresenter, prepareWorkflowPanelRead } from "../panel-reads";
+import { prepareWorkflowPanelRead } from "../panel-reads";
 
 configureI18n({
   defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false,
@@ -40,15 +39,6 @@ function plan(method: string, params: Record<string, unknown> = {}, primaryKey?:
   return prepareWorkflowPanelRead({ typeId: WORKFLOW, method, primaryKey }, params, viewer.locale)!;
 }
 
-function walkFields(fields: PanelFormField[]): PanelFormField[] {
-  return fields.flatMap(field => {
-    const { control } = field;
-    if (control.kind === "object") return [field, ...walkFields([...control.fields, ...Object.values(control.variants ?? {}).flat()])];
-    if (control.kind === "object-array") return [field, ...walkFields(control.itemFields)];
-    return [field];
-  });
-}
-
 it("projects list, query and record facts through the registered workflow plan", () => {
   const list = plan("list");
   const query = plan("query", { search: "FLOW", cursor: "1", size: 1 });
@@ -81,54 +71,4 @@ it("projects list, query and record facts through the registered workflow plan",
 
   const restricted = detail.present({ workflow, subjects: [], actions: [], grants: null });
   expect(restricted).toMatchObject({ fields: { createdBy: "Unspecified", grantsSummary: "Could not read grants" } });
-});
-
-it("reads the four authorization groups as records with scope and action names", () => {
-  const present = createWorkflowPanelReadPresenter(viewer.locale);
-  const selected = { primaryKey: workflow.id };
-  expect(present.grantCaseScopedSteps({ workflow, actions })).toMatchObject([
-    { fields: { roleCode: "buyer", stepName: "Review", actionName: "Buy" } },
-  ]);
-  expect(present.grantInForce({ grants, actions }, selected)).toMatchObject([
-    { fields: { roleCode: "buyer", capabilities: ["Buy · 2 · All readable objects"] } },
-  ]);
-  expect(present.grantSuperseded({ grants, actions }, selected)).toMatchObject([
-    { fields: { roleCode: "buyer", capabilities: ["Ship · 2 · All readable objects"] } },
-  ]);
-  expect(present.grantDirect({ workflow, grants, actions })).toMatchObject([
-    { fields: { roleCode: "direct", capabilities: ["Buy · All readable objects"] } },
-  ]);
-  expect(present.grantDirect({ workflow: draft, grants, actions })).toEqual([]);
-});
-
-it("describes read-only and editable workflow forms with admitted directory and action options", () => {
-  const detail = panelFormDescriptionSchema.parse(plan("form", {}, workflow.id).present({ ...formFacts, workflow }));
-  expect(walkFields(detail.fields).every(field => field.readOnly)).toBe(true);
-  expect(walkFields(detail.fields).find(field => field.path === "/invocationChoice")?.warning).toBe(
-    "Automatic invocation is reserved for future use.",
-  );
-  expect(detail.values).toMatchObject({
-    runContract: { className: "Order", statusOpen: ["open"], statusDone: ["done"] },
-    steps: [{ invocationChoice: "fixed", actorPolicy: { parameters: { amount: 10 } } }, { invocationChoice: "automatic" }],
-  });
-
-  const values = { name: "Work in progress" };
-  const create = panelFormDescriptionSchema.parse(plan("createForm", { values }).present(formFacts));
-  expect(create.values).toMatchObject(values);
-  const fields = walkFields(create.fields);
-  expect(fields.some(field => field.readOnly)).toBe(false);
-  expect(fields.find(field => field.path === "/actionId")?.control).toMatchObject({
-    allowCreate: true, options: [{ value: "act-1", label: "Buy" }],
-  });
-  expect(fields.find(field => field.path === "/executionPrincipalId")?.control).toMatchObject({
-    allowCreate: true, options: [
-      { value: "alice", label: "Alice (a)" },
-      { value: "bob", label: "bob-login (bob-login)" },
-    ],
-  });
-
-  const restricted = panelFormDescriptionSchema.parse(plan("createForm").present({ subjects: [], actions: [] }));
-  const restrictedFields = walkFields(restricted.fields);
-  expect(restrictedFields.find(field => field.path === "/executionPrincipalId")?.control).toMatchObject({ options: [] });
-  expect(restrictedFields.find(field => field.path === "/actionId")?.control).toMatchObject({ options: [] });
 });

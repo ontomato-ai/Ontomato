@@ -1078,6 +1078,7 @@ it("uses the owner form's display labels in the confirmation input summary", asy
           textField("/classDesc", "Description", false),
         ],
         values: { className: "", primaryKeyName: "", showName: "", classDesc: "" },
+        errors: [],
         save: { method: "POST", path: "/ontology/model/object-type/create", bodySchema: { type: "object" } },
       } }] }) };
     }

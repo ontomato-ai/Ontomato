@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { WORKFLOW } from "@ontomato/contracts/platform-object-types";
-import { panelReadParameterSchemas, type PanelFormValues, type PanelRecord, type PanelRecordQuery } from "@ontomato/contracts/panel-projection";
+import { panelReadParameterSchemas, type PanelRecord, type PanelRecordQuery } from "@ontomato/contracts/panel-projection";
 import { HttpError } from "../../utils/errors";
-import { defaultReadRegistration, ownerReadRegistration, presentedRegisteredDataRead, type ContextualReadyPayloadOptions, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
+import { defaultReadRegistration, ownerReadRegistration, type ContextualReadyPayloadOptions, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import {
   canActivateWorkflow, canDeactivateWorkflow, scopeKinds, stepInvocation,
-  workflowForm, workflowFormValues, workflowSchema, workflowText, type Workflow, type WorkflowStep,
+  workflowSchema, workflowText, type Workflow, type WorkflowStep,
 } from "./definition";
 
 const subjectSchema = z.object({
@@ -50,60 +50,12 @@ function workflowFieldLabels(t: WorkflowText, names: readonly string[]) {
   return Object.fromEntries(names.map(name => [name, t(`fields.${name}`)]));
 }
 
-function caseScopedRows(workflow: Workflow, catalogue: ActionCatalogue, t: WorkflowText): PanelRecord[] {
-  const fieldLabels = workflowFieldLabels(t, ["roleCode", "stepName", "actionName"]);
-  return caseScopedSteps(workflow).map((step, index) => {
-    const stepNo = step.stepNo ?? index + 1;
-    const stepName = step.name || `s${stepNo}`;
-    return {
-      primaryKey: String(stepNo),
-      label: stepName,
-      fieldLabels,
-      fields: { roleCode: step.roleCode || "-", stepName, actionName: actionName(catalogue, step.actionId) },
-    };
-  });
-}
-
-function groupedGrantRows(
-  id: string, group: "inForce" | "superseded" | "direct", all: Grant[], catalogue: ActionCatalogue,
-  t: WorkflowText, definition?: Workflow,
-): PanelRecord[] {
-  const stepActions = new Set(definition?.steps?.map(step => step.actionId));
-  const rows = all.filter(grant => group === "direct"
-    ? !grant.workflowId && grant.capabilityId != null && stepActions.has(grant.capabilityId)
-    : grant.workflowId === id && grant.inForce === (group === "inForce"));
-  const grouped = new Map<string, Set<string>>();
-  for (const grant of rows) {
-    const role = grantRole(grant);
-    const capabilities = grouped.get(role) ?? new Set<string>();
-    capabilities.add([
-      actionName(catalogue, grant.capabilityId), grant.stepNo, t(`scope.${grant.scope.kind}`), grant.scope.field,
-    ].filter(Boolean).join(" · "));
-    grouped.set(role, capabilities);
-  }
-  const fieldLabels = workflowFieldLabels(t, ["roleCode", "capabilities"]);
-  return [...grouped].map(([roleCode, names]) => ({
-    primaryKey: roleCode,
-    label: roleCode,
-    fieldLabels,
-    fields: { roleCode, capabilities: [...names] },
-    tags: { capabilities: [...names] },
-    ...(group !== "inForce" && { tones: { capabilities: group === "direct" ? "success" : "info" } }),
-  }));
-}
-
 const actionCatalogueSchema = z.array(actionSchema);
 const grantListSchema = z.array(grantSchema);
-const caseScopedPayloadSchema = z.object({ workflow: workflowSchema, actions: actionCatalogueSchema });
-const grantRowsPayloadSchema = z.object({ grants: grantListSchema, actions: actionCatalogueSchema });
-const directGrantPayloadSchema = grantRowsPayloadSchema.extend({ workflow: workflowSchema });
-
 const workflowFormFactsSchema = z.object({ subjects: z.array(subjectSchema), actions: actionCatalogueSchema });
 const workflowRecordFactsSchema = workflowFormFactsSchema.extend({ grants: grantListSchema.nullable() });
 const workflowCatalogueFactsSchema = workflowRecordFactsSchema.extend({ workflows: z.array(workflowSchema) });
 const workflowDetailFactsSchema = workflowRecordFactsSchema.extend({ workflow: workflowSchema });
-const workflowEditFactsSchema = workflowFormFactsSchema.extend({ workflow: workflowSchema });
-type WorkflowFormFacts = z.infer<typeof workflowFormFactsSchema>;
 type WorkflowRecordFacts = z.infer<typeof workflowRecordFactsSchema>;
 type WorkflowPaging = z.infer<typeof querySchema>;
 
@@ -134,17 +86,6 @@ function workflowRecordContext({ subjects, grants, actions }: WorkflowRecordFact
     subjectNames: new Map(subjects.map(subject => [subject.id, subjectLabel(subject)])),
     grants,
     catalogue: actions,
-  };
-}
-
-function workflowFormOptions({ subjects, actions }: WorkflowFormFacts) {
-  return {
-    subjects: subjects.map(subject => ({
-      value: subject.id,
-      label: `${subjectLabel(subject)} (${subject.loginCode || subject.id})`,
-    })),
-    actions: actions.flatMap(action => action.id && (!action.status || action.status === "PUBLISHED")
-      ? [{ value: action.id, label: action.name }] : []),
   };
 }
 
@@ -217,14 +158,6 @@ function workflowReadMappers(t: WorkflowText) {
     record(row: Workflow, facts: WorkflowRecordFacts) {
       return recordRow(row, workflowRecordContext(facts));
     },
-    form(row: Workflow, facts: WorkflowFormFacts) {
-      const options = workflowFormOptions(facts);
-      return workflowForm(t, options.actions, options.subjects, true, workflowFormValues(row));
-    },
-    createForm(facts: WorkflowFormFacts, values?: PanelFormValues) {
-      const options = workflowFormOptions(facts);
-      return workflowForm(t, options.actions, options.subjects, false, values);
-    },
   };
 }
 
@@ -256,55 +189,17 @@ export function prepareWorkflowPanelRead(
           return present.record(facts.workflow, facts);
         },
       };
-    case "form":
-      return {
-        call,
-        present(payload: unknown) {
-          const facts = workflowEditFactsSchema.parse(payload);
-          return present.form(facts.workflow, facts);
-        },
-      };
-    case "createForm": {
-      const values = panelReadParameterSchemas.panelFormValues.optional().parse(params.values);
-      return { call, present: (payload: unknown) => present.createForm(workflowFormFactsSchema.parse(payload), values) };
-    }
   }
 }
-
-/** Presents the four successful workflow grant reads from the formal batch. */
-export function createWorkflowPanelReadPresenter(locale?: string) {
-  const t = workflowText(locale);
-  function grouped(group: "inForce" | "superseded") {
-    return (payload: unknown, { primaryKey }: { primaryKey: string }) => {
-      const { grants, actions } = grantRowsPayloadSchema.parse(payload);
-      return groupedGrantRows(primaryKey, group, grants, actions, t);
-    };
-  }
-  return {
-    grantCaseScopedSteps(payload: unknown) {
-      const { workflow, actions } = caseScopedPayloadSchema.parse(payload);
-      return caseScopedRows(workflow, actions, t);
-    },
-    grantInForce: grouped("inForce"),
-    grantSuperseded: grouped("superseded"),
-    grantDirect(payload: unknown) {
-      const { workflow, grants, actions } = directGrantPayloadSchema.parse(payload);
-      return groupedGrantRows(workflow.id, "direct", grants, actions, t, workflow);
-    },
-  };
-}
-
-
 
 const workflowReadyOptions: ContextualReadyPayloadOptions = ({ credentials }) => ({
   errorMessage: result => result.code === "WORKFLOW_NOT_FOUND" ? workflowText(credentials.locale)("notFound") : undefined,
 });
 
 export const workflowDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  ...(["list", "query", "record", "form", "createForm"] as const).map(method =>
+  ...(["list", "query", "record"] as const).map(method =>
     ownerReadRegistration(WORKFLOW, method, ({ selection, params, credentials }) =>
       prepareWorkflowPanelRead(selection, params, credentials.locale), workflowReadyOptions)),
-  defaultReadRegistration(WORKFLOW, "count", workflowReadyOptions),
-  ...(["grantCaseScopedSteps", "grantInForce", "grantSuperseded", "grantDirect"] as const).map(method =>
-    presentedRegisteredDataRead(WORKFLOW, method, createWorkflowPanelReadPresenter, undefined, workflowReadyOptions)),
+  ...(["count", "form", "createForm", "grantCaseScopedSteps", "grantInForce", "grantSuperseded", "grantDirect"] as const)
+    .map(method => defaultReadRegistration(WORKFLOW, method, workflowReadyOptions)),
 ];

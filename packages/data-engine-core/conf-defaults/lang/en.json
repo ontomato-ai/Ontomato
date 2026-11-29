@@ -1,5 +1,69 @@
 [
   {
+    "key": "panels.objectDetail.graphUnavailable",
+    "value": "The instance graph is unavailable."
+  },
+  {
+    "key": "panels.objectDetail.graphVersionChanged",
+    "value": "The ontology has changed. Reload the overview."
+  },
+  {
+    "key": "panels.objectDetail.graphSampleExpired",
+    "value": "The graph sample expired. Reload the overview."
+  },
+  {
+    "key": "panels.objectDetail.graphReadFailed",
+    "value": "Unable to read instance graph data. Please try again later."
+  },
+  {
+    "key": "panels.objectDetail.relationMissingJoinFields",
+    "value": "This relationship does not declare join fields; add them to read it."
+  },
+  {
+    "key": "panels.objectDetail.relationGraphTypeUnsupported",
+    "value": "This relationship is declared as a graph type, which this key-column source cannot traverse; configure join fields or a link table to read it."
+  },
+  {
+    "key": "panels.objectDetail.relationCrossSourceUnsupported",
+    "value": "This relationship spans different data sources, which cannot be traversed across sources."
+  },
+  {
+    "key": "panels.objectDetail.relationSourceUnsupported",
+    "value": "The current data source cannot traverse this relationship; check its definition and data source."
+  },
+  {
+    "key": "panels.objectDetail.relationForbidden",
+    "value": "You do not have permission to read this relationship."
+  },
+  {
+    "key": "panels.objectDetail.relationReadFailed",
+    "value": "Failed to read this relationship. Please try again later."
+  },
+  {
+    "key": "panels.objectDetail.className",
+    "value": "Class name"
+  },
+  {
+    "key": "panels.objectDetail.classLabel",
+    "value": "Class label"
+  },
+  {
+    "key": "panels.objectDetail.primaryKey",
+    "value": "Primary key"
+  },
+  {
+    "key": "panels.objectDetail.instanceCount",
+    "value": "Instances"
+  },
+  {
+    "key": "panels.objectDetail.sampleCount",
+    "value": "Sampled"
+  },
+  {
+    "key": "panels.ontologyModel.objectTypeUnavailable",
+    "value": "This object type no longer exists."
+  },
+  {
     "key": "panels.agentOptions.executionOwn",
     "value": "The reader's own permissions"
   },
@@ -1530,5 +1594,193 @@
   {
     "key": "panels.productCatalog.projection.grantEdit",
     "value": "Edit"
+  },
+  {
+    "key": "panels.workflow.fields.name",
+    "value": "Workflow name"
+  },
+  {
+    "key": "panels.workflow.fields.description",
+    "value": "Description"
+  },
+  {
+    "key": "panels.workflow.fields.runContract",
+    "value": "Case object mapping"
+  },
+  {
+    "key": "panels.workflow.fields.className",
+    "value": "Case object class"
+  },
+  {
+    "key": "panels.workflow.fields.idField",
+    "value": "Primary key field"
+  },
+  {
+    "key": "panels.workflow.fields.stepField",
+    "value": "Current step field"
+  },
+  {
+    "key": "panels.workflow.fields.statusField",
+    "value": "Status field"
+  },
+  {
+    "key": "panels.workflow.fields.orgField",
+    "value": "Organization code field"
+  },
+  {
+    "key": "panels.workflow.fields.initiatorField",
+    "value": "Initiator field"
+  },
+  {
+    "key": "panels.workflow.fields.assigneeField",
+    "value": "Current assignee field"
+  },
+  {
+    "key": "panels.workflow.fields.workflowRefField",
+    "value": "Workflow ID field (shared case class)"
+  },
+  {
+    "key": "panels.workflow.fields.statusOpen",
+    "value": "Open status values"
+  },
+  {
+    "key": "panels.workflow.fields.steps",
+    "value": "Steps"
+  },
+  {
+    "key": "panels.workflow.fields.stepName",
+    "value": "Step name"
+  },
+  {
+    "key": "panels.workflow.fields.roleCode",
+    "value": "Role code"
+  },
+  {
+    "key": "panels.workflow.fields.actionName",
+    "value": "Action"
+  },
+  {
+    "key": "panels.workflow.fields.scope",
+    "value": "Grant scope"
+  },
+  {
+    "key": "panels.workflow.fields.invocationChoice",
+    "value": "Invocation"
+  },
+  {
+    "key": "panels.workflow.fields.caseScoped",
+    "value": "Per-case authorization"
+  },
+  {
+    "key": "panels.workflow.fields.actorPolicy",
+    "value": "Actor selection policy"
+  },
+  {
+    "key": "panels.workflow.fields.policyMode",
+    "value": "Policy mode"
+  },
+  {
+    "key": "panels.workflow.fields.metricViewId",
+    "value": "MetricView ID"
+  },
+  {
+    "key": "panels.workflow.fields.metricRevision",
+    "value": "MetricView version"
+  },
+  {
+    "key": "panels.workflow.fields.principalField",
+    "value": "Principal field"
+  },
+  {
+    "key": "panels.workflow.fields.executionPrincipalId",
+    "value": "Policy execution principal"
+  },
+  {
+    "key": "panels.workflow.fields.parameters",
+    "value": "Metric parameters (JSON)"
+  },
+  {
+    "key": "panels.workflow.fields.parameterBindings",
+    "value": "Dynamic parameter bindings (JSON)"
+  },
+  {
+    "key": "panels.workflow.fields.valueMap",
+    "value": "Value mapping (JSON)"
+  },
+  {
+    "key": "panels.workflow.fields.agentId",
+    "value": "Agent ID"
+  },
+  {
+    "key": "panels.workflow.fields.instruction",
+    "value": "Assignment instructions"
+  },
+  {
+    "key": "panels.workflow.fields.capabilities",
+    "value": "Capabilities"
+  },
+  {
+    "key": "panels.workflow.scope.all",
+    "value": "All readable objects"
+  },
+  {
+    "key": "panels.workflow.scope.self_organization",
+    "value": "My organization"
+  },
+  {
+    "key": "panels.workflow.scope.self_subtree",
+    "value": "My organization and its subunits"
+  },
+  {
+    "key": "panels.workflow.scope.self_descendants",
+    "value": "Subunits of my organization"
+  },
+  {
+    "key": "panels.workflow.scope.initiated_by_self",
+    "value": "Initiated by me"
+  },
+  {
+    "key": "panels.workflow.scope.assigned_to_self",
+    "value": "Assigned to me"
+  },
+  {
+    "key": "panels.workflow.invocation.manual",
+    "value": "Manual"
+  },
+  {
+    "key": "panels.workflow.invocation.automatic",
+    "value": "Automatic"
+  },
+  {
+    "key": "panels.workflow.invocation.fixed",
+    "value": "Fixed logic"
+  },
+  {
+    "key": "panels.workflow.policy.none",
+    "value": "None (role pool)"
+  },
+  {
+    "key": "panels.workflow.policy.rule",
+    "value": "Rule (deterministic)"
+  },
+  {
+    "key": "panels.workflow.policy.agent",
+    "value": "Agent (decision)"
+  },
+  {
+    "key": "panels.workflow.namePlaceholder",
+    "value": "For example, Purchase approval"
+  },
+  {
+    "key": "panels.workflow.systemPrincipal",
+    "value": "Praxis system principal"
+  },
+  {
+    "key": "panels.workflow.executionPrincipalHelp",
+    "value": "The policy runs with this principal’s permissions. Leave empty to use the Praxis system principal."
+  },
+  {
+    "key": "panels.workflow.automaticReserved",
+    "value": "Automatic invocation is reserved for future use."
   }
 ]

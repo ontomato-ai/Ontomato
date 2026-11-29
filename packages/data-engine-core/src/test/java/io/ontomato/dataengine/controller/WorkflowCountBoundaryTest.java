@@ -10,6 +10,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import io.ontomato.dataengine.bean.workflow.GrantScope;
 import io.ontomato.dataengine.bean.workflow.Workflow;
 import io.ontomato.dataengine.bean.workflow.WorkflowDirectoryEntry;
+import io.ontomato.dataengine.bean.workflow.WorkflowStep;
+import com.alibaba.fastjson2.JSONArray;
+import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.dao.WorkflowDao;
 import io.ontomato.dataengine.service.ActionService;
 import io.ontomato.dataengine.service.CapabilityGrantQuery;
@@ -199,6 +202,52 @@ class WorkflowCountBoundaryTest {
         assertThrows(ResponseStatusException.class,
                 () -> controller.roleInstanceGrantRoles().handler().read(subject, Map.of()));
         verifyNoInteractions(access, grants);
+    }
+
+    @Test
+    void workflowGrantReadsReturnOnlySelectedRowsWithTheirLocalizedLabelsAndTones() {
+        var subject = new SubjectContext(new VerifiedIdentity("domain", "member", CredentialLimit.UNRESTRICTED),
+                null, Map.of(), Set.of(), Set.of());
+        var workflow = new Workflow();
+        workflow.setId("wf");
+        var step = new WorkflowStep();
+        step.setName("Review");
+        step.setRoleCode("buyer");
+        step.setActionId("purchase");
+        step.setCaseScoped(true);
+        workflow.setSteps(List.of(step));
+        when(workflows.queryById("wf", "domain")).thenReturn(workflow);
+        when(grants.grantsInDomain("domain")).thenReturn(List.of(
+                new CapabilityGrantQuery.Grant("r", "buyer", "ACTION", "purchase", null, "wf", "1", 1, GrantScope.ALL, true),
+                new CapabilityGrantQuery.Grant("r", "buyer", "ACTION", "archive", null, "wf", "0", 2, GrantScope.ALL, false),
+                new CapabilityGrantQuery.Grant("r2", "direct", "ACTION", "purchase", null, null, null, null, GrantScope.ALL, true),
+                new CapabilityGrantQuery.Grant("r3", "other", "ACTION", "archive", null, "other", "0", 2, GrantScope.ALL, true)));
+
+        var controller = controller();
+        io.ontomato.dataengine.service.LangService labels = (locale, key) -> key.substring("panels.workflow.".length());
+        ReflectionTestUtils.setField(controller, "langService", labels);
+        var params = Map.<String, Object>of("primaryKey", "wf");
+        var caseRows = (JSONArray) controller.workflowPanelGrantCaseScopedSteps().handler().read(subject, params);
+        assertEquals(List.of(JSONObject.of("primaryKey", "1", "label", "Review",
+                "fieldLabels", JSONObject.of("roleCode", "fields.roleCode", "stepName", "fields.stepName", "actionName", "fields.actionName"),
+                "fields", JSONObject.of("roleCode", "buyer", "stepName", "Review", "actionName", "purchase"))), caseRows);
+
+        var current = (JSONArray) controller.workflowPanelGrantInForce().handler().read(subject, params);
+        assertEquals(1, current.size());
+        var currentRow = current.getJSONObject(0);
+        assertEquals(List.of("purchase · 1 · scope.all"), currentRow.getJSONObject("fields").get("capabilities"));
+        assertEquals(currentRow.getJSONObject("fields").get("capabilities"), currentRow.getJSONObject("tags").get("capabilities"));
+
+        var previous = (JSONArray) controller.workflowPanelGrantSuperseded().handler().read(subject, params);
+        assertEquals(1, previous.size());
+        assertEquals(List.of("archive · 2 · scope.all"), previous.getJSONObject(0).getJSONObject("fields").get("capabilities"));
+        assertEquals("info", previous.getJSONObject(0).getJSONObject("tones").getString("capabilities"));
+
+        var direct = (JSONArray) controller.workflowPanelGrantDirect().handler().read(subject, params);
+        assertEquals(1, direct.size());
+        assertEquals(List.of("purchase · scope.all"), direct.getJSONObject(0).getJSONObject("fields").get("capabilities"));
+        assertEquals("success", direct.getJSONObject(0).getJSONObject("tones").getString("capabilities"));
+        verify(management, times(4)).require(subject, WorkflowController.READ);
     }
 
     private ResultActions count(String path, String request, int total) throws Exception {
