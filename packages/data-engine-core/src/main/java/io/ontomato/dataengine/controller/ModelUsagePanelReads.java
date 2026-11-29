@@ -72,7 +72,7 @@ final class ModelUsagePanelReads {
                 "fieldLabels", fieldLabels);
     }
 
-    JSONObject form(JSONObject settings, JSONObject agents, JSONObject modelOptions, boolean retrieverEditable,
+    JSONObject form(JSONObject settings, JSONObject agents, boolean retrieverEditable,
             Object drafts, String language, Function<List<ChatModelSelection>, List<ChatModelSelectionCheck>> check) {
         var visibleAgents = agents.getJSONArray("agents").stream().map(JSONObject.class::cast).toList();
         var values = values(settings, visibleAgents, drafts);
@@ -97,11 +97,9 @@ final class ModelUsagePanelReads {
         }
 
         var levels = new LinkedHashMap<String, List<String>>();
-        for (var value : modelOptions.getJSONArray("models")) {
-            var item = (JSONObject) value;
-            if (!"chat".equals(item.getString("type"))) continue;
-            var supported = item.getJSONArray("levels");
-            levels.put(item.getString("name"), supported == null ? List.of() : supported.toJavaList(String.class));
+        var descriptions = settings.getJSONObject("descriptions");
+        for (var name : descriptions.keySet()) {
+            levels.put(name, descriptions.getJSONObject(name).getJSONArray("levels").toJavaList(String.class));
         }
         var models = settings.getJSONObject("models");
         var chat = new ArrayList<JSONObject>();

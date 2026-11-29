@@ -210,7 +210,7 @@ public class ModelSettingsController {
       management.require(subject, AGENTS_READ);
       String domain = subject.identity().domainId();
       return panel.form(panelSettings(domain), readAgentModels(subject),
-          panelRuntimeFacts(() -> readModelOptions(domain)), retrieverAccess.decide(subject, Verb.EDIT).allowed(),
+          retrieverAccess.decide(subject, Verb.EDIT).allowed(),
           parameters.get("values"), LocaleContextHolder.getLocale().toLanguageTag(),
           selections -> panelRuntimeFacts(() -> runtime.checkChatModelSelections(domain, selections)));
     });

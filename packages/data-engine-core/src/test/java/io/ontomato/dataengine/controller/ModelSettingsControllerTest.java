@@ -70,12 +70,8 @@ class ModelSettingsControllerTest {
     when(runtime.json("verified-domain", "model-settings", "/v1/models/settings", "GET", null, null))
         .thenReturn(JSONObject.parseObject("""
             {"models":{"chat":{"connection":"one","model":"chat","type":"chat"},
-              "next":{"connection":"two","model":"next","type":"chat"}},"defaultModel":"chat"}
-            """));
-    when(runtime.json("verified-domain", "model-options", "/v1/models/options", "GET", null, null))
-        .thenReturn(JSONObject.parseObject("""
-            {"models":[{"name":"chat","type":"chat","levels":["default","high"]},
-              {"name":"next","type":"chat","levels":["default","low"]}]}
+              "next":{"connection":"two","model":"next","type":"chat"}},"defaultModel":"chat",
+              "descriptions":{"chat":{"levels":["high"]},"next":{"levels":["low"]}}}
             """));
     when(agents.list("verified-domain", true)).thenReturn(JSONObject.parseObject("""
         {"agents":[{"id":"retriever","kind":"retrieval","modelSelection":{"modelId":"chat"}}]}
