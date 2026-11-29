@@ -4012,7 +4012,7 @@ it("presents removals for the four governance lists from the same owner batch", 
     const params = query ? { search: "filtered", page: { number: 2, size: 5 } } : {};
     const primaryKey = query ? {} : { primaryKey: "selected-unit" };
     const operations = { [button]: { operation: { kind: "PlatformOperation", id }, target: { row: true } } };
-    // The list carries its rows' removal refusal only when the page binds the removal to rows.
+    // The owner answers row conclusions only when the page binds the removal to rows.
     for (const bound of [true, false]) {
       mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {
         data: { rows: { source: { type: { kind: "PlatformObjectType", id: rowType } }, read: method } },
@@ -4022,21 +4022,17 @@ it("presents removals for the four governance lists from the same owner batch", 
         declaration: { result: query ? "panelRecordQuery" : "panelRecordList", ...(!query && { rowType }) },
         selection: { typeId, method, ...primaryKey }, params, inputs: {},
       });
-      const ownerConcluded = ((typeId === ROLE || typeId === PERMISSION_POLICY) && method === "query")
-        || (typeId === ORG_UNIT && method === "members");
       results.push({
-        status: "ready", payload: ownerConcluded || !bound ? value : { value, rowRefusals: {
-          [membershipKeys.blocked]: "Owner reason", [membershipKeys.allowed]: null,
-        } },
-        ...(ownerConcluded && bound && { rowOperations: { [rowType]: {
+        status: "ready", payload: value,
+        ...(bound && { rowOperations: { [rowType]: {
           [membershipKeys.blocked]: { [id]: { available: false, unavailable: { reason: "Owner reason" } } },
           [membershipKeys.allowed]: { [id]: { available: true } },
         } } }),
       });
       calls.push({
         type: typeId, name: method,
-        parameters: { ...params, ...primaryKey, ...(!ownerConcluded && bound && { inspectRowRemoval: true }) },
-        ...(ownerConcluded && bound && { rowOperations: [id] }),
+        parameters: { ...params, ...primaryKey },
+        ...(bound && { rowOperations: [id] }),
       });
       expected.push({ status: "ready", value, ...(bound && { rowOperations: {
         [`${rowType}:${membershipKeys.blocked}`]: { [button]: { available: false, unavailable: { reason: "Owner reason" } } },
