@@ -1,5 +1,5 @@
 import type { Component } from "vue";
-import type { ProcessStepView, ShellLabels, ToolRendererOverride } from "./types";
+import type { DisplayProcessStep, ProcessStepView, ShellLabels, StepActivity, ToolRendererOverride } from "./types";
 
 const SKILL_SCRIPT = /(?:^|[\s"'=/])skills\/([A-Za-z0-9][A-Za-z0-9._-]*)\//;
 
@@ -20,10 +20,7 @@ export function resolveToolRenderer(
   return overrides.find((entry) => entry.tools?.includes(step.toolName))?.component ?? null;
 }
 
-/** The business action a step performs; the process view names steps and summarizes runs by it. */
-export type StepActivity =
-  | "read" | "write" | "edit" | "run" | "skill" | "other"
-  | "schema" | "values" | "query" | "knowledge" | "dataset" | "compute";
+export type { StepActivity } from "./types";
 
 // Only a script that node actually runs counts; reading or editing the file (cat, sed) does not.
 const SCRIPT_PATH = String.raw`(?:"[^"]*?|'[^']*?|[^\s"';&|]*?)`;
@@ -46,15 +43,18 @@ const ANALYST_ACTIVITY: Record<string, StepActivity> = {
   knowledge: "knowledge",
 };
 
-/** Classifies a tool step by what its command does: analyst commands, dataset delivery, program runs. */
-export function stepActivity(step: Pick<ProcessStepView, "toolName" | "skill" | "args">): StepActivity {
+type ActivityStep = Pick<DisplayProcessStep, "toolName" | "skill" | "activity" | "args">;
+
+/** Registered tools carry their display activity. Native AgentShell still has runtime arguments. */
+export function stepActivity(step: ActivityStep): StepActivity {
+  if (step.activity !== undefined) return step.activity;
   switch (step.toolName) {
     case "read":
     case "write":
     case "edit":
       return step.toolName;
     case "bash": {
-      const command = typeof step.args.command === "string" ? step.args.command : "";
+      const command = typeof step.args?.command === "string" ? step.args.command : "";
       const analyst = ANALYST_COMMAND.exec(command)?.[1];
       if (analyst) return ANALYST_ACTIVITY[analyst] ?? "skill";
       if (DATASET_COMMAND.test(command)) return "dataset";
@@ -93,7 +93,7 @@ export function activityLabel(activity: StepActivity, labels: ActivityLabels): s
 
 /** One line for a finished group of steps: the distinct actions in order, e.g. "Inspect ontology · Run query". */
 export function activitySummary(
-  steps: Pick<ProcessStepView, "kind" | "toolName" | "skill" | "args">[],
+  steps: (ActivityStep & Pick<ProcessStepView, "kind">)[],
   labels: ActivityLabels,
 ): string {
   const phrases: string[] = [];
@@ -108,7 +108,7 @@ export function activitySummary(
 
 /** How the default view names a step: a verb, its main subject and secondary detail. */
 export function describeTool(
-  step: Pick<ProcessStepView, "toolName" | "skill" | "text" | "args">,
+  step: ActivityStep & Pick<ProcessStepView, "text">,
   labels: ActivityLabels,
 ): { verb: string; subject: string; detail: string } {
   const activity = stepActivity(step);
