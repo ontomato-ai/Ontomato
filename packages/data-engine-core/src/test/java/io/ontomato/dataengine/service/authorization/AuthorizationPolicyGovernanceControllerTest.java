@@ -67,18 +67,20 @@ class AuthorizationPolicyGovernanceControllerTest {
     private final AdminService admin = mock(AdminService.class);
     private final User user = mock(User.class);
     private MockMvc http;
+    private AuthorizationService authorization;
+    private PolicyEntryRoots entryRoots;
     private AuthorizationPolicyGovernanceController controller;
 
     @BeforeEach
     void setUp() {
         var operations = new ManagementOperations(List.of(new AuthorizationPolicies.Operations()));
         var grants = mock(CapabilityGrantLookup.class);
-        var authorization = new AuthorizationService(subjects, store, operations, grants, mock(DataPermissionLookup.class));
+        authorization = new AuthorizationService(subjects, store, operations, grants, mock(DataPermissionLookup.class));
         var policies = new AuthorizationPolicies(store, operations, authorization, actions, admin, null, null, null);
         var inspector = new AuthorizationAccessInspector(authorization, store, subjects, policies, workflows, grants, actions);
+        entryRoots = new PolicyEntryRoots(authorization, policies, inspector, catalog, subjects, store, actions);
         controller = new AuthorizationPolicyGovernanceController(new WorkbenchServiceAuthentication("workbench"),
-                identity, authorization, policies, inspector, catalog, store,
-                new PolicyEntryRoots(authorization, policies, inspector, catalog, subjects, store, actions), workflows, triggers);
+                identity, authorization, policies, inspector, catalog, store, entryRoots, workflows, triggers);
         var beans = new DefaultListableBeanFactory();
         beans.registerSingleton("access", new ManagementRequestAccess(identity, authorization, operations));
         var registry = new InterceptorRegistry() {
@@ -219,6 +221,19 @@ class AuthorizationPolicyGovernanceControllerTest {
                 .andExpect(jsonPath("$.entries[1].panelIds", containsInAnyOrder("same")))
                 .andExpect(jsonPath("$.existingGrants").isEmpty())
                 .andExpect(jsonPath("$.targetPolicyRoleIds").isEmpty());
+    }
+
+    @Test
+    void blankPolicyIdDoesNotSelectAPolicyInTheSharedEntryRead() {
+        permissions(true, false);
+        var identity = new AuthorizationService.VerifiedIdentity(
+                "domain", "operator", AuthorizationService.CredentialLimit.UNRESTRICTED);
+        var subject = authorization.resolveSubject(identity);
+        var withoutPolicy = entryRoots.read(subject, null, Set.of(), Locale.ENGLISH);
+        assertEquals(withoutPolicy, entryRoots.read(subject, "", Set.of(), Locale.ENGLISH));
+        assertEquals(withoutPolicy, entryRoots.read(subject, " ", Set.of(), Locale.ENGLISH));
+        verify(store, never()).policyObjectGrants(eq("domain"), anyString());
+        verify(store, never()).policyRoleIds(eq("domain"), anyString());
     }
 
     @Test

@@ -52,17 +52,18 @@ public class PolicyEntryRoots {
         requireRead(ctx);
         var domainId = ctx.identity().domainId();
         var entries = PolicyEntryCatalog.list(catalog, subjects, domainId, entryIds, locale);
+        var targetPolicyId = policyId == null || policyId.isBlank() ? null : policyId;
         var existing = List.<ExistingGrant>of();
         var roles = Set.<String>of();
-        if (policyId != null) {
-            existing = policies.listObjectGrants(ctx, policyId).stream()
+        if (targetPolicyId != null) {
+            existing = policies.listObjectGrants(ctx, targetPolicyId).stream()
                     .map(grant -> new ExistingGrant(grant.policyId(), grant.target().kind(),
                             grant.target().id(), grant.verb(), grant.scope()))
                     .toList();
-            roles = policies.policyRoleIds(ctx, policyId);
+            roles = policies.policyRoleIds(ctx, targetPolicyId);
         }
-        var restrictions = policyId == null ? Map.<Verb, String>of() : store.objectGrantRestrictions(domainId, policyId);
-        return new EntryRootsResult(policyId, entries, existing, roles, restrictions,
+        var restrictions = targetPolicyId == null ? Map.<Verb, String>of() : store.objectGrantRestrictions(domainId, targetPolicyId);
+        return new EntryRootsResult(targetPolicyId, entries, existing, roles, restrictions,
                 publishedActions(domainId), inspector.workflowStepActions(domainId));
     }
 

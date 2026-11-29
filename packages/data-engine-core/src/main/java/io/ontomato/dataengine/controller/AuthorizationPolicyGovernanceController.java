@@ -117,7 +117,7 @@ public class AuthorizationPolicyGovernanceController {
     @PostMapping("/entry-roots")
     public PolicyEntryRoots.EntryRootsResult entryRoots(HttpServletRequest request, @RequestBody EntryRootsRequest input, Locale locale) {
         var ctx = authorization.resolveSubject(actor(request));
-        return entryRoots.read(ctx, blank(input.policyId()) ? null : input.policyId(),
+        return entryRoots.read(ctx, input.policyId(),
                 input.entryIds() == null ? Set.of() : input.entryIds(), locale);
     }
 
