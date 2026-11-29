@@ -577,11 +577,14 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
   app.post(
     "/v1/sessions/:sessionId/run-intents/:runId/cancel",
     route(async (req, res) => {
-      z.object({}).strict().parse(req.body);
+      const { executionKind } = z.object({
+        executionKind: agentAuthoritySchema.shape.executionKind.optional(),
+      }).strict().parse(req.body);
       await runtime.closeRunIntent(
         scope(req).scope,
         runtimeIdSchema.parse(req.params.sessionId),
         runtimeIdSchema.parse(req.params.runId),
+        executionKind,
       );
       res.status(204).end();
     }),

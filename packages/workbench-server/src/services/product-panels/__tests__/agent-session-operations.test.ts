@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import express from "express";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi, type MockInstance } from "vitest";
 import { AGENT_EXECUTION_HEADER } from "@ontomato/contracts/agent-runtime-business-callbacks";
-import { EXECUTION_CONTEXT_HEADER, previewExecutionContextHeader } from "@ontomato/contracts/execution-context";
+import { EXECUTION_CONTEXT_HEADER, PREVIEW_CONVERSATION_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN, previewExecutionContextHeader } from "@ontomato/contracts/execution-context";
 import { AGENT_DEFINITION, AGENT_SESSION, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
 import { agentInputSchema } from "@ontomato/contracts/agent-channel";
 import { agentHostSendRequestSchema } from "@ontomato/contracts/agent-host";
@@ -330,6 +330,52 @@ it("stops a queued run by its owned session and returns only the cancellation re
     kind: "dispatched", intentId, outcome: { kind: "success", data: { accepted: true, sessionId, runId } },
   });
   expect(runtimeRequest).toHaveBeenCalledWith("/v1/sessions/" + sessionId + "/run-intents/" + runId + "/cancel", "POST", {});
+});
+
+it.each([
+  { caller: "preview", selected: "live", refused: true },
+  { caller: "preview", selected: "preview", refused: false },
+  { caller: "live", selected: "live", refused: false },
+] as const)("carries the trusted $caller identity when cancelling a $selected run", async ({ caller, selected, refused }) => {
+  const headers: Record<string, string> = caller === "preview" ? { [EXECUTION_CONTEXT_HEADER]: previewExecutionContextHeader } : {};
+  const { intentId } = await prepare("cancel", { runId }, { headers });
+  const query = mocks.query.getMockImplementation()!;
+  mocks.query.mockImplementation(async (sql: string, values: unknown[]) => {
+    if (sql.startsWith("SELECT session_id FROM assistant_turns")) return { rows: [{ session_id: sessionId }] };
+    return query(sql, values);
+  });
+  const effects: string[] = [];
+  const authoring = await import("../../assistant/authoring");
+  const governance = await import("../../assistant/governance");
+  const closeAuthoring = vi.spyOn(authoring, "closeAuthoringRun").mockImplementation(async () => { effects.push("authoring"); });
+  const closeGovernance = vi.spyOn(governance, "closeGovernanceWindow").mockImplementation(async () => { effects.push("governance"); });
+  const runtimeCancel = `/v1/sessions/${sessionId}/run-intents/${runId}/cancel`;
+  runtimeRequest.mockImplementationOnce(async (_path, _method, body) => {
+    effects.push("runtime");
+    if (selected === "live" && JSON.stringify(body) === JSON.stringify({ executionKind: "preview" }))
+      throw new HttpError(422, PREVIEW_CONVERSATION_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN);
+  });
+
+  const response = await dispatch(intentId);
+  expect({ calls: runtimeRequest.mock.calls, effects }).toEqual({
+    calls: [[runtimeCancel, "POST", caller === "preview" ? { executionKind: "preview" } : {}]],
+    effects: refused ? ["runtime"] : caller === "preview" ? ["runtime", "authoring", "governance"] : ["authoring", "governance", "runtime"],
+  });
+  if (refused) {
+    expect(response).toMatchObject({ outcome: { kind: "refusal", code: PREVIEW_WRITE_FORBIDDEN, message: PREVIEW_CONVERSATION_WRITE_MESSAGE } });
+    expect(closeAuthoring).not.toHaveBeenCalled();
+    expect(closeGovernance).not.toHaveBeenCalled();
+  } else {
+    expect(response).toMatchObject({ outcome: { kind: "success", data: { accepted: true, sessionId, runId } } });
+    expect(closeAuthoring).toHaveBeenCalledWith(runId, sessionId, owner, "cancelled");
+    expect(closeGovernance).toHaveBeenCalledWith(runId, owner);
+  }
+});
+
+it("ignores browser-supplied execution identity in the cancellation body", async () => {
+  const response = await post(`/assistant/sessions/${sessionId}/runs/${runId}/cancel`, { executionKind: "preview" });
+  expect(response.status).toBe(200);
+  expect(runtimeRequest.mock.calls).toEqual([[`/v1/sessions/${sessionId}/run-intents/${runId}/cancel`, "POST", {}]]);
 });
 
 const humanOperations = [
