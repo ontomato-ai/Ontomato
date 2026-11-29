@@ -5791,16 +5791,15 @@ it("describes builder history row actions from the admitted workspace, drift and
   }
 });
 
-it("maps execution user option pages and repeated selected IDs from one registered batch", async () => {
+it("forwards execution user options and selections from their Java owner in one registered batch", async () => {
   const user = "11111111-1111-4111-8111-111111111111";
   const deleted = "22222222-2222-4222-8222-222222222222";
   const first = { keyword: "ali", page: { number: 1, size: 10 } };
   const second = { ...first, page: { number: 2, size: 10 } };
   const values = [deleted, null, user, deleted];
-  const texts = (key: string) => tForLocale(credentials.locale, `panels.agentOptions.${key}`);
-  const own = { primaryKey: "@default", value: null, label: texts("executionOwn") };
+  const own = { primaryKey: "@default", value: null, label: "The reader's own permissions" };
   const member = { primaryKey: user, value: user, label: "Alice" };
-  const unavailable = { primaryKey: deleted, value: deleted, label: deleted, unavailable: { reason: texts("deleted") } };
+  const unavailable = { primaryKey: deleted, value: deleted, label: deleted, unavailable: { reason: "This user has been deleted." } };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const [method, params] of [["options", first], ["options", second], ["resolve", { values }]] as const) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
@@ -5809,11 +5808,10 @@ it("maps execution user option pages and repeated selected IDs from one register
   }
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  const unavailableSelection = { id: deleted, name: deleted, available: false, reason: "deleted" };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: [{ id: user, name: "Alice" }] },
-    { status: "ready", payload: [{ id: user, name: "Alice" }] },
-    { status: "ready", payload: [unavailableSelection, { id: user, name: "Alice", available: true }, unavailableSelection] },
+    { status: "ready", payload: { options: [own, member] } },
+    { status: "ready", payload: { options: [member] } },
+    { status: "ready", payload: { options: [unavailable, own, member, unavailable] } },
   ] });
 
   const prepared = await prepareRegisteredDataReads(credentials, [request, request, request]);
@@ -5823,9 +5821,9 @@ it("maps execution user option pages and repeated selected IDs from one register
     { status: "ready", value: { options: [unavailable, own, member, unavailable] } },
   ]);
   expect(mocks.read.mock.lastCall![1].map(({ call }: JavaPanelRead) => call)).toEqual([
-    { type: USER, name: "options", parameters: { keyword: "ali", pageNum: 1, pageSize: 10 } },
-    { type: USER, name: "options", parameters: { keyword: "ali", pageNum: 2, pageSize: 10 } },
-    { type: USER, name: "resolve", parameters: { ids: [deleted, user, deleted] } },
+    { type: USER, name: "options", parameters: first },
+    { type: USER, name: "options", parameters: second },
+    { type: USER, name: "resolve", parameters: { values } },
   ]);
   expect(mocks.read).toHaveBeenCalledTimes(1);
   expect(fetch).not.toHaveBeenCalled();

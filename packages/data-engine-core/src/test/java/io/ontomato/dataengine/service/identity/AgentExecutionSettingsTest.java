@@ -52,7 +52,8 @@ class AgentExecutionSettingsTest extends PostgresTestDatabase {
     when(identity.requireTarget("domain", "target")).thenReturn(target);
     when(keys.issueKey(target)).thenReturn("shared-key");
     when(keys.accepts("shared-key", "domain", "target")).thenReturn(true);
-    http = MockMvcBuilders.standaloneSetup(new AgentExecutionController(new WorkbenchServiceAuthentication("service"), settings))
+    http = MockMvcBuilders.standaloneSetup(new AgentExecutionController(new WorkbenchServiceAuthentication("service"), settings,
+        (language, key) -> key))
       .setControllerAdvice(new OntologyAgentErrors((language, key) -> key)).setMessageConverters(new MappingJackson2HttpMessageConverter()).build();
   }
   private void operatorAdministrator(boolean administrator) {

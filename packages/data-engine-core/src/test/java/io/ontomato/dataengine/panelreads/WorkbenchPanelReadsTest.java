@@ -1,5 +1,6 @@
 package io.ontomato.dataengine.panelreads;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -131,7 +132,8 @@ class WorkbenchPanelReadsTest {
         var logging = new ServiceLogFilter(identity);
         var registry = new LoggingInterceptors();
         logging.addInterceptors(registry);
-        var execution = new AgentExecutionController(null, new AgentExecutionSettings(executionIdentity, null, null));
+        var execution = new AgentExecutionController(null, new AgentExecutionSettings(executionIdentity, null, null),
+            (language, key) -> language + ":" + key);
         WorkbenchPanelRead userOptions = ReflectionTestUtils.invokeMethod(execution, "executionUserOptions");
         WorkbenchPanelRead userResolve = ReflectionTestUtils.invokeMethod(execution, "executionUserResolve");
         var reads = new WorkbenchPanelReads(applications, authorization, executor,
@@ -756,24 +758,51 @@ class WorkbenchPanelReadsTest {
         var ordinary = new SubjectContext(subject.identity(),
             new RoleResolution(Set.of(), Set.of(), List.of(), Set.of(), Map.of(), false), Map.of(), Set.of(), Set.of());
         when(authorization.resolveSubject(subject.identity())).thenReturn(effectiveAdmin, ordinary);
-        var id = "11111111-1111-4111-8111-111111111111";
-        when(executionIdentity.options("d", "ali", 2, 10)).thenReturn(List.of(new AgentExecutionIdentity.Option(id, "Alice")));
-        when(executionIdentity.selected("d", id)).thenReturn(new AgentExecutionIdentity.Selected(id, "Alice", false, "disabled"));
-        var path = read("registered", "panel", "frame", "registered");
-        var options = path.replace("example:type", "platform:User").replace("\"query\"", "\"options\"")
-            .replace("{\"selected\":\"registered\"}", "{\"keyword\":\"ali\",\"pageNum\":2,\"pageSize\":10}");
-        var resolve = path.replace("example:type", "platform:User").replace("\"query\"", "\"resolve\"")
-            .replace("{\"selected\":\"registered\"}", "{\"ids\":[\"" + id + "\",\"" + id + "\"]}");
+        when(executionIdentity.options("d", "", 1, 20)).thenReturn(List.of(
+            new AgentExecutionIdentity.Option("b", "Bob"), new AgentExecutionIdentity.Option("a", "Alice")));
+        when(executionIdentity.options("d", "ali", 2, 10)).thenReturn(List.of(new AgentExecutionIdentity.Option("a", "Alice")));
+        when(executionIdentity.selected("d", "a")).thenReturn(new AgentExecutionIdentity.Selected("a", "Alice", true, null));
+        when(executionIdentity.selected("d", "off")).thenReturn(new AgentExecutionIdentity.Selected("off", "Bob", false, "disabled"));
+        when(executionIdentity.selected("d", "deleted")).thenReturn(new AgentExecutionIdentity.Selected("deleted", "deleted", false, "deleted"));
+        when(executionIdentity.selected("d", "left")).thenReturn(new AgentExecutionIdentity.Selected("left", "Chen", false, "not-member"));
+        var path = read("registered", "panel", "frame", "registered").replace("example:type", "platform:User");
+        var options = path.replace("\"query\"", "\"options\"");
+        var first = options.replace("{\"selected\":\"registered\"}", "{}");
+        var second = options.replace("{\"selected\":\"registered\"}", "{\"keyword\":\"ali\",\"page\":{\"number\":2,\"size\":10}}");
+        var resolve = path.replace("\"query\"", "\"resolve\"").replace("{\"selected\":\"registered\"}", "{\"values\":%s}");
 
-        http.perform(request(batch(options))).andExpect(status().isOk())
-            .andExpect(jsonPath("$.results[0].payload.length()").value(1))
-            .andExpect(jsonPath("$.results[0].payload[0].id").value(id));
-        http.perform(request(batch(options, resolve))).andExpect(status().isOk())
-            .andExpect(jsonPath("$.results[0].payload").isEmpty())
-            .andExpect(jsonPath("$.results[1].payload[0].reason").value("disabled"))
-            .andExpect(jsonPath("$.results[1].payload[1].id").value(id));
+        http.perform(request(batch(first, second, resolve.formatted("[\"off\",null,\"a\",\"deleted\",\"left\",\"off\"]")))
+                .locale(Locale.FRENCH)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[0].payload.options[*].primaryKey", org.hamcrest.Matchers.is(List.of("@default", "b", "a"))))
+            .andExpect(jsonPath("$.results[0].payload.options[0].value").hasJsonPath())
+            .andExpect(jsonPath("$.results[0].payload.options[0].value").value(nullValue()))
+            .andExpect(jsonPath("$.results[0].payload.options[0].label").value("fr:panels.agentOptions.executionOwn"))
+            .andExpect(jsonPath("$.results[1].payload.options[*].value", org.hamcrest.Matchers.is(List.of("a"))))
+            .andExpect(jsonPath("$.results[2].payload.options[*].primaryKey",
+                org.hamcrest.Matchers.is(List.of("off", "@default", "a", "deleted", "left", "off"))))
+            .andExpect(jsonPath("$.results[2].payload.options[0].unavailable.reason").value("fr:panels.agentOptions.disabled"))
+            .andExpect(jsonPath("$.results[2].payload.options[1].value").hasJsonPath())
+            .andExpect(jsonPath("$.results[2].payload.options[1].value").value(nullValue()))
+            .andExpect(jsonPath("$.results[2].payload.options[2].unavailable").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.results[2].payload.options[3].unavailable.reason").value("fr:panels.agentOptions.deleted"))
+            .andExpect(jsonPath("$.results[2].payload.options[4].unavailable.reason").value("fr:panels.agentOptions.not-member"));
+
+        http.perform(request(batch(first, second, resolve.formatted("[1]"), resolve.formatted("[\"\"]"),
+                resolve.formatted("[\" \"]"), resolve.formatted("[\"anonymous\"]"),
+                options.replace("{\"selected\":\"registered\"}", "{\"page\":{\"number\":1,\"size\":101}}"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[0].payload.options[*].primaryKey", org.hamcrest.Matchers.is(List.of("@default"))))
+            .andExpect(jsonPath("$.results[1].payload.options").isEmpty())
+            .andExpect(jsonPath("$.results[2:].status", org.hamcrest.Matchers.is(List.of("error", "error", "error", "error", "error"))))
+            .andExpect(jsonPath("$.results[2:].code", org.hamcrest.Matchers.is(List.of("PANEL_READ_INPUT_INVALID", "PANEL_READ_INPUT_INVALID",
+                "INVALID_REQUEST", "PANEL_READ_OWNER_RESPONSE_INVALID", "INVALID_REQUEST"))));
+        verify(executionIdentity).options("d", "", 1, 20);
         verify(executionIdentity).options("d", "ali", 2, 10);
-        verify(executionIdentity, times(2)).selected("d", id);
+        verify(executionIdentity, times(2)).selected("d", "off");
+        verify(executionIdentity).selected("d", "a");
+        verify(executionIdentity).selected("d", "deleted");
+        verify(executionIdentity).selected("d", "left");
+        verify(executionIdentity).selected("d", "anonymous");
         verifyNoMoreInteractions(executionIdentity);
         verify(identity, times(2)).verifyWorkbenchPanelViewer();
         verify(identity, never()).getCurrentUser();

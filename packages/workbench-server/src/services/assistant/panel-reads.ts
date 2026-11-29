@@ -1,13 +1,8 @@
-import { z } from "zod";
-import { agentExecutionOptionsSchema, type AgentExecutionOptions } from "@ontomato/contracts/assistant-chat";
 import { modelNameSchema } from "@ontomato/contracts/model-settings";
-import { panelReadParameterSchemas, type PanelOption } from "@ontomato/contracts/panel-projection";
-import { MODEL_OPTION, USER } from "@ontomato/contracts/platform-object-types";
+import { type PanelOption } from "@ontomato/contracts/panel-projection";
+import { MODEL_OPTION } from "@ontomato/contracts/platform-object-types";
 import { tForLocale } from "../../i18n";
-import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
-import { ownerReadRegistration, presentedRegisteredDataRead, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
-import type { PanelReadSelection } from "../product-panels/registered-data-read";
-import { queryExecutionOptions } from "./execution-setting";
+import { presentedRegisteredDataRead, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { presentDomainModelOptions, readDomainModelOptions } from "./model-panel-form";
 
 function resolveModelChoices(options: readonly PanelOption[], values: readonly unknown[], locale?: string) {
@@ -30,65 +25,7 @@ export function createModelOptionPanelReadPresenter(locale?: string) {
   };
 }
 
-const executionUserId = agentExecutionOptionsSchema.shape.users.element.shape.id;
-const executionSelectionSchema = agentExecutionOptionsSchema.shape.selected.unwrap();
-
-function executionOwnOption(locale?: string): PanelOption {
-  return { primaryKey: "@default", value: null, label: tForLocale(locale, "panels.agentOptions.executionOwn") };
-}
-
-function presentExecutionUserOptions(users: AgentExecutionOptions["users"], pageNum: number, locale?: string) {
-  const members = users.map(({ id, name }): PanelOption => ({ primaryKey: id, value: id, label: name }));
-  // The empty choice heads the first page only, as every page after it continues the same list.
-  return { options: pageNum === 1 ? [executionOwnOption(locale), ...members] : members };
-}
-
-function presentExecutionUserSelection(selected: z.infer<typeof executionSelectionSchema>, locale?: string): PanelOption {
-  return {
-    primaryKey: selected.id, value: selected.id, label: selected.name,
-    ...(!selected.available && {
-      unavailable: { reason: tForLocale(locale, `panels.agentOptions.${selected.reason ?? "unavailable"}`) },
-    }),
-  };
-}
-
-function executionUserPage(keyword?: string, page?: { number: number; size: number }) {
-  return {
-    ...(keyword !== undefined && { keyword }),
-    ...(page && { pageNum: page.number, pageSize: page.size }),
-  };
-}
-
-export function prepareExecutionUserRead(selection: PanelReadSelection, params: Record<string, unknown>, locale?: string) {
-  if (selection.typeId !== USER) return;
-  if (selection.method === "options") {
-    const page = executionUserPage(panelReadParameterSchemas.keyword.optional().parse(params.keyword),
-      panelReadParameterSchemas.page.optional().parse(params.page));
-    return {
-      call: { type: USER, name: "options", parameters: page },
-      present: (payload: unknown) => presentExecutionUserOptions(agentExecutionOptionsSchema.shape.users.parse(payload), page.pageNum ?? 1, locale),
-    };
-  }
-  if (selection.method === "resolve") {
-    const values = z.array(executionUserId.nullable()).parse(params.values);
-    const ids = values.filter(id => id !== null);
-    return {
-      call: { type: USER, name: "resolve", parameters: { ids } },
-      present(payload: unknown) {
-        const selections = z.array(executionSelectionSchema).length(ids.length).parse(payload);
-        let index = 0;
-        return { options: values.map(value => value === null ? executionOwnOption(locale)
-          : presentExecutionUserSelection(selections[index++], locale)) };
-      },
-    };
-  }
-}
-
 export const assistantDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  ownerReadRegistration(USER, "options", ({ selection, params, credentials }) =>
-    prepareExecutionUserRead(selection, params, credentials.locale)),
-  ownerReadRegistration(USER, "resolve", ({ selection, params, credentials }) =>
-    prepareExecutionUserRead(selection, params, credentials.locale)),
   presentedRegisteredDataRead(MODEL_OPTION, "options", createModelOptionPanelReadPresenter),
   presentedRegisteredDataRead(MODEL_OPTION, "resolve", createModelOptionPanelReadPresenter),
 ];
