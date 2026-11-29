@@ -1,0 +1,33 @@
+{
+  "duration": {
+    "seconds": "{n} s",
+    "minutes": "{m} min {s} s",
+    "hours": "{h} h {m} min"
+  },
+  "runStatus": {
+    "running": "Running",
+    "completed": "Completed",
+    "workflowStarted": "Workflow started",
+    "failed": "Failed",
+    "skipped": "Skipped"
+  },
+  "runError": {
+    "credential_invalid": "The background credential no longer works",
+    "creator_unavailable": "The creator is disabled or no longer in this domain",
+    "permission_denied": "The creator lacks a permission it needs",
+    "target_unavailable": "What it runs is no longer available",
+    "definition_changed": "What it runs has changed and needs checking",
+    "application_unavailable": "The application is not installed",
+    "dependency_unavailable": "A service it depends on was unavailable",
+    "start_failed": "It could not start",
+    "run_failed": "It ended with an error",
+    "cancelled": "It was cancelled",
+    "interrupted": "It was interrupted; check what it did before running it again",
+    "autotest_busy": "The previous test batch was still running",
+    "prior_run_active": "The previous run of this task was still going",
+    "legacy_failure": "It failed before the upgrade"
+  },
+  "card": {
+    "viewResult": "View result"
+  }
+}

@@ -3,6 +3,7 @@ import {
   dashboardCardMetricParameters,
   dashboardCardPrimaryKey,
   dashboardMetricDescriptionSchema,
+  dashboardMetricOutputSchema,
   dashboardParameterFormSchema,
   parseDashboardCardPrimaryKey,
   type DashboardDetail,
@@ -33,7 +34,7 @@ import { localReadRegistration, ownerReadRegistration, type RegisteredDataReadRe
 import { getOwnedDashboard } from "./access";
 import { createDashboardCardReadSource } from "./chart-sources";
 import { ownedCard, requireMatchingOutput } from "./metric-data";
-import { metricCall, presentedMetricOutput } from "./panel-chart-read-plan";
+import { metricCall } from "./panel-chart-read-plan";
 import { listDashboards } from "./store";
 
 function findCardWithGroup(
@@ -435,9 +436,8 @@ export const dashboardDataReadRegistrations: RegisteredDataReadRegistration[] = 
     return {
       call: metricCall({ metricId: card.query.metricId, parameters: dashboardCardMetricParameters(card.query.parameters, parameters) }),
       present(payload) {
-        const presented = presentedMetricOutput(payload);
-        if (!registration) requireMatchingOutput(card, presented.value);
-        return presented;
+        if (!registration) requireMatchingOutput(card, dashboardMetricOutputSchema.parse(payload));
+        return payload;
       },
     };
   }),

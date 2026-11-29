@@ -8,7 +8,7 @@ import { definePanel } from "@ontomato/contracts/panel-manifest";
 import type { ProductPanelReadRequest } from "@ontomato/contracts/panel-host";
 import { applicationPanelUseSchema, type ProductProjection } from "@ontomato/contracts/product-panels";
 import { platformObjectTypes } from "@ontomato/contracts/platform-object-types";
-import { platformTaskRunSchema, platformTaskSchema } from "@ontomato/contracts/platform-schedules";
+import { platformTaskSchema } from "@ontomato/contracts/platform-schedules";
 import { platformTypeTableEntrySchema } from "@ontomato/contracts/platform-type-table";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { components } from "../../../../../packages/apps-sdk/src/catalogue";
@@ -258,23 +258,16 @@ afterEach(() => {
   useApplicationCatalog().applications.value = [];
 });
 
-it("exposes structured result object references on latest and single-run panel records", () => {
+it("exposes the latest structured result link on the task card", () => {
   const task = platformTaskSchema.parse({
     ...examples.creates.find(item => item.name === "agents-instruction")!.response,
     id: taskId,
     latestResult: { runId, link: conversationResultLink },
   });
-  const singleRun = platformTaskRunSchema.parse(run);
   const presenter = createTriggerReadPresenter("en", key => key);
   const row = presenter.rows([{ task, attention: { isRunning: false, needsIntervention: false, attentionGroup: "none" } }])[0]!;
   expect(row.fields.latestResultLink).toEqual({ kind: "json", value: conversationResultLink });
   expect(row.outputs?.latestResultPath).toBe(conversationResultLink.path);
-  const record = presenter.runRecord(runId, singleRun);
-  expect(record.fields.resultLink).toEqual({ kind: "json", value: conversationResultLink });
-  expect(record.fields.resultObject).toMatchObject({
-    kind: "reference", className: "platform:AgentSession", primaryKey: sessionId,
-  });
-  expect(record.outputs?.resultPath).toBe(conversationResultLink.path);
 });
 
 it("removes usePanelData, setInterval, and business-data PanelData members from the schedules builtin panel", () => {

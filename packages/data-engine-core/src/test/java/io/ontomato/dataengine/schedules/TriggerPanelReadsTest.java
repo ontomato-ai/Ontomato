@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import io.ontomato.dataengine.applications.ApplicationCatalog;
 import io.ontomato.dataengine.bean.trigger.Trigger;
+import io.ontomato.dataengine.panelreads.WorkbenchPanelRead.ValueResult;
 import io.ontomato.dataengine.service.IdentityPrincipalDirectory;
 import io.ontomato.dataengine.service.IdentityPrincipalDirectory.PrincipalOption;
 import io.ontomato.dataengine.service.IdentityService;
@@ -256,10 +257,87 @@ class TriggerPanelReadsTest {
     when(snapshot.domainId()).thenReturn("tenant");
     when(snapshot.executorId()).thenReturn("someone-else");
 
-    var failure = assertThrows(ScheduleException.class, () -> reads.triggerPanelRunRecord()
+    var failure = assertThrows(ScheduleException.class, () -> reads.triggerPanelRunRecord((language, key) -> key)
         .handler().read(subject, Map.of("primaryKey", "readable", "runId", id.toString())));
     assertEquals("TASK_NOT_FOUND", failure.code);
     verifyNoInteractions(identity);
+  }
+
+  @Test
+  void runRecordsRereadOnlyVisibleRunningRowsAndPreserveTheHistoryCursor() {
+    var task = trigger("readable");
+    when(store.get("readable", false)).thenReturn(task);
+    when(definitions.canRead(any(), any())).thenReturn(true);
+    var running = run(task, "running", "admin");
+    var earlier = IntStream.range(0, 20).mapToObj(index -> run(task, "completed", "admin")).toList();
+    var firstPage = new java.util.ArrayList<TaskStore.Run>();
+    firstPage.add(running);
+    firstPage.addAll(earlier);
+    var last = earlier.get(18);
+    when(store.history(task, "admin", null, null, 21)).thenReturn(firstPage);
+    when(store.run(last.id())).thenReturn(last);
+    when(store.history(task, "admin", last.startedAt(), last.id(), 21)).thenReturn(List.of(earlier.getLast()));
+    var history = reads.triggerPanelRunRecords((language, key) -> key).handler();
+
+    var active = assertInstanceOf(ValueResult.class, history.read(subject, Map.of("primaryKey", task.id())));
+    assertEquals(5000, active.rereadAfterMs());
+    assertNull(active.sourceObjectTypes());
+    var page = (JsonNode) active.payload();
+    assertEquals(20, page.get("rows").size());
+    assertEquals(last.id().toString(), page.get("nextCursor").asText());
+    assertEquals("running", page.at("/rows/0/outputs/status").asText());
+    var older = assertInstanceOf(JsonNode.class, history.read(subject,
+        Map.of("primaryKey", task.id(), "cursor", last.id().toString())));
+    assertEquals(earlier.getLast().id().toString(), older.at("/rows/0/primaryKey").asText());
+    assertFalse(older.has("nextCursor"));
+  }
+
+  @Test
+  void runRecordKeepsTheRequestedRunAndOnlyPollsUntilItsOwnTerminalAnswer() {
+    var task = trigger("readable");
+    when(store.get("readable", false)).thenReturn(task);
+    when(definitions.canRead(any(), any())).thenReturn(true);
+    when(task.executor()).thenReturn("other");
+    when(task.definition()).thenReturn(runDefinition());
+    when(task.pause()).thenReturn(new TaskStore.Failure("credential_invalid", "Private pause reason"));
+    var active = run(task, "running", "admin");
+    var completed = run(task, "completed", "admin");
+    when(store.history(task, "admin", null, null, 2)).thenReturn(List.of(active), List.of());
+    when(store.run(completed.id())).thenReturn(completed);
+    var record = reads.triggerPanelRunRecord((language, key) -> key).handler();
+
+    var current = assertInstanceOf(ValueResult.class, record.read(subject, Map.of("primaryKey", task.id())));
+    assertEquals(5000, current.rereadAfterMs());
+    assertEquals("The trigger is paused", ((JsonNode) current.payload()).at("/fields/pauseMessage").asText());
+    var focused = assertInstanceOf(JsonNode.class, record.read(subject,
+        Map.of("primaryKey", task.id(), "runId", completed.id().toString())));
+    assertEquals(completed.id().toString(), focused.get("primaryKey").asText());
+    assertEquals("platformSchedules.runStatus.workflowStarted", focused.at("/fields/status").asText());
+    assertEquals("Earlier result\n\nSecond paragraph", focused.at("/fields/result").asText());
+    assertEquals("/agents/chat?sessionId=old", focused.at("/outputs/resultPath").asText());
+    assertEquals(object("kind", "json", "value", completed.resultLink()), focused.at("/fields/resultLink"));
+    assertEquals(object("kind", "reference", "className", "platform:AgentSession", "primaryKey", "old",
+        "label", "platformSchedules.card.viewResult"), focused.at("/fields/resultObject"));
+    assertTrue(focused.at("/fields/pauseMessage").isMissingNode());
+
+    var empty = assertInstanceOf(JsonNode.class, record.read(subject, Map.of("primaryKey", task.id())));
+    assertEquals("UTC", empty.at("/fields/timeZone").asText());
+    assertEquals("The trigger is paused", empty.at("/fields/pauseMessage").asText());
+    assertFalse(empty.at("/outputs/isRunning").asBoolean());
+  }
+
+  private static TaskDefinition runDefinition() {
+    return new TaskDefinition("Schedule", "agents", object(), null, object(), "UTC", null, null, "workflow", "workflow");
+  }
+
+  private static TaskStore.Run run(Trigger task, String status, String executor) {
+    var started = Instant.parse("2026-11-29T00:00:00Z");
+    return new TaskStore.Run(UUID.randomUUID(), task.id(),
+        new TaskStore.Snapshot("tenant", "admin", runDefinition(), array(), "en", 1, executor, 1, null),
+        "manual", status, null, started, null, null, null, null,
+        object("appId", "agents", "path", "/agents/chat?sessionId=old",
+            "object", object("className", "platform:AgentSession", "primaryKey", "old")),
+        "Summary", object("workflowRunId", "workflow-run"), null, "# Earlier **result**\n\nSecond paragraph", 4599L);
   }
 
   @Test

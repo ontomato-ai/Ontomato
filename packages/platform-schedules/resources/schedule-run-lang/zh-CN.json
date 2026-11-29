@@ -1,0 +1,33 @@
+{
+  "duration": {
+    "seconds": "{n} 秒",
+    "minutes": "{m} 分 {s} 秒",
+    "hours": "{h} 小时 {m} 分"
+  },
+  "runStatus": {
+    "running": "运行中",
+    "completed": "完成",
+    "workflowStarted": "已启动流程",
+    "failed": "失败",
+    "skipped": "已跳过"
+  },
+  "runError": {
+    "credential_invalid": "后台凭证已失效",
+    "creator_unavailable": "创建人已停用或不在当前域",
+    "permission_denied": "创建人已失去所需权限",
+    "target_unavailable": "要运行的内容已不可用",
+    "definition_changed": "要运行的内容已变更，需要重新核对",
+    "application_unavailable": "所属应用未安装",
+    "dependency_unavailable": "依赖的服务当时不可用",
+    "start_failed": "未能启动",
+    "run_failed": "执行出错",
+    "cancelled": "已取消",
+    "interrupted": "执行中断，请确认已发生的结果后再决定是否重跑",
+    "autotest_busy": "上一批自动测试仍在运行",
+    "prior_run_active": "这个任务上一次还没跑完",
+    "legacy_failure": "升级前的失败记录"
+  },
+  "card": {
+    "viewResult": "查看结果"
+  }
+}

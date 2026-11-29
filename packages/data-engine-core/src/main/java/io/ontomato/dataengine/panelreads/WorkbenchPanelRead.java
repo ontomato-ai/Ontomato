@@ -64,6 +64,9 @@ public record WorkbenchPanelRead(String type, String name, Handler handler, bool
             Object payload,
             Map<String, Map<String, Map<String, RowOperationAvailability>>> rowOperations) {}
 
+    /** The owner may request another value read by time, by changed object type, or both. */
+    public record ValueResult(Object payload, Integer rereadAfterMs, List<String> sourceObjectTypes) {}
+
     /** One operation's conclusion for one object primary key. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record RowOperationAvailability(boolean available, Unavailable unavailable) {

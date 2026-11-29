@@ -17,6 +17,16 @@ export type PanelFixtureRead = (
   call: NonNullable<JavaPanelRead["call"]>, owner: OwnerFixtureHttp, viewer: JavaPanelViewer,
 ) => unknown | Promise<unknown>;
 
+class OwnerValueFixture {
+  constructor(readonly payload: unknown, readonly directives: Pick<
+    Extract<JavaPanelReadResult, { status: "ready" }>, "rereadAfterMs" | "sourceObjectTypes"
+  >) {}
+}
+
+export function ownerValue(payload: unknown, directives: OwnerValueFixture["directives"]) {
+  return new OwnerValueFixture(payload, directives);
+}
+
 export function ownerData(body: { success: boolean; code?: string; message?: string; data: unknown }) {
   if (!body.success) throw new HttpError(422, body.message ?? "Owner refused the read", body.code);
   return body.data;
@@ -106,6 +116,8 @@ export function mountWorkbenchPanelReadsOwner(app: Express, {
           const payload = item.call ? await read?.(item.call, owner, identity) : undefined;
           if (item.call && payload === undefined)
             return { status: "error", code: "PANEL_READ_UNKNOWN", error: `${item.call.type}.${item.call.name} is not registered by the fixture` };
+          if (payload instanceof OwnerValueFixture)
+            return { status: "ready", payload: payload.payload, visibility, ...payload.directives };
           return payload === null ? { status: "empty" } : { status: "ready", payload, visibility };
         } catch (error) {
           if (!(error instanceof HttpError)) throw error;

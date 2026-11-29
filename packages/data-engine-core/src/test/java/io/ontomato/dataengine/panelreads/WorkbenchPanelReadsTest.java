@@ -241,6 +241,35 @@ class WorkbenchPanelReadsTest {
     }
 
     @Test
+    void valueRereadDirectivesAreIndependentOfEachOtherAndOfAppendTiming() throws Exception {
+        authenticated();
+        registration();
+        when(authorization.decide(same(subject), any())).thenReturn(new Decision(true, null, null));
+        var payload = Map.of("label", "Example");
+        when(handler.read(any(), any())).thenReturn(
+            new WorkbenchPanelRead.ValueResult(payload, 5000, null),
+            new WorkbenchPanelRead.ValueResult(payload, null, List.of()),
+            new WorkbenchPanelRead.ValueResult(payload, 5000, List.of("Order")),
+            payload);
+        var item = read("registered", "panel", "frame", "registered");
+
+        http.perform(request(batch(item, item, item, item)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[0].status").value("ready"))
+            .andExpect(jsonPath("$.results[0].payload.label").value("Example"))
+            .andExpect(jsonPath("$.results[0].rereadAfterMs").value(5000))
+            .andExpect(jsonPath("$.results[0].sourceObjectTypes").doesNotExist())
+            .andExpect(jsonPath("$.results[0].readAfterMs").doesNotExist())
+            .andExpect(jsonPath("$.results[1].sourceObjectTypes").isEmpty())
+            .andExpect(jsonPath("$.results[1].rereadAfterMs").doesNotExist())
+            .andExpect(jsonPath("$.results[2].sourceObjectTypes[0]").value("Order"))
+            .andExpect(jsonPath("$.results[2].rereadAfterMs").value(5000))
+            .andExpect(jsonPath("$.results[3].payload.label").value("Example"))
+            .andExpect(jsonPath("$.results[3].sourceObjectTypes").doesNotExist())
+            .andExpect(jsonPath("$.results[3].rereadAfterMs").doesNotExist());
+    }
+
+    @Test
     void admissionOnlyUsesTheCurrentSubjectAndPlacementWithoutReadingAnAppendBatch() throws Exception {
         authenticated();
         registration();
@@ -723,6 +752,9 @@ class WorkbenchPanelReadsTest {
                 directMetricRead("result", "person"), metricRead("describe", "person"))).header(AgentExecutionScope.CALLER_HEADER, CALLER))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.results[0].status").value("ready"))
+            .andExpect(jsonPath("$.results[0].payload.sourceObjectTypes", org.hamcrest.Matchers.contains("org")))
+            .andExpect(jsonPath("$.results[0].sourceObjectTypes", org.hamcrest.Matchers.contains("org")))
+            .andExpect(jsonPath("$.results[0].rereadAfterMs").doesNotExist())
             .andExpect(jsonPath("$.results[1].status").value("ready"))
             .andExpect(jsonPath("$.results[2].status").value("forbidden"))
             .andExpect(jsonPath("$.results[3].status").value("forbidden"));

@@ -30,6 +30,12 @@ public class LangServiceImpl implements LangService {
 					String lang = langFileName.substring(0, langFileName.length() - 5);
 					String content = FileUtil.getResourceFileLoadAll("lang/" + langFileName, "utf-8");
 					JSONArray array = JSONArray.parseArray(content);
+					var runTextFile = "schedule-run-lang/" + langFileName;
+					if (LangServiceImpl.class.getClassLoader().getResource(runTextFile) != null) {
+						var runText = JSONObject.parseObject(FileUtil.getResourceFileLoadAll(runTextFile, "utf-8"));
+						runText.forEach((group, strings) -> ((JSONObject) strings).forEach((key, value) ->
+								array.add(JSONObject.of("key", "platformSchedules." + group + "." + key, "value", value))));
+					}
 					langMap.put(lang, array);
 				}
 			}
