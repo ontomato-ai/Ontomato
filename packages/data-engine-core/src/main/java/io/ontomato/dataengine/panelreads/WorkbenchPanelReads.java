@@ -281,7 +281,10 @@ final class WorkbenchPanelReads {
         if (result == ADMITTED) return new ItemResult(Status.READY, null, null, null, admission.visibility());
         if (result instanceof WorkbenchPanelRead.AppendBatch append)
             return new ItemResult(Status.READY, null, null, null, admission.visibility(), null,
-                append.items(), append.next(), append.position(), append.gap(), append.readAfterMs());
+                append.items(), append.next(), append.position(), append.gap(), append.readAfterMs(), null, null);
+        if (result instanceof WorkbenchPanelRead.ValueResult value)
+            return new ItemResult(Status.READY, null, null, value.payload(), admission.visibility(), null,
+                null, null, null, null, null, value.rereadAfterMs(), value.sourceObjectTypes());
         Object payload = result;
         Object rowOperations = null;
         if (result instanceof WorkbenchPanelRead.RowOperationsResult rowResult) {

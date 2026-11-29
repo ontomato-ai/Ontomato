@@ -2,13 +2,12 @@ import { createHash } from "node:crypto";
 import type { RuntimeJsonObject, RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { expect, it, vi } from "vitest";
 import { panelFormDescriptionSchema } from "@ontomato/contracts/panel-projection";
-import { platformTaskRunSchema, platformTaskSchema, type PlatformTask, type PlatformTriggerTargets } from "@ontomato/contracts/platform-schedules";
+import { platformTaskSchema, type PlatformTask, type PlatformTriggerTargets } from "@ontomato/contracts/platform-schedules";
 import examples from "../../../contracts/examples/platform-schedules.json";
-import { createScheduledTaskReads, createTriggerReadPresenter, presentTriggerForm } from "../panel-reads";
+import { createTriggerReadPresenter, presentTriggerForm } from "../panel-reads";
 
 const action = platformTaskSchema.parse(examples.creates[0].response);
 const app = platformTaskSchema.parse(examples.creates.find(item => item.name === "agents-instruction")!.response);
-const actionRun = platformTaskRunSchema.parse(examples.runs[0].response);
 const namedApp = { id: "agents", name: "Agents", icon: "bot", description: null, available: true, unavailableReason: null, taskCount: 1 };
 
 const targetKindLabels = [
@@ -37,15 +36,6 @@ function bodySchemaDigest(schema: RuntimeJsonValue) {
     return value;
   }
   return createHash("sha256").update(JSON.stringify(normalize(schema))).digest("hex");
-}
-
-function setup(tasks: PlatformTask[] = [app, action]) {
-  const api = {
-    task: vi.fn(async (id: string) => tasks.find(task => task.id === id)!),
-    runs: vi.fn(async (_id: string, _cursor?: string | null) => ({ runs: [actionRun], nextCursor: "older" })),
-    run: vi.fn(async (_id: string, _runId: string) => actionRun),
-  };
-  return { api, reads: createScheduledTaskReads(api, "en", translate) };
 }
 
 it("presents resolved application fields and passes through the owner's attention", () => {
@@ -78,21 +68,4 @@ it("projects typed native inputs, clears them when changing the target, and lets
   expect(bodySchemaDigest(create.save.bodySchema)).toBe("b006ad6dd1f8d40f1bb9ed6375469d0ce7e34e73e1e3244db5b4c1e76479d698");
   expect(create.fields.find(field => field.path === "/task/coauthorIds")?.control).toMatchObject({ kind: "reference", multiple: true });
   expect(readApplicationForm).not.toHaveBeenCalled();
-});
-
-it("uses the viewer's history for the default drawer and never substitutes another run for an explicit id", async () => {
-  const { api, reads } = setup([{ ...action, activeRunId: "another-member-run" }]);
-  const workflowRun = {
-    ...actionRun, snapshot: { ...actionRun.snapshot, targetKind: "workflow" as const, executorId: "member-k" },
-    executionDetails: { workflowRunId: "praxis-run" }, result: "First paragraph\n\nSecond paragraph",
-  };
-  api.runs.mockResolvedValue({ runs: [workflowRun], nextCursor: "older" });
-  const latest = await reads.runRecord(action.id);
-  expect(api.run).not.toHaveBeenCalled();
-  expect(latest.fields).toMatchObject({ status: "platformSchedules.runStatus.workflowStarted", executorId: "member-k", workflowRunId: "praxis-run" });
-  expect(latest.primaryKey).toBe(actionRun.id);
-  expect((await reads.runRecords(action.id)).nextCursor).toBe("older");
-  api.run.mockRejectedValueOnce(new Error("read refused"));
-  await expect(reads.runRecord(action.id, "another-member-run")).rejects.toThrow("read refused");
-  expect(api.run).toHaveBeenCalledWith(action.id, "another-member-run");
 });

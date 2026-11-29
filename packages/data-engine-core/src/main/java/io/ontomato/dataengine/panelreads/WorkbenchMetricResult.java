@@ -18,8 +18,8 @@ class WorkbenchMetricResult {
             (access, call, language) -> execute(ontology, outputs, access, call, language));
     }
 
-    private static JSONObject execute(OntologyQueryService ontology, QueryOutputService outputs,
-                                      Access access, Map<String, Object> call, String language) throws Exception {
+    private static WorkbenchPanelRead.ValueResult execute(OntologyQueryService ontology, QueryOutputService outputs,
+                                                         Access access, Map<String, Object> call, String language) throws Exception {
         if (!(call.get("primaryKey") instanceof String id) || id.isBlank()
                 || !(call.get("parameters") instanceof Map<?, ?> parameters))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A metric id and parameters object are required");
@@ -28,7 +28,8 @@ class WorkbenchMetricResult {
         var description = ontology.describeMetric(id, access);
         var output = outputs.executeMetric(JSONObject.of("id", id, "revision", description.getString("revision"),
             "parameters", JSONObject.from(parameters)), access, language);
-        output.put("sourceObjectTypes", description.getJSONArray("sourceObjectTypes"));
-        return output;
+        var sourceObjectTypes = description.getList("sourceObjectTypes", String.class);
+        if (sourceObjectTypes != null) output.put("sourceObjectTypes", sourceObjectTypes);
+        return new WorkbenchPanelRead.ValueResult(output, null, sourceObjectTypes);
     }
 }

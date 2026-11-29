@@ -101,6 +101,11 @@ export const app = {
       "packages/data-engine-core/conf-defaults",
       "payload/conf-defaults",
     ],
+    [
+      repoRoot,
+      "packages/platform-schedules/resources/schedule-run-lang",
+      "payload/conf-defaults/schedule-run-lang",
+    ],
   ],
   labels: {},
   tagSuffix: "",

@@ -595,19 +595,36 @@ public class PlatformTasks {
   }
 
   private JsonNode history(Trigger task, String member, String cursor, int limit) {
+    var page = runPage(task, member, cursor, limit);
+    return object("runs", page.runs().stream().map(run -> run.wire(member)).toList(), "nextCursor", page.nextCursor());
+  }
+
+  private record RunPage(List<TaskStore.Run> runs, String nextCursor) {}
+
+  private RunPage runPage(Trigger task, String member, String cursor, int limit) {
     if (limit < 1 || limit > 100) throw bad("Invalid limit");
     var after = cursor == null ? null : run(task, UUID.fromString(cursor), member);
     var rows = store.history(task, member, after == null ? null : after.startedAt(), after == null ? null : after.id(), limit + 1);
     var selected = rows.subList(0, Math.min(limit, rows.size()));
-    return object("runs", selected.stream().map(run -> run.wire(member)).toList(),
-        "nextCursor", rows.size() > limit ? selected.getLast().id().toString() : null);
+    return new RunPage(selected, rows.size() > limit ? selected.getLast().id().toString() : null);
   }
 
-  JsonNode panelRunRecord(SubjectContext subject, String id, UUID runId) {
+  Object panelRunRecords(SubjectContext subject, String id, String cursor, Function<String, String> labels) {
     var task = accessible(id, subject, Verb.VIEW, false);
     var member = subject.identity().userId();
-    if (runId != null) return object("run", run(task, runId, member).wire(member));
-    return object("task", view(task, member), "history", history(task, member, null, 1));
+    var page = runPage(task, member, cursor, 20);
+    return new TriggerRunRecords(labels).page(page.runs(), page.nextCursor(), member);
+  }
+
+  Object panelRunRecord(SubjectContext subject, String id, UUID runId, Function<String, String> labels) {
+    var task = accessible(id, subject, Verb.VIEW, false);
+    var member = subject.identity().userId();
+    var records = new TriggerRunRecords(labels);
+    if (runId != null) return records.detail(run(task, runId, member), member, null);
+    var page = runPage(task, member, null, 1);
+    var pause = pauseView(task, member);
+    if (page.runs().isEmpty()) return records.noRun(id, task.definition().timeZone(), pause);
+    return records.detail(page.runs().getFirst(), member, pause);
   }
 
   private static boolean pausedForCredential(Trigger task) {

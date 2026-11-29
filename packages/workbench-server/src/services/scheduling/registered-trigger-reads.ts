@@ -3,28 +3,23 @@ import { APPLICATION, TRIGGER } from "@ontomato/contracts/platform-object-types"
 import { runtimeJsonObjectSchema, type RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { panelReadParameterSchemas, type PanelRecord } from "@ontomato/contracts/panel-projection";
 import {
-  platformScheduleFormRequestSchema, platformTaskListSchema, platformTaskRunPageSchema, platformTaskRunSchema,
+  platformScheduleFormRequestSchema, platformTaskListSchema,
   platformTaskSchema, platformTaskStatusSchema, platformTriggerTargetsSchema,
 } from "@ontomato/contracts/platform-schedules";
 import { createTriggerReadPresenter, presentTriggerForm, scheduledTaskDraftFrequency } from "@ontomato/platform-schedules/panel-reads";
 import { resolveLocale, tForLocale } from "../../i18n";
-import type { AssistantCredentials } from "../../utils/assistant-credentials";
 import { HttpError } from "../../utils/errors";
 import type { JavaPanelReadResult, PreparedOwnerReadFacts } from "../product-panels/java-panel-reads";
-import { formParams, type PanelReadSelection } from "../product-panels/registered-data-read";
+import { formParams } from "../product-panels/registered-data-read";
 import { ownerFactsRegistration, type RegisteredDataReadContext, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { withReadDirective } from "../product-panels/read-directive";
 import {
   describeTriggerTargets, presentTriggerApplications, readTriggerApplicationForm, triggerApplicationDirectorySchema,
 } from "./applications";
-import { SCHEDULE_LIST_REREAD_MS, SCHEDULE_RUN_REREAD_MS, searchTriggerRows } from "./panel-reads";
+import { SCHEDULE_LIST_REREAD_MS, SCHEDULE_RECORD_REREAD_MS, searchTriggerRows } from "./panel-reads";
 
 const decision = z.object({ allowed: z.boolean(), reason: z.string().nullish() });
 const applicationAccess = z.object({ inspection: decision, caseSets: decision });
-const runRecordFacts = z.union([
-  z.object({ run: platformTaskRunSchema }),
-  z.object({ task: platformTaskSchema, history: platformTaskRunPageSchema }),
-]);
 const draftForm = platformTaskListSchema.pick({ timeZone: true }).extend({
   targetKindLabels: z.array(z.object({ key: z.string(), label: z.string() })),
   frequencyValueSchema: runtimeJsonObjectSchema,
@@ -148,46 +143,7 @@ function listWithReread(rows: PanelRecord[]) {
 
 function prepareTriggerRecord(context: RegisteredDataReadContext) {
   return prepareTriggerRows(context, "panelRecord", { primaryKey: context.selection.primaryKey! }, payload => [triggerRowFacts.parse(payload)], ([record]) =>
-    record!.outputs?.isRunning === true ? withReadDirective(record!, { rereadAfterMs: SCHEDULE_RUN_REREAD_MS }) : record!);
-}
-
-export function prepareRegisteredTriggerRead(
-  selection: PanelReadSelection, params: Record<string, unknown>, credentials: AssistantCredentials,
-): PreparedOwnerReadFacts | undefined {
-  if (selection.typeId !== TRIGGER) return;
-  const locale = resolveLocale(credentials.locale);
-  const presenter = createTriggerReadPresenter(locale, (key, values) => tForLocale(locale, key, values));
-  const read = (
-    name: string, parameters: Record<string, RuntimeJsonValue>, present: (payload: unknown) => unknown,
-  ): PreparedOwnerReadFacts => ({
-    facts: [{ call: { type: TRIGGER, name, parameters } }],
-    present: (_owner, [result]) => present(triggerFact(result)),
-  });
-  switch (selection.method) {
-    case "runRecords": {
-      const cursor = panelReadParameterSchemas.cursor.optional().parse(params.cursor);
-      return read("runs", { primaryKey: selection.primaryKey!, ...(cursor !== undefined && { cursor }) }, payload => {
-        const page = platformTaskRunPageSchema.parse(payload);
-        const records = presenter.runRecords(page);
-        return records.rows.some(row => row.outputs?.isRunning === true)
-          ? withReadDirective(records, { rereadAfterMs: SCHEDULE_RUN_REREAD_MS }) : records;
-      });
-    }
-    case "runRecord": {
-      const runId = panelReadParameterSchemas.scheduledRunId.optional().parse(params.runId);
-      const id = selection.primaryKey!;
-      return read("runRecord", { primaryKey: id, ...(runId !== undefined && { runId }) }, payload => {
-        const facts = runRecordFacts.parse(payload);
-        const record = "run" in facts ? presenter.runRecord(id, facts.run)
-          : presenter.runRecord(id, facts.history.runs[0], facts.task);
-        return record.outputs?.isRunning === true ? withReadDirective(record, { rereadAfterMs: SCHEDULE_RUN_REREAD_MS }) : record;
-      });
-    }
-  }
-}
-
-function prepareRegisteredTriggerEntry(context: RegisteredDataReadContext) {
-  return prepareRegisteredTriggerRead(context.selection, context.params, context.credentials);
+    record!.outputs?.isRunning === true ? withReadDirective(record!, { rereadAfterMs: SCHEDULE_RECORD_REREAD_MS }) : record!);
 }
 
 export const triggerDataReadRegistrations: RegisteredDataReadRegistration[] = [
@@ -196,5 +152,4 @@ export const triggerDataReadRegistrations: RegisteredDataReadRegistration[] = [
   ownerFactsRegistration(TRIGGER, "list", prepareTriggerList),
   ownerFactsRegistration(TRIGGER, "catalogue", prepareTriggerCatalogue),
   ownerFactsRegistration(TRIGGER, "record", prepareTriggerRecord, { messageOnlyCodes: ["TASK_NOT_FOUND"] }),
-  ...(["runRecords", "runRecord"] as const).map(method => ownerFactsRegistration(TRIGGER, method, prepareRegisteredTriggerEntry)),
 ];

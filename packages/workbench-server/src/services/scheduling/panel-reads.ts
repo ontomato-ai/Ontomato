@@ -1,7 +1,7 @@
 import type { PanelRecord } from "@ontomato/contracts/panel-projection";
 
 export const SCHEDULE_LIST_REREAD_MS = 30_000;
-export const SCHEDULE_RUN_REREAD_MS = 5_000;
+export const SCHEDULE_RECORD_REREAD_MS = 5_000;
 
 export function searchTriggerRows(rows: PanelRecord[], search: string | undefined) {
   const query = search?.trim().toLowerCase();

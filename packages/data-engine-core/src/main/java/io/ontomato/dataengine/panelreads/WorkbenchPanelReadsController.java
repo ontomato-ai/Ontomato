@@ -79,7 +79,8 @@ public final class WorkbenchPanelReadsController {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ItemResult(Status status, String code, String error, Object payload,
                              Map<Kind, Map<Verb, ObjectVisibilityRange>> visibility, Object rowOperations,
-                             List<?> items, Object next, Object position, Boolean gap, Long readAfterMs) {
+                             List<?> items, Object next, Object position, Boolean gap, Long readAfterMs,
+                             Integer rereadAfterMs, List<String> sourceObjectTypes) {
         public ItemResult(Status status, String code, String error, Object payload,
                           Map<Kind, Map<Verb, ObjectVisibilityRange>> visibility) {
             this(status, code, error, payload, visibility, null);
@@ -87,7 +88,7 @@ public final class WorkbenchPanelReadsController {
 
         public ItemResult(Status status, String code, String error, Object payload,
                           Map<Kind, Map<Verb, ObjectVisibilityRange>> visibility, Object rowOperations) {
-            this(status, code, error, payload, visibility, rowOperations, null, null, null, null, null);
+            this(status, code, error, payload, visibility, rowOperations, null, null, null, null, null, null, null);
         }
     }
 

@@ -170,6 +170,75 @@ it.each([
   else expect(answers[1]).toEqual(answers[0]);
 });
 
+it("forwards independent owner value directives through the Java batch and the panel answer", async () => {
+  const { readViaJava } = await vi.importActual<typeof import("../java-panel-reads")>("../java-panel-reads");
+  const cases = [
+    { rereadAfterMs: 5000 },
+    { sourceObjectTypes: [] },
+    { rereadAfterMs: 5000, sourceObjectTypes: ["Order"] },
+    {},
+  ];
+  const records = cases.map((_, index) => ({
+    primaryKey: `audit-${index}`, label: "Audit event", fields: { userName: "Alice" },
+  }));
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
+  for (const { primaryKey } of records) {
+    mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
+    mocks.prepare.mockResolvedValueOnce({
+      declaration: { result: "panelRecord" }, params: {}, inputs: {},
+      selection: { kind: "platform", typeId: AUDIT_LOG, method: "record", primaryKey },
+    });
+  }
+  mocks.read.mockImplementationOnce(readViaJava);
+  vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "batch-test");
+  const results = records.map((payload, index) => ({ status: "ready", payload, ...cases[index] }));
+  const post = vi.fn(async () => Response.json({ viewer, results }));
+  vi.stubGlobal("fetch", post);
+
+  const prepared = await prepareRegisteredDataReads(credentials, records.map(({ primaryKey }) =>
+    ({ ...request, memberPath: [{ member: primaryKey }] })));
+  expect(await runPreparedDataReads(credentials, prepared)).toEqual(records.map((value, index) =>
+    ({ status: "ready", value, ...cases[index] })));
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
+it("uses same-name Trigger run reads and preserves a focused result link and refusal", async () => {
+  const runId = "11111111-1111-4111-8111-111111111111";
+  const resultLink = { appId: "agents", path: "/agents/chat?sessionId=old", object: { className: AGENT_SESSION, primaryKey: "old" } };
+  const detail = { primaryKey: runId, label: "", fields: {
+    resultPath: resultLink.path, resultLink: { kind: "json", value: resultLink },
+    resultObject: { kind: "reference", ...resultLink.object, label: "View result" },
+  }, outputs: { status: "completed", resultPath: resultLink.path, isRunning: false } };
+  const history = { rows: [{ primaryKey: runId, label: "Manual · Running", fields: {} }], nextCursor: "older" };
+  const reads = [
+    { method: "runRecords", result: "panelRecordQuery", params: { cursor: "first" }, primaryKey: "schedule" },
+    { method: "runRecord", result: "panelRecord", params: { runId }, primaryKey: "schedule" },
+    { method: "runRecord", result: "panelRecord", params: {}, primaryKey: "other" },
+  ];
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
+  for (const { method, result, params, primaryKey } of reads) {
+    mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
+    mocks.prepare.mockResolvedValueOnce({
+      declaration: { result }, params, inputs: {},
+      selection: { kind: "platform", typeId: TRIGGER, method, primaryKey },
+    });
+  }
+  mocks.read.mockResolvedValueOnce({ viewer, results: [
+    { status: "ready", payload: history, rereadAfterMs: 5000 },
+    { status: "ready", payload: detail },
+    { status: "error", code: "TASK_NOT_FOUND", error: "Trigger or run not found" },
+  ] });
+  const prepared = await prepareRegisteredDataReads(credentials, reads.map(() => request));
+  expect(await runPreparedDataReads(credentials, prepared)).toEqual([
+    { status: "ready", value: history, rereadAfterMs: 5000 },
+    { status: "ready", value: detail },
+    { status: "error", code: "TASK_NOT_FOUND", message: "Trigger or run not found" },
+  ]);
+  expect(mocks.read.mock.calls[0]![1].map((item: JavaPanelRead) => item.call)).toEqual(
+    reads.map(({ method, params, primaryKey }) => ({ type: TRIGGER, name: method, parameters: { ...params, primaryKey } })),
+  );
+});
+
 it("delivers a newly contributed result using only its owner's read declaration", async () => {
   const { assembleReadOwners } = await import("@ontomato/contracts/platform-object-types");
   const { projectionDataReadOutcome } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
@@ -679,7 +748,7 @@ it("preserves browser error replies for missing owner records and metric executi
   mocks.read.mockResolvedValueOnce({ viewer, results: [
     { status: "ready" }, error("TASK_NOT_FOUND", "Trigger or run not found"), { status: "ready" }, { status: "ready" },
     { status: "error", error: "Metric not found" }, { status: "error", error: "Function not found" },
-    { status: "ready", payload: output },
+    { status: "ready", payload: output, sourceObjectTypes: output.sourceObjectTypes },
     error("ONTOLOGY_QUERY_FAILED", "Missing parameter: region"),
     { status: "forbidden", error: "Field is outside the authorized scope" },
     error("METRIC_VIEW_NOT_EXECUTABLE", "Executable read metric not found"),
@@ -890,10 +959,22 @@ it("keeps metric source object types in the public output and read envelope", as
   };
   const cardKey = dashboardCardPrimaryKey({ dashboardId: board.id, cardId: "kpi" });
   const items = [
-    { selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-listed" }, payload: withSources },
-    { selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-absent" }, payload: withoutSources },
-    { selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-empty" }, payload: emptySources },
-    { selection: { typeId: DASHBOARD_CARD, method: "result", primaryKey: cardKey }, payload: cardSources },
+    {
+      selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-listed" },
+      answer: { payload: withSources, sourceObjectTypes: withSources.sourceObjectTypes },
+    },
+    {
+      selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-absent" },
+      answer: { payload: withoutSources },
+    },
+    {
+      selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-empty" },
+      answer: { payload: emptySources, sourceObjectTypes: emptySources.sourceObjectTypes },
+    },
+    {
+      selection: { typeId: DASHBOARD_CARD, method: "result", primaryKey: cardKey },
+      answer: { payload: cardSources, sourceObjectTypes: cardSources.sourceObjectTypes },
+    },
   ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.dashboard.mockResolvedValue(board);
@@ -905,7 +986,7 @@ it("keeps metric source object types in the public output and read envelope", as
   }
   mocks.read.mockResolvedValueOnce({
     viewer,
-    results: items.map(({ payload }) => ({ status: "ready", payload })),
+    results: items.map(({ answer }) => ({ status: "ready", ...answer })),
   });
 
   const prepared = await prepareRegisteredDataReads(credentials, items.map(() => request));
