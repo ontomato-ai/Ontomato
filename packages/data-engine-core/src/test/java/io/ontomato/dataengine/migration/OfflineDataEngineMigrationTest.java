@@ -2,20 +2,37 @@ package io.ontomato.dataengine.migration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONArray;
+import com.alibaba.fastjson2.JSONObject;
+import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgramOutKeyRef;
+import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.Parameter;
+import io.ontomato.dataengine.bean.function.ReturnDef;
+import io.ontomato.dataengine.dao.FunctionDao;
+import io.ontomato.dataengine.dao.JSONRuleDao;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -33,12 +50,16 @@ class OfflineDataEngineMigrationTest {
   private static final List<String> executed = new ArrayList<>();
   private static final List<String> assembled = new ArrayList<>();
   private static final Set<String> applied = new HashSet<>();
+  private static final Map<String, Function> stored = new HashMap<>();
+  private static final List<Function> saved = new ArrayList<>();
 
   @BeforeEach
   void clearLedger() {
     executed.clear();
     assembled.clear();
     applied.clear();
+    stored.clear();
+    saved.clear();
   }
 
   @Test
@@ -88,6 +109,62 @@ class OfflineDataEngineMigrationTest {
     assertEquals(Set.of("first", "third"), applied);
   }
 
+  @Test
+  void savesAnEquivalentDslThroughTheOwnerWithPerRecordResults(@TempDir Path directory) throws Exception {
+    var old = oldReadFunction("old");
+    var outputRef = new ABCHarnessProgramOutKeyRef();
+    outputRef.setKey("salary");
+    var definition = new ReturnDef();
+    definition.setOutKeyRefs(List.of(outputRef));
+    old.setReturnDef(definition);
+    var needsBindings = oldReadFunction("parameters");
+    needsBindings.setParameters(List.of(new Parameter()));
+    var missingRule = oldReadFunction("missing-rule");
+    missingRule.setDomainId("missing");
+    stored.put(old.getId(), old);
+    stored.put(needsBindings.getId(), needsBindings);
+    stored.put(missingRule.getId(), missingRule);
+    var dsl = JSON.parseObject("""
+        {"problem":"employee salaries","answer":{"steps":[{"graph":{"patterns":[{"objects":[
+        {"idx":0,"variable":"e","class":"/Employee"}]}]},"output":{"to_user":true,"fields":[
+        {"variable":"e","field":"salary","as":"salary"}]}}]}}
+        """);
+    Path input = directory.resolve("input.jsonl");
+    Path output = directory.resolve("result.jsonl");
+    Files.write(input, List.of(
+        JSONObject.of("id", "old", "domainId", "domain", "dsl", dsl).toJSONString(),
+        JSONObject.of("id", "parameters", "domainId", "domain", "dsl", dsl).toJSONString(),
+        JSONObject.of("id", "missing-rule", "domainId", "missing", "dsl", dsl).toJSONString()));
+
+    OfflineDataEngineMigration.run(new String[] {Application.class.getName(), "read-functions",
+        input.toString(), output.toString()});
+
+    var results = Files.readAllLines(output).stream().map(JSON::parseObject).toList();
+    assertEquals(List.of("converted", "unconvertible", "unconvertible"),
+        results.stream().map(record -> record.getString("status")).toList(), results.toString());
+    assertEquals("Function parameters require explicit bindings", results.get(1).getString("reason"));
+    assertEquals("The source domain has no stored ontology rule", results.get(2).getString("reason"));
+    assertEquals(List.of(old), saved);
+    assertEquals("old", old.getId());
+    assertEquals("domain", old.getDomainId());
+    assertEquals("creator", old.getCreatedBy());
+    assertTrue(old.isPublished());
+    assertNull(old.getCode());
+    assertEquals("salary", old.getReturnDef().getColumnLabels().getString("salary"));
+    assertTrue(old.getReturnDef().getSourceAnalysis().toJSONString().contains("salary"));
+  }
+
+  private static Function oldReadFunction(String id) {
+    var function = new Function();
+    function.setId(id);
+    function.setDomainId("domain");
+    function.setOperation(Function.OPERATION_READ);
+    function.setCode("old code");
+    function.setCreatedBy("creator");
+    function.setPublished(true);
+    return function;
+  }
+
   @Configuration(proxyBeanMethods = false)
   @EnableScheduling
   @Import(DataEngineMigrationRunner.class)
@@ -113,6 +190,28 @@ class OfflineDataEngineMigrationTest {
       var manager = mock(PlatformTransactionManager.class);
       when(manager.getTransaction(any())).thenAnswer(call -> new SimpleTransactionStatus());
       return new TransactionTemplate(manager);
+    }
+
+    @Bean
+    FunctionDao functions() {
+      var dao = mock(FunctionDao.class);
+      when(dao.queryByIds(anySet())).thenReturn(stored);
+      when(dao.save(any(Function.class), anyString())).thenAnswer(call -> {
+        Function function = call.getArgument(0);
+        FunctionDao.requireSupported(function, call.getArgument(1));
+        saved.add(function);
+        return function;
+      });
+      return dao;
+    }
+
+    @Bean
+    JSONRuleDao ontology() {
+      var dao = mock(JSONRuleDao.class);
+      when(dao.query("domain")).thenReturn(Map.of("classDef", List.of(
+          JSONObject.of("className", "/Employee", "attrs",
+              JSONArray.of(JSONObject.of("name", "salary", "type", "number"))))));
+      return dao;
     }
 
     @Bean
