@@ -677,6 +677,29 @@ public class AdminController {
 	}
 
     @Bean
+    WorkbenchPanelRead businessKnowledgeInstanceDirectory(ManagementRequestAccess management) {
+        return new WorkbenchPanelRead(BussinessKnowledgeForm.OBJECT_TYPE, "instanceDirectory", (subject, parameters) -> {
+            management.require(subject, Operations.KNOWLEDGE_READ);
+            var entries = new JSONObject();
+            readKnowledgeEntries(subject.identity().domainId()).forEach((id, entry) -> entries.put(id,
+                    JSONObject.of("knowledgeID", entry.getKnowledgeID(), "knowledgeTitle", entry.getKnowledgeTitle(),
+                            "status", entry.getStatus())));
+            return JSONObject.of("entries", entries);
+        });
+    }
+
+    @Bean
+    WorkbenchPanelRead businessKnowledgeInstanceRecord(ManagementRequestAccess management) {
+        return new WorkbenchPanelRead(BussinessKnowledgeForm.OBJECT_TYPE, "instanceRecord", (subject, parameters) -> {
+            management.require(subject, Operations.KNOWLEDGE_READ);
+            String id = (String) parameters.get("primaryKey");
+            var entry = readKnowledgeEntries(subject.identity().domainId()).get(id);
+            if (entry == null) throw new OwnerRefusal("KNOWLEDGE_UNAVAILABLE", "Business knowledge " + id + " is not in this domain");
+            return JSONObject.of("entry", JSONObject.of("knowledgeID", entry.getKnowledgeID(), "knowledgeTitle", entry.getKnowledgeTitle()));
+        });
+    }
+
+    @Bean
     WorkbenchPanelRead businessKnowledgePanelQuery(ManagementRequestAccess management) {
         return new WorkbenchPanelRead(BussinessKnowledgeForm.OBJECT_TYPE, "query", (subject, parameters) -> {
             management.require(subject, Operations.KNOWLEDGE_READ);
@@ -737,7 +760,7 @@ public class AdminController {
     private WorkbenchPanelRead businessKnowledgeFormRead(ManagementRequestAccess management, boolean draft) {
         return WorkbenchPanelRead.form(BussinessKnowledgeForm.OBJECT_TYPE, draft, (request, lang, subject) -> {
             management.require(subject, Operations.KNOWLEDGE_READ);
-            return readKnowledgeForm(lang, subject.identity().domainId(), request);
+            return readKnowledgeForm(lang, subject.identity().domainId(), request).fluentPut("errors", List.of());
         });
     }
 

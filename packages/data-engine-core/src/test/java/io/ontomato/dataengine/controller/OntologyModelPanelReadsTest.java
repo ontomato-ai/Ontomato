@@ -422,6 +422,52 @@ class OntologyModelPanelReadsTest {
     }
 
     @Test
+    void browsableTypesAndInstancePagesShareTheReaderAndCallerClassScope() {
+        var data = mock(DataService.class);
+        var owner = new CustomerRecordPanelReads(model, data, mock(DslService.class), messages);
+        var read = owner.objectTypeBrowsable();
+        assertEquals("platform:ObjectType", read.type());
+        assertEquals("browsable", read.name());
+        assertTrue(read.requiresLiveData());
+        var catalogue = (WorkbenchPanelRead.CallerScopedHandler) read.handler();
+        var instances = (WorkbenchPanelRead.CallerScopedHandler) owner.objectTypeInstances().handler();
+        String lang = LocaleContextHolder.getLocale().toLanguageTag();
+        var types = List.of(
+                new ObjectTypeView("person", "Person", "", 0, 0, 0, Map.of(), List.of()),
+                new ObjectTypeView("ticket", "", "", 0, 0, 0, Map.of(), List.of()),
+                new ObjectTypeView("expense", "Expenses", "", 0, 0, 0, Map.of(), List.of()));
+        when(model.objectTypes("d1", lang)).thenReturn(types);
+        var permission = new UserDataPermission();
+        var viewer = subject.withLiveDataPermission(permission);
+        assertEquals(List.of(), catalogue.read(viewer, Map.of(), ExecutionTarget.LIVE));
+
+        for (var name : List.of("expense", "ticket")) {
+            var fields = new FieldPermission(name);
+            fields.getVisibleFields().add("id");
+            permission.addFieldPermission(fields);
+        }
+        var ticket = Map.of("primaryKey", "ticket", "label", "ticket", "fields", Map.of());
+        var expense = Map.of("primaryKey", "expense", "label", "Expenses", "fields", Map.of());
+        assertEquals(List.of(ticket, expense), catalogue.read(viewer, Map.of(), ExecutionTarget.LIVE));
+        var scope = new ExecutionTarget(null, null, List.of("expense", "person"), null);
+        assertEquals(List.of(expense), catalogue.read(viewer, Map.of(), scope));
+        var page = JSONObject.of("success", true, "data", JSONArray.of(), "total_count", 0);
+        for (var row : List.of(ticket, expense)) {
+            var params = Map.<String, Object>of("classname", row.get("primaryKey"), "pagenum", 1, "pagecount", 20);
+            when(data.getWholeClassDataByPage(new JSONObject(params), lang, permission, "d1")).thenReturn(page);
+            var facts = (CustomerRecordPanelReads.Facts) instances.read(viewer, params, ExecutionTarget.LIVE);
+            assertEquals(page, facts.answer());
+        }
+        var hidden = Map.<String, Object>of("classname", "person", "pagenum", 1, "pagecount", 20);
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> instances.read(viewer, hidden, scope)).getStatusCode());
+
+        when(authorization.decide(viewer, new Management("ontology-model.read"))).thenReturn(new Decision(true, null, null));
+        assertEquals(types, panel.objectTypeOptions().handler().read(viewer, Map.of()));
+        assertEquals(List.of(ticket, expense), catalogue.read(viewer, Map.of(), ExecutionTarget.LIVE));
+    }
+
+    @Test
     void customerObjectRegistrationsUseExistingOwnersWithinScopeAndRejectOutsideIt() {
         var data = mock(DataService.class);
         var dsl = mock(DslService.class);

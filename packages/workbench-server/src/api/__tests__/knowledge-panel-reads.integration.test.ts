@@ -90,10 +90,13 @@ const knowledgeOwnerRead: PanelFixtureRead = ({ type, name, parameters }, owner)
     return { entry, text };
   }
   if (name === "approvalStatuses") return (parameters.ids as string[]).map(id => entries[id]?.status ?? null);
-  if (name === "form" || name === "createForm") return ownerFormDescription(
-    name === "form" ? { kind: "object", primaryKey: String(parameters.primaryKey) } : { kind: "draft" },
-    parameters.values as Record<string, unknown> | undefined,
-  );
+  if (name === "form" || name === "createForm") return {
+    ...ownerFormDescription(
+      name === "form" ? { kind: "object", primaryKey: String(parameters.primaryKey) } : { kind: "draft" },
+      parameters.values as Record<string, unknown> | undefined,
+    ),
+    errors: [],
+  };
 };
 
 const ownerFormDescription = (target: { kind: string; primaryKey?: string }, values?: Record<string, unknown>) => ({

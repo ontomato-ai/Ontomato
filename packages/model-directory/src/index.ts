@@ -4,7 +4,7 @@ import {
   inferReasoningMembership,
   lookupRegistryModel,
   selectFormatWire,
-  type ReasoningWireMode,
+  type ReasoningWireMode as CherryWireMode,
   type ReasoningWireProfile,
   type ReasoningWireTarget,
 } from "@cherrystudio/provider-registry";
@@ -22,7 +22,56 @@ const formats = {
 export type Endpoint = keyof typeof formats;
 export type WireRef = string;
 export type Capability = "vision" | "reasoning" | "toolUse";
-export type { ReasoningWireMode };
+export const reasoningLevels = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export type ReasoningLevel = typeof reasoningLevels[number];
+
+export type WireValue =
+  | { source: "literal"; value: string | number | boolean }
+  | { source: "effort" }
+  | { source: "budget" };
+
+export interface WireBudget {
+  min?: number;
+  max?: number;
+  clampToMaxTokens?: boolean;
+  missing: { type: "omit-mode" } | { type: "omit-value" } | { type: "fallback"; value: number };
+}
+
+export interface WireMode {
+  operations: { target: string; value: WireValue }[];
+  effortMap?: Partial<Record<ReasoningLevel, string>>;
+  budget?: WireBudget;
+}
+
+interface EndpointWire {
+  off?: WireMode;
+  effort?: WireMode;
+}
+
+export type ReasoningControl =
+  | { kind: "effort"; values: ReasoningLevel[] }
+  | { kind: "budget"; min: number; max: number }
+  | { kind: "toggle" };
+
+export interface DirectoryEndpoint {
+  controls: ReasoningControl[];
+  wire: EndpointWire;
+}
+
+export interface DirectoryModel {
+  match: "exact" | "family" | "unmatched";
+  providerId?: string;
+  modelId?: string;
+  capabilities: Capability[];
+  endpoints: Record<Endpoint, DirectoryEndpoint>;
+}
+
+export interface WireDescription {
+  ref: WireRef;
+  provider?: string;
+  endpoints: Endpoint[];
+  fields: string[];
+}
 
 const endpoints = Object.keys(formats) as Endpoint[];
 const models = [...bundledModels.models];
@@ -46,7 +95,7 @@ export function compatibleProvider(apiBase: string): string | undefined {
     }))?.id;
 }
 
-export function lookupModel(providerId: string | undefined, upstreamId: string) {
+export function lookupModel(providerId: string | undefined, upstreamId: string): DirectoryModel {
   const { presetModel, registryOverride } = providerId
     ? lookupRegistryModel(models, overrides, providerId, upstreamId)
     : { presetModel: null, registryOverride: null };
@@ -65,20 +114,27 @@ export function lookupModel(providerId: string | undefined, upstreamId: string) 
     || Object.values(registryOverride?.reasoningContracts ?? {}).some(contract => contract.support))
     capabilities.push("reasoning");
 
+  const endpointDescriptions = Object.fromEntries(endpoints.map(endpoint => {
+    const config = provider?.endpointConfigs?.[endpoint]?.reasoningFormat;
+    const contract = registryOverride?.reasoningContracts?.[endpoint];
+    const support = { ...reasoning, ...contract?.support };
+    const wire = contract?.wire ?? config?.wire
+      ?? selectFormatWire(REASONING_FORMAT_PROFILES[config?.type ?? formats[endpoint]], reasoning?.wireDialect);
+    const controls = (support.controls ?? []).map((control): ReasoningControl => {
+      switch (control.kind) {
+        case "effort": return { kind: "effort", values: reasoningLevels.filter(level => control.values.includes(level)) };
+        case "budget": return { kind: "budget", min: control.min, max: control.max };
+        case "toggle": return { kind: "toggle" };
+      }
+    });
+    return [endpoint, { controls, wire: endpointWire(endpoint, wire) }];
+  })) as Record<Endpoint, DirectoryEndpoint>;
   return {
-    match: presetModel || registryOverride ? "exact" as const : family ? "family" as const : "unmatched" as const,
+    match: presetModel || registryOverride ? "exact" : family ? "family" : "unmatched",
     providerId,
     modelId: presetModel?.id ?? registryOverride?.modelId,
     capabilities,
-    endpoint(endpoint: Endpoint) {
-      const config = provider?.endpointConfigs?.[endpoint]?.reasoningFormat;
-      const contract = registryOverride?.reasoningContracts?.[endpoint];
-      return {
-        support: { ...reasoning, ...contract?.support },
-        wire: contract?.wire ?? config?.wire
-          ?? selectFormatWire(REASONING_FORMAT_PROFILES[config?.type ?? formats[endpoint]], reasoning?.wireDialect),
-      };
-    },
+    endpoints: endpointDescriptions,
   };
 }
 
@@ -118,38 +174,61 @@ function httpTarget(endpoint: Endpoint, target: ReasoningWireTarget): string | u
   if (chatTargets.has(target)) return target.replace(/^extra_body\./, "");
 }
 
-export function httpMode(endpoint: Endpoint, mode: ReasoningWireMode | undefined) {
+function httpMode(endpoint: Endpoint, mode: CherryWireMode | undefined): WireMode | undefined {
   if (!mode) return undefined;
-  const operations = [];
+  const operations: WireMode["operations"] = [];
   for (const { target, value } of mode.operations) {
     if (target === "sendReasoning" || value.source === "assistant-summary") continue;
     const path = httpTarget(endpoint, target);
     if (!path) return undefined;
-    operations.push({ target: path, value });
+    operations.push({
+      target: path,
+      value: value.source === "literal" ? { source: "literal", value: value.value } : { source: value.source },
+    });
   }
-  return operations.length ? { ...mode, operations } : undefined;
+  if (!operations.length) return undefined;
+
+  const effortMap = Object.fromEntries(reasoningLevels.flatMap(level => {
+    const mapped = mode.effortMap?.[level];
+    return mapped === undefined ? [] : [[level, mapped]];
+  }));
+  const budget = "budget" in mode && mode.budget;
+  return {
+    operations,
+    ...(Object.keys(effortMap).length && { effortMap }),
+    ...(budget && { budget: {
+      min: budget.min,
+      clampToMaxTokens: budget.clampToMaxTokens,
+      missing: budget.missing.type === "fallback"
+        ? { type: "fallback", value: budget.missing.value }
+        : { type: budget.missing.type },
+    } }),
+  };
 }
 
-interface WireOption {
-  ref: WireRef;
-  provider?: string;
-  endpoints: Endpoint[];
-  fields: string[];
-  wire: ReasoningWireProfile;
+function endpointWire(endpoint: Endpoint, wire: ReasoningWireProfile): EndpointWire {
+  return { off: httpMode(endpoint, wire.off), effort: httpMode(endpoint, wire.effort) };
+}
+
+interface WireOption extends WireDescription {
+  byEndpoint: Partial<Record<Endpoint, EndpointWire>>;
 }
 
 function option(
   ref: string, wire: ReasoningWireProfile, permitted: Endpoint[], provider?: string,
 ): WireOption | undefined {
   const fields = new Set<string>();
-  const supported = permitted.filter(endpoint => {
-    const modes = [wire.off, wire.effort].filter(mode => mode !== undefined);
-    const mapped = modes.map(mode => httpMode(endpoint, mode));
-    if (!mapped.some(Boolean) || mapped.some(mode => !mode)) return false;
-    for (const mode of mapped) for (const operation of mode!.operations) fields.add(operation.target);
-    return true;
-  });
-  if (supported.length) return { ref, provider, endpoints: supported, fields: [...fields], wire };
+  const supported: Endpoint[] = [];
+  const byEndpoint: WireOption["byEndpoint"] = {};
+  for (const endpoint of permitted) {
+    const mapped = endpointWire(endpoint, wire);
+    if (!mapped.off && !mapped.effort || wire.off && !mapped.off || wire.effort && !mapped.effort) continue;
+    supported.push(endpoint);
+    byEndpoint[endpoint] = mapped;
+    for (const mode of [mapped.off, mapped.effort])
+      for (const operation of mode?.operations ?? []) fields.add(operation.target);
+  }
+  if (supported.length) return { ref, provider, endpoints: supported, fields: [...fields], byEndpoint };
 }
 
 const globalVariants = ["wire", "budgetWire", "alwaysOnWire", "betweenToolsWire"] as const;
@@ -175,11 +254,11 @@ function* directoryWires() {
 }
 
 const wireOptions = [...directoryWires()].filter(row => row !== undefined);
-export function getWire(ref: WireRef) {
+export function getWire(ref: WireRef): WireOption | undefined {
   return wireOptions.find(row => row.ref === ref);
 }
 
-export function listWires(reachable: readonly Endpoint[]) {
+export function listWires(reachable: readonly Endpoint[]): WireDescription[] {
   return wireOptions.filter(row => row.endpoints.some(endpoint => reachable.includes(endpoint)))
     .map(({ ref, provider, endpoints, fields }) => ({ ref, provider, endpoints, fields }));
 }

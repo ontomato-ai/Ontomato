@@ -203,9 +203,12 @@ describe("PI 1.4.0 RPC plugin", () => {
       sessionEngine: async () => ({ engineRef: refs.at(-1) ?? null }),
       saveEngineRef: async (_scope: unknown, _id: string, ref: string) => { refs.push(ref); },
     } as unknown as RuntimeStore;
-    const released = deferred<void>();
+    let released = deferred<void>();
+    let leasesIssued = 0;
+    const replace = vi.fn(async () => {});
     const gateway = {
-      lease: async () => ({ id: "lease", token: "test-lease", url: gatewayBaseUrl }),
+      lease: async () => ({ id: `lease-${++leasesIssued}`, token: "test-lease", url: gatewayBaseUrl }),
+      replace,
       release: async () => { released.resolve(); },
     } as unknown as ModelGatewayClient;
     const owner = new SessionEngines(store, root, gateway, new HarnessRegistry([piPlugin]),
@@ -218,7 +221,7 @@ describe("PI 1.4.0 RPC plugin", () => {
         async withBusinessCallback() {},
       }, error => { throw error; });
     const options = {
-      config: async () => resolvedModel("public-model", "fixture",
+      config: resolvedModel("public-model", "fixture",
         { apiBase: gatewayBaseUrl, apiKey: "host-only-key", provider: "custom_openai" },
         { type: "chat", connection: "fixture", model: "native-model" }),
       plugin: owner.plugin("pi"),
@@ -246,6 +249,29 @@ describe("PI 1.4.0 RPC plugin", () => {
       expect(await turn(opened.handle, first, input("first", "Keep this context"))).toMatchObject({ stopReason: "stop" });
       expect(first.consumed).toEqual(["first"]);
 
+      const refreshed = await owner.open(scope, id, { ...options, config: {
+        ...options.config, extraHeaders: { "X-Model": "next" },
+        reasoningPlan: { "openai-chat-completions": { kind: "standard", selected: "low", actual: "low", levels: ["low"] } },
+        additionalRequestParameters: { stop: ["next"], reasoning_effort: null },
+      } });
+      expect(refreshed.handle).toBe(opened.handle);
+      expect(refreshed.lease).toEqual(opened.lease);
+      expect(replace).toHaveBeenCalledWith(opened.lease, {
+        "public-model": expect.objectContaining({
+          litellm_params: expect.objectContaining({ extra_headers: { "X-Model": "next" } }),
+          model_info: expect.objectContaining({
+            reasoning_plan: refreshed.leaseEntry.model_info.reasoning_plan,
+            additional_request_parameters: { stop: ["next"], reasoning_effort: null },
+          }),
+        }),
+      });
+
+      const resized = await owner.open(scope, id, { ...options, config: { ...options.config, contextWindow: 4096 } });
+      expect(resized.handle).not.toBe(opened.handle);
+      expect(resized.handle.engineRef).toBe(opened.handle.engineRef);
+      expect(resized.lease.id).not.toBe(opened.lease.id);
+
+      released = deferred<void>();
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       await owner.settled(scope, human, false);
       owner.admitted(scope, id);
