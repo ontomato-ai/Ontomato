@@ -238,108 +238,16 @@ every write method; it must not leave an empty method that reports success.
 
 ## 5. Read path: the exact DSL and response
 
-### Request envelope
+### Request envelope and translation
 
-`queryJson` is a JSON **array** of DSL documents. Take element 0. The DSL is under `answer`:
+The DSL section of the ontology-query skill defines the query object. The adapter
+receives that same object as element 0 of the `queryJson` array.
 
-```json
-[
-  {
-    "answer": {
-      "steps": [
-        {
-          "graph": {
-            "patterns": [
-              {
-                "objects": [
-                  {
-                    "class": "person",
-                    "variable": "p",
-                    "idx": 0,
-                    "conditions": {
-                      "properties": {
-                        "field": "age",
-                        "operator": ">",
-                        "value": 18
-                      }
-                    }
-                  },
-                  {
-                    "class": "org",
-                    "variable": "o",
-                    "idx": 1
-                  }
-                ],
-                "relationship": [
-                  { "from": 0, "to": 1, "type": ["works_at"] }
-                ]
-              }
-            ]
-          },
-          "output": {
-            "fields": [
-              { "variable": "p", "field": "name", "as": "name" },
-              { "variable": "o", "field": "id", "function": "count", "as": "orgs" }
-            ],
-            "group_by": {
-              "fields": [{ "variable": "p", "field": "name" }],
-              "having": [
-                { "variable": "o", "field": "id", "function": "count", "operator": ">", "value": 1 }
-              ]
-            },
-            "sort": { "fields": [{ "field": "orgs", "order": "desc" }] },
-            "limit": { "count": 100, "offset": 0 }
-          }
-        }
-      ]
-    }
-  }
-]
-```
-
-Rules that follow from this shape:
-
-- `objects[].class` is the table/collection name the read path resolves. `variable` is the alias.
-  `idx` identifies the object for relationship endpoints.
-- `relationship[].from` and `to` are `idx` values, not class names. `type` is an array; the first
-  entry is the relation name. `type:["*"]` means any type in the graph engines.
-- An omitted `relationship` means a single-object query.
-- A two-step DSL has `steps[1]`. Step 0 projects; step 1 aggregates over those projected columns.
-  SQL wraps step 0 as a subquery; Neo4j chains `WITH` then `RETURN`; ES materializes.
-
-### Conditions
-
-The condition tree lives at `conditions.properties`:
-
-```json
-{ "and": [ {"field":"age","operator":">","value":18},
-           {"or": [ {"field":"name","operator":"like","value":"Ada"},
-                    {"field":"name","operator":"is","value":null} ]} ] }
-```
-
-- `and` / `or` / `not` are arrays of condition objects.
-- A leaf is `{field, operator, value}`. `field` is mandatory; a condition keyed by field name is
-  invalid DSL and must throw `INVALID_GRAMMAR`.
-- Operators are exactly: `=`, `!=`, `like`, `not like`, `>`, `>=`, `<=`, `<`, `between`, `in`,
-  `is`, `is not`.
-- `conditions.timeseries` is a construct this adapter does not implement (unless the engine does,
-  as M3 does). Throw `UNSUPPORTED_CONSTRUCT` before walking the property tree.
-- `conditions.text.query` is a full-text shortcut over every enabled string attribute. Implement
-  it or reject it; never ignore it.
-- Type-directed rendering: string operators need quoting; numeric operators need no quotes;
-  date/timestamp operators go through the engine's time literal helper. A (operator, type) pair the
-  adapter cannot render is `UNSUPPORTED_OPERATOR_FOR_TYPE` naming the operator, field and type.
-
-### Output
-
-- `output.fields[]` entries: `variable`, `field`, `function` (optional), `distinct` (optional),
-  `as` (the result alias). A field without `variable` is an expression in step 1.
-- `output.group_by.fields[]` uses `{variable, field}`; `having[]` uses `{variable, field,
-  function, operator, value}`.
-- `output.sort.fields[]` uses `{field, order}`; `order` is `desc` or omitted/ascending.
-- `output.limit` is `{count, offset}`. It is not an integer.
-- `distinct` applies to the field it is set on; only the first distinct field in a projection is
-  rendered as `distinct`.
+Translate according to the field type and the source's capabilities. SQL wraps
+the first step as a subquery, Neo4j chains `WITH` and `RETURN`, and Elasticsearch
+materializes intermediate rows when needed. Reject unsupported constructs with a
+located contract violation. For an unsupported operator and field type, use
+`UNSUPPORTED_OPERATOR_FOR_TYPE` with the operator, field and type.
 
 ### Sample data
 

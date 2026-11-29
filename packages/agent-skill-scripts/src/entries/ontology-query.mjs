@@ -132,9 +132,9 @@ async function runMetricCommand(args) {
 }
 
 const [command, ...args] = process.argv.slice(2);
-const queryCommands = new Set(["dataset-desc", "classes", "schema", "relationships", "dsl-reference", "distinct-values", "execute-dsl", "metrics", "execute-metric", "knowledge"]);
+const queryCommands = new Set(["dataset-desc", "classes", "schema", "relationships", "distinct-values", "execute-dsl", "metrics", "execute-metric", "knowledge"]);
 const unknown = command !== "recall-metrics" && command !== "run-metric" && !queryCommands.has(command);
-const usage = "Commands: dataset-desc, classes, schema, relationships, dsl-reference, distinct-values, execute-dsl, metrics, execute-metric, knowledge, recall-metrics, run-metric";
+const usage = "Commands: dataset-desc, classes, schema, relationships, distinct-values, execute-dsl, metrics, execute-metric, knowledge, recall-metrics, run-metric";
 const run = unknown ? async () => { throw new Error(usage); } : command === "recall-metrics" ? async () => {
   const question = args.join(" ");
   if (!question.trim()) throw new Error("recall-metrics requires a question");
