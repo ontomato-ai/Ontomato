@@ -2,6 +2,7 @@ import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, wat
 import {
   appIcon,
   mountPanel,
+  panelAddress,
   usePanelContext,
   usePanelFormDraft,
   usePanelOperation,
@@ -9,6 +10,11 @@ import {
 } from "@ontomato/sdk/panel";
 
 const DEFAULT_CATALOG_PATH = "/ontology/agents";
+const DEFAULT_CHAT_PATH = "/agents/chat";
+
+function resolvePanelPath(configured, fallback) {
+  return typeof configured === "string" && configured.startsWith("/") ? configured : fallback;
+}
 
 const LIGHT_AVATAR_COLORS = [
   "#F1EFFF",
@@ -191,10 +197,8 @@ await mountPanel({
     const state = instance.state;
     const values = state.values;
 
-    const catalogPath = computed(() => {
-      const configured = values.value.catalogPath;
-      return typeof configured === "string" && configured.startsWith("/") ? configured : DEFAULT_CATALOG_PATH;
-    });
+    const catalogPath = computed(() => resolvePanelPath(values.value.catalogPath, DEFAULT_CATALOG_PATH));
+    const chatPath = computed(() => resolvePanelPath(values.value.chatPath, DEFAULT_CHAT_PATH));
 
     const selected = computed(() => values.value.selected ?? null);
     const selectedKey = computed(() => selected.value?.primaryKey ?? "");
@@ -850,7 +854,7 @@ await mountPanel({
         notify({ kind: "warning", text: t("action.saveBeforeChat") });
         return;
       }
-      await navigate(`/agents/chat?agentId=${encodeURIComponent(selectedKey.value)}`).catch(() => undefined);
+      await navigate(panelAddress(chatPath.value, { agentId: selectedKey.value })).catch(() => undefined);
     }
 
     function notifyShareSettled(receipt) {
