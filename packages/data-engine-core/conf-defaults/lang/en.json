@@ -1,5 +1,121 @@
 [
   {
+    "key": "panels.modelSettings.vectorRebuild.state",
+    "value": "Rebuild status"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.progress",
+    "value": "Progress"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.detail",
+    "value": "Detail"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.unconfigured",
+    "value": "No embedding model is configured for vector indexing."
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.states.UNCONFIGURED",
+    "value": "Not configured"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.states.READY",
+    "value": "Ready"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.states.PENDING",
+    "value": "Rebuild needed"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.states.RUNNING",
+    "value": "Rebuilding"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.states.PAUSING",
+    "value": "Pausing"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.states.PAUSED",
+    "value": "Paused"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.states.INTERRUPTED",
+    "value": "Interrupted"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.states.FAILED",
+    "value": "Failed"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.messages.READY",
+    "value": "All domain vectors are up to date ({done}/{total})."
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.messages.PENDING",
+    "value": "Embedding configuration changed; rebuild vectors to enable vector search ({done}/{total})."
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.messages.RUNNING",
+    "value": "Rebuilding domain vectors ({done}/{total})…"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.messages.PAUSING",
+    "value": "Pausing vector rebuild after the current item ({done}/{total})…"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.messages.PAUSED",
+    "value": "Vector rebuild is paused ({done}/{total}). Resume to finish."
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.messages.INTERRUPTED",
+    "value": "Vector rebuild was interrupted ({done}/{total}). Resume to continue."
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.failed",
+    "value": "Vector rebuild failed at {step} ({done}/{total}): {reason}"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.steps.CLEAR",
+    "value": "clearing existing vectors"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.steps.READ",
+    "value": "reading {type}"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.steps.EMBED",
+    "value": "embedding {type} {id}"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.steps.SAVE",
+    "value": "saving {type} {id}"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.types.KNOWLEDGE",
+    "value": "knowledge"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.types.EXAMPLE",
+    "value": "example"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.types.SPLIT_EXAMPLE",
+    "value": "split example"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.types.ACTION",
+    "value": "action"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.types.METRIC_VIEW",
+    "value": "metric view"
+  },
+  {
+    "key": "panels.modelSettings.vectorRebuild.types.RESOURCE",
+    "value": "resource"
+  },
+  {
     "key": "panels.objectDetail.graphUnavailable",
     "value": "The instance graph is unavailable."
   },

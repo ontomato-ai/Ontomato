@@ -171,7 +171,7 @@ beforeEach(() => {
     { id: "44444444-4444-4444-8444-444444444444", kind: "metric", applicationId: null, name: "Metric crystallization", modelSelection: { modelId: null } },
     { id: "dd3b91b9-9214-4aa6-9937-fb07fd37b232", kind: "retrieval", applicationId: null, name: "Data retrieval", modelSelection: { modelId: "gpt-4o" } },
   ];
-  storedRebuild = { configured: true, state: "PENDING", total: 10, done: 0, error: null };
+  storedRebuild = { configured: true, state: "PENDING", total: 10, done: 0, error: null, canRebuild: true };
 
   mockFetch.mockImplementation(async (path: string, init?: FetchInit) => {
     if (path === "/api/data-query/model-settings" && init?.method === "GET") {
@@ -212,11 +212,11 @@ beforeEach(() => {
       return Response.json({ success: true, data: storedRebuild });
     }
     if (path === "/api/data-query/businessConfig/rebuildVectors") {
-      storedRebuild = { configured: true, state: "RUNNING", total: 10, done: 0, error: null };
+      storedRebuild = { configured: true, state: "RUNNING", total: 10, done: 0, error: null, canRebuild: false };
       return Response.json({ success: true, data: {} });
     }
     if (path === "/api/data-query/businessConfig/pauseVectorRebuild") {
-      storedRebuild = { configured: true, state: "PAUSING", total: 10, done: 4, error: null };
+      storedRebuild = { configured: true, state: "PAUSING", total: 10, done: 4, error: null, canRebuild: false };
       return Response.json({ success: true, data: {} });
     }
     throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${path}`);

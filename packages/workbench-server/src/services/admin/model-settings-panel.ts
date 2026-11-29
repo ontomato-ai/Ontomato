@@ -135,31 +135,7 @@ export const PROVIDER_SPECS: Record<ModelProvider, {
   gemini: { labelKey: "panels.modelSettings.providers.gemini", apiBasePlaceholder: "https://generativelanguage.googleapis.com/v1beta" },
 };
 
-const nullable = <T extends z.ZodTypeAny>(schema: T) => schema.nullish().transform((value) => value ?? null);
-const rebuildProgress = { total: z.number().int().nonnegative(), done: z.number().int().nonnegative() };
-const vectorRebuildFailureSchema = z.object({
-  phase: z.enum(["CLEAR", "READ", "EMBED", "SAVE"]),
-  itemType: nullable(z.enum(["KNOWLEDGE", "EXAMPLE", "SPLIT_EXAMPLE", "ACTION", "METRIC_VIEW", "RESOURCE"])),
-  itemId: nullable(z.string()),
-  reason: z.string(),
-});
-export const vectorRebuildStatusSchema = z.union([
-  z.object({
-    configured: z.literal(false),
-    state: nullable(z.null()),
-    total: nullable(z.null()),
-    done: nullable(z.null()),
-    error: nullable(z.null()),
-  }),
-  z.object({ ...rebuildProgress, configured: z.literal(true), state: z.literal("FAILED"), error: vectorRebuildFailureSchema }),
-  z.object({
-    ...rebuildProgress,
-    configured: z.literal(true),
-    state: z.enum(["READY", "PENDING", "RUNNING", "PAUSING", "PAUSED", "INTERRUPTED"]),
-    error: z.null().optional().transform(() => null),
-  }),
-]);
-export type VectorRebuildStatus = z.output<typeof vectorRebuildStatusSchema>;
+const vectorRebuildAvailabilitySchema = z.object({ canRebuild: z.boolean() });
 
 const headerRowSchema = z.object({ name: z.string(), value: z.string() }).strict();
 const connectionFormValuesSchema = z.object({
@@ -326,10 +302,6 @@ async function saveOntologyAgentModel(
     return { ok: false, outcome: ownerWriteFailure(envelope, "MODEL_SETTINGS_SAVE_FAILED", "Unable to save task model selection") };
   }
   return { ok: true, data: ontologyAgentModelSchema.parse(envelope.data) };
-}
-
-async function readVectorRebuild(host: DataQueryOperationHost): Promise<VectorRebuildStatus> {
-  return ownerData(host, "/businessConfig/vectorRebuildStatus", vectorRebuildStatusSchema);
 }
 
 function issueCode(issue: z.ZodIssue): FormFieldError["code"] {
@@ -1112,27 +1084,6 @@ function modelSpecsSummary(entry: ModelEntry, description: ModelDescription | un
   } };
 }
 
-function vectorRebuildMessage(status: VectorRebuildStatus, locale?: string): string {
-  const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
-  if (!status.configured) return t("panels.modelSettings.vectorRebuild.unconfigured");
-  const progress = { done: status.done, total: status.total };
-  if (status.state === "FAILED") {
-    const { phase, itemType, itemId, reason } = status.error;
-    const type = itemType === null ? "" : t(`panels.modelSettings.vectorRebuild.types.${itemType}`);
-    const step = t(`panels.modelSettings.vectorRebuild.steps.${phase}`, { type, id: itemId ?? "" });
-    return t("panels.modelSettings.vectorRebuild.failed", { ...progress, step, reason });
-  }
-  return t(`panels.modelSettings.vectorRebuild.messages.${status.state}`, progress);
-}
-
-function vectorRebuildTone(status: VectorRebuildStatus): "info" | "warning" | "danger" | "success" {
-  if (!status.configured) return "info";
-  if (status.state === "READY") return "success";
-  if (status.state === "FAILED") return "danger";
-  if (status.state === "RUNNING" || status.state === "PAUSING") return "info";
-  return "warning";
-}
-
 function connectionState(connection: ModelConnection, modelCount: number): "ready" | "incomplete" | "draft" {
   const hasKey = Boolean(connection.apiKey && connection.apiKey.trim() !== "");
   if (!hasKey) return "draft";
@@ -1306,13 +1257,6 @@ export function prepareModelSettingsRead(
         const { settings, agentModels, modelOptions, retrieverEditable } = modelUsageFormFactsSchema.parse(payload);
         return presentModelUsageForm(settings, agentModels.agents, modelOptions, retrieverEditable, inputs, locale);
       },
-    };
-  }
-  if (typeId === MODEL_USAGE && method === "vectorRebuild") {
-    requireDomainKey(primaryKey!);
-    return {
-      call: { type: MODEL_USAGE, name: method, parameters: {} } satisfies NonNullable<JavaPanelRead["call"]>,
-      present: (payload: unknown) => presentVectorRebuild(vectorRebuildStatusSchema.parse(payload), locale),
     };
   }
   type Presenter = (settings: ModelSettingsData, inputs: ModelSettingsReadParams) => unknown;
@@ -1712,35 +1656,6 @@ function presentModelUsageForm(
   };
 }
 
-function presentVectorRebuild(status: VectorRebuildStatus, locale?: string): PanelRecord {
-  const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
-  const state = status.state ?? "";
-  const stateLabel = status.configured && status.state
-    ? t(`panels.modelSettings.vectorRebuild.states.${status.state}`)
-    : t("panels.modelSettings.vectorRebuild.states.UNCONFIGURED");
-  const progress = status.configured ? `${status.done} / ${status.total}` : "-";
-  const message = vectorRebuildMessage(status, locale);
-  const tone = vectorRebuildTone(status);
-  const alive = status.state === "RUNNING" || status.state === "PAUSING";
-  const canRebuild = status.state === "PENDING" || status.state === "READY";
-  const canResume = status.state === "PAUSED" || status.state === "FAILED" || status.state === "INTERRUPTED";
-  const canPause = status.state === "RUNNING";
-
-  return {
-    primaryKey: DOMAIN_KEY,
-    label: stateLabel,
-    subtitle: message,
-    fields: { stateLabel, progress, message, tone },
-    fieldLabels: {
-      stateLabel: t("panels.modelSettings.vectorRebuild.state"),
-      progress: t("panels.modelSettings.vectorRebuild.progress"),
-      message: t("panels.modelSettings.vectorRebuild.detail"),
-    },
-    tones: { stateLabel: tone, tone },
-    outputs: { configured: status.configured, state, tone, alive, canRebuild, canResume, canPause },
-  };
-}
-
 function buildConnectionDraftFromForm(
   draft: Record<string, unknown>,
   settings: ModelSettingsData,
@@ -1921,8 +1836,8 @@ const saveUsageImpact: PanelImpactInspector = {
 const rebuildVectorsImpact: PanelImpactInspector = {
   handlerRef: `${REBUILD_VECTORS}.inspect-impact`,
   async inspect(host) {
-    const status = await readVectorRebuild(host);
-    if (status.state !== "PENDING") return null;
+    const availability = await ownerData(host, "/businessConfig/vectorRebuildStatus", vectorRebuildAvailabilitySchema);
+    if (!availability.canRebuild) return null;
     return {
       summary: tForLocale(host.locale, "panels.modelSettings.impact.rebuildVectors"),
       objects: [{ target: { objectType: MODEL_USAGE, primaryKey: DOMAIN_KEY }, label: tForLocale(host.locale, "panels.modelSettings.usageTitle") }],
@@ -2361,6 +2276,5 @@ export const modelSettingsDataReadRegistrations: RegisteredDataReadRegistration[
     ownerReadRegistration(MODEL_CONNECTION, method, prepareRegisteredModelSettingsRead)),
   ...(["record"] as const).map(method =>
     ownerReadRegistration(MODEL_ENTRY, method, prepareRegisteredModelSettingsRead)),
-  ...(["form", "vectorRebuild"] as const).map(method =>
-    ownerReadRegistration(MODEL_USAGE, method, prepareRegisteredModelSettingsRead)),
+  ownerReadRegistration(MODEL_USAGE, "form", prepareRegisteredModelSettingsRead),
 ];

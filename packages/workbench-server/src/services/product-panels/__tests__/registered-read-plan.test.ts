@@ -1993,11 +1993,12 @@ it("presents model usages and the usage draft from both authorized settings fact
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("reads vector status in the second batch and shares the existing rebuild flags", async () => {
-  const payload = { configured: true, state: "RUNNING", total: 8, done: 3, error: null };
+it("forwards the vector owner's status and rebuild flags in the second batch", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const status = {
+    primaryKey: "domain",
+    label: "Rebuilding",
     fields: { progress: "3 / 8" },
     outputs: { state: "RUNNING", alive: true, canPause: true, canRebuild: false, canResume: false },
   };
@@ -2007,12 +2008,12 @@ it("reads vector status in the second batch and shares the existing rebuild flag
     declaration: { result: "panelRecord" }, params: {},
     selection: { typeId: MODEL_USAGE, method: "vectorRebuild", primaryKey: "domain" },
   });
-  mocks.read.mockResolvedValueOnce({ viewer, results: [{ status: "ready", payload }] });
+  mocks.read.mockResolvedValueOnce({ viewer, results: [{ status: "ready", payload: status }] });
 
   const prepared = await prepareRegisteredDataReads(credentials, [request]);
   expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([{ status: "ready", value: status }]);
   expect(mocks.read.mock.lastCall?.[1]).toEqual([
-    expect.objectContaining({ call: { type: MODEL_USAGE, name: "vectorRebuild", parameters: {} } }),
+    expect.objectContaining({ call: { type: MODEL_USAGE, name: "vectorRebuild", parameters: { primaryKey: "domain" } } }),
   ]);
   expect(fetch).not.toHaveBeenCalled();
 });
