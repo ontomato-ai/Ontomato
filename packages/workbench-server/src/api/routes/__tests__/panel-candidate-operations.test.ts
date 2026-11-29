@@ -455,6 +455,35 @@ it("rechecks draft project ownership before showing confirmation or replaying an
   expect(runtimeWrites).toHaveLength(1);
 });
 
+it.each([
+  { source: workspace, revoke: () => { builderAllowed = false; }, status: 403, code: "FORBIDDEN" },
+  { source: application, revoke: () => { projectAuthor = "another-author"; }, status: 404, code: "NOT_FOUND" },
+])("recovers the persisted $source.kind receipt without a locator only while the owner is admitted", async ({ source, revoke, status, code }) => {
+  const { intentId } = await prepared({ ...candidateRef(source, "send"), call: operationCall("send") });
+  const dispatched = await dispatch(intentId, source);
+  expect(dispatched.status).toBe(200);
+  const receipt = await dispatched.json();
+  expect(receipt).toMatchObject({ kind: "dispatched", intentId, outcome: { kind: "success" } });
+
+  const path = `/panel-operation-intents/${intentId}`;
+  for (let read = 0; read < 2; read += 1) {
+    const recovered = await panel(path);
+    expect(recovered.status).toBe(200);
+    const stored = await recovered.json();
+    expect(stored).toMatchObject({ intentId, dispatched: true });
+    expect(stored.outcome).toEqual(receipt.outcome);
+  }
+
+  revoke();
+  const denied = await panel(path);
+  expect(denied.status).toBe(status);
+  const body = await denied.json();
+  expect(body).toMatchObject({ error: { code } });
+  expect(body).not.toHaveProperty("outcome");
+  expect(callbacks).toHaveLength(1);
+  expect(runtimeWrites).toHaveLength(1);
+});
+
 it("refuses another candidate, a changed ref, and a missing explicit application entry", async () => {
   const { intentId } = await prepared({ ...candidateRef(application, "send"), call: operationCall("send") });
   await expectError(await dispatch(intentId, workspace), 404, "NOT_FOUND");
