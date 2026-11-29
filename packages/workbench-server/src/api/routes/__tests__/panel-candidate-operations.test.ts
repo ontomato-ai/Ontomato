@@ -188,9 +188,9 @@ beforeAll(async () => {
   const { assistantService } = await import("../../../services/assistant/service");
   assistantRouter = createAgentHostRouter(assistantService, true);
 });
-afterAll(() => vi.unstubAllEnvs());
+afterAll(() => { vi.unstubAllEnvs(); });
 
-function request(router: RequestHandler, path: string, init: RequestInit = {}) {
+function request(router: RequestHandler, path: string, init: globalThis.RequestInit = {}) {
   const address = new URL(path, "https://workbench.test");
   const headers = new Headers(init.headers);
   const expressHeaders: Record<string, string> = {};
@@ -233,7 +233,7 @@ function refusal(status: number, code: string) {
 const runtimeSend = agentHostSendRequestSchema.innerType().pick({ replyTo: true, selectedOption: true })
   .extend({ input: agentInputSchema }).strip();
 
-async function transport(input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
+async function transport(input: Parameters<typeof fetch>[0], init?: globalThis.RequestInit): Promise<Response> {
   const url = new URL(String(input), "https://java.test");
   const path = url.pathname;
   const headers = new Headers(init?.headers);
@@ -338,7 +338,7 @@ beforeEach(() => {
   database.mockImplementation(query);
   vi.spyOn(globalThis, "fetch").mockImplementation(transport);
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); });
 
 function panel(path: string, body?: object, headers: Record<string, string> = { tk: token }) {
   return request(panelRouter, path, { headers, ...(body && { method: "POST", body: JSON.stringify(body) }) });
