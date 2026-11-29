@@ -231,7 +231,7 @@ beforeAll(async () => {
     expect(req.get("tk")).toBe("author");
     expect(req.params.id).toBe(nestedAgentId);
     res.json({ id: nestedAgentId, name: "Nested analyst", description: "", icon: null, enabled: true,
-      applicationId: "agents", executionUserId: null, modelSelection: { modelId: null }, skills: [], systemPrompt: "" });
+      applicationId: "agents", executionUserId: null, modelSelection: { modelId: null }, skills: [], systemPrompt: "", delegationTargets: null });
   });
   app.delete("/api/assistant/agent-definitions/:id", (req, res) => {
     expect(req.get("tk")).toBe("author");

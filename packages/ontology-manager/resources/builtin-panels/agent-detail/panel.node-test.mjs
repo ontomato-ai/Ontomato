@@ -162,6 +162,11 @@ test("capabilities use shared picker dialogs while the owner form still carries 
 
   assert.match(html, /<template #field-skills="/u);
   assert.match(html, /<template #field-enabledMcpServiceIds="/u);
+  assert.match(html, /<template #field-delegationTargets="/u);
+  assert.equal(members.delegationPicker.type, "platform:AgentDefinition");
+  assert.equal(members.delegationPicker.data.rows, "list");
+  assert.equal(members.delegationTargets.data.rows, "list");
+  assert.match(html, /delegation.emptyRestricted/u);
   assert.match(html, /slot="skillPicker"/u);
   assert.match(html, /slot="toolPicker"/u);
 });

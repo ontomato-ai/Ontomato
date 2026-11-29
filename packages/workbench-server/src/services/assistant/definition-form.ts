@@ -23,7 +23,7 @@ type CurrentValues = Omit<AssistantAgentDefinition, "id" | "sortOrder" | "applic
 const initialValues: CurrentValues = {
   name: "", description: "", icon: null, enabled: true, systemPrompt: "",
   ...assistantAgentInputSchema.pick({ engine: true, modelSelection: true, classNames: true, enabledMcpServiceIds: true }).parse({}),
-  skills: [], executionUserId: null,
+  skills: [], executionUserId: null, delegationTargets: null,
 };
 type Control = PanelFormField["control"];
 const reference = (objectType: string, multiple = false): Control => ({ kind: "reference", objectType, multiple });
@@ -44,6 +44,8 @@ const fields = [
   { key: "skills", path: "/skills", schema: inputSchema.shape.skills, control: reference(SKILL, true), section: "capabilities", help: true },
   { key: "enabledMcpServiceIds", path: "/enabledMcpServiceIds", schema: inputSchema.shape.enabledMcpServiceIds,
     control: reference(EXTERNAL_MCP_SERVICE, true), section: "capabilities", help: true },
+  { key: "delegationTargets", path: "/delegationTargets", schema: inputSchema.shape.delegationTargets,
+    control: reference(AGENT_DEFINITION, true), section: "capabilities", help: true },
   { key: "executionUserId", path: "/executionUserId", schema: inputSchema.shape.executionUserId, control: reference(USER), section: "execution" },
   { key: "classNames", path: "/classNames", schema: inputSchema.shape.classNames,
     control: { kind: "reference", objectType: OBJECT_TYPE, multiple: true, relatedObjectTypes: [RELATIONSHIP] }, section: "data", help: true },
