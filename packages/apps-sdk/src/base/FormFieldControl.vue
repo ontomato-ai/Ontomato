@@ -255,6 +255,7 @@ function setFrequency(next: FrequencyDraft) {
       :max="control.max"
       :step="control.step"
       :precision="control.precision"
+      :placeholder="control.placeholder ?? undefined"
       :disabled="off"
       class="sdk-form-field-number-stepper"
       @update:model-value="setStepperNumber"
@@ -266,6 +267,7 @@ function setFrequency(next: FrequencyDraft) {
       :min="control.min"
       :max="control.max"
       :step="control.step"
+      :placeholder="control.placeholder ?? undefined"
       :disabled="off"
       @update:model-value="setNumber"
     ></el-input>

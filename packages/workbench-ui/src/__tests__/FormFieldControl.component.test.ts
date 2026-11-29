@@ -291,3 +291,16 @@ describe("group E pack 1 form control enhancements", () => {
     expect(wrapper.get(".sdk-form-object").classes()).toContain("is-multi-col");
   });
 });
+
+describe("owner form number placeholder", () => {
+  it.each(["input", "stepper"] as const)("renders placeholder and keeps cleared draft null for %s number control", async (presentation) => {
+    const placeholder = "262144 (default)";
+    const { wrapper, values } = draw({ kind: "number", presentation, placeholder }, 1024);
+    const input = wrapper.get<HTMLInputElement>("input");
+    expect(input.attributes("placeholder")).toBe(placeholder);
+    await input.setValue("");
+    await input.trigger("change");
+    expect(values.value.field).toBeNull();
+    expect(input.attributes("placeholder")).toBe(placeholder);
+  });
+});
