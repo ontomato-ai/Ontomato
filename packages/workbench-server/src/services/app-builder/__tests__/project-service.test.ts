@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { WorkspaceFile } from "@ontomato/contracts/workspaces";
 import { APPLICATION } from "@ontomato/contracts/platform-object-types";
-import { panelRecordSchema } from "@ontomato/contracts/panel-projection";
+import { panelRecordListSchema, panelRecordSchema } from "@ontomato/contracts/panel-projection";
 import type { ProductPanelInput, ProductProjectionInput } from "@ontomato/contracts/product-panels";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
@@ -14,12 +14,12 @@ import { assistantService } from "../../assistant/service";
 import { saveCurrentPanel, saveCurrentProjection } from "../../product-panels/current";
 import type { applicationCatalogueClient } from "../../product-panels/application-catalogue";
 import { panelServerOperation, registeredPanelOperation, type PanelOperationHost } from "../../product-panels/server-operations";
-import { ApplicationBuilderReadAdapter } from "../application-panel-reads";
+import { ApplicationBuilderReadAdapter, applicationBuilderPanelDataReadRegistrations } from "../application-panel-reads";
 import { applicationBuilderServerOperations } from "../application-panel-operations";
 import { appBuilderProjectStore, type AppBuilderProjectRow, type AppBuilderReleaseRow, type OwnedResourceKind } from "../project-store";
 import {
-  createDraftProject, deleteApplicationBuilderDraft, ensureMaterializedWorkspace, getBuilderProject, listBuilderProjects,
-  publishApplicationBuilderSource, readApplicationSourceFiles, rollbackApplicationBuilderRelease, syncApplicationBuilderSource,
+  authorizeBuilderProject, createDraftProject, deleteApplicationBuilderDraft, ensureMaterializedWorkspace, getBuilderProject,
+  publishApplicationBuilderSource, readBuilderSourceFiles, rollbackApplicationBuilderRelease, syncApplicationBuilderSource,
   updateDraftProjectMeta,
 } from "../project-service";
 import { decodeFileText, parseApplicationSource, serializeApplicationSource, type ApplicationSourceManifest } from "../source-codec";
@@ -298,7 +298,7 @@ it("claims the shared panel and projection once and keeps a referencing applicat
   const second = await ensureMaterializedWorkspace(owner, credentials, "app-second");
   expect(claims.panel.get(panelId)).toBe("app-first");
   expect(claims.projection.get(projectionId)).toBe("app-first");
-  expect((await readApplicationSourceFiles(owner, credentials, "app-second")).map(file => file.path)).toEqual(["application.json"]);
+  expect((await readBuilderSourceFiles(await authorizeBuilderProject(owner, credentials, "app-second"))).map(file => file.path)).toEqual(["application.json"]);
   expect(second.lastSyncedFingerprint).toMatchObject({ panels: {}, projections: {} });
 
   const changed = { ...originalPanel, content: { ...originalPanel.content, html: "<section>Live edit</section>" } };
@@ -314,6 +314,19 @@ it("claims the shared panel and projection once and keeps a referencing applicat
   expect(claims.projection.has(projectionId)).toBe(false);
 });
 
+async function readProjectList(
+  reader: typeof owner, credentials: Parameters<typeof authorizeBuilderProject>[1], published: readonly string[] = [],
+) {
+  const application = applicationBuilderPanelDataReadRegistrations.find(registration => registration.method === "builderProjects")!;
+  const context = { owner: reader, credentials, selection: { typeId: APPLICATION, method: "builderProjects" }, params: {} } as never;
+  const facts = published.map(id => {
+    const { names, descriptions, icon } = apps.get(id)!.declaration;
+    return { id, names, descriptions, icon, canEditEntries: true };
+  });
+  const plan = await application.plan(context);
+  return panelRecordListSchema.parse(await plan.present([{ status: "ready", payload: facts }], context));
+}
+
 it("lists without snapshots or source files and gates detail, publish and rollback on owned drift", async () => {
   published("app-drift");
   const project = await ensureMaterializedWorkspace(owner, credentials, "app-drift");
@@ -322,17 +335,18 @@ it("lists without snapshots or source files and gates detail, publish and rollba
   vi.mocked(backendGet).mockClear();
   vi.mocked(findCurrentProducts).mockClear();
   request.mockClear();
-  const list = await new ApplicationBuilderReadAdapter(owner, credentials).builderProjects({});
+  const list = await readProjectList(owner, credentials, ["app-drift"]);
   expect(list[0].fields).not.toHaveProperty("hasDrift");
   expect(backendGet).not.toHaveBeenCalledWith("app-builder-panel-uses", expect.anything(), expect.anything());
   expect(findCurrentProducts).not.toHaveBeenCalled();
   expect(request.mock.calls).toEqual([["/v1/workspaces/states", "POST", {
     workspaces: [{ id: project.workspaceId, owner: "app:app-drift" }],
   }]]);
-  const detail = panelRecordSchema.parse(await new ApplicationBuilderReadAdapter(owner, credentials).builderProject("app-drift"));
+  const presenter = new ApplicationBuilderReadAdapter(owner, credentials);
+  const detail = panelRecordSchema.parse(presenter.presentBuilderProject(await getBuilderProject(owner, credentials, "app-drift")));
   expect(detail.outputs?.hasDrift).toBe(true);
   expect(detail.fields.driftItems).toMatchObject({ kind: "json", value: [{ kind: "panel", id: panelId, status: "modified" }] });
-  const files = await new ApplicationBuilderReadAdapter(owner, credentials).sourceFiles("app-drift", {});
+  const files = presenter.presentSourceFiles(await readBuilderSourceFiles(await authorizeBuilderProject(owner, credentials, "app-drift")));
   const nestedHtml = files.find(file => file.primaryKey === panelPath);
   expect(nestedHtml).toMatchObject({
     primaryKey: panelPath,
@@ -410,10 +424,10 @@ it("keeps drafts private and shares published source only with maintainers, excl
   const draft = await createDraftProject(owner, credentials, { name: "Private draft" });
   expect(backendPut).not.toHaveBeenCalled();
   expect(apps.has(draft.appId)).toBe(false);
-  expect((await listBuilderProjects(owner, credentials)).map(item => item.appId)).toContain(draft.appId);
-  expect((await listBuilderProjects(other, partner)).map(item => item.appId)).not.toContain(draft.appId);
+  expect((await readProjectList(owner, credentials)).map(item => item.primaryKey)).toContain(draft.appId);
+  expect((await readProjectList(other, partner)).map(item => item.primaryKey)).not.toContain(draft.appId);
   await expect(getBuilderProject(other, partner, draft.appId)).rejects.toHaveProperty("status", 404);
-  await expect(readApplicationSourceFiles(other, partner, draft.appId)).rejects.toHaveProperty("status", 404);
+  await expect(authorizeBuilderProject(other, partner, draft.appId).then(context => readBuilderSourceFiles(context))).rejects.toHaveProperty("status", 404);
   await expect(updateDraftProjectMeta(other, partner, draft.appId, { name: "Changed" })).rejects.toHaveProperty("status", 404);
 
   const connected = published("app-connected");
@@ -423,7 +437,7 @@ it("keeps drafts private and shares published source only with maintainers, excl
   await expect(ensureMaterializedWorkspace(other, partner, "app-maintained")).resolves.toMatchObject({ workspaceId: source.workspaceId });
   await expect(ensureMaterializedWorkspace(other, outsider, "app-maintained")).rejects.toHaveProperty("status", 403);
   await expect(syncApplicationBuilderSource(other, partner, "app-maintained")).resolves.toMatchObject({ hasConflicts: false });
-  expect((await listBuilderProjects(other, partner)).map(item => item.appId)).toEqual(["app-maintained"]);
+  expect((await readProjectList(other, partner, ["app-maintained"])).map(item => item.primaryKey)).toEqual(["app-maintained"]);
 });
 
 it("deletes a draft directly and a published app through catalogue deletion before cleaning shared artifacts", async () => {

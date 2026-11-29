@@ -247,6 +247,7 @@ export const productCatalogueTypes: Readonly<Record<string, OwnerObjectDeclarati
         params: { cursor: "cursor", size: "size", limit: "limit" },
         result: sdkResults.panelRecordQuery,
         rowType: AGENT_SESSION,
+        rereadOnObjectTypes: true,
       },
       sourceFiles: {
         source: "object",

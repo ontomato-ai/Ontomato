@@ -11,7 +11,7 @@ import {
 } from "@ontomato/contracts/product-panels";
 import {
   workspaceCommitSchema, workspaceExportSchema, workspaceSchema, workspaceSourceDiffResultSchema, workspaceStateBatchResponseSchema,
-  type Workspace, type WorkspaceCommit, type WorkspaceCommitPage,
+  type Workspace, type WorkspaceCommitPage,
   type WorkspaceFile, type WorkspaceTree,
 } from "@ontomato/contracts/workspaces";
 import { APPLICATION } from "@ontomato/contracts/platform-object-types";
@@ -197,35 +197,6 @@ export async function prepareBuilderProjectFacts(
       return builderProjectContext(owner, appId, project, draft, snapshot.snapshot.application.declaration, snapshot);
     },
   };
-}
-
-/**
- * Lists editable domain applications (excluding `builtin` and externally `connected` apps)
- * merged with the caller's unpublished draft projects.
- * Deliberately does NOT compute per-application drift so list reads stay fast and bounded.
- */
-export async function listBuilderProjects(
-  owner: AssistantOwner,
-  credentials: AssistantCredentials,
-  search?: string,
-): Promise<BuilderProjectSummary[]> {
-  await assertAppBuilderAccess(credentials);
-  const client = applicationCatalogueClient(credentials);
-
-  // Page through all maintainable domain applications in the current domain.
-  const catalogueRows: Awaited<ReturnType<typeof client.query>>["rows"] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < 20; page++) {
-    const result = await client.query({ scope: "maintainable", sort: "updated", size: 100, search, ...(cursor && { cursor }) });
-    catalogueRows.push(...result.rows);
-    if (!result.nextCursor || result.rows.length === 0) break;
-    cursor = result.nextCursor;
-  }
-
-  const editableApps = catalogueRows.filter(
-    row => row.source === "domain" && row.canMaintain && row.canEditEntries,
-  );
-  return mergeBuilderProjects(owner, credentials.locale, editableApps, search);
 }
 
 export const builderProjectRowsSchema = z.array(applicationCatalogueQueryResultSchema.shape.rows.element.pick({
@@ -567,16 +538,6 @@ export async function ensureMaterializedWorkspace(
   });
 }
 
-/** Reads the file tree of an application's source. Strictly read-only (derives on the fly if not materialized). */
-export async function readApplicationSourceFiles(
-  owner: AssistantOwner,
-  credentials: AssistantCredentials,
-  appId: string,
-  commit?: string,
-): Promise<Array<{ path: string; size: number }>> {
-  return readBuilderSourceFiles(await authorizeBuilderProject(owner, credentials, appId), commit);
-}
-
 export async function readBuilderSourceFiles(ctx: AuthorizedProjectContext, commit?: string) {
   if (ctx.project) {
     const query = commit ? `?${new URLSearchParams({ commit })}` : "";
@@ -594,17 +555,6 @@ export async function readBuilderSourceFiles(ctx: AuthorizedProjectContext, comm
   return [];
 }
 
-/** Reads a single file from an application's source. Strictly read-only (derives on the fly if not materialized). */
-export async function readApplicationSourceFile(
-  owner: AssistantOwner,
-  credentials: AssistantCredentials,
-  appId: string,
-  filePath: string,
-  commit?: string,
-): Promise<{ path: string; bytes: Buffer }> {
-  return readBuilderSourceFile(await authorizeBuilderProject(owner, credentials, appId), filePath, commit);
-}
-
 export async function readBuilderSourceFile(ctx: AuthorizedProjectContext, filePath: string, commit?: string) {
   if (ctx.project) {
     const params = new URLSearchParams({ path: filePath, ...(commit && { commit }) });
@@ -618,18 +568,6 @@ export async function readBuilderSourceFile(ctx: AuthorizedProjectContext, fileP
     return { path: filePath, bytes: Buffer.from(match.content, "utf8") };
   }
   throw new HttpError(404, `File '${filePath}' not found`, "NOT_FOUND");
-}
-
-export async function readApplicationSourceCommits(
-  owner: AssistantOwner,
-  credentials: AssistantCredentials,
-  appId: string,
-  offset = 0,
-  limit = 30,
-): Promise<{ headCommit: string | null; items: WorkspaceCommit[]; hasMore: boolean }> {
-  const ctx = await authorizeBuilderProject(owner, credentials, appId, { skipLiveRead: true });
-  const { headCommit, items, hasMore } = await readBuilderSourceCommits(ctx, offset, limit);
-  return { headCommit, items, hasMore };
 }
 
 export async function readBuilderSourceCommits(ctx: AuthorizedProjectContext, offset: number, limit: number) {
@@ -647,16 +585,6 @@ export async function readBuilderCommitPage(ctx: AuthorizedProjectContext, offse
     `/v1/workspaces/${ctx.project.workspaceId}/commits?${new URLSearchParams({ offset: String(offset), limit: String(limit + 1) })}`,
   )) as WorkspaceCommitPage;
   return { items: page.items.slice(0, limit), hasMore: page.items.length > limit };
-}
-
-export async function readApplicationSourceDiff(
-  owner: AssistantOwner,
-  credentials: AssistantCredentials,
-  appId: string,
-  target: string = "latest",
-): Promise<{ patch: string; from: string | null; to: string; commit: WorkspaceCommit | null; materialized: boolean }> {
-  const ctx = await authorizeBuilderProject(owner, credentials, appId, { skipLiveRead: true });
-  return readBuilderSourceDiff(ctx, target);
 }
 
 export async function readBuilderSourceDiff(ctx: AuthorizedProjectContext, target: string) {

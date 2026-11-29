@@ -3842,14 +3842,17 @@ it("keeps selected builder reads on their original draft or published authority 
   });
   try {
     const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
-    expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
+    const answers = await runPreparedDataReads(credentials, prepared);
+    expect(answers).toMatchObject([
       { status: "ready", value: { values: { name: "Edited draft" }, save: { path: "/api/app-builder/projects/app-draft/meta" } } },
       { status: "error", code: "NOT_FOUND" },
-      { status: "ready", value: { rows: [], hasMore: false } },
-      { status: "ready", value: { rows: [], hasMore: false } },
+      { status: "ready" },
+      { status: "ready" },
       { status: "ready", value: { values: { name: "Published app", description: "Catalogue description" } } },
       { status: "forbidden", reason: "Application cannot be edited in App Builder" },
     ]);
+    expect(answers[2]).toEqual({ status: "ready", value: { rows: [], hasMore: false }, sourceObjectTypes: [AGENT_SESSION] });
+    expect(answers[3]).toEqual({ status: "ready", value: { rows: [], hasMore: false }, sourceObjectTypes: [AGENT_SESSION] });
     expect(mocks.read.mock.lastCall![1].map(({ call }: { call?: unknown }) => call)).toEqual([
       undefined, undefined, ...cases.slice(2).map(({ primaryKey }) => ({
         type: APPLICATION, name: "builderProjectMetadata", parameters: { primaryKey },
