@@ -265,6 +265,29 @@ function ontologyLogRecords(...messages: string[]) {
 
 const GAP_MESSAGE = "live log history is incomplete; some lines may be missing";
 
+it("does not redeliver rows at or below the resume position when backend polling windows overlap", async () => {
+  vi.useFakeTimers();
+  const serviceLogs = await import("../../../platform/diagnosis/observe/service-logs");
+  const records = ontologyLogRecords("earlier", "last consumed");
+  vi.spyOn(serviceLogs, "queryOntologyServiceLogs").mockImplementation(async query => ({
+    service: "ontology", records, window: { from: query.from!, to: query.to! }, nextCursor: null,
+    storage: { mode: "best-effort", retentionDays: 7 },
+  }));
+  const reader = await openLogs("backend");
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(logMessages(reader)).toEqual(["earlier", "last consumed"]);
+  const position = Number(reader.append.mock.calls[1]![1]);
+  reader.stop();
+
+  const resumed = await openLogs("backend", position);
+  records.push(...ontologyLogRecords("new row"));
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(logMessages(resumed)).toEqual([GAP_MESSAGE, "new row"]);
+  expect(resumed.append.mock.calls.map(([, next, gap]) => [next, gap])).toEqual([
+    [position, true], [position + 1, false],
+  ]);
+});
+
 function gapFrames(reader: Awaited<ReturnType<typeof openLogs>>) {
   return reader.append.mock.calls.filter(([, , gap]) => gap);
 }

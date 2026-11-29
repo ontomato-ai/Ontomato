@@ -30,6 +30,7 @@ export function subscribeLiveLogs(
     if (record.logId) seen.add(record.logId);
     if (seen.size > 4000) seen.delete(seen.values().next().value!);
     let entry = record.logId ? recent.find(item => item.record.logId === record.logId) : undefined;
+    if (entry && filter.sinceSeq !== undefined && entry.seq <= filter.sinceSeq) return;
     if (!entry) {
       entry = { seq: ++sequence, record }; recent.push(entry);
       if (recent.length > 2000) recent.shift();
