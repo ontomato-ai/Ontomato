@@ -9,6 +9,7 @@ import {
   PANEL_LIVE_READS_PATH,
   productPanelLiveReadFrameSchema,
   productPanelLiveReadsRequestSchema,
+  type ProductPanelLiveReadFrame,
   type ProductPanelLiveReadsRequest,
 } from "@ontomato/contracts/panel-host";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
@@ -74,10 +75,13 @@ function expandLogsPanel() {
 }
 
 type LiveRequest = ProductPanelLiveReadsRequest["reads"][number];
+type LogMember = "workbenchLogs" | "backendLogs";
+type TerminalResponse = Extract<ProductPanelLiveReadFrame, { kind: "status" }>["response"];
 interface LogStream {
   reads: LiveRequest[];
   signal: AbortSignal;
-  append(member: "workbenchLogs" | "backendLogs", source: ParsedLogSource, position: number, messages: readonly string[]): void;
+  append(member: LogMember, source: ParsedLogSource, position: number, messages: readonly string[]): void;
+  end(member: LogMember, response: TerminalResponse): void;
 }
 
 /** Only the fetch response is replaced. The real host opens, cancels and restores the member stream. */
@@ -96,17 +100,25 @@ function captureLogStreams() {
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         signal.addEventListener("abort", () => controller.error(signal.reason), { once: true });
+        function memberIndex(member: LogMember) {
+          const index = reads.findIndex(read => read.memberPath[0]?.member === member);
+          expect(index).toBeGreaterThanOrEqual(0);
+          return index;
+        }
+        function send(frame: ProductPanelLiveReadFrame) {
+          controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(productPanelLiveReadFrameSchema.parse(frame))}\n\n`));
+        }
         streams.push({
           reads,
           signal,
           append(member, source, position, messages) {
-            const index = reads.findIndex(read => read.memberPath[0]?.member === member);
-            expect(index).toBeGreaterThanOrEqual(0);
-            const frame = productPanelLiveReadFrameSchema.parse({
-              kind: "append", index, position,
+            send({
+              kind: "append", index: memberIndex(member), position,
               items: messages.map(message => parsedLogRecordSchema.parse({ source, level: "info", message })),
             });
-            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`));
+          },
+          end(member, response) {
+            send({ kind: "status", index: memberIndex(member), response });
           },
         });
       },
@@ -249,7 +261,9 @@ it("restores both log positions after hiding and keeps the paused column paused"
 });
 
 it("leaves a user-disconnected column off after hiding and showing", async () => {
-  const { left, right, active, streams } = await connectBoth();
+  const { left, right, active, streams, stream } = await connectBoth();
+  stream.append("backendLogs", "backend", 17, ["shown before manual disconnect"]);
+  await vi.waitFor(() => expect(lines(right)).toHaveLength(1));
   const pause = button(right, "common.pause")!;
   const clear = button(right, "common.clear");
   expect([...right.querySelectorAll(".panel-toolbar > button")]).toEqual([button(right, "common.disconnect"), pause, clear]);
@@ -268,7 +282,54 @@ it("leaves a user-disconnected column off after hiding and showing", async () =>
   expect(button(right, "common.connect")).toBeDefined();
   active()[0]!.append("workbenchLogs", "ontomato", 11, ["connected after showing"]);
   await vi.waitFor(() => expect(left.textContent).toContain("connected after showing"));
+  expect(lines(right).map(line => line.textContent)).toEqual(["[INFO] [backend] shown before manual disconnect"]);
+});
+
+it("keeps displayed rows on a source error, clears them on refusal, and shows both terminal reasons", async () => {
+  const { left, right, active, streams, stream } = await connectBoth();
+  stream.append("workbenchLogs", "ontomato", 11, ["workbench before source error"]);
+  stream.append("backendLogs", "backend", 21, ["ontology before denial"]);
+  await vi.waitFor(() => {
+    expect(lines(left)).toHaveLength(1);
+    expect(lines(right)).toHaveLength(1);
+  });
+  const opens = streams.length;
+  stream.end("workbenchLogs", { status: "error", message: "Workbench log source ended" });
+  stream.end("backendLogs", { status: "forbidden", reason: "Log access revoked" });
+  await vi.waitFor(() => {
+    expect(left.textContent).toContain("Workbench log source ended");
+    expect(right.textContent).toContain("Log access revoked");
+    expect(button(left, "common.connect")).toBeDefined();
+    expect(button(right, "common.connect")).toBeDefined();
+  });
   expect(lines(right)).toHaveLength(0);
+  expect(lines(left).map(line => line.textContent)).toEqual(["[INFO] [ontomato] workbench before source error"]);
+  expect(left.querySelector('[role="status"]')?.textContent?.trim()).toBe("Workbench log source ended");
+  expect(active()).toHaveLength(0);
+  expect(streams).toHaveLength(opens);
+});
+
+it("applies each column's keyword only on Enter or input change", async () => {
+  const { left, right, active, streams } = await connectBoth();
+  const leftInput = left.querySelector<HTMLInputElement>(".keyword-input input")!;
+  const rightInput = right.querySelector<HTMLInputElement>(".keyword-input input")!;
+  async function typeKeyword(input: HTMLInputElement, keyword: string) {
+    const opens = streams.length;
+    for (let length = 1; length <= keyword.length; length++) {
+      input.value = keyword.slice(0, length);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      expect(streams).toHaveLength(opens);
+    }
+  }
+  const keywords = () => Object.fromEntries((active()[0]?.reads ?? []).map(read => [read.memberPath[0]?.member, read.runtimeParams?.keyword]));
+
+  await typeKeyword(leftInput, "error");
+  leftInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await vi.waitFor(() => expect(keywords()).toEqual({ workbenchLogs: "error", backendLogs: undefined }));
+  await typeKeyword(rightInput, "query");
+  rightInput.dispatchEvent(new Event("change", { bubbles: true }));
+  await vi.waitFor(() => expect(keywords()).toEqual({ workbenchLogs: "error", backendLogs: "query" }));
 });
 
 it("follows appended log lines only when the viewport was at the bottom", async () => {

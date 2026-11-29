@@ -12,7 +12,7 @@
           "source": "workbench",
           "title": "panel.workbenchTitle",
           "subtitle": "panel.workbenchSubtitle",
-          "icon": "activity"
+          "icon": "monitor"
         },
         "id": "builtin-product-ops-live-logs-workbench"
       },
