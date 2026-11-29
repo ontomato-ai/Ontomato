@@ -38,6 +38,8 @@ interface SessionListOptions {
   agentId?: string;
   agentIds?: string[];
   agentKinds?: string[];
+  applicationId?: string;
+  excludeAgentKinds?: string[];
   origins?: SessionRow["origin"][];
   workspaceId?: string | null;
   after?: { updatedAt: string; id: string };
@@ -254,6 +256,8 @@ export const assistantStore = {
     if (options.agentId !== undefined) where.push(`s.agent_id=${bind(options.agentId)}`);
     if (options.agentIds !== undefined) where.push(`s.agent_id=ANY(${bind(options.agentIds)}::uuid[])`);
     if (options.agentKinds !== undefined) where.push(`a.kind=ANY(${bind(options.agentKinds)}::text[])`);
+    if (options.applicationId !== undefined) where.push(`a.application_id=${bind(options.applicationId)}`);
+    if (options.excludeAgentKinds !== undefined) where.push(`a.kind <> ALL(${bind(options.excludeAgentKinds)}::text[])`);
     if (options.workspaceId === null) where.push("s.workspace_id IS NULL");
     else if (options.workspaceId !== undefined) where.push(`s.workspace_id=${bind(options.workspaceId)}`);
     if (options.after) {

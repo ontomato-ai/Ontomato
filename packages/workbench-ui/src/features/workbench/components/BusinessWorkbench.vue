@@ -25,8 +25,7 @@ import TurnDiagnoseButton from "../../diagnosis/components/TurnDiagnoseButton.vu
 import { useDashboardStore } from "../../dashboard";
 import { formatRelativeTime } from "../../../utils/relative-time";
 import { ArrowLeft, CalendarClock, ChevronDown, ClipboardList, LayoutDashboard, ListTodo, MoreHorizontal, Plus, X } from "lucide-vue-next";
-import { agentHostSessionPageSchema, type AgentHostSession } from "@ontomato/contracts/agent-host";
-import { nodeApiGet } from "../../../utils/api";
+import { type AgentHostSession } from "@ontomato/contracts/agent-host";
 import DatasetActions from "./DatasetActions.vue";
 import ChartFileActions from "./ChartFileActions.vue";
 import ReportActions from "./ReportActions.vue";
@@ -562,63 +561,15 @@ function isSchedulableAgent(agent: typeof scheduleAgent.value) {
 }
 const canScheduleAgent = computed(() => isSchedulableAgent(scheduleAgent.value));
 
-const taskSessions = ref<AgentHostSession[]>([]);
-const taskCursor = ref<string | null>(null);
-const tasksLoading = ref(false);
-const tasksError = ref<"initial" | "more" | null>(null);
-let taskRequest = 0;
 // Both sidebar views follow their runs through the same page-level stream.
 useSessionRunFeed({
   port: client.sessionRuns,
-  sessions: () => showingTasks.value ? taskSessions.value : nav.sessions.value,
+  sessions: () => nav.sessions.value,
   presentation: true,
   onError: (error) => ElMessage.error(error instanceof Error ? error.message : String(error)),
 });
 const allTasksLabel = computed(() => locale.value === "zh-CN" ? "全部任务" : locale.value === "zh-TW" ? "全部任務" : "All tasks");
-const visibleTaskCount = computed(() => taskSessions.value.length + allAgentSchedules.value.length);
-const taskStatusLabels = computed(() => ({
-  running: locale.value === "zh-CN" ? "执行中" : t("assistant.taskRunning"),
-  completed: t("assistant.taskCompleted"),
-  failed: t("assistant.taskFailed"),
-  cancelled: t("assistant.taskCancelled"),
-  pending: locale.value === "zh-CN" ? "待运行" : locale.value === "zh-TW" ? "待執行" : "Not started",
-}));
-const taskGroups = computed(() => {
-  const groups = new Map(Object.entries(taskStatusLabels.value).map(([key, label]) =>
-    [key, { key, label, sessions: [] as AgentHostSession[] }]));
-  for (const session of taskSessions.value) {
-    groups.get(analysisTaskStatus(session))!.sessions.push(session);
-  }
-  return [...groups.values()].filter(group => group.sessions.length);
-});
-
-function analysisTaskStatus(session: AgentHostSession) {
-  const run = session.latestRun;
-  if (!run) return "pending";
-  if (run.status === "running" || run.delegatedRunning) return "running";
-  if (run.stopReason === "aborted") return "cancelled";
-  if (run.stopReason === "error" || run.stopReason === "length") return "failed";
-  return "completed";
-}
-
-async function loadAnalysisTasks(append = false) {
-  if (append && (tasksLoading.value || !taskCursor.value)) return;
-  const request = ++taskRequest;
-  tasksLoading.value = true;
-  tasksError.value = null;
-  try {
-    const cursor = append ? taskCursor.value : null;
-    const path = `/assistant/analysis-sessions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`;
-    const page = agentHostSessionPageSchema.parse(await nodeApiGet(path));
-    if (request !== taskRequest) return;
-    taskSessions.value = append ? [...taskSessions.value, ...page.sessions] : page.sessions;
-    taskCursor.value = page.nextCursor;
-  } catch {
-    if (request === taskRequest) tasksError.value = append ? "more" : "initial";
-  } finally {
-    if (request === taskRequest) tasksLoading.value = false;
-  }
-}
+const visibleTaskCount = computed(() => allAgentSchedules.value.length);
 
 async function openAllTasks() {
   if (showingTasks.value) {
@@ -644,15 +595,8 @@ async function leaveAllTasks() {
 
 watch(showingTasks, (open) => {
   if (!open) return;
-  void loadAnalysisTasks();
   void loadSchedules();
 }, { immediate: true });
-
-async function openAnalysisTask(session: AgentHostSession) {
-  if (display.page.value && !(await display.close())) return;
-  nav.adoptAgent(session.agentId);
-  nav.selectSession(session.id);
-}
 
 /**
  * The column's own entry at the foot: the agent settings, shown in this application and its current row while they are;
@@ -913,7 +857,7 @@ let conversationScheduleDraft: {
 } | null = null;
 
 function sessionForSchedule(sessionId: string) {
-  return taskSessions.value.find(session => session.id === sessionId) ?? nav.currentSession.value;
+  return nav.sessions.value.find(session => session.id === sessionId) ?? nav.currentSession.value;
 }
 
 function canScheduleConversation(source: ConversationScheduleSource) {
@@ -1051,7 +995,7 @@ function appearanceSaved(value: WorkbenchAppearance) {
     <template v-if="internalPages" #shortcuts>
       <button class="legacy-footer-item" type="button" :title="allTasksLabel" :aria-pressed="showingTasks" @click="openAllTasks">
         <ListTodo :size="16" aria-hidden="true" /><span>{{ allTasksLabel }}</span>
-        <small v-if="visibleTaskCount" class="legacy-task-badge">{{ visibleTaskCount }}{{ taskCursor ? '+' : '' }}</small>
+        <small v-if="visibleTaskCount" class="legacy-task-badge">{{ visibleTaskCount }}</small>
       </button>
       <section v-if="dashboardsOpen && dashboards" id="data-agent-dashboard-list" class="legacy-dashboard-list" :aria-label="t('analysis.myDashboards')" @keydown.esc.stop="closeDashboards">
         <header>
@@ -1105,7 +1049,7 @@ function appearanceSaved(value: WorkbenchAppearance) {
         <div class="legacy-task-avatar"><ClipboardList :size="22" aria-hidden="true" /></div>
         <div><strong>{{ allTasksLabel }}</strong><p>{{ locale === 'zh-CN' ? '跨智能体统一任务看板' : locale === 'zh-TW' ? '跨智慧代理任務總覽' : 'Tasks across agents' }}</p></div>
       </header>
-      <div class="legacy-task-body" :aria-busy="tasksLoading || schedulesLoading">
+      <div class="legacy-task-body" :aria-busy="schedulesLoading">
         <div class="session-list legacy-task-list">
           <section v-if="internalPages?.schedules" class="legacy-task-group" :aria-label="t('scheduledTasks.title')">
             <h2 class="agent-schedules-heading"><span class="history-list-marker" aria-hidden="true" />{{ t('scheduledTasks.title') }}<template v-if="allAgentSchedules.length"> ({{ allAgentSchedules.length }})</template></h2>
@@ -1118,33 +1062,7 @@ function appearanceSaved(value: WorkbenchAppearance) {
             <AgentScheduleRows v-if="allAgentSchedules.length" :tasks="allAgentSchedules" :selected-id="selectedSchedule"
               :agent-names="scheduleAgentNames" @select="openSchedule" />
           </section>
-          <section class="legacy-task-history" :aria-label="t('assistant.conversationHistory')">
-            <p v-if="tasksError === 'initial'" class="legacy-task-note" role="alert">
-              {{ labels.loadFailed }} <button type="button" @click="loadAnalysisTasks()">{{ labels.retry }}</button>
-            </p>
-            <p v-else-if="!taskSessions.length && !taskCursor" class="legacy-task-note">{{ tasksLoading ? t('common.loading') : labels.noSessions }}</p>
-            <section v-for="group in taskGroups" :key="group.key" class="legacy-task-group" :aria-label="group.label">
-              <h2><span class="history-list-marker" :data-status="group.key" aria-hidden="true" />{{ group.label }} ({{ group.sessions.length }})</h2>
-              <ul>
-                <li v-for="session in group.sessions" :key="session.id" class="session-item" :class="{ active: !inStandaloneSchedules && session.id === conversationId }">
-                  <button type="button" class="session-open" :aria-current="!inStandaloneSchedules && session.id === conversationId ? 'page' : undefined" @click="openAnalysisTask(session)">
-                    <span class="session-title">{{ session.title || labels.newConversation }}</span>
-                    <span class="history-list-meta">
-                      <span v-if="session.origin === 'scheduled'" role="img" :title="labels.scheduledSession" :aria-label="labels.scheduledSession">
-                        <CalendarClock :size="12" aria-hidden="true" />
-                      </span>
-                      {{ formatRelativeTime(session.createdAt) }}
-                      <span v-if="group.key !== 'pending'" class="legacy-task-status" :data-status="group.key">{{ group.label }}</span>
-                    </span>
-                  </button>
-                </li>
-              </ul>
-            </section>
-            <p v-if="tasksError === 'more'" class="legacy-task-note" role="alert">{{ labels.loadFailed }}</p>
-            <button v-if="taskCursor && tasksError !== 'initial'" type="button" class="more" :disabled="tasksLoading" @click="loadAnalysisTasks(true)">
-              {{ tasksLoading ? t('common.loading') : tasksError === 'more' ? labels.retry : labels.more }}
-            </button>
-          </section>
+
         </div>
       </div>
     </template>

@@ -76,7 +76,8 @@ export const agentSessionTypes: Readonly<Record<string, OwnerObjectDeclaration>>
         parameterMode: "fixed",
         params: {
           search: "keyword", limit: "size", cursor: "cursor", agentId: "agentId",
-          agentIds: "agentIds", agentKinds: "agentKinds", origins: "sessionOrigins", workspaceId: "sessionWorkspace",
+          agentIds: "agentIds", agentKinds: "agentKinds", applicationId: "keyword", excludeAgentKinds: "agentKinds",
+          origins: "sessionOrigins", workspaceId: "sessionWorkspace",
         },
         result: sdkResults.panelRecordQuery,
         rowType: AGENT_SESSION,

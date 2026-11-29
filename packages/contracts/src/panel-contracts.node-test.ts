@@ -351,7 +351,7 @@ test("reference pickers declare the named reads they use", async () => {
   assert.deepEqual(panelReadResultSchemas.panelOptionList.parse({ options: [option] }), { options: [option] });
 });
 
-test("session tasks accept declarative agent filters, multiple origins and a workspace selector", async () => {
+test("session tasks accept declarative ownership, agent filters, multiple origins and a workspace selector", async () => {
   const { registerDirectProjectionRequestSchema } = await import("./product-panels");
   const { panelReadParameterSchemas, panelReadInputMatches } = await import("./panel-projection");
   const input = { kind: "list", items: { kind: "scalar", type: "string" } } as const;
@@ -364,7 +364,9 @@ test("session tasks accept declarative agent filters, multiple origins and a wor
       params: {
         agentIds: { input: "agents" },
         agentKinds: { literal: ["regular", "custom"] },
-        origins: { literal: ["user", "scheduled"] },
+        applicationId: { literal: "agents" },
+        excludeAgentKinds: { literal: ["knowledge-governance"] },
+        origins: { literal: ["user", "scheduled", "delegated"] },
         workspaceId: { literal: "none" },
       },
     } },

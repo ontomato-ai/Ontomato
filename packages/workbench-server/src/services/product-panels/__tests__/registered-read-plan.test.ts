@@ -2041,7 +2041,10 @@ it("reads favorites and sessions with compiled parameters and only contacts Runt
   vi.stubGlobal("fetch", fetch);
 
   const sessionParams = { search: "Plan", limit: 1, agentKind: "regular", agentId };
-  const taskParams = { agentIds: [agentId], agentKinds: ["regular"], origins: ["user", "scheduled"], workspaceId, limit: 1 };
+  const taskParams = {
+    agentIds: [agentId], agentKinds: ["regular"], applicationId: "agents", excludeAgentKinds: ["knowledge-governance"],
+    origins: ["user", "scheduled", "delegated"], workspaceId, limit: 1,
+  };
   const cases = [
     { typeId: FAVORITE, method: "status", params: { object: { className: DASHBOARD, primaryKey: "followed" } }, result: "panelRecord" },
     { typeId: FAVORITE, method: "dashboardCardsStatus", params: {}, result: "panelRecord" },

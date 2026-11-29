@@ -19,7 +19,6 @@ import {
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { platformService } from "../middleware/platform-service";
 import { initializeDomainPresetAgents } from "../../services/assistant/preset-initialization";
-import { agentHostSessionPageQuerySchema } from "@ontomato/contracts/agent-host";
 import { z } from "zod";
 import { agentSkillTargetSchema } from "@ontomato/contracts/skills";
 import {
@@ -62,10 +61,6 @@ function wrapDefinitionWrite(write: (req: Request, res: Response) => Promise<voi
 router.get("/agents", wrap(async (req, res) => {
   const c = context(req);
   res.json(await assistantService.agents(c.owner, c.credentials, assistantAgentsQuerySchema.parse(req.query)));
-}));
-router.get("/analysis-sessions", wrap(async (req, res) => {
-  const query = agentHostSessionPageQuerySchema.parse(req.query);
-  res.json(await assistantService.list(context(req).owner, { ...query, analysisOnly: true }));
 }));
 router.use(createAgentHostRouter(assistantService, true));
 router.get("/sessions/:sessionId/runs/:runId/chain", wrap(async (req, res) => {
