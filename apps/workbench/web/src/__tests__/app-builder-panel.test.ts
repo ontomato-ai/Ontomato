@@ -43,8 +43,8 @@ import {
 
 const APP_ID = "app-builder";
 const ENTRY_PATH = "/app-builder";
-const AGENT_ID = "agent-app-builder";
-const SESSION_ID = "session-orders-1";
+const AGENT_ID = "11111111-1111-4111-8111-111111111111";
+const SESSION_ID = "22222222-2222-4222-8222-222222222222";
 const WORKSPACE_COMMIT = "a".repeat(40);
 const TIMESTAMP = "2026-11-25T00:00:00Z";
 
@@ -142,13 +142,13 @@ function readBuilderChat(request: Sent) {
   if (read.dataName !== "history") return;
 
   const run = {
-    id: "run-orders-1", status: "stopped", stopReason: "completed", errorMessage: null,
-    answerMessageId: "answer-orders-1", workspaceCommit: WORKSPACE_COMMIT,
+    id: "33333333-3333-4333-8333-333333333333", status: "stopped", stopReason: "stop", errorMessage: null,
+    answerMessageId: "44444444-4444-4444-8444-444444444444", workspaceCommit: WORKSPACE_COMMIT,
     createdAt: TIMESTAMP, finishedAt: TIMESTAMP, process: [],
   };
   const messages = [
     {
-      id: "input-orders-1", runId: run.id, messageSeq: 1, contextSeq: 1,
+      id: "55555555-5555-4555-8555-555555555555", runId: run.id, messageSeq: 1, contextSeq: 1,
       message: { role: "user", content: "Build an orders list", timestamp: 1 },
     },
     {
@@ -166,7 +166,7 @@ function readBuilderChat(request: Sent) {
     pendingQuestions: [],
     runs: [run],
     latestRun: {
-      run, cursor: { runId: run.id, streamId: "orders-stream", seq: 2 }, messages,
+      run, cursor: { runId: run.id, streamId: "66666666-6666-4666-8666-666666666666", seq: 2 }, messages,
       pendingQuestions: [], pendingMessages: [], artifacts: [],
     },
     page: { messageSeq: 2, olderCursor: null, nextCursor: null, throughCursor: "orders-cursor" },
