@@ -78,6 +78,7 @@ const runtimeSendBodySchema = agentHostSendRequestSchema.innerType().pick({ repl
   .extend({ input: agentInputSchema }).strip();
 let server: Server;
 let origin: string;
+let confirmBeforeExecute: boolean;
 let runtimeRequest: MockInstance<Parameters<RuntimeClient["request"]>, ReturnType<RuntimeClient["request"]>>;
 
 function runningSnapshot(sessionKey: string): RuntimeRunSnapshot {
@@ -146,6 +147,7 @@ afterAll(async () => {
 beforeEach(() => {
   intents.clear();
   sessions.clear();
+  confirmBeforeExecute = false;
   const saveSession = (key: string, by: typeof owner, selectedAgentId: string, origin: SessionRow["origin"] = "user", workspace?: string) => {
     const row: SessionRow = {
       id: key, domain_id: by.domainId, owner_id: by.userId, agent_id: selectedAgentId, origin,
@@ -191,7 +193,9 @@ beforeEach(() => {
     }
     if (sql.startsWith("SELECT session_id FROM assistant_turns")) return { rows: [] };
     if (sql.startsWith("SELECT t.* FROM assistant_turns")) return { rowCount: 1, rows: [{ id: runId, session_id: sessionId }] };
-    if (sql.startsWith("SELECT confirm_before_execute FROM panel_operation_settings")) return { rows: [{ confirm_before_execute: false }] };
+    if (sql.startsWith("SELECT confirm_before_execute FROM panel_operation_settings")) {
+      return { rows: [{ confirm_before_execute: confirmBeforeExecute }] };
+    }
     const intent = intents.get(String(values[2]));
     if (sql.startsWith("SELECT intent FROM panel_operation_intents")) return { rows: intent ? [{ intent }] : [] };
     if (sql.startsWith("INSERT INTO panel_operation_intents")) {
@@ -215,13 +219,15 @@ beforeEach(() => {
     row: saveSession(key, by, selectedAgentId, sessionOrigin, workspace),
     replayed: false,
   }));
-  mocks.requireObject.mockImplementation(async (_request, credentials) => {
-    if (credentials.apiKey === "no-use") throw new HttpError(403, "USE was refused", "USE_REFUSED");
+  mocks.requireObject.mockImplementation(async ({ verb }, credentials) => {
+    if (verb === "USE" && credentials.apiKey === "no-use") throw new HttpError(403, "USE was refused", "USE_REFUSED");
+    if (verb === "VIEW" && credentials.apiKey === "use-only") throw new HttpError(403, "VIEW was refused", "VIEW_REFUSED");
   });
   mocks.caller.mockResolvedValue(actor);
   mocks.workspace.mockResolvedValue({ workspaceId });
   vi.spyOn(RuntimeClient.prototype, "run").mockRejectedValue(new HttpError(404, "Not started", "NOT_FOUND"));
   runtimeRequest = vi.spyOn(RuntimeClient.prototype, "request").mockImplementation(async (path, method, raw, key) => {
+    if (path === "/v1/channel/user-questions" && method === "POST") return;
     if (path.endsWith("/bind") || path.endsWith("/cancel")) return;
     if (path.startsWith("/v1/sessions")) {
       const created = path === "/v1/sessions" && method === "POST";
@@ -363,6 +369,45 @@ it("keeps the original session, run and agent USE permission checks", async () =
   const foreignRun = await prepare("cancel", { runId });
   expect(await dispatch(foreignRun.intentId)).toMatchObject({ outcome: { kind: "refusal", code: "NOT_FOUND" } });
   expect(runtimeRequest).not.toHaveBeenCalled();
+});
+
+function prepareCreateConfirmation(candidate: AgentRow, apiKey: string) {
+  confirmBeforeExecute = true;
+  vi.spyOn(assistantStore, "findAgent").mockResolvedValue(candidate);
+  vi.mocked(assistantStore.agent).mockResolvedValue(candidate);
+  vi.mocked(RuntimeClient.prototype.run).mockResolvedValueOnce(runningSnapshot(sessionId));
+  return post("/panel-operations/intents", {
+    ...ref, operationId: "chat.create", call: { target: createTarget, input: {} },
+    agentRun: { sessionId, runId, toolCallId: "create-conversation" },
+  }, { "X-API-Key": apiKey });
+}
+
+it.each([
+  { applicationId: "agents", apiKey: "use-only", name: "USE-only agent" },
+  { applicationId: "test-app", apiKey: "use-and-view", name: "Application conversation agent" },
+])("prepares create confirmation for $name using its authorized display name", async ({ applicationId, apiKey, name }) => {
+  const response = await prepareCreateConfirmation({ ...agent, application_id: applicationId, name }, apiKey);
+  const body = await response.json();
+  expect(response.status, JSON.stringify(body)).toBe(200);
+  const prepared = panelHumanOperationPreparationSchema.parse(body);
+  expect(prepared).toMatchObject({ autoMode: false, questionId: expect.any(String) });
+  expect(mocks.requireObject).toHaveBeenCalledWith(
+    expect.objectContaining({ verb: "USE", target: { domainId: owner.domainId, kind: "AGENT", id: agentId } }),
+    expect.objectContaining({ token, apiKey }),
+  );
+  expect(runtimeRequest).toHaveBeenCalledWith("/v1/channel/user-questions", "POST", expect.objectContaining({
+    message: expect.stringContaining(name),
+  }), prepared.questionId);
+  expect(assistantStore.create).not.toHaveBeenCalled();
+});
+
+it("refuses create confirmation without USE before revealing the label or publishing a question", async () => {
+  const response = await prepareCreateConfirmation({ ...agent, application_id: "test-app" }, "no-use");
+  expect(response.status).toBe(403);
+  expect(await response.json()).toMatchObject({ error: { code: "USE_REFUSED" } });
+  expect(intents.size).toBe(0);
+  expect(runtimeRequest).not.toHaveBeenCalled();
+  expect(assistantStore.create).not.toHaveBeenCalled();
 });
 
 it("creates on the selected AgentDefinition and retains the workspace, context and trusted preview identity", async () => {

@@ -11,6 +11,7 @@ import { tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
 import { replaceAgentLevel, setAgentDomainUse } from "../product-governance/authorization";
 import { requireAgent } from "../assistant/authorization";
+import { assistantName } from "../assistant/labels";
 import { assistantStore, type AgentRow } from "../assistant/store";
 import {
   agentDefinitionDeletionRestriction, createAgentDefinitionSnapshot, projectAgentDefinitionSkills, saveAgentDefinitionSnapshot,
@@ -266,7 +267,11 @@ export const agentDefinitionOperations = [
     targetSchema,
     inputSchema: agentHostCreateSessionSchema.omit({ agentId: true }),
     resultSchema: z.object({ sessionId: agentHostCreateSessionResponseSchema.shape.session.shape.id }).strict(),
-    targetLabel: definitionLabel,
+    async targetLabel({ initiator }: PanelOperationHost, { primaryKey }: PanelRecordTarget) {
+      const { assistantService } = await import("../assistant/service");
+      const { agent } = await assistantService.admitAgent(primaryKey, initiator.owner, initiator.credentials);
+      return assistantName(agent, initiator.credentials.locale);
+    },
     async execute(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>, intentId: string): Promise<SinglePanelOperationOutcome> {
       const { primaryKey: agentId } = targetSchema.parse(target);
       const record = await panelOperationStore.get(host.initiator.owner, intentId);
