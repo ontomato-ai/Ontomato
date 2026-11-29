@@ -5,7 +5,6 @@ import { panelOperationDeclarationSchema } from "@ontomato/contracts/panel-opera
 import { panelRecordListSchema, panelRecordSchema } from "@ontomato/contracts/panel-projection";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
-import { HttpError } from "../../../utils/errors";
 import { objectActionDeclaration } from "../object-actions";
 import { createActionReadAdapter, readObjectActions } from "../panel-reads";
 
@@ -14,12 +13,6 @@ vi.mock("../../../config/application", () => ({ config: { dataQuery: { baseUrl: 
 vi.mock("../../assistant/skills", () => ({
   readAssistantSkillView: vi.fn(), loadedSkillVersion: vi.fn(),
 }));
-
-/*
- * The action catalog's named reads: the reader's credentials and language reach the owner, the owner's display names
- * become the records with this owner's column names, the two catalog operations are described from the operations
- * the coordinator dispatches, and a refusal stays the owner's.
- */
 
 configureI18n({
   defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false,
@@ -80,98 +73,11 @@ describe("action catalog reads", () => {
       expect.objectContaining({ method: "GET" }));
   });
 
-  it.each([3, 80])("lists %i actions with owner display fields in at most one owner RPC", async size => {
-    const pending = { ...approve, id: "review-order", name: "Review order", status: "PENDING_REVIEW", statusLabel: "Pending review" };
-    const unused = { ...approve, id: "legacy-order", name: "Legacy order", status: "UNUSED", statusLabel: "Unused" };
-    const extra = Array.from({ length: size - 3 }, (_, i) => ({ ...approve, id: `action-${i}`, createdBy: `user-${i}` }));
-    const sent = ownerAnswering({ "/action/queryList": ok([approve, pending, unused, ...extra]) });
-
-    const records = await createActionReadAdapter(owner, viewer).list();
-
-    expect(records).toHaveLength(size);
-    expect(sent.length).toBeLessThanOrEqual(1);
-    expect(panelRecordListSchema.parse(records)).toEqual(records);
-    expect(records[0]).toEqual({
-      primaryKey: "approve-order", label: "Approve order", subtitle: "Approve a pending order",
-      fieldLabels: {
-        status: "Status", origin: "Origin", createdBy: "Created by", reviewedBy: "Last published by",
-        function: "Linked function", updatedAt: "Last updated",
-      },
-      fields: {
-        status: "Published", origin: "User", createdBy: "Alice", reviewedBy: "", function: "approve_order",
-        updatedAt: "2026-11-20T08:30:00.000Z",
-      },
-      tones: { status: "success" },
-      outputs: {
-        actionStatus: "PUBLISHED", trialStatus: "notRun", trialStatusLabel: null,
-        lastTrialAt: null, lastTrialError: null, publishBlockedCode: null, publishBlockedReason: null,
-      },
-    });
-    expect(records[1]?.tones).toEqual({ status: "warning" });
-    expect(records[2]?.tones).toEqual({ status: "info" });
-  });
-
   it("counts through the same list URL without reading the list", async () => {
     const sent = ownerAnswering({ "/action/queryList": ok({ total: 3 }) });
 
     expect(await createActionReadAdapter(owner, viewer).count()).toEqual({ rows: [], total: 3 });
     expect(sent).toEqual([{ path: "/action/queryList", body: { countOnly: true } }]);
-  });
-
-  it("reads one action as a record", async () => {
-    const sent = ownerAnswering({ "/action/queryById": ok(approve) });
-
-    expect((await createActionReadAdapter(owner, viewer).record("approve-order")).label).toBe("Approve order");
-    expect(sent[0]?.body).toEqual({ id: "approve-order" });
-  });
-
-  it("projects the owner's trial error and publication block as separate details", async () => {
-    const pending = { ...approve, status: "PENDING_REVIEW" };
-    ownerAnswering({ "/action/queryById": ok({
-      ...pending,
-      trialStatus: "failed", trialStatusLabel: "Sandbox trial failed",
-      lastTrialAt: "2026-11-25T13:00:00Z", lastTrialError: "Order is closed",
-      publishBlockedCode: "ACTION_EXPLANATION_REQUIRED", publishBlockedReason: "Explain the saved action",
-    }) });
-
-    const summary = panelRecordSchema.parse(await createActionReadAdapter(owner, viewer).trialSummary(pending.id));
-    expect(summary).toMatchObject({
-      fields: { trialDetail: "Order is closed" },
-      tones: { trialStatus: "danger" },
-      outputs: {
-        actionStatus: pending.status, trialStatus: "failed", lastTrialError: "Order is closed",
-        publishBlockedCode: "ACTION_EXPLANATION_REQUIRED", publishBlockedReason: "Explain the saved action",
-      },
-    });
-    expect(summary.outputs).not.toHaveProperty("status");
-  });
-
-  it("reads the definition the owner derives and the saved explanation, with the owner's kind names", async () => {
-    const definition = {
-      version: 1, source: "DERIVED", verified: false, name: "Approve order", description: null, codeHash: "a".repeat(64),
-      explanationVersion: 3, execution: { kind: "FUNCTION", operation: "OPERATION_WRITE" },
-      effects: [{ kind: "UPDATE_OBJECT", kindLabel: "Update object", className: "Order" }], affects: ["Order"],
-    };
-    const segment = { id: "s1", kind: "UPDATE_OBJECT", kindLabel: "Update object", title: "Approve", codeRange: { start: 1, end: 4 } };
-    const explained = {
-      ...approve, codeHash: "a".repeat(64), explanationVersion: 3, definition,
-      function: { ...approve.function, code: "# ontomato-python:2\nprint(1)" },
-      codeSegments: [segment], businessMeaning: { operations: ["Approve the order"], negativeEffect: "" },
-    };
-    ownerAnswering({ "/action/queryById": ok(explained) });
-    const adapter = createActionReadAdapter(owner, viewer);
-
-    expect(await adapter.definition("approve-order")).toEqual(definition);
-    expect(await adapter.explanation("approve-order")).toEqual({
-      code: "# ontomato-python:2\nprint(1)", codeHash: "a".repeat(64), explanationVersion: 3, codeSegments: [segment],
-      businessMeaning: { operations: ["Approve the order"], negativeEffect: "" },
-    });
-
-    ownerAnswering({ "/action/queryById": ok({ ...approve, codeHash: null, codeSegments: null, businessMeaning: null }) });
-    expect(await adapter.explanation("approve-order")).toEqual({ code: "# ontomato-python:2", codeSegments: [] });
-
-    ownerAnswering({ "/action/queryById": ok({ ...explained, codeSegments: [{ ...segment, kindLabel: undefined }] }) });
-    await expect(adapter.explanation("approve-order")).rejects.toThrow();
   });
 
   it("projects derivedSummary, derivedEffects, derivedParameters, and derivedConditions as standard panel records", async () => {
@@ -398,11 +304,6 @@ describe("action catalog reads", () => {
       },
       tones: { kind: "warning" },
     });
-
-    // Whitespace-only descriptions omit subtitle cleanly.
-    ownerAnswering({ "/action/queryById": ok({ ...approve, description: "   " }) });
-    const blankDescRecord = await adapter.record("approve-order");
-    expect(blankDescRecord).not.toHaveProperty("subtitle");
 
     // Targetless action with empty affects, effects, parameters, and conditions.
     ownerAnswering({
@@ -649,18 +550,6 @@ describe("action catalog reads", () => {
       language: "python",
       segments: [],
     });
-  });
-
-  it("keeps the owner's coded refusal and reports an uncoded one as a failed read", async () => {
-    ownerAnswering({ "/action/queryById": () => Response.json({ success: false, code: "ACTION_NOT_FOUND", message: "Action not found" }) });
-    const refused = await createActionReadAdapter(owner, viewer).record("missing").catch((error: unknown) => error);
-    expect(refused).toBeInstanceOf(HttpError);
-    expect([(refused as HttpError).status, (refused as HttpError).code, (refused as HttpError).message])
-      .toEqual([404, "ACTION_NOT_FOUND", "Action not found"]);
-
-    ownerAnswering({ "/action/queryList": () => Response.json({ success: false, message: "Data engine failed" }) });
-    const failed = await createActionReadAdapter(owner, viewer).list().catch((error: unknown) => error);
-    expect([(failed as HttpError).status, (failed as HttpError).code]).toEqual([500, "ACTION_READ_FAILED"]);
   });
 
   it("declares published targeted and targetless Actions for an author's type table, preserving affects and per-type filtering", async () => {

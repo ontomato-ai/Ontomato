@@ -18,7 +18,7 @@ import { PanelReadBatchCache } from "./member-path";
 import { planRowOperations } from "./operation-availability";
 import { boundProjectionOperations } from "./operation-bindings";
 import {
-  defaultRegisteredJavaCall, javaReadItem, readyPayload, RegisteredDataReadFailure, registeredDataReadKey,
+  defaultRegisteredJavaCall, javaAppendContinuousRead, javaAppendItem, javaReadItem, readyPayload, RegisteredDataReadFailure, registeredDataReadKey,
   type PanelReadSelection, type RegisteredDataReadContext, type RegisteredDataReadPlan, type RegisteredDataReadRegistration,
 } from "./registered-data-read";
 import { registeredDataReads } from "./registered-data-reads";
@@ -243,6 +243,17 @@ export async function runPreparedDataReads(
 }
 
 
+type SuccessfulPreparedPlan = Extract<Awaited<ReturnType<typeof prepareRegisteredDataReads>>["plans"][number], { ok: true }>;
+
+/** The same selection rule decides both generic continuous ownership and where its owner admission is admitted. */
+function defaultJavaAppendRead(plan: SuccessfulPreparedPlan) {
+  if (plan.kind !== "data") return undefined;
+  if (registrationFor(plan.readContext.selection)) return undefined;
+  if (plan.prepared.declaration.delivery !== "append") return undefined;
+  const [read] = plan.reads;
+  return read?.call ? read : undefined;
+}
+
 /** Admit the current bindings without asking any owner for the data its continuous source will stream. */
 export async function admitPreparedDataReads(
   credentials: AssistantCredentials,
@@ -254,6 +265,8 @@ export async function admitPreparedDataReads(
     if (plan.kind !== "data") return [];
     const [first] = plan.reads;
     if (!first) return [];
+    const defaultAppend = defaultJavaAppendRead(plan);
+    if (defaultAppend) return [javaAppendItem(defaultAppend, "admit")];
     const { call: _call, ...admission } = first;
     return [admission];
   });
@@ -281,10 +294,13 @@ export async function admitPreparedDataReads(
   });
 }
 
-/** The owner registration a prepared continuous read belongs to. */
-export function continuousRegistrationFor(plan: Extract<Awaited<ReturnType<typeof prepareRegisteredDataReads>>["plans"][number], { ok: true }>) {
+/** The continuous registration a prepared read uses: explicit owner delivery first, then the declared Java append. */
+export function continuousRegistrationFor(plan: SuccessfulPreparedPlan) {
   if (plan.kind !== "data") return undefined;
-  return registrationFor(plan.readContext.selection);
+  const registration = registrationFor(plan.readContext.selection);
+  if (registration) return registration.continuous ? registration : undefined;
+  const read = defaultJavaAppendRead(plan);
+  return read ? { continuous: javaAppendContinuousRead(read, plan.prepared.resultShape) } : undefined;
 }
 
 /** Read one owner selection through its registration plan, directly or with an already admitted registered path. */

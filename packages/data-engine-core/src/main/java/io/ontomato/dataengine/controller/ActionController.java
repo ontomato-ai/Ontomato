@@ -8,6 +8,9 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Instant;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -69,6 +72,7 @@ import io.ontomato.dataengine.service.authorization.AuthorizationService.Subject
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.i18n.LocaleContextHolder;
+import java.util.function.BiFunction;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import io.ontomato.dataengine.service.ExecutionTarget;
@@ -83,6 +87,8 @@ import lombok.extern.slf4j.Slf4j;
 @RestController
 @Owned
 public class ActionController {
+    private static final DateTimeFormatter PANEL_UPDATED_AT = new DateTimeFormatterBuilder().appendInstant(3).toFormatter();
+
     private final io.ontomato.dataengine.service.agent.AgentExecutionScope agentExecutionScope;
 
     public ActionController(io.ontomato.dataengine.service.agent.AgentExecutionScope agentExecutionScope) {
@@ -373,8 +379,14 @@ public class ActionController {
 
 	@Bean
 	WorkbenchPanelRead actionPanelList() {
-		return new WorkbenchPanelRead("platform:Action", "list", (subject, parameters) ->
-				readDefinitions(subject, null, null, LocaleContextHolder.getLocale().toLanguageTag()));
+		return new WorkbenchPanelRead("platform:Action", "list", (subject, parameters) -> {
+			String lang = LocaleContextHolder.getLocale().toLanguageTag();
+			var actions = readDefinitions(subject, null, null, lang);
+			var labels = actionRecordLabels(lang);
+			ArrayNode records = objectMapper.createArrayNode();
+			for (JsonNode action : actions) records.add(actionRecord(action, labels));
+			return records;
+		});
 	}
 
 	@Bean
@@ -397,7 +409,7 @@ public class ActionController {
 
 	@Bean
 	WorkbenchPanelRead actionPanelRecord() {
-		return actionDefinitionPanelRead("record");
+		return actionDefinitionPanelRead("record", (action, lang) -> actionRecord(action, actionRecordLabels(lang)));
 	}
 
 	public String productGraphLabel(SubjectContext subject, String id) {
@@ -409,7 +421,17 @@ public class ActionController {
 
 	@Bean
 	WorkbenchPanelRead actionPanelTrialSummary() {
-		return actionDefinitionPanelRead("trialSummary");
+		return actionDefinitionPanelRead("trialSummary", this::actionTrialSummary);
+	}
+
+	@Bean
+	WorkbenchPanelRead actionPanelDefinition() {
+		return actionDefinitionPanelRead("definition", (action, lang) -> action.get("definition"));
+	}
+
+	@Bean
+	WorkbenchPanelRead actionPanelExplanation() {
+		return actionDefinitionPanelRead("explanation", (action, lang) -> actionExplanation(action));
 	}
 
 	@Bean
@@ -530,12 +552,106 @@ public class ActionController {
 	}
 
 	private WorkbenchPanelRead actionDefinitionPanelRead(String name) {
+		return actionDefinitionPanelRead(name, (action, lang) -> action);
+	}
+
+	private WorkbenchPanelRead actionDefinitionPanelRead(String name, BiFunction<ObjectNode, String, JsonNode> present) {
 		return new WorkbenchPanelRead("platform:Action", name, (subject, parameters) -> {
 			String domain = subject.identity().domainId();
 			Action action = ownedAction((String) parameters.get("primaryKey"), domain);
-			return action == null ? null
-					: readDefinition(action, domain, LocaleContextHolder.getLocale().toLanguageTag(), subject, false);
+			if (action == null) return null;
+			String lang = LocaleContextHolder.getLocale().toLanguageTag();
+			return present.apply(readDefinition(action, domain, lang, subject, false), lang);
 		});
+	}
+
+	private ObjectNode actionRecordLabels(String lang) {
+		var labels = objectMapper.createObjectNode();
+		for (String field : List.of("status", "origin", "createdBy", "reviewedBy", "function", "updatedAt"))
+			labels.put(field, langService.get(lang, "panels.action.fields." + field));
+		return labels;
+	}
+
+	private ObjectNode actionRecord(JsonNode action, ObjectNode labels) {
+		var record = actionRecordIdentity(action);
+		// Match the panel's JavaScript trim semantics for stored descriptions.
+		String description = action.path("description").asText("").replaceAll(
+				"^[\\s\\p{Z}\\uFEFF]+|[\\s\\p{Z}\\uFEFF]+\\z", "");
+		if (!description.isEmpty()) record.put("subtitle", description);
+		record.set("fieldLabels", labels);
+		var fields = record.putObject("fields");
+		fields.put("status", action.path("statusLabel").asText(""));
+		fields.put("origin", action.path("originLabel").asText(""));
+		fields.put("createdBy", action.path("createdByName").asText(""));
+		fields.put("reviewedBy", action.path("reviewedByName").asText(""));
+		fields.put("function", action.path("function").path("name").asText(""));
+		fields.put("updatedAt", action.hasNonNull("modifyTimestamp")
+				? PANEL_UPDATED_AT.format(Instant.ofEpochMilli(action.get("modifyTimestamp").longValue())) : "");
+		String tone = switch (action.path("status").asText("")) {
+			case Action.STATUS_PUBLISHED -> "success";
+			case Action.STATUS_PENDING_REVIEW -> "warning";
+			case Action.STATUS_UNUSED -> "info";
+			default -> null;
+		};
+		if (tone != null) record.putObject("tones").put("status", tone);
+		record.set("outputs", actionTrialOutputs(action));
+		return record;
+	}
+
+	private ObjectNode actionRecordIdentity(JsonNode action) {
+		var record = objectMapper.createObjectNode();
+		record.set("primaryKey", action.get("id"));
+		record.set("label", action.get("name"));
+		return record;
+	}
+
+	private ObjectNode actionTrialOutputs(JsonNode action) {
+		var outputs = objectMapper.createObjectNode();
+		outputs.set("actionStatus", action.get("status"));
+		for (String key : List.of("trialStatus", "trialStatusLabel", "lastTrialAt", "lastTrialError",
+				"publishBlockedCode", "publishBlockedReason"))
+			outputs.set(key, action.get(key));
+		return outputs;
+	}
+
+	private ObjectNode actionTrialSummary(ObjectNode action, String lang) {
+		var record = actionRecordIdentity(action);
+		var labels = record.putObject("fieldLabels");
+		labels.put("trialStatus", langService.get(lang, "panels.action.trial.fields.status"));
+		labels.put("lastTrialAt", langService.get(lang, "panels.action.trial.fields.testedAt"));
+		labels.put("trialDetail", langService.get(lang, "panels.action.trial.fields.detail"));
+		var outputs = actionTrialOutputs(action);
+		var fields = record.putObject("fields");
+		fields.set("trialStatus", outputs.get("trialStatusLabel"));
+		fields.put("lastTrialAt", outputs.get("lastTrialAt").asText("—"));
+		String trialStatus = outputs.get("trialStatus").asText();
+		String detail = trialStatus.equals("failed") ? outputs.get("lastTrialError").asText(null) : null;
+		if (detail == null) detail = outputs.get("publishBlockedReason").asText(null);
+		if (detail == null) {
+			detail = Action.STATUS_PUBLISHED.equals(outputs.get("actionStatus").asText())
+					? langService.get(lang, "panels.action.trial.alreadyPublished")
+					: trialStatus.equals("passed") && outputs.get("publishBlockedCode").isNull()
+							? langService.get(lang, "panels.action.trial.readyToPublish") : "";
+		}
+		fields.put("trialDetail", detail);
+		record.putObject("tones").put("trialStatus", switch (trialStatus) {
+			case "passed" -> "success";
+			case "failed" -> "danger";
+			default -> "warning";
+		});
+		record.set("outputs", outputs);
+		return record;
+	}
+
+	private ObjectNode actionExplanation(ObjectNode action) {
+		var explanation = objectMapper.createObjectNode();
+		var code = action.path("function").path("code");
+		if (!code.isMissingNode() && !code.isNull()) explanation.set("code", code);
+		for (String key : List.of("codeHash", "explanationVersion", "businessMeaning"))
+			if (action.hasNonNull(key)) explanation.set(key, action.get(key));
+		if (action.hasNonNull("codeSegments")) explanation.set("codeSegments", action.get("codeSegments"));
+		else explanation.putArray("codeSegments");
+		return explanation;
 	}
 
 	private Action ownedAction(String id, String domain) {

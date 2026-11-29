@@ -82,8 +82,10 @@ public final class ServiceLogFilter extends OncePerRequestFilter implements WebM
     }
   }
   private void complete(HttpServletRequest request, HttpServletResponse response, Map<String, String> context, long started, Throwable error, boolean timedOut) {
+    int status = response.getStatus();
+    if (error == null && !timedOut && status < 400
+        && Boolean.TRUE.equals(request.getAttribute(WorkbenchPanelReadsController.OMIT_SUCCESSFUL_COMPLETION))) return;
     try (var ignored = ServiceLogContext.open(context)) {
-      int status = response.getStatus();
       Map<String, Object> fields = new HashMap<>();
       fields.put("method", request.getMethod()); fields.put("path", request.getRequestURI());
       fields.put("status", error != null && !response.isCommitted() ? null : status);

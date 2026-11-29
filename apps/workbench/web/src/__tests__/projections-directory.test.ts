@@ -862,6 +862,12 @@ async function mountProjectionsApp(options: MountOptions = {}) {
           },
         });
       }
+      if (member === "bindingObjectTypePicker" || member === "bindingActionPicker") {
+        return Response.json({ status: "ready", value: [] });
+      }
+      if (member === "bindingMetricPicker") {
+        return Response.json({ status: "ready", value: { rows: [], total: 0 } });
+      }
       if (
         member === "dataList"
         || member === "configList"

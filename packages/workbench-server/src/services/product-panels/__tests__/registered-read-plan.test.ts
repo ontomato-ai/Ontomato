@@ -96,6 +96,7 @@ const localizedWorkflowNotFound = "Workflow not found in the selected locale";
 let prepareRegisteredDataReads: typeof import("../registered-read-plan").prepareRegisteredDataReads;
 let readPanelOwnerData: typeof import("../registered-read-plan").readPanelOwnerData;
 let runPreparedDataReads: typeof import("../registered-read-plan").runPreparedDataReads;
+let continuousRegistrationFor: typeof import("../registered-read-plan").continuousRegistrationFor;
 beforeAll(async () => {
   installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
   configureI18n({
@@ -105,7 +106,7 @@ beforeAll(async () => {
       fr: { ...enLocaleMeta, messages: { "panels.workflow.notFound": localizedWorkflowNotFound } },
     },
   });
-  ({ prepareRegisteredDataReads, readPanelOwnerData, runPreparedDataReads } = await import("../registered-read-plan"));
+  ({ continuousRegistrationFor, prepareRegisteredDataReads, readPanelOwnerData, runPreparedDataReads } = await import("../registered-read-plan"));
 });
 
 afterEach(() => {
@@ -750,7 +751,7 @@ it.each([
   })));
 });
 
-it("presents both Action explanation reads from the registered record fact", async () => {
+it("reads the five Action answers from the owner's same-named registered reads", async () => {
   const primaryKey = "approve-order";
   const definition = {
     version: 1, source: "DERIVED", verified: false, name: "Approve order", description: null, codeHash: "a".repeat(64),
@@ -761,26 +762,67 @@ it("presents both Action explanation reads from the registered record fact", asy
     { id: "s1", kind: "UPDATE_OBJECT", kindLabel: "Update object", title: "Approve", codeRange: { start: 1, end: 4 } },
   ];
   const { codeHash, explanationVersion } = definition;
-  const raw = {
-    status: "ready",
-    payload: { id: primaryKey, name: definition.name, definition, codeHash, explanationVersion, function: { code }, codeSegments },
+  const explanation = { code, codeHash, explanationVersion, codeSegments };
+  const outputs = {
+    actionStatus: "PENDING_REVIEW", trialStatus: "failed", trialStatusLabel: "Sandbox trial: failed",
+    lastTrialAt: "2026-11-25T13:00:00Z", lastTrialError: "Order is closed",
+    publishBlockedCode: "ACTION_EXPLANATION_REQUIRED", publishBlockedReason: "Explain the saved action",
   };
+  const record = {
+    primaryKey, label: definition.name, fields: { status: "Pending review" }, tones: { status: "warning" }, outputs,
+  };
+  const trialSummary = {
+    primaryKey, label: definition.name, fields: { trialDetail: "Order is closed" }, tones: { trialStatus: "danger" }, outputs,
+  };
+  const cases = [
+    { method: "list", result: "panelRecordList", target: {}, payload: [record] },
+    { method: "record", result: "panelRecord", target: { primaryKey }, payload: record },
+    { method: "trialSummary", result: "panelRecord", target: { primaryKey }, payload: trialSummary },
+    { method: "definition", result: "platform:Action/Definition", target: { primaryKey }, payload: definition },
+    { method: "explanation", result: "platform:Action/Explanation", target: { primaryKey }, payload: explanation },
+  ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
-  for (const [method, result] of [["definition", "platform:Action/Definition"], ["explanation", "platform:Action/Explanation"]]) {
+  for (const { method, result, target } of cases) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
-    mocks.prepare.mockResolvedValueOnce({ selection: { typeId: ACTION, method, primaryKey }, params: {}, declaration: { result } });
+    mocks.prepare.mockResolvedValueOnce({ selection: { typeId: ACTION, method, ...target }, params: {}, declaration: { result } });
   }
-  mocks.read.mockResolvedValueOnce({ viewer, results: [raw, raw] });
+  mocks.read.mockResolvedValueOnce({ viewer, results: cases.map(({ payload }) => ({ status: "ready", payload })) });
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  const prepared = await prepareRegisteredDataReads(credentials, [request, request]);
-  expect(await runPreparedDataReads(credentials, prepared)).toEqual([
-    { status: "ready", value: definition },
-    { status: "ready", value: { code, codeHash, explanationVersion, codeSegments } },
-  ]);
-  const call = { type: ACTION, name: "record", parameters: { primaryKey } };
-  expect((mocks.read.mock.lastCall![1] as JavaPanelRead[]).map(read => read.call)).toEqual([call, call]);
+  const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
+  expect(await runPreparedDataReads(credentials, prepared)).toEqual(cases.map(({ payload }) => ({ status: "ready", value: payload })));
+  expect((mocks.read.mock.lastCall![1] as JavaPanelRead[]).map(read => read.call)).toEqual(
+    cases.map(({ method, target }) => ({ type: ACTION, name: method, parameters: target })),
+  );
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("preserves empty and refused Action reads and rejects malformed explanation facts", async () => {
+  const primaryKey = "approve-order";
+  const cases = [
+    { method: "list", result: "panelRecordList", reply: { status: "ready", payload: [] } },
+    { method: "record", result: "panelRecord", reply: { status: "empty" } },
+    { method: "record", result: "panelRecord", reply: { status: "forbidden", code: "ACTION_NOT_GRANTED", error: "Action read denied" } },
+    { method: "trialSummary", result: "panelRecord", reply: { status: "error", code: "PANEL_READ_ERROR", error: "The owner read failed" } },
+    { method: "explanation", result: "platform:Action/Explanation", reply: { status: "ready", payload: { codeSegments: [
+      { id: "s1", kind: "UPDATE_OBJECT", title: "Approve", codeRange: { start: 1, end: 4 } },
+    ] } } },
+  ];
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
+  for (const { method, result } of cases) {
+    const target = method === "list" ? {} : { primaryKey };
+    mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
+    mocks.prepare.mockResolvedValueOnce({ selection: { typeId: ACTION, method, ...target }, params: {}, declaration: { result } });
+  }
+  mocks.read.mockResolvedValueOnce({ viewer, results: cases.map(({ reply }) => reply) });
+  const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
+  expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
+    { status: "empty" },
+    { status: "empty" },
+    { status: "forbidden", reason: "Action read denied" },
+    { status: "error", code: "PANEL_READ_ERROR", message: "The owner read failed" },
+    { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID" },
+  ]);
 });
 
 it("keeps chart input and metric output errors on their own items after placement authorization", async () => {
@@ -6152,4 +6194,54 @@ it("forwards execution user options and selections from their Java owner in one 
   ]);
   expect(mocks.read).toHaveBeenCalledTimes(1);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("creates the generic append continuous delivery solely from the owner's declaration", () => {
+  const shape = { id: "example:BackendAppend/Line", meaning: "One backend append line.", schema: z.object({ message: z.string() }).strict() };
+  const call = { type: "example:BackendAppend", name: "tail", parameters: { term: "backend" } };
+  const registration = continuousRegistrationFor({
+    kind: "data",
+    readContext: { selection: { kind: "platform", typeId: call.type, method: call.name } },
+    prepared: { declaration: { delivery: "append" }, resultShape: shape },
+    reads: [{ call }],
+  } as unknown as Parameters<typeof continuousRegistrationFor>[0]);
+
+  expect(registration!.continuous!.delivery).toBe("append");
+  expect(registration!.continuous!.admit).toBeUndefined();
+});
+
+it("does not turn an explicit local registration without continuous delivery into a Java append", () => {
+  const shape = { id: "example:BackendAppend/Line", meaning: "One backend append line.", schema: z.object({ message: z.string() }).strict() };
+  const registration = continuousRegistrationFor({
+    kind: "data",
+    readContext: { selection: { kind: "platform", typeId: RECENT_VISIT, method: "list" } },
+    prepared: { declaration: { delivery: "append" }, resultShape: shape },
+    reads: [{ call: { type: "example:AnotherRead", name: "custom", parameters: {} } }],
+  } as unknown as Parameters<typeof continuousRegistrationFor>[0]);
+
+  expect(registration).toBeUndefined();
+});
+
+it("keeps append actions and opaque positions distinct in the Java reuse key", async () => {
+  const { readViaJava } = await vi.importActual<typeof import("../java-panel-reads")>("../java-panel-reads");
+  vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "batch-test");
+  const base = {
+    source, registration: { panelId: null, framePanelId: null, inputs: {} }, uses: [],
+    call: { type: "example:BackendAppend", name: "tail", parameters: { term: "backend" } },
+  } satisfies JavaPanelRead;
+  const post = vi.fn(async (_url: unknown, _init: globalThis.RequestInit) => Response.json({
+    viewer, results: [{ status: "ready", items: [], next: "Q" }, { status: "ready", items: [], next: "R" }, { status: "ready" }],
+  }));
+  vi.stubGlobal("fetch", post);
+
+  await readViaJava(viewer, [
+    { ...base, call: { ...base.call, action: "append", position: "P" } },
+    { ...base, call: { ...base.call, action: "append", position: "Q" } },
+    { ...base, call: { ...base.call, action: "admit" } },
+  ], credentials);
+
+  const body = JSON.parse(String(post.mock.calls[0]![1].body)) as { reads: JavaPanelRead[] };
+  expect(body.reads.map(read => [read.call?.action, read.call?.position])).toEqual([
+    ["append", "P"], ["append", "Q"], ["admit", undefined],
+  ]);
 });

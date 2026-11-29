@@ -60,6 +60,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Slf4j
 final class WorkbenchPanelReads {
     private static final long DEFAULT_TIMEOUT_MS = 600_000;
+    private static final Object ADMITTED = new Object();
     private static final Set<Kind> CATALOGUE_KINDS = Set.of(Kind.PANEL, Kind.PROJECTION, Kind.COMPONENT, Kind.AGENT);
     private record ReadKey(String type, String name) {}
     private record PlacementAdmissions(BiFunction<String, String, PanelReadRegistration> registrations,
@@ -212,7 +213,7 @@ final class WorkbenchPanelReads {
             var captured = read.requiresLiveData() ? subject.withLiveDataPermission(capture(livePermission)) : subject;
             var scope = callerScope == null ? null : capture(callerScope);
             var result = executor.submit(deadline, () -> invokeMetadata(locale, admission,
-                    () -> invokeOwner(read.handler(), captured, item.call(), scope, user)))
+                    () -> invokeOwner(read, captured, item.call(), scope, user)))
                 .exceptionally(failure -> itemFailure(failure, false));
             return result::join;
         } catch (Exception failure) {
@@ -242,10 +243,19 @@ final class WorkbenchPanelReads {
             WorkbenchPanelRead handler, boolean scoped, User user) {
         var admission = admit(subject, item, placements, handler, scoped);
         if (admission.status() != Status.READY || handler == null) return admission;
-        return invokeMetadata(locale, admission, () -> invokeOwner(handler.handler(), subject, item.call(), null, user));
+        return invokeMetadata(locale, admission, () -> invokeOwner(handler, subject, item.call(), null, user));
     }
 
-    private Object invokeOwner(WorkbenchPanelRead.Handler owner, SubjectContext subject, Call call, CallerScope scope, User user) {
+    private Object invokeOwner(WorkbenchPanelRead registration, SubjectContext subject, Call call, CallerScope scope, User user) {
+        if (call.action() == ReadAction.ADMIT) {
+            registration.appendAdmission().admit(subject, call.parameters());
+            return ADMITTED;
+        }
+        if (call.action() == ReadAction.APPEND) {
+            registration.appendAdmission().admit(subject, call.parameters());
+            return registration.appendHandler().append(subject, call.parameters(), call.position());
+        }
+        var owner = registration.handler();
         var rowOperations = call.rowOperations() == null ? List.<String>of() : call.rowOperations();
         if (!rowOperations.isEmpty()) {
             if (scope != null && owner instanceof WorkbenchPanelRead.CallerScopedRowOperationsHandler scopedRowOwner)
@@ -268,6 +278,10 @@ final class WorkbenchPanelReads {
     }
 
     private static ItemResult answered(Object result, ItemResult admission) {
+        if (result == ADMITTED) return new ItemResult(Status.READY, null, null, null, admission.visibility());
+        if (result instanceof WorkbenchPanelRead.AppendBatch append)
+            return new ItemResult(Status.READY, null, null, null, admission.visibility(), null,
+                append.items(), append.next(), append.position(), append.gap(), append.readAfterMs());
         Object payload = result;
         Object rowOperations = null;
         if (result instanceof WorkbenchPanelRead.RowOperationsResult rowResult) {
@@ -294,9 +308,18 @@ final class WorkbenchPanelReads {
             if (blank(call.type()) || blank(call.name()) || call.parameters() == null)
                 throw badRequest("An owner read type, name and parameters are required");
             if (handler == null) return failed(Status.ERROR, "PANEL_READ_UNKNOWN", "The owner read is not registered");
-            if (scoped && rejectsCallerScope(handler))
+            if (scoped && (call.action() != null || rejectsCallerScope(handler)))
                 return failed(Status.FORBIDDEN, "PANEL_READ_SCOPE_UNSUPPORTED", "The owner read does not accept the caller scope");
-            if (call.rowOperations() != null && !call.rowOperations().isEmpty()
+            if (call.action() == null) {
+                if (handler instanceof WorkbenchPanelRead read && read.handler() == null)
+                    return failed(Status.ERROR, "PANEL_LIVE_READ_UNSUPPORTED", "The owner read does not support whole-value reads");
+            } else {
+                if (!(handler instanceof WorkbenchPanelRead read) || read.appendAdmission() == null || read.appendHandler() == null)
+                    return failed(Status.ERROR, "PANEL_LIVE_READ_UNSUPPORTED", "The owner read does not support append delivery");
+                if (call.rowOperations() != null && !call.rowOperations().isEmpty())
+                    return failed(Status.ERROR, "PANEL_OPERATION_READ_UNAVAILABLE", "Append reads do not carry row operations");
+            }
+            if (call.action() == null && call.rowOperations() != null && !call.rowOperations().isEmpty()
                     && !(handler instanceof WorkbenchPanelRead read
                         && read.handler() instanceof WorkbenchPanelRead.RowOperationsHandler))
                 return failed(Status.ERROR, "PANEL_OPERATION_READ_UNAVAILABLE", "The owner read does not carry row operations");

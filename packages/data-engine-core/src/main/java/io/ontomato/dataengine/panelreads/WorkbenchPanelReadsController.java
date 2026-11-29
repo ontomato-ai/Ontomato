@@ -20,6 +20,8 @@ import io.ontomato.dataengine.service.authorization.AuthorizationService.ObjectV
 import io.ontomato.dataengine.service.authorization.AuthorizationService.VerifiedIdentity;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owned;
 import jakarta.servlet.http.HttpServletRequest;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -34,6 +36,8 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 public final class WorkbenchPanelReadsController {
     public static final String PATH = "/internal/workbench-panel-reads";
+    /** Set only after the batch boundary has proved that a routine successful completion carries no useful event. */
+    public static final String OMIT_SUCCESSFUL_COMPLETION = PATH + ".omitSuccessfulCompletion";
 
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
     @JsonSubTypes({@JsonSubTypes.Type(value = Open.class, name = "open"),
@@ -53,7 +57,9 @@ public final class WorkbenchPanelReadsController {
     public record Source(SourceKind kind, String applicationId, String useId) {}
     public record Registration(String panelId, String framePanelId, Map<String, Map<String, Object>> inputs) {}
     public record Use(ObjectTarget target, OwnerFacts ownerFacts) {}
-    public record Call(String type, String name, Map<String, Object> parameters, List<String> rowOperations) {}
+    public enum ReadAction { @JsonProperty("append") APPEND, @JsonProperty("admit") ADMIT }
+    public record Call(String type, String name, Map<String, Object> parameters, List<String> rowOperations,
+                       ReadAction action, Object position) {}
     public record ReadItem(Source source, Registration registration, List<Use> uses, List<VisibleKind> visibleKinds,
                            Call call, Long timeoutMs) {}
 
@@ -72,10 +78,16 @@ public final class WorkbenchPanelReadsController {
     }
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ItemResult(Status status, String code, String error, Object payload,
-                             Map<Kind, Map<Verb, ObjectVisibilityRange>> visibility, Object rowOperations) {
+                             Map<Kind, Map<Verb, ObjectVisibilityRange>> visibility, Object rowOperations,
+                             List<?> items, Object next, Object position, Boolean gap, Long readAfterMs) {
         public ItemResult(Status status, String code, String error, Object payload,
                           Map<Kind, Map<Verb, ObjectVisibilityRange>> visibility) {
             this(status, code, error, payload, visibility, null);
+        }
+
+        public ItemResult(Status status, String code, String error, Object payload,
+                          Map<Kind, Map<Verb, ObjectVisibilityRange>> visibility, Object rowOperations) {
+            this(status, code, error, payload, visibility, rowOperations, null, null, null, null, null);
         }
     }
 
@@ -114,11 +126,43 @@ public final class WorkbenchPanelReadsController {
                     throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A reads array is required");
                 if (read.reads().isEmpty())
                     yield new ReadResult(viewer, List.of());
-                yield reads.read(read, subject(viewer).withJavaUserId(user.getId()), viewer, user, start, LocaleContextHolder.getLocale(),
+                var result = reads.read(read, subject(viewer).withJavaUserId(user.getId()), viewer, user, start, LocaleContextHolder.getLocale(),
                     Objects.requireNonNullElse(servlet.getHeader("Accept-Language"), "en"),
                     caller);
+                if (successfulPositionedAppends(read.reads(), result.results()))
+                    servlet.setAttribute(OMIT_SUCCESSFUL_COMPLETION, true);
+                yield result;
             }
         };
+    }
+
+    private static boolean successfulPositionedAppends(List<ReadItem> items, List<ItemResult> results) {
+        if (items.isEmpty() || results.size() != items.size()) return false;
+        for (int index = 0; index < items.size(); index++)
+            if (!successfulPositionedAppend(items.get(index), results.get(index))) return false;
+        return true;
+    }
+
+    private static boolean successfulPositionedAppend(ReadItem item, ItemResult result) {
+        var call = item == null ? null : item.call();
+        return call != null && call.action() == ReadAction.APPEND && validPosition(call.position())
+            && result.status() == Status.READY && result.items() != null && validPosition(result.next())
+            && (result.items().isEmpty() || validPosition(result.position()))
+            && result.readAfterMs() != null && result.readAfterMs() >= 0
+            && !(result.items().isEmpty() && Boolean.TRUE.equals(result.gap()));
+    }
+
+    private static boolean validPosition(Object value) {
+        if (value instanceof String text) return !text.isEmpty() && text.length() <= 1000;
+        if (value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long)
+            return ((Number) value).longValue() >= 0;
+        if (value instanceof BigInteger integer) return integer.signum() >= 0;
+        if (value instanceof BigDecimal decimal) return decimal.signum() >= 0 && decimal.stripTrailingZeros().scale() <= 0;
+        if (value instanceof Double || value instanceof Float) {
+            double number = ((Number) value).doubleValue();
+            return Double.isFinite(number) && number >= 0 && Math.rint(number) == number;
+        }
+        return false;
     }
 
     private AuthorizationService.SubjectContext subject(Viewer viewer) {
