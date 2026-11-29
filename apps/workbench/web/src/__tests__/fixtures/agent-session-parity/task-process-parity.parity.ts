@@ -8,12 +8,12 @@ import {
 import { AGENT_SESSION, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
 import { createAgentHostClient } from "../../../../../../../packages/agent-shell-ui/src/host";
 import { useTaskProcess } from "../../../../../../../packages/agent-shell-ui/src/useTaskProcess";
-import { registeredTaskResponse, type ResponseItem } from "../../../../../../../packages/agent-shell-ui/src/view";
+import type { ResponseItem } from "../../../../../../../packages/agent-shell-ui/src/view";
 import { createAgentSessionReadState } from "../../../../../../../packages/apps-sdk/src/chat/session-read";
 import { agentSessionDataReadRegistrations } from "../../../../../../../packages/workbench-server/src/services/product-panels/agent-session-panel";
 import type { RegisteredContinuousReadSink, RegisteredDataReadContext } from "../../../../../../../packages/workbench-server/src/services/product-panels/registered-data-read";
 import { loadTaskProcessRecording, type TaskProcessRecording } from "./task-process-recording";
-import { visibleTaskCard } from "./task-process-visible";
+import { sdkTaskCard, visibleTaskCard } from "./task-process-visible";
 
 const source = vi.hoisted(() => ({ taskProcess: vi.fn(), session: vi.fn() }));
 vi.mock("../../../../../../../packages/workbench-server/src/services/assistant/service", () => ({
@@ -190,7 +190,7 @@ function ownerSurface(recording: TaskProcessRecording, supplied: readonly AgentH
       currentStop = release;
       return release;
     },
-    view: () => visibleTaskCard(registeredTaskResponse(reader!.value)),
+    view: () => sdkTaskCard(reader!.value),
     get position() { return position; },
     get snapshots() { return snapshots; },
     async subscription(index: number, cursor: RuntimeCursor) {
@@ -227,12 +227,12 @@ it("shows an unfinished tool as unknown when the child stops during preparation 
     messages: [], pendingMessages: [],
   };
   const reader = openTaskReader(snapshot);
-  expect(visibleTaskCard(registeredTaskResponse(reader.value))?.process).toMatchObject([{ kind: "tool", status: "running", input: "{}" }]);
+  expect(sdkTaskCard(reader.value)?.process).toMatchObject([{ kind: "tool", status: "running", input: "{}" }]);
   reader.apply({ type: "event", envelope: {
     cursor: { runId, streamId, seq: 3 }, timestamp: "2026-11-29T00:00:00.000Z",
     event: { type: "agent_end", status: "stopped", stopReason: "aborted", answerMessageId: null },
   } });
-  expect(visibleTaskCard(registeredTaskResponse(reader.value))?.process).toMatchObject([{ kind: "tool", status: "unknown", input: "{}" }]);
+  expect(sdkTaskCard(reader.value)?.process).toMatchObject([{ kind: "tool", status: "unknown", input: "{}" }]);
 });
 
 async function compareSuffix(

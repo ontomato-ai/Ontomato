@@ -1,4 +1,5 @@
-import type { ResponseItem } from "../../../../../../../packages/agent-shell-ui/src/view";
+import type { AgentSessionTaskProcessSnapshot } from "@ontomato/contracts/agent-session-read-values";
+import { registeredTaskResponse, type ResponseItem } from "../../../../../../../packages/agent-shell-ui/src/view";
 
 // The inline TaskProcess renders this response's steps and final Markdown. Unlike the surrounding conversation, it
 // does not display the initial request, detached notifications, usage, time footer, artifact previews or nested cards.
@@ -22,4 +23,8 @@ export function visibleTaskCard(response: Pick<ResponseItem, "process" | "answer
     }
   });
   return { process, answer: response.answerText, running: response.running };
+}
+
+export function sdkTaskCard(snapshot: AgentSessionTaskProcessSnapshot) {
+  return visibleTaskCard(registeredTaskResponse(snapshot));
 }
