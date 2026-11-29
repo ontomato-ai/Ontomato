@@ -88,7 +88,7 @@ export interface OntologyModelReadAdapter {
 }
 
 function attributeRecord(view: AttributeView, classLabels: ReadonlyMap<string, string>): Omit<PanelRecord, "fieldLabels"> {
-  const ownerLabel = classLabels.get(view.className) ?? view.className;
+  const ownerLabel = classLabels.get(view.className)!;
   return {
     primaryKey: JSON.stringify([view.className, view.name]),
     label: view.showName || view.name,
@@ -246,7 +246,7 @@ export function createOntologyModelReadAdapter(
 
   async function objectTypeLabels() {
     const views = await objectTypeViews();
-    return new Map(views.map(view => [view.className, view.showName || view.className]));
+    return new Map(views.map(view => [view.className, view.displayLabel]));
   }
 
   const attributeReader = {

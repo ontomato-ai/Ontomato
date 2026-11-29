@@ -245,7 +245,7 @@ beforeAll(async () => {
       return;
     }
     res.json(["expense", "CostCenter"].map(className => ({
-      className, showName: className, classDesc: "", attributeCount: 1,
+      className, showName: className, displayLabel: className, classDesc: "", attributeCount: 1,
       businessKeyCount: 0, relationshipCount: 0, primaryKey: { status: "ok", count: 1, name: "id", showName: "id" },
     })));
   });

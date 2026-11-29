@@ -310,8 +310,8 @@ beforeEach(() => {
       const { reads } = body as { reads: { call: { name: string; parameters: { relations: string[] } } }[] };
       const order = { className: OBJECT_TYPE, primaryKey: "Order" };
       const classDef = [
-        { className: "Order", showName: "Order", attrs: [{ name: "id", primaryKey: '["Order","id"]', showName: "Order ID" }, { name: "amount", primaryKey: '["Order","amount"]', showName: "Amount" }] },
-        { className: "Customer", showName: "Customer", attrs: [{ name: "id", primaryKey: '["Customer","id"]', showName: "Customer ID" }] },
+        { className: "Order", displayLabel: "Order", attrs: [{ name: "id", primaryKey: '["Order","id"]', showName: "Order ID" }, { name: "amount", primaryKey: '["Order","amount"]', showName: "Amount" }] },
+        { className: "Customer", displayLabel: "Customer", attrs: [{ name: "id", primaryKey: '["Customer","id"]', showName: "Customer ID" }] },
       ];
       const relationDef = [{ relationship: "PLACED_BY", fromclass: "Order", toclass: "Customer", showName: "Placed By" }];
       const results = reads.map(({ call }) => {
@@ -759,7 +759,7 @@ describe("platform-ontology composite query", () => {
     const selection = { kind: "platform", typeId: ONTOLOGY_TYPE, method: "neighbors" } as const;
     const functionKind = "function.reads-object-type";
     const actionKind = "action.targets-object-type";
-    const order = { className: "Order", showName: "Orders" };
+    const order = { className: "Order", displayLabel: "Orders" };
     const ready = (payload: unknown): JavaPanelReadResult => ({ status: "ready", payload });
     const refused = { status: "forbidden", error: "Model refused" } as const;
     const edges = (id: string, name: string) => ready({
@@ -837,21 +837,21 @@ describe("platform-ontology composite query", () => {
   it("maps both directions of each model edge and uses the original labels and tuple key", async () => {
     const selection = { kind: "platform", typeId: ONTOLOGY_TYPE, method: "neighbors" } as const;
     const attributeId = JSON.stringify(["Order", 'line"code']);
-    const order = { className: "Order", classDesc: "Orders" };
-    const customer = { className: "Customer", showName: "Customers" };
+    const order = { className: "Order", displayLabel: "Order", classDesc: "Orders" };
+    const customer = { className: "Customer", displayLabel: "Customers" };
     const attributes = { ...order, attrs: [{ name: 'line"code', primaryKey: attributeId, showName: "Line code" }, { name: "amount", primaryKey: '["Order","amount"]' }] };
     const relationship = { relationship: "SHIPS", showName: "Ships to", fromclass: "Order", toclass: "Customer" };
     const model = (classDef: unknown[], relationDef: object = []) => ({ classDef, relationDef });
     const links = [
-      ["object-type.has-attribute", OBJECT_TYPE, ATTRIBUTE, "Order", attributeId, model([attributes]), model([attributes]), "Orders", "Line code"],
+      ["object-type.has-attribute", OBJECT_TYPE, ATTRIBUTE, "Order", attributeId, model([attributes]), model([attributes]), "Order", "Line code"],
       ["relationship.from-object-type", RELATIONSHIP, OBJECT_TYPE, "SHIPS", "Order", model([], [relationship]),
-        model([order], [relationship]), "Ships to", "Orders"],
+        model([order], [relationship]), "Ships to", "Order"],
       ["relationship.to-object-type", RELATIONSHIP, OBJECT_TYPE, "SHIPS", "Customer", model([], [relationship]),
         model([customer], [relationship]), "Ships to", "Customers"],
     ] as const;
     for (const [kind, from, to, fromId, toId, fromCenter, edge, fromLabel, toLabel] of links) {
       const toCenter = to === ATTRIBUTE ? model([{
-        className: "Order", attrs: [attributes.attrs[0]],
+        className: "Order", displayLabel: "Order", attrs: [attributes.attrs[0]],
       }]) : model([toId === "Order" ? order : customer]);
       for (const direction of ["outgoing", "incoming"] as const) {
         const outgoing = direction === "outgoing";
@@ -993,7 +993,7 @@ describe("platform-ontology composite query", () => {
     const model = (classDef: unknown[]): JavaPanelReadResult => ({
       status: "ready", payload: { center: { classDef, relationDef: [] }, relations: {} },
     });
-    const type = model([{ className: "Order", showName: "Orders" }]);
+    const type = model([{ className: "Order", displayLabel: "Orders" }]);
     const refused = { status: "forbidden", error: "Model read refused" } as const;
 
     const outgoing = await plan(DEFINITION, "first", { direction: "outgoing", targetClass: OBJECT_TYPE });
@@ -1239,7 +1239,7 @@ describe("platform-ontology composite query", () => {
     } });
     const workflowCall = { call: { type: ONTOLOGY_TYPE, name: "workflowCenter", parameters: { primaryKey: "workflow-1" } } };
     const model = { status: "ready", payload: {
-      center: { classDef: [{ className: "Order", showName: "Orders" }], relationDef: [] }, relations: {},
+      center: { classDef: [{ className: "Order", displayLabel: "Orders" }], relationDef: [] }, relations: {},
     } } as const;
     const missingScope = { status: "forbidden", code: "OBJECT_FORBIDDEN", error: "Owner refused" } as const;
     const graph = async (plan: Awaited<ReturnType<typeof prepare>>, facts: readonly JavaPanelReadResult[]) =>
@@ -1916,8 +1916,8 @@ describe("platform-ontology composite query", () => {
   });
 
   it.each([
-    [OBJECT_TYPE, "orders", { classDef: [{ className: "Order", classDesc: "Orders" }] }, "Order", "Orders", "Order"],
-    ["platform:Attribute", "amount", { classDef: [{ className: "Order", attrs: [{ name: "amount", primaryKey: '["Order","amount"]', showName: "Amount" }] }] },
+    [OBJECT_TYPE, "orders", { classDef: [{ className: "Order", displayLabel: "Order", classDesc: "Orders" }] }, "Order", "Order", "Order"],
+    ["platform:Attribute", "amount", { classDef: [{ className: "Order", displayLabel: "Order", attrs: [{ name: "amount", primaryKey: '["Order","amount"]', showName: "Amount" }] }] },
       '["Order","amount"]', "Amount", "Order"],
     ["platform:Relationship", "contains", { relationDef: [{
       relationship: "contains", showName: "Contains", fromclass: "Order", toclass: "Item",
@@ -3498,7 +3498,7 @@ describe("platform-ontology composite query", () => {
     const outgoingEdge = { status: "ready", payload: {
       links: [link, link, { ...link, toId: "Refund" }], fromNames: [], toNames: [],
     } } as const;
-    const model = { classDef: [{ className: "Order", showName: "Orders" }], relationDef: [] };
+    const model = { classDef: [{ className: "Order", displayLabel: "Orders" }], relationDef: [] };
     await expect(outgoing.present(owner, [outgoingEdge, policyCenter, { status: "ready", payload: model }]))
       .resolves.toMatchObject({
         node: { label: policyName.name }, total: 2, nextOffset: 1,

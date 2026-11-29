@@ -721,7 +721,7 @@ export function modelInstanceObjects(type: ModelInstanceType, metadata: RawOntol
     case OBJECT_TYPE:
       return metadata.classes.map(cls => ({
         node: { className: OBJECT_TYPE, primaryKey: cls.className },
-        label: cls.showName || cls.classDesc || cls.className,
+        label: cls.displayLabel,
         detail: cls.className,
         ...(cls.classDesc ? { searchText: cls.classDesc, metadata: { description: cls.classDesc } } : {}),
       }));

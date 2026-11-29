@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Objects;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import io.ontomato.dataengine.core.bean.User;
@@ -19,6 +20,11 @@ public interface OntologyModelService {
 	/** Attribute types shared by modeling, queries and storage adapters. */
 	List<String> ATTRIBUTE_TYPES = List.of(
 			"varchar", "int", "float", "datetime", "boolean", "text", "long", "double", "date", "timestamp", "vector");
+
+	static String objectTypeLabel(String className, String showName) {
+		String label = Objects.toString(showName, "").strip();
+		return label.isEmpty() ? className : label;
+	}
 
 	static String normalizeAttributeType(String type) {
 		if (type == null) return null;
@@ -91,6 +97,11 @@ public interface OntologyModelService {
 			List<String> searchableAttributes) {
 		public ObjectTypeView {
 			searchableAttributes = searchableAttributes == null ? List.of() : List.copyOf(searchableAttributes);
+		}
+
+		@JsonProperty("displayLabel")
+		public String displayLabel() {
+			return objectTypeLabel(className, showName);
 		}
 	}
 

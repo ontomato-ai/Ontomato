@@ -140,13 +140,13 @@ function stubOwnerHttp(overrides: Partial<Record<string, () => Response>> = {}) 
         classDef: [
           {
             className: "Order",
-            showName: "Sales Order",
+            displayLabel: "Sales Order",
             classDesc: "Customer order record",
             attrs: [{ name: "id", primaryKey: '["Order","id"]', showName: "Order ID" }],
           },
           {
             className: "Customer",
-            showName: "Customer",
+            displayLabel: "Customer",
             classDesc: "",
             attrs: [{ name: "id", primaryKey: '["Customer","id"]', showName: "Customer ID" }],
           },

@@ -80,7 +80,7 @@ const agentId = randomUUID();
 const pilotAgentApplicationName = "智能体平台";
 const mcpServiceId = randomUUID();
 const pilotModel = {
-  classDef: [{ className: "warehouse", showName: "Warehouse", attrs: [] }, { className: "item", attrs: [] }],
+  classDef: [{ className: "warehouse", displayLabel: "Warehouse", attrs: [] }, { className: "item", displayLabel: "item", attrs: [] }],
   relationship_rule: { contains: { fromclass: "warehouse", toclass: "item", desc: "Contains" } },
 };
 const task = platformTaskSchema.parse(examples.creates.find(item => item.name === "agents-instruction")!.response);
@@ -481,7 +481,7 @@ beforeAll(async () => {
   });
   app.get("/ontology/model/object-types", (req, res) => {
     expect(req.header("tk")).toBe("pilot-reader");
-    res.json([{ className: "warehouse", showName: "Warehouse", classDesc: "", attributeCount: 1,
+    res.json([{ className: "warehouse", showName: "Warehouse", displayLabel: "Warehouse", classDesc: "", attributeCount: 1,
       businessKeyCount: 0, relationshipCount: 1, primaryKey: { status: "ok", count: 1, name: "id", showName: "id" } }]);
   });
   app.get("/ontology/model/relationships", (req, res) => {

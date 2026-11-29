@@ -134,7 +134,7 @@ describe("stale responses and authentication failures", () => {
     const { client } = setup({ type: "token", token: "t" });
     const inFlight = client.loadOntology();
     client.dispose();
-    pending.resolve(json({ success: true, data: { classDef: [{ className: "stale" }] } }));
+    pending.resolve(json({ success: true, data: { classDef: [{ className: "stale", displayLabel: "stale" }] } }));
     await expect(inFlight).rejects.toMatchObject({ name: "AbortError" });
 
     const before = requests.length;
@@ -150,7 +150,7 @@ describe("stale responses and authentication failures", () => {
     const { context, client } = setup({ type: "token", token: "old" });
     const result = client.loadOntology();
     context.credential = { type: "token", token: "new" };
-    pending.resolve(json({ success: true, data: { classDef: [{ className: "stale" }] } }));
+    pending.resolve(json({ success: true, data: { classDef: [{ className: "stale", displayLabel: "stale" }] } }));
 
     await expect(result).rejects.toMatchObject({ name: "AbortError" });
   });
@@ -441,6 +441,7 @@ describe("requests used by data browsing and visual modeling", () => {
           classDef: [
             {
               className: "Order",
+              displayLabel: "Order",
               attrs: [{ name: "id", bizzkey: " TRUE ", primary_key: "true", enable: "false" }],
             },
           ],
@@ -478,7 +479,7 @@ describe("requests used by data browsing and visual modeling", () => {
   it("both data defaults come from the host: empty descriptions and non-string names fall back, empty-string names are kept, independent of the UI locale", async () => {
     respond = async (url) =>
       url.endsWith("/admin/getMetas")
-        ? json({ success: true, data: { classDef: [{ className: "A", classDesc: "" }] } })
+        ? json({ success: true, data: { classDef: [{ className: "A", displayLabel: "A", classDesc: "" }] } })
         : json({
             success: true,
             data: [{ id: "f1", name: "" }, { id: "f2" }, { id: "f3", name: 7 }],

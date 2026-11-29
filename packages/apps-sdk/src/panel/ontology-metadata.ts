@@ -7,6 +7,7 @@ interface AttributeMetadata {
 }
 interface ClassMetadata {
   className: string;
+  displayLabel: string;
   showName?: string;
   classDesc?: string;
   attrs?: AttributeMetadata[];
@@ -31,8 +32,8 @@ export const ontologyMetadataAdapters: PlatformObjectAdapterFactory = requests =
   // The graph asks for nodes and edges together. Share that in-flight read and let a later load reach the owner.
   let pending: ReturnType<typeof readMetadata> | undefined;
   const metadata = () => pending ??= readMetadata().finally(() => { pending = undefined; });
-  const classes = async () => (await metadata()).classDef.map(({ className, showName, classDesc }) => ({
-    primaryKey: className, label: showName || classDesc || className,
+  const classes = async () => (await metadata()).classDef.map(({ className, displayLabel, showName, classDesc }) => ({
+    primaryKey: className, label: displayLabel,
     fields: { className, showName: showName ?? "", classDesc: classDesc ?? "" },
   }));
   const relationships = async () => Object.entries((await metadata()).relationship_rule ?? {})

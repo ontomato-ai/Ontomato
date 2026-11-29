@@ -505,8 +505,8 @@ class OntologyModelPanelReadsTest {
         String lang = LocaleContextHolder.getLocale().toLanguageTag();
         var types = List.of(
                 new ObjectTypeView("person", "Person", "", 0, 0, 0, Map.of(), List.of()),
-                new ObjectTypeView("ticket", "", "", 0, 0, 0, Map.of(), List.of()),
-                new ObjectTypeView("expense", "Expenses", "", 0, 0, 0, Map.of(), List.of()));
+                new ObjectTypeView("ticket", "  ", "Ticket description", 0, 0, 0, Map.of(), List.of()),
+                new ObjectTypeView("expense", "  Expenses  ", "", 0, 0, 0, Map.of(), List.of()));
         when(model.objectTypes("d1", lang)).thenReturn(types);
         var permission = new UserDataPermission();
         var viewer = subject.withLiveDataPermission(permission);

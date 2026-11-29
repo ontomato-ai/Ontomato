@@ -37,6 +37,7 @@ import org.springframework.web.server.ResponseStatusException;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.service.AdminService;
+import io.ontomato.dataengine.service.OntologyModelService;
 import io.ontomato.dataengine.service.IdentityService;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
@@ -238,7 +239,19 @@ public class AdminController {
 		try {
 			User user = SystemUtils.getCurUser();
 			ret.put("success", true);
-			ret.put("data", adminService.getJSONRule(user.getDomainId()));
+			var metadata = new JSONObject(adminService.getJSONRule(user.getDomainId()));
+			var classes = metadata.getJSONArray("classDef");
+			if (classes != null) {
+				var labelledClasses = new JSONArray(classes.size());
+				for (int i = 0; i < classes.size(); i++) {
+					var definition = new JSONObject(classes.getJSONObject(i));
+					definition.put("displayLabel", OntologyModelService.objectTypeLabel(
+							definition.getString("className"), definition.getString("showName")));
+					labelledClasses.add(definition);
+				}
+				metadata.put("classDef", labelledClasses);
+			}
+			ret.put("data", metadata);
 		} catch (Exception e) {
 			ret.put("success", false);
 			ret.put("message", e.getMessage());

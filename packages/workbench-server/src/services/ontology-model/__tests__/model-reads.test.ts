@@ -32,6 +32,7 @@ const objectTypes = [
   {
     className: "Device",
     showName: "",
+    displayLabel: "Device",
     classDesc: "A device",
     attributeCount: 3,
     businessKeyCount: 1,
@@ -42,6 +43,7 @@ const objectTypes = [
   {
     className: "Site",
     showName: "Site",
+    displayLabel: "Site",
     classDesc: "A site",
     attributeCount: 1,
     businessKeyCount: 0,

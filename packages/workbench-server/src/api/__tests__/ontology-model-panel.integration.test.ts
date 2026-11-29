@@ -74,7 +74,7 @@ function objectTypeView(className: string) {
   const keys = attrs.filter(attr => attr.primaryKey);
   const searchableAttributes = [...new Set(attrs.flatMap(attr => [attr.showName, attr.name].filter(Boolean)))];
   return {
-    className, showName, classDesc, attributeCount: attrs.length,
+    className, showName, displayLabel: classLabel(className), classDesc, attributeCount: attrs.length,
     businessKeyCount: attrs.filter(attr => attr.businessKey).length, relationshipCount: touching(className).length,
     primaryKey: keys.length === 1
       ? { status: "ok", count: 1, name: keys[0]!.name, showName: keys[0]!.showName }

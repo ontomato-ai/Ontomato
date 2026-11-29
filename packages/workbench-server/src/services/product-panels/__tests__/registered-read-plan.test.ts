@@ -5421,10 +5421,10 @@ it("reads platform class directories, including model definitions, in the regist
     list({ className: "Order" }), record({ className: "Order", primaryKey: "business-row" }),
   ];
   const directory = { status: "ready", payload: { classDef: [
-    { className: "invoice", showName: "Invoice", attrs: [] },
-    { className: "order_archive", showName: "Archive", classDesc: "Historical order", attrs: [] },
-    { className: "orders", showName: "Active orders", attrs: [] },
-    { className: "order_history", showName: "History", attrs: [] },
+    { className: "invoice", displayLabel: "Invoice", attrs: [] },
+    { className: "order_archive", displayLabel: "Archive", classDesc: "Historical order", attrs: [] },
+    { className: "orders", displayLabel: "Active orders", attrs: [] },
+    { className: "order_history", displayLabel: "History", attrs: [] },
   ] } };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const read of reads) {

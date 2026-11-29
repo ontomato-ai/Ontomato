@@ -30,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
@@ -229,13 +230,15 @@ public class OntologyModelPanelReads {
     }
 
     private static JSONObject objectTypeFields(Map<?, ?> row) {
-        var fields = directoryFields(row, "showName", "classDesc");
-        fields.put("className", ruleId(row.get("className")));
+        var fields = classIdentity(row);
+        fields.putAll(directoryFields(row, "showName", "classDesc"));
         return fields;
     }
 
     private static JSONObject classIdentity(Map<?, ?> row) {
-        return JSONObject.of("className", ruleId(row.get("className")));
+        String className = ruleId(row.get("className"));
+        return JSONObject.of("className", className, "displayLabel",
+                OntologyModelService.objectTypeLabel(className, Objects.toString(row.get("showName"), null)));
     }
 
     private static List<JSONObject> attributeFields(Map<?, ?> row, Predicate<String> select) {
@@ -361,7 +364,7 @@ public class OntologyModelPanelReads {
         labels.forEach((field, label) -> {
             if (fields.containsKey(field)) fieldLabels.put(field, label);
         });
-        return Map.of("primaryKey", view.className(), "label", view.showName().isEmpty() ? view.className() : view.showName(),
+        return Map.of("primaryKey", view.className(), "label", view.displayLabel(),
                 "fields", fields, "fieldLabels", fieldLabels, "tones", Map.of("primaryKey", tone), "outputs", outputs);
     }
 
@@ -369,7 +372,7 @@ public class OntologyModelPanelReads {
         requireRead(subject);
         var view = model.objectType(className, subject.identity().domainId(),
                 LocaleContextHolder.getLocale().toLanguageTag());
-        return view.showName().isEmpty() ? view.classDesc() : view.showName();
+        return view.displayLabel();
     }
 
     @Bean
@@ -420,10 +423,10 @@ public class OntologyModelPanelReads {
     private static Map<String, Object> objectTypeOption(ObjectTypeView view) {
         var option = new LinkedHashMap<String, Object>();
         String name = view.className();
-        String label = view.showName();
+        String label = view.displayLabel();
         option.put("primaryKey", name);
         option.put("value", name);
-        option.put("label", label.isEmpty() || label.equals(name) ? name : label + " (" + name + ")");
+        option.put("label", label.equals(name) ? name : label + " (" + name + ")");
         if (!view.classDesc().isEmpty()) option.put("description", view.classDesc());
         return option;
     }

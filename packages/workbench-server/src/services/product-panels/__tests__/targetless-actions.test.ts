@@ -19,12 +19,12 @@ describe("type table and registration check for targetless customer Actions", ()
         return {
           text: JSON.stringify([
             {
-              className: "Order", showName: "Order", classDesc: "",
+              className: "Order", showName: "Order", displayLabel: "Order", classDesc: "",
               attributeCount: 2, businessKeyCount: 1, relationshipCount: 0,
               primaryKey: { status: "present", count: 1, name: "order_id", showName: "order_id" },
             },
             {
-              className: "AuditLog", showName: "Audit Log", classDesc: "",
+              className: "AuditLog", showName: "Audit Log", displayLabel: "Audit Log", classDesc: "",
               attributeCount: 1, businessKeyCount: 0, relationshipCount: 0,
               primaryKey: { status: "present", count: 1, name: "log_id", showName: "log_id" },
             },
