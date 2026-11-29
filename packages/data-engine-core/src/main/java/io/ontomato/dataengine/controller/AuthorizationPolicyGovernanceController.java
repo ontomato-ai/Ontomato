@@ -17,13 +17,9 @@ import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.type.LogicalType;
 import io.ontomato.dataengine.applications.ApplicationCatalog;
-import io.ontomato.dataengine.applications.PolicyEntryCatalog;
-import io.ontomato.dataengine.applications.PolicyEntryCatalog.EntryRoot;
-import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.action.ActionTarget;
 import io.ontomato.dataengine.bean.workflow.GrantScope;
 import io.ontomato.dataengine.bean.workflow.Workflow;
-import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.dao.WorkflowDao;
 import io.ontomato.dataengine.schedules.TaskStore;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
@@ -35,14 +31,13 @@ import io.ontomato.dataengine.service.WorkbenchServiceAuthentication;
 import io.ontomato.dataengine.service.authorization.AuthorizationAccessInspector;
 import io.ontomato.dataengine.service.authorization.AuthorizationAccessInspector.InspectRequest;
 import io.ontomato.dataengine.service.authorization.AuthorizationAccessInspector.InspectResult;
-import io.ontomato.dataengine.service.authorization.AuthorizationAccessInspector.WorkflowStepAction;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.ManagementEndpoint;
 import io.ontomato.dataengine.service.authorization.ManagementOperations;
+import io.ontomato.dataengine.service.authorization.PolicyEntryRoots;
 import io.ontomato.dataengine.service.authorization.PolicyTypes;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationStore;
-import io.ontomato.dataengine.service.authorization.AuthorizationSubjects;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -71,13 +66,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/authorization/policies")
 public class AuthorizationPolicyGovernanceController {
     public record EntryRootsRequest(String policyId, Set<String> entryIds) {}
-    public record EntryRootsResult(String policyId, List<EntryRoot> entries, List<ExistingGrant> existingGrants,
-                                   Set<String> targetPolicyRoleIds, Map<Verb, String> grantRestrictions,
-                                   List<PublishedAction> publishedActions,
-                                   List<WorkflowStepAction> workflowStepActions) {}
-    public record PublishedAction(String id, String name, String targetClass, String targetKeyField) {}
     public record GrantItem(Kind kind, String id, Verb verb, GrantScope scope) {}
-    public record ExistingGrant(String policyId, Kind kind, String id, Verb verb, GrantScope scope) {}
     public record GrantEntriesRequest(String policyId, List<String> entryIds, List<GrantItem> acceptedObjects) {}
     public record GrantEntriesResult(String policyId, int grantedEntryCount, int grantedObjectCount) {}
     public record RevokeEntriesResult(String policyId, int revokedEntryCount, int revokedObjectCount) {}
@@ -104,49 +93,32 @@ public class AuthorizationPolicyGovernanceController {
     private final AuthorizationPolicies policies;
     private final AuthorizationAccessInspector inspector;
     private final ApplicationCatalog catalog;
-    private final AuthorizationSubjects subjects;
     private final AuthorizationStore store;
-    private final ActionDao actions;
+    private final PolicyEntryRoots entryRoots;
     private final WorkflowDao workflows;
     private final TaskStore triggers;
 
     public AuthorizationPolicyGovernanceController(WorkbenchServiceAuthentication workbench, IdentityService identity,
             AuthorizationService authorization, AuthorizationPolicies policies, AuthorizationAccessInspector inspector,
-            ApplicationCatalog catalog, AuthorizationSubjects subjects, AuthorizationStore store,
-            ActionDao actions, WorkflowDao workflows, TaskStore triggers) {
+            ApplicationCatalog catalog, AuthorizationStore store, PolicyEntryRoots entryRoots,
+            WorkflowDao workflows, TaskStore triggers) {
         this.workbench = workbench;
         this.identity = identity;
         this.authorization = authorization;
         this.policies = policies;
         this.inspector = inspector;
         this.catalog = catalog;
-        this.subjects = subjects;
         this.store = store;
-        this.actions = actions;
+        this.entryRoots = entryRoots;
         this.workflows = workflows;
         this.triggers = triggers;
     }
 
     @PostMapping("/entry-roots")
-    public EntryRootsResult entryRoots(HttpServletRequest request, @RequestBody EntryRootsRequest input, Locale locale) {
+    public PolicyEntryRoots.EntryRootsResult entryRoots(HttpServletRequest request, @RequestBody EntryRootsRequest input, Locale locale) {
         var ctx = authorization.resolveSubject(actor(request));
-        requireRead(ctx);
-        var domainId = ctx.identity().domainId();
-        var selected = input.entryIds() == null ? Set.<String>of() : input.entryIds();
-        var entries = PolicyEntryCatalog.list(catalog, subjects, domainId, selected, locale);
-        var policyId = blank(input.policyId()) ? null : input.policyId();
-        var existing = List.<ExistingGrant>of();
-        var roles = Set.<String>of();
-        if (policyId != null) {
-            existing = policies.listObjectGrants(ctx, policyId).stream()
-                    .map(grant -> new ExistingGrant(grant.policyId(), grant.target().kind(),
-                            grant.target().id(), grant.verb(), grant.scope()))
-                    .toList();
-            roles = policies.policyRoleIds(ctx, policyId);
-        }
-        var restrictions = policyId == null ? Map.<Verb, String>of() : store.objectGrantRestrictions(domainId, policyId);
-        return new EntryRootsResult(policyId, entries, existing, roles, restrictions,
-                publishedActions(domainId), inspector.workflowStepActions(domainId));
+        return entryRoots.read(ctx, blank(input.policyId()) ? null : input.policyId(),
+                input.entryIds() == null ? Set.of() : input.entryIds(), locale);
     }
 
     @PostMapping("/entries:grant")
@@ -522,17 +494,6 @@ public class AuthorizationPolicyGovernanceController {
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public void malformedBody() {}
 
-    private List<PublishedAction> publishedActions(String domainId) {
-        return actions.queryList(null, null, null, domainId).stream()
-                .map(row -> (Action) row[0])
-                .filter(action -> Action.STATUS_PUBLISHED.equals(action.getStatus()))
-                .map(action -> {
-                    var target = action.getTarget();
-                    return new PublishedAction(action.getId(), action.getName(), target == null ? null : target.className(),
-                            target == null ? null : target.keyParameter());
-                }).toList();
-    }
-
     private VerifiedIdentity actor(HttpServletRequest request) {
         workbench.authenticate(request);
         if (request.getAttribute(QueryGrantService.ATTRIBUTE) != null)
@@ -541,11 +502,6 @@ public class AuthorizationPolicyGovernanceController {
         if (user == null || !user.isEnable() || blank(user.getId()) || blank(user.getDomainId()))
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "An active user in a domain is required.");
         return new VerifiedIdentity(user.getDomainId(), identity.workbenchSubjectId(user), CredentialLimit.UNRESTRICTED);
-    }
-
-    private void requireRead(SubjectContext ctx) {
-        var decision = authorization.decide(ctx, new Management(AuthorizationPolicies.READ));
-        if (!decision.allowed()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, decision.reason());
     }
 
     private static String requirePolicyId(String policyId) {

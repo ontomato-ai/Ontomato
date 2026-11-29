@@ -47,7 +47,7 @@ vi.mock("../../governance/policy-catalog", async original => ({
 }));
 vi.mock("../../governance/policy-access", async original => ({
   ...await original<typeof import("../../governance/policy-access")>(),
-  policyObjectEntryUsagePayload: mocks.policyObjectEntryUsage,
+  policyObjectEntryUsage: mocks.policyObjectEntryUsage,
 }));
 vi.mock("../data-reads", async original => ({
   ...await original<typeof import("../data-reads")>(),
@@ -339,17 +339,17 @@ it("plans both policy picker candidate reads with their field, draft and keyword
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("plans member and role effective-access reads with a catalog only for object categories or an unfiltered list", async () => {
+it("shares one Workbench catalog for member and role effective-access reads in the same batch", async () => {
   const { prepareProjectionDataRead } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
   const catalog = { panels: [{ id: "local-panel", label: "Named panel" }], projections: [], components: [], agents: [] };
   const access = "effectiveAccess";
   const counts = "effectiveAccessCounts";
   const fixtures = [
     { type: USER, method: access, primaryKey: "u1", category: undefined, needsCatalog: true },
-    { type: USER, method: access, primaryKey: "u1", category: "entry", needsCatalog: false },
+    { type: USER, method: access, primaryKey: "u1", category: "entry", needsCatalog: true },
     { type: USER, method: access, primaryKey: "u1", category: "productObject", needsCatalog: true },
     { type: ROLE, method: access, primaryKey: "r1", category: "capabilityObject", needsCatalog: true },
-    { type: ROLE, method: access, primaryKey: "r1", category: "workflowStep", needsCatalog: false },
+    { type: ROLE, method: access, primaryKey: "r1", category: "workflowStep", needsCatalog: true },
     { type: USER, method: counts, primaryKey: "u1", category: undefined, needsCatalog: false },
     { type: ROLE, method: counts, primaryKey: "r1", category: undefined, needsCatalog: false },
     { type: USER, method: counts, primaryKey: "u-denied", category: undefined, needsCatalog: false },
@@ -407,7 +407,7 @@ it("plans member and role effective-access reads with a catalog only for object 
       ...payloads.map(value => ({ status: "ready", value })),
       { status: "forbidden", reason: "Effective permissions read denied" },
     ]);
-    expect(mocks.policyCatalog).toHaveBeenCalledTimes(3);
+    expect(mocks.policyCatalog).toHaveBeenCalledTimes(1);
     expect(mocks.policyCatalog).toHaveBeenCalledWith(viewer.domainId, credentials.locale);
     expect(mocks.read).toHaveBeenCalledTimes(1);
     expect(fetch).not.toHaveBeenCalled();
@@ -600,7 +600,7 @@ it("sends the Workbench policy catalog only to edit forms and shares it within t
   const form = { submitOn: "manual", fields: [], values, errors: [],
     save: { method: "POST", path: "/panel/governance/policies/save", bodySchema: {} } };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: form }, { status: "forbidden", error: "No policy access" },
+    { status: "ready", payload: { form } }, { status: "forbidden", error: "No policy access" },
     ...Array.from({ length: 5 }, () => ({ status: "empty" })), { status: "ready" },
   ] });
 
@@ -628,7 +628,8 @@ it("includes object entry usage only in registered entry and object policy forms
   const items = [{ kind: "PANEL", id: "orders-panel", entries: [{ id: "orders/main", label: "Orders" }] }];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.policyCatalog.mockResolvedValueOnce({ panels: [], projections: [], components: [], agents: [] });
-  mocks.policyObjectEntryUsage.mockResolvedValueOnce({ policyId: "p3", items });
+  const entryRoots = { policyId: "p3" };
+  mocks.policyObjectEntryUsage.mockResolvedValueOnce(items);
   for (const postType of policyTypes) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
     mocks.prepare.mockResolvedValueOnce({
@@ -642,8 +643,11 @@ it("includes object entry usage only in registered entry and object policy forms
     results: policyTypes.map(postType => ({
       status: "ready",
       payload: {
-        submitOn: "manual", fields: [], values: { postType }, errors: [],
-        save: { method: "POST", path: "/panel/governance/policies/save", bodySchema: {} },
+        form: {
+          submitOn: "manual", fields: [], values: { postType }, errors: [],
+          save: { method: "POST", path: "/panel/governance/policies/save", bodySchema: {} },
+        },
+        ...(postType === 3 && { entryRoots }),
       },
     })),
   });
@@ -655,7 +659,7 @@ it("includes object entry usage only in registered entry and object policy forms
   expect(system).not.toHaveProperty("value.values.entryUsage");
   expect(data).toMatchObject({ status: "ready", value: { values: { postType: 2 } } });
   expect(data).not.toHaveProperty("value.values.entryUsage");
-  expect(mocks.policyObjectEntryUsage).toHaveBeenCalledWith(credentials, viewer.domainId, "p3");
+  expect(mocks.policyObjectEntryUsage.mock.calls).toEqual([[viewer.domainId, entryRoots]]);
 });
 
 it("preserves browser error replies for missing owner records and metric execution refusals", async () => {

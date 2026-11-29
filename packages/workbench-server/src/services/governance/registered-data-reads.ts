@@ -1,4 +1,3 @@
-import { panelFormDescriptionSchema } from "@ontomato/contracts/panel-projection";
 import {
   DELETE_ORG_POSITION, GENERATE_USER_API_KEY, ORG_UNIT, PERMISSION_POLICY,
   REGENERATE_USER_API_KEY, REMOVE_ORG_MEMBERSHIP, REMOVE_USER, REVOKE_USER_API_KEY, ROLE, USER,
@@ -9,22 +8,21 @@ import {
   defaultReadRegistration, defaultRegisteredJavaCall, readyPayload, renderReadPayload, type RegisteredDataReadContext,
   type RegisteredDataReadRegistration, type RegisteredJavaCall,
 } from "../product-panels/registered-data-read";
-import { withPolicyFormEntryUsage } from "./panel-reads";
-import { effectiveAccessNeedsWorkbenchCatalog, loadPolicyWorkbenchCatalog } from "./policy-catalog";
+import { presentPolicyForm } from "./panel-reads";
+import { loadPolicyWorkbenchCatalog } from "./policy-catalog";
 
 function withPrimaryKey(selection: RegisteredDataReadContext["selection"], parameters: Record<string, unknown>) {
   return { ...parameters, ...(selection.primaryKey !== undefined && { primaryKey: selection.primaryKey }) };
 }
 
-async function effectiveAccessCall({ selection, params, owner, credentials }: RegisteredDataReadContext) {
+async function effectiveAccessCall({ selection, params, owner, credentials, cache }: RegisteredDataReadContext) {
   const category = params.category as string | undefined;
   return {
     type: selection.typeId, name: selection.method,
     parameters: withPrimaryKey(selection, {
       ...(category && { category }),
-      ...(effectiveAccessNeedsWorkbenchCatalog(category) && {
-        workbenchCatalog: await loadPolicyWorkbenchCatalog(owner.domainId, credentials.locale),
-      }),
+      workbenchCatalog: await cache.read("governance-workbench-catalog",
+        () => loadPolicyWorkbenchCatalog(owner.domainId, credentials.locale)),
     }),
   };
 }
@@ -126,13 +124,13 @@ export const governanceDataReadRegistrations: RegisteredDataReadRegistration[] =
             type: PERMISSION_POLICY, name: "form",
             parameters: withPrimaryKey(selection, {
               ...params,
-              workbenchCatalog: await cache.read("permission-policy-form-workbench-catalog",
+              workbenchCatalog: await cache.read("governance-workbench-catalog",
                 () => loadPolicyWorkbenchCatalog(owner.domainId, credentials.locale)),
             }),
           },
         }],
         present: results => renderReadPayload(readyPayload(results[0]).payload,
-          value => withPolicyFormEntryUsage(panelFormDescriptionSchema.parse(value), credentials, owner.domainId, selection.primaryKey!)),
+          value => presentPolicyForm(value, owner.domainId)),
       };
     },
   },

@@ -77,7 +77,8 @@ class AuthorizationPolicyGovernanceControllerTest {
         var policies = new AuthorizationPolicies(store, operations, authorization, actions, admin, null, null, null);
         var inspector = new AuthorizationAccessInspector(authorization, store, subjects, policies, workflows, grants, actions);
         controller = new AuthorizationPolicyGovernanceController(new WorkbenchServiceAuthentication("workbench"),
-                identity, authorization, policies, inspector, catalog, subjects, store, actions, workflows, triggers);
+                identity, authorization, policies, inspector, catalog, store,
+                new PolicyEntryRoots(authorization, policies, inspector, catalog, subjects, store, actions), workflows, triggers);
         var beans = new DefaultListableBeanFactory();
         beans.registerSingleton("access", new ManagementRequestAccess(identity, authorization, operations));
         var registry = new InterceptorRegistry() {
