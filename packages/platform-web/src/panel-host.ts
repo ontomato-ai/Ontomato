@@ -56,7 +56,7 @@ import {
   type DisplayObjectChange, type PageCounter, type PanelChatHost,
 } from "@ontomato/agent-shell-ui";
 import type { PanelSessionFeed } from "./panel-session-runs";
-import { createAssistantClient, createPreviewAssistantClient } from "@ontomato/workbench-ui/features/workbench/assistant-host";
+import { createAssistantClient, createAssistantFeedback, createPreviewAssistantClient } from "@ontomato/workbench-ui/features/workbench/assistant-host";
 import { createPanelPreviewHost } from "./panel-preview";
 
 /*
@@ -1142,15 +1142,17 @@ function warmTemplateCompiler() {
   void useTemplateCompiler().catch(() => undefined);
 }
 
-function createPanelChatHost(
+export function createPanelChatHost(
   applicationId: string | undefined,
   defaultAgent?: ApplicationPanelUse["defaultAgent"],
   options?: Pick<PanelChatHost, "claimComposer" | "display">,
   newClient: (applicationId?: string) => ReturnType<typeof createAssistantClient> = (applicationId) => createAssistantClient(undefined, { applicationId }),
+  feedback: PanelChatHost["feedback"] | null = createAssistantFeedback(),
 ): PanelChatHost {
-  let client: ReturnType<typeof createAssistantClient> | null = null;
+  const { resolveArtifact, readArtifact } = newClient(applicationId);
   return {
-    client: () => (client ??= newClient(applicationId)),
+    artifacts: { resolveArtifact, readArtifact },
+    ...(feedback && { feedback }),
     ...(defaultAgent ? { defaultAgent } : {}),
     claimComposer: options?.claimComposer,
     display: options?.display,
@@ -1158,8 +1160,8 @@ function createPanelChatHost(
 }
 
 /** The conversations a candidate preview opens are the preview's: every run in them runs as the preview. */
-function previewPanelChatHost(): PanelChatHost {
-  return createPanelChatHost(undefined, undefined, undefined, () => createPreviewAssistantClient());
+export function previewPanelChatHost(): PanelChatHost {
+  return createPanelChatHost(undefined, undefined, undefined, () => createPreviewAssistantClient(), null);
 }
 
 /**

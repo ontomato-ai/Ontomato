@@ -29,18 +29,19 @@
     min-width: 0;
   }
   .schedules-toolbar-right {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: 150px minmax(0, 1fr);
+    flex: 0 1 418px;
+    min-width: min(100%, 350px);
     align-items: center;
     gap: var(--spacing-sm);
-    min-width: 0;
   }
   .schedules-status-filter {
-    width: 150px;
+    width: 100%;
   }
   .schedules-search {
-    width: min(260px, 100%);
-    flex: 0 1 260px;
+    width: 100%;
+    min-width: 0;
   }
   .schedules-empty-actions-bar {
     display: flex;
@@ -86,17 +87,103 @@
     margin: 0 0 var(--spacing-md);
     font-size: var(--text-base);
   }
+  .schedules-shell:has(> .schedules-inline-form) {
+    block-size: 100%;
+    min-block-size: 0;
+    overflow: hidden;
+  }
+  .schedules-inline-form,
+  .schedules-inline-form .schedules-dialog-body,
+  .schedules-inline-form [data-form] {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
   .schedules-inline-form {
-    padding-top: var(--spacing-sm);
+    padding-block: var(--spacing-md) var(--spacing-sm);
+  }
+  .schedules-inline-form .sdk-owner-form-body {
+    scrollbar-gutter: stable;
+  }
+  .schedules-form-fields {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    min-width: 0;
+  }
+  .schedules-form-fields > .sdk-object-form-fields:empty {
+    display: none;
+  }
+  .schedules-form-fields .sdk-object-form-fields > [data-field] {
+    margin-block-end: var(--spacing-md);
+  }
+  .schedules-form-fields .sdk-object-form-fields > [data-field]:last-child {
+    margin-block-end: 0;
+  }
+  .schedules-form-advanced {
+    min-width: 0;
+    border: 1px solid var(--sdk-border-color);
+    border-radius: var(--radius-md);
+    background: var(--sdk-fill-color-blank);
+  }
+  .schedules-form-advanced > summary {
+    padding: var(--spacing-sm) var(--spacing-md);
+    min-height: var(--control-height);
+    box-sizing: border-box;
+  }
+  .schedules-disclosure > summary {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    list-style: none;
+    cursor: pointer;
+    font-weight: var(--font-semibold);
+  }
+  .schedules-disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+  .schedules-disclosure > summary::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    flex: 0 0 6px;
+    border-inline-end: 1.5px solid currentColor;
+    border-block-end: 1.5px solid currentColor;
+    transform: rotate(-45deg);
+    margin-inline: 2px;
+  }
+  .schedules-disclosure[open] > summary::before {
+    transform: rotate(45deg);
+  }
+  .schedules-disclosure > summary:focus-visible {
+    outline: 2px solid var(--sdk-color-primary);
+    outline-offset: 2px;
+    border-radius: var(--radius-md);
+  }
+  .schedules-form-advanced[open] > summary {
+    border-bottom: 1px solid var(--sdk-border-color);
+  }
+  .schedules-form-advanced > .sdk-object-form-fields {
+    padding: var(--spacing-md);
+  }
+  .schedules-form-dialog .sdk-owner-form-body {
+    max-block-size: min(60vh, 620px);
+    scrollbar-gutter: stable;
+    padding-inline-end: var(--spacing-xs);
+  }
+  .schedules-dialog-body .sdk-owner-form-actions {
+    margin-block-start: var(--spacing-md);
+    padding-block: var(--spacing-sm) 0;
+    background: transparent;
+  }
+  .schedules-inline-form .sdk-owner-form-actions {
+    padding-block: var(--spacing-sm);
   }
   .schedules-task-details {
     padding: var(--spacing-sm) var(--spacing-md);
     border: 1px solid var(--sdk-border-color);
     border-radius: var(--radius-sm);
-  }
-  .schedules-task-details > summary {
-    cursor: pointer;
-    font-weight: 600;
   }
   .schedules-task-details[open] > summary {
     margin-bottom: var(--spacing-md);
@@ -109,29 +196,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-md);
-  }
-  .schedules-dialog-sub {
-    margin: 0;
-    font-size: var(--text-sm);
-    color: var(--sdk-text-color-secondary);
-  }
-  .schedules-note {
-    margin: 0;
-    padding: var(--spacing-sm) var(--spacing-md);
-    border-radius: var(--radius-md);
-    background: var(--sdk-fill-color-light);
-    font-size: var(--text-xs);
-    color: var(--sdk-text-color-secondary);
-  }
-  .schedules-timezone-readonly {
-    display: inline-flex;
-    align-items: center;
-    min-height: 32px;
-    padding: 0 var(--spacing-sm);
-    border-radius: var(--radius-sm);
-    background: var(--sdk-fill-color-light);
-    font-size: var(--text-sm);
-    color: var(--sdk-text-color-secondary);
   }
   .schedules-app-opt {
     display: inline-flex;
@@ -301,24 +365,26 @@
     :is="inline ? 'section' : 'sdk-dialog'"
     v-bind="inline ? { class: 'schedules-inline-section schedules-inline-form' } : {
       modelValue: formDialogOpen, title: mode === 'create' ? t('form.newTitle') : t('form.editTitle'),
-      width: '640px', alignCenter: true, destroyOnClose: true, closeOnClickModal: false
+      class: 'schedules-form-dialog', width: '640px', alignCenter: true, destroyOnClose: true, closeOnClickModal: false
     }"
     @update:model-value="onFormDialogToggle"
     @closed="restoreFocusAfterForm"
   >
     <div class="schedules-dialog-body">
-      <p v-if="!inline && mode === 'create'" class="schedules-dialog-sub">{{ t("form.subtitle") }}</p>
-      <p v-if="!inline" class="schedules-note">{{ t("form.identity") }}</p>
-
       <div v-if="mode === 'create'" data-form="create">
         <projection slot="newForm" :values="{ initialValues }" @saved="created" @cancel="cancelCreate">
-          <template v-if="inline" #default>
-            <object-form-fields :fields="['/task/title', '/agentId', '/instruction', '/task/frequency', '/task/enabled']"></object-form-fields>
-            <details class="schedules-task-details">
-              <summary>{{ t("form.advanced") }}</summary>
-              <object-form-fields :fields="['/task/description', '/task/executorId', '/task/coauthorIds', '/task/timeZone', '/task/notifyEmail']"></object-form-fields>
-              <p class="schedules-note">{{ t("form.identity") }}</p>
-            </details>
+          <template #default>
+            <div class="schedules-form-fields">
+              <object-form-fields
+                :fields="inline ? ['/task/title', '/agentId', '/instruction'] : ['/task/title', '/task/targetKind', '/task/appId', '/task/targetId']"
+              ></object-form-fields>
+              <object-form-fields v-if="!inline" rest :exclude="['/task/frequency', '/task/enabled', '/task/timeZone', '/task/description', '/task/executorId', '/task/coauthorIds', '/task/notifyEmail']"></object-form-fields>
+              <object-form-fields :fields="['/task/frequency', '/task/enabled']"></object-form-fields>
+              <details class="schedules-form-advanced schedules-disclosure">
+                <summary>{{ t("form.advanced") }}</summary>
+                <object-form-fields :fields="['/task/description', '/task/executorId', '/task/coauthorIds', '/task/notifyEmail']"></object-form-fields>
+              </details>
+            </div>
           </template>
 
           <template #field-task.appId="{ field, value, disabled, set }">
@@ -385,10 +451,6 @@
 
           <template #field-task.coauthorIds>
             <projection slot="coauthorsPicker"></projection>
-          </template>
-
-          <template #field-task.timeZone="{ value }">
-            <span class="schedules-timezone-readonly">{{ value || "—" }}</span>
           </template>
 
           <template #field-task.notifyEmail="{ value, disabled, set }">
@@ -428,13 +490,18 @@
       <div v-else-if="mode === 'edit' && selected" data-form="edit">
         <!-- Do not close the dialog on @discarded so reloading after FORM_CHANGED / REVISION_CONFLICT keeps the user in the editor. -->
         <projection slot="editForm" @saved="saved" @cancel="closeFormDialog">
-          <template v-if="inline" #default>
-            <object-form-fields :fields="['/task/title', '/agentId', '/instruction', '/task/frequency']"></object-form-fields>
-            <details class="schedules-task-details">
-              <summary>{{ t("form.advanced") }}</summary>
-              <object-form-fields :fields="['/task/description', '/task/executorId', '/task/coauthorIds', '/task/timeZone', '/task/notifyEmail']"></object-form-fields>
-              <p class="schedules-note">{{ t("form.identity") }}</p>
-            </details>
+          <template #default>
+            <div class="schedules-form-fields">
+              <object-form-fields
+                :fields="inline ? ['/task/title', '/agentId', '/instruction'] : ['/task/title', '/task/targetKind', '/task/appId', '/task/targetId']"
+              ></object-form-fields>
+              <object-form-fields v-if="!inline" rest :exclude="['/task/frequency', '/task/enabled', '/task/timeZone', '/task/description', '/task/executorId', '/task/coauthorIds', '/task/notifyEmail']"></object-form-fields>
+              <object-form-fields :fields="['/task/frequency']"></object-form-fields>
+              <details class="schedules-form-advanced schedules-disclosure">
+                <summary>{{ t("form.advanced") }}</summary>
+                <object-form-fields :fields="['/task/description', '/task/executorId', '/task/coauthorIds', '/task/notifyEmail']"></object-form-fields>
+              </details>
+            </div>
           </template>
 
           <template #field-task.appId="{ field, value, disabled, set }">
@@ -501,10 +568,6 @@
 
           <template #field-task.coauthorIds>
             <projection slot="coauthorsPicker"></projection>
-          </template>
-
-          <template #field-task.timeZone="{ value }">
-            <span class="schedules-timezone-readonly">{{ value || "—" }}</span>
           </template>
 
           <template #field-task.notifyEmail="{ value, disabled, set }">
@@ -582,7 +645,7 @@
         </template>
       </projection>
 
-      <details v-if="inline" class="schedules-task-details">
+      <details v-if="inline" class="schedules-task-details schedules-disclosure">
         <summary>{{ t("runs.taskSettings") }}</summary>
         <projection slot="detailSummary"></projection>
       </details>
