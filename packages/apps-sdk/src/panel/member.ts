@@ -97,11 +97,13 @@ export function useMemberData(name: string, options?: MemberDataUseOptions): Com
  * the SDK records its position only after it returns. The returned function ends this explicit observation.
  */
 export function observeMemberData(name: string): (consume: MemberDataAppendConsume, options?: MemberDataObserveOptions) => () => void;
+// eslint-disable-next-line no-redeclare -- TypeScript overload; one runtime implementation.
 export function observeMemberData(
   name: string,
   consume: MemberDataAppendConsume,
   options?: MemberDataObserveOptions,
 ): () => void;
+// eslint-disable-next-line no-redeclare -- TypeScript overload; one runtime implementation.
 export function observeMemberData(
   name: string,
   consume?: MemberDataAppendConsume,
