@@ -31,7 +31,6 @@ await mountPanel({
 
     const projectsRef = ref(null);
     const projectRef = ref(null);
-    const chatRef = ref(null);
     const sourceFilesRef = ref(null);
     const sourceFileRef = ref(null);
     const sourceDiffRef = ref(null);
@@ -114,16 +113,18 @@ await mountPanel({
       { immediate: true },
     );
 
-    // Keep selectedSession synchronized with session string state.
+    // Restore the chat target and the rail selection from the session deep link.
     watch(
       () => values.value.session,
       (sessionId) => {
-        const currentKey = values.value.selectedSession?.primaryKey ?? null;
-        if (typeof sessionId === "string" && sessionId && currentKey !== sessionId) {
-          instance.state.set("selectedSession", { className: AGENT_SESSION_TYPE, primaryKey: sessionId });
-        } else if ((!sessionId || typeof sessionId !== "string") && currentKey !== null) {
-          instance.state.set("selectedSession", null);
+        const target = sessionId ? { className: AGENT_SESSION_TYPE, primaryKey: sessionId } : null;
+        const patch = {};
+        for (const field of ["sessionTarget", "selectedSession"]) {
+          if ((values.value[field]?.primaryKey ?? null) !== (target?.primaryKey ?? null)) {
+            patch[field] = target;
+          }
         }
+        instance.state.setState(patch);
       },
       { immediate: true },
     );
@@ -298,11 +299,6 @@ await mountPanel({
       return typeof sha === "string" ? sha.slice(0, 7) : "";
     }
 
-    function outcomeCommit(outcome) {
-      if (!outcome || typeof outcome !== "object" || Array.isArray(outcome)) return "";
-      return typeof outcome.commit === "string" ? outcome.commit : "";
-    }
-
     function setTab(nextTab) {
       instance.state.set("tab", nextTab);
     }
@@ -321,7 +317,7 @@ await mountPanel({
 
     function startNewConversation(appRef) {
       const targetAppId = appRef?.primaryKey || currentAppId.value;
-      const patch = { session: null, selectedSession: null };
+      const patch = { session: null, sessionTarget: null, selectedSession: null };
       if (appRef && appRef.primaryKey) {
         patch.app = { className: APPLICATION_TYPE, primaryKey: appRef.primaryKey };
       }
@@ -334,9 +330,11 @@ await mountPanel({
 
     function onChooseSession(appRef, sessionRef) {
       if (!sessionRef || !sessionRef.primaryKey) return;
+      const target = { className: AGENT_SESSION_TYPE, primaryKey: sessionRef.primaryKey };
       const patch = {
         session: sessionRef.primaryKey,
-        selectedSession: { className: AGENT_SESSION_TYPE, primaryKey: sessionRef.primaryKey },
+        sessionTarget: target,
+        selectedSession: target,
       };
       if (appRef && appRef.primaryKey && currentAppId.value !== appRef.primaryKey) {
         patch.app = { className: APPLICATION_TYPE, primaryKey: appRef.primaryKey };
@@ -503,7 +501,6 @@ await mountPanel({
       t,
       projectsRef,
       projectRef,
-      chatRef,
       sourceFilesRef,
       sourceFileRef,
       sourceDiffRef,
@@ -543,7 +540,6 @@ await mountPanel({
       refreshTooltip,
       syncSourceRunning,
       shortCommit,
-      outcomeCommit,
       setTab,
       setPane,
       toggleFullPane,
