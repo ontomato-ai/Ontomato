@@ -105,12 +105,12 @@ class OntologyAgentDefinitionsTest {
         "classDef", List.of(
             JSONObject.of("className", "person", "attrs", List.of()),
             JSONObject.of("className", "department", "attrs", List.of()),
-            JSONObject.of("className", "/Record", "attrs", List.of(
+            JSONObject.of("className", "record", "attrs", List.of(
                 JSONObject.of("name", "metrics", "type", "bucket"))),
-            JSONObject.of("className", "/Collection", "attrs", List.of())),
+            JSONObject.of("className", "collection", "attrs", List.of())),
         "relationship_rule", JSONObject.of(
             "belongs_to", JSONObject.of("fromclass", "person", "toclass", "department"),
-            "record_collection", JSONObject.of("fromclass", "/Record", "toclass", "/Collection"))));
+            "record_collection", JSONObject.of("fromclass", "record", "toclass", "collection"))));
     var queries = new OntologyQueryService(admin, null, null, null);
     var prompt = definitions.definition("d", "en", 1000, List.of()).getString("systemPrompt");
     var examples = Pattern.compile("```json\\R((?s:.*?))\\R```").matcher(prompt).results()

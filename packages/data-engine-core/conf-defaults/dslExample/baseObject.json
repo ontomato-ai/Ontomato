@@ -1,7 +1,7 @@
 {
   "idx": 0,
   "variable": "record",
-  "class": "/Record",
+  "class": "record",
   "conditions": {
     "properties": {
       "operator": "logic",

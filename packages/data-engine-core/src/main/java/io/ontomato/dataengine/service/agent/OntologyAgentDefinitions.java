@@ -45,8 +45,12 @@ public class OntologyAgentDefinitions {
     }
   }
 
+  private static boolean isChinese(String language) {
+    return language != null && language.startsWith("zh");
+  }
+
   private String prompt(String language, String topic, String path) {
-    String locale = language != null && language.startsWith("zh") ? "zh" : "en";
+    String locale = isChinese(language) ? "zh" : "en";
     String name = "ontology-prompts/" + locale + "/" + topic + "/" + path + ".md";
     if (getClass().getResource("/" + name) == null)
       name = "ontology-prompts/en/" + topic + "/" + path + ".md";
@@ -184,7 +188,7 @@ public class OntologyAgentDefinitions {
         "systemPrompt",
         prompt(language, "data-retrieval", "system") + "\n\n"
             + markdown + "\n\n"
-            + DslRuleUtil.completeDslReference(language != null && language.startsWith("zh")));
+            + DslRuleUtil.completeDslReference(isChinese(language)));
     definition.putAll(models.selection(domain, OntologyAgentStore.RETRIEVER));
     return definition;
   }
