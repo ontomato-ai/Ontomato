@@ -113,8 +113,12 @@ it("isolates a throwing consumer and a malformed indexed frame from a healthy me
     append: vi.fn(() => { throw new Error("Cannot apply log batch"); }),
   });
   const malformed = observe(member("malformed", "lines"));
-  const healthy = observe(member("healthy", "turn"));
+  const healthyRead = member("healthy", "turn");
+  const healthy = observe(healthyRead);
   await flush();
+  expect(request).toHaveBeenCalledTimes(1);
+  const original = request.mock.calls[0]![1];
+  const resumed = eventStream();
 
   const available = { status: "ready", value: "Still streaming" };
   const failure = { status: "error", code: "OWNER_FAILED", message: "Source unavailable" };
@@ -137,15 +141,25 @@ it("isolates a throwing consumer and a malformed indexed frame from a healthy me
   expect(malformed.end).toHaveBeenCalledWith(expect.objectContaining({
     status: "error", code: "PANEL_LIVE_READ_DELIVERY_INVALID",
   }));
-  expect(healthy.value).toHaveBeenCalledWith(available, "working");
+  expect(healthy.value.mock.calls).toEqual([[available, "working"]]);
   expect(healthy.end).not.toHaveBeenCalled();
-  expect(request).toHaveBeenCalledTimes(1);
+  expect(original.signal?.aborted).toBe(true);
+  expect(request).toHaveBeenCalledTimes(2);
+  const replacement = request.mock.calls[1]![1];
+  expect(productPanelLiveReadsRequestSchema.parse(JSON.parse(String(replacement.body))).reads).toEqual([
+    { ...healthyRead, position: "working" },
+  ]);
 
-  wire.send({ kind: "status", index: 2, response: failure });
+  const nextValue = { status: "ready", value: "Next update" };
+  resumed.send(
+    { kind: "value", index: 0, response: nextValue, position: "updated" },
+    { kind: "status", index: 0, response: failure },
+  );
   await vi.advanceTimersByTimeAsync(sseReconnectDelay(0));
+  expect(healthy.value.mock.calls).toEqual([[available, "working"], [nextValue, "updated"]]);
   expect(healthy.end).toHaveBeenCalledTimes(1);
   expect(healthy.end).toHaveBeenCalledWith(failure);
-  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(2);
 });
 
 it("keeps the peer on the same connection when a refused member's end callback throws", async () => {
