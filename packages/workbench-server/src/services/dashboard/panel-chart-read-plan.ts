@@ -22,14 +22,10 @@ function metricCall({ metricId, parameters }: Pick<DashboardMetricReference, "me
 }
 
 
-/** The metric owner's raw result carries source types as execution facts; its public value does not. */
+/** The metric owner's public output carries source types; the read envelope carries the same fact for rereads. */
 function presentedMetricOutput(payload: unknown) {
-  const raw = payload && typeof payload === "object" && !Array.isArray(payload)
-    ? { ...(payload as Record<string, unknown>) }
-    : {};
-  const sourceObjectTypes = Array.isArray(raw.sourceObjectTypes) ? raw.sourceObjectTypes.filter((type): type is string => typeof type === "string") : undefined;
-  delete raw.sourceObjectTypes;
-  return withReadDirective(dashboardMetricOutputSchema.parse(raw), { ...(sourceObjectTypes !== undefined ? { sourceObjectTypes } : {}) });
+  const output = dashboardMetricOutputSchema.parse(payload);
+  return withReadDirective(output, output.sourceObjectTypes !== undefined ? { sourceObjectTypes: output.sourceObjectTypes } : {});
 }
 
 /** These single-item reads share the metric owner's explicit caller-scoped registrations. */

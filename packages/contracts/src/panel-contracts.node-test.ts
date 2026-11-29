@@ -3666,14 +3666,14 @@ test("operationDrafts validates target form member and directs projectionOperati
   assert.equal(placedSave.slot, "headerSave");
   assert.deepEqual(placedSave.target, { source: "draft", slot: "relationForm" });
 
-  // Metric output remains the value; write-triggered refresh dependencies belong to the read response envelope.
+  // Metric output keeps its public dependency list; the read response envelope can carry the same fact.
   const metricOut = dashboardMetricOutputSchema.parse({
     columns: [{ key: "total", label: "Total", type: "number" }],
     rows: [{ total: 12 }],
     truncation: null,
     sourceObjectTypes: ["Student"],
   });
-  assert.equal("sourceObjectTypes" in metricOut, false);
+  assert.deepEqual(metricOut.sourceObjectTypes, ["Student"]);
   const { productPanelReadResponseSchema } = await import("./panel-host");
   const envelope = productPanelReadResponseSchema.parse({ status: "ready", value: metricOut, sourceObjectTypes: ["Student"] });
   assert.equal(envelope.status, "ready");

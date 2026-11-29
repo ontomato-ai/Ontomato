@@ -12,7 +12,7 @@ import {
 
 const metricViewOutputShape = {
   id: "platform:MetricView/Output", schema: dashboardMetricOutputSchema, replaces: ["metricOutput"],
-  meaning: "columns identifies and types each key in rows. truncation describes a partial answer. The read envelope carries sourceObjectTypes: an omitted list means any changed object type can affect this metric; an empty list means none.",
+  meaning: "columns identifies and types each key in rows. truncation describes a partial answer. An omitted sourceObjectTypes list means any changed object type can affect this metric; an empty list means none.",
   empty: (value: MetricOutput) => value.rows.length === 0 && !value.truncation,
 } as const;
 

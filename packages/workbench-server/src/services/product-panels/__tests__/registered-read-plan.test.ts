@@ -566,7 +566,7 @@ it("preserves browser error replies for missing owner records and metric executi
     { status: "error", message: "Function not found" },
     {
       status: "ready",
-      value: { rows: output.rows, columns: output.columns, truncation: output.truncation },
+      value: { rows: output.rows, columns: output.columns, truncation: output.truncation, sourceObjectTypes: [] },
       sourceObjectTypes: [],
     },
     { status: "error", message: "Missing parameter: region" },
@@ -645,6 +645,56 @@ it("keeps chart input and metric output errors on their own items after placemen
   expect(denied).not.toHaveProperty("call");
   expect(malformed).not.toHaveProperty("call");
   expect(executed.call).toMatchObject({ type: METRIC_VIEW, name: "result" });
+});
+
+it("keeps metric source object types in the public output and read envelope", async () => {
+  const columns = [{ key: "total", label: "Total", type: "number" }];
+  const withSources = { columns, rows: [{ total: 3 }], truncation: null, sourceObjectTypes: ["Order", "Invoice"] };
+  const withoutSources = { columns, rows: [{ total: 4 }], truncation: null };
+  const emptySources = { columns, rows: [{ total: 5 }], truncation: null, sourceObjectTypes: [] };
+  const cardSources = { columns, rows: [{ total: 6 }], truncation: null, sourceObjectTypes: ["Order"] };
+  const board = {
+    id: "board", ownerId: viewer.userId, name: "Board", createdAt: 1, updatedAt: 2,
+    groups: [{
+      id: "group", title: "Group", charts: [],
+      metrics: [{ id: "kpi", name: "KPI", query: { kind: "metric" as const, metricId: "mv-card", parameters: {} }, valueField: "total" }],
+    }],
+  };
+  const cardKey = dashboardCardPrimaryKey({ dashboardId: board.id, cardId: "kpi" });
+  const items = [
+    { selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-listed" }, payload: withSources },
+    { selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-absent" }, payload: withoutSources },
+    { selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-empty" }, payload: emptySources },
+    { selection: { typeId: DASHBOARD_CARD, method: "result", primaryKey: cardKey }, payload: cardSources },
+  ];
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
+  mocks.dashboard.mockResolvedValue(board);
+  for (const { selection } of items) {
+    mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
+    mocks.prepare.mockResolvedValueOnce({
+      selection, params: {}, declaration: { result: "platform:MetricView/Output" },
+    });
+  }
+  mocks.read.mockResolvedValueOnce({
+    viewer,
+    results: items.map(({ payload }) => ({ status: "ready", payload })),
+  });
+
+  const prepared = await prepareRegisteredDataReads(credentials, items.map(() => request));
+  const answers = await runPreparedDataReads(credentials, prepared);
+  expect(answers).toEqual([
+    { status: "ready", value: withSources, sourceObjectTypes: ["Order", "Invoice"] },
+    { status: "ready", value: withoutSources },
+    { status: "ready", value: emptySources, sourceObjectTypes: [] },
+    { status: "ready", value: cardSources, sourceObjectTypes: ["Order"] },
+  ]);
+  expect(answers[1]).not.toHaveProperty("sourceObjectTypes");
+  expect(mocks.read.mock.lastCall![1].map((read: JavaPanelRead) => read.call)).toEqual([
+    { type: METRIC_VIEW, name: "result", parameters: { primaryKey: "mv-listed", parameters: {} } },
+    { type: METRIC_VIEW, name: "result", parameters: { primaryKey: "mv-absent", parameters: {} } },
+    { type: METRIC_VIEW, name: "result", parameters: { primaryKey: "mv-empty", parameters: {} } },
+    { type: METRIC_VIEW, name: "result", parameters: { primaryKey: "mv-card", parameters: {} } },
+  ]);
 });
 
 it("locates favorite card placements without data calls and reads each preview from its card owner", async () => {
