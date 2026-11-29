@@ -116,8 +116,6 @@ export const governanceDataReadRegistrations: RegisteredDataReadRegistration[] =
   customJavaRead(ROLE, "effectiveAccess", effectiveAccessCall),
   defaultReadRegistration(ROLE, "options"),
   defaultReadRegistration(ROLE, "resolve"),
-  ...(["form", "createForm"] as const).map(method =>
-    defaultReadRegistration(ROLE, method, undefined, validateGovernanceForm)),
   customJavaRead(PERMISSION_POLICY, "objectGrantCandidates", async ({ selection, params, owner, credentials }) => ({
     type: PERMISSION_POLICY, name: "objectGrantCandidates",
     parameters: withPrimaryKey(selection, {
@@ -146,5 +144,4 @@ export const governanceDataReadRegistrations: RegisteredDataReadRegistration[] =
       };
     },
   },
-  defaultReadRegistration(PERMISSION_POLICY, "createForm", undefined, validateGovernanceForm),
 ];

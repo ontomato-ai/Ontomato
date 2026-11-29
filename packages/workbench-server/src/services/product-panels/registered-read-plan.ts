@@ -1,9 +1,11 @@
-import { platformReadResultShapes } from "@ontomato/contracts/platform-object-types";
+import { customerOntologyReads, platformObjectTypes, platformReadResultShapes } from "@ontomato/contracts/platform-object-types";
 import type { ProductPanelReadRequest, ProductPanelReadResponse, ProductPanelReadSource } from "@ontomato/contracts/panel-host";
 import type { PanelRecord, PanelRecordQuery } from "@ontomato/contracts/panel-projection";
+import type { PlatformReadDeclaration } from "@ontomato/contracts/platform-read-declarations";
 import { ZodError } from "zod";
 import type { AssistantCredentials } from "../../utils/assistant-credentials";
 import { HttpError } from "../../utils/errors";
+import { requireFormFieldNames } from "../../utils/form-field-names";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { createLogger } from "../../logging/logger";
 import { personalEntry, withPanelReadRegistration } from "./application-use";
@@ -17,7 +19,7 @@ import { planRowOperations } from "./operation-availability";
 import { boundProjectionOperations } from "./operation-bindings";
 import {
   defaultRegisteredJavaCall, javaReadItem, readyPayload, RegisteredDataReadFailure, registeredDataReadKey,
-  type PanelReadSelection, type RegisteredDataReadContext, type RegisteredDataReadPlan,
+  type PanelReadSelection, type RegisteredDataReadContext, type RegisteredDataReadPlan, type RegisteredDataReadRegistration,
 } from "./registered-data-read";
 import { registeredDataReads } from "./registered-data-reads";
 import { prepareRegisteredOperationRead } from "./registered-operation-reads";
@@ -61,7 +63,15 @@ function preparationFailure(error: unknown, directResolution = false): ProductPa
   return refusal(error);
 }
 
-function defaultDataReadPlan(context: RegisteredDataReadContext): RegisteredDataReadPlan {
+function planOwnerDataRead(
+  context: RegisteredDataReadContext, declaration: PlatformReadDeclaration | undefined,
+  registration: RegisteredDataReadRegistration | undefined,
+): RegisteredDataReadPlan | Promise<RegisteredDataReadPlan> {
+  if (declaration?.parameterMode === "fixed" && declaration.params.values === "panelFormValues"
+    && declaration.result === "panelFormDescription") {
+    requireFormFieldNames(context.params.values, "values");
+  }
+  if (registration) return registration.plan(context);
   return {
     reads: [{ call: defaultRegisteredJavaCall(context) }],
     present: results => readyPayload(results[0]).payload,
@@ -152,7 +162,7 @@ export async function prepareRegisteredDataReads(
         // This cache belongs to one viewer and execution identity; scope the owner's key to its admitted placement.
         cache: { read: (key, load) => cache.read(stableJson([application ?? null, admittedPath, key]), load) },
       };
-      const dataPlan = registration ? await registration.plan(readContext) : defaultDataReadPlan(readContext);
+      const dataPlan = await planOwnerDataRead(readContext, declaration, registration);
       const readItems = [...dataPlan.reads, ...rows?.reads ?? []].map(item => ({ ...admittedPath, ...javaReadItem(item) }));
       return {
         ok: true as const, kind: "data" as const, reads: readItems, dataPlan, prepared: { ...prepared, resultShape }, readContext,
@@ -279,8 +289,10 @@ export async function readPanelOwnerData(
   const context: RegisteredDataReadContext = {
     owner, credentials, selection, params, inputs: {}, rowOperations: [], projection, cache,
   };
-  const registration = registrationFor(selection);
-  const plan = registration ? await registration.plan(context) : defaultDataReadPlan(context);
+  const declaration = selection.kind === "platform"
+    ? platformObjectTypes[selection.typeId]?.reads?.[selection.method]
+    : customerOntologyReads[selection.method];
+  const plan = await planOwnerDataRead(context, declaration, registrationFor(selection));
   const admittedPath = path ?? { source: { kind: "direct" as const } };
   const reads = plan.reads.map(item => ({ ...admittedPath, ...javaReadItem(item) }));
   const batch = await readViaJava(owner, reads, credentials);
