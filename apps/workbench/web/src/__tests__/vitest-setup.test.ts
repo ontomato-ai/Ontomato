@@ -15,21 +15,29 @@ describe("web vitest happy-dom environment setup", () => {
   });
 
   it("extends default vi.waitFor timeout past Vitest's 1s built-in default while preserving explicit overrides", async () => {
+    const objectStart = Date.now();
     await expect(
       vi.waitFor(() => {
-        throw new Error("explicit object timeout");
+        if (Date.now() - objectStart < 1000) {
+          throw new Error("explicit object timeout");
+        }
+        return "late";
       }, { timeout: 50, interval: 10 }),
     ).rejects.toThrow("explicit object timeout");
 
+    const numericStart = Date.now();
     await expect(
       vi.waitFor(() => {
-        throw new Error("explicit numeric timeout");
+        if (Date.now() - numericStart < 1000) {
+          throw new Error("explicit numeric timeout");
+        }
+        return "late";
       }, 50),
     ).rejects.toThrow("explicit numeric timeout");
 
-    const startedAt = Date.now();
+    const defaultStart = Date.now();
     const resolved = await vi.waitFor(() => {
-      if (Date.now() - startedAt < 1100) {
+      if (Date.now() - defaultStart < 1100) {
         throw new Error("not ready yet");
       }
       return "ready";
