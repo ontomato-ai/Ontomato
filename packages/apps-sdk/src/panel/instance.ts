@@ -1,4 +1,4 @@
-import type { AppBridgeConfirmPanelOperationResult } from "@ontomato/contracts/app-bridge";
+import type { PanelOperationConfirmationResult } from "@ontomato/contracts/panel-agent";
 import type { PanelUploadReceipt } from "@ontomato/contracts/panel-upload";
 import type { PanelObjectIdentity } from "@ontomato/contracts/panel-manifest";
 import { computed, reactive, readonly, ref, shallowReactive, shallowRef, type ComputedRef, type DeepReadonly, type Ref } from "vue";
@@ -139,13 +139,13 @@ export class PanelOperationDeferred extends Error {
   readonly preparation: PanelHumanOperationPreparation;
   readonly named: PanelWriteResult["named"];
   readonly isStillValid: () => SubmissionCheckResult;
-  readonly dispatchNow: () => Promise<AppBridgeConfirmPanelOperationResult>;
+  readonly dispatchNow: () => Promise<PanelOperationConfirmationResult>;
   readonly cancelNow: (reason: { readonly code: string; readonly message: string }) => Promise<void>;
   constructor(input: {
     preparation: PanelHumanOperationPreparation;
     named: PanelWriteResult["named"];
     isStillValid: () => SubmissionCheckResult;
-    dispatchNow: () => Promise<AppBridgeConfirmPanelOperationResult>;
+    dispatchNow: () => Promise<PanelOperationConfirmationResult>;
     cancelNow: (reason: { readonly code: string; readonly message: string }) => Promise<void>;
   }) {
     super("Operation awaiting conversation confirmation");
@@ -553,7 +553,7 @@ export interface PanelInstance {
  * nothing else.
  */
 /** A write's answer, with the targets its owner named when it prepared it; a target it left unnamed is not among them. */
-export type PanelWriteResult = AppBridgeConfirmPanelOperationResult & {
+export type PanelWriteResult = PanelOperationConfirmationResult & {
   readonly named: readonly { readonly target: PanelObjectIdentity; readonly label: string }[];
 };
 
@@ -706,7 +706,7 @@ export function createPanelInstance(manifest: PanelManifest, options: PanelInsta
       const preparation = agentScope?.agentRun
         ? await options.operations.prepare(operationId, invocation, path, agentScope.agentRun)
         : await options.operations.prepare(operationId, invocation, path);
-      function receive(answer: AppBridgeConfirmPanelOperationResult): AppBridgeConfirmPanelOperationResult {
+      function receive(answer: PanelOperationConfirmationResult): PanelOperationConfirmationResult {
         if (answer.decision !== "confirm" || answer.response.kind !== "dispatched" || !answer.response.outcome) return answer;
         const { outcome } = answer.response;
         const items = outcome.kind === "batch" ? outcome.items.map(item => item.outcome) : [outcome];

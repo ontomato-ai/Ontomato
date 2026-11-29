@@ -1,5 +1,5 @@
 import { computed, inject, onBeforeUnmount, type ComputedRef, type InjectionKey, type Ref } from "vue";
-import type { AppBridgeExpandPageComposer } from "@ontomato/contracts/app-bridge";
+import type { PageComposerRequest } from "@ontomato/agent-shell-ui";
 import type { PanelCurrentUser } from "@ontomato/contracts/panel-host";
 import { panelChildCollectionQuerySchema, type PanelManifest, type PanelOperationCall } from "@ontomato/contracts/panel-manifest";
 import type { ApplicationEntryMenu, CurrentApplicationEntry, PanelDefinitionContent, ProductProjection } from "@ontomato/contracts/product-panels";
@@ -119,7 +119,7 @@ export interface PanelContext {
    * Asks the host to expand the page's composer with the slot's declared agent target and optional prefill text.
    * The official entry control supplies the reader's click for declared submit and new-session actions.
    */
-  expandPageComposer(request: AppBridgeExpandPageComposer, click?: MouseEvent): Promise<void>;
+  expandPageComposer(request: PageComposerRequest, click?: MouseEvent): Promise<void>;
   /**
    * Opens one of the platform's addresses, such as `/agents/chat?agentId=…`. When it cannot — not the platform's own
    * address, a page the reader may not open — the platform says why on the page, and this rejects with that reason.

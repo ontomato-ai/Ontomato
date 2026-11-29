@@ -1,17 +1,16 @@
 import { z } from "zod";
 import { runtimeJsonObjectSchema, runtimeJsonValueSchema } from "./agent-runtime-values";
-import { pageContextSchema } from "./page-context";
 import {
   normalizePanelDeepLinkState, normalizeExternalPanelStatePatch, panelChildObjectIdentitySchema,
   panelMemberPathSchema, panelMemberPathSegmentSchema,
-  panelObjectIdentitySchema, panelObjectRefSchema, panelOpenRequestSchema, panelOperationSchema,
+  panelObjectIdentitySchema, panelObjectRefSchema, panelOpenRequestSchema,
   panelOperationUnavailableSchema, resolveSiblingParentKey,
   type DirectPanelPortType, type PanelDeepLinkStateValue,
   type PanelManifest, type PanelObjectIdentity, type PanelStateField,
 } from "./panel-manifest";
 import { platformObjectTypes } from "./platform-object-types";
 import { domainComponentIdSchema, domainComponentRuntimeSchema } from "./domain-component-runtime";
-import { panelCompletedOperationSchema, panelOperationAffectedSchema, panelOwnerOperationDescriptorSchema } from "./panel-operations";
+import { panelOwnerOperationDescriptorSchema } from "./panel-operations";
 import { panelLocalOperationNameSchema } from "./panel-projection";
 import { applicationFrameSourceSchema, applicationPanelUsePathSchema, panelApplicationEntryUseSchema, panelDefinitionContentSchema, panelUseRefSchema, productPanelResponseSchema, productPanelSchema } from "./product-panels";
 import { productCurrentIdParamsSchema } from "./product-record-id";
@@ -19,13 +18,9 @@ import { definitionRevisionSchema, type ProductDefinitionRevision, type ProductD
 import { workspaceDiffSchema, workspaceIdSchema } from "./workspaces";
 
 /*
- * The port between a panel host and the frame a panel runs in (overall design 3.3, 3.4). A panel's content is text —
- * HTML and a module — so it runs in its own frame, where the SDK it names is the one the platform serves. The host owns
- * the address and the current record; the frame owns the instance. The state that may travel in an address is the
- * panel's declared deep-linkable state, and the host is what writes it there: a credential never appears in a message.
+ * The panel host contracts: host sources, member reads, definition reconciliation and address state. Panels run in the
+ * platform's own document; no panel frame channel exists.
  */
-
-export const PANEL_HOST_CHANNEL = "ontomato-panel-v1";
 
 /** The formal host source, after application use and current record have been read under the reader's permissions. */
 export const registeredPanelSourceSchema = z.object({
@@ -255,74 +250,6 @@ export type PanelDataState = z.infer<typeof panelDataStateSchema>;
 export const panelCurrentUserSchema = z.object({ displayName: z.string().min(1) }).strict();
 export type PanelCurrentUser = z.infer<typeof panelCurrentUserSchema>;
 
-/** What the host writes into a panel frame's document before its module runs: the run's facts, as one JSON value. */
-export const panelHostMessageSchema = z
-  .object({
-    kind: z.literal("panel-host-message"),
-    /** Only the renderable portion of the host source crosses into the frame. */
-    panel: panelDefinitionContentSchema,
-    /** This instance's registration key: the application use's pageKey. */
-    pageKey: z.string().min(1).max(200),
-    /** The effective application use shared with the skill. Candidates have no use and cannot write an operation. */
-    use: panelUseRefSchema.nullable(),
-    currentUser: panelCurrentUserSchema.nullable().optional(),
-    /** The instance's address, as the reader and a message see it. */
-    url: z.string().min(1).max(4000),
-    label: z.string().min(1).max(500),
-    /** The declared deep-linkable state to restore, as the host read it from the address. */
-    state: runtimeJsonObjectSchema,
-  })
-  .strict();
-export type PanelHostMessage = z.infer<typeof panelHostMessageSchema>;
-
-/** What a running panel frame tells its host. */
-export const panelFrameMessageSchema = z.discriminatedUnion("kind", [
-  /** What a message from this instance carries now: the one page context line. */
-  z.object({ kind: z.literal("context"), context: pageContextSchema }).strict(),
-  /** The instance's deep-linkable state, which the host keeps in the address. */
-  z.object({ kind: z.literal("state"), fromAddress: z.string().min(1).max(4000), state: runtimeJsonObjectSchema }).strict(),
-  /**
-   * The operations this instance offers, as the header and an agent list them. They are the panel's projections' and its
-   * own declaration's; the frame runs one when the host asks it to.
-   */
-  z.object({ kind: z.literal("operations"), operations: z.array(panelOperationSchema).max(100) }).strict(),
-  /** The answer to one invocation, or the failure that stopped it: paired with the call by the request ID the host sent. */
-  z.object({ kind: z.literal("invoked"), requestId: z.string().min(1).max(100), result: z.unknown().optional(), error: z.string().optional() }).strict(),
-  /**
-   * Whether the instance holds unsaved changes. The host asks before it replaces the panel's definition, and never
-   * reloads over an answer of `true`: the form on screen is the reader's.
-   */
-  z.object({ kind: z.literal("dirty"), dirty: z.boolean() }).strict(),
-  /**
-   * The frame could not run its panel: a module the import map does not serve, a syntax error, or a component that threw
-   * while mounting. The host shows it where the panel would have been — a frame that draws nothing and says nothing is
-   * the one failure a reader cannot act on.
-   */
-  z.object({ kind: z.literal("failed"), message: z.string().min(1).max(2000) }).strict(),
-]);
-export type PanelFrameMessage = z.infer<typeof panelFrameMessageSchema>;
-
-/** What the host tells a running panel frame. */
-export const panelHostFrameMessageSchema = z.discriminatedUnion("kind", [
-  /** A link changed the address of this same instance. */
-  z.object({ kind: z.literal("address"), address: z.string().min(1).max(4000) }).strict(),
-  /** Active only while the tab is visible, this instance is current, and its placement and parent are expanded. */
-  z.object({ kind: z.literal("activity"), active: z.boolean() }).strict(),
-  z.object({
-    kind: z.literal("object-changed"),
-    target: panelObjectIdentitySchema.nullable(),
-    operation: panelCompletedOperationSchema.optional(),
-    affected: panelOperationAffectedSchema.optional(),
-  }).strict(),
-  z.object({ kind: z.literal("projections-changed"), projections: z.array(definitionRevisionSchema) }).strict(),
-  /**
-   * A person clicked one of the instance's operations in the platform's header. The frame runs it with that person's
-   * own credential; an agent's call never comes this way. `requestId` pairs the answer with this call alone.
-   */
-  z.object({ kind: z.literal("invoke"), requestId: z.string().min(1).max(100), id: z.string().min(1).max(300), input: z.record(z.string(), z.unknown()).optional() }).strict(),
-]);
-export type PanelHostFrameMessage = z.infer<typeof panelHostFrameMessageSchema>;
-
 /** The author hosts in one document contribute targets to a single definition stream. */
 export interface PanelAuthorDefinitions {
   observe(
@@ -339,15 +266,6 @@ export type PanelDefinitionMode = { kind: "view" } | { kind: "author"; definitio
 
 export interface PanelRefreshPort {
   refresh(target: PanelObjectIdentity | null): void;
-}
-
-/** One message on the panel channel as it arrives: the channel's own key, and the message it carries. */
-export function panelMessageOf<T>(schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } }, event: { data?: unknown }): T | null {
-  const data = event.data as { channel?: unknown } | null;
-  if (!data || data.channel !== PANEL_HOST_CHANNEL) return null;
-  const { channel: _channel, ...message } = data as Record<string, unknown>;
-  const parsed = schema.safeParse(message);
-  return parsed.success ? parsed.data : null;
 }
 
 type PanelAddressState = Record<string, PanelDeepLinkStateValue>;

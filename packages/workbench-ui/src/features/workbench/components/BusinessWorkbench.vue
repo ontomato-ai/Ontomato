@@ -25,7 +25,7 @@ import { useDashboardStore } from "../../dashboard";
 import { formatRelativeTime } from "../../../utils/relative-time";
 import { ArrowLeft, CalendarClock, ChevronDown, ClipboardList, LayoutDashboard, ListTodo, MoreHorizontal, Plus, X } from "lucide-vue-next";
 import { agentArtifactTargetSchema, type AgentHostSession } from "@ontomato/contracts/agent-host";
-import { appBridgeConfirmPanelOperationResultSchema } from "@ontomato/contracts/app-bridge";
+import { panelOperationConfirmationResultSchema } from "@ontomato/contracts/panel-agent";
 import { AGENT_DEFINITION, AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import DatasetActions from "./DatasetActions.vue";
@@ -386,7 +386,7 @@ async function invokeChatOperation(operation: "createSession" | "send" | "cancel
   if (!port || !conversationPanelMounted.value) throw new Error(t("assistant.loadFailed"));
   const value = await port.invoke(`chat.${operation}`, input);
   if (!value || typeof value !== "object" || !("decision" in value)) throw new Error(t("assistant.loadFailed"));
-  const receipt = appBridgeConfirmPanelOperationResultSchema.parse({
+  const receipt = panelOperationConfirmationResultSchema.parse({
     decision: value.decision,
     ...("response" in value ? { response: value.response } : {}),
   });

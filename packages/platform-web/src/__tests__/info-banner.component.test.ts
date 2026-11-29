@@ -1,20 +1,16 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import type { DirectProjection as DirectProjectionRecord } from "@ontomato/contracts/product-panels";
-import { definePanel } from "@ontomato/contracts/panel-manifest";
 import publicEn from "@ontomato/workbench-ui/locales/en";
 import { computed, h, nextTick, ref, shallowRef } from "vue";
 import { createI18n } from "vue-i18n";
 import { expect, it, vi } from "vitest";
 import InfoBanner from "../../../apps-sdk/src/base/InfoBanner.vue";
-import { panelContextKey } from "../../../apps-sdk/src/panel/context";
 import { createDirectPanelInstance, type MemberInputs } from "../../../apps-sdk/src/panel/direct";
-import { createPanelInstance } from "../../../apps-sdk/src/panel/instance";
 import DirectProjection, { directMountKey } from "../../../apps-sdk/src/panel/direct-projection";
 import { panelMemberKey, type PanelMemberContext } from "../../../apps-sdk/src/panel/member";
 import type { MemberDataState } from "../../../apps-sdk/src/panel/member-data-state";
 import PanelMember from "../../../apps-sdk/src/panel/PanelMember.vue";
-import Projection from "../../../apps-sdk/src/panel/Projection.vue";
 import { createPanelText } from "../../../apps-sdk/src/panel/text";
 
 it("shows a record-driven banner only when its field has content and still renders static banners", async () => {
@@ -262,103 +258,4 @@ it("collapses its direct member host when empty and restores it when populated",
 
   expect(wrapper.element.hasAttribute("hidden")).toBe(true);
   expect(wrapper.find("aside").exists()).toBe(false);
-});
-
-it("collapses its framed Projection host when empty and leaves outer member hosts unaffected by slot banners", async () => {
-  const i18n = createI18n({ legacy: false, locale: "en", messages: { en: {} } });
-  const bannerProjection: DirectProjectionRecord = {
-    id: "banner",
-    domainId: "default",
-    ownerId: "owner",
-    revision: 1,
-    createdAt: "",
-    updatedAt: "",
-    editable: false,
-    visibility: "domain",
-    name: "Banner",
-    description: "",
-    componentId: "@ontomato/sdk:InfoBanner",
-    inputs: {},
-    outputs: {},
-    config: { field: "note", hideWhenEmpty: true },
-    data: {
-      record: {
-        read: "record",
-        source: { object: { literal: { className: "platform:Trigger", primaryKey: "t-1" } } },
-        params: {},
-      },
-    },
-  };
-  const outerProjection: DirectProjectionRecord = {
-    ...bannerProjection,
-    id: "outer",
-    name: "Outer banner",
-    config: { title: "Outer stays visible", text: "Always shown" },
-    data: {},
-  };
-  const manifest = definePanel({
-    state: {},
-    members: {
-      banner: { target: { projectionId: "banner" } },
-      outer: { target: { projectionId: "outer" } },
-    },
-  });
-  let note = "";
-  const unused = () => { throw new Error("Not used"); };
-  const instance = createPanelInstance(manifest, {
-    text: (key) => key,
-    pageKey: "frame-test",
-    url: () => "/frame",
-    label: () => "Frame",
-    initial: {},
-    operations: { describe: unused, read: unused, upload: unused, prepare: unused },
-    confirmOperation: unused,
-    readProjection: async (id) => (id === "banner" ? bannerProjection : outerProjection) as never,
-  });
-  const panelContext = {
-    panel: { content: { html: "", module: "" }, manifest },
-    manifest,
-    instance,
-    projection: (id: string) => instance.projection(id),
-    invoke: unused,
-    resources: async () => {},
-    readPanelData: async (): Promise<ProductPanelReadResponse> => ({
-      status: "ready",
-      value: { primaryKey: "t-1", label: "Task", fields: note ? { note } : {} },
-    }),
-    projectionsChanged: () => () => {},
-    state: instance.state,
-    t: (key: string) => key,
-  };
-
-  const bannerWrapper = mount(Projection, {
-    props: { slot: "banner" },
-    global: { plugins: [i18n], provide: { [panelContextKey as symbol]: panelContext } },
-  });
-
-  await vi.waitFor(() => {
-    expect(bannerWrapper.element.hasAttribute("hidden")).toBe(true);
-  });
-  expect(bannerWrapper.find("aside").exists()).toBe(false);
-
-  note = "Warning message";
-  instance.refreshObjects();
-  await flushPromises();
-  await vi.waitFor(() => {
-    expect(bannerWrapper.element.hasAttribute("hidden")).toBe(false);
-  });
-  expect(bannerWrapper.get("aside").text()).toContain("Warning message");
-
-  // A standalone empty InfoBanner inside another member's slot must never hide that outer member host.
-  const outerWrapper = mount(Projection, {
-    props: { slot: "outer" },
-    slots: { actions: () => h(InfoBanner, { hideWhenEmpty: true, text: "" }) },
-    global: { plugins: [i18n], provide: { [panelContextKey as symbol]: panelContext } },
-  });
-
-  await vi.waitFor(() => {
-    expect(outerWrapper.find("aside").exists()).toBe(true);
-  });
-  expect(outerWrapper.element.hasAttribute("hidden")).toBe(false);
-  expect(outerWrapper.get("aside").text()).toContain("Outer stays visible");
 });

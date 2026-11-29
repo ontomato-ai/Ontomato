@@ -1,7 +1,11 @@
 import { expect, it } from "vitest";
 import { migrateLegacyModelSettings, importLegacyEmbedding, emptyModelSettings, unavailableReferencePrefix } from "../model-migration";
 import { migrateModelReference } from "@ontomato/contracts/model-migration";
-import { DEFAULT_CHAT_CONTEXT_WINDOW, DEFAULT_MODEL_TIMEOUT_SECONDS } from "@ontomato/contracts/model-settings";
+import {
+  DEFAULT_CHAT_CONTEXT_WINDOW, DEFAULT_MODEL_TIMEOUT_SECONDS,
+  additionalRequestParametersSchema, modelEntrySchema,
+} from "@ontomato/contracts/model-settings";
+import { litellmEntry, resolvedModel } from "../model";
 import { sealModelKey, openSealedModelKey } from "@ontomato/contracts/model-key-seal";
 
 const open = (value: string) => openSealedModelKey(value, "test-token");
@@ -100,6 +104,31 @@ it("imports a domain's old embedding settings once, as a connection of its own",
   // A name already taken by a chat model of the same connection gets the connection's name appended.
   importLegacyEmbedding(settings, { baseUrl: "https://gateway/v1", apiKey: "key", modelName: "embed", dimensions: 1024 });
   expect(settings.embeddingModel).toBe("embed");
+});
+
+it("resolves responseMode explicitly and carries only complete mode into the lease", () => {
+  const connection = { provider: "openai" as const, apiKey: "key" };
+  const completeEntry = modelEntrySchema.parse({ connection: "c", model: "chat", type: "chat", responseMode: "complete" });
+  if (completeEntry.type !== "chat") throw new Error("expected chat entry");
+  const complete = resolvedModel("chat", "c", connection, completeEntry);
+  expect(complete.responseMode).toBe("complete");
+  expect(litellmEntry(complete).model_info.response_mode).toBe("complete");
+  const streamEntry = modelEntrySchema.parse({ connection: "c", model: "chat", type: "chat" });
+  if (streamEntry.type !== "chat") throw new Error("expected chat entry");
+  const stream = resolvedModel("chat", "c", connection, streamEntry);
+  expect(stream.responseMode).toBe("stream");
+  expect(litellmEntry(stream).model_info).not.toHaveProperty("response_mode");
+});
+
+it("rejects top-level stream in additional request parameters without narrowing other keys", () => {
+  const rejected = additionalRequestParametersSchema.safeParse({ stream: false });
+  expect(rejected.success).toBe(false);
+  expect(JSON.stringify(rejected.success ? [] : rejected.error.issues)).toContain("response mode");
+  expect(additionalRequestParametersSchema.safeParse({
+    stream_options: { include_usage: true }, nested: { stream: false }, stop: ["done"],
+  }).success).toBe(true);
+  expect(modelEntrySchema.safeParse({ connection: "c", model: "chat", type: "chat",
+    additionalRequestParameters: { stream: true } }).success).toBe(false);
 });
 
 it("keeps a legacy embedding import's sendDimensions preference", () => {

@@ -113,7 +113,8 @@ export type ModelDescription = z.output<typeof modelDescriptionSchema>;
 /** Validate JSON at the boundary without rebuilding the administrator's object keys. */
 export const additionalRequestParametersSchema = z.custom<RuntimeJsonObject>(
   value => runtimeJsonObjectSchema.safeParse(value).success, "Expected a JSON object",
-);
+).refine(value => !Object.prototype.hasOwnProperty.call(value, "stream"),
+  "stream is determined by the model response mode");
 
 const modelFields = {
   /** The connection this model calls through; the key is the connection it references. */
@@ -131,7 +132,13 @@ const modelFields = {
   additionalRequestParameters: additionalRequestParametersSchema.optional(),
 };
 export const modelEntrySchema = z.discriminatedUnion("type", [
-  z.object({ ...modelFields, overrides: modelOverridesSchema.optional(), type: z.literal("chat") }).strict(),
+  z.object({
+    ...modelFields,
+    overrides: modelOverridesSchema.optional(),
+    type: z.literal("chat"),
+    /** How this chat model is called; omitted means streaming. */
+    responseMode: z.enum(["stream", "complete"]).optional(),
+  }).strict(),
   z.object({
     ...modelFields,
     type: z.literal("embedding"),

@@ -1,21 +1,16 @@
 import type { ProductDefinitionRevision } from "@ontomato/contracts/product-subscriptions";
 import { describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { effectScope, nextTick, ref, shallowRef } from "vue";
 import type { ApplicationPanelUse, ProductPanel } from "@ontomato/contracts/product-panels";
-import { panelAddress, panelAddressState, PANEL_HOST_CHANNEL } from "@ontomato/contracts/panel-host";
+import { panelAddress, panelAddressState } from "@ontomato/contracts/panel-host";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
 import PanelHost from "../PanelHost.vue";
 import {
-  panelFrameDocument,
   usePanelInstance,
   type DirectPanelRun,
   type PanelHostLabels,
   type PanelHostPort,
-  type PanelSdkRelease,
 } from "../panel-host";
 
 /*
@@ -71,9 +66,6 @@ function record(id: string, name: string, manifest: ProductPanel["manifest"]): P
   };
 }
 
-/** The renderable definition a record's frame receives. */
-const definition = ({ content, manifest }: ProductPanel) => ({ content, manifest });
-
 function useRelation(id: string, pageKey: string, panelId: string, path: string): ApplicationPanelUse {
   return {
     id,
@@ -110,8 +102,6 @@ function platform(input: { applicationId?: string; panels: Map<string, ProductPa
         pageKey: use.pageKey,
         use: { applicationId: input.applicationId ?? "app-a", useId: use.id },
         panel: stand.panel,
-        release: () => stand.release(),
-        frame: stand.frame,
         // The panel runs in the platform's document, started here.
         coded: async (_source, run) => {
           if (stand.codedFailure) throw stand.codedFailure;
@@ -147,18 +137,6 @@ function platform(input: { applicationId?: string; panels: Map<string, ProductPa
       };
     },
     panel: async (panelId: string) => input.panels.get(panelId)!,
-    release: async () => release,
-    frame: (frame: Window) => {
-      frames.set(frame, []);
-      const post = frame.postMessage.bind(frame);
-      const posted = sent.get(frame) ?? [];
-      sent.set(frame, posted);
-      frame.postMessage = ((message: unknown, ...rest: unknown[]) => {
-        posted.push(message);
-        return post(message as never, ...(rest as [never]));
-      }) as Window["postMessage"];
-      return { dispose: () => frames.delete(frame), open: () => {} };
-    },
     snapshot: async (id: string) => ({ panel: { id, revision: input.panels.get(id)!.revision }, projections: [] }),
     mode: {
       kind: "author" as const,
@@ -170,7 +148,6 @@ function platform(input: { applicationId?: string; panels: Map<string, ProductPa
       },
     } satisfies PanelHostPort["mode"],
     changed: (revision: ProductDefinitionRevision) => listeners.forEach(listener => listener([revision])),
-    posted: (frame: Window) => sent.get(frame) ?? [],
     /** What the host gave the instance it started for a use, and what it told it since. */
     started: (useId: string) => coded.get(useId)!,
     /** Why the next panel with a module fails to start, when it should. */
@@ -178,39 +155,6 @@ function platform(input: { applicationId?: string; panels: Map<string, ProductPa
   };
   return stand;
 }
-
-/**
- * A frame: an iframe's own window, as a shell sees it. What the host posts into it and what the frame posts back go
- * through that window, so a test reads the one and dispatches the other.
- */
-function frameWindow(): Window {
-  const frame = document.createElement("iframe");
-  document.body.append(frame);
-  return frame.contentWindow!;
-}
-
-/** What the host posted into a frame. */
-function postedTo(port: { posted(frame: Window): unknown[] }, frame: Window): unknown[] {
-  return port.posted(frame);
-}
-
-/** What a frame tells its host. */
-function fromFrame(frame: Window, message: Record<string, unknown>): void {
-  window.dispatchEvent(new MessageEvent("message", { source: frame, data: { channel: PANEL_HOST_CHANNEL, ...message } }));
-}
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-
-/** The deployment's current SDK release, as Node and its manifest name it. */
-const release: PanelSdkRelease = {
-  base: "/apps-sdk/current",
-  manifest: {
-    version: "1.1.0", product: "workbench", executionContext: 1, hostTransport: 1, messageBridge: 2,
-    entries: { vue: "vue.js", "@ontomato/sdk/panel": "panel.js" }, stylesheet: "styles/sdk.css", components: "components.json",
-    check: "node/panel-check.mjs",
-    packageComponents: "node/package-components.mjs", libraries: { vue: "3.5.0" }, docs: "docs/index.md",
-  },
-};
 
 describe("the panel host", () => {
   it("opens one instance per application use, each from its own relation and record", async () => {
@@ -245,6 +189,20 @@ describe("the panel host", () => {
     expect(q.address.value).toBe("/applications/app-a/use-q");
     expect(a.state.value).toEqual({});
     expect(b.state.value).toEqual({});
+    scope.stop();
+  });
+
+  it("starts a panel without a script module in the platform document", async () => {
+    const withoutModule = record("panel-plain", "Plain panel", definePanel({ state: {}, members: {} }));
+    withoutModule.content = { html: '<div id="app"><p>Plain panel content</p></div>' };
+    const panels = new Map([[withoutModule.id, withoutModule]]);
+    const port = platform({ panels, uses: [useRelation("use-plain", "plain", withoutModule.id, "/a/plain")] });
+    const scope = effectScope();
+    const view = scope.run(() => usePanelInstance(port.port("use-plain"), { labels, label: () => "Plain panel", address: () => "/a/plain", initial: () => ({}) }))!;
+    await view.ready;
+    await vi.waitFor(() => expect(view.direct.value).not.toBeNull());
+    expect(view.error.value).toBe("");
+    expect(view.displayLoad.value.status).not.toBe("error");
     scope.stop();
   });
 
@@ -485,77 +443,6 @@ describe("the panel host", () => {
       selectedTask: { className: SCHEDULED_TASK, primaryKey: "task-2" },
     });
     scope.stop();
-  });
-
-  it("runs the trial's own panel content in a document of its own making", () => {
-    // The example written with code as it is registered: its texts, and the record is what carries the manifest. P has no
-    // code; the platform draws it and writes no document for it.
-    const trial = join(HERE, "..", "..", "..", "apps-sdk", "examples", "panels", "schedules-trial");
-    for (const directory of ["q"]) {
-      const html = readFileSync(join(trial, directory, "panel.html"), "utf8");
-      const module = readFileSync(join(trial, directory, "panel.mjs"), "utf8");
-      const document = panelFrameDocument(
-        { ...record(`panel-${directory}`, `Trial ${directory}`, panelP), content: { html, module } },
-        release,
-        { kind: "panel-host-message", panel: definition(record(`panel-${directory}`, `Trial ${directory}`, panelP)), pageKey: `trial-${directory}`, use: null, url: "/applications/app-panels-trial-a/tasks", label: "Scheduled tasks", state: {} },
-        labels.failures,
-      );
-      // The panel's HTML is a fragment the host's document holds: no document of its own, and nothing left for the host
-      // to substitute — a `{{head}}` would be drawn literally, since the host inserts this as content.
-      expect(document).not.toContain("{{");
-      expect(html).not.toMatch(/<!doctype|<html|<head|<body/i);
-      expect(html).toContain("<style>");
-      // The module imports only names the frame's import map serves: a relative path would resolve against the platform's
-      // own document, not beside a file, because the panel's module is text inside this document.
-      const imported = [...module.matchAll(/(?:from|import)\s*["']([^"']+)["']/g)].map((found) => found[1]!);
-      expect(imported.length).toBeGreaterThan(0);
-      for (const specifier of imported) expect(specifier.startsWith("@ontomato/sdk") || ["vue", "element-plus"].includes(specifier)).toBe(true);
-      // And the module is in the document, escaped: it is content, not a template of the host's.
-      expect(document).toContain("mountPanel");
-    }
-  });
-
-  it("reports what the frame could not load or run, instead of drawing nothing", () => {
-    const panel = record("panel-p", "Scheduled tasks", panelP);
-    const document = panelFrameDocument(panel, release, {
-      kind: "panel-host-message",
-      panel: definition(panel),
-      pageKey: "schedules",
-      use: null,
-      url: "/a/schedules",
-      label: "Scheduled tasks",
-      state: {},
-    }, labels.failures);
-    // A listener runs before the module, and it reports a module that cannot be fetched and a rejection nothing handled.
-    expect(document.indexOf("unhandledrejection")).toBeGreaterThan(-1);
-    expect(document.indexOf("unhandledrejection")).toBeLessThan(document.indexOf("mountPanel"));
-    expect(document).toContain("panel_file_unavailable");
-    expect(document).toContain("panel_script_threw");
-    expect(document).toContain("panel_script_rejected");
-    // In the reader's language: the words are the platform's, and the frame puts the file it could not load in its place.
-    expect(document).toContain(JSON.stringify(labels.failures));
-    expect(document).toContain('words.fileUnavailable.replace("{file}"');
-  });
-
-  it("runs the panel's own text with the modules and stylesheet the current release names", () => {
-    const panel = record("panel-p", "Scheduled tasks", panelP);
-    const document = panelFrameDocument(panel, release, {
-      kind: "panel-host-message",
-      panel: definition(panel),
-      pageKey: "schedules",
-      use: null,
-      url: "/a/schedules",
-      label: "Scheduled tasks",
-      state: {},
-    }, labels.failures);
-    // Exactly the release's own modules, under its base: no table of modules or version path of the host's own.
-    expect(JSON.parse(/<script type="importmap">\n(.*)\n<\/script>/.exec(document)![1]!)).toEqual({
-      imports: { vue: "/apps-sdk/current/vue.js", "@ontomato/sdk/panel": "/apps-sdk/current/panel.js" },
-    });
-    expect(document).toContain('<link rel="stylesheet" href="/apps-sdk/current/styles/sdk.css">');
-    expect(document).toContain("data-panel-host-message");
-    // The panel's module is content, never a template of the host's own document.
-    expect(document).toContain('import {mountPanel} from "@ontomato/sdk/panel";');
   });
 
   it("hands an operation's call to its instance, and each call its own answer", async () => {

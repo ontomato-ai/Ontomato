@@ -19,7 +19,7 @@ export type PageComposerExpand = (request: PageComposerRequest) => void | Promis
 /**
  * Where the composer on screen (a page's foot composer, or the one beside the conversation) registers its entry while it
  * is shown. The latest registration serves; the returned function withdraws it, and the one before serves again. A host
- * without panel frames provides nothing, and its composers register nowhere.
+ * without a page composer provides nothing, and its composers register nowhere.
  */
 export type ServePageComposer = (expand: PageComposerExpand) => () => void;
 

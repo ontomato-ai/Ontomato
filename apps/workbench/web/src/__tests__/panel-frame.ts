@@ -3,7 +3,7 @@ import { beforeAll, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createApp, defineComponent, h, ref, resolveComponent, type App, type Ref } from "vue";
+import { createApp, h, ref, type App, type Ref } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { definePanel, panelObjectRefSchema, type PanelManifest, type PanelOperationCall } from "@ontomato/contracts/panel-manifest";
 import type { PanelHumanOperationPreparation } from "@ontomato/contracts/panel-agent";
@@ -16,7 +16,6 @@ import {
   panelUsePath,
   productPanelReadRequestSchema,
   productPanelReadResponseSchema,
-  type PanelHostMessage,
   type PanelPersonalStateReadRequest,
   type PanelPersonalStateWriteRequest,
 } from "@ontomato/contracts/panel-host";
@@ -84,10 +83,9 @@ beforeAll(async () => {
   await warmPanelComponents(...CORE_PANEL_COMPONENTS);
 });
 /*
- * A panel's frame inside the platform, for tests that run both ends for real: the platform's own app host and message
- * bridge, as the shell installs them, and on the frame's side the SDK's own modules. Only the browser is stood in for —
- * the frame sees the platform's window the way a sandboxed frame without `allow-same-origin` does — and the network is a
- * recorded `fetch` that answers what a test tells it to.
+ * Shared panel test fixtures: the platform's host side, recorded network answers, panel records and direct-run
+ * helpers. Only the browser and network are stood in for; panels themselves run through the same direct host path as
+ * production.
  */
 
 export const READER = "reader-token";
@@ -185,38 +183,7 @@ export const projections: Record<string, ProductProjection> = Object.fromEntries
 const selectedTask = { selectedTask: { type: { kind: "object" as const, objectType: TRIGGER }, deepLink: true } };
 const slot = (projectionId: string, input: string) => ({ target: { projectionId }, inputs: { [input]: { state: "selectedTask" } } });
 
-/**
- * The scheduled tasks panel as it was written with code: HTML that places its four projections for the SDK in a frame.
- * The trial's own P is a direct panel now, drawn without a frame; these tests run the frame path that every panel with
- * a module still takes, so they keep the frame's markup here.
- */
-export const framedTasksPanelHtml = `<style>
-  [v-cloak] { display: none; }
-  .panel { display: grid; gap: 12px; grid-template-columns: 260px 1fr; padding: 12px; }
-  .side, .main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-</style>
-<div id="app" class="panel" v-cloak>
-  <aside class="side">
-    <sdk-card shadow="never">
-      <template #header>Scheduled tasks</template>
-      <projection slot="tasks"></projection>
-    </sdk-card>
-  </aside>
-  <section class="main">
-    <sdk-card shadow="never">
-      <template #header>Selected task</template>
-      <projection slot="summary"></projection>
-    </sdk-card>
-    <sdk-card shadow="never">
-      <template #header>Task</template>
-      <projection slot="form"></projection>
-      <projection slot="run"></projection>
-    </sdk-card>
-  </section>
-</div>
-`;
-
-/** The framed scheduled tasks panel's declaration: the list, the summary, the form and the run button. */
+/** The scheduled tasks panel's declaration: the list, the summary, the form and the run button. */
 export const manifestP = definePanel({
   state: selectedTask,
   members: {
@@ -593,71 +560,6 @@ async function resolveEntryFrom(answer: (request: Sent) => Response | Promise<Re
 export const nothingAt = (request: Sent) =>
   Response.json({ error: { message: `Nothing at ${request.method} ${request.path}` } }, { status: 404 });
 
-/** The frame as the panel host draws it: sandboxed with scripts only, in the platform's document. */
-export function panelFrame() {
-  const element = document.createElement("iframe");
-  element.setAttribute("sandbox", "allow-scripts");
-  document.body.append(element);
-  return element.contentWindow!;
-}
-
-const ownParent = Object.getOwnPropertyDescriptor(window, "parent");
-
-/**
- * Runs what follows as code inside `frame`: its `window.parent` is the platform's window as a sandboxed frame without
- * `allow-same-origin` sees it. It can post a message there and read nothing else; the post arrives a task later on the
- * platform's window, with the frame as its source and `null` as its origin, as a browser delivers it.
- */
-export function inside(frame: Window) {
-  const parent = new Proxy(
-    {},
-    {
-      get(_target, property) {
-        if (property !== "postMessage")
-          throw new DOMException('Blocked a frame with origin "null" from accessing a cross-origin frame.', "SecurityError");
-        return (data: unknown, _origin: string, transfer: MessagePort[] = []) => {
-          const cloned = structuredClone(data);
-          setTimeout(() =>
-            window.dispatchEvent(new MessageEvent("message", { data: cloned, origin: "null", source: frame, ports: transfer })),
-          );
-        };
-      },
-    },
-  );
-  // The fixture runs the frame SDK in this window; deliver the host's messages to it as a browser would.
-  frame.postMessage = (data: unknown) => {
-    const cloned = structuredClone(data);
-    setTimeout(() => window.dispatchEvent(new MessageEvent("message", { data: cloned, source: parent as Window })));
-  };
-  Object.defineProperty(window, "parent", { value: parent, configurable: true });
-}
-
-/** Writes the frame's document as the panel host does for a registered use: the panel's renderable definition and the run's facts. */
-export function writePanelDocument(source: ReturnType<typeof registered>, url: string, state: PanelHostMessage["state"]) {
-  const { applicationId, use, panel: { content, manifest, name } } = source;
-  writeFrameDocument({
-    kind: "panel-host-message", panel: { content, manifest }, pageKey: use.pageKey, use: { applicationId, useId: use.id }, url, label: name, state,
-  });
-}
-
-/** Writes the frame's document from the run's facts the platform's panel host wrote for it. */
-export function writeFrameDocument(message: PanelHostMessage) {
-  // Happy DOM drops the # prefix when it serializes a slot attribute back to Vue's runtime template.
-  document.body.insertAdjacentHTML("beforeend", message.panel.content.html.replace(/(<template\s+)#(?=[\w-])/g, "$1v-slot:"));
-  const facts = document.createElement("script");
-  facts.type = "application/json";
-  facts.setAttribute("data-panel-host-message", "");
-  facts.textContent = JSON.stringify(message);
-  document.body.append(facts);
-}
-
-/** The run's facts in a frame document the platform's panel host wrote (`panelFrameDocument`). */
-export function hostMessageOf(frameDocument: string): PanelHostMessage {
-  const facts = /<script type="application\/json" data-panel-host-message>\n([\s\S]*?)\n<\/script>/.exec(frameDocument);
-  if (!facts) throw new Error("The frame document carries no host message");
-  return JSON.parse(facts[1]!) as PanelHostMessage;
-}
-
 /**
  * Mounts a page of the platform as the shell does — its router, its language and Element Plus — into the platform's
  * document, and gives back the element it is drawn in and the app.
@@ -693,52 +595,9 @@ export function mountPlatformPage(
   return { app, element };
 }
 
-/** The frame the platform's panel host drew, once it has its document. */
-export async function panelHostFrame() {
-  return vi.waitFor(
-    () => {
-      const found = document.querySelector<HTMLIFrameElement>("iframe.panel-host-frame");
-      if (!found?.getAttribute("srcdoc")) throw new Error("The panel host has drawn no frame yet");
-      return found;
-    }
-  );
-}
-
-/** A panel component that places the given slots' projections, as a panel's HTML does with `<projection slot>`. */
-export function panelOf(...slots: string[]) {
-  return defineComponent({
-    render: () => h("div", slots.map((name) => h(resolveComponent("Projection"), { slot: name }))),
-  });
-}
-
-/** A panel component that nests child projections inside parent projections' named Vue slots. */
-export function panelWithSlots(
-  slots: readonly string[],
-  nested: Readonly<Record<string, Readonly<Record<string, string>>>>,
-) {
-  return defineComponent({
-    render() {
-      const Projection = resolveComponent("Projection");
-      return h(
-        "div",
-        slots.map((name) => {
-          const children = nested[name];
-          if (!children) return h(Projection, { slot: name });
-          const slotFns = Object.fromEntries(
-            Object.entries(children).map(([slotName, child]) => [slotName, () => h(Projection, { slot: child })]),
-          );
-          return h(Projection, { slot: name }, slotFns);
-        }),
-      );
-    },
-  });
-}
-
-/** Puts the platform's window back as it was, after the frame's page went away. */
+/** Cleans up a mounted platform page and its listeners after a test. */
 export function leaveFrame() {
-  // The frame's context and bridge close their ports when its page goes away.
   window.dispatchEvent(new Event("pagehide"));
-  if (ownParent) Object.defineProperty(window, "parent", ownParent);
   vi.restoreAllMocks();
   document.body.innerHTML = "";
 }

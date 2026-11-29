@@ -1,16 +1,13 @@
 import type {App} from 'vue';
-import {APP_BRIDGE_CHANNEL,appBridgeRequestSchema,appBridgeHttpSchema,appBridgePathSchema,appBridgeAuthStatusSchema,appBridgeInvalidationSchema,appBridgeCancelSchema,appBridgeLiveReadCompleteSchema,type AppBridgeLiveReadComplete,appBridgePageContextSchema,appBridgeExpandPageComposerSchema,type AppBridgeExpandPageComposer,appBridgeConfirmPanelOperationSchema,type AppBridgeConfirmPanelOperation,type AppBridgeConfirmPanelOperationResult} from '@ontomato/contracts/app-bridge';
+import {APP_BRIDGE_CHANNEL,appBridgeRequestSchema,appBridgeHttpSchema,appBridgePathSchema,appBridgeAuthStatusSchema,appBridgeInvalidationSchema,appBridgeCancelSchema,appBridgeLiveReadCompleteSchema,type AppBridgeLiveReadComplete,appBridgePageContextSchema} from '@ontomato/contracts/app-bridge';
 import type {AppHost} from '@ontomato/contracts/app-host';
 
 /** Bind one transferred port to the exact registered frame; messages never select an application identity. */
 /**
  * `open` says whether a frame may ask for anything now: a frame kept for a page the reader left may still cancel
  * a request it started, and gets the answer of a call it made before, but asks for nothing new.
- * `expandComposer` answers a frame's request to expand the page's composer; it checks the request against what the
- * frame's own declaration allows. `confirmOperation` asks the person, in the platform's own dialog, whether an operation
- * the frame's declaration holds may go ahead; the call is answered with that decision.
  */
-export function installAppBridge(app:App,host:AppHost,applicationFor:(source:object)=>string|undefined,open:(source:object)=>boolean,expandComposer:(source:object,request:AppBridgeExpandPageComposer)=>void,confirmOperation:(source:object,request:AppBridgeConfirmPanelOperation)=>Promise<AppBridgeConfirmPanelOperationResult>){
+export function installAppBridge(app:App,host:AppHost,applicationFor:(source:object)=>string|undefined,open:(source:object)=>boolean){
   const connections=new Map<object,{dispose:()=>void;pause:()=>void;resume:()=>void}>();
   function connect(event:MessageEvent){
     if(event.data?.channel!==APP_BRIDGE_CHANNEL||event.data?.operation!=='connect'||!event.source||event.ports.length!==1)return;
@@ -64,8 +61,6 @@ export function installAppBridge(app:App,host:AppHost,applicationFor:(source:obj
         else if(operation==='pageContext')host.setPageContext(source,appBridgePageContextSchema.parse(payload));
         else if(operation==='authFailure')host.onAuthFailure(appBridgeAuthStatusSchema.parse(payload));
         else if(operation==='invalidate')host.invalidateProductData!(source,appBridgeInvalidationSchema.parse(payload));
-        else if(operation==='expand-page-composer')expandComposer(source,appBridgeExpandPageComposerSchema.parse(payload));
-        else if(operation==='confirm-panel-operation')result=await confirmOperation(source,appBridgeConfirmPanelOperationSchema.parse(payload));
         else throw new Error('Unsupported application bridge operation');
         current();port.postMessage({channel:APP_BRIDGE_CHANNEL,id,result});
       }catch(reason){port.postMessage({channel:APP_BRIDGE_CHANNEL,id,error:reason instanceof Error?reason.message:'Platform bridge failed'});}

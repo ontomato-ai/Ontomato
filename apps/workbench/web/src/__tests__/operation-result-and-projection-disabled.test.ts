@@ -10,7 +10,6 @@ import type { DirectProjection } from "@ontomato/contracts/product-panels";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import OperationResult from "../../../../../packages/apps-sdk/src/base/OperationResult.vue";
 import DirectProjectionComponent, { directMountKey } from "../../../../../packages/apps-sdk/src/panel/direct-projection";
-import FrameProjection from "../../../../../packages/apps-sdk/src/panel/Projection.vue";
 import { mountDirectPanel } from "../../../../../packages/apps-sdk/src/panel/direct-mount";
 import { panelContextKey } from "../../../../../packages/apps-sdk/src/panel/context";
 import { createPanelInstance } from "../../../../../packages/apps-sdk/src/panel/instance";
@@ -310,93 +309,5 @@ describe("<Projection :values> and OperationButton draft read behavior", () => {
     }
   });
 
-  it("passes :values through in frame mode Projection.vue without leaking undeclared attributes", async () => {
-    const disabled = ref(true);
-    const frameManifest = definePanel({
-      state: {},
-      members: {
-        trial: {
-          target: { projectionId: trialProjection.id },
-        },
-      },
-    });
-    const instance = createPanelInstance(frameManifest, {
-      text: (key) => key,
-      pageKey: "frame-test",
-      url: () => "/frame-test",
-      label: () => "Frame",
-      operations: {
-        ...noOperations.operations,
-        read: async () => ({ kind: "markdown", markdown: "Frame preview" }),
-      },
-      confirmOperation: async () => ({ decision: "cancel" }),
-      readProjection: async () => ({
-        ...trialProjection,
-        operations: {
-          test: { operation: { kind: "PlatformOperation", id: TEST_METRIC_VIEW } },
-        },
-      }) as never,
-    });
-    const readPanelData = vi.fn(async (): Promise<ProductPanelReadResponse> => ({
-      status: "ready",
-      value: {
-        test: { ...testDescriptor, target: { source: "none" } },
-      } as never,
-    }));
 
-    const host = document.createElement("div");
-    document.body.append(host);
-    const app = createApp(defineComponent({
-      setup() {
-        provide(panelContextKey, {
-          panel: { content: { html: "", module: "" }, manifest: frameManifest },
-          manifest: frameManifest,
-          instance,
-          projection: (id: string) => instance.projection(id),
-          invoke: (handlerRef: string, call) => instance.runHandler(handlerRef, call),
-          resources: async () => {},
-          readPanelData,
-          projectionsChanged: () => () => {},
-          t: (key: string) => key,
-          navigate: async () => {},
-          navigateBack: async () => {},
-          notify: () => {},
-          holdUnsaved: () => () => {},
-          expandPageComposer: async () => {},
-          currentEntry: computed(() => null),
-          entryMenu: computed(() => null),
-          currentUser: computed(() => null),
-          hasLocalDraft: () => false,
-        });
-        return () => h(FrameProjection, {
-          slot: "trial",
-          values: { disabled: disabled.value },
-          class: "frame-box",
-          disabled: false,
-          "data-ignored": "no",
-        });
-      },
-    }));
-    app.use(ElementPlus);
-    app.use(makeI18n());
-    app.mount(host);
-    try {
-      await vi.waitFor(() => {
-        const btn = host.querySelector<HTMLButtonElement>("[data-member='trial'] button");
-        expect(btn).not.toBeNull();
-        expect(btn!.disabled).toBe(true);
-      });
-      const wrapper = host.querySelector<HTMLElement>("[data-member='trial']");
-      expect(wrapper?.classList.contains("frame-box")).toBe(true);
-      expect(wrapper?.querySelector(".sdk-operation-button")?.getAttribute("data-ignored")).toBeNull();
-
-      disabled.value = false;
-      await vi.waitFor(() => {
-        const btn = host.querySelector<HTMLButtonElement>("[data-member='trial'] button");
-        expect(btn?.disabled).toBe(false);
-      });
-    } finally {
-      app.unmount();
-    }
-  });
 });

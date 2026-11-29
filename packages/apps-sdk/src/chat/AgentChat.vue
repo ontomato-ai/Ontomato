@@ -20,7 +20,7 @@ import {
   type ShellLabels,
 } from "@ontomato/agent-shell-ui";
 import type { AgentHostSession } from "@ontomato/contracts/agent-host";
-import { appBridgeConfirmPanelOperationResultSchema } from "@ontomato/contracts/app-bridge";
+import { panelOperationConfirmationResultSchema } from "@ontomato/contracts/panel-agent";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { CLOSED_TARGET, carriedTargetIn, fileContextLine, pageContextLine, samePageAddress } from "@ontomato/contracts/page-context";
@@ -451,7 +451,7 @@ async function send(text: string) {
 
 function successfulInvocation(value: unknown) {
   if (!value || typeof value !== "object" || !("decision" in value)) return null;
-  const result = appBridgeConfirmPanelOperationResultSchema.safeParse({
+  const result = panelOperationConfirmationResultSchema.safeParse({
     decision: value.decision,
     ...("response" in value ? { response: value.response } : {}),
   });

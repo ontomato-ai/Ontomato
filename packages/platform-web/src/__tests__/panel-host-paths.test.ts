@@ -220,10 +220,6 @@ describe("panel data read batching", () => {
 });
 
 describe("the panel host's addresses", () => {
-  it("asks Node for the SDK's current version under /api, with no data-query prefix", () => {
-    expect(panelHostPaths.appsSdkCurrent).toBe("/api/apps-sdk/current");
-  });
-
   it("asks Java for an application's use relations under /api/data-query", () => {
     expect(panelHostPaths.applicationPanelUses("app-a")).toBe("/api/data-query/platform/applications/app-a/panel-uses");
   });
@@ -242,18 +238,14 @@ describe("the panel host's addresses", () => {
     // The record's contents are the stand-in's business, not this test's: what it asserts is the address each read went
     // to. A read that refuses is as good an observation as one that answers.
     await port.panel("panel-a").catch(() => {});
-    // The deployment's one current release: Node names it and where it is, and its manifest is read from there.
-    expect(await port.release()).toEqual({ base: "/apps-sdk/current", manifest });
     await port.snapshot("panel-a");
     const observer = panelAuthorDefinitions().observe([target], () => {}, error => { throw error; });
     try {
       await candidatePanelHost({ id: "7c9e6679-7425-40de-944b-e07fc1f90ae7", ref: "working", pageKey: "tasks" }).source().catch(() => {});
-      await vi.waitFor(() => expect(requested.length).toBe(7));
+      await vi.waitFor(() => expect(requested.length).toBe(5));
       expect(requested.map((one) => `${one.method} ${one.url}`)).toEqual([
         "GET /api/product-panels/application-entry?path=%2Fapplications%2Fapp-a%2Ftasks",
         "GET /api/product-panels/panel-a?includeProjections=1&view=1",
-        "GET /api/apps-sdk/current",
-        "GET /apps-sdk/current/sdk.json",
         "GET /api/product-panels/panel-a/snapshot",
         "POST /api/product-panels/definition-stream",
         "GET /api/workspaces/7c9e6679-7425-40de-944b-e07fc1f90ae7/panel-candidate?ref=working",
@@ -262,7 +254,7 @@ describe("the panel host's addresses", () => {
       observer.close();
     }
     expect(subscriptionSignal?.aborted).toBe(true);
-    expect(requested).toHaveLength(7);
+    expect(requested).toHaveLength(5);
   });
 });
 

@@ -4,7 +4,7 @@ import { entryRecoveryPlugin } from "@ontomato/platform-web/entry-recovery";
 import { workbenchBrowserPlugins } from "../../../packages/apps-sdk/workbench-web-plugins.mjs";
 
 // A panel written with code runs in this document on the SDK's own sources, which name this product's edition and the
-// components and appearance its panels draw with; build:sdk binds the same for the SDK served to panel frames.
+// components and appearance its panels draw with; build:sdk binds the same for the SDK release.
 const editionSource = fileURLToPath(new URL("./src/sdk-edition.ts", import.meta.url));
 
 // Web output goes to dist/web at the repository root: the Node production server serves static pages from the product root's dist/web.

@@ -3,13 +3,12 @@ import { expect, it, vi } from "vitest";
 import { agentSessionTaskProcessItemSchema, encodeAgentSessionRunPosition, type AgentSessionTaskProcessSnapshot } from "@ontomato/contracts/agent-session-read-values";
 import type { AgentHostRunSnapshot } from "@ontomato/contracts/agent-host";
 import { PANEL_LIVE_READS_PATH, productPanelLiveReadsRequestSchema, type ProductPanelLiveReadFrame } from "@ontomato/contracts/panel-host";
-import { definePanel, type DirectPanelManifest } from "@ontomato/contracts/panel-manifest";
+import type { DirectPanelManifest } from "@ontomato/contracts/panel-manifest";
 import { AGENT_SESSION } from "@ontomato/contracts/platform-object-types";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
 import { createAgentSessionReadState } from "../../../../../../../packages/apps-sdk/src/chat/session-read";
 import { createDirectPanelInstance, type PanelObservePort } from "../../../../../../../packages/apps-sdk/src/panel/direct";
-import { frameMemberData } from "../../../../../../../packages/apps-sdk/src/panel/frame-member";
-import { createPanelInstance, type PanelInstanceOptions } from "../../../../../../../packages/apps-sdk/src/panel/instance";
+import type { PanelInstanceOptions } from "../../../../../../../packages/apps-sdk/src/panel/instance";
 import { observeMemberData, panelMemberKey, type PanelMemberContext } from "../../../../../../../packages/apps-sdk/src/panel/member";
 import { observePlatformPanelLiveRead } from "../../../../../../../packages/platform-web/src/panel-live-reads";
 import { noOperations } from "../../panel-frame";
@@ -32,26 +31,17 @@ const manifest: DirectPanelManifest = {
   members: { inline: { target: { projectionId: projection.id }, inputs: { session: { state: "selected" } } } },
 };
 
-async function memberContext(mode: "direct" | "frame", parentSessionId: string, observe: PanelObservePort): Promise<PanelMemberContext> {
+async function memberContext(parentSessionId: string, observe: PanelObservePort): Promise<PanelMemberContext> {
   const selected = { className: AGENT_SESSION, primaryKey: parentSessionId };
   const options = {
     ...noOperations, pageKey: "task-process-parity", url: () => "/task-process-parity", label: () => "Inline task parity",
     initial: { selected }, text: key => key, readProjection: async () => projection,
   } satisfies PanelInstanceOptions;
   const unusedRead = async () => { throw new Error("Card data uses its append observation"); };
-  if (mode === "direct") {
-    const instance = createDirectPanelInstance(manifest, { ...options, read: unusedRead, observe });
-    const placement = await instance.placing("inline");
-    if (placement.kind !== "projection") throw new Error("The real direct task placement did not resolve");
-    return placement.context;
-  }
-  const instance = createPanelInstance(definePanel(manifest), options);
-  const inputs = computed(() => ({ session: selected }));
-  return {
-    key: "inline", projection, inputs,
-    data: frameMemberData(projection, "inline", instance, () => inputs.value, unusedRead, observe),
-    operations: computed(() => ({ status: "loading" })),
-  };
+  const instance = createDirectPanelInstance(manifest, { ...options, read: unusedRead, observe });
+  const placement = await instance.placing("inline");
+  if (placement.kind !== "projection") throw new Error("The real direct task placement did not resolve");
+  return placement.context;
 }
 
 function liveTransport() {
@@ -97,7 +87,7 @@ function cardSnapshot(recorded: AgentHostRunSnapshot, text: string): AgentSessio
   };
 }
 
-it.each(["direct", "frame"] as const)("%s task cards send their own fixed taskId and release only after terminal consumption", async mode => {
+it("direct task cards send their own fixed taskId and release only after terminal consumption", async () => {
   const capture = loadTaskProcessRecording();
   const { taskId, initial, final } = capture;
   const peerTaskId = "ac106c00-0000-4000-8000-000000000002";
@@ -105,7 +95,7 @@ it.each(["direct", "frame"] as const)("%s task cards send their own fixed taskId
   const observe: PanelObservePort = (request, handlers) => observePlatformPanelLiveRead({
     ...request, source: { kind: "registered", applicationId: "task-process-parity", useId: "inline" },
   }, handlers);
-  const context = await memberContext(mode, capture.parentSessionId, observe);
+  const context = await memberContext(capture.parentSessionId, observe);
   const cuts = {
     initial: cardSnapshot(initial, "First card is running"),
     terminal: cardSnapshot(final, "First card's final answer"),
@@ -181,7 +171,7 @@ it.each(["direct", "frame"] as const)("%s task cards send their own fixed taskId
     expect(sdkTaskCard(views.get(peerTaskId)!)?.process).toContainEqual({ kind: "note", text: "Second card continued", final: false });
     expect(views.get(taskId)?.cursor).toEqual(final.cursor);
     expect(ends).not.toHaveBeenCalled();
-    console.info(`[06c ${mode} member] same projection, two separate fixed taskIds; terminal ${final.cursor.seq} consumed and released; peer resumed from ${cuts.peer.S.cursor.seq} and received ${cuts.peer.T.cursor.seq} without a status frame.`);
+    console.info(`[06c direct member] same projection, two separate fixed taskIds; terminal ${final.cursor.seq} consumed and released; peer resumed from ${cuts.peer.S.cursor.seq} and received ${cuts.peer.T.cursor.seq} without a status frame.`);
   } finally {
     app.unmount();
   }

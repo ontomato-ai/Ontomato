@@ -1353,7 +1353,7 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
  * requests, frame operations such as an upload — is not there, and asking for it says so.
  */
 export function directPanelContext(instance: DirectPanelInstance): PanelContext {
-  const frameOnly = (what: string) => () => { throw new Error(`${what} is a panel frame's; a directly rendered panel has none`); };
+  const frameOnly = (what: string) => () => { throw new Error(`${what} is unavailable in a directly rendered panel`); };
   return {
     overlayRoot: instance.overlayRoot,
     windowOverlayRoot: instance.windowOverlayRoot,

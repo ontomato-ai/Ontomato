@@ -23,8 +23,7 @@ import {
   type MetricViewsClient,
 } from "@ontomato/ontology-manager/clients";
 import type { SdkEdition } from "./edition";
-import type {AppBridgeExpandPageComposer} from '@ontomato/contracts/app-bridge';
-import {connectAppBridge,expandHostPageComposer,type PanelBridgeHost} from './bridge';
+import {connectAppBridge} from './bridge';
 
 /** What an app gets from the platform shell it runs in. */
 export interface AppContext {
@@ -70,7 +69,7 @@ export interface AppContext {
 const transports = new WeakMap<AppContext, ManagerRequest>();
 const translators = new WeakMap<AppContext, (key: string) => string>();
 const hosts = new WeakMap<AppContext, AppHost>();
-let bridgedHost:PanelBridgeHost|undefined;
+let bridgedHost:AppHost|undefined;
 
 function parentHost() {
   try {
@@ -83,12 +82,6 @@ function parentHost() {
 
 export async function connectAppHost(): Promise<AppHost> {
   return parentHost() ?? (bridgedHost = await connectAppBridge());
-}
-
-/** The frame bridge a panel runs over, which also confirms and dispatches the panel's writes. */
-export function panelBridgeHost(): PanelBridgeHost {
-  if (!bridgedHost) throw new Error("A panel's operations run over its frame's bridge to the platform host");
-  return bridgedHost;
 }
 
 export function currentAppHost(): AppHost {
@@ -109,13 +102,6 @@ export function contextTranslate(context: AppContext): (key: string) => string {
   const translate = translators.get(context);
   if (!translate) throw new Error("Pass the context createAppContext() returned");
   return translate;
-}
-
-/** Asks the host behind this context to expand the page's composer for a panel slot's declared conversation entry. */
-export function contextExpandPageComposer(context: AppContext): (request: AppBridgeExpandPageComposer) => Promise<void> {
-  const host = hosts.get(context);
-  if (!host) throw new Error("Pass the context createAppContext() returned");
-  return (request) => expandHostPageComposer(host, request);
 }
 
 const isText = (value: unknown) => typeof value === "string" && value.trim() !== "";
@@ -143,7 +129,7 @@ interface ContextAppearance {
   loadLocale?(locale: string): Promise<AppLocale> | undefined;
 }
 
-/** One context implementation for the hosted application and the panel frame. */
+/** One context implementation for a hosted application. */
 export function createContext(host: AppHost, appearance: ContextAppearance): AppContext {
   const snapshot = host.snapshot();
   const { brand, defaultLocale, messages, loadLocale } = appearance;

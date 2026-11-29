@@ -6,7 +6,7 @@ import { panelAddressState } from "@ontomato/contracts/panel-host";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { definePanel, type PanelDeepLinkStateValue } from "@ontomato/contracts/panel-manifest";
 import type { ApplicationPanelUse, ProductPanel } from "@ontomato/contracts/product-panels";
-import type { CodedPanelTarget, DirectPanelRun, PanelHostPort, PanelSdkRelease } from "@ontomato/platform-shell";
+import type { CodedPanelTarget, DirectPanelRun, PanelHostPort } from "@ontomato/platform-shell";
 import { installWorkbenchI18n, workbenchI18n } from "@ontomato/workbench-ui/i18n";
 import publicEn from "@ontomato/workbench-ui/locales/en";
 import elementEn from "element-plus/es/locale/lang/en";
@@ -57,32 +57,12 @@ const use: ApplicationPanelUse = {
 
 const pushedAddresses: string[] = [];
 
-const release: PanelSdkRelease = {
-  base: "/apps-sdk/current",
-  manifest: {
-    version: "1.1.0",
-    product: "workbench",
-    executionContext: 1,
-    hostTransport: 1,
-    messageBridge: 2,
-    entries: { vue: "vue.js", "@ontomato/sdk/panel": "panel.js" },
-    stylesheet: "styles/sdk.css",
-    components: "components.json",
-    check: "node/panel-check.mjs",
-    packageComponents: "node/package-components.mjs",
-    libraries: { vue: "3.5.0" },
-    docs: "docs/index.md",
-  },
-};
-
 function createPort(): PanelHostPort {
   return {
     source: async () => ({ kind: "registered", applicationId: "app-a", use, panel: panelRecord }),
     pageKey: use.pageKey,
     use: { applicationId: "app-a", useId: use.id },
     panel: async () => panelRecord,
-    release: async () => release,
-    frame: () => ({ dispose() {}, open() {} }),
     snapshot: async (id: string) => ({ panel: { id, revision: panelRecord.revision }, projections: [] }),
     mode: { kind: "view" },
     coded: async (_source, run: DirectPanelRun, target: CodedPanelTarget) => {

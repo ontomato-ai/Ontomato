@@ -376,6 +376,13 @@ export const panelHumanOperationDispatchResponseSchema = z.discriminatedUnion("k
 ]);
 export type PanelHumanOperationDispatchResponse = z.infer<typeof panelHumanOperationDispatchResponseSchema>;
 
+/** A person's decision about a prepared write, with the dispatch receipt when it proceeds. */
+export const panelOperationConfirmationResultSchema = z.discriminatedUnion("decision", [
+  z.object({ decision: z.literal("cancel") }).strict(),
+  z.object({ decision: z.literal("confirm"), response: panelHumanOperationDispatchResponseSchema }).strict(),
+]);
+export type PanelOperationConfirmationResult = z.infer<typeof panelOperationConfirmationResultSchema>;
+
 export type SinglePanelOperationOutcome = z.infer<typeof singleOutcomeSchema>;
 export type BatchItemOperationOutcome = z.infer<typeof batchItemOutcomeSchema>;
 
