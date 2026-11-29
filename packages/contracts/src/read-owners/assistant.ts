@@ -1,7 +1,10 @@
+import { agentSessionHistoryShape, agentSessionReplyItemShape, agentSessionTaskProcessItemShape } from "../agent-session-read-values";
+import { agentSessionTaskSnapshotShape } from "../agent-session-task-snapshot";
 import { agentObjectAccessSchema } from "../object-policy-access";
 import { sdkGenericPanelReadResultShapes as sdkResults } from "../panel-operations";
 import {
-  AGENT_DEFINITION, AGENT_SESSION, DELETE_AGENT, DELETE_AGENT_SESSION, RENAME_AGENT_SESSION,
+  AGENT_DEFINITION, AGENT_SESSION, ANSWER_AGENT_SESSION, CANCEL_AGENT_SESSION, CREATE_AGENT_SESSION, DELETE_AGENT, DELETE_AGENT_SESSION,
+  RENAME_AGENT_SESSION, SEND_AGENT_SESSION,
 } from "../platform-object-identifiers";
 import {
   catalogueRecord, countRead, definitionFormParams, describeType, type OwnerObjectDeclaration,
@@ -60,7 +63,7 @@ export const agentDefinitionTypes: Readonly<Record<string, OwnerObjectDeclaratio
       form: { source: "object", parameterMode: "fixed", params: definitionFormParams, result: sdkResults.panelFormDescription },
       createForm: { source: "type", parameterMode: "fixed", params: definitionFormParams, result: sdkResults.panelFormDescription },
     },
-    operations: [`${AGENT_DEFINITION}.save`, DELETE_AGENT, "agents.grant", "agents.revoke", "agents.share"],
+    operations: [`${AGENT_DEFINITION}.save`, DELETE_AGENT, CREATE_AGENT_SESSION, "agents.grant", "agents.revoke", "agents.share"],
   },
 };
 
@@ -79,6 +82,22 @@ export const agentSessionTypes: Readonly<Record<string, OwnerObjectDeclaration>>
         rowType: AGENT_SESSION,
         outputs: agentSessionOutputs,
       },
+      taskSnapshot: {
+        source: "object",
+        parameterMode: "fixed",
+        params: {},
+        delivery: "value",
+        result: agentSessionTaskSnapshotShape,
+      },
+      taskProcess: {
+        source: "object",
+        parameterMode: "fixed",
+        params: { taskId: "taskId" },
+        requiredParams: ["taskId"],
+        delivery: "append",
+        result: agentSessionTaskProcessItemShape,
+        meaning: "The authorized inline process of one delegated task in this parent session, from its child run snapshot and resumable position. Apply the terminal item, then queue release so the bridge can acknowledge it first. A reopened card reads the task again under the current authorization.",
+      },
       list: {
         source: "type",
         parameterMode: "fixed",
@@ -93,7 +112,23 @@ export const agentSessionTypes: Readonly<Record<string, OwnerObjectDeclaration>>
         result: sdkResults.panelRecord,
         outputs: agentSessionOutputs,
       },
+      history: {
+        source: "object",
+        parameterMode: "fixed",
+        params: { before: "cursor" },
+        result: agentSessionHistoryShape,
+        meaning: "One authorized page of public session messages; omit before for the tail page, which also carries the latest run snapshot and reply position.",
+      },
+      reply: {
+        source: "object",
+        parameterMode: "fixed",
+        params: { position: "cursor" },
+        requiredParams: ["position"],
+        delivery: "append",
+        result: agentSessionReplyItemShape,
+        meaning: "Public generation and lifecycle items of the run named by the snapshot position supplied as position, then resumed from each consumer's last position without renumbering.",
+      },
     },
-    operations: [RENAME_AGENT_SESSION, DELETE_AGENT_SESSION],
+    operations: [RENAME_AGENT_SESSION, DELETE_AGENT_SESSION, SEND_AGENT_SESSION, CANCEL_AGENT_SESSION, ANSWER_AGENT_SESSION],
   },
 };

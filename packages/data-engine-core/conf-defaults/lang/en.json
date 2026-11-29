@@ -56,6 +56,10 @@
     "value": "Action requires an OPERATION_WRITE Python Function and does not support queryPackage; use MetricView for read-only queries."
   },
   {
+    "key": "platformSchedules.form.memberUnavailable",
+    "value": "Selected member is no longer available"
+  },
+  {
     "key": "scheduledTasks.mail.completedSubject",
     "value": "Task trigger completed: {title}"
   },

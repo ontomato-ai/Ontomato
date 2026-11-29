@@ -14,6 +14,7 @@ import {
   runtimeUsageCountSchema,
 } from "./agent-runtime-messages";
 import {
+  runtimeCursorSchema,
   runtimeIdSchema,
   runtimeJsonObjectSchema,
   runtimeJsonValueSchema,
@@ -155,15 +156,8 @@ export const runtimeAgentEventSchema = z.discriminatedUnion("type", [
     .strict(),
 ]);
 
-/** seq is run-local and monotonic, not contiguous. Never substitute a session messageSeq. */
-export const runtimeCursorSchema = z
-  .object({
-    runId: runtimeIdSchema,
-    seq: runtimeSequenceSchema,
-    // Changes when volatile replay state is lost, including a runtime restart.
-    streamId: runtimeIdSchema,
-  })
-  .strict();
+export { runtimeCursorSchema } from "./agent-runtime-values";
+
 export const runtimeEventEnvelopeSchema = z
   .object({
     sessionId: runtimeIdSchema,

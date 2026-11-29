@@ -1,17 +1,13 @@
 import { z } from "zod";
-import { APPLICATION, TRIGGER, USER } from "@ontomato/contracts/platform-object-types";
+import { APPLICATION, TRIGGER } from "@ontomato/contracts/platform-object-types";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { panelReadParameterSchemas } from "@ontomato/contracts/panel-projection";
-import { principalDirectoryResponseSchema } from "@ontomato/contracts/principal-directory";
 import {
   platformScheduleFormRequestSchema, platformTaskListSchema, platformTaskRunPageSchema, platformTaskRunSchema,
   platformTaskSchema, platformTriggerTargetsSchema,
   type PlatformTask,
 } from "@ontomato/contracts/platform-schedules";
-import {
-  createTriggerReadPresenter, findTriggerMember, presentTriggerForm, triggerMemberIds, triggerMemberSearchLimit,
-  TRIGGER_MEMBER_SEARCH_MAX,
-} from "@ontomato/platform-schedules/panel-reads";
+import { createTriggerReadPresenter, presentTriggerForm } from "@ontomato/platform-schedules/panel-reads";
 import { resolveLocale, tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../utils/assistant-credentials";
 import { HttpError } from "../../utils/errors";
@@ -43,16 +39,6 @@ function triggerFact(result: JavaPanelReadResult): unknown {
   if (result.status === "forbidden") throw new HttpError(403, result.error);
   if (result.status === "error") throw new HttpError(502, result.error, result.code ?? undefined);
   throw new HttpError(502, "Missing trigger owner facts", "PANEL_READ_OWNER_RESPONSE_INVALID");
-}
-
-function memberSearch(keyword: string | undefined, limit: number): PreparedOwnerReadFacts["facts"][number] {
-  return { call: { type: USER, name: "principalDirectory", parameters: {
-    kind: "member", limit, ...(keyword !== undefined && { keyword }),
-  } } };
-}
-
-function memberChoices(result: JavaPanelReadResult) {
-  return principalDirectoryResponseSchema.parse(triggerFact(result)).options;
 }
 
 function readApplicationFacts(directory: JavaPanelReadResult, result: JavaPanelReadResult) {
@@ -163,29 +149,6 @@ export function prepareRegisteredTriggerRead(
         return record.outputs?.isRunning === true ? withReadDirective(record, { rereadAfterMs: SCHEDULE_RUN_REREAD_MS }) : record;
       });
     }
-    case "memberOptions": {
-      const keyword = panelReadParameterSchemas.keyword.optional().parse(params.keyword);
-      const page = panelReadParameterSchemas.page.optional().parse(params.page);
-      return {
-        facts: [memberSearch(keyword, triggerMemberSearchLimit(page))],
-        present: (_owner, [result]) => presenter.memberOptions(memberChoices(result), page),
-      };
-    }
-    case "memberResolve": {
-      const ids = triggerMemberIds(panelReadParameterSchemas.optionValues.parse(params.values));
-      const unique = [...new Set(ids)];
-      return {
-        facts: unique.map(id => memberSearch(id, TRIGGER_MEMBER_SEARCH_MAX)),
-        present(_owner, results) {
-          const names = new Map<string, string>();
-          unique.forEach((id, index) => {
-            const member = findTriggerMember(id, memberChoices(results[index]));
-            if (member) names.set(id, member.name);
-          });
-          return presenter.memberResolve(ids, names);
-        },
-      };
-    }
   }
 }
 
@@ -196,7 +159,6 @@ function prepareRegisteredTriggerEntry(context: RegisteredDataReadContext) {
 export const triggerDataReadRegistrations: RegisteredDataReadRegistration[] = [
   ...([
     "form", "createForm", "list", "catalogue", "record", "counts", "status", "runRecords", "runRecord",
-    "memberOptions", "memberResolve",
   ] as const).map(method => ownerFactsRegistration(TRIGGER, method, prepareRegisteredTriggerEntry,
     method === "record" ? { messageOnlyCodes: ["TASK_NOT_FOUND"] } : undefined)),
 ];

@@ -32,11 +32,11 @@ import {
 import { assistantService } from "../../services/assistant/service";
 import { createDashboardFromReport, downloadAssistantReport } from "../../services/assistant/report-actions";
 import { reportCoverPathSchema, reportCoverUploadSchema } from "@ontomato/contracts/report-cover";
-import { agentTasksFrameSchema } from "@ontomato/contracts/agent-tasks";
+import { streamAssistantSessionTasks } from "../../services/assistant/session-panel-tasks";
 import { authoringKindSchema, authoringTestRecordSchema } from "@ontomato/contracts/authoring";
 import { executeAuthoring } from "../../services/assistant/authoring";
 import { publicFrame, publicSnapshot } from "../../platform/agent-runtime/projection";
-import { RuntimeClient, readSseFrames, readRuntimeFrames } from "../../infrastructure/agent-runtime/client";
+import { RuntimeClient, readRuntimeFrames } from "../../infrastructure/agent-runtime/client";
 const router: ReturnType<typeof Router> = Router(),
   uuid = z.string().uuid();
 
@@ -142,20 +142,16 @@ router.post("/sessions/:sessionId/tasks/events", wrap(async (req, res) => {
   const sessionId = id(req, "sessionId"), { owner } = context(req);
   await publishBrowserEvents(req, res, async ({ signal, open, send }) => {
     await assistantService.snapshot(sessionId, owner);
-    const upstream = await new RuntimeClient(owner.domainId, undefined, owner.userId)
-      .channelStream(`/v1/channel/sessions/${sessionId}/events`, signal);
-    open();
-    const frameSchema = z.union([z.object({ type: z.literal("ready") }).strict(), agentTasksFrameSchema]);
-    await readSseFrames(upstream, value => frameSchema.parse(value), async frame => {
-      if (frame.type === "ready") return;
-      const current = await assistantService.tasks(sessionId, owner, frame);
-      send({ type: "tasks_snapshot", ...current.snapshot, settled: false });
-    }, signal);
+    await streamAssistantSessionTasks(sessionId, owner, {
+      signal,
+      open,
+      onSnapshot: snapshot => send({ type: "tasks_snapshot", ...snapshot, settled: false }),
+    });
   });
 }));
 router.get("/sessions/:sessionId/tasks/:taskId/process", wrap(async (req, res) => {
-  const { client, process } = await assistantService.taskProcess(id(req, "sessionId"), id(req, "taskId"), context(req).owner);
-  res.json(publicSnapshot(await client.run(process.runtimeSessionId, process.runtimeRunId)));
+  const client = await assistantService.taskProcess(id(req, "sessionId"), id(req, "taskId"), context(req).owner);
+  res.json(publicSnapshot(await client.run()));
 }));
 /** The retrieval task's own run events under the same public projection as the conversation's, on its own cursor. */
 router.post("/sessions/:sessionId/tasks/:taskId/process/events", wrap(async (req, res) => {
@@ -165,8 +161,8 @@ router.post("/sessions/:sessionId/tasks/:taskId/process/events", wrap(async (req
     streamId: uuid.parse(req.query.streamId),
   };
   await publishBrowserEvents(req, res, async ({ signal, open, send }) => {
-    const { client, process } = await assistantService.taskProcess(sessionId, taskId, owner);
-    const upstream = await client.events(process.runtimeSessionId, process.runtimeRunId, after, signal);
+    const client = await assistantService.taskProcess(sessionId, taskId, owner);
+    const upstream = await client.events(after, signal);
     open();
     await readRuntimeFrames(upstream, async raw => {
       const frame = publicFrame(raw);

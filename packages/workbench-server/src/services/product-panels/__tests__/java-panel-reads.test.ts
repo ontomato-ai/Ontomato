@@ -45,3 +45,20 @@ it("keeps otherwise identical reads separate when their USE admissions differ", 
   await readViaJava(viewer, [read, admitted], { token: "token" });
   expect(mocks.post.mock.calls[0][2].reads).toHaveLength(2);
 });
+
+it("reuses equal row-operation sets and keeps different sets separate", async () => {
+  const { readViaJava } = await import("../java-panel-reads");
+  const ready = { status: "ready", payload: [] };
+  const operationRead = (refs: string[]) => ({ ...read, call: { ...read.call, rowOperations: refs } });
+  mocks.post.mockResolvedValueOnce({ text: JSON.stringify({ viewer, results: [ready] }) });
+
+  await expect(readViaJava(viewer, [operationRead(["roles.delete"]), operationRead(["roles.delete"])], { token: "token" })).resolves.toEqual({
+    viewer, results: [ready, ready],
+  });
+  expect(mocks.post.mock.calls[0][2].reads).toHaveLength(1);
+  expect(mocks.post.mock.calls[0][2].reads[0].call.rowOperations).toEqual(["roles.delete"]);
+
+  mocks.post.mockResolvedValueOnce({ text: JSON.stringify({ viewer, results: [ready, ready] }) });
+  await readViaJava(viewer, [operationRead(["roles.delete"]), operationRead(["roles.other"])], { token: "token" });
+  expect(mocks.post.mock.calls[1][2].reads).toHaveLength(2);
+});

@@ -160,7 +160,7 @@ final class WorkbenchPanelReads {
             return planCapturedMetadata(subject, item, placements, handler, livePermission, queryAccess, locale, language, deadline,
                 callerScope, user);
         var result = executor.submit(deadline,
-            () -> readMetadata(subject, item, placements, locale, (WorkbenchPanelRead) handler, scoped))
+            () -> readMetadata(subject, item, placements, locale, (WorkbenchPanelRead) handler, scoped, user))
             .exceptionally(failure -> itemFailure(failure, false));
         return result::join;
     }
@@ -239,13 +239,20 @@ final class WorkbenchPanelReads {
 
     private ItemResult readMetadata(SubjectContext subject, ReadItem item,
             PlacementAdmissions placements, Locale locale,
-            WorkbenchPanelRead handler, boolean scoped) {
+            WorkbenchPanelRead handler, boolean scoped, User user) {
         var admission = admit(subject, item, placements, handler, scoped);
         if (admission.status() != Status.READY || handler == null) return admission;
-        return invokeMetadata(locale, admission, () -> handler.handler().read(subject, item.call().parameters()));
+        return invokeMetadata(locale, admission, () -> invokeOwner(handler.handler(), subject, item.call(), null, user));
     }
 
     private Object invokeOwner(WorkbenchPanelRead.Handler owner, SubjectContext subject, Call call, CallerScope scope, User user) {
+        var rowOperations = call.rowOperations() == null ? List.<String>of() : call.rowOperations();
+        if (!rowOperations.isEmpty()) {
+            if (scope != null && owner instanceof WorkbenchPanelRead.CallerScopedRowOperationsHandler scopedRowOwner)
+                return scopedRowOwner.read(subject, call.parameters(), rowOperations,
+                    executionScope.callerTarget(scope, user, subject.liveDataPermission()));
+            return ((WorkbenchPanelRead.RowOperationsHandler) owner).read(subject, call.parameters(), rowOperations);
+        }
         if (scope != null && owner instanceof WorkbenchPanelRead.CallerScopedHandler scopedOwner)
             return scopedOwner.read(subject, call.parameters(), executionScope.callerTarget(scope, user, subject.liveDataPermission()));
         return owner.read(subject, call.parameters());
@@ -260,8 +267,14 @@ final class WorkbenchPanelReads {
         }
     }
 
-    private static ItemResult answered(Object payload, ItemResult admission) {
-        return new ItemResult(payload == null ? Status.EMPTY : Status.READY, null, null, payload, admission.visibility());
+    private static ItemResult answered(Object result, ItemResult admission) {
+        Object payload = result;
+        Object rowOperations = null;
+        if (result instanceof WorkbenchPanelRead.RowOperationsResult rowResult) {
+            payload = rowResult.payload();
+            rowOperations = rowResult.rowOperations() == null || rowResult.rowOperations().isEmpty() ? null : rowResult.rowOperations();
+        }
+        return new ItemResult(payload == null ? Status.EMPTY : Status.READY, null, null, payload, admission.visibility(), rowOperations);
     }
 
     private ItemResult admit(SubjectContext subject, ReadItem item,
@@ -283,6 +296,10 @@ final class WorkbenchPanelReads {
             if (handler == null) return failed(Status.ERROR, "PANEL_READ_UNKNOWN", "The owner read is not registered");
             if (scoped && rejectsCallerScope(handler))
                 return failed(Status.FORBIDDEN, "PANEL_READ_SCOPE_UNSUPPORTED", "The owner read does not accept the caller scope");
+            if (call.rowOperations() != null && !call.rowOperations().isEmpty()
+                    && !(handler instanceof WorkbenchPanelRead read
+                        && read.handler() instanceof WorkbenchPanelRead.RowOperationsHandler))
+                return failed(Status.ERROR, "PANEL_OPERATION_READ_UNAVAILABLE", "The owner read does not carry row operations");
         }
         return new ItemResult(Status.READY, null, null, null, visibility);
     }

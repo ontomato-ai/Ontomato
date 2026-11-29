@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { applicationMetadataSchema } from "@ontomato/contracts/application-metadata";
-import type { ProductPanelReadSource } from "@ontomato/contracts/panel-host";
+import { panelRowOperationAvailabilitySchema, type ProductPanelReadSource } from "@ontomato/contracts/panel-host";
 import { AGENT_EXECUTION_HEADER } from "@ontomato/contracts/agent-runtime-business-callbacks";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { applicationEntryResolutionSchema, panelApplicationEntryUseSchema, type ApplicationEntryResolutionQuery, type ApplicationPanelUse, type PanelUseRef } from "@ontomato/contracts/product-panels";
@@ -24,6 +24,8 @@ export interface JavaPanelRead {
     type: string;
     name: string;
     parameters: Record<string, RuntimeJsonValue>;
+    /** Sorted unique operation references whose per-row conclusions this owner read returns beside its payload. */
+    rowOperations?: readonly string[];
   };
   timeoutMs?: number;
 }
@@ -69,8 +71,14 @@ const openReplySchema = z.object({
   visibility: visibilitySchema,
 });
 
+const javaPanelRowOperationsSchema = z.record(z.record(z.record(panelRowOperationAvailabilitySchema)));
+export type JavaPanelRowOperations = z.infer<typeof javaPanelRowOperationsSchema>;
+
 export const javaPanelReadResultSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("ready"), payload: z.unknown().optional(), visibility: visibilitySchema.optional() }),
+  z.object({
+    status: z.literal("ready"), payload: z.unknown().optional(), visibility: visibilitySchema.optional(),
+    rowOperations: javaPanelRowOperationsSchema.optional(),
+  }),
   z.object({ status: z.literal("empty") }),
   z.object({ status: z.literal("forbidden"), code: z.string().nullish(), error: z.string() }),
   z.object({ status: z.literal("error"), code: z.string().nullish(), error: z.string() }),

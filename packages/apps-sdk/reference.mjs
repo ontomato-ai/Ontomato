@@ -136,10 +136,15 @@ export function referenceMarkdown({ root, tsconfig, entries }) {
         component(meta.getComponentMeta(file, "default"), file, lines);
       } else if (ts.isFunctionDeclaration(declaration)) {
         // An inferred return type can expand into a wall of text; the declaration as written names its parts instead.
-        const signatures = checker.getTypeOfSymbolAtLocation(symbol, declaration).getCallSignatures()
-          .map((signature) => `function ${name}${checker.signatureToString(signature, undefined, FULL)}`);
-        const written = declaration.getText().slice(0, declaration.body.getStart() - declaration.getStart()).trim();
-        code(lines, signatures.some((text) => text.length > 4 * PRINTED_LIMIT) ? written.replace(/^export\s+/, "") : signatures.join("\n"));
+        const signatures = checker.getTypeOfSymbolAtLocation(symbol, declaration).getCallSignatures().map(signature => {
+          const printed = `function ${name}${checker.signatureToString(signature, undefined, FULL)}`;
+          if (printed.length <= 4 * PRINTED_LIMIT) return printed;
+          const declared = signature.getDeclaration();
+          const text = declared.getText();
+          const written = declared.body ? text.slice(0, declared.body.getStart() - declared.getStart()).trimEnd() : text;
+          return written.replace(/^export\s+/, "");
+        });
+        code(lines, signatures.join("\n"));
       } else if (ts.isTypeAliasDeclaration(declaration)) {
         // Aliases of utility or `typeof` types say more expanded, unless the expansion is a wall of text or self-referential.
         const expanded = checker.typeToString(checker.getDeclaredTypeOfSymbol(symbol), undefined, FULL);
