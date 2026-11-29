@@ -59,7 +59,7 @@ function finiteNumber(value, field) {
   return Number(value);
 }
 
-export async function ontologyQueryCommand(cfg, argv, headers = {}) {
+export async function ontologyQueryCommand(cfg, argv, headers = {}, print = value => console.log(JSON.stringify(value, null, 2))) {
   const [command, ...args] = argv;
   const ontology = (cfg.ontologyUrl || `${cfg.envUrl}/api/data-query`).replace(
     /\/$/,
@@ -108,18 +108,14 @@ export async function ontologyQueryCommand(cfg, argv, headers = {}) {
     headers,
     body,
   );
-  console.log(
-    JSON.stringify(
-      command === "dataset-desc"
-        ? result.description
-        : command === "classes"
-          ? result.classes
-          : command === "relationships"
-            ? result.relationships
-            : result,
-      null,
-      2,
-    ),
+  print(
+    command === "dataset-desc"
+      ? result.description
+      : command === "classes"
+        ? result.classes
+        : command === "relationships"
+          ? result.relationships
+          : result,
   );
 }
 

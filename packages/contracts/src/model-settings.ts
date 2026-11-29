@@ -206,6 +206,11 @@ export const modelSettingsSchema = z.object({
   connections: z.record(modelConnectionNameSchema, modelConnectionSchema),
   models: z.record(modelNameSchema, modelEntrySchema),
   descriptions: z.record(modelNameSchema, modelDescriptionSchema).optional(),
+  providers: z.record(modelProviderSchema, z.object({
+    supportsEmbeddings: z.boolean(),
+    requiresApiBase: z.boolean(),
+  }).strict()),
+  defaultContextWindow: z.number().int().positive(),
   ...defaults,
 }).strict();
 export type ModelSettingsData = z.output<typeof modelSettingsSchema>;

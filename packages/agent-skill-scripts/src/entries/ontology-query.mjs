@@ -131,6 +131,16 @@ async function runMetricCommand(args) {
     receiptId: dataset.execution.receiptId }));
 }
 
+function printSchema(schema) {
+  const omitEmpty = (key, value) => {
+    if (key === "classes" || key === "relationships") return value;
+    if (value === null || value === "" || (typeof value === "object" && Object.keys(value).length === 0))
+      return undefined;
+    return value;
+  };
+  console.log(JSON.stringify(schema, omitEmpty));
+}
+
 const [command, ...args] = process.argv.slice(2);
 const queryCommands = new Set(["dataset-desc", "classes", "schema", "relationships", "distinct-values", "execute-dsl", "metrics", "execute-metric", "knowledge"]);
 const unknown = command !== "recall-metrics" && command !== "run-metric" && !queryCommands.has(command);
@@ -140,7 +150,7 @@ const run = unknown ? async () => { throw new Error(usage); } : command === "rec
   if (!question.trim()) throw new Error("recall-metrics requires a question");
   console.log(JSON.stringify(await recallMetrics(question)));
 } : command === "run-metric" ? () => runMetricCommand(args)
-  : () => ontologyQueryCommand(cfg, process.argv.slice(2), headers);
+  : () => ontologyQueryCommand(cfg, process.argv.slice(2), headers, command === "schema" ? printSchema : undefined);
 Promise.resolve().then(run).catch((error) => {
   console.error(error.message);
   process.exitCode = 1;

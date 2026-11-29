@@ -8,6 +8,7 @@ import { definePanel } from "@ontomato/contracts/panel-manifest";
 import type { ProductPanelReadRequest } from "@ontomato/contracts/panel-host";
 import { applicationPanelUseSchema, type ProductProjection } from "@ontomato/contracts/product-panels";
 import { platformObjectTypes } from "@ontomato/contracts/platform-object-types";
+import { platformTaskRunSchema, platformTaskSchema } from "@ontomato/contracts/platform-schedules";
 import { platformTypeTableEntrySchema } from "@ontomato/contracts/platform-type-table";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { components } from "../../../../../packages/apps-sdk/src/catalogue";
@@ -22,6 +23,7 @@ import module from "../../../../../packages/platform-schedules/resources/builtin
 import runDetailSource from "../../../../../packages/platform-schedules/resources/builtin-panels/scheduled-task-run-detail/panel.json";
 import runDetailHtml from "../../../../../packages/platform-schedules/resources/builtin-panels/scheduled-task-run-detail/panel.html?raw";
 import runDetailModule from "../../../../../packages/platform-schedules/resources/builtin-panels/scheduled-task-run-detail/panel.mjs?raw";
+import { createTriggerReadPresenter } from "../../../../../packages/platform-schedules/src/panel-reads";
 import { confirmDiscard, sentPanelReadItems, humanIntents, installPlatform, leaveFrame, mountPlatformPage, nothingAt, panelAnswer, panelRecord, panelSnapshot } from "./panel-frame";
 
 const application = catalogFixture().find(app => app.id === "schedules")!;
@@ -32,10 +34,17 @@ const deleteOperation = "tasks.delete";
 const deleteMessage = "Task “Nightly test” deleted";
 const taskId = "10000000-0000-4000-8000-000000000001";
 const runId = "20000000-0000-4000-8000-000000000001";
-const run = { ...examples.runs.find(item => item.response.status === "completed")!.response, id: runId, taskId };
+const sessionId = "40000000-0000-4000-8000-000000000001";
+const conversationResultLink = {
+  appId: "agents",
+  path: `/agents/chat?sessionId=${sessionId}`,
+  object: { className: "platform:AgentSession", primaryKey: sessionId },
+};
+const plainResultLink = { appId: "operations", path: "/reports/non-conversation" };
+const run = { ...examples.runs.find(item => item.response.status === "completed")!.response, id: runId, taskId, resultLink: conversationResultLink };
 const olderRun = {
   ...run, id: "20000000-0000-4000-8000-000000000002", result: "Earlier run result",
-  executionDetails: { source: "owner snapshot" },
+  executionDetails: { source: "owner snapshot" }, resultLink: plainResultLink,
 };
 function toRunRecord(item: {
   id: string;
@@ -45,7 +54,7 @@ function toRunRecord(item: {
   resultSummary: string | null;
   result: string | null;
   executionDetails: Record<string, unknown> | null;
-  resultLink: { path: string } | null;
+  resultLink: { path: string; object?: { className: string; primaryKey: string } } | null;
 }) {
   return {
     primaryKey: item.id,
@@ -58,6 +67,11 @@ function toRunRecord(item: {
       ...(item.resultSummary ? { resultSummary: item.resultSummary } : {}),
       ...(item.result !== null ? { result: item.result } : {}),
       ...(item.executionDetails !== null ? { executionDetails: { kind: "json" as const, value: item.executionDetails } } : {}),
+      ...(item.resultLink?.path ? { resultPath: item.resultLink.path } : {}),
+      ...(item.resultLink ? { resultLink: { kind: "json" as const, value: item.resultLink } } : {}),
+      ...(item.resultLink?.object
+        ? { resultObject: { kind: "reference" as const, ...item.resultLink.object, label: "View result" } }
+        : {}),
     },
     tones: { status: "success" as const },
     outputs: {
@@ -211,6 +225,7 @@ const parent = {
         inputs: {
           workspace: { literal: "agent" }, app: { literal: "agents" }, workspaceAgent: { literal: agentId },
           workspaceCompose: { state: "compose" }, initialValues: { state: "initialValues" },
+          chatPath: { literal: "/applications/conversation-host/workbench" },
         },
         outputs: {
           workspaceCompose: { state: "compose" }, createdTask: { state: "created" }, createCancelled: { state: "cancelled" },
@@ -243,6 +258,25 @@ afterEach(() => {
   useApplicationCatalog().applications.value = [];
 });
 
+it("exposes structured result object references on latest and single-run panel records", () => {
+  const task = platformTaskSchema.parse({
+    ...examples.creates.find(item => item.name === "agents-instruction")!.response,
+    id: taskId,
+    latestResult: { runId, link: conversationResultLink },
+  });
+  const singleRun = platformTaskRunSchema.parse(run);
+  const presenter = createTriggerReadPresenter("en", key => key);
+  const row = presenter.rows([{ task, attention: { isRunning: false, needsIntervention: false, attentionGroup: "none" } }])[0]!;
+  expect(row.fields.latestResultLink).toEqual({ kind: "json", value: conversationResultLink });
+  expect(row.outputs?.latestResultPath).toBe(conversationResultLink.path);
+  const record = presenter.runRecord(runId, singleRun);
+  expect(record.fields.resultLink).toEqual({ kind: "json", value: conversationResultLink });
+  expect(record.fields.resultObject).toMatchObject({
+    kind: "reference", className: "platform:AgentSession", primaryKey: sessionId,
+  });
+  expect(record.outputs?.resultPath).toBe(conversationResultLink.path);
+});
+
 it("removes usePanelData, setInterval, and business-data PanelData members from the schedules builtin panel", () => {
   expect(module).not.toContain("usePanelData");
   expect(module).not.toContain("setInterval");
@@ -260,10 +294,19 @@ it.each([
   { scenario: "opens without renewing a valid credential", credentialStatus: "valid", refused: false },
   { scenario: "opens without renewing when there are no remote tasks", credentialStatus: "no-remote-tasks", refused: false },
   { scenario: "shows the selected task, its history and editing inline in the agent workspace", credentialStatus: "valid", refused: false, inline: true },
+  { scenario: "opens an unconfigured conversation run result through the provider link", credentialStatus: "valid", refused: false, unconfiguredResult: true },
+  { scenario: "opens a configured conversation focus result in the owning chat surface", credentialStatus: "valid", refused: false, focusNavigation: "conversation" },
   { scenario: "prefills editable values and returns create outcomes to an embedding panel", credentialStatus: "valid", refused: false, embedded: true },
-])("$scenario", async ({ credentialStatus, refused, inline, embedded }) => {
+  { scenario: "opens a configured conversation latest result in the owning chat surface", credentialStatus: "valid", refused: false, embedded: true, resultNavigation: "conversation" },
+  { scenario: "keeps a configured non-conversation latest result on the provider link", credentialStatus: "valid", refused: false, embedded: true, resultNavigation: "plain" },
+])("$scenario", async ({ credentialStatus, refused, inline, embedded, unconfiguredResult, resultNavigation, focusNavigation }) => {
+  const destination = { render: () => h("div") };
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { ...platformRoutes.layout, component: RouterView, children: [] }, unknownAddressRoute,
+    { ...platformRoutes.layout, component: RouterView, children: [
+      { path: "/agents/chat", name: "test-agent-chat", component: destination },
+      { path: "/applications/conversation-host/workbench", name: "test-conversation-host", component: destination },
+      { path: "/reports/non-conversation", name: "test-non-conversation-result", component: destination },
+    ] }, unknownAddressRoute,
   ] });
   router.beforeEach(detailSelectionGuard(DETAIL_SELECTIONS));
   router.beforeEach(panelEntryGuard(router));
@@ -295,10 +338,13 @@ it.each([
       return {};
     },
   });
+  const entryUse = focusNavigation
+    ? { ...use, inputs: { ...use.inputs, chatPath: { literal: "/applications/conversation-host/workbench" } } }
+    : use;
   const sent = installPlatform(request => {
     const { path } = request;
     if (path === "/api/data-query/platform/applications/schedules/panel-uses")
-      return Response.json({ data: { applicationId: application.id, entry: application.entry, panelUses: [use] } });
+      return Response.json({ data: { applicationId: application.id, entry: application.entry, panelUses: [entryUse] } });
     const entryPanel = embedded ? parent : panel;
     if (path === `/api/product-panels/${entryPanel.id}`) return panelAnswer(entryPanel, request);
     if (path === `/api/product-panels/${runDetailPanel.id}`) return panelAnswer(runDetailPanel, request);
@@ -368,12 +414,25 @@ it.each([
         return Response.json({ status: "ready", value: countsFixture });
       }
       if (member === "tasks" && body.dataName === "rows") {
+        const link = resultNavigation === "plain" ? plainResultLink : conversationResultLink;
+        const rows = resultNavigation ? [{
+          ...row,
+          fields: {
+            ...row.fields,
+            latestResultPath: link.path,
+            latestResultLink: { kind: "json" as const, value: link },
+            hasLatestResult: true,
+            resultActionState: "latest",
+            resultStateLabel: "View result",
+          },
+          outputs: { ...row.outputs, latestResultPath: link.path },
+        }] : allTaskRows;
         const app = typeof body.inputs.scope === "string" ? body.inputs.scope : "";
         const search = typeof body.inputs.search === "string" ? body.inputs.search.trim().toLowerCase() : "";
         const selected = body.inputs.workspace === "agent" && typeof body.inputs.selectedTask === "object"
           ? (body.inputs.selectedTask as { primaryKey?: string } | null)?.primaryKey
           : undefined;
-        const filtered = allTaskRows.filter((item) => {
+        const filtered = rows.filter((item) => {
           if (selected && item.primaryKey !== selected) return false;
           if (app && item.fields.application !== app) return false;
           if (search && !item.label.toLowerCase().includes(search)) return false;
@@ -481,6 +540,20 @@ it.each([
       await confirmDiscard();
       await vi.waitFor(() => expect(output().dataset.cancelled).toBe("true"));
       expect(element.querySelector('[data-form="create"]')).toBeNull();
+      if (resultNavigation) {
+        const resultButton = await vi.waitFor(() => {
+          const button = element.querySelector<HTMLButtonElement>('[data-local-action="viewResult"]');
+          expect(button).not.toBeNull();
+          return button!;
+        });
+        resultButton.click();
+        if (resultNavigation === "conversation") {
+          await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/applications/conversation-host/workbench"));
+          expect(router.currentRoute.value.query.sessionId).toBe(sessionId);
+        } else {
+          await vi.waitFor(() => expect(router.currentRoute.value.path).toBe(plainResultLink.path));
+        }
+      }
       return;
     }
     if (inline) {
@@ -506,6 +579,21 @@ it.each([
       await vi.waitFor(() => expect(element.querySelector(".schedules-list-col .sdk-sts-card")?.textContent).toContain("Finished"));
       expect(noticeReads()).toHaveLength(1);
       expect(sent.some(({ path }) => path === "/api/panel-operations/intents")).toBe(false);
+      if (unconfiguredResult || focusNavigation) {
+        await router.push(`/schedules?taskId=${taskId}&runId=${runId}`);
+        const focus = `.schedules-focus[data-run="${runId}"]`;
+        const resultButton = await vi.waitFor(() => {
+          const button = document.body.querySelector<HTMLButtonElement>(`${focus} .sdk-typed-value-link`);
+          expect(button).not.toBeNull();
+          return button!;
+        });
+        expect(document.body.querySelector<HTMLElement>(`${focus} [data-action="run-result"]`)).not.toBeNull();
+        resultButton.click();
+        await vi.waitFor(() => expect(router.currentRoute.value.path).toBe(
+          focusNavigation ? "/applications/conversation-host/workbench" : "/agents/chat",
+        ));
+        expect(router.currentRoute.value.query.sessionId).toBe(sessionId);
+      }
       return;
     }
     await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({
@@ -588,7 +676,7 @@ it.each([
       const linked = `.schedules-focus[data-run="${olderRun.id}"]`;
       await vi.waitFor(() => expect(document.body.querySelector(linked)?.textContent ?? "").toContain("Earlier run result"));
       expect(document.body.querySelector(linked)?.textContent).toContain("owner snapshot");
-      expect(document.body.querySelector(`${linked} .result-link`)).not.toBeNull();
+      expect(document.body.querySelector(`${linked} [data-action="run-result"], ${linked} .sdk-typed-value-link`)).not.toBeNull();
 
       const retryHistory = async () => {
         const retry = await vi.waitFor(() => {

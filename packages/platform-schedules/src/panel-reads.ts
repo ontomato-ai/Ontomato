@@ -132,6 +132,7 @@ function taskRecord(
       lastRunAt: translate("platformSchedules.panelFields.lastRunAt"),
       lastRunSummary: translate("platformSchedules.panelFields.lastRunSummary"),
       latestResultPath: translate("platformSchedules.panelFields.latestResultPath"),
+      latestResultLink: translate("platformSchedules.panelFields.latestResultPath"),
       resultStateLabel: translate("platformSchedules.panelFields.resultStateLabel"),
     },
     fields: {
@@ -171,6 +172,7 @@ function taskRecord(
       ...(task.lastRun?.error?.message ? { lastRunError: task.lastRun.error.message } : {}),
       lastRunSummary,
       latestResultPath: task.latestResult?.link.path ?? "",
+      ...(task.latestResult ? { latestResultLink: { kind: "json" as const, value: task.latestResult.link } } : {}),
       hasLatestResult,
       hasEarlierResult,
       resultActionState,

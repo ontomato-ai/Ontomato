@@ -76,7 +76,7 @@ function finiteNumber(value, field) {
     throw new Error(`${field}: expected a finite number; supply a numeric value such as 10`);
   return Number(value);
 }
-async function ontologyQueryCommand(cfg2, argv, headers2 = {}) {
+async function ontologyQueryCommand(cfg2, argv, headers2 = {}, print = (value) => console.log(JSON.stringify(value, null, 2))) {
   const [command2, ...args2] = argv;
   const ontology2 = (cfg2.ontologyUrl || `${cfg2.envUrl}/api/data-query`).replace(
     /\/$/,
@@ -122,12 +122,8 @@ async function ontologyQueryCommand(cfg2, argv, headers2 = {}) {
     headers2,
     body
   );
-  console.log(
-    JSON.stringify(
-      command2 === "dataset-desc" ? result.description : command2 === "classes" ? result.classes : command2 === "relationships" ? result.relationships : result,
-      null,
-      2
-    )
+  print(
+    command2 === "dataset-desc" ? result.description : command2 === "classes" ? result.classes : command2 === "relationships" ? result.relationships : result
   );
 }
 
@@ -266,6 +262,15 @@ async function runMetricCommand(args2) {
     receiptId: dataset.execution.receiptId
   }));
 }
+function printSchema(schema) {
+  const omitEmpty = (key, value) => {
+    if (key === "classes" || key === "relationships") return value;
+    if (value === null || value === "" || typeof value === "object" && Object.keys(value).length === 0)
+      return void 0;
+    return value;
+  };
+  console.log(JSON.stringify(schema, omitEmpty));
+}
 var [command, ...args] = process.argv.slice(2);
 var queryCommands = /* @__PURE__ */ new Set(["dataset-desc", "classes", "schema", "relationships", "distinct-values", "execute-dsl", "metrics", "execute-metric", "knowledge"]);
 var unknown = command !== "recall-metrics" && command !== "run-metric" && !queryCommands.has(command);
@@ -276,7 +281,7 @@ var run = unknown ? async () => {
   const question = args.join(" ");
   if (!question.trim()) throw new Error("recall-metrics requires a question");
   console.log(JSON.stringify(await recallMetrics(question)));
-} : command === "run-metric" ? () => runMetricCommand(args) : () => ontologyQueryCommand(cfg, process.argv.slice(2), headers);
+} : command === "run-metric" ? () => runMetricCommand(args) : () => ontologyQueryCommand(cfg, process.argv.slice(2), headers, command === "schema" ? printSchema : void 0);
 Promise.resolve().then(run).catch((error) => {
   console.error(error.message);
   process.exitCode = 1;

@@ -194,7 +194,19 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
     if (name === "runs") return owner.get(`/platform/triggers/${key}/runs`, { cursor: String(parameters.cursor) });
     if (name === "run") return owner.get(`/platform/triggers/${key}/runs/${parameters.runId}`);
   }
-  if (type === MODEL_OPTION && (name === "options" || name === "resolve")) return ownerData(await owner.get("/model-options"));
+  if (type === MODEL_OPTION && (name === "options" || name === "resolve")) {
+    const { models, defaultModel } = ownerData(await owner.get("/model-options")) as {
+      models: { name: string; type: string }[]; defaultModel: string | null;
+    };
+    const chat = new Set(models.filter(model => model.type === "chat").map(model => model.name));
+    const defaultOption = { primaryKey: "@default", value: null,
+      label: defaultModel && chat.has(defaultModel) ? `Domain default (${defaultModel})` : "Use the domain default" };
+    const option = (value: string | null) => value === null ? defaultOption : {
+      primaryKey: value, value, label: value,
+      ...(!chat.has(value) && { unavailable: { reason: "This option is no longer available." } }),
+    };
+    return { options: (name === "options" ? [null, ...chat] : parameters.values as (string | null)[]).map(option) };
+  }
   if (type === USER && name === "options") {
     expect(parameters).toEqual({ keyword: "Ada", page: { number: 2, size: 5 } });
     const { keyword, page } = parameters as { keyword: string; page: { number: number; size: number } };

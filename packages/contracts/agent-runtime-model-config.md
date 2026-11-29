@@ -19,8 +19,8 @@ retains the original run without resolving models again.
 
 | Runtime route | Input | Output |
 | --- | --- | --- |
-| GET `/v1/models/settings` | — | `ModelSettings` with masked API keys |
-| PUT `/v1/models/settings` | complete `ModelSettings` | normalized `ModelSettings` |
+| GET `/v1/models/settings` | — | Domain settings with masked API keys, provider capabilities, and the default chat context window |
+| PUT `/v1/models/settings` | Complete writable settings | The same normalized settings response as GET |
 | GET `/v1/models/options` | — | `ModelOptions`, no connection parameters or secrets |
 | POST `/v1/models/test` | `{model:ModelEntry,prompt?:string}` | `{content:string}` |
 

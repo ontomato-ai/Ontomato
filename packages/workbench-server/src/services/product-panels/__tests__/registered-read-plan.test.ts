@@ -1945,6 +1945,7 @@ it("presents an owned card's saved metric facts in one batch and keeps refusal d
 it("presents registered model settings from masked owner facts and describes the changed model draft", async () => {
   const connection = { provider: "deepseek", apiKey: "******1234" };
   const settings = {
+    providers: {}, defaultContextWindow: 262144,
     connections: { primary: connection },
     models: { chat: { connection: "primary", model: "deepseek-v4-flash", type: "chat" } },
     defaultModel: "chat", embeddingModel: null,
@@ -1975,15 +1976,19 @@ it("presents registered model settings from masked owner facts and describes the
   const ready = { status: "ready", payload: settings };
   const unmasked = "synthetic-unmasked-key";
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    ...inputs.slice(0, 4).map(() => ready),
-    { status: "ready" }, ready,
+    { status: "ready", payload: [{ primaryKey: "primary", label: "primary", fields: { status: "ready" } }] },
+    { status: "ready", payload: { primaryKey: "primary", label: "primary", fields: {}, outputs: { modelCount: 1 } } },
     ready, ready,
-    { status: "ready" }, ready, { status: "ready", payload: {
+    { status: "ready" }, ready,
+    { status: "ready", payload: [{ primaryKey: "chat", label: "chat", fields: { nameParts: ["chat", "deepseek-v4-flash", "Default chat"] } }] },
+    { status: "ready", payload: { primaryKey: "chat", label: "chat", fields: { connection: "primary", upstreamModel: "deepseek-v4-flash" } } },
+    { status: "ready" },
+    ready, { status: "ready", payload: {
       description: { match: "exact", directoryCapabilities: ["reasoning"], capabilities: ["reasoning", "vision"], levels: ["low"],
         endpoints: [], wireOptions: [] },
       preview: [{ endpoint: "openai-chat-completions", selected: "low", actual: "low", before: { reasoning_effort: "low" } }],
     } },
-    ready,
+    { status: "error", code: "NOT_FOUND", error: "Model 'missing' not found" },
     { status: "forbidden", error: "Model settings read denied" },
     { status: "ready", payload: { ...settings, connections: { primary: { ...connection, apiKey: unmasked } } } },
   ] });
@@ -2018,7 +2023,12 @@ it("presents registered model settings from masked owner facts and describes the
       model: { type: "chat", model: "deepseek-v4-flash", connection: "draft",
         overrides: { capabilities: ["reasoning", "vision"] } } },
   }]);
-  expect(calls.filter(call => call?.name === "settings")).toHaveLength(inputs.length);
+  expect(calls.filter(call => call?.name === "settings")).toHaveLength(6);
+  expect(calls.filter(call => call?.name === "record")).toEqual([
+    { type: MODEL_CONNECTION, name: "record", parameters: { primaryKey: "primary" } },
+    { type: MODEL_ENTRY, name: "record", parameters: { primaryKey: "chat" } },
+    { type: MODEL_ENTRY, name: "record", parameters: { primaryKey: "missing" } },
+  ]);
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -2898,7 +2908,7 @@ it("presents one authorized application catalogue page without a second owner re
   const raw = {
     rows: [{
       id: "app-shipping", names: { en: "Shipping" }, descriptions: { en: "Shipment catalogue" },
-      icon: "pages", source: "domain", canMaintain: true, canEditEntries: true, entryCount: 1, ownerName: "Owner",
+      icon: "pages", source: "domain", canMaintain: true, canEditEntries: true, entryCount: 1, allowStandalone: true, ownerName: "Owner",
     }],
     total: 3, nextCursor: "name-en.app-shipping.U2hpcHBpbmc",
   };
@@ -2931,7 +2941,7 @@ it("reads application detail with the admitted frame label and preserves masked 
   const framePanelId = "frame-shipping";
   const detail = {
     id: primaryKey, names: { en: "Shipping" }, descriptions: { en: "Shipment catalogue" },
-    icon: "pages", source: "domain", canMaintain: true, canEditEntries: true, entryCount: 1, ownerName: "Owner",
+    icon: "pages", source: "domain", canMaintain: true, canEditEntries: true, entryCount: 1, allowStandalone: true, ownerName: "Owner",
     entry: { path: "/applications/app-shipping", home: "/applications/app-shipping/overview" },
     panelUses: [{ id: "overview", names: { en: "overview" }, pageKey: "shipping:overview", panelId: "panel-shipping", path: "/applications/app-shipping/overview" }],
     groups: [], framePanelId, theme: { light: { accent: "#123456" } },
@@ -4375,7 +4385,7 @@ it("joins mixed operation facts in one read batch and keeps binding skips separa
   expect(admitted.value).not.toHaveProperty("removeMetric.unavailable");
 });
 
-it("uses workflow status once for fixed and selected buttons and reuses list rows for catalogue buttons", async () => {
+it("delivers workflow owner conclusions for fixed and catalogue row buttons in the same batch", async () => {
   const operations: RegisteredDataRead = { source, memberPath: request.memberPath, operations: true, inputs: {} };
   const action = (id: string) => ({ kind: "PlatformOperation", id });
   const target = (primaryKey: string) => ({ className: WORKFLOW, primaryKey });
@@ -4400,11 +4410,19 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
     } },
     inputs: { selected: target("revisable") },
   };
-  const workflows = [
-    { id: "active", name: "Active workflow", status: "ACTIVE", hasDraft: false },
-    { id: "revisable", name: "Active workflow with a draft", status: "ACTIVE", hasDraft: true },
-    { id: "draft", name: "Draft workflow", status: "DRAFT", hasDraft: false },
+  const rows = [
+    { primaryKey: "active", label: "Active workflow", fields: {} },
+    { primaryKey: "revisable", label: "Active workflow with a draft", fields: {} },
+    { primaryKey: "draft", label: "Draft workflow", fields: {} },
   ];
+  const yes = { available: true };
+  const no = (reason: string) => ({ available: false, unavailable: { reason } });
+  const deleteActive = no("L’opération de suppression est refusée par le propriétaire.");
+  const conclusions = {
+    active: { [ACTIVATE_WORKFLOW]: no("Actif."), [DEACTIVATE_WORKFLOW]: yes, [DELETE_WORKFLOW]: deleteActive },
+    revisable: { [ACTIVATE_WORKFLOW]: yes, [DEACTIVATE_WORKFLOW]: yes, [DELETE_WORKFLOW]: deleteActive },
+    draft: { [ACTIVATE_WORKFLOW]: yes, [DEACTIVATE_WORKFLOW]: no("Brouillon."), [DELETE_WORKFLOW]: yes },
+  };
   const localized = { ...credentials, locale: "fr" };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const placement of [catalogue, selected, selected, catalogue]) {
@@ -4418,13 +4436,13 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
     selection: { typeId: WORKFLOW, method: "query" },
   });
   const denied = { status: "forbidden", code: "OBJECT_FORBIDDEN", error: "Placement denied" };
-  // Each selected button reads its workflow's state; the batch reader sends a repeated state once.
-  const revisable = { status: "ready", payload: { id: "revisable", status: "ACTIVE", hasDraft: true } };
+  // The shared state response already contains the owner's localized conclusions.
+  const revisable = { status: "ready", payload: { id: "revisable", operations: conclusions.revisable } };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
     { status: "ready" },
     revisable, revisable, revisable, { status: "error", code: "WORKFLOW_NOT_FOUND", error: "Workflow not found" },
     denied, denied, denied, denied,
-    { status: "ready", payload: { workflows, subjects: [], actions: [], grants: [] } },
+    { status: "ready", payload: { rows, total: rows.length }, rowOperations: { [WORKFLOW]: conclusions } },
   ] });
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
@@ -4435,7 +4453,7 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
   const reads = mocks.read.mock.lastCall![1];
   expect(reads.map((item: { call?: unknown }) => item.call)).toEqual([
     undefined, ...[1, 2].flatMap(() => [state("revisable"), state("revisable"), state("revisable"), state("missing")]),
-    { type: WORKFLOW, name: "query", parameters: {} },
+    { type: WORKFLOW, name: "query", parameters: {}, rowOperations: [ACTIVATE_WORKFLOW, DEACTIVATE_WORKFLOW, DELETE_WORKFLOW] },
   ]);
   expect(reads).toMatchObject(reads.map(() => ({ uses: [{ target: { kind: "PROJECTION", id: "workflows" } }] })));
   expect(results).toMatchObject([
@@ -4445,7 +4463,7 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
     { status: "ready", value: {
       activate: { handlerRef: ACTIVATE_WORKFLOW },
       deactivate: { target: { source: "input", input: "selected" } },
-      delete: { unavailable: { reason: expect.any(String) } },
+      delete: { unavailable: deleteActive.unavailable },
       missing: { unavailable: { reason: localizedWorkflowNotFound } },
     } },
     { status: "forbidden", reason: "Placement denied" },
@@ -4603,11 +4621,6 @@ it("presents masked adapter facts without coupling the connection form to the on
 });
 
 it("presents registered model options and resolves the selected references in their original order", async () => {
-  const facts = {
-    models: [{ name: "chat-a", type: "chat" }, { name: "embed", type: "embedding", dimensions: 8 }, { name: "chat-b", type: "chat" }],
-    defaultModel: "chat-b",
-    embeddingModel: "embed",
-  };
   const values = ["gone", "chat-b", null, "chat-a", "chat-b"];
   const declaration = { result: "panelOptionList" };
   const options = { declaration, selection: { kind: "platform", typeId: MODEL_OPTION, method: "options" }, params: {} };
@@ -4619,16 +4632,17 @@ it("presents registered model options and resolves the selected references in th
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
     mocks.prepare.mockResolvedValueOnce(plan);
   }
-  mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: facts },
-    { status: "ready", payload: facts },
-    { status: "ready", payload: { ...facts, models: [{ name: "chat-a", type: "chat", apiKeys: ["unexpected"] }] } },
-  ] });
-
-  const prepared = await prepareRegisteredDataReads(credentials, [request, request, request]);
   const defaultOption = { primaryKey: "@default", value: null, label: "Domain default (chat-b)" };
   const chatA = { primaryKey: "chat-a", value: "chat-a", label: "chat-a" };
   const chatB = { primaryKey: "chat-b", value: "chat-b", label: "chat-b" };
+  const unavailable = { primaryKey: "gone", value: "gone", label: "gone", unavailable: { reason: "This option is no longer available." } };
+  mocks.read.mockResolvedValueOnce({ viewer, results: [
+    { status: "ready", payload: { options: [defaultOption, chatA, chatB] } },
+    { status: "ready", payload: { options: [unavailable, chatB, defaultOption, chatA, chatB] } },
+    { status: "ready", payload: { options: [{ ...chatA, apiKeys: ["unexpected"] }] } },
+  ] });
+
+  const prepared = await prepareRegisteredDataReads(credentials, [request, request, request]);
   expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
     { status: "ready", value: { options: [defaultOption, chatA, chatB] } },
     { status: "ready", value: { options: [

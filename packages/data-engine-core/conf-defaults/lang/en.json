@@ -1,5 +1,137 @@
 [
   {
+    "key": "panels.modelSettings.modelCount",
+    "value": "{count} models"
+  },
+  {
+    "key": "panels.modelSettings.connectionStates.ready",
+    "value": "Ready"
+  },
+  {
+    "key": "panels.modelSettings.connectionStates.incomplete",
+    "value": "Incomplete"
+  },
+  {
+    "key": "panels.modelSettings.connectionStates.draft",
+    "value": "Draft"
+  },
+  {
+    "key": "panels.modelSettings.providers.openai",
+    "value": "OpenAI / OpenAI Compatible (Responses)"
+  },
+  {
+    "key": "panels.modelSettings.providers.azure",
+    "value": "Azure OpenAI"
+  },
+  {
+    "key": "panels.modelSettings.providers.bigmodel",
+    "value": "Zhipu AI (BigModel)"
+  },
+  {
+    "key": "panels.modelSettings.providers.volcengine",
+    "value": "Volcengine Ark"
+  },
+  {
+    "key": "panels.modelSettings.providers.deepseek",
+    "value": "DeepSeek"
+  },
+  {
+    "key": "panels.modelSettings.providers.dashscope",
+    "value": "Alibaba DashScope"
+  },
+  {
+    "key": "panels.modelSettings.providers.moonshot",
+    "value": "Moonshot (Kimi)"
+  },
+  {
+    "key": "panels.modelSettings.providers.custom_openai",
+    "value": "OpenAI Compatible (Chat Completions)"
+  },
+  {
+    "key": "panels.modelSettings.providers.anthropic",
+    "value": "Anthropic"
+  },
+  {
+    "key": "panels.modelSettings.providers.gemini",
+    "value": "Google Gemini"
+  },
+  {
+    "key": "panels.modelSettings.types.chat",
+    "value": "Chat"
+  },
+  {
+    "key": "panels.modelSettings.types.embedding",
+    "value": "Embedding"
+  },
+  {
+    "key": "panels.modelSettings.tags.defaultChat",
+    "value": "Default chat"
+  },
+  {
+    "key": "panels.modelSettings.tags.defaultEmbedding",
+    "value": "Embedding"
+  },
+  {
+    "key": "panels.modelSettings.fields.connectionName",
+    "value": "Provider name"
+  },
+  {
+    "key": "panels.modelSettings.fields.provider",
+    "value": "Provider type"
+  },
+  {
+    "key": "panels.modelSettings.fields.apiBase",
+    "value": "API base URL"
+  },
+  {
+    "key": "panels.modelSettings.capability.vision",
+    "value": "Image input"
+  },
+  {
+    "key": "panels.modelSettings.capability.reasoning",
+    "value": "Reasoning"
+  },
+  {
+    "key": "panels.modelSettings.capability.toolUse",
+    "value": "Tool use"
+  },
+  {
+    "key": "panels.modelSettings.fields.status",
+    "value": "Status"
+  },
+  {
+    "key": "panels.modelSettings.fields.models",
+    "value": "Models"
+  },
+  {
+    "key": "panels.modelSettings.fields.modelType",
+    "value": "Model type"
+  },
+  {
+    "key": "panels.modelSettings.fields.modelName",
+    "value": "Public model name"
+  },
+  {
+    "key": "panels.modelSettings.fields.upstreamModel",
+    "value": "Upstream model ID"
+  },
+  {
+    "key": "panels.modelSettings.fields.specs",
+    "value": "Specifications"
+  },
+  {
+    "key": "panels.modelSettings.fields.defaultRole",
+    "value": "Default role"
+  },
+  {
+    "key": "panels.agentOptions.domainDefault",
+    "value": "Use the domain default"
+  },
+  {
+    "key": "panels.agentOptions.domainDefaultModel",
+    "value": "Domain default ({model})"
+  },
+  {
     "key": "panels.agentDefinition.retrievalName",
     "value": "Data retrieval"
   },
@@ -2334,6 +2466,106 @@
   {
     "key": "panels.workflow.automaticReserved",
     "value": "Automatic invocation is reserved for future use."
+  },
+  {
+    "key": "panels.workflow.fields.status",
+    "value": "Status"
+  },
+  {
+    "key": "panels.workflow.fields.statusBadges",
+    "value": "Status"
+  },
+  {
+    "key": "panels.workflow.fields.version",
+    "value": "Version"
+  },
+  {
+    "key": "panels.workflow.fields.activeGrantVersion",
+    "value": "Active grant revision"
+  },
+  {
+    "key": "panels.workflow.fields.statusCode",
+    "value": "Status code"
+  },
+  {
+    "key": "panels.workflow.fields.hasDraft",
+    "value": "Has draft"
+  },
+  {
+    "key": "panels.workflow.fields.hasDraftLabel",
+    "value": "Draft"
+  },
+  {
+    "key": "panels.workflow.fields.stepsSummary",
+    "value": "Steps"
+  },
+  {
+    "key": "panels.workflow.fields.grantsSummary",
+    "value": "Grants"
+  },
+  {
+    "key": "panels.workflow.fields.createdBy",
+    "value": "Created by"
+  },
+  {
+    "key": "panels.workflow.fields.reviewedBy",
+    "value": "Last activated by"
+  },
+  {
+    "key": "panels.workflow.fields.canActivate",
+    "value": "Can activate"
+  },
+  {
+    "key": "panels.workflow.fields.canDeactivate",
+    "value": "Can deactivate"
+  },
+  {
+    "key": "panels.workflow.status.ACTIVE",
+    "value": "Active"
+  },
+  {
+    "key": "panels.workflow.status.INACTIVE",
+    "value": "Inactive"
+  },
+  {
+    "key": "panels.workflow.status.DRAFT",
+    "value": "Draft"
+  },
+  {
+    "key": "panels.workflow.noSteps",
+    "value": "No steps defined"
+  },
+  {
+    "key": "panels.workflow.noGrants",
+    "value": "No grants"
+  },
+  {
+    "key": "panels.workflow.grantsSummary",
+    "value": "{capabilities} capabilities granted to {roles} roles"
+  },
+  {
+    "key": "panels.workflow.caseScopedSummary",
+    "value": "{steps} steps use per-case authorization"
+  },
+  {
+    "key": "panels.workflow.grantsUnavailable",
+    "value": "Could not read grants"
+  },
+  {
+    "key": "panels.workflow.unspecified",
+    "value": "Unspecified"
+  },
+  {
+    "key": "panels.workflow.unavailable.alreadyActive",
+    "value": "This workflow is already active and has no draft."
+  },
+  {
+    "key": "panels.workflow.unavailable.notActive",
+    "value": "Only an active workflow can be deactivated."
+  },
+  {
+    "key": "panels.workflow.unavailable.activeCannotDelete",
+    "value": "Deactivate this workflow before deleting it."
   },
   {
     "key": "platformSchedules.runFields.status",

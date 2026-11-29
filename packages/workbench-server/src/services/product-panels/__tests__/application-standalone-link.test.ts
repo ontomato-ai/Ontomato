@@ -29,6 +29,7 @@ describe("application standalone link owner read and save routing", () => {
     canMaintain: true,
     canEditEntries: true,
     entryCount: 1,
+    allowStandalone: true,
     entry: { path: "/applications/app-sales", renderer: "panels" },
     panelUses: [],
     groups: [],
@@ -38,7 +39,7 @@ describe("application standalone link owner read and save routing", () => {
     vi.resetAllMocks();
   });
 
-  it("emits allowStandalone=true and externalLink by default, and omits externalLink when disabled", () => {
+  it("emits the catalogue standalone flag and omits the link when the flag is false", () => {
     const enabled = toApplicationPanelRecord(baseRecord, "en");
     expect(enabled.fields.allowStandalone).toBe(true);
     expect(enabled.fieldLabels?.allowStandalone).toBe("Allow standalone open");

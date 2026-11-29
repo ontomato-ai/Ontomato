@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { isMaskedSecret, maskModelKey, modelSettingsConfigurationSchema,
   modelSettingsWriteSchema, modelDescriptionRequestSchema, reasoningSelectionSchema,
+  DEFAULT_CHAT_CONTEXT_WINDOW, modelProviderSchema, requiresApiBase, supportsEmbeddings,
   type ChatModelSelectionInput, type ModelDescription, type ModelDescriptionResponse, type ModelEntry, type ModelEntryChat, type ModelOption, type ModelOptions,
   type ModelSettingsData, type ModelSettingsWrite, type ReasoningSelection } from "@ontomato/contracts/model-settings";
 import { legacyEmbeddingImportSchema, type ModelMigrationMap } from "@ontomato/contracts/model-migration";
@@ -85,7 +86,15 @@ export class RuntimeModelSettings {
       const { provider, apiBase } = data.connections[model.connection]!;
       return [[name, describe(provider, apiBase, model)]];
     }));
-    return { ...this.keys(data, maskModelKey), descriptions };
+    return {
+      ...this.keys(data, maskModelKey),
+      descriptions,
+      providers: Object.fromEntries(modelProviderSchema.options.map(provider => [provider, {
+        supportsEmbeddings: supportsEmbeddings(provider),
+        requiresApiBase: requiresApiBase(provider),
+      }])),
+      defaultContextWindow: DEFAULT_CHAT_CONTEXT_WINDOW,
+    };
   }
   async get(domain: string): Promise<ModelSettingsData> { return this.projection(await this.read(domain)); }
   async options(domain: string): Promise<ModelOptions> {

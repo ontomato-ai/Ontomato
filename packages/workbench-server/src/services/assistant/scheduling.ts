@@ -72,7 +72,15 @@ export const assistantScheduleApplication: ScheduleApplication = {
         throw error;
       }
     });
-    return { ...emptyExecution(), handle: { sessionId }, resultLink: { appId: "agents", path: `/agents/chat?sessionId=${sessionId}` } };
+    return {
+      ...emptyExecution(),
+      handle: { sessionId },
+      resultLink: {
+        appId: "agents",
+        path: `/agents/chat?sessionId=${sessionId}`,
+        object: { className: "platform:AgentSession", primaryKey: sessionId },
+      },
+    };
   },
   async status(input) {
     const sessionId = typeof input.handle?.sessionId === "string" ? input.handle.sessionId : scheduledSessionId(input.runId);

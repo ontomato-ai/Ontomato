@@ -6,7 +6,6 @@ import { applicationBuilderPanelDataReadRegistrations } from "../app-builder/app
 import { applicationBuilderSourceDataReadRegistrations } from "../app-builder/registered-source-reads";
 import { agentDefinitionDirectoryReadRegistrations } from "../assistant/definition-directory-reads";
 import { agentDefinitionFormReadRegistrations } from "../assistant/definition-form-reads";
-import { assistantDataReadRegistrations } from "../assistant/panel-reads";
 import { dashboardMetricDataReadRegistrations } from "../dashboard/panel-chart-read-plan";
 import { dashboardDataReadRegistrations } from "../dashboard/panel-reads";
 import { governanceDataReadRegistrations } from "../governance/registered-data-reads";
@@ -38,7 +37,6 @@ import type { RegisteredDataReadRegistration } from "./registered-data-read";
 /** Each feature module contributes its own entries; this file only lists them. */
 export const registeredDataReads: readonly RegisteredDataReadRegistration[] = [
   ...customerDataReadRegistrations,
-  ...assistantDataReadRegistrations,
   ...applicationCatalogueDataReadRegistrations,
   applicationGalleryDataReadRegistration,
   ...agentDefinitionDataReadRegistrations,
