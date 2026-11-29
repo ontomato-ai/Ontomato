@@ -25,7 +25,7 @@ import { assetGraphDataReadRegistrations } from "./asset-graph-read";
 import { productCatalogueDataReadRegistrations } from "./catalog-reads";
 import { sdkComponentDataReadRegistrations } from "./sdk-component-data-reads";
 import { customerDataReadRegistrations } from "./customer-data-read-plan";
-import { favoriteDataReadRegistrations } from "./favorite-panel";
+import { favoriteDataReadRegistrations } from "../platform-home/panel-reads";
 import { objectDetailDataReadRegistrations } from "./object-detail-reads";
 import { recentVisitDataReadRegistrations } from "../personal-workspace/recent-visits";
 import type { RegisteredDataReadRegistration } from "./registered-data-read";
