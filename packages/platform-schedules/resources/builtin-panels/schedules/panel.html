@@ -658,15 +658,6 @@
         <div class="schedules-focus-head">
           <h4 class="schedules-focus-title">{{ focusIsOffPage ? t("runs.linked") : t("runs.details") }}</h4>
           <div class="schedules-focus-actions">
-            <sdk-button
-              v-if="focusResultPath"
-              class="result-link"
-              link
-              type="primary"
-              size="small"
-              icon="chevron-right"
-              @click="openResult(focusResultPath)"
-            >{{ t("runs.viewResult") }}</sdk-button>
             <sdk-button text size="small" data-action="close-focus" @click="closeFocus">{{ t("runs.hide") }}</sdk-button>
           </div>
         </div>
@@ -681,15 +672,15 @@
           @choose="onChooseRun"
           @row-action="onRunRowAction"
         >
-          <template #cell-resultPath="{ value }">
+          <template #cell-resultLink="{ value }">
             <sdk-button
-              v-if="value"
+              v-if="resultLinkField(value)"
               link
               type="primary"
               size="small"
               data-action="run-result"
               icon="chevron-right"
-              @click.stop="openResult(String(value))"
+              @click.stop="openResultLinkField(value)"
             >{{ t("runs.viewResult") }}</sdk-button>
           </template>
           <template #row-detail="{ ref: rowRef }">

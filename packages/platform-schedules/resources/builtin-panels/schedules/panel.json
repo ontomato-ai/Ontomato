@@ -51,6 +51,11 @@
         "deepLink": true,
         "external": true
       },
+      "chatPath": {
+        "type": { "kind": "scalar", "type": "string" },
+        "default": "",
+        "external": true
+      },
       "initialValues": {
         "type": { "kind": "json" },
         "external": true
@@ -78,13 +83,6 @@
         "external": true
       },
       "search": {
-        "type": {
-          "kind": "scalar",
-          "type": "string"
-        },
-        "default": ""
-      },
-      "focusResultPath": {
         "type": {
           "kind": "scalar",
           "type": "string"
@@ -414,7 +412,7 @@
               "key": "error"
             },
             {
-              "key": "resultPath"
+              "key": "resultLink"
             }
           ],
           "rowActions": {
@@ -466,12 +464,12 @@
           },
           "runId": {
             "state": "runId"
+          },
+          "chatPath": {
+            "state": "chatPath"
           }
         },
         "outputs": {
-          "resultPath": {
-            "state": "focusResultPath"
-          },
           "isRunning": {
             "state": "focusRunning"
           },
