@@ -69,9 +69,9 @@
     },
     "members": {
       "agentPicker": {
-        "target": { "projectionId": "builtin-product-agents-conversation-picker" },
-        "inputs": { "selected": { "state": "agentTarget" } },
-        "outputs": { "selected": { "state": "agentTarget" } }
+        "target": { "panelId": "builtin-product-agents-picker" },
+        "inputs": { "agentTarget": { "state": "agentTarget" } },
+        "outputs": { "agentTarget": { "state": "agentTarget" } }
       },
       "chat": {
         "target": {

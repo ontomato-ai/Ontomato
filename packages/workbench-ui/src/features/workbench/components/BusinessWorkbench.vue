@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Component } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Component, type FunctionalComponent, type VNode } from "vue";
 import { platformRoutes as routes } from "@ontomato/platform-shell/routes";
 import { ElLoading, ElMessage } from "element-plus";
 import { useI18n } from "vue-i18n";
@@ -319,7 +319,10 @@ const inPanelApplication = computed(() => display.page.value?.featureId === PANE
  * the conversation the reader came from instead of to a blank one.
  */
 const conversationId = ref<string | null>(null);
-const conversationPanelHost = shallowRef<Pick<PanelInstanceView, "applyState" | "invoke"> | null>(null);
+const conversationPanelHost = shallowRef<(Pick<PanelInstanceView, "applyState" | "invoke"> & {
+  renderAgentPicker?(): VNode | null;
+}) | null>(null);
+const ConversationAgentPicker: FunctionalComponent = () => conversationPanelHost.value?.renderAgentPicker?.() ?? null;
 const conversationPanelState = shallowRef<Readonly<Record<string, RuntimeJsonValue>>>({});
 const conversationPanelMounted = ref(false);
 const panelChoosesAgents = computed(() => Boolean(props.conversationPanel && !props.splitNavigation));
@@ -1181,7 +1184,7 @@ function appearanceSaved(value: WorkbenchAppearance) {
     @rail-agent-selected="leaveAllTasks"
   >
     <template v-if="panelChoosesAgents" #agent-picker>
-      <div v-show="!display.pageSkill.value" data-agent-picker-placement />
+      <div v-show="!display.pageSkill.value" data-agent-picker-placement><ConversationAgentPicker /></div>
     </template>
     <template v-if="conversationPanel" #conversation>
       <component :is="conversationPanel" ref="conversationPanelHost" :display="display" :feed="feed" :chat="conversationServices"

@@ -198,15 +198,20 @@ it("mounts the chat panel from the navigation's admitted content without reopeni
 });
 
 async function conversationFixture(wholeWorkbench = false) {
-  const directory = join(__dirname, "../../../workbench-ui/resources/builtin-panels/agents-conversation");
-  const read = (file: string) => readFileSync(join(directory, file), "utf8");
   const date = "2026-11-30T00:00:00Z";
   const metadata = { domainId: null, ownerId: null, editable: false, revision: 1, createdAt: date, updatedAt: date };
-  const panel = { ...JSON.parse(read("registration.json")).panels[0].input, ...JSON.parse(read("panel.json")), ...metadata,
-    id: chatUse.panelId, visibility: "platform", content: { html: read("panel.html"), module: read("panel.mjs") } };
-  const projections = Object.fromEntries((JSON.parse(read("projections.json")) as { id: string; input: object }[])
-    .map(({ id, input }) => [id, { status: "ready", projection: { ...input, ...metadata, id } }]));
-  const content = productPanelResponseSchema.parse({ panel, projections });
+  function readContent(name: string) {
+    const directory = join(__dirname, "../../../workbench-ui/resources/builtin-panels", name);
+    const read = (file: string) => readFileSync(join(directory, file), "utf8");
+    const { id, input } = JSON.parse(read("registration.json")).panels[0];
+    const panel = { ...input, ...JSON.parse(read("panel.json")), ...metadata,
+      id, visibility: "platform", content: { html: read("panel.html"), module: read("panel.mjs") } };
+    const projections = Object.fromEntries((JSON.parse(read("projections.json")) as { id: string; input: object }[])
+      .map(({ id, input }) => [id, { status: "ready", projection: { ...input, ...metadata, id } }]));
+    return productPanelResponseSchema.parse({ panel, projections });
+  }
+  const content = readContent("agents-conversation");
+  const picker = readContent("agents-picker");
   const chat = content.projections?.["builtin-product-agents-conversation-chat"];
   if (chat?.status !== "ready") throw new Error("Missing registered conversation projection");
   const opened: ApplicationOpenResponse = { applicationId: "agents", use: chatUse, content, frame: null, allowStandalone: false,
@@ -260,8 +265,14 @@ async function conversationFixture(wholeWorkbench = false) {
       });
     }
     if (request.path.startsWith("/api/product-projections/")) {
-      const selected = content.projections?.[request.path.split("/").at(-1)!];
+      const id = request.path.split("/").at(-1)!;
+      const selected = content.projections?.[id] ?? picker.projections?.[id];
       if (selected?.status === "ready") return Response.json({ projection: selected.projection });
+    }
+    if (request.path === "/api/product-panels/nested") {
+      expect(request.body).toEqual({ source: { kind: "registered", applicationId: "agents", useId: "agents" }, memberPath: [{ member: "agentPicker" }] });
+      const { id, revision, content, manifest } = picker.panel;
+      return Response.json({ panel: { id, revision, content, manifest }, projections: picker.projections });
     }
     if (request.path === "/api/product-panels/live-reads") {
       const { reads } = request.body as { reads: ProductPanelLiveReadItem[] };
