@@ -37,8 +37,8 @@ vi.mock("../../platform-home/service", async original => ({
 }));
 
 installContentLayout({ runtimeRoot: tmpdir(), prompts: [], publicSkillsRoot: tmpdir(), knowledgeRoot: tmpdir(), runtimeResources: [] });
-const { agentDefinitionDataReadRegistrations, createAgentDefinitionDirectory } = await import("../agent-definition-directory");
-const { agentDefinitionFormReadRegistrations } = await import("../../assistant/definition-form-reads");
+const { createAgentDefinitionDirectory } = await import("../agent-definition-directory");
+const { registeredDataReads } = await import("../registered-data-reads");
 const { agentDefinitionOperations } = await import("../agent-definition-operations");
 
 const owner = { domainId: "example", userId: "reader" };
@@ -149,12 +149,12 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function planCandidateRead(
-  method: "conversationCandidates" | "available",
+async function planDirectoryRead(
+  method: "conversationCandidates" | "available" | "count",
   entryApplication?: RegisteredDataReadContext["entryApplication"],
   params: Record<string, unknown> = {},
 ) {
-  const registration = agentDefinitionDataReadRegistrations.find(read => read.method === method)!;
+  const registration = registeredDataReads.find(read => read.typeId === AGENT_DEFINITION && read.method === method)!;
   const context: RegisteredDataReadContext = {
     ...requester, entryApplication, params, inputs: {}, rowOperations: [],
     selection: { kind: "platform", typeId: AGENT_DEFINITION, method },
@@ -163,6 +163,19 @@ async function planCandidateRead(
   };
   const plan = await registration.plan(context);
   return { plan, context };
+}
+
+async function presentDirectoryCount(objectIds: string[], payload: 0 | 1) {
+  const { plan, context } = await planDirectoryRead("count");
+  expect(plan.reads).toEqual([{
+    call: { type: AGENT_DEFINITION, name: "count", parameters: {} },
+    visibleKinds: [{ kind: "AGENT", verbs: ["VIEW"] }],
+  }]);
+  return plan.present([{
+    status: "ready",
+    payload,
+    visibility: { AGENT: { VIEW: { fixed: false, all: false, authorId: null, objectIds } } },
+  }], context);
 }
 
 function candidateFacts() {
@@ -192,8 +205,8 @@ it("offers the same complete set as available at the agents platform entrance", 
   const facts = candidateFacts();
   mocks.favorites.mockResolvedValue([{ kind: "agent", id: customId }, { kind: "agent", id: builderId }]);
   const entry = { applicationId: "agents" };
-  const candidates = await planCandidateRead("conversationCandidates", entry);
-  const available = await planCandidateRead("available", entry);
+  const candidates = await planDirectoryRead("conversationCandidates", entry);
+  const available = await planDirectoryRead("available", entry);
 
   expect(candidates.plan.reads).toEqual([{ visibleKinds: [{ kind: "AGENT", verbs: ["USE"] }] }]);
   expect(candidates.plan.reads).toEqual(available.plan.reads);
@@ -213,7 +226,7 @@ it("offers the same complete set as available at the agents platform entrance", 
 it.each([{ search: " ACCOUNTS " }, { favoritesOnly: true }])("keeps the available directory's filtering with %j", async params => {
   const facts = candidateFacts();
   mocks.favorites.mockResolvedValue([{ kind: "agent", id: customId }, { kind: "agent", id: builderId }]);
-  const { plan, context } = await planCandidateRead("available", { applicationId: "agents" }, params);
+  const { plan, context } = await planDirectoryRead("available", { applicationId: "agents" }, params);
   expect(await plan.present([facts], context)).toMatchObject([{
     primaryKey: customId, fields: { favorite: true },
     outputs: { openPath: `/agents/chat?agentId=${customId}` },
@@ -229,7 +242,7 @@ it.each([
   { name: "standalone preview without an application", entry: undefined, ids: [presetId, customId] },
 ])("uses the admitted application scope for $name", async ({ entry, ids }) => {
   const facts = candidateFacts();
-  const { plan, context } = await planCandidateRead("conversationCandidates", entry, {
+  const { plan, context } = await planDirectoryRead("conversationCandidates", entry, {
     applicationId: "another-app", includePlatformAgentsInChat: false,
   });
   const offered = panelRecordListSchema.parse(await plan.present([facts], context));
@@ -239,7 +252,7 @@ it.each([
 });
 
 it("does not present candidates when this member's batch read is refused", async () => {
-  const { plan, context } = await planCandidateRead("conversationCandidates", { applicationId: "app-builder" });
+  const { plan, context } = await planDirectoryRead("conversationCandidates", { applicationId: "app-builder" });
   await expect(Promise.resolve().then(() => plan.present([{ status: "forbidden", error: "Denied" }], context)))
     .rejects.toMatchObject({ status: 403 });
   expect(mocks.channelAgents).not.toHaveBeenCalled();
@@ -269,7 +282,7 @@ it("combines four sources with localized category fields and stable outputs", as
   expect(customRecord.fields?.domainShared).toBe(true);
   expect((await directory.record(presetId)).fields?.icon).toBe('{"key":"Sparkles","color":"#EEF7FF"}');
   expect((await directory.record(retrievalId)).fieldLabels?.category).toBe("Category");
-  await expect(directory.count()).resolves.toEqual({ rows: [], total: 5 });
+  await expect(presentDirectoryCount(local.map(agent => agent.id), 1)).resolves.toEqual({ rows: [], total: 5 });
 });
 
 it("projects delegation candidate owner references without a duplicate observe row", async () => {
@@ -295,15 +308,15 @@ it("omits hidden local system agents without loading their model settings and ke
   const rows = await directory.list();
   expect(rows.map(row => row.primaryKey)).toEqual([customId, builderId]);
   expect(rows.find(row => row.primaryKey === builderId)?.outputs).toMatchObject({ category: "system", canEdit: false, canGrant: false });
-  await expect(directory.count()).resolves.toMatchObject({ total: 2 });
+  await expect(presentDirectoryCount([customId, builderId], 0)).resolves.toMatchObject({ total: 2 });
   expect(mocks.opsDiagnosis).not.toHaveBeenCalled();
   await expect(directory.record(retrievalId)).rejects.toMatchObject({ status: 403 });
   decision.mockReturnValue(false);
   await expect(directory.list()).resolves.toEqual([]);
-  await expect(directory.count()).resolves.toMatchObject({ total: 0 });
+  await expect(presentDirectoryCount([], 0)).resolves.toMatchObject({ total: 0 });
   retrievalRead.mockImplementation(() => Response.json({ success: true, data: { ...retrieval, editable: false } }));
   await expect(directory.list()).resolves.toMatchObject([{ primaryKey: retrievalId, outputs: { canEdit: false, canGrant: false } }]);
-  await expect(directory.count()).resolves.toMatchObject({ total: 1 });
+  await expect(presentDirectoryCount([], 1)).resolves.toMatchObject({ total: 1 });
 });
 
 it("shows all system definitions with editable models in the administrator settings directory", async () => {
@@ -323,7 +336,7 @@ it("shows all system definitions with editable models in the administrator setti
 });
 
 async function readSystemAgentForm(id: string, facts: JavaPanelReadResult) {
-  const registration = agentDefinitionFormReadRegistrations.find(read => read.method === "form")!;
+  const registration = registeredDataReads.find(read => read.typeId === AGENT_DEFINITION && read.method === "form")!;
   const context: RegisteredDataReadContext = {
     ...requester, params: { changedField: null }, inputs: {}, rowOperations: [],
     selection: { kind: "platform", typeId: AGENT_DEFINITION, method: "form", primaryKey: id },

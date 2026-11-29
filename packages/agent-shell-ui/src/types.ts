@@ -1,6 +1,17 @@
 import type { Component } from "vue";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import type { RuntimeJsonValue, RuntimeRunStatus, RuntimeStopReason } from "@ontomato/contracts/agent-runtime-values";
+import type {
+  AgentSessionHistoryValue,
+  AgentSessionMessageRecord,
+  AgentSessionPendingQuestion,
+  AgentSessionProcessEntry,
+  AgentSessionRunSnapshotValue,
+  AgentSessionRunValue,
+  AgentSessionTaskProcessSnapshot,
+  AgentSessionUsage,
+} from "@ontomato/contracts/agent-session-read-values";
+import type { AgentSessionTaskSnapshot } from "@ontomato/contracts/agent-session-task-snapshot";
 import type { PageSkillContext } from "@ontomato/contracts/page-context";
 import type { InlineMarkdownNode } from "./artifacts";
 
@@ -12,6 +23,49 @@ export interface ConversationInputRun {
   stopReason: RuntimeStopReason | null;
   errorMessage: string | null;
   artifacts: readonly RuntimeArtifact[];
+}
+
+export type RegisteredConversationRun = AgentSessionRunValue & { usage?: AgentSessionUsage };
+
+export interface RegisteredConversation {
+  sessionId: string | null;
+  session: AgentSessionHistoryValue["session"] | null;
+  messages: readonly AgentSessionMessageRecord[];
+  runs: readonly RegisteredConversationRun[];
+  pendingMessages: readonly AgentSessionRunSnapshotValue["pendingMessages"][number][];
+  pendingQuestions: readonly AgentSessionPendingQuestion[];
+  tasks: AgentSessionTaskSnapshot | null;
+  artifacts: readonly RuntimeArtifact[];
+  busy: boolean;
+  sending: boolean;
+  loading: boolean;
+  loadingOlder: boolean;
+  hasOlder: boolean;
+  loadError: string | null;
+  olderError: string | null;
+  sendError: string | null;
+  pendingInput: string | null;
+  historyRevision: number;
+}
+
+export type ObserveTaskProcess = (
+  target: { sessionId: string; taskId: string },
+  consume: (snapshot: AgentSessionTaskProcessSnapshot) => void,
+  fail: (error: string) => void,
+) => () => void;
+
+export interface RegisteredConversationActions {
+  send(text: string): Promise<string | null>;
+  cancel(): void | Promise<void>;
+  retry(): void | Promise<void>;
+  loadOlder(): void | Promise<void>;
+  answerQuestion(requestId: string, text: string, selectedOption?: number): Promise<boolean>;
+  observeTaskProcess: ObserveTaskProcess;
+}
+
+export interface ConversationArtifacts {
+  resolveArtifact(sessionId: string, runId: string, path: string): Promise<RuntimeArtifact | null>;
+  readArtifact(artifact: RuntimeArtifact): Promise<Blob>;
 }
 
 /** Props of every artifact renderer; the same renderer serves inline and panel views. */
@@ -73,7 +127,9 @@ export interface ArtifactRendererOverride {
   component: Component;
 }
 
-/** One thinking or tool step as the process view shows it. */
+export type StepActivity = Extract<AgentSessionProcessEntry, { kind: "tool" }>["activity"];
+
+/** The native AgentShell step available to a host tool renderer. */
 export interface ProcessStepView {
   key: string;
   kind: "thinking" | "tool";
@@ -86,6 +142,10 @@ export interface ProcessStepView {
   status: "running" | "completed" | "failed" | "unknown" | "streaming" | "done";
   output: string;
 }
+
+export type DisplayProcessStep =
+  | (ProcessStepView & { activity?: never; input?: never })
+  | (Omit<ProcessStepView, "args"> & { activity: StepActivity; input?: string; args?: never });
 
 /** Props of a tool step renderer. `fallback` is the shell's default step view. */
 export interface ToolStepProps {
@@ -293,6 +353,7 @@ export interface ShellLabels {
     model: string;
     moderation: string;
     review: string;
+    other?: string;
     patch: string;
   };
   /** Token usage labels shown on a reply when the run reports token counts. */

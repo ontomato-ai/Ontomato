@@ -47,7 +47,7 @@ vi.mock("../../governance/policy-catalog", async original => ({
 }));
 vi.mock("../../governance/policy-access", async original => ({
   ...await original<typeof import("../../governance/policy-access")>(),
-  policyObjectEntryUsagePayload: mocks.policyObjectEntryUsage,
+  policyObjectEntryUsage: mocks.policyObjectEntryUsage,
 }));
 vi.mock("../data-reads", async original => ({
   ...await original<typeof import("../data-reads")>(),
@@ -339,17 +339,17 @@ it("plans both policy picker candidate reads with their field, draft and keyword
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("plans member and role effective-access reads with a catalog only for object categories or an unfiltered list", async () => {
+it("shares one Workbench catalog for member and role effective-access reads in the same batch", async () => {
   const { prepareProjectionDataRead } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
   const catalog = { panels: [{ id: "local-panel", label: "Named panel" }], projections: [], components: [], agents: [] };
   const access = "effectiveAccess";
   const counts = "effectiveAccessCounts";
   const fixtures = [
     { type: USER, method: access, primaryKey: "u1", category: undefined, needsCatalog: true },
-    { type: USER, method: access, primaryKey: "u1", category: "entry", needsCatalog: false },
+    { type: USER, method: access, primaryKey: "u1", category: "entry", needsCatalog: true },
     { type: USER, method: access, primaryKey: "u1", category: "productObject", needsCatalog: true },
     { type: ROLE, method: access, primaryKey: "r1", category: "capabilityObject", needsCatalog: true },
-    { type: ROLE, method: access, primaryKey: "r1", category: "workflowStep", needsCatalog: false },
+    { type: ROLE, method: access, primaryKey: "r1", category: "workflowStep", needsCatalog: true },
     { type: USER, method: counts, primaryKey: "u1", category: undefined, needsCatalog: false },
     { type: ROLE, method: counts, primaryKey: "r1", category: undefined, needsCatalog: false },
     { type: USER, method: counts, primaryKey: "u-denied", category: undefined, needsCatalog: false },
@@ -407,7 +407,7 @@ it("plans member and role effective-access reads with a catalog only for object 
       ...payloads.map(value => ({ status: "ready", value })),
       { status: "forbidden", reason: "Effective permissions read denied" },
     ]);
-    expect(mocks.policyCatalog).toHaveBeenCalledTimes(3);
+    expect(mocks.policyCatalog).toHaveBeenCalledTimes(1);
     expect(mocks.policyCatalog).toHaveBeenCalledWith(viewer.domainId, credentials.locale);
     expect(mocks.read).toHaveBeenCalledTimes(1);
     expect(fetch).not.toHaveBeenCalled();
@@ -600,7 +600,7 @@ it("sends the Workbench policy catalog only to edit forms and shares it within t
   const form = { submitOn: "manual", fields: [], values, errors: [],
     save: { method: "POST", path: "/panel/governance/policies/save", bodySchema: {} } };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: form }, { status: "forbidden", error: "No policy access" },
+    { status: "ready", payload: { form } }, { status: "forbidden", error: "No policy access" },
     ...Array.from({ length: 5 }, () => ({ status: "empty" })), { status: "ready" },
   ] });
 
@@ -628,7 +628,8 @@ it("includes object entry usage only in registered entry and object policy forms
   const items = [{ kind: "PANEL", id: "orders-panel", entries: [{ id: "orders/main", label: "Orders" }] }];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.policyCatalog.mockResolvedValueOnce({ panels: [], projections: [], components: [], agents: [] });
-  mocks.policyObjectEntryUsage.mockResolvedValueOnce({ policyId: "p3", items });
+  const entryRoots = { policyId: "p3" };
+  mocks.policyObjectEntryUsage.mockResolvedValueOnce(items);
   for (const postType of policyTypes) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
     mocks.prepare.mockResolvedValueOnce({
@@ -642,8 +643,11 @@ it("includes object entry usage only in registered entry and object policy forms
     results: policyTypes.map(postType => ({
       status: "ready",
       payload: {
-        submitOn: "manual", fields: [], values: { postType }, errors: [],
-        save: { method: "POST", path: "/panel/governance/policies/save", bodySchema: {} },
+        form: {
+          submitOn: "manual", fields: [], values: { postType }, errors: [],
+          save: { method: "POST", path: "/panel/governance/policies/save", bodySchema: {} },
+        },
+        ...(postType === 3 && { entryRoots }),
       },
     })),
   });
@@ -655,7 +659,7 @@ it("includes object entry usage only in registered entry and object policy forms
   expect(system).not.toHaveProperty("value.values.entryUsage");
   expect(data).toMatchObject({ status: "ready", value: { values: { postType: 2 } } });
   expect(data).not.toHaveProperty("value.values.entryUsage");
-  expect(mocks.policyObjectEntryUsage).toHaveBeenCalledWith(credentials, viewer.domainId, "p3");
+  expect(mocks.policyObjectEntryUsage.mock.calls).toEqual([[viewer.domainId, entryRoots]]);
 });
 
 it("preserves browser error replies for missing owner records and metric execution refusals", async () => {
@@ -3883,7 +3887,7 @@ it("presents admitted application forms with existing draft IDs and domain agent
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("presents Java model records and member row operations from the same registered batch", async () => {
+it("passes through Java model records and presents member row operations from the same registered batch", async () => {
   const rowOperations = Object.fromEntries(Object.entries({
     deleteMember: REMOVE_USER,
     issue: GENERATE_USER_API_KEY,
@@ -3896,21 +3900,25 @@ it("presents Java model records and member row operations from the same register
     ...rowOperations,
     removeFixed: { operation: { kind: "PlatformOperation", id: REMOVE_USER }, target: { literal: { className: USER, primaryKey: "u2" } } },
   };
-  const view = { relationship: "owns", fromclass: "Device", toclass: "Site", desc: "", fromField: "site", toField: "id" };
+  const record = {
+    primaryKey: "owns", label: "owns", fields: { fromclass: "Device", toclass: "Site", fromField: "site", toField: "id" },
+    fieldLabels: { fromField: "Source field" },
+    outputs: { modelingPath: panelAddress("/ontology/visual-modeling", { selectedEdge: "owns", back: "playground" }) },
+  };
   const query = { total: 1, rows: [{ primaryKey: "u1", label: "Alice", fields: {} }] };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
   mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: { operations } });
   mocks.prepare.mockResolvedValueOnce({
     declaration: { result: "panelRecord" }, inputs: {}, params: {},
-    selection: { typeId: RELATIONSHIP, method: "record", primaryKey: view.relationship },
+    selection: { typeId: RELATIONSHIP, method: "record", primaryKey: record.primaryKey },
   });
   mocks.prepare.mockResolvedValueOnce({
     declaration: { result: "panelRecordQuery", rowType: USER }, inputs: {}, params: { page: { number: 1, size: 20 } },
     selection: { typeId: USER, method: "query" },
   });
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: withReadDirective({ view, fieldLabels: { fromField: "Source field" } }, { rereadAfterMs: 500 }) },
+    { status: "ready", payload: withReadDirective(record, { rereadAfterMs: 500 }) },
     { status: "ready", payload: { query, rowRefusals: { u1: {
       remove: "Built-in administrator", generateApiKey: "Key exists", regenerateApiKey: null, revokeApiKey: null, resetPassword: null,
     }, u2: { remove: "Protected external member" } } } },
@@ -3918,10 +3926,7 @@ it("presents Java model records and member row operations from the same register
 
   const prepared = await prepareRegisteredDataReads(credentials, [request, request]);
   expect(await runPreparedDataReads(credentials, prepared)).toEqual([
-    { status: "ready", rereadAfterMs: 500, value: expect.objectContaining({
-      primaryKey: "owns", fieldLabels: expect.objectContaining({ fromField: "Source field" }),
-      outputs: { modelingPath: panelAddress("/ontology/visual-modeling", { selectedEdge: "owns", back: "playground" }) },
-    }) },
+    { status: "ready", rereadAfterMs: 500, value: record },
     { status: "ready", value: query, rowOperations: { "platform:User:u1": {
       deleteMember: { available: false, unavailable: { reason: "Built-in administrator" } },
       issue: { available: false, unavailable: { reason: "Key exists" } },
@@ -3941,16 +3946,19 @@ it("presents removals for the four governance lists from the same owner batch", 
     { typeId: ORG_UNIT, method: "members", rowType: ORG_MEMBERSHIP, id: REMOVE_ORG_MEMBERSHIP, button: "removeMember" },
     { typeId: ORG_UNIT, method: "positions", rowType: ORG_POSITION, id: DELETE_ORG_POSITION, button: "deletePosition" },
   ];
-  const rows = [
-    { primaryKey: "blocked", label: "Blocked", fields: {} },
-    { primaryKey: "allowed", label: "Allowed", fields: {} },
-  ];
   const results: JavaPanelReadResult[] = [];
   const calls = [];
   const expected = [];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const { typeId, method, rowType, id, button } of cases) {
     const query = method === "query";
+    const membershipKeys = typeId === ORG_UNIT && method === "members"
+      ? { blocked: "selected-unit:u-blocked", allowed: "selected-unit:u-allowed" }
+      : { blocked: "blocked", allowed: "allowed" };
+    const rows = [
+      { primaryKey: membershipKeys.blocked, label: "Blocked", fields: {} },
+      { primaryKey: membershipKeys.allowed, label: "Allowed", fields: {} },
+    ];
     const value = query ? { rows, total: 23 } : rows;
     const params = query ? { search: "filtered", page: { number: 2, size: 5 } } : {};
     const primaryKey = query ? {} : { primaryKey: "selected-unit" };
@@ -3965,12 +3973,15 @@ it("presents removals for the four governance lists from the same owner batch", 
         declaration: { result: query ? "panelRecordQuery" : "panelRecordList", ...(!query && { rowType }) },
         selection: { typeId, method, ...primaryKey }, params, inputs: {},
       });
-      const ownerConcluded = (typeId === ROLE || typeId === PERMISSION_POLICY) && method === "query";
+      const ownerConcluded = ((typeId === ROLE || typeId === PERMISSION_POLICY) && method === "query")
+        || (typeId === ORG_UNIT && method === "members");
       results.push({
-        status: "ready", payload: ownerConcluded || !bound ? value : { value, rowRefusals: { blocked: "Owner reason", allowed: null } },
-        ...(ownerConcluded && bound && { rowOperations: { [typeId]: {
-          blocked: { [id]: { available: false, unavailable: { reason: "Owner reason" } } },
-          allowed: { [id]: { available: true } },
+        status: "ready", payload: ownerConcluded || !bound ? value : { value, rowRefusals: {
+          [membershipKeys.blocked]: "Owner reason", [membershipKeys.allowed]: null,
+        } },
+        ...(ownerConcluded && bound && { rowOperations: { [rowType]: {
+          [membershipKeys.blocked]: { [id]: { available: false, unavailable: { reason: "Owner reason" } } },
+          [membershipKeys.allowed]: { [id]: { available: true } },
         } } }),
       });
       calls.push({
@@ -3979,8 +3990,8 @@ it("presents removals for the four governance lists from the same owner batch", 
         ...(ownerConcluded && bound && { rowOperations: [id] }),
       });
       expected.push({ status: "ready", value, ...(bound && { rowOperations: {
-        [`${rowType}:blocked`]: { [button]: { available: false, unavailable: { reason: "Owner reason" } } },
-        [`${rowType}:allowed`]: { [button]: { available: true } },
+        [`${rowType}:${membershipKeys.blocked}`]: { [button]: { available: false, unavailable: { reason: "Owner reason" } } },
+        [`${rowType}:${membershipKeys.allowed}`]: { [button]: { available: true } },
       } }) });
     }
   }
@@ -4656,7 +4667,14 @@ it("uses the verified MCP scope and keeps tools and configured forms behind thei
     ] } },
     { status: "forbidden", reason: "MCP configuration read denied" },
     { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID" },
-    { status: "ready", value: { values: { name: "", url: "", headers: [] }, save: { method: "POST", path: "/api/mcp/services" } } },
+    { status: "ready", value: {
+      values: { name: "", url: "", headers: [] },
+      fields: expect.arrayContaining([expect.objectContaining({
+        path: "/headers",
+        control: expect.objectContaining({ kind: "object-array", presentation: "inline", reorderable: false, addLabel: "Add header" }),
+      })]),
+      save: { method: "POST", path: "/api/mcp/services" },
+    } },
     { status: "ready", value: {
       values: { name: "Draft", headers: [{ name: "Authorization", value: "", storedName: "Authorization" }] },
       errors: [{ field: "/url", code: "invalid_format" }],
@@ -4729,6 +4747,7 @@ it("reads external MCP services using only the batch management approval and AGE
     { method: "list", result: "panelRecordList", response: visible },
     { method: "record", primaryKey: serviceId, result: "panelRecord", response: approved(emptyRange) },
     { method: "record", primaryKey: missingId, result: "panelRecord", response: visible },
+    { method: "record", primaryKey: "invalid-id", result: "panelRecord", response: visible },
     { method: "list", result: "panelRecordList", response: { status: "forbidden", error: "MCP list denied" } },
     { method: "record", primaryKey: unusedId, result: "panelRecord", response: {
       ...visible, visibility: { AGENT: { USE: { ...emptyRange, all: true } } },
@@ -4757,6 +4776,7 @@ it("reads external MCP services using only the batch management approval and AGE
       ] },
       { status: "ready", value: { primaryKey: serviceId, fields: { headerNames: "Authorization" } } },
       { status: "error", code: "NOT_FOUND", message: "External MCP service not found" },
+      { status: "error", code: "NOT_FOUND", message: "External MCP service not found" },
       { status: "forbidden", reason: "MCP list denied" },
       { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID", message: expect.stringContaining("AGENT/VIEW") },
       { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID",
@@ -4772,7 +4792,7 @@ it("reads external MCP services using only the batch management approval and AGE
       call: { type: EXTERNAL_MCP_SERVICE, name: method, parameters: primaryKey ? { primaryKey } : {} },
     })));
     expect(fetch).toHaveBeenCalledTimes(4);
-    expect(query).toHaveBeenCalledTimes(4);
+    expect(query).toHaveBeenCalledTimes(5);
   } finally {
     pool.mockRestore();
   }

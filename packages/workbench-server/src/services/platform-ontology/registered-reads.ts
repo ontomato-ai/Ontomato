@@ -1,13 +1,14 @@
 import { z } from "zod";
-import type { PlatformOntologyType } from "@ontomato/contracts/platform-ontology";
-import { ONTOLOGY_RELATION_KIND } from "@ontomato/contracts/platform-object-types";
+import type { PlatformOntologyCountsResponse, PlatformOntologyType } from "@ontomato/contracts/platform-ontology";
 import { platformTaskSchema } from "@ontomato/contracts/platform-schedules";
 import { HttpError } from "../../utils/errors";
 import type { AssistantCredentials } from "../../utils/assistant-credentials";
 import type { JavaPanelReadResult, JavaPanelViewer, PreparedOwnerReadFacts } from "../product-panels/java-panel-reads";
 import type { PanelReadSelection } from "../product-panels/registered-data-read";
 import { ownerFactsRegistration, type RegisteredDataReadContext, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
-import { createPlatformOntologyCatalogueReads, requireOntologyCatalogueType } from "./catalogue-reads";
+import {
+  createPlatformOntologyCatalogueReads, ontologyCatalogueDataReadRegistrations, requireOntologyCatalogueType,
+} from "./catalogue-reads";
 import { PlatformOntologyOwnerReaders, type OntologyReadFact } from "./owners";
 import {
   createPlatformOntologyReadAdapter, platformOntologyInstanceRecordInput, platformOntologyInstanceSearchInput, platformOntologyInstancesInput,
@@ -23,33 +24,8 @@ import { ONTOLOGY_TYPE, PLATFORM_ONTOLOGY_TYPES, TRIGGER } from "./schema";
 export async function prepareRegisteredOntologyRead(
   selection: PanelReadSelection, viewer: JavaPanelViewer, credentials: AssistantCredentials, params: Record<string, unknown> = {},
 ): Promise<PreparedOwnerReadFacts | undefined> {
-  const { typeId, method, primaryKey } = selection;
-  if (typeId !== ONTOLOGY_TYPE && typeId !== ONTOLOGY_RELATION_KIND) return;
-  const local = (read: (catalogue: ReturnType<typeof createPlatformOntologyCatalogueReads>) => unknown): PreparedOwnerReadFacts => ({
-    facts: [], present: owner => read(createPlatformOntologyCatalogueReads(owner, credentials)),
-  });
-  if (typeId === ONTOLOGY_RELATION_KIND) {
-    switch (method) {
-      case "list": return local(catalogue => catalogue.relationKinds());
-      case "count": return local(catalogue => catalogue.relationCount());
-      case "graphEdges": return local(catalogue => catalogue.graphEdges());
-      case "record": return local(catalogue => catalogue.relationRecord(primaryKey!));
-      default: return;
-    }
-  }
-  const type = params.type as string;
-  switch (method) {
-    case "list": return local(catalogue => catalogue.list());
-    case "count": return local(catalogue => catalogue.count());
-    case "properties": return local(catalogue => catalogue.properties(type));
-    case "typeRelations": return local(catalogue => catalogue.typeRelations(type));
-    case "reads": return local(catalogue => catalogue.reads(type));
-    case "operations": return local(catalogue => catalogue.operations(type));
-    case "record": return prepareCounts(viewer, credentials, method, requireOntologyCatalogueType(primaryKey!));
-    case "counts":
-    case "countRows":
-    case "graphNodes":
-    case "instanceGraphClasses": return prepareCounts(viewer, credentials, method);
+  if (selection.typeId !== ONTOLOGY_TYPE) return;
+  switch (selection.method) {
     case "instances": return prepareInstances(viewer, credentials, params);
     case "instanceRecord": return prepareInstanceRecord(viewer, credentials, params);
   }
@@ -157,12 +133,12 @@ function prepareInstanceRecord(
   };
 }
 
-async function prepareCounts(
-  viewer: JavaPanelViewer, credentials: AssistantCredentials, method: string,
-  selectedType?: PlatformOntologyType,
-): Promise<PreparedOwnerReadFacts> {
-  const readers = new PlatformOntologyOwnerReaders(viewer, credentials);
-  const types = selectedType ? [selectedType] : PLATFORM_ONTOLOGY_TYPES;
+function prepareCounts(
+  { owner, credentials }: RegisteredDataReadContext,
+  types: readonly PlatformOntologyType[],
+  present: (counts: PlatformOntologyCountsResponse, viewer: JavaPanelViewer) => unknown,
+): PreparedOwnerReadFacts {
+  const readers = new PlatformOntologyOwnerReaders(owner, credentials);
   const { facts, register } = collectOntologyReadFacts();
   const cells = new Map(types.map(({ id }) => {
     const plan = readers.planCount(id);
@@ -171,22 +147,23 @@ async function prepareCounts(
   }));
   return {
     facts,
-    async present(owner, results) {
+    async present(viewer, results) {
       const response = await presentPlatformOntologyCounts(types, type => {
         const { plan, positions } = cells.get(type)!;
         return plan.read(positions.map(index => results[index]));
       });
-      if (method === "counts") return response;
-      const catalogue = createPlatformOntologyCatalogueReads(owner, credentials);
-      if (selectedType) return catalogue.presentTypeRecord(selectedType, response.counts[0]);
-      const present = {
-        countRows: catalogue.presentCountRows,
-        graphNodes: catalogue.presentGraphNodes,
-        instanceGraphClasses: catalogue.presentInstanceGraphClasses,
-      };
-      return present[method as keyof typeof present](response.counts);
+      return present(response, viewer);
     },
   };
+}
+
+function catalogueCountRead(
+  name: string,
+  present: (catalogue: ReturnType<typeof createPlatformOntologyCatalogueReads>, counts: PlatformOntologyCountsResponse["counts"]) => unknown,
+): RegisteredDataReadRegistration {
+  return ownerFactsRegistration(ONTOLOGY_TYPE, name, context =>
+    prepareCounts(context, PLATFORM_ONTOLOGY_TYPES, ({ counts }, viewer) =>
+      present(createPlatformOntologyCatalogueReads(viewer, context.credentials), counts)));
 }
 
 function prepareRegisteredOntologyEntry(context: RegisteredDataReadContext) {
@@ -194,10 +171,17 @@ function prepareRegisteredOntologyEntry(context: RegisteredDataReadContext) {
 }
 
 export const ontologyDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  ...([
-    "list", "count", "properties", "typeRelations", "reads", "operations", "record", "counts", "countRows", "graphNodes",
-    "instanceGraphClasses", "instances", "instanceRecord", "neighbors", "instanceSearch", "start",
-  ] as const).map(method => ownerFactsRegistration(ONTOLOGY_TYPE, method, prepareRegisteredOntologyEntry)),
-  ...(["list", "count", "graphEdges", "record"] as const).map(method =>
-    ownerFactsRegistration(ONTOLOGY_RELATION_KIND, method, prepareRegisteredOntologyEntry)),
+  ...ontologyCatalogueDataReadRegistrations,
+  ownerFactsRegistration(ONTOLOGY_TYPE, "counts", context =>
+    prepareCounts(context, PLATFORM_ONTOLOGY_TYPES, response => response)),
+  catalogueCountRead("countRows", (catalogue, counts) => catalogue.presentCountRows(counts)),
+  catalogueCountRead("graphNodes", (catalogue, counts) => catalogue.presentGraphNodes(counts)),
+  catalogueCountRead("instanceGraphClasses", (catalogue, counts) => catalogue.presentInstanceGraphClasses(counts)),
+  ownerFactsRegistration(ONTOLOGY_TYPE, "record", context => {
+    const type = requireOntologyCatalogueType(context.selection.primaryKey!);
+    return prepareCounts(context, [type], ({ counts: [count] }, viewer) =>
+      createPlatformOntologyCatalogueReads(viewer, context.credentials).presentTypeRecord(type, count));
+  }),
+  ...(["instances", "instanceRecord", "neighbors", "instanceSearch", "start"] as const).map(method =>
+    ownerFactsRegistration(ONTOLOGY_TYPE, method, prepareRegisteredOntologyEntry)),
 ];

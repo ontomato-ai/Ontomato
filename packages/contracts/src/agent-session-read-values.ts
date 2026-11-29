@@ -159,6 +159,8 @@ const toolProcessEntrySchema = z.object({
 const detailProcessEntrySchema = z.object({
   ...processBase,
   kind: z.literal("detail"),
+  /** When this detail first appeared, in milliseconds since the epoch. */
+  timestamp: timestampMsSchema.optional(),
   detail: agentSessionProcessDetailSchema,
 }).strict();
 const inputProcessEntrySchema = z.object({
