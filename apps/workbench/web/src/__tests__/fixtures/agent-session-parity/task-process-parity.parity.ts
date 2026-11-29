@@ -106,7 +106,7 @@ function ownerSurface(recording: TaskProcessRecording, supplied: readonly AgentH
   const continuous = agentSessionDataReadRegistrations.find(item => item.typeId === AGENT_SESSION && item.method === "taskProcess")?.continuous;
   expect(continuous?.delivery).toBe("append");
   const owner = { domainId: "task-process-parity-domain", userId: "task-process-parity-reader" };
-  const { parentSessionId, taskId, initial } = recording;
+  const { parentSessionId, taskId } = recording;
   const context = {
     owner, credentials: { locale: "en" },
     selection: { kind: "platform", typeId: AGENT_SESSION, method: "taskProcess", primaryKey: parentSessionId },
@@ -122,14 +122,17 @@ function ownerSurface(recording: TaskProcessRecording, supplied: readonly AgentH
   let currentStop: (() => void) | undefined;
   let releasedTerminal: string | undefined;
   const gateway = {
-    async run(childSession: string, childRun: string) {
-      expect({ childSession, childRun }).toEqual({ childSession: initial.run.sessionId, childRun: initial.cursor.runId });
+    async admit(signal?: AbortSignal) {
+      signal?.throwIfAborted();
+    },
+    async run(signal?: AbortSignal) {
+      signal?.throwIfAborted();
       const snapshot = supplied[reads++];
       if (!snapshot) throw new Error("Registered task process made an unplanned child snapshot read");
       return structuredClone(snapshot);
     },
-    async events(childSession: string, childRun: string, after: Pick<RuntimeCursor, "seq" | "streamId">, _signal: AbortSignal) {
-      expect({ childSession, childRun }).toEqual({ childSession: initial.run.sessionId, childRun: initial.cursor.runId });
+    async events(after: Pick<RuntimeCursor, "seq" | "streamId">, signal: AbortSignal) {
+      signal.throwIfAborted();
       const pipe = eventPipe();
       requests.push({ after: { seq: after.seq, streamId: after.streamId }, pipe });
       return pipe.response;
@@ -138,7 +141,7 @@ function ownerSurface(recording: TaskProcessRecording, supplied: readonly AgentH
   source.session.mockReset().mockResolvedValue({ id: parentSessionId });
   source.taskProcess.mockReset().mockImplementation(async (session: string, key: string, viewer: typeof owner) => {
     expect({ session, key, viewer }).toEqual({ session: parentSessionId, key: taskId, viewer: owner });
-    return { client: gateway, process: { mode: "inline", runtimeSessionId: initial.run.sessionId, runtimeRunId: initial.cursor.runId } };
+    return gateway;
   });
 
   const sink: RegisteredContinuousReadSink = {
