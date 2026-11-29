@@ -23,6 +23,7 @@ import {
   type ModelConnection,
   type ModelConnectionWrite,
   type ModelEntry,
+  type ModelOverrides,
   type ModelProvider,
   type ModelSettingsData,
   type ModelSettingsWrite,
@@ -69,7 +70,7 @@ import {
   ownerWriteFailure,
   type DataQueryOperationHost,
 } from "../product-panels/data-query-operations";
-import type { JavaPanelRead } from "../product-panels/java-panel-reads";
+import { readViaJava, type JavaPanelRead } from "../product-panels/java-panel-reads";
 import { ownerFactsRegistration, ownerReadRegistration, readyPayload, type RegisteredDataReadContext, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { operationHost } from "../product-panels/operation-host";
 import type {
@@ -168,6 +169,14 @@ const connectionFormValuesSchema = z.object({
 const connectionEditFormValuesSchema = connectionFormValuesSchema.partial({ apiKey: true });
 type ConnectionFormValues = z.infer<typeof connectionFormValuesSchema>;
 
+const DIRECTORY_WIRE = "@directory";
+const directoryValueFields = ["capabilities", "reasoningWire", "reasoningLevels"] as const;
+const directoryValuesSchema = z.object({
+  capabilities: z.array(modelCapabilitySchema),
+  reasoningWire: z.string(),
+  reasoningLevels: z.array(reasoningLevelSchema),
+}).strict();
+
 const modelFormValuesSchema = z.object({
   name: z.string(),
   model: z.string(),
@@ -181,6 +190,8 @@ const modelFormValuesSchema = z.object({
   additionalRequestParameters: z.string().optional(),
   modelMatch: z.string().optional(),
   reasoningPreview: z.string().optional(),
+  directoryValues: directoryValuesSchema.optional(),
+  directoryOverrides: z.array(z.enum(directoryValueFields)).optional(),
   temperature: z.number().nullable().optional(),
   topP: z.number().nullable().optional(),
   dimensions: z.number().nullable().optional(),
@@ -597,6 +608,47 @@ function toModelFormValues(name: string, entry: ModelEntry): ModelFormValues {
   };
 }
 
+function directoryValues(description: ModelDescription | undefined): z.infer<typeof directoryValuesSchema> {
+  return {
+    capabilities: description?.directoryCapabilities ?? [],
+    reasoningWire: description?.directoryWire?.ref ?? DIRECTORY_WIRE,
+    reasoningLevels: description?.directoryReasoningLevels ?? [],
+  };
+}
+
+function sameDirectoryValue(value: unknown, baseline: unknown): boolean {
+  if (Array.isArray(value) && Array.isArray(baseline))
+    return value.length === baseline.length && baseline.every(item => value.includes(item));
+  return value === baseline;
+}
+
+function normalizeDraftDirectoryValues(raw: Record<string, unknown>, changedField?: string | null): Record<string, unknown> {
+  const previous = directoryValuesSchema.optional().parse(raw.directoryValues);
+  if (!previous) return raw;
+  const priorOverrides = z.array(z.enum(directoryValueFields)).optional().parse(raw.directoryOverrides);
+  return { ...raw, ...Object.fromEntries(directoryValueFields
+    .filter(field => sameDirectoryValue(raw[field], previous[field])
+      && (changedField === `/${field}` || !priorOverrides?.includes(field)))
+    .map(field => [field, null])) };
+}
+
+async function normalizeSavedOverrides(
+  host: PanelOperationHost, target: { kind: "connection" | "model"; name: string }, entry: ModelEntry,
+): Promise<ModelEntry> {
+  if (entry.type !== "chat" || !entry.overrides) return entry;
+  const { owner, credentials } = host.executor;
+  const { results } = await readViaJava(owner, [{
+    source: { kind: "direct" },
+    call: { type: MODEL_CONNECTION, name: "describe", parameters: { target, model: entry } },
+  }], credentials);
+  const { description } = modelDescriptionResponseSchema.parse(readyPayload(results[0]!).payload);
+  const baseline = directoryValues(description);
+  const overrides = Object.fromEntries(Object.entries(entry.overrides)
+    .filter(([key, value]) => !sameDirectoryValue(value, baseline[key as keyof ModelOverrides])));
+  const { overrides: _overrides, ...model } = entry;
+  return Object.keys(overrides).length ? { ...model, overrides } : model;
+}
+
 function parseModelEntryDraft(raw: Record<string, unknown>, connectionName: string, locale?: string) {
   const defined = (value: unknown) => value !== null && value !== undefined;
   const errors: FormFieldError[] = [];
@@ -615,7 +667,7 @@ function parseModelEntryDraft(raw: Record<string, unknown>, connectionName: stri
   }
   const overrides = {
     ...(defined(raw.capabilities) && { capabilities: raw.capabilities }),
-    ...(defined(raw.reasoningWire) && { reasoningWire: raw.reasoningWire }),
+    ...(defined(raw.reasoningWire) && raw.reasoningWire !== DIRECTORY_WIRE && { reasoningWire: raw.reasoningWire }),
     ...(defined(raw.reasoningLevels) && { reasoningLevels: raw.reasoningLevels }),
   };
   const common = {
@@ -719,7 +771,7 @@ function buildModelForm(
   connectionName: string,
   existingModelName: string | null,
   settings: ModelSettingsData,
-  inputs: Pick<PanelFormRequest, "values">,
+  inputs: { values?: PanelFormRequest["values"]; changedField?: string | null },
   locale?: string,
   described?: ModelDescriptionResponse,
 ): PanelFormDescription {
@@ -746,13 +798,31 @@ function buildModelForm(
     }
     : toModelFormValues(existingModelName, settings.models[existingModelName]!);
 
-  const merged = { ...baseValues, ...(inputs.values ?? {}) };
+  const merged = { ...baseValues, ...normalizeDraftDirectoryValues(inputs.values ?? {}, inputs.changedField) };
   const evaluated = parseModelDraft(merged, connectionName, existingModelName, settings, locale);
   const embeddingAllowed = supportsEmbeddings(connection.provider);
   const isEmbedding = evaluated.values.type === "embedding";
   const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
 
   const directory = described?.description ?? (existingModelName !== null ? settings.descriptions?.[existingModelName] : undefined);
+  const baseline = directoryValues(directory);
+  const draftValues = evaluated.values as PanelFormDescription["values"];
+  const current = {
+    capabilities: draftValues.capabilities ?? baseline.capabilities,
+    reasoningWire: draftValues.reasoningWire ?? baseline.reasoningWire,
+    reasoningLevels: draftValues.reasoningLevels ?? baseline.reasoningLevels,
+  };
+  const overridden = directoryValueFields.filter(field => draftValues[field] != null && draftValues[field] !== DIRECTORY_WIRE);
+  const followDirectory = t("panels.modelSettings.followDirectory");
+  const directoryHelp = (field: typeof directoryValueFields[number], values: string) =>
+    overridden.includes(field) ? t("panels.modelSettings.directoryBaseline", { values }) : followDirectory;
+  const directoryProvider = modelProviderSchema.safeParse(directory?.providerId);
+  const directoryWireLabel = directory?.directoryWire?.fields.length
+    ? [
+      directoryProvider.success ? providerLabel(directoryProvider.data, locale) : directory?.providerId,
+      directory.directoryWire.fields.join(", "),
+    ].filter(Boolean).join(" · ")
+    : followDirectory;
   const options = (values: readonly string[], label: (value: string) => string): PanelFormOption[] =>
     values.map(value => ({ value, label: label(value), description: null, disabled: false, disabledReason: null }));
   const reasoningOptions = options(reasoningLevelSchema.options, value => t(`panels.modelSettings.reasoning.${value}`));
@@ -820,10 +890,8 @@ function buildModelForm(
     ...(!isEmbedding ? [{
       path: "/capabilities",
       label: t("panels.modelSettings.fields.capabilities"),
-      help: t("panels.modelSettings.directoryBaseline", {
-        values: directory?.directoryCapabilities.map(value =>
-          `${MODEL_CAPABILITY_ICONS[value]} ${t(`panels.modelSettings.capability.${value}`)}`).join(", ") || "—",
-      }),
+      help: directoryHelp("capabilities", baseline.capabilities.map(value =>
+        `${MODEL_CAPABILITY_ICONS[value]} ${t(`panels.modelSettings.capability.${value}`)}`).join(", ") || "—"),
       readOnly: false,
       required: false,
       fullWidth: true,
@@ -832,6 +900,7 @@ function buildModelForm(
       valueSchema: cachedZodToRuntimeJsonSchema(z.array(modelCapabilitySchema).nullable()),
       control: {
         kind: "select" as const, multiple: true, collapseTags: false,
+        placeholder: overridden.includes("capabilities") ? "—" : followDirectory,
         options: modelCapabilitySchema.options.map(value => ({
           value, label: `${MODEL_CAPABILITY_ICONS[value]} ${t(`panels.modelSettings.capability.${value}`)}`,
           description: t(`panels.modelSettings.capability.${value}.help`), disabled: false, disabledReason: null,
@@ -917,6 +986,7 @@ function buildModelForm(
       path: "/reasoningWire",
       label: t("panels.modelSettings.fields.reasoningWire"),
       warning: directory?.wireError,
+      help: directoryHelp("reasoningWire", directoryWireLabel),
       required: false,
       readOnly: false,
       fullWidth: true,
@@ -925,25 +995,29 @@ function buildModelForm(
       valueSchema: cachedZodToRuntimeJsonSchema(z.string().nullable()),
       control: {
         kind: "select" as const, filterable: true,
-        options: directory?.wireOptions.map(wire => ({
-          value: wire.ref, label: [wire.provider, wire.endpoints.join(", "), wire.fields.join(", ")].filter(Boolean).join(" · "),
-          description: wire.fields.join(", "), disabled: false, disabledReason: null,
-        })) ?? [],
+        options: [
+          { value: baseline.reasoningWire, label: directoryWireLabel, description: null, disabled: false, disabledReason: null },
+          ...(directory?.wireOptions.filter(wire => wire.ref !== baseline.reasoningWire).map(wire => ({
+            value: wire.ref, label: [wire.provider, wire.endpoints.join(", "), wire.fields.join(", ")].filter(Boolean).join(" · "),
+            description: wire.fields.join(", "), disabled: false, disabledReason: null,
+          })) ?? []),
+        ],
       },
     }, {
       path: "/reasoningLevels",
       label: t("panels.modelSettings.fields.reasoningLevels"),
-      help: t("panels.modelSettings.directoryBaseline", {
-        values: [...new Set(directory?.endpoints.flatMap(endpoint => endpoint.directoryLevels))].map(value =>
-          t(`panels.modelSettings.reasoning.${value}`)).join(", ") || "—",
-      }),
+      help: directoryHelp("reasoningLevels", baseline.reasoningLevels.map(value =>
+        t(`panels.modelSettings.reasoning.${value}`)).join(", ") || "—"),
       required: false,
       readOnly: false,
       fullWidth: true,
       section: "reasoning",
       refreshOnChange: true,
       valueSchema: cachedZodToRuntimeJsonSchema(z.array(reasoningLevelSchema).nullable()),
-      control: { kind: "select" as const, multiple: true, collapseTags: false, options: reasoningOptions },
+      control: {
+        kind: "select" as const, multiple: true, collapseTags: false, options: reasoningOptions,
+        placeholder: overridden.includes("reasoningLevels") ? "—" : followDirectory,
+      },
     }, {
       path: "/reasoningPreview",
       label: t("panels.modelSettings.fields.reasoningPreview"),
@@ -1004,7 +1078,8 @@ function buildModelForm(
   const errors = inputs.values ? evaluated.errors : [];
   return {
     values: {
-      ...evaluated.values as Record<string, RuntimeJsonValue>,
+      ...draftValues,
+      ...(!isEmbedding && { ...current, directoryValues: baseline, directoryOverrides: overridden }),
       modelMatch: directory ? [t(`panels.modelSettings.match.${directory.match}`), directory.providerId, directory.modelId]
         .filter(Boolean).join(" · ") : "",
       reasoningPreview: previewText,
@@ -2002,7 +2077,7 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
         };
       }
       const next = settingsWriteFromData(settings);
-      next.models[evaluated.modelName] = evaluated.entry;
+      next.models[evaluated.modelName] = await normalizeSavedOverrides(host, { kind: "connection", name: target.primaryKey }, evaluated.entry);
       const checked = modelSettingsWriteSchema.safeParse(next);
       if (!checked.success) {
         return { kind: "refusal", code: "INVALID_MODEL_SETTINGS", message: checked.error.issues[0]?.message ?? "Invalid model settings" };
@@ -2055,7 +2130,7 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
         if (next.defaultModel === target.primaryKey) next.defaultModel = evaluated.modelName;
         if (next.embeddingModel === target.primaryKey) next.embeddingModel = evaluated.modelName;
       }
-      next.models[evaluated.modelName] = evaluated.entry;
+      next.models[evaluated.modelName] = await normalizeSavedOverrides(host, { kind: "model", name: target.primaryKey }, evaluated.entry);
       if (next.defaultModel && next.models[next.defaultModel]?.type !== "chat") next.defaultModel = null;
       if (next.embeddingModel && next.models[next.embeddingModel]?.type !== "embedding") next.embeddingModel = null;
 
@@ -2208,8 +2283,9 @@ function prepareModelFormFacts(context: RegisteredDataReadContext, creating: boo
   const target = { kind: creating ? "connection" : "model", name };
   const inputs = modelSettingsFormInputs(context.params);
   const values = inputs.values;
+  const changedField = z.string().nullish().parse(context.params.changedField);
   const locale = context.credentials.locale;
-  const draft = values && parseModelEntryDraft(values, creating ? name : "draft", locale);
+  const draft = values && parseModelEntryDraft(normalizeDraftDirectoryValues(values, changedField), creating ? name : "draft", locale);
   const parameters = draft?.parsedEntry.success && draft.errors.length === 0
     ? { target, model: draft.parsedEntry.data, preview: true }
     : (!creating && !values ? { target, preview: true } : undefined);
@@ -2224,7 +2300,7 @@ function prepareModelFormFacts(context: RegisteredDataReadContext, creating: boo
       const model = creating ? undefined : settings.models[name];
       if (!creating && !model) throw new HttpError(404, `Model '${name}' not found`, "NOT_FOUND");
       const preview = parameters ? modelDescriptionResponseSchema.parse(readyPayload(results[1]!).payload) : undefined;
-      return buildModelForm(creating ? name : model!.connection, creating ? null : name, settings, inputs, locale, preview);
+      return buildModelForm(creating ? name : model!.connection, creating ? null : name, settings, { ...inputs, changedField }, locale, preview);
     },
   };
 }

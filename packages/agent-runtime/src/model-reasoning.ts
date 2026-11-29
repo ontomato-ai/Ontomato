@@ -59,6 +59,11 @@ function useStandard(provider: ModelProvider, endpoint: Endpoint, mode: WireMode
   }
 }
 
+function canEncodeLevel(level: ReasoningLevel, wire: { off?: WireMode; effort?: WireMode } | undefined): boolean {
+  return level === "none" ? wire?.off !== undefined : Boolean(wire?.effort?.operations.some(operation =>
+    operation.value.source === "effort" || operation.value.source === "budget"));
+}
+
 export class MissingReasoningWire extends Error {
   constructor(readonly ref: WireRef) {
     super(`Reasoning wire ${ref} no longer exists in the model directory. Select another wire or follow the directory.`);
@@ -90,22 +95,35 @@ export function describeModelReasoning(
     const mode = mapped?.budget && budget
       ? { ...mapped, budget: { ...mapped.budget, min: Math.max(mapped.budget.min ?? 0, budget.min), max: budget.max } }
       : mapped;
-    const canSetEffort = mode?.operations.some(operation => operation.value.source === "effort"
-      || operation.value.source === "budget");
     const directoryLevels = reasoningLevels.filter(level => level === "none"
       ? Boolean(effort?.values.includes("none") || toggle)
       : Boolean(effort?.values.includes(level) || (!effort && budget && baseline.wire.effort?.operations
         .some(operation => operation.value.source === "budget"))));
     const requestedLevels = overrides.reasoningLevels ?? directoryLevels;
     const levels = !wireError && capabilities.includes("reasoning")
-      ? reasoningLevels.filter(level => requestedLevels.includes(level) && (level === "none" ? off : canSetEffort))
+      ? reasoningLevels.filter(level => requestedLevels.includes(level) && canEncodeLevel(level, endpointWire))
       : [];
     return { endpoint, directoryLevels, levels, off, mode };
   });
 
+  const directoryReasoningLevels = directory.capabilities.includes("reasoning")
+    ? reasoningLevels.filter(level => endpointDetails.some(({ endpoint, directoryLevels }) =>
+      directoryLevels.includes(level) && canEncodeLevel(level, directory.endpoints[endpoint].wire)))
+    : [];
+  const directoryWires = reachable.map(endpoint => directory.endpoints[endpoint]);
+  const directoryWireFields = [...new Set(directoryWires.flatMap(({ wire }) =>
+    [...(wire.off?.operations ?? []), ...(wire.effort?.operations ?? [])].map(operation => operation.target)))];
+  const ref = directoryWires[0]?.wireRef;
+  const option = ref && getWire(ref);
+  const directoryWire = {
+    fields: directoryWireFields,
+    ...(option && directoryWires.every(source => source.wireRef === ref)
+      && reachable.every(endpoint => option.endpoints.includes(endpoint)) && { ref }),
+  };
+
   return {
     match: directory.match, providerId: directory.providerId, modelId: directory.modelId,
-    directoryCapabilities: directory.capabilities, capabilities, overrides, wireError,
+    directoryCapabilities: directory.capabilities, directoryReasoningLevels, directoryWire, capabilities, overrides, wireError,
     wireOptions: listWires(reachable),
     endpoints: endpointDetails,
     levels: reasoningLevels.filter(level => endpointDetails.some(row => row.levels.includes(level))),
