@@ -2,7 +2,7 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElButton } from "element-plus/es/components/button/index";
-import { ElInput } from "element-plus/es/components/input/index";
+import { ElInput, type InputEmits } from "element-plus/es/components/input/index";
 import { ElOption } from "element-plus/es/components/select/index";
 import { ElSelect } from "element-plus/es/components/select/index";
 import type { ParsedLogRecord } from "@ontomato/contracts/observe";
@@ -64,8 +64,8 @@ function applyKeyword(value: string) {
   keywordParam.set(value || null);
 }
 
-function applyKeywordOnEnter(event: KeyboardEvent) {
-  if (!event.isComposing) applyKeyword(filterKeyword.value);
+function applyKeywordOnEnter(event: Parameters<InputEmits["keydown"]>[0]) {
+  if (event instanceof KeyboardEvent && !event.isComposing) applyKeyword(filterKeyword.value);
 }
 
 function isAtBottom() {

@@ -80,7 +80,7 @@ type TerminalResponse = Extract<ProductPanelLiveReadFrame, { kind: "status" }>["
 interface LogStream {
   reads: LiveRequest[];
   signal: AbortSignal;
-  append(member: LogMember, source: ParsedLogSource, position: number, messages: readonly string[]): void;
+  append(member: LogMember, source: ParsedLogSource, position: number, messages: readonly [string, ...string[]]): void;
   end(member: LogMember, response: TerminalResponse): void;
 }
 
@@ -111,10 +111,11 @@ function captureLogStreams() {
         streams.push({
           reads,
           signal,
-          append(member, source, position, messages) {
+          append(member, source, position, [first, ...rest]) {
+            const parseMessage = (message: string) => parsedLogRecordSchema.parse({ source, level: "info", message });
             send({
               kind: "append", index: memberIndex(member), position,
-              items: messages.map(message => parsedLogRecordSchema.parse({ source, level: "info", message })),
+              items: [parseMessage(first), ...rest.map(parseMessage)],
             });
           },
           end(member, response) {
@@ -353,10 +354,10 @@ it("follows appended log lines only when the viewport was at the bottom", async 
 
 it("keeps the latest log window in arrival order when an append crosses the buffer limit", async () => {
   const { left, stream } = await connectBoth();
-  const messages = Array.from({ length: 5001 }, (_, index) => `line ${index + 1}`);
-  stream.append("workbenchLogs", "ontomato", 5000, messages.slice(0, 5000));
+  const remaining = Array.from({ length: 4999 }, (_, index) => `line ${index + 2}`);
+  stream.append("workbenchLogs", "ontomato", 5000, ["line 1", ...remaining]);
   await vi.waitFor(() => expect(lines(left)).toHaveLength(5000), { timeout: 5000 });
-  stream.append("workbenchLogs", "ontomato", 5001, messages.slice(5000));
+  stream.append("workbenchLogs", "ontomato", 5001, ["line 5001"]);
   await vi.waitFor(() => {
     const visible = lines(left);
     expect(visible).toHaveLength(4000);
