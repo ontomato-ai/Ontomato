@@ -7,8 +7,9 @@ await mountPanel({
     const busy = usePanelOutput("chat", "busy");
     const status = usePanelOutput("chat", "status");
     const sessionId = usePanelOutput("chat", "sessionId");
-    watch([busy, status, sessionId], ([isBusy, currentStatus, selectedSession]) => {
-      state.setState({ busy: isBusy === true, status: currentStatus, sessionId: selectedSession });
+    const cancelRunId = usePanelOutput("chat", "cancelRunId");
+    watch([busy, status, sessionId, cancelRunId], ([isBusy, currentStatus, selectedSession, cancellableRun]) => {
+      state.setState({ busy: isBusy === true, status: currentStatus, sessionId: selectedSession, cancelRunId: cancellableRun });
     }, { immediate: true });
   },
 });

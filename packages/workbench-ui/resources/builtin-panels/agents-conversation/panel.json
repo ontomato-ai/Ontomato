@@ -49,6 +49,12 @@
           "type": "string"
         },
         "default": ""
+      },
+      "cancelRunId": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        }
       }
     },
     "members": {

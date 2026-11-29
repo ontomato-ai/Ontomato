@@ -209,6 +209,7 @@ it("invokes the four published operations on the mounted chat and reports its no
   await router.push(chatUse.path);
   const agent = { className: "platform:AgentDefinition", primaryKey: randomUUID() };
   const session = { className: "platform:AgentSession", primaryKey: randomUUID() };
+  const queuedRunId = randomUUID();
   const descriptors = Object.fromEntries(Object.entries(projection.operations as Record<string, {
     operation: { id: string }; target: { input: string };
   }>).map(([name, binding]) => [name, { kind: "action", effect: "write", batch: false,
@@ -221,7 +222,7 @@ it("invokes the four published operations on the mounted chat and reports its no
       const ready = (value: unknown) => Response.json({ status: "ready", value });
       if (body.operations) return ready(descriptors);
       if (body.dataName === "candidates") return ready([{ ...agent, label: "Assistant", fields: {}, outputs: { kind: "regular", applicationId: "agents" } }]);
-      if (body.dataName === "taskSnapshot") return ready({ sessionId: session.primaryKey, tasks: [], queuedRuns: [], preparationFailures: [] });
+      if (body.dataName === "taskSnapshot") return ready({ sessionId: session.primaryKey, tasks: [], queuedRuns: [{ runId: queuedRunId, inputIds: [] }], preparationFailures: [] });
       if (body.dataName === "history") return ready({
         session: { id: session.primaryKey, agentId: agent.primaryKey, applicationId: "agents", title: "Conversation",
           origin: "user", createdAt: date, updatedAt: date, latestRun: null },
@@ -256,9 +257,10 @@ it("invokes the four published operations on the mounted chat and reports its no
   let disposed = false;
   try {
     await vi.waitFor(() => expect(ready).toHaveBeenLastCalledWith(true));
+    await vi.waitFor(() => expect(state).toHaveBeenLastCalledWith(expect.objectContaining({ busy: false, cancelRunId: null })));
     app.vm.applyState({ agentTarget: agent, sessionTarget: session });
     await vi.waitFor(() => expect(state).toHaveBeenLastCalledWith(expect.objectContaining({
-      status: "ready", busy: false, sessionId: session.primaryKey, sessionTarget: session, agentTarget: agent,
+      status: "ready", busy: true, cancelRunId: queuedRunId, sessionId: session.primaryKey, sessionTarget: session, agentTarget: agent,
     })));
     const draft = "Please check these figures before sending.";
     expect(content.panel.manifest.state.draft).toMatchObject({ type: { kind: "scalar", type: "string" }, personal: false, deepLink: false });
@@ -273,7 +275,7 @@ it("invokes the four published operations on the mounted chat and reports its no
     const calls = [
       { name: "createSession", target: agent, input: {} },
       { name: "send", target: session, input: { message: "hello", presentationBinding: { viewId: randomUUID() } } },
-      { name: "cancel", target: session, input: { runId: randomUUID() } },
+      { name: "cancel", target: session, input: { runId: state.mock.lastCall![0].cancelRunId } },
       { name: "answer", target: session, input: { message: "yes", replyTo: randomUUID(), selectedOption: 1 } },
     ];
     const mountedHost = app.getComponent(PanelHost);
@@ -287,6 +289,8 @@ it("invokes the four published operations on the mounted chat and reports its no
       });
     }
     expect(sent.filter(r => r.path.endsWith("/dispatch"))).toHaveLength(4);
+    app.vm.applyState({ sessionTarget: null });
+    await vi.waitFor(() => expect(state).toHaveBeenLastCalledWith(expect.objectContaining({ busy: false, cancelRunId: null })));
     expect(router.currentRoute.value.fullPath).toBe(chatUse.path);
     app.unmount();
     disposed = true;
