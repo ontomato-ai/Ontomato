@@ -7,8 +7,8 @@ import { shallowRef } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { useConversationDisplay, type ShellFeedbackPort } from "@ontomato/agent-shell-ui";
 import { AGENT_DEFINITION, AGENT_SESSION, DIAGNOSE_AGENT_SESSION_TURN } from "@ontomato/contracts/platform-object-identifiers";
-import { productPanelResponseSchema, type ApplicationOpenResponse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
-import { platformRoutes } from "@ontomato/platform-shell/routes";
+import { applicationPanelUseSchema, productPanelResponseSchema, type ApplicationOpenResponse } from "@ontomato/contracts/product-panels";
+import { workbenchApplications } from "../../../workbench-server/src/services/applications/builtins";
 import { workbenchI18n } from "@ontomato/workbench-ui/i18n";
 import { installPlatform, nothingAt } from "../../../../apps/workbench/web/src/__tests__/panel-frame";
 import { resetApplicationCatalog } from "../catalog";
@@ -41,10 +41,10 @@ async function mountDiagnosis(mode: "success" | "unavailable" | "refusal") {
   expect(chat.projection.operations?.diagnoseTurn).toEqual({
     operation: { kind: "PlatformOperation", id: DIAGNOSE_AGENT_SESSION_TURN }, target: { input: "sessionTarget" },
   });
-  const path = platformRoutes.chat.path;
-  const diagnosisPath = platformRoutes.diagnosis.path;
-  const use: ApplicationPanelUse = { id: "agents", pageKey: "agents", path, panelId: panel.id,
-    pageComposer: "none", names: { en: "Agent platform" }, inputs: { diagnosisPath: { literal: diagnosisPath } } };
+  const usesOf = (appId: string) => workbenchApplications.find(app => app.id === appId)!.declaration.panelUses!;
+  const use = applicationPanelUseSchema.parse(usesOf("agents").find(entry => entry.id === "agents"));
+  const path = use.path;
+  const diagnosisPath = usesOf("operations").find(entry => entry.id === "ops-diagnosis")!.path;
   const opened: ApplicationOpenResponse = { applicationId: "agents", use, content, frame: null, allowStandalone: false,
     menu: { names: use.names, singleEntry: true, groups: [], panelUses: [use] } };
   const router = createRouter({ history: createMemoryHistory(), routes: [
