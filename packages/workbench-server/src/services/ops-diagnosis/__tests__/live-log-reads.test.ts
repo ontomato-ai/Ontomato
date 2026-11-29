@@ -396,3 +396,37 @@ it("reports the collection gap again only after collection stops again past the 
   expect(gapFrames(thirdResume)).toHaveLength(1);
   expect(gapFrames(secondResume)).toHaveLength(0);
 });
+
+it.each([
+  { boundary: "below the new process start", timeShift: 1_000 },
+  { boundary: "ahead of the new process after clock rollback", timeShift: -1_000 },
+])("resumes a pre-restart position $boundary with one gap and the retained rows in order", async ({ timeShift }) => {
+  vi.useFakeTimers();
+  const oldProcessStarted = new Date("2026-11-29T00:00:01.000Z");
+  vi.setSystemTime(oldProcessStarted);
+  const oldLeft = await openLogs();
+  publishWorkbenchLog("old process line before restart");
+  publishWorkbenchLog("old process last line before restart");
+  const restartPosition = oldLeft.append.mock.calls.at(-1)![1];
+  const { shutdownLiveLogs } = await import("../../../platform/diagnosis/observe/live-logs");
+  shutdownLiveLogs();
+  vi.resetModules();
+  vi.setSystemTime(new Date(oldProcessStarted.getTime() + timeShift));
+
+  await openLogs("backend");
+  publishWorkbenchLog("retained before the left column reconnects");
+  const resumedLeft = await openLogs("workbench", restartPosition);
+  publishWorkbenchLog("new workbench line after reconnecting");
+
+  expect({
+    messages: logMessages(resumedLeft),
+    gaps: gapFrames(resumedLeft).map(([, position]) => position),
+  }).toEqual({
+    messages: [
+      GAP_MESSAGE,
+      "retained before the left column reconnects",
+      "new workbench line after reconnecting",
+    ],
+    gaps: [restartPosition],
+  });
+});
