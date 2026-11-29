@@ -1,116 +1,46 @@
-import { presentedRegisteredDataRead, type RegisteredDataReadContext, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { z } from "zod";
 import { generalConfigSaveEndpoints, type GeneralConfigKey } from "@ontomato/contracts/general-settings";
-import { DATA_QUERY_GATEWAY } from "@ontomato/contracts/panel-client-requests";
 import { GENERAL_SETTINGS } from "@ontomato/contracts/platform-object-types";
-import { panelFormSaveInputSchema, type PanelFormDescription, type PanelFormField, type PanelFormRequest, type PanelRecord } from "@ontomato/contracts/panel-projection";
+import { panelFormSaveInputSchema, type PanelFormDescription, type PanelFormField } from "@ontomato/contracts/panel-projection";
 import { tForLocale } from "../../i18n";
+import { AuthFailedError, BackendResponseError } from "../../utils/backend-client";
 import { HttpError } from "../../utils/errors";
 import { requireFormFieldNames } from "../../utils/form-field-names";
-import { cachedZodToRuntimeJsonSchema } from "../../utils/zod-json-schema";
 import { affected, ownerEnvelopeSchema, ownerPost, ownerWriteFailure, type DataQueryOperationHost } from "../product-panels/data-query-operations";
-import { operationHost } from "../product-panels/operation-host";
+import { readViaJava } from "../product-panels/java-panel-reads";
+import { defaultReadRegistration } from "../product-panels/registered-data-read";
 import type { PanelOperationActor, PanelServerOperation, SinglePanelOperationOutcome } from "../product-panels/server-operations";
 
 const key = "general";
 const operation = `${GENERAL_SETTINGS}.save`;
 export const generalSettingsSavePath = "/system-config/general";
 const valuesSchema = z.object({
-  knowledgeMaxResult: z.number().int().min(1).max(2147483647),
-  dslCookerTimeoutSeconds: z.number().int().min(1).max(Math.floor(Number.MAX_SAFE_INTEGER / 1000)),
-  lang: z.string().min(1),
+  knowledgeMaxResult: z.number().int(),
+  dslCookerTimeoutSeconds: z.number().int(),
+  lang: z.string(),
 }).strict();
 export const generalSettingsPatch = valuesSchema.partial();
 const inputSchema = panelFormSaveInputSchema.omit({ revision: true }).strict().extend({ values: generalSettingsPatch });
 const fields = valuesSchema.keyof().options;
-const caption = z.object({ label: z.string().min(1), help: z.string().min(1) });
-const settingsSchema = z.object({
-  knowledgeMaxResult: z.number(),
-  dslCookerTimeout: z.number().nullish(),
-  lang: z.string().nullish(),
-  languages: z.array(z.string()).nonempty(),
-  fields: z.object({ knowledgeMaxResult: caption, dslCookerTimeoutSeconds: caption, lang: caption }),
-});
-const languageNames: Record<string, string> = {
-  "zh-CN": "简体中文", "zh-TW": "繁體中文", en: "English", ja: "日本語", fr: "Français", it: "Italiano", de: "Deutsch", ar: "العربية",
+
+type GeneralSaveProperties = {
+  knowledgeMaxResult: { minimum: number; maximum: number };
+  dslCookerTimeoutSeconds: { minimum: number; maximum: number };
+  lang: { minLength: number };
 };
 
-function generalSettingsFacts(payload: unknown) {
-  const data = settingsSchema.parse(payload);
-  const options = Object.keys(languageNames).filter(lang => data.languages.includes(lang));
-  const values = {
-    knowledgeMaxResult: Math.max(1, data.knowledgeMaxResult),
-    dslCookerTimeoutSeconds: Math.max(1, Math.round((data.dslCookerTimeout ?? 300000) / 1000)),
-    lang: data.lang && options.includes(data.lang) ? data.lang : options[0]!,
-  };
-  return { values, options, captions: data.fields };
-}
-
-async function readSettings(host: DataQueryOperationHost) {
-  const response = await host.request(`${DATA_QUERY_GATEWAY}/businessConfig/generalForm`, { method: "GET" });
-  if (!response.ok) throw new HttpError(response.status, "Unable to read general settings", "GENERAL_SETTINGS_UNAVAILABLE");
-  return generalSettingsFacts(await response.json());
-}
-
-function requireGeneralKey(primaryKey: string) {
-  if (primaryKey !== key) throw new HttpError(404, "General settings not found", "NOT_FOUND");
-}
-
-type GeneralSettingsFacts = ReturnType<typeof generalSettingsFacts>;
-type GeneralSettingsFormInputs = Pick<PanelFormRequest, "values">;
-
-function generalSettingsPresentation(locale?: string) {
-  function record(primaryKey: string, { values, captions }: GeneralSettingsFacts): PanelRecord {
-    return {
-      primaryKey, label: tForLocale(locale, "panels.simplePages.general"),
-      fields: {
-        knowledgeMaxResult: String(values.knowledgeMaxResult),
-        dslCookerTimeoutSeconds: String(values.dslCookerTimeoutSeconds),
-        lang: languageNames[values.lang]!,
-      },
-      fieldLabels: Object.fromEntries(fields.map(field => [field, captions[field].label])),
-    };
-  }
-  return {
-    record,
-    form({ values: stored, options, captions }: GeneralSettingsFacts, inputs: GeneralSettingsFormInputs): PanelFormDescription {
-      const values = { ...stored, ...inputs.values };
-      const schema = valuesSchema.extend({ lang: z.enum([options[0]!, ...options.slice(1)]) });
-      const parsed = schema.safeParse(values);
-      return {
-        values,
-        errors: parsed.success ? [] : parsed.error.issues.map(issue => ({
-          field: `/${issue.path[0] ?? "lang"}`, code: issue.path[0] === "lang" ? "invalid_option" : "invalid_number",
-          message: tForLocale(locale, "panels.simplePages.invalidGeneral"),
-        })),
-        fields: fields.map((name): PanelFormField => ({
-          path: `/${name}`, ...captions[name], valueSchema: cachedZodToRuntimeJsonSchema(schema.shape[name]),
-          required: true, readOnly: false,
-          control: name === "lang" ? {
-            kind: "select",
-            options: options.map(value => ({ value, label: languageNames[value]!, description: null, disabled: false, disabledReason: null })),
-          } : {
-            kind: "number",
-            min: 1,
-            step: name === "dslCookerTimeoutSeconds" ? 10 : 1,
-            presentation: "stepper",
-          },
-        })),
-        save: { method: "POST", path: "/api" + generalSettingsSavePath, bodySchema: cachedZodToRuntimeJsonSchema(generalSettingsPatch) },
-      };
-    },
-  };
-}
-
-export function createGeneralSettingsPanelReadPresenter(locale?: string) {
-  const presentation = generalSettingsPresentation(locale);
-  return {
-    list: (payload: unknown) => [presentation.record(key, generalSettingsFacts(payload))],
-    record: (payload: unknown, { primaryKey }: { primaryKey: string }) =>
-      presentation.record(primaryKey, generalSettingsFacts(payload)),
-    form: (payload: unknown, inputs: GeneralSettingsFormInputs) =>
-      presentation.form(generalSettingsFacts(payload), inputs),
-  };
+async function readSettings({ owner, credentials }: PanelOperationActor) {
+  const unavailable = (status: number) => new HttpError(status, "Unable to read general settings", "GENERAL_SETTINGS_UNAVAILABLE");
+  const { results: [result] } = await readViaJava(owner, [{
+    source: { kind: "direct" },
+    call: { type: GENERAL_SETTINGS, name: "form", parameters: { primaryKey: key } },
+  }], credentials).catch((error: unknown) => {
+    if (error instanceof AuthFailedError || error instanceof BackendResponseError) throw unavailable(error.status);
+    throw error;
+  });
+  if (result.status !== "ready")
+    throw unavailable(result.status === "forbidden" ? 403 : result.status === "empty" ? 404 : 500);
+  return result.payload as PanelFormDescription;
 }
 
 function submittedValues(input: unknown) {
@@ -123,9 +53,30 @@ function submittedValues(input: unknown) {
 
 export async function saveGeneralSettings(
   host: DataQueryOperationHost, actor: PanelOperationActor, changes: z.infer<typeof generalSettingsPatch>,
+  returnValidationRefusal = false,
 ): Promise<SinglePanelOperationOutcome> {
-  const { values: current, options, captions } = await readSettings(host);
-  if (changes.lang !== undefined && !options.includes(changes.lang)) {
+  const { values, fields: formFields, save } = await readSettings(actor);
+  const { knowledgeMaxResult, dslCookerTimeoutSeconds, lang } = save.bodySchema.properties as GeneralSaveProperties;
+  const shape = valuesSchema.shape;
+  const validation = valuesSchema.extend({
+    knowledgeMaxResult: shape.knowledgeMaxResult.min(knowledgeMaxResult.minimum).max(knowledgeMaxResult.maximum),
+    dslCookerTimeoutSeconds: shape.dslCookerTimeoutSeconds.min(dslCookerTimeoutSeconds.minimum).max(dslCookerTimeoutSeconds.maximum),
+    lang: shape.lang.min(lang.minLength),
+  }).partial().safeParse(changes);
+  if (!validation.success) {
+    if (!returnValidationRefusal) throw validation.error;
+    const message = tForLocale(actor.credentials.locale, "panels.simplePages.invalidGeneral");
+    return {
+      kind: "refusal", code: "INVALID_GENERAL_SETTING", message,
+      errors: fields
+        .filter(field => validation.error.issues.some(issue => issue.path[0] === field))
+        .map(field => ({ field: `/${field}`, code: field === "lang" ? "invalid_option" : "invalid_number", message })),
+    };
+  }
+  const current = values as z.infer<typeof valuesSchema>;
+  const titles = Object.fromEntries(formFields.map(field => [field.path, field.label]));
+  const language = formFields.find(field => field.path === "/lang")!.control as Extract<PanelFormField["control"], { kind: "select" }>;
+  if (changes.lang !== undefined && !language.options.some(option => option.value === changes.lang)) {
     const message = tForLocale(actor.credentials.locale, "panels.simplePages.invalidGeneral");
     return { kind: "refusal", code: "INVALID_GENERAL_SETTING", message, errors: [{ field: "/lang", code: "invalid_option", message }] };
   }
@@ -133,7 +84,7 @@ export async function saveGeneralSettings(
   const settingsAffected = affected(GENERAL_SETTINGS, key, [GENERAL_SETTINGS]);
   type Rejected = Extract<SinglePanelOperationOutcome, { kind: "refusal" | "failure" }>;
   function failed(field: typeof fields[number], outcome: Rejected): Rejected {
-    const message = `${captions[field].label} — ${outcome.message}`;
+    const message = `${titles[`/${field}`]} — ${outcome.message}`;
     return {
       ...outcome, message,
       errors: [{ field: `/${field}`, code: "target_unavailable", message }],
@@ -167,15 +118,9 @@ export const generalSettingsOperations = [{
   inputSchema, resultSchema: valuesSchema,
   draftInput: submittedValues,
 
-  execute: (host, _target, input) => saveGeneralSettings(host, host.executor, submittedValues(input)),
+  execute: (host, _target, input) => saveGeneralSettings(host, host.executor, submittedValues(input), true),
 }] satisfies readonly PanelServerOperation[];
 
-const validateGeneralSettingsForm = ({ params }: RegisteredDataReadContext) => {
-  requireFormFieldNames(params.values, "values");
-};
-
-export const generalSettingsDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  presentedRegisteredDataRead(GENERAL_SETTINGS, "list", createGeneralSettingsPanelReadPresenter),
-  presentedRegisteredDataRead(GENERAL_SETTINGS, "record", createGeneralSettingsPanelReadPresenter),
-  presentedRegisteredDataRead(GENERAL_SETTINGS, "form", createGeneralSettingsPanelReadPresenter, validateGeneralSettingsForm),
+export const generalSettingsDataReadRegistrations = [
+  defaultReadRegistration(GENERAL_SETTINGS, "form", undefined, ({ params }) => requireFormFieldNames(params.values, "values")),
 ];

@@ -196,6 +196,7 @@
 
                                 <include>**/ServiceLogContractTest.java</include>
                                 <include>**/AuditLogPanelContractTest.java</include>
+                                <include>**/GeneralSettingsPanelContractTest.java</include>
                                 <include>**/ServiceLogJdbcTest.java</include>
                                 <include>**/OntologyRetrievalContractTest.java</include>
                                 <include>**/OntologyGenerationContractTest.java</include>
