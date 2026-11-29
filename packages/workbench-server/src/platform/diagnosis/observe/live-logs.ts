@@ -2,8 +2,14 @@ import type { ParsedLogRecord } from "@ontomato/contracts/observe";
 import type { LiveLogFilter } from "./types";
 import { workbenchLogging } from "../../../logging/logger";
 import { observedRecord, queryOntologyServiceLogs, readServiceLogWindow } from "./service-logs";
+import { workbenchProduct } from "../../../product/installed";
 const closers = new Set<() => void>();
 let sequence = 0;
+let backendSubscriptions = 0;
+// The sequence at the last transition into zero collection per source, or -1 while never interrupted.
+// Workbench records enter the buffer through every subscription, so their collection stops only when
+// no subscription remains; backend polling belongs to subscriptions whose filter reads the backend.
+const collectionStoppedAt = { workbench: -1, backend: -1 };
 const recent: Array<{ seq: number; record: ParsedLogRecord }> = [];
 function matches(record: ParsedLogRecord, filter: LiveLogFilter) {
   return (!filter.source?.length || filter.source.includes(record.source))
@@ -30,16 +36,22 @@ export function subscribeLiveLogs(
     }
     if (matches(record, filter)) send(entry.seq, record);
   };
+  const readsBackend = !filter.source?.length || filter.source.includes("backend");
   if (filter.sinceSeq !== undefined) {
-    if (recent.length && filter.sinceSeq < recent[0].seq - 1) send(-1, { source: "backend", level: "warn", message: "log_gap: requested sequence is outside the retained live buffer" });
+    const readsWorkbench = !filter.source?.length || filter.source.includes(workbenchProduct().logSource);
+    const interrupted = (readsWorkbench && collectionStoppedAt.workbench >= filter.sinceSeq)
+      || (readsBackend && collectionStoppedAt.backend >= filter.sinceSeq);
+    const overflow = recent.length > 0 && filter.sinceSeq < recent[0].seq - 1;
+    if (overflow || interrupted) send(-1, { source: "backend", level: "warn", message: "log_gap: requested sequence is outside the retained live buffer" });
     for (const entry of recent) if (entry.seq > filter.sinceSeq && matches(entry.record, filter)) {
       send(entry.seq, entry.record); if (entry.record.logId) seen.add(entry.record.logId);
     }
   }
   const unsubscribe = workbenchLogging.subscribe(record => emit(observedRecord(record, "workbench")));
   const controller = new AbortController();
+  if (readsBackend) backendSubscriptions += 1;
   const timer = setInterval(() => {
-    if (running || stopped || (filter.source?.length && !filter.source.includes("backend"))) return;
+    if (running || stopped || !readsBackend) return;
     running = true;
     const until = Date.now();
     void readServiceLogWindow({ from: new Date(since - 5000).toISOString(), to: new Date(until).toISOString() },
@@ -52,7 +64,16 @@ export function subscribeLiveLogs(
       })
       .finally(() => { running = false; });
   }, 2000).unref();
-  function cleanup() { stopped = true; clearInterval(timer); unsubscribe(); controller.abort(); closers.delete(cleanup); }
+  function cleanup() {
+    if (stopped) return;
+    stopped = true;
+    clearInterval(timer);
+    unsubscribe();
+    controller.abort();
+    closers.delete(cleanup);
+    if (closers.size === 0) collectionStoppedAt.workbench = sequence;
+    if (readsBackend && --backendSubscriptions === 0) collectionStoppedAt.backend = sequence;
+  }
   closers.add(cleanup);
   return cleanup;
 }
