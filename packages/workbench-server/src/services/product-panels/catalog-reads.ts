@@ -1202,7 +1202,7 @@ export function createProductProjectionReadAdapter(
         projection.editable
           ? currentProductGrants(owner, viewer, "projection", primaryKey).then(result => result.shared)
           : false,
-        currentProjectionUsedBy(owner, viewer, primaryKey).catch(() => ({ panels: [], hiddenCount: 0 })),
+        content.usage(primaryKey),
       ]);
       return toProductProjectionPanelRecord(projection, viewer.locale, {
         ownerLabel: projection.ownerId ? ownerLabels.get(projection.ownerId) : undefined,
@@ -1213,7 +1213,7 @@ export function createProductProjectionReadAdapter(
       });
     },
     usedBy(primaryKey: string) {
-      return currentProjectionUsedBy(owner, viewer, primaryKey);
+      return content.usage(primaryKey);
     },
     async usedByRows(primaryKey: string): Promise<PanelRecord[]> {
       const usage = await content.usage(primaryKey);
