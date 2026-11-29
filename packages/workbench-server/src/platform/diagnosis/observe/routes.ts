@@ -18,10 +18,7 @@ import type {
   TimelineEvent,
   WorkspaceManifest,
   LogSourceType,
-  ParsedLogSource,
-  LogLevel,
 } from "@ontomato/contracts/observe";
-import type { SseHeartbeatData } from "@ontomato/contracts/sse";
 import {
   requireDomainId,
   type AuthenticatedRequest,
@@ -31,7 +28,6 @@ import { parseTurnKey } from "../../../logging/log-context";
 import { HttpError } from "../../../utils/errors";
 import type {
   BackendLogQueryParams,
-  LiveLogFilter,
 } from "./types";
 /**
  * Observe API routes.
@@ -40,10 +36,8 @@ import type {
  */
 
 import { Request, Response, NextFunction, Router } from "express";
-import { randomUUID } from "node:crypto";
 import { createLogger } from "../../../logging/logger";
 
-import { initializeSse } from "../../../utils/sse";
 import { getLogSourceConfig, setLogSourceConfig } from "./config";
 import { listLogSources, probeLogSource } from "./log-sources/manager";
 import {
@@ -63,7 +57,7 @@ import {
   readWorkspaceFilePreview,
   createWorkspaceZip,
 } from "./workspaces/artifact-file";
-import { refreshLiveLogSources, subscribeLiveLogs } from "./live-logs";
+import { refreshLiveLogSources } from "./live-logs";
 import {
   clearArtifactRetentionBestEffort,
   getArtifactRetentionSnapshot,
@@ -289,93 +283,6 @@ router.get(
     }
   },
 );
-
-/* ================================================================== */
-/*  Live Logs (SSE)                                                   */
-/* ================================================================== */
-
-/**
- * GET /live-logs - SSE stream of real-time log entries.
- *
- * Query params: source, level, turnKey, keyword, since_seq
- */
-router.get("/live-logs", ...readLogs, (req: Request, res: Response) => {
-  initializeSse(res);
-
-  const listenerId = randomUUID();
-
-  // Live logs are environment-level evidence and their content is not filtered by domain; callers must still carry a business domain.
-  requireDomainId(req as AuthenticatedRequest);
-  const filter: LiveLogFilter = {};
-  if (req.query.source) {
-    filter.source = (req.query.source as string).split(
-      ",",
-    ) as ParsedLogSource[];
-  }
-  if (req.query.level) {
-    filter.level = (req.query.level as string).split(",") as LogLevel[];
-  }
-  if (req.query.turnKey) {
-    filter.turnKey = req.query.turnKey as string;
-  }
-  if (req.query.keyword) {
-    filter.keyword = req.query.keyword as string;
-  }
-  if (req.query.since_seq) {
-    filter.sinceSeq = parseInt(req.query.since_seq as string, 10);
-  }
-
-  const unsubscribe = subscribeLiveLogs(
-    listenerId,
-    filter,
-    (seq, record) => {
-      try {
-        if (!res.writableEnded) {
-          res.write(`id: ${seq}\n`);
-          res.write(`data: ${JSON.stringify(record)}\n\n`);
-        }
-      } catch {
-        cleanup();
-      }
-    },
-    () => {
-      cleanup();
-    },
-    { token: (req as AuthenticatedRequest).token },
-  );
-
-  // Heartbeat to keep connection alive
-  const heartbeat = setInterval(() => {
-    try {
-      if (!res.writableEnded) {
-        res.write("event: heartbeat\n");
-        res.write(
-          `data: ${JSON.stringify({ ts: Date.now() } satisfies SseHeartbeatData)}\n\n`,
-        );
-      }
-    } catch {
-      cleanup();
-    }
-  }, 15000);
-
-  // Auto-close after 30 minutes to prevent indefinite connection hold
-  const maxConnectionTimeout = setTimeout(
-    () => {
-      logger.info("Live-log SSE connection timed out (30min)", { listenerId });
-      cleanup();
-    },
-    30 * 60 * 1000,
-  );
-
-  function cleanup(): void {
-    clearInterval(heartbeat);
-    clearTimeout(maxConnectionTimeout);
-    unsubscribe();
-    if (!res.writableEnded) res.end();
-  }
-
-  req.on("close", cleanup);
-});
 
 /* ================================================================== */
 /*  Turns                                                             */

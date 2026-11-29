@@ -208,6 +208,51 @@ export async function runPreparedDataReads(
   }));
 }
 
+
+/** Admit the current bindings without asking any owner for the data its continuous source will stream. */
+export async function admitPreparedDataReads(
+  credentials: AssistantCredentials,
+  prepared: Awaited<ReturnType<typeof prepareRegisteredDataReads>>,
+): Promise<ProductPanelReadResponse[]> {
+  const { viewer, plans } = prepared;
+  const reads = plans.flatMap<PanelReadPath>(plan => {
+    if (!plan.ok) return plan.read ? [plan.read] : [];
+    if (plan.kind !== "data") return [];
+    const [first] = plan.reads;
+    if (!first) return [];
+    const { call: _call, ...admission } = first;
+    return [admission];
+  });
+  const batch = reads.length ? await readViaJava(viewer, reads, credentials) : undefined;
+  const results = batch?.results ?? [];
+  let index = 0;
+  return plans.map((plan): ProductPanelReadResponse => {
+    if (!plan.ok) {
+      if (!plan.read) return plan.result;
+      try { readyPayload(results[index++]!); } catch (error) {
+        if (error instanceof RegisteredDataReadFailure) return error.response;
+        throw error;
+      }
+      return plan.result;
+    }
+    if (plan.kind !== "data") return { status: "error", message: "Continuous reads are data reads", code: "PANEL_LIVE_READ_UNAVAILABLE" };
+    if (!plan.reads.length) return { status: "error", message: "Continuous read has no admission item", code: "PANEL_LIVE_READ_UNAVAILABLE" };
+    try {
+      readyPayload(results[index++]!);
+      return { status: "ready", value: null };
+    } catch (error) {
+      if (error instanceof RegisteredDataReadFailure) return error.response;
+      throw error;
+    }
+  });
+}
+
+/** The owner registration a prepared continuous read belongs to. */
+export function continuousRegistrationFor(plan: Extract<Awaited<ReturnType<typeof prepareRegisteredDataReads>>["plans"][number], { ok: true }>) {
+  if (plan.kind !== "data") return undefined;
+  return registrationFor(plan.readContext.selection);
+}
+
 /** Read one owner selection through its registration plan, directly or with an already admitted registered path. */
 export async function readPanelOwnerData(
   owner: ProductOwner,

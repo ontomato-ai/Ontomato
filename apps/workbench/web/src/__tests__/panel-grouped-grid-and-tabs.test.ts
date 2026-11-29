@@ -645,6 +645,7 @@ it("MetricChart supports fileOverride, minHeight, and exposed refresh()", async 
     operations: computed(() => ({ status: "ready" as const, value: {} })),
     data: {
       use: (name) => computed(() => (name === "template" ? template.value : result.value)),
+      observe: (name) => { throw new Error(`Unexpected member observation: ${name}`); },
       read: () => { throw new Error("unexpected read"); },
       refresh: refreshSpy,
     },
@@ -706,6 +707,7 @@ it("MetricCard supports ChartDisplay formats, truncation tooltip, and exposed re
     operations: computed(() => ({ status: "ready" as const, value: {} })),
     data: {
       use: () => computed(() => result.value),
+      observe: (name) => { throw new Error(`Unexpected member observation: ${name}`); },
       read: () => { throw new Error("unexpected read"); },
       refresh: refreshSpy,
     },

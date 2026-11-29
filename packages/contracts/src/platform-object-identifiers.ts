@@ -34,6 +34,7 @@ export const AUTOTEST_CASE_SET = "platform:AutotestCaseSet";
 export const AUTOTEST_RUN = "platform:AutotestRun";
 export const AUTOTEST_CASE_ARTIFACT = "platform:AutotestCaseArtifact";
 export const DSL_QUERY = "platform:DslQuery";
+export const SERVICE_LOG = "platform:ServiceLog";
 
 export const ACTION = "platform:Action";
 export const WORKFLOW = "platform:Workflow";

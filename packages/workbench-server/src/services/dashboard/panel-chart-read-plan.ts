@@ -7,6 +7,7 @@ import { requireChartReadRegistration } from "../product-panels/chart-sources";
 import type { prepareProjectionDataRead } from "../product-panels/data-reads";
 import type { JavaPanelRead } from "../product-panels/java-panel-reads";
 import { ownerReadRegistration, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
+import { withReadDirective } from "../product-panels/read-directive";
 import { createDashboardCardReadSource } from "./chart-sources";
 import { requireMatchingOutput } from "./metric-data";
 import { prepareDashboardCardMetadataRead } from "./panel-reads";
@@ -20,6 +21,13 @@ function metricCall({ metricId, parameters }: Pick<DashboardMetricReference, "me
   return { type: METRIC_VIEW, name: "result", parameters: { primaryKey: metricId, parameters } };
 }
 
+
+/** The metric owner's public output carries source types; the read envelope carries the same fact for rereads. */
+function presentedMetricOutput(payload: unknown) {
+  const output = dashboardMetricOutputSchema.parse(payload);
+  return withReadDirective(output, output.sourceObjectTypes !== undefined ? { sourceObjectTypes: output.sourceObjectTypes } : {});
+}
+
 /** These single-item reads share the metric owner's explicit caller-scoped registrations. */
 export async function preparePanelMetricQuery(
   viewer: ProductOwner,
@@ -31,7 +39,7 @@ export async function preparePanelMetricQuery(
   if (typeId === METRIC_VIEW && method === "result") {
     return {
       call: metricCall({ metricId: primaryKey!, parameters: metricResultParameters(runtimeJsonObjectSchema.parse(params)) }),
-      present: payload => dashboardMetricOutputSchema.parse(payload),
+      present: presentedMetricOutput,
     };
   }
   if (typeId === DASHBOARD_CARD && (method === "form" || method === "metricSource"))
@@ -47,9 +55,9 @@ export async function preparePanelMetricQuery(
   return {
     call: metricCall({ metricId: card.query.metricId, parameters: dashboardCardMetricParameters(card.query.parameters, parameters) }),
     present(payload) {
-      const output = dashboardMetricOutputSchema.parse(payload);
-      if (!registration) requireMatchingOutput(card, output);
-      return output;
+      const presented = presentedMetricOutput(payload);
+      if (!registration) requireMatchingOutput(card, presented.value);
+      return presented;
     },
   };
 }

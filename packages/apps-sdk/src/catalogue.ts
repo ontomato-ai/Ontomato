@@ -8,6 +8,7 @@ import type {
   AppsSdkThemeTokenEntry,
   AppsSdkUiDirectiveEntry,
 } from "@ontomato/contracts/apps-sdk";
+import { customerOntologyReads, customerRelationReads, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
 import { defineComponentMeta, type ComponentMetadata } from "./components";
 
 export const uiPrimitiveEntries = SDK_UI_COMPONENTS.map(({ sdkTag, sdkExport }) => ({
@@ -34,7 +35,7 @@ export const themeTokens: readonly AppsSdkThemeTokenEntry[] = sdkThemeTokenCatal
  * Only components this version actually exports may be declared, and the build checks that: a declaration for something
  * absent, or a public component with no declaration, fails it rather than shipping an undescribed component.
  */
-export const components: readonly ComponentMetadata[] = [
+const components: readonly ComponentMetadata[] = [
   defineComponentMeta({
     componentId: "MetricViewData",
     module: "@ontomato/sdk",
@@ -897,6 +898,26 @@ export const components: readonly ComponentMetadata[] = [
     ],
   }),
   defineComponentMeta({
+    componentId: "ServiceLogColumn",
+    module: "@ontomato/sdk/base",
+    exportName: "ServiceLogColumn",
+    role: "control",
+    group: "content",
+    meaning:
+      "Shows one service-log column with independent connect, pause, clear, level and keyword controls; consumes the owner's ordered log-line append batches and keeps only the visible window.",
+    effects: "Observes the owner's service log lines as the reader through the page's continuous transport; it writes no business data.",
+    bindsElement: ["PlatformObjectType:platform:ServiceLog"],
+    data: {
+      lines: {
+        results: ["platform:Diagnosis/LogRecord"],
+        required: true,
+        delivery: "append",
+        runtimeParams: ["source", "level", "keyword"],
+      },
+    },
+    configProps: ["source", "title", "subtitle", "icon"],
+  }),
+  defineComponentMeta({
     componentId: "ObjectTree",
     module: "@ontomato/sdk/base",
     exportName: "ObjectTree",
@@ -1164,17 +1185,26 @@ export const components: readonly ComponentMetadata[] = [
         results: "fromBinding",
 
         required: false,
-        // What another component gives itself, and every parameter an owner's read declares in a fixed signature: the
-        // page's own code may give any of them (a datum read for a class takes `className`).
-        runtimeParams: [
-          "agentId", "agentIds", "agentKind", "agentKinds", "agentTarget", "applicationId", "business", "by", "category", "changedField", "className", "commit", "componentId", "cursor", "defaultAgentId", "defaultAppId", "defaultCommit", "direction", "editMode",
-          "entryId", "favoritesOnly", "field", "filters", "keyword", "layers", "limit", "node", "object", "objectType", "offset",
-          "operation", "orgId", "origin", "origins", "page", "parentId", "path", "primaryKey", "rating", "relationKinds",
-          "runId", "sampleToken", "scope", "search", "section", "selectedTask", "size", "sort", "source", "sourceType", "status",
-          "target", "targetClass", "targetGroup", "template", "type", "values", "verdict", "version", "workspace", "workspaceAgent", "workspaceId",
-        ],
       },
     },
     configProps: [],
   }),
 ];
+
+const ownerReads = [
+  ...Object.values(platformObjectTypes).flatMap(({ reads }) => Object.values(reads ?? {})),
+  ...Object.values(customerOntologyReads),
+  ...Object.values(customerRelationReads),
+];
+
+export const panelDataRuntimeParams = [...new Set([
+  ...ownerReads.flatMap(read => read.parameterMode === "fixed" ? Object.keys(read.params) : []),
+  ...components.filter(({ componentId }) => componentId !== "PanelData")
+    .flatMap(({ data }) => Object.values(data ?? {}).flatMap(datum => datum.runtimeParams ?? [])),
+])].sort();
+
+// The release extracts the literal declarations for build-only config and uses this same parameter array.
+const assembledComponents = components.map(component => component.componentId === "PanelData"
+  ? { ...component, data: { "*": { ...component.data!["*"]!, runtimeParams: panelDataRuntimeParams } } }
+  : component);
+export { assembledComponents as components };

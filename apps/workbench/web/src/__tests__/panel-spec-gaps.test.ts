@@ -19,7 +19,8 @@ const baseRecord = {
   editable: false, visibility: "domain" as const, description: "",
 };
 
-const ready = (value: unknown): ProductPanelReadResponse => ({ status: "ready", value: value as never });
+type ReadyEnvelope = Partial<Pick<Extract<ProductPanelReadResponse, { status: "ready" }>, "rereadAfterMs" | "sourceObjectTypes" | "rowOperations">>;
+const ready = (value: unknown, envelope: ReadyEnvelope = {}): ProductPanelReadResponse => ({ status: "ready", value: value as never, ...envelope });
 
 function mountDirect(
   manifest: DirectPanelManifest,
@@ -387,8 +388,8 @@ it.each(["@ontomato/sdk:PanelData", "domain-component:metric-reader"])(
     const app = mountDirect(manifest, { [projection.id]: projection }, (request, independent) => {
       if (request.operations) return ready({});
       queued.push(independent);
-      return ready({ columns: [{ key: "n", label: "n", type: "number" }], rows: [{ n: queued.length }], truncation: null,
-        ...(sources && { sourceObjectTypes: sources }) });
+      return ready({ columns: [{ key: "n", label: "n", type: "number" }], rows: [{ n: queued.length }], truncation: null },
+        sources !== undefined ? { sourceObjectTypes: sources } : {});
     }, {}, ["sample"], async () => defineComponent({
       setup() {
         const data = useMemberData("current");
@@ -515,8 +516,7 @@ it("refreshes metric-bound projections whose sourceObjectTypes overlap affected 
         ],
         rows: [{ total: 10 + enrollmentVersion, pending: 4 - enrollmentVersion }],
         truncation: null,
-        sourceObjectTypes: ["CourseEnrollment"],
-      });
+      }, { sourceObjectTypes: ["CourseEnrollment"] });
     }
     if (member === "invoiceKpi") {
       invoiceReads += 1;
@@ -524,8 +524,7 @@ it("refreshes metric-bound projections whose sourceObjectTypes overlap affected 
         columns: [{ key: "count", label: "Count", type: "number" }],
         rows: [{ count: 5 }],
         truncation: null,
-        sourceObjectTypes: ["Invoice"],
-      });
+      }, { sourceObjectTypes: ["Invoice"] });
     }
     if (member === "constantKpi") {
       constantReads += 1;
@@ -533,8 +532,7 @@ it("refreshes metric-bound projections whose sourceObjectTypes overlap affected 
         columns: [{ key: "v", label: "V", type: "number" }],
         rows: [{ v: 1 }],
         truncation: null,
-        sourceObjectTypes: [],
-      });
+      }, { sourceObjectTypes: [] });
     }
     fallbackReads += 1;
     return ready({

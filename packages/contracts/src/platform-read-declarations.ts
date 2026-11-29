@@ -19,6 +19,8 @@ export type PlatformReadDeclaration<Result = PanelReadResultId> = PanelReadSigna
   source: "type" | "object";
   /** What this read returns about its target, apart from its result format. */
   meaning?: string;
+  /** The delivery this read supports. Omitting it keeps the existing whole-value read. */
+  delivery?: "value" | "append";
   result: Result;
   /**
    * Object type of each row returned by a collection read when rows belong to a different ontology type than the
@@ -51,8 +53,8 @@ export interface PlatformObjectTypeDeclaration<Result = PanelReadResultId> {
 /** Local delivery policy of the bound read; it is not part of the author or HTTP declaration. */
 export type OwnerReadDeclaration<Schema extends z.ZodTypeAny = z.ZodTypeAny> = PlatformReadDeclaration<PanelReadResultShape<Schema>> & {
   independent?: true;
-  /** An absent list from a participating owner means any changed object type can affect this value. */
-  rereadOnObjectTypes?: (value: z.output<Schema>) => readonly string[] | undefined;
+  /** This owner returns the value's source object types in the read envelope; an absent list means any type can affect it. */
+  rereadOnObjectTypes?: true;
 };
 export type OwnerObjectDeclaration = Omit<PlatformObjectTypeDeclaration, "reads"> & {
   reads?: Readonly<Record<string, OwnerReadDeclaration>>;

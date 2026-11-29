@@ -17,6 +17,8 @@ export const componentDataSchema = <Result extends z.ZodTypeAny>(result: Result)
   required: z.boolean(),
   /** Read parameters this component can supply for this datum at runtime. */
   runtimeParams: z.array(name).optional(),
+  /** How this component consumes the datum: the current value as a whole, or ordered append batches. */
+  delivery: z.enum(["value", "append"]).optional(),
 }).strict()).superRefine((data, ctx) => {
   if (!Object.hasOwn(data, "*")) return;
   if (Object.keys(data).length !== 1) {

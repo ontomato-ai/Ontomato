@@ -3666,7 +3666,7 @@ test("operationDrafts validates target form member and directs projectionOperati
   assert.equal(placedSave.slot, "headerSave");
   assert.deepEqual(placedSave.target, { source: "draft", slot: "relationForm" });
 
-  // Metric output contract carries optional sourceObjectTypes for write-triggered refresh invalidation.
+  // Metric output keeps its public dependency list; the read response envelope can carry the same fact.
   const metricOut = dashboardMetricOutputSchema.parse({
     columns: [{ key: "total", label: "Total", type: "number" }],
     rows: [{ total: 12 }],
@@ -3674,6 +3674,10 @@ test("operationDrafts validates target form member and directs projectionOperati
     sourceObjectTypes: ["Student"],
   });
   assert.deepEqual(metricOut.sourceObjectTypes, ["Student"]);
+  const { productPanelReadResponseSchema } = await import("./panel-host");
+  const envelope = productPanelReadResponseSchema.parse({ status: "ready", value: metricOut, sourceObjectTypes: ["Student"] });
+  assert.equal(envelope.status, "ready");
+  if (envelope.status === "ready") assert.deepEqual(envelope.sourceObjectTypes, ["Student"]);
 });
 
 test("targetless customer Actions live in top-level type table operations and omit object on action snapshots", async () => {

@@ -26,7 +26,7 @@ import {
 } from "@ontomato/contracts/execution-context";
 import { documentVisible, onDocumentVisibility } from "@ontomato/foundation-ui/visibility";
 import { readSseData, sseReconnectDelay } from "@ontomato/contracts/sse";
-import { confirmPanelIntent, expandDeclaredComposer, hostThemeMode, platformRouter, registerCandidateFrame, registerPanelFrame, servePageComposer } from "./app-host";
+import { confirmPanelIntent, expandDeclaredComposer, hostThemeMode, platformRouter, registerAppCandidateFrame, registerCandidateFrame, registerPanelFrame, servePageComposer } from "./app-host";
 import { panelNavigator } from "./panel-navigate";
 import {
   adoptPanelStyle, applyTheme, codedPanelTarget, composeThemes, createPanelOverlayRoot, newPanelInstanceName, PanelPersonalStateReadError, scopedPanelStyle,
@@ -45,6 +45,7 @@ import {
 import { workbenchI18n, workbenchLanguage } from "@ontomato/workbench-ui/i18n";
 import { authHost } from "@ontomato/workbench-ui/utils/auth";
 import { platformLocalDraftStore } from "./local-draft-store";
+import { observePlatformPanelLiveRead } from "./panel-live-reads";
 import type { Router } from "vue-router";
 import * as Vue from "vue";
 import { provideGlobalConfig } from "element-plus";
@@ -753,6 +754,7 @@ export function candidatePanelHost(candidate: CandidatePanelSource["workspace"] 
         ...(source.domainComponents ? { panelDomainComponents: source.domainComponents } : {}),
         use: null,
         read: request => readPanelData({ source: { kind: "candidate", workspace: source.workspace }, ...request }),
+        observe: (request, handlers) => observePlatformPanelLiveRead({ source: { kind: "candidate", workspace: source.workspace }, ...request }, { ...handlers, reportError: run.failed }, "preview"),
         confirmOperation: () => Promise.reject(Object.assign(new Error(PREVIEW_WRITE_MESSAGE), { code: PREVIEW_WRITE_FORBIDDEN })),
         // Its conversation entries open the preview's own conversation, whichever composer on the page takes them.
         expandPageComposer: entry => expandDeclaredComposer({ ...entry, preview: true }),
@@ -798,9 +800,9 @@ export function appCandidatePanelHost(
     use: null,
     panel,
     release,
-    frame: (frame, source, open) => registerCandidateFrame(
+    frame: (frame, source, open) => registerAppCandidateFrame(
       frame,
-      { id: source.app.id, ref: source.app.ref },
+      source.app,
       { pageKey, manifest: source.panel.manifest },
       open,
     ),
@@ -814,6 +816,7 @@ export function appCandidatePanelHost(
         ...(source.domainComponents ? { panelDomainComponents: source.domainComponents } : {}),
         use: null,
         read: request => readPanelData({ source: { kind: "app-candidate", app: source.app }, ...request }),
+        observe: (request, handlers) => observePlatformPanelLiveRead({ source: { kind: "app-candidate", app: source.app }, ...request }, { ...handlers, reportError: run.failed }, "preview"),
         confirmOperation: () => Promise.reject(Object.assign(new Error(PREVIEW_WRITE_MESSAGE), { code: PREVIEW_WRITE_FORBIDDEN })),
         // Its conversation entries open the preview's own conversation, whichever composer on the page takes them.
         expandPageComposer: entry => expandDeclaredComposer({ ...entry, preview: true }),
@@ -884,6 +887,7 @@ function directOptions(
     preloadComponentIds: panelProjectionComponentIds(source.panel.manifest),
     use: root ? { ...use, root } : use,
     read: (request, independent) => queuePanelRead({ source: readSource, ...request }, independent),
+    observe: (request, handlers) => observePlatformPanelLiveRead({ source: readSource, ...request }, { ...handlers, reportError: run.failed }),
     confirmOperation: (preparation, hooks) => confirmPanelIntent(
       use,
       preparation.intentId,

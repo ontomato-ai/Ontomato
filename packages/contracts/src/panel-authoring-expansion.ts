@@ -226,6 +226,10 @@ export function expandPanelAuthoringMember(
     const datum = datumDecl ?? fail(path, "The component does not declare this datum");
     if (!panelComponentAcceptsResult(datum.results, declaration.result))
       fail(path, `The component does not accept result '${declaration.result}' for this datum`);
+    const componentDelivery = datum.delivery ?? "value";
+    const readDelivery = declaration.delivery ?? "value";
+    if (componentDelivery !== readDelivery)
+      fail(path, `The component consumes '${componentDelivery}' delivery but this read provides '${readDelivery}'`);
     let source: DirectProjectionData["source"];
     if (declaration.source === "type") {
       const kind = relationship ? "Relationship" : readType.startsWith("platform:") ? "PlatformObjectType" : "ObjectType";

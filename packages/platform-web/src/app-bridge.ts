@@ -1,5 +1,5 @@
 import type {App} from 'vue';
-import {APP_BRIDGE_CHANNEL,appBridgeRequestSchema,appBridgeHttpSchema,appBridgePathSchema,appBridgeAuthStatusSchema,appBridgeInvalidationSchema,appBridgeCancelSchema,appBridgePageContextSchema,appBridgeExpandPageComposerSchema,type AppBridgeExpandPageComposer,appBridgeConfirmPanelOperationSchema,type AppBridgeConfirmPanelOperation,type AppBridgeConfirmPanelOperationResult} from '@ontomato/contracts/app-bridge';
+import {APP_BRIDGE_CHANNEL,appBridgeRequestSchema,appBridgeHttpSchema,appBridgePathSchema,appBridgeAuthStatusSchema,appBridgeInvalidationSchema,appBridgeCancelSchema,appBridgeLiveReadCompleteSchema,type AppBridgeLiveReadComplete,appBridgePageContextSchema,appBridgeExpandPageComposerSchema,type AppBridgeExpandPageComposer,appBridgeConfirmPanelOperationSchema,type AppBridgeConfirmPanelOperation,type AppBridgeConfirmPanelOperationResult} from '@ontomato/contracts/app-bridge';
 import type {AppHost} from '@ontomato/contracts/app-host';
 
 /** Bind one transferred port to the exact registered frame; messages never select an application identity. */
@@ -19,22 +19,22 @@ export function installAppBridge(app:App,host:AppHost,applicationFor:(source:obj
     const frame=[...document.querySelectorAll('iframe')].find(frame=>frame.contentWindow===source);
     if(!frame||!frame.sandbox.contains('allow-scripts')||frame.sandbox.contains('allow-same-origin'))return;
     connections.get(source)?.dispose();
-    const port=event.ports[0],requests=new Map<string,AbortController>();
+    const port=event.ports[0],requests=new Map<string,{controller:AbortController;complete?:(completion:AppBridgeLiveReadComplete)=>void}>();
     let closed=false;
-    const dispose=()=>{if(closed)return;closed=true;for(const request of requests.values())request.abort();requests.clear();port.close();stopPreferences();connections.delete(source);};
+    const dispose=()=>{if(closed)return;closed=true;for(const request of requests.values())request.controller.abort();requests.clear();port.close();stopPreferences();connections.delete(source);};
     const sendPreferences=()=>{const {locale,theme}=host.snapshot();port.postMessage({channel:APP_BRIDGE_CHANNEL,event:'preferences',result:{locale,theme}});};
     const stopPreferences=host.subscribePreferences(()=>{if(open(source))sendPreferences();});
     // The requests answered as event streams: they last as long as the stream, not one answer.
     const streams=new Set<string>();
     // A frame whose page the reader left hears nothing and keeps no stream; opened again, it hears the preferences of now.
-    connections.set(source,{dispose,pause:()=>{for(const id of streams)requests.get(id)?.abort();},resume:sendPreferences});
+    connections.set(source,{dispose,pause:()=>{for(const id of streams)requests.get(id)?.controller.abort();},resume:sendPreferences});
     const current=()=>{if(closed||applicationFor(source)!==applicationId||!frame.isConnected)throw new Error('Application frame is no longer registered');};
     port.onmessage=async event=>{
       const parsed=appBridgeRequestSchema.safeParse(event.data);if(!parsed.success)return;
       const {id,operation,payload}=parsed.data;
       try{
         current();let result:unknown=null;
-        if(operation!=='cancel'&&!open(source))throw new Error('This page is not shown');
+        if(operation!=='cancel'&&operation!=='live-read-complete'&&!open(source))throw new Error('This page is not shown');
         if(operation==='initialize')result={snapshot:host.snapshot(),execution:host.executionContext(source)};
         else if(operation==='request'){
           const input=appBridgeHttpSchema.parse(payload);
@@ -42,15 +42,24 @@ export function installAppBridge(app:App,host:AppHost,applicationFor:(source:obj
           if(typeof input.body==='string')body=input.body;
           else if(input.body!==null&&input.body!==undefined){const data=input.body as {form:unknown};if(!data||!Array.isArray(data.form))throw new Error('Invalid form body');const form=new FormData();for(const entry of data.form){if(!Array.isArray(entry)||entry.length!==2||typeof entry[0]!=='string'||typeof entry[1]!=='string'&&!(entry[1] instanceof Blob))throw new Error('Invalid form entry');form.append(entry[0],entry[1]);}body=form;}
           if(requests.has(id)||requests.size>=20)throw new Error('Invalid or excessive concurrent application request');
-          const controller=new AbortController();requests.set(id,controller);
-          let response:Response;try{response=await host.request!(source,input.path,{method:input.method,headers:input.headers,body,signal:controller.signal},input.service);}catch(reason){requests.delete(id);throw reason;}
+          const controller=new AbortController();
+          const request: {controller:AbortController;complete?:(completion:AppBridgeLiveReadComplete)=>void}={controller};
+          requests.set(id,request);
+          let response:Response;try{response=await host.request!(source,input.path,{
+            method:input.method,headers:input.headers,body,signal:controller.signal,
+            registerLiveReadCompletion:complete=>{request.complete=complete;},
+          },input.service);}catch(reason){requests.delete(id);throw reason;}
           if(response.headers.get('content-type')?.includes('text/event-stream')){
             streams.add(id);
             port.postMessage({channel:APP_BRIDGE_CHANNEL,id,result:{status:response.status,statusText:response.statusText,headers:[...response.headers.entries()],stream:true}});
             try{const reader=response.body?.getReader();if(reader)for(;;){const chunk=await reader.read();if(chunk.done)break;current();port.postMessage({channel:APP_BRIDGE_CHANNEL,id,event:'chunk',result:chunk.value});}port.postMessage({channel:APP_BRIDGE_CHANNEL,id,event:'end'});}catch(reason){port.postMessage({channel:APP_BRIDGE_CHANNEL,id,event:'stream-error',error:reason instanceof Error?reason.message:'Stream failed'});}finally{requests.delete(id);streams.delete(id);}return;
           }
           try{result={status:response.status,statusText:response.statusText,headers:[...response.headers.entries()],body:await response.arrayBuffer()};}finally{requests.delete(id);}
-        }else if(operation==='cancel'){const {requestId}=appBridgeCancelSchema.parse(payload);requests.get(requestId)?.abort();}
+        }else if(operation==='cancel'){const {requestId}=appBridgeCancelSchema.parse(payload);requests.get(requestId)?.controller.abort();}
+        else if(operation==='live-read-complete'){
+          const completion=appBridgeLiveReadCompleteSchema.parse(payload);
+          requests.get(completion.requestId)?.complete?.(completion);
+        }
         else if(operation==='navigate')host.navigate(appBridgePathSchema.parse(payload));
         else if(operation==='pageContext')host.setPageContext(source,appBridgePageContextSchema.parse(payload));
         else if(operation==='authFailure')host.onAuthFailure(appBridgeAuthStatusSchema.parse(payload));

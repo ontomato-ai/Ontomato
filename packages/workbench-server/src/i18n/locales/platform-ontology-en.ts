@@ -47,6 +47,7 @@ export const platformOntologyEn = {
   "platformOntology.types.ontologyRelationKind": "Relation kind",
   "platformOntology.types.feedbackRecord": "Feedback",
   "platformOntology.types.opsKnowledge": "Operations knowledge",
+  "platformOntology.types.serviceLog": "Service log",
   "platformOntology.types.turnEvidence": "Turn evidence",
   "platformOntology.types.autotestCaseSet": "Test case set",
   "platformOntology.types.autotestRun": "Autotest run",

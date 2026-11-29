@@ -21,7 +21,7 @@ import { valueAt } from "./form-values";
 import { resolveActiveField } from "../base/form-placement";
 import { formFieldSlotKey, useListRowSlot } from "./slot-context";
 import { projectionElement } from "./projection-element";
-import type { PanelReadPort } from "./direct";
+import type { PanelObservePort, PanelReadPort } from "./direct";
 import type { PanelText } from "./text";
 import type { AppMenuGroup, PanelBackHandlerRegistration } from "@ontomato/platform-shell";
 
@@ -142,6 +142,8 @@ export interface PanelContext {
    * owner's answer out. In a frame it goes over the frame's request path; the host fills in which panel it is.
    */
   readPanelData: PanelReadPort;
+  /** The host's continuous-read entry for append-delivered member data. */
+  observePanelData?: PanelObservePort;
   /**
    * Registers a panel-local back/close step (LIFO) with the host so browser Back (when `pushHistory: true`) and Escape
    * (when no dialog/drawer/dropdown is open) run `onBack` after the host's unified unsaved-changes guard passes.

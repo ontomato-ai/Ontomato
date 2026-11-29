@@ -1,6 +1,6 @@
 const readDirective = Symbol("panelReadDirective");
 
-type ReadDirective = { rereadAfterMs?: number };
+type ReadDirective = { rereadAfterMs?: number; sourceObjectTypes?: string[] };
 
 export function withReadDirective<T>(value: T, directive: ReadDirective) {
   return { value, [readDirective]: directive };

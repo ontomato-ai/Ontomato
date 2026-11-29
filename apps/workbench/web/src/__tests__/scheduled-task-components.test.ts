@@ -128,7 +128,11 @@ function panelFixture(options: {
   const member: PanelMemberContext = {
     key: memberKey,
     projection,
-    data: { use: () => computed(() => data.value), read: async () => data.value },
+    data: {
+      use: () => computed(() => data.value),
+      observe: (name) => { throw new Error(`Unexpected member observation: ${name}`); },
+      read: async () => data.value,
+    },
     inputs: computed(() => ({})),
     operations: computed(() => ops.value),
   };

@@ -105,6 +105,7 @@ function start(revision = 0) {
         panel!.instance,
         () => memberInputs.value,
         panel!.readPanelData,
+        panel!.observePanelData,
         ownParamsRef ? () => ownParamsRef.value : undefined,
       );
       if (!scoped) {

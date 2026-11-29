@@ -18,6 +18,7 @@ function typeReadDeclarationSchema<ResultId extends string>(result: z.ZodType<Re
     source: z.enum(["type", "object"]),
     result,
     meaning: z.string().min(1).optional(),
+    delivery: z.enum(["value", "append"]).optional(),
     rowType: runtimeKeySchema.optional(),
     outputs: z.record(runtimeKeySchema, panelReadOutputTypeSchema).optional(),
   };

@@ -6,20 +6,12 @@ import { pageDockSpaceKey } from "@ontomato/agent-shell-ui";
 import type { RunEvent } from "@ontomato/contracts/autotest";
 import { workbenchI18n } from "../../../../i18n";
 import TestPage from "../test-run/TestPage.vue";
-import LiveLogsPage from "../live-logs/LiveLogsPage.vue";
 
 /*
- * Diagnosis pages in a background tab (design "long connections" 2 and acceptance 5): a hidden tab holds none of their
- * streams, and coming back restores what the user was watching from what the server holds.
- *
- * The test page only stops watching a run: it does not take the closed stream for a failure and never asks the server to
- * stop. Back in front it reads the same run again, its id unchanged; a settled run is rebuilt from its stored results and
- * an active one by the server replaying its whole event buffer onto an emptied log, so no line appears twice.
- *
- * The live log resumes, from the last sequence it was delivered, only the panels the user left connected: a paused panel
- * stays paused and shows nothing new, and a panel the user disconnected stays off.
+ * Diagnosis test-run streaming in a background tab: a hidden tab holds no stream, and coming back rebuilds or resumes
+ * the same run without taking the interruption for a failure. The former live-log cases moved to the formal continuous
+ * member transport tests with that page's panel implementation.
  */
-
 const i18n = workbenchI18n();
 // The shell provides the room its dock takes at the page's foot.
 const global = { plugins: [i18n, ElementPlus], provide: { [pageDockSpaceKey as symbol]: ref(0) } };
@@ -159,64 +151,5 @@ describe("test run", () => {
 
     await report("visible");
     expect(live().map((source) => source.path)).toEqual(["/api/observe/autotest/runs/run-1/events"]);
-  });
-});
-
-describe("live logs", () => {
-  const record = (message: string) => ({ source: "backend", level: "info", message });
-  const panels = (wrapper: VueWrapper) => wrapper.findAll(".log-panel");
-  const button = (panel: ReturnType<typeof panels>[number], label: string) =>
-    panel.findAll("button").find((item) => item.text() === i18n.global.t(label))!;
-
-  async function open() {
-    const wrapper = mount(LiveLogsPage, { global });
-    wrappers.push(wrapper);
-    const [left, right] = panels(wrapper);
-    await button(left, "common.connect").trigger("click");
-    await button(right, "common.connect").trigger("click");
-    const [leftStream, rightStream] = live();
-    expect(leftStream.query.has("since_seq")).toBe(false);
-    return { wrapper, left, right, leftStream, rightStream };
-  }
-
-  it("resumes a connected panel from its last sequence and keeps a paused one paused", async () => {
-    const { wrapper, left, right, leftStream, rightStream } = await open();
-    leftStream.send(record("left line 1"), "11");
-    rightStream.send(record("right line 1"), "12");
-    await vi.waitFor(() => expect(wrapper.text()).toContain("right line 1"));
-    await button(right, "common.pause").trigger("click");
-    // Delivered while paused: never shown, but the stream has passed it.
-    rightStream.send(record("right line 2"), "13");
-
-    await report("hidden");
-    expect(live()).toHaveLength(0);
-
-    await report("visible");
-    const [leftResumed, rightResumed] = live();
-    expect(leftResumed.query.get("source")).toBe(leftStream.query.get("source"));
-    expect(leftResumed.query.get("since_seq")).toBe("11");
-    expect(rightResumed.query.get("source")).toBe("backend");
-    expect(rightResumed.query.get("since_seq")).toBe("13");
-    expect(button(right, "common.continue").exists()).toBe(true);
-
-    leftResumed.send(record("left line 2"), "14");
-    rightResumed.send(record("right line 3"), "15");
-    await vi.waitFor(() => expect(wrapper.text()).toContain("left line 2"));
-    expect(left.text()).toContain("left line 1");
-    expect(right.text()).toContain("right line 1");
-    expect(right.text()).not.toContain("right line 2");
-    expect(right.text()).not.toContain("right line 3");
-  });
-
-  it("leaves a panel the user disconnected off", async () => {
-    const { right, leftStream } = await open();
-    await button(right, "common.disconnect").trigger("click");
-
-    await report("hidden");
-    await report("visible");
-
-    expect(live()).toHaveLength(1);
-    expect(live()[0].query.get("source")).toBe(leftStream.query.get("source"));
-    expect(button(right, "common.connect").exists()).toBe(true);
   });
 });

@@ -537,6 +537,7 @@ it("shows forbidden and error datum states on direct RecordGraph without pretend
         operations: computed(() => ({ status: "ready" as const, value: {} })),
         data: {
           use: (name) => computed(() => (name === "nodes" ? nodesState.value : edgesState.value)),
+          observe: (name) => { throw new Error(`Unexpected member observation: ${name}`); },
           read: async (name) => (name === "nodes" ? nodesState.value : edgesState.value),
         },
       }));
