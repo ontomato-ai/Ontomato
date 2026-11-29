@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { agentChannelCommandSchema, agentDeliverySchema, agentProviderAcknowledgementSchema, agentSteerPreparationSchema, agentDirectorySchema, type AgentRunIntent, type AgentRunContext, type AgentExecutionRef, type AgentSessionRef, type AgentInput, type AgentNotification, type AgentPrepareRequest, type AgentActorRef, type AgentCredential , type AgentInputDelivery, type AgentRef } from "@ontomato/contracts/agent-channel";
 import type { AgentUserQuestionRequest } from "@ontomato/contracts/agent-user-questions";
@@ -81,6 +82,13 @@ function requestSignal(signal?: AbortSignal): AbortSignal {
 
 export interface ExternalAgentCaller { kind:"external";actor:AgentActorRef;authority:AgentRunContext["authority"];language:string;credential:AgentCredential }
 export interface AgentProvider { id: string; hostId: string; url: string; token: string }
+type AgentNameLookup = {
+  agent: AgentRef;
+  actor: AgentActorRef;
+  domainId: string;
+  language: string;
+  executionUserId?: string | null;
+};
 type Listener = () => void;
 type SealedCancellation = { scope: Scope; intent: AgentRunIntent; cancelHost: boolean; wasStarting: boolean };
 
@@ -189,6 +197,20 @@ export class AgentChannel {
   }
   private executionActor(intent: AgentRunIntent) {
     return intent.executionUserId ? {userId:intent.executionUserId,domainId:intent.channel.actor.domainId} : null;
+  }
+  private async directoryAgentName(lookup: AgentNameLookup, credential: AgentCredential, signal?: AbortSignal) {
+    const { agent, actor, domainId, language, executionUserId } = lookup;
+    const provider = this.provider(agent.providerId);
+    const directory = agentDirectorySchema.safeParse(await this.post(provider, "/list", {
+      providerId: provider.id, actor,
+      executionActor: executionUserId ? { userId: executionUserId, domainId } : null,
+      language,
+    }, domainId, credential, signal));
+    if (!directory.success) throw new RuntimeError(502, "INVALID_PROVIDER_DIRECTORY", "The provider returned invalid agent directory entries or display names");
+    const match = directory.data.agents.find(entry => entry.ref.providerId === agent.providerId && entry.ref.agentId === agent.agentId);
+    if (!match) throw new RuntimeError(404, "AGENT_NOT_FOUND", "Agent is not in its provider directory");
+    if (!match.name.trim()) throw new RuntimeError(502, "INVALID_PROVIDER_DIRECTORY", "The provider did not supply a display name for the agent");
+    return match.name;
   }
   async file(intent:AgentRunIntent,fileId:string,signal?:AbortSignal) {
     const provider=this.provider(intent.session.providerId);
@@ -401,12 +423,16 @@ export class AgentChannel {
    * the latest run intent's identity; only a conversation without runs takes the caller's.
    */
   private async accept(target: AgentSessionRef, actor: AgentRunContext["actor"], input: AgentInput, options: {
-    requestedBy?: AgentExecutionRef; resultRecipientRunId?: string; steer?: boolean; external?: ExternalAgentCaller;
+    requestedBy?: AgentExecutionRef; resultRecipientRunId?: string; steer?: boolean; external?: ExternalAgentCaller; signal?: AbortSignal;
     web?: {runId:string;channel:AgentRunContext;language:string;context:AgentRunIntent["context"];credential:AgentCredential;executionUserId?:string|null;presentationBinding?:PresentationBinding};
   } = {}) {
     const {requestedBy,resultRecipientRunId,steer=false,external,web}=options, scope=this.scope(target,actor.domainId);
     let launch: AgentRunIntent | undefined;
-    const accepted=await this.runtime.locked(scope,target.sessionId,async (): Promise<{delivery:AgentInputDelivery | null;input:MessageRow;replayed:boolean}> => {
+    type Accepted = { delivery: AgentInputDelivery | null; input: MessageRow; replayed: boolean };
+    type PendingName = { lookup: AgentNameLookup; credential: AgentCredential };
+    const acceptLocked = (
+      name?: { lookup: AgentNameLookup; value: string },
+    ) => this.runtime.locked(scope, target.sessionId, async (): Promise<Accepted | PendingName> => {
       if(input.role === "notification" && input.kind === "agent-result" && "session" in input.source) {
         const delivered=await this.facts.delivered(scope,target.sessionId,input.source);
         if(delivered) return {input:(await this.facts.receipt(scope,delivered))!,delivery:null,replayed:true};
@@ -453,8 +479,9 @@ export class AgentChannel {
           break;
         }
       }
-      const received=await this.facts.receive(scope,target.sessionId,input,{mode:steer || (input.role==="notification" && input.replyTo)?"steer":"followup",...(web?{id:web.runId}:{}),intentId:existingRun ?? undefined});
+      const receive = () => this.facts.receive(scope,target.sessionId,input,{mode:steer || (input.role==="notification" && input.replyTo)?"steer":"followup",...(web?{id:web.runId}:{}),intentId:existingRun ?? undefined});
       if(existingRun) {
+        const received = await receive();
         const running = existingRun === openRun;
         if(running) await this.runtime.inputReceived(scope,existingRun,received);
         return {input:received,replayed:false,delivery:{messageId:received.id,sessionRef:target,runId:existingRun,delivery:"steer",status:running?"running":"starting"}};
@@ -464,7 +491,7 @@ export class AgentChannel {
         ? await this.facts.intent(scope,resultRecipientRunId)
         : latest;
       const sendingRun=input.role === "notification" && "session" in input.source ? await this.facts.intent(this.scope(input.source.session,scope.domainId),input.source.runId) : null;
-      if(sendingRun?.cancelled || (previous?.cancelled && !requestedBy && !external)) return {input:received,delivery:null,replayed:false};
+      if(sendingRun?.cancelled || (previous?.cancelled && !requestedBy && !external)) return {input:await receive(),delivery:null,replayed:false};
       const runId=web?.runId ?? randomUUID();
       const requesterRun=requestedBy ? (await this.runtime.store.run(this.scope(requestedBy.session,actor.domainId),requestedBy.runId)).run : null;
       const requester=requesterRun?.channel;
@@ -472,18 +499,35 @@ export class AgentChannel {
         requestedBy:external?null:requestedBy ?? previous!.channel.requestedBy,root:external?{session:target,runId}:requester?.root ?? previous!.channel.root,
         userRecipient:external ? null : requester?.userRecipient ?? previous?.channel.userRecipient ?? null};
       const channel:AgentRunContext={...baseChannel,authority:{...baseChannel.authority,executionKind:latest?.channel.authority.executionKind ?? baseChannel.authority.executionKind}};
+      const language = web?.language ?? external?.language ?? requesterRun?.language ?? previous!.language;
+      const executionUserId = web ? web.executionUserId : external ? null : requesterRun ? requesterRun.executionUserId : previous?.executionUserId;
+      let agentName: string | undefined;
+      if (channel.requestedBy) {
+        const lookup = { agent: channel.agent, actor: channel.actor, domainId: scope.domainId, language, executionUserId };
+        if (!name || !isDeepStrictEqual(name.lookup, lookup)) {
+          return { lookup, credential: web?.credential ?? external?.credential ?? this.credential(channel) };
+        }
+        agentName = name.value;
+      }
+      const received = await receive();
       const intent = await this.facts.reserve(scope,target.sessionId,runId,received.id,channel,{
-        language:web?.language ?? external?.language ?? requesterRun?.language ?? previous!.language,
+        language,
         context:resultRecipientRunId ? previous!.context : web?.context ?? binding.context,
-        executionUserId:web ? web.executionUserId : external ? null : requesterRun ? requesterRun.executionUserId : previous?.executionUserId,
-        queued,agentName:previous?.agentName,
-      });
+        executionUserId,
+        queued, agentName,
+    });
       if((web || external) && channel.root.runId===runId)
         this.remember(channel,web?.credential ?? external!.credential,web?.presentationBinding);
       this.retain(intent);
       if(!queued) launch=intent;
       return {input:received,replayed:false,delivery:{messageId:received.id,sessionRef:target,runId,delivery:"run",status:"starting"}};
-    });
+      });
+    const initial = await acceptLocked();
+    // The provider may call back into the Runtime. Revalidate the admission after the directory call, before writing input.
+    const accepted = "lookup" in initial
+      ? await acceptLocked({ lookup: initial.lookup, value: await this.directoryAgentName(initial.lookup, initial.credential, options.signal) })
+      : initial;
+    if ("lookup" in accepted) throw new RuntimeError(409, "AGENT_CHANGED", "The delegated agent changed while reading its directory");
     this.emitChange(scope,target.sessionId);
     if(launch) {
       if(web) { await this.prepare(launch);accepted.delivery!.status="running";accepted.input=(await this.facts.receipt(scope,accepted.input.id))!; }
@@ -493,7 +537,7 @@ export class AgentChannel {
     const {id,runId,messageSeq,contextSeq,message}=accepted.input;
     return {...accepted,input:{id,runId,messageSeq,contextSeq,message},pendingQuestions:await this.facts.pendingQuestions(scope,target.sessionId)};
   }
-  async deliver(target: AgentSessionRef, actor: AgentRunContext["actor"], input: AgentNotification, options:{requestedBy?:AgentExecutionRef;resultRecipientRunId?:string;steer?:boolean;external?:ExternalAgentCaller}={}) {
+  async deliver(target: AgentSessionRef, actor: AgentRunContext["actor"], input: AgentNotification, options:{requestedBy?:AgentExecutionRef;resultRecipientRunId?:string;steer?:boolean;external?:ExternalAgentCaller;signal?:AbortSignal}={}) {
     const accepted=await this.accept(target,actor,input,options);
     return {messageId:accepted.input.id,taskId:accepted.delivery?.delivery==="run"?accepted.delivery.runId:null,sessionRef:target};
   }
@@ -692,18 +736,13 @@ export class AgentChannel {
       refuseUndelegatable(command.agent);
       const target = { providerId: command.agent.providerId, sessionId: randomUUID() }, targetScope = this.scope(target, scope.domainId);
       const runId=randomUUID();
-      const port = this.provider(command.agent.providerId);
-      const directory = agentDirectorySchema.parse(await this.post(port, "/list", {
-        providerId: port.id,
-        actor: channel.actor,
-        executionActor: current?.executionUserId ? { userId: current.executionUserId, domainId: scope.domainId } : null,
-        language: run.language,
-      }, scope.domainId, external?.credential ?? this.credential(current!.channel!), signal));
-      const agent = directory.agents.find(entry => entry.ref.providerId === command.agent.providerId && entry.ref.agentId === command.agent.agentId);
-      if (!agent) throw new RuntimeError(404, "AGENT_NOT_FOUND", "Agent is not in its provider directory");
+      const agentName = await this.directoryAgentName({
+        agent: command.agent, actor: channel.actor, domainId: scope.domainId,
+        language: run.language, executionUserId: current?.executionUserId,
+      }, external?.credential ?? this.credential(current!.channel!), signal);
       const intent = await this.runtime.locked(targetScope, target.sessionId, () => this.facts.reserve(targetScope, target.sessionId,runId,randomUUID(),
         { agent: command.agent, actor: channel.actor, authority: channel.authority, requestedBy: source ?? null, root: channel.root ?? {session:target,runId}, userRecipient: current?.channel?.userRecipient ?? null },
-        { language: run.language,context: command.context, title: command.title, agentName: agent.name, create: { binding: { agent: command.agent, actor: channel.actor, parent: source ?? null, context: command.context },
+        { language: run.language,context: command.context, title: command.title, agentName, create: { binding: { agent: command.agent, actor: channel.actor, parent: source ?? null, context: command.context },
           input: { role: "notification", kind: "agent-message", source: source ?? {kind:"external"}, content: command.message, timestamp: Date.now() } } }));
       if (external) this.remember(intent.channel,external.credential);
       this.retain(intent);
@@ -733,7 +772,7 @@ export class AgentChannel {
         const question = await this.facts.question(scope.domainId,command.replyTo);
         if (!("session" in question.source) || question.source.session.providerId !== target.providerId || question.source.session.sessionId !== target.sessionId) throw new RuntimeError(400,"INVALID_REPLY","The question was sent by another conversation");
       }
-      return this.deliver(target,channel.actor,input,{requestedBy:child?source:undefined,steer:command.steer===true || !!command.replyTo,...(external?{external}:{})});
+      return this.deliver(target,channel.actor,input,{requestedBy:child?source:undefined,steer:command.steer===true || !!command.replyTo,...(external?{external}:{}),...(signal?{signal}:{})});
     }
     const entry = await this.facts.task(scope.domainId,command.taskId);
     if (!entry || (source?!await this.accessible(entry.intent,source.session,scope.domainId):channel.actor.id!==entry.intent.channel.actor.id)) throw new RuntimeError(403, "FORBIDDEN", "Execution is outside your delegation tree");
