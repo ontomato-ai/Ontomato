@@ -3,6 +3,7 @@ import { computed, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import { usePageCounter, type ConversationDisplay, type PanelChatHost } from "@ontomato/agent-shell-ui";
+import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { isApplicationPanelUse } from "@ontomato/contracts/product-panels";
 import { PanelHost, type PanelHostLabels, type PanelInstanceView } from "@ontomato/platform-shell";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
@@ -13,12 +14,29 @@ import type { PanelSessionFeed } from "../panel-session-runs";
 const props = defineProps<{
   display: ConversationDisplay;
   feed: PanelSessionFeed;
-  chat: Pick<PanelChatHost, "feedback" | "panelOperations" | "native">;
+  chat: Pick<PanelChatHost, "feedback" | "panelOperations">;
+}>();
+const emit = defineEmits<{
+  state: [values: Readonly<Record<string, RuntimeJsonValue>>];
+  ready: [mounted: boolean];
 }>();
 const route = useRoute();
 const pageCounter = usePageCounter();
 const { t, locale, fallbackLocale } = useI18n();
-const host = shallowRef<Pick<PanelInstanceView, "refresh"> | null>(null);
+type PublicPanel = Pick<PanelInstanceView, "refresh" | "applyState" | "invoke"> & { direct: PanelInstanceView["direct"]["value"] };
+const host = shallowRef<PublicPanel | null>(null);
+
+watch(() => Boolean(host.value?.direct), mounted => emit("ready", mounted), { immediate: true });
+
+function mountedPanel() {
+  if (!host.value?.direct) throw new Error("The conversation panel is not mounted");
+  return host.value;
+}
+
+defineExpose({
+  applyState: (patch: Readonly<Record<string, RuntimeJsonValue>>) => mountedPanel().applyState(patch),
+  invoke: (id: string, input?: Readonly<Record<string, unknown>>) => mountedPanel().invoke(id, input),
+});
 
 function changed(change: PanelObjectChange) {
   host.value?.refresh(change.target, change.affected, change.operation);
@@ -35,7 +53,7 @@ watch(() => routeOpenedEntry(route, platformRoutes.chat.path), opened => {
   placement.value = {
     panelId: opened.use.panelId,
     port: platformPanelHost(opened.applicationId, opened.use, changed, undefined, undefined, pageCounter,
-      undefined, undefined, () => props.display, props.feed, opened.content, props.chat),
+      undefined, undefined, () => props.display, props.feed, opened.content, { feedback: props.chat.feedback, panelOperations: props.chat.panelOperations }),
   };
 }, { immediate: true });
 const labels = computed<PanelHostLabels>(() => ({
@@ -61,6 +79,7 @@ const language = computed(() => ({ locale: locale.value, fallback: String(fallba
     :address="platformRoutes.chat.path"
     :labels="labels"
     :language="language"
+    @context="emit('state', $event.state ?? {})"
     @withdrawn="placement = null"
   />
   <p v-else role="alert">{{ t("assistant.loadFailed") }}</p>

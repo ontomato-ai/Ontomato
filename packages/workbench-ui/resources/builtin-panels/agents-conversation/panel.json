@@ -29,6 +29,19 @@
         "type": {
           "kind": "json"
         }
+      },
+      "busy": {
+        "type": {
+          "kind": "scalar",
+          "type": "boolean"
+        },
+        "default": false
+      },
+      "status": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        }
       }
     },
     "members": {
@@ -53,9 +66,6 @@
           },
           "agentId": {
             "state": "agentId"
-          },
-          "sessionId": {
-            "state": "sessionId"
           },
           "artifact": {
             "state": "artifact"
