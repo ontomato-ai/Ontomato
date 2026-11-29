@@ -400,6 +400,33 @@ describe("AgentChat registered member", () => {
     expect(chat.calls).toMatchObject([{ name: "send", call: { target: { primaryKey: registeredPeer }, input: { message: "Generate PPT from outputs/summary.md" } } }]);
   });
 
+  it("rejects an artifact action without a session or without admission of a new run", async () => {
+    const action = "Generate PPT from outputs/summary.md";
+    const empty = await mountRegisteredChat();
+    const emptyApi = await vi.waitFor(() => {
+      const api = empty.projectionRef.value?.component;
+      expect(api).toBeTruthy();
+      return api!;
+    });
+    await expect(emptyApi.requestArtifactAction(action)).rejects.toThrow();
+    expect(empty.calls).toEqual([]);
+
+    let attempts = 0;
+    const selected = await mountRegisteredChat({ sessionId: registeredSession, invoke: () => ++attempts === 1
+      ? { kind: "refusal", code: "SEND_REFUSED", message: "This artifact action is not allowed" } : sent("receipt") });
+    const api = await vi.waitFor(() => {
+      const exposed = selected.projectionRef.value?.component;
+      expect(exposed?.session?.id).toBe(registeredSession);
+      return exposed!;
+    });
+    await expect(api.requestArtifactAction(action)).rejects.toThrow("This artifact action is not allowed");
+    await expect(api.requestArtifactAction(action)).rejects.toThrow();
+    expect(selected.calls).toEqual(["send", "send"].map(name => ({ name,
+      call: { target: { kind: "object", objectType: AGENT_SESSION, primaryKey: registeredSession }, input: { message: action } },
+    })));
+    expect(selected.observed.some(item => item.request.dataName === "reply")).toBe(false);
+  });
+
   it("keeps the composer through collapse, expands a panel entry, and passes creation context", async () => {
     const sessionContext = { token: ["a", 2] };
     let accepted = false;
