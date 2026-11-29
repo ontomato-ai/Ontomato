@@ -30,9 +30,6 @@
   .mu-form-wrap .sdk-owner-form-body {
     overflow: visible;
   }
-  .mu-form-section + .mu-form-section {
-    margin-top: var(--spacing-lg);
-  }
   .mu-vector-section {
     display: flex;
     flex-direction: column;
@@ -70,15 +67,7 @@
 
     <div class="mu-body">
       <div class="mu-form-wrap">
-        <projection slot="usageForm" @saved="onUsageSaved">
-          <template #default="{ groups }">
-            <section v-for="group in groups" :key="group.key" class="mu-form-section">
-              <h3 v-if="group.title" class="sdk-owner-form-section-title">{{ group.title }}</h3>
-              <p v-if="group.description" class="sdk-owner-form-section-hint">{{ group.description }}</p>
-              <object-form-fields :group="group.key" :columns="2"></object-form-fields>
-            </section>
-          </template>
-        </projection>
+        <projection slot="usageForm" @saved="onUsageSaved"></projection>
       </div>
 
       <section v-show="vectorConfigured" class="mu-vector-section" :aria-label="t('vector.title')">
