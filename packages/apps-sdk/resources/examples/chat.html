@@ -19,7 +19,11 @@
     <h2>Projection input</h2>
     <p>Use the projection's registered ID for <code>projectionId</code> in the panel manifest.</p>
     <pre><code>{
+  "name": "Conversation",
+  "description": "",
+  "visibility": "private",
   "componentId": "@ontomato/sdk:AgentChat",
+  "config": {},
   "conversationEntry": { "target": { "kind": "page-default" } },
   "inputs": {
     "agentTarget": { "kind": "object", "objectType": "platform:AgentDefinition" },
@@ -32,13 +36,14 @@
   "data": {
     "candidates": {
       "source": { "type": { "kind": "PlatformObjectType", "id": "platform:AgentDefinition" } },
-      "read": "conversationCandidates"
+      "read": "conversationCandidates",
+      "params": {}
     },
-    "history": { "source": { "object": { "input": "sessionTarget" } }, "read": "history" },
-    "reply": { "source": { "object": { "input": "sessionTarget" } }, "read": "reply" },
-    "taskSnapshot": { "source": { "object": { "input": "sessionTarget" } }, "read": "taskSnapshot" },
-    "taskProcess": { "source": { "object": { "input": "sessionTarget" } }, "read": "taskProcess" },
-    "runArtifacts": { "source": { "object": { "input": "sessionTarget" } }, "read": "runArtifacts" }
+    "history": { "source": { "object": { "input": "sessionTarget" } }, "read": "history", "params": {} },
+    "reply": { "source": { "object": { "input": "sessionTarget" } }, "read": "reply", "params": {} },
+    "taskSnapshot": { "source": { "object": { "input": "sessionTarget" } }, "read": "taskSnapshot", "params": {} },
+    "taskProcess": { "source": { "object": { "input": "sessionTarget" } }, "read": "taskProcess", "params": {} },
+    "runArtifacts": { "source": { "object": { "input": "sessionTarget" } }, "read": "runArtifacts", "params": {} }
   },
   "operations": {
     "createSession": {

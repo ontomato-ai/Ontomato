@@ -188,7 +188,7 @@ const activeAgent = computed(() => {
   return agents.value.find(agent => defaultAgent.kind === "id" ? agent.id === defaultAgent.id : agent.kind === defaultAgent.agentKind) ?? null;
 });
 const status = computed(() => {
-  if (!chat || !artifactPort) return "error";
+  if (!chat || !artifactPort || chat.accessDenied.value) return "error";
   if (currentSessionId.value) return "ready";
   const data = candidateData?.value;
   if (data?.status === "error" || candidates.value?.success === false) return "error";
@@ -198,6 +198,7 @@ const status = computed(() => {
 const loadFailure = computed(() => {
   if (!chat) return "AgentChat requires a registered conversation member";
   if (!artifactPort) return "The panel has no conversation artifact service";
+  if (chat.accessDenied.value) return model.value?.loadError || t("assistant.loadFailed");
   const parseError = candidates.value?.error;
   if (parseError) return parseError.message;
   return candidateData ? memberReadError(candidateData.value, t("assistant.loadFailed")) : "";
@@ -218,7 +219,7 @@ watch(historyAgentId, id => {
   emit("update:agentId", id);
 });
 watch(status, value => {
-  if (value === "error") emit("error", loadFailure.value);
+  if (value === "error" && !chat?.accessDenied.value) emit("error", loadFailure.value);
 }, { immediate: true });
 
 const releaseComposerClaim = chat ? chatHost?.claimComposer?.() : undefined;
@@ -288,13 +289,14 @@ async function reset() {
 }
 
 async function send(text: string) {
-  await chat?.deliver(text);
+  entry.value = null;
+  await chat?.deliver(text, undefined, () => prefill(text));
   return currentSessionId.value;
 }
 
 function retry() {
-  if (candidateData?.value.status === "error" && candidateData.value.retry) candidateData.value.retry();
-  else if (currentSessionId.value) void chat?.retry();
+  if (currentSessionId.value) void chat?.retry();
+  else if (candidateData?.value.status === "error") candidateData.value.retry?.();
 }
 
 const actions: NonNullable<ShellProps["actions"]> | null = chat ? {

@@ -49,7 +49,6 @@ interface Selection {
   refreshing: boolean;
   refreshAgain: boolean;
   revision: number;
-  revoked: boolean;
   observedRuns: Set<string>;
 }
 
@@ -101,6 +100,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
   const loading = ref(false);
   const loadingOlder = ref(false);
   const loadError = ref<string | null>(null);
+  const accessDenied = ref(false);
   const olderError = ref<string | null>(null);
   const sendError = ref<string | null>(null);
   const sending = ref(false);
@@ -165,7 +165,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
   }
 
   function revoke(selection: Selection, result: MemberDataState) {
-    selection.revoked = true;
+    accessDenied.value = true;
     selection.revision++;
     selection.watermark = null;
     selection.observedRuns.clear();
@@ -317,9 +317,9 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     return agentSessionHistoryValueSchema.parse(result.value);
   }
 
-  async function refresh() {
+  async function refresh(retry = false) {
     const selection = current;
-    if (!selection) return;
+    if (!selection || (accessDenied.value && !retry)) return;
     if (selection.refreshing) {
       selection.refreshAgain = true;
       return;
@@ -327,7 +327,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     selection.refreshing = true;
     const revision = selection.revision;
     loading.value = session.value === null;
-    loadError.value = null;
+    if (!accessDenied.value) loadError.value = null;
     try {
       const page = await historyPage(selection, revision);
       if (!page) return;
@@ -348,7 +348,8 @@ export function usePanelAgentConversation(options: ConversationOptions) {
       for (const older of recovered.reverse()) indexPage(older, false);
       indexPage(page, false);
       selection.watermark = page.page.messageSeq;
-      selection.revoked = false;
+      accessDenied.value = false;
+      loadError.value = null;
       session.value = page.session;
       const livePosition = replyReader?.value.cursor;
       const pagePosition = page.latestRun?.cursor;
@@ -379,7 +380,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
         loading.value = false;
         if (selection.refreshAgain) {
           selection.refreshAgain = false;
-          void refresh();
+          void refresh(accessDenied.value);
         }
       }
     }
@@ -434,7 +435,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     fail: (message: string) => void,
   ) {
     const selection = current;
-    if (!selection || selection.id !== target.sessionId || selection.revoked) return () => {};
+    if (!selection || selection.id !== target.sessionId || accessDenied.value) return () => {};
     let reader: ReturnType<typeof createTaskReader> | undefined;
     let stopped = false;
     const release = observe("taskProcess", items => {
@@ -502,8 +503,12 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     throw new Error(outcome && "message" in outcome ? outcome.message : options.loadFailed());
   }
 
-  async function deliver(text: string, reply?: { replyTo: string; selectedOption?: number }) {
-    if (!text.trim() || sending.value || current?.revoked) return null;
+  async function deliver(
+    text: string,
+    reply?: { replyTo: string; selectedOption?: number },
+    restoreDraft?: () => void,
+  ) {
+    if (!text.trim() || sending.value || accessDenied.value) return null;
     const selectedAgent = options.agentId();
     let id = sessionId.value;
     if (!id && (reply || !selectedAgent)) return null;
@@ -552,7 +557,10 @@ export function usePanelAgentConversation(options: ConversationOptions) {
       void refresh();
       return delivery;
     } catch (reason) {
-      if (sequence === sendSequence) sendError.value = report(reason);
+      if (sequence === sendSequence) {
+        sendError.value = report(reason);
+        restoreDraft?.();
+      }
       return null;
     } finally {
       if (sequence === sendSequence) {
@@ -578,7 +586,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
 
   watch(sessionId, id => {
     current = id ? {
-      id, watermark: null, refreshing: false, refreshAgain: false, revision: 0, revoked: false, observedRuns: new Set(),
+      id, watermark: null, refreshing: false, refreshAgain: false, revision: 0, observedRuns: new Set(),
     } : null;
     if (!id || id !== creatingSessionId) {
       sendSequence++;
@@ -587,6 +595,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
       sendError.value = null;
     }
     loadError.value = null;
+    accessDenied.value = false;
     loading.value = false;
     clearData();
     void refresh();
@@ -599,7 +608,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
       revoke(selection, result);
       return;
     }
-    if (result.status !== "ready" || result.refreshing) {
+    if (accessDenied.value || result.status !== "ready" || result.refreshing) {
       if (result.status === "error") report(memberReadError(result, options.loadFailed()));
       return;
     }
@@ -651,6 +660,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     })),
     sessionId,
     agentTargetId,
+    accessDenied,
     bindSession,
     bindAgent,
     initialInstruction,
@@ -658,7 +668,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     deliver,
     cancel,
     loadOlder,
-    retry: refresh,
+    retry: () => refresh(true),
     observeTaskProcess,
   };
 }
