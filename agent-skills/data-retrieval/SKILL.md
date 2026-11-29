@@ -68,7 +68,7 @@ Include those fields as separate dataset columns with labels in the user's langu
 asks to inspect, open, or download source files, return the corresponding file fields when available.
 Keep returned file values intact and associated with their source record; retain records with missing
 attachments and empty file cells. Do not replace file values with descriptions, guessed URLs, or links
-from other records. For vector fields, follow the DSL's required two-step output rule. If the schema
+from other records. For vector fields, follow the DSL section of the ontology-query skill. If the schema
 does not expose a requested file field or a record has no file, state the limitation rather than
 fabricating a link.
 

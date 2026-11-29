@@ -33,7 +33,7 @@ import type { RegisteredDataRead } from "../registered-read-plan";
 import { withReadDirective } from "../read-directive";
 
 const mocks = vi.hoisted(() => ({
-  locate: vi.fn(), read: vi.fn(), resolve: vi.fn(), prepare: vi.fn(), components: vi.fn(), skills: vi.fn(),
+  locate: vi.fn(), read: vi.fn(), resolve: vi.fn(), prepare: vi.fn(), skills: vi.fn(),
   dashboards: vi.fn(), dashboard: vi.fn(), favoriteKeys: vi.fn(), favoriteState: vi.fn(), isFavorite: vi.fn(), pinnedObjects: vi.fn(),
   sessions: vi.fn(), session: vi.fn(), agents: vi.fn(), knowledgeTree: vi.fn(), knowledgeFile: vi.fn(), getActiveRun: vi.fn(),
   detailMapping: vi.fn(), detailPanel: vi.fn(), currentProduct: vi.fn(), currentProducts: vi.fn(), policyCatalog: vi.fn(),
@@ -52,10 +52,6 @@ vi.mock("../../governance/policy-access", async original => ({
 vi.mock("../data-reads", async original => ({
   ...await original<typeof import("../data-reads")>(),
   resolveReadMember: mocks.resolve, prepareProjectionDataRead: mocks.prepare,
-}));
-vi.mock("../component-catalogue", async original => ({
-  ...await original<typeof import("../component-catalogue")>(),
-  countSdkComponentsInRange: mocks.components,
 }));
 vi.mock("../object-detail", async original => ({
   ...await original<typeof import("../object-detail")>(),
@@ -1491,17 +1487,31 @@ it.each([0, 1])("adds the retriever count %i to the visible Workbench definition
 it("counts Node-owned components only using the second call's visibility range", async () => {
   const range = { fixed: false, all: false, objectIds: ["domain-component-one"], authorId: null };
   const ready = { status: "ready" as const, value: { rows: [], total: 2 } };
+  const sdk = await import("../../app-builder/sdk");
+  const packages = await import("../../component-packages/store");
+  const postgres = await import("../../../infrastructure/postgres");
+  const catalogueSpy = vi.spyOn(sdk, "readCurrentAppSdkComponents").mockResolvedValue({
+    version: "1.0.0", digest: "a".repeat(64), catalogue: { version: "1.0.0", components: [] },
+  });
+  const packageSpy = vi.spyOn(packages, "listComponentPackages").mockResolvedValue([]);
+  const query = vi.fn(async () => ({ rows: [{ total: 2 }] }));
+  const pool = vi.spyOn(postgres, "getPostgresPool").mockReturnValue({ query } as unknown as ReturnType<typeof postgres.getPostgresPool>);
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
   mocks.prepare.mockResolvedValueOnce({ declaration: { result: "panelRecordQuery" }, params: {}, selection: { typeId: SDK_COMPONENT, method: "count" } });
   mocks.read.mockResolvedValueOnce({ viewer, results: [{ status: "ready", visibility: { COMPONENT: { USE: range } } }] });
-  mocks.components.mockResolvedValueOnce(ready.value);
-  const prepared = await prepareRegisteredDataReads(credentials, [request]);
-  expect(mocks.components).not.toHaveBeenCalled();
-  expect(await runPreparedDataReads(credentials, prepared)).toEqual([ready]);
-  expect(mocks.read.mock.lastCall?.[1][0]).toMatchObject({ visibleKinds: [{ kind: "COMPONENT", verbs: ["USE"] }] });
-  expect(mocks.read.mock.lastCall?.[1][0]).not.toHaveProperty("call");
-  expect(mocks.components).toHaveBeenCalledWith(viewer.domainId, range);
+  try {
+    const prepared = await prepareRegisteredDataReads(credentials, [request]);
+    expect(query).not.toHaveBeenCalled();
+    expect(await runPreparedDataReads(credentials, prepared)).toEqual([ready]);
+    expect(mocks.read.mock.lastCall?.[1][0]).toMatchObject({ visibleKinds: [{ kind: "COMPONENT", verbs: ["USE"] }] });
+    expect(mocks.read.mock.lastCall?.[1][0]).not.toHaveProperty("call");
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("domain_components"), [viewer.domainId, range.all, range.objectIds, range.authorId]);
+  } finally {
+    catalogueSpy.mockRestore();
+    packageSpy.mockRestore();
+    pool.mockRestore();
+  }
 });
 
 it("counts the P1 skill library behind the Java read gate without locating sources", async () => {
