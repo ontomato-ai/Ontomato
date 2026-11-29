@@ -144,3 +144,31 @@ test("a finalized message fills the already identified tool at a snapshot cut", 
     message: { role: "assistant", content: [block], stopReason: "toolUse", timestamp: 1 } }));
   assert.deepEqual(reader.value.run.process, [{ ...row, activity: "write", text: "demo.md", input: block.input }]);
 });
+
+test("a task card merges its narrow snapshot and frames without adding session fields", () => {
+  const cursor = seq => ({ runId, streamId, seq });
+  const cut = {
+    run: { id: runId, status: "running", stopReason: null, answerMessageId: null, process: [] },
+    cursor: cursor(2), messages: [], pendingMessages: [],
+  };
+  const event = (seq, value) => ({ type: "event", envelope: { cursor: cursor(seq), timestamp, event: value } });
+  const reader = createAgentSessionReadState(cut);
+  assert.deepEqual(reader.value, cut);
+  reader.apply(event(3, { type: "process_started", entry: stub }));
+  reader.apply(event(4, { type: "process_changed", entry: {
+    kind: "tool", runId, key: stub.key, toolCallId: stub.toolCallId, status: "running", output: "part A",
+  } }));
+  const partial = reader.value;
+  assert.equal(partial.run.process[0].output, "part A");
+  const input = { kind: "input", key: "input:followup", runId, messageId: sessionId, text: "Continue" };
+  reader.apply(event(5, { type: "process_changed", entry: input }));
+  reader.apply(event(5, { type: "process_changed", entry: input }));
+  assert.deepEqual(reader.value.run.process.map(step => [step.kind, step.order]), [["tool", 3], ["input", 5]]);
+  reader.apply({ type: "snapshot", snapshot: { ...partial, cursor: cursor(6) } });
+  assert.deepEqual(reader.value.run.process, partial.run.process);
+  reader.apply(event(7, { type: "agent_end", status: "stopped", stopReason: "stop", answerMessageId: null }));
+  assert.deepEqual(reader.value.run, {
+    ...cut.run, status: "stopped", stopReason: "stop", process: [{ ...partial.run.process[0], status: "unknown" }],
+  });
+  assert.deepEqual(Object.keys(reader.value).sort(), Object.keys(cut).sort());
+});

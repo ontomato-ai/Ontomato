@@ -426,12 +426,18 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     if (!result.rowCount) throw new RuntimeError(409,"WORKSPACE_CHANGED","Session workspace cannot change");
     res.json({ accepted: true });
   }));
+  const taskProcess = (req: Request) => runtime.channel.process(scope(req).scope,
+    runtimeIdSchema.parse(req.params.sessionId), runtimeIdSchema.parse(req.params.taskId));
+  app.get("/v1/channel/sessions/:sessionId/tasks/:taskId/process/admission", route(async (req, res) => {
+    await taskProcess(req);
+    res.status(204).end();
+  }));
   app.get("/v1/channel/sessions/:sessionId/tasks/:taskId/process", route(async (req, res) => {
-    const target = await runtime.channel.process(scope(req).scope, runtimeIdSchema.parse(req.params.sessionId), runtimeIdSchema.parse(req.params.taskId));
+    const target = await taskProcess(req);
     res.json(await runtime.snapshot(target.scope, target.runId));
   }));
   app.get("/v1/channel/sessions/:sessionId/tasks/:taskId/process/events", route(async (req, res) => {
-    const target = await runtime.channel.process(scope(req).scope, runtimeIdSchema.parse(req.params.sessionId), runtimeIdSchema.parse(req.params.taskId));
+    const target = await taskProcess(req);
     const after = readEventSubscription(req.query);
     res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" }); res.flushHeaders();
     const detach = await runtime.subscribe(target.scope, target.runId, after.afterSeq, after.streamId, frame => res.write(`event: runtime\ndata: ${JSON.stringify(frame)}\n\n`));

@@ -8,10 +8,13 @@ import type {
   AgentSessionProcessEntry,
   AgentSessionReplyItem,
   AgentSessionRunSnapshotValue,
+  AgentSessionTaskProcessItem,
+  AgentSessionTaskProcessSnapshot,
 } from "@ontomato/contracts/agent-session-read-values";
 
 type ReplyEvent = Extract<AgentSessionReplyItem, { type: "event" }>["envelope"]["event"];
-type ProcessEvent = Extract<ReplyEvent, { type: "process_started" | "process_changed" }>;
+type TaskEvent = Extract<AgentSessionTaskProcessItem, { type: "event" }>["envelope"]["event"];
+type ProcessEvent = Extract<ReplyEvent | TaskEvent, { type: "process_started" | "process_changed" }>;
 type AssistantMessage = Extract<AgentSessionMessage, { role: "assistant" }>;
 
 type DisplaySnapshot = Omit<AgentSessionRunSnapshotValue, "run"> & { run: AgentSessionRunValue & { usage?: AgentSessionUsage } };
@@ -104,6 +107,7 @@ function mergeProcess(entries: AgentSessionProcessEntry[], event: ProcessEvent, 
   const change = event.entry;
   const index = entries.findIndex(entry => change.kind === "tool"
     ? entry.kind === "tool" && entry.toolCallId === change.toolCallId
+    : change.kind === "input" ? entry.kind === "input" && entry.messageId === change.messageId
     : entry.kind === "detail" && entry.detail.key === change.detail.key);
   const previous = entries[index];
   // An update has no new position of its own in the list. A snapshot's ordering wins over a later frame.
@@ -111,7 +115,7 @@ function mergeProcess(entries: AgentSessionProcessEntry[], event: ProcessEvent, 
   let entry: AgentSessionProcessEntry;
   if (event.type === "process_started") {
     entry = { ...event.entry, order, output: previous?.kind === "tool" ? previous.output : "" };
-  } else if (event.entry.kind === "detail") {
+  } else if (event.entry.kind === "detail" || event.entry.kind === "input") {
     entry = { ...event.entry, order };
   } else {
     if (previous?.kind !== "tool") throw new Error("Session tool update has no initial process entry");
@@ -127,10 +131,26 @@ function mergeProcess(entries: AgentSessionProcessEntry[], event: ProcessEvent, 
   return next;
 }
 
+interface SessionReader<Snapshot, Item> {
+  readonly value: Snapshot;
+  apply(item: Item): Snapshot;
+}
+
+/** Each task card consumes only its child run's display projection. */
+export function createAgentSessionReadState(initial: AgentSessionTaskProcessSnapshot & { pendingQuestions?: never }):
+  SessionReader<AgentSessionTaskProcessSnapshot, AgentSessionTaskProcessItem>;
 /** Start at the history cut. Keep this reader when an observation reopens at its last consumed cursor. */
-export function createAgentSessionReadState(initial: AgentSessionRunSnapshotValue, historyMessages: readonly AgentSessionMessageRecord[] = []) {
+// eslint-disable-next-line no-redeclare -- TypeScript overload; one runtime implementation.
+export function createAgentSessionReadState(initial: AgentSessionRunSnapshotValue, historyMessages?: readonly AgentSessionMessageRecord[]):
+  SessionReader<DisplaySnapshot, AgentSessionReplyItem>;
+// eslint-disable-next-line no-redeclare -- TypeScript overload; one runtime implementation.
+export function createAgentSessionReadState(
+  initial: AgentSessionRunSnapshotValue | AgentSessionTaskProcessSnapshot,
+  historyMessages: readonly AgentSessionMessageRecord[] = [],
+): SessionReader<DisplaySnapshot | AgentSessionTaskProcessSnapshot, AgentSessionReplyItem | AgentSessionTaskProcessItem> {
   const settled = new Map(historyMessages.map(row => [row.id, row]));
-  function fromSnapshot(cut: AgentSessionRunSnapshotValue): DisplaySnapshot {
+  function fromSnapshot(cut: AgentSessionRunSnapshotValue | AgentSessionTaskProcessSnapshot): DisplaySnapshot | AgentSessionTaskProcessSnapshot {
+    if (!("pendingQuestions" in cut)) return { ...cut, messages: orderedSessionRecords(cut.messages) };
     for (const row of cut.messages) settled.set(row.id, row);
     return { ...cut, messages: orderedSessionRecords(cut.messages),
       run: { ...cut.run, usage: agentSessionRunUsage(cut.run, [...settled.values()]) } };
@@ -138,7 +158,7 @@ export function createAgentSessionReadState(initial: AgentSessionRunSnapshotValu
   let value = fromSnapshot(initial);
   // Runtime block indices can skip content that has no public delta. Keep those indices until the full message arrives.
   const blocks = new Map<string, Map<number, AssistantMessage["content"][number]>>();
-  function apply(item: AgentSessionReplyItem): DisplaySnapshot {
+  function apply(item: AgentSessionReplyItem | AgentSessionTaskProcessItem): DisplaySnapshot | AgentSessionTaskProcessSnapshot {
     if (item.type === "snapshot") {
       const cut = item.snapshot;
       if (cut.cursor.runId !== value.cursor.runId) throw new Error("Session snapshot belongs to another run");
@@ -210,26 +230,32 @@ export function createAgentSessionReadState(initial: AgentSessionRunSnapshotValu
           }
         }
         next.messages = orderedSessionRecords([...value.messages.filter(row => row.id !== message.id), message]);
-        settled.set(message.id, message);
-        if (event.type === "message_end" && event.message.role === "assistant") {
-          next.run = { ...next.run, usage: agentSessionRunUsage(next.run, [...settled.values()]) };
+        if ("pendingQuestions" in next) {
+          settled.set(message.id, message);
+          if (event.type === "message_end" && event.message.role === "assistant") {
+            next.run = { ...next.run, usage: agentSessionRunUsage(next.run, [...settled.values()]) };
+          }
         }
         next.pendingMessages = value.pendingMessages.filter(pending => pending.id !== message.id);
         blocks.delete(message.id);
         break;
       }
-      case "pending_questions_changed": next.pendingQuestions = event.pendingQuestions; break;
+      case "pending_questions_changed":
+        if ("pendingQuestions" in next) next.pendingQuestions = event.pendingQuestions;
+        break;
       case "usage_updated":
-        next.run = { ...value.run, usageReport: event.usage };
-        next.run.usage = agentSessionRunUsage(next.run, [...settled.values()]);
+        if ("pendingQuestions" in next) {
+          next.run = { ...next.run, usageReport: event.usage };
+          next.run.usage = agentSessionRunUsage(next.run, [...settled.values()]);
+        }
         break;
       case "artifact_registered":
-        next.artifacts = [...value.artifacts.filter(artifact => artifact.id !== event.artifact.id), event.artifact];
+        if ("artifacts" in next) next.artifacts = [...next.artifacts.filter(artifact => artifact.id !== event.artifact.id), event.artifact];
         break;
       case "run_started": next.run = { ...value.run, status: "running" }; break;
       case "agent_end":
-        next.run = { ...value.run, status: event.status, stopReason: event.stopReason, errorMessage: event.errorMessage,
-          answerMessageId: event.answerMessageId, workspaceCommit: event.workspaceCommit, finishedAt: timestamp,
+        next.run = { ...value.run, status: event.status, stopReason: event.stopReason, answerMessageId: event.answerMessageId,
+          ...("workspaceCommit" in event && { workspaceCommit: event.workspaceCommit, errorMessage: event.errorMessage, finishedAt: timestamp }),
           process: value.run.process.filter(entry => entry.kind !== "note" || entry.messageId !== event.answerMessageId)
             .map(entry => entry.kind === "tool" && entry.status === "running" ? { ...entry, status: "unknown" } : entry) };
         break;

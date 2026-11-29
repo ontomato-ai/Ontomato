@@ -150,8 +150,8 @@ router.post("/sessions/:sessionId/tasks/events", wrap(async (req, res) => {
   });
 }));
 router.get("/sessions/:sessionId/tasks/:taskId/process", wrap(async (req, res) => {
-  const { client, process } = await assistantService.taskProcess(id(req, "sessionId"), id(req, "taskId"), context(req).owner);
-  res.json(publicSnapshot(await client.run(process.runtimeSessionId, process.runtimeRunId)));
+  const client = await assistantService.taskProcess(id(req, "sessionId"), id(req, "taskId"), context(req).owner);
+  res.json(publicSnapshot(await client.run()));
 }));
 /** The retrieval task's own run events under the same public projection as the conversation's, on its own cursor. */
 router.post("/sessions/:sessionId/tasks/:taskId/process/events", wrap(async (req, res) => {
@@ -161,8 +161,8 @@ router.post("/sessions/:sessionId/tasks/:taskId/process/events", wrap(async (req
     streamId: uuid.parse(req.query.streamId),
   };
   await publishBrowserEvents(req, res, async ({ signal, open, send }) => {
-    const { client, process } = await assistantService.taskProcess(sessionId, taskId, owner);
-    const upstream = await client.events(process.runtimeSessionId, process.runtimeRunId, after, signal);
+    const client = await assistantService.taskProcess(sessionId, taskId, owner);
+    const upstream = await client.events(after, signal);
     open();
     await readRuntimeFrames(upstream, async raw => {
       const frame = publicFrame(raw);

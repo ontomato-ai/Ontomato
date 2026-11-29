@@ -25,6 +25,7 @@ import {
   openAgentSessionTaskSnapshot,
   readAgentSessionTaskSnapshot,
 } from "../assistant/session-panel-tasks";
+import { admitAgentSessionTaskProcess, openAgentSessionTaskProcess } from "../assistant/session-panel-task-process";
 import { assistantStore } from "../assistant/store";
 import { favoriteTargetKey, isFavoriteTarget, readFavoriteKeySet } from "../platform-home/service";
 import type { ProductOwner } from "../product-governance/service-authentication";
@@ -429,6 +430,18 @@ export const agentSessionDataReadRegistrations: RegisteredDataReadRegistration[]
       delivery: "value",
       admit: admitAgentSessionTaskSnapshot,
       open: openAgentSessionTaskSnapshot,
+    },
+  },
+  {
+    ...localReadRegistration(AGENT_SESSION, "taskProcess", {
+      read: () => {
+        throw new Error("Agent session task processes are delivered only as an append read");
+      },
+    }),
+    continuous: {
+      delivery: "append",
+      admit: admitAgentSessionTaskProcess,
+      open: openAgentSessionTaskProcess,
     },
   },
   localReadRegistration(AGENT_SESSION, "list", {

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { installedPackageClosure } from "./package-components-release.mjs";
-import { checkCatalogue, resolveDeclaredConfig } from "./reference.mjs";
+import { checkCatalogue, referenceMarkdown, resolveDeclaredConfig } from "./reference.mjs";
 
 /*
  * The component catalogue an SDK release ships (design 6, "需要的数据"): `components.json` declares, beside each public
@@ -21,6 +21,25 @@ import { checkCatalogue, resolveDeclaredConfig } from "./reference.mjs";
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+
+test("the reference describes each public overload without publishing its implementation signature", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "sdk-reference-overloads-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const tsconfig = join(root, "tsconfig.json");
+  writeFileSync(tsconfig, JSON.stringify({ files: ["sample.ts"], compilerOptions: { strict: true } }));
+  // Keep one signature long enough to exercise the source-text rendering path.
+  const columns = Array.from({ length: 48 }, (_, i) => `column${i}: string;`).join(" ");
+  writeFileSync(join(root, "sample.ts"), [
+    'export function lookup(key: "count"): number;',
+    `export function lookup(key: "row"): { ${columns} };`,
+    'export function lookup(key: "count" | "row"): unknown { throw new Error("implementation only"); }',
+  ].join("\n"));
+  const doc = referenceMarkdown({ root, tsconfig, entries: [{ specifier: "example", file: "sample.js", source: "sample.ts" }] });
+  assert.equal(doc.match(/function lookup\(/gu)?.length, 2);
+  assert.match(doc, /lookup\(key: "count"\): number/u);
+  assert.match(doc, /lookup\(key: "row"\): \{[^}]*column47: string;/u);
+  assert.doesNotMatch(doc, /"count" \| "row"|implementation only/u);
+});
 
 /** The read results the contracts register, as the platform reads them. */
 /** Every parameter name an owner's read declares, platform or customer ontology. */
@@ -838,6 +857,12 @@ test("the built SDK's components.json is the catalogue its contract declares", (
     assert.doesNotMatch(relationsDoc, /@any/u);
     const referenceDoc = readFileSync(join(out, version, "docs/reference.md"), "utf8");
     assert.doesNotMatch(referenceDoc, /type PanelComponent = PanelComponent;/u);
+    const readerSection = referenceDoc.split("### createAgentSessionReadState\n")[1]?.split("\n### ")[0];
+    assert.ok(readerSection, "the release documents the session reader");
+    assert.equal(readerSection.match(/function createAgentSessionReadState\(/gu)?.length, 2);
+    assert.match(readerSection, /AgentSessionTaskProcessSnapshot/u);
+    assert.match(readerSection, /historyMessages\?\s*:/u);
+    assert.doesNotMatch(readerSection, /initial:\s*AgentSessionRunSnapshotValue\s*\|/u);
     assert.equal(
       readdirSync(join(out, version, "docs")).includes("element-plus.web-types.json"),
       false,
