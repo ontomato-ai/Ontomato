@@ -39,7 +39,8 @@ vi.mock("@ontomato/foundation-ui/visibility", () => ({
   },
 }));
 
-vi.mock("@ontomato/workbench-ui/features/workbench/assistant-host", () => ({
+vi.mock("@ontomato/workbench-ui/features/workbench/assistant-host", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@ontomato/workbench-ui/features/workbench/assistant-host")>(),
   createAssistantClient: () => ({ sessionRuns: { subscribe: vi.fn(), detach: vi.fn() } }),
 }));
 

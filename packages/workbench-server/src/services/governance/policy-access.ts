@@ -190,8 +190,12 @@ async function entryDependencyItems(
   return { direct, entryObjects };
 }
 
-async function entryContext(viewer: AssistantCredentials, domainId: string, policyId: string | undefined, entryIds: string[]) {
+async function loadEntryContext(viewer: AssistantCredentials, domainId: string, policyId: string | undefined, entryIds: string[]) {
   const roots = await policyPost(viewer, "entry-roots", { policyId, entryIds }, entryRootsResultSchema);
+  return entryContext(domainId, roots, entryIds);
+}
+
+async function entryContext(domainId: string, roots: EntryRootsResult, entryIds: string[]) {
   const client = getPostgresPool();
   const includeAll = entryIds.length === 0;
   const selected = new Set(entryIds);
@@ -305,10 +309,8 @@ function entryUsageByObject(context: Awaited<ReturnType<typeof entryContext>>) {
 }
 
 /** For every object this policy grants, which currently granted entries use it through the same dependency roots as the entry grant preview. */
-export async function policyObjectEntryUsagePayload(
-  viewer: AssistantCredentials, domainId: string, policyId: string,
-): Promise<RuntimeJsonObject> {
-  const context = await entryContext(viewer, domainId, policyId, []);
+export async function policyObjectEntryUsage(domainId: string, roots: unknown) {
+  const context = await entryContext(domainId, entryRootsResultSchema.parse(roots), []);
   const usage = entryUsageByObject(context);
   const seen = new Set<string>();
   const items = [];
@@ -319,14 +321,14 @@ export async function policyObjectEntryUsagePayload(
     seen.add(key);
     items.push({ kind: grant.kind, id: grant.id, entries: usage.get(key) ?? [] });
   }
-  return { policyId, items };
+  return items;
 }
 
 /** Exact grants that only this entry uses among the policy's granted entries, plus the policy's current role impact. */
 export async function policyEntryRevokePreviewPayload(
   viewer: AssistantCredentials, domainId: string, policyId: string, entryId: string,
 ): Promise<RuntimeJsonObject> {
-  const context = await entryContext(viewer, domainId, policyId, []);
+  const context = await loadEntryContext(viewer, domainId, policyId, []);
   const usage = entryUsageByObject(context);
   const objects = [];
   for (const item of context.entryObjects.get(entryId)?.values() ?? []) {
@@ -349,7 +351,7 @@ export async function policyEntryRevokePreviewPayload(
 export async function previewEntryGrantPayload(
   viewer: AssistantCredentials, domainId: string, policyId: string, entryIds: string[],
 ): Promise<RuntimeJsonObject> {
-  const context = await entryContext(viewer, domainId, policyId, entryIds);
+  const context = await loadEntryContext(viewer, domainId, policyId, entryIds);
   const objects = await readPolicyWorkbenchObjects(domainId, viewer.locale, true);
   const label = labelFor(objects.catalog, context.publishedActions);
   const actions = new Map(context.publishedActions.map(action => [action.id, action]));
@@ -441,7 +443,7 @@ export async function inspectPolicyAccessPayload(
   viewer: AssistantCredentials, domainId: string, targetPolicyId: string | null | undefined,
   { subjectId, entryId, actionTargets }: InspectionInput,
 ): Promise<RuntimeJsonObject> {
-  const context = await entryContext(viewer, domainId, targetPolicyId ?? undefined, [entryId]);
+  const context = await loadEntryContext(viewer, domainId, targetPolicyId ?? undefined, [entryId]);
   const objects = await readPolicyWorkbenchObjects(domainId, viewer.locale, true);
   const result = await policyPost(viewer, "access:inspect", {
     subjectId, entryId, targetPolicyId, optionalActionTargets: actionTargets,

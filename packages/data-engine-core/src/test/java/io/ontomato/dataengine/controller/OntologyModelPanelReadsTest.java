@@ -40,6 +40,7 @@ import io.ontomato.dataengine.service.authorization.AuthorizationService.Managem
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.VerifiedIdentity;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Locale;
@@ -73,13 +74,14 @@ class OntologyModelPanelReadsTest {
     void scopedModelReadsFilterCataloguesAndCheckBothRelationshipEndpoints() {
         when(authorization.decide(subject, new Management("ontology-model.read"))).thenReturn(new Decision(true, null, null));
         String language = LocaleContextHolder.getLocale().toLanguageTag();
-        var fields = new FieldLabels(Map.of(), Map.of(), Map.of());
+        var fields = new FieldLabels(Map.of(), Map.of(),
+                Map.of("fromclass", "Source", "toclass", "Target", "relationship", "Relationship"));
         when(model.fieldLabels(language)).thenReturn(fields);
         var order = new ObjectTypeView("Order", "Order", "", 1, 0, 1, Map.of(), List.of());
         var customer = new ObjectTypeView("Customer", "Customer", "", 1, 0, 1, Map.of(), List.of());
         when(model.objectTypes("d1", language)).thenReturn(List.of(order, customer));
         when(model.objectType("Order", "d1", language)).thenReturn(order);
-        var allowed = new RelationshipView("items", "Order", "Item", "", "id", "id", "", "");
+        var allowed = new RelationshipView("items", "Order", "Item", "", "id", "id", " Order display ", "");
         var outgoing = new RelationshipView("customer", "Order", "Customer", "", "id", "id", "", "");
         var incoming = new RelationshipView("owns", "Customer", "Order", "", "id", "id", "", "");
         when(model.relationships("Order", "d1", language)).thenReturn(List.of(allowed, outgoing, incoming));
@@ -101,10 +103,20 @@ class OntologyModelPanelReadsTest {
                 scoped(panel.attributeList(), Map.of()));
         assertScopeDenied(panel.attributeList(), Map.of("className", "Customer"));
         verify(model, never()).attributeRows("Customer", "d1", language);
-        assertEquals(Map.of("views", List.of(allowed), "fieldLabels", Map.of()),
-                scoped(panel.relationshipList(), Map.of("className", "Order")));
+        var relationship = Map.of("primaryKey", "items", "label", "items", "subtitle", "Order display → Item",
+                "fields", Map.of("fromclass", "Order", "toclass", "Item", "fromclassLabel", "Order display",
+                        "toclassLabel", "Item", "desc", "", "fromField", "id", "toField", "id",
+                        "fromObject", Map.of("kind", "reference", "className", "platform:ObjectType",
+                                "primaryKey", "Order", "label", "Order display"),
+                        "toObject", Map.of("kind", "reference", "className", "platform:ObjectType",
+                                "primaryKey", "Item", "label", "Item")),
+                "fieldLabels", Map.of("fromclass", "Source", "toclass", "Target", "fromObject", "Source",
+                        "toObject", "Target", "fromclassLabel", "Source", "toclassLabel", "Target"));
+        assertEquals(List.of(relationship), scoped(panel.relationshipList(), Map.of("className", "Order")));
         assertScopeDenied(panel.relationshipList(), Map.of("className", "Customer"));
-        assertEquals(Map.of("view", allowed, "fieldLabels", Map.of()), scoped(panel.relationshipRecord(), Map.of("primaryKey", "items")));
+        var detail = new LinkedHashMap<>(relationship);
+        detail.put("outputs", Map.of("modelingPath", "/ontology/visual-modeling?selectedEdge=items&back=playground"));
+        assertEquals(detail, scoped(panel.relationshipRecord(), Map.of("primaryKey", "items")));
         assertScopeDenied(panel.relationshipRecord(), Map.of("primaryKey", "customer"));
         assertScopeDenied(panel.relationshipRecord(), Map.of("primaryKey", "owns"));
         assertEquals(List.of(order, customer), panel.objectTypeOptions().handler().read(subject, Map.of()));
@@ -133,24 +145,32 @@ class OntologyModelPanelReadsTest {
         var customer = attribute("Customer", "id", true, false);
         var orderParams = Map.<String, Object>of("primaryKey", "[\"Order\",\"id\"]");
         var customerParams = Map.<String, Object>of("primaryKey", "[\"Customer\",\"id\"]");
-        var orderLabels = Map.of("Order", "Order");
+        var orderLabels = Map.of("Order", "Order display");
         var customerLabels = Map.of("Customer", "Customer");
         when(model.attributeRecord((String) orderParams.get("primaryKey"), "d1", language)).thenReturn(new AttributeRecord(order, orderLabels));
         when(model.attributeRecord((String) customerParams.get("primaryKey"), "d1", language))
                 .thenReturn(new AttributeRecord(customer, customerLabels));
-        when(model.fieldLabels(language)).thenReturn(new FieldLabels(Map.of(), Map.of(), Map.of()));
+        when(model.fieldLabels(language)).thenReturn(new FieldLabels(Map.of(),
+                Map.of("className", "Owner", "showName", "Display name"), Map.of()));
 
-        assertEquals(Map.of("view", order, "classLabels", orderLabels, "fieldLabels", Map.of()), scoped(panel.attributeRecord(), orderParams));
+        assertEquals(Map.of("primaryKey", orderParams.get("primaryKey"), "label", "id",
+                "fields", Map.of("className", "Order", "classNameLabel", "Order display", "name", "id",
+                        "type", "varchar", "attrDesc", "", "enable", "true", "businessKey", "false",
+                        "primaryKey", "true", "ownerObject", Map.of("kind", "reference", "className", "platform:ObjectType",
+                                "primaryKey", "Order", "label", "Order display")),
+                "fieldLabels", Map.of("className", "Owner", "classNameLabel", "Owner", "ownerObject", "Owner"),
+                "tones", Map.of("primaryKey", "success", "businessKey", "default", "enable", "success"),
+                "outputs", Map.of("isPrimaryKey", true, "className", "Order")), scoped(panel.attributeRecord(), orderParams));
         assertScopeDenied(panel.attributeRecord(), customerParams);
-        assertEquals(Map.of("view", customer, "classLabels", customerLabels, "fieldLabels", Map.of()),
-                panel.attributeRecord().handler().read(subject, customerParams));
+        var unscoped = (Map<?, ?>) panel.attributeRecord().handler().read(subject, customerParams);
+        assertEquals(customerParams.get("primaryKey"), unscoped.get("primaryKey"));
     }
 
     @Test
     void scopedModelFormsCheckExistingTargetsAndSubmittedClassesBeforeDescribingTheForm() {
         when(authorization.decide(subject, new Management("ontology-model.read"))).thenReturn(new Decision(true, null, null));
         String language = LocaleContextHolder.getLocale().toLanguageTag();
-        var form = new FormDescription(List.of(), Map.of(), null);
+        var form = new FormDescription(List.of(), Map.of(), null, List.of());
         when(model.objectTypeForm(any(), eq("d1"), eq(language), any(Boolean.class), eq(true))).thenReturn(form);
         when(model.attributeForm(any(), eq("d1"), eq(language), any(Boolean.class), eq(true))).thenReturn(form);
         when(model.relationshipForm(any(), eq("d1"), eq(language), eq(true))).thenReturn(form);
