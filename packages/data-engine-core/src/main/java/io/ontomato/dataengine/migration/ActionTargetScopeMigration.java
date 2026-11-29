@@ -11,7 +11,7 @@ import io.ontomato.dataengine.service.ActionPreconditionService;
 
 /** Upgrade the stored declarations, never publish a revision or infer authority from an Action program. */
 @Component
-@DependsOn({"actionDao", "actionDraftSchema", "workflowDao"})
+@DependsOn({"actionDao", "actionDraftService", "workflowDao"})
 public record ActionTargetScopeMigration(JdbcTemplate jdbc) implements DataEngineMigration {
     @Override public String id() { return "20261111-scope-1-definitions"; }
 

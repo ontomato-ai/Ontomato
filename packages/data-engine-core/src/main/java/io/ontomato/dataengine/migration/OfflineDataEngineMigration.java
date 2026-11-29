@@ -44,8 +44,6 @@ public final class OfflineDataEngineMigration {
       } else {
         runner.runSelected(Set.of(Arrays.copyOfRange(args, 1, args.length)));
       }
-      System.out.println("Offline assembled beans: " + String.join(",",
-          Arrays.stream(context.getBeanFactory().getSingletonNames()).sorted().toList()));
     }
   }
 }
