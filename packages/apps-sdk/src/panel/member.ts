@@ -10,7 +10,7 @@ import type { MemberData, MemberDataAppendConsume, MemberDataObserveOptions, Mem
 import { withMemberReadRetry, type MemberDataState, type MemberReadyData } from "./member-data-state";
 import { panelContextKey, usePanelContext, useProjectionSlot } from "./context";
 import type { PanelWriteResult } from "./instance";
-import { missingOperationDescriptorResult, type MemberOperationsState } from "./member-operations";
+import { memberOperationsForInputs, missingOperationDescriptorResult, type MemberOperationsState } from "./member-operations";
 
 /*
  * The member a component is drawn as in a directly rendered panel (design 4.2): its projection with the named data it
@@ -136,8 +136,9 @@ export function useMemberOperation(name: string): MemberOperationHandle {
   const runner = useOperationRunner({
     panel: () => panel, slot: () => slot, member: () => current, t, notifySuccess: () => false,
   });
+  const admission = computed(() => memberOperationsForInputs(current.operations.value, current.projection, current.inputs.value));
   const state = computed<MemberOperationState>(() => {
-    const operations = current.operations.value;
+    const operations = admission.value;
     if (operations.status !== "ready") return operations;
     const descriptor = Object.hasOwn(current.projection.operations ?? {}, name) && Object.hasOwn(operations.value, name)
       ? operations.value[name] : undefined;
@@ -158,7 +159,7 @@ export function useMemberOperation(name: string): MemberOperationHandle {
     state,
     async run(input) {
       const operation = state.value;
-      if (operation.status !== "ready") throw new Error(missingOperationDescriptorResult(current.operations.value, name).message);
+      if (operation.status !== "ready") throw new Error(missingOperationDescriptorResult(admission.value, name).message);
       const descriptor = operation.value;
       if (descriptor.unavailable) throw new Error(descriptor.unavailable.reason);
       return runner.runWrite(name, descriptor, input);

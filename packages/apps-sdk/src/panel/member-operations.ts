@@ -80,6 +80,18 @@ function operationInputs(projection: DirectProjection, inputs: MemberInputs): Me
   return Object.fromEntries(Object.keys(projection.inputs).filter((name) => Object.hasOwn(inputs, name)).map((name) => [name, inputs[name]!]));
 }
 
+// Keep the input key alongside the answer without changing the state shown by existing controls.
+const describedInputs = new WeakMap<MemberOperationsState, string>();
+
+function operationInputsKey(projection: DirectProjection, inputs: MemberInputs): string {
+  return JSON.stringify(operationInputs(projection, inputs));
+}
+
+/** A scripted member write can only use a description answered for its current inputs. */
+export function memberOperationsForInputs(state: MemberOperationsState, projection: DirectProjection, inputs: MemberInputs): MemberOperationsState {
+  return describedInputs.get(state) === operationInputsKey(projection, inputs) ? state : { status: "loading" };
+}
+
 /** Reads a member's admitted operations once; a projection that names none has none, and nothing is asked. */
 export async function readMemberOperations(read: PanelReadPort, projection: DirectProjection, memberPath: PublisherPath, inputs: MemberInputs) {
   if (!projection.operations || Object.keys(projection.operations).length === 0) return { status: "ready", value: {} } as const;
@@ -90,23 +102,25 @@ export async function readMemberOperations(read: PanelReadPort, projection: Dire
 /**
  * A member's admitted operations, kept current: read again when the inputs they are admitted for change (the object an
  * action acts on, the form's edited object) and when `reread` is called. An answer for earlier inputs is dropped once
- * later ones were asked for. A same-input refresh keeps the shown answer. Changed inputs wait for their own answer.
+ * later ones were asked for; one already shown stays until its new answer arrives.
  */
 export function watchMemberOperations(
   read: PanelReadPort, projection: DirectProjection, memberPath: () => PublisherPath, inputs: () => MemberInputs, active: () => boolean = () => true,
 ): { state: ComputedRef<MemberOperationsState>; reread(): Promise<void> } {
-  const described = shallowRef<{ key: string; state: MemberOperationsState }>();
+  const state = shallowRef<MemberOperationsState>({ status: "loading" });
   let sequence = 0;
   let lastInputsKey: string | undefined;
-  const keyOf = (values = inputs()) => JSON.stringify(operationInputs(projection, values));
+  const keyOf = () => operationInputsKey(projection, inputs());
   const reread = (): Promise<void> => {
     if (!active()) return Promise.resolve();
     const submittedInputs = inputs();
-    const key = keyOf(submittedInputs);
+    const key = operationInputsKey(projection, submittedInputs);
     lastInputsKey = key;
     const reading = ++sequence;
-    const publish = (state: MemberOperationsState) => {
-      if (reading === sequence) described.value = { key, state };
+    const publish = (answer: MemberOperationsState) => {
+      if (reading !== sequence) return;
+      describedInputs.set(answer, key);
+      state.value = answer;
     };
     // A read that fails is the member's to show, as a datum's is: its buttons say why there is nothing to press.
     return readMemberOperations(read, projection, memberPath(), submittedInputs).then(
@@ -119,9 +133,5 @@ export function watchMemberOperations(
     if (key === lastInputsKey) return;
     reread();
   }, { immediate: true });
-  const state = computed<MemberOperationsState>(() => {
-    const answer = described.value;
-    return answer?.key === keyOf() ? answer.state : { status: "loading" };
-  });
-  return { state, reread };
+  return { state: computed(() => state.value), reread };
 }

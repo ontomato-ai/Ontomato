@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, ref } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
+import { agentSessionHistoryValueSchema } from "@ontomato/contracts/agent-session-read-values";
 import { appsSdkComponentCatalogEntrySchema } from "@ontomato/contracts/apps-sdk";
 import { expandPanelAuthoringMember } from "@ontomato/contracts/panel-authoring-expansion";
 import { panelAuthoringManifestSchema } from "@ontomato/contracts/panel-authoring";
@@ -156,7 +157,7 @@ function readBuilderChat(request: Sent) {
       message: { role: "assistant", content: [{ type: "text", text: "Built the orders list" }], stopReason: "stop", timestamp: 2 },
     },
   ];
-  return read.ready({
+  return read.ready(agentSessionHistoryValueSchema.parse({
     session: {
       id: SESSION_ID, agentId: AGENT_ID, applicationId: APP_ID, title: "Build orders list",
       createdAt: TIMESTAMP, updatedAt: TIMESTAMP,
@@ -169,8 +170,9 @@ function readBuilderChat(request: Sent) {
       run, cursor: { runId: run.id, streamId: "66666666-6666-4666-8666-666666666666", seq: 2 }, messages,
       pendingQuestions: [], pendingMessages: [], artifacts: [],
     },
+    replyPosition: null,
     page: { messageSeq: 2, olderCursor: null, nextCursor: null, throughCursor: "orders-cursor" },
-  });
+  }));
 }
 
 const appBuilderPanel = {
