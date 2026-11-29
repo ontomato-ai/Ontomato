@@ -687,10 +687,12 @@
         "delegation.addConfirm": "OK",
         "delegation.searchPlaceholder": "Search agents",
         "delegation.emptyRestricted": "No agents selected. This agent cannot delegate work.",
-        "delegation.providerColumn": "Provider / application",
+        "delegation.providerColumn": "Provider",
         "delegation.statusMissing": "No longer exists",
         "delegation.statusDisabled": "Disabled",
-        "delegation.loading": "Loading agents"
+        "delegation.loading": "Loading agents",
+        "delegation.loadError": "Failed to load agents.",
+        "delegation.applicationColumn": "Application / description"
       },
       "zh-CN": {
         "action.cancel": "取消",
@@ -804,10 +806,12 @@
         "delegation.addConfirm": "确定",
         "delegation.searchPlaceholder": "搜索智能体",
         "delegation.emptyRestricted": "尚未选择智能体。当前配置为不派活。",
-        "delegation.providerColumn": "提供方 / 所属应用",
+        "delegation.providerColumn": "提供方",
         "delegation.statusMissing": "已不存在",
         "delegation.statusDisabled": "已停用",
-        "delegation.loading": "正在加载智能体"
+        "delegation.loading": "正在加载智能体",
+        "delegation.loadError": "加载智能体失败。",
+        "delegation.applicationColumn": "所属应用 / 说明"
       },
       "zh-TW": {
         "action.cancel": "取消",
@@ -921,10 +925,12 @@
         "delegation.addConfirm": "確定",
         "delegation.searchPlaceholder": "搜尋智能體",
         "delegation.emptyRestricted": "尚未選擇智能體。目前配置為不派活。",
-        "delegation.providerColumn": "提供方 / 所屬應用",
+        "delegation.providerColumn": "提供方",
         "delegation.statusMissing": "已不存在",
         "delegation.statusDisabled": "已停用",
-        "delegation.loading": "正在載入智能體"
+        "delegation.loading": "正在載入智能體",
+        "delegation.loadError": "載入智能體失敗。",
+        "delegation.applicationColumn": "所屬應用 / 說明"
       },
       "ja": {
         "action.cancel": "キャンセル",
@@ -1038,10 +1044,12 @@
         "delegation.addConfirm": "決定",
         "delegation.searchPlaceholder": "エージェントを検索",
         "delegation.emptyRestricted": "エージェントが選択されていません。このエージェントは派活できません。",
-        "delegation.providerColumn": "プロバイダー / 所属アプリ",
+        "delegation.providerColumn": "プロバイダー",
         "delegation.statusMissing": "存在しません",
         "delegation.statusDisabled": "無効",
-        "delegation.loading": "エージェントを読み込み中"
+        "delegation.loading": "エージェントを読み込み中",
+        "delegation.loadError": "エージェントの読み込みに失敗しました。",
+        "delegation.applicationColumn": "所属アプリ / 説明"
       },
       "ar": {
         "action.cancel": "إلغاء",
@@ -1155,10 +1163,12 @@
         "delegation.addConfirm": "موافق",
         "delegation.searchPlaceholder": "البحث في الوكلاء",
         "delegation.emptyRestricted": "لم يتم تحديد وكلاء. لا يمكن لهذا الوكيل تفويض العمل.",
-        "delegation.providerColumn": "المزوّد / التطبيق",
+        "delegation.providerColumn": "الموفر",
         "delegation.statusMissing": "لم يعد موجوداً",
         "delegation.statusDisabled": "معطّل",
-        "delegation.loading": "جارٍ تحميل الوكلاء"
+        "delegation.loading": "جارٍ تحميل الوكلاء",
+        "delegation.loadError": "تعذر تحميل الوكلاء.",
+        "delegation.applicationColumn": "التطبيق / الوصف"
       },
       "fr": {
         "action.cancel": "Annuler",
@@ -1272,10 +1282,12 @@
         "delegation.addConfirm": "OK",
         "delegation.searchPlaceholder": "Rechercher des agents",
         "delegation.emptyRestricted": "Aucun agent sélectionné. Cet agent ne peut pas déléguer.",
-        "delegation.providerColumn": "Fournisseur / application",
+        "delegation.providerColumn": "Fournisseur",
         "delegation.statusMissing": "N’existe plus",
         "delegation.statusDisabled": "Désactivé",
-        "delegation.loading": "Chargement des agents"
+        "delegation.loading": "Chargement des agents",
+        "delegation.loadError": "Échec du chargement des agents.",
+        "delegation.applicationColumn": "Application / description"
       },
       "de": {
         "action.cancel": "Abbrechen",
@@ -1389,10 +1401,12 @@
         "delegation.addConfirm": "OK",
         "delegation.searchPlaceholder": "Agenten suchen",
         "delegation.emptyRestricted": "Keine Agenten ausgewählt. Dieser Agent kann nicht delegieren.",
-        "delegation.providerColumn": "Anbieter / Anwendung",
+        "delegation.providerColumn": "Anbieter",
         "delegation.statusMissing": "Nicht mehr vorhanden",
         "delegation.statusDisabled": "Deaktiviert",
-        "delegation.loading": "Agenten werden geladen"
+        "delegation.loading": "Agenten werden geladen",
+        "delegation.loadError": "Agenten konnten nicht geladen werden.",
+        "delegation.applicationColumn": "Anwendung / Beschreibung"
       },
       "it": {
         "action.cancel": "Annulla",
@@ -1506,10 +1520,12 @@
         "delegation.addConfirm": "OK",
         "delegation.searchPlaceholder": "Cerca agenti",
         "delegation.emptyRestricted": "Nessun agente selezionato. Questo agente non può delegare.",
-        "delegation.providerColumn": "Provider / applicazione",
+        "delegation.providerColumn": "Provider",
         "delegation.statusMissing": "Non esiste più",
         "delegation.statusDisabled": "Disattivato",
-        "delegation.loading": "Caricamento agenti"
+        "delegation.loading": "Caricamento agenti",
+        "delegation.loadError": "Impossibile caricare gli agenti.",
+        "delegation.applicationColumn": "Applicazione / descrizione"
       }
     }
   }

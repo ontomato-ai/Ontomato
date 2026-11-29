@@ -693,6 +693,7 @@ await mountPanel({
       }
       return byKey;
     });
+    const delegationCatalogReady = computed(() => delegationOptionsState.value?.status === "ready");
     const delegationRowsByPrimaryKey = computed(() => new Map(delegationRows.value.map((row) => [row.primaryKey, row])));
     const delegationModeOptions = computed(() => [
       { value: "unlimited", label: t("delegation.modeUnlimited") },
@@ -711,8 +712,9 @@ await mountPanel({
         return {
           key,
           label: row?.label || ref.agentId,
+          provider: ref.providerId,
           description: [fields.applicationName, fields.description].filter((part) => typeof part === "string" && part.length > 0).join(" · "),
-          missing: !row,
+          missing: !row && delegationCatalogReady.value,
           disabled: fields.enabledValue === false,
         };
       });

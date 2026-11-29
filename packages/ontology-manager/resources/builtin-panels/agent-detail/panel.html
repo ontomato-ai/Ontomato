@@ -1033,7 +1033,7 @@
                       <p v-else-if="selectedDelegationRows(value).length === 0" class="agent-detail-choice-empty">{{ t("delegation.emptyRestricted") }}</p>
                       <div v-else class="agent-detail-choice-table-wrap">
                         <table class="agent-detail-choice-table">
-                          <thead><tr><th>{{ t("capabilities.nameColumn") }}</th><th>{{ t("delegation.providerColumn") }}</th><th class="agent-detail-choice-actions">{{ t("capabilities.actionsColumn") }}</th></tr></thead>
+                          <thead><tr><th>{{ t("capabilities.nameColumn") }}</th><th>{{ t("delegation.providerColumn") }}</th><th>{{ t("delegation.applicationColumn") }}</th><th class="agent-detail-choice-actions">{{ t("capabilities.actionsColumn") }}</th></tr></thead>
                           <tbody>
                             <tr v-for="row in selectedDelegationRows(value)" :key="row.key">
                               <td>
@@ -1043,6 +1043,7 @@
                                   <sdk-tag v-else-if="row.disabled" size="small" type="warning">{{ t("delegation.statusDisabled") }}</sdk-tag>
                                 </div>
                               </td>
+                              <td>{{ row.provider }}</td>
                               <td class="agent-detail-choice-description">{{ row.description || t("capabilities.noDescription") }}</td>
                               <td class="agent-detail-choice-actions"><sdk-button size="small" text type="danger" :disabled="disabled" @click="removeDelegationTarget(value, row.key, set)">{{ t("capabilities.remove") }}</sdk-button></td>
                             </tr>

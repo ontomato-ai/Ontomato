@@ -40,7 +40,7 @@ import { stableJson, type PanelReadVisibility } from "./java-panel-reads";
 const retrievalPath = `${DATA_QUERY_GATEWAY}/ontology/ai/agent-models`;
 const agentUseVisibility = [{ kind: "AGENT", verbs: ["USE"] }] satisfies PanelReadVisibility[];
 export const systemFormValues = modelSelectionWrite.extend({ name: z.string().optional(), description: z.string().optional() });
-type SystemAgent = { id: string; name: string; description: string; applicationId: string | null; modelSelection: ModelSelection; editable?: boolean };
+type SystemAgent = { id: string; name: string; description: string; applicationId: string | null; modelSelection: ModelSelection; editable?: boolean; delegationProviderId: string };
 type SystemOwner = {
   read(): Promise<SystemAgent>;
   save(id: string, selection: ModelSelection): Promise<{ modelSelection: ModelSelection }>;
@@ -59,12 +59,17 @@ function retrievalDefinition({ id, applicationId, modelSelection, editable }: z.
     id, applicationId, modelSelection, editable,
     name: tForLocale(locale, "panels.agentDefinition.retrievalName"),
     description: tForLocale(locale, "panels.agentDefinition.retrievalDescription"),
+    delegationProviderId: "ontology",
   };
 }
 
 export function createSystemAgentOwners(owner: AssistantOwner, viewer: AssistantCredentials) {
-  const builder = createAppBuilderDefinition(owner, viewer);
-  const diagnosis = createOpsDiagnosisDefinition(owner, viewer);
+  const hostedSystemOwner = <T extends { read(): Promise<Omit<SystemAgent, "delegationProviderId">> }>(source: T): Omit<T, "read"> & { read(): Promise<SystemAgent> } => ({
+    ...source,
+    read: async () => ({ ...await source.read(), delegationProviderId: "workbench" }),
+  });
+  const builder = hostedSystemOwner(createAppBuilderDefinition(owner, viewer));
+  const diagnosis = hostedSystemOwner(createOpsDiagnosisDefinition(owner, viewer));
   const host = operationHost({ owner, credentials: viewer });
   async function callRetrieval<T>(path: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>, init: NonNullable<Parameters<typeof fetch>[1]>) {
     const response = await host.request(path, init);
@@ -250,7 +255,7 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     await applicationLabel(agent.application_id), "workbench");
   const systemRecord = async (agent: SystemAgent, canEdit: boolean, domainShared?: boolean) =>
     agentDefinitionRecord({ ...agent, enabled: true }, "system", viewer.locale, canEdit, domainShared,
-      await applicationLabel(agent.applicationId), agent.id === RETRIEVAL_AGENT_ID ? "ontology" : "workbench");
+      await applicationLabel(agent.applicationId), agent.delegationProviderId);
 
   async function localRecord(agent: Parameters<typeof storedRecord>[0], canEdit: boolean, domainShared?: boolean) {
     const source = isAppBuilderKind(agent.kind) ? systems.builder : isOpsDiagnosisKind(agent.kind) ? systems.diagnosis : undefined;

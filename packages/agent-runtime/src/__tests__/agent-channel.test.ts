@@ -1854,6 +1854,32 @@ describe("delegation target narrowing", () => {
     }
   });
 
+
+  it("uses the current delegated run's own list rather than its parent's list", async () => {
+    const { channel: port } = channel();
+    vi.stubGlobal("fetch", async () => Response.json({ agents: directories["registered-custom"] }));
+    const parentRun = delegatedRun([{ providerId: "registered-custom", agentId: "reviewer" }]);
+    const childRun = {
+      ...delegatedRun([{ providerId: "registered-custom", agentId: "other" }]),
+      channel: { ...context, requestedBy: { session: source.session, runId: parentRun.id } },
+    };
+    await expect(port.execute(scope, parentRun, { op: "list" })).resolves.toEqual({ agents: [directories["registered-custom"][0]] });
+    await expect(port.execute(scope, childRun, { op: "list" })).resolves.toEqual({ agents: [directories["registered-custom"][1]] });
+  });
+
+  it("lets an empty-listed delegated run send its result to its parent", async () => {
+    const { channel: port } = channel();
+    const childSession = { providerId: "registered-custom", sessionId: "child-session" };
+    const childRun = { ...delegatedRun([]), id: "child-run", sessionId: childSession.sessionId };
+    vi.spyOn(port.facts, "binding").mockImplementation(async (_scope, session) => session === childSession.sessionId
+      ? { agent: context.agent, actor: context.actor, parent: { session: source.session, runId: "parent-run" } }
+      : { agent: context.agent, actor: context.actor, parent: null });
+    const delivered = { taskId: "parent-run", accepted: true };
+    const deliver = vi.spyOn(port as unknown as { deliver: (...args: unknown[]) => Promise<unknown> }, "deliver").mockResolvedValue(delivered);
+    await expect(port.execute(scope, childRun, { op: "send", session: "parent", message: "Result" })).resolves.toEqual(delivered);
+    expect(deliver.mock.calls[0]?.[0]).toEqual(source.session);
+  });
+
   it("does not apply the configured list to send, read, wait, or cancel", async () => {
     const { channel: port } = channel();
     const targetRun = delegatedRun([]);
