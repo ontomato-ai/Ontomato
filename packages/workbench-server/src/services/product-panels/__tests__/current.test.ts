@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { writeBundledAppSdkFixture } from "../../../__tests__/fixtures/bundled-app-sdk";
@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { productPanelNestedReadResponseSchema, type ProductPanelNestedReadRequest } from "@ontomato/contracts/panel-host";
 import { productPanelInputSchema, registerProductPanelRequestSchema, registerProductProjectionRequestSchema } from "@ontomato/contracts/product-panels";
 import type { EntryDependency } from "@ontomato/contracts/entry-dependencies";
+import { panelManifestSchema } from "@ontomato/contracts/panel-manifest";
 import type { PanelConversationEntry } from "@ontomato/contracts/panel-conversation-entry";
 import { CLEAR_OBJECT_DETAIL_PANEL, METRIC_VIEW, PRODUCT_PROJECTION, SKILL } from "@ontomato/contracts/platform-object-types";
 import type { PoolClient } from "pg";
@@ -464,18 +465,21 @@ it("batches USE for the unique declared roots and frame before checking their st
 });
 
 it("requires pageComposer: 'none' on any application entry mounting an AgentChat projection (direct or nested)", async () => {
-  await saveCurrentProjection(owner, credentials, "chat-proj", {
-    name: "Chat", description: "", visibility: "domain",
-    componentId: "@ontomato/sdk:AgentChat",
-    inputs: {}, outputs: {}, data: {}, config: {},
-    conversationEntry: { target: { kind: "preset", agentKind: "regular" } },
-    revision: 0,
+  const file = new URL("../../../../../platform-admin/resources/builtin-panels/ops-frame/projections.json", import.meta.url);
+  const [chat] = JSON.parse(await readFile(file, "utf8"));
+  const { manifest } = JSON.parse(await readFile(new URL("panel.json", file), "utf8"));
+  const chatManifest = panelManifestSchema.parse({
+    state: manifest.state,
+    members: { chat: { ...manifest.members.chat, target: { projectionId: "chat-proj" } } },
   });
+  await saveCurrentProjection(owner, credentials, "chat-proj", registerProductProjectionRequestSchema.parse({
+    ...chat.input, visibility: "domain", config: {}, revision: 0,
+  }));
   const basePanel = panel();
   const { revision, ...input } = basePanel;
   await saveCurrentPanel(owner, credentials, "chat-panel", {
     ...input,
-    manifest: { state: {}, members: { chat: { target: { projectionId: "chat-proj" } } } },
+    manifest: chatManifest,
   }, revision);
   await saveCurrentPanel(owner, credentials, "outer-panel", {
     ...input,

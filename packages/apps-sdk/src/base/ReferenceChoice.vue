@@ -256,7 +256,7 @@ function choose(keys: string | string[] | undefined) {
       </el-select>
       <el-button
         v-if="refreshable"
-        size="small"
+        class="sdk-reference-picker-refresh"
         :icon="refreshIcon"
         :loading="busy"
         :aria-label="t('common.refresh')"
@@ -279,8 +279,15 @@ function choose(keys: string | string[] | undefined) {
 <style scoped>
 .sdk-reference-picker-controls {
   display: flex;
+  align-items: stretch;
   width: 100%;
   gap: var(--spacing-xs);
+}
+.sdk-reference-picker-refresh {
+  flex: 0 0 var(--control-height);
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
 }
 .sdk-reference-picker-select {
   flex: 1;
