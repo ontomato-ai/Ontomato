@@ -352,7 +352,7 @@ watch([agentId, conversationId, conversationPanelMounted], ([agent, session, rea
   conversationPanelHost.value!.applyState(patch);
 }, { flush: "sync" });
 
-async function invokeChatOperation(operation: "createSession" | "send" | "cancel", input?: Record<string, unknown>) {
+async function invokeChatOperation(operation: "createSession" | "send", input?: Record<string, unknown>) {
   const port = conversationPanelHost.value;
   if (!port || !conversationPanelMounted.value) throw new Error(t("assistant.loadFailed"));
   const value = await port.invoke(`chat.${operation}`, input);
@@ -416,12 +416,6 @@ async function sendInConversation(text: string) {
   } finally {
     if (request === paneSubmission) sendingFromPane.value = false;
   }
-}
-
-async function cancelInConversation() {
-  const run = nav.currentSession.value?.latestRun;
-  if (!run || run.status !== "running") return;
-  await invokeChatOperation("cancel", { runId: run.id }).catch(error => ElMessage.error(error instanceof Error ? error.message : String(error)));
 }
 
 let linkedSessionAdmission = 0;
@@ -1044,14 +1038,12 @@ function appearanceSaved(value: WorkbenchAppearance) {
     :client="client"
     :conversation-ready="conversationReady"
     :conversation-sending="sendingFromPane"
-    :conversation-busy="conversationPanelState.busy === true"
     :labels="labels"
     :nav="nav"
     :panel-operations="panelOperations"
     :artifact-renderers="artifactRenderers"
     @error="ElMessage.error($event)"
     @send="(text) => sendInConversation(text).then(sent => { if (!sent) shell?.fill(text); })"
-    @stop="cancelInConversation"
     @new-conversation="resetPaneSubmission"
     @feature-action="emit('featureAction', $event)"
     @open-bottom="openSettings"
