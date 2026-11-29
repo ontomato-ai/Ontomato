@@ -228,7 +228,8 @@ beforeEach(() => {
           read: "tail", params: { term: { literal: "backend" } },
         } : {
           source: { type: { kind: "PlatformObjectType", id: SERVICE_LOG } },
-          read: "lines", params: { source: { literal: projection === projections.workbench ? workbenchSource : projection.source } },
+          read: projection === projections.workbench ? "workbenchLines" : "backendLines",
+          params: { source: { literal: projection === projections.workbench ? workbenchSource : projection.source } },
         } },
       },
     })) };
@@ -282,26 +283,21 @@ it("rejects a branded workbench source without stopping the backend member", asy
   const stream = postReads();
   await vi.advanceTimersByTimeAsync(0);
   expect(stream.frames()).toMatchObject([{ kind: "status", index: 0, response: { status: "error" } }]);
-  expect(mocks.subscribe).toHaveBeenCalledTimes(1);
-  expect(mocks.subscribe).toHaveBeenCalledWith(expect.any(String), { source: ["backend"] },
-    expect.any(Function), expect.any(Function), { token: "reader-token" });
+  expect(mocks.subscribe).not.toHaveBeenCalled();
+  expect(appendAdmissions.at(-1)?.call).toMatchObject({ type: SERVICE_LOG, name: "backendLines", action: "admit" });
 });
 
-it("streams member frames after the HTTP request body completes and releases on response abort", async () => {
+it("streams member frames after the HTTP request body completes and releases a Java append on response abort", async () => {
   vi.useRealTimers();
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   deniedProjection = projections.workbench.id;
   const admission = holdAdmission("placement");
   const requestClosed = latch<{ complete: boolean; response: Response }>();
   const responseClosed = latch();
-  const closeSource = vi.fn();
-  const record: ParsedLogRecord = {
-    source: "backend", logId: "d5ab86a6-8011-4d89-8f82-24ea43ea2e11", message: "First backend log",
-  };
-  mocks.subscribe.mockImplementationOnce((_id, _filter, emit) => {
-    emit(31, record);
-    return closeSource;
-  });
+  const record = { message: "First backend append" };
+  appendResponder = read => read.call?.position === "P"
+    ? { status: "ready", items: [record], next: "Q", position: "R", readAfterMs: 20 }
+    : { status: "ready", items: [], next: read.call?.position, readAfterMs: 20 };
 
   const app = express();
   app.use((req, res, next) => {
@@ -321,7 +317,7 @@ it("streams member frames after the HTTP request body completes and releases on 
     const response = await fetch(`http://127.0.0.1:${port}${PANEL_LIVE_READS_PATH}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", tk: "reader-token" },
-      body: JSON.stringify({ reads }),
+      body: JSON.stringify({ reads: [reads[0]!, appendMember] }),
       signal: client.signal,
     });
     expect(response.status).toBe(200);
@@ -349,23 +345,24 @@ it("streams member frames after the HTTP request body completes and releases on 
     admission.allow();
     await admission.answered;
     const delivery = await Promise.race([received.reached.then(() => "delivered"), finished]);
-    expect(admissions).toHaveLength(1);
+    expect(admissions).toHaveLength(2);
     expect({ endedWhileWaiting, timersWhileWaiting, delivery, frames }).toEqual({
       endedWhileWaiting: false,
       timersWhileWaiting: initialTimers + 1,
       delivery: "delivered",
       frames: [
         { kind: "status", index: 0, response: { status: "forbidden", reason: "Projection access denied" } },
-        { kind: "append", index: 1, items: [record], position: 31 },
+        { kind: "append", index: 1, items: [record], position: "R" },
       ],
     });
-    expect(mocks.subscribe).toHaveBeenCalledTimes(1);
-    expect(closeSource).not.toHaveBeenCalled();
+    expect(mocks.subscribe).not.toHaveBeenCalled();
 
+    const callsBeforeAbort = appendCalls.length;
     client.abort();
     await responseClosed.reached;
     expect(await finished).toMatchObject({ error: { name: "AbortError" } });
-    expect(closeSource).toHaveBeenCalledTimes(1);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(appendCalls).toHaveLength(callsBeforeAbort);
     expect(vi.getTimerCount()).toBe(initialTimers);
   } finally {
     admission.allow();
@@ -491,43 +488,24 @@ it("holds ordered appends throughout heartbeat admission and delivers them once 
   expect(workbench.close).not.toHaveBeenCalled();
 });
 
-it("rechecks placement and owner access on fixed heartbeats and closes only the refused source", async () => {
-  const stream = postReads();
+it("rechecks placement and owner access on fixed heartbeats and refuses sources independently", async () => {
+  const stream = postReads([reads[0]!, appendMember]);
   await vi.advanceTimersByTimeAsync(0);
   expect(stream.next).not.toHaveBeenCalled();
   expect(stream.responseHeaders.get("Content-Type")).toBe("text/event-stream");
-  expect(mocks.subscribe).toHaveBeenCalledTimes(2);
+  expect(mocks.subscribe).toHaveBeenCalledTimes(1);
   expect(mocks.subscribe).toHaveBeenCalledWith(expect.any(String), { source: ["ontomato"], sinceSeq: 20 },
-    expect.any(Function), expect.any(Function), { token: "reader-token" });
-  expect(admissions).toHaveLength(1);
-  expect(admissions[0]).toHaveLength(2);
-  expect(admissions[0]!.every(item => !item.call)).toBe(true);
+    expect.any(Function));
+  expect(appendAdmissions.at(-1)?.call).toMatchObject({ type: appendType, name: "tail", action: "admit" });
   const managementCheck = { operationId: workbenchManagement.opsLogsRead.id, domainId: reader.domainId };
-  expect(permissionChecks).toEqual([managementCheck, managementCheck]);
+  expect(permissionChecks).toEqual([managementCheck]);
 
   const workbench = tails.get("ontomato")!;
-  const backend = tails.get("backend")!;
   deniedProjection = projections.workbench.id;
-  await vi.advanceTimersByTimeAsync(5000);
   const line = { source: "ontomato", message: "Buffered output" } as const;
   workbench.emit(21, line);
   workbench.emit(22, { ...line, message: "More output" });
-  await vi.advanceTimersByTimeAsync(heartbeatMs - 5001);
-  expect(stream.frames().map(frame => frame.kind)).toEqual(["append", "append"]);
-  expect(admissions).toHaveLength(1);
-  expect(permissionChecks).toHaveLength(2);
-
-  const renewal = holdAdmission("placement");
-  await vi.advanceTimersByTimeAsync(1);
-  expect(renewal.entered).toHaveBeenCalledTimes(1);
-  workbench.emit(23, { ...line, message: "Pending output for a refused placement" });
-  const whileRenewalPending = stream.frames();
-  renewal.allow();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(whileRenewalPending).toEqual([
-    { kind: "append", index: 0, items: [line], position: 21 },
-    { kind: "append", index: 0, items: [{ ...line, message: "More output" }], position: 22 },
-  ]);
+  await vi.advanceTimersByTimeAsync(heartbeatMs);
   expect(stream.frames()).toEqual([
     { kind: "append", index: 0, items: [line], position: 21 },
     { kind: "append", index: 0, items: [{ ...line, message: "More output" }], position: 22 },
@@ -535,92 +513,81 @@ it("rechecks placement and owner access on fixed heartbeats and closes only the 
     { kind: "heartbeat", at: expect.any(Number) },
   ]);
   expect(workbench.close).toHaveBeenCalledTimes(1);
-  expect(backend.close).not.toHaveBeenCalled();
-  expect(permissionChecks).toEqual([managementCheck, managementCheck, managementCheck]);
+  expect(stream.frames().some(frame => frame.kind === "status" && frame.index === 1)).toBe(false);
+  expect(permissionChecks).toEqual([managementCheck]);
 
-  const peerLine = { source: "backend", message: "Peer still streaming" } as const;
-  backend.emit(40, peerLine);
-  expect(stream.frames().at(-1)).toEqual({ kind: "append", index: 1, items: [peerLine], position: 40 });
-
-  // The owner also revokes access while the remaining source is idle.
-  logsPermission = false;
+  appendAllowed = false;
   const beforeOwnerRefusal = stream.frames().length;
   await vi.advanceTimersByTimeAsync(heartbeatMs);
   expect(stream.frames().slice(beforeOwnerRefusal)).toEqual([
-    { kind: "status", index: 1, response: { status: "forbidden", reason: "Log access revoked" } },
+    { kind: "status", index: 1, response: { status: "forbidden", reason: "Backend append access revoked" } },
   ]);
-  expect(admissions).toHaveLength(3);
-  expect(permissionChecks).toEqual(Array(4).fill(managementCheck));
-  expect(backend.close).toHaveBeenCalledTimes(1);
-  expect(workbench.close).toHaveBeenCalledTimes(1);
-  expect(mocks.subscribe).toHaveBeenCalledTimes(2);
+  expect(mocks.subscribe).toHaveBeenCalledTimes(1);
   expect(stream.next).not.toHaveBeenCalled();
 });
 
 it("ends all streaming members of an entry at the next heartbeat after entry access is revoked", async () => {
-  const stream = postReads();
+  const backendLine = { message: "Backend append line" } as const;
+  appendResponder = read => read.call?.position === "P"
+    ? { status: "ready", items: [backendLine], next: "Q", position: "R", readAfterMs: 1_000 }
+    : { status: "ready", items: [], next: read.call?.position, readAfterMs: 1_000 };
+  const stream = postReads([reads[0]!, appendMember]);
   await vi.advanceTimersByTimeAsync(0);
   const workbench = tails.get("ontomato")!;
-  const backend = tails.get("backend")!;
   const workbenchLine = { source: "ontomato", message: "Workbench line" } as const;
-  const backendLine = { source: "backend", message: "Backend line" } as const;
   workbench.emit(21, workbenchLine);
-  backend.emit(31, backendLine);
-  expect(stream.frames()).toEqual([
+  expect(stream.frames()).toEqual(expect.arrayContaining([
     { kind: "append", index: 0, items: [workbenchLine], position: 21 },
-    { kind: "append", index: 1, items: [backendLine], position: 31 },
-  ]);
+    { kind: "append", index: 1, items: [backendLine], position: "R" },
+  ]));
   entryAllowed = false;
   await vi.advanceTimersByTimeAsync(heartbeatMs);
   const refusal = { status: "forbidden", reason: "Entry access denied" };
   expect(workbench.close).toHaveBeenCalledOnce();
-  expect(backend.close).toHaveBeenCalledOnce();
-  expect(stream.frames().slice(2)).toEqual([
+  expect(stream.frames()).toEqual(expect.arrayContaining([
     { kind: "status", index: 0, response: refusal },
     { kind: "status", index: 1, response: refusal },
-  ]);
+  ]));
+  const appendCallsAfterEnd = appendCalls.length;
   workbench.emit(22, workbenchLine);
-  backend.emit(32, backendLine);
-  expect(stream.frames()).toHaveLength(4);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(appendCalls).toHaveLength(appendCallsAfterEnd);
+  expect(stream.frames().filter(frame => frame.kind === "append")).toHaveLength(2);
 });
 
 it("ends all affected sources with the batch admission error and sends no success heartbeat", async () => {
-  const stream = postReads();
+  const stream = postReads([reads[0]!, appendMember]);
   await vi.advanceTimersByTimeAsync(0);
   const workbench = tails.get("ontomato")!;
-  const backend = tails.get("backend")!;
   const renewal = holdAdmission("placement");
   await vi.advanceTimersByTimeAsync(heartbeatMs);
   expect(renewal.entered).toHaveBeenCalledTimes(1);
-  const left = { source: "ontomato", message: "Workbench output during the failed check" } as const;
-  const right = { source: "backend", message: "Backend output during the failed check" } as const;
-  workbench.emit(21, left);
-  backend.emit(40, right);
+  workbench.emit(21, { source: "ontomato", message: "Workbench output during the failed check" });
   const whileRenewalPending = stream.frames();
   renewal.fail(new HttpError(503, "Panel admission service unavailable"));
   await vi.advanceTimersByTimeAsync(0);
-  workbench.emit(22, { ...left, message: "Late workbench callback" });
-  backend.emit(41, { ...right, message: "Late backend callback" });
+  workbench.emit(22, { source: "ontomato", message: "Late workbench callback" });
 
   const response = { status: "error", message: "Panel admission service unavailable" };
   expect({
     whileRenewalPending,
     finalFrames: stream.frames(),
-    closed: [workbench.close.mock.calls.length, backend.close.mock.calls.length],
+    workbenchClosed: workbench.close.mock.calls.length,
   }).toEqual({
     whileRenewalPending: [],
-    finalFrames: [
+    finalFrames: expect.arrayContaining([
       { kind: "status", index: 0, response },
       { kind: "status", index: 1, response },
-    ],
-    closed: [1, 1],
+    ]),
+    workbenchClosed: 1,
   });
+  expect(stream.frames().filter(frame => frame.kind === "heartbeat")).toEqual([]);
   expect(stream.next).not.toHaveBeenCalled();
 });
 
-it("returns placement refusal and owner open failure at their indices without opening either source again", async () => {
+it("returns placement refusal and owner append failure at their indices without opening either source again", async () => {
   deniedProjection = projections.workbench.id;
-  mocks.subscribe.mockImplementationOnce(() => { throw new Error("Backend log source unavailable"); });
+  appendResponder = () => { throw new Error("Backend log source unavailable"); };
   const stream = postReads();
   await vi.advanceTimersByTimeAsync(0);
 
@@ -629,13 +596,12 @@ it("returns placement refusal and owner open failure at their indices without op
     { kind: "status", index: 1, response: { status: "error", message: "Backend log source unavailable" } },
   ];
   expect(stream.frames()).toEqual(statuses);
-  expect(mocks.subscribe).toHaveBeenCalledTimes(1);
-  expect(mocks.subscribe).toHaveBeenCalledWith(expect.any(String), { source: ["backend"] },
-    expect.any(Function), expect.any(Function), { token: "reader-token" });
+  expect(mocks.subscribe).not.toHaveBeenCalled();
+  expect(appendAdmissions.at(-1)?.call).toMatchObject({ type: SERVICE_LOG, name: "backendLines", action: "admit" });
+  expect(appendCalls.at(-1)?.call).toMatchObject({ type: SERVICE_LOG, name: "backendLines", action: "append" });
 
   await vi.advanceTimersByTimeAsync(heartbeatMs);
   expect(stream.frames().filter(frame => frame.kind === "status")).toEqual(statuses);
-  expect(mocks.subscribe).toHaveBeenCalledTimes(1);
   expect(stream.next).not.toHaveBeenCalled();
 });
 
@@ -700,12 +666,15 @@ it("uses the same candidate admission as a single read and leaves the registered
     rail: "apps", category: "build", sort: 1, entry: { path: "/app-builder", renderer: "app-builder" },
     scheduleAdapter: null, releaseId: null,
   }] }) });
-  const acceptedContinuous = postReads([candidate]);
-  await vi.waitFor(() => expect(tails.has("backend")).toBe(true));
-  expect(tree).toHaveBeenCalledTimes(1);
-  const candidateLine: ParsedLogRecord = {
+  const candidateLine = {
     source: "backend", logId: "788ad837-b908-44af-a386-1c652ccb7f07", message: "Candidate log is visible after admission",
   };
-  tails.get("backend")!.emit(31, candidateLine);
-  expect(acceptedContinuous.frames()).toEqual([{ kind: "append", index: 0, items: [candidateLine], position: 31 }]);
+  appendResponder = () => ({ status: "ready", items: [candidateLine], next: "R", position: "R", readAfterMs: 60_000 });
+  const acceptedContinuous = postReads([candidate]);
+  await vi.waitFor(() => expect(acceptedContinuous.frames()).toEqual([
+    { kind: "append", index: 0, items: [candidateLine], position: "R" },
+  ]));
+  expect(tree).toHaveBeenCalledTimes(1);
+  expect(appendAdmissions.some(read => read.call?.type === SERVICE_LOG && read.call.name === "backendLines")).toBe(true);
+  expect(mocks.subscribe).toHaveBeenCalledTimes(1);
 });

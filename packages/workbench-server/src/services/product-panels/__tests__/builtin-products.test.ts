@@ -173,7 +173,7 @@ describe("readBuiltinProducts", () => {
         expect(written.get(id!)).toMatchObject({
           componentId: "@ontomato/sdk:ServiceLogColumn",
           config: { source },
-          data: { lines: { read: "lines", source: { type: { kind: "PlatformObjectType", id: SERVICE_LOG } } } },
+          data: { lines: { read: source === "workbench" ? "workbenchLines" : "backendLines", source: { type: { kind: "PlatformObjectType", id: SERVICE_LOG } } } },
         });
       }
     } finally {

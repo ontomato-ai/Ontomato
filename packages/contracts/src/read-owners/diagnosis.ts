@@ -151,7 +151,12 @@ export const diagnosisTypes: Readonly<Record<string, OwnerObjectDeclaration>> = 
   [SERVICE_LOG]: {
     ...describeType("serviceLog"),
     reads: {
-      lines: {
+      workbenchLines: {
+        source: "type", parameterMode: "fixed", delivery: "append",
+        params: { source: "logSource", level: "logLevel", keyword: "keyword" },
+        requiredParams: ["source"], result: serviceLogRecordShape,
+      },
+      backendLines: {
         source: "type", parameterMode: "fixed", delivery: "append",
         params: { source: "logSource", level: "logLevel", keyword: "keyword" },
         requiredParams: ["source"], result: serviceLogRecordShape,
