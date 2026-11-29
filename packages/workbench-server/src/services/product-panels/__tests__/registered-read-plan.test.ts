@@ -576,6 +576,55 @@ it("preserves browser error replies for missing owner records and metric executi
   ]);
 });
 
+it.each([
+  {
+    method: "form", target: { primaryKey: "approve-order" },
+    initialParams: { changedField: null },
+    refreshParams: { values: { name: "Approve" }, changedField: "/function/parameters" },
+  },
+  {
+    method: "createForm", target: {},
+    initialParams: { values: { name: "Approve" }, changedField: null },
+  },
+])("passes Action $method parameters and owner replies through the registered batch", async ({
+  method, target, initialParams, refreshParams,
+}) => {
+  const form = {
+    submitOn: "manual",
+    fields: [{
+      path: "/name", label: "Name", required: true, defaultValue: null, help: null, readOnly: false,
+      control: { kind: "text" }, valueSchema: { type: "string" },
+    }],
+    values: initialParams.values ?? { name: "Approve order" },
+    errors: [],
+    save: { method: "POST", path: "/api/data-query/action/save", bodySchema: {} },
+  };
+  const parameters = refreshParams ? [initialParams, refreshParams] : [initialParams];
+  const refusal = "Action edit denied";
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
+  for (const params of parameters) {
+    mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
+    mocks.prepare.mockResolvedValueOnce({
+      declaration: { result: "panelFormDescription" },
+      selection: { typeId: ACTION, method, ...target },
+      params,
+    });
+  }
+  mocks.read.mockResolvedValueOnce({ viewer, results: [
+    { status: "ready", payload: form },
+    ...(refreshParams ? [{ status: "forbidden", error: refusal }] : []),
+  ] });
+
+  const prepared = await prepareRegisteredDataReads(credentials, parameters.map(() => request));
+  expect(await runPreparedDataReads(credentials, prepared)).toEqual([
+    { status: "ready", value: form },
+    ...(refreshParams ? [{ status: "forbidden", reason: refusal }] : []),
+  ]);
+  expect((mocks.read.mock.lastCall![1] as JavaPanelRead[]).map(read => read.call)).toEqual(parameters.map(params => ({
+    type: ACTION, name: method, parameters: { ...params, ...target },
+  })));
+});
+
 it("presents both Action explanation reads from the registered record fact", async () => {
   const primaryKey = "approve-order";
   const definition = {
