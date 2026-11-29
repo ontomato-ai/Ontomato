@@ -477,10 +477,10 @@ public class OntologyModelPanelReads {
                 return readScopedModel(subject, p, target, (domain, readLang, parameters, scope) ->
                         attributeIndependentRefusals(domain, readLang, operation, primaryKeys, scope));
             } catch (ResponseStatusException refused) {
-                if (refused.getStatusCode().value() == 403) return attributeUnavailableAnswers(primaryKeys.size(), lang);
+                if (refused.getStatusCode().value() == 403) return attributeUnavailableAnswers(operation, primaryKeys.size(), lang);
                 throw refused;
             } catch (OntologyModelException failure) {
-                if (failure.status() == 404) return attributeUnavailableAnswers(primaryKeys.size(), lang);
+                if (failure.status() == 404) return attributeUnavailableAnswers(operation, primaryKeys.size(), lang);
                 throw failure;
             }
         });
@@ -504,22 +504,25 @@ public class OntologyModelPanelReads {
         var views = scope.visibleAttributes(model.attributeRows(className, domain, lang).views());
         var byPrimaryKey = new LinkedHashMap<String, AttributeView>();
         for (var view : views) byPrimaryKey.put(attributePrimaryKey(view), view);
-        var facts = attributeOperationFacts(DELETE_ATTRIBUTE.equals(operation)
-                && keys.stream().map(key -> byPrimaryKey.get(attributePrimaryKey(key.className(), key.name())))
-                    .anyMatch(view -> view != null && !view.primaryKey()), domain, lang, className, scope);
-        return keys.stream().map(key -> attributeOperationRefusal(operation,
-                byPrimaryKey.get(attributePrimaryKey(key.className(), key.name())), facts.uses(), facts.relationshipError(), lang)).toList();
+        var targetViews = keys.stream()
+                .map(key -> byPrimaryKey.get(attributePrimaryKey(key.className(), key.name())))
+                .toList();
+        var facts = attributeOperationFacts(List.of(operation), targetViews, domain, lang, className, scope);
+        return targetViews.stream().map(view ->
+                attributeOperationRefusal(operation, view, facts.uses(), facts.relationshipError(), lang)).toList();
     }
 
-    private List<String> attributeUnavailableAnswers(int count, String lang) {
-        return java.util.stream.IntStream.range(0, count)
-                .mapToObj(index -> messages.get(lang, "panels.ontologyModel.unavailable.attributeUnavailable")).toList();
+    private List<String> attributeUnavailableAnswers(String operation, int count, String lang) {
+        String unavailable = attributeOperationRefusal(operation, null, Map.of(), null, lang);
+        return java.util.stream.IntStream.range(0, count).mapToObj(index -> unavailable).toList();
     }
 
     private record AttributeOperationFacts(Map<String, LinkedHashSet<String>> uses, String relationshipError) {}
 
-    private AttributeOperationFacts attributeOperationFacts(boolean needsRelationships, String domain, String lang,
-            String className, OntologyModelReadScope scope) {
+    private AttributeOperationFacts attributeOperationFacts(List<String> operations, List<AttributeView> views,
+            String domain, String lang, String className, OntologyModelReadScope scope) {
+        boolean needsRelationships = operations.contains(DELETE_ATTRIBUTE)
+                && views.stream().anyMatch(view -> view != null && !view.primaryKey());
         if (!needsRelationships) return new AttributeOperationFacts(Map.of(), null);
         var deleteFacts = attributeDeleteFacts(domain, lang, className, scope);
         return new AttributeOperationFacts(deleteFacts.views() == null ? Map.of() : attributeRelationshipUses(deleteFacts.views()),
@@ -529,8 +532,7 @@ public class OntologyModelPanelReads {
     private Map<String, Map<String, WorkbenchPanelRead.RowOperationAvailability>> attributeRowConclusions(
             List<AttributeView> views, List<String> operations, String domain, String lang, String className,
             OntologyModelReadScope scope) {
-        var facts = attributeOperationFacts(operations.contains(DELETE_ATTRIBUTE)
-                && views.stream().anyMatch(view -> !view.primaryKey()), domain, lang, className, scope);
+        var facts = attributeOperationFacts(operations, views, domain, lang, className, scope);
         var conclusions = new LinkedHashMap<String, Map<String, WorkbenchPanelRead.RowOperationAvailability>>();
         for (var view : views) {
             var byOperation = new LinkedHashMap<String, WorkbenchPanelRead.RowOperationAvailability>();
