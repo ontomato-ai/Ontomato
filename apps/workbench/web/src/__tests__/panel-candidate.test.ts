@@ -3,7 +3,7 @@ import { h, nextTick } from "vue";
 import { createMemoryHistory, createRouter, RouterView, type RouteRecordRaw } from "vue-router";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
 import type { CandidatePanelSource } from "@ontomato/contracts/panel-host";
-import { PREVIEW_WRITE_MESSAGE } from "@ontomato/contracts/execution-context";
+import { PREVIEW_WRITE_FORBIDDEN, PREVIEW_WRITE_MESSAGE } from "@ontomato/contracts/execution-context";
 import type { ProductDefinitionTarget } from "@ontomato/contracts/product-subscriptions";
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import { appBuilderPages } from "../../../../../packages/platform-web/src/workbench-routes";
@@ -20,7 +20,7 @@ import {
  * as Node's candidate port and read entry would.
  *
  * What this rules out: a preview that reads or writes formal registrations to render; a candidate whose members read
- * anywhere but Node's read entry, or as anything but the author's workspace; a preview that runs an operation; a
+ * anywhere but Node's read entry, or as anything but the author's workspace; a preview that executes an unapproved operation; a
  * non-author shown a candidate; and a preview that misses the author's changed files, or replaces an unsaved form.
  */
 
@@ -74,6 +74,13 @@ const previewAddress = `/app-builder/${WORKSPACE}/panel-preview/working/agent-se
 function network(candidate: () => CandidatePanelSource | Response) {
   const streams: ProductDefinitionTarget[][] = [];
   const answer = (request: Sent) => {
+    if (request.method === "POST" && request.path === "/api/panel-operations/intents") {
+      expect(request.body).toMatchObject({
+        source: { kind: "candidate", workspace: { id: WORKSPACE, ref: "working" } },
+        memberPath: [{ member: "definition" }], operationId: "save",
+      });
+      return Response.json({ error: { code: PREVIEW_WRITE_FORBIDDEN, message: PREVIEW_WRITE_MESSAGE } }, { status: 422 });
+    }
     if (request.path === candidatePath) {
       const source = candidate();
       return source instanceof Response ? source : Response.json(source);
@@ -84,7 +91,7 @@ function network(candidate: () => CandidatePanelSource | Response) {
     }
     if (request.path === `/api/product-projections/${agentForm.id}`) return Response.json({ projection: agentForm });
     if (request.path === `/api/product-projections/${summary.id}`) return Response.json({ projection: summary });
-    // Node answers what a candidate's member can do as it would for the panel's application: the preview then runs none.
+    // Node answers what a candidate's member can do as it would for the panel's application: the definition save still requires its own preview admission.
     if (request.path === "/api/product-panels/read" && (request.body as { operations?: true }).operations)
       return Response.json({ status: "ready", value: { save: createAgent } });
     // Node answers a candidate's member read as the author's workspace, with the context it confirms for it.
@@ -180,8 +187,9 @@ it("reads only through Node as the candidate, and runs no operation: a save is r
     // What the preview sent: the candidate, its projections and Node's read entry, as the reader; no owner was asked
     // directly, and nothing was written.
     expect(sent.every(request => request.credential === READER)).toBe(true);
-    expect(sent.filter(request => request.path.startsWith("/api/data-query/") || request.path.startsWith("/api/assistant/")
-      || request.path.startsWith("/api/panel-operation"))).toEqual([]);
+    expect(sent.filter(request => request.path.startsWith("/api/data-query/") || request.path.startsWith("/api/assistant/"))).toEqual([]);
+    const operations = sent.filter(request => request.path.startsWith("/api/panel-operation"));
+    expect(operations.map(request => [request.method, request.path])).toEqual([["POST", "/api/panel-operations/intents"]]);
     expect(candidateReads(sent).every(read => JSON.stringify(read.source) === JSON.stringify({ kind: "candidate", workspace: { id: WORKSPACE, ref: "working" } }))).toBe(true);
     expect(formal(sent)).toEqual([]);
   } finally {

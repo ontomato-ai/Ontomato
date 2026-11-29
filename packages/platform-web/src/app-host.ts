@@ -1,5 +1,5 @@
 import type { AppExecutionContext } from "@ontomato/contracts/execution-context";
-import {EXECUTION_CONTEXT_HEADER,PREVIEW_WRITE_FORBIDDEN,PREVIEW_WRITE_MESSAGE,previewExecutionContextHeader} from '@ontomato/contracts/execution-context';
+import {EXECUTION_CONTEXT_HEADER,previewExecutionContextHeader} from '@ontomato/contracts/execution-context';
 import { watch,h,type App } from "vue";
 import { confirmDanger } from "@ontomato/platform-shell";
 import { workbenchI18n } from "@ontomato/workbench-ui/i18n";
@@ -21,7 +21,7 @@ import {fetchWorkbench,nodeApiRequest} from '@ontomato/workbench-ui';
 import {invalidateProductData} from '@ontomato/contracts/product-invalidation';
 import {installAppBridge} from './app-bridge';
 import type {PanelObjectChange} from './panel-host';
-import {PANEL_LIVE_READS_PATH,productPanelLiveReadsRequestSchema,type AppCandidatePanelSource,type CandidatePanelSource,type ProductPanelLiveReadItem,type ProductPanelReadSource} from '@ontomato/contracts/panel-host';
+import {PANEL_LIVE_READS_PATH,productPanelLiveReadsRequestSchema,type AppCandidatePanelSource,type CandidatePanelSource,type PanelCandidateOperationSource,type ProductPanelLiveReadItem,type ProductPanelReadSource} from '@ontomato/contracts/panel-host';
 import {observePlatformPanelLiveRead} from './panel-live-reads';
 import type {PanelManifest} from '@ontomato/contracts/panel-manifest';
 import {METRIC_CHART_COMPONENT,productProjectionResponseSchema} from '@ontomato/contracts/product-panels';
@@ -58,8 +58,7 @@ interface PanelFrame {
   pageKey: string;
   /**
    * For a registered panel, the application use the frame shows and the page's port for what changed; an author's
-   * candidate preview has neither. An intent the frame asks the person to carry out is read back from Node only within
-   * this use, and what its owner reports changed goes to this port.
+   * candidate preview confirms within its candidate source. A registered intent's changes go to this port.
    */
   registered?: { use: PanelUseRef; changed: (change: PanelObjectChange) => void };
   /**
@@ -85,8 +84,7 @@ interface PanelFrame {
    */
   conversationEntries: Map<string,PanelConversationEntry>;
   /**
-   * What the frame's data is read as at Node's one read entry: the application use it shows, or the candidate's
-   * workspace. The host names it; a frame never does.
+   * The host-bound placement for member reads and candidate operation requests.
    */
   readSource: ProductPanelReadSource;
 }
@@ -198,6 +196,27 @@ function admitPanelRequest(panel:PanelFrame,method:string,path:string,service:st
   const decoded:unknown=typeof body==='string'&&body?JSON.parse(body):undefined;
   const bindings=[...panel.bindings.values()].flatMap(keys=>keys??[]);
   if(!clientSends(bindings,method,service,path,decoded))throw new Error("Outside what this panel's projections declare");
+}
+
+/** The iframe supplies the member and call. Its Window registration supplies the operation's candidate. */
+function frameOperationRequest(panel: PanelFrame, method: string, path: string, init: RequestInit) {
+  const descriptor = method === "GET" && path.split("?")[0] === "/panel-operations/descriptor";
+  const prepare = method === "POST" && path === "/panel-operations/intents";
+  if (!descriptor && !prepare) return;
+  const query = new URLSearchParams(path.split("?")[1]);
+  const fields = descriptor ? Object.fromEntries(query) : JSON.parse(String(init.body));
+  if ("source" in fields) throw new Error("A panel frame cannot choose an operation source");
+  const source = panel.readSource;
+  if (source.kind !== "candidate" && source.kind !== "app-candidate") return;
+  if ("applicationId" in fields || "useId" in fields || "root" in fields)
+    throw new Error("A candidate has no registered application use");
+  if (descriptor) {
+    const bound = new URLSearchParams({
+      operationId: fields.operationId, memberPath: fields.memberPath, source: JSON.stringify(source),
+    });
+    return { path: `/panel-operations/descriptor?${bound}`, init };
+  }
+  return { path, init: { ...init, body: JSON.stringify({ ...fields, source }) } };
 }
 
 /** A frame's read at Node's read entry, as its own source: the frame names the member, its datum and its values, never where it reads. */
@@ -348,46 +367,46 @@ export function expandDeclaredComposer(entry:PageComposerRequest){
   if(!expand)throw new Error('This page has no composer');
   return expand(entry);
 }
-/**
- * A panel frame asks the platform to carry out a human intent it prepared at Node. Only its ID is the frame's, and the
- * frame is not trusted with more: the intent is read within the frame's own application use, and its operation must be
- * one the frame's declaration holds — a member of the panel, `<member>.<name>`, whose projection the frame read
- * through this host. A candidate preview has no application use and carries out nothing.
- */
+/** Read the frozen intent in the placement registered for this Window before asking for confirmation. */
 async function confirmPanelOperation(source:object,{intentId}:AppBridgeConfirmPanelOperation):Promise<AppBridgeConfirmPanelOperationResult>{
   const panel=panelFrames.get(source);
   if(!panel)throw new Error('This operation is not declared by the panel');
-  const {registered}=panel;
-  if(!registered)throw Object.assign(new Error(PREVIEW_WRITE_MESSAGE),{code:PREVIEW_WRITE_FORBIDDEN});
-  return confirmPanelIntent(registered.use,intentId,registered.changed,operationId=>{
-    const declared=[...panel.memberProjections].some(([member,projectionId])=>operationId.startsWith(`${member}.`)
-      &&operationId.length>member.length+1&&panel.bindings.get(projectionId)!=null);
-    if(!declared)throw new Error('This operation is not declared by the panel');
-  });
+  const admit = (operationId: string) => {
+    const declared = [...panel.memberProjections].some(([member, projectionId]) =>
+      operationId.startsWith(`${member}.`) && operationId.length > member.length + 1 && panel.bindings.get(projectionId) != null);
+    if (!declared) throw new Error("This operation is not declared by the panel");
+  };
+  const locator = panel.readSource;
+  if (locator.kind === "candidate" || locator.kind === "app-candidate") {
+    return confirmPanelIntent(locator, intentId, undefined, admit, {
+      beforeDispatch() {
+        if (panelFrames.get(source) !== panel || !panel.open) throw new Error("This candidate is no longer shown");
+      },
+    });
+  }
+  const registered = panel.registered!;
+  return confirmPanelIntent(registered.use, intentId, registered.changed, admit);
 }
 
-/**
- * Carries out a human intent prepared at Node for a panel shown in an application use, the one way for a panel in a
- * frame and a panel the platform draws itself. The platform reads the intent back from Node under the reader's own
- * credential, within that use; nothing the caller says about it is shown. `admit` is a frame's own check of the
- * operation Node holds, before anything is shown or sent; a panel the platform draws in its own document has none to
- * make, and Node checks the use again when it dispatches. What Node froze decides whether the person is asked: a single
- * call its owner did not inspect goes ahead at once; an inspected call or a batch is named in the platform's own dialog,
- * as Node froze it. Going ahead dispatches the intent once with an empty body, hands what the owner reports changed to
- * `changed` as `{target: null, affected}`, and answers with Node's receipt as it is; a cancel sends nothing anywhere.
- */
+/** Both mounts use Node's frozen confirmation and dispatch under the same placement. */
 export async function confirmPanelIntent(
-  use:PanelUseRef,intentId:string,changed:(change:PanelObjectChange)=>void,admit?:(operationId:string)=>void,
-  options?:{onConfirmed?:()=>void;skipDialog?:boolean;appendTo?:HTMLElement},
+  scope:PanelUseRef | PanelCandidateOperationSource,intentId:string,changed?: (change:PanelObjectChange)=>void,admit?:(operationId:string)=>void,
+  options?:{onConfirmed?:()=>void;skipDialog?:boolean;appendTo?:HTMLElement;beforeDispatch?:()=>Promise<void>|void},
 ):Promise<AppBridgeConfirmPanelOperationResult>{
-  const read=await nodeApiRequest(`/api/panel-operation-intents/${encodeURIComponent(intentId)}?${new URLSearchParams(use)}`);
+  const candidate = "kind" in scope;
+  const query = new URLSearchParams(candidate ? { source: JSON.stringify(scope) } : scope);
+  const headers = candidate ? { [EXECUTION_CONTEXT_HEADER]: previewExecutionContextHeader } : undefined;
+  const read=await nodeApiRequest(`/api/panel-operation-intents/${encodeURIComponent(intentId)}?${query}`, { headers });
   const intent=await read.json();
   if(!read.ok)throw new Error(intent.error?.message??'Operation request unavailable');
   const {operationId,label,confirmation}=panelHumanOperationPreparationSchema.parse(intent);
   admit?.(operationId);
   if(!options?.skipDialog&&confirmation.kind!=='none'&&!await askPerson(label,confirmation,options?.appendTo))return {decision:'cancel'};
   options?.onConfirmed?.();
-  const sent=await nodeApiRequest(`/api/panel-operations/intents/${encodeURIComponent(intentId)}/dispatch`,{method:'POST',body:'{}'});
+  if (options?.beforeDispatch) await options.beforeDispatch();
+  const sent=await nodeApiRequest(`/api/panel-operations/intents/${encodeURIComponent(intentId)}/dispatch`,{
+    method:'POST', headers, body:JSON.stringify(candidate ? {source:scope} : {}),
+  });
   const answer=await sent.json();
   if(!sent.ok)throw new Error(answer.error?.message??'Operation request failed');
   const response=panelHumanOperationDispatchResponseSchema.parse(answer);
@@ -395,7 +414,7 @@ export async function confirmPanelIntent(
   const outcome=response.kind==='dispatched'?response.outcome:null;
   const affected=outcome && 'affected' in outcome ? outcome.affected : undefined;
   if(affected){
-    changed({target:null,affected});
+    changed?.({target:null,affected});
     if(affected.objectTypes?.includes(APPLICATION)||affected.objects?.some(item=>item.objectType===APPLICATION)){
       window.dispatchEvent(new Event(HOME_PREFERENCES_CHANGED));
     }
@@ -476,8 +495,15 @@ export function installAppHost(options: {
       const panel=panelFrames.get(source);
       if(panel&&service===''&&method==='POST'&&path===PANEL_READ)init={...init,body:readAsFrame(panel,init.body)};
       const frameLiveReads=panel&&service===''&&method==='POST'&&path===PANEL_LIVE_READ?liveReadsAsFrame(panel,init.body):undefined;
-      if(panel)admitPanelRequest(panel,method,path,service,init.body);
-      else{
+      if(panel){
+        const operation = service === "" && frameOperationRequest(panel, method, path, init);
+        if (operation) {
+          path = operation.path;
+          init = operation.init;
+        } else {
+          admitPanelRequest(panel,method,path,service,init.body);
+        }
+      }else{
         const allowed=service==='/data-query'?['/metricView/queryById','/metricView/execute','/action/form','/action/execute']:[];
         if(service==='/data-query'&&!allowed.includes(path))throw new Error('Use a declared SDK capability');
         const declared=['/business-definitions','/business-definition-triggers','/assistant'].some(prefix=>path===prefix||path.startsWith(prefix+'/')||path.startsWith(prefix+'?'));

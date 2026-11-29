@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { h, nextTick } from "vue";
 import { createMemoryHistory, createRouter, RouterView, type RouteRecordRaw } from "vue-router";
 import type { CandidatePanelSource } from "@ontomato/contracts/panel-host";
-import { PREVIEW_WRITE_MESSAGE } from "@ontomato/contracts/execution-context";
+import { PREVIEW_WRITE_FORBIDDEN, PREVIEW_WRITE_MESSAGE } from "@ontomato/contracts/execution-context";
 import { panelAddress } from "@ontomato/contracts/panel-host";
 import type { PanelFormDescription, PanelFormValues } from "@ontomato/contracts/panel-projection";
 import { productPanelInputSchema, productProjectionInputSchema, type ProductProjection } from "@ontomato/contracts/product-panels";
@@ -17,7 +17,7 @@ import { sentPanelReadItems, installPlatform, leaveFrame, mountPlatformPage, not
  * writes, read through Node's candidate port and shown by the platform's own preview route, panel host, app host and
  * bridge, with the panel's own module running on the SDK's modules in the frame. Only the network is a stand-in: the
  * definitions service, the skill catalogue, the model options, the execution options and the ontology metadata answer
- * as their owners do. A candidate preview runs as no application use, so it runs none of the panel's operations: a save
+ * as their owners do. A candidate preview runs as no application use, so its definition save needs the owner's preview admission: a save
  * is refused in the frame, with the form the reader holds kept.
  *
  * What this rules out: a field of the definition edited anywhere but the one form (a second draft, a second dirty fact,
@@ -119,6 +119,13 @@ function memberData({ memberPath: [{ member }], dataName, inputs, runtimeParams 
 
 /** Node's candidate port and its read entry, as they answer the preview. */
 function owners(request: Sent): Response {
+  if (request.method === "POST" && request.path === "/api/panel-operations/intents") {
+    expect(request.body).toMatchObject({
+      source: { kind: "candidate", workspace: { id: WORKSPACE, ref: "working" } },
+      memberPath: [{ member: "definition" }], operationId: "save",
+    });
+    return Response.json({ error: { code: PREVIEW_WRITE_FORBIDDEN, message: PREVIEW_WRITE_MESSAGE } }, { status: 422 });
+  }
   if (request.path === `/api/workspaces/${WORKSPACE}/panel-candidate`) return Response.json(candidate());
   if (request.path === "/api/product-panels/definition-stream")
     return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } });
@@ -148,9 +155,13 @@ const formSave = () => [...document.querySelectorAll<HTMLButtonElement>(".panel-
 const reads = (sent: Sent[]) => sentPanelReadItems(sent).map(request => request.body as Read);
 
 const PREVIEW_REFUSAL = PREVIEW_WRITE_MESSAGE;
-/** A write of a definition, or any operation sent through the platform's coordinator. */
-const isWrite = (request: Sent) => request.path.startsWith("/api/panel-operation")
-  || ["POST", "PUT", "DELETE"].includes(request.method) && request.path.startsWith("/api/assistant/");
+/** The candidate requested admission for save. No dispatch or direct definition write followed. */
+function expectRefusedSave(sent: Sent[]) {
+  const operations = sent.filter(request => request.path.startsWith("/api/panel-operation"));
+  expect(operations.map(request => [request.method, request.path])).toEqual([["POST", "/api/panel-operations/intents"]]);
+  expect(sent.filter(request => ["POST", "PUT", "PATCH", "DELETE"].includes(request.method)
+    && request.path.startsWith("/api/assistant/"))).toEqual([]);
+}
 
 /** Picks one choice of a picker the way a reader does: open its list and click the choice. */
 async function pick(path: string, label: string) {
@@ -225,7 +236,7 @@ it("edits one agent's definition as one form: its fields, model, skills and data
     formSave().click();
     // A preview saves nothing: the refusal is the answer, shown with the form the reader still holds, and no write leaves.
     await vi.waitFor(() => expect(document.querySelector(".panel-host-coded .sdk-owner-form")?.textContent).toContain(PREVIEW_REFUSAL));
-    expect(sent.filter(isWrite)).toEqual([]);
+    expectRefusedSave(sent);
     expect(fieldItem("/name")?.querySelector("input")?.value).toBe("e2e-agent-settings v2");
     // Every member read went to Node's read entry as the author's workspace, as the reader; nothing formal was asked.
     const workspace = JSON.stringify({ kind: "candidate", workspace: { id: WORKSPACE, ref: "working" } });
@@ -260,7 +271,7 @@ it("opens a new agent with the owner's defaults, and its create is the owner's t
     await nextTick();
     formSave().click();
     await vi.waitFor(() => expect(document.querySelector(".panel-host-coded .sdk-owner-form")?.textContent).toContain(PREVIEW_REFUSAL));
-    expect(sent.filter(isWrite)).toEqual([]);
+    expectRefusedSave(sent);
     expect(fieldItem("/name")?.querySelector("input")?.value).toBe("e2e-new-agent");
   } finally {
     app.unmount();

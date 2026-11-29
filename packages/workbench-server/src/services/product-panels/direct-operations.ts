@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ACTION } from "@ontomato/contracts/platform-object-types";
-import { panelWriteOperationSnapshotSchema } from "@ontomato/contracts/panel-agent";
+import { panelWriteOperationSnapshotSchema, type PanelCandidateOperationRef } from "@ontomato/contracts/panel-agent";
+import { PREVIEW_WRITE_FORBIDDEN, PREVIEW_WRITE_MESSAGE } from "@ontomato/contracts/execution-context";
 import {
   matchesObjectType, panelObjectRefSchema, panelOperationId, panelOperationUnavailableSchema,
   panelPortAccepts, panelStateInputType, type PanelMember, type PanelMemberPath,
@@ -19,6 +20,7 @@ import {
   storedObjectActionSchema, type ObjectActionSelection,
 } from "../action/object-actions";
 import type { ProductOwner } from "../product-governance/service-authentication";
+import { sha256Canonical } from "../app-builder/source-codec";
 import { requireDirectPanelMember } from "./current";
 import { resolvePinnedInputs } from "./input-wiring";
 import type { JavaPanelReadResult } from "./java-panel-reads";
@@ -42,7 +44,7 @@ interface Placement {
   projection: ProductProjection;
   member: PanelMember;
   slot: string;
-  nested?: { memberPath: PanelMemberPath; publisherPanelId: string };
+  nested?: { memberPath: PanelMemberPath; publisherPanelId?: string };
 }
 
 export interface DeclaredDirectOperationOptions {
@@ -418,10 +420,54 @@ export async function declaredDirectOperation(
   } else {
     placement = { ...await requireDirectPanelMember(owner, credentials, panel, slot), panel, slot };
   }
+  return resolvePlacedOperation({ owner, credentials }, placement, { id, name, target, use, trail, isFrameRoot: options.isFrameRoot });
+}
+
+async function resolveCandidatePlacement(
+  { owner, credentials }: PanelOperationActor, { source, memberPath }: PanelCandidateOperationRef,
+) {
+  if (source.kind === "candidate") {
+    const { resolvePanelCandidateMember } = await import("../workspaces/panel-candidate");
+    const placement = await resolvePanelCandidateMember(owner, credentials, source.workspace, memberPath);
+    return { placement, source, workspaceId: source.workspace.id, rootPanelId: null };
+  }
+  const { resolveApplicationPreviewMember } = await import("../app-builder/preview-service");
+  const placement = await resolveApplicationPreviewMember(owner, credentials, source.app.id, source.app, memberPath, { exactSource: true });
+  const { id, ref, entryId, workspaceId, rootPanelId } = placement.appPreview;
+  return { placement, source: { kind: "app-candidate" as const, app: { id, ref, entryId } }, workspaceId, rootPanelId };
+}
+
+export async function declaredCandidateOperation(
+  actor: PanelOperationActor, ref: PanelCandidateOperationRef, target?: PanelOperationTarget | null,
+) {
+  const { placement, source, workspaceId, rootPanelId } = await resolveCandidatePlacement(actor, ref);
+  const { memberPath, operationId: name } = ref;
+  const { trail, panel, member, projection } = placement;
+  const current = await resolvePlacedOperation(actor, {
+    panel, member, projection, slot: memberPath.at(-1)!.member,
+    nested: { memberPath, ...("id" in panel && { publisherPanelId: panel.id }) },
+  }, { id: panelOperationId(memberPath.map(segment => segment.member), name), name, target, trail, candidate: true });
+  return { ...current, rootPanelId, source, workspaceId };
+}
+
+async function resolvePlacedOperation(
+  { owner, credentials }: PanelOperationActor, placement: Placement,
+  { id, name, target, use, trail, isFrameRoot, candidate }: {
+    id: string;
+    name: string;
+    target?: PanelOperationTarget | null;
+    use?: ApplicationPanelUse;
+    trail: readonly ResolvedPanelPathStep[];
+    isFrameRoot?: boolean;
+    candidate?: true;
+  },
+) {
   const bound = boundProjectionOperations(placement.projection).find(entry => entry.name === name);
   if (!bound) return unavailable(id);
+  if (candidate && (bound.owner?.handler.effect !== "write" || bound.owner.handler.candidatePreview !== true))
+    throw new HttpError(422, PREVIEW_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN);
 
-  const pinnedInputs = resolvePinnedInputs(use, trail, placement.member, options.isFrameRoot === true);
+  const pinnedInputs = resolvePinnedInputs(use, trail, placement.member, isFrameRoot === true);
   const boundParams = resolvePinnedBoundParams(bound.binding, pinnedInputs, target);
   const admitted = await admitBoundOperation({ owner, credentials }, placement, bound, () => target, pinnedInputs);
   if (!admitted) throw new HttpError(400, `Select an eligible target for operation '${id}'`, "PANEL_SELECTION_REQUIRED");
@@ -430,7 +476,7 @@ export async function declaredDirectOperation(
   const descriptor = await describe(form && await readDirectInputSchema(form, factsContext({ owner, credentials })));
   if (current.effect === "read") return { ...current, descriptor, boundParams };
   const operation = panelWriteOperationSnapshotSchema.parse({
-    ...descriptor, ...placement.nested, id, slot, ...(action && { action }),
+    ...descriptor, ...placement.nested, id, slot: placement.slot, ...(action && { action }),
   });
   const creating = descriptor.target.source === "none";
   const formDatum = creating ? "createForm" : "form";
@@ -446,6 +492,14 @@ export async function declaredDirectOperation(
       placement.member.operationDrafts?.[name] !== undefined ||
       Object.values(placement.projection.data).some(datum => datum.read === "form" || datum.read === "createForm"),
     boundParams,
+    ...(candidate && { bindingDigest: sha256Canonical({
+      path: trail.map(({ childPanel, member }) => ({ id: childPanel.id, target: member.target, inputs: member.inputs })),
+      member: { target: placement.member.target, inputs: placement.member.inputs },
+      binding: bound.binding,
+      boundParams,
+      boundParamNames: Object.keys(boundParams).sort(),
+      fixedTarget: current.fixedTarget,
+    }) }),
     ...(bound.binding.params ? { bindingParams: bound.binding.params } : {}),
     use,
     projection: { id: placement.projection.id, binding: current.handler.binding },

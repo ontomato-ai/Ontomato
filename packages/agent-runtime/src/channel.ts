@@ -238,11 +238,14 @@ export class AgentChannel {
       presentationBinding: input.role === "user" && channel.requestedBy === null && channel.userRecipient ? presentationBinding : undefined}});
     return {...accepted,delivery:accepted.delivery!};
   }
-  /** The only cross-identity refusal: a preview caller cannot write into a conversation whose runs are live. */
-  private async refusePreviewWrite(scope: Scope, sessionId: string, authority: AgentRunContext["authority"]) {
+  /** Conversation writes use the latest identity; cancellation uses the already resolved run or intent. */
+  async refusePreviewWrite(
+    scope: Scope, sessionId: string, authority: Pick<AgentRunContext["authority"], "executionKind">,
+    selectedKind?: AgentRunContext["authority"]["executionKind"],
+  ) {
     if (authority.executionKind !== "preview") return;
-    const latest = await this.facts.latestOrNull(scope, sessionId);
-    if (latest?.channel.authority.executionKind === "live")
+    const targetKind = selectedKind ?? (await this.facts.latestOrNull(scope, sessionId))?.channel.authority.executionKind;
+    if (targetKind === "live")
       throw new RuntimeError(422, PREVIEW_WRITE_FORBIDDEN, PREVIEW_CONVERSATION_WRITE_MESSAGE);
   }
   /** Service-only explicit human route, separate from an agent's ordinary needsInput command. */
