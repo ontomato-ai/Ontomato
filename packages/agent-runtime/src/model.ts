@@ -26,6 +26,7 @@ export interface LitellmEntry {
     supports_vision?: boolean;
     supports_reasoning?: boolean;
     dimensions?: number;
+    send_dimensions?: boolean;
     reasoning_plan?: ReasoningPlan;
     additional_request_parameters?: RuntimeJsonObject;
   };
@@ -62,6 +63,7 @@ export interface ResolvedChatModel extends ResolvedBase {
 export interface ResolvedEmbeddingModel extends ResolvedBase {
   type: "embedding";
   dimensions: number;
+  sendDimensions?: boolean;
 }
 
 export type ResolvedModel = ResolvedChatModel | ResolvedEmbeddingModel;
@@ -91,7 +93,12 @@ export function resolvedModel<M extends ModelEntry>(name: string, connectionName
     ...(model.topP === undefined ? {} : { topP: model.topP }),
   };
   if (model.type === "embedding")
-    return { ...base, type: "embedding", dimensions: model.dimensions } as ResolvedOf<M>;
+    return {
+      ...base,
+      type: "embedding",
+      dimensions: model.dimensions,
+      ...(model.sendDimensions === undefined ? {} : { sendDimensions: model.sendDimensions }),
+    } as ResolvedOf<M>;
   const reasoning = resolveModelReasoning(connection.provider, connection.apiBase, model.model, model.overrides ?? {}, selection);
   return {
     ...base, type: "chat",
@@ -118,7 +125,11 @@ export function litellmEntry(model: ResolvedModel): LitellmEntry {
     model_info: {
       ...(model.additionalRequestParameters && { additional_request_parameters: model.additionalRequestParameters }),
       ...(model.type === "embedding"
-      ? { mode: "embedding", dimensions: model.dimensions }
+      ? {
+        mode: "embedding",
+        dimensions: model.dimensions,
+        ...(model.sendDimensions === false ? { send_dimensions: false } : {}),
+      }
       : {
         mode: "chat",
         max_input_tokens: model.contextWindow,

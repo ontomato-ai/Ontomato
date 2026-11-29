@@ -7,8 +7,13 @@ Executable schemas: `src/model-settings.ts`, `src/runtime-model-test.ts`.
 
 ```ts
 type ModelSelection = { modelId: string | null };
-type ModelSettings = { models: ModelEntry[]; defaultModelId: string | null };
-type ModelOptions = { models: { name: string; displayName: string }[]; defaultModelId: string | null };
+type ModelSettings = {
+  connections: Record<string, ModelConnection>;
+  models: Record<string, ModelEntry>;
+  defaultModel: string | null;
+  embeddingModel: string | null;
+};
+type ModelOptions = { models: ModelOption[]; defaultModel: string | null; embeddingModel: string | null };
 ```
 
 Run definitions replace `modelRole` with optional nullable `modelId`. Null or omission
@@ -22,7 +27,9 @@ retains the original run without resolving models again.
 | GET `/v1/models/settings` | — | Domain settings with masked API keys, provider capabilities, and the default chat context window |
 | PUT `/v1/models/settings` | Complete writable settings | The same normalized settings response as GET |
 | GET `/v1/models/options` | — | `ModelOptions`, no connection parameters or secrets |
-| POST `/v1/models/test` | `{model:ModelEntry,prompt?:string}` | `{content:string}` |
+| POST `/v1/models/test` | `{model:ModelEntry,prompt?:string}` | `{content:string}` for chat, `{type:"embedding",dimensions:number}` for embedding |
+| POST `/v1/models/embeddings` | `{texts:string[]}` | Vectors and their dimension count for the domain embedding model |
+| POST `/v1/models/import-embedding` | Legacy 4.x embedding settings | `{importedModelId:string,embeddingModelId:string|null}` |
 
 All routes require host Bearer credentials, verified `X-Domain-Id` and correlation context.
 Runtime validates and atomically replaces the complete document under its existing domain
@@ -68,8 +75,13 @@ Auxiliary report, chart, preview and evaluation calls use the domain default. On
 input examples also use only that default. Workbench `/api/model-settings` and its management proxy
 are removed.
 
-Embedding remains Java-owned with its existing businessConfig and vector rebuild endpoints.
-No embedding entries enter the runtime conversation-model list.
+Embedding entries live in the same runtime-owned model library. Java retains vector rebuild
+orchestration and calls runtime `/v1/models/embeddings`; it does not store the embedding key or call the
+model service itself. An embedding entry's `dimensions` is the configured vector width. Its optional
+`sendDimensions` defaults to true: when explicitly false, the gateway omits the system-generated
+`dimensions` parameter from the upstream embedding request. The switch only controls that upstream
+parameter; runtime and Java still validate each returned vector against the configured dimensions.
+Legacy 4.x embedding import preserves a stored `sendDimensions` value when present.
 
 Existing deployments require the separate pre-release conversion in a stop-write window.
 Convert each agent's old role to a direct ID; null roles become the domain default. Set the

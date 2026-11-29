@@ -105,9 +105,12 @@ describe("persisted domain model settings and upgrade", () => {
     await store.pool.query(`INSERT INTO ${store.table("model_settings")} VALUES($1,$2)`, ["upgrade", legacy]);
     await models.initialize();
     expect((await models.migrationMap("upgrade")).references).toEqual({ main: "chat" });
-    const input = { baseUrl: "https://gateway/v1", apiKey: "key", modelName: "embed", dimensions: 2 };
+    const input = { baseUrl: "https://gateway/v1", apiKey: "key", modelName: "embed", dimensions: 2, sendDimensions: false };
     const first = await models.importEmbedding("upgrade", input);
     expect(first).toEqual({ importedModelId: "embed", embeddingModelId: "embed" });
+    expect((await models.get("upgrade")).models.embed).toMatchObject({ dimensions: 2, sendDimensions: false });
+    expect(litellmEntry(await models.resolve("upgrade", "embed", "embedding")).model_info)
+      .toMatchObject({ dimensions: 2, send_dimensions: false });
     const { descriptions: _descriptions, providers: _providers, defaultContextWindow: _defaultContextWindow, ...saved } = await models.get("upgrade");
     await models.save("upgrade", { ...saved, embeddingModel: null });
     await models.initialize();

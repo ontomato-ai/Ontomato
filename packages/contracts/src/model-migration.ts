@@ -22,6 +22,7 @@ export function migrateModelReference(value: string | null, mapping: ModelMigrat
 export const legacyEmbeddingImportSchema = z.object({
   baseUrl: runtimeHttpUrlSchema, apiKey: modelApiKeyWriteSchema,
   modelName: z.string().trim().min(1), dimensions: z.number().int().positive(),
+  sendDimensions: z.boolean().optional(),
   timeoutMs: z.number().int().positive().optional(), headers: z.record(z.string()).optional(),
 }).strict();
 export const legacyEmbeddingImportResponseSchema = z.object({

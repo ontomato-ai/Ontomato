@@ -324,6 +324,25 @@ class GatewayEgressTest(unittest.IsolatedAsyncioTestCase):
                                  timeout=16, **SAMPLES["embeddings"])
         self.assertEqual(wrapped, self.upstream[-1][0].content)
 
+    async def test_embedding_dimensions_follow_the_lease_switch(self):
+        for info, expected in (
+            ({"dimensions": 3}, True),
+            ({"dimensions": 3, "send_dimensions": True}, True),
+            ({"dimensions": 3, "send_dimensions": False}, False),
+        ):
+            with self.subTest(info=info):
+                self.upstream.clear()
+                lease = self.store.issue({"public": Model(
+                    {"model": "openai/text-embedding-3-small", "api_key": "fixture-key", "max_retries": 0}, info,
+                )})
+                response = await self.call(lease, "embeddings")
+                self.assertEqual(response.status_code, 200, response.text)
+                (_, body, _), = self.upstream
+                if expected:
+                    self.assertEqual(body["dimensions"], 3)
+                else:
+                    self.assertNotIn("dimensions", body)
+
     async def test_transport_options_and_pools_before_and_after_encoding(self):
         outcomes = []
         transports = []
