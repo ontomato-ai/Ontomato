@@ -284,15 +284,20 @@ productPanelsInternalRouter.post("/validate-references",
 );
 
 export const panelOperationsRouter = Router();
+function parseOperationQueryJson(value: unknown, label: string): unknown {
+  if (typeof value !== "string") return value;
+  try { return JSON.parse(value); }
+  catch { throw new HttpError(400, `Invalid ${label} JSON`, "INVALID_REQUEST"); }
+}
+
 panelOperationsRouter.get("/panel-operations/descriptor", wrap(async (req, res) => {
   const { owner, credentials } = context(req);
-  const { memberPath, ...scope } = req.query;
-  let path: unknown = memberPath;
-  if (typeof memberPath === "string") {
-    try { path = JSON.parse(memberPath); }
-    catch { throw new HttpError(400, "Invalid member path JSON", "INVALID_REQUEST"); }
-  }
-  const query = panelOperationRefSchema.parse({ ...scope, memberPath: path });
+  const { memberPath, source, ...scope } = req.query;
+  const query = panelOperationRefSchema.parse({
+    ...scope,
+    ...(source !== undefined && { source: parseOperationQueryJson(source, "candidate source") }),
+    memberPath: parseOperationQueryJson(memberPath, "member path"),
+  });
   res.json(panelOperationDescriptorResponseSchema.parse(await readPanelOperationDescriptor(owner, credentials, query)));
 }));
 panelOperationsRouter.post("/panel-operations/read", wrap(async (req, res) => {
@@ -351,14 +356,20 @@ panelOperationsRouter.post("/panel-operations/intents", wrap(async (req, res) =>
 panelOperationsRouter.get("/panel-operation-intents/:intentId", wrap(async (req, res) => {
   const { owner, credentials } = context(req);
   const { intentId } = panelHumanOperationIntentParamsSchema.parse(req.params);
-  const use = Object.keys(req.query).length ? panelUseRefSchema.parse(req.query) : undefined;
-  res.json(await projectPanelOperationIntent(owner, intentId, use, credentials));
+  const scope = "source" in req.query
+    ? dispatchPanelHumanOperationIntentRequestSchema.required().parse({
+      ...req.query, source: parseOperationQueryJson(req.query.source, "candidate source"),
+    }).source
+    : Object.keys(req.query).length ? panelUseRefSchema.parse(req.query) : undefined;
+  res.json(await projectPanelOperationIntent(owner, intentId, scope, credentials));
 }));
 panelOperationsRouter.post("/panel-operations/intents/:intentId/dispatch", wrap(async (req, res) => {
   const { owner, credentials } = context(req);
   const { intentId } = panelHumanOperationIntentParamsSchema.parse(req.params);
-  dispatchPanelHumanOperationIntentRequestSchema.parse(req.body);
-  res.set("Cache-Control", "no-store").json(panelHumanOperationDispatchResponseSchema.parse(await dispatchHumanPanelOperation(owner, credentials, intentId)));
+  const { source } = dispatchPanelHumanOperationIntentRequestSchema.parse(req.body);
+  res.set("Cache-Control", "no-store").json(panelHumanOperationDispatchResponseSchema.parse(
+    await dispatchHumanPanelOperation(owner, credentials, intentId, source),
+  ));
 }));
 panelOperationsRouter.post("/panel-operations/intents/:intentId/cancel", wrap(async (req, res) => {
   const { owner } = context(req);

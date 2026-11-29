@@ -257,6 +257,7 @@ export const agentDefinitionOperations = [
     setAgentDomainUse(definition, shared, credentials)),
   {
     handlerRef: CREATE_AGENT_SESSION,
+    candidatePreview: true,
     labelKey: "panels.agentDefinition.createSession",
     kind: "action",
     binding: { kind: "PlatformOperation", id: CREATE_AGENT_SESSION },

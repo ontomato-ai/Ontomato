@@ -298,9 +298,16 @@ export async function resolveApplicationPreviewPath(
   appId: string,
   query: { ref?: "working" | string; entryId?: string },
   memberPath: ProductPanelNestedReadRequest["memberPath"],
+  options: { exactSource?: boolean } = {},
 ) {
   const source = await loadPreviewSource(owner, credentials, appId, query.ref ?? "working");
+  if (options.exactSource && query.ref !== undefined && source.ref !== query.ref)
+    throw new HttpError(404, "The application preview ref does not exist", "NOT_FOUND");
   const selected = selectPanelFromSource(source, credentials.locale, query.entryId);
+  let activeEntryId = selected?.activeEntryId;
+  let rootPanelId = source.parsed.kind === "panel-app"
+    ? selected?.entries.find(entry => entry.id === activeEntryId)?.panelId ?? null
+    : null;
   let rootPanel = selected?.panel;
   if (!rootPanel && source.parsed.kind === "panel-app") {
     const { panelUses: uses, entry } = source.parsed.application;
@@ -308,8 +315,15 @@ export async function resolveApplicationPreviewPath(
     const chosen = panelEntries.find(use => use.id === query.entryId)
       ?? panelEntries.find(use => use.path === entry.home)
       ?? panelEntries[0];
-    if (chosen) rootPanel = await readCurrentPanelRecord(owner, credentials, chosen.panelId);
+    if (chosen) {
+      activeEntryId = chosen.id;
+      rootPanelId = chosen.panelId;
+      if (!options.exactSource || query.entryId === undefined || query.entryId === activeEntryId)
+        rootPanel = await readCurrentPanelRecord(owner, credentials, chosen.panelId);
+    }
   }
+  if (options.exactSource && query.entryId !== undefined && query.entryId !== activeEntryId)
+    throw new HttpError(404, "The application preview entry does not exist", "NOT_FOUND");
   if (!rootPanel) throw new HttpError(404, "No previewable panel found for this application", "NOT_FOUND");
 
   const panels = source.parsed.kind === "panel-app" ? new Map(source.parsed.panels.map(p => [p.id, p.input])) : new Map<string, ProductPanelInput>();
@@ -326,7 +340,10 @@ export async function resolveApplicationPreviewPath(
       ? source.parsed.application.declaration.includePlatformAgentsInChat
       : undefined,
   };
-  return { ...placement, entryApplication, previewContext: { kind: "preview" as const } };
+  return {
+    ...placement, entryApplication, previewContext: { kind: "preview" as const },
+    appPreview: { id: source.appId, ref: source.ref, entryId: activeEntryId, workspaceId: source.workspaceId, rootPanelId },
+  };
 }
 
 export async function resolveApplicationPreviewMember(...args: Parameters<typeof resolveApplicationPreviewPath>) {

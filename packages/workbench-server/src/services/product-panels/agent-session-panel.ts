@@ -277,6 +277,7 @@ export const agentSessionServerOperations: readonly PanelWriteServerOperation[] 
   {
     ...sessionAction,
     handlerRef: SEND_AGENT_SESSION,
+    candidatePreview: true,
     labelKey: "panels.agentSession.send",
     binding: { kind: "PlatformOperation", id: SEND_AGENT_SESSION },
     inputSchema: messageInput.omit({ replyTo: true, selectedOption: true }),
@@ -286,6 +287,7 @@ export const agentSessionServerOperations: readonly PanelWriteServerOperation[] 
   {
     ...sessionAction,
     handlerRef: CANCEL_AGENT_SESSION,
+    candidatePreview: true,
     labelKey: "panels.agentSession.cancel",
     binding: { kind: "PlatformOperation", id: CANCEL_AGENT_SESSION },
     inputSchema: cancelRunInput,
@@ -304,6 +306,7 @@ export const agentSessionServerOperations: readonly PanelWriteServerOperation[] 
   {
     ...sessionAction,
     handlerRef: ANSWER_AGENT_SESSION,
+    candidatePreview: true,
     labelKey: "panels.agentSession.answer",
     binding: { kind: "PlatformOperation", id: ANSWER_AGENT_SESSION },
     inputSchema: messageInput.required({ replyTo: true }),
