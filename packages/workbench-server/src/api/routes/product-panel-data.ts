@@ -9,7 +9,7 @@ import type { ZodType } from "zod";
 import { resolveLocale } from "../../i18n";
 import { runWithLogContext } from "../../logging/log-context";
 import { admitPreparedDataReads, continuousRegistrationFor, prepareRegisteredDataReads, runPreparedDataReads, type RegisteredDataRead } from "../../services/product-panels/registered-read-plan";
-import { initializeSse } from "../../utils/sse";
+import { openSseResponse } from "../../utils/sse";
 import { context, wrap } from "../utils/agent-host";
 import { getApiKeyFromRequest, getLocaleFromRequest, getTokenFromRequest } from "../utils/request";
 
@@ -97,7 +97,6 @@ export function createProductPanelReadRouter(authenticate: RequestHandler) {
         const prepared = await prepareRegisteredDataReads(credentials, items, { ...(owner ? { owner } : {}), location: req });
         return { prepared, admissions: await admitPreparedDataReads(credentials, prepared) };
       };
-      initializeSse(res);
       const closers = new Map<number, () => void>();
       const positions = items.map(item => item.position);
       const versions = items.map(() => 0);
@@ -107,19 +106,9 @@ export function createProductPanelReadRouter(authenticate: RequestHandler) {
         | { kind: "end"; response: ProductPanelReadResponse };
       const pending = new Map<number, PendingFrame[]>();
       const send = (frame: unknown) => {
-        if (!res.writableEnded) res.write(`data: ${JSON.stringify(productPanelLiveReadFrameSchema.parse(frame))}
+        if (!lifecycle.closed && !res.writableEnded) res.write(`data: ${JSON.stringify(productPanelLiveReadFrameSchema.parse(frame))}
 
 `);
-      };
-      let stopped = false;
-      const close = () => {
-        if (stopped) return;
-        stopped = true;
-        for (const index of closers.keys()) versions[index]! += 1;
-        for (const closeSource of closers.values()) closeSource();
-        closers.clear();
-        clearInterval(heartbeat);
-        if (!res.writableEnded) res.end();
       };
       const deliverEnd = (index: number, response: ProductPanelReadResponse) => {
         versions[index]! += 1;
@@ -135,7 +124,7 @@ export function createProductPanelReadRouter(authenticate: RequestHandler) {
             send({ kind: "status", index, response: admission });
             return;
           }
-          if (closers.has(index) || stopped) return;
+          if (closers.has(index) || lifecycle.closed) return;
           const plan = prepared.plans[index];
           if (!plan?.ok || plan.kind !== "data") {
             send({ kind: "status", index, response: { status: "error", message: "Continuous read is unavailable", code: "PANEL_LIVE_READ_UNAVAILABLE" } });
@@ -184,19 +173,21 @@ export function createProductPanelReadRouter(authenticate: RequestHandler) {
               deliverEnd(index, response);
             },
           };
+          if (lifecycle.closed) return;
           try {
-            closers.set(index, await registration.continuous.open(plan.readContext, positions[index], sink));
+            const release = await registration.continuous.open(plan.readContext, positions[index], sink);
+            if (lifecycle.closed) release();
+            else closers.set(index, release);
           } catch (error) {
             send({ kind: "status", index, response: continuousErrorResponse(error) });
           }
         }));
       };
       let rechecking = false;
-      const heartbeat = setInterval(() => {
+      const recheck = () => {
         if (rechecking) return;
         rechecking = true;
         void (async () => {
-          if (stopped) return;
           const checked = [...closers.keys()];
           for (const index of checked) pending.set(index, []);
           let prepared: Awaited<ReturnType<typeof admitted>>["prepared"];
@@ -253,9 +244,17 @@ export function createProductPanelReadRouter(authenticate: RequestHandler) {
         }).finally(() => {
           rechecking = false;
         });
-      }, 15000);
-      heartbeat.unref();
-      req.on("close", close);
+      };
+      const lifecycle = openSseResponse(res, {
+        intervalMs: 15000,
+        onInterval: recheck,
+        release() {
+          for (const index of closers.keys()) versions[index]! += 1;
+          for (const release of closers.values()) release();
+          closers.clear();
+          pending.clear();
+        },
+      });
       await open();
     };
     const run = () => start().catch(next);
