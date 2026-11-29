@@ -69,13 +69,11 @@ import { buildTurnWorkspace } from "../../platform/diagnosis/observe/workspaces/
 import { deleteWorkspace, isWorkspaceId, loadManifest } from "../../platform/diagnosis/observe/workspaces/store";
 import { HttpError } from "../../utils/errors";
 import { assistantStore } from "../assistant/store";
-import { assistantService } from "../assistant/service";
 import type { ObjectVisibilityRange } from "../product-governance/authorization";
 import { agentInVisibilityRange } from "../assistant/authorization";
 import { opsDiagnosisPath } from "../applications/builtins";
 import { APPLICATION_NAVIGATION_READ, applicationNavigationFactsSchema } from "../product-panels/application-catalogue";
 import { requirePanelEntry } from "../product-panels/application-use";
-import { createPanelAgentSession } from "../product-panels/agent-definition-operations";
 import { sendSessionMessage, sessionAction } from "../product-panels/agent-session-panel";
 import { readyPayload } from "../product-panels/registered-data-read";
 import type {
@@ -349,6 +347,7 @@ export const opsDiagnosisWriteOperations = [
       async local(targets, { owner }, shared) {
         const doctor = await assistantStore.opsDiagnosis(owner.domainId);
         const canUse = shared.entry && doctor?.enabled && agentInVisibilityRange(doctor, shared.use, owner.domainId);
+        const { assistantService } = await import("../assistant/service");
         const readable = await assistantService.readableSessions(owner, targets.flatMap(t => t ? [t.primaryKey] : []));
         return targets.map(target => Boolean(canUse && target && readable.has(target.primaryKey)));
       },
@@ -359,10 +358,12 @@ export const opsDiagnosisWriteOperations = [
       const sessionId = sessionAction.targetSchema.parse(target).primaryKey;
       const { runId } = diagnosisTurnInput.parse(input);
       try {
+        const { assistantService } = await import("../assistant/service");
         await assistantService.ownRun(sessionId, runId, owner);
         await requirePanelEntry(credentials, { applicationId: "operations", useId: "ops-diagnosis" }, owner);
         const doctor = await assistantStore.opsDiagnosis(owner.domainId);
         if (!doctor) throw new HttpError(404, tForLocale(host.locale, "panels.ops.turnDiagnosisUnavailable"), "NOT_FOUND");
+        const { createPanelAgentSession } = await import("../product-panels/agent-definition-operations");
         const created = await createPanelAgentSession(host, { kind: "object", objectType: AGENT_DEFINITION, primaryKey: doctor.id }, {}, intentId);
         if (created.kind !== "success") return created;
         const diagnosis = { kind: "object" as const, ...created.created! };
