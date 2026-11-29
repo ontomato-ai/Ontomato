@@ -111,7 +111,6 @@ beforeEach(() => {
         provider: "openai",
         apiBase: "https://api.openai.com/v1",
         apiKey: "******1234",
-        extraHeaders: { "X-Org": "demo" },
       },
       "claude-main": {
         provider: "anthropic",
@@ -124,7 +123,8 @@ beforeEach(() => {
         model: "gpt-4o",
         type: "chat",
         contextWindow: 128000,
-        supportsVision: true,
+        overrides: { capabilities: ["vision"] },
+        extraHeaders: { "X-Org": "demo" },
       },
       "embed-3": {
         connection: "openai-main",
@@ -136,7 +136,7 @@ beforeEach(() => {
         connection: "claude-main",
         model: "claude-3-7-sonnet",
         type: "chat",
-        supportsReasoning: true,
+        overrides: { capabilities: ["reasoning"] },
       },
     },
     defaultModel: "gpt-4o",
@@ -303,6 +303,27 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
     );
     expect(deleted.kind).toBe("success");
     expect(storedSettings.defaultModel).toBeNull();
+  });
+
+  it("writes only explicit overrides and rejects non-object request patches", async () => {
+    const editModel = writeOp(`${MODEL_ENTRY}.save`);
+    const target = { kind: "object" as const, objectType: MODEL_ENTRY, primaryKey: "gpt-4o" };
+    const malformed = await editModel.execute(makeHost(), target,
+      { values: { additionalRequestParameters: "[]" } }, "invalid-patch");
+    expect(malformed).toMatchObject({ kind: "refusal", errors: [{ field: "/additionalRequestParameters" }] });
+    const edited = await editModel.execute(makeHost(), target, {
+      values: { capabilities: [], reasoningLevels: [], additionalRequestParameters: '{"stop":[null],"stream_options":null}' },
+    }, "explicit-overrides");
+    expect(edited.kind).toBe("success");
+    expect(storedSettings.models["gpt-4o"]).toMatchObject({
+      overrides: { capabilities: [], reasoningLevels: [] },
+      additionalRequestParameters: { stop: [null], stream_options: null },
+      extraHeaders: { "X-Org": "demo" },
+    });
+    const restored = await editModel.execute(makeHost(), target,
+      { values: { capabilities: null, reasoningLevels: null } }, "restore-overrides");
+    expect(restored.kind).toBe("success");
+    expect(storedSettings.models["gpt-4o"]).not.toHaveProperty("overrides");
   });
 
   it.each<{ description: string; values: PanelFormValues }>([

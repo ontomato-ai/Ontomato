@@ -17,8 +17,8 @@ vi.mock("../../assistant/skills", () => ({
 
 /*
  * The action catalog's named reads: the reader's credentials and language reach the owner, the owner's display names
- * become the records with this owner's column names, the definition form is the owner's own description, the two
- * catalog operations are described from the operations the coordinator dispatches, and a refusal stays the owner's.
+ * become the records with this owner's column names, the two catalog operations are described from the operations
+ * the coordinator dispatches, and a refusal stays the owner's.
  */
 
 configureI18n({
@@ -33,15 +33,6 @@ const approve = {
   statusLabel: "Published", origin: "USER", originLabel: "User", createdBy: "u1", createdByName: "Alice",
   reviewedBy: null, reviewedByName: null, function: { name: "approve_order", code: "# ontomato-python:2" },
   modifyTimestamp: Date.UTC(2026, 10, 20, 8, 30),
-};
-const form = {
-  fields: [{
-    path: "/name", label: "Name", required: true, defaultValue: null, help: null, readOnly: false,
-    control: { kind: "text" }, valueSchema: { type: "string" },
-  }],
-  values: { name: "Approve order" },
-  errors: [],
-  save: { method: "POST", path: "/api/data-query/action/save", bodySchema: {} },
 };
 
 afterEach(() => {
@@ -153,22 +144,6 @@ describe("action catalog reads", () => {
       },
     });
     expect(summary.outputs).not.toHaveProperty("status");
-  });
-
-  it("asks the owner for the definition form of the action, with the draft values and the changed field", async () => {
-    const sent = ownerAnswering({ "/action/definitionForm": ok(form) });
-    const adapter = createActionReadAdapter(owner, viewer);
-
-    expect(await adapter.form("approve-order", {})).toEqual(form);
-    await adapter.form("approve-order", { values: { name: "Approve" }, changedField: "/function/parameters" });
-
-    expect(sent.map(request => request.body)).toEqual([
-      { target: { kind: "object", objectType: ACTION, primaryKey: "approve-order" }, changedField: null },
-      {
-        target: { kind: "object", objectType: ACTION, primaryKey: "approve-order" },
-        values: { name: "Approve" }, changedField: "/function/parameters",
-      },
-    ]);
   });
 
   it("reads the definition the owner derives and the saved explanation, with the owner's kind names", async () => {
@@ -674,16 +649,6 @@ describe("action catalog reads", () => {
       language: "python",
       segments: [],
     });
-  });
-
-  it("asks the owner for the form of a new action an agent drafts into", async () => {
-    const sent = ownerAnswering({ "/action/definitionForm": ok(form) });
-
-    await createActionReadAdapter(owner, viewer).createForm({ values: { name: "Approve" }, changedField: null });
-
-    expect(sent.map(request => request.body)).toEqual([
-      { target: { kind: "draft" }, values: { name: "Approve" }, changedField: null },
-    ]);
   });
 
   it("keeps the owner's coded refusal and reports an uncoded one as a failed read", async () => {
