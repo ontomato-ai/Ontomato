@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import org.springframework.context.annotation.Bean;
+import org.springframework.util.StringUtils;
 import org.springframework.context.i18n.LocaleContextHolder;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -359,6 +360,28 @@ public class MetricViewController {
 			ids.add(text);
 		}
 		return ids;
+	}
+
+	private record MetricInstance(String id, String name, String status) {}
+	private record MetricProvenance(String name, String createdBy, String reviewedBy) {}
+
+	@Bean
+	WorkbenchPanelRead metricViewInstanceDirectory() {
+		return new WorkbenchPanelRead("platform:MetricView", "instanceDirectory", (subject, parameters) ->
+				metricInstances(subject).map(metric -> new MetricInstance(metric.getId(), metric.getName(), metric.getStatus())).toList());
+	}
+
+	@Bean
+	WorkbenchPanelRead metricViewInstanceProvenance() {
+		return new WorkbenchPanelRead("platform:MetricView", "instanceProvenance", (subject, parameters) ->
+				metricInstances(subject).map(metric -> new MetricProvenance(
+						StringUtils.hasText(metric.getName()) ? metric.getName() : metric.getId(),
+						metric.getCreatedBy(), metric.getReviewedBy())).toList());
+	}
+
+	private Stream<MetricView> metricInstances(SubjectContext subject) {
+		return metricViewService.queryList(null, null, null, subject.identity().domainId()).stream()
+				.filter(metric -> definitions.canRead(subject, access(metric, Verb.USE)));
 	}
 
 	@Bean

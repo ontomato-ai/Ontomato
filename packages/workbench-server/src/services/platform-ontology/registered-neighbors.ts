@@ -161,7 +161,7 @@ function bindingEndpointFact({ className, primaryKey }: PlatformOntologyNodeRef)
     className, primaryKey, from: APPLICATION, to: PRODUCT_PANEL, direction: "outgoing", includeLinks: false,
   } } };
   if (className === BUSINESS_KNOWLEDGE)
-    return { call: { type: className, name: "record", parameters: { primaryKey } } };
+    return { call: { type: className, name: "instanceRecord", parameters: { primaryKey } } };
 }
 
 function workflowObjects(reply: JavaPanelReadResult | undefined): OwnerObjectsResult {
@@ -306,7 +306,7 @@ export async function prepareRegisteredOntologyNeighbors(owner: JavaPanelViewer,
     : [];
   const invitedBindings = binding.flatMap(edge => neighborCandidate(input, edge)?.opposite ?? []);
   const bindingRecord = hasProjectionBinding && className === BUSINESS_KNOWLEDGE
-    ? add({ call: { type: className, name: "record", parameters: { primaryKey } } }) : undefined;
+    ? add({ call: { type: className, name: "instanceRecord", parameters: { primaryKey } } }) : undefined;
   const bindingEndpoints = invitedBindings.flatMap(target => {
     const fact = bindingEndpointFact(target);
     return fact ? [{ target, index: add(fact) }] : [];
