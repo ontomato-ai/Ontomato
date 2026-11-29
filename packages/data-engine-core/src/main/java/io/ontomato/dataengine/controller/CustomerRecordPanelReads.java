@@ -191,6 +191,17 @@ class CustomerRecordPanelReads {
     }
 
     @Bean
+    WorkbenchPanelRead attributeBrowsable() {
+        return WorkbenchPanelRead.callerScopedLiveData("platform:Attribute", "browsable", (subject, parameters, target) -> {
+            String className = scopedClassName(subject, parameters.get("className"), target);
+            return classAttributes(subject, className, language()).stream()
+                    .map(attribute -> Map.of("primaryKey", JSONArray.of(className, attribute.name()).toJSONString(),
+                            "label", attribute.showName().isEmpty() ? attribute.name() : attribute.showName(), "fields", Map.of()))
+                    .toList();
+        });
+    }
+
+    @Bean
     WorkbenchPanelRead objectTypeInstances() {
         return WorkbenchPanelRead.callerScopedLiveData(OBJECT_TYPE, "instances", this::query);
     }
