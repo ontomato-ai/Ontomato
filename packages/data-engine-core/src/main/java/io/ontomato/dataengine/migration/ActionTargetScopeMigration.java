@@ -4,12 +4,14 @@ import java.util.ArrayList;
 import java.util.List;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import io.ontomato.dataengine.service.ActionPreconditionService;
 
 /** Upgrade the stored declarations, never publish a revision or infer authority from an Action program. */
 @Component
+@DependsOn({"actionDao", "actionDraftService", "workflowDao"})
 public record ActionTargetScopeMigration(JdbcTemplate jdbc) implements DataEngineMigration {
     @Override public String id() { return "20261111-scope-1-definitions"; }
 

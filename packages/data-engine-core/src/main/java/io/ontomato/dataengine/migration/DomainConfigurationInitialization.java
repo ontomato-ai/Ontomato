@@ -4,10 +4,12 @@ import io.ontomato.dataengine.service.AdminService;
 import io.ontomato.dataengine.service.BusinessConfigService;
 import io.ontomato.dataengine.service.DomainSvc;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.stereotype.Component;
 
 /** Initialize local configuration for the domains already present when the new read paths take effect. */
 @Component
+@DependsOn("jdbcInitDb")
 @RequiredArgsConstructor
 public class DomainConfigurationInitialization implements DataEngineMigration {
 

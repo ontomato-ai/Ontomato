@@ -1,10 +1,12 @@
 package io.ontomato.dataengine.migration;
 
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /** Existing metrics have no proven workflow owner. Only later publication writes a source. */
 @Component
+@DependsOn("metricViewDao")
 public record WorkflowMetricSourceMigration(JdbcTemplate jdbc) implements DataEngineMigration {
     @Override public String id() { return "20261111-scope-3-pending"; }
 
