@@ -138,4 +138,3 @@ export function assertValidRelativeFilePath(filePath: string): string {
   }
   return normalized;
 }
-
