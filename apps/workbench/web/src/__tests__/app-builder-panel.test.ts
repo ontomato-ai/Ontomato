@@ -211,8 +211,10 @@ describe("builtin-product-app-builder three-column panel", () => {
       routes: [{ path: use.path, component: { template: "<div />" } }],
     });
 
+    const feedbackPath = `/api/assistant/sessions/${SESSION_ID}/feedback`;
     const sent = installPlatform((request: Sent) => {
       const { path } = request;
+      if (path === feedbackPath && request.method === "GET") return Response.json({ feedback: [] });
       if (path === `/api/data-query/platform/applications/${APP_ID}/panel-uses`) {
         return Response.json({
           data: { applicationId: APP_ID, entry: { path: ENTRY_PATH, renderer: "panels" }, panelUses: [use] },
@@ -473,7 +475,8 @@ describe("builtin-product-app-builder three-column panel", () => {
     );
     mounted.element.querySelector<HTMLButtonElement>(".ab-commit-hash")!.click();
     await waitFor(() => router.currentRoute.value.query.commit === WORKSPACE_COMMIT, "reply footer opens the matching commit");
-    expect(sent.some(({ path }) => path === "/api/assistant/agents" || path.startsWith("/api/assistant/sessions"))).toBe(false);
+    const chatRequests = sent.filter(({ path }) => path === "/api/assistant/agents" || path.startsWith("/api/assistant/sessions"));
+    expect(chatRequests.map(({ method, path }) => ({ method, path }))).toEqual([{ method: "GET", path: feedbackPath }]);
 
     // Switch right pane tabs to Files, Changes, and History, waiting for each tab's data read to settle.
     const tabs = Array.from(mounted.element.querySelectorAll<HTMLButtonElement>(".ab-tab"));
