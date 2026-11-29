@@ -1,6 +1,5 @@
 import { panelReadParameterSchemas } from "@ontomato/contracts/panel-projection";
 import { productPanelCatalogQuerySchema } from "@ontomato/contracts/product-catalog-query";
-import { productObjectAccessSchema } from "@ontomato/contracts/object-policy-access";
 import { principalDirectoryResponseSchema, type PrincipalDirectoryRequest } from "@ontomato/contracts/principal-directory";
 import { objectPublicationAccessSchema } from "@ontomato/contracts/object-publication";
 import { randomUUID } from "node:crypto";
@@ -122,37 +121,6 @@ function projectionCatalogueInput(params: Record<string, unknown>) {
 }
 
 type CataloguePage = Awaited<ReturnType<typeof listCurrentProducts>>;
-
-function catalogueGrants(owner: ProductOwner, viewer: AssistantCredentials, kind: CatalogueKind, id: string) {
-  return currentProductGrants(owner, viewer, kind, id);
-}
-
-async function policyGrantRows(
-  owner: ProductOwner, viewer: AssistantCredentials, kind: CatalogueKind, id: string, label: (key: string) => string,
-): Promise<PanelRecord[]> {
-  return presentPolicyGrantRows(await catalogueGrants(owner, viewer, kind, id), kind, label);
-}
-
-function presentPolicyGrantRows(
-  { grants, shared }: z.infer<typeof productObjectAccessSchema>, kind: CatalogueKind, label: (key: string) => string,
-): PanelRecord[] {
-  const className = kind === "panel" ? PRODUCT_PANEL : PRODUCT_PROJECTION;
-  const rows = grants.map(({ policyId, name, verb }): PanelRecord => ({
-    primaryKey: `${policyId}:${verb}`,
-    className,
-    label: name || policyId,
-    fields: { policyId, verb, verbLabel: label(verb === "EDIT" ? "grantEdit" : "grantUse"), revocable: true },
-    fieldLabels: { verbLabel: label("grantVerb") },
-    tones: { verbLabel: verb === "EDIT" ? "warning" : "default" },
-  }));
-  if (shared) rows.push({
-    primaryKey: "domain",
-    className,
-    label: label("grantDomain"),
-    fields: { verb: "USE", verbLabel: label("grantUse"), revocable: false },
-  });
-  return rows;
-}
 
 function formFields(locale: string | undefined, editable: boolean, creating: boolean, builtin: boolean, audience: unknown) {
   const label = (name: string) => tForLocale(locale, `panels.productCatalog.${name}`);
@@ -682,7 +650,7 @@ export function createProductPanelReadAdapter(
       const [ownerNames, domainShared, hiddenUsedByCount] = await Promise.all([
         resolveOwnerNames([panel.ownerId], viewer),
         panel.editable
-          ? catalogueGrants(owner, viewer, "panel", primaryKey).then(result => result.shared)
+          ? currentProductGrants(owner, viewer, "panel", primaryKey).then(result => result.shared)
           : false,
         currentProductUsedBy(owner, viewer, "panel", primaryKey).then(usage => usage.hiddenCount).catch(() => 0),
       ]);
@@ -884,12 +852,6 @@ export function createProductPanelReadAdapter(
         graph.addEdge(center.id, node.id, "renders", "ontology");
       }
       return toReferenceGraphRecord(panel.id, PRODUCT_PANEL, panel.name || panel.id, graph.build());
-    },
-    grants(primaryKey: string) {
-      return catalogueGrants(owner, viewer, "panel", primaryKey);
-    },
-    grantRows(primaryKey: string) {
-      return policyGrantRows(owner, viewer, "panel", primaryKey, appWord);
     },
     async sourceFiles(primaryKey: string): Promise<PanelRecord[]> {
       const panel = await rawRecord(primaryKey);
@@ -1322,7 +1284,7 @@ export function createProductProjectionReadAdapter(
         resolveOwnerNames([projection.ownerId], viewer),
         resolveComponentLabels(),
         projection.editable
-          ? catalogueGrants(owner, viewer, "projection", primaryKey).then(result => result.shared)
+          ? currentProductGrants(owner, viewer, "projection", primaryKey).then(result => result.shared)
           : false,
         currentProjectionUsedBy(owner, viewer, primaryKey).catch(() => ({ panels: [], hiddenCount: 0 })),
       ]);
@@ -1370,12 +1332,6 @@ export function createProductProjectionReadAdapter(
         graph.addEdge(node.id, center.id, "contains");
       }
       return toReferenceGraphRecord(projection.id, PRODUCT_PROJECTION, projection.name || projection.id, graph.build());
-    },
-    grants(primaryKey: string) {
-      return catalogueGrants(owner, viewer, "projection", primaryKey);
-    },
-    grantRows(primaryKey: string) {
-      return policyGrantRows(owner, viewer, "projection", primaryKey, word);
     },
     async dataRows(primaryKey: string): Promise<PanelRecord[]> {
       const projection = await rawRecord(primaryKey);
@@ -1553,14 +1509,8 @@ export async function prepareProductCatalogueRead(
   if (method === "grants" || method === "grantRows") {
     const { target, ownerFacts } = await catalogueObject(owner, kind, selection.primaryKey!);
     return {
-      call: { type: typeId, name: "grantRows", parameters: { target, ownerFacts } },
-      present(payload: unknown) {
-        const access = productObjectAccessSchema.parse(payload);
-        if (method === "grants") return access;
-        const prefix = kind === "panel" ? "application" : "projection";
-        return presentPolicyGrantRows(access, kind,
-          key => tForLocale(viewer.locale, "panels.productCatalog." + prefix + "." + key));
-      },
+      call: { type: typeId, name: method, parameters: { target, ownerFacts } },
+      present: payload => payload,
     };
   }
 }

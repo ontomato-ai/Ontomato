@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.alibaba.fastjson2.JSON;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.ontomato.dataengine.config.BaseControllerAdvice;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
@@ -17,11 +18,17 @@ import io.ontomato.dataengine.service.DataPermissionLookup;
 import io.ontomato.dataengine.service.IdentityService;
 import io.ontomato.dataengine.service.QueryGrantService;
 import io.ontomato.dataengine.service.WorkbenchServiceAuthentication;
+import io.ontomato.dataengine.service.impl.LangServiceImpl;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -223,6 +230,89 @@ class ObjectAuthorizationControllerTest {
 
         when(subjects.objectEntitlement("user", projection, Verb.EDIT)).thenReturn(true);
         assertThrows(ResponseStatusException.class, () -> policies.productRecordAccess(subject, projection, otherAuthor, true));
+    }
+
+    @Test
+    void productGrantReadsReturnRawAccessAndLocalizedRowsFromTheSamePolicies() throws Exception {
+        var operations = new ManagementOperations(List.of(new AuthorizationPolicies.Operations()));
+        var authorization = new AuthorizationService(subjects, store, operations,
+                mock(CapabilityGrantLookup.class), mock(DataPermissionLookup.class));
+        var policies = new AuthorizationPolicies(store, operations, authorization, null, null, null, null, null);
+        var controller = new ObjectAuthorizationController(null, identity, authorization, policies);
+        var subject = authorization.resolveSubject(new AuthorizationService.VerifiedIdentity(
+                "domain", "user", AuthorizationService.CredentialLimit.UNRESTRICTED));
+        var json = new ObjectMapper();
+        var messages = new LangServiceImpl();
+        var english = JSON.parseArray(Files.readString(Path.of("conf-defaults/lang/en.json")));
+        ReflectionTestUtils.setField(messages, "langMap", Map.of("en", english));
+
+        WorkbenchPanelRead panelGrants = ReflectionTestUtils.invokeMethod(controller, "productPanelGrants", json);
+        WorkbenchPanelRead panelRows = ReflectionTestUtils.invokeMethod(controller, "productPanelGrantRows", json, messages);
+        WorkbenchPanelRead projectionGrants = ReflectionTestUtils.invokeMethod(controller, "productProjectionGrants", json);
+        WorkbenchPanelRead projectionRows = ReflectionTestUtils.invokeMethod(controller, "productProjectionGrantRows", json, messages);
+        assertEquals(List.of("grants", "grantRows", "grants", "grantRows"),
+                List.of(panelGrants.name(), panelRows.name(), projectionGrants.name(), projectionRows.name()));
+        assertEquals("platform:ProductPanel", panelGrants.type());
+        assertEquals(panelGrants.type(), panelRows.type());
+        assertEquals("platform:ProductProjection", projectionGrants.type());
+        assertEquals(projectionGrants.type(), projectionRows.type());
+
+        var panel = new ObjectTarget("domain", Kind.PANEL, "panel");
+        var projection = new ObjectTarget("domain", Kind.PROJECTION, "projection");
+        var facts = new OwnerFacts("other", DefinitionState.PUBLISHED);
+        Map<String, Object> panelInput = Map.of("target", panel, "ownerFacts", facts);
+        Map<String, Object> projectionInput = Map.of("target", projection, "ownerFacts", facts);
+        for (var read : List.of(panelGrants, panelRows, projectionGrants, projectionRows)) {
+            var input = read.type().equals(panelGrants.type()) ? panelInput : projectionInput;
+            var denied = assertThrows(ResponseStatusException.class, () -> read.handler().read(subject, input));
+            assertEquals(HttpStatus.FORBIDDEN, denied.getStatusCode());
+        }
+        verify(store, never()).domainPolicy(anyString());
+
+        when(subjects.objectEntitlement("user", panel, Verb.EDIT)).thenReturn(true);
+        when(subjects.objectEntitlement("user", projection, Verb.EDIT)).thenReturn(true);
+        when(store.domainPolicy("domain")).thenReturn(new PolicyRef("member", "default", PolicyKind.OBJECT));
+        var owners = new ObjectGrantView("owners", "Owners", Verb.EDIT);
+        var operators = new ObjectGrantView("ops", "", Verb.USE);
+        var domainGrant = new ObjectGrantView("default", "All", Verb.USE);
+        when(store.objectGrantViews(panel)).thenReturn(List.of(owners, domainGrant, operators));
+        when(store.objectGrants(panel, Verb.USE, Set.of("default")))
+                .thenReturn(List.of(new ObjectGrant("default", panel, Verb.USE, null)));
+        assertEquals(new AuthorizationPolicies.ObjectAccessPolicies(true, List.of(owners, operators)),
+                panelGrants.handler().read(subject, panelInput));
+        assertEquals(new AuthorizationPolicies.ObjectAccessPolicies(false, List.of()),
+                projectionGrants.handler().read(subject, projectionInput));
+        assertEquals(List.of(), projectionRows.handler().read(subject, projectionInput));
+
+        when(store.objectGrants(projection, Verb.USE, Set.of("default")))
+                .thenReturn(List.of(new ObjectGrant("default", projection, Verb.USE, null)));
+        when(store.objectGrantViews(projection)).thenReturn(List.of(new ObjectGrantView("policy-edit", "Editors", Verb.EDIT)));
+        LocaleContextHolder.setLocale(Locale.ENGLISH);
+        try {
+            assertEquals(json.readTree("""
+                    [
+                      {"primaryKey":"owners:EDIT","className":"platform:ProductPanel","label":"Owners",
+                       "fields":{"policyId":"owners","verb":"EDIT","verbLabel":"Maintain","revocable":true},
+                       "fieldLabels":{"verbLabel":"Permission"},"tones":{"verbLabel":"warning"}},
+                      {"primaryKey":"ops:USE","className":"platform:ProductPanel","label":"ops",
+                       "fields":{"policyId":"ops","verb":"USE","verbLabel":"Use","revocable":true},
+                       "fieldLabels":{"verbLabel":"Permission"},"tones":{"verbLabel":"default"}},
+                      {"primaryKey":"domain","className":"platform:ProductPanel","label":"Domain members",
+                       "fields":{"verb":"USE","verbLabel":"Use","revocable":false}}
+                    ]
+                    """), json.valueToTree(panelRows.handler().read(subject, panelInput)));
+            assertEquals(json.readTree("""
+                    [
+                      {"primaryKey":"policy-edit:EDIT","className":"platform:ProductProjection","label":"Editors",
+                       "fields":{"policyId":"policy-edit","verb":"EDIT","verbLabel":"Edit","revocable":true},
+                       "fieldLabels":{"verbLabel":"Permission"},"tones":{"verbLabel":"warning"}},
+                      {"primaryKey":"domain","className":"platform:ProductProjection","label":"Domain members",
+                       "fields":{"verb":"USE","verbLabel":"Use","revocable":false}}
+                    ]
+                    """), json.valueToTree(projectionRows.handler().read(subject, projectionInput)));
+        } finally {
+            LocaleContextHolder.resetLocaleContext();
+        }
     }
 
     @Test

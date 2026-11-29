@@ -8,9 +8,11 @@ import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import io.ontomato.dataengine.service.agent.AgentHttpException;
 import io.ontomato.dataengine.service.IdentityService;
 import io.ontomato.dataengine.service.IdentityPrincipalDirectory;
+import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.QueryGrantService;
 import io.ontomato.dataengine.service.WorkbenchServiceAuthentication;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
+import io.ontomato.dataengine.service.authorization.AuthorizationPolicies.ObjectAccessPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owned;
 import io.ontomato.dataengine.service.authorization.DefinitionFirstPublication.Selection;
@@ -20,8 +22,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -200,21 +204,41 @@ public final class ObjectAuthorizationController {
     }
 
     @Bean
-    WorkbenchPanelRead productPanelGrantRows(ObjectMapper json) {
-        return productGrantRows("platform:ProductPanel", Kind.PANEL, json);
+    WorkbenchPanelRead productPanelGrants(ObjectMapper json) {
+        return productGrantRead("platform:ProductPanel", Kind.PANEL, "grants", json, access -> access);
     }
 
     @Bean
-    WorkbenchPanelRead productProjectionGrantRows(ObjectMapper json) {
-        return productGrantRows("platform:ProductProjection", Kind.PROJECTION, json);
+    WorkbenchPanelRead productProjectionGrants(ObjectMapper json) {
+        return productGrantRead("platform:ProductProjection", Kind.PROJECTION, "grants", json, access -> access);
     }
 
-    private WorkbenchPanelRead productGrantRows(String type, Kind kind, ObjectMapper json) {
-        return new WorkbenchPanelRead(type, "grantRows", (subject, parameters) -> {
+    @Bean
+    WorkbenchPanelRead productPanelGrantRows(ObjectMapper json, LangService messages) {
+        return productGrantRows("platform:ProductPanel", Kind.PANEL, "application", json, messages);
+    }
+
+    @Bean
+    WorkbenchPanelRead productProjectionGrantRows(ObjectMapper json, LangService messages) {
+        return productGrantRows("platform:ProductProjection", Kind.PROJECTION, "projection", json, messages);
+    }
+
+    private WorkbenchPanelRead productGrantRows(String type, Kind kind, String catalogue, ObjectMapper json,
+            LangService messages) {
+        return productGrantRead(type, kind, "grantRows", json, access -> {
+            var locale = LocaleContextHolder.getLocale().toLanguageTag();
+            return AuthorizationPolicies.productGrantRows(access, type,
+                    key -> messages.get(locale, "panels.productCatalog." + catalogue + "." + key));
+        });
+    }
+
+    private WorkbenchPanelRead productGrantRead(String type, Kind kind, String name, ObjectMapper json,
+            Function<ObjectAccessPolicies, ?> answer) {
+        return new WorkbenchPanelRead(type, name, (subject, parameters) -> {
             var input = json.convertValue(parameters, AgentInput.class);
             requireFacts(subject.identity(), input.target(), input.ownerFacts());
             if (input.target().kind() != kind) throw badRequest("Mismatched product kind.");
-            return policies.productAccess(subject, input.target(), input.ownerFacts());
+            return answer.apply(policies.productAccess(subject, input.target(), input.ownerFacts()));
         });
     }
 

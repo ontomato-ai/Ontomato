@@ -1298,5 +1298,37 @@
   {
     "key": "Trigger.weekday.7",
     "value": "Sun"
+  },
+  {
+    "key": "panels.productCatalog.application.grantDomain",
+    "value": "Domain members"
+  },
+  {
+    "key": "panels.productCatalog.application.grantVerb",
+    "value": "Permission"
+  },
+  {
+    "key": "panels.productCatalog.application.grantUse",
+    "value": "Use"
+  },
+  {
+    "key": "panels.productCatalog.application.grantEdit",
+    "value": "Maintain"
+  },
+  {
+    "key": "panels.productCatalog.projection.grantDomain",
+    "value": "Domain members"
+  },
+  {
+    "key": "panels.productCatalog.projection.grantVerb",
+    "value": "Permission"
+  },
+  {
+    "key": "panels.productCatalog.projection.grantUse",
+    "value": "Use"
+  },
+  {
+    "key": "panels.productCatalog.projection.grantEdit",
+    "value": "Edit"
   }
 ]
