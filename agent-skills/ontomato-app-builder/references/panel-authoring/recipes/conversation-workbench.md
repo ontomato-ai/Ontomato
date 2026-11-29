@@ -23,6 +23,8 @@ A conversation workbench is normally four cooperating members plus application-s
 4. **Artifact preview beside the conversation** — an `AgentArtifactPreview` projection whose `artifact` input and output are bound to the same panel state as the chat's `artifact` port. Artifact cards in the conversation emit a serializable `{ sessionId, runId, path, title? }` target; the preview resolves content through the signed-in reader's chat host.
 5. **Scheduled-task creation** — nest the platform schedules panel `builtin-product-scheduled-tasks` and bind its public state. This reuses the owner's real create form, validation, permission checks, and result handling instead of copying them.
 
+For a dynamic agent link, bind the optional scalar `agentKind` input to a request state in the placing panel. `AgentChat` resolves it from the authorized `AgentDefinition.conversationCandidates` rows. A supplied `agentId` takes precedence even if that ID is unavailable. `conversationEntry` and the application's `defaultAgent` supply the initial selection. When the placing page consumes a URL request, handle the result through the chat's existing `status`, `error`, and `agentTarget` ports. Preserve the draft on refusal and clear the one-shot request when it settles.
+
 ## Draft text and an external Stop button
 
 To prefill the composer, bind the chat projection’s `draft` input and output to the same string state field. Keep this field local to the open conversation. Writing text only edits the draft. The composer publishes edits, clears the draft on send, restores it on refusal or cancellation, and clears it when switching agents or sessions. A placing application that supports a `?prefill` link consumes the query parameter and writes the text once.

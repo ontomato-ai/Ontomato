@@ -62,7 +62,7 @@ const otherApp = row(foreign, "Private other app", peerAgentId, "other-app");
 const newSession = row(created, "");
 const agents = [
   { id: agentId, name: "Council adviser", description: "", icon: null, enabled: true, applicationId: "agents", kind: "regular" },
-  { id: peerAgentId, name: "Budget analyst", description: "", icon: null, enabled: true, applicationId: "agents" },
+  { id: peerAgentId, name: "Budget analyst", description: "", icon: null, enabled: true, applicationId: "agents", kind: "budget-analyst" },
 ];
 const use: ApplicationPanelUse = {
   id: "agents", pageKey: "agents", names: { en: "Agent platform" }, path: platformRoutes.chat.path,
@@ -403,6 +403,44 @@ it("reopens the same registered artifact twice and clears its selected card on e
     expect.soft(card.attributes("aria-pressed")).toBe("false");
     expect.soft(suite.app.getComponent(NativeConversationPanel).emitted("state")?.at(-1)?.[0]).toMatchObject({ artifact: null });
   }
+});
+
+it.each(["initial", "same page"] as const)("resolves an agentKind link from registered candidates on %s", async variant => {
+  const query = { agentKind: "budget-analyst", prefill: "Review this budget" };
+  const suite = await mountConsumer(variant === "initial" ? query : {});
+  const pickerLabel = () => suite.app.get("[data-agent-picker-placement]").text();
+  if (variant === "same page") {
+    await vi.waitFor(() => expect(pickerLabel()).toContain("Council adviser"));
+    await suite.router.push({ path: use.path, query });
+  }
+  await vi.waitFor(() => {
+    expect(suite.input().element.value).toBe(query.prefill);
+    expect(pickerLabel()).toContain("Budget analyst");
+  });
+  expect(suite.reads("candidates")).toMatchObject([{ source: { kind: "registered", applicationId: "agents", useId: "agents" } }]);
+  expect(suite.sent.filter(request => request.path === "/api/assistant/agents")).toEqual([]);
+  expect(suite.dispatches("chat.send")).toEqual([]);
+  expect(suite.router.currentRoute.value.query).toEqual({});
+});
+
+it.each([
+  { title: "unavailable kind", query: { agentKind: "removed-kind", prompt: "Restore the message" }, choice: "Council adviser", accepted: false },
+  { title: "valid ID wins", query: { agentId: peerAgentId, agentKind: "regular", prefill: "Use the ID" }, choice: "Budget analyst", accepted: true },
+  { title: "unavailable ID still wins", query: { agentId: randomUUID(), agentKind: "budget-analyst", prompt: "Keep my request" }, choice: "Council adviser", accepted: false },
+])("handles the registered URL agent choice when the $title", async ({ query, choice, accepted }) => {
+  const suite = await mountConsumer();
+  const pickerLabel = () => suite.app.get("[data-agent-picker-placement]").text();
+  await vi.waitFor(() => expect(pickerLabel()).toContain("Council adviser"));
+  await suite.router.push({ path: use.path, query });
+  await vi.waitFor(() => {
+    expect(suite.input().element.value).toBe(query.prefill ?? query.prompt);
+    expect(pickerLabel()).toContain(choice);
+  });
+  if (!accepted) expect(document.body.textContent).toContain("This agent is not available");
+  expect(suite.sent.filter(request => request.path === "/api/assistant/agents")).toEqual([]);
+  expect(suite.dispatches("chat.createSession")).toEqual([]);
+  expect(suite.dispatches("chat.send")).toEqual([]);
+  expect(suite.router.currentRoute.value.query).toEqual({});
 });
 
 it("keeps a refused first session and refreshes its admitted title even after selecting another row", async () => {

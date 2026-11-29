@@ -15,6 +15,7 @@
       },
       "requestedSessionId": { "type": { "kind": "scalar", "type": "string" } },
       "requestedAgentId": { "type": { "kind": "scalar", "type": "string" } },
+      "requestedAgentKind": { "type": { "kind": "scalar", "type": "string" } },
       "contextSuffix": { "type": { "kind": "json" } },
       "agentId": {
         "type": {
@@ -86,6 +87,7 @@
           },
           "sessionId": { "state": "requestedSessionId" },
           "agentId": { "state": "requestedAgentId" },
+          "agentKind": { "state": "requestedAgentKind" },
           "artifact": { "state": "artifact" },
           "draft": {
             "state": "draft"

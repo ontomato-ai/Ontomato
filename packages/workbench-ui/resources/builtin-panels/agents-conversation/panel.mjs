@@ -11,8 +11,8 @@ await mountPanel({
     const sessionId = usePanelOutput("chat", "sessionId");
     const cancelRunId = usePanelOutput("chat", "cancelRunId");
     const contextSuffix = usePanelOutput("chat", "contextSuffix");
-    watch(() => state.values.value.requestedAgentId, id => {
-      if (id && sessionId.value === null && status.value === "error") void panel.refreshObjects();
+    watch([() => state.values.value.requestedAgentId, () => state.values.value.requestedAgentKind], ([id, kind]) => {
+      if ((id || kind) && sessionId.value === null && status.value === "error") void panel.refreshObjects();
     }, { flush: "sync" });
     watch([busy, status, sessionId, cancelRunId, contextSuffix], ([isBusy, currentStatus, selectedSession, cancellableRun, suffix]) => {
       state.setState({ busy: isBusy === true, status: currentStatus, sessionId: selectedSession, cancelRunId: cancellableRun, contextSuffix: suffix });

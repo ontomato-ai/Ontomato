@@ -892,27 +892,29 @@ function clearAgentLinkAddress() {
   return router.replace({ query, hash: route.hash });
 }
 
-async function admitPanelAgent(id: string, stale: () => boolean) {
+async function admitPanelAgent(id: string | null, kind: string | null, stale: () => boolean) {
   if (!await waitForConversationPanel() || stale() || !conversationPanelHost.value) return false;
   const host = conversationPanelHost.value;
-  host.applyState({ requestedAgentId: id });
+  const requested = { requestedAgentId: id, requestedAgentKind: id ? null : kind };
+  host.applyState(requested);
   await nextTick();
   const outcome = () => {
     if (stale() || !conversationPanelMounted.value) return false;
     const state = conversationPanelState.value;
-    if (state.requestedAgentId !== id) return null;
+    if (queryText(state.requestedAgentId) !== requested.requestedAgentId
+      || queryText(state.requestedAgentKind) !== requested.requestedAgentKind) return null;
     if (state.status === "forbidden" || state.status === "error") return false;
     const target = state.agentTarget;
-    return state.status === "ready" && target && typeof target === "object" && "primaryKey" in target && target.primaryKey === id
-      ? true : null;
+    const chosen = target && typeof target === "object" && "primaryKey" in target ? queryText(target.primaryKey) : null;
+    return state.status === "ready" && chosen && (!id || chosen === id) ? chosen : null;
   };
-  const accepted = outcome() ?? await new Promise<boolean>(resolve => {
+  const accepted = outcome() ?? await new Promise<string | false>(resolve => {
     const stop = watch(outcome, result => {
       if (result !== null) { stop(); resolve(result); }
     });
   });
   if (stale()) return false;
-  host.applyState({ requestedAgentId: null });
+  host.applyState({ requestedAgentId: null, requestedAgentKind: null });
   return accepted;
 }
 
@@ -954,22 +956,13 @@ async function openRequestedAgent() {
   if (stale()) return;
   if (!ready) return giveBack(draft);
   const usePanelTarget = panelChoosesAgents.value && !display.pageSkill.value;
-  const directory = usePanelTarget && !id ? await client.listAgents().catch(error => {
-    if (!stale()) ElMessage.error(error instanceof Error ? error.message : String(error));
-    return [];
-  }) : nav.agents.value;
+  const targetId = usePanelTarget
+    ? await admitPanelAgent(id, kind, stale)
+    : nav.agents.value.find(agent => agent.enabled && (id ? agent.id === id : agent.kind === kind))?.id;
   if (stale()) return;
-  const matched = usePanelTarget && id ? { id } : id
-    ? directory.find((agent) => agent.id === id && agent.enabled)
-    : directory.find((agent) => agent.kind === kind && agent.enabled);
-  if (!matched) {
-    ElMessage.error(t("assistant.agentUnavailable"));
+  if (!targetId) {
+    if (!usePanelTarget) ElMessage.error(t("assistant.agentUnavailable"));
     return giveBack(draft);
-  }
-  const targetId = matched.id;
-  if (usePanelTarget && !await admitPanelAgent(targetId, stale)) {
-    if (!stale()) giveBack(draft);
-    return;
   }
   agentId.value = targetId;
   // Switching agents starts a new conversation in the navigation; what the link names comes after that.

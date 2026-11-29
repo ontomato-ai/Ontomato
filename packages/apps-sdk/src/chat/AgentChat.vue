@@ -23,6 +23,7 @@ import type { AgentHostSession } from "@ontomato/contracts/agent-host";
 import { panelOperationConfirmationResultSchema } from "@ontomato/contracts/panel-agent";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
+import type { DefaultAgent } from "@ontomato/contracts/default-agent";
 import { CLOSED_TARGET, carriedTargetIn, fileContextLine, pageContextLine, samePageAddress } from "@ontomato/contracts/page-context";
 import { panelRecordListSchema } from "@ontomato/contracts/panel-read-values";
 import { useShellLabels } from "@ontomato/workbench-ui/composables/useShellLabels";
@@ -43,6 +44,8 @@ const props = withDefaults(
     sessionApplicationId?: string;
     /** Active agent ID override; overrides the declared target and follows cross-agent sessions. */
     agentId?: string | null;
+    /** Request an agent by kind from the registered candidates when no agentId is supplied. */
+    agentKind?: string | null;
     /** Active artifact target selected from conversation cards; bind with `AgentArtifactPreview`. */
     artifact?: AgentArtifactTarget | null;
     sessionContext?: Record<string, RuntimeJsonValue>;
@@ -70,6 +73,7 @@ const props = withDefaults(
     placeholderKey: undefined,
     sessionId: null,
     agentId: null,
+    agentKind: null,
     artifact: null,
     customInput: undefined,
     artifactRenderers: undefined,
@@ -190,6 +194,13 @@ const agents = computed<AgentHostAgent[]>(() => (candidates.value?.data ?? []).m
   applicationId: typeof row.outputs?.applicationId === "string" ? row.outputs.applicationId : null,
   ...(typeof row.outputs?.kind === "string" ? { kind: row.outputs.kind } : {}),
 })));
+const agentRequest = computed<DefaultAgent | null>(() => {
+  if (props.agentId) return { kind: "id", id: props.agentId };
+  return props.agentKind ? { kind: "preset", agentKind: props.agentKind } : null;
+});
+function matchingAgent(target: DefaultAgent) {
+  return agents.value.find(agent => target.kind === "id" ? agent.id === target.id : agent.kind === target.agentKind) ?? null;
+}
 
 function writeOutput(name: string, value: RuntimeJsonValue) {
   if (panel && member && !member.scoped) void panel.instance.output(member.key, name, value);
@@ -218,7 +229,13 @@ const currentSessionId = computed(() => chat?.sessionId.value ?? null);
 const currentSession = computed(() => model.value?.session ?? null);
 const entry = shallowRef<ComposerEntry | null>(null);
 const historyAgentId = computed(() => currentSession.value?.agentId ?? null);
-const requestedAgentId = computed(() => (props.sessionApplicationId === undefined ? props.agentId : undefined) ?? chat?.agentTargetId.value ?? null);
+const requestedAgentId = computed(() => {
+  const request = agentRequest.value;
+  if (props.sessionApplicationId === undefined && request) {
+    return request.kind === "id" ? request.id : matchingAgent(request)?.id ?? null;
+  }
+  return chat?.agentTargetId.value ?? null;
+});
 const draftAgentId = computed(() => historyAgentId.value ?? requestedAgentId.value);
 watch([draftAgentId, currentSessionId, incomingDraft], ([agent, session, text], [previousAgent, previousSession, previousText]) => {
   // The first accepted creation rebinds this same submission. A reader-opened session starts with its own draft.
@@ -240,11 +257,12 @@ const activeAgent = computed(() => {
   const id = historyAgentId.value ?? requestedAgentId.value;
   const target = member?.projection.conversationEntry?.target;
   if (id) return agents.value.find(agent => agent.id === id) ?? null;
+  if (props.sessionApplicationId === undefined && agentRequest.value) return null;
   const defaultAgent = target?.kind === "page-default"
     ? (chatHost?.defaultAgent ?? { kind: "preset" as const, agentKind: "regular" })
     : target;
   if (!defaultAgent) return null;
-  return agents.value.find(agent => defaultAgent.kind === "id" ? agent.id === defaultAgent.id : agent.kind === defaultAgent.agentKind) ?? null;
+  return matchingAgent(defaultAgent);
 });
 const status = computed(() => {
   if (!chat || !artifactPort || chat.accessDenied.value) return "error";
@@ -266,15 +284,17 @@ const loadFailure = computed(() => {
 watch(() => props.artifact, next => { currentArtifact.value = next; });
 const admission = ref<"loading" | "ready" | "forbidden" | "other-application" | "error" | null>(null);
 const agentAdmission = ref<"loading" | "ready" | "forbidden" | "error" | null>(null);
-watch(() => [props.agentId, candidateData?.value] as const, ([id, data], _old, onCleanup) => {
-  if (!chat || props.sessionApplicationId === undefined || !id) { agentAdmission.value = null; return; }
+watch([agentRequest, () => candidateData?.value], ([request, data], _old, onCleanup) => {
+  if (!chat || props.sessionApplicationId === undefined || !request) { agentAdmission.value = null; return; }
   if (!data || data.status === "loading" || data.status === "awaiting") { agentAdmission.value = "loading"; return; }
   if (data.status === "error") { agentAdmission.value = "error"; return; }
-  if (!agents.value.some(agent => agent.id === id)) {
+  const selected = matchingAgent(request);
+  if (!selected) {
     agentAdmission.value = "forbidden";
     report(t("assistant.agentUnavailable"));
     return;
   }
+  const { id } = selected;
   if (chat.agentTargetId.value === id) { agentAdmission.value = "ready"; return; }
   agentAdmission.value = "loading";
   let requested = true;
