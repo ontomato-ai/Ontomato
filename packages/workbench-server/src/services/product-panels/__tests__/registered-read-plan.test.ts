@@ -625,7 +625,7 @@ it.each([
   })));
 });
 
-it("presents both Action explanation reads from the registered record fact", async () => {
+it("reads the five Action answers from the owner's same-named registered reads", async () => {
   const primaryKey = "approve-order";
   const definition = {
     version: 1, source: "DERIVED", verified: false, name: "Approve order", description: null, codeHash: "a".repeat(64),
@@ -636,26 +636,67 @@ it("presents both Action explanation reads from the registered record fact", asy
     { id: "s1", kind: "UPDATE_OBJECT", kindLabel: "Update object", title: "Approve", codeRange: { start: 1, end: 4 } },
   ];
   const { codeHash, explanationVersion } = definition;
-  const raw = {
-    status: "ready",
-    payload: { id: primaryKey, name: definition.name, definition, codeHash, explanationVersion, function: { code }, codeSegments },
+  const explanation = { code, codeHash, explanationVersion, codeSegments };
+  const outputs = {
+    actionStatus: "PENDING_REVIEW", trialStatus: "failed", trialStatusLabel: "Sandbox trial: failed",
+    lastTrialAt: "2026-11-25T13:00:00Z", lastTrialError: "Order is closed",
+    publishBlockedCode: "ACTION_EXPLANATION_REQUIRED", publishBlockedReason: "Explain the saved action",
   };
+  const record = {
+    primaryKey, label: definition.name, fields: { status: "Pending review" }, tones: { status: "warning" }, outputs,
+  };
+  const trialSummary = {
+    primaryKey, label: definition.name, fields: { trialDetail: "Order is closed" }, tones: { trialStatus: "danger" }, outputs,
+  };
+  const cases = [
+    { method: "list", result: "panelRecordList", target: {}, payload: [record] },
+    { method: "record", result: "panelRecord", target: { primaryKey }, payload: record },
+    { method: "trialSummary", result: "panelRecord", target: { primaryKey }, payload: trialSummary },
+    { method: "definition", result: "platform:Action/Definition", target: { primaryKey }, payload: definition },
+    { method: "explanation", result: "platform:Action/Explanation", target: { primaryKey }, payload: explanation },
+  ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
-  for (const [method, result] of [["definition", "platform:Action/Definition"], ["explanation", "platform:Action/Explanation"]]) {
+  for (const { method, result, target } of cases) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
-    mocks.prepare.mockResolvedValueOnce({ selection: { typeId: ACTION, method, primaryKey }, params: {}, declaration: { result } });
+    mocks.prepare.mockResolvedValueOnce({ selection: { typeId: ACTION, method, ...target }, params: {}, declaration: { result } });
   }
-  mocks.read.mockResolvedValueOnce({ viewer, results: [raw, raw] });
+  mocks.read.mockResolvedValueOnce({ viewer, results: cases.map(({ payload }) => ({ status: "ready", payload })) });
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  const prepared = await prepareRegisteredDataReads(credentials, [request, request]);
-  expect(await runPreparedDataReads(credentials, prepared)).toEqual([
-    { status: "ready", value: definition },
-    { status: "ready", value: { code, codeHash, explanationVersion, codeSegments } },
-  ]);
-  const call = { type: ACTION, name: "record", parameters: { primaryKey } };
-  expect((mocks.read.mock.lastCall![1] as JavaPanelRead[]).map(read => read.call)).toEqual([call, call]);
+  const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
+  expect(await runPreparedDataReads(credentials, prepared)).toEqual(cases.map(({ payload }) => ({ status: "ready", value: payload })));
+  expect((mocks.read.mock.lastCall![1] as JavaPanelRead[]).map(read => read.call)).toEqual(
+    cases.map(({ method, target }) => ({ type: ACTION, name: method, parameters: target })),
+  );
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("preserves empty and refused Action reads and rejects malformed explanation facts", async () => {
+  const primaryKey = "approve-order";
+  const cases = [
+    { method: "list", result: "panelRecordList", reply: { status: "ready", payload: [] } },
+    { method: "record", result: "panelRecord", reply: { status: "empty" } },
+    { method: "record", result: "panelRecord", reply: { status: "forbidden", code: "ACTION_NOT_GRANTED", error: "Action read denied" } },
+    { method: "trialSummary", result: "panelRecord", reply: { status: "error", code: "PANEL_READ_ERROR", error: "The owner read failed" } },
+    { method: "explanation", result: "platform:Action/Explanation", reply: { status: "ready", payload: { codeSegments: [
+      { id: "s1", kind: "UPDATE_OBJECT", title: "Approve", codeRange: { start: 1, end: 4 } },
+    ] } } },
+  ];
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
+  for (const { method, result } of cases) {
+    const target = method === "list" ? {} : { primaryKey };
+    mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
+    mocks.prepare.mockResolvedValueOnce({ selection: { typeId: ACTION, method, ...target }, params: {}, declaration: { result } });
+  }
+  mocks.read.mockResolvedValueOnce({ viewer, results: cases.map(({ reply }) => reply) });
+  const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
+  expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
+    { status: "empty" },
+    { status: "empty" },
+    { status: "forbidden", reason: "Action read denied" },
+    { status: "error", code: "PANEL_READ_ERROR", message: "The owner read failed" },
+    { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID" },
+  ]);
 });
 
 it("keeps chart input and metric output errors on their own items after placement authorization", async () => {
