@@ -16,7 +16,6 @@ const workbenchStopDelayMs = 5_000;
 type WorkbenchReader = {
   filter: LiveLogFilter;
   send: (seq: number, record: ParsedLogRecord) => void;
-  position: number;
 };
 const workbenchReaders = new Set<WorkbenchReader>();
 let unsubscribeWorkbench: (() => void) | undefined;
@@ -37,8 +36,6 @@ function storeRecord(record: ParsedLogRecord) {
 function dispatchWorkbenchRecord(record: ParsedLogRecord) {
   const entry = storeRecord(record);
   for (const reader of workbenchReaders) {
-    if (entry.seq <= reader.position) continue;
-    reader.position = entry.seq;
     if (matches(entry.record, reader.filter)) reader.send(entry.seq, entry.record);
   }
 }
@@ -85,7 +82,7 @@ export function subscribeLiveLogs(
       send(entry.seq, entry.record); if (entry.record.logId) backendSeen?.add(entry.record.logId);
     }
   }
-  const reader: WorkbenchReader | undefined = readsWorkbench ? { filter, send, position: sequence } : undefined;
+  const reader: WorkbenchReader | undefined = readsWorkbench ? { filter, send } : undefined;
   if (reader) {
     workbenchReaders.add(reader);
     ensureWorkbenchCollection();
