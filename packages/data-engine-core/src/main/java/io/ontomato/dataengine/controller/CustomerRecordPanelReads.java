@@ -60,7 +60,7 @@ class CustomerRecordPanelReads {
             throw invalid("Expected a nonnegative offset");
         long offset = ((Number) rawOffset).longValue();
         String language = language();
-        var attributes = classAttributes(subject, className, language);
+        var attributes = classAttributes(subject, className, language, target);
         var anchor = recordFacts(subject, className, key, language, attributes);
         if (!anchor.answer().getBooleanValue("success"))
             return new NeighborFacts(anchor, null, Map.of(), Map.of(), List.of());
@@ -68,7 +68,7 @@ class CustomerRecordPanelReads {
         anchor = new Facts(attributes, JSONObject.of("success", true, "data",
                 JSONObject.of("data", anchor.answer().getJSONObject("data").getJSONObject("data"))));
 
-        var catalog = model.classRelationships(subject, className, language, target);
+        var catalog = model.businessClassRelationships(subject, className, language, target);
         var relation = catalog.stream().filter(row -> row.relationship().equals(relationshipId)).findFirst();
         var typeLabels = new LinkedHashMap<String, String>();
         for (var row : catalog) {
@@ -85,7 +85,7 @@ class CustomerRecordPanelReads {
         boolean incoming = className.equals(definition.toclass());
         String targetClass = outgoing ? definition.toclass() : definition.fromclass();
         boolean self = outgoing && incoming;
-        var targetAttributes = self ? attributes : classAttributes(subject, targetClass, language);
+        var targetAttributes = self ? attributes : classAttributes(subject, targetClass, language, target);
         long queryOffset = self ? 0 : offset;
         long queryCount = offset - queryOffset + limit + 1;
         var directions = new ArrayList<DirectionFacts>(2);
@@ -169,7 +169,8 @@ class CustomerRecordPanelReads {
     @Bean
     WorkbenchPanelRead customerCreateForm() {
         return WorkbenchPanelRead.callerScopedMetadata(CUSTOMER, "createForm", (subject, parameters, target) ->
-            Map.of("attributes", classAttributes(subject, scopedClassName(parameters.get("className"), target), language())));
+            Map.of("attributes", classAttributes(
+                    subject, scopedClassName(parameters.get("className"), target), language(), target)));
     }
 
     @Bean
@@ -235,7 +236,7 @@ class CustomerRecordPanelReads {
         if (parameters.containsKey("filters")) page.put("filters", parameters.get("filters"));
         if (parameters.containsKey("sort")) page.put("sort", parameters.get("sort"));
         String language = language();
-        var attributes = classAttributes(subject, className, language);
+        var attributes = classAttributes(subject, className, language, target);
         var answer = data.getWholeClassDataByPage(page, language, subject.liveDataPermission(), subject.identity().domainId());
         return new Facts(attributes, answer);
     }
@@ -244,7 +245,7 @@ class CustomerRecordPanelReads {
         String className = scopedClassName(parameters.get("className"), target);
         String primaryKey = primaryKey(parameters.get("primaryKey"));
         String language = language();
-        var attributes = classAttributes(subject, className, language);
+        var attributes = classAttributes(subject, className, language, target);
         if (requiresPrimaryKey && attributes.stream().noneMatch(AttributeView::primaryKey))
             throw new OwnerRefusal(null, "Object type '" + className + "' has no primary key attribute");
         return recordFacts(subject, className, primaryKey, language, attributes);
@@ -256,8 +257,9 @@ class CustomerRecordPanelReads {
         return new Facts(attributes, answer);
     }
 
-    private List<AttributeView> classAttributes(SubjectContext subject, String className, String language) {
-        return modelFacts(() -> model.classAttributes(subject, className, language));
+    private List<AttributeView> classAttributes(
+            SubjectContext subject, String className, String language, ExecutionTarget target) {
+        return modelFacts(() -> model.businessClassAttributes(subject, className, language, target));
     }
 
     private static <T> T modelFacts(Supplier<T> read) {

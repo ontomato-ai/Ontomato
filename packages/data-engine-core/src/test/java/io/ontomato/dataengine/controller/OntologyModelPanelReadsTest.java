@@ -252,14 +252,15 @@ class OntologyModelPanelReadsTest {
         var data = mock(DataService.class);
         var owner = new CustomerRecordPanelReads(panel, data, mock(DslService.class));
         var captured = subject.withLiveDataPermission(new UserDataPermission());
-        when(authorization.decide(captured, new Management("ontology-model.read")))
-                .thenReturn(new Decision(true, null, null));
         when(model.attributes("Removed", "d1", LocaleContextHolder.getLocale().toLanguageTag()))
                 .thenThrow(OntologyModelException.notFound("OBJECT_TYPE_NOT_FOUND", "Object type removed"));
-        var refusal = assertThrows(OwnerRefusal.class, () -> owner.customerRecord().handler()
-                .read(captured, Map.of("className", "Removed", "primaryKey", "id")));
+        var handler = (WorkbenchPanelRead.CallerScopedHandler) owner.customerRecord().handler();
+        var refusal = assertThrows(OwnerRefusal.class, () -> handler
+                .read(captured, Map.of("className", "Removed", "primaryKey", "id"),
+                        new ExecutionTarget(null, null, List.of("Removed"), null)));
         assertEquals("OBJECT_TYPE_NOT_FOUND", refusal.code());
         verifyNoInteractions(data);
+        verifyNoInteractions(authorization);
     }
 
     @Test
@@ -270,7 +271,6 @@ class OntologyModelPanelReadsTest {
         var captured = subject.withLiveDataPermission(permission);
         var owner = new CustomerRecordPanelReads(panel, data, dsl).customerRelationshipNeighbors();
         String lang = LocaleContextHolder.getLocale().toLanguageTag();
-        when(authorization.decide(captured, new Management("ontology-model.read"))).thenReturn(new Decision(true, null, null));
         when(model.attributes("org", "d1", lang)).thenReturn(List.of(attribute("org", "orgId", true, false)));
         var personAttributes = List.of(attribute("person", "personId", true, false), attribute("person", "name", false, true),
                 attribute("person", "team", false, true), new AttributeView("person", "disabled", "", "varchar", "", false, true, false));
@@ -415,6 +415,7 @@ class OntologyModelPanelReadsTest {
         verify(data, times(2)).queryInfoByNode(JSONObject.of("class", "org", "id", "org:o1"), lang, permission, "d1");
         verify(dsl).executeV1ForDomain(any(), eq(permission), eq("d1"));
         verify(dsl, never()).executeV1(any(), any(), any());
+        verifyNoInteractions(authorization);
     }
 
     @Test

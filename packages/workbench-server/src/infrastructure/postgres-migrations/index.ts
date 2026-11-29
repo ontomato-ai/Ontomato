@@ -1,4 +1,9 @@
 import { ensureDomainComponentsSchema } from "./20261122-domain-components/schema";
+import {
+  DOMAIN_COMPONENT_RESULT_SHAPES_NAME,
+  DOMAIN_COMPONENT_RESULT_SHAPES_VERSION,
+  migrateDomainComponentResultShapes,
+} from "./20261129-domain-component-result-shapes/migration";
 import { ensurePanelOperationsSchema } from "./20261118-panel-operations/schema";
 import { ensurePanelOperationUploadsSchema } from "./20261122-panel-operation-uploads/schema";
 import { ensureAgentExecutionSchema } from "./20261117-agent-execution/schema";
@@ -118,6 +123,26 @@ type MigrationRegistration = {
 export const POSTGRES_MIGRATION_REGISTRY: MigrationRegistration[] = [
   { directory: "20261118-panel-operations", ensureSchema: ensurePanelOperationsSchema },
   { directory: "20261122-domain-components", ensureSchema: ensureDomainComponentsSchema },
+  {
+    directory: "20261129-domain-component-result-shapes",
+    ensureSchema: () => Promise.resolve(),
+    migration: {
+      version: DOMAIN_COMPONENT_RESULT_SHAPES_VERSION,
+      name: DOMAIN_COMPONENT_RESULT_SHAPES_NAME,
+      run: async (client, migration) => {
+        if (await isMigrationApplied(client, migration.version)) return;
+        const result = await inMigrationTransaction(client, async () => {
+          const migrated = await migrateDomainComponentResultShapes(client);
+          await recordMigration(client, migration.version, migration.name);
+          return migrated;
+        });
+        logger.info("Domain component result shapes migrated", {
+          version: migration.version,
+          ...result,
+        });
+      },
+    },
+  },
   { directory: "20261122-panel-operation-uploads", ensureSchema: ensurePanelOperationUploadsSchema },
   { directory: "20261119-business-definitions", ensureSchema: ensureBusinessDefinitionsSchema },
   {

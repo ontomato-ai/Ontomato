@@ -239,8 +239,24 @@ class OntologyModelPanelReads {
         return model.attributes(className, subject.identity().domainId(), language);
     }
 
+    /**
+     * Customer-object page reads need the class shape so the owner can present permitted row fields. The business data
+     * target already limits the classes; requiring ontology-model management here would deny ordinary business users.
+     */
+    List<AttributeView> businessClassAttributes(
+            SubjectContext subject, String className, String language, ExecutionTarget target) {
+        target.requireClasses(List.of(className));
+        return model.attributes(className, subject.identity().domainId(), language);
+    }
+
     List<RelationshipView> classRelationships(SubjectContext subject, String className, String language, ExecutionTarget target) {
         requireRead(subject);
+        return OntologyModelService.visibleRelationships(model.relationships(className, subject.identity().domainId(), language), target);
+    }
+
+    List<RelationshipView> businessClassRelationships(
+            SubjectContext subject, String className, String language, ExecutionTarget target) {
+        target.requireClasses(List.of(className));
         return OntologyModelService.visibleRelationships(model.relationships(className, subject.identity().domainId(), language), target);
     }
 
