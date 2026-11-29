@@ -3,6 +3,7 @@ package io.ontomato.dataengine.controller;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.applications.ApplicationCatalog;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
+import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionException;
+import java.util.function.Function;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpStatus;
@@ -101,6 +103,40 @@ public class ModelSettingsController {
     });
   }
 
+  @Bean
+  WorkbenchPanelRead modelConnectionPanelList(ModelLibraryPanelReads panel) {
+    return modelLibraryPanelRead("platform:ModelConnection", "list",
+        (key, settings, language) -> panel.connections(settings, language));
+  }
+
+  @Bean
+  WorkbenchPanelRead modelConnectionPanelRecord(ModelLibraryPanelReads panel) {
+    return modelLibraryPanelRead("platform:ModelConnection", "record", panel::connection);
+  }
+
+  @Bean
+  WorkbenchPanelRead modelConnectionPanelModels(ModelLibraryPanelReads panel) {
+    return modelLibraryPanelRead("platform:ModelConnection", "models", panel::connectionModels);
+  }
+
+  @Bean
+  WorkbenchPanelRead modelEntryPanelRecord(ModelLibraryPanelReads panel) {
+    return modelLibraryPanelRead("platform:ModelEntry", "record", panel::model);
+  }
+
+  private WorkbenchPanelRead modelLibraryPanelRead(String type, String name, ModelLibraryRead reader) {
+    return new WorkbenchPanelRead(type, name, (subject, parameters) -> {
+      management.require(subject, READ);
+      return reader.read((String) parameters.get("primaryKey"), panelSettings(subject.identity().domainId()),
+          LocaleContextHolder.getLocale().toLanguageTag());
+    });
+  }
+
+  @FunctionalInterface
+  private interface ModelLibraryRead {
+    Object read(String key, JSONObject settings, String language);
+  }
+
   private JSONObject panelSettings(String domain) {
     return panelRuntimeFacts(() -> readSettings(domain));
   }
@@ -149,18 +185,17 @@ public class ModelSettingsController {
   }
 
   @Bean
-  WorkbenchPanelRead modelOptionPanelOptions() {
-    return modelOptionPanelRead("options");
+  WorkbenchPanelRead modelOptionPanelOptions(ModelOptionPanelReads panel) {
+    return new WorkbenchPanelRead("platform:ModelOption", "options", (subject, parameters) ->
+        panel.options(panelRuntimeFacts(() -> readModelOptions(subject.identity().domainId())),
+            LocaleContextHolder.getLocale().toLanguageTag()));
   }
 
   @Bean
-  WorkbenchPanelRead modelOptionPanelResolve() {
-    return modelOptionPanelRead("resolve");
-  }
-
-  private WorkbenchPanelRead modelOptionPanelRead(String name) {
-    return new WorkbenchPanelRead("platform:ModelOption", name,
-        (subject, parameters) -> panelRuntimeFacts(() -> readModelOptions(subject.identity().domainId())));
+  WorkbenchPanelRead modelOptionPanelResolve(ModelOptionPanelReads panel) {
+    return new WorkbenchPanelRead("platform:ModelOption", "resolve", (subject, parameters) ->
+        panel.resolve(panelRuntimeFacts(() -> readModelOptions(subject.identity().domainId())), parameters,
+            LocaleContextHolder.getLocale().toLanguageTag()));
   }
 
   @PostMapping("/model-settings/test")
@@ -340,12 +375,25 @@ public class ModelSettingsController {
   }
 
   @Bean
-  WorkbenchPanelRead agentDefinitionPanelGrantRows(AuthorizationPolicies policies) {
-    return new WorkbenchPanelRead("platform:AgentDefinition", "grantRows", (subject, parameters) -> {
+  WorkbenchPanelRead agentDefinitionPanelGrants(AuthorizationPolicies policies) {
+    return agentDefinitionGrantRead("grants", policies, access -> access);
+  }
+
+  @Bean
+  WorkbenchPanelRead agentDefinitionPanelGrantRows(AuthorizationPolicies policies, LangService messages) {
+    return agentDefinitionGrantRead("grantRows", policies, access -> {
+      var locale = LocaleContextHolder.getLocale().toLanguageTag();
+      return AuthorizationPolicies.agentGrantRows(access, key -> messages.get(locale, "panels.productCatalog." + key));
+    });
+  }
+
+  private WorkbenchPanelRead agentDefinitionGrantRead(String method, AuthorizationPolicies policies,
+      Function<AuthorizationPolicies.AgentAccess, ?> answer) {
+    return new WorkbenchPanelRead("platform:AgentDefinition", method, (subject, parameters) -> {
       var definition = agentDefinitionFacts(subject, parameters);
       if (OntologyAgentStore.RETRIEVER.equals(definition.target().id()))
         retrieverAccess.require(subject, Verb.VIEW);
-      return policies.agentAccess(subject, definition.target(), definition.ownerFacts());
+      return answer.apply(policies.agentAccess(subject, definition.target(), definition.ownerFacts()));
     });
   }
 

@@ -255,6 +255,7 @@ async function conversationFixture(wholeWorkbench = false) {
         session: { id: session.primaryKey, agentId: agent.primaryKey, applicationId: "agents", title: "Conversation",
           origin: "user", createdAt: date, updatedAt: date, latestRun: last ? { id: last.id, status: last.status, stopReason: last.stopReason } : null },
         messages: acceptedInputs, runs, pendingQuestions: [], latestRun: null,
+        replyPosition: null,
         page: { olderCursor: null, nextCursor: null, throughCursor: session.primaryKey + ":" + acceptedInputs.length, messageSeq: acceptedInputs.length },
       });
     }

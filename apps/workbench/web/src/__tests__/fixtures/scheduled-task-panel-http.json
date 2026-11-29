@@ -68,6 +68,7 @@
           "lastRunAt": "上次运行时间",
           "lastRunSummary": "上次运行摘要",
           "latestResultPath": "最近结果",
+          "latestResultLink": "最近结果",
           "resultStateLabel": "执行结果"
         },
         "tones": {
@@ -159,6 +160,7 @@
         "lastRunAt": "上次运行时间",
         "lastRunSummary": "上次运行摘要",
         "latestResultPath": "最近结果",
+        "latestResultLink": "最近结果",
         "resultStateLabel": "执行结果"
       },
       "tones": {

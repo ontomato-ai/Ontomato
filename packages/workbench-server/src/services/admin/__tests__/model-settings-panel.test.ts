@@ -135,6 +135,8 @@ beforeEach(() => {
     selections.map(({ modelId }) => ({ modelAllowed: storedSettings.models[modelId]?.type === "chat", reasoningAllowed: true })));
   readModelDescription.mockReset().mockResolvedValue({ results: [{ status: "ready", payload: { description: directory, preview: [] } }] });
   storedSettings = {
+    providers: { openai: { requiresApiBase: false, supportsEmbeddings: true } },
+    defaultContextWindow: 262144,
     connections: {
       "openai-main": {
         provider: "openai",
@@ -187,7 +189,8 @@ beforeEach(() => {
     if (path === "/api/data-query/model-settings/save" && init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       savedBodies.push(body);
-      storedSettings = { ...structuredClone(body), descriptions: storedSettings.descriptions };
+      storedSettings = { ...structuredClone(body), descriptions: storedSettings.descriptions,
+        providers: storedSettings.providers, defaultContextWindow: storedSettings.defaultContextWindow };
       for (const connection of Object.values(storedSettings.connections)) {
         if (connection.apiKey) connection.apiKey = `******${connection.apiKey.slice(-4)}`;
       }
@@ -380,6 +383,44 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
 
     const changedModel = await render({ changedField: "/model", values: { ...restored.form.values, model: "another-model" } });
     expect(changedModel.reads.at(-1)?.call?.parameters.model).not.toHaveProperty("overrides");
+  });
+
+  it("shows sendDimensions only for embedding models and defaults it on", async () => {
+    const registration = modelSettingsDataReadRegistrations.find(read => read.typeId === MODEL_ENTRY && read.method === "form")!;
+    const render = async (primaryKey: string) => {
+      const context = {
+        ...actor, params: {}, selection: { kind: "platform", typeId: MODEL_ENTRY, method: "form", primaryKey },
+        inputs: {}, rowOperations: [],
+        projection: {} as RegisteredDataReadContext["projection"],
+        cache: {} as RegisteredDataReadContext["cache"],
+      } satisfies RegisteredDataReadContext;
+      const plan = await registration.plan(context);
+      return panelFormDescriptionSchema.parse(await plan.present([
+        { status: "ready" },
+        { status: "ready", payload: storedSettings },
+        { status: "ready", payload: { description: directory, preview: [] } },
+      ], context));
+    };
+
+    const embedding = await render("embed-3");
+    expect(embedding.values).toMatchObject({ dimensions: 1536, sendDimensions: true });
+    expect(embedding.fields.find(field => field.path === "/sendDimensions"))
+      .toMatchObject({ section: "parameters", control: { kind: "switch" } });
+
+    const chat = await render("gpt-4o");
+    expect(chat.fields.some(field => field.path === "/sendDimensions")).toBe(false);
+  });
+
+  it("saves an embedding model's sendDimensions switch while keeping its dimensions", async () => {
+    const editModel = writeOp(`${MODEL_ENTRY}.save`);
+    const result = await editModel.execute(
+      makeHost(),
+      { kind: "object", objectType: MODEL_ENTRY, primaryKey: "embed-3" },
+      { values: { sendDimensions: false } },
+      "embedding-dimensions-switch",
+    );
+    expect(result.kind).toBe("success");
+    expect(storedSettings.models["embed-3"]).toMatchObject({ dimensions: 1536, sendDimensions: false });
   });
 
   it("compares submitted values with the owner's current directory before saving", async () => {

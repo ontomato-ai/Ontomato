@@ -2,7 +2,6 @@ import type { AgentPrepareRequest } from "@ontomato/contracts/agent-channel";
 import { HttpError } from "../../../utils/errors";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AGENT_DEFINITION } from "@ontomato/contracts/platform-object-types";
-import { panelRecordListSchema } from "@ontomato/contracts/panel-projection";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import { tmpdir } from "node:os";
@@ -22,7 +21,6 @@ vi.mock("../../../identity/management", () => ({
 installContentLayout({ runtimeRoot: tmpdir(), prompts: [], publicSkillsRoot: tmpdir(), knowledgeRoot: tmpdir(), runtimeResources: [] });
 const { assistantService } = await import("../service");
 const { agentDefinitionOperations } = await import("../../product-panels/agent-definition-operations");
-const { createAgentDefinitionDirectory } = await import("../../product-panels/agent-definition-directory");
 
 const id = "11111111-1111-4111-8111-111111111111";
 const owner = { domainId: "domain", userId: "editor" };
@@ -41,7 +39,6 @@ const definition = {
 };
 const decideBatch = "object-authorization-decide-batch";
 const agentLevel = "object-authorization-agent-level";
-const agentAccess = "object-authorization-agent-access";
 const domainUse = "object-authorization-domain-use";
 const forbidden = { status: 403, code: "OBJECT_FORBIDDEN" };
 const reply = (data: unknown) => ({ text: JSON.stringify(data) });
@@ -88,41 +85,16 @@ it("revokes the complete policy level and writes domain sharing separately", asy
   ]);
 });
 
-it("propagates the policy owner's edit refusal on reads and mutations", async () => {
+it("propagates the policy owner's edit refusal on mutations", async () => {
   mocks.post.mockRejectedValue(new HttpError(403, "Edit permission required", "FORBIDDEN"));
-  const reads = createAgentDefinitionDirectory(owner, credentials);
-  await expect(reads.grantRows(id)).rejects.toMatchObject({ status: 403, code: "FORBIDDEN" });
   await expect(grant.execute(host, target, { ...policy, verb: "use" })).resolves.toMatchObject({ kind: "refusal", code: "FORBIDDEN" });
   await expect(revoke.execute(host, target, policy)).resolves.toMatchObject({ kind: "refusal", code: "FORBIDDEN" });
   await expect(share.execute(host, target, { shared: true })).resolves.toMatchObject({ kind: "refusal", code: "FORBIDDEN" });
   expect(mocks.post.mock.calls.map(([operation, , body]) => [operation, body])).toEqual([
-    [agentAccess, definition],
     [agentLevel, { ...definition, ...policy, level: "USE" }],
     [agentLevel, { ...definition, ...policy, level: null }],
     [domainUse, { ...definition, shared: true }],
   ]);
-});
-
-it("projects the three policy levels and a separate non-revocable domain row", async () => {
-  const grants = [
-    { ...policy, name: "Analysts", level: "EDIT" },
-    { policyId: "viewer-policy", name: "Analysts", level: "VIEW" },
-    { policyId: "operator-policy", name: "Operators", level: "USE" },
-  ];
-  mocks.post.mockResolvedValue(reply({ grants, shared: true }));
-  const reads = createAgentDefinitionDirectory(owner, credentials);
-  await expect(reads.grants(id)).resolves.toEqual({ grants, shared: true });
-  const rows = panelRecordListSchema.parse(await reads.grantRows(id));
-  expect(rows).toHaveLength(4);
-  for (const { policyId, name, level } of grants) {
-    expect(rows).toContainEqual(expect.objectContaining({
-      primaryKey: policyId, className: AGENT_DEFINITION, label: name,
-      fields: expect.objectContaining({ policyId, level: level.toLowerCase(), verb: level.toLowerCase(), revocable: true }),
-    }));
-  }
-  expect(rows).toContainEqual(expect.objectContaining({
-    primaryKey: "domain", fields: expect.objectContaining({ level: "use", revocable: false }),
-  }));
 });
 
 it.each(["app-builder", "ops-diagnosis"])("admits %s with an object use grant alone", async kind => {

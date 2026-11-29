@@ -7,6 +7,8 @@ import io.ontomato.dataengine.service.QueryAccessService.Access;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.function.Supplier;
 import org.springframework.context.i18n.LocaleContextHolder;
 
 /** An owner's existing read, registered as a Spring bean under the projection's type and read name. */
@@ -63,6 +65,9 @@ public record WorkbenchPanelRead(String type, String name, Handler handler, bool
     public record RowOperationsResult(
             Object payload,
             Map<String, Map<String, Map<String, RowOperationAvailability>>> rowOperations) {}
+
+    /** The owner may request another value read by time, by changed object type, or both. */
+    public record ValueResult(Object payload, Integer rereadAfterMs, List<String> sourceObjectTypes) {}
 
     /** One operation's conclusion for one object primary key. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -153,7 +158,14 @@ public record WorkbenchPanelRead(String type, String name, Handler handler, bool
     }
 }
 
-sealed interface WorkbenchReadRegistration permits WorkbenchPanelRead, WorkbenchPanelRead.Query, WorkbenchProductGraphRead {
+sealed interface WorkbenchReadRegistration permits WorkbenchPanelRead, WorkbenchPanelRead.Query, PreparedMetadataRead {
     String type();
     String name();
+}
+
+/** Prepares on the admitted request thread; the returned work reads its facts on a worker. */
+non-sealed interface PreparedMetadataRead extends WorkbenchReadRegistration {
+    boolean acceptsCallerScope();
+    Supplier<Object> prepare(SubjectContext subject, Map<String, Object> parameters,
+                             long deadlineNanos, Callable<Access> captureQueryAccess);
 }

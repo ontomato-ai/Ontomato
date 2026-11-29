@@ -10,9 +10,7 @@ import { config } from "../../config/application";
 import { findCurrentProducts } from "../../infrastructure/product-current";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { backendGet, buildBackendHeaders } from "../../utils/backend-client";
-import { applicationCatalogueClient } from "../product-panels/application-catalogue";
-import { HttpError } from "../../utils/errors";
-import { appBuilderProjectStore, type OwnedResourceRef } from "./project-store";
+import { appBuilderProjectStore, draftApplicationMetaSchema, type OwnedResourceRef } from "./project-store";
 import {
   applicationDirectPanelIds, panelDirectReferences,
   type ApplicationSourceManifest,
@@ -61,6 +59,15 @@ function backendOptions(credentials: AssistantCredentials) {
   };
 }
 
+function builderCatalogueUrl(appId: string, purpose: "builder-snapshot" | "builder-edit") {
+  return `${config.dataQuery.baseUrl}/platform/applications/catalogue/${encodeURIComponent(appId)}?purpose=${purpose}`;
+}
+
+export async function readBuilderApplicationMetadata(appId: string, credentials: AssistantCredentials) {
+  const response = await backendGet("application-builder-metadata", builderCatalogueUrl(appId, "builder-edit"), backendOptions(credentials));
+  return z.object({ success: z.literal(true), data: draftApplicationMetaSchema }).parse(JSON.parse(response.text)).data;
+}
+
 function stripLegacyCommands(definition: unknown): unknown {
   if (
     definition &&
@@ -95,8 +102,9 @@ export async function readLiveApplicationSnapshot(
   const baseUrl = config.dataQuery.baseUrl;
   const opts = backendOptions(credentials);
 
-  const record = await applicationCatalogueClient(credentials).record(appId);
-  requireEditableApplication(record);
+  const recordResponse = await backendGet("application-builder-record", builderCatalogueUrl(appId, "builder-snapshot"), opts);
+  const record = z.object({ success: z.literal(true), data: applicationCatalogueRecordSchema })
+    .parse(JSON.parse(recordResponse.text)).data;
 
   const usesResp = await backendGet(
     "app-builder-panel-uses",
@@ -112,18 +120,8 @@ export async function readLiveApplicationSnapshot(
 
 type ApplicationRecord = z.infer<typeof applicationCatalogueRecordSchema>;
 
-function requireEditableApplication(record: ApplicationRecord) {
-  if (!record.canMaintain || record.source === "builtin") {
-    throw new HttpError(403, "Application edit permission required", "PRODUCT_FORBIDDEN");
-  }
-  if (!record.canEditEntries) {
-    throw new HttpError(403, "Application has no editable source", "FORBIDDEN");
-  }
-}
-
 export async function readAdmittedLiveApplicationSnapshot(domainId: string, appId: string, payload: unknown, ownedOnly: boolean) {
   const record = applicationCatalogueRecordSchema.parse(payload);
-  requireEditableApplication(record);
   const { entry, panelUses, names, descriptions, icon, groups, includePlatformAgentsInChat, allowStandalone, framePanelId, theme, delivery } = record;
   const management = applicationPanelUsesManagementSchema.parse({
     applicationId: record.id, entry, panelUses,
@@ -140,7 +138,7 @@ async function assembleLiveApplicationSnapshot(
   const { applicationId: _id, entry, ...settings } = management;
   const manifest: ApplicationSourceManifest = {
     ...settings,
-    entry: { ...entry, renderer: "panels" },
+    entry: { path: entry.path, renderer: "panels" },
   };
 
   const visitedPanels = new Set<string>();

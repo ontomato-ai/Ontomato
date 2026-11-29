@@ -515,13 +515,51 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
   app.get("/v1/channel/sessions/:sessionId/events", route(async (req, res) => {
     const ctx = scope(req), sessionId = runtimeIdSchema.parse(req.params.sessionId);
     await runtime.store.session(ctx.scope, sessionId);
-    res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" }); res.flushHeaders();
-    let closed = false, queue = Promise.resolve();
-    const send = () => { queue = queue.then(async () => { if (closed) return; const snapshot = await runtime.channel.tasks(ctx.scope, sessionId); if (!closed) res.write(`event: tasks\ndata: ${JSON.stringify({ ...snapshot, type: "tasks_snapshot", settled: false })}\n\n`); }).catch(error => { runtimeLogger.error("Channel projection failed", runtimeDiagnostic(error)); res.destroy(error); }); };
-    const detach = runtime.channel.subscribe(ctx.scope, sessionId, send);
-    res.write('event: ready\ndata: {"type":"ready"}\n\n'); send();
-    const timer = setInterval(() => res.write(": heartbeat\n\n"), 15000); timer.unref();
-    res.on("close", () => { closed = true; clearInterval(timer); detach(); });
+    let closed = false;
+    let changed = false;
+    let send = () => { changed = true; };
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const detach = runtime.channel.subscribe(ctx.scope, sessionId, () => send());
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(timer);
+      detach();
+    };
+    res.once("close", close);
+
+    const writeSnapshot = (snapshot: Awaited<ReturnType<typeof runtime.channel.tasks>>) =>
+      res.write(`event: tasks\ndata: ${JSON.stringify({ ...snapshot, type: "tasks_snapshot", settled: false })}\n\n`);
+    try {
+      const initial = await runtime.channel.tasks(ctx.scope, sessionId);
+      if (closed) return;
+      res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
+      res.write('event: ready\ndata: {"type":"ready"}\n\n');
+      writeSnapshot(initial);
+    } catch (error) {
+      close();
+      throw error;
+    }
+
+    let queue = Promise.resolve();
+    send = () => {
+      queue = queue.then(async () => {
+        if (closed) return;
+        const snapshot = await runtime.channel.tasks(ctx.scope, sessionId);
+        if (!closed) writeSnapshot(snapshot);
+      }).catch(error => {
+        if (closed) return;
+        close();
+        runtimeLogger.error("Channel projection failed", runtimeDiagnostic(error));
+        if (error instanceof RuntimeError && error.code === "DELEGATED_TASK_NAME_MISSING") {
+          const data = { type: "error", error: { code: error.code, message: error.message } };
+          res.end(`event: tasks\ndata: ${JSON.stringify(data)}\n\n`);
+        } else res.destroy(error);
+      });
+    };
+    if (changed) send();
+    timer = setInterval(() => res.write(": heartbeat\n\n"), 15000);
+    timer.unref();
   }));
   app.get("/v1/sessions/:sessionId/history", route(async (req, res) => {
     res.json(await runtime.history(scope(req).scope, runtimeIdSchema.parse(req.params.sessionId), sessionHistoryQuerySchema.parse(req.query)));

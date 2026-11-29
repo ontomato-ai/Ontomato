@@ -213,6 +213,22 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
     export const domainApplicationIconKeys = ["app-window", "folder", "calendar"];
     export const applicationCatalogueRecordSchema = { parse };
     export const applicationSourceManifestSchema = { safeParse: ok };
+    export const applicationCatalogueCreateSchema = { safeParse: ok };
+    export const applicationEntriesUpdateSchema = { safeParse: ok };
+    export const applicationPanelReferencesRequestSchema = {
+      safeParse: body => {
+        if (body.icon !== undefined && !domainApplicationIconKeys.includes(body.icon)) {
+          return invalid([{ path: ["icon"], message: "Invalid icon" }]);
+        }
+        for (let i = 0; i < (body.uses ?? []).length; i++) {
+          const icon = body.uses[i]?.icon;
+          if (icon !== undefined && !domainApplicationIconKeys.includes(icon)) {
+            return invalid([{ path: ["uses", i, "icon"], message: "Invalid icon" }]);
+          }
+        }
+        return ok(body);
+      },
+    };
     export const applicationIdentityUpdateSchema = { parse, partial: () => ({ strict: () => ({ parse }) }) };
     export async function panelModuleImports(source) {
       if (source.includes("element-plus")) throw new Error("A panel's module imports element-plus, which the platform does not give it");
@@ -1136,4 +1152,108 @@ test("standalone MetricView authoring closes its window when a bound query packa
       { path: `${root}/${runId}/close`, method: "POST", context: undefined, body: {} },
     ]);
   } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+test("panel check validates application.json entry.home, declaration/entry icons, and panel.json publicationAccess against real contracts", async () => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join, resolve } = await import("node:path");
+  const { pathToFileURL } = await import("node:url");
+
+  const dir = await mkdtemp(join(tmpdir(), "app-check-real-"));
+  const checksHref = pathToFileURL(resolve("packages/contracts/src/panel-check.ts")).href;
+  const panelCheckHref = pathToFileURL(resolve("agent-skills/ontomato-app-builder/scripts/panel-check.mjs")).href;
+  const panelRegHref = pathToFileURL(resolve("agent-skills/ontomato-app-builder/scripts/panel-registration.mjs")).href;
+  const loaderHref = pathToFileURL(resolve("packages/contracts/node_modules/tsx/dist/loader.mjs")).href;
+  const runRealCheck = source => promisify(execFile)(
+    process.execPath,
+    ["--import", loaderHref, "--input-type=module", "-e", `
+      import assert from "node:assert/strict";
+      import * as checks from ${JSON.stringify(checksHref)};
+      import { checkPanelWorkspace } from ${JSON.stringify(panelCheckHref)};
+      import { panelRegistrationRecords } from ${JSON.stringify(panelRegHref)};
+      ${source}
+    `],
+  );
+  try {
+    await runRealCheck(`
+      import { mkdir, writeFile } from "node:fs/promises";
+      import { join } from "node:path";
+      const dir = ${JSON.stringify(dir)};
+      const sdkVersion = "9.9.9-test";
+      const catalogue = { version: sdkVersion, components: [] };
+      const validPanel = {
+        name: "Orders",
+        description: "",
+        visibility: "domain",
+        manifest: { state: {}, members: {} },
+      };
+      const validApp = {
+        declaration: { names: { en: "Orders" }, descriptions: {}, icon: checks.domainApplicationIconKeys[0], groups: [] },
+        entry: { path: "/applications/app-orders", renderer: "panels" },
+        initialOpenEntryIds: ["main"],
+        panelUses: [{
+          id: "main",
+          pageKey: "orders-main",
+          panelId: "panel-orders",
+          path: "/applications/app-orders/main",
+          icon: checks.domainApplicationIconKeys[0],
+          names: { en: "Main" },
+        }],
+      };
+      await mkdir(join(dir, "panels", "panel-orders"), { recursive: true });
+      await writeFile(join(dir, "panels", "panel-orders", "panel.html"), "<div>orders</div>\\n");
+      await writeFile(join(dir, "panels", "panel-orders", "panel.json"), JSON.stringify(validPanel));
+      await writeFile(join(dir, "application.json"), JSON.stringify(validApp));
+
+      const valid = await checkPanelWorkspace(dir, { checks, catalogue, version: sdkVersion });
+      assert.equal(valid.status, "valid");
+
+      await writeFile(join(dir, "application.json"), JSON.stringify({
+        ...validApp,
+        entry: { ...validApp.entry, home: "/applications/app-orders/main" },
+      }));
+      await assert.rejects(
+        checkPanelWorkspace(dir, { checks, catalogue, version: sdkVersion }),
+        error => /derived by the platform/i.test(error.message),
+      );
+
+      await writeFile(join(dir, "application.json"), JSON.stringify({
+        ...validApp,
+        declaration: { ...validApp.declaration, icon: "chat" },
+      }));
+      await assert.rejects(
+        checkPanelWorkspace(dir, { checks, catalogue, version: sdkVersion }),
+        error => /declaration\\.icon 'chat' is not available/i.test(error.message),
+      );
+
+      await writeFile(join(dir, "application.json"), JSON.stringify({
+        ...validApp,
+        panelUses: [{ ...validApp.panelUses[0], icon: "chat" }],
+      }));
+      await assert.rejects(
+        checkPanelWorkspace(dir, { checks, catalogue, version: sdkVersion }),
+        error => /panelUses\\[0\\]\\.icon 'chat' is not available/i.test(error.message),
+      );
+
+      await writeFile(join(dir, "application.json"), JSON.stringify(validApp));
+      await writeFile(join(dir, "panels", "panel-orders", "panel.json"), JSON.stringify({
+        ...validPanel,
+        publicationAccess: { kind: "domain" },
+      }));
+      await assert.rejects(
+        checkPanelWorkspace(dir, { checks, catalogue, version: sdkVersion }),
+        error => /publicationAccess/i.test(error.message),
+      );
+
+      assert.throws(
+        () => panelRegistrationRecords({
+          applications: [{ id: "app-orders", mode: "create", input: { ...validApp, entry: { ...validApp.entry, home: "/applications/app-orders/main" } } }],
+        }, checks),
+        error => /entry\\.home: unexpected field/i.test(error.message),
+      );
+    `);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

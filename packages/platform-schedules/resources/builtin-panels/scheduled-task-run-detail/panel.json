@@ -22,6 +22,13 @@
         },
         "external": true
       },
+      "chatPath": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "external": true
+      },
       "isRunning": {
         "type": {
           "kind": "scalar",
@@ -152,6 +159,27 @@
         "description": "Displays the localized finish time of the task run.",
         "id": "builtin-product-7e2b9104-4c53-4a8e-9f11-000000000005"
       },
+      "resultObject": {
+        "component": "TypedValue",
+        "target": "task",
+        "data": {
+          "record": {
+            "read": "runRecord",
+            "params": {
+              "runId": {
+                "state": "runId"
+              }
+            }
+          }
+        },
+        "config": {
+          "field": "resultObject",
+          "emptyText": ""
+        },
+        "name": "Result object link",
+        "description": "Opens the structured result object reference when the run's provider supplies one.",
+        "id": "builtin-product-7e2b9104-4c53-4a8e-9f11-000000000008"
+      },
       "summary": {
         "component": "ObjectSummary",
         "target": "task",
@@ -218,7 +246,8 @@
         "finishedAt": "Finished",
         "refresh": "Refresh run",
         "resultTitle": "Execution result",
-        "noResult": "No text result was produced."
+        "noResult": "No text result was produced.",
+        "viewResult": "View result"
       },
       "zh-CN": {
         "panel.name": "定时任务运行详情",
@@ -229,7 +258,8 @@
         "finishedAt": "完成时间",
         "refresh": "刷新状态",
         "resultTitle": "执行结果",
-        "noResult": "本次运行未产出文本结果。"
+        "noResult": "本次运行未产出文本结果。",
+        "viewResult": "查看结果"
       },
       "zh-TW": {
         "panel.name": "排程任務執行詳情",
@@ -240,7 +270,8 @@
         "finishedAt": "完成時間",
         "refresh": "重新整理狀態",
         "resultTitle": "執行結果",
-        "noResult": "本次執行未產出文字結果。"
+        "noResult": "本次執行未產出文字結果。",
+        "viewResult": "查看結果"
       },
       "ja": {
         "panel.name": "定期タスク実行詳細",
@@ -251,7 +282,8 @@
         "finishedAt": "完了時刻",
         "refresh": "状態を更新",
         "resultTitle": "実行結果",
-        "noResult": "テキスト結果は出力されませんでした。"
+        "noResult": "テキスト結果は出力されませんでした。",
+        "viewResult": "結果を表示"
       },
       "de": {
         "panel.name": "Ausführungsdetails der geplanten Aufgabe",
@@ -262,7 +294,8 @@
         "finishedAt": "Beendet",
         "refresh": "Status aktualisieren",
         "resultTitle": "Ausführungsergebnis",
-        "noResult": "Es wurde kein Textergebnis erzeugt."
+        "noResult": "Es wurde kein Textergebnis erzeugt.",
+        "viewResult": "Ergebnis anzeigen"
       },
       "fr": {
         "panel.name": "Détail d'exécution de tâche planifiée",
@@ -273,7 +306,8 @@
         "finishedAt": "Fin",
         "refresh": "Actualiser",
         "resultTitle": "Résultat de l'exécution",
-        "noResult": "Aucun résultat texte n'a été produit."
+        "noResult": "Aucun résultat texte n'a été produit.",
+        "viewResult": "Voir le résultat"
       },
       "it": {
         "panel.name": "Dettaglio esecuzione attività pianificata",
@@ -284,7 +318,8 @@
         "finishedAt": "Terminata",
         "refresh": "Aggiorna stato",
         "resultTitle": "Risultato dell'esecuzione",
-        "noResult": "Nessun risultato testuale prodotto."
+        "noResult": "Nessun risultato testuale prodotto.",
+        "viewResult": "Mostra risultato"
       },
       "ar": {
         "panel.name": "تفاصيل تشغيل المهمة المجدولة",
@@ -295,7 +330,8 @@
         "finishedAt": "وقت الانتهاء",
         "refresh": "تحديث الحالة",
         "resultTitle": "نتيجة التنفيذ",
-        "noResult": "لم يتم إنتاج نتيجة نصية."
+        "noResult": "لم يتم إنتاج نتيجة نصية.",
+        "viewResult": "عرض النتيجة"
       }
     }
   }

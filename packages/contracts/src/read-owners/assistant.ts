@@ -126,7 +126,7 @@ export const agentSessionTypes: Readonly<Record<string, OwnerObjectDeclaration>>
         parameterMode: "fixed",
         params: { before: "cursor" },
         result: agentSessionHistoryShape,
-        meaning: "One authorized page of public session messages; omit before for the tail page, which also carries the latest run snapshot and reply position.",
+        meaning: "One authorized page of public session messages. Omit before for the tail page. A running tail includes the latest run snapshot and an opaque replyPosition for first observation.",
       },
       reply: {
         source: "object",
@@ -135,7 +135,7 @@ export const agentSessionTypes: Readonly<Record<string, OwnerObjectDeclaration>>
         requiredParams: ["position"],
         delivery: "append",
         result: agentSessionReplyItemShape,
-        meaning: "Public generation and lifecycle items of the run named by the snapshot position supplied as position, then resumed from each consumer's last position without renumbering.",
+        meaning: "Public generation and lifecycle items. Pass the history tail's replyPosition unchanged as the first position. The host resumes from each consumer's last position without renumbering.",
       },
     },
     operations: [

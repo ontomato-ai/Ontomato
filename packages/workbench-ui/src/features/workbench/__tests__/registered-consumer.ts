@@ -163,6 +163,7 @@ export async function mountRegisteredConsumer(options: Options = {}) {
         const rows = messages.get(sessionId) ?? [];
         return value({
           session, messages: rows, runs: [], pendingQuestions: [], latestRun: null,
+          replyPosition: null,
           page: { olderCursor: null, nextCursor: null, throughCursor: `${sessionId}:${rows.length}`, messageSeq: rows.length },
         });
       }

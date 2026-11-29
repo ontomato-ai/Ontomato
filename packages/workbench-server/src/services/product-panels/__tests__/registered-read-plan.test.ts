@@ -170,6 +170,75 @@ it.each([
   else expect(answers[1]).toEqual(answers[0]);
 });
 
+it("forwards independent owner value directives through the Java batch and the panel answer", async () => {
+  const { readViaJava } = await vi.importActual<typeof import("../java-panel-reads")>("../java-panel-reads");
+  const cases = [
+    { rereadAfterMs: 5000 },
+    { sourceObjectTypes: [] },
+    { rereadAfterMs: 5000, sourceObjectTypes: ["Order"] },
+    {},
+  ];
+  const records = cases.map((_, index) => ({
+    primaryKey: `audit-${index}`, label: "Audit event", fields: { userName: "Alice" },
+  }));
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
+  for (const { primaryKey } of records) {
+    mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
+    mocks.prepare.mockResolvedValueOnce({
+      declaration: { result: "panelRecord" }, params: {}, inputs: {},
+      selection: { kind: "platform", typeId: AUDIT_LOG, method: "record", primaryKey },
+    });
+  }
+  mocks.read.mockImplementationOnce(readViaJava);
+  vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "batch-test");
+  const results = records.map((payload, index) => ({ status: "ready", payload, ...cases[index] }));
+  const post = vi.fn(async () => Response.json({ viewer, results }));
+  vi.stubGlobal("fetch", post);
+
+  const prepared = await prepareRegisteredDataReads(credentials, records.map(({ primaryKey }) =>
+    ({ ...request, memberPath: [{ member: primaryKey }] })));
+  expect(await runPreparedDataReads(credentials, prepared)).toEqual(records.map((value, index) =>
+    ({ status: "ready", value, ...cases[index] })));
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
+it("uses same-name Trigger run reads and preserves a focused result link and refusal", async () => {
+  const runId = "11111111-1111-4111-8111-111111111111";
+  const resultLink = { appId: "agents", path: "/agents/chat?sessionId=old", object: { className: AGENT_SESSION, primaryKey: "old" } };
+  const detail = { primaryKey: runId, label: "", fields: {
+    resultPath: resultLink.path, resultLink: { kind: "json", value: resultLink },
+    resultObject: { kind: "reference", ...resultLink.object, label: "View result" },
+  }, outputs: { status: "completed", resultPath: resultLink.path, isRunning: false } };
+  const history = { rows: [{ primaryKey: runId, label: "Manual · Running", fields: {} }], nextCursor: "older" };
+  const reads = [
+    { method: "runRecords", result: "panelRecordQuery", params: { cursor: "first" }, primaryKey: "schedule" },
+    { method: "runRecord", result: "panelRecord", params: { runId }, primaryKey: "schedule" },
+    { method: "runRecord", result: "panelRecord", params: {}, primaryKey: "other" },
+  ];
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
+  for (const { method, result, params, primaryKey } of reads) {
+    mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
+    mocks.prepare.mockResolvedValueOnce({
+      declaration: { result }, params, inputs: {},
+      selection: { kind: "platform", typeId: TRIGGER, method, primaryKey },
+    });
+  }
+  mocks.read.mockResolvedValueOnce({ viewer, results: [
+    { status: "ready", payload: history, rereadAfterMs: 5000 },
+    { status: "ready", payload: detail },
+    { status: "error", code: "TASK_NOT_FOUND", error: "Trigger or run not found" },
+  ] });
+  const prepared = await prepareRegisteredDataReads(credentials, reads.map(() => request));
+  expect(await runPreparedDataReads(credentials, prepared)).toEqual([
+    { status: "ready", value: history, rereadAfterMs: 5000 },
+    { status: "ready", value: detail },
+    { status: "error", code: "TASK_NOT_FOUND", message: "Trigger or run not found" },
+  ]);
+  expect(mocks.read.mock.calls[0]![1].map((item: JavaPanelRead) => item.call)).toEqual(
+    reads.map(({ method, params, primaryKey }) => ({ type: TRIGGER, name: method, parameters: { ...params, primaryKey } })),
+  );
+});
+
 it("delivers a newly contributed result using only its owner's read declaration", async () => {
   const { assembleReadOwners } = await import("@ontomato/contracts/platform-object-types");
   const { projectionDataReadOutcome } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
@@ -679,7 +748,7 @@ it("preserves browser error replies for missing owner records and metric executi
   mocks.read.mockResolvedValueOnce({ viewer, results: [
     { status: "ready" }, error("TASK_NOT_FOUND", "Trigger or run not found"), { status: "ready" }, { status: "ready" },
     { status: "error", error: "Metric not found" }, { status: "error", error: "Function not found" },
-    { status: "ready", payload: output },
+    { status: "ready", payload: output, sourceObjectTypes: output.sourceObjectTypes },
     error("ONTOLOGY_QUERY_FAILED", "Missing parameter: region"),
     { status: "forbidden", error: "Field is outside the authorized scope" },
     error("METRIC_VIEW_NOT_EXECUTABLE", "Executable read metric not found"),
@@ -890,10 +959,22 @@ it("keeps metric source object types in the public output and read envelope", as
   };
   const cardKey = dashboardCardPrimaryKey({ dashboardId: board.id, cardId: "kpi" });
   const items = [
-    { selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-listed" }, payload: withSources },
-    { selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-absent" }, payload: withoutSources },
-    { selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-empty" }, payload: emptySources },
-    { selection: { typeId: DASHBOARD_CARD, method: "result", primaryKey: cardKey }, payload: cardSources },
+    {
+      selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-listed" },
+      answer: { payload: withSources, sourceObjectTypes: withSources.sourceObjectTypes },
+    },
+    {
+      selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-absent" },
+      answer: { payload: withoutSources },
+    },
+    {
+      selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-empty" },
+      answer: { payload: emptySources, sourceObjectTypes: emptySources.sourceObjectTypes },
+    },
+    {
+      selection: { typeId: DASHBOARD_CARD, method: "result", primaryKey: cardKey },
+      answer: { payload: cardSources, sourceObjectTypes: cardSources.sourceObjectTypes },
+    },
   ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.dashboard.mockResolvedValue(board);
@@ -905,7 +986,7 @@ it("keeps metric source object types in the public output and read envelope", as
   }
   mocks.read.mockResolvedValueOnce({
     viewer,
-    results: items.map(({ payload }) => ({ status: "ready", payload })),
+    results: items.map(({ answer }) => ({ status: "ready", ...answer })),
   });
 
   const prepared = await prepareRegisteredDataReads(credentials, items.map(() => request));
@@ -1436,50 +1517,59 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
   }
 });
 
-it("presents agent grant rows from the admitted agent-access batch without a separate request", async () => {
+it("returns agent grants and grant rows from their exact admitted batch reads without a separate request", async () => {
   const { assistantStore } = await import("../../assistant/store");
   const [custom, denied, invalid] = [1, 2, 3].map(index => "20000000-0000-4000-8000-00000000000" + index);
   const stored = vi.spyOn(assistantStore, "agent").mockImplementation(async id => ({
     id, domain_id: viewer.domainId, owner_id: "stored-owner",
   } as Awaited<ReturnType<typeof assistantStore.agent>>));
-  const agents = [custom, RETRIEVAL_AGENT_ID, denied, invalid];
+  const reads = [
+    { primaryKey: custom, method: "grantRows" },
+    { primaryKey: RETRIEVAL_AGENT_ID, method: "grantRows" },
+    { primaryKey: denied, method: "grantRows" },
+    { primaryKey: invalid, method: "grantRows" },
+    { primaryKey: custom, method: "grants" },
+  ];
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
-  for (const primaryKey of agents) {
+  for (const { primaryKey, method } of reads) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
     mocks.prepare.mockResolvedValueOnce({
-      declaration: { result: "panelRecordList" }, params: {},
-      selection: { typeId: AGENT_DEFINITION, method: "grantRows", primaryKey },
+      declaration: { result: method === "grantRows" ? "panelRecordList" : "platform:AgentAuthorization/ObjectAccess" }, params: {},
+      selection: { typeId: AGENT_DEFINITION, method, primaryKey },
     });
   }
   const view = { policyId: "support", name: "Support", level: "VIEW" };
   const edit = { policyId: "editors", name: "Editors", level: "EDIT" };
+  const viewRow = { primaryKey: view.policyId, className: AGENT_DEFINITION, label: view.name,
+    fields: { policyId: view.policyId, level: "view", revocable: true } };
+  const editRow = { primaryKey: edit.policyId, className: AGENT_DEFINITION, label: edit.name,
+    fields: { policyId: edit.policyId, level: "edit", revocable: true } };
+  const domainRow = { primaryKey: "domain", className: AGENT_DEFINITION, label: "Domain members",
+    fields: { level: "use", revocable: false } };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: { shared: true, grants: [view] } },
-    { status: "ready", payload: { shared: false, grants: [edit] } },
+    { status: "ready", payload: [viewRow, domainRow] },
+    { status: "ready", payload: [editRow] },
     { status: "forbidden", error: "Agent EDIT required" },
     { status: "ready", payload: { shared: true } },
+    { status: "ready", payload: { shared: true, grants: [view] } },
   ] });
   try {
-    const prepared = await prepareRegisteredDataReads(credentials, agents.map(() => request));
+    const prepared = await prepareRegisteredDataReads(credentials, reads.map(() => request));
     expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
-      { status: "ready", value: [
-        { primaryKey: view.policyId, fields: { policyId: view.policyId, level: "view", revocable: true } },
-        { primaryKey: "domain", fields: { level: "use", revocable: false } },
-      ] },
-      { status: "ready", value: [
-        { primaryKey: edit.policyId, fields: { policyId: edit.policyId, level: "edit", revocable: true } },
-      ] },
+      { status: "ready", value: [viewRow, domainRow] },
+      { status: "ready", value: [editRow] },
       { status: "forbidden", reason: "Agent EDIT required" },
       { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID" },
+      { status: "ready", value: { shared: true, grants: [view] } },
     ]);
-    const reads: JavaPanelRead[] = mocks.read.mock.lastCall![1];
-    expect(reads.map(read => read.call)).toEqual(agents.map(primaryKey => ({
-      type: AGENT_DEFINITION, name: "grantRows",
+    const batch: JavaPanelRead[] = mocks.read.mock.lastCall![1];
+    expect(batch.map(read => read.call)).toEqual(reads.map(({ method, primaryKey }) => ({
+      type: AGENT_DEFINITION, name: method,
       parameters: { primaryKey, ...(primaryKey !== RETRIEVAL_AGENT_ID && { ownerId: "stored-owner" }) },
     })));
-    expect(stored.mock.calls).toEqual([custom, denied, invalid].map(id => [id, viewer]));
+    expect([...stored.mock.calls].sort(([a], [b]) => a.localeCompare(b))).toEqual([custom, custom, denied, invalid].map(id => [id, viewer]));
     expect(mocks.read).toHaveBeenCalledOnce();
     expect(fetch).not.toHaveBeenCalled();
   } finally {
@@ -1864,6 +1954,7 @@ it("presents an owned card's saved metric facts in one batch and keeps refusal d
 it("presents registered model settings from masked owner facts and describes the changed model draft", async () => {
   const connection = { provider: "deepseek", apiKey: "******1234" };
   const settings = {
+    providers: {}, defaultContextWindow: 262144,
     connections: { primary: connection },
     models: { chat: { connection: "primary", model: "deepseek-v4-flash", type: "chat" } },
     defaultModel: "chat", embeddingModel: null,
@@ -1894,15 +1985,19 @@ it("presents registered model settings from masked owner facts and describes the
   const ready = { status: "ready", payload: settings };
   const unmasked = "synthetic-unmasked-key";
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    ...inputs.slice(0, 4).map(() => ready),
-    { status: "ready" }, ready,
+    { status: "ready", payload: [{ primaryKey: "primary", label: "primary", fields: { status: "ready" } }] },
+    { status: "ready", payload: { primaryKey: "primary", label: "primary", fields: {}, outputs: { modelCount: 1 } } },
     ready, ready,
-    { status: "ready" }, ready, { status: "ready", payload: {
+    { status: "ready" }, ready,
+    { status: "ready", payload: [{ primaryKey: "chat", label: "chat", fields: { nameParts: ["chat", "deepseek-v4-flash", "Default chat"] } }] },
+    { status: "ready", payload: { primaryKey: "chat", label: "chat", fields: { connection: "primary", upstreamModel: "deepseek-v4-flash" } } },
+    { status: "ready" },
+    ready, { status: "ready", payload: {
       description: { match: "exact", directoryCapabilities: ["reasoning"], capabilities: ["reasoning", "vision"], levels: ["low"],
         endpoints: [], wireOptions: [] },
       preview: [{ endpoint: "openai-chat-completions", selected: "low", actual: "low", before: { reasoning_effort: "low" } }],
     } },
-    ready,
+    { status: "error", code: "NOT_FOUND", error: "Model 'missing' not found" },
     { status: "forbidden", error: "Model settings read denied" },
     { status: "ready", payload: { ...settings, connections: { primary: { ...connection, apiKey: unmasked } } } },
   ] });
@@ -1937,7 +2032,12 @@ it("presents registered model settings from masked owner facts and describes the
       model: { type: "chat", model: "deepseek-v4-flash", connection: "draft",
         overrides: { capabilities: ["reasoning", "vision"] } } },
   }]);
-  expect(calls.filter(call => call?.name === "settings")).toHaveLength(inputs.length);
+  expect(calls.filter(call => call?.name === "settings")).toHaveLength(6);
+  expect(calls.filter(call => call?.name === "record")).toEqual([
+    { type: MODEL_CONNECTION, name: "record", parameters: { primaryKey: "primary" } },
+    { type: MODEL_ENTRY, name: "record", parameters: { primaryKey: "chat" } },
+    { type: MODEL_ENTRY, name: "record", parameters: { primaryKey: "missing" } },
+  ]);
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -3720,8 +3820,7 @@ it("admits the builder create form and merges only batch-maintainable projects w
   }]);
   const projects = vi.spyOn(appBuilderProjectStore, "listByAppIds").mockResolvedValue(new Map());
   const workspace = vi.spyOn(RuntimeClient.prototype, "request").mockResolvedValue({
-    id: workspaceId, name: "Match draft", headCommit: "a".repeat(40), activeRunId: workspaceId,
-    createdAt: updatedAt, updatedAt,
+    states: [{ id: workspaceId, activeRunId: workspaceId, updatedAt }],
   });
   const navigation = {
     id: "app-builder", kind: "native", names: { en: "App Builder" }, descriptions: {}, icon: "box",
@@ -3773,6 +3872,9 @@ it("admits the builder create form and merges only batch-maintainable projects w
     ]);
     expect(drafts.mock.calls).toEqual([[viewer.domainId, viewer.userId]]);
     expect(projects.mock.calls).toEqual([[viewer.domainId, ["app-live"]]]);
+    expect(workspace.mock.calls).toEqual([["/v1/workspaces/states", "POST", {
+      workspaces: [{ id: workspaceId, owner: "app:app-draft" }],
+    }]]);
     expect(javaHttp).not.toHaveBeenCalled();
   } finally {
     workspace.mockRestore();
@@ -3830,14 +3932,17 @@ it("keeps selected builder reads on their original draft or published authority 
   });
   try {
     const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
-    expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
+    const answers = await runPreparedDataReads(credentials, prepared);
+    expect(answers).toMatchObject([
       { status: "ready", value: { values: { name: "Edited draft" }, save: { path: "/api/app-builder/projects/app-draft/meta" } } },
       { status: "error", code: "NOT_FOUND" },
-      { status: "ready", value: { rows: [], hasMore: false } },
-      { status: "ready", value: { rows: [], hasMore: false } },
+      { status: "ready" },
+      { status: "ready" },
       { status: "ready", value: { values: { name: "Published app", description: "Catalogue description" } } },
       { status: "forbidden", reason: "Application cannot be edited in App Builder" },
     ]);
+    expect(answers[2]).toEqual({ status: "ready", value: { rows: [], hasMore: false }, sourceObjectTypes: [AGENT_SESSION] });
+    expect(answers[3]).toEqual({ status: "ready", value: { rows: [], hasMore: false }, sourceObjectTypes: [AGENT_SESSION] });
     expect(mocks.read.mock.lastCall![1].map(({ call }: { call?: unknown }) => call)).toEqual([
       undefined, undefined, ...cases.slice(2).map(({ primaryKey }) => ({
         type: APPLICATION, name: "builderProjectMetadata", parameters: { primaryKey },
@@ -3976,9 +4081,12 @@ it("passes through Java model records and presents member row operations from th
   });
   mocks.read.mockResolvedValueOnce({ viewer, results: [
     { status: "ready", payload: withReadDirective(record, { rereadAfterMs: 500 }) },
-    { status: "ready", payload: { query, rowRefusals: { u1: {
-      remove: "Built-in administrator", generateApiKey: "Key exists", regenerateApiKey: null, revokeApiKey: null, resetPassword: null,
-    }, u2: { remove: "Protected external member" } } } },
+    { status: "ready", payload: query, rowOperations: { [USER]: { u1: {
+      [REMOVE_USER]: { available: false, unavailable: { reason: "Built-in administrator" } },
+      [GENERATE_USER_API_KEY]: { available: false, unavailable: { reason: "Key exists" } },
+      [REGENERATE_USER_API_KEY]: { available: true },
+      [REVOKE_USER_API_KEY]: { available: true },
+    } } } },
   ] });
 
   const prepared = await prepareRegisteredDataReads(credentials, [request, request]);
@@ -3991,7 +4099,10 @@ it("passes through Java model records and presents member row operations from th
     } } },
   ]);
   expect(mocks.read.mock.lastCall?.[1][1]).toMatchObject({
-    call: { type: USER, name: "query", parameters: { page: { number: 1, size: 20 }, inspectApiKeyRows: true } },
+    call: {
+      type: USER, name: "query", parameters: { page: { number: 1, size: 20 } },
+      rowOperations: [GENERATE_USER_API_KEY, REGENERATE_USER_API_KEY, REMOVE_USER, REVOKE_USER_API_KEY],
+    },
   });
   expect(mocks.read.mock.lastCall?.[1][1].call.parameters).not.toHaveProperty("fixedRowTargets");
 });
@@ -4294,7 +4405,7 @@ it("joins mixed operation facts in one read batch and keeps binding skips separa
   expect(admitted.value).not.toHaveProperty("removeMetric.unavailable");
 });
 
-it("uses workflow status once for fixed and selected buttons and reuses list rows for catalogue buttons", async () => {
+it("delivers workflow owner conclusions for fixed and catalogue row buttons in the same batch", async () => {
   const operations: RegisteredDataRead = { source, memberPath: request.memberPath, operations: true, inputs: {} };
   const action = (id: string) => ({ kind: "PlatformOperation", id });
   const target = (primaryKey: string) => ({ className: WORKFLOW, primaryKey });
@@ -4319,11 +4430,19 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
     } },
     inputs: { selected: target("revisable") },
   };
-  const workflows = [
-    { id: "active", name: "Active workflow", status: "ACTIVE", hasDraft: false },
-    { id: "revisable", name: "Active workflow with a draft", status: "ACTIVE", hasDraft: true },
-    { id: "draft", name: "Draft workflow", status: "DRAFT", hasDraft: false },
+  const rows = [
+    { primaryKey: "active", label: "Active workflow", fields: {} },
+    { primaryKey: "revisable", label: "Active workflow with a draft", fields: {} },
+    { primaryKey: "draft", label: "Draft workflow", fields: {} },
   ];
+  const yes = { available: true };
+  const no = (reason: string) => ({ available: false, unavailable: { reason } });
+  const deleteActive = no("L’opération de suppression est refusée par le propriétaire.");
+  const conclusions = {
+    active: { [ACTIVATE_WORKFLOW]: no("Actif."), [DEACTIVATE_WORKFLOW]: yes, [DELETE_WORKFLOW]: deleteActive },
+    revisable: { [ACTIVATE_WORKFLOW]: yes, [DEACTIVATE_WORKFLOW]: yes, [DELETE_WORKFLOW]: deleteActive },
+    draft: { [ACTIVATE_WORKFLOW]: yes, [DEACTIVATE_WORKFLOW]: no("Brouillon."), [DELETE_WORKFLOW]: yes },
+  };
   const localized = { ...credentials, locale: "fr" };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const placement of [catalogue, selected, selected, catalogue]) {
@@ -4337,13 +4456,13 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
     selection: { typeId: WORKFLOW, method: "query" },
   });
   const denied = { status: "forbidden", code: "OBJECT_FORBIDDEN", error: "Placement denied" };
-  // Each selected button reads its workflow's state; the batch reader sends a repeated state once.
-  const revisable = { status: "ready", payload: { id: "revisable", status: "ACTIVE", hasDraft: true } };
+  // The shared state response already contains the owner's localized conclusions.
+  const revisable = { status: "ready", payload: { id: "revisable", operations: conclusions.revisable } };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
     { status: "ready" },
     revisable, revisable, revisable, { status: "error", code: "WORKFLOW_NOT_FOUND", error: "Workflow not found" },
     denied, denied, denied, denied,
-    { status: "ready", payload: { workflows, subjects: [], actions: [], grants: [] } },
+    { status: "ready", payload: { rows, total: rows.length }, rowOperations: { [WORKFLOW]: conclusions } },
   ] });
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
@@ -4354,7 +4473,7 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
   const reads = mocks.read.mock.lastCall![1];
   expect(reads.map((item: { call?: unknown }) => item.call)).toEqual([
     undefined, ...[1, 2].flatMap(() => [state("revisable"), state("revisable"), state("revisable"), state("missing")]),
-    { type: WORKFLOW, name: "query", parameters: {} },
+    { type: WORKFLOW, name: "query", parameters: {}, rowOperations: [ACTIVATE_WORKFLOW, DEACTIVATE_WORKFLOW, DELETE_WORKFLOW] },
   ]);
   expect(reads).toMatchObject(reads.map(() => ({ uses: [{ target: { kind: "PROJECTION", id: "workflows" } }] })));
   expect(results).toMatchObject([
@@ -4364,7 +4483,7 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
     { status: "ready", value: {
       activate: { handlerRef: ACTIVATE_WORKFLOW },
       deactivate: { target: { source: "input", input: "selected" } },
-      delete: { unavailable: { reason: expect.any(String) } },
+      delete: { unavailable: deleteActive.unavailable },
       missing: { unavailable: { reason: localizedWorkflowNotFound } },
     } },
     { status: "forbidden", reason: "Placement denied" },
@@ -4522,11 +4641,6 @@ it("presents masked adapter facts without coupling the connection form to the on
 });
 
 it("presents registered model options and resolves the selected references in their original order", async () => {
-  const facts = {
-    models: [{ name: "chat-a", type: "chat" }, { name: "embed", type: "embedding", dimensions: 8 }, { name: "chat-b", type: "chat" }],
-    defaultModel: "chat-b",
-    embeddingModel: "embed",
-  };
   const values = ["gone", "chat-b", null, "chat-a", "chat-b"];
   const declaration = { result: "panelOptionList" };
   const options = { declaration, selection: { kind: "platform", typeId: MODEL_OPTION, method: "options" }, params: {} };
@@ -4538,16 +4652,17 @@ it("presents registered model options and resolves the selected references in th
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
     mocks.prepare.mockResolvedValueOnce(plan);
   }
-  mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: facts },
-    { status: "ready", payload: facts },
-    { status: "ready", payload: { ...facts, models: [{ name: "chat-a", type: "chat", apiKeys: ["unexpected"] }] } },
-  ] });
-
-  const prepared = await prepareRegisteredDataReads(credentials, [request, request, request]);
   const defaultOption = { primaryKey: "@default", value: null, label: "Domain default (chat-b)" };
   const chatA = { primaryKey: "chat-a", value: "chat-a", label: "chat-a" };
   const chatB = { primaryKey: "chat-b", value: "chat-b", label: "chat-b" };
+  const unavailable = { primaryKey: "gone", value: "gone", label: "gone", unavailable: { reason: "This option is no longer available." } };
+  mocks.read.mockResolvedValueOnce({ viewer, results: [
+    { status: "ready", payload: { options: [defaultOption, chatA, chatB] } },
+    { status: "ready", payload: { options: [unavailable, chatB, defaultOption, chatA, chatB] } },
+    { status: "ready", payload: { options: [{ ...chatA, apiKeys: ["unexpected"] }] } },
+  ] });
+
+  const prepared = await prepareRegisteredDataReads(credentials, [request, request, request]);
   expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
     { status: "ready", value: { options: [defaultOption, chatA, chatB] } },
     { status: "ready", value: { options: [
@@ -5849,7 +5964,7 @@ it("uses admitted builder project facts for detail, publish and operations witho
       ready(), ready(catalog("app-live")),
       ready(), ready(catalog(primaryKey)),
       ready(), ready(catalog(primaryKey)),
-      ready(), ready(catalog("app-denied", false)),
+      ready(), { status: "forbidden", error: "Application edit permission required", code: "PRODUCT_FORBIDDEN" },
       ready(draftMeta),
       ready(draftMeta),
     ] };
@@ -5875,7 +5990,7 @@ it("uses admitted builder project facts for detail, publish and operations witho
     ]);
     const calls = mocks.read.mock.lastCall![1].map(({ call }: JavaPanelRead) => call);
     expect(calls.slice(0, 3)).toEqual([
-      undefined, { type: APPLICATION, name: "record", parameters: { primaryKey } },
+      undefined, { type: APPLICATION, name: "builderProjectRecord", parameters: { primaryKey } },
       undefined,
     ]);
     expect(calls.slice(-2)).toEqual([0, 1].map(() =>
@@ -6027,7 +6142,9 @@ it("reads builder source panes from admitted application facts and the original 
   const claim = vi.spyOn(appBuilderProjectStore, "claimUnclaimedResources").mockRejectedValue(new Error("Unexpected resource claim"));
   const materialize = vi.spyOn(appBuilderProjectStore, "insertProject").mockRejectedValue(new Error("Unexpected materialization"));
   const runtime = vi.spyOn(RuntimeClient.prototype, "request").mockImplementation(async path => {
-    if (path.includes("/diff?")) return { patch: "+ changed" };
+    if (path.includes("/source-diff?")) {
+      return { patch: "+ changed", from: headCommit, to: "working", commit: null, materialized: true };
+    }
     if (path.includes("/commits?")) return { items: [
       { id: headCommit, parentIds: ["b".repeat(40)], message: "Current source", createdAt: time },
       { id: "b".repeat(40), parentIds: [], message: "Initial source", createdAt: time },
@@ -6074,12 +6191,12 @@ it("reads builder source panes from admitted application facts and the original 
       content: expect.stringMatching(/"includePlatformAgentsInChat"\s*:\s*false/),
     } } });
     expect(mocks.read.mock.lastCall![1].map(({ call }: JavaPanelRead) => call)).toEqual([
-      undefined, { type: APPLICATION, name: "record", parameters: { primaryKey: appId } },
-      undefined, { type: APPLICATION, name: "record", parameters: { primaryKey: appId } },
+      undefined, { type: APPLICATION, name: "builderProjectRecord", parameters: { primaryKey: appId } },
+      undefined, { type: APPLICATION, name: "builderProjectRecord", parameters: { primaryKey: appId } },
       undefined, undefined,
       undefined, { type: APPLICATION, name: "builderProjectMetadata", parameters: { primaryKey: appId } },
     ]);
-    expect(runtime).toHaveBeenCalledWith(`/v1/workspaces/${workspaceId}/diff?from=${headCommit}&to=working`);
+    expect(runtime).toHaveBeenCalledWith(`/v1/workspaces/${workspaceId}/source-diff?target=working`);
     expect(runtime).toHaveBeenCalledWith(`/v1/workspaces/${workspaceId}/commits?offset=7&limit=2`);
     expect(mocks.read).toHaveBeenCalledTimes(1);
     expect(java).not.toHaveBeenCalled();
@@ -6202,7 +6319,7 @@ it("describes builder history row actions from the admitted workspace, drift and
     const calls = mocks.read.mock.lastCall![1].map(({ call }: JavaPanelRead) => call);
     expect(calls.filter(Boolean)).toEqual(["app-clean", "app-drift", "app-denied"].flatMap(primaryKey => [
       { type: APPLICATION, name: "builderProjectMetadata", parameters: { primaryKey } },
-      { type: APPLICATION, name: "record", parameters: { primaryKey } },
+      { type: APPLICATION, name: "builderProjectRecord", parameters: { primaryKey } },
     ]));
     // The commit pages' workspaces, then each fixed application's workspace for its restore or rollback rule.
     expect(runtime.mock.calls.filter(([path]) => !path.includes("/commits?"))).toHaveLength(6);

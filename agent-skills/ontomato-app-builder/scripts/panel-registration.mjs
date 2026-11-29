@@ -60,6 +60,44 @@ export function domainApplicationIconChoices(checks) {
   return choices;
 }
 
+function applicationReferencesBody(input) {
+  return {
+    domainId: "domain",
+    ...(input.declaration?.icon !== undefined && { icon: input.declaration.icon }),
+    ...(input.framePanelId !== undefined && { framePanelId: input.framePanelId }),
+    uses: (input.panelUses ?? []).map(({ id, panelId, inputs, defaultAgent, pageComposer, icon }) => ({
+      id,
+      panelId,
+      ...(inputs !== undefined && { inputs }),
+      ...(defaultAgent !== undefined && { defaultAgent }),
+      ...(pageComposer !== undefined && { pageComposer }),
+      ...(icon !== undefined && { icon }),
+    })),
+    ...(input.theme !== undefined && { theme: input.theme }),
+    delivery: input.delivery
+      ? { panels: input.delivery.panels, projections: input.delivery.projections }
+      : { panels: [], projections: [] },
+  };
+}
+
+/** Validate application icon and reference constraints against the shared registration contract. */
+export function checkApplicationReferences(input, checks) {
+  const result = checks.applicationPanelReferencesRequestSchema?.safeParse(applicationReferencesBody(input));
+  if (result?.success !== false) return;
+  const [issue] = result.error.issues;
+  const [head, index, field] = issue.path ?? [];
+  if (head === "icon") {
+    const choices = domainApplicationIconChoices(checks);
+    throw new Error(`declaration.icon '${input.declaration?.icon}' is not available for a domain application. Choose one of ${choices.join(", ")}`);
+  }
+  if (head === "uses" && typeof index === "number" && field === "icon") {
+    const choices = domainApplicationIconChoices(checks);
+    throw new Error(`panelUses[${index}].icon '${input.panelUses[index]?.icon}' is not available for a domain application. Choose one of ${choices.join(", ")}`);
+  }
+  const path = head === "uses" ? ["panelUses", ...issue.path.slice(1)] : (issue.path ?? []);
+  throw new Error(registrationIssues([{ ...issue, path }])[0]);
+}
+
 export function panelRegistrationRecords({ projections = [], panels = [], applications = [] }, checks) {
   for (const { id, mode, input } of applications) {
     try {
@@ -69,11 +107,19 @@ export function panelRegistrationRecords({ projections = [], panels = [], applic
         if (input.declaration == null || input.initialOpenEntryIds == null) {
           throw new Error("Application creation requires declaration and initialOpenEntryIds");
         }
+        const parsed = checks.applicationCatalogueCreateSchema?.safeParse(input);
+        if (parsed?.success === false) throw new Error(registrationIssues(parsed.error.issues).join("\n"));
       } else {
-        const allowed = ["entry", "panelUses", "framePanelId", "declaration"];
+        const allowed = ["entry", "panelUses", "framePanelId", "theme", "delivery", "declaration"];
         const unexpected = Object.keys(input).filter(key => !allowed.includes(key));
         if (unexpected.length) {
           throw new Error(`Application update does not accept ${unexpected.join(", ")}. Use entry, panelUses, optional framePanelId and optional declaration`);
+        }
+        const { declaration, ...entries } = input;
+        const parsed = checks.applicationEntriesUpdateSchema?.safeParse(entries);
+        if (parsed?.success === false) throw new Error(registrationIssues(parsed.error.issues).join("\n"));
+        if (declaration !== undefined) {
+          checks.applicationIdentityUpdateSchema.partial().strict().parse(declaration);
         }
       }
       const root = `/applications/${id}`;
@@ -89,27 +135,12 @@ export function panelRegistrationRecords({ projections = [], panels = [], applic
         }
       }
       for (let index = 0; index < input.panelUses.length; index++) {
-        const entryIcon = input.panelUses[index]?.icon;
-        if (entryIcon !== undefined) {
-          const choices = domainApplicationIconChoices(checks);
-          if (!choices.includes(entryIcon)) {
-            throw new Error(`panelUses[${index}].icon '${entryIcon}' is not available for a domain application. Choose one of ${choices.join(", ")}`);
-          }
-        }
         const pageComposer = input.panelUses[index]?.pageComposer;
         if (pageComposer !== undefined && pageComposer !== "bottom" && pageComposer !== "none") {
           throw new Error(`panelUses[${index}].pageComposer '${pageComposer}' must be 'bottom' or 'none'`);
         }
       }
-      if (input.declaration === undefined) continue;
-      const { icon } = input.declaration;
-      if (icon !== undefined) {
-        const choices = domainApplicationIconChoices(checks);
-        if (!choices.includes(icon)) {
-          throw new Error(`declaration.icon '${icon}' is not available for a domain application. Choose one of ${choices.join(", ")}`);
-        }
-      }
-      if (mode === "update") checks.applicationIdentityUpdateSchema.partial().strict().parse(input.declaration);
+      checkApplicationReferences(input, checks);
     } catch (error) {
       throw new Error(`application ${id}: ${error.message}`, { cause: error });
     }

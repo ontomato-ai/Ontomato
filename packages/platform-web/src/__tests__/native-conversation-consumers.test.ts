@@ -151,6 +151,7 @@ async function mountConsumer(query: LocationQueryRaw = {}) {
               message: { role: "user" as const, content: data.title, timestamp: 1 } }] : []);
         return ready({
           session: { ...data, origin: "user" }, messages, runs: [], pendingQuestions: questions.get(sessionId) ?? [], latestRun: null,
+          replyPosition: null,
           page: { olderCursor: null, nextCursor: null, throughCursor: sessionId + ":" + messages.length, messageSeq: messages.length },
         });
       }

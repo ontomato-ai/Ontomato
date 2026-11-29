@@ -81,6 +81,7 @@ async function mountDiagnosis(mode: "success" | "unavailable" | "refusal") {
         messages: [{ id: messageId, runId, messageSeq: 1, contextSeq: 1, message: {
           role: "assistant", content: [{ type: "text", text: responseText }], stopReason: "stop", timestamp: 1,
         } }],
+        replyPosition: null,
         page: { olderCursor: null, nextCursor: null, throughCursor: sessionId + ":1", messageSeq: 1 },
       });
     }

@@ -201,11 +201,18 @@ class TriggerPanelReads {
   }
 
   @Bean
-  WorkbenchPanelRead triggerPanelRunRecord() {
+  WorkbenchPanelRead triggerPanelRunRecords(LangService lang) {
+    return new WorkbenchPanelRead(TYPE, "runRecords", (subject, parameters) ->
+        tasks.panelRunRecords(subject.asJavaUser(), required(parameters, "primaryKey"),
+            optional(parameters, "cursor"), labels(lang)));
+  }
+
+  @Bean
+  WorkbenchPanelRead triggerPanelRunRecord(LangService lang) {
     return new WorkbenchPanelRead(TYPE, "runRecord", (subject, parameters) -> {
       var runId = optional(parameters, "runId");
       return tasks.panelRunRecord(subject.asJavaUser(), required(parameters, "primaryKey"),
-          runId == null ? null : UUID.fromString(runId));
+          runId == null ? null : UUID.fromString(runId), labels(lang));
     });
   }
 

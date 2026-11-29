@@ -64,6 +64,18 @@
   .strd-actions {
     display: flex;
     align-items: center;
+    gap: var(--spacing-sm);
+  }
+  .strd-open-result {
+    display: inline-flex;
+    align-items: center;
+  }
+  .strd-open-result:has(.sdk-typed-value-link) .strd-provider-result {
+    display: none;
+  }
+  .strd-open-result .sdk-typed-value-link {
+    color: var(--sdk-color-primary);
+    font-size: var(--text-xs);
   }
 </style>
 
@@ -95,6 +107,19 @@
   </section>
 
   <div class="strd-actions">
+    <span class="strd-open-result">
+      <projection slot="resultObject" @navigate="openResultObject"></projection>
+      <sdk-button
+        v-if="resultPath"
+        class="strd-provider-result"
+        link
+        type="primary"
+        size="small"
+        icon="chevron-right"
+        data-action="run-result"
+        @click="openResult"
+      >{{ t("viewResult") }}</sdk-button>
+    </span>
     <sdk-button
       size="small"
       data-testid="scheduled-task-run-refresh"

@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { applicationMetadataSchema } from "@ontomato/contracts/application-metadata";
-import { panelRowOperationAvailabilitySchema, productPanelLiveReadItemSchema, type ProductPanelReadSource } from "@ontomato/contracts/panel-host";
+import {
+  panelReadRereadAfterMsSchema, panelReadSourceObjectTypesSchema, panelRowOperationAvailabilitySchema,
+  productPanelLiveReadItemSchema, type ProductPanelReadSource,
+} from "@ontomato/contracts/panel-host";
 import { AGENT_EXECUTION_HEADER } from "@ontomato/contracts/agent-runtime-business-callbacks";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { applicationEntryResolutionSchema, panelApplicationEntryUseSchema, type ApplicationEntryResolutionQuery, type ApplicationPanelUse, type PanelUseRef } from "@ontomato/contracts/product-panels";
@@ -90,6 +93,8 @@ export const javaPanelReadResultSchema = z.discriminatedUnion("status", [
     position: javaPanelReadPositionSchema.optional(),
     gap: z.boolean().optional(),
     readAfterMs: z.number().int().nonnegative().optional(),
+    rereadAfterMs: panelReadRereadAfterMsSchema.optional(),
+    sourceObjectTypes: panelReadSourceObjectTypesSchema.optional(),
   }),
   z.object({ status: z.literal("empty") }),
   z.object({ status: z.literal("forbidden"), code: z.string().nullish(), error: z.string() }),

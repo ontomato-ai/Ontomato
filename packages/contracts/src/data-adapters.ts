@@ -101,11 +101,11 @@ export const sandboxCapabilitySchema = z.object({
 export type SandboxCapabilityStatus = z.infer<typeof sandboxCapabilityStatusSchema>;
 export type SandboxCapability = z.infer<typeof sandboxCapabilitySchema>;
 
-const tableSchema = z.object({ name: z.string(), type: z.enum(["TABLE", "VIEW"]) });
+const tableSchema = z.object({ name: z.string(), type: z.enum(["TABLE", "VIEW", "COLLECTION"]) });
 
 /**
- * `data` of a successful POST /businessConfig/testDataAdapter, told apart by `kind`: a JDBC-style catalog report
- * (driver, catalog/schema and tables and views), or a search engine report (cluster and the indices visible to the
+ * `data` of a successful POST /businessConfig/testDataAdapter, told apart by `kind`: a catalog report
+ * (driver, catalog/schema and tables, views or collections), or a search engine report (cluster and the indices visible to the
  * tested credentials). Parsed where the response is consumed, so a malformed report is a failure, not an empty catalog.
  */
 export const dataAdapterTestResultSchema = z.discriminatedUnion("kind", [

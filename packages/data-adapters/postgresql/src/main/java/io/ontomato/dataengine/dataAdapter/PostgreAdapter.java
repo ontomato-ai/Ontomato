@@ -590,15 +590,21 @@ public class PostgreAdapter extends SandboxDataAdapter {
 	}
 
 	private String appendOrderBy(JSONObject step, String sql, String tmpClassAs) {
-		if (step.getJSONObject("output").getJSONObject("sort") == null) {
+		JSONObject output = step.getJSONObject("output");
+		JSONObject orderBy = output.getJSONObject("sort");
+		if (orderBy == null) {
 			return sql;
 		}
-		JSONObject orderBy = step.getJSONObject("output").getJSONObject("sort");
+		JSONArray fields = output.getJSONArray("fields");
 		if (orderBy.getJSONArray("fields") != null && orderBy.getJSONArray("fields").size() > 0) {
 			sql += "\norder by\n    ";
 			for (int i = 0; i < orderBy.getJSONArray("fields").size(); i++) {
 				JSONObject order = orderBy.getJSONArray("fields").getJSONObject(i);
-				sql += quoteIdentifier(order.getString("field")) + " "
+				String variable = order.getString("variable");
+				String field = order.getString("field");
+				boolean outputAlias = fields.stream().anyMatch(projection -> field.equals(((JSONObject) projection).getString("as")));
+				sql += (variable == null || outputAlias ? quoteIdentifier(field)
+						: columnReference(variable, tmpClassAs == null ? physicalIdentifier(field) : quoteIdentifier(field))) + " "
 						+ ("desc".equals(order.getString("order")) ? "desc" : "")
 						+ (i == orderBy.getJSONArray("fields").size() - 1 ? "" : ",");
 			}

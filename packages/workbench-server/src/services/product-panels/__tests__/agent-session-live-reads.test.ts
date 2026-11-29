@@ -311,6 +311,7 @@ describe("platform:AgentSession history and reply reads", () => {
       pendingQuestions: [question],
       runs: [run],
       latestRun: snapshot,
+      replyPosition: encodeAgentSessionRunPosition(snapshot.cursor),
       page: { olderCursor: null, nextCursor: null, throughCursor: `${sessionId}:2`, messageSeq: 2 },
     };
     expect(agentSessionHistoryValueSchema.safeParse(history).success).toBe(true);
@@ -336,6 +337,23 @@ describe("platform:AgentSession history and reply reads", () => {
     expect(result.runs[0]).not.toHaveProperty("resolvedSkills");
     expect(result.runs[0]).not.toHaveProperty("executionUserId");
     expect(result.latestRun!.run).not.toHaveProperty("definition");
+    expect(result.replyPosition).toBeNull();
+  });
+
+  it("supplies the running tail position as the opaque seed for the first reply observation", async () => {
+    const page = serviceHistoryPage();
+    const readContext = context("history");
+    const plan = await registration("history").plan(readContext);
+    const read = async () => agentSessionHistoryValueSchema.parse(
+      await plan.present([{ status: "ready", payload: null }], readContext));
+    service.history.mockResolvedValueOnce(page);
+    const tail = await read();
+    expect(tail.replyPosition).toBe(encodeAgentSessionRunPosition(tail.latestRun!.cursor));
+    service.history.mockResolvedValueOnce({
+      ...page, latestRun: { ...page.latestRun!, run: { ...page.latestRun!.run, status: "stopped", stopReason: "stop" } },
+    }).mockResolvedValueOnce({ ...page, latestRun: null });
+    expect((await read()).replyPosition).toBeNull();
+    expect((await read()).replyPosition).toBeNull();
   });
 
   it("projects run times, token usage and display-only process entries into history", async () => {

@@ -461,7 +461,7 @@ public class SqlServerAdapter extends SandboxDataAdapter {
 
 			if (steps.size() == 1) {
 				subSelectSql = appendGroupByHaving(firstStep, subSelectSql, null);
-				subSelectSql = appendOrderBy(firstStep, subSelectSql, null);
+				subSelectSql = appendOrderBy(firstStep, subSelectSql);
 				subSelectSql = appendOffsetFetch(firstStep, subSelectSql, rowLimit);
 				return subSelectSql;
 			} else {
@@ -499,7 +499,7 @@ public class SqlServerAdapter extends SandboxDataAdapter {
 						+ ") as [" + tmpClassAs + "]";
 
 				sql = appendGroupByHaving(secondStep, sql, tmpClassAs);
-				sql = appendOrderBy(secondStep, sql, tmpClassAs);
+				sql = appendOrderBy(secondStep, sql);
 				sql = appendOffsetFetch(secondStep, sql, rowLimit);
 				return sql;
 			}
@@ -549,16 +549,22 @@ public class SqlServerAdapter extends SandboxDataAdapter {
 		return sql;
 	}
 
-	private String appendOrderBy(JSONObject step, String sql, String tmpClassAs) {
-		if (step.getJSONObject("output").getJSONObject("sort") == null) {
+	private String appendOrderBy(JSONObject step, String sql) {
+		JSONObject output = step.getJSONObject("output");
+		JSONObject orderBy = output.getJSONObject("sort");
+		if (orderBy == null) {
 			return sql;
 		}
-		JSONObject orderBy = step.getJSONObject("output").getJSONObject("sort");
+		JSONArray fields = output.getJSONArray("fields");
 		if (orderBy.getJSONArray("fields") != null && orderBy.getJSONArray("fields").size() > 0) {
 			sql += "\norder by\n    ";
 			for (int i = 0; i < orderBy.getJSONArray("fields").size(); i++) {
 				JSONObject order = orderBy.getJSONArray("fields").getJSONObject(i);
-				sql += "[" + order.getString("field") + "] "
+				String variable = order.getString("variable");
+				String field = order.getString("field");
+				boolean outputAlias = fields.stream().anyMatch(projection -> field.equals(((JSONObject) projection).getString("as")));
+				sql += (variable == null || outputAlias ? "" : quoteIdentifier(variable) + ".")
+						+ quoteIdentifier(field) + " "
 						+ ("desc".equals(order.getString("order")) ? "desc" : "")
 						+ (i == orderBy.getJSONArray("fields").size() - 1 ? "" : ",");
 			}

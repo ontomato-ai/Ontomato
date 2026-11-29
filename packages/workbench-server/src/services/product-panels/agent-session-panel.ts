@@ -33,6 +33,7 @@ import {
   readAgentSessionTaskSnapshot,
 } from "../assistant/session-panel-tasks";
 import { admitAgentSessionTaskProcess, openAgentSessionTaskProcess } from "../assistant/session-panel-task-process";
+import { readOwnedSessionDirectoryPage, readOwnedSessionDirectoryRecord, type SessionListOptions } from "../assistant/session-directory";
 import { assistantStore } from "../assistant/store";
 import { favoriteTargetKey, isFavoriteTarget, readFavoriteKeySet } from "../platform-home/service";
 import type { ProductOwner } from "../product-governance/service-authentication";
@@ -97,8 +98,6 @@ export function formatShortDateTime(iso: string | undefined, locale: string): st
   }).format(new Date(ms));
 }
 
-type SessionListOptions = Parameters<typeof assistantStore.listSessions>[1];
-
 const cursorSchema = z.object({ updatedAt: z.string().datetime(), id: z.string().uuid() }).strict();
 type SessionTaskParams = Omit<SessionListOptions, "after" | "hasRun" | "workspaceId"> & {
   cursor?: string;
@@ -111,10 +110,6 @@ function decodeSessionCursor(cursor: string) {
   } catch {
     throw new HttpError(400, "Invalid session cursor", "INVALID_REQUEST");
   }
-}
-
-function encodeSessionCursor(row: { id: string; cursorUpdatedAt: string }) {
-  return Buffer.from(JSON.stringify({ updatedAt: row.cursorUpdatedAt, id: row.id })).toString("base64url");
 }
 
 function sessionRunFields(latestRun: AgentHostRunStatus | null, locale: string | undefined) {
@@ -141,22 +136,17 @@ export function createAgentSessionReadAdapter(owner: ProductOwner, viewer: Assis
 
   async function readSessions(options: SessionListOptions, paginate: boolean): Promise<PanelRecordQuery> {
     const limit = Math.max(1, Math.min(50, options.limit ?? 20));
-    const [found, favoriteKeys] = await Promise.all([
-      assistantStore.listSessions(owner, { ...options, limit: limit + Number(paginate) }),
+    const [{ items, next }, favoriteKeys] = await Promise.all([
+      readOwnedSessionDirectoryPage(owner, { ...options, limit, paginate }),
       readFavoriteKeySet(owner),
     ]);
-    const sessions = found.slice(0, limit);
-    const statuses = sessions.length
-      ? await new RuntimeClient(owner.domainId, undefined, owner.userId).sessionStatuses(sessions.map(item => item.id))
-      : [];
-    const statusesById = new Map(statuses.map(item => [item.session.id, item]));
-    const rows = sessions.map((item): PanelRecord => {
+    const rows = items.map(({ session: item, latestRun }): PanelRecord => {
       const displayTitle = cleanSessionDisplayTitle(item.title, untitled);
       const favorited = favoriteKeys.has(favoriteTargetKey(AGENT_SESSION, item.id));
       const updatedAt = item.updated_at.toISOString();
       const agentName = assistantName({ kind: item.agentKind ?? "", name: item.agentName ?? "" }, viewer.locale);
       const subtitle = [agentName, formatShortDateTime(updatedAt, language)].filter(Boolean).join(" · ");
-      const run = sessionRunFields(statusesById.get(item.id)!.latestRun, viewer.locale);
+      const run = sessionRunFields(latestRun, viewer.locale);
       return {
         className: AGENT_SESSION,
         primaryKey: item.id,
@@ -182,11 +172,10 @@ export function createAgentSessionReadAdapter(owner: ProductOwner, viewer: Assis
         },
       };
     });
-    const hasMore = found.length > limit;
     return {
       rows,
-      hasMore,
-      ...(hasMore && { nextCursor: encodeSessionCursor(sessions[limit - 1]!) }),
+      hasMore: next !== null,
+      ...(next && { nextCursor: Buffer.from(JSON.stringify(next)).toString("base64url") }),
     };
   }
 
@@ -209,14 +198,11 @@ export function createAgentSessionReadAdapter(owner: ProductOwner, viewer: Assis
     },
 
     async record(sessionId: string): Promise<PanelRecord> {
-      const [session, favorited, statuses] = await Promise.all([
-        assistantStore.session(sessionId, owner),
-        isFavoriteTarget(owner, AGENT_SESSION, sessionId),
-        new RuntimeClient(owner.domainId, undefined, owner.userId).sessionStatuses([sessionId]),
-      ]);
+      const { session, latestRun } = await readOwnedSessionDirectoryRecord(owner, sessionId);
+      const favorited = await isFavoriteTarget(owner, AGENT_SESSION, sessionId);
       const displayTitle = cleanSessionDisplayTitle(session.title, untitled);
       const openPath = sessionOpenPath(session.agent_id, session.id);
-      const run = sessionRunFields(statuses[0]?.latestRun ?? null, viewer.locale);
+      const run = sessionRunFields(latestRun, viewer.locale);
       return {
         className: AGENT_SESSION,
         primaryKey: session.id,

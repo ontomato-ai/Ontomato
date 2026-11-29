@@ -255,8 +255,8 @@ function contextualReadyOptions(options: ContextualReadyPayloadOptions | undefin
 export function readyPayload(
   result: JavaPanelReadResult,
   options: ReadyPayloadOptions = {},
-): { payload: unknown; visibility: PanelReadRanges | undefined } {
-  if (result.status === "ready") return { payload: result.payload, visibility: result.visibility };
+): Extract<JavaPanelReadResult, { status: "ready" }> {
+  if (result.status === "ready") return result;
   if (result.status === "empty") throw new RegisteredDataReadFailure({ status: "empty" });
   if (result.status === "forbidden") throw new RegisteredDataReadFailure({ status: "forbidden", reason: result.error });
   const message = options.errorMessage?.(result) ?? result.error;
@@ -288,9 +288,15 @@ export function ownerReadPlan(ownerRead: RegisteredOwnerReadPlan, readyOptions?:
       ...(ownerRead.call && { call: ownerRead.call }),
       ...(ownerRead.visibility && { visibleKinds: ownerRead.visibility }),
     }],
-    present: (results, _context) => {
-      const { payload, visibility } = readyPayload(results[0], contextualReadyOptions(readyOptions, _context));
-      return ownerRead.present(payload, visibility);
+    async present(results, context) {
+      const { payload, visibility, rereadAfterMs, sourceObjectTypes } =
+        readyPayload(results[0], contextualReadyOptions(readyOptions, context));
+      const value = await ownerRead.present(payload, visibility);
+      if (rereadAfterMs === undefined && sourceObjectTypes === undefined) return value;
+      return withReadDirective(value, {
+        ...(rereadAfterMs !== undefined && { rereadAfterMs }),
+        ...(sourceObjectTypes !== undefined && { sourceObjectTypes }),
+      });
     },
   };
 }
@@ -385,12 +391,13 @@ export function defaultReadRegistration(
     typeId, method,
     plan: context => {
       validate?.(context);
-      return {
-        reads: [{ call: defaultRegisteredJavaCall(context) }],
-        present: results => readyPayload(results[0], contextualReadyOptions(readyOptions, context)).payload,
-      };
+      return defaultOwnerReadPlan(context, readyOptions);
     },
   };
+}
+
+export function defaultOwnerReadPlan(context: RegisteredDataReadContext, readyOptions?: ContextualReadyPayloadOptions) {
+  return ownerReadPlan({ call: defaultRegisteredJavaCall(context), present: payload => payload }, readyOptions);
 }
 
 export function presentedRegisteredDataRead(
@@ -404,15 +411,14 @@ export function presentedRegisteredDataRead(
     typeId, method,
     plan(context) {
       validate?.(context);
-      return {
-        reads: [{ call: (call ?? defaultRegisteredJavaCall)(context) }],
-        present(results) {
-          const { payload } = readyPayload(results[0], contextualReadyOptions(readyOptions, context));
+      return ownerReadPlan({
+        call: (call ?? defaultRegisteredJavaCall)(context),
+        present(payload) {
           const presenters = factory(context.credentials.locale) as Partial<Record<string, (value: unknown, params: Record<string, unknown>) => unknown>>;
           const render = presenters[method]!;
           return renderReadPayload(payload, value => render(value, { ...context.params, primaryKey: context.selection.primaryKey! }));
         },
-      };
+      }, readyOptions);
     },
   };
 }

@@ -82,6 +82,7 @@ function page(messages: AgentSessionMessageRecord[], run?: AgentSessionRunValue,
     },
     messages, runs: run ? [run] : [], pendingQuestions: [],
     latestRun: run ? { run, cursor: position(seq), messages, pendingQuestions: [], pendingMessages: [], artifacts: [] } : null,
+    replyPosition: run?.status === "running" ? encodeAgentSessionRunPosition(position(seq)) : null,
     page: { olderCursor: null, nextCursor: null, throughCursor: `${sessionId}:${messageSeq}`, messageSeq },
   };
 }

@@ -132,7 +132,13 @@ const modelFields = {
 };
 export const modelEntrySchema = z.discriminatedUnion("type", [
   z.object({ ...modelFields, overrides: modelOverridesSchema.optional(), type: z.literal("chat") }).strict(),
-  z.object({ ...modelFields, type: z.literal("embedding"), dimensions: z.number().int().positive() }).strict(),
+  z.object({
+    ...modelFields,
+    type: z.literal("embedding"),
+    dimensions: z.number().int().positive(),
+    /** Whether the gateway sends dimensions upstream; omitted means true. */
+    sendDimensions: z.boolean().optional(),
+  }).strict(),
 ]);
 export type ModelEntry = z.output<typeof modelEntrySchema>;
 export type ModelEntryChat = Extract<ModelEntry, { type: "chat" }>;
@@ -206,6 +212,11 @@ export const modelSettingsSchema = z.object({
   connections: z.record(modelConnectionNameSchema, modelConnectionSchema),
   models: z.record(modelNameSchema, modelEntrySchema),
   descriptions: z.record(modelNameSchema, modelDescriptionSchema).optional(),
+  providers: z.record(modelProviderSchema, z.object({
+    supportsEmbeddings: z.boolean(),
+    requiresApiBase: z.boolean(),
+  }).strict()),
+  defaultContextWindow: z.number().int().positive(),
   ...defaults,
 }).strict();
 export type ModelSettingsData = z.output<typeof modelSettingsSchema>;

@@ -8,7 +8,6 @@ import {
   agentSessionReplyItemSchema,
   agentSessionRunArtifactsShape,
   agentSessionTaskProcessItemSchema,
-  encodeAgentSessionRunPosition,
   type AgentSessionHistoryValue,
   type AgentSessionMessageRecord,
   type AgentSessionRunSnapshotValue,
@@ -271,7 +270,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     });
   }
 
-  function useReplyCut(selection: Selection, cut: AgentSessionRunSnapshotValue) {
+  function useReplyCut(selection: Selection, cut: AgentSessionRunSnapshotValue, replyPosition: string | null) {
     const old = replyReader;
     const sameStream = old?.value.cursor.runId === cut.cursor.runId && old.value.cursor.streamId === cut.cursor.streamId;
     if (sameStream && (stopReply || old.value.run.status === "stopped")) {
@@ -286,7 +285,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     const reader = createAgentSessionReadState(cut, messages.value);
     replyReader = reader;
     publishReply(selection, mergeReplyHistory(reader), false);
-    if (reader.value.run.status === "stopped") return;
+    if (reader.value.run.status === "stopped" || replyPosition === null) return;
     stopReply = observe("reply", items => {
       if (current !== selection || replyReader !== reader) return;
       const previous = reader.value;
@@ -307,7 +306,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
       publishReply(selection, next, changedQuestions, previous);
       if (next.run.status === "stopped") releaseTerminalReply(selection, reader, true);
     }, {
-      fixedParams: { position: encodeAgentSessionRunPosition(cut.cursor) },
+      fixedParams: { position: replyPosition },
       onEnd(result) {
         if (current !== selection || replyReader !== reader) return;
         releaseReply();
@@ -404,7 +403,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
         liveRun.value = null;
         pendingMessages.value = [];
       }
-      if (page.latestRun) useReplyCut(selection, page.latestRun);
+      if (page.latestRun) useReplyCut(selection, page.latestRun, page.replyPosition);
       for (const run of [...page.runs, ...recovered.flatMap(item => item.runs)]) {
         if (run.id !== page.latestRun?.run.id) void emitComplete(selection, run);
       }

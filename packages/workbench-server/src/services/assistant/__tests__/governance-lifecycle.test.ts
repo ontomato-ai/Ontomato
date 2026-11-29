@@ -2,10 +2,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { HttpError } from "../../../utils/errors";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
-const mocks=vi.hoisted(()=>({grant:vi.fn(),resolveExecution:vi.fn(),query:vi.fn(),agent:vi.fn(),session:vi.fn(),turn:vi.fn(),turns:vi.fn(),create:vi.fn(),reserve:vi.fn(),admitted:vi.fn(),settled:vi.fn(),close:vi.fn(),closeAuthoring:vi.fn(),callback:vi.fn(),skills:vi.fn(),request:vi.fn(),run:vi.fn(),open:vi.fn(),links:vi.fn(),scope:vi.fn(),scopeClose:vi.fn(),status:vi.fn(),overview:vi.fn(),record:vi.fn(),recordWindow:vi.fn()}));
-vi.mock("../authorization", () => ({ requireAgent: mocks.grant }));
+const mocks=vi.hoisted(()=>({grant:vi.fn(),resolveExecution:vi.fn(),query:vi.fn(),agent:vi.fn(),session:vi.fn(),turn:vi.fn(),turns:vi.fn(),create:vi.fn(),reserve:vi.fn(),admitted:vi.fn(),settled:vi.fn(),close:vi.fn(),closeAuthoring:vi.fn(),callback:vi.fn(),skills:vi.fn(),request:vi.fn(),run:vi.fn(),open:vi.fn(),links:vi.fn(),scope:vi.fn(),scopeClose:vi.fn(),status:vi.fn(),overview:vi.fn(),record:vi.fn(),recordWindow:vi.fn(),agents:vi.fn(),createSession:vi.fn()}));
+vi.mock("../authorization", () => ({ requireAgent: mocks.grant, allowedAgents: async (agents: unknown[]) => agents, agentInVisibilityRange: () => true }));
 vi.mock("../execution-setting",()=>({resolveAgentExecution:mocks.resolveExecution}));
-vi.mock("../store",()=>({assistantStore:{agent:mocks.agent,session:mocks.session,turn:mocks.turn,turns:mocks.turns,create:mocks.create,reserve:mocks.reserve,admitted:mocks.admitted,settled:mocks.settled,recordRetrievalScope:mocks.scope,governanceWindow:mocks.record,recordGovernanceWindow:mocks.recordWindow,isBuilderRun:async()=>false}}));
+vi.mock("../store",()=>({assistantStore:{agent:mocks.agent,agents:mocks.agents,session:mocks.session,turn:mocks.turn,turns:mocks.turns,create:mocks.create,reserve:mocks.reserve,admitted:mocks.admitted,settled:mocks.settled,recordRetrievalScope:mocks.scope,governanceWindow:mocks.record,recordGovernanceWindow:mocks.recordWindow,isBuilderRun:async()=>false}}));
 vi.mock("../governance",()=>({closeGovernanceWindow:mocks.close}));
 vi.mock("../authoring",()=>({closeAuthoringRun:mocks.closeAuthoring}));
 vi.mock("../../../core/skills/registry/manager",()=>({skillRegistryManager:{}}));
@@ -22,10 +22,11 @@ vi.mock("../../../config/query-settings",()=>({getQueryTimeoutMs:()=>900_000}));
 vi.mock("../../../config/environment",()=>({environment:{agentRuntime:()=>({callbackUrl:"http://workbench"})}}));
 vi.mock("../../../infrastructure/postgres",()=>({getPostgresPool:()=>({query:mocks.query}),qualifiedTable:(name:string)=>name}));
 vi.mock("../../../infrastructure/postgres-transaction",()=>({transaction:(work:(client:{query:typeof mocks.query})=>unknown)=>work({query:mocks.query})}));
-vi.mock("../../../infrastructure/agent-runtime/client",()=>({RuntimeClient:class {request=(path:string,...rest:unknown[])=>mocks.request(path,...rest);run=mocks.run;status=mocks.status;finalReply=async()=>null;session=async()=>({messages:[{id:"22222222-2222-4222-8222-222222222222",runId:null,messageSeq:1,message:{role:"user",content:"Review knowledge",timestamp:1}}]});}}));
+vi.mock("../../../infrastructure/agent-runtime/client",()=>({RuntimeClient:class {request=(path:string,...rest:unknown[])=>mocks.request(path,...rest);run=mocks.run;status=mocks.status;createSession=mocks.createSession;finalReply=async()=>null;session=async()=>({messages:[{id:"22222222-2222-4222-8222-222222222222",runId:null,messageSeq:1,message:{role:"user",content:"Review knowledge",timestamp:1}}]});}}));
 vi.mock("../../../platform/agent-runtime/runtime",()=>({messageText:(message:{content:string})=>message.content,answerText:()=>"",runDefinition:(systemPrompt:string,modelId:string,skills:unknown[])=>({systemPrompt,modelId,skills,sandbox:{limits:{wallTimeMs:900_000}}})}));
 import { assistantService } from "../service";
 import { assistantScheduleApplication } from "../scheduling";
+import { scheduledSessionId } from "../../scheduling/application";
 import { agentChannelService } from "../../agent-host/channel";
 import { agentHostSendRequestSchema } from "@ontomato/contracts/agent-host";
 import type { AgentPrepareRequest } from "@ontomato/contracts/agent-channel";
@@ -41,6 +42,8 @@ beforeEach(()=>{
   const turn={id:runId,session_id:sessionId,created_at:new Date(),retrieval_scope_id:null,governance_record_id:null,class_names:[]};
   mocks.session.mockResolvedValue(session);mocks.turn.mockResolvedValue(turn);mocks.turns.mockResolvedValue([]);
   mocks.create.mockResolvedValue({row:session});mocks.reserve.mockResolvedValue({row:turn});
+  mocks.agents.mockResolvedValue([{id:agentId,kind:"custom",name:"Agent",enabled:true,description:""}]);
+  mocks.createSession.mockResolvedValue(undefined);
   mocks.query.mockResolvedValue({rows:[{session_id:sessionId}]});mocks.skills.mockResolvedValue({skills:[{skill,digest}],pageControl:false});mocks.overview.mockResolvedValue("overview");
   mocks.status.mockResolvedValue({resolvedSkills:[{skill}]});mocks.open.mockResolvedValue({id:runId});mocks.links.mockResolvedValue([]);mocks.record.mockResolvedValue(null);
   mocks.callback.mockReturnValue({value:"wbc2.callback"});
@@ -170,7 +173,34 @@ it("provider and scheduled results link to the conversation instead of a governa
   expect(result).toMatchObject({process:{mode:"inline",runtimeSessionId:sessionId,runtimeRunId:runId},results:[]});
   mocks.status.mockResolvedValue({id:runId,sessionId,status:"stopped",stopReason:"stop"});
   const input={taskId:agentId,runId,owner,handle:{sessionId}};
-  expect((await assistantScheduleApplication.status(input)).resultLink).toEqual({appId:"agents",path:`/agents/chat?sessionId=${sessionId}`});
+  const object = {className:"platform:AgentSession",primaryKey:sessionId};
+  expect((await assistantScheduleApplication.status(input)).resultLink).toEqual({appId:"agents",path:`/agents/chat?sessionId=${sessionId}`,object});
+
+  const recoveredSessionId = scheduledSessionId(runId);
+  mocks.turn.mockResolvedValueOnce({id:runId,session_id:recoveredSessionId,created_at:new Date(),retrieval_scope_id:null,governance_record_id:null,class_names:[]});
+  mocks.status.mockResolvedValueOnce({id:runId,sessionId:recoveredSessionId,status:"stopped",stopReason:"stop"});
+  expect((await assistantScheduleApplication.status({...input,handle:null})).resultLink).toEqual({
+    appId:"agents",path:`/agents/chat?sessionId=${recoveredSessionId}`,object:{...object,primaryKey:recoveredSessionId},
+  });
+});
+
+it("a scheduled start links the structured conversation object it admitted",async()=>{
+  const scheduled=scheduledSessionId(runId),at=new Date(),session={id:scheduled,agent_id:agentId,owner_id:"user",domain_id:"domain",workspace_id:null,application_id:"agents",title:"Scheduled review",origin:"scheduled",created_at:at,updated_at:at};
+  mocks.session.mockResolvedValue(session);
+  mocks.create.mockResolvedValue({row:session,replayed:false});
+  mocks.request.mockResolvedValueOnce(undefined).mockResolvedValueOnce({
+    delivery:{messageId:runId,sessionRef:{providerId:"workbench",sessionId:scheduled},runId,delivery:"run",status:"starting"},
+    input:{id:runId,runId,messageSeq:1,contextSeq:null,message:{role:"user",content:"Review knowledge",timestamp:1}},
+    pendingQuestions:[],replayed:false,
+  });
+  const result=await assistantScheduleApplication.start({
+    title:"Scheduled review",appId:"agents",content:{agentId,instruction:"Review knowledge"},formRevision:"agents-v1",
+    timeZone:"UTC",taskId:"task",runId,locale:"en",trigger:"manual",scheduledAt:null,admittedAt:new Date().toISOString(),
+  },{owner,credentials:{token:"user",locale:"en"}});
+  expect(mocks.createSession).toHaveBeenCalledWith(scheduled,undefined);
+  expect(result.resultLink).toEqual({
+    appId:"agents",path:`/agents/chat?sessionId=${scheduled}`,object:{className:"platform:AgentSession",primaryKey:scheduled},
+  });
 });
 
 it("steering a governance-only run does not turn its registered caller scope into query preparation",async()=>{

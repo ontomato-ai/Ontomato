@@ -138,8 +138,9 @@ const scheduledTaskSetEnabled = {
 } as const;
 
 const deleteInput = z.object({ revision }).strict();
-export function createScheduledTaskServerOperations(
+export function createScheduledTaskServerOperations<OperationHost extends Host>(
   translate: (locale: string | undefined, key: string, params?: Record<string, string>) => string,
+  renewalTargetLabel: (host: OperationHost) => Promise<string>,
 ) {
   const runNow = {
     ...scheduledTaskRunNowOperation,
@@ -215,7 +216,7 @@ export function createScheduledTaskServerOperations(
       }).strict(),
       inputSchema: z.object({}).strict(),
       resultSchema: z.object({}).strict(),
-      targetLabel: (host: Host) => Promise.resolve(translate(host.locale, "platformSchedules.title")),
+      targetLabel: renewalTargetLabel,
       execute(host: Host) {
         return outcome(async () => {
           await scheduledTaskPanelOperations(host).renewCredential();

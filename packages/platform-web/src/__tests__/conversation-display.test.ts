@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import ElementPlus from "element-plus";
@@ -11,11 +14,18 @@ import { installWorkbenchI18n, workbenchI18n } from "@ontomato/workbench-ui/i18n
 import en from "@ontomato/workbench-ui/locales/en";
 import { BusinessWorkbench } from "@ontomato/workbench-ui/features/workbench";
 import elementEn from "element-plus/es/locale/lang/en";
-import type { AgentHostSendRequest } from "@ontomato/contracts/agent-host";
+import { agentHostSendRequestSchema, type AgentHostSendRequest } from "@ontomato/contracts/agent-host";
+import type { AgentSessionHistoryValue } from "@ontomato/contracts/agent-session-read-values";
+import { AGENT_DEFINITION, AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
+import { createPanelHumanOperationIntentRequestSchema } from "@ontomato/contracts/panel-agent";
+import { productPanelReadRequestSchema } from "@ontomato/contracts/panel-host";
+import { productPanelResponseSchema, type ApplicationOpenResponse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
 import type { PresentationFrame } from "@ontomato/contracts/agent-presentation";
-import { AgentShell, type DisplayObjectRefresh } from "@ontomato/agent-shell-ui";
+import type { DisplayObjectRefresh } from "@ontomato/agent-shell-ui";
+import { installPlatform, nothingAt, panelSnapshot } from "../../../../apps/workbench/web/src/__tests__/panel-frame";
+import NativeConversationPanel from "../pages/NativeConversationPanel.vue";
 import { displayOf, openLink, paneButton } from "../../../workbench-ui/src/features/workbench/__tests__/shell";
-import { noticeStreamDouble } from "../../../workbench-ui/src/features/workbench/__tests__/host-double";
+import { noticeStreamDouble, SESSION } from "../../../workbench-ui/src/features/workbench/__tests__/host-double";
 
 /*
  * What sits beside the agent platform's conversation has one controller. The address is its input and the reader's
@@ -28,7 +38,7 @@ vi.mock("../../../workbench-ui/src/features/workbench/assistant-host", async (im
   const { assistantHostDouble } = await import("../../../workbench-ui/src/features/workbench/__tests__/host-double");
   return {
     ...(await importOriginal<object>()),
-    createAssistantClient: () => assistantHostDouble({ agents: [agent], sessionRuns: host.stream.port, inputs: host.inputs }),
+    createAssistantClient: () => assistantHostDouble({ agents: [agent], sessionRuns: host.stream.port }),
     createAssistantFeedback: () => undefined,
     createPanelOperationSettings: () => undefined,
   };
@@ -43,7 +53,106 @@ installWorkbenchI18n({
 const reports = vi.hoisted(() => ({ dirty: false, nativeDirty: false, leave: false, asked: 0 }));
 /** The host's notice stream this page's feed reads, and every message the conversation sent. */
 const host = vi.hoisted(() => ({ stream: null as unknown as ReturnType<typeof noticeStreamDouble>, inputs: [] as AgentHostSendRequest[] }));
-const agent = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Assistant", description: "", icon: null, enabled: true, applicationId: "agents" };
+const agent = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Assistant", description: "", icon: null, enabled: true, applicationId: "agents", kind: "regular" as const };
+const RUN = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+function registerConversation(router: Router) {
+  const directory = join(__dirname, "../../../workbench-ui/resources/builtin-panels/agents-conversation");
+  const read = (file: string) => readFileSync(join(directory, file), "utf8");
+  const date = new Date(0).toISOString();
+  const metadata = { domainId: null, ownerId: null, visibility: "platform", editable: false, revision: 1, createdAt: date, updatedAt: date };
+  const use: ApplicationPanelUse = {
+    id: "agents", pageKey: "agents", names: { en: "Agent platform" }, path: platformRoutes.chat.path,
+    panelId: "builtin-product-agents-conversation", pageComposer: "none",
+  };
+  const panel = { ...JSON.parse(read("registration.json")).panels[0].input, ...JSON.parse(read("panel.json")),
+    ...metadata, id: use.panelId, content: { html: read("panel.html"), module: read("panel.mjs") } };
+  const projections = Object.fromEntries((JSON.parse(read("projections.json")) as { id: string; input: object }[])
+    .map(({ id, input }) => [id, { status: "ready", projection: { ...input, ...metadata, id } }]));
+  const content = productPanelResponseSchema.parse({ panel, projections });
+  const revisions = Object.fromEntries(Object.entries(content.projections ?? {}).flatMap(([id, row]) =>
+    row.status === "ready" ? [[id, { revision: row.projection.revision }]] : []));
+  const chat = content.projections?.["builtin-product-agents-conversation-chat"];
+  if (chat?.status !== "ready") throw new Error("Missing registered conversation projection");
+  const opened: ApplicationOpenResponse = { applicationId: "agents", use, content, frame: null, allowStandalone: false,
+    menu: { names: use.names, singleEntry: true, groups: [], panelUses: [use] } };
+  router.beforeEach(to => { to.meta.openedPanelEntry = opened; });
+
+  const descriptors = Object.fromEntries(Object.entries(chat.projection.operations ?? {}).map(([name, binding]) => [name, {
+    kind: "action", effect: "write", batch: false, label: name, handlerRef: binding.operation.id,
+    target: { source: "input", input: binding.target && "input" in binding.target ? binding.target.input : "" },
+    inputSchema: { type: "object" }, resultSchema: { type: "object" },
+  }]));
+  type Intent = ReturnType<typeof createPanelHumanOperationIntentRequestSchema.parse>;
+  const intents = new Map<string, Intent>();
+  const messages: AgentSessionHistoryValue["messages"] = [];
+  let created = false;
+  installPlatform(request => {
+    const ready = (value: unknown) => Response.json({ status: "ready", value });
+    if (request.path === `/api/product-panels/${content.panel.id}/snapshot`)
+      return panelSnapshot(content.panel, revisions, request);
+    if (request.path.startsWith("/api/product-projections/")) {
+      const row = content.projections?.[request.path.split("/").at(-1)!];
+      if (row?.status === "ready") return Response.json({ projection: row.projection });
+    }
+    if (request.path === "/api/product-panels/read") {
+      const body = productPanelReadRequestSchema.parse(request.body);
+      if ("operations" in body && body.operations) return ready(descriptors);
+      if ("dataName" in body) {
+        if (body.dataName === "candidates" || body.dataName === "rows")
+          return ready([{ className: AGENT_DEFINITION, primaryKey: agent.id, label: agent.name, fields: {},
+            outputs: { kind: agent.kind, applicationId: agent.applicationId } }]);
+        if (body.dataName === "taskSnapshot")
+          return ready({ sessionId: SESSION, tasks: [], queuedRuns: [], preparationFailures: [] });
+        if (body.dataName === "history" && created) return ready({
+          session: { id: SESSION, agentId: agent.id, applicationId: "agents", title: "Conversation",
+            origin: "user", createdAt: date, updatedAt: date, latestRun: null },
+          messages, runs: [], pendingQuestions: [], latestRun: null, replyPosition: null,
+          page: { olderCursor: null, nextCursor: null, throughCursor: `${SESSION}:${messages.length}`, messageSeq: messages.length },
+        } satisfies AgentSessionHistoryValue);
+      }
+    }
+    if (request.path === "/api/product-panels/live-reads")
+      return new Response(new ReadableStream({}), { headers: { "content-type": "text/event-stream" } });
+    if (request.path === "/api/panel-operations/intents") {
+      const intent = createPanelHumanOperationIntentRequestSchema.parse(request.body);
+      const intentId = randomUUID();
+      intents.set(intentId, intent);
+      return Response.json({ intentId, operationId: intent.operationId, label: intent.operationId, confirmation: { kind: "none" } });
+    }
+    const dispatch = request.path.match(/^\/api\/panel-operations\/intents\/([^/]+)\/dispatch$/u);
+    const preparation = request.path.match(/^\/api\/panel-operation-intents\/([^/]+)$/u);
+    const intentId = dispatch?.[1] ?? preparation?.[1];
+    const intent = intentId && intents.get(intentId);
+    if (intent && "call" in intent) {
+      if (!dispatch)
+        return Response.json({ intentId, operationId: intent.operationId, label: intent.operationId, confirmation: { kind: "none" } });
+      const result = (data: unknown) => Response.json({ kind: "dispatched", intentId, outcome: { kind: "success", data } });
+      const { target, input } = intent.call;
+      if (intent.operationId === "chat.createSession") {
+        expect(target).toEqual({ kind: "object", objectType: AGENT_DEFINITION, primaryKey: agent.id });
+        created = true;
+        return result({ sessionId: SESSION });
+      }
+      if (intent.operationId === "chat.send") {
+        expect(created).toBe(true);
+        expect(target).toEqual({ kind: "object", objectType: AGENT_SESSION, primaryKey: SESSION });
+        const sent = agentHostSendRequestSchema.parse(input);
+        const viewId = host.stream.current().view!.id;
+        if (sent.presentationBinding?.viewId !== viewId) return Response.json({
+          kind: "dispatched", intentId, outcome: { kind: "refusal", code: "FORBIDDEN", message: "The send does not carry the subscribed view" },
+        });
+        host.inputs.push(sent);
+        const messageId = randomUUID();
+        const seq = messages.length + 1;
+        messages.push({ id: messageId, runId: RUN, messageSeq: seq, contextSeq: seq,
+          message: { role: "user", content: sent.message, timestamp: seq } });
+        return result({ sessionId: SESSION, delivery: { messageId, runId: RUN, delivery: "run", status: "completed" } });
+      }
+    }
+    return nothingAt(request);
+  }, router);
+}
 
 /**
  * A page beside the conversation that reports to its display: unsaved changes (as a panel does), its own state, and a
@@ -96,7 +205,7 @@ const Frame = defineComponent({
       return reports.leave;
     });
     router.beforeEach((to) => unsaved.allows(to.path, to.fullPath));
-    return () => h(BusinessWorkbench, { defaultLogo: "", defaultBrandName: "Ontomato" });
+    return () => h(BusinessWorkbench, { defaultLogo: "", defaultBrandName: "Ontomato", conversationPanel: NativeConversationPanel });
   },
 });
 
@@ -107,7 +216,6 @@ beforeEach(async () => {
   Object.assign(reports, { dirty: false, nativeDirty: false, leave: false, asked: 0 });
   host.stream = noticeStreamDouble();
   host.inputs = [];
-  vi.stubGlobal("fetch", async () => Response.json({ data: null }));
   router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -121,17 +229,21 @@ beforeEach(async () => {
       { path: "/:unknown(.*)*", redirect: platformRoutes.chat.path },
     ],
   });
+  registerConversation(router);
   await router.push(platformRoutes.chat.path);
   await router.isReady();
 });
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount());
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  sessionStorage.clear();
   document.body.innerHTML = "";
 });
 
 async function workbench() {
   const wrapper = mount(Frame, {
+    attachTo: document.body,
     global: {
       plugins: [workbenchI18n(), ElementPlus, router],
       provide: {
@@ -144,6 +256,17 @@ async function workbench() {
   wrappers.push(wrapper);
   await flushPromises();
   return wrapper;
+}
+
+async function send(wrapper: VueWrapper, text: string) {
+  const composer = await vi.waitFor(() => wrapper.get<HTMLTextAreaElement>(".native-conversation-panel textarea"));
+  await composer.setValue(text);
+  const button = wrapper.get<HTMLButtonElement>(".native-conversation-panel .composer-button:not(.stop)");
+  await vi.waitFor(() => expect(button.element.disabled).toBe(false));
+  const before = host.inputs.length;
+  await button.trigger("click");
+  await vi.waitFor(() => expect(host.inputs).toHaveLength(before + 1));
+  await flushPromises();
 }
 
 const pageParameter = () => router.currentRoute.value.query.page;
@@ -257,8 +380,6 @@ describe("leaving a page with unsaved changes", () => {
 });
 
 describe("what an agent presents", () => {
-  const SESSION = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-  const RUN = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
   const BINDING = "dddddddd-dddd-4ddd-8ddd-ddddddddddd1";
   const artifact = { id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", sessionId: SESSION, runId: RUN, path: "outputs/result.dataset.json" };
   const frame = (target: PresentationFrame["target"], sessionId = SESSION): PresentationFrame =>
@@ -268,7 +389,7 @@ describe("what an agent presents", () => {
   async function started() {
     const wrapper = await workbench();
     await host.stream.current().frame({ type: "ready", connectionId: BINDING });
-    await (wrapper.findComponent(AgentShell).vm as unknown as { send(text: string): Promise<void> }).send("show me");
+    await send(wrapper, "show me");
     await flushPromises();
     return wrapper;
   }
@@ -373,7 +494,8 @@ describe("what an agent presents", () => {
 
     const answer = await present({ kind: "artifact", artifact: artifact as never });
     expect(answer.receipt).toMatchObject({ connectionId: "dddddddd-dddd-4ddd-8ddd-ddddddddddd2", result: { status: "opened" } });
-    await (wrapper.findComponent(AgentShell).vm as unknown as { send(text: string): Promise<void> }).send("again");
+    expect(await displayOf(wrapper).close()).toBe(true);
+    await send(wrapper, "again");
     await flushPromises();
     expect(host.inputs.at(-1)).toMatchObject({ presentationBinding: { viewId: view } });
 
@@ -385,14 +507,13 @@ describe("what an agent presents", () => {
 });
 
 describe("the objects an agent changes", () => {
-  const SESSION = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   const task = { objectType: "platform:Trigger", primaryKey: "task-1" };
   const refresh = (wrapper: VueWrapper) => JSON.parse(wrapper.find(".reporting-page .refresh").text()) as DisplayObjectRefresh;
 
   it("are read again by the page shown beside this conversation, and everything is read when the stream is ready", async () => {
     const wrapper = await workbench();
     await host.stream.current().frame({ type: "ready", connectionId: "dddddddd-dddd-4ddd-8ddd-ddddddddddd1" });
-    await (wrapper.findComponent(AgentShell).vm as unknown as { send(text: string): Promise<void> }).send("change it");
+    await send(wrapper, "change it");
     await openLink(wrapper, "/first");
     // A page just opened reads all it shows.
     const opened = refresh(wrapper);
@@ -422,7 +543,7 @@ describe("the objects an agent changes", () => {
   it("carry the owner's affected objects and types to the page, a batch with no single object included", async () => {
     const wrapper = await workbench();
     await host.stream.current().frame({ type: "ready", connectionId: "dddddddd-dddd-4ddd-8ddd-ddddddddddd3" });
-    await (wrapper.findComponent(AgentShell).vm as unknown as { send(text: string): Promise<void> }).send("change them");
+    await send(wrapper, "change them");
     await openLink(wrapper, "/first");
     const opened = refresh(wrapper);
     const session = { providerId: "workbench", sessionId: SESSION };
