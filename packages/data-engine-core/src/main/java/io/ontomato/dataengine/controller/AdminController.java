@@ -737,7 +737,7 @@ public class AdminController {
     private WorkbenchPanelRead businessKnowledgeFormRead(ManagementRequestAccess management, boolean draft) {
         return WorkbenchPanelRead.form(BussinessKnowledgeForm.OBJECT_TYPE, draft, (request, lang, subject) -> {
             management.require(subject, Operations.KNOWLEDGE_READ);
-            return readKnowledgeForm(lang, subject.identity().domainId(), request);
+            return readKnowledgeForm(lang, subject.identity().domainId(), request).fluentPut("errors", List.of());
         });
     }
 

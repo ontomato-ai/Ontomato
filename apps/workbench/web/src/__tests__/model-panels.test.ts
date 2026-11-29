@@ -359,7 +359,7 @@ describe("built-in model panels", () => {
                   handlerRef: ADD_MODEL_ENTRY,
                   label: "Add model",
                   effect: "write",
-                  target: { source: "draft" },
+                  target: { source: "input", input: "target" },
                   inputSchema: {},
                   resultSchema: {},
                   batch: false,
@@ -396,7 +396,7 @@ describe("built-in model panels", () => {
           return Response.json({
             status: "ready",
             value: {
-              values: { name: "openai-main", provider: "openai", apiBase: "https://api.openai.com/v1", apiKey: "", extraHeaders: [] },
+              values: { name: "openai-main", provider: "openai", apiBase: "https://api.openai.com/v1", apiKey: "" },
               fields: [
                 { path: "/name", label: "Connection name", required: true, readOnly: true, valueSchema: { type: "string" }, control: { kind: "text" } },
                 { path: "/apiKey", label: "API key", required: false, readOnly: false, valueSchema: { type: "string" }, control: { kind: "text", secret: true } },
@@ -418,7 +418,7 @@ describe("built-in model panels", () => {
                 upstreamModel: "gpt-4o",
                 type: "chat",
                 typeLabel: "Chat",
-                specs: "262,144 ctx",
+                specs: { kind: "json", value: { text: "256K", capabilities: [{ icon: "◉", label: "Image input" }] } },
                 defaultTag: "Default chat",
               },
             }],
@@ -437,10 +437,16 @@ describe("built-in model panels", () => {
           return Response.json({
             status: "ready",
             value: {
-              values: { name: "", model: "" },
+              values: { name: "", model: "", contextWindow: null, capabilities: null },
+              sections: [{ key: "capabilities", title: "Capabilities" }, { key: "parameters", title: "Parameters" },
+                { key: "request", title: "Headers and request body" }],
               fields: [
                 { path: "/name", label: "Public name", required: true, readOnly: false, valueSchema: { type: "string" }, control: { kind: "text" } },
                 { path: "/model", label: "Upstream model ID", required: true, readOnly: false, valueSchema: { type: "string" }, control: { kind: "text" } },
+                { path: "/capabilities", label: "Capabilities", section: "capabilities", required: false, readOnly: false,
+                  valueSchema: { type: ["array", "null"] }, control: { kind: "select", multiple: true, options: [] } },
+                { path: "/contextWindow", label: "Context window", section: "parameters", required: false, readOnly: false,
+                  valueSchema: { type: ["number", "null"] }, control: { kind: "number", presentation: "stepper", placeholder: "262144" } },
               ],
               errors: [],
               save: { method: "POST", path: "/api/data-query/model-settings/add-model", bodySchema: {} },
@@ -502,6 +508,28 @@ describe("built-in model panels", () => {
     await vi.waitFor(() => {
       expect(document.querySelector(".sdk-owner-form-actions")).toBeNull();
     });
+    const addModel = [...document.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === "Add model");
+    expect(addModel).toBeDefined();
+    addModel!.click();
+
+    const parameterTab = await vi.waitFor(() => {
+      const tab = [...document.querySelectorAll<HTMLButtonElement>(".mc-model-form-tabs [role=tab]")]
+        .find((item) => item.textContent?.trim() === "Parameters");
+      expect(tab).toBeDefined();
+      return tab!;
+    }, { timeout: 3000 });
+    parameterTab.click();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-field="/model"] input')).not.toBeNull();
+      expect(document.querySelector('[data-field="/contextWindow"] input')?.getAttribute("placeholder")).toBe("262144");
+    });
+    const preset = [...document.querySelectorAll<HTMLButtonElement>(".mc-model-form-presets button")]
+      .find((item) => item.textContent?.trim() === "128K")!;
+    preset.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector<HTMLInputElement>('[data-field="/contextWindow"] input')?.value).toBe("131072"));
+
   });
 
   it("mounts model-usage panel, shows domain defaults, vector rebuild banner/button from owner outputs, and agent usages", async () => {

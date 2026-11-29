@@ -43,6 +43,10 @@ class LeaseStore:
                 return lease
         return None
 
+    def replace(self, lease_id: str, models: Dict[str, Model]) -> None:
+        lease = self._leases[lease_id]
+        self._leases[lease_id] = Lease(lease.id, lease.token, models)
+
     def revoke(self, lease_id: str) -> None:
         self._leases.pop(lease_id, None)
 

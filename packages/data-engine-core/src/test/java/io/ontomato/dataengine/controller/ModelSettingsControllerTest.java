@@ -125,6 +125,36 @@ class ModelSettingsControllerTest {
     verify(executions).requireTarget("verified-domain", "member");
   }
 
+  @Test void describesTheUnmodifiedDraftInTheVerifiedDomainAfterPermission() throws Exception {
+    var converter = new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter();
+    var input = new org.springframework.mock.http.MockHttpInputMessage(
+        """
+        {"domainId":"other","model":{"additionalRequestParameters":{"thinking":{"budget":null},"stop":[false,null]}}}
+        """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    input.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+    @SuppressWarnings("unchecked")
+    var draft = (Map<String, Object>) converter.read(Map.class, input);
+    assertInstanceOf(Map.class, draft.get("model"));
+    var model = (Map<?, ?>) draft.get("model");
+    var patch = (Map<?, ?>) model.get("additionalRequestParameters");
+    assertInstanceOf(List.class, patch.get("stop"));
+    var result = JSONObject.of("preview", List.of(Map.of("after", Map.of("thinking", false))));
+    when(runtime.json("verified-domain", "model-describe", "/v1/models/describe", "POST", draft, null))
+        .thenReturn(result);
+    var handler = controller.modelSettingsDescribe().handler();
+    assertEquals(result, handler.read(subject, draft));
+    var order = inOrder(management, runtime);
+    order.verify(management).require(subject, "settings.models.test");
+    order.verify(runtime).json(eq("verified-domain"), eq("model-describe"), eq("/v1/models/describe"),
+        eq("POST"), same(draft), isNull());
+
+    clearInvocations(runtime);
+    doThrow(new ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN))
+        .when(management).require(subject, "settings.models.test");
+    assertThrows(ResponseStatusException.class, () -> handler.read(subject, draft));
+    verifyNoInteractions(runtime);
+  }
+
   @Test void forwardsOnlyTheVerifiedDomainAndKeepsRuntimeErrors() throws Exception {
     identity();
     var vectorState = mock(VectorRebuildStateDao.class);
