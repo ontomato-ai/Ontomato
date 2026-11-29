@@ -1,9 +1,8 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { defineComponent, h, ref } from "vue";
+import { ref } from "vue";
 import { createI18n } from "vue-i18n";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  AgentChat as ShellAgentChat,
   panelChatHostKey,
   pageSessionStream,
   servePageComposerKey,
@@ -11,13 +10,22 @@ import {
   type PageComposerExpand,
   type ConversationDisplay,
   type AgentHostAgent,
-  type AgentHostClient,
   type PanelChatHost,
+  type ShellFeedbackPort,
 } from "@ontomato/agent-shell-ui";
+import { createPanelChatHost, previewPanelChatHost } from "../panel-host";
 import type { AgentArtifactTarget } from "@ontomato/contracts/agent-host";
 import type { PanelConversationEntry } from "@ontomato/contracts/panel-conversation-entry";
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
+import type { AgentSessionTaskSnapshot } from "@ontomato/contracts/agent-session-task-snapshot";
+import {
+  agentSessionHistoryValueSchema, agentSessionReplyItemSchema, agentSessionTaskProcessItemSchema, encodeAgentSessionRunPosition,
+  type AgentSessionHistoryValue, type AgentSessionPublicEvent, type AgentSessionRunValue,
+} from "@ontomato/contracts/agent-session-read-values";
+import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
+import type { PanelOperationOutcome } from "@ontomato/contracts/panel-agent";
+import { AGENT_DEFINITION, AGENT_SESSION, ANSWER_AGENT_SESSION, CANCEL_AGENT_SESSION, CREATE_AGENT_SESSION, SEND_AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
 import en from "../../../workbench-ui/src/locales/en";
 import ConversationEntry from "../../../apps-sdk/src/base/ConversationEntry.vue";
 import AgentArtifactPreview from "../../../apps-sdk/src/chat/AgentArtifactPreview.vue";
@@ -26,6 +34,7 @@ import { panelContextKey, projectionKey, type PanelContext } from "../../../apps
 import type { DirectPanelMount } from "../../../apps-sdk/src/panel/direct-mount";
 import { panelModuleFor } from "../../../apps-sdk/src/panel/direct-run";
 import { panelMemberKey, type PanelMemberContext } from "../../../apps-sdk/src/panel/member";
+import type { PanelMemberLiveReadRequest, PanelMemberReadRequest, PanelObserveHandlers } from "../../../apps-sdk/src/panel/direct";
 
 const i18n = createI18n({ legacy: false, locale: "en", messages: { en } });
 
@@ -48,96 +57,6 @@ const DEPT_AGENT: AgentHostAgent = {
   applicationId: "agents",
 };
 
-function makeClient(agents: AgentHostAgent[]): AgentHostClient {
-  return {
-    listAgents: vi.fn(async () => agents),
-    listPageAgents: vi.fn(async () => ({ agents })),
-    listSessions: vi.fn(async () => ({ sessions: [], nextCursor: null })),
-    createSession: vi.fn(async (agentId: string) => ({
-      id: "sess-created-1",
-      agentId,
-      title: "New chat",
-      createdAt: "2026-11-25T00:00:00Z",
-      updatedAt: "2026-11-25T00:00:00Z",
-    })),
-    readHistory: vi.fn(async (id: string) => ({
-      session: { id, agentId: agents[0]?.id }, page: { messageSeq: 0, olderCursor: null },
-      runs: [], messages: [], pendingQuestions: [], notifications: [], latestRun: null,
-    })),
-    deleteSession: vi.fn(async () => undefined),
-    renameSession: vi.fn(async () => undefined),
-    send: vi.fn(async () => ({
-      delivery: {
-        messageId: "msg-1",
-        sessionRef: { providerId: "workbench", sessionId: "sess-created-1" },
-        runId: "run-1",
-        delivery: "run",
-        status: "stopped",
-      },
-      input: {
-        id: "msg-1",
-        runId: "run-1",
-        messageSeq: 1,
-        contextSeq: 1,
-        message: { role: "user", content: "Hello", timestamp: 1 },
-      },
-      snapshot: {
-        run: {
-          id: "run-1",
-          status: "stopped",
-          stopReason: "completed",
-          errorMessage: null,
-          answerMessageId: "answer-1",
-          finishedAt: "2026-11-25T00:00:01Z",
-        },
-        cursor: { seq: 1, streamId: "stream" },
-        messages: [{ id: "answer-1", runId: "run-1", messageSeq: 2, contextSeq: 2,
-          message: { role: "assistant", content: [{ type: "text", text: "Response" }], timestamp: 2 } }],
-        pendingMessages: [], toolExecutions: [], artifacts: [], pendingQuestions: [],
-        outcome: { result: "complete" },
-      },
-      pendingQuestions: [],
-    })),
-    readRun: vi.fn(async (_sessionId: string, runId: string) => ({
-      run: {
-        id: runId,
-        status: "stopped",
-        stopReason: "completed",
-        errorMessage: null,
-        answerMessageId: "answer-1",
-        finishedAt: "2026-11-25T00:00:01Z",
-      },
-      cursor: { seq: 1, streamId: "stream" },
-      messages: [],
-      pendingMessages: [],
-      toolExecutions: [],
-      artifacts: [],
-      pendingQuestions: [],
-      outcome: { result: "complete" },
-    })),
-    subscribe: vi.fn(() => () => {}),
-    answerQuestion: vi.fn(),
-    cancelRun: vi.fn(),
-    resolveArtifact: vi.fn(async (sessionId: string, runId: string, path: string): Promise<RuntimeArtifact> => ({
-      id: `art-${path}`,
-      sessionId,
-      runId,
-      toolCallId: null,
-      path,
-      sha256: "a".repeat(64),
-      size: 64,
-      mediaType: "text/markdown",
-      createdAt: "2026-11-25T00:00:01Z",
-      seq: 1,
-    })),
-    readArtifact: vi.fn(async () => new Blob(["# Report body"], { type: "text/markdown" })),
-    sessionRuns: {
-      read: vi.fn(async () => ({ sessions: [] })),
-      subscribe: vi.fn(() => () => {}),
-    },
-  } as unknown as AgentHostClient;
-}
-
 function makeProjection(target: PanelConversationEntry["target"]): ProductProjection {
   return {
     id: "proj-chat-1",
@@ -159,411 +78,9 @@ function makeProjection(target: PanelConversationEntry["target"]): ProductProjec
   };
 }
 
-function mountProjectionChat(options: {
-  target: PanelConversationEntry["target"];
-  agents: AgentHostAgent[];
-  defaultAgent?: PanelChatHost["defaultAgent"];
-  claimComposer?: () => () => void;
-  sessionId?: string | null;
-  props?: Record<string, unknown>;
-  slots?: Record<string, string | ((...args: any[]) => unknown)>;
-  clientOverrides?: Record<string, unknown>;
-  real?: boolean;
-  display?: () => ConversationDisplay;
-  provide?: Record<symbol, unknown>;
-}) {
-  const client = { ...makeClient(options.agents), ...options.clientOverrides } as AgentHostClient;
-  const outputs = new Map<string, unknown>();
-  const stateOutputs = new Map<string, unknown>();
-  const projection = makeProjection(options.target);
-  const panelContext = {
-    t: (key: string) => key,
-    instance: {
-      setMemberOutput(_member: string, name: string, value: unknown) {
-        outputs.set(name, value);
-      },
-      output(_member: string, name: string, value: unknown) {
-        stateOutputs.set(name, value);
-      },
-    },
-  } as unknown as PanelContext;
-  const member = {
-    key: "chat",
-    scoped: false,
-    projection,
-    data: { get: () => ({ status: "ready", value: {} }) },
-    inputs: { get: () => undefined },
-    operations: {},
-  } as unknown as PanelMemberContext;
-  const stub = defineComponent({
-    name: "AgentChat",
-    props: {
-      client: { type: Object, required: true },
-      agentId: { type: String, required: true },
-      agent: { type: Object, default: null },
-      labels: { type: Object, default: undefined },
-      sessionId: { type: String, default: null },
-    },
-    emits: ["update:sessionId", "runComplete", "error"],
-    setup(props, { emit, expose }) {
-      const reset = vi.fn();
-      const send = vi.fn(async (text: string) => {
-        const created = await (props.client as AgentHostClient).createSession(props.agentId);
-        await (props.client as AgentHostClient).send(created.id, { message: text });
-        emit("update:sessionId", created.id);
-      });
-      expose({ reset, cancel: vi.fn(), send, busy: false });
-      return () => h("div", { class: "stub-shell-chat", "data-agent-id": props.agentId, "data-session-id": props.sessionId ?? "" });
-    },
-  });
-  let expand: PageComposerExpand;
-  const trigger = (request: Parameters<PageComposerExpand>[0]) => expand(request);
-  const wrapper = mount(AgentChat, {
-    props: { sessionId: options.sessionId ?? null, ...options.props },
-    slots: (options.slots ?? {
-      "composer-context": "<div data-context />",
-      "message-actions": '<template #default="{ runId, outcome }"><div :data-result="runId">{{ outcome?.result }}</div></template>',
-    }) as any,
-    global: {
-      plugins: [i18n],
-      provide: {
-        ...options.provide,
-        [servePageComposerKey as symbol]: (handler: PageComposerExpand) => {
-          expand = handler;
-          return () => {};
-        },
-        [panelContextKey as symbol]: panelContext,
-        [projectionKey as symbol]: { slot: "chat", projection },
-        [panelMemberKey as symbol]: () => member,
-        [panelChatHostKey as symbol]: {
-          client: () => client,
-          defaultAgent: options.defaultAgent,
-          claimComposer: options.claimComposer,
-          display: options.display,
-        } satisfies PanelChatHost,
-      },
-      stubs: options.real ? {} : { AgentChat: stub },
-    },
-  });
-  return { wrapper, client, outputs, stateOutputs, trigger };
-}
-
-describe("AgentChat projection member", () => {
-  it("lets a direct panel request an artifact action through its projection ref in the current session", async () => {
-    const client = makeClient([REGULAR_AGENT]);
-    const projection = makeProjection({ kind: "id", id: REGULAR_AGENT.id });
-    const sessionId = ref("sess-original");
-    type ChatApi = Pick<InstanceType<typeof AgentChat>, "session" | "busy" | "requestArtifactAction">;
-    const chat = ref<{ component: ChatApi | null } | null>(null);
-    const element = document.createElement("div");
-    let directMount!: DirectPanelMount;
-    const unexpected = () => { throw new Error("This panel only uses the chat host"); };
-    const sdk = panelModuleFor({
-      element,
-      template: '<projection slot="chat" ref="chat" :values="{ sessionId }"></projection>',
-      manifest: { state: {}, members: { chat: { target: { projectionId: projection.id } } } },
-      run: {
-        pageKey: "report", url: () => "/report", label: () => "Report", initial: {},
-        state: () => {}, context: () => {}, operations: () => {}, dirty: () => {},
-        failed: (reason) => { throw reason; },
-      },
-      install(app) {
-        app.use(i18n);
-        app.provide(panelChatHostKey, { client: () => client });
-      },
-      mounted: (mount) => { directMount = mount; },
-      readProjection: async () => ({ projection }),
-      requests: { request: unexpected },
-      read: unexpected,
-      confirmOperation: unexpected,
-      expandPageComposer: unexpected,
-      navigate: unexpected,
-      nested: unexpected,
-      use: null, messages: {}, locale: ref("en"), defaultLocale: "en",
-    });
-
-    await sdk.mountPanel({ setup: () => ({ chat, sessionId }) });
-    try {
-      await vi.waitFor(() => expect(chat.value?.component?.session?.id).toBe("sess-original"));
-      sessionId.value = "sess-created-1";
-      await vi.waitFor(() => expect(chat.value?.component?.session?.id).toBe("sess-created-1"));
-      expect(chat.value!.component!.busy).toBe(false);
-
-      const message = "Generate PPT from outputs/report.md";
-      await chat.value!.component!.requestArtifactAction(message);
-      expect(client.send).toHaveBeenCalledWith("sess-created-1", { message });
-    } finally {
-      directMount.dispose();
-    }
-  });
-
-  it("resolves a declared agent ID through the platform client, syncs sessionId, claims composer, and resets on New chat", async () => {
-    const release = vi.fn();
-    const claimComposer = vi.fn(() => release);
-    const { wrapper, client, outputs, trigger } = mountProjectionChat({
-      target: { kind: "id", id: DEPT_AGENT.id },
-      agents: [REGULAR_AGENT, DEPT_AGENT],
-      claimComposer,
-      real: true,
-    });
-    await flushPromises();
-
-    expect(claimComposer).toHaveBeenCalledTimes(1);
-    expect(client.listAgents).toHaveBeenCalledTimes(1);
-    expect(outputs.get("status")).toBe("ready");
-    expect(wrapper.find(".sdk-agent-chat-title").text()).toBe("Department Helper");
-    expect(wrapper.getComponent(ShellAgentChat).props("agentId")).toBe(DEPT_AGENT.id);
-
-    // Sending creates a session through the shared platform AgentHostClient and writes sessionId back.
-    expect(wrapper.vm).not.toHaveProperty("send");
-    expect(wrapper.vm).not.toHaveProperty("reset");
-    const buttonProjection = { ...makeProjection({ kind: "id", id: DEPT_AGENT.id }),
-      conversationEntry: { target: { kind: "id" as const, id: DEPT_AGENT.id }, submit: true, newSession: true },
-    };
-    const button = mount(ConversationEntry, {
-      props: { prefill: "Hello" },
-      global: {
-        plugins: [i18n],
-        provide: {
-          [panelContextKey as symbol]: { expandPageComposer: trigger },
-          [projectionKey as symbol]: { slot: "start", projection: buttonProjection },
-        },
-      },
-    });
-    await button.get("button").trigger("click");
-    await flushPromises();
-    expect(client.createSession).toHaveBeenCalledWith(DEPT_AGENT.id);
-    expect(client.send).toHaveBeenCalledWith("sess-created-1", { message: "Hello" });
-    expect(wrapper.emitted("update:sessionId")?.[0]).toEqual(["sess-created-1"]);
-    expect(outputs.get("sessionId")).toBe("sess-created-1");
-    expect(wrapper.emitted("entryTriggered")?.[0]).toEqual([
-      { slot: "start", submit: true, newSession: true, sessionId: "sess-created-1" },
-    ]);
-    button.unmount();
-
-    // Clicking New chat resets the session back to null.
-    await wrapper.find(".sdk-agent-chat-btn").trigger("click");
-    expect(wrapper.emitted("update:sessionId")?.at(-1)).toEqual([null]);
-    expect(outputs.get("sessionId")).toBeNull();
-
-    // Unmounting releases the bottom PageComposer claim.
-    wrapper.unmount();
-    expect(release).toHaveBeenCalledTimes(1);
-  });
-
-  it("refuses unauthorized or disabled agents without falling back to another agent", async () => {
-    const { wrapper, outputs } = mountProjectionChat({
-      target: { kind: "id", id: DEPT_AGENT.id },
-      agents: [REGULAR_AGENT, { ...DEPT_AGENT, enabled: false }],
-    });
-    await flushPromises();
-
-    expect(outputs.get("status")).toBe("forbidden");
-    expect(wrapper.find(".stub-shell-chat").exists()).toBe(false);
-    expect(wrapper.text()).toContain(en.assistant.agentUnavailable);
-  });
-
-  it("resolves preset and page-default targets using the entry's defaultAgent", async () => {
-    const presetRun = mountProjectionChat({
-      target: { kind: "preset", agentKind: "regular" },
-      agents: [DEPT_AGENT, REGULAR_AGENT],
-    });
-    await flushPromises();
-    expect(presetRun.outputs.get("status")).toBe("ready");
-    expect(presetRun.wrapper.find(".stub-shell-chat").attributes("data-agent-id")).toBe(REGULAR_AGENT.id);
-    presetRun.wrapper.unmount();
-
-    const defaultRun = mountProjectionChat({
-      target: { kind: "page-default" },
-      defaultAgent: { kind: "id", id: DEPT_AGENT.id },
-      agents: [REGULAR_AGENT, DEPT_AGENT],
-    });
-    await flushPromises();
-    expect(defaultRun.outputs.get("status")).toBe("ready");
-    expect(defaultRun.wrapper.find(".stub-shell-chat").attributes("data-agent-id")).toBe(DEPT_AGENT.id);
-    defaultRun.wrapper.unmount();
-  });
-
-  it("forwards opaque session context and outcome, and keeps the conversation through collapse", async () => {
-    const { wrapper, client, trigger } = mountProjectionChat({
-      target: { kind: "id", id: DEPT_AGENT.id },
-      agents: [DEPT_AGENT],
-      real: true,
-      props: { greeting: "Welcome", description: "Details", sessionContext: { token: ["a", 2] } },
-    });
-    await flushPromises();
-    expect(wrapper.get(".greeting").text()).toBe("Welcome");
-    expect(wrapper.get(".agent-description").text()).toBe("Details");
-    expect(wrapper.find("[data-context]").exists()).toBe(true);
-    const chat = wrapper.getComponent(ShellAgentChat).element;
-    await wrapper.setProps({ collapsed: true });
-    await wrapper.get("textarea").trigger("click");
-    expect(wrapper.emitted("expand")).toHaveLength(1);
-    await trigger({ slot: "start", target: { kind: "id", id: DEPT_AGENT.id }, prefill: "Hello", submit: true, newSession: true });
-    await flushPromises();
-    expect(wrapper.emitted("expand")).toHaveLength(2);
-    expect(client.createSession).toHaveBeenCalledWith({ agentId: DEPT_AGENT.id, context: { token: ["a", 2] } });
-    expect(wrapper.emitted("runComplete")?.[0]).toEqual([
-      { sessionId: "sess-created-1", runId: "run-1", ok: true, outcome: { result: "complete" }, artifacts: [] },
-    ]);
-    await wrapper.setProps({ collapsed: false });
-    expect(wrapper.getComponent(ShellAgentChat).element).toBe(chat);
-    expect(wrapper.get('.response-footer .actions [data-result="run-1"]').text()).toBe("complete");
-    expect(wrapper.findAll('[data-result="run-1"]')).toHaveLength(1);
-    expect(client.readHistory).not.toHaveBeenCalled();
-    await trigger({ target: { kind: "id", id: DEPT_AGENT.id }, prefill: "Draft", newSession: true });
-    await flushPromises();
-    expect(wrapper.get("textarea").element.value).toBe("Draft");
-    expect(wrapper.emitted("update:sessionId")?.at(-1)).toEqual([null]);
-    expect(client.send).toHaveBeenCalledTimes(1);
-    wrapper.unmount();
-  });
-
-  it("uses the enclosing view binding and refuses outside presentation on that view", async () => {
-    const display = useConversationDisplay({
-      features: () => [],
-      embedded: true,
-      initial: { page: { featureId: "panel", instance: "/current", address: "/current" }, view: "full" },
-      admit: async () => ({ ok: false, reason: "outside_embedded_host" }),
-      context: (page) => ({ url: page.address, label: "Panel", selection: [] }),
-      leave: { leaves: () => false, confirm: async () => true },
-    });
-    display.registerPageController("/current", { applyState: vi.fn() });
-    const attach = vi.fn((_shell: Parameters<import("../../../agent-shell-ui/src/session-run-notices").PageSessionStream["attach"]>[0]) => vi.fn());
-    const { wrapper, client, trigger } = mountProjectionChat({
-      target: { kind: "id", id: DEPT_AGENT.id }, agents: [DEPT_AGENT], real: true,
-      display: () => display,
-      provide: { [pageSessionStream as symbol]: { binding: { viewId: "current-view" }, attach } },
-    });
-    await flushPromises();
-    await trigger({ target: { kind: "id", id: DEPT_AGENT.id }, prefill: "Hello", submit: true });
-    expect(client.send).toHaveBeenCalledWith("sess-created-1", expect.objectContaining({
-      presentationBinding: { viewId: "current-view", initialPage: expect.objectContaining({ url: "/current" }) },
-    }));
-    const shell = attach.mock.calls[0]![0];
-    const result = await shell.present({
-      type: "presentation", sessionId: "sess-created-1", runId: "run-1", toolCallId: "call-1",
-      target: { kind: "page", address: "/elsewhere" },
-    });
-    expect(result).toMatchObject({ status: "not_opened", reason: "outside_embedded_host", current: { target: { url: "/current" } } });
-    wrapper.unmount();
-  });
-
-  it("preserves standalone mode when explicit client, agentId, agent and labels are passed", async () => {
-    const client = makeClient([DEPT_AGENT]);
-    const wrapper = mount(AgentChat, {
-      props: {
-        client,
-        agentId: DEPT_AGENT.id,
-        agent: DEPT_AGENT,
-      },
-      global: {
-        plugins: [i18n],
-        stubs: {
-          AgentChat: defineComponent({
-            name: "AgentChat",
-            props: { agentId: { type: String, required: true } },
-            setup(props) {
-              return () => h("div", { class: "standalone-chat", "data-agent-id": props.agentId });
-            },
-          }),
-        },
-      },
-    });
-    await flushPromises();
-    expect(client.listAgents).not.toHaveBeenCalled();
-    expect(wrapper.find(".standalone-chat").attributes("data-agent-id")).toBe(DEPT_AGENT.id);
-    wrapper.unmount();
-  });
-
-  it("supports external agentId override, cross-agent session switching without remount, header-actions metadata, and artifact v-model", async () => {
-    const { wrapper, client, stateOutputs } = mountProjectionChat({
-      target: { kind: "id", id: REGULAR_AGENT.id },
-      agents: [REGULAR_AGENT, DEPT_AGENT],
-      real: true,
-      sessionId: "sess-cross",
-      props: { agentId: REGULAR_AGENT.id },
-      clientOverrides: {
-        readHistory: vi.fn(async (id: string) => ({
-          session: { id, agentId: DEPT_AGENT.id, title: "Dept Q&A", origin: "user" },
-          page: { messageSeq: 2, olderCursor: null },
-          runs: [{
-            id: "run-hist",
-            status: "stopped",
-            stopReason: "completed",
-            errorMessage: null,
-            answerMessageId: "m2",
-            finishedAt: "2026-11-25T00:00:01Z",
-          }],
-          messages: [
-            { id: "m1", runId: "run-hist", messageSeq: 1, contextSeq: 1, message: { role: "user", content: "Initial prompt", timestamp: 1 } },
-            { id: "m2", runId: "run-hist", messageSeq: 2, contextSeq: 2, message: { role: "assistant", content: [{ type: "text", text: "See [Summary](outputs/summary.md)" }], timestamp: 2 } },
-          ],
-          pendingQuestions: [],
-          notifications: [],
-          latestRun: null,
-        })),
-      },
-      slots: {
-        "header-actions": (scope: { sessionId: string | null; agentId: string | null; title: string; hasInitialInstruction: boolean }) =>
-          h("span", { class: "header-meta" }, `${scope.sessionId}|${scope.agentId}|${scope.title}|${scope.hasInitialInstruction}`),
-        "message-actions": (scope: Record<string, unknown>) =>
-          h("span", { class: "panel-msg-action" }, `${scope.sessionId}|${scope.runId}|${scope.messageId}|${scope.text}|${scope.workspaceCommit}|${(scope.outcome as { commit?: string } | undefined)?.commit}`),
-      },
-    });
-    await flushPromises();
-
-    // Cross-agent history switches active agentId without destroying ShellAgentChat.
-    const innerEl = wrapper.getComponent(ShellAgentChat).element;
-    expect(wrapper.emitted("update:agentId")?.at(-1)).toEqual([DEPT_AGENT.id]);
-    expect(stateOutputs.get("agentId")).toBe(DEPT_AGENT.id);
-    expect(wrapper.getComponent(ShellAgentChat).props("agentId")).toBe(DEPT_AGENT.id);
-    expect(wrapper.getComponent(ShellAgentChat).element).toBe(innerEl);
-    expect(wrapper.get(".header-meta").text()).toBe(`sess-cross|${DEPT_AGENT.id}|Dept Q&A|true`);
-    expect(wrapper.get(".response-footer .actions .panel-msg-action").text()).toBe(
-      "sess-cross|run-hist|m2|See [Summary](outputs/summary.md)|null|undefined",
-    );
-    expect(await (wrapper.vm as unknown as { initialInstruction: () => Promise<string> }).initialInstruction()).toBe("Initial prompt");
-
-    // Clicking an artifact card emits update:artifact and writes panel artifact state.
-    await vi.waitFor(() => expect(wrapper.find(".artifact-card").exists()).toBe(true));
-    await vi.waitFor(() => expect((wrapper.get(".artifact-card").element as HTMLButtonElement).disabled).toBe(false));
-    await wrapper.get(".artifact-card").trigger("click");
-    const expectedTarget: AgentArtifactTarget = {
-      sessionId: "sess-cross",
-      runId: "run-hist",
-      path: "outputs/summary.md",
-      title: "Summary",
-    };
-    expect(wrapper.emitted("update:artifact")?.at(-1)).toEqual([expectedTarget]);
-    expect(stateOutputs.get("artifact")).toEqual(expectedTarget);
-
-    // Subsequent send in this cross-agent session targets the switched agent (DEPT_AGENT), not the initial REGULAR_AGENT.
-    await wrapper.get("textarea").setValue("Follow-up question");
-    await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
-    await flushPromises();
-    expect(client.send).toHaveBeenCalledWith("sess-cross", { message: "Follow-up question" });
-    expect(wrapper.getComponent(ShellAgentChat).props("agentId")).toBe(DEPT_AGENT.id);
-    wrapper.unmount();
-
-    // External agentId prop overrides declared target before any session exists.
-    const overridden = mountProjectionChat({
-      target: { kind: "id", id: REGULAR_AGENT.id },
-      agents: [REGULAR_AGENT, DEPT_AGENT],
-      real: true,
-      props: { agentId: DEPT_AGENT.id },
-    });
-    await flushPromises();
-    expect(overridden.wrapper.getComponent(ShellAgentChat).props("agentId")).toBe(DEPT_AGENT.id);
-    await overridden.wrapper.get("textarea").setValue("Start with override");
-    await overridden.wrapper.get("textarea").trigger("keydown", { key: "Enter" });
-    await flushPromises();
-    expect(overridden.client.createSession).toHaveBeenCalledWith(DEPT_AGENT.id);
-    overridden.wrapper.unmount();
-  });
-
+describe("AgentArtifactPreview projection member", () => {
   it("mounts AgentArtifactPreview in projection mode using panelChatHostKey and writes artifact state on close", async () => {
-    const client = makeClient([DEPT_AGENT]);
+    const artifacts = makeArtifactPort();
     const stateOutputs = new Map<string, unknown>();
     const projection: ProductProjection = {
       ...makeProjection({ kind: "id", id: DEPT_AGENT.id }),
@@ -603,18 +120,722 @@ describe("AgentChat projection member", () => {
           [panelContextKey as symbol]: panelContext,
           [projectionKey as symbol]: { slot: "preview", projection },
           [panelMemberKey as symbol]: () => member,
-          [panelChatHostKey as symbol]: { client: () => client } satisfies PanelChatHost,
+          [panelChatHostKey as symbol]: { artifacts },
         },
       },
     });
     await flushPromises();
     await vi.waitFor(() => expect(wrapper.find(".panel-title").text()).toBe("Summary"));
-    expect(client.resolveArtifact).toHaveBeenCalledWith("sess-1", "run-1", "outputs/summary.md");
+    expect(artifacts.resolveArtifact).toHaveBeenCalledWith("sess-1", "run-1", "outputs/summary.md");
     expect(wrapper.find(".panel-download-button").exists()).toBe(true);
 
     await wrapper.get('button[aria-label="Close"]').trigger("click");
     expect(wrapper.emitted("update:artifact")?.at(-1)).toEqual([null]);
     expect(stateOutputs.get("artifact")).toBeNull();
     wrapper.unmount();
+  });
+});
+
+const chatId = (value: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(value).padStart(12, "0")}`;
+const registeredSession = chatId(1), registeredPeer = chatId(2), oldRun = chatId(3), liveRun = chatId(4), streamId = chatId(5);
+const oldMessage = chatId(6), newMessage = chatId(7), questionId = chatId(8);
+const date = "2026-11-29T00:00:00.000Z";
+const operationIds = { createSession: CREATE_AGENT_SESSION, send: SEND_AGENT_SESSION, answer: ANSWER_AGENT_SESSION, cancel: CANCEL_AGENT_SESSION };
+const objectRef = (className: string, primaryKey: string) => ({ className, primaryKey });
+const selectedAgent = objectRef(AGENT_DEFINITION, DEPT_AGENT.id);
+const objectInput = (objectType: string) => ({ kind: "object" as const, objectType });
+const position = (seq: number, runId = liveRun) => ({ runId, streamId, seq });
+const makeRun = (id: string, status: "running" | "stopped" = "running", answerMessageId: string | null = null): AgentSessionRunValue => ({
+  id, status, stopReason: status === "stopped" ? "stop" : null, answerMessageId, errorMessage: null,
+  workspaceCommit: null, createdAt: date, finishedAt: status === "stopped" ? date : null, process: [],
+});
+const assistantMessage = (id: string, runId: string, messageSeq: number, text: string): AgentSessionHistoryValue["messages"][number] => ({
+  id, runId, messageSeq, contextSeq: messageSeq,
+  message: { role: "assistant", content: [{ type: "text", text }], timestamp: messageSeq, stopReason: "stop" },
+});
+const tail = (sessionId: string, options: Partial<AgentSessionHistoryValue> = {}): AgentSessionHistoryValue => {
+  const run = options.latestRun?.run;
+  return agentSessionHistoryValueSchema.parse({
+    session: { id: sessionId, agentId: DEPT_AGENT.id, applicationId: "agents", title: "Registered conversation", origin: "user",
+      createdAt: date, updatedAt: date, latestRun: run ? { id: run.id, status: run.status, stopReason: run.stopReason } : null },
+    messages: [], runs: [], pendingQuestions: [], latestRun: null,
+    page: { olderCursor: null, nextCursor: null, throughCursor: `${sessionId}:3`, messageSeq: 3 }, ...options,
+  });
+};
+
+type OperationKey = keyof typeof operationIds;
+type RegisteredCall = { target: { kind: "object"; objectType: string; primaryKey: string }; input: Record<string, unknown> };
+type ChatObserve = { request: PanelMemberLiveReadRequest; handlers: PanelObserveHandlers; stop: ReturnType<typeof vi.fn> };
+const detached = new Set<() => void>();
+afterEach(() => { for (const dispose of detached) dispose(); detached.clear(); });
+
+function makeArtifactPort() {
+  return {
+    resolveArtifact: vi.fn(async (sessionId: string, runId: string, path: string): Promise<RuntimeArtifact> => ({
+      id: chatId(99), sessionId, runId, path, toolCallId: null, seq: 1,
+      createdAt: date, size: 64, sha256: "a".repeat(64), mediaType: "text/markdown",
+    })),
+    readArtifact: vi.fn(async () => new Blob(["# Report body"], { type: "text/markdown" })),
+  };
+}
+
+function registeredProjection(target: PanelConversationEntry["target"]): ProductProjection {
+  const forSession = (read: string) => ({ source: { object: { input: "sessionTarget" } }, read, params: {} });
+  return {
+    ...makeProjection(target),
+    inputs: { agentTarget: objectInput(AGENT_DEFINITION), sessionTarget: objectInput(AGENT_SESSION) },
+    outputs: { agentTarget: objectInput(AGENT_DEFINITION), sessionTarget: objectInput(AGENT_SESSION),
+      sessionId: { kind: "scalar", type: "string" }, agentId: { kind: "scalar", type: "string" } },
+    data: { candidates: { source: { type: { kind: "PlatformObjectType", id: AGENT_DEFINITION } }, read: "conversationCandidates", params: {} },
+      history: forSession("history"), reply: forSession("reply"), taskSnapshot: forSession("taskSnapshot"),
+      taskProcess: forSession("taskProcess"), runArtifacts: forSession("runArtifacts") },
+    operations: Object.fromEntries(Object.entries(operationIds).map(([key, id]) => [key, {
+      operation: { kind: "PlatformOperation" as const, id }, target: { input: key === "createSession" ? "agentTarget" : "sessionTarget" },
+    }])),
+  };
+}
+
+async function mountRegisteredChat(options: {
+  sessionId?: string; peer?: boolean; agentId?: string | null; agents?: AgentHostAgent[]; props?: Record<string, unknown>;
+  target?: PanelConversationEntry["target"]; defaultAgent?: PanelChatHost["defaultAgent"];
+  display?: () => ConversationDisplay;
+  provided?: Record<symbol, unknown>;
+  historyDenied?: (sessionId: string) => string | undefined;
+  history?: (sessionId: string, before?: unknown) => AgentSessionHistoryValue | Promise<AgentSessionHistoryValue>;
+  tasks?: (sessionId: string) => AgentSessionTaskSnapshot;
+  invoke?: (name: OperationKey, call: RegisteredCall) => PanelOperationOutcome | Promise<PanelOperationOutcome>;
+  cancelConfirmation?: (name: OperationKey) => boolean;
+  artifacts?: (runId: unknown) => ProductPanelReadResponse | Promise<ProductPanelReadResponse>;
+  explicitFeedback?: ShellFeedbackPort;
+  feedback?: ShellFeedbackPort;
+} = {}) {
+  const projection = registeredProjection(options.target ?? { kind: "id", id: DEPT_AGENT.id });
+  const reads: PanelMemberReadRequest[] = [];
+  const observed: ChatObserve[] = [];
+  const calls: Array<{ name: OperationKey; call: RegisteredCall }> = [];
+  const intents = new Map<string, (typeof calls)[number]>();
+  const complete = vi.fn(), errors = vi.fn(), sessionChanged = vi.fn(), claimComposer = vi.fn(() => vi.fn());
+  const expanded = vi.fn(), entryTriggered = vi.fn(), artifactChanged = vi.fn(), agentChanged = vi.fn();
+  const artifactPort = makeArtifactPort();
+  const viewProps = ref<Record<string, unknown>>({ ...options.props, feedback: options.explicitFeedback });
+  const projectionRef = ref<{ component: InstanceType<typeof AgentChat> | null } | null>(null);
+  let expandComposer: PageComposerExpand;
+  const element = document.createElement("div");
+  document.body.append(element);
+  let directMount!: DirectPanelMount;
+  const cleanup = () => { directMount?.dispose(); element.remove(); };
+  detached.add(cleanup);
+  const absent = () => { throw new Error("Unexpected panel port request"); };
+  const target = (sid: string) => objectRef(AGENT_SESSION, sid);
+  const sdk = panelModuleFor({
+    element,
+    template: `<projection slot="chat" ref="projectionRef" :values="viewProps" @run-complete="complete" @error="errors"
+      @update:sessionId="sessionChanged" @update:agentId="agentChanged" @update:artifact="artifactChanged" @expand="expanded" @entry-triggered="entryTriggered">
+      <template #composer-context><span data-registered-composer-context /></template>
+      <template #header-actions="scope"><span data-registered-header>{{scope.sessionId}}|{{scope.agentId}}|{{scope.title}}|{{scope.hasInitialInstruction}}</span></template>
+      <template #message-actions="scope"><span :data-reply-id="scope.messageId">{{scope.runId}}|{{scope.text}}</span></template>
+      </projection>${options.peer ? '<projection slot="peer" />' : ''}`,
+    manifest: { state: {
+      agent: { type: objectInput(AGENT_DEFINITION), personal: false, deepLink: true, external: false },
+      session: { type: objectInput(AGENT_SESSION), personal: false, deepLink: true, external: false },
+      ...(options.peer && { peer: { type: objectInput(AGENT_SESSION), personal: false, deepLink: true, external: false } }),
+    }, members: {
+      chat: { target: { projectionId: projection.id }, inputs: { agentTarget: { state: "agent" }, sessionTarget: { state: "session" } } },
+      ...(options.peer && { peer: { target: { projectionId: projection.id }, inputs: { agentTarget: { state: "agent" }, sessionTarget: { state: "peer" } } } }),
+    } },
+    run: { pageKey: "registered-chat", url: () => "/registered-chat", label: () => "Chat",
+      initial: { agent: options.agentId === null ? null : options.agentId ? objectRef(AGENT_DEFINITION, options.agentId) : selectedAgent,
+        session: options.sessionId ? target(options.sessionId) : null,
+        ...(options.peer && { peer: target(registeredPeer) }) },
+      state: () => {}, context: () => {}, operations: () => {}, dirty: () => {}, failed: (error) => { throw error; } },
+    install(app) {
+      app.use(i18n);
+      const host = { claimComposer, artifacts: artifactPort, feedback: options.feedback, defaultAgent: options.defaultAgent, display: options.display,
+        client: () => { throw new Error("A registered AgentChat must use member data and operations"); },
+      };
+      app.provide(panelChatHostKey, host);
+      app.provide(servePageComposerKey, (handler: PageComposerExpand) => { expandComposer = handler; return () => {}; });
+      for (const key of Object.getOwnPropertySymbols(options.provided ?? {})) app.provide(key, options.provided![key]);
+    },
+    mounted: (mount) => { directMount = mount; },
+    readProjection: async () => ({ projection }),
+    requests: { request: async (path, init) => {
+      expect(path).toBe("/panel-operations/intents");
+      const payload = JSON.parse(String(init?.body)) as { operationId: string; call: RegisteredCall };
+      const name = payload.operationId.split(".").at(-1) as OperationKey;
+      if (!(name in operationIds)) return absent();
+      const attempt = { name, call: payload.call };
+      const intentId = chatId(100 + calls.length);
+      calls.push(attempt);
+      intents.set(intentId, attempt);
+      const confirmation = options.cancelConfirmation
+        ? { kind: "impact", impact: { summary: "Confirm this send", total: 1, objects: [] } }
+        : { kind: "none" };
+      return Response.json({ intentId, operationId: payload.operationId, label: name, confirmation });
+    } },
+    confirmOperation: async ({ intentId }) => {
+      const { name, call } = intents.get(intentId)!;
+      if (options.cancelConfirmation?.(name)) return { decision: "cancel" };
+      const outcome = await options.invoke?.(name, call) ?? { kind: "success", data: {} };
+      return { decision: "confirm", response: { kind: "dispatched", intentId, outcome } };
+    },
+    read: async (request): Promise<ProductPanelReadResponse> => {
+      reads.push(request);
+      const sid = (request.inputs?.sessionTarget as ReturnType<typeof target> | undefined)?.primaryKey;
+      if (request.operations) return { status: "ready", value: Object.fromEntries(Object.entries(operationIds).map(([name, handlerRef]) => [name, {
+        kind: "action", effect: "write", batch: false, handlerRef, label: name,
+        target: { source: "input", input: name === "createSession" ? "agentTarget" : "sessionTarget" },
+        inputSchema: { type: "object" }, resultSchema: { type: "object" },
+      }])) };
+      switch (request.dataName) {
+        case "candidates": return { status: "ready", value: (options.agents ?? [DEPT_AGENT]).map(agent => ({
+          className: AGENT_DEFINITION, primaryKey: agent.id, label: agent.name, subtitle: agent.description,
+          fields: {}, outputs: { applicationId: "agents", ...(agent.kind && { kind: agent.kind }) },
+        })) };
+        case "history": {
+          if (!sid) return absent();
+          const reason = options.historyDenied?.(sid);
+          if (reason) return { status: "forbidden", reason };
+          return { status: "ready", value: await options.history?.(sid, request.runtimeParams?.before) ?? tail(sid) };
+        }
+        case "runArtifacts": return await options.artifacts?.(request.runtimeParams?.runId) ?? { status: "ready", value: [] };
+        default: return absent();
+      }
+    },
+    observe(request, handlers) {
+      const stop = vi.fn(); observed.push({ request, handlers, stop });
+      if (request.dataName === "taskSnapshot") {
+        const sid = (request.inputs.sessionTarget as ReturnType<typeof target>)?.primaryKey;
+        queueMicrotask(() => handlers.value?.({ status: "ready", value: options.tasks?.(sid) ?? { sessionId: sid, tasks: [], queuedRuns: [], preparationFailures: [] } }));
+      }
+      return stop;
+    },
+    expandPageComposer: absent, navigate: absent, nested: absent,
+    use: { applicationId: "fixture-chat", useId: "fixture-chat-use" }, messages: {}, locale: ref("en"), defaultLocale: "en",
+  });
+  await sdk.mountPanel({ setup: () => ({ complete, errors, sessionChanged, agentChanged, artifactChanged, viewProps, projectionRef, expanded, entryTriggered }) });
+  const member = (name = "chat") => element.querySelector<HTMLElement>(`[data-member="${name}"]`)!;
+  const composer = () => member().querySelector<HTMLTextAreaElement>("textarea")!;
+  async function send(text?: string) {
+    const textarea = composer();
+    expect(textarea).toBeTruthy();
+    if (text !== undefined) {
+      textarea.value = text;
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      await flushPromises();
+    }
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await flushPromises();
+  }
+  const trigger = (request: Parameters<PageComposerExpand>[0]) => expandComposer(request);
+  return { reads, calls, observed, complete, errors, sessionChanged, agentChanged, artifactChanged, claimComposer, member, composer, send,
+    directMount, artifactPort, projectionRef, trigger, viewProps, expanded, entryTriggered, cleanup };
+}
+
+function appendReply(observation: ChatObserve, seq: number, event: AgentSessionPublicEvent, sessionId = registeredSession, runId = liveRun) {
+  const cursor = position(seq, runId);
+  const item = agentSessionReplyItemSchema.parse({ type: "event", envelope: { sessionId, cursor, timestamp: date, event } });
+  observation.handlers.append([item], encodeAgentSessionRunPosition(cursor));
+}
+
+const sent = (delivery: "receipt" | "run" = "run"): PanelOperationOutcome => ({ kind: "success", data: {
+  sessionId: registeredSession, delivery: { messageId: chatId(30), runId: liveRun, delivery, status: delivery === "run" ? "running" : "completed" }, replayed: false,
+} });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+describe("AgentChat registered member", () => {
+  it("keeps the created session after a refusal and sends a retry to that same session", async () => {
+    let sends = 0;
+    const newHistory = deferred<AgentSessionHistoryValue>();
+    const firstSend = deferred<PanelOperationOutcome>();
+    const chat = await mountRegisteredChat({ history: () => newHistory.promise, invoke(name) {
+      if (name === "createSession") return { kind: "success", data: { sessionId: registeredSession } };
+      return sends++ === 0 ? firstSend.promise : sent();
+    } });
+    await vi.waitFor(() => expect(chat.member().textContent).toContain(DEPT_AGENT.name));
+    expect(chat.reads.some(read => read.dataName === "candidates")).toBe(true);
+    await chat.send("Retry this question");
+    await vi.waitFor(() => expect(chat.calls.map(({ name }) => name)).toEqual(["createSession", "send"]));
+    expect.soft(chat.member().querySelector(".thread-loading"), "create followed by send must keep the composer out of history loading").toBeNull();
+    firstSend.resolve({ kind: "refusal", code: "SEND_REFUSED", message: "The reader cannot send that message yet" });
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("The reader cannot send that message yet"));
+    expect(chat.composer().value).toBe("Retry this question");
+    newHistory.resolve(tail(registeredSession));
+    await flushPromises();
+    await chat.send();
+    await vi.waitFor(() => expect(chat.calls.map(({ name, call }) => [name, call.target.primaryKey, call.input.message])).toEqual([
+      ["createSession", DEPT_AGENT.id, undefined], ["send", registeredSession, "Retry this question"], ["send", registeredSession, "Retry this question"],
+    ]));
+    expect(chat.directMount.instance.state.values.value.session).toEqual(objectRef(AGENT_SESSION, registeredSession));
+    expect(chat.sessionChanged).toHaveBeenCalledWith(registeredSession);
+  });
+
+  it.each(["equal", "different", "selected other session"] as const)("guards the first send when creation sees %s context or selection", async change => {
+    const creation = deferred<PanelOperationOutcome>();
+    const chat = await mountRegisteredChat({ props: { sessionContext: { source: "same", values: [1, 2] } },
+      invoke: name => name === "createSession" ? creation.promise : sent(),
+    });
+    await vi.waitFor(() => expect(chat.composer()).toBeTruthy());
+    await chat.send("First context-bound message");
+    await vi.waitFor(() => expect(chat.calls.map(({ name }) => name)).toEqual(["createSession"]));
+    chat.viewProps.value = { ...chat.viewProps.value,
+      sessionContext: { values: [1, 2], source: change === "different" ? "changed" : "same" },
+      ...(change === "selected other session" && { sessionId: registeredPeer }),
+    };
+    await flushPromises();
+    creation.resolve({ kind: "success", data: { sessionId: registeredSession } });
+    if (change === "equal") {
+      await vi.waitFor(() => expect(chat.calls).toMatchObject([{ name: "createSession" }, { name: "send", call: {
+        target: { primaryKey: registeredSession }, input: { message: "First context-bound message" },
+      } }]));
+    } else {
+      await flushPromises();
+      expect(chat.calls.map(({ name }) => name)).toEqual(["createSession"]);
+      expect(chat.directMount.instance.state.values.value.session).toEqual(change === "selected other session"
+        ? objectRef(AGENT_SESSION, registeredPeer) : null);
+    }
+  });
+
+  it("keeps a draft when the reader cancels the prepared send", async () => {
+    const invoke = vi.fn((): PanelOperationOutcome => sent());
+    const chat = await mountRegisteredChat({ sessionId: registeredSession, cancelConfirmation: name => name === "send", invoke });
+    await vi.waitFor(() => expect(chat.projectionRef.value?.component?.session?.id).toBe(registeredSession));
+    await chat.send("Keep this draft");
+    expect(chat.calls).toMatchObject([{ name: "send", call: { input: { message: "Keep this draft" } } }]);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(chat.composer().value).toBe("Keep this draft");
+  });
+
+  it.each(["event", "stopped snapshot", "same-stream history cut"] as const)("consumes a terminal %s before releasing only that reply", async terminal => {
+    const nextRun = chatId(71), peerRun = chatId(72);
+    const makeCut = (run: AgentSessionRunValue, seq: number, messages: AgentSessionHistoryValue["messages"] = []) => ({
+      run, cursor: position(seq, run.id), messages, pendingMessages: [], pendingQuestions: [], artifacts: [],
+    });
+    const peer = makeCut(makeRun(peerRun), 1);
+    const artifactReceipt = deferred<ProductPanelReadResponse>();
+    let current = makeCut(makeRun(liveRun), 6);
+    const chat = await mountRegisteredChat({ sessionId: registeredSession, peer: true,
+      history: sid => {
+        const cut = sid === registeredPeer ? peer : current;
+        return tail(sid, { latestRun: cut, messages: cut.messages, runs: [cut.run] });
+      },
+      invoke(name) {
+        expect(name).toBe("send");
+        current = makeCut(makeRun(nextRun), 1);
+        return { kind: "success", data: { sessionId: registeredSession,
+          delivery: { messageId: chatId(73), runId: nextRun, delivery: "run", status: "running" }, replayed: false } };
+      },
+      artifacts: () => artifactReceipt.promise,
+    });
+    const reply = (cursor: ReturnType<typeof position>) => chat.observed.find(item => item.request.dataName === "reply"
+      && item.request.runtimeParams?.position === encodeAgentSessionRunPosition(cursor));
+    const { first, other } = await vi.waitFor(() => {
+      const first = reply(position(6)), other = reply(peer.cursor);
+      expect(first).toBeDefined();
+      expect(other).toBeDefined();
+      return { first: first!, other: other! };
+    });
+    expect(chat.projectionRef.value?.component?.busy).toBe(true);
+    const busyAtRelease: Array<boolean | undefined> = [];
+    first.stop.mockImplementation(() => { busyAtRelease.push(chat.projectionRef.value?.component?.busy); });
+    const message = assistantMessage(newMessage, liveRun, 1, "Final answer is retained");
+    current = makeCut(makeRun(liveRun, "stopped", newMessage), 8, [message]);
+    if (terminal === "event") {
+      appendReply(first, 7, { type: "message_end", messageId: newMessage, messageSeq: 1, contextSeq: 1, message: message.message });
+      appendReply(first, 8, { type: "agent_end", status: "stopped", stopReason: "stop", errorMessage: null, answerMessageId: newMessage, workspaceCommit: null });
+    } else if (terminal === "stopped snapshot") {
+      const item = agentSessionReplyItemSchema.parse({ type: "snapshot", snapshot: current });
+      first.handlers.append([item], encodeAgentSessionRunPosition(current.cursor));
+    } else {
+      const tasks = chat.observed.find(item => item.request.dataName === "taskSnapshot" && item.request.memberPath[0]?.member === "chat")!;
+      tasks.handlers.value?.({ status: "ready", value: { sessionId: registeredSession, tasks: [], queuedRuns: [], preparationFailures: [] } });
+    }
+    expect(first.stop).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(chat.member().textContent).toContain("Final answer is retained");
+      expect(first.stop).toHaveBeenCalledOnce();
+    });
+    expect(busyAtRelease).toEqual([false]);
+    expect(chat.complete).not.toHaveBeenCalled();
+    expect(other.stop).not.toHaveBeenCalled();
+    const peerMessage = chatId(75);
+    appendReply(other, 2, { type: "message_end", messageId: peerMessage, messageSeq: 1, contextSeq: 1,
+      message: assistantMessage(peerMessage, peerRun, 1, "Peer reply can still advance").message }, registeredPeer, peerRun);
+    await vi.waitFor(() => expect(chat.member("peer").textContent).toContain("Peer reply can still advance"));
+    await chat.send("A new run still has its own reply");
+    const next = await vi.waitFor(() => {
+      const observer = reply(position(1, nextRun));
+      expect(observer).toBeDefined();
+      return observer!;
+    });
+    const nextMessage = chatId(76);
+    appendReply(next, 2, { type: "message_end", messageId: nextMessage, messageSeq: 2, contextSeq: 2,
+      message: assistantMessage(nextMessage, nextRun, 2, "Next reply can still advance").message }, registeredSession, nextRun);
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("Next reply can still advance"));
+    expect(next.stop).not.toHaveBeenCalled();
+    expect(other.stop).not.toHaveBeenCalled();
+    artifactReceipt.resolve({ status: "ready", value: [] });
+    await vi.waitFor(() => expect(chat.complete).toHaveBeenCalledTimes(1));
+    expect(chat.complete).toHaveBeenCalledWith({ sessionId: registeredSession, runId: liveRun, ok: true, artifacts: [] });
+  });
+
+  it("retries a denied task snapshot through the registered task value read", async () => {
+    const taskId = chatId(74);
+    let admitted = false;
+    const chat = await mountRegisteredChat({ sessionId: registeredSession,
+      history: sid => tail(sid, { runs: [makeRun(oldRun, "stopped", oldMessage)],
+        messages: [assistantMessage(oldMessage, oldRun, 1, "Recorded reply")] }),
+      tasks: sessionId => ({ sessionId, queuedRuns: [], preparationFailures: [], tasks: admitted ? [{
+        kind: "agent", id: taskId, root: { sessionId, runId: oldRun }, title: "Task restored after retry", createdAt: date,
+        agentName: "Task reader", status: "completed", error: null, parentTaskId: null, process: { mode: "none" },
+      }] : [] }),
+    });
+    const taskReads = () => chat.observed.filter(item => item.request.dataName === "taskSnapshot");
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("Recorded reply"));
+    const first = taskReads()[0]!;
+    first.handlers.end({ status: "forbidden", reason: "Tasks are currently denied" });
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("Tasks are currently denied"));
+    expect(first.stop).toHaveBeenCalled();
+    admitted = true;
+    const retry = [...chat.member().querySelectorAll<HTMLButtonElement>("button")]
+      .find(button => button.textContent?.trim() === en.assistant.retry);
+    expect(retry).toBeDefined();
+    retry!.click();
+    await vi.waitFor(() => expect(taskReads()).toHaveLength(2));
+    const process = await vi.waitFor(() => {
+      const button = chat.member().querySelector<HTMLButtonElement>(".process-toggle");
+      expect(button).toBeTruthy();
+      return button!;
+    });
+    if (process.getAttribute("aria-expanded") === "false") process.click();
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("Task restored after retry"));
+    expect(taskReads()[1]!.request.inputs?.sessionTarget).toEqual(objectRef(AGENT_SESSION, registeredSession));
+  });
+
+  it("resolves authorized candidates and keeps a declared missing agent unavailable", async () => {
+    for (const [target, fallback] of [
+      [{ kind: "preset", agentKind: "regular" }, undefined],
+      [{ kind: "page-default" }, { kind: "id", id: REGULAR_AGENT.id }],
+    ] as const) {
+      const chat = await mountRegisteredChat({ agentId: null, agents: [DEPT_AGENT, REGULAR_AGENT], target, defaultAgent: fallback });
+      await vi.waitFor(() => expect(chat.member().querySelector(".sdk-agent-chat-title")?.textContent).toBe(REGULAR_AGENT.name));
+      expect(chat.claimComposer).toHaveBeenCalledOnce();
+      const release = chat.claimComposer.mock.results[0]!.value;
+      chat.cleanup();
+      detached.delete(chat.cleanup);
+      expect(release).toHaveBeenCalledOnce();
+    }
+    const blocked = await mountRegisteredChat({ agentId: DEPT_AGENT.id, agents: [REGULAR_AGENT] });
+    await vi.waitFor(() => expect(blocked.member().textContent).toContain(en.assistant.agentUnavailable));
+    expect(blocked.member().querySelector("textarea")).toBeNull();
+    expect(blocked.calls).toEqual([]);
+  });
+
+  it("uses the registered conversation for an artifact action, the header, and the selected artifact", async () => {
+    const instruction: AgentSessionHistoryValue["messages"][number] = { id: chatId(67), runId: oldRun, messageSeq: 1, contextSeq: 1,
+      message: { role: "user", content: "Initial prompt", timestamp: 1 } };
+    const answer = assistantMessage(oldMessage, oldRun, 2, "See [Summary](outputs/summary.md)");
+    const history = (sid: string) => tail(sid, { messages: [instruction, answer], runs: [makeRun(oldRun, "stopped", oldMessage)] });
+    const chat = await mountRegisteredChat({ sessionId: registeredSession, agentId: REGULAR_AGENT.id, agents: [REGULAR_AGENT, DEPT_AGENT],
+      props: { agentId: REGULAR_AGENT.id },
+      history, invoke: () => sent() });
+    await vi.waitFor(() => expect(chat.member().querySelector("[data-registered-header]")?.textContent)
+      .toBe(`${registeredSession}|${DEPT_AGENT.id}|Registered conversation|true`));
+    expect(chat.member().querySelector(`[data-reply-id="${oldMessage}"]`)?.textContent).toContain(oldRun);
+    expect(await chat.projectionRef.value!.component!.initialInstruction()).toBe("Initial prompt");
+    await vi.waitFor(() => expect(chat.member().querySelector<HTMLButtonElement>(".artifact-card")?.disabled).toBe(false));
+    chat.member().querySelector<HTMLButtonElement>(".artifact-card")!.click();
+    expect(chat.artifactChanged).toHaveBeenCalledWith({ sessionId: registeredSession, runId: oldRun, path: "outputs/summary.md", title: "Summary" });
+    expect(chat.agentChanged).toHaveBeenCalledWith(DEPT_AGENT.id);
+    const view = chat.member().querySelector(".conversation");
+    chat.viewProps.value = { ...chat.viewProps.value, sessionId: registeredPeer };
+    await vi.waitFor(() => expect(chat.projectionRef.value?.component?.session?.id).toBe(registeredPeer));
+    expect(chat.member().querySelector(".conversation")).toBe(view);
+    await chat.projectionRef.value!.component!.requestArtifactAction("Generate PPT from outputs/summary.md");
+    expect(chat.calls).toMatchObject([{ name: "send", call: { target: { primaryKey: registeredPeer }, input: { message: "Generate PPT from outputs/summary.md" } } }]);
+  });
+
+  it("rejects an artifact action without a session or without admission of a new run", async () => {
+    const action = "Generate PPT from outputs/summary.md";
+    const empty = await mountRegisteredChat();
+    const emptyApi = await vi.waitFor(() => {
+      const api = empty.projectionRef.value?.component;
+      expect(api).toBeTruthy();
+      return api!;
+    });
+    await expect(emptyApi.requestArtifactAction(action)).rejects.toThrow();
+    expect(empty.calls).toEqual([]);
+
+    let attempts = 0;
+    const selected = await mountRegisteredChat({ sessionId: registeredSession, invoke: () => ++attempts === 1
+      ? { kind: "refusal", code: "SEND_REFUSED", message: "This artifact action is not allowed" } : sent("receipt") });
+    const api = await vi.waitFor(() => {
+      const exposed = selected.projectionRef.value?.component;
+      expect(exposed?.session?.id).toBe(registeredSession);
+      return exposed!;
+    });
+    await expect(api.requestArtifactAction(action)).rejects.toThrow("This artifact action is not allowed");
+    await expect(api.requestArtifactAction(action)).rejects.toThrow();
+    expect(selected.calls).toEqual(["send", "send"].map(name => ({ name,
+      call: { target: { kind: "object", objectType: AGENT_SESSION, primaryKey: registeredSession }, input: { message: action } },
+    })));
+    expect(selected.observed.some(item => item.request.dataName === "reply")).toBe(false);
+  });
+
+  it("keeps the composer through collapse, expands a panel entry, and passes creation context", async () => {
+    const sessionContext = { token: ["a", 2] };
+    let accepted = false;
+    const settled = { run: makeRun(liveRun, "stopped", newMessage), cursor: position(8),
+      messages: [assistantMessage(newMessage, liveRun, 1, "Entry answer")], pendingMessages: [], pendingQuestions: [], artifacts: [] };
+    const chat = await mountRegisteredChat({ props: { greeting: "Welcome", description: "Details", sessionContext },
+      history: sid => tail(sid, accepted ? { latestRun: settled, runs: [settled.run], messages: settled.messages } : {}),
+      invoke: name => {
+        if (name === "createSession") return { kind: "success", data: { sessionId: registeredSession } };
+        accepted = true;
+        return sent();
+      },
+    });
+    await vi.waitFor(() => expect(chat.member().querySelector(".greeting")?.textContent).toBe("Welcome"));
+    expect(chat.member().querySelector(".agent-description")?.textContent).toBe("Details");
+    const view = chat.member().querySelector(".conversation");
+    chat.viewProps.value = { ...chat.viewProps.value, collapsed: true };
+    await flushPromises();
+    chat.composer().click();
+    await vi.waitFor(() => expect(chat.expanded).toHaveBeenCalledTimes(1));
+    const buttonProjection = { ...makeProjection({ kind: "id", id: DEPT_AGENT.id }),
+      conversationEntry: { target: { kind: "id" as const, id: DEPT_AGENT.id }, submit: true, newSession: true } };
+    const entry = mount(ConversationEntry, { props: { prefill: "Hello" }, global: { plugins: [i18n], provide: {
+      [panelContextKey as symbol]: { expandPageComposer: chat.trigger },
+      [projectionKey as symbol]: { slot: "start", projection: buttonProjection },
+    } } });
+    try {
+      await entry.get("button").trigger("click");
+      await vi.waitFor(() => expect(chat.entryTriggered).toHaveBeenCalled());
+    } finally { entry.unmount(); }
+    expect(chat.calls).toMatchObject([{ name: "createSession", call: { input: { context: sessionContext } } },
+      { name: "send", call: { target: { primaryKey: registeredSession }, input: { message: "Hello" } } }]);
+    expect(chat.entryTriggered).toHaveBeenCalledWith({ slot: "start", submit: true, newSession: true, sessionId: registeredSession });
+    chat.viewProps.value = { ...chat.viewProps.value, collapsed: false };
+    await flushPromises();
+    expect(chat.member().querySelector(".conversation")).toBe(view);
+    const reset = await vi.waitFor(() => {
+      const button = chat.member().querySelector<HTMLButtonElement>(".sdk-agent-chat-btn");
+      expect(button?.disabled).toBe(false);
+      return button!;
+    });
+    reset.click();
+    await vi.waitFor(() => expect(chat.directMount.instance.state.values.value.session).toBeNull());
+    expect(chat.sessionChanged).toHaveBeenLastCalledWith(null);
+  });
+
+  it("uses the enclosing view binding and refuses presentation outside that view", async () => {
+    const display = useConversationDisplay({ features: () => [], embedded: true,
+      initial: { page: { featureId: "panel", instance: "/current", address: "/current" }, view: "full" },
+      admit: async () => ({ ok: false, reason: "outside_embedded_host" }),
+      context: page => ({ url: page.address, label: "Panel", selection: [] }),
+      leave: { leaves: () => false, confirm: async () => true },
+    });
+    display.registerPageController("/current", { applyState: vi.fn() });
+    const attach = vi.fn((_shell: Parameters<import("../../../agent-shell-ui/src/session-run-notices").PageSessionStream["attach"]>[0]) => vi.fn());
+    const chat = await mountRegisteredChat({ sessionId: registeredSession, display: () => display,
+      provided: { [pageSessionStream as symbol]: { binding: { viewId: "current-view" }, attach } }, invoke: () => sent() });
+    await vi.waitFor(() => expect(attach).toHaveBeenCalled());
+    await chat.send("Present this");
+    expect(chat.calls).toMatchObject([{ name: "send", call: { input: { presentationBinding: { viewId: "current-view", initialPage: { url: "/current" } } } } }]);
+    const shell = attach.mock.calls[0]![0];
+    const result = await shell.present({ type: "presentation", sessionId: registeredSession, runId: liveRun, toolCallId: "call-1",
+      target: { kind: "page", address: "/elsewhere" } });
+    expect(result).toMatchObject({ status: "not_opened", reason: "outside_embedded_host", current: { target: { url: "/current" } } });
+  });
+
+  it.each(["nonempty", "empty", "refused"] as const)("only reads artifacts for the newly completed run, with a %s result", async kind => {
+    const older = makeRun(oldRun, "stopped", oldMessage);
+    const old = assistantMessage(oldMessage, oldRun, 1, "A previous completed answer");
+    const produced: RuntimeArtifact[] = [7, 8].map(seq => ({ id: chatId(40 + seq), sessionId: registeredSession, runId: liveRun,
+      path: "outputs/report.md", seq, createdAt: date, mediaType: "text/markdown", sha256: "a".repeat(64), size: seq, toolCallId: null }));
+    let admitted = false;
+    const chat = await mountRegisteredChat({ sessionId: registeredSession,
+      history: sid => tail(sid, { messages: [old], runs: [older], latestRun: admitted ? {
+        run: makeRun(liveRun), cursor: position(6), messages: [], pendingMessages: [], pendingQuestions: [], artifacts: [],
+      } : null }),
+      invoke(name) { expect(name).toBe("send"); admitted = true; return sent(); },
+      artifacts: runId => {
+        expect(runId).toBe(liveRun);
+        return kind === "refused" ? { status: "forbidden", reason: "Artifact read revoked" }
+          : { status: "ready", value: kind === "empty" ? [] : produced };
+      },
+    });
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("A previous completed answer"));
+    expect(chat.complete).not.toHaveBeenCalled();
+    expect(chat.reads.some(read => read.dataName === "runArtifacts")).toBe(false);
+    await chat.send("Produce a report");
+    const link = await vi.waitFor(() => {
+      const reply = chat.observed.find(item => item.request.dataName === "reply");
+      expect(reply?.request.runtimeParams?.position).toBe(encodeAgentSessionRunPosition(position(6)));
+      return reply!;
+    });
+    appendReply(link, 7, { type: "message_end", messageId: newMessage, messageSeq: 2, contextSeq: 2,
+      message: assistantMessage(newMessage, liveRun, 2, "The new answer is ready").message });
+    const stopped = { type: "agent_end", status: "stopped", stopReason: "stop", errorMessage: null, answerMessageId: newMessage, workspaceCommit: null } as const;
+    appendReply(link, 8, stopped);
+    appendReply(link, 8, stopped);
+    await vi.waitFor(() => expect(chat.complete).toHaveBeenCalledTimes(1));
+    expect(chat.member().textContent).toContain("The new answer is ready");
+    const args = chat.complete.mock.calls[0]![0];
+    expect(args).toMatchObject({ sessionId: registeredSession, runId: liveRun, ok: true });
+    if (kind === "refused") {
+      expect(args).not.toHaveProperty("artifacts");
+      expect(chat.errors).toHaveBeenCalledWith("Artifact read revoked");
+    } else expect(args.artifacts).toEqual(kind === "empty" ? [] : produced);
+    expect(chat.reads.filter(read => read.dataName === "runArtifacts").map(read => read.runtimeParams?.runId)).toEqual([liveRun]);
+  });
+
+  it("accepts a receipt-only answer to a displayed question without opening or completing a run", async () => {
+    const question = { requestId: questionId, source: { session: { providerId: "workbench", sessionId: registeredSession }, runId: oldRun },
+      message: "Which shape do you prefer?", defaultAssumption: "Round",
+      options: [{ label: "Round", isDefault: true }, { label: "Square" }],
+    };
+    let answered = false;
+    const chat = await mountRegisteredChat({ sessionId: registeredSession,
+      history: sid => tail(sid, { pendingQuestions: answered ? [] : [question],
+        messages: answered ? [{ id: chatId(30), runId: null, messageSeq: 1, contextSeq: null,
+          message: { role: "notification", kind: "agent-answer", content: "Square", replyTo: questionId, source: { kind: "user" }, timestamp: 1 } }] : [],
+      }),
+      invoke(name) { expect(name).toBe("answer"); answered = true; return sent("receipt"); },
+    });
+    await vi.waitFor(() => expect(chat.member().querySelector(".questions-toggle")).toBeTruthy());
+    if (!chat.member().querySelector(".questions-body")) chat.member().querySelector<HTMLButtonElement>(".questions-toggle")!.click();
+    await vi.waitFor(() => expect(chat.member().textContent).toContain(question.message));
+    const option = [...chat.member().querySelectorAll<HTMLButtonElement>("button.question-option")]
+      .find(button => button.textContent?.includes("Square"))!;
+    option.click();
+    await flushPromises();
+    chat.member().querySelector(".questions-body")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(chat.calls).toMatchObject([{ name: "answer", call: {
+      target: { primaryKey: registeredSession }, input: { message: "Square", replyTo: questionId, selectedOption: 1 },
+    } }]));
+    await vi.waitFor(() => expect(chat.member().querySelector(".questions-toggle")).toBeNull());
+    expect(chat.observed.some(item => item.request.dataName === "reply")).toBe(false);
+    expect(chat.complete).not.toHaveBeenCalled();
+  });
+
+  it("replaces the live history cut, cancels the selected run and clears only the revoked member", async () => {
+    const privateNote = "This member's live detail";
+    const peerNote = "The other member's answer remains visible";
+    const olderText = "An earlier turn in this member";
+    const olderCursor = "older-registered-page";
+    const note = assistantMessage(newMessage, liveRun, 2, privateNote);
+    const run = { ...makeRun(liveRun), process: [{ kind: "note" as const, key: "main-note", runId: liveRun,
+      messageId: newMessage, text: privateNote, final: true, order: 1 }] };
+    const cut = { run, cursor: position(6), pendingMessages: [], pendingQuestions: [], messages: [note], artifacts: [] };
+    let finishRead!: (state: ProductPanelReadResponse) => void;
+    let revoked = false;
+    const pendingArtifacts = new Promise<ProductPanelReadResponse>(resolve => { finishRead = resolve; });
+    const taskId = chatId(61), childRun = chatId(62);
+    const chat = await mountRegisteredChat({ sessionId: registeredSession, peer: true,
+      history: (sid, before) => {
+        const earlier = { messages: [assistantMessage(oldMessage, oldRun, 1, sid === registeredPeer ? peerNote : olderText)],
+          runs: [makeRun(oldRun, "stopped", oldMessage)] };
+        if (sid === registeredPeer || before === olderCursor) return tail(sid, earlier);
+        return tail(sid, { messages: [note], runs: [run], latestRun: cut,
+          page: { messageSeq: 2, olderCursor, nextCursor: null, throughCursor: `${sid}:2` } });
+      },
+      historyDenied: sid => revoked && sid === registeredSession ? "Conversation access revoked" : undefined,
+      invoke(name) { expect(name).toBe("cancel"); return { kind: "success", data: { sessionId: registeredSession, runId: liveRun, accepted: true } }; },
+      artifacts: () => pendingArtifacts,
+      tasks: sid => ({ sessionId: sid, queuedRuns: [], preparationFailures: [], tasks: sid === registeredSession ? [{
+        kind: "agent", id: taskId, root: { sessionId: sid, runId: liveRun }, title: "Read the report", createdAt: date,
+        status: "running", error: null, agentName: "Task reader", parentTaskId: null, process: { mode: "inline" },
+      }] : [] }),
+    });
+    const child = await vi.waitFor(() => {
+      const observer = chat.observed.find(item => item.request.dataName === "taskProcess");
+      expect(observer?.request.runtimeParams?.taskId).toBe(taskId);
+      return observer!;
+    });
+    const childCursor = position(2, childRun);
+    const childSnapshot = agentSessionTaskProcessItemSchema.parse({ type: "snapshot", snapshot: {
+      cursor: childCursor, run: { id: childRun, status: "running", stopReason: null, answerMessageId: null,
+        process: [{ kind: "note", key: "child-note", runId: childRun, messageId: chatId(63), text: "Task reader is working", final: false, order: 1 }] },
+      messages: [], pendingMessages: [],
+    } });
+    child.handlers.append([childSnapshot], encodeAgentSessionRunPosition(childCursor));
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("Task reader is working"));
+    const link = await vi.waitFor(() => {
+      expect(chat.member().textContent).toContain(privateNote);
+      expect(chat.member("peer").textContent).toContain(peerNote);
+      const item = chat.observed.find(record => record.request.dataName === "reply");
+      expect(item?.request.runtimeParams?.position).toBe(encodeAgentSessionRunPosition(position(6)));
+      return item!;
+    });
+    chat.member().querySelector<HTMLButtonElement>(".history-more button")!.click();
+    await vi.waitFor(() => expect(chat.member().textContent).toContain(olderText));
+    expect(chat.reads.some(read => read.dataName === "history" && read.runtimeParams?.before === olderCursor)).toBe(true);
+    expect(chat.complete).not.toHaveBeenCalled();
+    const restored = { ...cut, cursor: position(7), run: { ...run, process: [{ ...run.process[0]!, text: "Restored child of the same run" }] },
+      messages: [assistantMessage(newMessage, liveRun, 2, "Restored child of the same run")] };
+    link.handlers.append([agentSessionReplyItemSchema.parse({ type: "snapshot", snapshot: restored })], encodeAgentSessionRunPosition(restored.cursor));
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("Restored child of the same run"));
+    expect(chat.member().textContent).not.toContain(privateNote);
+    expect(chat.member().textContent).toContain(olderText);
+    chat.member().querySelector<HTMLButtonElement>(`button[aria-label="${en.assistant.stop}"]`)!.click();
+    await vi.waitFor(() => expect(chat.calls).toMatchObject([{ name: "cancel", call: { target: { primaryKey: registeredSession }, input: { runId: liveRun } } }]));
+    appendReply(link, 8, { type: "agent_end", status: "stopped", stopReason: "aborted", errorMessage: null, answerMessageId: newMessage, workspaceCommit: null });
+    await vi.waitFor(() => expect(chat.reads.some(read => read.dataName === "runArtifacts")).toBe(true));
+    revoked = true;
+    // The task value stays live after the reply's own terminal batch releases its observation.
+    const taskSource = chat.observed.find(item => item.request.dataName === "taskSnapshot" && item.request.memberPath[0]?.member === "chat")!;
+    taskSource.handlers.end({ status: "forbidden", reason: "Conversation access revoked" });
+    finishRead({ status: "ready", value: [{ id: chatId(60), runId: liveRun, sessionId: registeredSession, path: "outputs/private.md",
+      seq: 8, createdAt: date, mediaType: "text/markdown", sha256: "a".repeat(64), size: 8, toolCallId: null }] });
+    await vi.waitFor(() => {
+      expect(chat.member().textContent).toContain("Conversation access revoked");
+      expect(chat.member().textContent).not.toContain("Restored child of the same run");
+      expect(chat.member().textContent).not.toContain(olderText);
+      expect(chat.member("peer").textContent).toContain(peerNote);
+    });
+    expect(link.stop).toHaveBeenCalled();
+    expect(child.stop).toHaveBeenCalled();
+    expect(chat.observed.find(item => item.request.dataName === "taskSnapshot" && item.request.memberPath[0]?.member === "peer")?.stop).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(chat.complete).toHaveBeenCalledTimes(1));
+    const payload = chat.complete.mock.calls[0]![0];
+    expect(payload).toMatchObject({ sessionId: registeredSession, runId: liveRun, ok: false });
+    expect(payload).not.toHaveProperty("artifacts");
+  });
+
+  it("uses authenticated host feedback, prefers the explicit port, and keeps preview without feedback", async () => {
+    const makeFeedback = (): ShellFeedbackPort => ({
+      read: vi.fn(async () => null),
+      submit: vi.fn(async (_target, next) => ({ rating: next.rating, reason: next.reason })),
+      remove: vi.fn(async () => undefined),
+    });
+    const history = (sid: string) => tail(sid, { messages: [assistantMessage(oldMessage, oldRun, 1, "A feedback answer")],
+      runs: [makeRun(oldRun, "stopped", oldMessage)] });
+    const selector = `button[aria-label="${en.assistant.like}"]`;
+    for (const explicit of [false, true]) {
+      const host = makeFeedback(), prop = makeFeedback();
+      const chat = await mountRegisteredChat({ sessionId: registeredSession, history, feedback: host, ...(explicit && { explicitFeedback: prop }) });
+      await vi.waitFor(() => expect(chat.member().querySelector(selector)).toBeTruthy());
+      chat.member().querySelector<HTMLButtonElement>(selector)!.click();
+      await vi.waitFor(() => expect((explicit ? prop : host).submit).toHaveBeenCalledWith(
+        { sessionId: registeredSession, runId: oldRun, messageId: oldMessage }, { rating: "like", reason: "" },
+      ));
+      if (explicit) expect(host.submit).not.toHaveBeenCalled();
+    }
+    const authHost = createPanelChatHost("app-1");
+    expect(authHost.feedback).toBeDefined();
+    expect(typeof authHost.feedback?.read).toBe("function");
+    expect(typeof authHost.feedback?.submit).toBe("function");
+    expect(typeof authHost.feedback?.remove).toBe("function");
+    const preview = previewPanelChatHost();
+    expect(preview.feedback).toBeUndefined();
+    const chat = await mountRegisteredChat({ sessionId: registeredSession, history, feedback: preview.feedback });
+    await vi.waitFor(() => expect(chat.member().textContent).toContain("A feedback answer"));
+    expect(chat.member().querySelector(selector)).toBeNull();
   });
 });

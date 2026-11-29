@@ -43,8 +43,63 @@ export function agentSessionRunUsage(
   return hasTokens(sum) ? { counts: sum } : undefined;
 }
 
+type PendingMessage = AgentSessionRunSnapshotValue["pendingMessages"][number];
+
+/** Place details against messages without changing any entry's identity or first position. */
+export function orderAgentSessionProcess(
+  entries: readonly AgentSessionProcessEntry[],
+  messages: readonly AgentSessionMessageRecord[],
+  pendingMessages: readonly PendingMessage[] = [],
+): AgentSessionProcessEntry[] {
+  const runId = entries[0]?.runId;
+  const runMessages = [...orderedSessionRecords(messages.filter(record => record.runId === runId)), ...pendingMessages];
+  const anchors = new Map(runMessages.map(({ id, message }, index) => [id, {
+    timestamp: message.timestamp, index, first: Infinity, last: -Infinity,
+  }]));
+  const toolMessages = new Map<string, string>();
+  for (const { id, message } of runMessages) {
+    if (message.role !== "assistant") continue;
+    for (const part of message.content) {
+      if (part.type === "toolCall") toolMessages.set(part.id, id);
+    }
+  }
+  for (const [index, entry] of entries.entries()) {
+    if (entry.kind === "detail") continue;
+    const id = entry.kind === "tool" ? toolMessages.get(entry.toolCallId) : entry.messageId;
+    const anchor = id === undefined ? undefined : anchors.get(id);
+    if (anchor) {
+      anchor.first = Math.min(anchor.first, index);
+      anchor.last = index;
+    }
+  }
+
+  // A message with no visible block still has a boundary before the next visible message.
+  const timeline = [...anchors.values()];
+  let next = Infinity;
+  for (const anchor of [...timeline].reverse()) {
+    if (anchor.first === Infinity) anchor.first = next;
+    next = anchor.first;
+  }
+
+  const placed = entries.map((entry, index) => {
+    if (entry.kind !== "detail") return { entry, index, at: index, side: 0, boundary: 0, time: 0 };
+    if (entry.detail.scope === "message" && entry.detail.ref) {
+      const anchor = anchors.get(entry.detail.ref);
+      if (!anchor) return { entry, index, at: Infinity, side: 0, boundary: 0, time: 0 };
+      const hasBlock = anchor.last !== -Infinity;
+      return { entry, index, at: hasBlock ? anchor.last : anchor.first, side: hasBlock ? 1 : -1, boundary: anchor.index * 2 + 1, time: 0 };
+    }
+    const time = entry.timestamp ?? Infinity;
+    const anchor = timeline.find(message => time <= message.timestamp);
+    return { entry, index, at: anchor?.first ?? Infinity, side: anchor ? -1 : 1, boundary: anchor ? anchor.index * 2 : 0, time };
+  });
+  // History pages have independent order values. The supplied sequence is the non-detail order.
+  return placed.sort((a, b) => a.at - b.at || a.side - b.side || a.boundary - b.boundary
+    || a.time - b.time || a.index - b.index).map(({ entry }) => entry);
+}
+
 function nextOrder(entries: readonly AgentSessionProcessEntry[], seq: number) {
-  return Math.max(seq, (entries.at(-1)?.order ?? -1) + 1);
+  return entries.reduce((next, entry) => Math.max(next, entry.order + 1), seq);
 }
 
 function updateMessageProcess(
@@ -85,7 +140,10 @@ function updateMessageProcess(
     const entry = sessionMessageProcessPart(runId, messageId, index, part, settled, answerMessageId, order);
     if (entry) {
       projected.set(entry.key, entry);
-      if (!existingKeys.has(entry.key)) order++;
+      if (!existingKeys.has(entry.key)) {
+        current = [...current, entry];
+        order++;
+      }
     }
   }
   const next: AgentSessionProcessEntry[] = [];
@@ -97,13 +155,14 @@ function updateMessageProcess(
     const replacement = projected.get(entry.key);
     if (replacement) {
       next.push({ ...replacement, order: entry.order });
-      projected.delete(entry.key);
     }
   }
-  return next.concat([...projected.values()]).sort((a, b) => a.order - b.order);
+  return next;
 }
 
-function mergeProcess(entries: AgentSessionProcessEntry[], event: ProcessEvent, seq: number) {
+function mergeProcess(
+  entries: AgentSessionProcessEntry[], event: ProcessEvent, seq: number, history: readonly AgentSessionProcessEntry[],
+) {
   const change = event.entry;
   const index = entries.findIndex(entry => change.kind === "tool"
     ? entry.kind === "tool" && entry.toolCallId === change.toolCallId
@@ -115,7 +174,12 @@ function mergeProcess(entries: AgentSessionProcessEntry[], event: ProcessEvent, 
   let entry: AgentSessionProcessEntry;
   if (event.type === "process_started") {
     entry = { ...event.entry, order, output: previous?.kind === "tool" ? previous.output : "" };
-  } else if (event.entry.kind === "detail" || event.entry.kind === "input") {
+  } else if (event.entry.kind === "detail") {
+    const { timestamp, ...detail } = event.entry;
+    const first = previous ?? history.find(entry => entry.key === detail.key);
+    const firstTimestamp = first?.kind === "detail" ? first.timestamp : timestamp;
+    entry = { ...detail, order: first?.order ?? order, ...(firstTimestamp !== undefined && { timestamp: firstTimestamp }) };
+  } else if (event.entry.kind === "input") {
     entry = { ...event.entry, order };
   } else {
     if (previous?.kind !== "tool") throw new Error("Session tool update has no initial process entry");
@@ -136,46 +200,93 @@ interface SessionReader<Snapshot, Item> {
   apply(item: Item): Snapshot;
 }
 
+interface ReplyReader extends SessionReader<DisplaySnapshot, AgentSessionReplyItem> {
+  /** Refresh from a paged history cut. A snapshot delivered to apply covers the whole run. */
+  applyHistoryCut(cut: AgentSessionRunSnapshotValue): DisplaySnapshot;
+  mergeHistory(messages: readonly AgentSessionMessageRecord[], process: readonly AgentSessionProcessEntry[]): DisplaySnapshot;
+}
+
 /** Each task card consumes only its child run's display projection. */
 export function createAgentSessionReadState(initial: AgentSessionTaskProcessSnapshot & { pendingQuestions?: never }):
   SessionReader<AgentSessionTaskProcessSnapshot, AgentSessionTaskProcessItem>;
 /** Start at the history cut. Keep this reader when an observation reopens at its last consumed cursor. */
 // eslint-disable-next-line no-redeclare -- TypeScript overload; one runtime implementation.
 export function createAgentSessionReadState(initial: AgentSessionRunSnapshotValue, historyMessages?: readonly AgentSessionMessageRecord[]):
-  SessionReader<DisplaySnapshot, AgentSessionReplyItem>;
+  ReplyReader;
 // eslint-disable-next-line no-redeclare -- TypeScript overload; one runtime implementation.
 export function createAgentSessionReadState(
   initial: AgentSessionRunSnapshotValue | AgentSessionTaskProcessSnapshot,
   historyMessages: readonly AgentSessionMessageRecord[] = [],
 ): SessionReader<DisplaySnapshot | AgentSessionTaskProcessSnapshot, AgentSessionReplyItem | AgentSessionTaskProcessItem> {
-  const settled = new Map(historyMessages.map(row => [row.id, row]));
+  const history = new Map(historyMessages.map(row => [row.id, row]));
+  const settled = new Map<string, AgentSessionMessageRecord>();
+  let hasFullReplySnapshot = false;
+  let historyProcess: readonly AgentSessionProcessEntry[] = [];
+  function replyUsage(run: AgentSessionRunValue) {
+    const messages = hasFullReplySnapshot ? [...settled.values()] : [...history.values(), ...settled.values()];
+    return agentSessionRunUsage(run, messages);
+  }
   function fromSnapshot(cut: AgentSessionRunSnapshotValue | AgentSessionTaskProcessSnapshot): DisplaySnapshot | AgentSessionTaskProcessSnapshot {
     if (!("pendingQuestions" in cut)) return { ...cut, messages: orderedSessionRecords(cut.messages) };
     for (const row of cut.messages) settled.set(row.id, row);
     return { ...cut, messages: orderedSessionRecords(cut.messages),
-      run: { ...cut.run, usage: agentSessionRunUsage(cut.run, [...settled.values()]) } };
+      run: { ...cut.run, usage: replyUsage(cut.run) } };
   }
   let value = fromSnapshot(initial);
+  function displayProcess() {
+    const records = new Map(history);
+    for (const row of value.messages) records.set(row.id, row);
+    const live = value.run.process;
+    const liveKeys = new Set(live.map(entry => entry.key));
+    const prefix = historyProcess.filter(entry => !liveKeys.has(entry.key)
+      && (entry.kind !== "note" || entry.messageId !== value.run.answerMessageId));
+    return orderAgentSessionProcess([...prefix, ...live], [...records.values()], value.pendingMessages);
+  }
+  function display(process = displayProcess()): DisplaySnapshot | AgentSessionTaskProcessSnapshot {
+    const snapshot = { ...value };
+    snapshot.run = { ...snapshot.run, process };
+    return snapshot;
+  }
+  let displayed = display();
+  function mergeHistory(messages: readonly AgentSessionMessageRecord[], process: readonly AgentSessionProcessEntry[]) {
+    for (const row of messages) {
+      if (row.runId === value.run.id) history.set(row.id, row);
+    }
+    historyProcess = process.filter(entry => entry.runId === value.run.id);
+    if ("pendingQuestions" in value && !hasFullReplySnapshot) {
+      value = { ...value, run: { ...value.run, usage: replyUsage(value.run) } };
+    }
+    return displayed = display();
+  }
   // Runtime block indices can skip content that has no public delta. Keep those indices until the full message arrives.
   const blocks = new Map<string, Map<number, AssistantMessage["content"][number]>>();
-  function apply(item: AgentSessionReplyItem | AgentSessionTaskProcessItem): DisplaySnapshot | AgentSessionTaskProcessSnapshot {
-    if (item.type === "snapshot") {
-      const cut = item.snapshot;
-      if (cut.cursor.runId !== value.cursor.runId) throw new Error("Session snapshot belongs to another run");
-      if (cut.cursor.streamId === value.cursor.streamId && cut.cursor.seq < value.cursor.seq) return value;
-      blocks.clear();
-      return value = fromSnapshot(cut);
+  function applySnapshot(cut: AgentSessionRunSnapshotValue | AgentSessionTaskProcessSnapshot, full: boolean) {
+    if (cut.cursor.runId !== value.cursor.runId) throw new Error("Session snapshot belongs to another run");
+    if (cut.cursor.streamId === value.cursor.streamId && cut.cursor.seq < value.cursor.seq) return displayed;
+    blocks.clear();
+    if (full && "pendingQuestions" in cut) {
+      // Recovery snapshots carry all run messages, even when the stream ID stays the same.
+      settled.clear();
+      hasFullReplySnapshot = true;
     }
+    value = fromSnapshot(cut);
+    return displayed = display();
+  }
+  function applyHistoryCut(cut: AgentSessionRunSnapshotValue) {
+    return applySnapshot(cut, false);
+  }
+  function apply(item: AgentSessionReplyItem | AgentSessionTaskProcessItem): DisplaySnapshot | AgentSessionTaskProcessSnapshot {
+    if (item.type === "snapshot") return applySnapshot(item.snapshot, true);
     const { cursor, event, timestamp } = item.envelope;
     if (cursor.runId !== value.cursor.runId || cursor.streamId !== value.cursor.streamId) {
       throw new Error("Session event does not match the current run and stream");
     }
-    if (cursor.seq <= value.cursor.seq) return value;
+    if (cursor.seq <= value.cursor.seq) return displayed;
     const next = { ...value, cursor };
     switch (event.type) {
       case "process_started":
       case "process_changed":
-        next.run = { ...value.run, process: mergeProcess(value.run.process, event, cursor.seq) };
+        next.run = { ...value.run, process: mergeProcess(value.run.process, event, cursor.seq, historyProcess) };
         break;
       case "message_start":
         blocks.delete(event.messageId);
@@ -233,7 +344,7 @@ export function createAgentSessionReadState(
         if ("pendingQuestions" in next) {
           settled.set(message.id, message);
           if (event.type === "message_end" && event.message.role === "assistant") {
-            next.run = { ...next.run, usage: agentSessionRunUsage(next.run, [...settled.values()]) };
+            next.run = { ...next.run, usage: replyUsage(next.run) };
           }
         }
         next.pendingMessages = value.pendingMessages.filter(pending => pending.id !== message.id);
@@ -246,7 +357,7 @@ export function createAgentSessionReadState(
       case "usage_updated":
         if ("pendingQuestions" in next) {
           next.run = { ...next.run, usageReport: event.usage };
-          next.run.usage = agentSessionRunUsage(next.run, [...settled.values()]);
+          next.run.usage = replyUsage(next.run);
         }
         break;
       case "artifact_registered":
@@ -260,7 +371,11 @@ export function createAgentSessionReadState(
             .map(entry => entry.kind === "tool" && entry.status === "running" ? { ...entry, status: "unknown" } : entry) };
         break;
     }
-    return value = next;
+    const changedProcess = next.run.process !== value.run.process || next.messages !== value.messages
+      || next.pendingMessages !== value.pendingMessages;
+    value = next;
+    return displayed = display(changedProcess ? undefined : displayed.run.process);
   }
-  return { get value() { return value; }, apply };
+  const reader = { get value() { return displayed; }, apply, applyHistoryCut, mergeHistory };
+  return reader;
 }

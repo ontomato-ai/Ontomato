@@ -8,6 +8,12 @@
         },
         "deepLink": true
       },
+      "agentTarget": {
+        "type": { "kind": "object", "objectType": "platform:AgentDefinition" }
+      },
+      "sessionTarget": {
+        "type": { "kind": "object", "objectType": "platform:AgentSession" }
+      },
       "pane": {
         "type": {
           "kind": "scalar",
@@ -40,23 +46,17 @@
         }
       },
       "chat": {
-        "id": "builtin-product-ops-frame-chat",
-        "component": "AgentChat",
-        "agent": {
-          "kind": "preset",
-          "agentKind": "ops-diagnosis"
+        "target": { "projectionId": "builtin-product-ops-frame-chat" },
+        "inputs": {
+          "agentTarget": { "state": "agentTarget" },
+          "sessionTarget": { "state": "sessionTarget" },
+          "sessionId": { "state": "sessionId" }
         },
-        "state": {
-          "sessionId": "sessionId"
-        },
-        "config": {
-          "showHeader": false,
-          "greetingKey": "chat.greeting",
-          "descriptionKey": "chat.description",
-          "placeholderKey": "chat.placeholder"
-        },
-        "name": "Operations diagnosis conversation",
-        "description": "Persistent operations diagnosis AgentChat shared across pure-chat, side-by-side, and floating-composer states."
+        "outputs": {
+          "agentTarget": { "state": "agentTarget" },
+          "sessionTarget": { "state": "sessionTarget" },
+          "sessionId": { "state": "sessionId" }
+        }
       },
       "recentSessions": {
         "id": "builtin-product-ops-frame-recent-sessions",

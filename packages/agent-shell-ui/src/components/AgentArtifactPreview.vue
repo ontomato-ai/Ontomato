@@ -12,9 +12,9 @@ import {
   sameArtifactTarget,
 } from "../artifact-trail";
 import { shellContextKey, type QuestionView, type ShellQuestions } from "../context";
-import type { AgentHostClient } from "../host";
 import type {
   ArtifactRendererOverride,
+  ConversationArtifacts,
   OpenArtifact,
   ShellLabels,
   ToolRendererOverride,
@@ -23,12 +23,12 @@ import ArtifactPreviewCore from "./ArtifactPreviewCore.vue";
 
 /**
  * Standalone artifact preview block sharing the exact preview core and trail navigation with `AgentShell`.
- * Resolves serializable `AgentArtifactTarget` values via `AgentHostClient` and emits `update:artifact` on close or
+ * Resolves serializable `AgentArtifactTarget` values through the artifact port and emits `update:artifact` on close or
  * nested artifact navigation.
  */
 const props = withDefaults(
   defineProps<{
-    client: AgentHostClient;
+    client: ConversationArtifacts;
     labels: ShellLabels;
     artifact?: AgentArtifactTarget | null;
     inline?: boolean;

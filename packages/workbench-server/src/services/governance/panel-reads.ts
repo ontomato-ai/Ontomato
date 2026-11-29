@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { panelOptionListSchema, type PanelFormDescription, type PanelOptionList } from "@ontomato/contracts/panel-projection";
+import { panelFormDescriptionSchema, panelOptionListSchema, type PanelOptionList } from "@ontomato/contracts/panel-projection";
 import type { RuntimeJsonObject } from "@ontomato/contracts/agent-runtime-values";
 import { config } from "../../config/application";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
@@ -8,7 +8,7 @@ import { HttpError } from "../../utils/errors";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { ownerEnvelopeSchema, ownerWriteFailure } from "../product-panels/data-query-operations";
 import type { OwnerReadResult } from "../platform-ontology/owners";
-import { listPolicyEntries, policyObjectEntryUsagePayload, readPolicyChangePermission } from "./policy-access";
+import { listPolicyEntries, policyObjectEntryUsage, readPolicyChangePermission } from "./policy-access";
 
 /*
  * The governance owner access that panel operations still need outside the registered reads: policy-form entry usage
@@ -41,12 +41,13 @@ function governanceOwner(viewer: AssistantCredentials) {
   };
 }
 
-export async function withPolicyFormEntryUsage(
-  form: PanelFormDescription, viewer: AssistantCredentials, domainId: string | undefined, id: string,
-): Promise<PanelFormDescription> {
-  if (!domainId || form.values.postType !== 3) return form;
-  const { items } = await policyObjectEntryUsagePayload(viewer, domainId, id);
-  return { ...form, values: { ...form.values, entryUsage: items } };
+const policyFormFacts = z.object({ form: panelFormDescriptionSchema, entryRoots: z.unknown().optional() });
+
+export async function presentPolicyForm(payload: unknown, domainId: string) {
+  const { form, entryRoots } = policyFormFacts.parse(payload);
+  if (entryRoots === undefined) return form;
+  const entryUsage = await policyObjectEntryUsage(domainId, entryRoots);
+  return { ...form, values: { ...form.values, entryUsage } };
 }
 
 export function createGovernanceReadAdapters(viewer: AssistantCredentials) {
