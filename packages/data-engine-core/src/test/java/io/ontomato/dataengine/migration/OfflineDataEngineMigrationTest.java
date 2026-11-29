@@ -16,8 +16,6 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.SmartInitializingSingleton;
-import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -44,7 +42,9 @@ class OfflineDataEngineMigrationTest {
   @Test
   void assemblesOnlyPendingSelectionsAndLeavesSchedulingOff() throws Exception {
     String app = Application.class.getName();
-    OfflineDataEngineMigration.run(new String[] {app, "second=second"});
+    var beans = OfflineDataEngineMigration.run(new String[] {app, "second=second"});
+    assertFalse(beans.contains("runtimeCleanup"));
+    assertFalse(beans.contains(TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME));
     assertEquals(List.of("second"), executed);
     assertEquals(List.of("second"), assembled);
     assertEquals(Set.of("second"), applied);
@@ -80,9 +80,8 @@ class OfflineDataEngineMigrationTest {
   static class Application {
     @Bean
     @Lazy(false)
-    SmartInitializingSingleton checkScheduling(ApplicationContext context) {
-      return () -> assertFalse(context.containsBean(
-          TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME));
+    Object runtimeCleanup() {
+      throw new IllegalStateException("Runtime cleanup must not be assembled offline");
     }
 
     @Bean

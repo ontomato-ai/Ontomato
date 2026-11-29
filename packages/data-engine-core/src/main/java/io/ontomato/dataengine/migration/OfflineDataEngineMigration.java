@@ -1,8 +1,8 @@
 package io.ontomato.dataengine.migration;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
-import org.springframework.boot.LazyInitializationBeanFactoryPostProcessor;
 import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.scheduling.config.TaskManagementConfigUtils;
@@ -14,7 +14,7 @@ public final class OfflineDataEngineMigration {
   public static void main(String[] args) {
     int status = 0;
     try {
-      run(args);
+      System.out.println("Offline assembled beans: " + String.join(",", run(args)));
     } catch (Exception failure) {
       failure.printStackTrace(System.err);
       status = 1;
@@ -22,7 +22,7 @@ public final class OfflineDataEngineMigration {
     System.exit(status);
   }
 
-  static void run(String[] args) throws ClassNotFoundException {
+  static List<String> run(String[] args) throws ClassNotFoundException {
     if (args.length < 2) {
       throw new IllegalArgumentException(
           "Usage: OfflineDataEngineMigration <application-class> <migration-id>=<bean-name>...");
@@ -31,11 +31,14 @@ public final class OfflineDataEngineMigration {
     try (var context = new AnnotationConfigApplicationContext()) {
       ConfigDataEnvironmentPostProcessor.applyTo(context.getEnvironment());
       context.register(application);
-      context.addBeanFactoryPostProcessor(new LazyInitializationBeanFactoryPostProcessor());
-      // The edition's application class imports @EnableScheduling. Keep its bean assembly
-      // while omitting the processor that starts scheduled work on context refresh.
-      context.addBeanFactoryPostProcessor(factory ->
-          context.removeBeanDefinition(TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME));
+      context.addBeanFactoryPostProcessor(factory -> {
+        // Offline assembly needs selected beans and their dependencies, irrespective of how
+        // eagerly each definition is configured for a normal server start.
+        for (String name : factory.getBeanDefinitionNames()) {
+          factory.getBeanDefinition(name).setLazyInit(true);
+        }
+        context.removeBeanDefinition(TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME);
+      });
       context.refresh();
       var migrationNames = Set.of(context.getBeanNamesForType(DataEngineMigration.class, true, false));
       var selection = Arrays.stream(args, 1, args.length).map(argument -> {
@@ -48,8 +51,7 @@ public final class OfflineDataEngineMigration {
       }).toList();
       var runner = context.getBean(DataEngineMigrationRunner.class);
       runner.runSelected(selection);
-      System.out.println("Offline assembled beans: " + String.join(",",
-          Arrays.stream(context.getBeanFactory().getSingletonNames()).sorted().toList()));
+      return Arrays.stream(context.getBeanFactory().getSingletonNames()).sorted().toList();
     }
   }
 }
