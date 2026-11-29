@@ -28,6 +28,7 @@ import {
 } from "./state";
 import type { PanelText } from "./text";
 import { panelOperations } from "./operations";
+import { executeDeclaredPageAction } from "./panel-operation";
 import { memberInputValue, type PanelProjectionRegistration } from "./ports";
 import { PanelFormAdapters, type PanelDirtyFormEntry } from "./forms";
 import { jsonValuesEqual } from "./form-values";
@@ -111,6 +112,7 @@ export type PublisherPath = [PanelMemberPath[number], ...PanelMemberPath];
 
 /** Per-invocation agent context passed explicitly down a single `page_action` call chain. */
 export interface PanelAgentActionContext {
+  entryIsCurrent?: () => boolean;
   readonly agentRun: PanelAgentRunRef;
   completed?: {
     readonly intentId: string;
@@ -204,6 +206,35 @@ export type PanelMountedActionHandler = (request: {
   readonly expectedCheckedKeys?: readonly string[];
   readonly agentContext?: PanelAgentActionContext;
 }) => Promise<PanelMountedActionResult>;
+
+type ActionEntryOptions = {
+  readonly scope?: "default" | "row";
+  readonly entryInstanceId?: () => string;
+  readonly matches?: (request: PageActionRequestInput) => boolean;
+};
+
+type ActionEntry = {
+  scope: "default" | "row";
+  handler: PanelMountedActionHandler;
+  entryInstanceId: () => string;
+  matches?: ActionEntryOptions["matches"];
+};
+
+/** One opaque observation per mounted group, even on a page with many parameterized controls. */
+function createActionEntries() {
+  const entries: ActionEntry[] = [];
+  let last: { ids: string[]; token: string } | undefined;
+  return {
+    entries,
+    observedId() {
+      if (entries.length === 1) return entries[0]!.entryInstanceId();
+      const ids = entries.map(entry => entry.entryInstanceId());
+      if (last && last.ids.length === ids.length && last.ids.every((id, i) => id === ids[i])) return last.token;
+      last = { ids, token: randomId() };
+      return last.token;
+    },
+  };
+}
 
 /** Formats a concise human/agent summary of a dispatched panel operation response. */
 export function summarizeDispatchResponse(response: PanelHumanOperationDispatchResponse): string {
@@ -541,7 +572,7 @@ export interface PanelInstance {
   registerActionHandler(
     id: string,
     handler: PanelMountedActionHandler,
-    options?: { readonly scope?: "default" | "row"; readonly entryInstanceId?: () => string },
+    options?: ActionEntryOptions,
   ): () => void;
   /** Notifies mounted members that a panel operation completed. */
   operationCompleted(event: PanelOperationCompletion): void;
@@ -611,29 +642,26 @@ export function createPanelInstance(manifest: PanelManifest, options: PanelInsta
   function operationPath(operationId: string): PanelMemberPath | undefined {
     return operations.value.find((operation) => operation.id === operationId)?.memberPath;
   }
-  const actionHandlers = new Map<
-    string,
-    { scope: "default" | "row"; handler: PanelMountedActionHandler; entryInstanceId: () => string }[]
-  >();
+  const actionHandlers = new Map<string, ReturnType<typeof createActionEntries>>();
 
   function registerActionHandler(
     id: string,
     handler: PanelMountedActionHandler,
-    handlerOptions?: { readonly scope?: "default" | "row"; readonly entryInstanceId?: () => string },
+    handlerOptions?: ActionEntryOptions,
   ) {
     const scope = handlerOptions?.scope ?? "default";
     const defaultEntryId = randomId();
     const entryInstanceId = handlerOptions?.entryInstanceId ?? (() => defaultEntryId);
-    const list = actionHandlers.get(id) ?? [];
-    const entry = { scope, handler, entryInstanceId };
-    list.push(entry);
-    actionHandlers.set(id, list);
+    const key = scope === "row" ? `row:${id}` : id;
+    const group = actionHandlers.get(key) ?? createActionEntries();
+    const entry = { scope, handler, entryInstanceId, matches: handlerOptions?.matches };
+    group.entries.push(entry);
+    actionHandlers.set(key, group);
     return () => {
-      const current = actionHandlers.get(id);
-      if (!current) return;
-      const next = current.filter((item) => item !== entry);
-      if (next.length) actionHandlers.set(id, next);
-      else actionHandlers.delete(id);
+      const index = group.entries.indexOf(entry);
+      if (index < 0) return;
+      group.entries.splice(index, 1);
+      if (!group.entries.length) actionHandlers.delete(key);
     };
   }
 
@@ -698,7 +726,11 @@ export function createPanelInstance(manifest: PanelManifest, options: PanelInsta
     try {
       const path = writeOptions?.memberPath ?? operationPath(operationId);
       const agentScope = writeOptions?.agentContext;
-      const evaluator = writeOptions?.evaluateSubmission;
+      const evaluate = writeOptions?.evaluateSubmission;
+      const currentEntry = agentScope?.entryIsCurrent;
+      const evaluator: SubmissionEvaluator | undefined = currentEntry && evaluate
+        ? phase => currentEntry() ? evaluate(phase) : { ok: false, message: "The action button binding changed." }
+        : evaluate;
       const frozen = agentScope && evaluator ? evaluator("prepare") : null;
       if (frozen && !frozen.ok) {
         throw new PanelSubmissionStaleError(frozen.message);
@@ -993,47 +1025,37 @@ export function createPanelInstance(manifest: PanelManifest, options: PanelInsta
     const fullOperationId = prefix.length
       ? `${prefix.map((segment) => segment.member).join(".")}.${request.operation}`
       : request.operation;
-    const entries = actionHandlers.get(fullOperationId) ?? actionHandlers.get(request.operation) ?? [];
-    const preferredScope = request.rowKey !== undefined ? "row" : "default";
-    const matchedEntry =
-      entries.find((entry) => entry.scope === preferredScope)
-      ?? (request.rowKey === undefined ? entries[0] : undefined);
+    const groupFor = (id: string) => request.rowKey !== undefined
+      ? actionHandlers.get(`row:${id}`) : actionHandlers.get(id) ?? actionHandlers.get(`row:${id}`);
+    const group = groupFor(fullOperationId) ?? groupFor(request.operation);
+    const candidates = group?.entries ?? [];
+    if (request.expectedEntryInstanceId !== undefined && group?.observedId() !== request.expectedEntryInstanceId)
+      return { ok: false, reason: "stale", operation: request.operation, message: "The observed action entries changed." };
 
-    if (!matchedEntry) {
-      return {
-        ok: false,
-        reason: request.expectedEntryInstanceId !== undefined ? "stale" : "action_not_found",
-        operation: request.operation,
-        message: request.expectedEntryInstanceId !== undefined
-          ? `Action entry '${request.operation}' was unmounted or replaced since the last observation.`
-          : request.rowKey !== undefined
-            ? `Row action '${request.operation}' is not mounted on a list member.`
-            : `The currently displayed page offers no mounted action '${request.operation}'.`,
-      };
+    const matches = candidates.filter(entry => !entry.matches || entry.matches(request));
+    const actionInput = {
+      rowKey: request.rowKey, input: request.input, expectedEntryInstanceId: request.expectedEntryInstanceId,
+      expectedTarget: request.expectedTarget, expectedCheckedKeys: request.expectedCheckedKeys,
+    };
+    if (matches.length === 1) {
+      const entry = matches[0]!;
+      const matchesRequest = entry.matches;
+      return runAgentAction(request.operation, request.agentRun, agentContext => {
+        if (matchesRequest) agentContext.entryIsCurrent = () => candidates.includes(entry) && matchesRequest(request);
+        return entry.handler({ ...actionInput, agentContext });
+      });
     }
-
-    if (
-      request.expectedEntryInstanceId !== undefined
-      && matchedEntry.entryInstanceId() !== request.expectedEntryInstanceId
-    ) {
-      return {
-        ok: false,
-        reason: "stale",
-        operation: request.operation,
-        message: `Action entry '${request.operation}' changed its bound target or was remounted since the last observation.`,
-      };
+    if (request.rowKey === undefined && candidates.some(entry => entry.scope === "default")) {
+      for (const registration of registrations.value) {
+        const name = Object.keys(registration.operations).find(name => operationIdOf(registration.slot, name) === fullOperationId);
+        if (name && registration.operations[name]?.kind === "action") {
+          return runAgentAction(request.operation, request.agentRun, agentContext =>
+            executeDeclaredPageAction(instance, registration.slot, name, { ...actionInput, agentContext }));
+        }
+      }
     }
-
-    const matchedHandler = matchedEntry.handler;
-
-    return runAgentAction(request.operation, request.agentRun, (agentContext) => matchedHandler({
-        ...(request.rowKey !== undefined ? { rowKey: request.rowKey } : {}),
-        ...(request.input !== undefined ? { input: request.input } : {}),
-        ...(request.expectedEntryInstanceId !== undefined ? { expectedEntryInstanceId: request.expectedEntryInstanceId } : {}),
-        ...(request.expectedTarget !== undefined ? { expectedTarget: request.expectedTarget } : {}),
-        ...(request.expectedCheckedKeys !== undefined ? { expectedCheckedKeys: request.expectedCheckedKeys } : {}),
-        agentContext,
-      }));
+    return { ok: false, reason: "action_not_found", operation: request.operation,
+      message: `No unique mounted entry is available for '${request.operation}'.` };
   }
 
   async function runAgentAction(
@@ -1550,12 +1572,7 @@ export function createPanelInstance(manifest: PanelManifest, options: PanelInsta
   }
   function entryInstances(): Readonly<Record<string, string>> {
     const result: Record<string, string> = {};
-    for (const [opId, list] of actionHandlers.entries()) {
-      const defaultEntry = list.find((entry) => entry.scope === "default");
-      if (defaultEntry) result[opId] = defaultEntry.entryInstanceId();
-      const rowEntry = list.find((entry) => entry.scope === "row");
-      if (rowEntry) result[`row:${opId}`] = rowEntry.entryInstanceId();
-    }
+    for (const [key, group] of actionHandlers) result[key] = group.observedId();
     for (const publisher of publishers.values()) {
       Object.assign(result, publisher.value.entryInstances?.() ?? {});
     }
