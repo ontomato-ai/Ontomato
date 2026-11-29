@@ -77,13 +77,11 @@ const json = (value: unknown) => ({ json: async () => value }) as Response;
 /** An event stream that sends its frames and stays open, as the host keeps a conversation's task stream while a question waits. */
 function stream(frames: unknown[]) {
   const encoder = new TextEncoder();
-  return {
-    body: new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (const frame of frames) controller.enqueue(encoder.encode(`event: tasks\ndata: ${JSON.stringify(frame)}\n\n`));
-      },
-    }),
-  } as Response;
+  return new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const frame of frames) controller.enqueue(encoder.encode(`event: tasks\ndata: ${JSON.stringify(frame)}\n\n`));
+    },
+  }), { headers: { "Content-Type": "text/event-stream" } });
 }
 function tasksFrame(pendingQuestions: AgentPendingQuestion[]): AgentTasksFrame {
   return { type: "tasks_snapshot", settled: false, sessionId, tasks: [], qualityResults: [], pendingQuestions };
