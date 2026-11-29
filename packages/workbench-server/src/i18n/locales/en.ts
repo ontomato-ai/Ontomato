@@ -517,8 +517,6 @@ export const en = {
   "panels.modelSettings.fields.embeddingRebuildHint": "Changing the embedding model or its dimensions requires rebuilding domain vectors.",
   "panels.modelSettings.specs.context": "{n} ctx",
   "panels.modelSettings.specs.dimensions": "{n} dim",
-  "panels.modelSettings.usages.where": "Used by",
-  "panels.modelSettings.usages.model": "Model",
   "panels.modelSettings.usage.noDefaultChat": "No default chat model",
   "panels.modelSettings.usage.noEmbedding": "No embedding model",
   "panels.modelSettings.usage.defaultChatUnset": "No default chat model is set. Agents following the domain default cannot run until one is selected.",

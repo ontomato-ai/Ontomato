@@ -10,7 +10,6 @@ import {
   modelConnectionWriteSchema,
   modelEntrySchema,
   modelNameSchema,
-  modelOptionsSchema,
   modelSelectionSchema,
   reasoningSelectionSchema,
   modelProviderSchema,
@@ -28,7 +27,6 @@ import {
   type ModelEntry,
   type ModelOverrides,
   type ModelProvider,
-  type ModelOptions,
   type ModelSelection,
   type ReasoningSelection,
   type ModelSettingsData,
@@ -67,6 +65,7 @@ import {
   TEST_MODEL_CONNECTION,
 } from "@ontomato/contracts/platform-object-types";
 import { tForLocale } from "../../i18n";
+import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
 import { HttpError } from "../../utils/errors";
 import { cachedZodToRuntimeJsonSchema } from "../../utils/zod-json-schema";
 import {
@@ -76,7 +75,7 @@ import {
   type DataQueryOperationHost,
 } from "../product-panels/data-query-operations";
 import { readViaJava, type JavaPanelRead } from "../product-panels/java-panel-reads";
-import { ownerFactsRegistration, ownerReadRegistration, readyPayload, type RegisteredDataReadContext, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
+import { defaultReadRegistration, ownerFactsRegistration, ownerReadRegistration, readyPayload, type RegisteredDataReadContext, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { operationHost } from "../product-panels/operation-host";
 import type {
   PanelImpactInspector,
@@ -1223,28 +1222,11 @@ function modelSettingsFormInputs(params: Record<string, unknown>): Pick<PanelFor
   return { values };
 }
 
-const modelUsageFactsSchema = z.object({ settings: modelSettingsSchema, agentModels: ontologyAgentModelsSchema });
-const modelUsageFormFactsSchema = modelUsageFactsSchema.extend({
-  modelOptions: modelOptionsSchema,
-  retrieverEditable: z.boolean(),
-});
-
-export function prepareModelSettingsRead(
+function prepareModelSettingsRead(
   { typeId, method, primaryKey }: { typeId: string; method: string; primaryKey?: string },
   params: Record<string, unknown>,
   locale?: string,
 ) {
-  if (typeId === MODEL_USAGE && method === "form") {
-    const inputs = modelSettingsFormInputs(params);
-    requireDomainKey(primaryKey!);
-    return {
-      call: { type: MODEL_USAGE, name: "settingsAndAgents", parameters: { usageForm: true } },
-      present(payload: unknown) {
-        const { settings, agentModels, modelOptions, retrieverEditable } = modelUsageFormFactsSchema.parse(payload);
-        return presentModelUsageForm(settings, agentModels.agents, modelOptions, retrieverEditable, inputs, locale);
-      },
-    };
-  }
   type Presenter = (settings: ModelSettingsData, inputs: ModelSettingsReadParams) => unknown;
   const presenters: Record<string, Presenter> | undefined = typeId === MODEL_CONNECTION ? presentModelConnections(locale)
     : typeId === MODEL_ENTRY ? presentModelEntries(locale) : undefined;
@@ -1257,10 +1239,6 @@ export function prepareModelSettingsRead(
     call: { type: MODEL_CONNECTION, name: "settings", parameters: {} } satisfies NonNullable<JavaPanelRead["call"]>,
     present: (payload: unknown) => render(modelSettingsSchema.parse(payload), { primaryKey: primaryKey!, ...inputs }),
   };
-}
-
-function requireDomainKey(primaryKey: string) {
-  if (primaryKey !== DOMAIN_KEY) throw new HttpError(404, "Domain model usage not found", "NOT_FOUND");
 }
 
 function usageFormValues(
@@ -1286,17 +1264,18 @@ function reasoningError(field: string, locale?: string): FormFieldError {
   return { field, code: "invalid_option", message: tForLocale(locale, "panels.modelSettings.usage.reasoningUnavailable") };
 }
 
-function parseUsageDraft(
+async function parseUsageDraft(
   raw: Record<string, unknown>,
   settings: ModelSettingsData,
   agents: readonly OntologyAgentModel[],
+  runtime: RuntimeClient,
   submittedFields?: readonly string[],
   locale?: string,
-): {
+): Promise<{
   next?: ModelSettingsWrite;
   taskUpdates: Array<{ agent: OntologyAgentModel; selection: ModelSelection }>;
   errors: FormFieldError[];
-} {
+}> {
   const submitted = (field: string, parent?: string) => submittedFields === undefined
     || submittedFields.includes(field) || (parent !== undefined && submittedFields.includes(parent));
   const defaultReasoningLevel = submitted("/defaultReasoningLevel")
@@ -1338,7 +1317,7 @@ function parseUsageDraft(
     return { next, taskUpdates, errors };
   }
   const { taskModels, taskReasoningLevels: taskLevels } = taskMaps.data;
-  for (const agent of agents) {
+  const drafts = agents.map(agent => {
     const { kind, modelSelection: previous } = agent;
     const modelPath = `/taskModels/${kind}`;
     const levelPath = `/taskReasoningLevels/${kind}`;
@@ -1349,6 +1328,16 @@ function parseUsageDraft(
       && (submittedFields !== undefined || (taskLevels !== undefined && Object.hasOwn(taskLevels, kind)))
       ? taskLevels?.[kind] ?? undefined : previous.reasoningLevel;
     const parsed = modelSelectionSchema.safeParse({ modelId, reasoningLevel });
+    return { agent, previous, parsed, modelPath, levelPath };
+  });
+  const explicit = [...new Set(drafts.flatMap(({ parsed, previous }) =>
+    parsed.success && parsed.data.modelId !== null
+      && (parsed.data.modelId !== previous.modelId || parsed.data.reasoningLevel !== previous.reasoningLevel)
+      ? [parsed.data.modelId] : []))];
+  const checks = explicit.length === 0 ? []
+    : await runtime.checkChatModelSelections(explicit.map(modelId => ({ modelId })));
+  const allowed = new Map(explicit.map((modelId, index) => [modelId, checks[index]!.modelAllowed]));
+  for (const { agent, previous, parsed, modelPath, levelPath } of drafts) {
     if (!parsed.success) {
       for (const issue of parsed.error.issues) {
         errors.push(issue.path[0] === "reasoningLevel" ? reasoningError(levelPath, locale) : {
@@ -1360,7 +1349,7 @@ function parseUsageDraft(
     }
     const selection = parsed.data;
     const changed = selection.modelId !== previous.modelId || selection.reasoningLevel !== previous.reasoningLevel;
-    if (changed && selection.modelId !== null && settings.models[selection.modelId]?.type !== "chat") {
+    if (changed && selection.modelId !== null && !allowed.get(selection.modelId)) {
       errors.push({
         field: modelPath,
         code: "invalid_option",
@@ -1377,225 +1366,6 @@ function parseUsageDraft(
   }
 
   return { next, taskUpdates, errors };
-}
-
-function presentModelUsageForm(
-  settings: ModelSettingsData, ontologyAgents: readonly OntologyAgentModel[],
-  modelOptions: ModelOptions, retrieverEditable: boolean,
-  inputs: Pick<PanelFormRequest, "values">, locale?: string,
-): PanelFormDescription {
-  const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
-  const chatModels = Object.entries(settings.models).filter(([, entry]) => entry.type === "chat");
-  const embeddingModels = Object.entries(settings.models).filter(([, entry]) => entry.type === "embedding");
-
-  const baseValues = usageFormValues(settings, ontologyAgents);
-  const taskModels = {
-    ...baseValues.taskModels,
-    ...z.record(z.string()).optional().parse(inputs.values?.taskModels),
-  };
-  const values: PanelFormDescription["values"] = inputs.values ? { ...inputs.values, taskModels } : baseValues;
-  const taskLevels = z.record(z.unknown()).optional().parse(values.taskReasoningLevels);
-  const chatLevels = new Map(modelOptions.models.flatMap(option =>
-    option.type === "chat" ? [[option.name, option.levels ?? []] as const] : []));
-  const levelLabel = (value: unknown) => value === "default" || value == null
-    ? t("panels.modelSettings.usage.reasoningDefault")
-    : t(`panels.modelSettings.reasoning.${String(value)}`);
-  function reasoningField(
-    path: string, section: string, model: string | undefined, value: unknown,
-    placeholder: string, readOnly = false,
-  ): PanelFormField {
-    const levels = model === undefined ? [] : chatLevels.get(model) ?? [];
-    const unavailable = unsupportedReasoning(value, levels);
-    return {
-      path, section,
-      label: t("panels.modelSettings.usage.reasoningLevel"),
-      required: false,
-      readOnly,
-      refreshOnChange: path === "/defaultReasoningLevel" || unavailable,
-      ...(unavailable && { warning: reasoningError(path, locale).message }),
-      valueSchema: cachedZodToRuntimeJsonSchema(reasoningSelectionSchema),
-      control: {
-        kind: "select", placeholder,
-        options: [...new Set<ReasoningSelection>(["default", ...levels])].map(value => ({
-          value, label: levelLabel(value), description: null, disabled: false, disabledReason: null,
-        })),
-      },
-    };
-  }
-
-  const rawDefault = decodeOptionalModelSelection(values.defaultModel);
-  const defaultModel = typeof rawDefault === "string" ? rawDefault : undefined;
-  const rawEmbedding = decodeOptionalModelSelection(values.embeddingModel);
-  const embeddingModel = typeof rawEmbedding === "string" ? rawEmbedding : undefined;
-
-  const baseChatOptions: PanelFormOption[] = chatModels
-    .map(([name, entry]) => ({
-      value: name,
-      label: name,
-      description: `${entry.connection} · ${entry.model}`,
-      disabled: false,
-      disabledReason: null,
-    }));
-  const defaultChatOptions: PanelFormOption[] = [
-    {
-      value: NO_MODEL_SELECTED,
-      label: t("panels.modelSettings.usage.noDefaultChat"),
-      description: null,
-      disabled: false,
-      disabledReason: null,
-    },
-    ...baseChatOptions,
-  ];
-  const chatMissing = !!defaultModel && !chatModels.some(([name]) => name === defaultModel);
-  if (chatMissing) {
-    defaultChatOptions.push({
-      value: defaultModel,
-      label: t("panels.modelSettings.usage.unavailable", { name: defaultModel }),
-      description: null,
-      disabled: true,
-      disabledReason: t("panels.modelSettings.usage.unavailableReason"),
-    });
-  }
-
-  const embeddingOptions: PanelFormOption[] = [
-    {
-      value: NO_MODEL_SELECTED,
-      label: t("panels.modelSettings.usage.noEmbedding"),
-      description: null,
-      disabled: false,
-      disabledReason: null,
-    },
-    ...embeddingModels.map(([name, entry]) => ({
-      value: name,
-      label: `${name} · ${t("panels.modelSettings.specs.dimensions", { n: entry.type === "embedding" ? entry.dimensions : 0 })}`,
-      description: `${entry.connection} · ${entry.model}`,
-      disabled: false,
-      disabledReason: null,
-    })),
-  ];
-  const embeddingMissing = !!embeddingModel && !embeddingModels.some(([name]) => name === embeddingModel);
-  if (embeddingMissing) {
-    embeddingOptions.push({
-      value: embeddingModel,
-      label: t("panels.modelSettings.usage.unavailable", { name: embeddingModel }),
-      description: null,
-      disabled: true,
-      disabledReason: t("panels.modelSettings.usage.unavailableReason"),
-    });
-  }
-
-  const followDefaultLabel = defaultModel
-    ? t("panels.modelSettings.usage.followDefaultNamed", { name: defaultModel })
-    : t("panels.modelSettings.usage.followDefault");
-  const embeddingHelp = embeddingModel && !embeddingMissing
-    ? `${t("panels.modelSettings.fields.embeddingModelHelp")} ${t("panels.modelSettings.fields.embeddingRebuildHint")}`
-    : t("panels.modelSettings.fields.embeddingModelHelp");
-
-  const fields: PanelFormField[] = [
-    {
-      path: "/defaultModel",
-      section: "defaults",
-      label: t("panels.modelSettings.fields.defaultModel"),
-      help: t("panels.modelSettings.fields.defaultModelHelp"),
-      required: false,
-      readOnly: false,
-      refreshOnChange: true,
-      ...(chatMissing
-        ? { warning: t("panels.modelSettings.usage.missingWarning", { name: defaultModel }) }
-        : !defaultModel
-          ? { warning: t("panels.modelSettings.usage.defaultChatUnset") }
-          : {}),
-      valueSchema: cachedZodToRuntimeJsonSchema(z.string()),
-      control: { kind: "select", options: defaultChatOptions, placeholder: t("panels.modelSettings.usage.noDefaultChat") },
-    },
-    reasoningField("/defaultReasoningLevel", "defaults", defaultModel, values.defaultReasoningLevel, levelLabel("default")),
-    {
-      path: "/embeddingModel",
-      section: "defaults",
-      label: t("panels.modelSettings.fields.embeddingModel"),
-      help: embeddingHelp,
-      required: false,
-      readOnly: false,
-      refreshOnChange: true,
-      ...(embeddingMissing ? { warning: t("panels.modelSettings.usage.missingWarning", { name: embeddingModel }) } : {}),
-      valueSchema: cachedZodToRuntimeJsonSchema(z.string()),
-      control: { kind: "select", options: embeddingOptions, placeholder: t("panels.modelSettings.usage.noEmbedding") },
-    },
-  ];
-
-  for (const agent of ontologyAgents) {
-    const { kind } = agent;
-    const background = isBackgroundTaskKind(kind);
-    const section = background ? "backgroundTasks" : "ontologyAgents";
-    const readOnly = kind === "retrieval" && !retrieverEditable;
-    const selected = taskModels[kind]!;
-    const followsDefault = selected === FOLLOW_DOMAIN_DEFAULT;
-    const taskOptions: PanelFormOption[] = [
-      {
-        value: FOLLOW_DOMAIN_DEFAULT,
-        label: followDefaultLabel,
-        description: null,
-        disabled: false,
-        disabledReason: null,
-      },
-      ...baseChatOptions,
-    ];
-    const taskMissing = selected !== FOLLOW_DOMAIN_DEFAULT && !chatModels.some(([name]) => name === selected);
-    if (taskMissing) {
-      taskOptions.push({
-        value: selected,
-        label: t("panels.modelSettings.usage.unavailable", { name: selected }),
-        description: null,
-        disabled: true,
-        disabledReason: t("panels.modelSettings.usage.unavailableReason"),
-      });
-    }
-    fields.push({
-      path: `/taskModels/${kind}`,
-      section,
-      label: ontologyAgentDisplayName(agent, locale),
-      ...(background && { help: t(`panels.modelSettings.usage.tasks.${kind}.help`) }),
-      required: true,
-      readOnly,
-      refreshOnChange: true,
-      defaultValue: FOLLOW_DOMAIN_DEFAULT,
-      ...(taskMissing ? { warning: t("panels.modelSettings.usage.missingWarning", { name: selected }) } : {}),
-      valueSchema: cachedZodToRuntimeJsonSchema(z.string().min(1)),
-      control: { kind: "select", options: taskOptions },
-    }, reasoningField(
-      `/taskReasoningLevels/${kind}`, section, followsDefault ? defaultModel : selected, taskLevels?.[kind],
-      followsDefault
-        ? t("panels.modelSettings.usage.reasoningFollowDomain", { level: levelLabel(values.defaultReasoningLevel) })
-        : t("panels.modelSettings.usage.reasoningFollowModel"),
-      readOnly,
-    ));
-  }
-
-  const sections = [
-    { key: "defaults", title: t("panels.modelSettings.usage.sections.defaults") },
-    ...(ontologyAgents.some(agent => isBackgroundTaskKind(agent.kind))
-      ? [{
-        key: "backgroundTasks",
-        title: t("panels.modelSettings.usage.sections.backgroundTasks"),
-        hint: t("panels.modelSettings.usage.sections.backgroundTasksHint"),
-      }]
-      : []),
-    ...(ontologyAgents.some(agent => !isBackgroundTaskKind(agent.kind))
-      ? [{ key: "ontologyAgents", title: t("panels.modelSettings.usage.sections.ontologyAgents") }]
-      : []),
-  ];
-
-  return {
-    sections,
-    values,
-    fields,
-    errors: [],
-    save: {
-      method: "POST",
-      path: "/api/data-query/model-settings/save",
-      bodySchema: cachedZodToRuntimeJsonSchema(usageFormValuesSchema),
-    },
-  };
 }
 
 function buildConnectionDraftFromForm(
@@ -1745,7 +1515,8 @@ const saveUsageImpact: PanelImpactInspector = {
   async inspect(host, calls) {
     const settings = await readSettings(host);
     const { values, submittedFields } = saveInputSchema.parse(calls[0]!.input);
-    const evaluated = parseUsageDraft(values, settings, [], submittedFields, host.locale);
+    const evaluated = await parseUsageDraft(values, settings, [],
+      new RuntimeClient(host.executor.owner.domainId), submittedFields, host.locale);
     if (!evaluated.next || evaluated.errors.length > 0) return null;
     const nextDefault = evaluated.next.defaultModel;
     const nextEmbedding = evaluated.next.embeddingModel;
@@ -2108,7 +1879,8 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
         readOntologyAgents(host),
       ]);
       const { values, submittedFields } = saveInputSchema.parse(input);
-      const evaluated = parseUsageDraft(values, settings, ontologyAgents, submittedFields, host.locale);
+      const evaluated = await parseUsageDraft(values, settings, ontologyAgents,
+        new RuntimeClient(host.executor.owner.domainId), submittedFields, host.locale);
       if (evaluated.errors.length > 0 || !evaluated.next) {
         return {
           kind: "refusal",
@@ -2218,5 +1990,5 @@ export const modelSettingsDataReadRegistrations: RegisteredDataReadRegistration[
     ownerReadRegistration(MODEL_CONNECTION, method, prepareRegisteredModelSettingsRead)),
   ...(["record"] as const).map(method =>
     ownerReadRegistration(MODEL_ENTRY, method, prepareRegisteredModelSettingsRead)),
-  ownerReadRegistration(MODEL_USAGE, "form", prepareRegisteredModelSettingsRead),
+  defaultReadRegistration(MODEL_USAGE, "form", undefined, context => { modelSettingsFormInputs(context.params); }),
 ];

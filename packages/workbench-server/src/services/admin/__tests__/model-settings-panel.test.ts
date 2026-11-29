@@ -23,7 +23,6 @@ import { en } from "../../../i18n/locales/en";
 import {
   modelSettingsDataReadRegistrations,
   modelSettingsServerOperations,
-  prepareModelSettingsRead,
   PROVIDER_SPECS,
 } from "../model-settings-panel";
 import { platformTypeEntries } from "../../product-panels/type-table";
@@ -39,6 +38,12 @@ import type {
 } from "../../product-panels/server-operations";
 
 vi.mock("../../assistant/skills", () => ({}));
+const checkChatModelSelections = vi.hoisted(() => vi.fn());
+vi.mock("../../../infrastructure/agent-runtime/client", () => ({
+  RuntimeClient: class {
+    checkChatModelSelections = checkChatModelSelections;
+  },
+}));
 
 const readModelDescription = vi.hoisted(() => vi.fn());
 vi.mock("../../product-panels/java-panel-reads", async importOriginal => ({
@@ -126,6 +131,8 @@ beforeAll(() => {
 beforeEach(() => {
   savedBodies = [];
   savedAgentModels = [];
+  checkChatModelSelections.mockReset().mockImplementation(async (selections: { modelId: string }[]) =>
+    selections.map(({ modelId }) => ({ modelAllowed: storedSettings.models[modelId]?.type === "chat", reasoningAllowed: true })));
   readModelDescription.mockReset().mockResolvedValue({ results: [{ status: "ready", payload: { description: directory, preview: [] } }] });
   storedSettings = {
     connections: {
@@ -433,29 +440,6 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
       taskModels: expect.objectContaining({ quality: "gpt-4o" }),
     });
     expect(savedBodies).toEqual([expect.objectContaining({ defaultModel: null, embeddingModel: null })]);
-  });
-
-  it("refreshes the reasoning options against the draft default without replacing an unavailable level", () => {
-    const read = prepareModelSettingsRead(
-      { typeId: MODEL_USAGE, method: "form", primaryKey: "domain" },
-      { values: {
-        defaultModel: "claude-sonnet", defaultReasoningLevel: "high",
-        taskModels: { retrieval: "@default" }, taskReasoningLevels: { retrieval: "high" },
-      } },
-    )!;
-    const form = panelFormDescriptionSchema.parse(read.present({
-      settings: storedSettings, agentModels: { agents: storedAgents }, retrieverEditable: true,
-      modelOptions: { defaultModel: "gpt-4o", embeddingModel: "embed-3", models: [
-        { name: "gpt-4o", type: "chat", levels: ["default", "high"] },
-        { name: "claude-sonnet", type: "chat", levels: ["default", "low"] },
-      ] },
-    }));
-    for (const path of ["/defaultReasoningLevel", "/taskReasoningLevels/retrieval"]) {
-      const field = form.fields.find(candidate => candidate.path === path)!;
-      expect(field.warning).toBeDefined();
-      expect(field.control.kind === "select" && field.control.options.map(({ value }) => value)).toEqual(["default", "low"]);
-    }
-    expect(form.values.taskReasoningLevels).toEqual({ retrieval: "high" });
   });
 
   it("writes reasoning-only changes, preserves a supported level on model changes, and clears the override", async () => {

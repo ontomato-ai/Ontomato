@@ -24,8 +24,8 @@ class OntologyAgentModelSettingsTest {
   }
 
   @Test void aMissingModelIsRejectedBeforeWriting() throws Exception {
-    when(runtime.json(eq("d"),anyString(),eq("/v1/models/options"),eq("GET"),isNull(),isNull()))
-        .thenReturn(JSONObject.of("models",new com.alibaba.fastjson2.JSONArray()));
+    when(runtime.checkChatModelSelection("d", "legacy/missing", null))
+        .thenReturn(new AgentRuntimeClient.ChatModelSelectionCheck(false, true));
     var failure=assertThrows(AgentHttpException.class,()->models.save("d",OntologyAgentStore.RETRIEVER,
         JSONObject.of("modelSelection",JSONObject.of("modelId","legacy/missing"))));
     assertEquals(400,failure.status()); verifyNoInteractions(jdbc);

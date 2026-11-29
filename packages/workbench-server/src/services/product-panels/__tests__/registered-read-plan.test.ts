@@ -1921,25 +1921,9 @@ it("presents registered model settings from masked owner facts and describes the
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("presents model usages and the usage draft from both authorized settings facts", async () => {
+it("forwards Java model usages and the usage draft after admission", async () => {
   const apiKey = "******1234";
   const agentId = "a723a336-5953-44c9-aace-6c1d81e50812";
-  const settings = {
-    connections: { primary: { provider: "openai", apiKey } },
-    models: {
-      chat: { connection: "primary", model: "upstream-chat", type: "chat" },
-      embed: { connection: "primary", model: "upstream-embed", type: "embedding", dimensions: 1024 },
-    },
-    defaultModel: "chat", embeddingModel: "embed",
-  };
-  const facts = { settings, retrieverEditable: true, modelOptions: {
-    defaultModel: "chat", embeddingModel: "embed", models: [
-      { name: "chat", type: "chat", levels: ["default", "low"] },
-      { name: "embed", type: "embedding", dimensions: 1024 },
-    ],
-  }, agentModels: { agents: [
-    { id: agentId, kind: "quality", name: "Quality", applicationId: null, modelSelection: { modelId: "chat" } },
-  ] } };
   const usages = { typeId: MODEL_CONNECTION, method: "usages", primaryKey: "primary" };
   const form = { typeId: MODEL_USAGE, method: "form", primaryKey: "domain" };
   const values = { defaultModel: "@none", taskModels: { quality: "@default" } };
@@ -1959,11 +1943,21 @@ it("presents model usages and the usage draft from both authorized settings fact
     });
     mocks.prepare.mockResolvedValueOnce({ declaration: { result }, selection, params: params ?? {} });
   }
-  const ready = { status: "ready", payload: facts };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    ready, ready, ready, { status: "ready" },
+    { status: "ready", payload: [
+      { primaryKey: "default:chat", label: "Default", fields: { model: "chat" } },
+      { primaryKey: "embedding:embed", label: "Embedding", fields: { model: "embed" } },
+      { primaryKey: `agent:${agentId}`, label: "Quality", fields: { model: "chat" } },
+    ] },
+    { status: "ready", payload: { values, errors: [],
+      fields: [{ path: "/taskModels/quality", label: "Quality", required: true, readOnly: false,
+        valueSchema: { type: "string" }, control: { kind: "select", options: [] } }],
+      save: { method: "POST", path: "/api/data-query/model-settings/save", bodySchema: {} },
+    } },
+    { status: "error", code: "NOT_FOUND", error: "Connection 'missing' not found" },
+    { status: "error", code: "NOT_FOUND", error: "Domain model usage not found" },
     { status: "forbidden", error: "Agent model selections denied" },
-    { status: "ready", payload: { settings } },
+    { status: "ready", payload: { invalid: apiKey } },
   ] });
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
@@ -1987,9 +1981,14 @@ it("presents model usages and the usage draft from both authorized settings fact
   ]);
   expect(JSON.stringify(outcomes)).not.toContain(apiKey);
   const calls = mocks.read.mock.lastCall![1].map(({ call }: { call?: unknown }) => call);
-  const combined = { type: MODEL_USAGE, name: "settingsAndAgents", parameters: {} };
-  const usageForm = { ...combined, parameters: { usageForm: true } };
-  expect(calls).toEqual([combined, usageForm, combined, undefined, usageForm, combined]);
+  expect(calls).toEqual([
+    { type: MODEL_CONNECTION, name: "usages", parameters: { primaryKey: "primary" } },
+    { type: MODEL_USAGE, name: "form", parameters: { primaryKey: "domain", values } },
+    { type: MODEL_CONNECTION, name: "usages", parameters: { primaryKey: "missing" } },
+    { type: MODEL_USAGE, name: "form", parameters: { primaryKey: "wrong-domain-key" } },
+    { type: MODEL_USAGE, name: "form", parameters: { primaryKey: "domain" } },
+    { type: MODEL_CONNECTION, name: "usages", parameters: { primaryKey: "primary" } },
+  ]);
   expect(fetch).not.toHaveBeenCalled();
 });
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import modelReasoningLevels from "./model-reasoning-levels.json";
 import { runtimeHttpUrlSchema, runtimeJsonObjectSchema, type RuntimeJsonObject } from "./agent-runtime-values";
 
 export const SECRET_MASK_PREFIX = "******";
@@ -77,7 +78,10 @@ export type ModelConnectionWrite = z.input<typeof modelConnectionWriteSchema>;
 export type ModelConnection = z.output<typeof modelConnectionSchema>;
 
 export const modelCapabilitySchema = z.enum(["vision", "reasoning", "toolUse"]);
-export const reasoningLevelSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+type ConfiguredReasoningLevel = Exclude<keyof typeof modelReasoningLevels, "default">;
+const configuredReasoningLevels = Object.keys(modelReasoningLevels).filter(level => level !== "default") as
+  [ConfiguredReasoningLevel, ...ConfiguredReasoningLevel[]];
+export const reasoningLevelSchema = z.enum(configuredReasoningLevels);
 export const reasoningSelectionSchema = z.enum(["default", ...reasoningLevelSchema.options]);
 export const modelOverridesSchema = z.object({
   capabilities: z.array(modelCapabilitySchema).optional(),
