@@ -133,6 +133,44 @@ const entry = {
   },
 };
 
+it.each([
+  { title: "returns a forbidden item only to its denied entrance", differentEntrance: true },
+  { title: "sends one Java read for two members with identical admission inputs", differentEntrance: false },
+])("$title", async ({ differentEntrance }) => {
+  const { readViaJava } = await vi.importActual<typeof import("../java-panel-reads")>("../java-panel-reads");
+  const otherSource = differentEntrance ? { ...source, applicationId: "app-private" } : source;
+  const admittedRecord = { className: AUDIT_LOG, primaryKey: "audit-1", label: "Audit event", fields: { userName: "Alice" } };
+  const ready = { status: "ready", payload: admittedRecord };
+  const refused = { status: "forbidden", error: "Entry access denied" };
+  const registrations = differentEntrance
+    ? [entry, { ...entry, applicationId: otherSource.applicationId, includePlatformAgentsInChat: false }]
+    : [entry];
+  mocks.locate.mockResolvedValueOnce({ viewer, entries: registrations.map(item => ({ kind: "ready", entry: item })) });
+  for (let i = 0; i < 2; i++) {
+    mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
+    mocks.prepare.mockResolvedValueOnce({
+      declaration: { result: "panelRecord" }, params: {}, inputs: {},
+      selection: { kind: "platform", typeId: AUDIT_LOG, method: "record", primaryKey: "audit-1" },
+    });
+  }
+  mocks.read.mockImplementationOnce(readViaJava);
+  vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "batch-test");
+  const post = vi.fn(async (_url: unknown, init: globalThis.RequestInit) => {
+    const body = JSON.parse(String(init.body)) as { reads: { source: { applicationId: string } }[] };
+    return Response.json({ viewer, results: body.reads.map(item => item.source.applicationId === "app-private" ? refused : ready) });
+  });
+  vi.stubGlobal("fetch", post);
+  const prepared = await prepareRegisteredDataReads(credentials, [
+    request, { ...request, source: otherSource, memberPath: [{ member: "second" }] },
+  ]);
+  const answers = await runPreparedDataReads(credentials, prepared);
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(post.mock.calls[0]![1].body)).reads).toHaveLength(differentEntrance ? 2 : 1);
+  expect(answers[0]).toMatchObject({ status: "ready", value: admittedRecord });
+  if (differentEntrance) expect(answers[1]).toEqual({ status: "forbidden", reason: "Entry access denied" });
+  else expect(answers[1]).toEqual(answers[0]);
+});
+
 it("delivers a newly contributed result using only its owner's read declaration", async () => {
   const { assembleReadOwners } = await import("@ontomato/contracts/platform-object-types");
   const { projectionDataReadOutcome } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
@@ -147,6 +185,44 @@ it("delivers a newly contributed result using only its owner's read declaration"
   expect(selected).toBe(catalogue.readOwnerDeclaration("PlatformObjectType", "example:Station", "latest")!.result);
   expect(projectionDataReadOutcome(selected, { celsius: 18 })).toEqual({ status: "ready", value: { celsius: 18 } });
   expect(() => projectionDataReadOutcome(selected, { celsius: "eighteen" })).toThrow();
+});
+
+it("isolates the same owner fact and direct Java call across admitted preview revisions", async () => {
+  const refs = ["working", "f".repeat(40), "working"];
+  const app = { applicationId: "preview-app", includePlatformAgentsInChat: false };
+  const { readViaJava } = await vi.importActual<typeof import("../java-panel-reads")>("../java-panel-reads");
+  const requests = refs.map(ref => ({
+    ...request, source: { kind: "app-candidate" as const, app: { id: app.applicationId, ref } },
+  }));
+  refs.forEach(() => {
+    mocks.resolve.mockResolvedValueOnce({
+      inputs: {}, panel: { id: "panel" }, projection: { id: "projection" }, entryApplication: app,
+    });
+    mocks.prepare.mockResolvedValueOnce({
+      declaration: { result: "panelRecord" }, params: {}, inputs: {},
+      selection: { kind: "platform", typeId: AUDIT_LOG, method: "record", primaryKey: "audit-1" },
+    });
+  });
+  const batch = await prepareRegisteredDataReads(credentials, requests, { owner: viewer });
+  const cached = await Promise.all(batch.plans.map(async (plan, index) => {
+    if (!plan.ok || plan.kind !== "data") throw new Error("Expected an admitted preview member");
+    expect(plan.readContext.entryApplication).toEqual(app);
+    return plan.readContext.cache.read("same-fact", async () => index);
+  }));
+  expect(cached).toEqual([0, 1, 0]);
+  mocks.read.mockImplementationOnce(readViaJava);
+  vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "batch-test");
+  const record = { label: "Audit event", primaryKey: "audit-1", fields: {} };
+  const post = vi.fn(async (_url: unknown, _init: globalThis.RequestInit) =>
+    Response.json({ viewer, results: [record, record].map(payload => ({ status: "ready", payload })) }));
+  vi.stubGlobal("fetch", post);
+  const replies = await runPreparedDataReads(credentials, batch);
+  expect(replies.map(reply => reply.status)).toEqual(["ready", "ready", "ready"]);
+  const sent = JSON.parse(String(post.mock.calls[0]![1].body)).reads;
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toEqual(sent[1]);
+  expect(sent[0].source).toEqual({ kind: "direct" });
+  expect(sent[0]).not.toHaveProperty("previewScope");
 });
 
 it("does not prepare a placement until the identity owner has accepted the request", async () => {
@@ -2397,14 +2473,26 @@ it("presents registered autotest list operations only for admitted rows, includi
 it("presents registered audit and settings facts without extra owner requests", async () => {
   const audit = { primaryKey: "audit-1", label: "Updated knowledge", fields: { userName: "Alice" } };
   const parameters = '{"source":"detail"}';
-  const settings = {
-    knowledgeMaxResult: 10, dslCookerTimeout: 90000, lang: "en", languages: ["en", "ja"],
-    fields: {
-      knowledgeMaxResult: { label: "Knowledge limit", help: "Maximum recalled records" },
-      dslCookerTimeoutSeconds: { label: "Query deadline", help: "Seconds before timeout" },
-      lang: { label: "Backend language", help: "Messages from the data engine" },
-    },
+  const generalRecord = {
+    primaryKey: "general", label: "General settings",
+    fields: { knowledgeMaxResult: "10", dslCookerTimeoutSeconds: "90", lang: "English" },
   };
+  const generalForm = {
+    values: { knowledgeMaxResult: 10, dslCookerTimeoutSeconds: 90, lang: "de" },
+    errors: [{ field: "/lang", code: "invalid_option", message: "Enter a valid setting value." }],
+    fields: [{
+      path: "/lang", label: "Backend language", help: "Messages from the data engine", required: true, readOnly: false,
+      valueSchema: { type: "string", enum: ["en", "ja"] },
+      control: {
+        kind: "select", options: [
+          { value: "en", label: "English", description: null, disabled: false, disabledReason: null },
+          { value: "ja", label: "日本語", description: null, disabled: false, disabledReason: null },
+        ],
+      },
+    }],
+    save: { method: "POST", path: "/api/system-config/general", bodySchema: { type: "object", additionalProperties: false } },
+  };
+  const invalidGeneralKey = 'Invalid values key "/lang". Use field names and nested JSON without a leading slash in value keys.';
   const page = { number: 99, size: 20 };
   const cases = [
     {
@@ -2421,15 +2509,15 @@ it("presents registered audit and settings facts without extra owner requests", 
     },
     {
       typeId: GENERAL_SETTINGS, method: "list", params: {},
-      result: "panelRecordList", response: { status: "ready", payload: settings },
+      result: "panelRecordList", response: { status: "ready", payload: [generalRecord] },
     },
     {
       typeId: GENERAL_SETTINGS, method: "record", primaryKey: "general", params: {},
-      result: "panelRecord", response: { status: "ready", payload: settings },
+      result: "panelRecord", response: { status: "ready", payload: generalRecord },
     },
     {
       typeId: GENERAL_SETTINGS, method: "form", primaryKey: "general", params: { values: { lang: "de" } },
-      result: "panelFormDescription", response: { status: "ready", payload: settings },
+      result: "panelFormDescription", response: { status: "ready", payload: generalForm },
     },
     {
       typeId: GENERAL_SETTINGS, method: "form", primaryKey: "general", params: { values: { "/lang": "en" } },
@@ -2447,23 +2535,14 @@ it("presents registered audit and settings facts without extra owner requests", 
 
   const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
   const replies = await runPreparedDataReads(credentials, prepared);
-  const generalRecord = { primaryKey: "general", fields: { dslCookerTimeoutSeconds: "90", lang: "English" } };
   expect(replies).toMatchObject([
     { status: "ready", value: { rows: [{ primaryKey: audit.primaryKey, fields: { userName: "Alice" } }], total: 21 } },
     { status: "ready", value: { primaryKey: audit.primaryKey, fields: { parameters } } },
     { status: "error", code: "NOT_FOUND", message: "Audit log not found" },
     { status: "ready", value: [generalRecord] },
     { status: "ready", value: generalRecord },
-    { status: "ready", value: {
-      values: { dslCookerTimeoutSeconds: 90, lang: "de" },
-      errors: [{ field: "/lang", code: "invalid_option" }],
-      fields: expect.arrayContaining([expect.objectContaining({
-        path: "/lang", control: expect.objectContaining({
-          options: [expect.objectContaining({ value: "en" }), expect.objectContaining({ value: "ja" })],
-        }),
-      })]),
-    } },
-    { status: "error", code: "INVALID_REQUEST" },
+    { status: "ready", value: generalForm },
+    { status: "error", code: "INVALID_REQUEST", message: invalidGeneralKey },
   ]);
   expect(replies[0]).not.toHaveProperty("value.rows.0.fields.parameters");
   const calls = mocks.read.mock.lastCall?.[1].map((read: { call?: unknown }) => read.call);
@@ -5066,7 +5145,7 @@ it("uses the exact Trigger detail and the P1 library gate for platform browser r
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("forwards both business table type projections to the browsable owner and keeps the four-layer catalogue", async () => {
+it("forwards the business browser catalogues to their browsable owners and keeps the four-layer catalogue", async () => {
   const base = new URL("../../../../../ontology-manager/resources/builtin-panels/data-browser/", import.meta.url);
   const panel = JSON.parse(readFileSync(new URL("panel.json", base), "utf8"));
   const projections = JSON.parse(readFileSync(new URL("projections.json", base), "utf8")) as {
@@ -5075,8 +5154,9 @@ it("forwards both business table type projections to the browsable owner and kee
   const { projectionDefinition } = await import("../render-definitions");
   const { prepareProjectionDataRead } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
   const rows = [{ primaryKey: "expense", label: "Expenses", fields: {} }];
+  const attributes = [{ primaryKey: JSON.stringify(["expense", "amount"]), label: "Amount", fields: {} }];
   const requests: RegisteredDataRead[] = [];
-  for (const slot of ["classPicker", "classCatalogProbe"]) {
+  for (const slot of ["classPicker", "classCatalogProbe", "classNamesProbe", "classAttributesProbe"]) {
     const member = panel.manifest.members[slot];
     const candidates: string[] = member.target.candidates.projectionIds;
     for (const { id, input } of projections.filter(candidate => candidates.includes(candidate.id))) {
@@ -5088,21 +5168,30 @@ it("forwards both business table type projections to the browsable owner and kee
         expect(prepared.selection).toMatchObject({ typeId: ONTOLOGY_TYPE, method: "list" });
         if (slot === "classPicker") expect(projection.config?.groupBy).toBe("layer");
       } else {
-        mocks.resolve.mockResolvedValueOnce({ inputs: {}, member, projection });
+        const inputs: RegisteredDataRead["inputs"] = {};
+        if (slot === "classAttributesProbe") {
+          expect(member.inputs.className).toEqual({ state: "selectedClass", field: "primaryKey" });
+          await expect(prepareProjectionDataRead(credentials, { slot, member, projection }, "rows", inputs))
+            .rejects.toMatchObject({ code: "PANEL_INPUT_REQUIRED" });
+          inputs.className = "expense";
+        }
+        mocks.resolve.mockResolvedValueOnce({ inputs, member, projection });
         mocks.prepare.mockImplementationOnce(prepareProjectionDataRead);
-        requests.push({ ...request, memberPath: [{ member: slot }] });
+        requests.push({ ...request, inputs, memberPath: [{ member: slot }] });
       }
     }
   }
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: rows }, { status: "ready", payload: rows },
+    ...[rows, rows, rows, attributes].map(payload => ({ status: "ready", payload })),
   ] });
   const plan = await prepareRegisteredDataReads(credentials, requests);
   const results = await runPreparedDataReads(credentials, plan);
   const call = { type: OBJECT_TYPE, name: "browsable", parameters: {} };
-  expect((mocks.read.mock.lastCall![1] as JavaPanelRead[]).map(item => item.call)).toEqual([call, call]);
-  expect(results).toEqual([{ status: "ready", value: rows }, { status: "ready", value: rows }]);
+  expect((mocks.read.mock.lastCall![1] as JavaPanelRead[]).map(item => item.call)).toEqual([
+    call, call, call, { type: ATTRIBUTE, name: "browsable", parameters: { className: "expense" } },
+  ]);
+  expect(results).toEqual([rows, rows, rows, attributes].map(value => ({ status: "ready", value })));
 });
 
 it("keeps data-browser instance paths, type labels and owner read states in the registered batch", async () => {
@@ -5733,6 +5822,7 @@ it("reads builder source panes from admitted application facts and the original 
   }
   const catalogue = {
     ...meta, id: appId, source: "domain", canMaintain: true, canEditEntries: true, allowStandalone: true,
+    includePlatformAgentsInChat: false,
     entryCount: 0, entry: { path: "/applications/app-live", renderer: "panels" }, groups: [], panelUses: [],
   };
   const ready = (payload?: object) => ({ status: "ready", payload });
@@ -5745,13 +5835,17 @@ it("reads builder source panes from admitted application facts and the original 
 
   try {
     const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
-    expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
+    const answers = await runPreparedDataReads(credentials, prepared);
+    expect(answers).toMatchObject([
       { status: "ready", value: [{ primaryKey: APPLICATION_SOURCE_FILE }] },
       { status: "ready", value: { primaryKey: APPLICATION_SOURCE_FILE, fields: { content: expect.stringContaining("Source application") } } },
       { status: "ready", value: { fields: { content: "+ changed", materialized: true } } },
       { status: "ready", value: { rows: [{ primaryKey: headCommit, fields: { isHead: true } }], nextCursor: "8", hasMore: true } },
       { status: "ready", value: [{ primaryKey: releaseId, fields: { isCurrent: true } }] },
     ]);
+    expect(answers[1]).toMatchObject({ value: { fields: {
+      content: expect.stringMatching(/"includePlatformAgentsInChat"\s*:\s*false/),
+    } } });
     expect(mocks.read.mock.lastCall![1].map(({ call }: JavaPanelRead) => call)).toEqual([
       undefined, { type: APPLICATION, name: "record", parameters: { primaryKey: appId } },
       undefined, { type: APPLICATION, name: "record", parameters: { primaryKey: appId } },

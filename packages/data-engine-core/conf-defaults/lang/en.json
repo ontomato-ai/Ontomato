@@ -20,6 +20,14 @@
     "value": "This user no longer belongs to this domain."
   },
   {
+    "key": "GeneralSettings.title",
+    "value": "General settings"
+  },
+  {
+    "key": "GeneralSettings.invalidValue",
+    "value": "Enter a valid setting value."
+  },
+  {
     "key": "GeneralSettings.knowledgeMaxResult",
     "value": "Knowledge Max Results"
   },
