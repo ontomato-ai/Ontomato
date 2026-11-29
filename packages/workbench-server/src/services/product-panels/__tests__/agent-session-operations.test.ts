@@ -1,10 +1,17 @@
 import { createServer, type Server } from "node:http";
 import express from "express";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi, type MockInstance } from "vitest";
 import { AGENT_EXECUTION_HEADER } from "@ontomato/contracts/agent-runtime-business-callbacks";
 import { EXECUTION_CONTEXT_HEADER, previewExecutionContextHeader } from "@ontomato/contracts/execution-context";
 import { AGENT_DEFINITION, AGENT_SESSION, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
-import { panelHumanOperationPreparationSchema, type PanelAgentRunRef, type PanelOperationIntent } from "@ontomato/contracts/panel-agent";
+import { agentInputSchema } from "@ontomato/contracts/agent-channel";
+import { agentHostSendRequestSchema } from "@ontomato/contracts/agent-host";
+import type { RuntimeRunSnapshot } from "@ontomato/contracts/agent-runtime";
+import { codeLimitsSchema } from "@ontomato/contracts/agent-runtime-code";
+import {
+  panelHumanOperationPreparationSchema, panelOperationIntentSchema, panelOperationOutcomeSchema,
+  type PanelAgentRunRef, type PanelOperationIntent,
+} from "@ontomato/contracts/panel-agent";
 import { installContentLayout } from "../../../content/layout";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
@@ -12,6 +19,7 @@ import { installWorkbenchIdentity } from "../../../identity/installed";
 import type { WorkbenchIdentity } from "../../../identity/types";
 import { RuntimeClient } from "../../../infrastructure/agent-runtime/client";
 import { HttpError } from "../../../utils/errors";
+import type { AuthenticatedRequest } from "../../../utils/request-identity";
 import { assistantStore, type AgentRow, type SessionRow } from "../../assistant/store";
 
 const mocks = vi.hoisted(() => ({
@@ -60,26 +68,68 @@ const presentationBinding = { viewId };
 const intents = new Map<string, PanelOperationIntent>();
 const sessions = new Map<string, SessionRow>();
 const time = new Date("2026-11-29T00:00:00.000Z");
-const agent = {
-  id: agentId, domain_id: owner.domainId, owner_id: owner.userId, enabled: true, kind: "custom", class_names: [],
-} as AgentRow;
+const agent: AgentRow = {
+  id: agentId, domain_id: owner.domainId, owner_id: owner.userId, execution_user_id: null,
+  enabled: true, kind: "custom", name: "Chat agent", description: "", icon: null, system_prompt: null,
+  model_selection: { modelId: null }, skills: [], class_names: [], enabled_mcp_service_ids: [],
+  sort_order: 0, application_id: "agents",
+};
+const runtimeSendBodySchema = agentHostSendRequestSchema.innerType().pick({ replyTo: true, selectedOption: true })
+  .extend({ input: agentInputSchema }).strip();
 let server: Server;
 let origin: string;
-let runtimeRequest: ReturnType<typeof vi.spyOn<RuntimeClient, "request">>;
+let runtimeRequest: MockInstance<Parameters<RuntimeClient["request"]>, ReturnType<RuntimeClient["request"]>>;
+
+function runningSnapshot(sessionKey: string): RuntimeRunSnapshot {
+  const session = { providerId: "workbench", sessionId: sessionKey };
+  return {
+    run: {
+      id: runId, sessionId: sessionKey, status: "running", domainId: owner.domainId, correlationId: runId,
+      language: "en", createdAt: time.toISOString(), finishedAt: null, stopReason: null, errorMessage: null,
+      answerMessageId: null, workspaceCommit: null, resolvedSkills: [],
+      channel: {
+        agent: { providerId: "workbench", agentId }, actor, authority: { classNames: [], executionKind: "live" },
+        requestedBy: null, root: { session, runId }, userRecipient: { session, actor },
+      },
+      definition: {
+        systemPrompt: "", modelId: null, skills: [], sandbox: { limits: codeLimitsSchema.parse({}) }, externalMcp: [],
+      },
+    },
+    cursor: { runId, streamId: id(12), seq: 0 },
+    messages: [], pendingQuestions: [], pendingMessages: [], toolExecutions: [], artifacts: [],
+  };
+}
+
+function unexpectedIdentityCall(): never {
+  throw new Error("Unexpected identity operation");
+}
 
 beforeAll(async () => {
   configureI18n({ defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false, packs: { en: { ...enLocaleMeta, messages: en } } });
   installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
-  installWorkbenchIdentity({ requireDomainId: ({ domainId }) => domainId! } as WorkbenchIdentity);
+  const identity: WorkbenchIdentity = {
+    authenticate(req, res, next) {
+      if (req.header("tk") !== token) return void res.sendStatus(401);
+      Object.assign(req, {
+        ...owner, userName: "Alice", roles: [], token, apiKey: req.header("X-API-Key") ?? "", locale: "en",
+      } satisfies Pick<AuthenticatedRequest, "domainId" | "userId" | "userName" | "roles" | "token" | "apiKey" | "locale">);
+      next();
+    },
+    requireDomainId({ domainId }) {
+      if (!domainId) throw new HttpError(403, "A domain is required", "FORBIDDEN");
+      return domainId;
+    },
+    resolveAutotestActor: unexpectedIdentityCall,
+    resolveMcpCaller: unexpectedIdentityCall,
+    resolveSkillResourceDomain: unexpectedIdentityCall,
+    requireDeploymentMaintenance: unexpectedIdentityCall,
+  };
+  installWorkbenchIdentity(identity);
   const { panelOperationsRouter } = await import("../../../api/routes/product-panels");
   const { default: assistantRouter } = await import("../../../api/routes/assistant");
   const app = express();
   app.use(express.json());
-  app.use((req, res, next) => {
-    if (req.header("tk") !== token) return void res.sendStatus(401);
-    Object.assign(req, owner, { token, apiKey: req.header("X-API-Key"), locale: "en" });
-    next();
-  });
+  app.use(identity.authenticate);
   app.use("/api", panelOperationsRouter);
   app.use("/api/assistant", assistantRouter);
   server = createServer(app);
@@ -145,17 +195,17 @@ beforeEach(() => {
     const intent = intents.get(String(values[2]));
     if (sql.startsWith("SELECT intent FROM panel_operation_intents")) return { rows: intent ? [{ intent }] : [] };
     if (sql.startsWith("INSERT INTO panel_operation_intents")) {
-      intents.set(String(values[1]), structuredClone(values[4] as PanelOperationIntent));
+      intents.set(String(values[1]), panelOperationIntentSchema.parse(values[4]));
       return { rows: [] };
     }
     if (sql.includes("id<>$3")) return { rows: [] };
     if (sql.includes("SET intent=$4::jsonb")) {
       if (intent?.dispatched) return { rowCount: 0 };
-      intents.set(String(values[2]), structuredClone(values[3] as PanelOperationIntent));
+      intents.set(String(values[2]), panelOperationIntentSchema.parse(values[3]));
       return { rowCount: 1 };
     }
     if (sql.includes("'{outcome}'")) {
-      intent!.outcome = JSON.parse(String(values[3]));
+      intent!.outcome = panelOperationOutcomeSchema.parse(JSON.parse(String(values[3])));
       return { rowCount: 1 };
     }
     throw new Error("Unexpected SQL: " + sql);
@@ -185,7 +235,7 @@ beforeEach(() => {
     }
     const runSession = path.split("/")[4]!;
     if (!path.endsWith("/runs") || !sessions.has(runSession)) throw new Error("Unexpected Runtime call: " + path);
-    const body = raw as { replyTo?: string; selectedOption?: number; input: { content: string; timestamp: number } };
+    const body = runtimeSendBodySchema.parse(raw);
     const message = body.replyTo
       ? { ...body.input, role: "notification", kind: "agent-answer", source: { kind: "user" }, replyTo: body.replyTo, selectedOption: body.selectedOption }
       : body.input;
@@ -244,7 +294,7 @@ it("sends through the registered owner with the real page input and one admissio
       input: expect.objectContaining({ content: input.message }),
       context: { pageSkillContext, variables: input.variables }, presentationBinding,
       channel: expect.objectContaining({ actor, userRecipient: { session: { providerId: "workbench", sessionId }, actor } }),
-      credential: { token, apiKey: null },
+      credential: { token, apiKey: "" },
     }), intentId,
   ]]);
 });
@@ -292,12 +342,7 @@ it.each(humanOperations)("keeps the trusted agent marker and refuses an agent at
 });
 
 it.each(humanOperations)("refuses an automatic agent-page %s even when dispatched by the browser", async (name, input) => {
-  const session = { providerId: "workbench", sessionId };
-  vi.mocked(RuntimeClient.prototype.run).mockResolvedValueOnce({
-    run: { id: runId, sessionId, status: "running", channel: {
-      authority: { executionKind: "live" }, userRecipient: { session, actor },
-    } },
-  } as Awaited<ReturnType<RuntimeClient["run"]>>);
+  vi.mocked(RuntimeClient.prototype.run).mockResolvedValueOnce(runningSnapshot(sessionId));
   const prepared = await prepare(name, input, { agentRun: { sessionId, runId, toolCallId: "page-action" } });
   expect(prepared.autoMode).toBe(true);
   expect(await dispatch(prepared.intentId)).toMatchObject({ outcome: { kind: "refusal", code: "FORBIDDEN" } });
@@ -314,9 +359,7 @@ it("keeps the original session, run and agent USE permission checks", async () =
   expect(await dispatch(limited.intentId, { "X-API-Key": "no-use" })).toMatchObject({ outcome: { kind: "refusal", code: "USE_REFUSED" } });
   expect(mocks.requireObject).toHaveBeenCalledWith(expect.objectContaining({ verb: "USE" }), expect.objectContaining({ apiKey: "no-use" }));
 
-  vi.mocked(RuntimeClient.prototype.run).mockResolvedValueOnce(
-    { run: { sessionId: foreignSessionId } } as Awaited<ReturnType<RuntimeClient["run"]>>,
-  );
+  vi.mocked(RuntimeClient.prototype.run).mockResolvedValueOnce(runningSnapshot(foreignSessionId));
   const foreignRun = await prepare("cancel", { runId });
   expect(await dispatch(foreignRun.intentId)).toMatchObject({ outcome: { kind: "refusal", code: "NOT_FOUND" } });
   expect(runtimeRequest).not.toHaveBeenCalled();

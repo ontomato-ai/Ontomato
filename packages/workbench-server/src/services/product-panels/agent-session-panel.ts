@@ -288,7 +288,7 @@ export const agentSessionServerOperations: readonly PanelWriteServerOperation[] 
     binding: { kind: "PlatformOperation", id: CANCEL_AGENT_SESSION },
     inputSchema: cancelRunInput,
     resultSchema: cancelRunReceipt,
-    async execute(host, target, input) {
+    async execute(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>): Promise<SinglePanelOperationOutcome> {
       const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
       const { runId } = cancelRunInput.parse(input);
       const response = await host.requestWorkbench(`/assistant/sessions/${sessionId}/runs/${runId}/cancel`, {

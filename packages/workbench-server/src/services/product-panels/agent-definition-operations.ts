@@ -248,6 +248,12 @@ export const agentDefinitionOperations = [
         : unsuccessfulWrite(response);
     },
   },
+  grantOperation("grant", grantInput, (definition, credentials, { policyId, verb }) =>
+    replaceAgentLevel(definition, policyId, verbs[verb], credentials)),
+  grantOperation("revoke", policyInput, (definition, credentials, { policyId }) =>
+    replaceAgentLevel(definition, policyId, null, credentials)),
+  grantOperation("share", z.object({ shared: z.boolean() }).strict(), (definition, credentials, { shared }) =>
+    setAgentDomainUse(definition, shared, credentials)),
   {
     handlerRef: CREATE_AGENT_SESSION,
     labelKey: "panels.agentDefinition.createSession",
@@ -279,10 +285,4 @@ export const agentDefinitionOperations = [
       };
     },
   },
-  grantOperation("grant", grantInput, (definition, credentials, { policyId, verb }) =>
-    replaceAgentLevel(definition, policyId, verbs[verb], credentials)),
-  grantOperation("revoke", policyInput, (definition, credentials, { policyId }) =>
-    replaceAgentLevel(definition, policyId, null, credentials)),
-  grantOperation("share", z.object({ shared: z.boolean() }).strict(), (definition, credentials, { shared }) =>
-    setAgentDomainUse(definition, shared, credentials)),
 ] as const satisfies readonly PanelServerOperation[];
