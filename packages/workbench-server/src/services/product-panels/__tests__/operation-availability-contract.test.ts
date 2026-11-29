@@ -151,10 +151,8 @@ describe("operation availability read-plan contract", () => {
       const result = (platformObjectTypes[typeId as keyof typeof platformObjectTypes]?.reads as Record<string, { result: string }> | undefined)
         ?.[read]?.result;
       if (result !== "panelRecordList" && result !== "panelRecordQuery") continue;
-      const carries = registeredDataReads.find(item => item.typeId === typeId && item.method === read)?.carries ?? [];
-      // Facts a list must carry back but does not would be refused here as PANEL_OPERATION_READ_UNAVAILABLE.
       await expect(
-        availability.planRowOperations(boundProjectionOperations(projection), inputs, context, carries),
+        availability.planRowOperations(boundProjectionOperations(projection), inputs, context),
         `${panelId}/${memberName}.${dataName} (${typeId}.${read}) cannot plan its row operations`,
       ).resolves.toSatisfy(plan => plan === undefined || Array.isArray((plan as { reads: unknown }).reads));
       planned++;

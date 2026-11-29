@@ -8,6 +8,7 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import io.ontomato.dataengine.service.AdminService;
+import io.ontomato.dataengine.service.ExecutionTarget;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OntologyModelException;
 import io.ontomato.dataengine.service.OntologyModelService;
@@ -15,6 +16,7 @@ import io.ontomato.dataengine.service.OntologyModelReadScope;
 import io.ontomato.dataengine.service.OntologyModelService.AttributeView;
 import io.ontomato.dataengine.service.OntologyModelService.RelationshipView;
 import io.ontomato.dataengine.service.OntologyModelService.ObjectTypeView;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.OntologyModelService.FormDescription;
 import io.ontomato.dataengine.service.OntologyModelService.FormRequest;
 import io.ontomato.dataengine.service.OntologyModelService.FormTarget;
@@ -46,6 +48,8 @@ public class OntologyModelPanelReads {
     private static final String OBJECT_TYPE = "platform:ObjectType";
     private static final String ATTRIBUTE = "platform:Attribute";
     private static final String RELATIONSHIP = "platform:Relationship";
+    private static final String DELETE_ATTRIBUTE = "attributes.delete";
+    private static final String SET_PRIMARY_KEY = "attributes.setPrimaryKey";
 
     private final OntologyModelService model;
     private final AuthorizationService authorization;
@@ -440,7 +444,8 @@ public class OntologyModelPanelReads {
 
     @Bean
     WorkbenchPanelRead attributeList() {
-        return scopedRead(ATTRIBUTE, "list", (domain, lang, p, scope) -> {
+        return scopedRowRead(ATTRIBUTE, "list", (domain, lang, p, scope, rowOperations) -> {
+            if (!rowOperations.isEmpty()) requireAttributeOperations(rowOperations);
             String className = (String) p.get("className");
             scope.requireRequestedClass(className);
             var result = model.attributeRows(className, domain, lang);
@@ -450,14 +455,135 @@ public class OntologyModelPanelReads {
                 labels = new LinkedHashMap<>();
                 for (var view : views) labels.put(view.className(), result.classLabels().get(view.className()));
             }
-            var facts = new LinkedHashMap<String, Object>();
-            facts.put("views", views);
-            facts.put("classLabels", labels);
-            facts.put("fieldLabels", model.fieldLabels(lang).attribute());
-            if (Boolean.TRUE.equals(p.get("includeDeleteFacts")))
-                facts.put("relationshipFacts", attributeDeleteFacts(domain, lang, className, scope));
-            return facts;
+            var visibleLabels = labels;
+            var fieldLabels = model.fieldLabels(lang).attribute();
+            var rows = views.stream().map(view -> attributePanelRecord(view, visibleLabels.get(view.className()), fieldLabels)).toList();
+            if (rowOperations.isEmpty() || rows.isEmpty()) return rows;
+            return new WorkbenchPanelRead.RowOperationsResult(rows, Map.of(ATTRIBUTE,
+                    attributeRowConclusions(views, rowOperations, domain, lang, className, scope)));
         });
+    }
+
+    @Bean
+    WorkbenchPanelRead attributeOperationRefusals() {
+        return WorkbenchPanelRead.callerScopedMetadata(ATTRIBUTE, "operationRefusals", (subject, p, target) -> {
+            String operation = (String) p.get("operation");
+            var primaryKeys = (List<?>) p.get("primaryKeys");
+            if (operation == null || primaryKeys == null)
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected an attribute operation and its target primary keys");
+            requireAttributeOperations(List.of(operation));
+            String lang = LocaleContextHolder.getLocale().toLanguageTag();
+            try {
+                return readScopedModel(subject, p, target, (domain, readLang, parameters, scope) ->
+                        attributeIndependentRefusals(domain, readLang, operation, primaryKeys, scope));
+            } catch (ResponseStatusException refused) {
+                if (refused.getStatusCode().value() == 403) return attributeUnavailableAnswers(primaryKeys.size(), lang);
+                throw refused;
+            } catch (OntologyModelException failure) {
+                if (failure.status() == 404) return attributeUnavailableAnswers(primaryKeys.size(), lang);
+                throw failure;
+            }
+        });
+    }
+
+    private static void requireAttributeOperations(List<String> operations) {
+        if (!operations.stream().allMatch(operation -> DELETE_ATTRIBUTE.equals(operation) || SET_PRIMARY_KEY.equals(operation)))
+            throw new OwnerRefusal("PANEL_OPERATION_READ_UNAVAILABLE", "The attribute list does not carry the requested row operation");
+    }
+
+    private List<String> attributeIndependentRefusals(String domain, String lang, String operation, List<?> primaryKeys,
+            OntologyModelReadScope scope) {
+        var keys = primaryKeys.stream().map(value -> {
+            var key = value instanceof String primaryKey ? attributeCenterKey(primaryKey) : null;
+            if (key == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid attribute primary key");
+            return key;
+        }).toList();
+        var classNames = keys.stream().map(AttributeCenterKey::className).distinct().toList();
+        String className = classNames.size() == 1 ? classNames.getFirst() : null;
+        if (className != null) scope.requireRequestedClass(className);
+        var views = scope.visibleAttributes(model.attributeRows(className, domain, lang).views());
+        var byPrimaryKey = new LinkedHashMap<String, AttributeView>();
+        for (var view : views) byPrimaryKey.put(attributePrimaryKey(view), view);
+        var facts = attributeOperationFacts(DELETE_ATTRIBUTE.equals(operation)
+                && keys.stream().map(key -> byPrimaryKey.get(attributePrimaryKey(key.className(), key.name())))
+                    .anyMatch(view -> view != null && !view.primaryKey()), domain, lang, className, scope);
+        return keys.stream().map(key -> attributeOperationRefusal(operation,
+                byPrimaryKey.get(attributePrimaryKey(key.className(), key.name())), facts.uses(), facts.relationshipError(), lang)).toList();
+    }
+
+    private List<String> attributeUnavailableAnswers(int count, String lang) {
+        return java.util.stream.IntStream.range(0, count)
+                .mapToObj(index -> messages.get(lang, "panels.ontologyModel.unavailable.attributeUnavailable")).toList();
+    }
+
+    private record AttributeOperationFacts(Map<String, LinkedHashSet<String>> uses, String relationshipError) {}
+
+    private AttributeOperationFacts attributeOperationFacts(boolean needsRelationships, String domain, String lang,
+            String className, OntologyModelReadScope scope) {
+        if (!needsRelationships) return new AttributeOperationFacts(Map.of(), null);
+        var deleteFacts = attributeDeleteFacts(domain, lang, className, scope);
+        return new AttributeOperationFacts(deleteFacts.views() == null ? Map.of() : attributeRelationshipUses(deleteFacts.views()),
+                deleteFacts.error());
+    }
+
+    private Map<String, Map<String, WorkbenchPanelRead.RowOperationAvailability>> attributeRowConclusions(
+            List<AttributeView> views, List<String> operations, String domain, String lang, String className,
+            OntologyModelReadScope scope) {
+        var facts = attributeOperationFacts(operations.contains(DELETE_ATTRIBUTE)
+                && views.stream().anyMatch(view -> !view.primaryKey()), domain, lang, className, scope);
+        var conclusions = new LinkedHashMap<String, Map<String, WorkbenchPanelRead.RowOperationAvailability>>();
+        for (var view : views) {
+            var byOperation = new LinkedHashMap<String, WorkbenchPanelRead.RowOperationAvailability>();
+            for (var operation : operations) {
+                byOperation.put(operation, new WorkbenchPanelRead.RowOperationAvailability(
+                        attributeOperationRefusal(operation, view, facts.uses(), facts.relationshipError(), lang)));
+            }
+            conclusions.put(attributePrimaryKey(view), byOperation);
+        }
+        return conclusions;
+    }
+
+    private String attributeOperationRefusal(String operation, AttributeView view,
+            Map<String, LinkedHashSet<String>> uses, String relationshipError, String lang) {
+        if (view == null) return messages.get(lang, "panels.ontologyModel.unavailable.attributeUnavailable");
+        if (view.primaryKey()) {
+            return messages.get(lang, DELETE_ATTRIBUTE.equals(operation)
+                    ? "panels.ontologyModel.unavailable.cannotDeletePrimaryKey"
+                    : "panels.ontologyModel.unavailable.alreadyPrimaryKey");
+        }
+        if (SET_PRIMARY_KEY.equals(operation) && (!"varchar".equals(view.type()) || !view.enable()))
+            return messages.get(lang, "panels.ontologyModel.unavailable.primaryKeyInvalid");
+        if (!DELETE_ATTRIBUTE.equals(operation)) return null;
+        if (relationshipError != null && !relationshipError.isEmpty()) return relationshipError;
+        var relationships = uses.get(attributePrimaryKey(view));
+        if (relationships != null && !relationships.isEmpty()) {
+            return messages.get(lang, "panels.ontologyModel.unavailable.attributeInUse")
+                    .replace("{relationships}", String.join(", ", relationships));
+        }
+        return null;
+    }
+
+    private static Map<String, LinkedHashSet<String>> attributeRelationshipUses(List<RelationshipView> relationships) {
+        var uses = new LinkedHashMap<String, LinkedHashSet<String>>();
+        for (var relationship : relationships) {
+            addAttributeUse(uses, relationship.fromclass(), relationship.fromField(), relationship.relationship());
+            addAttributeUse(uses, relationship.toclass(), relationship.toField(), relationship.relationship());
+        }
+        return uses;
+    }
+
+    private static void addAttributeUse(Map<String, LinkedHashSet<String>> uses, String className, String field,
+            String relationship) {
+        if (className == null || className.isEmpty() || field == null || field.isEmpty()) return;
+        uses.computeIfAbsent(attributePrimaryKey(className, field), key -> new LinkedHashSet<>()).add(relationship);
+    }
+
+    private static String attributePrimaryKey(AttributeView view) {
+        return attributePrimaryKey(view.className(), view.name());
+    }
+
+    private static String attributePrimaryKey(String className, String name) {
+        return JSONArray.of(className, name).toJSONString();
     }
 
     @Bean
@@ -513,16 +639,18 @@ public class OntologyModelPanelReads {
         return scope.visibleRelationships(model.relationships(className, domain, language));
     }
 
-    private Map<String, ?> attributeDeleteFacts(String domain, String language, String className, OntologyModelReadScope scope) {
+    private record AttributeDeleteFacts(List<RelationshipView> views, String error) {}
+
+    private AttributeDeleteFacts attributeDeleteFacts(String domain, String language, String className, OntologyModelReadScope scope) {
         try {
-            return Map.of("views", relationshipViews(domain, language, className, scope));
+            return new AttributeDeleteFacts(relationshipViews(domain, language, className, scope), null);
         } catch (ResponseStatusException refused) {
-            return Map.of("error", java.util.Objects.requireNonNullElse(refused.getReason(),
+            return new AttributeDeleteFacts(null, java.util.Objects.requireNonNullElse(refused.getReason(),
                     "Owner read returned HTTP " + refused.getStatusCode().value()));
         } catch (OntologyModelException failure) {
-            return Map.of("error", failure.getMessage());
+            return new AttributeDeleteFacts(null, failure.getMessage());
         } catch (DataAccessException failure) {
-            return Map.of("error", "The owner read failed");
+            return new AttributeDeleteFacts(null, "The owner read failed");
         }
     }
 
@@ -576,7 +704,7 @@ public class OntologyModelPanelReads {
         var fieldLabels = recordFieldLabels(fields, labels);
         copyFieldLabel(fieldLabels, fields, "className", "ownerObject", "classNameLabel");
         return Map.of(
-                "primaryKey", JSONArray.of(view.className(), view.name()).toJSONString(),
+                "primaryKey", attributePrimaryKey(view),
                 "label", view.showName().isEmpty() ? view.name() : view.showName(),
                 "fields", fields,
                 "fieldLabels", fieldLabels,
@@ -655,12 +783,23 @@ public class OntologyModelPanelReads {
         });
     }
 
+    private Object readScopedModel(SubjectContext subject, Map<String, Object> parameters, ExecutionTarget target,
+            ScopedModelReader reader) {
+        requireRead(subject);
+        return reader.read(subject.identity().domainId(), LocaleContextHolder.getLocale().toLanguageTag(),
+                parameters, new OntologyModelReadScope(target));
+    }
+
     private WorkbenchPanelRead scopedRead(String type, String name, ScopedModelReader reader) {
-        return WorkbenchPanelRead.callerScopedMetadata(type, name, (subject, parameters, target) -> {
-            requireRead(subject);
-            return reader.read(subject.identity().domainId(), LocaleContextHolder.getLocale().toLanguageTag(),
-                    parameters, new OntologyModelReadScope(target));
-        });
+        return WorkbenchPanelRead.callerScopedMetadata(type, name,
+                (subject, parameters, target) -> readScopedModel(subject, parameters, target, reader));
+    }
+
+    private WorkbenchPanelRead scopedRowRead(String type, String name, ScopedRowModelReader reader) {
+        return WorkbenchPanelRead.callerScopedMetadata(type, name,
+                (WorkbenchPanelRead.CallerScopedRowOperationsHandler) (subject, parameters, rowOperations, target) ->
+                    readScopedModel(subject, parameters, target,
+                        (domain, lang, scopedParameters, scope) -> reader.read(domain, lang, scopedParameters, scope, rowOperations)));
     }
 
     private void requireRead(SubjectContext subject) {
@@ -670,6 +809,11 @@ public class OntologyModelPanelReads {
 
     private interface ScopedModelReader {
         Object read(String domainId, String lang, Map<String, Object> parameters, OntologyModelReadScope scope);
+    }
+
+    private interface ScopedRowModelReader {
+        Object read(String domainId, String lang, Map<String, Object> parameters, OntologyModelReadScope scope,
+                List<String> rowOperations);
     }
 
     private interface FormReader {

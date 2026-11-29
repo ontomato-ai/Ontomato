@@ -37,8 +37,6 @@ export interface RegisteredDataReadContext {
   /** The viewer identity returned by the Java read batch, when presentment happens after that batch. */
   javaViewer?: JavaPanelViewer;
   location?: { protocol: string; headers: Record<string, unknown> };
-  /** The operations, among those the registration carries, whose facts this page's rows need from this read. */
-  rowOperations: readonly string[];
 }
 
 export interface RegisteredOwnerReadPlan {
@@ -69,15 +67,10 @@ export function javaReadItem(item: RegisteredDataReadItem): Pick<JavaPanelRead, 
   };
 }
 
-/** An operation's facts for one row's target, as the list read carried them back. */
-export type CarriedRowFacts = (operation: string, target: { objectType: string; primaryKey: string }) => unknown;
-
 /** The only read shape a registration contributes to the platform. */
 export interface RegisteredDataReadPlan {
   reads: readonly RegisteredDataReadItem[];
   present(results: readonly JavaPanelReadResult[], context: RegisteredDataReadContext): unknown | Promise<unknown>;
-  /** The facts of `context.rowOperations` this read carried back, by each row's target. */
-  rowFacts?(results: readonly JavaPanelReadResult[]): CarriedRowFacts;
 }
 
 export interface RegisteredContinuousReadSink {
@@ -106,11 +99,6 @@ export interface RegisteredDataReadRegistration {
   typeId?: string;
   method?: string;
   kind?: "customer";
-  /**
-   * Operations whose availability facts this list can carry back for its rows: the same facts the operation's own read
-   * gives, so the operation's rule decides. The platform asks only for the ones a page needs, in `rowOperations`.
-   */
-  carries?: readonly string[];
   /** Continuous delivery implementation declared by this owner, when the read supports one. */
   continuous?: {
     delivery: "value" | "append";

@@ -1,6 +1,6 @@
 import { readViaJava } from "../product-panels/java-panel-reads";
 import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
-import { defaultRegisteredJavaCall, readyPayload, renderReadPayload, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
+import type { RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { z } from "zod";
 import type { PanelFormTarget } from "@ontomato/contracts/panel-manifest";
 import {
@@ -43,7 +43,7 @@ import {
   type AttributeView,
   type FieldLabels,
 } from "./model-views";
-import { attributeFactsOf, ontologyModelServerOperations } from "./model-operations";
+import { ontologyModelServerOperations } from "./model-operations";
 
 /** Java's form endpoints return fields, values and save metadata without an errors array. */
 const modelFormSchema = panelFormDescriptionSchema.omit({ errors: true });
@@ -121,18 +121,6 @@ function labelled(record: Omit<PanelRecord, "fieldLabels">, labels: Record<strin
   if ("ownerObject" in record.fields && labels.className) fieldLabels.ownerObject = labels.className;
   if ("classNameLabel" in record.fields && labels.className) fieldLabels.classNameLabel = labels.className;
   return { ...record, fieldLabels };
-}
-
-const attributeListFacts = z.object({
-  views: z.array(attributeViewSchema),
-  fieldLabels: z.record(z.string()),
-  classLabels: z.record(z.string()),
-});
-
-function presentAttributeList(payload: unknown) {
-  const { views, fieldLabels, classLabels } = attributeListFacts.parse(payload);
-  const labels = new Map(Object.entries(classLabels));
-  return views.map(view => labelled(attributeRecord(view, labels), fieldLabels));
 }
 
 interface ModelReads {
@@ -324,24 +312,4 @@ export function createOntologyModelReadAdapter(
 }
 
 
-/** The attribute list carries its rows' delete and set-primary-key facts, the same list read those operations make. */
-const attributeListRegistration: RegisteredDataReadRegistration = {
-  typeId: ATTRIBUTE, method: "list",
-  carries: [DELETE_ATTRIBUTE, SET_PRIMARY_KEY],
-  plan(context) {
-    const call = defaultRegisteredJavaCall(context);
-    const includeDeleteFacts = context.rowOperations.includes(DELETE_ATTRIBUTE);
-    return {
-      reads: [{ call: includeDeleteFacts ? { ...call, parameters: { ...call.parameters, includeDeleteFacts } } : call }],
-      present: results => renderReadPayload(readyPayload(results[0]).payload, presentAttributeList),
-      rowFacts(results) {
-        const factsOf = attributeFactsOf(results[0]);
-        return (_operation, target) => factsOf(target.primaryKey);
-      },
-    };
-  },
-};
-
-export const ontologyModelDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  attributeListRegistration,
-];
+export const ontologyModelDataReadRegistrations: RegisteredDataReadRegistration[] = [];

@@ -155,7 +155,7 @@ async function planDirectoryRead(
 ) {
   const registration = registeredDataReads.find(read => read.typeId === AGENT_DEFINITION && read.method === method)!;
   const context: RegisteredDataReadContext = {
-    ...requester, entryApplication, params, inputs: {}, rowOperations: [],
+    ...requester, entryApplication, params, inputs: {},
     selection: { kind: "platform", typeId: AGENT_DEFINITION, method },
     projection: {} as RegisteredDataReadContext["projection"],
     cache: { read: (_key, load) => load() },
@@ -336,7 +336,7 @@ it("shows all system definitions with editable models in the administrator setti
 async function readSystemAgentForm(id: string, facts: JavaPanelReadResult) {
   const registration = registeredDataReads.find(read => read.typeId === AGENT_DEFINITION && read.method === "form")!;
   const context: RegisteredDataReadContext = {
-    ...requester, params: { changedField: null }, inputs: {}, rowOperations: [],
+    ...requester, params: { changedField: null }, inputs: {},
     selection: { kind: "platform", typeId: AGENT_DEFINITION, method: "form", primaryKey: id },
     projection: {} as RegisteredDataReadContext["projection"],
     cache: { read: (_key, load) => load() },

@@ -120,7 +120,7 @@ const host: PanelOperationHost = {
 async function presentFavoriteRead(method: string, params: Record<string, unknown>, facts: JavaPanelReadResult[] = []) {
   const registration = favoriteDataReadRegistrations.find(read => read.method === method)!;
   const context = {
-    owner, credentials, params, inputs: {}, rowOperations: [], projection: {} as ProductProjection,
+    owner, credentials, params, inputs: {}, projection: {} as ProductProjection,
     selection: { kind: "platform" as const, typeId: FAVORITE, method },
     cache: new PanelReadBatchCache(owner, credentials),
   };

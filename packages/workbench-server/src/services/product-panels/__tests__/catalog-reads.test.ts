@@ -229,7 +229,7 @@ it("preserves picker options and uses the admitted range without another authori
   const readContext: RegisteredDataReadContext = {
     owner, credentials,
     selection: { kind: "platform", typeId: PRODUCT_PANEL, method: "options" },
-    params: { keyword, page }, inputs: {}, rowOperations: [], projection: {} as ProductProjection,
+    params: { keyword, page }, inputs: {}, projection: {} as ProductProjection,
     cache: { read: (_key: string, read: () => Promise<unknown>) => read() } as PanelReadBatchCache,
   };
   const options = await registration.plan(readContext);

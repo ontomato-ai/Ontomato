@@ -166,7 +166,7 @@ async function prepareRegisteredOntologyRead(
   selection: PanelReadSelection, owner: JavaPanelViewer, credentials: AssistantCredentials, params: Record<string, unknown> = {},
 ) {
   const context: RegisteredDataReadContext = {
-    selection, owner, credentials, params, inputs: {}, rowOperations: [],
+    selection, owner, credentials, params, inputs: {},
     projection: {} as RegisteredDataReadContext["projection"],
     cache: { read: vi.fn() },
   };

@@ -111,8 +111,9 @@ class OntologyModelPanelReadsTest {
                 ((Map<?, ?>) record.get("outputs")).get("modelingPath"));
         assertScopeDenied(panel.objectTypeRecord(), Map.of("primaryKey", "Customer"));
         verify(model, never()).objectType("Customer", "d1", language);
-        assertEquals(Map.of("views", List.of(orderAttribute), "classLabels", Map.of("Order", "Order"), "fieldLabels", Map.of()),
-                scoped(panel.attributeList(), Map.of()));
+        var attributes = (List<?>) scoped(panel.attributeList(), Map.of());
+        assertEquals(1, attributes.size());
+        assertEquals("[\"Order\",\"id\"]", ((Map<?, ?>) attributes.getFirst()).get("primaryKey"));
         assertScopeDenied(panel.attributeList(), Map.of("className", "Customer"));
         verify(model, never()).attributeRows("Customer", "d1", language);
         var relationship = Map.of("primaryKey", "items", "label", "items", "subtitle", "Order display → Item",
@@ -216,13 +217,13 @@ class OntologyModelPanelReadsTest {
     }
 
     @Test
-    void attributeListReturnsItsRowsAndScopedRelationshipFactsIndependently() {
+    void attributeListReturnsRowsAndScopedRelationshipConclusions() {
         when(authorization.decide(subject, new Management("ontology-model.read"))).thenReturn(new Decision(true, null, null));
         String language = LocaleContextHolder.getLocale().toLanguageTag();
         var attributes = List.of(attribute("Order", "item", false, false));
-        var labels = Map.of("Order", "Order");
-        when(model.attributeRows("Order", "d1", language)).thenReturn(new AttributeRows(attributes, labels));
+        when(model.attributeRows("Order", "d1", language)).thenReturn(new AttributeRows(attributes, Map.of("Order", "Order")));
         when(model.fieldLabels(language)).thenReturn(new FieldLabels(Map.of(), Map.of(), Map.of()));
+        when(messages.get(language, "panels.ontologyModel.unavailable.attributeInUse")).thenReturn("Used by {relationships}");
         var allowed = new RelationshipView("items", "Order", "Item", "", "item", "id", "", "");
         var outside = new RelationshipView("customer", "Order", "Customer", "", "item", "id", "", "");
         when(model.relationships("Order", "d1", language))
@@ -232,20 +233,31 @@ class OntologyModelPanelReadsTest {
                 .thenReturn(List.of(allowed, outside));
 
         var read = panel.attributeList();
-        var parameters = Map.<String, Object>of("className", "Order", "includeDeleteFacts", true);
-        var facts = Map.of("views", attributes, "classLabels", labels, "fieldLabels", Map.of());
-        assertEquals(facts, scoped(read, Map.of("className", "Order")));
+        var parameters = Map.<String, Object>of("className", "Order");
+        var setResult = (WorkbenchPanelRead.RowOperationsResult) scopedRows(read, parameters, List.of("attributes.setPrimaryKey"));
+        var rows = (List<?>) setResult.payload();
+        assertEquals(1, rows.size());
+        assertEquals("[\"Order\",\"item\"]", ((Map<?, ?>) rows.getFirst()).get("primaryKey"));
         verify(model, never()).relationships("Order", "d1", language);
-        for (var relationshipFacts : List.of(Map.of("views", List.of(allowed)),
-                Map.of("error", "Relationship read denied"), Map.of("error", "The owner read failed"))) {
-            var expected = new java.util.HashMap<String, Object>(facts);
-            expected.put("relationshipFacts", relationshipFacts);
-            assertEquals(expected, scoped(read, parameters));
+
+        var primaryKey = "[\"Order\",\"item\"]";
+        var withDelete = (WorkbenchPanelRead.RowOperationsResult) scopedRows(read, parameters, List.of("attributes.delete"));
+        assertEquals(rows, withDelete.payload());
+        var conclusion = withDelete.rowOperations().get("platform:Attribute").get(primaryKey).get("attributes.delete");
+        assertEquals("Used by items", conclusion.unavailable().reason());
+        for (var error : List.of("Relationship read denied", "The owner read failed")) {
+            var denied = (WorkbenchPanelRead.RowOperationsResult) scopedRows(read, parameters, List.of("attributes.delete"));
+            assertEquals(error, denied.rowOperations().get("platform:Attribute").get(primaryKey).get("attributes.delete").unavailable().reason());
         }
-        var unrestricted = (WorkbenchPanelRead.CallerScopedHandler) read.handler();
+        var unrestricted = (WorkbenchPanelRead.CallerScopedRowOperationsHandler) read.handler();
         var unbounded = new ExecutionTarget(null, null, List.of(), 100L);
-        assertEquals(Map.of("views", attributes, "classLabels", labels, "fieldLabels", Map.of(),
-                "relationshipFacts", Map.of("views", List.of(allowed, outside))), unrestricted.read(subject, parameters, unbounded));
+        var all = (WorkbenchPanelRead.RowOperationsResult) unrestricted.read(subject, parameters, List.of("attributes.delete"), unbounded);
+        assertEquals("Used by items, customer",
+                all.rowOperations().get("platform:Attribute").get(primaryKey).get("attributes.delete").unavailable().reason());
+    }
+
+    private Object scopedRows(WorkbenchPanelRead read, Map<String, Object> parameters, List<String> operations) {
+        return ((WorkbenchPanelRead.CallerScopedRowOperationsHandler) read.handler()).read(subject, parameters, operations, MODEL_SCOPE);
     }
 
     private Object scoped(WorkbenchPanelRead read, Map<String, Object> parameters) {
@@ -744,10 +756,69 @@ class OntologyModelPanelReadsTest {
 
         LocaleContextHolder.setLocale(Locale.GERMAN);
         try {
-            var response = panel.attributeList().handler().read(subject, Map.of("className", "Device", "lang", "en"));
-            assertEquals(Map.of("views", views, "classLabels", classLabels, "fieldLabels", fields), response);
+            var response = (List<?>) panel.attributeList().handler().read(subject, Map.of("className", "Device", "lang", "en"));
+            assertEquals(1, response.size());
+            var row = (Map<?, ?>) response.getFirst();
+            assertEquals("[\"Device\",\"id\"]", row.get("primaryKey"));
+            assertEquals("ID", row.get("label"));
+            assertEquals(fields, row.get("fieldLabels"));
+            assertEquals("Pump model", ((Map<?, ?>) row.get("fields")).get("classNameLabel"));
         } finally {
             LocaleContextHolder.resetLocaleContext();
         }
     }
+    @Test
+    void attributeOperationRefusalsUseTheSameOwnerRuleAndKeepReadFailures() {
+        when(authorization.decide(subject, new Management("ontology-model.read"))).thenReturn(new Decision(true, null, null));
+        String language = LocaleContextHolder.getLocale().toLanguageTag();
+        var size = attribute("Device", "size", false, false);
+        var id = attribute("Device", "id", true, false);
+        when(model.attributeRows("Device", "d1", language)).thenReturn(new AttributeRows(List.of(size, id), Map.of("Device", "Device")));
+        when(messages.get(language, "panels.ontologyModel.unavailable.attributeUnavailable")).thenReturn("Unavailable");
+        when(messages.get(language, "panels.ontologyModel.unavailable.alreadyPrimaryKey")).thenReturn("Already primary");
+        var read = panel.attributeOperationRefusals();
+        var sizeKey = "[\"Device\",\"size\"]";
+        var idKey = "[\"Device\",\"id\"]";
+        var missingKey = "[\"Device\",\"missing\"]";
+        var parameters = Map.<String, Object>of("operation", "attributes.setPrimaryKey", "primaryKeys", List.of(sizeKey, idKey, missingKey));
+
+        assertEquals(java.util.Arrays.asList(null, "Already primary", "Unavailable"), panelAttributeRead(read, parameters));
+        assertEquals(List.of("Unavailable"), scoped(read, Map.of("operation", "attributes.setPrimaryKey", "primaryKeys", List.of(sizeKey))));
+        assertEquals(400, assertThrows(ResponseStatusException.class, () -> panelAttributeRead(read,
+                Map.of("operation", "attributes.setPrimaryKey", "primaryKeys", List.of("bad-key")))).getStatusCode().value());
+
+        when(authorization.decide(subject, new Management("ontology-model.read"))).thenReturn(new Decision(false, "No access", null));
+        assertEquals(List.of("Unavailable", "Unavailable", "Unavailable"), panelAttributeRead(read, parameters));
+        when(authorization.decide(subject, new Management("ontology-model.read"))).thenReturn(new Decision(true, null, null));
+        when(model.attributeRows("Device", "d1", language)).thenThrow(OntologyModelException.notFound("OBJECT_TYPE_NOT_FOUND", "Class removed"));
+        assertEquals(List.of("Unavailable", "Unavailable", "Unavailable"), panelAttributeRead(read, parameters));
+        org.mockito.Mockito.doThrow(OntologyModelException.conflict("OWNER_CONFLICT", "Conflict", Map.of()))
+                .when(model).attributeRows("Device", "d1", language);
+        assertEquals("OWNER_CONFLICT", assertThrows(OntologyModelException.class, () -> panelAttributeRead(read, parameters)).code());
+    }
+
+    @Test
+    void attributeOperationEdgeCasesKeepEmptyRowsUnsupportedRefsAndCrossClassTargets() {
+        when(authorization.decide(subject, new Management("ontology-model.read"))).thenReturn(new Decision(true, null, null));
+        String language = LocaleContextHolder.getLocale().toLanguageTag();
+        when(model.attributeRows("Order", "d1", language)).thenReturn(new AttributeRows(List.of(), Map.of("Order", "Order")));
+        when(model.fieldLabels(language)).thenReturn(new FieldLabels(Map.of(), Map.of(), Map.of()));
+        var listParameters = Map.<String, Object>of("className", "Order");
+        assertEquals(List.of(), scopedRows(panel.attributeList(), listParameters, List.of("attributes.delete")));
+        assertThrows(OwnerRefusal.class, () -> scopedRows(panel.attributeList(), listParameters, List.of("objects.delete")));
+
+        var device = attribute("Device", "name", false, false);
+        var site = attribute("Site", "name", false, false);
+        when(model.attributeRows(null, "d1", language)).thenReturn(new AttributeRows(List.of(device, site),
+                Map.of("Device", "Device", "Site", "Site")));
+        when(model.relationships(null, "d1", language)).thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, ""));
+        var read = panel.attributeOperationRefusals();
+        assertEquals(java.util.Arrays.asList(null, null), panelAttributeRead(read, Map.of("operation", "attributes.delete",
+                "primaryKeys", List.of("[\"Device\",\"name\"]", "[\"Site\",\"name\"]"))));
+    }
+
+    private Object panelAttributeRead(WorkbenchPanelRead read, Map<String, Object> parameters) {
+        return read.handler().read(subject, parameters);
+    }
+
 }
