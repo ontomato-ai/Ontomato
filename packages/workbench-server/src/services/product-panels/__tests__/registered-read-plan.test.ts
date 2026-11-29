@@ -4643,7 +4643,14 @@ it("uses the verified MCP scope and keeps tools and configured forms behind thei
     ] } },
     { status: "forbidden", reason: "MCP configuration read denied" },
     { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID" },
-    { status: "ready", value: { values: { name: "", url: "", headers: [] }, save: { method: "POST", path: "/api/mcp/services" } } },
+    { status: "ready", value: {
+      values: { name: "", url: "", headers: [] },
+      fields: expect.arrayContaining([expect.objectContaining({
+        path: "/headers",
+        control: expect.objectContaining({ kind: "object-array", presentation: "inline", reorderable: false, addLabel: "Add header" }),
+      })]),
+      save: { method: "POST", path: "/api/mcp/services" },
+    } },
     { status: "ready", value: {
       values: { name: "Draft", headers: [{ name: "Authorization", value: "", storedName: "Authorization" }] },
       errors: [{ field: "/url", code: "invalid_format" }],
@@ -4716,6 +4723,7 @@ it("reads external MCP services using only the batch management approval and AGE
     { method: "list", result: "panelRecordList", response: visible },
     { method: "record", primaryKey: serviceId, result: "panelRecord", response: approved(emptyRange) },
     { method: "record", primaryKey: missingId, result: "panelRecord", response: visible },
+    { method: "record", primaryKey: "invalid-id", result: "panelRecord", response: visible },
     { method: "list", result: "panelRecordList", response: { status: "forbidden", error: "MCP list denied" } },
     { method: "record", primaryKey: unusedId, result: "panelRecord", response: {
       ...visible, visibility: { AGENT: { USE: { ...emptyRange, all: true } } },
@@ -4744,6 +4752,7 @@ it("reads external MCP services using only the batch management approval and AGE
       ] },
       { status: "ready", value: { primaryKey: serviceId, fields: { headerNames: "Authorization" } } },
       { status: "error", code: "NOT_FOUND", message: "External MCP service not found" },
+      { status: "error", code: "NOT_FOUND", message: "External MCP service not found" },
       { status: "forbidden", reason: "MCP list denied" },
       { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID", message: expect.stringContaining("AGENT/VIEW") },
       { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID",
@@ -4759,7 +4768,7 @@ it("reads external MCP services using only the batch management approval and AGE
       call: { type: EXTERNAL_MCP_SERVICE, name: method, parameters: primaryKey ? { primaryKey } : {} },
     })));
     expect(fetch).toHaveBeenCalledTimes(4);
-    expect(query).toHaveBeenCalledTimes(4);
+    expect(query).toHaveBeenCalledTimes(5);
   } finally {
     pool.mockRestore();
   }
