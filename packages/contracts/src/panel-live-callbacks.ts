@@ -4,12 +4,13 @@
  * member without moving its position; end-notification errors are reported through the host's existing component
  * error path after the member has already been unregistered.
  */
-export function invokePanelLiveCallback(callback: () => void, reportError?: (reason: unknown) => void): unknown | undefined {
+export function invokePanelLiveCallback<T>(
+  callback: () => T, reportError?: (reason: unknown) => void,
+): { ok: true; value: T } | { ok: false; error: unknown } {
   try {
-    callback();
-    return undefined;
+    return { ok: true, value: callback() };
   } catch (error) {
     reportError?.(error);
-    return error;
+    return { ok: false, error };
   }
 }

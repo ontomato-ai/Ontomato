@@ -1,8 +1,12 @@
-import {APP_BRIDGE_CHANNEL,appBridgeConfirmPanelOperationResultSchema,appBridgeConfirmPanelOperationSchema,type AppBridgeConfirmPanelOperation,type AppBridgeConfirmPanelOperationResult,type AppBridgeExpandPageComposer,type AppBridgeResponse} from '@ontomato/contracts/app-bridge';
+import {APP_BRIDGE_CHANNEL,appBridgeConfirmPanelOperationResultSchema,appBridgeConfirmPanelOperationSchema,type AppBridgeConfirmPanelOperation,type AppBridgeConfirmPanelOperationResult,type AppBridgeExpandPageComposer,type AppBridgeLiveReadComplete,type AppBridgeResponse} from '@ontomato/contracts/app-bridge';
 import type {AppHost,AppHostSnapshot,AppHostPreferences,AppFrameInsets} from '@ontomato/contracts/app-host';
 import type {AppExecutionContext} from '@ontomato/contracts/execution-context';
 import {randomId} from '@ontomato/contracts/random-id';
 
+export const liveReadCompletion = Symbol("live-read-completion");
+export type BridgeLiveReadResponse = Response & {
+  [liveReadCompletion]?: (completion: Omit<AppBridgeLiveReadComplete,"requestId">) => Promise<unknown>;
+};
 const composerExpanders=new WeakMap<AppHost,(request:AppBridgeExpandPageComposer)=>Promise<void>>();
 
 /** Asks the platform host to expand the page's composer with a slot's declared conversation entry. */
@@ -48,7 +52,11 @@ export async function connectAppBridge():Promise<PanelBridgeHost>{
       if(signal?.aborted){reject(new DOMException('Request aborted','AbortError'));return;}
       signal?.addEventListener('abort',abort,{once:true});
       const timer=untimed?undefined:setTimeout(()=>{pending.delete(id);cleanup();channel.port1.postMessage({channel:APP_BRIDGE_CHANNEL,id:randomId(),operation:'cancel',payload:{requestId:id}});reject(new Error('Platform bridge request timed out'));},60_000);
-      pending.set(id,{resolve:value=>{if((value as {stream?:boolean})?.stream)streamCleanup.set(id,cleanup);else cleanup();resolve(value);},reject:error=>{cleanup();reject(error);},timer});channel.port1.postMessage({channel:APP_BRIDGE_CHANNEL,id,operation,payload});
+      pending.set(id,{resolve:value=>{if((value as {stream?:boolean})?.stream){
+        streamCleanup.set(id,cleanup);
+        Object.assign(value as object,{[liveReadCompletion]:(completion:Omit<AppBridgeLiveReadComplete,"requestId">)=>
+          invoke('live-read-complete',{...completion,requestId:id})});
+      }else cleanup();resolve(value);},reject:error=>{cleanup();reject(error);},timer});channel.port1.postMessage({channel:APP_BRIDGE_CHANNEL,id,operation,payload});
     });
   }
   window.parent.postMessage({channel:APP_BRIDGE_CHANNEL,operation:'connect'},'*',[channel.port2]);
@@ -71,7 +79,9 @@ export async function connectAppBridge():Promise<PanelBridgeHost>{
       let body:unknown=init.body??null;
       if(body instanceof FormData)body={form:[...body.entries()]};
       const response=await invoke('request',{path,service,method:init.method??'GET',headers,body},init.signal??undefined);
-      return new Response([204,205,304].includes(response.status)?null:response.body,{status:response.status,statusText:response.statusText,headers:response.headers});
+      const bodyResponse:BridgeLiveReadResponse=new Response([204,205,304].includes(response.status)?null:response.body,{status:response.status,statusText:response.statusText,headers:response.headers});
+      if(response.stream)bodyResponse[liveReadCompletion]=response[liveReadCompletion];
+      return bodyResponse;
     },
   };
   composerExpanders.set(host,async request=>{await invoke('expand-page-composer',request);});

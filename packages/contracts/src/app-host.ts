@@ -1,6 +1,7 @@
 import type { PanelThemeOverrides } from "./panel-manifest";
 import type { AppExecutionContext } from "./execution-context";
 import type { RequestIdentity } from "./identity";
+import type { AppBridgeLiveReadComplete } from "./app-bridge";
 
 /*
  * The port the platform shell offers the apps it shows in a same-origin iframe (hosted and connected apps). The shell
@@ -65,8 +66,12 @@ export interface AppFrameInsets {
   bottom: number;
 }
 
+export interface AppHostRequestInit extends RequestInit {
+  registerLiveReadCompletion?(complete: (completion: AppBridgeLiveReadComplete) => void): void;
+}
+
 export interface AppHost {
-  request?(source:object,path:string,init:globalThis.RequestInit,service:string):Promise<Response>;
+  request?(source:object,path:string,init:AppHostRequestInit,service:string):Promise<Response>;
   invalidateProductData?(source:object,event:{actionId:string;objectTypes:string[]}):void;
   snapshot(): AppHostSnapshot;
   /** The calling frame's explicit execution binding; unregistered sources throw. */

@@ -257,7 +257,6 @@ export function frameMemberData(
       if ((declaration.delivery ?? "value") !== "append") throw new Error(`Read '${data.read}' does not deliver datum '${name}' as append`);
       if (!observePort) throw new Error("This host does not support continuous member reads");
       let release: (() => void) | undefined;
-      let position: string | number | undefined;
       let ended = false;
       let disposed = false;
       const close = () => {
@@ -277,14 +276,12 @@ export function frameMemberData(
         const request: PanelMemberLiveReadRequest = {
           memberPath: [{ member: slot }], dataName: name, inputs: authored,
           ...(Object.keys(runtime).length ? { runtimeParams: runtime } : {}),
-          ...(position !== undefined ? { position } : {}),
         };
         release = observePort(request, {
           append: (items, next, gap) => {
             if (disposed || ended) return;
             const parsed = items.map(item => declaration.result.schema.parse(item) as import("@ontomato/contracts/agent-runtime-values").RuntimeJsonValue);
             consume(parsed, { position: next, ...(gap ? { gap } : {}) });
-            position = next;
           },
           end: (response) => {
             finish(response.status === "ready"
@@ -297,7 +294,6 @@ export function frameMemberData(
         () => memberReadKey(projection, data, placement, inputs(), ownForDatum()),
         () => {
           close();
-          position = undefined;
           ended = false;
           open();
         },

@@ -396,7 +396,12 @@ export interface PanelObserveHandlers {
 }
 
 /** The host's continuous-read entry for a panel's members. The returned function releases only this observation. */
-export type PanelObservePort = (request: PanelMemberLiveReadRequest, handlers: PanelObserveHandlers) => () => void;
+type PanelObservation = (() => void) & {
+  /** A retained observation may temporarily leave the connection while keeping its consumed position. */
+  pause?(): void;
+  resume?(): void;
+};
+export type PanelObservePort = (request: PanelMemberLiveReadRequest, handlers: PanelObserveHandlers) => PanelObservation;
 
 /**
  * One named datum of a member, read through the platform's read entry: unread while it waits for its object or a
@@ -1152,8 +1157,7 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
           if ((declaration.delivery ?? "value") !== "append") throw new Error(`Read '${entryData.read}' does not deliver datum '${name}' as append`);
           const port = options.observe;
           if (!port) throw new Error("This host does not support continuous member reads");
-          let release: (() => void) | undefined;
-          let position: string | number | undefined;
+          let release: PanelObservation | undefined;
           let ended = false;
           let disposed = false;
           const close = () => {
@@ -1173,14 +1177,12 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
             const request: PanelMemberLiveReadRequest = {
               memberPath: instance.memberPathOf(member), dataName: name, inputs: authored,
               ...(Object.keys(runtime).length ? { runtimeParams: runtime } : {}),
-              ...(position !== undefined ? { position } : {}),
             };
             release = port(request, {
               append: (items, next, gap) => {
                 if (disposed || ended) return;
                 const parsed = items.map(item => declaration.result.schema.parse(item) as RuntimeJsonValue);
                 consume(parsed, { position: next, ...(gap ? { gap } : {}) });
-                position = next;
               },
               end: (response) => {
                 finish(response.status === "ready"
@@ -1189,13 +1191,18 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
               },
             });
           };
-          const observation = { pause: close, resume: open };
+          const observation = {
+            pause: () => release?.pause?.(),
+            resume: () => {
+              if (release) release.resume?.();
+              else open();
+            },
+          };
           continuous.add(observation);
           const stopWatch = watch(
             () => memberReadKey(projection, entryData, placement, inputs(), ownForDatum(), ignoreImplicitParams),
             () => {
               close();
-              position = undefined;
               ended = false;
               open();
             },

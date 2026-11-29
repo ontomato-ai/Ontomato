@@ -1,3 +1,4 @@
+import { liveReadCompletion, type BridgeLiveReadResponse } from "../bridge";
 import { productProjectionRenderResponseSchema } from "@ontomato/contracts/product-panels";
 import { COMPONENT_PACKAGES_PATH, componentPackageResponseSchema, type ComponentPackageResponse } from "@ontomato/contracts/component-packages";
 import { PanelMemberUnavailable } from "./direct";
@@ -60,12 +61,6 @@ export function observePanelData(
     controller.abort();
     invokePanelLiveCallback(() => handlers.end(response), report);
   };
-  const consumptionFailure = (callback: () => void) => {
-    const failure = invokePanelLiveCallback(callback);
-    if (failure === undefined) return false;
-    end({ status: "error", message: failure instanceof Error ? failure.message : String(failure) });
-    return true;
-  };
   void (async () => {
     const response = await requests.request(PANEL_LIVE_READS_PATH, {
       method: "POST",
@@ -77,17 +72,25 @@ export function observePanelData(
       const body = await response.json().catch(() => undefined);
       throw new Error(body?.error?.message ?? body?.message ?? "The panel's continuous read could not be opened");
     }
-    await readSseData(response, (data) => {
+    const complete = (response as BridgeLiveReadResponse)[liveReadCompletion];
+    if (!complete) throw new Error("The frame bridge does not support reporting live read consumption");
+    await readSseData(response, async (data) => {
       if (data && typeof data === "object" && (data as { ok?: unknown }).ok === true) return false;
       const frame = productPanelLiveReadFrameSchema.parse(data);
       if (frame.kind === "heartbeat") return false;
       if (frame.index !== 0) throw new Error("Continuous read frame does not belong to this observation");
-      if (frame.kind === "append") return consumptionFailure(() => handlers.append(frame.items, frame.position, frame.gap));
-      if (frame.kind === "value") return consumptionFailure(() => handlers.value?.(frame.response, frame.position));
       if (frame.kind === "status") {
         end(frame.response);
         return true;
       }
+      const result = invokePanelLiveCallback(() => frame.kind === "append"
+        ? handlers.append(frame.items, frame.position, frame.gap)
+        : handlers.value?.(frame.response, frame.position));
+      await complete({
+        memberPath: request.memberPath, index: frame.index,
+        ...(frame.position !== undefined && { position: frame.position }),
+        ...(!result.ok && { error: result.error instanceof Error ? result.error.message : String(result.error) }),
+      });
       return false;
     }, () => !closed);
   })().catch((reason: unknown) => {

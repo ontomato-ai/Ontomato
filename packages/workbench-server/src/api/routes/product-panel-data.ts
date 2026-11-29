@@ -2,8 +2,9 @@ import {
   PANEL_LIVE_READS_PATH, PANEL_READ_BATCH_PATH, productPanelLiveReadsRequestSchema, productPanelReadBatchRequestSchema, productPanelReadRequestSchema, productPanelLiveReadFrameSchema,
   type ProductPanelReadRequest, type ProductPanelReadResponse,
 } from "@ontomato/contracts/panel-host";
+import { EXECUTION_CONTEXT_HEADER, previewExecutionContextHeader } from "@ontomato/contracts/execution-context";
 import { AGENT_EXECUTION_HEADER } from "@ontomato/contracts/agent-runtime-business-callbacks";
-import { Router, type RequestHandler } from "express";
+import { Router, type Request, type RequestHandler } from "express";
 import type { ZodType } from "zod";
 import { resolveLocale } from "../../i18n";
 import { runWithLogContext } from "../../logging/log-context";
@@ -16,6 +17,13 @@ function isRegisteredRead(read: ProductPanelReadRequest): read is RegisteredData
   return read.source.kind === "registered" || read.source.kind === "frame";
 }
 
+function requiresReadContext(req: Request, reads: readonly ProductPanelReadRequest[]) {
+  return Boolean(req.header("X-Ontomato-Retrieval-Caller-Id"))
+    || req.header(AGENT_EXECUTION_HEADER) !== undefined
+    || req.header(EXECUTION_CONTEXT_HEADER) === previewExecutionContextHeader
+    || reads.some(read => !isRegisteredRead(read));
+}
+
 export function createProductPanelReadRouter(authenticate: RequestHandler) {
   const router = Router();
   const scopedAccess = Router().use(authenticate);
@@ -24,10 +32,8 @@ export function createProductPanelReadRouter(authenticate: RequestHandler) {
     return (req, res, next) => {
       const parsed = schema.safeParse(req.body);
       // Preview and execution proxy requests keep their owner-specific context.
-      const scopedRequest = Boolean(req.header("X-Ontomato-Retrieval-Caller-Id"))
-        || req.header(AGENT_EXECUTION_HEADER) !== undefined;
       const all = parsed.success ? items(parsed.data) : [];
-      const scoped = scopedRequest || all.some(read => !isRegisteredRead(read));
+      const scoped = requiresReadContext(req, all);
       const formal: RegisteredDataRead[] = scoped ? [] : all as RegisteredDataRead[];
 
       async function readFormal(): Promise<ProductPanelReadResponse[]> {
@@ -80,13 +86,13 @@ export function createProductPanelReadRouter(authenticate: RequestHandler) {
       next(parsed.error);
       return;
     }
-    const scopedRequest = Boolean(req.header("X-Ontomato-Retrieval-Caller-Id")) || req.header(AGENT_EXECUTION_HEADER) !== undefined;
+    const items = parsed.data.reads;
+    const scopedRequest = requiresReadContext(req, items);
     const start = async () => {
-      const credentials = scopedRequest
-        ? context(req).credentials
-        : { token: getTokenFromRequest(req), apiKey: getApiKeyFromRequest(req), locale: resolveLocale(getLocaleFromRequest(req)) };
-      const owner = scopedRequest ? context(req).owner : undefined;
-      const items = parsed.data.reads;
+      const identity = scopedRequest ? context(req) : undefined;
+      const credentials = identity?.credentials
+        ?? { token: getTokenFromRequest(req), apiKey: getApiKeyFromRequest(req), locale: resolveLocale(getLocaleFromRequest(req)) };
+      const owner = identity?.owner;
       const admitted = async () => {
         const prepared = await prepareRegisteredDataReads(credentials, items, { ...(owner ? { owner } : {}), location: req });
         return { prepared, admissions: await admitPreparedDataReads(credentials, prepared) };

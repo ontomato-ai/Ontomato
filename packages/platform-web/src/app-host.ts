@@ -10,6 +10,7 @@ import {
   APP_HOST_GLOBAL,
   type AppFrameInsets,
   type AppHost,
+  type AppHostRequestInit,
   type AppHostCredential,
   type AppHostPreferences,
 } from "@ontomato/contracts/app-host";
@@ -20,7 +21,7 @@ import {fetchWorkbench,nodeApiRequest} from '@ontomato/workbench-ui';
 import {invalidateProductData} from '@ontomato/contracts/product-invalidation';
 import {installAppBridge} from './app-bridge';
 import type {PanelObjectChange} from './panel-host';
-import {PANEL_LIVE_READS_PATH,productPanelLiveReadsRequestSchema,type CandidatePanelSource,type ProductPanelLiveReadItem,type ProductPanelReadSource} from '@ontomato/contracts/panel-host';
+import {PANEL_LIVE_READS_PATH,productPanelLiveReadsRequestSchema,type AppCandidatePanelSource,type CandidatePanelSource,type ProductPanelLiveReadItem,type ProductPanelReadSource} from '@ontomato/contracts/panel-host';
 import {observePlatformPanelLiveRead} from './panel-live-reads';
 import type {PanelManifest} from '@ontomato/contracts/panel-manifest';
 import {METRIC_CHART_COMPONENT,productProjectionResponseSchema} from '@ontomato/contracts/product-panels';
@@ -180,6 +181,9 @@ export function registerPanelFrame(source: object,use: PanelUseRef,panel:PanelDe
 export function registerCandidateFrame(source: object,workspace:CandidatePanelSource["workspace"],panel:PanelDeclaration,open: boolean) {
   return registerDeclaredFrame(source,`workspace:${workspace.id}`,panel,{kind:"preview"},open,{kind:"candidate",workspace});
 }
+export function registerAppCandidateFrame(source: object,app:AppCandidatePanelSource["app"],panel:PanelDeclaration,open: boolean) {
+  return registerDeclaredFrame(source,`preview:${app.id}`,panel,{kind:"preview"},open,{kind:"app-candidate",app});
+}
 /** Refuses, before anything is sent, a request of a panel's frame that its declaration does not cover. */
 function admitPanelRequest(panel:PanelFrame,method:string,path:string,service:string,body:BodyInit|null|undefined){
   // Node's one read entry, which checks the member, its data and the reader itself: what the frame asks it is read as
@@ -215,37 +219,78 @@ function liveReadsAsFrame(panel:PanelFrame,body:BodyInit|null|undefined){
 }
 
 /** The frame-facing stream of its own continuous observations; the server transport behind it is shared by the page. */
-function frameLiveReadResponse(reads:readonly ProductPanelLiveReadItem[],signal:AbortSignal|undefined){
-  const encoder=new TextEncoder();
-  let stops:(()=>void)[]=[];
-  const stream=new ReadableStream<Uint8Array>({
-    start(controller){
-      let open=reads.length;
-      let closed=false;
-      const close=()=>{
-        if(closed)return;
-        closed=true;
-        for(const stop of stops)stop();
-        stops=[];
+function frameLiveReadResponse(
+  reads: readonly ProductPanelLiveReadItem[],
+  execution: AppExecutionContext["kind"],
+  signal: AbortSignal | undefined,
+  registerComplete: NonNullable<AppHostRequestInit["registerLiveReadCompletion"]>,
+) {
+  const encoder = new TextEncoder();
+  type PendingBatch = {
+    position: string | number | undefined;
+    resolve(): void;
+    reject(reason: Error): void;
+  };
+  const members = reads.map(read => ({
+    read, stop: undefined as (() => void) | undefined, pending: undefined as PendingBatch | undefined,
+  }));
+  let closed = false;
+  let active = reads.length;
+  function cancelBatch(member: typeof members[number]) {
+    member.pending?.reject(new DOMException("Frame observation ended", "AbortError"));
+    member.pending = undefined;
+  }
+  function release() {
+    if (closed) return;
+    closed = true;
+    signal?.removeEventListener("abort", close);
+    for (const member of members) {
+      member.stop?.();
+      cancelBatch(member);
+    }
+  }
+  let close: () => void;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      signal?.throwIfAborted();
+      const send = (frame: unknown) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+      close = () => {
+        if (closed) return;
+        release();
         controller.close();
       };
-      const send=(frame:unknown)=>{
-        if(!closed)controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
-      };
-      stops=reads.map((read,index)=>observePlatformPanelLiveRead(read,{
-        append:(items,position,gap)=>send({kind:'append',index,items,position,...(gap?{gap}:{})}),
-        value:(response,position)=>send({kind:'value',index,response,...(position!==undefined?{position}:{})}),
-        end:response=>{
-          send({kind:'status',index,response});
-          open-=1;
-          if(open===0)close();
-        },
-      }));
-      signal?.addEventListener('abort',close,{once:true});
+      registerComplete(({ index, memberPath, position, error }) => {
+        if (closed) return;
+        const member = members[index];
+        const batch = member?.pending;
+        if (!member || !batch || batch.position !== position || JSON.stringify(member.read.memberPath) !== JSON.stringify(memberPath)) {
+          throw new Error("Live read completion does not match the pending member batch");
+        }
+        member.pending = undefined;
+        if (error === undefined) batch.resolve();
+        else batch.reject(new Error(error));
+      });
+      members.forEach((member, index) => {
+        const deliver = (frame: unknown, position: string | number | undefined) => new Promise<void>((resolve, reject) => {
+          member.pending = { position, resolve, reject };
+          send(frame);
+        });
+        member.stop = observePlatformPanelLiveRead(member.read, {
+          append: (items, position, gap) => deliver({ kind: "append", index, items, position, ...(gap ? { gap } : {}) }, position),
+          value: (response, position) => deliver({ kind: "value", index, response, ...(position !== undefined ? { position } : {}) }, position),
+          end: response => {
+            cancelBatch(member);
+            send({ kind: "status", index, response });
+            active -= 1;
+            if (active === 0) close();
+          },
+        }, execution);
+      });
+      signal?.addEventListener("abort", close, { once: true });
     },
-    cancel(){for(const stop of stops)stop();stops=[];},
+    cancel: release,
   });
-  return new Response(stream,{status:200,headers:{'content-type':'text/event-stream'}});
+  return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
 }
 
 /**
@@ -421,7 +466,7 @@ export function installAppHost(options: {
       };
     },
     executionContext,
-    async request(source,path,init,service){
+    async request(source,path,{registerLiveReadCompletion,...init},service){
       const execution=executionContext(source);
       if(!path.startsWith('/')||path.startsWith('//')||/[#\\]/.test(path)||!['','/data-query'].includes(service))throw new Error('Invalid SDK request target');
       const decoded=decodeURIComponent(path.split('?')[0]);
@@ -449,7 +494,10 @@ export function installAppHost(options: {
       // A preview marks every request it sends; each write entry refuses that identity itself. Reads and
       // building travel exactly as they do live because their owners do not admit writes by this header.
       if(execution.kind==='preview')headers.set(EXECUTION_CONTEXT_HEADER,previewExecutionContextHeader);
-      if(frameLiveReads)return frameLiveReadResponse(frameLiveReads,init.signal??undefined);
+      if(frameLiveReads){
+        if(!registerLiveReadCompletion)throw new Error("The frame bridge must report live read consumption");
+        return frameLiveReadResponse(frameLiveReads,execution.kind,init.signal??undefined,registerLiveReadCompletion);
+      }
       const response=await fetchWorkbench(readRuntimeConfig().apiBase,`${service}${path}`,{...init,headers,credentials:'omit'});
       return panel?relayToPanel(panel,method,path,service,response):response;
     },
