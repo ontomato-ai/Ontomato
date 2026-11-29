@@ -9,10 +9,6 @@ import {
   presentCustomerClassPage, presentCustomerCreateForm, presentCustomerEditForm, presentCustomerObjectRecord,
   withInstanceDetail, withInstanceDetailPaths,
 } from "../ontology-model/customer-reads";
-import {
-  createInstanceGraphReadPresenter, instanceGraphConnectionsRequest, instanceGraphSearchRequest,
-  instanceNeighborsParams, instanceNeighborsRequest,
-} from "../ontology-model/instance-graph-reads";
 import { presentObjectTypeLabel } from "../ontology-model/model-reads";
 import { defaultRegisteredJavaCall, ownerReadPlan, readyPayload, RegisteredDataReadFailure, type RegisteredDataReadContext, type RegisteredDataReadRegistration } from "./registered-data-read";
 import { panelMemberReadRefusal } from "./data-reads";
@@ -68,28 +64,7 @@ function prepareCustomerObjectRead(selection: PanelReadSelection, params: Record
 export function prepareCustomerDataRead(selection: PanelReadSelection, params: Record<string, unknown>, locale?: string) {
   const { kind, typeId, method } = selection;
   if (kind === "customer" && method === "neighbors") return prepareCustomerNeighborsRead(typeId, params, locale);
-  const objectRead = prepareCustomerObjectRead(selection, params);
-  if (objectRead || kind !== "platform" || typeId !== OBJECT_TYPE) return objectRead;
-
-  const read = (parameters: object, present: (payload: unknown) => unknown) =>
-    prepareRead(method, typeId, parameters, present);
-  const graph = createInstanceGraphReadPresenter(locale);
-  switch (method) {
-    case "instanceNeighbors": {
-      const { node, ...filters } = instanceNeighborsParams(params);
-      return read(instanceNeighborsRequest(node, filters), raw => graph.neighbors(node, raw));
-    }
-    case "instanceGraphOverview":
-      return read({}, graph.overview);
-    case "instanceGraphConnections":
-      return read(instanceGraphConnectionsRequest(params), graph.connections);
-    case "instanceGraphStatistics":
-      return read({}, graph.statistics);
-    case "instanceGraphClasses":
-      return read({}, graph.classes);
-    case "instanceGraphSearch":
-      return read(instanceGraphSearchRequest(params), graph.search);
-  }
+  return prepareCustomerObjectRead(selection, params);
 }
 
 
@@ -121,12 +96,6 @@ async function customerRegisteredPlan(context: RegisteredDataReadContext) {
 const objectTypeInstanceReadMethods = [
   "instances",
   "instanceRecord",
-  "instanceNeighbors",
-  "instanceGraphOverview",
-  "instanceGraphConnections",
-  "instanceGraphStatistics",
-  "instanceGraphClasses",
-  "instanceGraphSearch",
 ] as const;
 
 export const customerDataReadRegistrations: RegisteredDataReadRegistration[] = [

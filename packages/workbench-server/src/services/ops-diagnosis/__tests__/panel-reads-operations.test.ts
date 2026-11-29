@@ -45,12 +45,14 @@ import { platformTypeEntries } from "../../product-panels/type-table";
 import {
   createRegisteredAutotestCaseArtifactReadAdapter,
   createRegisteredAutotestRunReadAdapter,
-  createRegisteredDslQueryReadAdapter,
-  createRegisteredOpsKnowledgeReadAdapter,
-  createRegisteredTurnEvidenceReadAdapter,
-  DEFAULT_DSL_QUERY_TEXT,
   encodeAutotestCaseArtifactKey,
+} from "../autotest-panel-reads";
+import {
+  DEFAULT_DSL_QUERY_TEXT,
+  dslQueryReads,
   opsDiagnosisDataReadRegistrations,
+  opsKnowledgeFileReads,
+  turnEvidenceReads,
 } from "../panel-reads";
 import { registerDslResultSectionProvider } from "../panel-operations";
 
@@ -260,7 +262,7 @@ afterEach(() => {
 describe("Observe and Autotest panel owner reads and operations", () => {
   it("lists and reads OpsKnowledge documents including directory index.md and enforces management access", async () => {
     fs.writeFileSync(path.join(mocks.knowledgeDir, "guides/index.md"), "# Guides Index\n\nOverview.", "utf8");
-    const adapter = createRegisteredOpsKnowledgeReadAdapter(workbenchManagement.opsKnowledgeRead.id, "en");
+    const adapter = opsKnowledgeFileReads("en");
     const files = await adapter.files();
     expect(files.map((item) => item.primaryKey)).toEqual(["guides/index.md", "guides/logs.md", "index.md"]);
     expect(files[0]!.className).toBe(OPS_KNOWLEDGE);
@@ -284,7 +286,9 @@ describe("Observe and Autotest panel owner reads and operations", () => {
       status: "error", message: "Management owner unavailable", code: "DEPENDENCY_UNAVAILABLE",
     } });
     expect(mocks.assertManagement).not.toHaveBeenCalled();
-    expect(() => createRegisteredOpsKnowledgeReadAdapter("wrong-approval", "en")).toThrow(/invalid_literal/u);
+    await expect(presentRegisteredOpsRead(OPS_KNOWLEDGE, "files", {
+      status: "ready", payload: "wrong-approval",
+    })).rejects.toThrow(/invalid_literal/u);
   });
 
   it("isolates TurnEvidence by domain and supports retention, build, delete, and ZIP download", async () => {
@@ -319,7 +323,7 @@ describe("Observe and Autotest panel owner reads and operations", () => {
       "utf8",
     );
 
-    const adapter = createRegisteredTurnEvidenceReadAdapter({ domainId: "domain-a", userId: "user-1" }, "en", workbenchManagement.opsTurnEvidenceRead.id);
+    const adapter = turnEvidenceReads({ domainId: "domain-a", userId: "user-1" }, "en");
     const listed = await adapter.list();
     expect(listed.map((r) => r.primaryKey)).toEqual([turnA]);
 
@@ -375,9 +379,9 @@ describe("Observe and Autotest panel owner reads and operations", () => {
     const keptKey = "turn.threadA.4";
     const host = makeHost();
     const { domainId } = host.executor.owner;
-    const adapter = createRegisteredTurnEvidenceReadAdapter(host.executor.owner, host.locale, workbenchManagement.opsTurnEvidenceRead.id);
+    const adapter = turnEvidenceReads(host.executor.owner, host.locale);
     const other = makeHost("domain-b");
-    const otherAdapter = createRegisteredTurnEvidenceReadAdapter(other.executor.owner, other.locale, workbenchManagement.opsTurnEvidenceRead.id);
+    const otherAdapter = turnEvidenceReads(other.executor.owner, other.locale);
     saveManifest(keptKey, { workspaceId: keptKey, domainId, status: "completed", createdAt: "2026-11-25T01:00:00.000Z" });
     mocks.keptArtifacts.add(`turn-workspace:${keptKey}`);
     if (mode === "rebuild") {
@@ -431,7 +435,7 @@ describe("Observe and Autotest panel owner reads and operations", () => {
   it("propagates a failed first collection and removes the in-progress Turn", async () => {
     const turnKey = "turn.threadA.3";
     const host = makeHost();
-    const adapter = createRegisteredTurnEvidenceReadAdapter(host.executor.owner, host.locale, workbenchManagement.opsTurnEvidenceRead.id);
+    const adapter = turnEvidenceReads(host.executor.owner, host.locale);
     const collection = holdTurnCollection();
     const build = globalWrite(BUILD_TURN_EVIDENCE).execute(host, null, { turnKey }, "i1");
     await collection.started;
@@ -566,8 +570,7 @@ describe("Observe and Autotest panel owner reads and operations", () => {
   });
 
   it("reads the DSL draft form and executes dslQuery.execute with default 2 sections and provider-inserted middle sections", async () => {
-    const owner = { domainId: "domain-a", userId: "user-1" };
-    const adapter = createRegisteredDslQueryReadAdapter(owner, "en", workbenchManagement.opsDslRead.id);
+    const adapter = dslQueryReads("en");
     const form = panelFormDescriptionSchema.parse(await adapter.form());
     expect(form.values).toEqual({ dsl: DEFAULT_DSL_QUERY_TEXT });
     expect(mocks.assertManagement).not.toHaveBeenCalled();
@@ -579,8 +582,9 @@ describe("Observe and Autotest panel owner reads and operations", () => {
     })).rejects.toMatchObject({ response: {
       status: "error", message: "Management owner unavailable", code: "DEPENDENCY_UNAVAILABLE",
     } });
-    const denied = createRegisteredDslQueryReadAdapter(owner, "en", "wrong-approval");
-    await expect(denied.form()).rejects.toThrow(/invalid_literal/u);
+    await expect(presentRegisteredOpsRead(DSL_QUERY, "form", {
+      status: "ready", payload: "wrong-approval",
+    })).rejects.toThrow(/invalid_literal/u);
     expect(mocks.assertManagement).not.toHaveBeenCalled();
     expect(form.fields).toHaveLength(1);
     expect(form.fields[0]).toMatchObject({

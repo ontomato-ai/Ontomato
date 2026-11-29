@@ -88,9 +88,9 @@ async function ontologyQueryCommand(cfg, argv, headers = {}) {
   let endpoint, body;
   if (command === "dataset-desc" || command === "classes")
     endpoint = "/overview";
-  else if (command === "schema" || command === "relationships" || command === "dsl-reference") {
+  else if (command === "schema" || command === "relationships") {
     if (!args.length) throw new Error("Class names are required");
-    endpoint = command === "dsl-reference" ? "/dsl-reference" : "/schema";
+    endpoint = "/schema";
     body = { classNames: args };
   } else if (command === "distinct-values") {
     const like = take(args, "--like") ?? null, limit = finiteNumber(take(args, "--limit") ?? "100", "--limit");
@@ -117,7 +117,7 @@ async function ontologyQueryCommand(cfg, argv, headers = {}) {
     body = { id: args[0], revision, parameters: args[1] ? readJsonArgument(args[1]) : {}, ...bindingId ? { bindingId } : {} };
   } else
     throw new Error(
-      "Commands: dataset-desc, classes, schema, relationships, dsl-reference, distinct-values, execute-dsl, metrics, execute-metric, knowledge"
+      "Commands: dataset-desc, classes, schema, relationships, distinct-values, execute-dsl, metrics, execute-metric, knowledge"
     );
   headers = await commandHeaders(headers);
   const result = await json(

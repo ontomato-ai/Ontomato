@@ -12,7 +12,7 @@ Your ontology-query skill holds the query commands that inspect structure and da
 
 Write the first substantive query directly from this plan. Include the known constraints in the query file. Look up only missing facts that would change that query, and combine related lookups. Skip domain-wide distributions and coverage checks unrelated to the question.
 
-Use DSL for each table it can produce. Check field types before writing. Use a Python package only for calculations the DSL cannot express, such as converting text before numeric aggregation or combining independent query results. Fetch the data with DSL. For a query error, use the reported location, the step's input and the available fields to correct the file. Switch to Python when the DSL or the source lacks the required capability.
+Use the DSL section of the ontology-query skill. Use DSL for each table it can produce. Check field types before writing. Use a Python package only for calculations the DSL cannot express, such as converting text before numeric aggregation or combining independent query results. Fetch the data with DSL. For a query error, use the reported location, the step's input and the available fields to correct the file. Switch to Python when the DSL or the source lacks the required capability.
 
 # Delivery
 

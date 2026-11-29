@@ -1,3 +1,4 @@
+import { panelFormDescriptionSchema } from "@ontomato/contracts/panel-projection";
 import { APPLICATION } from "@ontomato/contracts/platform-object-types";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { configureI18n } from "../../../i18n";
@@ -6,16 +7,12 @@ import { en, enLocaleMeta } from "../../../i18n/locales/en";
 const java = vi.hoisted(() => ({ form: vi.fn(), saveEntries: vi.fn() }));
 const agents = vi.hoisted(() => ({ list: vi.fn() }));
 vi.mock("../../assistant/default-agents", () => ({ listDefaultAgentOptions: agents.list }));
-vi.mock("../../../utils/backend-client", async importOriginal => ({
-  ...(await importOriginal<typeof import("../../../utils/backend-client")>()),
-  backendPost: async () => ({ text: JSON.stringify({ success: true, data: await java.form() }) }),
-}));
 vi.mock("../application-catalogue", async importOriginal => {
   const actual = await importOriginal<typeof import("../application-catalogue")>();
   return { ...actual, applicationCatalogueClient: (viewer: never) => ({ ...actual.applicationCatalogueClient(viewer), ...java }) };
 });
 
-const { createApplicationReadAdapter } = await import("../application-catalogue");
+const { applicationCatalogueDataReadRegistrations } = await import("../application-catalogue");
 const { productCatalogServerOperations } = await import("../catalog-operations");
 const save = productCatalogServerOperations.find(operation => operation.handlerRef === `${APPLICATION}.save`)!;
 
@@ -36,6 +33,17 @@ const saveEntries = (defaultAgent?: unknown) => save.execute(
   { kind: "object", objectType: APPLICATION, primaryKey: "app-one" } as never,
   { values: values(defaultAgent) }, "intent-one");
 
+async function readForm(payload: unknown) {
+  const context = {
+    owner, credentials: { locale: "en" },
+    selection: { kind: "platform", typeId: APPLICATION, method: "form", primaryKey: "app-one" },
+    params: { section: "entries" },
+  } as never;
+  const registration = applicationCatalogueDataReadRegistrations.find(item => item.method === "form")!;
+  const plan = await registration.plan(context);
+  return panelFormDescriptionSchema.parse(await plan.present([{ status: "ready", payload }], context));
+}
+
 beforeAll(() => configureI18n({
   defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false, packs: { en: { ...enLocaleMeta, messages: en } },
 }));
@@ -46,8 +54,7 @@ beforeEach(() => {
 });
 
 it("offers the agent owner's default agents in each entry's select", async () => {
-  java.form.mockResolvedValue(description({ kind: "select", options: [] }));
-  const form = await createApplicationReadAdapter(owner, { locale: "en" } as never).form("app-one", { section: "entries" });
+  const form = await readForm(description({ kind: "select", options: [] }));
   const rows = form.fields[0]!.control as { itemFields: { path: string; control: unknown }[] };
   expect(rows.itemFields).toEqual([
     expect.objectContaining({ path: "/pageKey", control: { kind: "text" } }),
@@ -59,8 +66,7 @@ it("offers the agent owner's default agents in each entry's select", async () =>
 });
 
 it("leaves a default agent the owner does not declare as a select as it is", async () => {
-  java.form.mockResolvedValue(description({ kind: "code", language: "json" }));
-  await createApplicationReadAdapter(owner, { locale: "en" } as never).form("app-one", { section: "entries" });
+  await readForm(description({ kind: "code", language: "json" }));
   expect(agents.list).not.toHaveBeenCalled();
 });
 
