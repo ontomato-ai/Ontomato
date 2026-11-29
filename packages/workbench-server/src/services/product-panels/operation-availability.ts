@@ -115,12 +115,12 @@ export interface AvailabilityCall {
   row?: PanelRecord;
 }
 
-/** Where the per-target facts come from: read for targets known now, the row record, or the list read's rows. */
+/** Where the per-target facts come from: read for targets known now, or the row record. */
 export type FactsSource = { from: "targets"; targets: readonly PanelOperationAvailabilityTarget[] } | { from: "row" };
 
 export interface AvailabilityPlan {
   reads: readonly RegisteredDataReadItem[];
-  /** One refusal per call; the calls' targets are among the planned ones unless the facts come from rows or the list. */
+  /** One refusal per call; the calls' targets are among the planned ones unless the facts come from rows. */
   refuse(
     results: readonly JavaPanelReadResult[], calls: readonly AvailabilityCall[],
   ): Promise<(PanelOperationRefusal | undefined)[]>;
@@ -271,8 +271,8 @@ async function presentRows(
 
 /**
  * Plan the row availability of a formal list read before its rows are known. A row's facts come from the row record,
- * else from the list owner's row-operation conclusions, else from
- * Node with the shared reads in the same second read. A fixed target with row parameters is read now, like any known target.
+ * else from the list owner's row-operation conclusions, else from Node with the shared reads in the same second read.
+ * A fixed target with row parameters is read now, like any known target.
  */
 export async function planRowOperations(
   bounds: readonly BoundProjectionOperation[], inputs: Readonly<Record<string, unknown>>,
