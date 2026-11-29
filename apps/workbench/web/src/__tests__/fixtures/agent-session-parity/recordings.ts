@@ -7,8 +7,8 @@ import {
   type AgentHostRunSnapshot,
   type AgentHostSessionHistory,
 } from "@ontomato/contracts/agent-host";
-import { runtimeStreamFrameSchema, type RuntimeStreamFrame } from "@ontomato/contracts/agent-runtime-events";
-import { runtimeCursorSchema, type RuntimeCursor } from "@ontomato/contracts/agent-runtime-values";
+import { runtimeStreamFrameSchema, type RuntimeCursor, type RuntimeStreamFrame } from "@ontomato/contracts/agent-runtime-events";
+import { runtimeCursorSchema } from "@ontomato/contracts/agent-runtime-values";
 import { agentTasksSnapshotSchema, type AgentTasksSnapshot } from "@ontomato/contracts/agent-tasks";
 import { runtimeSessionHistorySchema, sessionHistoryQuerySchema, type SessionHistoryQuery } from "@ontomato/contracts/session-history";
 import { publicHistoryRuns, publicSnapshot, runStatusView } from "../../../../../../../packages/workbench-server/src/platform/agent-runtime/projection";

@@ -7,8 +7,8 @@ import {
   decodeAgentSessionRunPosition,
   encodeAgentSessionRunPosition,
 } from "@ontomato/contracts/agent-session-read-values";
-import type { RuntimeStreamFrame } from "@ontomato/contracts/agent-runtime-events";
-import type { RuntimeCursor } from "@ontomato/contracts/agent-runtime-values";
+import type { RuntimeCursor, RuntimeStreamFrame } from "@ontomato/contracts/agent-runtime-events";
+import type { AgentSessionTaskSnapshot } from "@ontomato/contracts/agent-session-task-snapshot";
 import type { AgentTasksFrame, AgentTasksSnapshot } from "@ontomato/contracts/agent-tasks";
 import { AGENT_SESSION, platformObjectTypes, platformReadResultShapes } from "@ontomato/contracts/platform-object-types";
 import {
@@ -134,7 +134,7 @@ function setupCase(recording: Recording) {
 
 function assertScenario(recording: Recording) {
   const events = recording.runs.flatMap(run => recordedEvents(run).map(frame => frame.event));
-  const final = events.findLast(event => event.type === "agent_end");
+  const final = [...events].reverse().find(event => event.type === "agent_end");
   expect(final, "the real recording must reach the terminal event").toBeDefined();
   switch (recording.scenario) {
     case "ordinary":
@@ -602,7 +602,7 @@ describe("128 original AgentSession page and registered SDK reads", () => {
     if (terminal.event.type !== "agent_end" || terminal.event.stopReason !== "error" || !terminal.event.errorMessage) {
       throw new Error("The local runtime receipt needs its own real agent_end error");
     }
-    const stopped = referenceCuts(run).findLast(cut => sameCursor(cut.cursor, terminal.cursor))!;
+    const stopped = referenceCuts(run).slice().reverse().find(cut => sameCursor(cut.cursor, terminal.cursor))!;
     const outcome = { stopReason: terminal.event.stopReason, errorMessage: terminal.event.errorMessage };
     expect(stopped.run).toMatchObject({ status: "stopped", ...outcome });
     const compareEnd = (route: string, actual: ReturnType<typeof sdkView>, expected: ReturnType<typeof legacyView>) => {
@@ -662,9 +662,9 @@ describe("128 original AgentSession page and registered SDK reads", () => {
       const { sessionId } = setupCase(recording);
       const snapshots = await observeLegacyTasks(recording);
       const visible = [];
-      const oldValues = [];
+      const oldValues: AgentSessionTaskSnapshot[] = [];
       for (const snapshot of snapshots) {
-        const cards = [];
+        const cards: AgentSessionTaskSnapshot["tasks"] = [];
         for (const task of snapshot.tasks) {
           const run = recording.runs.find(candidate => candidate.initialSnapshot.run.id === task.root.runId);
           expect(run, "the captured task belongs under a recorded reply").toBeDefined();

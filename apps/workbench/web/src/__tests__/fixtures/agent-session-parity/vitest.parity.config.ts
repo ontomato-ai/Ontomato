@@ -2,7 +2,7 @@ import { defineConfig } from "vitest/config";
 import webConfig from "../../../../vitest.config";
 
 export default defineConfig(async env => {
-  const config = await webConfig(env);
+  const config = await (typeof webConfig === "function" ? webConfig(env) : webConfig);
   return {
     ...config,
     test: {
