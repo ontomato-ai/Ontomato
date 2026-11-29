@@ -1636,8 +1636,10 @@ test("code, number, time and line array controls retain the owner's JSON values 
   const fields = [
     { ...editableField, path: "/definition", label: "Definition", control: { kind: "code", language: "json" },
       valueSchema: { type: "object" } },
-    { ...editableField, path: "/limit", label: "Limit", control: { kind: "number" },
+    { ...editableField, path: "/limit", label: "Limit", control: { kind: "number", placeholder: "262144 (default)" },
       valueSchema: { type: "integer", minimum: 0 } },
+    { ...editableField, path: "/retries", label: "Retries", control: { kind: "number", presentation: "stepper", placeholder: null },
+      valueSchema: { type: ["integer", "null"] } },
     { ...editableField, path: "/start", label: "Start", control: { kind: "time" },
       valueSchema: { type: "string", format: "time" } },
     { ...editableField, readOnly: true, path: "/script", label: "Script", control: { kind: "code", language: "python" },
@@ -1646,7 +1648,7 @@ test("code, number, time and line array controls retain the owner's JSON values 
       valueSchema: { type: "array", items: { type: "string" } } },
   ];
   const values = {
-    definition: { output: ["name"] }, limit: 0, start: "09:00",
+    definition: { output: ["name"] }, limit: 0, retries: null, start: "09:00",
     script: "print('ready')", questions: ["Who joined?", "Who left?"],
   };
   assert.deepEqual(panelFormDescriptionSchema.parse({ fields, values, errors: [], save: ownerSave }), {
