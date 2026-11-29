@@ -41,7 +41,6 @@ public final class MetricViewForm {
       LangService langService) {
     JSONObject function = object(values, "function");
     if (function == null) function = new JSONObject();
-    boolean legacy = legacy(function);
     JSONArray parameterDefs = parameterDefs(function);
     JSONArray fields = new JSONArray();
     fields.add(textField("/name", text(langService, lang, "PanelForm.name"), false, true, readOnlyReason, null));
@@ -78,7 +77,7 @@ public final class MetricViewForm {
             true,
             readOnlyReason != null,
             readOnlyReason,
-            legacy ? text(langService, lang, "PanelForm.queryPackageLegacyHelp") : null,
+            null,
             true));
     fields.add(
         PanelFormFields.field(
@@ -91,18 +90,6 @@ public final class MetricViewForm {
             readOnlyReason,
             null,
             false));
-    if (legacy)
-      fields.add(
-          PanelFormFields.field(
-              "/function/code",
-              text(langService, lang, "PanelForm.legacyCode"),
-              PanelFormFields.code("python"),
-              PanelFormFields.schema("string"),
-              false,
-              true,
-              readOnlyReason,
-              text(langService, lang, "PanelForm.legacyCodeHint"),
-              false));
     fields.add(textField("/function/logic", text(langService, lang, "PanelForm.logic"), true, false, readOnlyReason, null));
     fields.add(bindingsField(parameterDefs, readOnlyReason, lang, langService));
     return JSONObject.of("fields", fields, "values", values, "errors", errors, "save", save());
@@ -260,7 +247,7 @@ public final class MetricViewForm {
   private static JSONArray parameterDefs(JSONObject function) {
     JSONObject queryPackage = object(function, "queryPackage");
     JSONObject manifest = queryPackage == null ? null : object(queryPackage, "manifest");
-    Object raw = queryPackage != null ? (manifest == null ? null : manifest.get("parameterDefs")) : function.get("parameters");
+    Object raw = manifest == null ? null : manifest.get("parameterDefs");
     JSONArray defs = new JSONArray();
     if (raw instanceof List<?> list)
       for (Object item : list)
@@ -271,11 +258,6 @@ public final class MetricViewForm {
 
   private static JSONObject object(JSONObject parent, String key) {
     return parent.get(key) instanceof Map<?, ?> ? parent.getJSONObject(key) : null;
-  }
-
-  private static boolean legacy(JSONObject function) {
-    Object code = function.get("code");
-    return function.get("queryPackage") == null && code instanceof String text && !text.isBlank();
   }
 
   private static JSONObject parameterSchema(String type) {

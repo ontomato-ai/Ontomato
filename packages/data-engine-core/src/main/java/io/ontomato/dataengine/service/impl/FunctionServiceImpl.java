@@ -287,6 +287,9 @@ public class FunctionServiceImpl implements FunctionService {
         throw new OwnerRefusal("FUNCTION_NOT_FOUND", langService.get(lang, "Function.notFound"));
       if (!Function.OPERATION_PRODUCT.equals(function.getOperation()))
           definitions.requireRead(subject, access(function, Verb.USE));
+      if (Function.OPERATION_READ.equals(function.getOperation()) && function.getQueryPackage() == null)
+          throw new OwnerFieldRefusal("FUNCTION_QUERY_PACKAGE_INVALID", "/queryPackage", "required",
+              "Stored read Function requires a query package");
       existing = true;
     } else if ("draft".equals(kind)) {
       var values = request.getJSONObject("values");
