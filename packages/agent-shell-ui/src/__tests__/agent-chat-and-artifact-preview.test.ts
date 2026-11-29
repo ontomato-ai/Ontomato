@@ -5,6 +5,7 @@ import type { AgentArtifactTarget } from "@ontomato/contracts/agent-host";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import AgentArtifactPreview from "../components/AgentArtifactPreview.vue";
 import AgentChat from "../components/AgentChat.vue";
+import ArtifactCard from "../components/ArtifactCard.vue";
 import ArtifactLinkNode from "../components/ArtifactLinkNode.vue";
 import ArtifactView from "../components/ArtifactView.vue";
 import { messageContextKey, shellContextKey, type ShellContext } from "../context";
@@ -93,11 +94,49 @@ describe("ArtifactLinkNode #artifact-link and ArtifactView #artifact slots", () 
       await vi.waitFor(() => expect(root.querySelector(".custom-link-card")).not.toBeNull());
       await vi.waitFor(() => expect(receivedScopes.some((s) => s.path === "outputs/report.md" && s.artifact?.id === "art-1")).toBe(true));
       expect(root.querySelector(".custom-link-card")?.textContent).toBe("Custom:Quarterly Report");
-      await vi.waitFor(() => expect(root.querySelector(".ppt-artifact")).not.toBeNull());
+      await vi.waitFor(() => expect(root.querySelector(".artifact-card")).not.toBeNull());
+      const pptScope = receivedScopes.find((scope) => scope.path === "outputs/slides.pptx");
+      expect(pptScope?.fallback.component).toBe(ArtifactCard);
+      expect(root.querySelector(".ppt-artifact")).toBeNull();
       root.querySelector<HTMLButtonElement>(".custom-link-card")!.click();
       expect(opened).toHaveLength(1);
       expect(opened[0]!.artifact.path).toBe("outputs/report.md");
       expect(opened[0]!.title).toBe("Quarterly Report");
+    } finally {
+      app.unmount();
+      root.remove();
+    }
+  });
+
+  it("uses the generic artifact card for a pptx link without a host slot", async () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const artifact = makeArtifact({
+      path: "outputs/slides.pptx",
+      mediaType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    });
+    const app = createApp(() =>
+      h(MarkdownView, {
+        content: "See [Deck](outputs/slides.pptx)",
+        final: true,
+        nodes: { link: ArtifactLinkNode },
+      }),
+    );
+    app.provide(shellContextKey, {
+      labels: ref(LABELS),
+      slots: {},
+      resolveArtifact: async () => artifact,
+      artifactRevision: ref(0),
+      openArtifact: vi.fn(),
+      openArtifactKey: ref(null),
+      pageLink: () => null,
+    } as unknown as ShellContext);
+    app.provide(messageContextKey, ref({ runId: "run-1" }));
+    app.mount(root);
+    try {
+      await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>(".artifact-card")?.disabled).toBe(false));
+      expect(root.querySelector(".artifact-card__title")?.textContent).toBe("Deck");
+      expect(root.querySelector(".ppt-artifact")).toBeNull();
     } finally {
       app.unmount();
       root.remove();
@@ -357,7 +396,7 @@ describe("AgentArtifactPreview standalone component", () => {
     }
   });
 
-  it("keeps nested fallback and PPT cards inside a panel artifact from adding downloads", async () => {
+  it("keeps nested fallback files and linked cards inside a panel artifact from adding downloads", async () => {
     const artifacts = new Map<string, RuntimeArtifact>([
       ["outputs/parent.md", makeArtifact({ id: "art-parent", path: "outputs/parent.md" })],
       ["outputs/archive.zip", makeArtifact({ id: "art-archive", path: "outputs/archive.zip", mediaType: "application/zip" })],
@@ -394,11 +433,10 @@ describe("AgentArtifactPreview standalone component", () => {
       await vi.waitFor(() => {
         const titles = [...root.querySelectorAll(".file-title")].map((node) => node.textContent);
         expect(titles).toEqual(expect.arrayContaining(["Archive", "Nested Zip"]));
-        expect(root.querySelector(".ppt-artifact strong")?.textContent).toBe("Deck Link");
-        expect(root.querySelector(".ppt-details")).not.toBeNull();
+        expect(root.querySelector(".artifact-card__title")?.textContent).toBe("Deck Link");
       });
+      expect(root.querySelector(".ppt-artifact")).toBeNull();
       expect(root.querySelector(".file-download")).toBeNull();
-      expect(root.querySelector(".ppt-download")).toBeNull();
       expect(visiblePanelDownloads(root)).toHaveLength(1);
     } finally {
       app.unmount();

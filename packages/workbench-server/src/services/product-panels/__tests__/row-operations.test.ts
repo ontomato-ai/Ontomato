@@ -37,7 +37,6 @@ const mocks = vi.hoisted(() => ({
   notify: vi.fn(),
   findProduct: vi.fn(),
   queryKnowledge: vi.fn(),
-  usedPanels: vi.fn(),
   readCatalogue: vi.fn(),
   javaLocate: vi.fn(),
   javaRead: vi.fn(),
@@ -110,15 +109,6 @@ vi.mock("../../agent-host/caller", () => ({
   readAgentSessionActor: mocks.sessionActor,
 }));
 vi.mock("../../agent-host/presentation", () => ({ publishObjectChanged: mocks.notify }));
-vi.mock("../application-catalogue", async importOriginal => {
-  const actual = await importOriginal<typeof import("../application-catalogue")>();
-  return {
-    ...actual,
-    createApplicationReadAdapter: () => ({
-      usedPanels: (primaryKey: string) => mocks.usedPanels(primaryKey),
-    }),
-  };
-});
 vi.mock("../java-panel-reads", async importOriginal => ({
   ...await importOriginal<typeof import("../java-panel-reads")>(),
   locateViaJava: mocks.javaLocate,
@@ -458,7 +448,9 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
     }));
     mocks.javaRead.mockImplementation(async () => ({ viewer: owner, results: [
       { status: "ready" },
-      { status: "ready", payload: { tasks, timeZone: "UTC" } },
+      { status: "ready", payload: tasks.map(task => ({
+        task, attention: { isRunning: false, needsIntervention: false, attentionGroup: "idle" },
+      })) },
       { status: "ready", payload: [] },
       { status: "ready", payload: {
         inspection: { allowed: true }, caseSets: { allowed: true },
@@ -985,7 +977,6 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
       { primaryKey: "panel-builtin", label: "Built-in Panel", fields: {} },
       { primaryKey: "panel-explicit", className: PRODUCT_PANEL, label: "Explicit Panel", fields: {} },
     ];
-    mocks.usedPanels.mockResolvedValue(rows);
 
     setProduct(makeProjection("used-panels-proj", {
       componentId: "@ontomato/sdk:ObjectList",
@@ -1027,7 +1018,7 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
     const panelRange = { fixed: false, all: true, authorId: null, objectIds: [] };
     mocks.javaRead.mockImplementation(async () => ({ viewer: owner, results: [
       { status: "ready", payload: { panelIds: rows.map(row => row.primaryKey) }, visibility: {
-        PANEL: { USE: panelRange, EDIT: panelRange },
+        PANEL: { VIEW: panelRange },
       } },
     ] }));
 
@@ -1076,7 +1067,6 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
       { primaryKey: "agent-1", className: AGENT_DEFINITION, label: "Analyst", fields: { name: "Analyst" } },
       { primaryKey: "panel-1", className: PRODUCT_PANEL, label: "Custom Panel", fields: { name: "Custom Panel" } },
     ];
-    mocks.usedPanels.mockResolvedValueOnce(rows);
 
     const observedTargets: Array<{ objectType: string; primaryKey: string }> = [];
     const multiTargetOp: serverOperations.PanelWriteServerOperation = {

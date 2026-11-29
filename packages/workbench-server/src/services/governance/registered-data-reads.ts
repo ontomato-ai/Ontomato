@@ -1,6 +1,5 @@
-import { panelFormDescriptionSchema } from "@ontomato/contracts/panel-projection";
 import {
-  DELETE_ORG_POSITION, GENERATE_USER_API_KEY, ORG_UNIT, PERMISSION_POLICY,
+  GENERATE_USER_API_KEY, ORG_UNIT, PERMISSION_POLICY,
   REGENERATE_USER_API_KEY, REMOVE_USER, REVOKE_USER_API_KEY, ROLE, USER,
 } from "@ontomato/contracts/platform-object-types";
 import { z } from "zod";
@@ -9,22 +8,21 @@ import {
   defaultReadRegistration, defaultRegisteredJavaCall, readyPayload, renderReadPayload, type RegisteredDataReadContext,
   type RegisteredDataReadRegistration, type RegisteredJavaCall,
 } from "../product-panels/registered-data-read";
-import { withPolicyFormEntryUsage } from "./panel-reads";
-import { effectiveAccessNeedsWorkbenchCatalog, loadPolicyWorkbenchCatalog } from "./policy-catalog";
+import { presentPolicyForm } from "./panel-reads";
+import { loadPolicyWorkbenchCatalog } from "./policy-catalog";
 
 function withPrimaryKey(selection: RegisteredDataReadContext["selection"], parameters: Record<string, unknown>) {
   return { ...parameters, ...(selection.primaryKey !== undefined && { primaryKey: selection.primaryKey }) };
 }
 
-async function effectiveAccessCall({ selection, params, owner, credentials }: RegisteredDataReadContext) {
+async function effectiveAccessCall({ selection, params, owner, credentials, cache }: RegisteredDataReadContext) {
   const category = params.category as string | undefined;
   return {
     type: selection.typeId, name: selection.method,
     parameters: withPrimaryKey(selection, {
       ...(category && { category }),
-      ...(effectiveAccessNeedsWorkbenchCatalog(category) && {
-        workbenchCatalog: await loadPolicyWorkbenchCatalog(owner.domainId, credentials.locale),
-      }),
+      workbenchCatalog: await cache.read("governance-workbench-catalog",
+        () => loadPolicyWorkbenchCatalog(owner.domainId, credentials.locale)),
     }),
   };
 }
@@ -49,27 +47,6 @@ function carriedRefusal(reason: string | null | undefined, operation: string, pr
   if (reason === undefined)
     throw new HttpError(502, `The list owner did not carry '${operation}' facts for '${primaryKey}'`, "PANEL_READ_OWNER_RESPONSE_INVALID");
   return { reason };
-}
-
-/** A governance list that carries each row's removal refusal when asked with `inspectRowRemoval`. */
-function removalCarryingList(typeId: string, method: string, removal: string): RegisteredDataReadRegistration {
-  const carried = z.object({ value: z.unknown(), rowRefusals: z.record(refusalSchema) });
-  return {
-    typeId, method, carries: [removal],
-    plan(context) {
-      const call = defaultRegisteredJavaCall(context);
-      if (!context.rowOperations.includes(removal))
-        return { reads: [{ call }], present: results => readyPayload(results[0]).payload };
-      return {
-        reads: [{ call: { ...call, parameters: { ...call.parameters, inspectRowRemoval: true } } }],
-        present: results => carried.parse(readyPayload(results[0]).payload).value,
-        rowFacts(results) {
-          const { rowRefusals } = carried.parse(readyPayload(results[0]).payload);
-          return (operation, { primaryKey }) => carriedRefusal(rowRefusals[primaryKey], operation, primaryKey);
-        },
-      };
-    },
-  };
 }
 
 /** The member owner's refusal field of each operation the member list carries for its rows. */
@@ -103,7 +80,7 @@ export const governanceDataReadRegistrations: RegisteredDataReadRegistration[] =
   defaultReadRegistration(ROLE, "query"),
   defaultReadRegistration(PERMISSION_POLICY, "query"),
   defaultReadRegistration(ORG_UNIT, "members"),
-  removalCarryingList(ORG_UNIT, "positions", DELETE_ORG_POSITION),
+  defaultReadRegistration(ORG_UNIT, "positions"),
   memberQueryRegistration,
   customJavaRead(USER, "effectiveAccess", effectiveAccessCall),
   customJavaRead(ROLE, "effectiveAccess", effectiveAccessCall),
@@ -126,13 +103,13 @@ export const governanceDataReadRegistrations: RegisteredDataReadRegistration[] =
             type: PERMISSION_POLICY, name: "form",
             parameters: withPrimaryKey(selection, {
               ...params,
-              workbenchCatalog: await cache.read("permission-policy-form-workbench-catalog",
+              workbenchCatalog: await cache.read("governance-workbench-catalog",
                 () => loadPolicyWorkbenchCatalog(owner.domainId, credentials.locale)),
             }),
           },
         }],
         present: results => renderReadPayload(readyPayload(results[0]).payload,
-          value => withPolicyFormEntryUsage(panelFormDescriptionSchema.parse(value), credentials, owner.domainId, selection.primaryKey!)),
+          value => presentPolicyForm(value, owner.domainId)),
       };
     },
   },

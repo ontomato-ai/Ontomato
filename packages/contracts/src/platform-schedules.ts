@@ -35,14 +35,14 @@ export const platformTaskFrequencySchema = z.discriminatedUnion("kind", [
   /** Fixed cadence from the previous planned slot. A missed interval is admitted at most once. */
   z.object({
     kind: z.literal("interval"),
-    every: z.number().int().min(1).max(1000),
+    every: z.number().int(),
     unit: z.enum(["minute", "hour", "day"]),
   }).strict(),
   z.object({ kind: z.literal("daily"), time: formTimeValueSchema }).strict(),
   /** 1 = Monday, 7 = Sunday. */
-  z.object({ kind: z.literal("weekly"), weekday: z.number().int().min(1).max(7), time: formTimeValueSchema }).strict(),
+  z.object({ kind: z.literal("weekly"), weekday: z.number().int(), time: formTimeValueSchema }).strict(),
   /** A day past the end of the month uses that month's last day. */
-  z.object({ kind: z.literal("monthly"), day: z.number().int().min(1).max(31), time: formTimeValueSchema }).strict(),
+  z.object({ kind: z.literal("monthly"), day: z.number().int(), time: formTimeValueSchema }).strict(),
   /** Spring's seconds-precision expression is validated by DataRAG, not a second browser parser. */
   z.object({ kind: z.literal("cron"), expression: z.string().trim().min(1) }).strict(),
 ]);

@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { Check, CircleAlert, Loader2 } from "lucide-vue-next";
 import { useI18n } from "vue-i18n";
 import type { ConversationInputRun } from "@ontomato/agent-shell-ui";
-import PptArtifactCard from "@ontomato/agent-shell-ui/ppt-artifact-card";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import { readReportPptMessage } from "../report-ppt";
 
@@ -17,7 +16,6 @@ const props = defineProps<{
   request: (message: string) => Promise<void>;
   resolve: (runId: string, path: string) => Promise<RuntimeArtifact | null>;
 }>();
-const emit = defineEmits<{ result: [artifact: RuntimeArtifact | null] }>();
 const { locale } = useI18n();
 const text = computed(() => locale.value === "zh-CN" ? {
   working: "正在生成 PPT…", sending: "正在提交…", ready: "PPT 已生成", failed: "PPT 生成失败",
@@ -36,8 +34,6 @@ const request = computed(() => readReportPptMessage(props.message));
 const recorded = computed(() => props.run?.artifacts.reduce<RuntimeArtifact | null>((latest, file) =>
   file.runId === props.run?.id && file.path === request.value?.path && (!latest || file.seq >= latest.seq) ? file : latest, null));
 const result = shallowRef<RuntimeArtifact | null>(null);
-watch(result, artifact => emit("result", artifact));
-onBeforeUnmount(() => emit("result", null));
 const lookup = ref<"idle" | "checking" | "missing" | "failed">("idle");
 const checkAgain = ref(0);
 const retrying = ref(false);
@@ -113,7 +109,6 @@ async function retry() {
       <button v-if="state === 'lookupFailed'" type="button" @click="checkAgain++">{{ text.check }}</button>
       <button v-else-if="!busy && state !== 'ready' && !retried" type="button" :disabled="!canRetry" @click="retry">{{ text.retry }}</button>
     </div>
-    <PptArtifactCard v-if="result" :key="result.id" :artifact="result" :run-id="result.runId" :path="result.path" :title="request.title" />
     <p v-if="retryFailed" class="ppt-retry-error" role="alert">{{ text.submitFailed }}</p>
   </div>
 </template>

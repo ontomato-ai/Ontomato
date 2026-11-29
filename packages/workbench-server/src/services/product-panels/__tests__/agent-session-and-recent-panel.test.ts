@@ -172,7 +172,10 @@ describe("platform:AgentSession and platform:RecentVisit panel reads and rename"
       state.runs.set(others[index]!.sessionId, { ...run, status: "stopped", stopReason });
     }
     const adapter = createAgentSessionReadAdapter(owner, viewer);
-    const filters = { agentIds: [first!.agentId], agentKinds: ["regular"], workspaceId: "none", search: "Analyst", limit: 5 };
+    const filters = {
+      agentIds: [first!.agentId], agentKinds: ["regular"], applicationId: "agents", excludeAgentKinds: ["knowledge-governance"],
+      workspaceId: "none", search: "Analyst", limit: 5,
+    };
     const page = await adapter.tasks(filters);
     expect(page.rows.map(row => row.fields.status)).toEqual(["running", "completed", "failed", "cancelled", "pending"]);
     expect(page.rows[0]).toMatchObject({

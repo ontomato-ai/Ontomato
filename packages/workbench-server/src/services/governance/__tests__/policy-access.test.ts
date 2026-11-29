@@ -18,7 +18,7 @@ import { backendPost } from "../../../utils/backend-client";
 import { registeredPanelOperation, type PanelOperationHost } from "../../product-panels/server-operations";
 import { assistantStore, type AgentRow } from "../../assistant/store";
 import {
-  grantPolicyEntries, inspectPolicyAccess, listPendingPolicyGrants, policyEntryRevokePreviewPayload, policyObjectEntryUsagePayload,
+  grantPolicyEntries, inspectPolicyAccess, listPendingPolicyGrants, policyEntryRevokePreviewPayload, policyObjectEntryUsage,
   previewEntryGrant, resolvePendingPolicyGrants,
 } from "../policy-access";
 
@@ -179,8 +179,8 @@ describe("policy access", () => {
   });
 
   it("derives object entry usage and exact revocation candidates from the same dependency context", async () => {
-    const usage = await policyObjectEntryUsagePayload(viewer, domainId, policyId);
-    expect(usage.items).toEqual(expect.arrayContaining([
+    const usage = await policyObjectEntryUsage(domainId, rootFacts);
+    expect(usage).toEqual(expect.arrayContaining([
       { kind: "PANEL", id: "orders-panel", entries: [{ id: entryId, label: "Orders" }] },
       { kind: "ACTION", id: "standalone", entries: [{ id: entryId, label: "Orders" }] },
       { kind: "ACTION", id: "step-only", entries: [] },

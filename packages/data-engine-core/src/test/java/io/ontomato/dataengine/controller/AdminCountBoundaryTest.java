@@ -274,7 +274,7 @@ class AdminCountBoundaryTest {
         var subject = new SubjectContext(new VerifiedIdentity("current-domain", "reader", CredentialLimit.UNRESTRICTED),
                 null, Map.of(), Set.of(), Set.of());
         var operation = new Management(OntologyModelController.Operations.READ);
-        var read = controller.ontologyModelNeighbors(new ManagementRequestAccess(null, authorization, null)).handler();
+        var read = new OntologyModelPanelReads(null, authorization, null).ontologyModelNeighbors(admin).handler();
         var params = Map.<String, Object>of("className", "platform:ObjectType", "primaryKey", "Order",
                 "domainId", "outside", "relations", List.of());
         when(authorization.decide(subject, operation)).thenReturn(new Decision(false, "MANAGEMENT_FORBIDDEN", "denied"));
@@ -283,10 +283,10 @@ class AdminCountBoundaryTest {
 
         when(authorization.decide(subject, operation)).thenReturn(new Decision(true, null, null));
         when(admin.getJSONRule("current-domain")).thenReturn(modelRule());
-        var center = ((AdminController.ModelNeighborFacts) read.read(subject, params)).center();
+        var center = ((OntologyModelPanelReads.ModelNeighborFacts) read.read(subject, params)).center();
         assertEquals(List.of(Map.of("className", "Order", "classDesc", "Orders")), center.classDef());
         assertEquals(List.of(), center.relationDef());
-        var missing = new AdminController.ModelNeighborFacts(new AdminController.ModelScopeFacts(List.of(), List.of()), Map.of());
+        var missing = new OntologyModelPanelReads.ModelNeighborFacts(new OntologyModelPanelReads.ModelScopeFacts(List.of(), List.of()), Map.of());
         assertEquals(missing, read.read(subject,
                 Map.of("className", "platform:Attribute", "primaryKey", "bad-key", "relations", List.of())));
         assertEquals(missing, read.read(subject,
@@ -299,47 +299,52 @@ class AdminCountBoundaryTest {
         var subject = new SubjectContext(new VerifiedIdentity("current-domain", "reader", CredentialLimit.UNRESTRICTED),
                 null, Map.of(), Set.of(), Set.of());
         var operation = new Management(OntologyModelController.Operations.READ);
-        var management = new ManagementRequestAccess(null, authorization, null);
         when(authorization.decide(subject, operation)).thenReturn(new Decision(true, null, null));
         when(admin.getJSONRule("current-domain")).thenReturn(modelRule());
 
         String object = "platform:ObjectType", attribute = "platform:Attribute", relationship = "platform:Relationship";
         String hasAttribute = "object-type.has-attribute", from = "relationship.from-object-type", to = "relationship.to-object-type";
-        var read = controller.ontologyModelNeighbors(management).handler();
-        var order = (AdminController.ModelNeighborFacts) read.read(subject, Map.of(
+        var read = new OntologyModelPanelReads(null, authorization, null).ontologyModelNeighbors(admin).handler();
+        var order = (OntologyModelPanelReads.ModelNeighborFacts) read.read(subject, Map.of(
                 "className", object, "primaryKey", "Order", "domainId", "outside",
-                "relations", List.of(modelRelation(hasAttribute, "outgoing"),
-                        modelRelation(from, "incoming"), modelRelation(to, "incoming"))));
+                "relations", List.of(hasAttribute,
+                        from, to)));
         verify(authorization).decide(subject, operation);
         verify(admin).getJSONRule("current-domain");
         assertEquals(List.of(Map.of("className", "Order", "classDesc", "Orders")), order.center().classDef());
         assertEquals(List.of(Map.of("className", "Order", "classDesc", "Orders",
-                "attrs", List.of(Map.of("name", "code", "showName", "Code"), Map.of("name", "amount")))),
+                "attrs", List.of(Map.of("name", "code", "showName", "Code", "primaryKey", "[\"Order\",\"code\"]"),
+                        Map.of("name", "amount", "primaryKey", "[\"Order\",\"amount\"]")))),
                 order.relations().get(hasAttribute).classDef());
-        assertEquals(Set.of("stored-key", "DANGLING"), ((Map<?, ?>) order.relations().get(from).relationDef()).keySet());
-        assertEquals(Set.of("RETURNS"), ((Map<?, ?>) order.relations().get(to).relationDef()).keySet());
+        assertEquals(Set.of("SHIPS", "DANGLING"), order.relations().get(from).relationDef().stream()
+                .map(row -> row.getString("relationship")).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(List.of("RETURNS"), order.relations().get(to).relationDef().stream()
+                .map(row -> row.getString("relationship")).toList());
+        assertEquals(List.of(new OntologyModelPanelReads.ModelEdge(
+                new OntologyModelPanelReads.ModelNode(relationship, "RETURNS"),
+                new OntologyModelPanelReads.ModelNode(object, "Order"))),
+                order.relations().get(to).edges());
 
-        var code = (AdminController.ModelNeighborFacts) read.read(subject, Map.of(
-                "className", attribute, "primaryKey", "[\"Order\",\"code\"]", "attributeKey", List.of("Order", "code"),
-                "relations", List.of(modelRelation(hasAttribute, "incoming"))));
+        var code = (OntologyModelPanelReads.ModelNeighborFacts) read.read(subject, Map.of(
+                "className", attribute, "primaryKey", "[\"Order\",\"code\"]",
+                "relations", List.of(hasAttribute)));
         assertEquals(List.of(Map.of("className", "Order", "classDesc", "Orders",
-                "attrs", List.of(Map.of("name", "code", "showName", "Code")))),
+                "attrs", List.of(Map.of("name", "code", "showName", "Code", "primaryKey", "[\"Order\",\"code\"]")))),
                 code.relations().get(hasAttribute).classDef());
 
-        var ships = (AdminController.ModelNeighborFacts) read.read(subject, Map.of(
+        var ships = (OntologyModelPanelReads.ModelNeighborFacts) read.read(subject, Map.of(
                 "className", relationship, "primaryKey", "SHIPS",
-                "relations", List.of(modelRelation(from, "outgoing"), modelRelation(to, "outgoing"))));
+                "relations", List.of(from, to)));
         assertEquals(List.of(Map.of("className", "Order", "classDesc", "Orders")), ships.relations().get(from).classDef());
         assertEquals(List.of(Map.of("className", "Customer", "showName", "Customers")), ships.relations().get(to).classDef());
 
-        var dangling = (AdminController.ModelNeighborFacts) read.read(subject, Map.of(
-                "className", relationship, "primaryKey", "DANGLING", "relations", List.of(modelRelation(to, "outgoing"))));
+        var dangling = (OntologyModelPanelReads.ModelNeighborFacts) read.read(subject, Map.of(
+                "className", relationship, "primaryKey", "DANGLING", "relations", List.of(to)));
         assertEquals(List.of(), dangling.relations().get(to).classDef());
-        assertEquals(Set.of("DANGLING"), ((Map<?, ?>) dangling.relations().get(to).relationDef()).keySet());
-    }
-
-    private static Map<String, String> modelRelation(String kind, String direction) {
-        return Map.of("kind", kind, "direction", direction);
+        assertEquals(List.of(new OntologyModelPanelReads.ModelEdge(
+                new OntologyModelPanelReads.ModelNode(relationship, "DANGLING"),
+                new OntologyModelPanelReads.ModelNode(object, "Missing"))),
+                dangling.relations().get(to).edges());
     }
 
     private static Map<String, Object> modelRule() {

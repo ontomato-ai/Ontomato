@@ -1,7 +1,7 @@
 import { agentRunIntentSchema } from "@ontomato/contracts/agent-channel";
 import { runtimeMessageSchema } from "@ontomato/contracts/agent-runtime-messages";
 import { runtimeSessionHistorySchema, type SessionHistoryQuery } from "@ontomato/contracts/session-history";
-import { modelOptionsSchema } from "@ontomato/contracts/model-settings";
+import { chatModelSelectionCheckResponseSchema, type ChatModelSelectionInput } from "@ontomato/contracts/model-settings";
 import { correlationId as normalizeCorrelationId, getServiceLogContext, logHeaders, withServiceLogContext } from "@ontomato/service-logging";
 import { createLogger } from "../../logging/logger";
 const logger = createLogger("runtime-client");
@@ -13,6 +13,7 @@ import {
   runtimeCreateSessionResponseSchema,
   runtimeCancelResponseSchema,
   runtimeSessionStatusesResponseSchema,
+  runtimeRunMessagesResponseSchema,
   type RuntimeStartRunRequest,
 } from "@ontomato/contracts/agent-runtime";
 import {
@@ -107,8 +108,15 @@ export class RuntimeClient {
       }
     }
   }
-  async modelOptions() {
-    return modelOptionsSchema.parse(await this.request("/v1/models/options"));
+  async checkChatModelSelection(modelId: string) {
+    return (await this.checkChatModelSelections([{ modelId }]))[0]!.modelAllowed;
+  }
+  async checkChatModelSelections(selections: readonly ChatModelSelectionInput[]) {
+    const result = await this.request("/v1/models/chat-selection/check", "POST", { selections });
+    const { results } = chatModelSelectionCheckResponseSchema.parse(result);
+    if (results.length !== selections.length)
+      throw new HttpError(502, "Runtime returned an invalid model selection check", "DEPENDENCY_UNAVAILABLE");
+    return results;
   }
   async mcpOptions() {
     return mcpServiceOptionsSchema.parse(await this.request("/v1/mcp/services/names"));
@@ -171,6 +179,11 @@ export class RuntimeClient {
     return runtimeRunSnapshotSchema.parse(
       await this.request(`/v1/runs/${encodeURIComponent(id)}`),
     );
+  }
+  async runMessages(ids: string[]) {
+    return runtimeRunMessagesResponseSchema.parse(
+      await this.request("/v1/runs/messages", "POST", { runIds: ids }),
+    ).runs;
   }
   async channelIntent(id: string) {
     return agentRunIntentSchema.parse(

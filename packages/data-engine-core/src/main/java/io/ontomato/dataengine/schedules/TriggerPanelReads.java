@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.i18n.LocaleContextHolder;
@@ -120,7 +121,25 @@ class TriggerPanelReads {
   @Bean
   WorkbenchPanelRead triggerPanelList() {
     return new WorkbenchPanelRead(TYPE, "list", (subject, parameters) ->
-        tasks.list(subject.asJavaUser(), null, null, null, false, false));
+        tasks.panelRows(subject.asJavaUser(), null, null, null, null, null));
+  }
+
+  @Bean
+  WorkbenchPanelRead triggerPanelCatalogue() {
+    return new WorkbenchPanelRead(TYPE, "catalogue", (subject, parameters) ->
+        tasks.panelRows(subject.asJavaUser(), optional(parameters, "scope"), optional(parameters, "status"),
+            optional(parameters, "workspace"), optional(parameters, "selectedTask"), optional(parameters, "workspaceAgent")));
+  }
+
+  @Bean
+  WorkbenchPanelRead triggerPanelCounts(LangService lang) {
+    return new WorkbenchPanelRead(TYPE, "counts", (subject, parameters) ->
+        tasks.panelCounts(subject.asJavaUser(), optional(parameters, "by"), labels(lang)));
+  }
+
+  private static Function<String, String> labels(LangService lang) {
+    var locale = LocaleContextHolder.getLocale().toLanguageTag();
+    return key -> lang.get(locale, key);
   }
 
   @Bean
@@ -136,14 +155,29 @@ class TriggerPanelReads {
   }
 
   @Bean
-  WorkbenchPanelRead triggerPanelForm() {
-    return new WorkbenchPanelRead(TYPE, "form", (subject, parameters) ->
-        tasks.panelForm(subject.asJavaUser(), required(parameters, "primaryKey")));
+  WorkbenchPanelRead triggerPanelRecordFacts() {
+    return new WorkbenchPanelRead(TYPE, "panelRecord", (subject, parameters) ->
+        tasks.panelRecord(subject.asJavaUser(), required(parameters, "primaryKey")));
+  }
+
+  private static ObjectNode withFormFacts(ObjectNode form, Map<String, Object> parameters, LangService lang) {
+    form.set("targetKindLabels", JSON.valueToTree(PlatformTasks.targetKindLabels(labels(lang))));
+    form.set("frequencyValueSchema", TaskDefinition.frequencyValueSchema());
+    var frequency = parameters.containsKey("frequency") ? JSON.valueToTree(parameters.get("frequency"))
+        : form.path("task").path("frequency");
+    form.set("frequencyErrors", JSON.valueToTree(TaskDefinition.frequencyErrors(frequency)));
+    return form;
   }
 
   @Bean
-  WorkbenchPanelRead triggerPanelCreateForm() {
-    return new WorkbenchPanelRead(TYPE, "createForm", (subject, parameters) -> tasks.panelCreateForm());
+  WorkbenchPanelRead triggerPanelForm(LangService lang) {
+    return new WorkbenchPanelRead(TYPE, "form", (subject, parameters) ->
+        withFormFacts(tasks.panelForm(subject.asJavaUser(), required(parameters, "primaryKey")), parameters, lang));
+  }
+
+  @Bean
+  WorkbenchPanelRead triggerPanelCreateForm(LangService lang) {
+    return new WorkbenchPanelRead(TYPE, "createForm", (subject, parameters) -> withFormFacts(tasks.panelCreateForm(), parameters, lang));
   }
 
   @Bean

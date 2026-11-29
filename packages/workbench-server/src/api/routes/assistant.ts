@@ -19,7 +19,6 @@ import {
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { platformService } from "../middleware/platform-service";
 import { initializeDomainPresetAgents } from "../../services/assistant/preset-initialization";
-import { agentHostSessionPageQuerySchema } from "@ontomato/contracts/agent-host";
 import { z } from "zod";
 import { agentSkillTargetSchema } from "@ontomato/contracts/skills";
 import {
@@ -31,7 +30,7 @@ import {
 } from "@ontomato/contracts/assistant-chat";
 import { assistantService } from "../../services/assistant/service";
 import { createDashboardFromReport, downloadAssistantReport } from "../../services/assistant/report-actions";
-import { reportCoverPathSchema, reportCoverUploadSchema } from "@ontomato/contracts/report-cover";
+import { reportDashboardInputSchema } from "../../services/assistant/report-input";
 import { streamAssistantSessionTasks } from "../../services/assistant/session-panel-tasks";
 import { authoringKindSchema, authoringTestRecordSchema } from "@ontomato/contracts/authoring";
 import { executeAuthoring } from "../../services/assistant/authoring";
@@ -62,10 +61,6 @@ function wrapDefinitionWrite(write: (req: Request, res: Response) => Promise<voi
 router.get("/agents", wrap(async (req, res) => {
   const c = context(req);
   res.json(await assistantService.agents(c.owner, c.credentials, assistantAgentsQuerySchema.parse(req.query)));
-}));
-router.get("/analysis-sessions", wrap(async (req, res) => {
-  const query = agentHostSessionPageQuerySchema.parse(req.query);
-  res.json(await assistantService.list(context(req).owner, { ...query, analysisOnly: true }));
 }));
 router.use(createAgentHostRouter(assistantService, true));
 router.get("/sessions/:sessionId/runs/:runId/chain", wrap(async (req, res) => {
@@ -99,20 +94,9 @@ router.get("/sessions/:sessionId/artifacts/:artifactId/report/pdf", wrap(async (
     "Cache-Control": "private, no-store",
   }).send(bytes);
 }));
-const reportDashboardInput = z.object({ name: z.string().trim().min(1).max(50) }).strict();
-router.post("/sessions/:sessionId/artifacts/:artifactId/report/cover", wrap(async (req, res) => {
-  const { owner } = context(req), sessionId = id(req, "sessionId");
-  const artifact = await assistantService.artifact(sessionId, id(req, "artifactId"), owner);
-  if (!artifact.path.startsWith("outputs/") || !/\.md$/i.test(artifact.path))
-    return void res.sendStatus(404);
-  const input = reportCoverUploadSchema.parse(req.body);
-  const result = await new RuntimeClient(owner.domainId, undefined, owner.userId)
-    .request(`/v1/sessions/${sessionId}/report-covers`, "POST", input);
-  res.status(201).json(z.object({ path: reportCoverPathSchema }).parse(result));
-}));
 router.post("/sessions/:sessionId/artifacts/:artifactId/report/dashboard", wrap(async (req, res) => {
   const { owner, credentials } = context(req);
-  const { name } = reportDashboardInput.parse(req.body);
+  const { name } = reportDashboardInputSchema.parse(req.body);
   res.json(await createDashboardFromReport(id(req, "sessionId"), id(req, "artifactId"), name, owner, credentials));
 }));
 const agentSkillsQuery = z.object({ agentTarget: agentSkillTargetSchema }).strict();

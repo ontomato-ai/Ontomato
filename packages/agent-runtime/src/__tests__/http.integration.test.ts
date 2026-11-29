@@ -482,6 +482,11 @@ describe("standard runtime real HTTP/PG/processes", () => {
       skills: [{ skill: skillVersion.skill, digest: replacement.body.digest }],
     }};
     expect((await api(`/v1/sessions/${s}/runs`, changed, { "idempotency-key": first.id })).status).toBe(409);
+    const batch = await api("/v1/runs/messages", { runIds: [first.id.toUpperCase(), first.id] });
+    expect(batch.status).toBe(200);
+    expect(batch.body.runs.map((run: { runId: string }) => run.runId)).toEqual([first.id, first.id]);
+    expect(batch.body.runs[0].messages).toEqual(done.messages);
+    expect((await api("/v1/runs/messages", { runIds: [randomUUID()] })).status).toBe(404);
     const reply = await api(`/v1/runs/${first.id}/final-reply`);
     expect(reply.status).toBe(200);
     // The answer is the run's last assistant message, named by the run and its agent_end.

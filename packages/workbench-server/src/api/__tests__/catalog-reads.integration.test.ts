@@ -160,7 +160,7 @@ beforeAll(async () => {
       menu: { singleEntry: true, names: declaration.names, groups: [], panelUses: [] } } });
   });
   const summary = { id: applicationId, names: declaration.names, descriptions: {}, icon: "pages",
-    source: "domain", canMaintain: false, canEditEntries: false, entryCount: 1 };
+    source: "domain", canMaintain: false, canEditEntries: false, entryCount: 1, allowStandalone: true };
   app.get("/java/platform/applications/catalogue", (req, res) => {
     expect(req.header("tk")).toBe(viewer.token);
     expect(req.query).toEqual({ search: "App", scope: "visible", size: "4" });
@@ -180,11 +180,11 @@ beforeAll(async () => {
     expect(req.header("X-Ontomato-Query-Service-Token")).toBe("governance");
     expect([viewer.token, "executor"]).toContain(req.header("tk"));
     expect(["PANEL", "PROJECTION"]).toContain(req.body.kind);
-    const { verbs } = req.body as { verbs: ("USE" | "EDIT")[] };
+    const { verbs } = req.body as { verbs: ("USE" | "VIEW" | "EDIT")[] };
     res.json({ ranges: Object.fromEntries(verbs.map(verb => [verb, {
-      fixed: verb === "USE" && state.fixed,
-      authorId: verb === "EDIT" ? state.editAuthorId : null,
-      objectIds: verb === "USE" ? state.use : state.edit,
+      fixed: verb !== "EDIT" && state.fixed,
+      authorId: verb === "USE" ? null : state.editAuthorId,
+      objectIds: verb === "VIEW" ? [...new Set([...state.use, ...state.edit])] : verb === "USE" ? state.use : state.edit,
       all: false,
     }])) });
   });

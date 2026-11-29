@@ -373,6 +373,7 @@ function appUses(appId: "ontology" | "agents"): {
 function mountTwoEntryApp(options: {
   appId?: "ontology" | "agents";
   initialPath?: string;
+  chatPath?: string;
   agents?: MockAgent[];
   grantsByAgent?: Record<string, MockGrantRow[]>;
   listForbidden?: boolean;
@@ -386,7 +387,16 @@ function mountTwoEntryApp(options: {
   onShare?: (targetId: string, shared: boolean) => void;
 } = {}) {
   const appId = options.appId ?? "ontology";
-  const { catalogUse, detailUse, extraUses } = appUses(appId);
+  const { catalogUse, detailUse: baseDetailUse, extraUses } = appUses(appId);
+  const detailUse: ApplicationPanelUse = options.chatPath
+    ? {
+        ...baseDetailUse,
+        inputs: {
+          ...baseDetailUse.inputs,
+          chatPath: { literal: options.chatPath },
+        },
+      }
+    : baseDetailUse;
   const uses = [catalogUse, detailUse, ...extraUses];
   const agentList = (options.agents ?? DEFAULT_AGENTS).map((item) => ({ ...item }));
   const initialGrants: Record<string, MockGrantRow[]> = options.grantsByAgent ?? {
@@ -401,11 +411,16 @@ function mountTwoEntryApp(options: {
     { primaryKey: "analyst-policy", value: "analyst-policy", label: "Analyst" },
   ];
 
+  const extraChatRoutePath = options.chatPath?.split("?", 1)[0];
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: catalogUse.path, component: PanelApplicationRoute, props: { applicationId: appId } },
       { path: detailUse.path, component: PanelApplicationRoute, props: { applicationId: appId } },
+      { path: "/agents/chat", component: { render: () => h("div", { class: "default-chat-target" }, "Default Chat") } },
+      ...(extraChatRoutePath && extraChatRoutePath !== "/agents/chat"
+        ? [{ path: extraChatRoutePath, component: { render: () => h("div", { class: "configured-chat-target" }, "Configured Chat") } }]
+        : []),
       { path: CAPABILITY_MAP_PATH, component: { render: () => h("div", { class: "capability-map-target" }, "Capability Map") } },
     ],
   });
@@ -884,6 +899,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     expect(catalogSource.manifest.state.detailPath.external).toBe(true);
     expect(Object.keys(detailSource.manifest.state).sort()).toEqual([
       "catalogPath",
+      "chatPath",
       "classChecked",
       "delegationPickerOpen",
       "delegationPickerSelected",
@@ -901,6 +917,12 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     expect(detailSource.manifest.state.selected.deepLink).toBe(true);
     expect(detailSource.manifest.state.tab.deepLink).toBe(true);
     expect(detailSource.manifest.state.catalogPath.external).toBe(true);
+    expect(detailSource.manifest.state.chatPath).toEqual({
+      type: { kind: "scalar", type: "string" },
+      external: true,
+      default: "/agents/chat",
+    });
+    expect(detailSource.manifest.state.chatPath).not.toHaveProperty("deepLink", true);
     for (const key of [
       "classChecked",
       "delegationPickerOpen",
@@ -1400,5 +1422,78 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     } finally {
       page.app.unmount();
     }
+  });
+
+  it("opens default or configured chatPath with encoded agentId and guards dirty drafts", async () => {
+    const encodedAgentId = "agent/team&x#1";
+    const encodedAgent: MockAgent = {
+      id: encodedAgentId,
+      name: "Encoded Agent",
+      description: "Verifies chatPath routing and agentId encoding",
+      enabled: true,
+      category: "custom",
+    };
+
+    const runChatScenario = async (configuredChatPath?: string) => {
+      const expectedPath = configuredChatPath ?? "/agents/chat";
+      const app = mountTwoEntryApp({
+        appId: "ontology",
+        ...(configuredChatPath ? { chatPath: configuredChatPath } : {}),
+        agents: [encodedAgent, ...DEFAULT_AGENTS],
+        initialPath: panelAddress("/ontology/agents/detail", { selected: encodedAgentId }),
+      });
+      const page = await app.open();
+      try {
+        await vi.waitFor(() => {
+          expect(page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.value).toBe("Encoded Agent");
+        });
+
+        const chatBtn = [...page.element.querySelectorAll<HTMLButtonElement>(".sdk-page-header button")]
+          .find((btn) => btn.textContent?.trim() === "Chat with this agent")!;
+        expect(chatBtn).toBeTruthy();
+
+        // Dirty draft blocks navigation to chat.
+        const nameInput = page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')!;
+        nameInput.value = "Encoded Agent v2";
+        nameInput.dispatchEvent(new Event("input"));
+        const savebar = await vi.waitFor(() => {
+          const found = page.element.querySelector<HTMLElement>(".agent-detail-savebar");
+          if (!found) throw new Error("Expected sticky save bar for dirty form");
+          return found;
+        });
+
+        chatBtn.click();
+        await vi.waitFor(() => {
+          expect(document.body.textContent).toContain("Save your changes before starting a chat with this agent.");
+        });
+        expect(app.router.currentRoute.value.path).toBe("/ontology/agents/detail");
+
+        // Discard changes, then navigate to chat.
+        const discardBtn = [...savebar.querySelectorAll<HTMLButtonElement>("button")]
+          .find((btn) => btn.textContent?.trim() === "Discard")!;
+        discardBtn.click();
+        const discardBox = await vi.waitFor(() => {
+          const found = document.querySelector<HTMLElement>(".el-message-box");
+          if (!found) throw new Error("Expected discard confirm dialog");
+          return found;
+        });
+        [...discardBox.querySelectorAll<HTMLButtonElement>("button")].find((btn) => btn.textContent?.trim() === "Discard")!.click();
+        await vi.waitFor(() => {
+          expect(page.element.querySelector(".agent-detail-savebar")).toBeNull();
+        });
+
+        chatBtn.click();
+        await vi.waitFor(() => {
+          expect(app.router.currentRoute.value.path).toBe(expectedPath);
+        });
+        expect(app.router.currentRoute.value.query.agentId).toBe(encodedAgentId);
+        expect(app.router.currentRoute.value.fullPath).toBe(panelAddress(expectedPath, { agentId: encodedAgentId }));
+      } finally {
+        page.app.unmount();
+      }
+    };
+
+    await runChatScenario();
+    await runChatScenario("/applications/custom-app/workbench");
   });
 });

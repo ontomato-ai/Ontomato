@@ -1,7 +1,9 @@
 package io.ontomato.dataengine.controller;
 
 import com.alibaba.fastjson2.JSONObject;
+import io.ontomato.dataengine.applications.ApplicationCatalog;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Create;
@@ -24,6 +26,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionException;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
@@ -102,7 +105,7 @@ public class ModelSettingsController {
     return panelRuntimeFacts(() -> readSettings(domain));
   }
 
-  private static JSONObject panelRuntimeFacts(Callable<JSONObject> readFacts) {
+  private static <T> T panelRuntimeFacts(Callable<T> readFacts) {
     try {
       return readFacts.call();
     } catch (Exception failure) {
@@ -188,17 +191,29 @@ public class ModelSettingsController {
   }
 
   @Bean
-  WorkbenchPanelRead modelUsagePanelFacts() {
-    return new WorkbenchPanelRead("platform:ModelUsage", "settingsAndAgents", (subject, parameters) -> {
+  WorkbenchPanelRead modelConnectionUsages(ModelUsagePanelReads panel) {
+    return new WorkbenchPanelRead("platform:ModelConnection", "usages", (subject, parameters) -> {
+      management.require(subject, READ);
+      management.require(subject, AGENTS_READ);
+      return panel.connectionUsages((String) parameters.get("primaryKey"),
+          panelSettings(subject.identity().domainId()), readAgentModels(subject),
+          LocaleContextHolder.getLocale().toLanguageTag());
+    });
+  }
+
+  @Bean
+  WorkbenchPanelRead modelUsagePanelForm(ModelUsagePanelReads panel) {
+    return new WorkbenchPanelRead("platform:ModelUsage", "form", (subject, parameters) -> {
+      if (!"domain".equals(parameters.get("primaryKey"))) {
+        throw new OwnerRefusal("NOT_FOUND", "Domain model usage not found");
+      }
       management.require(subject, READ);
       management.require(subject, AGENTS_READ);
       String domain = subject.identity().domainId();
-      var facts = JSONObject.of("settings", panelSettings(domain), "agentModels", readAgentModels(subject));
-      if (Boolean.TRUE.equals(parameters.get("usageForm"))) {
-        facts.put("modelOptions", panelRuntimeFacts(() -> readModelOptions(domain)));
-        facts.put("retrieverEditable", retrieverAccess.decide(subject, Verb.EDIT).allowed());
-      }
-      return facts;
+      return panel.form(panelSettings(domain), readAgentModels(subject),
+          retrieverAccess.decide(subject, Verb.EDIT).allowed(),
+          parameters.get("values"), LocaleContextHolder.getLocale().toLanguageTag(),
+          selections -> panelRuntimeFacts(() -> runtime.checkChatModelSelections(domain, selections)));
     });
   }
 
@@ -210,9 +225,10 @@ public class ModelSettingsController {
   }
 
   @Bean
-  WorkbenchPanelRead agentDefinitionPanelList() {
+  WorkbenchPanelRead agentDefinitionPanelList(ApplicationCatalog applications) {
     return new WorkbenchPanelRead("platform:AgentDefinition", "list", (subject, parameters) ->
-        JSONObject.of("retriever", retrieverAccess.decide(subject, Verb.VIEW).allowed() ? readVisibleRetriever(subject) : null));
+        JSONObject.of("retriever", retrieverAccess.decide(subject, Verb.VIEW).allowed() ? readVisibleRetriever(subject) : null,
+            "applicationNames", applications.catalogueApplicationNames(subject, LocaleContextHolder.getLocale())));
   }
 
   private JSONObject readVisibleRetriever(SubjectContext subject) {
@@ -222,7 +238,8 @@ public class ModelSettingsController {
   }
 
   @Bean
-  WorkbenchPanelRead agentDefinitionPanelRecord(AuthorizationService authorization, AuthorizationPolicies policies) {
+  WorkbenchPanelRead agentDefinitionPanelRecord(AuthorizationService authorization, AuthorizationPolicies policies,
+      ApplicationCatalog applications) {
     return new WorkbenchPanelRead("platform:AgentDefinition", "record", (subject, parameters) -> {
       var definition = agentDefinitionFacts(subject, parameters);
       var target = definition.target();
@@ -233,11 +250,19 @@ public class ModelSettingsController {
         var result = JSONObject.of("retriever", model);
         if (model.getBooleanValue("editable"))
           result.put("shared", policies.agentAccess(subject, target, facts).shared());
+        var applicationId = model.getString("applicationId");
+        if (applicationId != null)
+          result.put("applicationName", applications.catalogueApplicationName(applicationId, subject, LocaleContextHolder.getLocale()));
         return result;
       }
+      var applicationId = parameters.get("applicationId");
+      if (parameters.containsKey("applicationId") && (!(applicationId instanceof String id) || id.isBlank()))
+        throw AgentHttpException.invalid("Invalid agent definition application ID");
       boolean editable = agentDefinitionEditable(authorization, subject, definition);
       var result = JSONObject.of("editable", editable);
       if (editable) result.put("shared", policies.agentAccess(subject, target, facts).shared());
+      if (applicationId != null)
+        result.put("applicationName", applications.catalogueApplicationName((String) applicationId, subject, LocaleContextHolder.getLocale()));
       return result;
     });
   }
@@ -283,7 +308,8 @@ public class ModelSettingsController {
       return;
     }
     if (modelId != null)
-      facts.put("modelOptions", panelRuntimeFacts(() -> readModelOptions(subject.identity().domainId())));
+      facts.put("modelAllowed", panelRuntimeFacts(() ->
+          runtime.checkChatModelSelection(subject.identity().domainId(), modelId, null).modelAllowed()));
   }
 
   private static String nullableFormValue(Map<?, ?> validation, String key) {

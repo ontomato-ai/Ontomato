@@ -437,7 +437,7 @@ describe("createProductPanelReadAdapter", () => {
       template: true,
     });
 
-    const ranges = { USE: { fixed: true, authorId: null, objectIds: [], all: true }, EDIT: { fixed: false, authorId: "u", objectIds: [], all: false } };
+    const ranges = { VIEW: { fixed: true, authorId: null, objectIds: [], all: true }, EDIT: { fixed: false, authorId: "u", objectIds: [], all: false } };
     const deleteRefusal = async () => (await refusalsOf(deleteOp!, [{ kind: "object", objectType: PRODUCT_PANEL, primaryKey: "orders-panel" }],
       () => ready(undefined, { PANEL: ranges }), { context: { ...actor, locale: "en" } })).refusals[0];
     readCataloguePanelInRangesMock.mockResolvedValueOnce({ panel: { ...samplePanel, editable: false } });

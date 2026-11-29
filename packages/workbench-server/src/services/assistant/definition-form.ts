@@ -2,10 +2,9 @@ import { z } from "zod";
 import { assistantEngineSchema, assistantAgentInputSchema, assistantAgentPanelValuesSchema as inputSchema, type AssistantAgentDefinition } from "@ontomato/contracts/assistant-chat";
 import type { PanelFormDescription, PanelFormField, PanelFormRequest, PanelFormValues } from "@ontomato/contracts/panel-projection";
 import type { FormFieldError } from "@ontomato/contracts/form-fields";
-import { modelOptionsSchema } from "@ontomato/contracts/model-settings";
 import { AGENT_DEFINITION, EXTERNAL_MCP_SERVICE, MODEL_OPTION, OBJECT_TYPE, RELATIONSHIP, SKILL, USER } from "@ontomato/contracts/panel-client-requests";
 import { tForLocale } from "../../i18n";
-import { requireChatModel } from "../../platform/agent-runtime/model-selection";
+import { unavailableChatModelMessage } from "../../platform/agent-runtime/model-selection";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 import {
@@ -114,7 +113,7 @@ export async function describeAgentDefinitionForm(
 export const agentFormExecutionFactsSchema = z.object({
   canSetExecutionUser: z.boolean(),
   executionError: z.string().optional(),
-  modelOptions: z.unknown(),
+  modelAllowed: z.unknown(),
 });
 type AgentFormExecutionFacts = z.infer<typeof agentFormExecutionFactsSchema>;
 
@@ -157,14 +156,10 @@ export function prepareAgentDefinitionFormFromFacts(
     async present(facts) {
       if (facts.executionError !== undefined)
         return render(facts, submitted, [{ field: "/executionUserId", code: "invalid_option", message: facts.executionError }]);
-      if (modelId !== null) {
-        try {
-          requireChatModel(modelId, modelOptionsSchema.parse(facts.modelOptions));
-        } catch (error) {
-          if (!(error instanceof HttpError) || error.status !== 400 || error.code !== "INVALID_REQUEST") throw error;
-          return render(facts, submitted, AgentDefinitionFieldError.fromOption(error, "/modelSelection/modelId", "target_unavailable").errors);
-        }
-      }
+      if (modelId !== null && !z.boolean().parse(facts.modelAllowed))
+        return render(facts, submitted, [{
+          field: "/modelSelection/modelId", code: "target_unavailable", message: unavailableChatModelMessage,
+        }]);
       try {
         const skills = await checkedAgentDefinitionSkills(input.skills, owner, credentials, current.skills);
         const values = { ...input, ...skills, executionUserId };

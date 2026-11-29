@@ -1,30 +1,35 @@
 <script setup lang="ts">
 import { computed, inject } from "vue";
-import { Download, FileText, Presentation } from "lucide-vue-next";
+import { Download, FileText } from "lucide-vue-next";
 import { fileKind, fileName, formatSize } from "../artifacts";
 import { panelArtifactContentKey, shellContextKey } from "../context";
 import type { ArtifactRendererProps } from "../types";
 import { useArtifactDownload } from "../useArtifactDownload";
 
-/** Fallback for extensions without a registered renderer: name and size; inline use outside a panel carries its own download. */
+/** Fallback for extensions without a registered renderer: name, size and creation time; inline use outside a panel carries its own download. */
 const props = defineProps<ArtifactRendererProps>();
 const shell = inject(shellContextKey)!;
-const ppt = computed(() => fileKind(props.artifact.path) === "pptx");
 const panelArtifactContent = inject(panelArtifactContentKey, null);
 const selfDownload = computed(() => props.presentation === "inline" && panelArtifactContent?.value !== true);
+const created = computed(() => new Date(props.artifact.createdAt).toLocaleString(undefined, {
+  year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+}));
 const { saving, failed, download } = useArtifactDownload(() => props.read());
 </script>
 
 <template>
   <div class="file-artifact">
-    <span class="file-icon"><Presentation v-if="ppt" :size="18" /><FileText v-else :size="18" /></span>
+    <span class="file-icon"><FileText :size="18" /></span>
     <span class="file-text">
       <span class="file-title">{{ title || fileName(artifact.path) }}</span>
-      <span class="file-meta">{{ fileKind(artifact.path).toUpperCase() }} · {{ formatSize(artifact.size) }}</span>
+      <span class="file-meta">
+        {{ fileKind(artifact.path).toUpperCase() }} · {{ formatSize(artifact.size) }} ·
+        <time :datetime="artifact.createdAt">{{ created }}</time>
+      </span>
     </span>
     <button v-if="selfDownload" type="button" class="file-download" :disabled="saving" :aria-busy="saving" @click="download(artifact)">
       <Download :size="15" />
-      <span>{{ saving ? shell.labels.value.loading : (ppt ? shell.labels.value.downloadPptx : undefined) ?? shell.labels.value.download }}</span>
+      <span>{{ saving ? shell.labels.value.loading : shell.labels.value.download }}</span>
     </button>
   </div>
   <p v-if="selfDownload && failed" class="file-error" role="alert">{{ shell.labels.value.downloadFailed ?? shell.labels.value.loadFailed }}</p>

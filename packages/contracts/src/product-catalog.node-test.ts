@@ -401,7 +401,7 @@ test("accepts a legacy hosted application entry without widening the panel regis
   const entry = { path: "/applications/hosted-example" };
   const record = {
     id: "hosted-example", names: { en: "Existing hosted application" }, descriptions: {}, icon: "pages",
-    source: "domain", canMaintain: true, canEditEntries: false, entryCount: 0,
+    source: "domain", canMaintain: true, canEditEntries: false, entryCount: 0, allowStandalone: true,
     entry, panelUses: [], groups: [],
   };
   assert.deepEqual(applicationCatalogueRecordSchema.parse(record).entry, entry);

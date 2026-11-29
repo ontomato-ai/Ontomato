@@ -14,7 +14,7 @@ const summary = applicationMetadataSchema.pick({ names: true, descriptions: true
   canMaintain: z.boolean(),
   canEditEntries: z.boolean(),
   entryCount: z.number().int().nonnegative(),
-  allowStandalone: z.boolean().optional(),
+  allowStandalone: z.boolean(),
   updatedAt: z.string().optional(),
   ownerName: z.string().optional(),
 });

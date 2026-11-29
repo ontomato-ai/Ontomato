@@ -79,7 +79,8 @@ import type {
   PanelServerOperation,
   SinglePanelOperationOutcome,
 } from "../product-panels/server-operations";
-import { parseAutotestCaseArtifactKey, requireDslQueryAccess } from "./panel-reads";
+import { parseAutotestCaseArtifactKey } from "./autotest-panel-reads";
+import { requireDslQueryAccess } from "./panel-reads";
 import { autotestCaseSetServerOperations } from "./case-sets-panel";
 
 const emptyInputSchema = z.object({}).strict();

@@ -33,7 +33,7 @@ import type { RegisteredDataRead } from "../registered-read-plan";
 import { withReadDirective } from "../read-directive";
 
 const mocks = vi.hoisted(() => ({
-  locate: vi.fn(), read: vi.fn(), resolve: vi.fn(), prepare: vi.fn(), components: vi.fn(), skills: vi.fn(),
+  locate: vi.fn(), read: vi.fn(), resolve: vi.fn(), prepare: vi.fn(), skills: vi.fn(),
   dashboards: vi.fn(), dashboard: vi.fn(), favoriteKeys: vi.fn(), favoriteState: vi.fn(), isFavorite: vi.fn(), pinnedObjects: vi.fn(),
   sessions: vi.fn(), session: vi.fn(), agents: vi.fn(), knowledgeTree: vi.fn(), knowledgeFile: vi.fn(), getActiveRun: vi.fn(),
   detailMapping: vi.fn(), detailPanel: vi.fn(), currentProduct: vi.fn(), currentProducts: vi.fn(), policyCatalog: vi.fn(),
@@ -47,15 +47,11 @@ vi.mock("../../governance/policy-catalog", async original => ({
 }));
 vi.mock("../../governance/policy-access", async original => ({
   ...await original<typeof import("../../governance/policy-access")>(),
-  policyObjectEntryUsagePayload: mocks.policyObjectEntryUsage,
+  policyObjectEntryUsage: mocks.policyObjectEntryUsage,
 }));
 vi.mock("../data-reads", async original => ({
   ...await original<typeof import("../data-reads")>(),
   resolveReadMember: mocks.resolve, prepareProjectionDataRead: mocks.prepare,
-}));
-vi.mock("../component-catalogue", async original => ({
-  ...await original<typeof import("../component-catalogue")>(),
-  countSdkComponentsInRange: mocks.components,
 }));
 vi.mock("../object-detail", async original => ({
   ...await original<typeof import("../object-detail")>(),
@@ -339,17 +335,17 @@ it("plans both policy picker candidate reads with their field, draft and keyword
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("plans member and role effective-access reads with a catalog only for object categories or an unfiltered list", async () => {
+it("shares one Workbench catalog for member and role effective-access reads in the same batch", async () => {
   const { prepareProjectionDataRead } = await vi.importActual<typeof import("../data-reads")>("../data-reads");
   const catalog = { panels: [{ id: "local-panel", label: "Named panel" }], projections: [], components: [], agents: [] };
   const access = "effectiveAccess";
   const counts = "effectiveAccessCounts";
   const fixtures = [
     { type: USER, method: access, primaryKey: "u1", category: undefined, needsCatalog: true },
-    { type: USER, method: access, primaryKey: "u1", category: "entry", needsCatalog: false },
+    { type: USER, method: access, primaryKey: "u1", category: "entry", needsCatalog: true },
     { type: USER, method: access, primaryKey: "u1", category: "productObject", needsCatalog: true },
     { type: ROLE, method: access, primaryKey: "r1", category: "capabilityObject", needsCatalog: true },
-    { type: ROLE, method: access, primaryKey: "r1", category: "workflowStep", needsCatalog: false },
+    { type: ROLE, method: access, primaryKey: "r1", category: "workflowStep", needsCatalog: true },
     { type: USER, method: counts, primaryKey: "u1", category: undefined, needsCatalog: false },
     { type: ROLE, method: counts, primaryKey: "r1", category: undefined, needsCatalog: false },
     { type: USER, method: counts, primaryKey: "u-denied", category: undefined, needsCatalog: false },
@@ -407,7 +403,7 @@ it("plans member and role effective-access reads with a catalog only for object 
       ...payloads.map(value => ({ status: "ready", value })),
       { status: "forbidden", reason: "Effective permissions read denied" },
     ]);
-    expect(mocks.policyCatalog).toHaveBeenCalledTimes(3);
+    expect(mocks.policyCatalog).toHaveBeenCalledTimes(1);
     expect(mocks.policyCatalog).toHaveBeenCalledWith(viewer.domainId, credentials.locale);
     expect(mocks.read).toHaveBeenCalledTimes(1);
     expect(fetch).not.toHaveBeenCalled();
@@ -600,7 +596,7 @@ it("sends the Workbench policy catalog only to edit forms and shares it within t
   const form = { submitOn: "manual", fields: [], values, errors: [],
     save: { method: "POST", path: "/panel/governance/policies/save", bodySchema: {} } };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: form }, { status: "forbidden", error: "No policy access" },
+    { status: "ready", payload: { form } }, { status: "forbidden", error: "No policy access" },
     ...Array.from({ length: 5 }, () => ({ status: "empty" })), { status: "ready" },
   ] });
 
@@ -628,7 +624,8 @@ it("includes object entry usage only in registered entry and object policy forms
   const items = [{ kind: "PANEL", id: "orders-panel", entries: [{ id: "orders/main", label: "Orders" }] }];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.policyCatalog.mockResolvedValueOnce({ panels: [], projections: [], components: [], agents: [] });
-  mocks.policyObjectEntryUsage.mockResolvedValueOnce({ policyId: "p3", items });
+  const entryRoots = { policyId: "p3" };
+  mocks.policyObjectEntryUsage.mockResolvedValueOnce(items);
   for (const postType of policyTypes) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
     mocks.prepare.mockResolvedValueOnce({
@@ -642,8 +639,11 @@ it("includes object entry usage only in registered entry and object policy forms
     results: policyTypes.map(postType => ({
       status: "ready",
       payload: {
-        submitOn: "manual", fields: [], values: { postType }, errors: [],
-        save: { method: "POST", path: "/panel/governance/policies/save", bodySchema: {} },
+        form: {
+          submitOn: "manual", fields: [], values: { postType }, errors: [],
+          save: { method: "POST", path: "/panel/governance/policies/save", bodySchema: {} },
+        },
+        ...(postType === 3 && { entryRoots }),
       },
     })),
   });
@@ -655,7 +655,7 @@ it("includes object entry usage only in registered entry and object policy forms
   expect(system).not.toHaveProperty("value.values.entryUsage");
   expect(data).toMatchObject({ status: "ready", value: { values: { postType: 2 } } });
   expect(data).not.toHaveProperty("value.values.entryUsage");
-  expect(mocks.policyObjectEntryUsage).toHaveBeenCalledWith(credentials, viewer.domainId, "p3");
+  expect(mocks.policyObjectEntryUsage.mock.calls).toEqual([[viewer.domainId, entryRoots]]);
 });
 
 it("preserves browser error replies for missing owner records and metric execution refusals", async () => {
@@ -751,7 +751,7 @@ it.each([
   })));
 });
 
-it("reads the five Action answers from the owner's same-named registered reads", async () => {
+it("reads the Action answers from the owner's same-named registered reads", async () => {
   const primaryKey = "approve-order";
   const definition = {
     version: 1, source: "DERIVED", verified: false, name: "Approve order", description: null, codeHash: "a".repeat(64),
@@ -780,6 +780,18 @@ it("reads the five Action answers from the owner's same-named registered reads",
     { method: "trialSummary", result: "panelRecord", target: { primaryKey }, payload: trialSummary },
     { method: "definition", result: "platform:Action/Definition", target: { primaryKey }, payload: definition },
     { method: "explanation", result: "platform:Action/Explanation", target: { primaryKey }, payload: explanation },
+    { method: "derivedSummary", result: "panelRecord", target: { primaryKey },
+      payload: { primaryKey, label: definition.name, fields: { declaredTarget: "Order ← order_id" } } },
+    { method: "derivedEffects", result: "panelRecordList", target: { primaryKey },
+      payload: [{ primaryKey: "effect-update-0", label: "Approve", fields: { target: "Order" } }] },
+    { method: "derivedParameters", result: "panelRecordList", target: { primaryKey },
+      payload: [{ primaryKey: "order_id", label: "order_id", fields: { type: "STRING" } }] },
+    { method: "derivedConditions", result: "panelRecordList", target: { primaryKey },
+      payload: [{ primaryKey: "condition-0", label: "Order.status = open", fields: { join: "" } }] },
+    { method: "annotatedExplanation", result: "platform:Action/AnnotatedCode", target: { primaryKey },
+      payload: { code, language: "python", segments: [
+        { id: "s1", kind: "UPDATE_OBJECT", kindLabel: "Update object", title: "Approve", lineRange: { start: 1, end: 4 }, tone: "accent" },
+      ] } },
   ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const { method, result, target } of cases) {
@@ -1193,44 +1205,46 @@ it("reads registered gallery sources by category and preserves favorites orderin
 
 it("keeps agent directory scopes and exact record grants in the registered batch", async () => {
   const { assistantStore } = await import("../../assistant/store");
-  const [editableId, readOnlyId, deniedId, missingId] = [1, 2, 3, 4].map(value => `10000000-0000-4000-8000-00000000000${value}`);
+  const [editableId, readOnlyId, deniedId, missingId, hiddenAppId] = [1, 2, 3, 4, 5].map(value => `10000000-0000-4000-8000-00000000000${value}`);
   const agent = (id: string) => ({
     id, domain_id: viewer.domainId, owner_id: `author-${id.at(-1)}`, kind: "custom", name: "Directory agent",
-    description: "", enabled: true, icon: null, application_id: "agents",
+    description: "", enabled: true, icon: null, application_id: id === hiddenAppId ? "hidden-app" : "agents",
   });
   const stored = vi.spyOn(assistantStore, "agent").mockImplementation(async id => {
     if (id === missingId) throw new HttpError(404, "Agent not found", "NOT_FOUND");
     return agent(id) as Awaited<ReturnType<typeof assistantStore.agent>>;
   });
-  const summaries = vi.spyOn(assistantStore, "agentDefinitionSummaries").mockResolvedValue([
-    { ...agent(readOnlyId), sort_order: 0, editable: false },
-  ]);
-  const fetch = vi.fn(async (url: string) => {
-    const path = new URL(String(url), "http://owner.test").pathname;
-    if (!path.startsWith("/platform/applications/catalogue/")) throw new Error(`Unexpected owner request: ${path}`);
-    return Response.json({ success: true, data: { id: "agents", names: { en: "Agents" } } });
-  });
+  const summaries = vi.spyOn(assistantStore, "agentDefinitionSummaries").mockImplementation(async (_domain, view) =>
+    view.objectIds.map(id => ({ ...agent(id), sort_order: 0, editable: false })));
+  const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const range = (...objectIds: string[]) => ({ fixed: false, all: false, authorId: null, objectIds });
-  const AGENT = { VIEW: range(readOnlyId), EDIT: range() };
+  const AGENT = { VIEW: range(readOnlyId, editableId), EDIT: range() };
+  const list = { method: "list", result: "panelRecordList", params: {} };
+  const facts = { retriever: null, applicationNames: { agents: "Agents", other: "Other application" } };
+  const recordIds = [editableId, readOnlyId, deniedId, missingId, hiddenAppId, RETRIEVAL_AGENT_ID];
   const cases = [
-    { method: "list", result: "panelRecordList" },
-    ...[editableId, readOnlyId, deniedId, missingId, RETRIEVAL_AGENT_ID].map(primaryKey =>
-      ({ method: "record", result: "panelRecord", primaryKey })),
+    list, { ...list, params: { applicationId: "other" } }, list, list,
+    ...recordIds.map(primaryKey =>
+      ({ method: "record", result: "panelRecord", params: {}, primaryKey })),
   ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
-  for (const { result, ...selection } of cases) {
+  for (const { result, params = {}, ...selection } of cases) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
-    mocks.prepare.mockResolvedValueOnce({ declaration: { result }, params: {}, selection: { ...selection, typeId: AGENT_DEFINITION } });
+    mocks.prepare.mockResolvedValueOnce({ declaration: { result }, params, selection: { ...selection, typeId: AGENT_DEFINITION } });
   }
   mocks.read.mockImplementationOnce(async () => {
     expect(summaries).not.toHaveBeenCalled();
     return { viewer, results: [
-      { status: "ready", payload: { retriever: null }, visibility: { AGENT } },
-      { status: "ready", payload: { editable: true, shared: true } },
-      { status: "ready", payload: { editable: false } },
+      { status: "ready", payload: facts, visibility: { AGENT } },
+      { status: "ready", payload: facts, visibility: { AGENT } },
+      { status: "ready", payload: facts, visibility: { AGENT: { VIEW: range(), EDIT: range() } } },
+      { status: "error", error: "Directory unavailable" },
+      { status: "ready", payload: { editable: true, shared: true, applicationName: "Agents" } },
+      { status: "ready", payload: { editable: false, applicationName: "Agents" } },
       { status: "forbidden", error: "Agent VIEW required" },
       { status: "ready" },
+      { status: "error", error: "Application unavailable" },
       { status: "ready", payload: { retriever: {
         id: RETRIEVAL_AGENT_ID, kind: "retrieval", name: "Retriever", applicationId: null, modelSelection: { modelId: "chat" }, editable: true,
       }, shared: false } },
@@ -1240,28 +1254,34 @@ it("keeps agent directory scopes and exact record grants in the registered batch
     const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
     const results = await runPreparedDataReads(credentials, prepared);
     expect(results).toMatchObject([
-      { status: "ready", value: [{ primaryKey: readOnlyId }] },
-      { status: "ready", value: { primaryKey: editableId, outputs: { canEdit: true, domainShared: true } } },
-      { status: "ready", value: { primaryKey: readOnlyId, outputs: { canEdit: false } } },
+      { status: "ready", value: [readOnlyId, editableId].map(primaryKey => ({ primaryKey, fields: { applicationName: "Agents" } })) },
+      { status: "empty" },
+      { status: "empty" },
+      { status: "error", message: "Directory unavailable" },
+      { status: "ready", value: { primaryKey: editableId, fields: { applicationName: "Agents" }, outputs: { canEdit: true, domainShared: true } } },
+      { status: "ready", value: { primaryKey: readOnlyId, fields: { applicationName: "Agents" }, outputs: { canEdit: false } } },
       { status: "forbidden", reason: "Agent VIEW required" },
       { status: "error", code: "NOT_FOUND", message: "Agent not found" },
-      { status: "ready", value: { primaryKey: RETRIEVAL_AGENT_ID, label: "Data retrieval", outputs: { canEdit: true, domainShared: false } } },
+      { status: "error", message: "Application unavailable" },
+      { status: "ready", value: { primaryKey: RETRIEVAL_AGENT_ID, fields: { applicationName: en["panels.agentDefinition.systemLevel"] },
+        outputs: { canEdit: true, domainShared: false } } },
     ]);
-    expect(results[2]).not.toHaveProperty("value.outputs.domainShared");
+    expect(results[5]).not.toHaveProperty("value.outputs.domainShared");
     const items: JavaPanelRead[] = mocks.read.mock.lastCall![1];
     expect(items[0].visibleKinds).toEqual([{ kind: "AGENT", verbs: ["VIEW", "EDIT"] }]);
     expect(items.map(item => item.call)).toEqual([
-      { type: AGENT_DEFINITION, name: "list", parameters: {} },
+      ...cases.slice(0, 4).map(({ params }) => ({ type: AGENT_DEFINITION, name: "list", parameters: params })),
       ...[editableId, readOnlyId, deniedId].map(primaryKey => ({ type: AGENT_DEFINITION,
-        name: "record", parameters: { primaryKey, ownerId: agent(primaryKey).owner_id } })),
+        name: "record", parameters: { primaryKey, ownerId: agent(primaryKey).owner_id, applicationId: "agents" } })),
       undefined,
+      { type: AGENT_DEFINITION, name: "record", parameters: { primaryKey: hiddenAppId, ownerId: agent(hiddenAppId).owner_id, applicationId: "hidden-app" } },
       { type: AGENT_DEFINITION, name: "record", parameters: { primaryKey: RETRIEVAL_AGENT_ID } },
     ]);
-    expect(stored.mock.calls).toEqual([editableId, readOnlyId, deniedId, missingId].map(id => [id, viewer]));
+    expect(stored.mock.calls).toEqual(recordIds.filter(id => id !== RETRIEVAL_AGENT_ID).map(id => [id, viewer]));
     expect(summaries).toHaveBeenCalledWith(viewer.domainId, AGENT.VIEW, { includeSystem: true, editRange: AGENT.EDIT });
     expect(mocks.locate).toHaveBeenCalledOnce();
     expect(mocks.read).toHaveBeenCalledOnce();
-    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/platform/applications/catalogue/agents"), expect.anything());
+    expect(fetch).not.toHaveBeenCalled();
   } finally {
     stored.mockRestore();
     summaries.mockRestore();
@@ -1348,13 +1368,14 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
   const local = { typeId: AGENT_DEFINITION, method: "form", primaryKey };
   const retriever = { ...local, primaryKey: RETRIEVAL_AGENT_ID };
   const create = { typeId: AGENT_DEFINITION, method: "createForm" };
-  const selections = [local, retriever, create, local, create, create];
+  const selections = [local, retriever, create, local, create, create, create, create];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const [index, selection] of selections.entries()) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
-    const params = index === 5 ? { values: {
+    const params = index >= 5 ? { values: {
       name: "New analyst", description: "", icon: null, enabled: true, systemPrompt: "",
       skills: [], enabledMcpServiceIds: [], executionUserId: "member",
+      modelSelection: { modelId: index === 5 ? null : "explicit" },
     }, changedField: null } : {};
     mocks.prepare.mockResolvedValueOnce({ declaration: { result: "panelFormDescription" }, selection, params });
   }
@@ -1367,6 +1388,8 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
     { status: "forbidden", error: "View revoked" },
     { status: "forbidden", error: "Create revoked" },
     { status: "ready", payload: { canSetExecutionUser: true } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelAllowed: false } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelAllowed: true } },
   ] });
   try {
     const prepared = await prepareRegisteredDataReads(credentials, selections.map(() => request));
@@ -1378,6 +1401,10 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
       { status: "forbidden", reason: "View revoked" },
       { status: "forbidden", reason: "Create revoked" },
       { status: "ready", value: { values: { name: "New analyst", executionUserId: "member" }, errors: [] } },
+      { status: "ready", value: { errors: [{
+        field: "/modelSelection/modelId", code: "target_unavailable", message: "The selected model does not exist in this domain",
+      }] } },
+      { status: "ready", value: { values: { modelSelection: { modelId: "explicit" } }, errors: [] } },
     ]);
     const form = results[0];
     if (form.status !== "ready") throw new Error("Expected the admitted edit form");
@@ -1393,6 +1420,12 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
       { type: AGENT_DEFINITION, name: "createForm", parameters: {} },
       { type: AGENT_DEFINITION, name: "createForm", parameters: {
         validation: { oldExecutionUserId: null, executionUserId: "member", modelId: null },
+      } },
+      { type: AGENT_DEFINITION, name: "createForm", parameters: {
+        validation: { oldExecutionUserId: null, executionUserId: "member", modelId: "explicit" },
+      } },
+      { type: AGENT_DEFINITION, name: "createForm", parameters: {
+        validation: { oldExecutionUserId: null, executionUserId: "member", modelId: "explicit" },
       } },
     ]);
     expect(mocks.read).toHaveBeenCalledOnce();
@@ -1487,17 +1520,31 @@ it.each([0, 1])("adds the retriever count %i to the visible Workbench definition
 it("counts Node-owned components only using the second call's visibility range", async () => {
   const range = { fixed: false, all: false, objectIds: ["domain-component-one"], authorId: null };
   const ready = { status: "ready" as const, value: { rows: [], total: 2 } };
+  const sdk = await import("../../app-builder/sdk");
+  const packages = await import("../../component-packages/store");
+  const postgres = await import("../../../infrastructure/postgres");
+  const catalogueSpy = vi.spyOn(sdk, "readCurrentAppSdkComponents").mockResolvedValue({
+    version: "1.0.0", digest: "a".repeat(64), catalogue: { version: "1.0.0", components: [] },
+  });
+  const packageSpy = vi.spyOn(packages, "listComponentPackages").mockResolvedValue([]);
+  const query = vi.fn(async () => ({ rows: [{ total: 2 }] }));
+  const pool = vi.spyOn(postgres, "getPostgresPool").mockReturnValue({ query } as unknown as ReturnType<typeof postgres.getPostgresPool>);
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
   mocks.prepare.mockResolvedValueOnce({ declaration: { result: "panelRecordQuery" }, params: {}, selection: { typeId: SDK_COMPONENT, method: "count" } });
   mocks.read.mockResolvedValueOnce({ viewer, results: [{ status: "ready", visibility: { COMPONENT: { USE: range } } }] });
-  mocks.components.mockResolvedValueOnce(ready.value);
-  const prepared = await prepareRegisteredDataReads(credentials, [request]);
-  expect(mocks.components).not.toHaveBeenCalled();
-  expect(await runPreparedDataReads(credentials, prepared)).toEqual([ready]);
-  expect(mocks.read.mock.lastCall?.[1][0]).toMatchObject({ visibleKinds: [{ kind: "COMPONENT", verbs: ["USE"] }] });
-  expect(mocks.read.mock.lastCall?.[1][0]).not.toHaveProperty("call");
-  expect(mocks.components).toHaveBeenCalledWith(viewer.domainId, range);
+  try {
+    const prepared = await prepareRegisteredDataReads(credentials, [request]);
+    expect(query).not.toHaveBeenCalled();
+    expect(await runPreparedDataReads(credentials, prepared)).toEqual([ready]);
+    expect(mocks.read.mock.lastCall?.[1][0]).toMatchObject({ visibleKinds: [{ kind: "COMPONENT", verbs: ["USE"] }] });
+    expect(mocks.read.mock.lastCall?.[1][0]).not.toHaveProperty("call");
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("domain_components"), [viewer.domainId, range.all, range.objectIds, range.authorId]);
+  } finally {
+    catalogueSpy.mockRestore();
+    packageSpy.mockRestore();
+    pool.mockRestore();
+  }
 });
 
 it("counts the P1 skill library behind the Java read gate without locating sources", async () => {
@@ -1894,25 +1941,9 @@ it("presents registered model settings from masked owner facts and describes the
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("presents model usages and the usage draft from both authorized settings facts", async () => {
+it("forwards Java model usages and the usage draft after admission", async () => {
   const apiKey = "******1234";
   const agentId = "a723a336-5953-44c9-aace-6c1d81e50812";
-  const settings = {
-    connections: { primary: { provider: "openai", apiKey } },
-    models: {
-      chat: { connection: "primary", model: "upstream-chat", type: "chat" },
-      embed: { connection: "primary", model: "upstream-embed", type: "embedding", dimensions: 1024 },
-    },
-    defaultModel: "chat", embeddingModel: "embed",
-  };
-  const facts = { settings, retrieverEditable: true, modelOptions: {
-    defaultModel: "chat", embeddingModel: "embed", models: [
-      { name: "chat", type: "chat", levels: ["default", "low"] },
-      { name: "embed", type: "embedding", dimensions: 1024 },
-    ],
-  }, agentModels: { agents: [
-    { id: agentId, kind: "quality", name: "Quality", applicationId: null, modelSelection: { modelId: "chat" } },
-  ] } };
   const usages = { typeId: MODEL_CONNECTION, method: "usages", primaryKey: "primary" };
   const form = { typeId: MODEL_USAGE, method: "form", primaryKey: "domain" };
   const values = { defaultModel: "@none", taskModels: { quality: "@default" } };
@@ -1932,11 +1963,21 @@ it("presents model usages and the usage draft from both authorized settings fact
     });
     mocks.prepare.mockResolvedValueOnce({ declaration: { result }, selection, params: params ?? {} });
   }
-  const ready = { status: "ready", payload: facts };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    ready, ready, ready, { status: "ready" },
+    { status: "ready", payload: [
+      { primaryKey: "default:chat", label: "Default", fields: { model: "chat" } },
+      { primaryKey: "embedding:embed", label: "Embedding", fields: { model: "embed" } },
+      { primaryKey: `agent:${agentId}`, label: "Quality", fields: { model: "chat" } },
+    ] },
+    { status: "ready", payload: { values, errors: [],
+      fields: [{ path: "/taskModels/quality", label: "Quality", required: true, readOnly: false,
+        valueSchema: { type: "string" }, control: { kind: "select", options: [] } }],
+      save: { method: "POST", path: "/api/data-query/model-settings/save", bodySchema: {} },
+    } },
+    { status: "error", code: "NOT_FOUND", error: "Connection 'missing' not found" },
+    { status: "error", code: "NOT_FOUND", error: "Domain model usage not found" },
     { status: "forbidden", error: "Agent model selections denied" },
-    { status: "ready", payload: { settings } },
+    { status: "ready", payload: { invalid: apiKey } },
   ] });
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
@@ -1960,17 +2001,23 @@ it("presents model usages and the usage draft from both authorized settings fact
   ]);
   expect(JSON.stringify(outcomes)).not.toContain(apiKey);
   const calls = mocks.read.mock.lastCall![1].map(({ call }: { call?: unknown }) => call);
-  const combined = { type: MODEL_USAGE, name: "settingsAndAgents", parameters: {} };
-  const usageForm = { ...combined, parameters: { usageForm: true } };
-  expect(calls).toEqual([combined, usageForm, combined, undefined, usageForm, combined]);
+  expect(calls).toEqual([
+    { type: MODEL_CONNECTION, name: "usages", parameters: { primaryKey: "primary" } },
+    { type: MODEL_USAGE, name: "form", parameters: { primaryKey: "domain", values } },
+    { type: MODEL_CONNECTION, name: "usages", parameters: { primaryKey: "missing" } },
+    { type: MODEL_USAGE, name: "form", parameters: { primaryKey: "wrong-domain-key" } },
+    { type: MODEL_USAGE, name: "form", parameters: { primaryKey: "domain" } },
+    { type: MODEL_CONNECTION, name: "usages", parameters: { primaryKey: "primary" } },
+  ]);
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("reads vector status in the second batch and shares the existing rebuild flags", async () => {
-  const payload = { configured: true, state: "RUNNING", total: 8, done: 3, error: null };
+it("forwards the vector owner's status and rebuild flags in the second batch", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const status = {
+    primaryKey: "domain",
+    label: "Rebuilding",
     fields: { progress: "3 / 8" },
     outputs: { state: "RUNNING", alive: true, canPause: true, canRebuild: false, canResume: false },
   };
@@ -1980,12 +2027,12 @@ it("reads vector status in the second batch and shares the existing rebuild flag
     declaration: { result: "panelRecord" }, params: {},
     selection: { typeId: MODEL_USAGE, method: "vectorRebuild", primaryKey: "domain" },
   });
-  mocks.read.mockResolvedValueOnce({ viewer, results: [{ status: "ready", payload }] });
+  mocks.read.mockResolvedValueOnce({ viewer, results: [{ status: "ready", payload: status }] });
 
   const prepared = await prepareRegisteredDataReads(credentials, [request]);
   expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([{ status: "ready", value: status }]);
   expect(mocks.read.mock.lastCall?.[1]).toEqual([
-    expect.objectContaining({ call: { type: MODEL_USAGE, name: "vectorRebuild", parameters: {} } }),
+    expect.objectContaining({ call: { type: MODEL_USAGE, name: "vectorRebuild", parameters: { primaryKey: "domain" } } }),
   ]);
   expect(fetch).not.toHaveBeenCalled();
 });
@@ -2027,7 +2074,10 @@ it("reads favorites and sessions with compiled parameters and only contacts Runt
   vi.stubGlobal("fetch", fetch);
 
   const sessionParams = { search: "Plan", limit: 1, agentKind: "regular", agentId };
-  const taskParams = { agentIds: [agentId], agentKinds: ["regular"], origins: ["user", "scheduled"], workspaceId, limit: 1 };
+  const taskParams = {
+    agentIds: [agentId], agentKinds: ["regular"], applicationId: "agents", excludeAgentKinds: ["knowledge-governance"],
+    origins: ["user", "scheduled", "delegated"], workspaceId, limit: 1,
+  };
   const cases = [
     { typeId: FAVORITE, method: "status", params: { object: { className: DASHBOARD, primaryKey: "followed" } }, result: "panelRecord" },
     { typeId: FAVORITE, method: "dashboardCardsStatus", params: {}, result: "panelRecord" },
@@ -2138,20 +2188,14 @@ it("keeps feedback reads within the verified domain and requires the feedback ba
   });
   const pool = vi.spyOn(postgres, "getPostgresPool")
     .mockReturnValue({ query } as unknown as ReturnType<typeof postgres.getPostgresPool>);
-  const runtime = vi.spyOn(RuntimeClient.prototype, "run").mockImplementation(async function (this: InstanceType<typeof RuntimeClient>) {
+  const runtime = vi.spyOn(RuntimeClient.prototype, "runMessages").mockImplementation(async function (this: InstanceType<typeof RuntimeClient>, ids: string[]) {
     expect(this.domainId).toBe(viewer.domainId);
-    return { messages: [
+    return ids.map(run => ({ runId: run, messages: [
       { id: "input", message: { role: "user", content: input } },
       { id: targetId, message: { role: "assistant", content: "Answer" } },
-    ] } as Awaited<ReturnType<typeof RuntimeClient.prototype.run>>;
+    ] })) as Awaited<ReturnType<typeof RuntimeClient.prototype.runMessages>>;
   });
-  const fetch = vi.fn(async (_input: unknown, init?: { body?: unknown }) => {
-    expect(JSON.parse(String(init?.body))).toEqual({ kind: "member", ids: ["author"] });
-    return new Response(JSON.stringify({ options: [{ id: "author", name: "Author Name", kind: "member" }] }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
-  });
+  const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
 
   const approval = { status: "ready", payload: workbenchManagement.feedbackRead.id };
@@ -2182,11 +2226,19 @@ it("keeps feedback reads within the verified domain and requires the feedback ba
       mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
       mocks.prepare.mockResolvedValueOnce({ declaration: { result }, params, selection: { typeId: FEEDBACK_RECORD, ...selection } });
     }
-    mocks.read.mockImplementationOnce(async () => {
-      expect(query).not.toHaveBeenCalled();
-      expect(runtime).not.toHaveBeenCalled();
-      return { viewer, results: cases.map(({ response }) => response) };
-    });
+    mocks.read.mockImplementationOnce(async (_subject: unknown, batchReads: Array<{ call?: { type: string; name: string; parameters: Record<string, unknown> } }>) => ({
+      viewer,
+      results: batchReads.map((read) => {
+        if (!read.call) return { status: "ready" };
+        if (read.call.type === USER && read.call.name === "principalDirectory") {
+          expect(read.call.parameters).toEqual({ kind: "member", ids: ["author"] });
+          return { status: "ready", payload: { options: [{ id: "author", name: "Author Name", kind: "member" }] } };
+        }
+        const item = cases.find(({ method, primaryKey, params }) => read.call!.type === FEEDBACK_RECORD && read.call!.name === method
+          && JSON.stringify(read.call!.parameters) === JSON.stringify({ ...params, ...(primaryKey !== undefined && { primaryKey }) }));
+        return item!.response;
+      }),
+    }));
 
     const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
     const replies = await runPreparedDataReads(credentials, prepared);
@@ -2201,19 +2253,26 @@ it("keeps feedback reads within the verified domain and requires the feedback ba
       { status: "ready", value: [{ key: "all", count: 2 }, { key: "qa", count: 2 }, { key: "analysis_task", count: 0 }] },
       { status: "ready", value: { primaryKey: feedbackId, fields: { userId: "Author Name", assistantOutput: "Answer" } } },
     ]);
-    expect(query.mock.calls.map(([, parameters]) => parameters)).toEqual([
+    expect(query.mock.calls.map(([, parameters]) => parameters)).toEqual(expect.arrayContaining([
       [viewer.domainId, null, null, null, null, null, null, null, missingId],
+      [viewer.domainId, null, null, null, null, null, null, null, null, 20, 0],
       [viewer.domainId, null, "like", null, "Helpful", "qa", null, null, null, 1, 1],
-      [viewer.domainId, null, "like", null, null, null, null, null, null],
       [viewer.domainId, null, null, null, null, null, null, null, feedbackId],
+    ]));
+    expect(query).toHaveBeenCalledTimes(5);
+    expect(runtime.mock.calls.map(([ids]) => ids)).toEqual([[runId], [runId]]);
+    const batchCalls = mocks.read.mock.lastCall?.[1].map((read: { call: unknown }) => read.call).filter(Boolean);
+    expect(batchCalls.filter((call: { type: string }) => call.type === USER)).toEqual([
+      { type: USER, name: "principalDirectory", parameters: { kind: "member", ids: ["author"] } },
+      { type: USER, name: "principalDirectory", parameters: { kind: "member", ids: ["author"] } },
+      { type: USER, name: "principalDirectory", parameters: { kind: "member", ids: ["author"] } },
     ]);
-    expect(runtime.mock.calls).toEqual([[runId], [runId]]);
-    expect(mocks.read.mock.lastCall?.[1].map((read: { call: unknown }) => read.call)).toEqual(
-      cases.map(({ method, primaryKey, params }) => ({
+    expect(batchCalls.filter((call: { type: string }) => call.type === FEEDBACK_RECORD)).toEqual(
+      cases.filter(({ primaryKey }) => primaryKey !== "invalid").map(({ method, primaryKey, params }) => ({
         type: FEEDBACK_RECORD, name: method, parameters: { ...params, ...(primaryKey !== undefined && { primaryKey }) },
       })),
     );
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).not.toHaveBeenCalled();
   } finally {
     pool.mockRestore();
     runtime.mockRestore();
@@ -2758,7 +2817,7 @@ it("presents one authorized application catalogue page without a second owner re
   const raw = {
     rows: [{
       id: "app-shipping", names: { en: "Shipping" }, descriptions: { en: "Shipment catalogue" },
-      icon: "pages", source: "domain", canMaintain: true, canEditEntries: true, entryCount: 1, ownerName: "Owner",
+      icon: "pages", source: "domain", canMaintain: true, canEditEntries: true, entryCount: 1, allowStandalone: true, ownerName: "Owner",
     }],
     total: 3, nextCursor: "name-en.app-shipping.U2hpcHBpbmc",
   };
@@ -2791,7 +2850,7 @@ it("reads application detail with the admitted frame label and preserves masked 
   const framePanelId = "frame-shipping";
   const detail = {
     id: primaryKey, names: { en: "Shipping" }, descriptions: { en: "Shipment catalogue" },
-    icon: "pages", source: "domain", canMaintain: true, canEditEntries: true, entryCount: 1, ownerName: "Owner",
+    icon: "pages", source: "domain", canMaintain: true, canEditEntries: true, entryCount: 1, allowStandalone: true, ownerName: "Owner",
     entry: { path: "/applications/app-shipping", home: "/applications/app-shipping/overview" },
     panelUses: [{ id: "overview", names: { en: "overview" }, pageKey: "shipping:overview", panelId: "panel-shipping", path: "/applications/app-shipping/overview" }],
     groups: [], framePanelId, theme: { light: { accent: "#123456" } },
@@ -2813,7 +2872,7 @@ it("reads application detail with the admitted frame label and preserves masked 
   }
   const emptyRange = { fixed: false, all: false, objectIds: [], authorId: null };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: detail, visibility: { PANEL: { USE: emptyRange, EDIT: { ...emptyRange, objectIds: [framePanelId] } } } },
+    { status: "ready", payload: detail, visibility: { PANEL: { VIEW: { ...emptyRange, objectIds: [framePanelId] } } } },
     { status: "error", error: "Application unavailable" },
     { status: "error", error: "Application unavailable" },
   ] });
@@ -2829,7 +2888,7 @@ it("reads application detail with the admitted frame label and preserves masked 
   ]);
   expect(mocks.read).toHaveBeenLastCalledWith(viewer, ids.map(id => expect.objectContaining({
     call: { type: APPLICATION, name: "record", parameters: { primaryKey: id } },
-    visibleKinds: [{ kind: "PANEL", verbs: ["USE", "EDIT"] }],
+    visibleKinds: [{ kind: "PANEL", verbs: ["VIEW"] }],
   })), credentials);
   expect(mocks.currentProducts.mock.calls).toEqual([[viewer.domainId, "panel", [framePanelId]]]);
   expect(fetch).not.toHaveBeenCalled();
@@ -2876,7 +2935,7 @@ it("labels application panel references with USE or EDIT and expands graph edges
     { method: "referenceGraph", id: "app-missing", result: "panelRecord" },
   ];
   const range = (...objectIds: string[]) => ({ fixed: false, all: false, objectIds, authorId: null });
-  const PANEL = { USE: range(framePanelId, "panel-use"), EDIT: range("panel-edit", "panel-child") };
+  const PANEL = { USE: range(framePanelId, "panel-use"), VIEW: range(framePanelId, "panel-use", "panel-edit", "panel-child") };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const { method, id, result } of cases) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
@@ -2921,7 +2980,7 @@ it("labels application panel references with USE or EDIT and expands graph edges
     ]);
     expect(mocks.read.mock.lastCall?.[1]).toMatchObject(cases.map(({ method, id }) => ({
       call: { type: APPLICATION, name: method, parameters: { primaryKey: id } },
-      visibleKinds: [{ kind: "PANEL", verbs: ["USE", "EDIT"] },
+      visibleKinds: [{ kind: "PANEL", verbs: method === "referenceGraph" ? ["USE", "VIEW"] : ["VIEW"] },
         ...(method === "referenceGraph" ? [{ kind: "PROJECTION", verbs: ["USE"] }] : [])],
     })));
     expect(fetch).not.toHaveBeenCalled();
@@ -2964,7 +3023,7 @@ it("reads registered product panel and projection contents with their original v
       return { rows: [{ id: proj.id, name: "Visible projection", description: "Admitted description", componentId }] };
     }
     if (sql.includes(" AS editable FROM ")) {
-      expect(args.slice(1)).toEqual([[parent.id], [editable.id, broken.id]]);
+      expect(args.slice(1)).toEqual([[parent.id, editable.id, broken.id], [editable.id, broken.id]]);
       return { rows: [{ ...broken, editable: true }] };
     }
     if (sql.startsWith("SELECT id,definition FROM")) return { rows: [parent, editable] };
@@ -2976,7 +3035,7 @@ it("reads registered product panel and projection contents with their original v
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const range = (...objectIds: string[]) => ({ fixed: false, all: false, objectIds, authorId: null });
-  const PANEL = { USE: range(parent.id), EDIT: range(editable.id, broken.id) };
+  const PANEL = { USE: range(parent.id), VIEW: range(parent.id, editable.id, broken.id), EDIT: range(editable.id, broken.id) };
   const PROJECTION = { USE: range(proj.id), EDIT: range("projection-hidden") };
   const cases = [
     { typeId: PRODUCT_PANEL, method: "memberRows", key: parent.id, result: "panelRecordList" },
@@ -2987,6 +3046,8 @@ it("reads registered product panel and projection contents with their original v
       typeId: PRODUCT_PROJECTION, method, key: proj.id, result: "panelRecordList",
     })),
     { typeId: PRODUCT_PROJECTION, method: "configRows", key: "projection-hidden", result: "panelRecordList" },
+    { typeId: PRODUCT_PROJECTION, method: "usedBy", key: proj.id, result: "platform:ProductProjection/UsedBy" },
+    { typeId: PRODUCT_PROJECTION, method: "usedBy", key: "projection-hidden", result: "platform:ProductProjection/UsedBy" },
     { typeId: PRODUCT_PROJECTION, method: "usedByRows", key: proj.id, result: "panelRecordList" },
     { typeId: PRODUCT_PANEL, method: "members", key: parent.id, result: "platform:ProductPanel/Members" },
     { typeId: PRODUCT_PROJECTION, method: "referenceGraph", key: proj.id, result: "panelRecord" },
@@ -3012,6 +3073,8 @@ it("reads registered product panel and projection contents with their original v
       { status: "ready", value: [{ primaryKey: broken.id, fields: { revision: 7, canDelete: true } }] },
       ...["rows", "keyword", "count", "layout"].map(primaryKey => ({ status: "ready", value: [{ primaryKey }] })),
       { status: "forbidden" },
+      { status: "ready", value: { panels: [{ id: parent.id, name: parent.id }], hiddenCount: 1 } },
+      { status: "forbidden" },
       { status: "ready", value: [{ primaryKey: parent.id }] },
       { status: "ready", value: {
         visible: { target: { projectionId: proj.id } },
@@ -3024,9 +3087,13 @@ it("reads registered product panel and projection contents with their original v
     ]);
     const reads = mocks.read.mock.lastCall![1] as { call?: unknown; visibleKinds: unknown }[];
     expect(reads.every(item => !("call" in item))).toBe(true);
-    expect(reads[0].visibleKinds).toEqual([{ kind: "PANEL", verbs: ["USE", "EDIT"] }, { kind: "PROJECTION", verbs: ["USE"] }]);
+    expect(reads[0].visibleKinds).toEqual([{ kind: "PANEL", verbs: ["USE", "VIEW", "EDIT"] }, { kind: "PROJECTION", verbs: ["USE"] }]);
     expect(reads[4].visibleKinds).toEqual([{ kind: "PROJECTION", verbs: ["USE"] }]);
+    expect(reads[9].visibleKinds).toEqual([{ kind: "PROJECTION", verbs: ["USE"] }, { kind: "PANEL", verbs: ["USE"] }]);
+    expect(reads[10].visibleKinds).toEqual(reads[9].visibleKinds);
+    expect(reads[11].visibleKinds).toEqual(reads[9].visibleKinds);
     expect(reads.at(-1)?.visibleKinds).toEqual([{ kind: "PROJECTION", verbs: ["USE"] }, { kind: "PANEL", verbs: ["USE"] }]);
+    expect(mocks.read).toHaveBeenCalledTimes(1);
     expect(fetch).not.toHaveBeenCalled();
   } finally {
     mocks.currentProduct.mockReset();
@@ -3065,8 +3132,8 @@ it("uses registered catalogue owner facts for drafts, grants, record sharing and
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const range = (...objectIds: string[]) => ({ fixed: false, all: false, objectIds, authorId: null });
-  const editable = { USE: range(), EDIT: range(panel.id) };
-  const usable = { USE: range(panel.id), EDIT: range() };
+  const editable = { USE: range(), VIEW: range(panel.id), EDIT: range(panel.id) };
+  const usable = { USE: range(panel.id), VIEW: range(panel.id), EDIT: range() };
   const entries = [{ applicationId: "app-using-panel", names: { en: "Uses this panel" }, useId: "one", path: "/apps/using/one" }];
   const panelGrants = { shared: true, grants: [
     { policyId: "owners", name: "Owners", verb: "EDIT" },
@@ -3121,6 +3188,10 @@ it("uses registered catalogue owner facts for drafts, grants, record sharing and
       reply: { status: "ready", payload: projectionGrantRows } },
     { type: PRODUCT_PANEL, name: "grants", key: builtinPanel.id, result: rawGrants, reply: { status: "ready" } },
     { type: PRODUCT_PROJECTION, name: "grantRows", key: "missing-projection", result: "panelRecordList", reply: { status: "ready" } },
+    { type: PRODUCT_PANEL, name: "usedBy", key: panel.id, result: "platform:ProductPanel/UsedBy",
+      reply: { ...panelFacts, payload: entries } },
+    { type: PRODUCT_PANEL, name: "usedBy", key: panel.id, result: "platform:ProductPanel/UsedBy",
+      reply: { status: "error", code: "ENTRY_LOOKUP_FAILED", error: "Entry lookup failed" } },
   ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const { type, name, key, result, params } of cases) {
@@ -3151,6 +3222,8 @@ it("uses registered catalogue owner facts for drafts, grants, record sharing and
       { status: "ready", value: projectionGrantRows },
       { status: "forbidden", reason: "Platform definitions are read-only" },
       { status: "error", code: "PRODUCT_UNAVAILABLE" },
+      { status: "ready", value: { applicationEntries: [{ entryId: "one", applicationName: "Uses this panel" }] } },
+      { status: "error", code: "ENTRY_LOOKUP_FAILED", message: "Entry lookup failed" },
     ]);
     expect(results[8]).not.toHaveProperty("value.outputs.domainShared");
     expect(results[8]).not.toHaveProperty("value.fields.domainShared");
@@ -3172,6 +3245,7 @@ it("uses registered catalogue owner facts for drafts, grants, record sharing and
       { type: PRODUCT_PROJECTION, name: "grantRows", parameters: facts("PROJECTION", projection.id) },
       undefined,
       undefined,
+      ...Array.from({ length: 2 }, () => ({ type: PRODUCT_PANEL, name: "usedByRows", parameters: { primaryKey: panel.id } })),
     ]);
     expect(fetch).not.toHaveBeenCalled();
   } finally {
@@ -3249,7 +3323,7 @@ it("resolves catalogue author candidates before pagination and searches only the
   const panelParams = { search: "Ada", scope: "shared", sort: "updated", template: true, size: 1, cursor };
   const projectionParams = { search: "Projection", scope: "mine", componentId: "@ontomato/sdk:ObjectList", objectType: OBJECT_TYPE, size: 1 };
   const range = (...objectIds: string[]) => ({ fixed: false, all: false, objectIds, authorId: null });
-  const use = { USE: range(), EDIT: range(panel.id) };
+  const use = { VIEW: range(panel.id), EDIT: range(panel.id) };
   const labels = (...options: { id: string; name: string }[]) => ({
     options: options.map(option => ({ ...option, kind: "member" })),
   });
@@ -3294,7 +3368,7 @@ it("resolves catalogue author candidates before pagination and searches only the
       undefined, directory({ kind: "member", ids: [projectionAuthor] }),
       undefined, directory({ kind: "member", ids: authorIds }), directory({ kind: "member", keyword: "Ada", limit: 100 }),
     ]);
-    expect(calls[1].visibleKinds).toEqual([{ kind: "PANEL", verbs: ["USE", "EDIT"] }]);
+    expect(calls[1].visibleKinds).toEqual([{ kind: "PANEL", verbs: ["VIEW", "EDIT"] }]);
     expect(calls[4].visibleKinds).toEqual([{ kind: "PROJECTION", verbs: ["USE", "EDIT"] }, { kind: "COMPONENT", verbs: ["USE"] }]);
     expect(query.mock.calls).toHaveLength(7);
     expect(fetch).not.toHaveBeenCalled();
@@ -3314,7 +3388,7 @@ it("describes catalogue panel deletion from admitted management ranges without d
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const range = (...objectIds: string[]) => ({ fixed: false, all: false, objectIds, authorId: null });
-  const scope = { PANEL: { USE: range("readonly"), EDIT: range("broken-editable") } };
+  const scope = { PANEL: { VIEW: range("readonly", "broken-editable"), EDIT: range("broken-editable") } };
   const opRequest: RegisteredDataRead = { source, memberPath: request.memberPath, operations: true, inputs: {} };
   const ids = ["broken-editable", "readonly", "hidden", "broken-editable"];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
@@ -3346,7 +3420,7 @@ it("describes catalogue panel deletion from admitted management ranges without d
     expect(mocks.currentProduct.mock.calls).toEqual(ids.slice(0, -1).map(id => [viewer.domainId, "panel", id]));
     const reads = mocks.read.mock.lastCall![1] as { call?: unknown; visibleKinds: unknown }[];
     expect(reads.map(item => [item.call, item.visibleKinds])).toEqual(ids.map(() => [
-      undefined, [{ kind: "PANEL", verbs: ["USE", "EDIT"] }],
+      undefined, [{ kind: "PANEL", verbs: ["VIEW", "EDIT"] }],
     ]));
     expect(fetch).not.toHaveBeenCalled();
   } finally {
@@ -3602,11 +3676,11 @@ it("names admitted application entry rows with same-item USE or EDIT and local d
       params: {},
     });
   }
-  const range = (id: string) => ({ fixed: false, all: false, objectIds: [id], authorId: null });
+  const range = (...objectIds: string[]) => ({ fixed: false, all: false, objectIds, authorId: null });
   mocks.read.mockResolvedValueOnce({ viewer, results: [
     {
       status: "ready", payload: { panelUses, groups: [{ key: "main", names: { en: "Main group" }, sort: 0 }], canEditEntries: true },
-      visibility: { PANEL: { USE: range("panel-overview"), EDIT: range("panel-manage") } },
+      visibility: { PANEL: { VIEW: range("panel-overview", "panel-manage") } },
     },
     { status: "error", error: "Application unavailable" },
   ] });
@@ -3625,7 +3699,7 @@ it("names admitted application entry rows with same-item USE or EDIT and local d
   ]);
   expect(mocks.read).toHaveBeenLastCalledWith(viewer, [primaryKey, "app-missing"].map(id => expect.objectContaining({
     call: { type: APPLICATION, name: "entryRows", parameters: { primaryKey: id } },
-    visibleKinds: [{ kind: "PANEL", verbs: ["USE", "EDIT"] }],
+    visibleKinds: [{ kind: "PANEL", verbs: ["VIEW"] }],
   })), credentials);
   expect(mocks.currentProducts).toHaveBeenCalledWith(viewer.domainId, "panel", panelUses.map(use => use.panelId));
   expect(mocks.agents.mock.calls).toEqual([[viewer.domainId]]);
@@ -3872,7 +3946,7 @@ it("presents admitted application forms with existing draft IDs and domain agent
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("presents Java model records and member row operations from the same registered batch", async () => {
+it("passes through Java model records and presents member row operations from the same registered batch", async () => {
   const rowOperations = Object.fromEntries(Object.entries({
     deleteMember: REMOVE_USER,
     issue: GENERATE_USER_API_KEY,
@@ -3885,21 +3959,25 @@ it("presents Java model records and member row operations from the same register
     ...rowOperations,
     removeFixed: { operation: { kind: "PlatformOperation", id: REMOVE_USER }, target: { literal: { className: USER, primaryKey: "u2" } } },
   };
-  const view = { relationship: "owns", fromclass: "Device", toclass: "Site", desc: "", fromField: "site", toField: "id" };
+  const record = {
+    primaryKey: "owns", label: "owns", fields: { fromclass: "Device", toclass: "Site", fromField: "site", toField: "id" },
+    fieldLabels: { fromField: "Source field" },
+    outputs: { modelingPath: panelAddress("/ontology/visual-modeling", { selectedEdge: "owns", back: "playground" }) },
+  };
   const query = { total: 1, rows: [{ primaryKey: "u1", label: "Alice", fields: {} }] };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
   mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: { operations } });
   mocks.prepare.mockResolvedValueOnce({
     declaration: { result: "panelRecord" }, inputs: {}, params: {},
-    selection: { typeId: RELATIONSHIP, method: "record", primaryKey: view.relationship },
+    selection: { typeId: RELATIONSHIP, method: "record", primaryKey: record.primaryKey },
   });
   mocks.prepare.mockResolvedValueOnce({
     declaration: { result: "panelRecordQuery", rowType: USER }, inputs: {}, params: { page: { number: 1, size: 20 } },
     selection: { typeId: USER, method: "query" },
   });
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: withReadDirective({ view, fieldLabels: { fromField: "Source field" } }, { rereadAfterMs: 500 }) },
+    { status: "ready", payload: withReadDirective(record, { rereadAfterMs: 500 }) },
     { status: "ready", payload: { query, rowRefusals: { u1: {
       remove: "Built-in administrator", generateApiKey: "Key exists", regenerateApiKey: null, revokeApiKey: null, resetPassword: null,
     }, u2: { remove: "Protected external member" } } } },
@@ -3907,10 +3985,7 @@ it("presents Java model records and member row operations from the same register
 
   const prepared = await prepareRegisteredDataReads(credentials, [request, request]);
   expect(await runPreparedDataReads(credentials, prepared)).toEqual([
-    { status: "ready", rereadAfterMs: 500, value: expect.objectContaining({
-      primaryKey: "owns", fieldLabels: expect.objectContaining({ fromField: "Source field" }),
-      outputs: { modelingPath: panelAddress("/ontology/visual-modeling", { selectedEdge: "owns", back: "playground" }) },
-    }) },
+    { status: "ready", rereadAfterMs: 500, value: record },
     { status: "ready", value: query, rowOperations: { "platform:User:u1": {
       deleteMember: { available: false, unavailable: { reason: "Built-in administrator" } },
       issue: { available: false, unavailable: { reason: "Key exists" } },
@@ -3947,7 +4022,7 @@ it("presents removals for the four governance lists from the same owner batch", 
     const params = query ? { search: "filtered", page: { number: 2, size: 5 } } : {};
     const primaryKey = query ? {} : { primaryKey: "selected-unit" };
     const operations = { [button]: { operation: { kind: "PlatformOperation", id }, target: { row: true } } };
-    // The list carries its rows' removal refusal only when the page binds the removal to rows.
+    // The owner answers row conclusions only when the page binds the removal to rows.
     for (const bound of [true, false]) {
       mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {
         data: { rows: { source: { type: { kind: "PlatformObjectType", id: rowType } }, read: method } },
@@ -3957,21 +4032,17 @@ it("presents removals for the four governance lists from the same owner batch", 
         declaration: { result: query ? "panelRecordQuery" : "panelRecordList", ...(!query && { rowType }) },
         selection: { typeId, method, ...primaryKey }, params, inputs: {},
       });
-      const ownerConcluded = ((typeId === ROLE || typeId === PERMISSION_POLICY) && method === "query")
-        || (typeId === ORG_UNIT && method === "members");
       results.push({
-        status: "ready", payload: ownerConcluded || !bound ? value : { value, rowRefusals: {
-          [membershipKeys.blocked]: "Owner reason", [membershipKeys.allowed]: null,
-        } },
-        ...(ownerConcluded && bound && { rowOperations: { [rowType]: {
+        status: "ready", payload: value,
+        ...(bound && { rowOperations: { [rowType]: {
           [membershipKeys.blocked]: { [id]: { available: false, unavailable: { reason: "Owner reason" } } },
           [membershipKeys.allowed]: { [id]: { available: true } },
         } } }),
       });
       calls.push({
         type: typeId, name: method,
-        parameters: { ...params, ...primaryKey, ...(!ownerConcluded && bound && { inspectRowRemoval: true }) },
-        ...(ownerConcluded && bound && { rowOperations: [id] }),
+        parameters: { ...params, ...primaryKey },
+        ...(bound && { rowOperations: [id] }),
       });
       expected.push({ status: "ready", value, ...(bound && { rowOperations: {
         [`${rowType}:${membershipKeys.blocked}`]: { [button]: { available: false, unavailable: { reason: "Owner reason" } } },
@@ -3995,7 +4066,7 @@ it("presents owner facts with the compiled search, cursor and selected object in
     {
       selection: { typeId: ACTION, method: "derivedSummary", primaryKey: "approve" },
       params: {}, result: "panelRecord",
-      payload: withReadDirective({ definition: { version: 1, source: "DERIVED", verified: false, name: "Approve" } }, { rereadAfterMs: 500 }),
+      payload: withReadDirective({ primaryKey: "approve", label: "Approve", fields: {} }, { rereadAfterMs: 500 }),
     },
     {
       selection: { typeId: FUNCTION, method: "list" },
@@ -4015,13 +4086,7 @@ it("presents owner facts with the compiled search, cursor and selected object in
     {
       selection: { typeId: WORKFLOW, method: "grantInForce", primaryKey: "restock" },
       params: {}, result: "panelRecordList",
-      payload: {
-        actions: [{ id: "stock", name: "Check stock" }],
-        grants: [
-          { workflowId: "restock", roleCode: "buyer", capabilityId: "stock", stepNo: 2, scope: { kind: "all" }, inForce: true },
-          { workflowId: "other", roleCode: "other", capabilityId: "stock", scope: { kind: "all" }, inForce: true },
-        ],
-      },
+      payload: [{ primaryKey: "buyer", label: "buyer", fields: { capabilities: ["Check stock · 2 · All readable objects"] } }],
     },
   ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
@@ -4651,7 +4716,14 @@ it("uses the verified MCP scope and keeps tools and configured forms behind thei
     ] } },
     { status: "forbidden", reason: "MCP configuration read denied" },
     { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID" },
-    { status: "ready", value: { values: { name: "", url: "", headers: [] }, save: { method: "POST", path: "/api/mcp/services" } } },
+    { status: "ready", value: {
+      values: { name: "", url: "", headers: [] },
+      fields: expect.arrayContaining([expect.objectContaining({
+        path: "/headers",
+        control: expect.objectContaining({ kind: "object-array", presentation: "inline", reorderable: false, addLabel: "Add header" }),
+      })]),
+      save: { method: "POST", path: "/api/mcp/services" },
+    } },
     { status: "ready", value: {
       values: { name: "Draft", headers: [{ name: "Authorization", value: "", storedName: "Authorization" }] },
       errors: [{ field: "/url", code: "invalid_format" }],
@@ -4724,6 +4796,7 @@ it("reads external MCP services using only the batch management approval and AGE
     { method: "list", result: "panelRecordList", response: visible },
     { method: "record", primaryKey: serviceId, result: "panelRecord", response: approved(emptyRange) },
     { method: "record", primaryKey: missingId, result: "panelRecord", response: visible },
+    { method: "record", primaryKey: "invalid-id", result: "panelRecord", response: visible },
     { method: "list", result: "panelRecordList", response: { status: "forbidden", error: "MCP list denied" } },
     { method: "record", primaryKey: unusedId, result: "panelRecord", response: {
       ...visible, visibility: { AGENT: { USE: { ...emptyRange, all: true } } },
@@ -4752,6 +4825,7 @@ it("reads external MCP services using only the batch management approval and AGE
       ] },
       { status: "ready", value: { primaryKey: serviceId, fields: { headerNames: "Authorization" } } },
       { status: "error", code: "NOT_FOUND", message: "External MCP service not found" },
+      { status: "error", code: "NOT_FOUND", message: "External MCP service not found" },
       { status: "forbidden", reason: "MCP list denied" },
       { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID", message: expect.stringContaining("AGENT/VIEW") },
       { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID",
@@ -4767,7 +4841,7 @@ it("reads external MCP services using only the batch management approval and AGE
       call: { type: EXTERNAL_MCP_SERVICE, name: method, parameters: primaryKey ? { primaryKey } : {} },
     })));
     expect(fetch).toHaveBeenCalledTimes(4);
-    expect(query).toHaveBeenCalledTimes(4);
+    expect(query).toHaveBeenCalledTimes(5);
   } finally {
     pool.mockRestore();
   }
@@ -4970,11 +5044,9 @@ it("forwards registered Function.query parameters and delivers the owner's page"
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("shares model type facts across option and resolve placements without sharing a different USE admission", async () => {
-  const value = {
-    className: "Customer", showName: "Customer accounts", classDesc: "Customer account data",
-    attributeCount: 2, businessKeyCount: 0, relationshipCount: 0, primaryKey: { status: "configured", count: 1 },
-  };
+it("forwards option and resolve calls to the owner with their own USE admission", async () => {
+  const choice = { primaryKey: "Customer", value: "Customer", label: "Customer accounts (Customer)" };
+  const removed = { primaryKey: "Removed", value: "Removed", label: "Removed", unavailable: { reason: "Type no longer exists" } };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.resolve.mockResolvedValueOnce({ inputs: {} }).mockResolvedValueOnce({ inputs: {}, projection: {} });
   mocks.resolve.mockImplementationOnce(async (_owner, _viewer, _request, _cache, collectUse) => {
@@ -4988,13 +5060,12 @@ it("shares model type facts across option and resolve placements without sharing
     });
   }
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: [value] }, { status: "ready", payload: [value] }, { status: "forbidden", error: "Owner denied definition" },
+    { status: "ready", payload: { options: [choice] } }, { status: "ready", payload: { options: [choice, removed] } }, { status: "forbidden", error: "Owner denied definition" },
   ] });
 
   const plan = await prepareRegisteredDataReads(credentials, ["choices", "chosen", "restricted"].map(member =>
     ({ ...request, memberPath: [{ member }] })));
   const replies = await runPreparedDataReads(credentials, plan);
-  const choice = { value: "Customer", label: "Customer accounts (Customer)" };
   expect(replies).toMatchObject([
     { status: "ready", value: { options: [choice] } },
     { status: "ready", value: { options: [choice, { value: "Removed", unavailable: { reason: expect.any(String) } }] } },
@@ -5003,6 +5074,7 @@ it("shares model type facts across option and resolve placements without sharing
   const batch = mocks.read.mock.lastCall![1];
   expect(batch).toHaveLength(3);
   expect(batch[0].call).toEqual({ type: OBJECT_TYPE, name: "options", parameters: {} });
+  expect(batch[1].call).toEqual({ type: OBJECT_TYPE, name: "resolve", parameters: { values: ["Customer", "Removed"] } });
   expect(batch[2].uses).toMatchObject([{ target: { id: "private-type-options" } }]);
 });
 
@@ -5097,10 +5169,6 @@ it("reads detail bindings and forms using one batch item's management and panel 
 });
 
 it("maps registered customer pages and records from one owner batch keyed by the actual class", async () => {
-  const attributes = [
-    { className: "Person", name: "id", showName: "Identifier", type: "varchar", attrDesc: "", enable: true, businessKey: false, primaryKey: true },
-    { className: "Person", name: "name", showName: "Full name", type: "varchar", attrDesc: "", enable: true, businessKey: true, primaryKey: false },
-  ];
   const params = {
     page: { number: 2, size: 10 }, size: 3, search: "ali",
     filters: [{ field: "name", operator: "contains", value: "ali" }], sort: { field: "name", order: "desc" },
@@ -5111,14 +5179,15 @@ it("maps registered customer pages and records from one owner batch keyed by the
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (let i = 0; i < 6; i++) mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
   for (const plan of [pagePlan, recordPlan, pagePlan, recordPlan, pagePlan, recordPlan]) mocks.prepare.mockResolvedValueOnce(plan);
-  const ready = (answer: unknown) => ({ status: "ready", payload: { attributes, answer } });
+  const row = { className: "Person", primaryKey: "p:1", label: "Alice", fields: { id: "p:1", name: "Alice" },
+    fieldLabels: { id: "Identifier", name: "Full name" } };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    ready({ success: true, data: [{ id: "p:1", name: "Alice" }], readable_fields: ["id", "name"], total_count: 7 }),
-    ready({ success: true, data: { data: { name: "Alice" } } }),
-    ready({ success: true, data: [{ name: "Alice" }], readable_fields: ["name"], total_count: 7 }),
-    ready({ success: false, code: "DATA_PERMISSION_DENIED", message: "Owner denied this row" }),
-    ready({ success: true, data: [], readable_fields: ["name"], total_count: 0 }),
-    { status: "error", error: "Owner could not find this class" },
+    { status: "ready", payload: { rows: [row], total: 7, fieldLabels: row.fieldLabels } },
+    { status: "ready", payload: row },
+    { status: "error", code: "NO_READABLE_OBJECT_KEY", error: "The object's primary key is unreadable" },
+    { status: "forbidden", code: "CUSTOMER_DATA_PERMISSION", error: "Owner denied this row" },
+    { status: "ready", payload: { rows: [], total: 0, fieldLabels: { name: "Full name" } } },
+    { status: "error", code: "OBJECT_TYPE_NOT_FOUND", error: "Owner could not find this class" },
   ] });
   const readsBefore = mocks.read.mock.calls.length;
   const prepared = await prepareRegisteredDataReads(credentials, Array.from({ length: 6 }, () => request));
@@ -5129,8 +5198,6 @@ it("maps registered customer pages and records from one owner batch keyed by the
   } };
   const record = { type: "customer:ObjectType", name: "record", parameters: { className: "Person", primaryKey: "p:1" } };
   expect(mocks.read.mock.lastCall?.[1].map((item: { call: unknown }) => item.call)).toEqual([query, record, query, record, query, record]);
-  const row = { className: "Person", primaryKey: "p:1", label: "Alice", fields: { id: "p:1", name: "Alice" },
-    fieldLabels: { id: "Identifier", name: "Full name" } };
   expect(results).toMatchObject([
     { status: "ready", value: { rows: [row], total: 7, fieldLabels: row.fieldLabels } },
     { status: "ready", value: row },
@@ -5198,13 +5265,9 @@ it("reads customer relationship neighbors in one owner call after locating the p
   const node = { className: "org", primaryKey: "o1" };
   const params = { node, limit: 1, offset: 1 };
   const selection = { kind: "customer", typeId: "person_to_org", method: "neighbors" };
-  const attributes = (className: string) => [{
-    className, name: "id", showName: "ID", type: "varchar", attrDesc: "", enable: true, primaryKey: true, businessKey: false,
-  }];
   const payload = {
-    anchor: { attributes: attributes("org"), answer: { success: true, data: { data: {} } } },
-    label: "Staff", typeLabels: {}, targetAttributes: { person: attributes("person") },
-    directions: [{ direction: "incoming", targetClass: "person", status: "ok", rows: [{ id: "p3" }] }],
+    anchorLabel: "o1", label: "Staff", typeLabels: {},
+    directions: [{ direction: "incoming", targetClass: "person", status: "ok", rows: [{ primaryKey: "p3", label: "p3" }] }],
   };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
@@ -5374,20 +5437,14 @@ it("forwards the business browser catalogues to their browsable owners and keeps
 
 it("keeps data-browser instance paths, type labels and owner read states in the registered batch", async () => {
   const object = { className: "Person", primaryKey: "p:1" };
-  const attributes = [
-    { className: "Person", name: "id", showName: "Identifier", type: "varchar", attrDesc: "", enable: true, businessKey: false, primaryKey: true },
-  ];
-  const type = {
-    className: "Person", showName: "People", classDesc: "", attributeCount: 1, businessKeyCount: 0, relationshipCount: 1,
-    primaryKey: { status: "ok", count: 1, name: "id" },
-  };
   const plan = (method: string, params: object, result: string) => ({
     declaration: { result }, params, selection: { kind: "platform", typeId: OBJECT_TYPE, method },
   });
   const instances = plan("instances", { className: object.className }, "panelRecordQuery");
   const record = plan("instanceRecord", { object }, "panelRecord");
   const neighbors = plan("instanceNeighbors", { node: object, targetClass: "Department", direction: "outgoing", limit: 5 }, "platform:OntologyGraph/Neighbors");
-  const recordAnswer = (answer: object) => ({ status: "ready", payload: { record: { attributes, answer }, type } });
+  const detailPath = panelAddress("/browser/views", { selected: object });
+  const ownerRow = { ...object, label: object.primaryKey, fields: { id: object.primaryKey }, outputs: { detailPath } };
   const preparedReads = [instances, record, neighbors, instances, record, record];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const prepared of preparedReads) {
@@ -5395,23 +5452,24 @@ it("keeps data-browser instance paths, type labels and owner read states in the 
     mocks.prepare.mockResolvedValueOnce(prepared);
   }
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: { attributes, answer: { success: true, data: [{ id: "p:1" }], readable_fields: ["id"], total_count: 1 } } },
-    recordAnswer({ success: true, data: { data: {} } }),
-    { status: "ready", payload: { success: true, status: "READY", data: {
-      nodes: [{ class: "Person", primaryKey: "p:1" }, { class: "Department", primaryKey: "engineering" }],
-      edges: [{ from: object, to: { className: "Department", primaryKey: "engineering" }, type: "belongs-to" }],
+    { status: "ready", payload: { rows: [ownerRow], total: 1 } },
+    { status: "ready", payload: { ...ownerRow, outputs: { detailPath, typeLabel: "People" } } },
+    { status: "ready", payload: {
+      node: { ...object, label: "p:1", typeLabel: "Person", layer: "fact" },
+      neighbors: [{ className: "Department", primaryKey: "engineering", label: "engineering", typeLabel: "Department", layer: "fact" }],
+      edges: [{ id: "belongs-to", from: object, to: { className: "Department", primaryKey: "engineering" },
+        relationKind: "belongs-to", direction: "outgoing", derived: false }],
       relations: [{ relationKind: "belongs-to", status: "ok", edgeCount: 1 }],
-      version: "current",
-    } } },
-    { status: "ready", payload: { attributes, answer: { success: false, code: "NO_VISIBLE_FIELDS", message: "No visible fields" } } },
-    recordAnswer({ success: false, code: "OBJECT_NOT_FOUND", message: "Missing instance" }),
-    recordAnswer({ success: false, code: "DATA_PERMISSION_DENIED", message: "Unreadable instance" }),
+      version: "current", nextOffset: null, total: null,
+    } },
+    { status: "error", code: "NO_VISIBLE_FIELDS", error: "No visible fields" },
+    { status: "error", code: "OBJECT_NOT_FOUND", error: "Missing instance" },
+    { status: "forbidden", code: "CUSTOMER_DATA_PERMISSION", error: "Unreadable instance" },
   ] });
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
 
   const prepared = await prepareRegisteredDataReads(credentials, preparedReads.map(() => request));
-  const detailPath = panelAddress("/browser/views", { selected: object });
   expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
     { status: "ready", value: { rows: [{ outputs: { detailPath } }], total: 1 } },
     { status: "ready", value: { outputs: { detailPath, typeLabel: "People" } } },
@@ -5427,7 +5485,7 @@ it("keeps data-browser instance paths, type labels and owner read states in the 
   expect(calls.slice(0, 3)).toEqual([
     { type: OBJECT_TYPE, name: "instances", parameters: { classname: "Person", pagenum: 1, pagecount: 20 } },
     { type: OBJECT_TYPE, name: "instanceRecord", parameters: object },
-    { type: OBJECT_TYPE, name: "instanceNeighbors", parameters: { node: object, neighborClass: "Department", direction: "outgoing", limit: 5 } },
+    { type: OBJECT_TYPE, name: "instanceNeighbors", parameters: { node: object, targetClass: "Department", direction: "outgoing", limit: 5 } },
   ]);
   expect(fetch).not.toHaveBeenCalled();
 });
@@ -5435,29 +5493,28 @@ it("keeps data-browser instance paths, type labels and owner read states in the 
 it("presents the five registered business graph reads with the owner's sample, version and readiness states", async () => {
   const sample = { version: "v1", sampleToken: "sample-1" };
   const node = { className: "Person", primaryKey: "p1" };
-  const group = { class: "Person", classLabel: "People", instanceCount: 2, sampleCount: 1 };
-  const rawNode = { class: "Person", primaryKey: "p1", name: "Avery", classLabel: "People" };
-  const ready = (data: object) => ({ status: "ready", payload: { success: true, status: "READY", data } });
-  const notReady = (status: string) => ({ status: "ready", payload: { success: true, status } });
-  const refused = (code: string) => ({ status: "ready", payload: { success: false, code, message: "Owner response" } });
-  const overview = ready({ ...sample, classes: [group], overviewNodes: [rawNode], nodeCount: 2, relationTypes: ["knows"] });
-  const connections = ready({
-    version: sample.version,
-    overviewEdges: [{ from: node, to: { className: "Person", primaryKey: "p2" }, type: "knows" }],
-    overviewEdgesTruncated: true,
-  });
+  const nodeValue = { ...node, label: "Avery", typeLabel: "People", layer: "fact" };
+  const ready = (payload: object) => ({ status: "ready", payload });
+  const unavailable = "The instance graph is unavailable.";
+  const changed = "The ontology has changed. Reload the overview.";
+  const expired = "The graph sample expired. Reload the overview.";
+  const overview = ready({ status: "READY", ...sample, nodes: [nodeValue], nodeCount: 2, relationTypes: ["knows"],
+    groups: [{ id: "Person", label: "People", totalCount: 2, sampleCount: 1 }] });
+  const connections = ready({ version: sample.version, truncated: true, edges: [{
+    id: "knows", from: node, to: { className: "Person", primaryKey: "p2" }, relationKind: "knows", direction: "outgoing", derived: false,
+  }] });
   const searchParams = { search: "ave", className: "Person", version: sample.version };
   const reads = [
     ["instanceGraphOverview", "platform:OntologyGraph/Overview", {}, overview],
     ["instanceGraphConnections", "platform:OntologyGraph/Connections", sample, connections],
-    ["instanceGraphStatistics", "platform:OntologyGraph/Counts", {}, ready({ classes: [group] })],
-    ["instanceGraphClasses", "panelRecordList", {}, overview],
-    ["instanceGraphSearch", "panelRecordQuery", searchParams, ready({ nodes: [rawNode], total: 3, hasMore: true })],
-    ["instanceGraphConnections", "platform:OntologyGraph/Connections", { version: "old" }, refused("GRAPH_VERSION_CHANGED")],
-    ["instanceGraphConnections", "platform:OntologyGraph/Connections", sample, refused("GRAPH_SAMPLE_EXPIRED")],
-    ["instanceGraphOverview", "platform:OntologyGraph/Overview", {}, notReady("GENERATING")],
-    ["instanceGraphClasses", "panelRecordList", {}, notReady("NOT_GENERATED")],
-    ["instanceGraphStatistics", "platform:OntologyGraph/Counts", {}, notReady("GENERATING")],
+    ["instanceGraphStatistics", "platform:OntologyGraph/Counts", {}, ready({ counts: [{ type: "Person", layer: "fact", status: "ok", count: 2 }] })],
+    ["instanceGraphClasses", "panelRecordList", {}, ready([{ className: OBJECT_TYPE, primaryKey: "Person", label: "People", fields: { instanceCount: 2, sampleCount: 1 } }])],
+    ["instanceGraphSearch", "panelRecordQuery", searchParams, ready({ rows: [{ ...node, label: "Avery", fields: {} }], total: 3, hasMore: true })],
+    ["instanceGraphConnections", "platform:OntologyGraph/Connections", { version: "old" }, { status: "error", code: "GRAPH_VERSION_CHANGED", error: changed }],
+    ["instanceGraphConnections", "platform:OntologyGraph/Connections", sample, { status: "error", error: expired }],
+    ["instanceGraphOverview", "platform:OntologyGraph/Overview", {}, ready({ status: "GENERATING", groups: [], nodes: [] })],
+    ["instanceGraphClasses", "panelRecordList", {}, ready([])],
+    ["instanceGraphStatistics", "platform:OntologyGraph/Counts", {}, { status: "error", error: unavailable }],
   ] as const;
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const [method, result, params] of reads) {
@@ -5479,11 +5536,11 @@ it("presents the five registered business graph reads with the owner's sample, v
     { status: "ready", value: { counts: [{ type: "Person", layer: "fact", status: "ok", count: 2 }] } },
     { status: "ready", value: [{ className: OBJECT_TYPE, primaryKey: "Person", fields: { instanceCount: 2, sampleCount: 1 } }] },
     { status: "ready", value: { rows: [{ ...node, label: "Avery" }], total: 3, hasMore: true } },
-    { status: "error", code: "GRAPH_VERSION_CHANGED", message: en["panels.objectDetail.graphVersionChanged"] },
-    { status: "error", message: en["panels.objectDetail.graphSampleExpired"] },
+    { status: "error", code: "GRAPH_VERSION_CHANGED", message: changed },
+    { status: "error", message: expired },
     { status: "ready", value: { status: "GENERATING", groups: [], nodes: [] } },
     { status: "empty" },
-    { status: "error", message: en["panels.objectDetail.graphUnavailable"] },
+    { status: "error", message: unavailable },
   ]);
   const calls = mocks.read.mock.lastCall![1].map(({ call }: { call: unknown }) => call);
   expect(calls.slice(0, 6)).toEqual([
@@ -5491,7 +5548,7 @@ it("presents the five registered business graph reads with the owner's sample, v
     { type: OBJECT_TYPE, name: "instanceGraphConnections", parameters: sample },
     { type: OBJECT_TYPE, name: "instanceGraphStatistics", parameters: {} },
     { type: OBJECT_TYPE, name: "instanceGraphClasses", parameters: {} },
-    { type: OBJECT_TYPE, name: "instanceGraphSearch", parameters: { term: "ave", class: "Person", version: "v1" } },
+    { type: OBJECT_TYPE, name: "instanceGraphSearch", parameters: searchParams },
     { type: OBJECT_TYPE, name: "instanceGraphConnections", parameters: { version: "old" } },
   ]);
   expect(mocks.read).toHaveBeenCalledTimes(1);
@@ -5506,12 +5563,6 @@ it("reads only the verified viewer's pinned objects in one batch and keeps unava
     { className: "Removed", primaryKey: "removed", title: "Removed class" },
     { className: "Private", primaryKey: "hidden", title: "Removed model permission" },
   ];
-  const attribute = { className: "Customer", type: "varchar", attrDesc: "", enable: true };
-  const attributes = [
-    { ...attribute, name: "id", showName: "ID", businessKey: false, primaryKey: true },
-    { ...attribute, name: "name", showName: "Name", businessKey: true, primaryKey: false },
-  ];
-  const ready = (answer: unknown) => ({ status: "ready", payload: { attributes, answer } });
   const unavailable = tForLocale(credentials.locale, "panels.favorite.unavailable");
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
@@ -5535,9 +5586,9 @@ it("reads only the verified viewer's pinned objects in one batch and keeps unava
   mocks.favoriteState.mockResolvedValue({ favorites: [], dashboardIds: [], dashboardCards: {}, pinnedSessions: [], pinnedObjects: pinned });
   mocks.read.mockResolvedValueOnce({ viewer, results: [
     { status: "ready" },
-    ready({ success: true, data: { data: { name: "Current name" } } }),
-    ready({ success: false, code: "OBJECT_NOT_FOUND", message: "Object missing" }),
-    ready({ success: false, code: "DATA_PERMISSION_DENIED", message: "Row permission revoked" }),
+    { status: "ready", payload: { className: "Customer", primaryKey: "c/1", label: "Current name", fields: { name: "Current name" } } },
+    { status: "error", code: "OBJECT_NOT_FOUND", error: "Object missing" },
+    { status: "forbidden", code: "CUSTOMER_DATA_PERMISSION", error: "Row permission revoked" },
     { status: "error", code: "OBJECT_TYPE_NOT_FOUND", error: "Class removed" },
     { status: "forbidden", error: "Model permission revoked" },
     { status: "error", code: "PANEL_READ_UNKNOWN", error: "Read not registered" },
@@ -5599,7 +5650,7 @@ it("preserves denied favorite placements and real owner failures in one objects 
     { status: "ready" },
     { status: "error", code: "PANEL_READ_ERROR", error: "The owner read failed" },
     { status: "ready" },
-    { status: "ready", payload: { attributes: [], answer: { success: false, code: "QUERY_FAILED", message: "Data query failed" } } },
+    { status: "error", code: "CUSTOMER_OBJECT_READ_FAILED", error: "Data query failed" },
   ] });
 
   const prepared = await prepareRegisteredDataReads(credentials, [request, request, request]);

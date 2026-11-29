@@ -44,9 +44,9 @@ class CustomerRecordPanelReads {
     }
 
     record Facts(List<AttributeView> attributes, JSONObject answer) {}
-    record DirectionFacts(String direction, String targetClass, String status, JSONArray rows, String reason) {}
-    record NeighborFacts(Facts anchor, String label, Map<String, String> typeLabels,
-                         Map<String, List<AttributeView>> targetAttributes, List<DirectionFacts> directions) {}
+    record DirectionFacts(String direction, String targetClass, String status, List<CustomerObjectPanelRows.Reference> rows, String reason) {}
+    record NeighborFacts(String anchorLabel, String label, Map<String, String> typeLabels,
+                         List<DirectionFacts> directions) {}
 
     @Bean
     WorkbenchPanelRead customerRelationshipNeighbors() {
@@ -66,12 +66,8 @@ class CustomerRecordPanelReads {
         long offset = ((Number) rawOffset).longValue();
         String language = language();
         var attributes = classAttributes(subject, className, language);
-        var anchor = recordFacts(subject, className, key, language, attributes);
-        if (!anchor.answer().getBooleanValue("success"))
-            return new NeighborFacts(anchor, null, Map.of(), Map.of(), List.of());
-        // The record owner includes the full class definition. Neighbors only need the permitted row.
-        anchor = new Facts(attributes, JSONObject.of("success", true, "data",
-                JSONObject.of("data", anchor.answer().getJSONObject("data").getJSONObject("data"))));
+        String anchorLabel = (String) new CustomerObjectPanelRows(className, attributes)
+                .record(key, recordFacts(subject, className, key, language, attributes).answer()).get("label");
 
         var catalog = OntologyModelService.visibleRelationships(
                 model.relationships(className, subject.identity().domainId(), language), target).stream()
@@ -85,7 +81,7 @@ class CustomerRecordPanelReads {
         }
         if (relation.isEmpty()) {
             typeLabels.keySet().retainAll(List.of(className));
-            return new NeighborFacts(anchor, null, typeLabels, Map.of(), List.of());
+            return new NeighborFacts(anchorLabel, null, typeLabels, List.of());
         }
 
         var definition = relation.get();
@@ -102,8 +98,8 @@ class CustomerRecordPanelReads {
         if (incoming) directions.add(readDirection(subject, className, key, keyAttribute(attributes),
                 relationshipId, targetClass, targetAttributes, false, queryCount, queryOffset));
         typeLabels.keySet().retainAll(List.of(className, targetClass));
-        return new NeighborFacts(anchor, definition.desc().isEmpty() ? relationshipId : definition.desc(),
-                typeLabels, self ? Map.of() : Map.of(targetClass, targetAttributes), directions);
+        return new NeighborFacts(anchorLabel, definition.desc().isEmpty() ? relationshipId : definition.desc(),
+                typeLabels, directions);
     }
 
     private DirectionFacts readDirection(SubjectContext subject, String className, String key, String keyAttribute,
@@ -143,8 +139,9 @@ class CustomerRecordPanelReads {
             var answer = new JSONObject(dsl.executeV1ForDomain(query, subject.liveDataPermission(), subject.identity().domainId()));
             if (answer.containsKey("error"))
                 return new DirectionFacts(direction, targetClass, "failed", null, null);
-            return new DirectionFacts(direction, targetClass, "ok",
-                    answer.getJSONArray("data").getJSONObject(0).getJSONArray("answer"), null);
+            var presenter = new CustomerObjectPanelRows(targetClass, targetAttributes);
+            var rows = answer.getJSONArray("data").getJSONObject(0).getJSONArray("answer").toJavaList(JSONObject.class);
+            return new DirectionFacts(direction, targetClass, "ok", rows.stream().map(presenter::reference).toList(), null);
         } catch (ResponseStatusException refusal) {
             int status = refusal.getStatusCode().value();
             if (status == 401 || status == 403)
@@ -159,19 +156,25 @@ class CustomerRecordPanelReads {
 
     @Bean
     WorkbenchPanelRead customerQuery() {
-        return WorkbenchPanelRead.callerScopedLiveData(CUSTOMER, "query", this::query);
+        return WorkbenchPanelRead.callerScopedLiveData(CUSTOMER, "query", (subject, parameters, target) -> {
+            var facts = queryFacts(subject, parameters, target);
+            return new CustomerObjectPanelRows((String) parameters.get("classname"), facts.attributes()).page(facts.answer(), false);
+        });
     }
 
     @Bean
     WorkbenchPanelRead customerRecord() {
-        return WorkbenchPanelRead.callerScopedLiveData(CUSTOMER, "record",
-                (subject, parameters, target) -> record(subject, parameters, target, false));
+        return WorkbenchPanelRead.callerScopedLiveData(CUSTOMER, "record", (subject, parameters, target) -> {
+            var facts = recordFacts(subject, parameters, target, false);
+            return new CustomerObjectPanelRows((String) parameters.get("className"), facts.attributes())
+                    .record((String) parameters.get("primaryKey"), facts.answer());
+        });
     }
 
     @Bean
     WorkbenchPanelRead customerForm() {
         return WorkbenchPanelRead.callerScopedLiveData(CUSTOMER, "form",
-                (subject, parameters, target) -> record(subject, parameters, target, true));
+                (subject, parameters, target) -> recordFacts(subject, parameters, target, true));
     }
 
     @Bean
@@ -203,7 +206,10 @@ class CustomerRecordPanelReads {
 
     @Bean
     WorkbenchPanelRead objectTypeInstances() {
-        return WorkbenchPanelRead.callerScopedLiveData(OBJECT_TYPE, "instances", this::query);
+        return WorkbenchPanelRead.callerScopedLiveData(OBJECT_TYPE, "instances", (subject, parameters, target) -> {
+            var facts = queryFacts(subject, parameters, target);
+            return new CustomerObjectPanelRows((String) parameters.get("classname"), facts.attributes()).page(facts.answer(), true);
+        });
     }
 
     @Bean
@@ -214,8 +220,11 @@ class CustomerRecordPanelReads {
             String language = language();
             var attributes = classAttributes(subject, className, language);
             var type = modelFacts(() -> model.objectType(className, subject.identity().domainId(), language));
-            return Map.of("record", recordFacts(subject, className, primaryKey, language, attributes),
-                "type", type);
+            var record = new CustomerObjectPanelRows(className, attributes)
+                    .record(primaryKey, recordFacts(subject, className, primaryKey, language, attributes).answer());
+            record.put("outputs", Map.of("typeLabel", type.showName().isEmpty() ? type.className() : type.showName(),
+                    "detailPath", CustomerObjectPanelRows.detailPath(className, primaryKey)));
+            return record;
         });
     }
 
@@ -250,11 +259,20 @@ class CustomerRecordPanelReads {
     }
 
     private WorkbenchPanelRead instanceGraph(String read, String operation) {
-        return WorkbenchPanelRead.callerScopedLiveData(OBJECT_TYPE, read, (subject, parameters, target) ->
-            data.queryInstanceGraph(operation, new JSONObject(parameters), subject.liveDataPermission(), subject.identity().domainId(), target));
+        return WorkbenchPanelRead.callerScopedLiveData(OBJECT_TYPE, read, (subject, parameters, target) -> {
+            var request = new JSONObject(parameters);
+            if ("neighborhood".equals(operation) && request.containsKey("targetClass"))
+                request.put("neighborClass", request.remove("targetClass"));
+            if ("search".equals(operation)) {
+                if (request.containsKey("search")) request.put("term", request.remove("search"));
+                if (request.containsKey("className")) request.put("class", request.remove("className"));
+            }
+            var reply = data.queryInstanceGraph(operation, request, subject.liveDataPermission(), subject.identity().domainId(), target);
+            return new InstanceGraphPanelResult(messages, language()).answer(read, request, reply);
+        });
     }
 
-    private Facts query(SubjectContext subject, Map<String, Object> parameters, ExecutionTarget target) {
+    private Facts queryFacts(SubjectContext subject, Map<String, Object> parameters, ExecutionTarget target) {
         String className = scopedClassName(subject, parameters.get("classname"), target);
         var page = JSONObject.of("classname", className,
                 "pagenum", positiveInteger(parameters, "pagenum"),
@@ -270,7 +288,7 @@ class CustomerRecordPanelReads {
         return new Facts(attributes, answer);
     }
 
-    private Facts record(SubjectContext subject, Map<?, ?> parameters, ExecutionTarget target, boolean requiresPrimaryKey) {
+    private Facts recordFacts(SubjectContext subject, Map<?, ?> parameters, ExecutionTarget target, boolean requiresPrimaryKey) {
         String className = scopedClassName(subject, parameters.get("className"), target);
         String primaryKey = primaryKey(parameters.get("primaryKey"));
         String language = language();

@@ -8,7 +8,8 @@ import { chartAxisBounds, chartBrandColors } from "@ontomato/contracts/chart-pre
 import { chartMapGeojson } from "@ontomato/contracts/chart-maps";
 import { chartMapNames, reportChartOption } from "./chart-option.mjs";
 import { storedDataset } from "@ontomato/contracts/data-retrieval";
-import { reportCoverImage, reportCoverMaxBytes, reportCoverPathSchema } from "@ontomato/contracts/report-cover";
+import { stagedSessionFileSchema } from "@ontomato/contracts/session-file";
+import { reportCoverImage, reportCoverMaxBytes } from "./cover-image.mjs";
 import { parseProductMarkdown } from "@ontomato/markdown";
 
 const FONT_ROOT = "/usr/share/fonts/truetype";
@@ -27,7 +28,7 @@ const planSchema = z.object({
     subtitle: z.string().trim().max(160).optional(),
     style: z.enum(["business", "minimal"]).default("business"),
     accent: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
-    image: reportCoverPathSchema.optional(),
+    image: stagedSessionFileSchema.shape.path.optional(),
   }).strict()]).optional(),
   slides: z.array(z.discriminatedUnion("layout", [
     z.object({ ...heading, layout: z.literal("text"), bullets: z.array(z.string()).min(1) }).strict(),
@@ -74,7 +75,7 @@ function addCover(deck, cover, accent) {
       if (!stat.isFile() || stat.size > reportCoverMaxBytes) throw new Error("Invalid report cover image");
       const bytes = fs.readFileSync(file);
       const image = reportCoverImage(bytes);
-      if (!image || !cover.image.endsWith(`.${image.extension}`)) throw new Error("Invalid report cover image");
+      if (!image) throw new Error("Invalid report cover image");
       const scale = Math.min(5.35 / image.width, 5.6 / image.height);
       const w = image.width * scale, h = image.height * scale;
       const mime = image.extension === "jpg" ? "jpeg" : "png";

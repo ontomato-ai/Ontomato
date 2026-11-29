@@ -10,7 +10,6 @@ import {
   modelConnectionWriteSchema,
   modelEntrySchema,
   modelNameSchema,
-  modelOptionsSchema,
   modelSelectionSchema,
   reasoningSelectionSchema,
   modelProviderSchema,
@@ -28,7 +27,6 @@ import {
   type ModelEntry,
   type ModelOverrides,
   type ModelProvider,
-  type ModelOptions,
   type ModelSelection,
   type ReasoningSelection,
   type ModelSettingsData,
@@ -67,6 +65,7 @@ import {
   TEST_MODEL_CONNECTION,
 } from "@ontomato/contracts/platform-object-types";
 import { tForLocale } from "../../i18n";
+import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
 import { HttpError } from "../../utils/errors";
 import { cachedZodToRuntimeJsonSchema } from "../../utils/zod-json-schema";
 import {
@@ -76,7 +75,7 @@ import {
   type DataQueryOperationHost,
 } from "../product-panels/data-query-operations";
 import { readViaJava, type JavaPanelRead } from "../product-panels/java-panel-reads";
-import { ownerFactsRegistration, ownerReadRegistration, readyPayload, type RegisteredDataReadContext, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
+import { defaultReadRegistration, ownerFactsRegistration, ownerReadRegistration, readyPayload, type RegisteredDataReadContext, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { operationHost } from "../product-panels/operation-host";
 import type {
   PanelImpactInspector,
@@ -135,31 +134,7 @@ export const PROVIDER_SPECS: Record<ModelProvider, {
   gemini: { labelKey: "panels.modelSettings.providers.gemini", apiBasePlaceholder: "https://generativelanguage.googleapis.com/v1beta" },
 };
 
-const nullable = <T extends z.ZodTypeAny>(schema: T) => schema.nullish().transform((value) => value ?? null);
-const rebuildProgress = { total: z.number().int().nonnegative(), done: z.number().int().nonnegative() };
-const vectorRebuildFailureSchema = z.object({
-  phase: z.enum(["CLEAR", "READ", "EMBED", "SAVE"]),
-  itemType: nullable(z.enum(["KNOWLEDGE", "EXAMPLE", "SPLIT_EXAMPLE", "ACTION", "METRIC_VIEW", "RESOURCE"])),
-  itemId: nullable(z.string()),
-  reason: z.string(),
-});
-export const vectorRebuildStatusSchema = z.union([
-  z.object({
-    configured: z.literal(false),
-    state: nullable(z.null()),
-    total: nullable(z.null()),
-    done: nullable(z.null()),
-    error: nullable(z.null()),
-  }),
-  z.object({ ...rebuildProgress, configured: z.literal(true), state: z.literal("FAILED"), error: vectorRebuildFailureSchema }),
-  z.object({
-    ...rebuildProgress,
-    configured: z.literal(true),
-    state: z.enum(["READY", "PENDING", "RUNNING", "PAUSING", "PAUSED", "INTERRUPTED"]),
-    error: z.null().optional().transform(() => null),
-  }),
-]);
-export type VectorRebuildStatus = z.output<typeof vectorRebuildStatusSchema>;
+const vectorRebuildAvailabilitySchema = z.object({ canRebuild: z.boolean() });
 
 const headerRowSchema = z.object({ name: z.string(), value: z.string() }).strict();
 const connectionFormValuesSchema = z.object({
@@ -326,10 +301,6 @@ async function saveOntologyAgentModel(
     return { ok: false, outcome: ownerWriteFailure(envelope, "MODEL_SETTINGS_SAVE_FAILED", "Unable to save task model selection") };
   }
   return { ok: true, data: ontologyAgentModelSchema.parse(envelope.data) };
-}
-
-async function readVectorRebuild(host: DataQueryOperationHost): Promise<VectorRebuildStatus> {
-  return ownerData(host, "/businessConfig/vectorRebuildStatus", vectorRebuildStatusSchema);
 }
 
 function issueCode(issue: z.ZodIssue): FormFieldError["code"] {
@@ -1112,27 +1083,6 @@ function modelSpecsSummary(entry: ModelEntry, description: ModelDescription | un
   } };
 }
 
-function vectorRebuildMessage(status: VectorRebuildStatus, locale?: string): string {
-  const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
-  if (!status.configured) return t("panels.modelSettings.vectorRebuild.unconfigured");
-  const progress = { done: status.done, total: status.total };
-  if (status.state === "FAILED") {
-    const { phase, itemType, itemId, reason } = status.error;
-    const type = itemType === null ? "" : t(`panels.modelSettings.vectorRebuild.types.${itemType}`);
-    const step = t(`panels.modelSettings.vectorRebuild.steps.${phase}`, { type, id: itemId ?? "" });
-    return t("panels.modelSettings.vectorRebuild.failed", { ...progress, step, reason });
-  }
-  return t(`panels.modelSettings.vectorRebuild.messages.${status.state}`, progress);
-}
-
-function vectorRebuildTone(status: VectorRebuildStatus): "info" | "warning" | "danger" | "success" {
-  if (!status.configured) return "info";
-  if (status.state === "READY") return "success";
-  if (status.state === "FAILED") return "danger";
-  if (status.state === "RUNNING" || status.state === "PAUSING") return "info";
-  return "warning";
-}
-
 function connectionState(connection: ModelConnection, modelCount: number): "ready" | "incomplete" | "draft" {
   const hasKey = Boolean(connection.apiKey && connection.apiKey.trim() !== "");
   if (!hasKey) return "draft";
@@ -1272,49 +1222,11 @@ function modelSettingsFormInputs(params: Record<string, unknown>): Pick<PanelFor
   return { values };
 }
 
-const modelUsageFactsSchema = z.object({ settings: modelSettingsSchema, agentModels: ontologyAgentModelsSchema });
-const modelUsageFormFactsSchema = modelUsageFactsSchema.extend({
-  modelOptions: modelOptionsSchema,
-  retrieverEditable: z.boolean(),
-});
-
-function prepareModelUsageFacts(
-  render: (settings: ModelSettingsData, agents: OntologyAgentModel[]) => PanelRecord[] | PanelFormDescription,
-) {
-  return {
-    call: { type: MODEL_USAGE, name: "settingsAndAgents", parameters: {} } satisfies NonNullable<JavaPanelRead["call"]>,
-    present(payload: unknown) {
-      const { settings, agentModels } = modelUsageFactsSchema.parse(payload);
-      return render(settings, agentModels.agents);
-    },
-  };
-}
-
-export function prepareModelSettingsRead(
+function prepareModelSettingsRead(
   { typeId, method, primaryKey }: { typeId: string; method: string; primaryKey?: string },
   params: Record<string, unknown>,
   locale?: string,
 ) {
-  if (typeId === MODEL_CONNECTION && method === "usages")
-    return prepareModelUsageFacts((settings, agents) => presentConnectionUsages(primaryKey!, settings, agents, locale));
-  if (typeId === MODEL_USAGE && method === "form") {
-    const inputs = modelSettingsFormInputs(params);
-    requireDomainKey(primaryKey!);
-    return {
-      call: { type: MODEL_USAGE, name: "settingsAndAgents", parameters: { usageForm: true } },
-      present(payload: unknown) {
-        const { settings, agentModels, modelOptions, retrieverEditable } = modelUsageFormFactsSchema.parse(payload);
-        return presentModelUsageForm(settings, agentModels.agents, modelOptions, retrieverEditable, inputs, locale);
-      },
-    };
-  }
-  if (typeId === MODEL_USAGE && method === "vectorRebuild") {
-    requireDomainKey(primaryKey!);
-    return {
-      call: { type: MODEL_USAGE, name: method, parameters: {} } satisfies NonNullable<JavaPanelRead["call"]>,
-      present: (payload: unknown) => presentVectorRebuild(vectorRebuildStatusSchema.parse(payload), locale),
-    };
-  }
   type Presenter = (settings: ModelSettingsData, inputs: ModelSettingsReadParams) => unknown;
   const presenters: Record<string, Presenter> | undefined = typeId === MODEL_CONNECTION ? presentModelConnections(locale)
     : typeId === MODEL_ENTRY ? presentModelEntries(locale) : undefined;
@@ -1327,10 +1239,6 @@ export function prepareModelSettingsRead(
     call: { type: MODEL_CONNECTION, name: "settings", parameters: {} } satisfies NonNullable<JavaPanelRead["call"]>,
     present: (payload: unknown) => render(modelSettingsSchema.parse(payload), { primaryKey: primaryKey!, ...inputs }),
   };
-}
-
-function requireDomainKey(primaryKey: string) {
-  if (primaryKey !== DOMAIN_KEY) throw new HttpError(404, "Domain model usage not found", "NOT_FOUND");
 }
 
 function usageFormValues(
@@ -1356,17 +1264,18 @@ function reasoningError(field: string, locale?: string): FormFieldError {
   return { field, code: "invalid_option", message: tForLocale(locale, "panels.modelSettings.usage.reasoningUnavailable") };
 }
 
-function parseUsageDraft(
+async function parseUsageDraft(
   raw: Record<string, unknown>,
   settings: ModelSettingsData,
   agents: readonly OntologyAgentModel[],
+  runtime: RuntimeClient,
   submittedFields?: readonly string[],
   locale?: string,
-): {
+): Promise<{
   next?: ModelSettingsWrite;
   taskUpdates: Array<{ agent: OntologyAgentModel; selection: ModelSelection }>;
   errors: FormFieldError[];
-} {
+}> {
   const submitted = (field: string, parent?: string) => submittedFields === undefined
     || submittedFields.includes(field) || (parent !== undefined && submittedFields.includes(parent));
   const defaultReasoningLevel = submitted("/defaultReasoningLevel")
@@ -1408,7 +1317,7 @@ function parseUsageDraft(
     return { next, taskUpdates, errors };
   }
   const { taskModels, taskReasoningLevels: taskLevels } = taskMaps.data;
-  for (const agent of agents) {
+  const drafts = agents.map(agent => {
     const { kind, modelSelection: previous } = agent;
     const modelPath = `/taskModels/${kind}`;
     const levelPath = `/taskReasoningLevels/${kind}`;
@@ -1419,6 +1328,16 @@ function parseUsageDraft(
       && (submittedFields !== undefined || (taskLevels !== undefined && Object.hasOwn(taskLevels, kind)))
       ? taskLevels?.[kind] ?? undefined : previous.reasoningLevel;
     const parsed = modelSelectionSchema.safeParse({ modelId, reasoningLevel });
+    return { agent, previous, parsed, modelPath, levelPath };
+  });
+  const explicit = [...new Set(drafts.flatMap(({ parsed, previous }) =>
+    parsed.success && parsed.data.modelId !== null
+      && (parsed.data.modelId !== previous.modelId || parsed.data.reasoningLevel !== previous.reasoningLevel)
+      ? [parsed.data.modelId] : []))];
+  const checks = explicit.length === 0 ? []
+    : await runtime.checkChatModelSelections(explicit.map(modelId => ({ modelId })));
+  const allowed = new Map(explicit.map((modelId, index) => [modelId, checks[index]!.modelAllowed]));
+  for (const { agent, previous, parsed, modelPath, levelPath } of drafts) {
     if (!parsed.success) {
       for (const issue of parsed.error.issues) {
         errors.push(issue.path[0] === "reasoningLevel" ? reasoningError(levelPath, locale) : {
@@ -1430,7 +1349,7 @@ function parseUsageDraft(
     }
     const selection = parsed.data;
     const changed = selection.modelId !== previous.modelId || selection.reasoningLevel !== previous.reasoningLevel;
-    if (changed && selection.modelId !== null && settings.models[selection.modelId]?.type !== "chat") {
+    if (changed && selection.modelId !== null && !allowed.get(selection.modelId)) {
       errors.push({
         field: modelPath,
         code: "invalid_option",
@@ -1447,298 +1366,6 @@ function parseUsageDraft(
   }
 
   return { next, taskUpdates, errors };
-}
-
-function presentConnectionUsages(
-  primaryKey: string, settings: ModelSettingsData, agents: readonly OntologyAgentModel[], locale?: string,
-): PanelRecord[] {
-  const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
-  if (!settings.connections[primaryKey]) throw new HttpError(404, `Connection '${primaryKey}' not found`, "NOT_FOUND");
-  const names = new Set(modelsForConnection(settings, primaryKey).map(([modelName]) => modelName));
-  const rows: PanelRecord[] = [];
-  const fieldLabels = {
-    where: t("panels.modelSettings.usages.where"),
-    model: t("panels.modelSettings.usages.model"),
-  };
-  if (settings.defaultModel && names.has(settings.defaultModel)) {
-    const where = t("panels.modelSettings.fields.defaultModel");
-    rows.push({
-      primaryKey: `default:${settings.defaultModel}`,
-      label: where,
-      fields: { where, model: settings.defaultModel },
-      fieldLabels,
-    });
-  }
-  if (settings.embeddingModel && names.has(settings.embeddingModel)) {
-    const where = t("panels.modelSettings.fields.embeddingModel");
-    rows.push({
-      primaryKey: `embedding:${settings.embeddingModel}`,
-      label: where,
-      fields: { where, model: settings.embeddingModel },
-      fieldLabels,
-    });
-  }
-  for (const agent of agents) {
-    const ref = agent.modelSelection.modelId;
-    if (ref && names.has(ref)) {
-      const where = ontologyAgentDisplayName(agent, locale);
-      rows.push({
-        primaryKey: `agent:${agent.id}`,
-        label: where,
-        fields: { where, model: ref },
-        fieldLabels,
-      });
-    }
-  }
-  return rows;
-}
-
-function presentModelUsageForm(
-  settings: ModelSettingsData, ontologyAgents: readonly OntologyAgentModel[],
-  modelOptions: ModelOptions, retrieverEditable: boolean,
-  inputs: Pick<PanelFormRequest, "values">, locale?: string,
-): PanelFormDescription {
-  const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
-  const chatModels = Object.entries(settings.models).filter(([, entry]) => entry.type === "chat");
-  const embeddingModels = Object.entries(settings.models).filter(([, entry]) => entry.type === "embedding");
-
-  const baseValues = usageFormValues(settings, ontologyAgents);
-  const taskModels = {
-    ...baseValues.taskModels,
-    ...z.record(z.string()).optional().parse(inputs.values?.taskModels),
-  };
-  const values: PanelFormDescription["values"] = inputs.values ? { ...inputs.values, taskModels } : baseValues;
-  const taskLevels = z.record(z.unknown()).optional().parse(values.taskReasoningLevels);
-  const chatLevels = new Map(modelOptions.models.flatMap(option =>
-    option.type === "chat" ? [[option.name, option.levels ?? []] as const] : []));
-  const levelLabel = (value: unknown) => value === "default" || value == null
-    ? t("panels.modelSettings.usage.reasoningDefault")
-    : t(`panels.modelSettings.reasoning.${String(value)}`);
-  function reasoningField(
-    path: string, section: string, model: string | undefined, value: unknown,
-    placeholder: string, readOnly = false,
-  ): PanelFormField {
-    const levels = model === undefined ? [] : chatLevels.get(model) ?? [];
-    const unavailable = unsupportedReasoning(value, levels);
-    return {
-      path, section,
-      label: t("panels.modelSettings.usage.reasoningLevel"),
-      required: false,
-      readOnly,
-      refreshOnChange: path === "/defaultReasoningLevel" || unavailable,
-      ...(unavailable && { warning: reasoningError(path, locale).message }),
-      valueSchema: cachedZodToRuntimeJsonSchema(reasoningSelectionSchema),
-      control: {
-        kind: "select", placeholder,
-        options: [...new Set<ReasoningSelection>(["default", ...levels])].map(value => ({
-          value, label: levelLabel(value), description: null, disabled: false, disabledReason: null,
-        })),
-      },
-    };
-  }
-
-  const rawDefault = decodeOptionalModelSelection(values.defaultModel);
-  const defaultModel = typeof rawDefault === "string" ? rawDefault : undefined;
-  const rawEmbedding = decodeOptionalModelSelection(values.embeddingModel);
-  const embeddingModel = typeof rawEmbedding === "string" ? rawEmbedding : undefined;
-
-  const baseChatOptions: PanelFormOption[] = chatModels
-    .map(([name, entry]) => ({
-      value: name,
-      label: name,
-      description: `${entry.connection} · ${entry.model}`,
-      disabled: false,
-      disabledReason: null,
-    }));
-  const defaultChatOptions: PanelFormOption[] = [
-    {
-      value: NO_MODEL_SELECTED,
-      label: t("panels.modelSettings.usage.noDefaultChat"),
-      description: null,
-      disabled: false,
-      disabledReason: null,
-    },
-    ...baseChatOptions,
-  ];
-  const chatMissing = !!defaultModel && !chatModels.some(([name]) => name === defaultModel);
-  if (chatMissing) {
-    defaultChatOptions.push({
-      value: defaultModel,
-      label: t("panels.modelSettings.usage.unavailable", { name: defaultModel }),
-      description: null,
-      disabled: true,
-      disabledReason: t("panels.modelSettings.usage.unavailableReason"),
-    });
-  }
-
-  const embeddingOptions: PanelFormOption[] = [
-    {
-      value: NO_MODEL_SELECTED,
-      label: t("panels.modelSettings.usage.noEmbedding"),
-      description: null,
-      disabled: false,
-      disabledReason: null,
-    },
-    ...embeddingModels.map(([name, entry]) => ({
-      value: name,
-      label: `${name} · ${t("panels.modelSettings.specs.dimensions", { n: entry.type === "embedding" ? entry.dimensions : 0 })}`,
-      description: `${entry.connection} · ${entry.model}`,
-      disabled: false,
-      disabledReason: null,
-    })),
-  ];
-  const embeddingMissing = !!embeddingModel && !embeddingModels.some(([name]) => name === embeddingModel);
-  if (embeddingMissing) {
-    embeddingOptions.push({
-      value: embeddingModel,
-      label: t("panels.modelSettings.usage.unavailable", { name: embeddingModel }),
-      description: null,
-      disabled: true,
-      disabledReason: t("panels.modelSettings.usage.unavailableReason"),
-    });
-  }
-
-  const followDefaultLabel = defaultModel
-    ? t("panels.modelSettings.usage.followDefaultNamed", { name: defaultModel })
-    : t("panels.modelSettings.usage.followDefault");
-  const embeddingHelp = embeddingModel && !embeddingMissing
-    ? `${t("panels.modelSettings.fields.embeddingModelHelp")} ${t("panels.modelSettings.fields.embeddingRebuildHint")}`
-    : t("panels.modelSettings.fields.embeddingModelHelp");
-
-  const fields: PanelFormField[] = [
-    {
-      path: "/defaultModel",
-      section: "defaults",
-      label: t("panels.modelSettings.fields.defaultModel"),
-      help: t("panels.modelSettings.fields.defaultModelHelp"),
-      required: false,
-      readOnly: false,
-      refreshOnChange: true,
-      ...(chatMissing
-        ? { warning: t("panels.modelSettings.usage.missingWarning", { name: defaultModel }) }
-        : !defaultModel
-          ? { warning: t("panels.modelSettings.usage.defaultChatUnset") }
-          : {}),
-      valueSchema: cachedZodToRuntimeJsonSchema(z.string()),
-      control: { kind: "select", options: defaultChatOptions, placeholder: t("panels.modelSettings.usage.noDefaultChat") },
-    },
-    reasoningField("/defaultReasoningLevel", "defaults", defaultModel, values.defaultReasoningLevel, levelLabel("default")),
-    {
-      path: "/embeddingModel",
-      section: "defaults",
-      label: t("panels.modelSettings.fields.embeddingModel"),
-      help: embeddingHelp,
-      required: false,
-      readOnly: false,
-      refreshOnChange: true,
-      ...(embeddingMissing ? { warning: t("panels.modelSettings.usage.missingWarning", { name: embeddingModel }) } : {}),
-      valueSchema: cachedZodToRuntimeJsonSchema(z.string()),
-      control: { kind: "select", options: embeddingOptions, placeholder: t("panels.modelSettings.usage.noEmbedding") },
-    },
-  ];
-
-  for (const agent of ontologyAgents) {
-    const { kind } = agent;
-    const background = isBackgroundTaskKind(kind);
-    const section = background ? "backgroundTasks" : "ontologyAgents";
-    const readOnly = kind === "retrieval" && !retrieverEditable;
-    const selected = taskModels[kind]!;
-    const followsDefault = selected === FOLLOW_DOMAIN_DEFAULT;
-    const taskOptions: PanelFormOption[] = [
-      {
-        value: FOLLOW_DOMAIN_DEFAULT,
-        label: followDefaultLabel,
-        description: null,
-        disabled: false,
-        disabledReason: null,
-      },
-      ...baseChatOptions,
-    ];
-    const taskMissing = selected !== FOLLOW_DOMAIN_DEFAULT && !chatModels.some(([name]) => name === selected);
-    if (taskMissing) {
-      taskOptions.push({
-        value: selected,
-        label: t("panels.modelSettings.usage.unavailable", { name: selected }),
-        description: null,
-        disabled: true,
-        disabledReason: t("panels.modelSettings.usage.unavailableReason"),
-      });
-    }
-    fields.push({
-      path: `/taskModels/${kind}`,
-      section,
-      label: ontologyAgentDisplayName(agent, locale),
-      ...(background && { help: t(`panels.modelSettings.usage.tasks.${kind}.help`) }),
-      required: true,
-      readOnly,
-      refreshOnChange: true,
-      defaultValue: FOLLOW_DOMAIN_DEFAULT,
-      ...(taskMissing ? { warning: t("panels.modelSettings.usage.missingWarning", { name: selected }) } : {}),
-      valueSchema: cachedZodToRuntimeJsonSchema(z.string().min(1)),
-      control: { kind: "select", options: taskOptions },
-    }, reasoningField(
-      `/taskReasoningLevels/${kind}`, section, followsDefault ? defaultModel : selected, taskLevels?.[kind],
-      followsDefault
-        ? t("panels.modelSettings.usage.reasoningFollowDomain", { level: levelLabel(values.defaultReasoningLevel) })
-        : t("panels.modelSettings.usage.reasoningFollowModel"),
-      readOnly,
-    ));
-  }
-
-  const sections = [
-    { key: "defaults", title: t("panels.modelSettings.usage.sections.defaults") },
-    ...(ontologyAgents.some(agent => isBackgroundTaskKind(agent.kind))
-      ? [{
-        key: "backgroundTasks",
-        title: t("panels.modelSettings.usage.sections.backgroundTasks"),
-        hint: t("panels.modelSettings.usage.sections.backgroundTasksHint"),
-      }]
-      : []),
-    ...(ontologyAgents.some(agent => !isBackgroundTaskKind(agent.kind))
-      ? [{ key: "ontologyAgents", title: t("panels.modelSettings.usage.sections.ontologyAgents") }]
-      : []),
-  ];
-
-  return {
-    sections,
-    values,
-    fields,
-    errors: [],
-    save: {
-      method: "POST",
-      path: "/api/data-query/model-settings/save",
-      bodySchema: cachedZodToRuntimeJsonSchema(usageFormValuesSchema),
-    },
-  };
-}
-
-function presentVectorRebuild(status: VectorRebuildStatus, locale?: string): PanelRecord {
-  const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
-  const state = status.state ?? "";
-  const stateLabel = status.configured && status.state
-    ? t(`panels.modelSettings.vectorRebuild.states.${status.state}`)
-    : t("panels.modelSettings.vectorRebuild.states.UNCONFIGURED");
-  const progress = status.configured ? `${status.done} / ${status.total}` : "-";
-  const message = vectorRebuildMessage(status, locale);
-  const tone = vectorRebuildTone(status);
-  const alive = status.state === "RUNNING" || status.state === "PAUSING";
-  const canRebuild = status.state === "PENDING" || status.state === "READY";
-  const canResume = status.state === "PAUSED" || status.state === "FAILED" || status.state === "INTERRUPTED";
-  const canPause = status.state === "RUNNING";
-
-  return {
-    primaryKey: DOMAIN_KEY,
-    label: stateLabel,
-    subtitle: message,
-    fields: { stateLabel, progress, message, tone },
-    fieldLabels: {
-      stateLabel: t("panels.modelSettings.vectorRebuild.state"),
-      progress: t("panels.modelSettings.vectorRebuild.progress"),
-      message: t("panels.modelSettings.vectorRebuild.detail"),
-    },
-    tones: { stateLabel: tone, tone },
-    outputs: { configured: status.configured, state, tone, alive, canRebuild, canResume, canPause },
-  };
 }
 
 function buildConnectionDraftFromForm(
@@ -1888,7 +1515,8 @@ const saveUsageImpact: PanelImpactInspector = {
   async inspect(host, calls) {
     const settings = await readSettings(host);
     const { values, submittedFields } = saveInputSchema.parse(calls[0]!.input);
-    const evaluated = parseUsageDraft(values, settings, [], submittedFields, host.locale);
+    const evaluated = await parseUsageDraft(values, settings, [],
+      new RuntimeClient(host.executor.owner.domainId), submittedFields, host.locale);
     if (!evaluated.next || evaluated.errors.length > 0) return null;
     const nextDefault = evaluated.next.defaultModel;
     const nextEmbedding = evaluated.next.embeddingModel;
@@ -1921,8 +1549,8 @@ const saveUsageImpact: PanelImpactInspector = {
 const rebuildVectorsImpact: PanelImpactInspector = {
   handlerRef: `${REBUILD_VECTORS}.inspect-impact`,
   async inspect(host) {
-    const status = await readVectorRebuild(host);
-    if (status.state !== "PENDING") return null;
+    const availability = await ownerData(host, "/businessConfig/vectorRebuildStatus", vectorRebuildAvailabilitySchema);
+    if (!availability.canRebuild) return null;
     return {
       summary: tForLocale(host.locale, "panels.modelSettings.impact.rebuildVectors"),
       objects: [{ target: { objectType: MODEL_USAGE, primaryKey: DOMAIN_KEY }, label: tForLocale(host.locale, "panels.modelSettings.usageTitle") }],
@@ -2251,7 +1879,8 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
         readOntologyAgents(host),
       ]);
       const { values, submittedFields } = saveInputSchema.parse(input);
-      const evaluated = parseUsageDraft(values, settings, ontologyAgents, submittedFields, host.locale);
+      const evaluated = await parseUsageDraft(values, settings, ontologyAgents,
+        new RuntimeClient(host.executor.owner.domainId), submittedFields, host.locale);
       if (evaluated.errors.length > 0 || !evaluated.next) {
         return {
           kind: "refusal",
@@ -2357,10 +1986,9 @@ function prepareModelFormFacts(context: RegisteredDataReadContext, creating: boo
 export const modelSettingsDataReadRegistrations: RegisteredDataReadRegistration[] = [
   ownerFactsRegistration(MODEL_CONNECTION, "createModelForm", context => prepareModelFormFacts(context, true)),
   ownerFactsRegistration(MODEL_ENTRY, "form", context => prepareModelFormFacts(context, false)),
-  ...(["list", "record", "form", "createForm", "models", "usages"] as const).map(method =>
+  ...(["list", "record", "form", "createForm", "models"] as const).map(method =>
     ownerReadRegistration(MODEL_CONNECTION, method, prepareRegisteredModelSettingsRead)),
   ...(["record"] as const).map(method =>
     ownerReadRegistration(MODEL_ENTRY, method, prepareRegisteredModelSettingsRead)),
-  ...(["form", "vectorRebuild"] as const).map(method =>
-    ownerReadRegistration(MODEL_USAGE, method, prepareRegisteredModelSettingsRead)),
+  defaultReadRegistration(MODEL_USAGE, "form", undefined, context => { modelSettingsFormInputs(context.params); }),
 ];

@@ -3,11 +3,12 @@ import express from "express";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi, type MockInstance } from "vitest";
 import { AGENT_EXECUTION_HEADER } from "@ontomato/contracts/agent-runtime-business-callbacks";
 import { EXECUTION_CONTEXT_HEADER, PREVIEW_CONVERSATION_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN, previewExecutionContextHeader } from "@ontomato/contracts/execution-context";
-import { AGENT_DEFINITION, AGENT_SESSION, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
+import { AGENT_DEFINITION, AGENT_SESSION, DASHBOARD, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
 import { agentInputSchema } from "@ontomato/contracts/agent-channel";
 import { agentHostSendRequestSchema } from "@ontomato/contracts/agent-host";
 import type { RuntimeRunSnapshot } from "@ontomato/contracts/agent-runtime";
 import { codeLimitsSchema } from "@ontomato/contracts/agent-runtime-code";
+import { SESSION_FILE_MAX_BYTES } from "@ontomato/contracts/session-file";
 import {
   panelHumanOperationPreparationSchema, panelOperationIntentSchema, panelOperationOutcomeSchema,
   type PanelAgentRunRef, type PanelOperationIntent,
@@ -21,6 +22,7 @@ import { RuntimeClient } from "../../../infrastructure/agent-runtime/client";
 import { HttpError } from "../../../utils/errors";
 import type { AuthenticatedRequest } from "../../../utils/request-identity";
 import { assistantStore, type AgentRow, type SessionRow } from "../../assistant/store";
+import { panelUploadStore } from "../upload-store";
 
 const mocks = vi.hoisted(() => ({
   query: vi.fn(), entry: vi.fn(), panel: vi.fn(), placement: vi.fn(), requireObject: vi.fn(), caller: vi.fn(),
@@ -59,6 +61,11 @@ const createTarget = { kind: "object", objectType: AGENT_DEFINITION, primaryKey:
 const use = { id: "chat", panelId: "chat-panel", path: "/applications/app/chat", pageKey: "chat", names: { en: "Chat" } };
 const ref = { applicationId: "app", useId: use.id };
 const operationIds = { send: "agentSessions.send", cancel: "agentSessions.cancel", answer: "agentSessions.answer" } as const;
+const reportOperationIds = {
+  stageFile: "agentSessions.stageFile",
+  downloadReportPdf: "agentSessions.downloadReportPdf",
+  createReportDashboard: "agentSessions.createReportDashboard",
+} as const;
 const createOperationId = "agents.createSession";
 const pageSkillContext = {
   ...ref, entryKey: use.id, panelId: use.panelId, path: use.path, pageKey: use.pageKey,
@@ -178,7 +185,7 @@ beforeEach(() => {
       },
       data: {},
       operations: {
-        ...Object.fromEntries(Object.entries(operationIds).map(([name, op]) => [
+        ...Object.fromEntries(Object.entries({ ...operationIds, ...reportOperationIds }).map(([name, op]) => [
           name, { operation: { kind: "PlatformOperation", id: op }, target: { input: "session" } },
         ])),
         create: { operation: { kind: "PlatformOperation", id: createOperationId }, target: { input: "agent" } },
@@ -270,7 +277,7 @@ function post(path: string, input: unknown, headers: Record<string, string> = {}
   });
 }
 
-async function prepare(name: keyof typeof operationIds | "create", input: object, { primaryKey, headers, agentRun }: {
+async function prepare(name: keyof typeof operationIds | keyof typeof reportOperationIds | "create", input: object, { primaryKey, headers, agentRun }: {
   primaryKey?: string; headers?: Record<string, string>; agentRun?: PanelAgentRunRef;
 } = {}) {
   const selected = name === "create" ? createTarget : target;
@@ -303,6 +310,118 @@ it("sends through the registered owner with the real page input and one admissio
       credential: { token, apiKey: "" },
     }), intentId,
   ]]);
+});
+
+it("stages arbitrary files only in an owned session and leaves the path to the runtime", async () => {
+  const uploadId = id(20), path = `session-files/${id(21)}`;
+  const bytes = Buffer.from("tabular data");
+  const file = { name: "README", size: bytes.length, mime: "application/octet-stream" };
+  vi.spyOn(panelUploadStore, "stage").mockImplementation(async (_owner, _operation, staged) => {
+    expect(staged).toEqual({ ...file, bytes });
+    return { uploadId, ...file };
+  });
+  vi.spyOn(panelUploadStore, "read").mockResolvedValue({ ...file, bytes });
+  const remove = vi.spyOn(panelUploadStore, "remove").mockResolvedValue(undefined);
+  const form = new FormData();
+  form.set("operation", JSON.stringify({ ...ref, operationId: "chat.stageFile" }));
+  form.set("file", new Blob([bytes], { type: "text/csv" }), file.name);
+  const staged = await fetch(origin + "/api/panel-operations/uploads", { method: "POST", headers: { tk: token }, body: form });
+  expect(staged.status).toBe(200);
+  expect(await staged.json()).toEqual({ uploadId, ...file });
+
+  sessions.set(foreignSessionId, { ...sessions.get(sessionId)!, id: foreignSessionId, owner_id: "someone-else" });
+  const input = { file: { kind: "upload", uploadId } };
+  const denied = await prepare("stageFile", input, { primaryKey: foreignSessionId });
+  expect(await dispatch(denied.intentId)).toMatchObject({ outcome: { kind: "refusal", code: "NOT_FOUND" } });
+  expect(runtimeRequest).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+
+  runtimeRequest.mockResolvedValueOnce({ path });
+  const allowed = await prepare("stageFile", input);
+  expect(await dispatch(allowed.intentId)).toMatchObject({ outcome: { kind: "success", data: { path } } });
+  expect(runtimeRequest).toHaveBeenCalledWith(`/v1/sessions/${sessionId}/files`, "POST", { bytes: bytes.toString("base64") });
+  expect(remove).toHaveBeenCalledWith(owner, uploadId);
+});
+
+it("refuses a wildcard upload above the owner limit before staging it", async () => {
+  const { stagePanelUpload } = await import("../operations");
+  const stage = vi.spyOn(panelUploadStore, "stage");
+  await expect(stagePanelUpload(owner, { token, locale: "en" }, { ...ref, operationId: "chat.stageFile" }, {
+    name: "README", bytes: Buffer.alloc(SESSION_FILE_MAX_BYTES + 1),
+  })).rejects.toMatchObject({ status: 413, code: "UPLOAD_TOO_LARGE" });
+  expect(stage).not.toHaveBeenCalled();
+});
+
+it("refuses batch invocation of the single-target file operation before reading a staged upload", async () => {
+  const read = vi.spyOn(panelUploadStore, "read");
+  const response = await post("/panel-operations/intents", {
+    ...ref, operationId: "chat.stageFile",
+    calls: [{ target, input: { file: { kind: "upload", uploadId: id(20) } } }],
+  });
+  expect(response.status).toBe(422);
+  expect(await response.json()).toMatchObject({ error: { code: "OPERATION_BATCH_UNSUPPORTED" } });
+  expect(read).not.toHaveBeenCalled();
+  expect(runtimeRequest).not.toHaveBeenCalled();
+});
+
+it("rejects preview multipart staging before touching the upload store", async () => {
+  const stage = vi.spyOn(panelUploadStore, "stage");
+  const form = new FormData();
+  form.set("operation", JSON.stringify({ ...ref, operationId: "chat.stageFile" }));
+  form.set("file", new Blob(["preview"]), "README");
+  const response = await fetch(origin + "/api/panel-operations/uploads", {
+    method: "POST", headers: { tk: token, [EXECUTION_CONTEXT_HEADER]: previewExecutionContextHeader }, body: form,
+  });
+  expect(response.status).toBe(422);
+  expect(await response.json()).toMatchObject({ error: { code: PREVIEW_WRITE_FORBIDDEN } });
+  expect(stage).not.toHaveBeenCalled();
+});
+
+it("refuses preview file and dashboard intents even when dispatched outside preview", async () => {
+  const bytes = Buffer.from("temporary file");
+  vi.spyOn(panelUploadStore, "read").mockResolvedValue({
+    name: "README", size: bytes.length, mime: "application/octet-stream", bytes,
+  });
+  const remove = vi.spyOn(panelUploadStore, "remove");
+  const headers = { [EXECUTION_CONTEXT_HEADER]: previewExecutionContextHeader };
+  const staged = await prepare("stageFile", { file: { kind: "upload", uploadId: id(20) } }, { headers });
+  expect(await dispatch(staged.intentId)).toMatchObject({ outcome: { kind: "refusal", code: PREVIEW_WRITE_FORBIDDEN } });
+  const dashboard = await prepare("createReportDashboard", { artifactId: id(21), name: "Preview" }, { headers });
+  expect(await dispatch(dashboard.intentId)).toMatchObject({ outcome: { kind: "refusal", code: PREVIEW_WRITE_FORBIDDEN } });
+  expect(runtimeRequest).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+});
+
+it("downloads a PDF from the registered report operation with its selected session and artifact", async () => {
+  const artifactId = id(20);
+  const bytes = Buffer.from("%PDF-fixture");
+  const download = vi.spyOn(await import("../../assistant/report-actions"), "downloadAssistantReport")
+    .mockResolvedValue({ bytes, fileName: "Report.pdf" });
+  const response = await post("/panel-operations/read", {
+    ...ref, operationId: "chat.downloadReportPdf", call: { target, input: { artifactId } },
+  });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe("application/pdf");
+  expect(response.headers.get("content-disposition")).toContain("Report.pdf");
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+  expect(download).toHaveBeenCalledWith(sessionId, artifactId, owner, "en");
+});
+
+it("returns the new dashboard identity or the report owner's refusal", async () => {
+  const artifactId = id(20), name = "Sales", dashboard = { id: id(21), name };
+  const create = vi.spyOn(await import("../../assistant/report-actions"), "createDashboardFromReport").mockResolvedValueOnce(dashboard)
+    .mockRejectedValueOnce(new HttpError(422, "No source", "REPORT_NO_DASHBOARD_SOURCES"));
+  const parameters = { artifactId, name: " Sales " };
+  const success = await prepare("createReportDashboard", parameters);
+  expect(await dispatch(success.intentId)).toMatchObject({
+    outcome: {
+      kind: "success", data: dashboard, created: { objectType: DASHBOARD, primaryKey: dashboard.id },
+      affected: { objects: [{ objectType: DASHBOARD, primaryKey: dashboard.id }] },
+    },
+  });
+  expect(create).toHaveBeenCalledWith(sessionId, artifactId, name, owner, expect.any(Object));
+  const denied = await prepare("createReportDashboard", parameters);
+  expect(await dispatch(denied.intentId)).toMatchObject({ outcome: { kind: "refusal", code: "REPORT_NO_DASHBOARD_SOURCES" } });
 });
 
 it("answers by the original question reference and accepts a receipt without a new run", async () => {

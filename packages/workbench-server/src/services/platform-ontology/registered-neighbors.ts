@@ -8,7 +8,8 @@ import { definitionVisibleInRange } from "../product-panels/access";
 import type { JavaPanelReadResult, JavaPanelViewer } from "../product-panels/java-panel-reads";
 import {
   knowledgeDirectorySchema, workflowDirectorySchema, workflowStepFactsSchema,
-  normalizeOntologySubjectId, ontologyApplicationName, orgGrantInstanceDirectorySchema, parseOntologyMeta,
+  normalizeOntologySubjectId, ontologyApplicationName, orgGrantInstanceDirectorySchema,
+  modelNeighborFactsSchema, modelScopeFactsSchema, modelNeighborsRead,
   PlatformOntologyOwnerReaders, readOntologyOwnerFact, readOntologyRoleNameFacts, readOntologyVisibilityFact,
   type OntologyReadFact, type OwnerReadResult, type ProjectionBindingSource, type RawDefinition, type RawProductPanel, type RawProductProjection,
 } from "./owners";
@@ -17,13 +18,13 @@ import {
   assemblePlatformOntologyNeighbors, evaluateAgentExecutionUser, evaluateDefinitionObjectType, evaluatePanelContainment,
   evaluatePolicyActionGrants, evaluatePolicyDataPermissions, evaluatePolicyEntryGrants, evaluatePolicyObjectGrants, evaluateProjectionBindings,
   evaluateProjectionComponent, evaluateWorkflowStepOwnership,
-  isModelInstanceType, isPanelContainmentKind, modelInstanceObjects, modelRelationEdges, neighborCandidate, ontologyAgentDefinitionObject,
-  ontologyDefinitionObjects, organizationGrantObject, parseAttributeKey, planPlatformOntologyInstanceDirectory, selectPlatformOntologyRelations,
+  isModelInstanceType, isPanelContainmentKind, modelInstanceObjects, modelNeighborFact, neighborCandidate, ontologyAgentDefinitionObject,
+  ontologyDefinitionObjects, organizationGrantObject, planPlatformOntologyInstanceDirectory, readModelRelationFact, readModelScopeFact, selectPlatformOntologyRelations,
   policyCreateKindsSchema, policyCreationDetail, policyObjectTargetKinds, sdkComponentObjects,
   PROVENANCE_NAME_LIMIT, summarizeUserProvenance, userOntologyObject, withDomainSharedDetail, workflowOntologyObject, type ModelInstanceType, type OwnerObjectsResult, type RelationEvalResult,
 } from "./query";
 import {
-  ACTION, AGENT_DEFINITION, APPLICATION, ATTRIBUTE, BUSINESS_KNOWLEDGE, DEFINITION, FUNCTION, METRIC_VIEW,
+  ACTION, AGENT_DEFINITION, APPLICATION, BUSINESS_KNOWLEDGE, DEFINITION, FUNCTION, METRIC_VIEW,
   OBJECT_TYPE, ONTOLOGY_TYPE, ORG_GRANT, ORG_POSITION, ORG_UNIT, PERMISSION_POLICY, PLATFORM_ONTOLOGY_RELATION_KINDS,
   PRODUCT_PANEL, PRODUCT_PROJECTION, ROLE, SDK_COMPONENT, SKILL, TRIGGER, USER, WORKFLOW,
 } from "./schema";
@@ -72,14 +73,6 @@ const triggerRows = z.array(z.intersection(z.object({ id, title: z.string() }), 
 const triggerTargetNames = z.array(z.object({ className: z.enum([WORKFLOW, ACTION]), names: z.array(nameSchema) }));
 const applicationLinks = z.array(z.object({ id, names: z.record(z.string()), kind: z.string(), panelIds: z.array(id) }));
 const entryApplicationNames = z.object({ applications: applicationLinks, shared: z.array(id) });
-const modelFacts = z.object({
-  classDef: z.array(z.unknown()),
-  relationDef: z.union([z.array(z.unknown()), z.record(z.unknown())]),
-}).transform(parseOntologyMeta);
-const modelNeighborFacts = z.object({
-  center: z.unknown(),
-  relations: z.unknown().transform(value => z.record(z.unknown()).safeParse(value)),
-});
 type Name = z.infer<typeof nameSchema>;
 
 function failed(reason: string) { return { ok: false as const, status: "failed" as const, reason }; }
@@ -90,10 +83,6 @@ function ownerFact<T>(reply: JavaPanelReadResult | undefined, schema: z.ZodType<
   if (reply?.status !== "ready") return failed(`Missing ontology fact: ${fact}`);
   const parsed = schema.safeParse(reply.payload);
   return parsed.success ? { ok: true, data: parsed.data } : failed(parsed.error.message);
-}
-
-function modelSection(payload: unknown, name: string) {
-  return readOntologyOwnerFact(payload === undefined ? undefined : { status: "ready", payload }, modelFacts, name);
 }
 
 function relationFailure(fact: { status: "refused" | "failed" | "unavailable"; reason: string }): RelationEvalResult {
@@ -150,9 +139,7 @@ function bindingEndpointFact({ className, primaryKey }: PlatformOntologyNodeRef)
     type: ONTOLOGY_TYPE, name: className === ACTION ? "action.uses-function" : "metric-view.uses-function",
     parameters: { className, primaryKey, from: className, to: FUNCTION, direction: "outgoing", includeLinks: false },
   } };
-  if (isModelInstanceType(className)) return { call: { type: ONTOLOGY_TYPE, name: "modelNeighbors", parameters: {
-    className, primaryKey, relations: [], ...(className === ATTRIBUTE && { attributeKey: parseAttributeKey(primaryKey) }),
-  } } };
+  if (isModelInstanceType(className)) return modelNeighborFact({ className, primaryKey }, []);
   if ([USER, ROLE, PERMISSION_POLICY, ORG_UNIT, ORG_POSITION].includes(className))
     return { call: { type: ONTOLOGY_TYPE, name: "governanceCenter", parameters: { className, primaryKey } } };
   if (className === ORG_GRANT)
@@ -196,7 +183,7 @@ export async function prepareRegisteredOntologyNeighbors(owner: JavaPanelViewer,
   const { className, primaryKey } = input.node;
   const facts: OntologyReadFact[] = [];
   const add = (fact: OntologyReadFact) => facts.push(fact) - 1;
-  const center = { ...input.node, ...(className === ATTRIBUTE && { attributeKey: parseAttributeKey(primaryKey) }) };
+  const center = input.node;
   const directionOf = (spec: PlatformRelationKindDeclaration) =>
     spec.from === spec.to ? input.direction ?? "both" : className === spec.from ? "outgoing" : "incoming";
   const scopeOf = (spec: PlatformRelationKindDeclaration) => ({
@@ -288,13 +275,8 @@ export async function prepareRegisteredOntologyNeighbors(owner: JavaPanelViewer,
   const definitionEdge = definition && applicable.some(spec => spec.id === "definition.based-on-object-type")
     ? evaluateDefinitionObjectType(input.node, definition) : undefined;
   const modelCenter = isModelInstanceType(className) ? center : definitionEdge?.edges[0]?.to;
-  const modelNeighbors = modelCenter ? add({
-    call: { type: ONTOLOGY_TYPE, name: "modelNeighbors", parameters: {
-      ...modelCenter,
-      relations: applicable.filter(spec => spec.owner === "java-ontology")
-        .map(spec => ({ kind: spec.id, direction: directionOf(spec) })),
-    } },
-  }) : undefined;
+  const modelNeighbors = modelCenter ? add(modelNeighborFact(modelCenter,
+    applicable.filter(spec => spec.owner === "java-ontology").map(spec => spec.id))) : undefined;
   const dependencyObjectTypeNames = objectTypeDependency && add({
     call: { type: ONTOLOGY_TYPE, name: "dependencyObjectTypeNames", parameters: scopeOf(objectTypeDependency) },
   });
@@ -444,7 +426,7 @@ async function presentNeighbors(
 ) {
   const { className, primaryKey } = input.node;
   const model = isModelInstanceType(className) || facts.definitionEdge?.edges.length
-    ? readOntologyOwnerFact(facts.modelNeighbors, modelNeighborFacts, "modelNeighbors") : undefined;
+    ? readOntologyOwnerFact(facts.modelNeighbors, modelNeighborFactsSchema, modelNeighborsRead) : undefined;
   const appRows = facts.appEdges && ownerFact(facts.appEdges, applicationLinks, "application.uses-panel");
   const names = new Map<string, Map<string, Name>>();
   const addNames = (type: string, rows: readonly Name[]) => {
@@ -533,7 +515,7 @@ async function presentNeighbors(
   const modelObjects = (type: ModelInstanceType): OwnerObjectsResult => {
     const reply = model!;
     if (!reply.ok) return reply;
-    const res = modelSection(reply.data.center, "model center");
+    const res = readModelScopeFact(reply.data.center, "model center");
     return res.ok ? { ok: true, data: modelInstanceObjects(type, res.data) } : res;
   };
 
@@ -595,7 +577,7 @@ async function presentNeighbors(
       }
       if (type === OBJECT_TYPE && className === DEFINITION) return modelObjects(OBJECT_TYPE);
       if (type === OBJECT_TYPE && (className === ACTION || className === FUNCTION)) {
-        const result = readOntologyOwnerFact(facts.dependencyObjectTypeNames, modelFacts, "dependencyObjectTypeNames");
+        const result = readOntologyOwnerFact(facts.dependencyObjectTypeNames, modelScopeFactsSchema, "dependencyObjectTypeNames");
         return result.ok ? { ok: true, data: modelInstanceObjects(OBJECT_TYPE, result.data) } : result;
       }
       if (type === PRODUCT_PANEL) {
@@ -650,9 +632,9 @@ async function presentNeighbors(
         if (type !== target.className || !ids.includes(target.primaryKey)) continue;
         let objects: OwnerObjectsResult;
         if (isModelInstanceType(type)) {
-          const fact = readOntologyOwnerFact(reply, modelNeighborFacts, "modelNeighbors");
+          const fact = readOntologyOwnerFact(reply, modelNeighborFactsSchema, modelNeighborsRead);
           if (!fact.ok) continue;
-          const res = modelSection(fact.data.center, "binding model target");
+          const res = readModelScopeFact(fact.data.center, "binding model target");
           objects = res.ok ? { ok: true, data: modelInstanceObjects(type, res.data) } : res;
         } else if (bindingLabelTypes.has(type)) {
           if (type === WORKFLOW) objects = workflowObjects(reply);
@@ -790,14 +772,14 @@ async function presentNeighbors(
         if (!reply.ok) return relationFailure(reply);
         const sections = reply.data.relations;
         if (!sections.success) return relationFailure(failed(sections.error.message));
-        const result = modelSection(sections.data[spec.id], spec.id);
+        const result = readModelRelationFact(sections.data[spec.id], spec.id);
         if (!result.ok) return relationFailure(result);
         for (const type of [spec.from, spec.to] as ModelInstanceType[]) {
-          addNames(type, modelInstanceObjects(type, result.data).map(row => ({
+          addNames(type, modelInstanceObjects(type, result.data.metadata).map(row => ({
             id: row.node.primaryKey, name: row.label, detail: row.detail,
           })));
         }
-        return { status: "ok", edges: modelRelationEdges(spec.id, input.node, result.data) };
+        return { status: "ok", edges: result.data.edges };
       }
       const reply = facts.relations.get(spec.id);
       const to = spec.to as string;
@@ -822,7 +804,7 @@ async function presentNeighbors(
       }
       if (spec.id === policyDataRelation) {
         if (className === PERMISSION_POLICY) {
-          const model = readOntologyOwnerFact(facts.policyDataObjectTypeNames, modelFacts, policyDataObjectTypeNamesRead);
+          const model = readOntologyOwnerFact(facts.policyDataObjectTypeNames, modelScopeFactsSchema, policyDataObjectTypeNamesRead);
           if (model.ok) addNames(OBJECT_TYPE, modelInstanceObjects(OBJECT_TYPE, model.data).map(row => ({
             id: row.node.primaryKey, name: row.label, detail: row.detail,
           })));

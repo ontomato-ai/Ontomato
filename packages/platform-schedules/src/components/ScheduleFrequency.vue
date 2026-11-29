@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import type { RuntimeJsonObject } from "@ontomato/contracts/agent-runtime-values";
 import { ElInput } from "element-plus/es/components/input/index";
 import { ElInputNumber } from "element-plus/es/components/input-number/index";
 import { ElOption, ElSelect } from "element-plus/es/components/select/index";
@@ -13,12 +14,36 @@ import { useScheduleText } from "../text";
  */
 const draft = defineModel<FrequencyDraft>({ required: true });
 /** Shown, not editable: an owner's read-only frequency, or a form that is saving. */
-defineProps<{ disabled?: boolean }>();
+const props = defineProps<{ disabled?: boolean; valueSchema: RuntimeJsonObject }>();
 const { t, locale } = useScheduleText();
 
-const weekdays = computed(() =>
-  [1, 2, 3, 4, 5, 6, 7].map((value) => ({ value, label: weekdayName(value, locale.value) })),
-);
+type FrequencyVariant = {
+  properties?: {
+    kind?: { const?: FrequencyDraft["kind"] };
+    every?: RuntimeJsonObject;
+    weekday?: RuntimeJsonObject;
+    day?: RuntimeJsonObject;
+  };
+};
+
+function limits(kind: FrequencyDraft["kind"], key: "every" | "weekday" | "day") {
+  const variants = props.valueSchema.anyOf;
+  const property = Array.isArray(variants)
+    ? (variants as (FrequencyVariant | null)[]).find(variant => variant?.properties?.kind?.const === kind)?.properties?.[key]
+    : undefined;
+  const minimum = typeof property?.minimum === "number" && Number.isFinite(property.minimum) ? property.minimum : undefined;
+  const maximum = typeof property?.maximum === "number" && Number.isFinite(property.maximum) ? property.maximum : undefined;
+  return minimum !== undefined && maximum !== undefined && minimum > maximum ? {} : { minimum, maximum };
+}
+
+const interval = computed(() => limits("interval", "every"));
+const month = computed(() => limits("monthly", "day"));
+const weekdays = computed(() => {
+  const { minimum, maximum } = limits("weekly", "weekday");
+  return [1, 2, 3, 4, 5, 6, 7]
+    .filter(value => (minimum === undefined || minimum <= value) && (maximum === undefined || value <= maximum))
+    .map(value => ({ value, label: weekdayName(value, locale.value) }));
+});
 const hintKeys = { interval: "form.intervalHint", monthly: "form.monthEndHint", cron: "form.cronHint" } as const;
 const hint = computed(() => {
   const kind = draft.value.kind;
@@ -50,8 +75,8 @@ function set<K extends keyof FrequencyDraft>(key: K, value: FrequencyDraft[K]) {
         :disabled="disabled"
         :model-value="draft.every"
         class="number"
-        :min="1"
-        :max="1000"
+        :min="interval.minimum"
+        :max="interval.maximum"
         :step="1"
         step-strictly
         controls-position="right"
@@ -79,8 +104,8 @@ function set<K extends keyof FrequencyDraft>(key: K, value: FrequencyDraft[K]) {
       v-if="draft.kind === 'monthly'"
       :model-value="draft.day"
       class="number"
-      :min="1"
-      :max="31"
+      :min="month.minimum"
+      :max="month.maximum"
       :step="1"
       step-strictly
       controls-position="right"
