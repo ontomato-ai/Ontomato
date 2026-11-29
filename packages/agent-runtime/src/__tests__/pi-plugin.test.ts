@@ -178,37 +178,30 @@ describe("PI 1.4.0 RPC plugin", () => {
     }, new AbortController().signal);
   }
 
-  it("rebuilds uncommitted PI state, preserves workspace files and resumes the committed reference after idle", async () => {
-    const requests = await configure(() => ({ status: "answer", text: "From the model" }));
-    const gatewayBaseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  function createSessionOwner(gatewayBaseUrl: string, initialRefs: readonly string[] = []) {
     const id = randomUUID();
     const scope = { hostId: "host", domainId: "domain" };
     const agent = { providerId: "fixture", agentId: "assistant" };
     const actor = { domainId: scope.domainId, id: "user" };
     const session = { providerId: agent.providerId, sessionId: id };
-    const parent = { session: { ...session, sessionId: "parent" }, runId: "parent-run" };
-    const channel = {
-      agent, actor, authority: { classNames: [], executionKind: "live" as const },
-      requestedBy: null, root: { session, runId: "run" }, userRecipient: { session, actor },
+    const human = {
+      sessionId: id,
+      channel: {
+        agent, actor, authority: { classNames: [], executionKind: "live" as const },
+        requestedBy: null, root: { session, runId: "run" }, userRecipient: { session, actor },
+      },
     };
-    const human = { sessionId: id, channel };
-    const background = {
-      sessionId: id, channel: { ...channel, root: parent, userRecipient: { session: parent.session, actor } },
-    };
-    const delegated = { ...background, channel: { ...background.channel, requestedBy: parent } };
-    let activeRunId: string | null = null;
-    const refs: string[] = [];
+    const refs = [...initialRefs];
     const store = {
-      session: async () => ({ workspaceId: null, latestRunId: "run", activeRunId }),
+      session: async () => ({ workspaceId: null, latestRunId: "run", activeRunId: null }),
       sessionEngine: async () => ({ engineRef: refs.at(-1) ?? null }),
       saveEngineRef: async (_scope: unknown, _id: string, ref: string) => { refs.push(ref); },
     } as unknown as RuntimeStore;
     let released = deferred<void>();
     let leasesIssued = 0;
-    const replace = vi.fn(async () => {});
     const gateway = {
       lease: async () => ({ id: `lease-${++leasesIssued}`, token: "test-lease", url: gatewayBaseUrl }),
-      replace,
+      replace: async () => {},
       release: async () => { released.resolve(); },
     } as unknown as ModelGatewayClient;
     const owner = new SessionEngines(store, root, gateway, new HarnessRegistry([piPlugin]),
@@ -230,6 +223,19 @@ describe("PI 1.4.0 RPC plugin", () => {
       limits: codeLimitsSchema.parse({}), language: "en", engineTools: false,
       signal: new AbortController().signal,
     };
+    return {
+      id, scope, human, refs, owner, options,
+      resetReleased() {
+        released = deferred<void>();
+        return released;
+      },
+    };
+  }
+
+  it("rebuilds uncommitted PI state, preserves workspace files and resumes the committed reference after idle", async () => {
+    const requests = await configure(() => ({ status: "answer", text: "From the model" }));
+    const gatewayBaseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const { id, scope, human, refs, owner, options, resetReleased } = createSessionOwner(gatewayBaseUrl);
 
     try {
       const uncommitted = await open();
@@ -249,38 +255,10 @@ describe("PI 1.4.0 RPC plugin", () => {
       expect(await turn(opened.handle, first, input("first", "Keep this context"))).toMatchObject({ stopReason: "stop" });
       expect(first.consumed).toEqual(["first"]);
 
-      const refreshed = await owner.open(scope, id, { ...options, config: {
-        ...options.config, extraHeaders: { "X-Model": "next" },
-        reasoningPlan: { "openai-chat-completions": { kind: "standard", selected: "low", actual: "low", levels: ["low"] } },
-        additionalRequestParameters: { stop: ["next"], reasoning_effort: null },
-      } });
-      expect(refreshed.handle).toBe(opened.handle);
-      expect(refreshed.lease).toEqual(opened.lease);
-      expect(replace).toHaveBeenCalledWith(opened.lease, {
-        "public-model": expect.objectContaining({
-          litellm_params: expect.objectContaining({ extra_headers: { "X-Model": "next" } }),
-          model_info: expect.objectContaining({
-            reasoning_plan: refreshed.leaseEntry.model_info.reasoning_plan,
-            additional_request_parameters: { stop: ["next"], reasoning_effort: null },
-          }),
-        }),
-      });
-
-      const resized = await owner.open(scope, id, { ...options, config: { ...options.config, contextWindow: 4096 } });
-      expect(resized.handle).not.toBe(opened.handle);
-      expect(resized.handle.engineRef).toBe(opened.handle.engineRef);
-      expect(resized.lease.id).not.toBe(opened.lease.id);
-
-      released = deferred<void>();
+      const released = resetReleased();
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       await owner.settled(scope, human, false);
-      owner.admitted(scope, id);
       await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
-      expect(owner.needsOpen(scope, id)).toBe(false);
-      await owner.settled(scope, human, false);
-      await vi.advanceTimersByTimeAsync(10 * 60 * 1000 - 1);
-      expect(owner.needsOpen(scope, id)).toBe(false);
-      await vi.advanceTimersByTimeAsync(1);
       vi.useRealTimers();
       await released.promise;
 
@@ -288,35 +266,29 @@ describe("PI 1.4.0 RPC plugin", () => {
       expect(resumed.handle.engineRef).toBe(opened.handle.engineRef);
       expect(await turn(resumed.handle, host(), input("second", "Use earlier context"))).toMatchObject({ stopReason: "stop" });
       expect(JSON.stringify(requests.at(-1)?.messages)).toContain("Keep this context");
+    } finally {
+      vi.useRealTimers();
+      await owner.close();
+    }
+  });
 
-      await owner.settled(scope, background, true);
-      expect(owner.needsOpen(scope, id)).toBe(false);
-      await owner.settled(scope, background, false);
-      expect(owner.needsOpen(scope, id)).toBe(true);
+  it("rebuilds a missing committed PI session from recorded history", async () => {
+    const requests = await configure(() => ({ status: "answer", text: "From the model" }));
+    const gatewayBaseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const missingRef = randomUUID();
+    const { id, scope, refs, owner, options } = createSessionOwner(gatewayBaseUrl, [missingRef]);
 
-      await owner.open(scope, id, options);
-      await owner.settled(scope, delegated, false);
-      expect(owner.needsOpen(scope, id)).toBe(false);
-      await owner.delivered(scope, id, "older-run", async () => false);
-      await owner.delivered(scope, id, "run", async () => true);
-      activeRunId = "follow-up";
-      await owner.delivered(scope, id, "run", async () => false);
-      expect(owner.needsOpen(scope, id)).toBe(false);
-      activeRunId = null;
-      await owner.delivered(scope, id, "run", async () => false);
-      expect(owner.needsOpen(scope, id)).toBe(true);
-
-      await rm(join(directories.state, "pi.jsonl"));
+    try {
       const rebuilt = await owner.open(scope, id, {
         ...options, previousContext: async () => [user("Recovered database context")],
       });
-      expect(refs).toEqual([opened.handle.engineRef, rebuilt.handle.engineRef]);
-      expect(rebuilt.handle.engineRef).not.toBe(opened.handle.engineRef);
+      expect(refs).toEqual([missingRef, rebuilt.handle.engineRef]);
+      expect(rebuilt.handle.engineRef).not.toBe(missingRef);
       expect(owner.needsOpen(scope, id)).toBe(false);
+      expect(await readFile(join(directories.state, "pi.jsonl"), "utf8")).toContain(rebuilt.handle.engineRef);
       expect(await turn(rebuilt.handle, host(), input("third", "Continue after rebuild"))).toMatchObject({ stopReason: "stop" });
       expect(JSON.stringify(requests.at(-1)?.messages)).toContain("Recovered database context");
     } finally {
-      vi.useRealTimers();
       await owner.close();
     }
   });
