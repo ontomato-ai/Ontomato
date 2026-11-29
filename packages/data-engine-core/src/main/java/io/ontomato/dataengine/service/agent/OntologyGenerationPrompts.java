@@ -25,7 +25,6 @@ public class OntologyGenerationPrompts {
   public static final String CLASS_DEF = "{{CLASS_DEF}}";
   public static final String BUSSINESS_KNOWLEDGE = "{{BUSSINESS_KNOWLEDGE}}";
 
-  public static final String DSL_RULE = "{{DSL_RULE}}";
   public static final String USER_QUESTION = "{{USER_QUESTION}}";
 
   public static final String REPORT_CARD_PROGRAMMER_SERVER_PORT = "{{SERVER_PORT}}";
@@ -61,10 +60,6 @@ public class OntologyGenerationPrompts {
     // class definition description
     String classDef = DBSchemaUtil.generateClassNameMarkDown(jsonRule, classNames);
     prompt = prompt.replace(CLASS_DEF, classDef);
-
-    // DSL syntax
-    String dslRule = DslRuleUtil.generateWholeDslRule(jsonRule);
-    prompt = prompt.replace(DSL_RULE, dslRule);
 
     // Only the independent describer receives the rule-based blind projection.
     prompt = prompt.replace(QUERY_LOGIC, JSON.toJSONString(
@@ -140,10 +135,6 @@ public class OntologyGenerationPrompts {
     String classDef = DBSchemaUtil.generateClassNameMarkDown(jsonRule, null);
     prompt = prompt.replace(CLASS_DEF, classDef);
 
-    // DSL syntax
-    String dslRule = DslRuleUtil.generateWholeDslRule(jsonRule);
-    prompt = prompt.replace(DSL_RULE, dslRule);
-
     // user requirement
     prompt = prompt.replace(USER_QUESTION, question);
 
@@ -200,10 +191,6 @@ public class OntologyGenerationPrompts {
     // class definition description
     String classDef = DBSchemaUtil.generateClassNameMarkDown(jsonRule, null);
     prompt = prompt.replace(CLASS_DEF, classDef);
-
-    // DSL syntax
-    String dslRule = DslRuleUtil.generateWholeDslRule(jsonRule);
-    prompt = prompt.replace(DSL_RULE, dslRule);
 
     // user requirement
     prompt = prompt.replace(USER_QUESTION, question);
