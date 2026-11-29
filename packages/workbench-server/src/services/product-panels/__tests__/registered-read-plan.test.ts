@@ -3936,16 +3936,19 @@ it("presents removals for the four governance lists from the same owner batch", 
     { typeId: ORG_UNIT, method: "members", rowType: ORG_MEMBERSHIP, id: REMOVE_ORG_MEMBERSHIP, button: "removeMember" },
     { typeId: ORG_UNIT, method: "positions", rowType: ORG_POSITION, id: DELETE_ORG_POSITION, button: "deletePosition" },
   ];
-  const rows = [
-    { primaryKey: "blocked", label: "Blocked", fields: {} },
-    { primaryKey: "allowed", label: "Allowed", fields: {} },
-  ];
   const results: JavaPanelReadResult[] = [];
   const calls = [];
   const expected = [];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const { typeId, method, rowType, id, button } of cases) {
     const query = method === "query";
+    const membershipKeys = typeId === ORG_UNIT && method === "members"
+      ? { blocked: "selected-unit:u-blocked", allowed: "selected-unit:u-allowed" }
+      : { blocked: "blocked", allowed: "allowed" };
+    const rows = [
+      { primaryKey: membershipKeys.blocked, label: "Blocked", fields: {} },
+      { primaryKey: membershipKeys.allowed, label: "Allowed", fields: {} },
+    ];
     const value = query ? { rows, total: 23 } : rows;
     const params = query ? { search: "filtered", page: { number: 2, size: 5 } } : {};
     const primaryKey = query ? {} : { primaryKey: "selected-unit" };
@@ -3960,12 +3963,15 @@ it("presents removals for the four governance lists from the same owner batch", 
         declaration: { result: query ? "panelRecordQuery" : "panelRecordList", ...(!query && { rowType }) },
         selection: { typeId, method, ...primaryKey }, params, inputs: {},
       });
-      const ownerConcluded = (typeId === ROLE || typeId === PERMISSION_POLICY) && method === "query";
+      const ownerConcluded = ((typeId === ROLE || typeId === PERMISSION_POLICY) && method === "query")
+        || (typeId === ORG_UNIT && method === "members");
       results.push({
-        status: "ready", payload: ownerConcluded || !bound ? value : { value, rowRefusals: { blocked: "Owner reason", allowed: null } },
-        ...(ownerConcluded && bound && { rowOperations: { [typeId]: {
-          blocked: { [id]: { available: false, unavailable: { reason: "Owner reason" } } },
-          allowed: { [id]: { available: true } },
+        status: "ready", payload: ownerConcluded || !bound ? value : { value, rowRefusals: {
+          [membershipKeys.blocked]: "Owner reason", [membershipKeys.allowed]: null,
+        } },
+        ...(ownerConcluded && bound && { rowOperations: { [rowType]: {
+          [membershipKeys.blocked]: { [id]: { available: false, unavailable: { reason: "Owner reason" } } },
+          [membershipKeys.allowed]: { [id]: { available: true } },
         } } }),
       });
       calls.push({
@@ -3974,8 +3980,8 @@ it("presents removals for the four governance lists from the same owner batch", 
         ...(ownerConcluded && bound && { rowOperations: [id] }),
       });
       expected.push({ status: "ready", value, ...(bound && { rowOperations: {
-        [`${rowType}:blocked`]: { [button]: { available: false, unavailable: { reason: "Owner reason" } } },
-        [`${rowType}:allowed`]: { [button]: { available: true } },
+        [`${rowType}:${membershipKeys.blocked}`]: { [button]: { available: false, unavailable: { reason: "Owner reason" } } },
+        [`${rowType}:${membershipKeys.allowed}`]: { [button]: { available: true } },
       } }) });
     }
   }
@@ -4651,7 +4657,14 @@ it("uses the verified MCP scope and keeps tools and configured forms behind thei
     ] } },
     { status: "forbidden", reason: "MCP configuration read denied" },
     { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID" },
-    { status: "ready", value: { values: { name: "", url: "", headers: [] }, save: { method: "POST", path: "/api/mcp/services" } } },
+    { status: "ready", value: {
+      values: { name: "", url: "", headers: [] },
+      fields: expect.arrayContaining([expect.objectContaining({
+        path: "/headers",
+        control: expect.objectContaining({ kind: "object-array", presentation: "inline", reorderable: false, addLabel: "Add header" }),
+      })]),
+      save: { method: "POST", path: "/api/mcp/services" },
+    } },
     { status: "ready", value: {
       values: { name: "Draft", headers: [{ name: "Authorization", value: "", storedName: "Authorization" }] },
       errors: [{ field: "/url", code: "invalid_format" }],
@@ -4724,6 +4737,7 @@ it("reads external MCP services using only the batch management approval and AGE
     { method: "list", result: "panelRecordList", response: visible },
     { method: "record", primaryKey: serviceId, result: "panelRecord", response: approved(emptyRange) },
     { method: "record", primaryKey: missingId, result: "panelRecord", response: visible },
+    { method: "record", primaryKey: "invalid-id", result: "panelRecord", response: visible },
     { method: "list", result: "panelRecordList", response: { status: "forbidden", error: "MCP list denied" } },
     { method: "record", primaryKey: unusedId, result: "panelRecord", response: {
       ...visible, visibility: { AGENT: { USE: { ...emptyRange, all: true } } },
@@ -4752,6 +4766,7 @@ it("reads external MCP services using only the batch management approval and AGE
       ] },
       { status: "ready", value: { primaryKey: serviceId, fields: { headerNames: "Authorization" } } },
       { status: "error", code: "NOT_FOUND", message: "External MCP service not found" },
+      { status: "error", code: "NOT_FOUND", message: "External MCP service not found" },
       { status: "forbidden", reason: "MCP list denied" },
       { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID", message: expect.stringContaining("AGENT/VIEW") },
       { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID",
@@ -4767,7 +4782,7 @@ it("reads external MCP services using only the batch management approval and AGE
       call: { type: EXTERNAL_MCP_SERVICE, name: method, parameters: primaryKey ? { primaryKey } : {} },
     })));
     expect(fetch).toHaveBeenCalledTimes(4);
-    expect(query).toHaveBeenCalledTimes(4);
+    expect(query).toHaveBeenCalledTimes(5);
   } finally {
     pool.mockRestore();
   }

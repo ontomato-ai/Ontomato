@@ -1,5 +1,4 @@
 import { z } from "zod";
-import type { AgentHostAgent } from "@ontomato/contracts/agent-host";
 import { agentObjectAccessSchema } from "@ontomato/contracts/object-policy-access";
 import {
   ontologyAgentModelSchema, ontologyAgentModelWriteSchema, type ModelSelection,
@@ -14,6 +13,7 @@ import { HttpError } from "../../utils/errors";
 import { isAppBuilderKind } from "../app-builder/definition";
 import { createAppBuilderDefinition } from "../app-builder/panel-model";
 import { isOpsDiagnosisKind } from "../ops-diagnosis/definition";
+import { conversationAgentRow } from "../assistant/definition-directory-reads";
 import { agentDefinitionRecord } from "../assistant/definition-record";
 import { agentDefinitionFromRow } from "../assistant/definitions";
 import { formJsonSchema, modelPanelField, modelSelectionWrite } from "../assistant/model-panel-form";
@@ -22,11 +22,9 @@ import {
 } from "../assistant/definition-form";
 import { assistantDescription, assistantName } from "../assistant/labels";
 import { isPresetAgentKind } from "../assistant/preset-definitions";
-import { assistantService } from "../assistant/service";
 import { assistantStore, type AssistantOwner, type AgentRow } from "../assistant/store";
-import { readFavorites } from "../platform-home/service";
 import { createOpsDiagnosisDefinition } from "../ops-diagnosis/panel-model";
-import { decideObjects, readAgentAccess, readObjectRanges, requireAllowed, type ObjectVisibilityRange } from "../product-governance/authorization";
+import { decideObjects, readAgentAccess, requireAllowed, type ObjectVisibilityRange } from "../product-governance/authorization";
 import { agentObject, allowedAgents } from "../assistant/authorization";
 import { ownerEnvelopeSchema } from "./data-query-operations";
 import { operationHost } from "./operation-host";
@@ -49,7 +47,6 @@ const agentListFactsSchema = z.object({
   applicationNames: z.record(z.string(), z.string()),
 });
 const recordApplicationNameSchema = z.object({ applicationName: z.string().min(1) });
-const retrieverCountSchema = z.union([z.literal(0), z.literal(1)]);
 const localRecordFactsSchema = z.object({ editable: z.boolean(), shared: z.boolean().optional() });
 const localFormFactsSchema = agentFormExecutionFactsSchema.extend({ editable: z.boolean() });
 const retrievalFormFactsSchema = z.object({ retriever: retrieverFactsSchema });
@@ -198,18 +195,6 @@ function visibleAgentMcpUsage(
 
 type FormInputs = Pick<PanelFormRequest, "values" | "changedField">;
 
-function conversationAgentRow(agent: AgentHostAgent): PanelRecord {
-  const description = agent.description?.trim();
-  return {
-    primaryKey: agent.id,
-    className: AGENT_DEFINITION,
-    label: agent.name,
-    ...(description && { subtitle: description }),
-    fields: { icon: agent.icon ?? "" },
-    outputs: { applicationId: agent.applicationId },
-  };
-}
-
 export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: AssistantCredentials) {
   const systems = createSystemAgentOwners(owner, viewer);
   const systemLevel = () => tForLocale(viewer.locale, "panels.agentDefinition.systemLevel");
@@ -236,19 +221,6 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     const source = isAppBuilderKind(agent.kind) ? systems.builder : isOpsDiagnosisKind(agent.kind) ? systems.diagnosis : undefined;
     return source ? source.read().then(definition => systemRecord(definition, canEdit, applicationName, domainShared))
       : storedRecord(agent, canEdit, applicationName, domainShared);
-  }
-
-  const countLocal = (view: ObjectVisibilityRange) =>
-    assistantStore.countVisibleAgentDefinitions(owner.domainId, view, { includeSystem: true });
-  const presentCount = (local: number, retrievers: number) => ({ rows: [], total: local + retrievers });
-
-  async function viewRetrieval() {
-    try {
-      return await systems.retrieval.read();
-    } catch (error) {
-      if (!(error instanceof HttpError && error.status === 403)) throw error;
-      return undefined;
-    }
   }
 
   async function grants(id: string) {
@@ -286,40 +258,6 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
   }
 
   return {
-    async available(
-      params: { search?: string; favoritesOnly?: boolean } = {},
-      visibleAgents?: AgentHostAgent[],
-    ): Promise<PanelRecord[]> {
-      const [{ agents }, favorites] = await Promise.all([
-        visibleAgents ? Promise.resolve({ agents: visibleAgents }) : assistantService.agents(owner, viewer),
-        readFavorites(owner),
-      ]);
-      const enabled = agents.filter(agent => agent.enabled);
-      const favoriteIds = favorites.filter(item => item.kind === "agent").map(item => item.id);
-      const favoriteSet = new Set(favoriteIds);
-      const ordered = params.favoritesOnly
-        ? favoriteIds.flatMap(id => enabled.find(agent => agent.id === id) ?? [])
-        : enabled;
-      const queryText = params.search?.trim().toLocaleLowerCase() ?? "";
-      return ordered.flatMap((agent): PanelRecord[] => {
-        const row = conversationAgentRow(agent);
-        if (queryText && !`${row.label}\n${row.subtitle ?? ""}`.toLocaleLowerCase().includes(queryText)) {
-          return [];
-        }
-        return [{
-          ...row,
-          fields: {
-            category: "agents",
-            ...row.fields,
-            favorite: favoriteSet.has(agent.id),
-          },
-          outputs: {
-            ...row.outputs,
-            openPath: `/agents/chat?agentId=${encodeURIComponent(agent.id)}`,
-          },
-        }];
-      });
-    },
     async listFromBatch({ VIEW, EDIT }: Record<"VIEW" | "EDIT", ObjectVisibilityRange>, payload: unknown, { applicationId }: { applicationId?: string } = {}) {
       const { retriever, applicationNames } = agentListFactsSchema.parse(payload);
       const applicationLabel = (id: string | null) =>
@@ -338,17 +276,6 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     retrievalRecordFromBatch(payload: unknown) {
       const { retriever, shared } = retrievalRecordFactsSchema.parse(payload);
       return systemRecord(retrievalDefinition(retriever, viewer.locale), retriever.editable, recordApplicationName(retriever.applicationId, payload), shared);
-    },
-    async count() {
-      const [total, retriever] = await Promise.all([
-        readObjectRanges("AGENT", ["VIEW"], viewer).then(({ VIEW }) => countLocal(VIEW)),
-        viewRetrieval(),
-      ]);
-      return presentCount(total, Number(retriever !== undefined));
-    },
-    async countFromBatch(view: ObjectVisibilityRange, payload: unknown) {
-      const retrievers = retrieverCountSchema.parse(payload);
-      return presentCount(await countLocal(view), retrievers);
     },
     async form(primaryKey: string, inputs: FormInputs) {
       validateId(primaryKey);
@@ -451,14 +378,6 @@ export const agentDefinitionDataReadRegistrations: RegisteredDataReadRegistratio
   ...(["record", "grants", "grantRows", "form", "createForm"] as const).map(method =>
     ownerReadRegistration(AGENT_DEFINITION, method, ({ owner, credentials, selection, params }) =>
       prepareAgentDefinitionRead(owner, credentials, selection, params))),
-  localReadRegistration(AGENT_DEFINITION, "available", {
-    visibility: agentUseVisibility,
-    async read(owner, ranges, _facts, credentials, _key, params) {
-      const { listAssistantAgentsInRange } = await import("../assistant/agents");
-      const { agents } = await listAssistantAgentsInRange(owner, credentials, ranges!.AGENT.USE);
-      return createAgentDefinitionDirectory(owner, credentials).available(params, agents);
-    },
-  }),
   ownerReadRegistration(AGENT_DEFINITION, "conversationCandidates", ({ owner, credentials, entryApplication, selection, params, cache }) => ({
     visibility: agentUseVisibility,
     present(_payload, ranges) {
@@ -474,12 +393,6 @@ export const agentDefinitionDataReadRegistrations: RegisteredDataReadRegistratio
       });
     },
   })),
-  localReadRegistration(AGENT_DEFINITION, "count", {
-    visibility: [{ kind: "AGENT", verbs: ["VIEW"] }],
-    readJavaFacts: true,
-    read: (owner, ranges, facts, credentials) =>
-      createAgentDefinitionDirectory(owner, credentials).countFromBatch(ranges!.AGENT.VIEW, facts),
-  }),
   localReadRegistration(AGENT_DEFINITION, "list", {
     visibility: [{ kind: "AGENT", verbs: ["VIEW", "EDIT"] }],
     readJavaFacts: true,

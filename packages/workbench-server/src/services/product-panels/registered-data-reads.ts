@@ -4,6 +4,7 @@ import { feedbackDataReadRegistrations } from "../admin/feedback-panel-reads";
 import { modelSettingsDataReadRegistrations } from "../admin/model-settings-panel";
 import { applicationBuilderPanelDataReadRegistrations } from "../app-builder/application-panel-reads";
 import { applicationBuilderSourceDataReadRegistrations } from "../app-builder/registered-source-reads";
+import { agentDefinitionDirectoryReadRegistrations } from "../assistant/definition-directory-reads";
 import { assistantDataReadRegistrations } from "../assistant/panel-reads";
 import { dashboardMetricDataReadRegistrations } from "../dashboard/panel-chart-read-plan";
 import { dashboardLocalDataReadRegistrations } from "../dashboard/panel-reads";
@@ -36,6 +37,7 @@ export const registeredDataReads: readonly RegisteredDataReadRegistration[] = [
   ...assistantDataReadRegistrations,
   ...applicationCatalogueDataReadRegistrations,
   ...agentDefinitionDataReadRegistrations,
+  ...agentDefinitionDirectoryReadRegistrations,
   ...productCatalogueDataReadRegistrations,
   ...assetGraphDataReadRegistrations,
   ...favoriteDataReadRegistrations,
