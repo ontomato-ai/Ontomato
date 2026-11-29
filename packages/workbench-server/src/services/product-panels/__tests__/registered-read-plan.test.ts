@@ -5809,6 +5809,7 @@ it("reads builder source panes from admitted application facts and the original 
   }
   const catalogue = {
     ...meta, id: appId, source: "domain", canMaintain: true, canEditEntries: true, allowStandalone: true,
+    includePlatformAgentsInChat: false,
     entryCount: 0, entry: { path: "/applications/app-live", renderer: "panels" }, groups: [], panelUses: [],
   };
   const ready = (payload?: object) => ({ status: "ready", payload });
@@ -5821,13 +5822,17 @@ it("reads builder source panes from admitted application facts and the original 
 
   try {
     const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
-    expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
+    const answers = await runPreparedDataReads(credentials, prepared);
+    expect(answers).toMatchObject([
       { status: "ready", value: [{ primaryKey: APPLICATION_SOURCE_FILE }] },
       { status: "ready", value: { primaryKey: APPLICATION_SOURCE_FILE, fields: { content: expect.stringContaining("Source application") } } },
       { status: "ready", value: { fields: { content: "+ changed", materialized: true } } },
       { status: "ready", value: { rows: [{ primaryKey: headCommit, fields: { isHead: true } }], nextCursor: "8", hasMore: true } },
       { status: "ready", value: [{ primaryKey: releaseId, fields: { isCurrent: true } }] },
     ]);
+    expect(answers[1]).toMatchObject({ value: { fields: {
+      content: expect.stringMatching(/"includePlatformAgentsInChat"\s*:\s*false/),
+    } } });
     expect(mocks.read.mock.lastCall![1].map(({ call }: JavaPanelRead) => call)).toEqual([
       undefined, { type: APPLICATION, name: "record", parameters: { primaryKey: appId } },
       undefined, { type: APPLICATION, name: "record", parameters: { primaryKey: appId } },
