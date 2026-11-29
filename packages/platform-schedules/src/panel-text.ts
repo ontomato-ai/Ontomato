@@ -15,7 +15,6 @@ export function scheduledTaskFieldLabels(translate: (key: string) => string) {
 }
 
 export interface ScheduledTaskPanelText {
-  title: string;
   loadFailed: string;
   form: Record<
     | "app"
@@ -79,7 +78,6 @@ export interface ScheduledTaskPanelText {
 /** Exposes the same owner messages in the Node locale pack's flat format. */
 export function scheduledTaskPanelMessages(text: ScheduledTaskPanelText): Record<string, string> {
   return {
-    "platformSchedules.title": text.title,
     "platformSchedules.loadFailed": text.loadFailed,
     ...Object.fromEntries(Object.entries(text.form).map(([key, value]) => [`platformSchedules.form.${key}`, value])),
     ...Object.fromEntries(Object.entries(text.definitionStatus).map(([key, value]) => [`platformSchedules.definitionStatus.${key}`, value])),
@@ -103,7 +101,6 @@ export function scheduledTaskPanelMessages(text: ScheduledTaskPanelText): Record
 }
 
 export const scheduledTaskPanelTextEn = {
-  title: "Task triggers",
   loadFailed: "Couldn't load the scheduled tasks.",
   form: {
     app: "Application",
@@ -197,7 +194,6 @@ export const scheduledTaskPanelTextEn = {
 } satisfies ScheduledTaskPanelText;
 
 export const scheduledTaskPanelTextZhCn = {
-  title: "任务触发",
   loadFailed: "定时任务列表加载失败。",
   form: {
     app: "应用",
