@@ -14,6 +14,11 @@ import {
   openAgentSessionReply,
   readAgentSessionHistory,
 } from "../assistant/session-panel-reads";
+import {
+  admitAgentSessionTaskSnapshot,
+  openAgentSessionTaskSnapshot,
+  readAgentSessionTaskSnapshot,
+} from "../assistant/session-panel-tasks";
 import { assistantStore } from "../assistant/store";
 import { favoriteTargetKey, isFavoriteTarget, readFavoriteKeySet } from "../platform-home/service";
 import type { ProductOwner } from "../product-governance/service-authentication";
@@ -337,6 +342,16 @@ export const agentSessionDataReadRegistrations: RegisteredDataReadRegistration[]
     read: (owner, _ranges, _facts, credentials, _key, params) =>
       createAgentSessionReadAdapter(owner, credentials).tasks(params as SessionTaskParams),
   }),
+  {
+    ...localReadRegistration(AGENT_SESSION, "taskSnapshot", {
+      read: (owner, _ranges, _facts, _credentials, primaryKey) => readAgentSessionTaskSnapshot(owner, primaryKey!),
+    }),
+    continuous: {
+      delivery: "value",
+      admit: admitAgentSessionTaskSnapshot,
+      open: openAgentSessionTaskSnapshot,
+    },
+  },
   localReadRegistration(AGENT_SESSION, "list", {
     read: (owner, _ranges, _facts, credentials, _key, params) => createAgentSessionReadAdapter(owner, credentials)
       .list(params as Parameters<ReturnType<typeof createAgentSessionReadAdapter>["list"]>[0]),

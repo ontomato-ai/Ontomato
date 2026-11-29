@@ -1,4 +1,5 @@
 import { agentSessionHistoryShape, agentSessionReplyItemShape } from "../agent-session-read-values";
+import { agentSessionTaskSnapshotShape } from "../agent-session-task-snapshot";
 import { agentObjectAccessSchema } from "../object-policy-access";
 import { sdkGenericPanelReadResultShapes as sdkResults } from "../panel-operations";
 import {
@@ -70,6 +71,13 @@ export const agentSessionTypes: Readonly<Record<string, OwnerObjectDeclaration>>
         result: sdkResults.panelRecordQuery,
         rowType: AGENT_SESSION,
         outputs: agentSessionOutputs,
+      },
+      taskSnapshot: {
+        source: "object",
+        parameterMode: "fixed",
+        params: {},
+        delivery: "value",
+        result: agentSessionTaskSnapshotShape,
       },
       list: {
         source: "type",
