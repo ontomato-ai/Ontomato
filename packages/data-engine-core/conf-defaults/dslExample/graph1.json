@@ -1,9 +1,14 @@
 {
-	"patterns": [{
-		"objects": [{
-			"class": "/temp01",
-			"variable": "temp01"
-		}]
-	}],
-	"pattern_logic": "and"
+  "patterns": [
+    {
+      "objects": [
+        {
+          "class": "/temp01",
+          "variable": "temp01",
+          "idx": 0
+        }
+      ]
+    }
+  ],
+  "pattern_logic": "and"
 }

@@ -25,3 +25,5 @@
         - It is not allowed to perform sort operations on Bucket type fields in output
 		- interval is the time granularity of the aggregation; it is a string consisting of a numeric part and a time unit part, the numeric part is a positive integer, and the time unit part is "m" (minute), "h" (hour), "d" (day), "w" (week), "M" (month) or "y" (year), for example aggregating by one week is "1w"
         - The time series data output of a bucket type field outputs the timestamp, metric name, metric value and label of the time series data at the same time, so there is no need to output the timestamp and metric value separately
+
+	For example, first project `{"variable":"r","field":"metrics","as":"record_metrics"}`, then use `{"variable":"t","field":"record_metrics","as":"daily_metrics","function":"sum","interval":"1d","time_range":{"start":"2024-01-01 00:00:00","end":"2024-01-31 23:59:59"},"conditions":[]}` in the detail output.

@@ -58,7 +58,7 @@ do not look for a metric to reuse or compare against.
   delivery itself runs the query and reports any error. To see a result first, run that same file
   with ontology-query's `execute-dsl`, and when it answers the question deliver it unchanged rather than writing it
   again. `preview` takes the same arguments as `deliver` and is only for a real doubt about the result.
-- A small table's rows come back in the command's response; open the file only when you need more.
+- If the delivery receipt includes the small table's rows, use them without reopening the file to verify it.
 - Reference the returned file; never edit its rows or receipt.
 
 ### File fields

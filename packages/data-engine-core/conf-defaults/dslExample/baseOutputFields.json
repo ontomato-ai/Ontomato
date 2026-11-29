@@ -1,25 +1,12 @@
-[{
-	"as": "suspect_id",
-	"variable": "suspect",
-	"field": "id"
-}, {
-	"as": "suspect_status",
-	"variable": "suspect",
-	"field": "status"
-}, {
-	"as": "suspect_city",
-	"variable": "suspect",
-	"field": "city"
-}, {
-	"as": "category",
-	"variable": "suspect",
-	"field": "category"
-}, {
-	"as": "created_at",
-	"variable": "suspect",
-	"field": "created_at"
-}, {
-	"as": "priority",
-	"variable": "suspect",
-	"field": "priority"
-}]
+[
+  {
+    "variable": "record",
+    "field": "id",
+    "as": "record_id"
+  },
+  {
+    "variable": "record",
+    "field": "category",
+    "as": "category"
+  }
+]

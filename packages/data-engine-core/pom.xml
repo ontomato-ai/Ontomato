@@ -93,7 +93,13 @@
         <resource><directory>../contracts/src</directory><targetPath>ontology-contracts</targetPath><includes><include>agent-artifact-markdown-prompt.json</include><include>agent-visibility-prompt.json</include><include>query-subgraph.schema.json</include><include>query-package.schema.json</include><include>authoring.java.schema.json</include></includes></resource>
         <resource><directory>../contracts/src</directory><targetPath>ontology-contracts</targetPath><includes><include>workbench-management-operations.json</include><include>fixed-product-access.json</include></includes></resource>
         <resource><directory>../contracts</directory><targetPath>ontology-contracts</targetPath><includes><include>query-subgraph.md</include><include>query-package.md</include><include>examples/query-subgraphs.json</include><include>examples/query-packages.json</include></includes></resource>
-    </resources><plugins><plugin>
+    </resources><testResources>
+        <testResource><directory>src/test/resources</directory></testResource>
+        <testResource><directory>conf-defaults</directory><includes>
+            <include>dslRule/*.md</include>
+            <include>dslExample/*.json</include>
+        </includes></testResource>
+    </testResources><plugins><plugin>
         <groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId>
         <configuration><annotationProcessorPaths combine.children="append"><path>
             <groupId>org.apache.logging.log4j</groupId><artifactId>log4j-core</artifactId><version>${log4j2.version}</version>

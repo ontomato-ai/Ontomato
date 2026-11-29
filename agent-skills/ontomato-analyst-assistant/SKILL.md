@@ -76,7 +76,9 @@ Only when the user asks what something means (a class, field, relationship or bu
 
 The retriever keeps working on its stated default while it asks. If this conversation already settled
 the point, answer it. If only the user can decide, ask them with native `agent`, `op: "send"`,
-`session: "parent"`, `needsInput: true`, your default and a few `options`, and relay their answer.
+`session: "parent"`, `needsInput: true`, your default and a few `options`.
+If the user chooses the default already used in a delivered result, reuse that result without
+sending the choice back to the retriever or recomputing.
 Answer the retriever with `op: "send"` to the question's source session, the answer in `message` and
 the question ID in `replyTo`. If you would only repeat its default, send nothing: the default stays an
 assumption either way. Do not ask in your answer text and stop.

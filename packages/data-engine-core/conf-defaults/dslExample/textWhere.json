@@ -1,6 +1,8 @@
 {
-	"fields": [],
-	"query": "sensor malfunction",
-	"operator": "match",
-	"boost": 1.0
+  "fields": [
+    "description"
+  ],
+  "query": "example terms",
+  "operator": "match",
+  "boost": 1.0
 }

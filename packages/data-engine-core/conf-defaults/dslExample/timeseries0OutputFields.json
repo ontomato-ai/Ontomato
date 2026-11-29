@@ -1,5 +1,5 @@
 [{
-	"as": "suspect_metrics",
-	"variable": "suspect",
+	"as": "record_metrics",
+	"variable": "record",
 	"field": "metrics"
 }]

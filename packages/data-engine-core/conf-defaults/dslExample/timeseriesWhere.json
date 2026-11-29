@@ -10,7 +10,7 @@
 			"conditions": [{
 					"metric": "name",
 					"operator": "=",
-					"value": "cpu"
+					"value": "example_metric"
 				},
 				{
 					"metric": "value",

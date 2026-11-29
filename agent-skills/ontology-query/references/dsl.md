@@ -15,10 +15,12 @@ The runtime tool equivalents are `ontology_schema`, `ontology_dsl_reference` and
 accepts either `dsl` or a workspace JSON `path`. Its Java endpoint receives one
 DSL object, never a runtime path or user/domain override.
 
-The generated `exampleMarkdown` contains one DSL object as an illustration.
-Submit that object itself, not the Markdown fence. Use only
-the returned class/attribute/relationship names and supported read operations.
-Do not invent SQL or write actions. Re-fetch rules after changing class scope.
+Read both `syntaxMarkdown` and `exampleMarkdown` in full. If needed, save the
+response and print each decoded Markdown field separately. Do not truncate or
+slice either field. The generated example illustrates one DSL object with
+placeholder names. Submit the JSON object itself. Use the real class, field and
+relationship names from `schema` and supported read operations. Re-fetch the
+rules after changing class scope.
 
 A response is `{"data": [{"answer": [rows]}], ...}` with optional partial-result
 metadata: `data` is an array, and the rows of the query are `data[0].answer`, each

@@ -3,6 +3,7 @@ package io.ontomato.dataengine.service.agent;
 import com.alibaba.fastjson2.*;
 import io.ontomato.dataengine.service.RuntimeCodeClient;
 import io.ontomato.dataengine.service.agent.AgentRuntimeClient.SkillVersion;
+import io.ontomato.dataengine.util.DslRuleUtil;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.springframework.stereotype.Service;
@@ -179,7 +180,11 @@ public class OntologyAgentDefinitions {
             resource("ontology-contracts/agent-artifact-markdown-prompt.json"), String.class);
     var definition = baseDefinition(domain, remainingMs, preload(preload(skills, DATASET_SKILL), RuntimeCodeClient.SKILL));
     definition.put("agentId", OntologyAgentStore.RETRIEVER);
-    definition.put("systemPrompt", prompt(language, "data-retrieval", "system") + "\n\n" + markdown);
+    definition.put(
+        "systemPrompt",
+        prompt(language, "data-retrieval", "system") + "\n\n"
+            + markdown + "\n\n"
+            + DslRuleUtil.completeDslReference(language != null && language.startsWith("zh")));
     definition.putAll(models.selection(domain, OntologyAgentStore.RETRIEVER));
     return definition;
   }

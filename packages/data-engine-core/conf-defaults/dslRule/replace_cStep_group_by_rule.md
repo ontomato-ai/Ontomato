@@ -13,6 +13,17 @@ One step with one object
 ]}}
 ```
 
+One step with related objects and detail rows
+
+```json
+{"problem":"List people and their departments","answer":{"steps":[
+  {"graph":{"patterns":[{"objects":[{"class":"person","variable":"p","idx":0},{"class":"department","variable":"d","idx":1}],
+    "relationship":[{"from":0,"to":1,"type":["belongs_to"],"min_hops":1,"max_hops":1}]}]},
+   "output":{"to_user":true,"fields":[{"variable":"p","field":"id","as":"person_id"},
+    {"variable":"d","field":"id","as":"department_id"}]}}
+]}}
+```
+
 Two steps with related objects
 
 ```json

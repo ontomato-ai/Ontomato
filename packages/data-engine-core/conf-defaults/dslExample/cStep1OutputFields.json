@@ -1,4 +1,6 @@
-[{
-	"as": "area_ratio",
-	"expr": "(temp01.area / temp01.total_area) * 100"
-}]
+[
+  {
+    "expr": "(temp01.lower_bound / temp01.upper_bound) * 100",
+    "as": "bound_percent"
+  }
+]
