@@ -1,3 +1,4 @@
+import "agent-session-legacy-reference/invariants";
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { createApp, h, ref } from "vue";
@@ -19,11 +20,14 @@ import {
   applyHistoryPage,
   applyRunSnapshot,
   emptyConversation,
-} from "../../../../../../../packages/agent-shell-ui/src/conversation";
+  createAgentHostClient,
+  conversationItems,
+  skillOfCommand,
+  stepActivity,
+} from "agent-session-legacy-reference";
 import TaskCard from "../../../../../../../packages/agent-shell-ui/src/components/tasks/TaskCard.vue";
 import { shellContextKey } from "../../../../../../../packages/agent-shell-ui/src/context";
-import { createAgentHostClient } from "../../../../../../../packages/agent-shell-ui/src/host";
-import { conversationItems, type TaskCardView } from "../../../../../../../packages/agent-shell-ui/src/view";
+import type { TaskCardView } from "../../../../../../../packages/agent-shell-ui/src/view";
 import { createAgentSessionReadState } from "../../../../../../../packages/apps-sdk/src/chat/session-read";
 import { agentSessionDataReadRegistrations } from "../../../../../../../packages/workbench-server/src/services/product-panels/agent-session-panel";
 import type {
@@ -417,6 +421,20 @@ function soleDelegatedTask(tasks: readonly (TaskCardView | { kind: "quality" })[
  * usage, terminal outcome, collaboration references and artifact references. In particular, raw task fixtures are
  * never merged into the SDK answer. The independently bound task read and original task source are compared separately.
  */
+describe("original tool command display", () => {
+  it("names the skill whose script a bash command runs", () => {
+    expect(skillOfCommand("python skills/ontomato-analyst/scripts/query.py --q x")).toBe("ontomato-analyst");
+    expect(skillOfCommand("cd /w && node ./skills/report-writer/run.mjs")).toBe("report-writer");
+    expect(skillOfCommand("python outputs/skills.py")).toBeNull();
+  });
+
+  it("shows asking for data as calling the skill, and reading the script as neither", () => {
+    const step = (command: string) => ({ toolName: "bash", skill: "ontomato-analyst", args: { command } });
+    expect(stepActivity(step("cd skills/ontomato-analyst && node ontomato.mjs ask --question q"))).toBe("skill");
+    expect(stepActivity(step("cat skills/ontomato-analyst/ontomato.mjs"))).toBe("run");
+  });
+});
+
 describe("128 original AgentSession page and registered SDK reads", () => {
   it.each(recordedScenarios)("%s: recorded history", async scenario => {
     for (const recording of loadRecordings(scenario)) {

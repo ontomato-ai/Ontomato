@@ -79,6 +79,25 @@ class ApplicationCatalogReconciliationTest extends PostgresTestDatabase {
         return jdbc.queryForList("SELECT * FROM sys_application ORDER BY id");
     }
 
+    @Test void reconcilesChatContentInPlaceUnderTheSameEntryDecision() {
+        var chatReader = new QueryAccessService.GrantUser("reader", "domain");
+        var settings = new ApplicationPanelUse("agents-agent-settings", "agents-agent-settings",
+            "builtin-product-agent-settings", "/agents/settings", null, Map.of("en", "Settings"));
+        deniedEntries.add("reader:agents/agents-agent-settings");
+        var entry = JSONObject.of("renderer", "agents", "path", "/agents", "entryKey", "agents", "home", "/agents/chat");
+        var names = Map.of("en", "Agent platform");
+        var content = new ApplicationPanelUse("agents", "agents", "builtin-product-agents-conversation", "/agents/chat", null, names);
+        for (var uses : List.of(List.of(settings), List.of(content, settings))) {
+            var declaration = new ApplicationCatalog.Declaration(names, Map.of(), "agents", List.of(), uses);
+            catalog.reconcileBuiltins("workbench", List.of(new ApplicationCatalog.Builtin("agents", "native", "top",
+                "business", 10, entry, null, declaration)));
+            var opened = catalog.resolveEntry("/agents/chat", chatReader).getObject("use", ApplicationPanelUse.class);
+            assertEquals("agents", opened.id());
+            assertEquals(uses.contains(content) ? content.panelId() : null, opened.panelId());
+            assertEquals(List.of("/agents/chat"), catalog.visible(chatReader).getFirst().getList("entryPaths", String.class));
+        }
+    }
+
     @Test void keepsExistingDomainAndClasspathEntryRegistrationsAfterUpgrade() throws Exception {
         new ApplicationCatalogUpgrade.Builtins(catalog).afterPropertiesSet();
         var author = new QueryAccessService.GrantUser("author", "domain");

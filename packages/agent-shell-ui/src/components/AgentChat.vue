@@ -17,6 +17,7 @@ import type {
   RegisteredConversationActions,
   ShellFeedbackPort,
   ShellLabels,
+  ShellPanelOperationsPort,
   ToolRendererOverride,
 } from "../types";
 import ShellConversation from "./ShellConversation.vue";
@@ -31,11 +32,13 @@ const props = withDefaults(
     labels: ShellLabels;
     artifact?: AgentArtifactTarget | null;
     display?: () => ConversationDisplay | null;
+    pageLinks?: ShellContext["pageLink"];
     collapsed?: boolean;
     greeting?: string;
     description?: string;
     entry?: ComposerEntry | null;
     feedback?: ShellFeedbackPort;
+    panelOperations?: ShellPanelOperationsPort;
     customInput?: (text: string) => boolean;
     artifactRenderers?: readonly ArtifactRendererOverride[];
     inlineArtifactAlreadyShown?: ShellContext["inlineArtifactAlreadyShown"];
@@ -46,6 +49,7 @@ const emit = defineEmits<{
   "update:artifact": [target: AgentArtifactTarget | null];
   expand: [];
 }>();
+const draft = defineModel<string>("draft");
 const slots = useSlots();
 
 const stream = inject(pageSessionStream, null);
@@ -123,9 +127,9 @@ provide(shellContextKey, {
   },
   pageLink: (href) => {
     const current = display();
-    return current ? displayLink(current)(href) : null;
+    return current ? displayLink(current, props.pageLinks)(href) : props.pageLinks?.(href) ?? null;
   },
-  questions: displayQuestions(questions, display, () => props.conversation.sessionId),
+  questions: displayQuestions(questions, display, () => props.conversation.sessionId, props.panelOperations),
 });
 </script>
 
@@ -155,6 +159,8 @@ provide(shellContextKey, {
       :greeting="greeting"
       :description="description"
       :entry="entry"
+      :question-dock="display()?.questionDock.value"
+      v-model:draft="draft"
       @expand="emit('expand')"
       @send="actions.send"
       @stop="actions.cancel"

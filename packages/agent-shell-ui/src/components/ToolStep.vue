@@ -3,10 +3,10 @@ import { computed, inject, ref } from "vue";
 import { Check, CircleAlert, CircleHelp, FilePen, FileText, LoaderCircle, Puzzle, Terminal, Wrench } from "lucide-vue-next";
 import { shellContextKey } from "../context";
 import { describeTool } from "../tools";
-import type { DisplayProcessStep, ToolStepProps } from "../types";
+import type { ToolStepProps } from "../types";
 
 /** Default view of one tool call: read, write, edit, bash (skill scripts by skill name), others generic. */
-const props = defineProps<Omit<ToolStepProps, "step"> & { step: DisplayProcessStep }>();
+const props = defineProps<ToolStepProps>();
 const shell = inject(shellContextKey)!;
 const open = ref(false);
 const title = computed(() => describeTool(props.step, shell.labels.value));
@@ -27,10 +27,6 @@ const icon = computed(() => {
 const running = computed(() => props.step.status === "running" || props.step.status === "streaming");
 const unknownLabel = computed(() => shell.labels.value.toolOutcomeUnknown ?? "Outcome unknown");
 const unknownHint = computed(() => shell.labels.value.toolOutcomeUnknownHint ?? "");
-const inputText = computed(() => {
-  const step = props.step;
-  return step.args === undefined ? step.input : JSON.stringify(step.args, null, 2);
-});
 </script>
 
 <template>
@@ -59,9 +55,9 @@ const inputText = computed(() => {
       <CircleHelp :size="13" />
       <span>{{ unknownHint }}</span>
     </div>
-    <template v-if="inputText !== undefined">
+    <template v-if="step.input !== undefined">
       <div class="body-label">{{ shell.labels.value.toolInput }}</div>
-      <pre>{{ inputText }}</pre>
+      <pre>{{ step.input }}</pre>
     </template>
     <template v-if="step.output">
       <div class="body-label">{{ shell.labels.value.toolOutput }}</div>

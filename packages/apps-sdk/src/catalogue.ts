@@ -131,7 +131,7 @@ const components: readonly ComponentMetadata[] = [
     role: "control",
     group: "conversation",
     meaning:
-      "Displays the selected agent's conversation. Bind candidates to AgentDefinition.conversationCandidates and history, reply, taskSnapshot, taskProcess and runArtifacts to the selected AgentSession. The member's agent declaration supplies the initial selection. Bind createSession to the selected agent, and send, answer and cancel to the selected session. Session and agent IDs support reopening a conversation; artifact identifies the selected file for AgentArtifactPreview. Use the projection ref to call component.requestArtifactAction(message) to request an artifact action in the open session; it requires acceptance of a new run. The component claims the page composer while mounted. sessionContext supplies the creation context.",
+      "Displays the selected agent's conversation. Bind candidates to AgentDefinition.conversationCandidates and history, reply, taskSnapshot, taskProcess and runArtifacts to the selected AgentSession. The member's agent declaration supplies the initial selection. The optional agentKind input requests an agent from the registered candidates. A supplied agentId takes precedence even when that ID is unavailable. Bind the draft input and output to the same string state to prefill and observe the current composer text. The read-only cancelRunId identifies the run that the selected session can stop; offer a stop action only when it has a value. For an additional composer, contextSuffix supplies { sessionId, suffix } from the same member; append a nonempty suffix after a blank line only for the matching session. Bind createSession to the selected agent, and send, answer and cancel to the selected session. Session and agent IDs support reopening a conversation. Set sessionApplicationId to admit requested session IDs against their registered history before opening. Artifact identifies the selected file for AgentArtifactPreview. Use the projection ref to call component.requestArtifactAction(message) to request an artifact action in the open session; it requires acceptance of a new run. The component claims the page composer while mounted. sessionContext supplies the creation context.",
     effects: "Creates conversations and sends, answers or cancels through the member's registered operations. Reads and operations use the current reader's permissions.",
     bindsElement: ["PlatformObjectType:platform:AgentDefinition", "PlatformObjectType:platform:AgentSession"],
     data: {
@@ -147,7 +147,9 @@ const components: readonly ComponentMetadata[] = [
       sessionTarget: { kind: "object", objectType: "platform:AgentSession" },
       sessionId: { kind: "scalar", type: "string" },
       agentId: { kind: "scalar", type: "string" },
+      agentKind: { kind: "scalar", type: "string" },
       artifact: { kind: "json" },
+      draft: { kind: "scalar", type: "string" },
     },
     outputs: {
       agentTarget: { kind: "object", objectType: "platform:AgentDefinition" },
@@ -155,14 +157,17 @@ const components: readonly ComponentMetadata[] = [
       sessionId: { kind: "scalar", type: "string" },
       agentId: { kind: "scalar", type: "string" },
       artifact: { kind: "json" },
+      draft: { kind: "scalar", type: "string" },
     },
     readOnlyOutputs: {
       status: { kind: "scalar", type: "string" },
       sessionId: { kind: "scalar", type: "string" },
       busy: { kind: "scalar", type: "boolean" },
+      cancelRunId: { kind: "scalar", type: "string" },
+      contextSuffix: { kind: "json" },
     },
     configProps: [
-      "showHeader", "placeholderKey", "sessionContext", "collapsed", "greeting", "greetingKey", "description",
+      "showHeader", "placeholderKey", "sessionContext", "sessionApplicationId", "collapsed", "greeting", "greetingKey", "description",
       "descriptionKey", "feedback", "customInput", "artifactRenderers", "inlineArtifactAlreadyShown",
     ],
   }),
@@ -425,13 +430,13 @@ const components: readonly ComponentMetadata[] = [
     role: "control",
     group: "action",
     meaning:
-      "Runs one declared platform operation or customer business Action on an object, on a checked list, or with no target; use for writes and batch actions.\n\n- It shows and runs the operation as its owner admits it now, never a copy of what the page knew when the panel was written. When the owner marks the operation unavailable and `hideWhenUnavailable` is false, the button stays disabled and shows the owner's reason in a hover/focus tooltip.\n- When the owner declares editable inputs, a click collects and validates them in a parameter dialog first; an operation without editable parameters runs straight away.\n- The outcome is reported where the reader is looking: one message for a single write, item by item beside a batch, and a refusal or failure beside the button. A read that answers with a top-level message is said in the owner's words too.\n- What a write removed is let go of by the panel: a selection holding it is cleared and a checked list drops it.",
+      "Runs one declared platform operation or customer business Action on an object, on a checked list, or with no target; use for writes and batch actions.\n\n- It shows and runs the operation as its owner admits it now, never a copy of what the page knew when the panel was written. Set `iconOnly` with an `icon` to show a compact action. Its surface label supplies the hover title and accessible name. When the owner marks the operation unavailable and `hideWhenUnavailable` is false, the button stays disabled and shows the owner's reason in a hover/focus tooltip.\n- When the owner declares editable inputs, a click collects and validates them in a parameter dialog first; an operation without editable parameters runs straight away.\n- The outcome is reported where the reader is looking: one message for a single write, item by item beside a batch, and a refusal or failure beside the button. A read that answers with a top-level message is said in the owner's words too.\n- What a write removed is let go of by the panel: a selection holding it is cleared and a checked list drops it.",
     effects: "Runs the named operation as the reader, as its owner admits it now.",
     bindsElement: ["PlatformOperation:*", "Action:*"],
     // The button reads no datum: its operation is the projection's, described by its owner as admitted now.
     data: {},
     configProps: [
-      "operation", "type", "plain", "text", "showBatchCount", "icon", "parameters", "label", "labelKey", "size",
+      "operation", "type", "plain", "text", "showBatchCount", "icon", "iconOnly", "parameters", "label", "labelKey", "size",
       "disabled", "hideWhenUnavailable", "showResult", "notifySuccess",
     ],
   }),

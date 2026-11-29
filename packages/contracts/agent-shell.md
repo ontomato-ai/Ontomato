@@ -34,23 +34,22 @@ calls the shell's exposed `send` lets the change take effect first (after
 
 ## Host proxy interface
 
-The shell talks to every host through one interface shape, the agent-host
-contract: agents, session list/creation/deletion, session and run snapshots,
-starting a run (also the continuation after a clarifying answer), the event
-stream, cancellation, artifact resolution and content, with paths relative to
-the host's prefix. `createAgentHostClient({request})` implements it once;
-a host supplies an authenticated `request` for paths under its prefix, which alone
-scopes the host. The wire types are those of [agent-host.md](agent-host.md),
-imported from `@ontomato/contracts/agent-host`.
+The native shell uses the agent-host client for available agents, recent sessions, page
+entry sends, artifact resolution and content, and page-level run notices. A host supplies an
+authenticated `request` for paths under its own prefix. The wire types are those of
+[agent-host.md](agent-host.md), imported from `@ontomato/contracts/agent-host`.
 
-Messages, events and artifacts keep the runtime's PI shapes. Run state is
+The conversation body uses the registered AgentChat member. Messages and process are read from
+`AgentSession.history` and `reply`, with `taskSnapshot`, `taskProcess` and `runArtifacts`
+for their respective views. Creating, sending, cancelling and answering use the member's
+registered operations. Run state is
 `status` + `stopReason` + `errorMessage`; the shell never derives
 completed/failed/needs-input states. A session's title is the first user message
 verbatim; there is no model-generated title and no follow-up suggestion.
 
 ## List run state
 
-When another entry point starts a new run in the currently open conversation, the shell attaches to its snapshot and event stream through the page's existing feed.
+When another entry point starts a run, the page feed reports it and the registered conversation refreshes its own history and reply.
 
 A row's `latestRun` follows the runtime, not the conversation that happens to be
 open. The host's own notice routes ([agent-host.md](agent-host.md)) are the source:
@@ -82,12 +81,10 @@ watch no longer do. `useAgentNav` therefore has no `markRun` or exported `runSta
 and `promoteSession(session, title)` only places or moves a row and fills an empty
 title, keeping the `latestRun` an existing row already has.
 
-Snapshots and frames merge by message ID, `toolCallId` and artifact ID, never by
-array position. Events at or below a run's applied `seq` are ignored;
-`snapshot_required` or a transport error makes the shell re-read the run
-snapshot and subscribe after its cursor. Detaching never cancels execution;
-cancel is an explicit user action. Frames apply in batches once per animation
-frame from a bounded queue.
+The SDK merges reply messages and process entries by identity and resumes from the
+registered read's consumed position. The shell renders the ordered display values.
+Detaching an observation leaves execution running. Cancellation uses the registered
+operation when the reader asks to stop.
 
 Host-specific endpoints stay outside the shell. Feedback storage is one: the
 shell shows rating buttons and calls the host's `feedback` port.

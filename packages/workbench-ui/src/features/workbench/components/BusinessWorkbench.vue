@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch, computed } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Component, type FunctionalComponent, type VNode } from "vue";
 import { platformRoutes as routes } from "@ontomato/platform-shell/routes";
 import { ElMessage } from "element-plus";
 import { useI18n } from "vue-i18n";
@@ -7,9 +7,9 @@ import { isNavigationFailure, NavigationFailureType, useRoute, useRouter, type R
 import {
   AgentShell, useAgentNav, useConversationDisplay, useSessionRunFeed,
   type DisplayHistory, type DisplayPage, type DisplayPageController, type DisplayView, type PageContext, type PageSelection,
-  type ShellBottomEntry, type ShellFeatureDeclaration, type ShellWorkbenchDeclaration,
+  type PanelChatHost, type ShellBottomEntry, type ShellFeatureDeclaration, type ShellWorkbenchDeclaration,
 } from "@ontomato/agent-shell-ui";
-import { useLeaveConfirmation, usePageAccess, usePageAdmission, usePilotPage, useUnsavedChanges } from "@ontomato/platform-shell";
+import { useLeaveConfirmation, usePageAccess, usePageAdmission, usePilotPage, useUnsavedChanges, type PanelInstanceView } from "@ontomato/platform-shell";
 import "@ontomato/agent-shell-ui/style.css";
 import type { DisplayPageAddressInput } from "@ontomato/contracts/agent-presentation";
 import type { WorkbenchAppearance } from "@ontomato/contracts/workbench-appearance";
@@ -17,7 +17,10 @@ import { getWorkbenchAppearance } from "../api";
 import { createAssistantClient, createAssistantFeedback, createPanelOperationSettings } from "../assistant-host";
 import { readRememberedAgent, readRememberedSession, rememberAgent, rememberSession } from "../remembered-agent";
 import { useShellLabels } from "../../../composables/useShellLabels";
-import TurnDiagnoseButton from "../../diagnosis/components/TurnDiagnoseButton.vue";
+import { agentArtifactTargetSchema, type AgentArtifactTarget, type AgentHostSession } from "@ontomato/contracts/agent-host";
+import { panelOperationConfirmationResultSchema } from "@ontomato/contracts/panel-agent";
+import { AGENT_DEFINITION, AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
+import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import DatasetActions from "./DatasetActions.vue";
 import ChartFileActions from "./ChartFileActions.vue";
 import WorkbenchAppearanceDialog from "./WorkbenchAppearanceDialog.vue";
@@ -43,6 +46,7 @@ const props = withDefaults(
     features?: ShellFeatureDeclaration[];
     defaultLogo: string;
     defaultBrandName: string;
+    conversationPanel?: Component;
   }>(),
   { features: () => [] },
 );
@@ -173,45 +177,259 @@ const inPanelApplication = computed(() => display.page.value?.featureId === PANE
 
 /** The open conversation. The address carries it while a page beside it is shown. */
 const conversationId = ref<string | null>(null);
-let linkedSessionAdmission = 0;
+const conversationPanelHost = shallowRef<(Pick<PanelInstanceView, "applyState" | "invoke"> & {
+  renderAgentPicker?(): VNode | null;
+}) | null>(null);
+const ConversationAgentPicker: FunctionalComponent = () => conversationPanelHost.value?.renderAgentPicker?.() ?? null;
+const conversationPanelState = shallowRef<Readonly<Record<string, RuntimeJsonValue>>>({});
+const conversationPanelMounted = ref(false);
+const panelChoosesAgents = computed(() => Boolean(props.conversationPanel));
+let pendingPrefill: string | null = null;
+function writeConversationDraft(value: string) {
+  if (!conversationPanelMounted.value || !conversationPanelHost.value) {
+    pendingPrefill = value;
+  } else if (value !== conversationPanelState.value.draft) {
+    conversationPanelHost.value.applyState({ draft: value });
+  }
+}
+const conversationDraft = computed({
+  get: () => queryText(conversationPanelState.value.draft) ?? "",
+  set: writeConversationDraft,
+});
+const conversationReady = computed(() => conversationPanelMounted.value && conversationPanelState.value.status === "ready");
+const sendingFromPane = ref(false);
+const cancelRunId = computed(() => {
+  const { sessionTarget, cancelRunId } = conversationPanelState.value;
+  return sessionTarget && typeof sessionTarget === "object" && "primaryKey" in sessionTarget
+    && sessionTarget.primaryKey === conversationId.value ? queryText(cancelRunId) : null;
+});
+const shell = ref<InstanceType<typeof AgentShell> | null>(null);
+const conversationServices: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers"> = {
+  feedback, panelOperations, pageLinks, artifactRenderers,
+};
 
-/** The session ownership fact, read before the address is allowed to open the conversation here. */
-async function linkedSession(sessionId: string) {
-  return (await client.readHistory(sessionId)).session;
+function objectTarget(className: string, primaryKey: string | null) {
+  return primaryKey ? { className, primaryKey } : null;
 }
 
-/**
- * A session-only address is admitted before anything is shown: a conversation owned by another application's agent
- * never reaches the shell, so it cannot blank, redirect, or load half way.
- */
+function reportConversationState(state: Readonly<Record<string, RuntimeJsonValue>>) {
+  conversationPanelState.value = state;
+  const id = queryText(state.sessionId);
+  if (id && conversationId.value === null && state.sessionTarget && typeof state.sessionTarget === "object"
+    && "primaryKey" in state.sessionTarget && state.sessionTarget.primaryKey === id) {
+    conversationId.value = id;
+    void nav.loadSessions();
+  }
+  const agent = queryText(state.agentId);
+  const target = state.agentTarget;
+  const selectedAgent = target && typeof target === "object" && "primaryKey" in target ? queryText(target.primaryKey) : null;
+  if (agent && selectedAgent === agent && id === conversationId.value && agent !== agentId.value) nav.adoptAgent(agent);
+  else if (panelChoosesAgents.value && selectedAgent && selectedAgent !== agentId.value) {
+    if (state.requestedSessionId === id && id !== null) nav.adoptAgent(selectedAgent);
+    else agentId.value = selectedAgent;
+  }
+}
+
+watch([agentId, conversationId, conversationPanelMounted], ([agent, session, ready], old) => {
+  if (!ready) return;
+  const patch = {
+    ...(old[0] !== agent || !old[2] ? { agentTarget: objectTarget(AGENT_DEFINITION, agent) } : {}),
+    ...(old[1] !== session || !old[2] ? { sessionTarget: objectTarget(AGENT_SESSION, session) } : {}),
+    ...(pendingPrefill !== null ? { draft: pendingPrefill } : {}),
+  };
+  pendingPrefill = null;
+  conversationPanelHost.value!.applyState(patch);
+}, { flush: "sync" });
+
+async function invokeChatOperation(operation: "createSession" | "send" | "cancel", input?: Record<string, unknown>) {
+  const port = conversationPanelHost.value;
+  if (!port || !conversationPanelMounted.value) throw new Error(t("assistant.loadFailed"));
+  const value = await port.invoke(`chat.${operation}`, input);
+  if (!value || typeof value !== "object" || !("decision" in value)) throw new Error(t("assistant.loadFailed"));
+  const receipt = panelOperationConfirmationResultSchema.parse({
+    decision: value.decision,
+    ...("response" in value ? { response: value.response } : {}),
+  });
+  if (receipt.decision === "cancel") return null;
+  if (receipt.response.kind === "not-dispatched") throw new Error(receipt.response.message);
+  const outcome = receipt.response.outcome;
+  if (outcome?.kind === "success") return outcome.data;
+  throw new Error(outcome && "message" in outcome ? outcome.message : t("assistant.loadFailed"));
+}
+
+let paneSubmission = 0;
+function resetPaneSubmission() {
+  paneSubmission++;
+  sendingFromPane.value = false;
+}
+
+async function sendInConversation(text: string, continuation = false) {
+  const agent = agentId.value;
+  if (!agent || !conversationReady.value || sendingFromPane.value) return false;
+  const request = ++paneSubmission;
+  let session = conversationId.value;
+  if (continuation && !session) return false;
+  sendingFromPane.value = true;
+  try {
+    const context = display.pageContext.value;
+    const suffix = conversationPanelState.value.contextSuffix;
+    const line = suffix && typeof suffix === "object" && "sessionId" in suffix && suffix.sessionId === session
+      && "suffix" in suffix && typeof suffix.suffix === "string" ? suffix.suffix : "";
+    const binding = feed.stream?.binding;
+    const pageSkillContext = display.pageSkill.value;
+    const initialPage = context ? display.pageSnapshot(context) : undefined;
+    if (!session) {
+      const created = await invokeChatOperation("createSession");
+      if (!created || request !== paneSubmission || agentId.value !== agent || conversationId.value || unmounted.value) return false;
+      const id = queryText(created.sessionId);
+      if (!id) throw new Error(t("assistant.loadFailed"));
+      conversationId.value = id;
+      session = id;
+      void nav.loadSessions();
+    }
+    await nextTick();
+    if (request !== paneSubmission || unmounted.value || agentId.value !== agent || conversationId.value !== session) return false;
+    const receipt = await invokeChatOperation("send", {
+      message: line ? `${text}\n\n${line}` : text,
+      ...(pageSkillContext ? { pageSkillContext } : {}),
+      ...(binding ? { presentationBinding: { ...binding, ...(initialPage ? { initialPage } : {}) } } : {}),
+    });
+    if (receipt !== null && conversationId.value === session && display.view.value === "full") {
+      await display.setView("side");
+    }
+    return receipt !== null;
+  } catch (error) {
+    if (continuation) throw error;
+    if (!unmounted.value && request === paneSubmission) ElMessage.error(error instanceof Error ? error.message : String(error));
+    return false;
+  } finally {
+    if (request === paneSubmission) sendingFromPane.value = false;
+  }
+}
+
+async function continueInConversation(text: string) {
+  if (!await sendInConversation(text, true)) throw new Error(labels.value.working);
+}
+
+async function cancelInConversation() {
+  const runId = cancelRunId.value;
+  if (!runId) return;
+  await invokeChatOperation("cancel", { runId }).catch(error =>
+    ElMessage.error(error instanceof Error ? error.message : String(error)));
+}
+
+let linkedSessionAdmission = 0;
+
+async function waitForConversationPanel() {
+  if (!props.conversationPanel) return false;
+  if (!conversationPanelMounted.value && !unmounted.value) {
+    await new Promise<void>(resolve => {
+      const stop = watch([conversationPanelMounted, unmounted], ([mounted, disposed]) => {
+        if (mounted || disposed) { stop(); resolve(); }
+      });
+    });
+  }
+  return !unmounted.value && conversationPanelMounted.value;
+}
+
 async function admitLinkedSession(id: string) {
   const admission = ++linkedSessionAdmission;
-  if (!(await agentsKnown())) return;
-  const linked = await linkedSession(id);
-  if (unmounted.value || admission !== linkedSessionAdmission) return;
-  if (linked.applicationId !== "agents") {
-    if (unmounted.value || admission !== linkedSessionAdmission) return;
-    ElMessage.error(t("assistant.sessionOtherApplication"));
-    return;
-  }
-  nav.adoptAgent(linked.agentId);
-  conversationId.value = id;
+  if (conversationId.value === id) return true;
+  if (!await waitForConversationPanel() || admission !== linkedSessionAdmission || !conversationPanelHost.value) return false;
+  const host = conversationPanelHost.value;
+  host.applyState({ requestedSessionId: id });
+  // Give the member the new request before interpreting its current report. Intermediate reports may be coalesced.
+  await nextTick();
+  const outcome = () => {
+    if (admission !== linkedSessionAdmission || unmounted.value || !conversationPanelMounted.value) return false;
+    const state = conversationPanelState.value;
+    if (state.requestedSessionId !== id) return null;
+    if (state.status === "ready" && state.sessionId === id) return true;
+    if (state.status === "forbidden" || state.status === "error" || state.status === "other-application") return false;
+    return null;
+  };
+  const ready = outcome() ?? await new Promise<boolean>(resolve => {
+    const stop = watch(outcome, result => {
+      if (result !== null) { stop(); resolve(result); }
+    }, { flush: "sync" });
+  });
+  if (admission !== linkedSessionAdmission || unmounted.value) return false;
+  host.applyState({ requestedSessionId: null });
+  return ready;
 }
 
 function openLinkedSession(id: string) {
-  void admitLinkedSession(id).catch((error) => {
-    if (!unmounted.value) ElMessage.error(error instanceof Error ? error.message : String(error));
+  void admitLinkedSession(id).then(admitted => {
+    if (admitted) conversationId.value = id;
   });
 }
 
 watch(
   () => route.query.sessionId,
-  (id) => {
+  (id, previous) => {
     if (requestedAgent() || requestedAgentKind()) return;
     if (typeof id === "string" && id !== conversationId.value) openLinkedSession(id);
+    else if (id == null && typeof previous === "string") {
+      linkedSessionAdmission++;
+      if (conversationPanelMounted.value) conversationPanelHost.value?.applyState({ requestedSessionId: null });
+      conversationId.value = null;
+    }
   },
 );
-const shell = ref<InstanceType<typeof AgentShell> | null>(null);
+
+const displayedConversationArtifact = computed<AgentArtifactTarget | null>(() => {
+  const target = display.target.value;
+  if (target?.kind !== "artifact" || target.open.artifact.sessionId !== conversationId.value) return null;
+  const { artifact: { sessionId, runId, path }, title } = target.open;
+  return { sessionId, runId, path, ...(title && { title }) };
+});
+
+function sameArtifact(left: AgentArtifactTarget | null, right: AgentArtifactTarget | null) {
+  return left?.sessionId === right?.sessionId && left?.runId === right?.runId && left?.path === right?.path;
+}
+
+function reportDisplayedArtifact() {
+  if (!conversationPanelMounted.value) return;
+  const reported = agentArtifactTargetSchema.safeParse(conversationPanelState.value.artifact).data ?? null;
+  const displayed = displayedConversationArtifact.value;
+  if (!sameArtifact(reported, displayed) || reported?.title !== displayed?.title) {
+    conversationPanelHost.value?.applyState({ artifact: displayed });
+  }
+}
+
+watch(display.target, (target, previous) => {
+  if (target?.kind === "artifact" || previous?.kind === "artifact") reportDisplayedArtifact();
+});
+
+watch(() => conversationPanelState.value.artifact, async (value, _old, onCleanup) => {
+  const displayed = displayedConversationArtifact.value;
+  if (value === null && displayed) {
+    await display.close();
+    return;
+  }
+  const parsed = agentArtifactTargetSchema.safeParse(value);
+  if (!parsed.success || parsed.data.sessionId !== conversationId.value) return;
+  const target = parsed.data;
+  if (sameArtifact(target, displayed)) {
+    const shown = display.target.value;
+    if (shown?.kind === "artifact" && target.title) display.nameArtifact(shown.open.key, target.title);
+    return;
+  }
+  let watching = true;
+  onCleanup(() => { watching = false; });
+  try {
+    const artifact = await client.resolveArtifact(target.sessionId, target.runId, target.path);
+    if (!watching || conversationId.value !== target.sessionId) return;
+    if (!artifact || !await display.openArtifact({ artifact, key: `${artifact.runId}:${artifact.path}`, title: target.title ?? artifact.path.split("/").at(-1)! })) {
+      if (watching) reportDisplayedArtifact();
+    }
+  } catch (error) {
+    if (watching) {
+      reportDisplayedArtifact();
+      ElMessage.error(error instanceof Error ? error.message : String(error));
+    }
+  }
+});
 
 /**
  * An answer may link a page of the platform; the shell asks here rather than importing another application's routes.
@@ -258,20 +476,28 @@ const workbench = computed<ShellWorkbenchDeclaration>(() => ({
   ),
 }));
 
-/**
- * The one navigation state: the platform column lists the agents and conversations from it, and this conversation
- * sends and promotes into it, so the two cannot disagree.
- */
+
+/** The platform column shares the selection with the mounted conversation and reads summaries from the directory. */
 const nav = useAgentNav({
   client: () => client,
   agentId: () => agentId.value,
   setAgentId: (id) => (agentId.value = id),
   sessionId: () => conversationId.value,
   setSessionId: (id) => (conversationId.value = id),
+  panelChoosesAgents: () => panelChoosesAgents.value,
+  // Choosing a conversation closes the page open beside the one left, except the page a link is placing a message from:
+  // that page is the message's, and drawing it again would only read it again.
   onLeaveConversation: () => {
     if (placingFrom === null || display.page.value?.address.split("?")[0] !== placingFrom) void display.close();
   },
 });
+function refreshSessionSummaries(ids: readonly string[]) {
+  void nav.refreshSessionSummaries(ids).catch(error => ElMessage.error(error instanceof Error ? error.message : String(error)));
+}
+watch(display.objectRefresh, change => {
+  const ids = change?.affected?.objects?.flatMap(object => object.objectType === AGENT_SESSION ? [object.primaryKey] : []);
+  if (ids?.length) refreshSessionSummaries(ids);
+}, { flush: "sync" });
 watch(locale, () => {
   void nav.loadAgents().catch((error) => ElMessage.error(error instanceof Error ? error.message : String(error)));
 });
@@ -287,10 +513,15 @@ function openSettings() {
 }
 
 // Both sidebar views follow their runs through the same page-level stream.
-useSessionRunFeed({
+const feed = useSessionRunFeed({
   port: client.sessionRuns,
   sessions: () => nav.sessions.value,
   presentation: true,
+  onNotice(frame) {
+    if (frame.type === "run_started" && (frame.sessionId === conversationId.value || nav.sessions.value.some(row => row.id === frame.sessionId))) {
+      refreshSessionSummaries([frame.sessionId]);
+    }
+  },
   onError: (error) => ElMessage.error(error instanceof Error ? error.message : String(error)),
 });
 
@@ -316,7 +547,7 @@ let placingFrom: string | null = null;
 
 function giveBack(prompt: string | null) {
   pendingLink = null;
-  if (prompt) void nextTick(() => shell.value?.fill(prompt));
+  if (prompt) writeConversationDraft(prompt);
 }
 const knowsPage = () =>
   display.load.value.status !== "loading" && nav.agentsState.value === "ready"
@@ -364,6 +595,37 @@ const linkAddress = () =>
     queryText(route.query.page),
   ]);
 
+function clearAgentLinkAddress() {
+  const { agentId: _agent, agentKind: _kind, sessionId: _session, prompt: _prompt, prefill: _prefill, ...query } = route.query;
+  return router.replace({ query, hash: route.hash });
+}
+
+async function admitPanelAgent(id: string | null, kind: string | null, stale: () => boolean) {
+  if (!await waitForConversationPanel() || stale() || !conversationPanelHost.value) return false;
+  const host = conversationPanelHost.value;
+  const requested = { requestedAgentId: id, requestedAgentKind: id ? null : kind };
+  host.applyState(requested);
+  await nextTick();
+  const outcome = () => {
+    if (stale() || !conversationPanelMounted.value) return false;
+    const state = conversationPanelState.value;
+    if (queryText(state.requestedAgentId) !== requested.requestedAgentId
+      || queryText(state.requestedAgentKind) !== requested.requestedAgentKind) return null;
+    if (state.status === "forbidden" || state.status === "error") return false;
+    const target = state.agentTarget;
+    const chosen = target && typeof target === "object" && "primaryKey" in target ? queryText(target.primaryKey) : null;
+    return state.status === "ready" && chosen && (!id || chosen === id) ? chosen : null;
+  };
+  const accepted = outcome() ?? await new Promise<string | false>(resolve => {
+    const stop = watch(outcome, result => {
+      if (result !== null) { stop(); resolve(result); }
+    });
+  });
+  if (stale()) return false;
+  host.applyState({ requestedAgentId: null, requestedAgentKind: null });
+  return accepted;
+}
+
 /**
  * Applies `?agentId=` or `?agentKind=` once the agents are known. A disabled or missing agent is reported and the page
  * keeps the agent its own rule chose. An enabled one is selected, and then the named conversation opens, or a new one
@@ -374,7 +636,10 @@ async function openRequestedAgent() {
   const kind = requestedAgentKind();
   if (!id && !kind) return;
   const address = linkAddress();
-  if (pendingLink === address || consumedLink === address) return;
+  if (pendingLink === address || consumedLink === address) {
+    await clearAgentLinkAddress();
+    return;
+  }
   pendingLink = address;
   const request = ++linkRequest;
   const stale = () => unmounted.value || request !== linkRequest;
@@ -383,46 +648,27 @@ async function openRequestedAgent() {
   const prefill = queryText(route.query.prefill);
   const draft = prompt ?? prefill;
   const page = queryText(route.query.page);
-  const {
-    agentId: _agent,
-    agentKind: _agentKind,
-    sessionId: _session,
-    prompt: _prompt,
-    prefill: _prefill,
-    ...query
-  } = route.query;
-  await router.replace({ query: page ? { ...query, page } : query });
+  // The link's own parameters go before anything is awaited; the page it was written on stays, carried by the address.
+  await clearAgentLinkAddress();
   if (stale()) return;
   const ready = page ? await pageKnown() : await agentsKnown();
   if (stale()) return;
   if (!ready) return giveBack(draft);
-  if (session) {
-    let linked: Awaited<ReturnType<typeof linkedSession>>;
-    try {
-      linked = await linkedSession(session);
-    } catch (error) {
-      ElMessage.error(error instanceof Error ? error.message : String(error));
-      return giveBack(draft);
-    }
-    if (stale()) return;
-    if (linked.applicationId !== "agents") {
-      ElMessage.error(t("assistant.sessionOtherApplication"));
-      return giveBack(draft);
-    }
-  }
-  const matched = id
-    ? nav.agents.value.find((agent) => agent.id === id && agent.enabled)
-    : nav.agents.value.find((agent) => agent.kind === kind && agent.enabled);
-  if (!matched) {
-    ElMessage.error(t("assistant.agentUnavailable"));
+  const usePanelTarget = panelChoosesAgents.value && !display.pageSkill.value;
+  const targetId = usePanelTarget
+    ? await admitPanelAgent(id, kind, stale)
+    : nav.agents.value.find(agent => agent.enabled && (id ? agent.id === id : agent.kind === kind))?.id;
+  if (stale()) return;
+  if (!targetId) {
+    if (!usePanelTarget) ElMessage.error(t("assistant.agentUnavailable"));
     return giveBack(draft);
   }
-  const targetId = matched.id;
   agentId.value = targetId;
   await nextTick();
   if (stale()) return;
   placingFrom = page?.split("?")[0] ?? null;
   if (session) {
+    if (!await admitLinkedSession(session) || stale()) return giveBack(draft);
     nav.selectSession(session);
   } else if (prefill && !page) {
     nav.startNew();
@@ -450,15 +696,32 @@ async function openRequestedAgent() {
     if (stale()) return;
   }
   if (prompt) {
+    if (linkAddress() === address) await clearAgentLinkAddress();
     await nextTick();
+    if (usePanelTarget && await waitForConversationPanel() && (conversationPanelState.value.status == null || conversationPanelState.value.status === "loading")) {
+      await new Promise<void>(resolve => {
+        const stop = watch([conversationPanelState, unmounted], ([state, disposed]) => {
+          if (disposed || stale() || state.status === "ready" || state.status === "forbidden" || state.status === "error") {
+            stop(); resolve();
+          }
+        });
+      });
+    }
     if (stale()) return;
-    await shell.value!.send(prompt);
+    writeConversationDraft(prompt);
+    if (!await sendInConversation(prompt)) {
+      pendingLink = null;
+      return;
+    }
   } else if (prefill) {
     await nextTick();
     if (stale()) return;
-    shell.value!.fill(prefill);
+    writeConversationDraft(prefill);
   }
   if (stale()) return;
+  if (linkAddress() === address) await clearAgentLinkAddress();
+  if (stale()) return;
+  // Placed: the address is spent, and the same one arriving again is the reader's next message.
   pendingLink = null;
   consumedLink = address;
 }
@@ -489,10 +752,12 @@ onMounted(async () => {
   } catch {
     ElMessage.error(t("appearance.loadFailed"));
   }
+  // The column shows the list, so the agent platform loads it; the conversation only reads the state.
+  const initialAgent = agentId.value;
   await nav.loadAgents().then(openRequestedAgent, (error) => ElMessage.error(error instanceof Error ? error.message : String(error)));
   const linkedSession = queryText(route.query.sessionId);
   if (!requestedAgent() && !requestedAgentKind() && linkedSession && linkedSession !== conversationId.value) openLinkedSession(linkedSession);
-  await nav.loadSessions();
+  if (agentId.value === initialAgent) await nav.loadSessions();
 });
 
 function appearanceSaved(value: WorkbenchAppearance) {
@@ -508,22 +773,36 @@ function appearanceSaved(value: WorkbenchAppearance) {
     class="business-conversation-shell"
     v-model:agent-id="agentId"
     v-model:session-id="conversationId"
+    v-model:draft="conversationDraft"
     :display="display"
     :page-links="pageLinks"
     :workbench="workbench"
     :title="workbench.label"
-    agent-picker
+    :agent-picker="!panelChoosesAgents || display.pageSkill.value !== null"
     :bottom="bottomEntry"
     :client="client"
+    :conversation-ready="conversationReady"
+    :conversation-sending="sendingFromPane"
+    :conversation-busy="cancelRunId !== null"
+    :continue-conversation="continueInConversation"
     :labels="labels"
     :nav="nav"
-    :feedback="feedback"
     :panel-operations="panelOperations"
     :artifact-renderers="artifactRenderers"
     @error="ElMessage.error($event)"
+    @send="sendInConversation"
+    @new-conversation="resetPaneSubmission"
+    @stop="cancelInConversation"
     @feature-action="emit('featureAction', $event)"
     @open-bottom="openSettings"
   >
+    <template v-if="panelChoosesAgents" #agent-picker>
+      <div v-show="!display.pageSkill.value" data-agent-picker-placement><ConversationAgentPicker /></div>
+    </template>
+    <template v-if="conversationPanel" #conversation>
+      <component :is="conversationPanel" ref="conversationPanelHost" :display="display" :feed="feed" :chat="conversationServices"
+        @ready="conversationPanelMounted = $event" @state="reportConversationState" />
+    </template>
     <template #feature="{ featureId: page }">
       <component
         :is="pilotPage.component"
@@ -546,9 +825,6 @@ function appearanceSaved(value: WorkbenchAppearance) {
     <template #artifact-actions="{ artifact, title, caption }">
       <DatasetActions :artifact="artifact" :title="title" @open-dashboard="openDashboardPage" />
       <ChartFileActions :artifact="artifact" :title="title" :caption="caption" @open-dashboard="openDashboardPage" />
-    </template>
-    <template #message-actions="{ sessionId, runId }">
-      <TurnDiagnoseButton v-if="sessionId && runId" :session-id="sessionId" :run-id="runId" />
     </template>
   </AgentShell>
   <WorkbenchAppearanceDialog

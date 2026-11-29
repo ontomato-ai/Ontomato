@@ -1,3 +1,4 @@
+import { isNativeChatPath } from "./panel-entries";
 import type { PilotPage, PilotPageResolver } from "@ontomato/platform-shell";
 import PanelApplicationRoute from "./pages/PanelApplicationRoute.vue";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
@@ -26,6 +27,7 @@ export function pilotPageResolver(
   return (asked) => {
     const address = detailSelectionAddress(selections, asked) ?? asked;
     const [path] = address.split("?");
+    if (isNativeChatPath(path)) return null;
     // A built-in application's panel entry at its own address (`/dashboards`, `/ontology/components`), as the reader's
     // catalog lists it: the same page that shows it full, as that application's page. When only navigation summaries
     // (without `panelUses`) are loaded, match the owning built-in address space and let `PanelApplicationRoute` resolve it.

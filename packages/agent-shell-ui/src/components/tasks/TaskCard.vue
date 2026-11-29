@@ -16,10 +16,6 @@ const shell = inject(shellContextKey)!;
 const labels = computed(() => shell.labels.value.tasks!);
 const running = computed(() => props.task.status === "running" || props.task.status === "starting");
 const roleLabel = computed(() => props.task.agentName);
-const nativeRunId = computed(() => {
-  const { process } = props.task;
-  return process.mode === "inline" && "runtimeRunId" in process ? process.runtimeRunId : undefined;
-});
 const hasBody = computed(
   () =>
     props.task.process.mode === "inline" ||
@@ -64,11 +60,10 @@ function reason(error: AgentTaskError) {
     <div v-if="visited && task.process.mode !== 'page' && hasBody" v-show="open" class="task-body">
       <p v-if="task.error" class="task-error">{{ reason(task.error) }}</p>
       <TaskProcess
-        v-if="sessionId && task.process.mode === 'inline' && (shell.observeTaskProcess || (shell.tasks && nativeRunId))"
+        v-if="sessionId && task.process.mode === 'inline' && shell.observeTaskProcess"
         :key="`${sessionId}:${task.id}`"
         :session-id="sessionId"
         :task-id="task.id"
-        :native-run-id="nativeRunId"
         :open="open"
       />
     </div>

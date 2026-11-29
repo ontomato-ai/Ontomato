@@ -45,7 +45,7 @@ const deleteKnowledge = {
 const removed = { objects: [identity("k-1")], objectTypes: [BUSINESS_KNOWLEDGE], removed: [identity("k-1")] };
 const done = { kind: "success", data: {}, message: "Business knowledge “Refund policy” deleted", affected: removed } as const;
 
-function open() {
+function open(config: ProductProjection["config"] = {}) {
   const instance = createDirectPanelInstance(manifest, {
     readComponentPackage: noOperations.readComponentPackage,
     pageKey: "knowledge", url: () => "/ontology/knowledge", label: () => "Knowledge",
@@ -59,7 +59,7 @@ function open() {
     },
     expandPageComposer: noOperations.expandPageComposer, navigate: noOperations.navigate, nested: noOperations.nested,
     confirmOperation: async ({ intentId }) => ({ decision: "confirm", response: { kind: "dispatched", intentId, outcome: done } }),
-    readProjection: async () => remove,
+    readProjection: async () => ({ ...remove, config: { ...remove.config, ...config } }),
     read: async (request) => ({ status: "ready", value: (request.operations ? { delete: deleteKnowledge } : null) as never }),
   });
   const heard: unknown[] = [];
@@ -95,4 +95,26 @@ it("lets go of what a write removed: the selection holding it is cleared and a c
   expect(instance.state.values.value.selected).toBeNull();
   expect(instance.state.values.value.checked).toEqual([item("k-2")]);
   unmount();
+});
+
+it.each([
+  { surfaceLabel: undefined, expectedLabel: "Delete" },
+  { surfaceLabel: "Remove note", expectedLabel: "Remove note" },
+])("uses '$expectedLabel' as the name and title of an icon-only operation", async ({ surfaceLabel, expectedLabel }) => {
+  const { element, heard, unmount } = open({ icon: "wrench", iconOnly: true, ...(surfaceLabel && { label: surfaceLabel }) });
+  try {
+    const button = await vi.waitFor(() => {
+      const found = element.querySelector<HTMLButtonElement>(".sdk-operation-button button");
+      if (!found || found.disabled) throw new Error("The operation is not ready");
+      return found;
+    });
+    expect(button.title).toBe(expectedLabel);
+    expect(button.getAttribute("aria-label")).toBe(expectedLabel);
+    expect(button.textContent?.trim()).toBe("");
+    expect(button.querySelector("svg.lucide-wrench")?.getAttribute("width")).toBe("14");
+    button.click();
+    await vi.waitFor(() => expect(heard).toEqual([done]));
+  } finally {
+    unmount();
+  }
 });

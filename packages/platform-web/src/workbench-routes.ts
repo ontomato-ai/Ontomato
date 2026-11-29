@@ -1,3 +1,4 @@
+import { defineAsyncComponent } from "vue";
 import type {
   LocationQuery, RouteLocationRaw, RouteMeta, RouteParamsGeneric, RouteRecordRaw, RouteRecordSingleView,
 } from "vue-router";
@@ -5,6 +6,7 @@ import { platformRoutes as routes } from "@ontomato/platform-shell/routes";
 import { observePageRoutes, type ObserveRouteOptions } from "./observe-routes";
 
 type PageComponent = NonNullable<RouteRecordSingleView["component"]>;
+const conversationPanel = defineAsyncComponent(() => import("./pages/NativeConversationPanel.vue"));
 
 /**
  * The capability library's oldest address: the agents page's `?tab=capabilities`, on `/agents/settings` or on the bare
@@ -41,7 +43,7 @@ export function workbenchPages(
     ...[routes.ontologyMcp, routes.agentSettingsMcp].map(
       (location) => ({ ...location, redirect: routes.externalMcp.path }),
     ),
-    { ...routes.chat, component, meta: { workbench: true, entryPath: routes.chat.path } },
+    { ...routes.chat, component, props: { conversationPanel }, meta: { workbench: true, entryPath: routes.chat.path } },
     // The builder's old top-level entry turns to the agent platform's settings.
     ...([{ path: "/agent-builder" }, { path: "/agent-builder/:agentId" }] as const).map(
       (location): RouteRecordRaw => ({ ...location, redirect: (to) => agentBuilderRedirect(to) }),

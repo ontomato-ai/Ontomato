@@ -1,8 +1,9 @@
+import type { PanelDeepLinkStateValue } from "@ontomato/contracts/panel-manifest";
 import type { NavigationGuard, RouteLocationNormalizedLoaded, RouteRecordRaw, Router } from "vue-router";
 import { panelUsePath } from "@ontomato/contracts/panel-host";
 import { ApiRequestError } from "@ontomato/workbench-ui";
 import { isPanelApplication } from "@ontomato/contracts/platform-identity";
-import { isNativeApplicationEntry, type ApplicationOpenResponse } from "@ontomato/contracts/product-panels";
+import { isNativeApplicationEntry, type ApplicationOpenResponse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { useApplicationCatalog } from "./catalog";
 import { resolveApplicationEntry } from "./panel-host";
@@ -15,6 +16,14 @@ declare module "vue-router" {
     /** Opening result for this navigation, shared by the layout, outer frame, and panel route. */
     openedPanelEntry?: ApplicationOpenResponse;
   }
+}
+
+/** Resolve the inputs supplied by the admitted application use in its current frame. */
+export function panelEntryInputs(use: ApplicationPanelUse, frameState: Readonly<Record<string, PanelDeepLinkStateValue>>): Record<string, PanelDeepLinkStateValue> {
+  return Object.fromEntries(Object.entries(use.inputs ?? {}).flatMap(([field, input]) =>
+    "literal" in input ? [[field, input.literal as PanelDeepLinkStateValue]]
+      // A value the frame shares: its state as the address's \`frame\` segment carries it, framed or beside a conversation.
+      : Object.hasOwn(frameState, input.frameState) ? [[field, frameState[input.frameState]!]] : []));
 }
 
 /** Entry path a route belongs to: explicit entryPath, declared native page path, or the route's own path. */
@@ -35,12 +44,17 @@ export function routeOpenedEntry(
   return entry;
 }
 
+/** Chat's entry has panel content, but the native conversation shell owns the route at this address. */
+export function isNativeChatPath(path: string): boolean {
+  return panelUsePath(path) === platformRoutes.chat.path;
+}
+
 /** The paths one router has already opened an entry route for. */
 const servedEntries = new WeakMap<Router, Set<string>>();
 
 function addPanelEntryRoute(router: Router, applicationId: string, rawPath: string): void {
   const path = panelUsePath(rawPath);
-  if (path === platformRoutes.home.path || path.startsWith("/applications/")) return;
+  if (isNativeChatPath(path) || path === platformRoutes.home.path || path.startsWith("/applications/")) return;
   const served = servedEntries.get(router) ?? new Set<string>();
   servedEntries.set(router, served);
   if (served.has(path)) return;

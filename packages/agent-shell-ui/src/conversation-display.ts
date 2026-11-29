@@ -192,6 +192,7 @@ export function useConversationDisplay(host: ConversationDisplayHost) {
   const reportedSkill = shallowRef<PageSkillContext | null>(null);
   const load = shallowRef<DisplayLoad>(READY);
   const objectRefresh = shallowRef<DisplayObjectRefresh | null>(null);
+  const questionDock = shallowRef<HTMLElement | null>(null);
   const liveState = shallowRef<DisplayStateUpdate | null>(null);
   const controllers = new Map<string, DisplayPageController>();
   const controllersRevision = shallowRef(0);
@@ -681,6 +682,8 @@ export function useConversationDisplay(host: ConversationDisplayHost) {
     restorable: computed(() => shown.value.restorable),
     pageContext,
     pageSkill,
+    questionDock: computed(() => questionDock.value),
+    setQuestionDock(element: HTMLElement | null) { questionDock.value = element; },
     isDirty: computed(() => unsaved.value),
     load: computed(() => load.value),
     /** What the shown page reads its objects again by; it keeps counting across pages. */

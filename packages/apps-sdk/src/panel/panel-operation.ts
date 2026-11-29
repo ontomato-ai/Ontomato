@@ -30,12 +30,14 @@ import {
   type OperationInputField,
 } from "../base/operation-input-schema";
 import { slotInputState, usePanelContext } from "./context";
+import type { DirectPanelMount } from "./direct-mount";
 import { directMountKey } from "./direct-projection";
 import {
   classifyDispatchResponseForAction,
   classifyDispatchResponseForConfirmation,
   PanelConfirmationDeferred,
   PanelOperationDeferred,
+  type PanelInstance,
   type PanelMountedActionHandler,
   type PanelMountedActionResult,
   type PanelWriteResult,
@@ -153,15 +155,30 @@ export function usePanelOperation(
 ): PanelOperationHandle {
   if (!getCurrentInstance())
     throw new Error("Call usePanelOperation in a component's setup, before any await: it finds the panel through the component that calls it");
-  const { instance, manifest } = usePanelContext();
+  const { instance } = usePanelContext();
+  return createOperationHandle(instance, member, name, { directMount: inject(directMountKey, null), options }).handle;
+}
+
+/** Execute the declared operation with no mounted control or UI settlement callback. */
+export function executeDeclaredPageAction(
+  instance: PanelInstance, member: string, name: string, request: Parameters<PanelMountedActionHandler>[0],
+) {
+  return createOperationHandle(instance, member, name).handleAgentAction(request);
+}
+
+function createOperationHandle(
+  instance: PanelInstance, member: string, name: string,
+  component?: { directMount: DirectPanelMount | null; options: UsePanelOperationOptions },
+) {
+  const { manifest } = instance;
+  const options = component?.options ?? {};
+  const directMount = component?.directMount;
   if (!Object.hasOwn(manifest.members, member)) throw new Error(`The panel declares no member '${member}'`);
-  const directMount = inject(directMountKey, null);
   const id = instance.operationIdOf(member, name);
 
   let unmounted = false;
   const runningRef = ref(false);
   const dispatchingRef = ref(false);
-  const entryInstanceId = ref(randomId());
   const memberContext = shallowRef<PanelMemberContext | null>(null);
   const memberLoadError = shallowRef<string | null>(null);
 
@@ -545,7 +562,8 @@ export function usePanelOperation(
               desc.target.source === "draft" ? instance.forms.handle(desc.target.slot)?.values.value ?? {} : {},
             )
           : effectiveInput;
-        const readResult = await instance.readOperation(id, { target: targetInfo.target, input: readInput }, agentContext?.agentRun);
+        const readResult = await instance.readOperation(id, { target: targetInfo.target, input: readInput }, agentContext?.agentRun,
+          component ? undefined : { notifySuccess: false });
         await options.onSettled?.(readResult, {
           operationId: id,
           input: readInput as Readonly<Record<string, RuntimeJsonValue>>,
@@ -686,50 +704,54 @@ export function usePanelOperation(
     }
   };
 
-  const memberBinding = manifest.members[member]!;
-  const boundStateNames = [...new Set([
-    ...Object.keys(memberBinding.inputs ?? {}),
-    ...Object.keys(memberBinding.outputs ?? {}),
-  ].map((port) => slotInputState(manifest, member, port)).filter((state) => state !== null))];
-  const entryBindingSignature = computed(() => {
-    const declaredDraftSlot = memberBinding.operationDrafts?.[name]?.slot;
-    const draftFormId = declaredDraftSlot
-      ? (instance.forms.snapshot(declaredDraftSlot)?.formInstanceId ?? null)
-      : null;
-    return JSON.stringify({
-      inputs: currentMemberInputs(),
-      draftFormId,
-      boundState: boundStateNames.map((state) => instance.state.values.value[state]),
+  if (component) {
+    const entryInstanceId = ref(randomId());
+    const memberBinding = manifest.members[member]!;
+    const boundStateNames = [...new Set([
+      ...Object.keys(memberBinding.inputs ?? {}),
+      ...Object.keys(memberBinding.outputs ?? {}),
+    ].map((port) => slotInputState(manifest, member, port)).filter((state) => state !== null))];
+    const entryBindingSignature = computed(() => {
+      const declaredDraftSlot = memberBinding.operationDrafts?.[name]?.slot;
+      const draftFormId = declaredDraftSlot
+        ? (instance.forms.snapshot(declaredDraftSlot)?.formInstanceId ?? null)
+        : null;
+      return JSON.stringify({
+        inputs: currentMemberInputs(),
+        draftFormId,
+        boundState: boundStateNames.map((state) => instance.state.values.value[state]),
+      });
     });
-  });
-  const resolvedTargetSignature = computed(() => {
-    const desc = descriptor.value;
-    if (!desc) return null;
-    const { target, checkedTargets } = resolveMemberOperationTarget(manifest, member, desc, instance.state.values.value);
-    return JSON.stringify({ target, checked: checkedTargets });
-  });
+    const resolvedTargetSignature = computed(() => {
+      const desc = descriptor.value;
+      if (!desc) return null;
+      const { target, checkedTargets } = resolveMemberOperationTarget(manifest, member, desc, instance.state.values.value);
+      return JSON.stringify({ target, checked: checkedTargets });
+    });
 
-  let lastResolvedTarget = resolvedTargetSignature.value;
-  watch([entryBindingSignature, resolvedTargetSignature], ([binding, target], [previousBinding]) => {
-    if (binding !== previousBinding || (target !== null && lastResolvedTarget !== null && target !== lastResolvedTarget)) {
-      entryInstanceId.value = randomId();
-    }
-    if (target !== null) lastResolvedTarget = target;
-  }, { flush: "sync" });
+    let lastResolvedTarget = resolvedTargetSignature.value;
+    watch([entryBindingSignature, resolvedTargetSignature], ([binding, target], [previousBinding]) => {
+      if (binding !== previousBinding || (target !== null && lastResolvedTarget !== null && target !== lastResolvedTarget)) {
+        entryInstanceId.value = randomId();
+      }
+      if (target !== null) lastResolvedTarget = target;
+    }, { flush: "sync" });
 
-  const unregister = options.entry === false
-    ? undefined
-    : instance.registerActionHandler(id, handleAgentAction, { entryInstanceId: () => entryInstanceId.value });
-  onBeforeUnmount(() => {
-    unmounted = true;
-    unregister?.();
-  });
+    const unregister = options.entry === false
+      ? undefined
+      : instance.registerActionHandler(id, handleAgentAction, { entryInstanceId: () => entryInstanceId.value });
+    onBeforeUnmount(() => {
+      unmounted = true;
+      unregister?.();
+    });
+  }
 
-  return {
+  const handle: PanelOperationHandle = {
     operation,
     state: operationsState,
     running: computed(() => runningRef.value),
     dispatching: computed(() => dispatchingRef.value),
     run: runFromHuman,
   };
+  return { handle, handleAgentAction };
 }

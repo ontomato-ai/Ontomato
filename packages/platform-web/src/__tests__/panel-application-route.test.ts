@@ -21,8 +21,10 @@ import elementEn from "element-plus/es/locale/lang/en";
  */
 
 const uses: ApplicationPanelUse[] = [
-  { id: "use-tasks", names: { en: "use-tasks" }, panelId: "panel-tasks", path: "/applications/app-a/tasks", pageKey: "panels-trial-a-tasks", },
-  { id: "use-summary", names: { en: "use-summary" }, panelId: "panel-summary", path: "/applications/app-a/summary", pageKey: "panels-trial-a-summary", },
+  { id: "use-tasks", names: { en: "use-tasks" }, panelId: "panel-tasks", path: "/applications/app-a/tasks", pageKey: "panels-trial-a-tasks",
+    inputs: { heading: { literal: "Tasks" }, selectedTerm: { frameState: "term" } } },
+  { id: "use-summary", names: { en: "use-summary" }, panelId: "panel-summary", path: "/applications/app-a/summary", pageKey: "panels-trial-a-summary",
+    inputs: { heading: { literal: "Summary" }, selectedTerm: { frameState: "term" } } },
 ];
 
 /** Every panel instance the route mounted, and the address each last reported. */
@@ -60,7 +62,7 @@ vi.mock("@ontomato/platform-shell", async (importOriginal) => {
     ...actual,
     // Stands in for the frame: it reports an address the way a panel's own state report does.
     PanelHost: defineComponent({
-      props: { port: { type: Object, required: true }, address: { type: String, required: true }, initial: { type: Object, default: () => ({}) }, label: { type: String, default: "" }, labels: Object, frameState: Object },
+      props: { port: { type: Object, required: true }, address: { type: String, required: true }, initial: { type: Object, default: () => ({}) }, label: { type: String, default: "" }, labels: Object, frameState: Object, entryInputs: Object },
       emits: ["display-address", "display-loaded", "display-dirty"],
       setup(props, { emit }) {
         const address = ref(props.address);
@@ -68,7 +70,7 @@ vi.mock("@ontomato/platform-shell", async (importOriginal) => {
         const overlayContainer = inject(actual.panelOverlayContainerKey, null);
         mountedInstances.push({ useId, address, initial: props.initial, overlayContainer });
         return () =>
-          h("div", { "data-use": useId, "data-term": props.frameState?.term }, [
+          h("div", { "data-use": useId, "data-entry-inputs": JSON.stringify(props.entryInputs), "data-term": props.frameState?.term }, [
             h("button", { "data-select": "task-2", onClick: () => {
               const address = `${props.address}?selectedTask=task-2`;
               emit("display-address", { kind: "state", address });
@@ -207,10 +209,12 @@ describe("a panel application's page", () => {
 
     const { router, wrapper } = await mountAt("/applications/app-a/tasks", { navigate: vi.fn() });
     expect(wrapper.get('[data-use="use-tasks"]').attributes("data-term")).toBe("fall");
+    expect(JSON.parse(wrapper.get('[data-use="use-tasks"]').attributes("data-entry-inputs")!)).toEqual({ heading: "Tasks", selectedTerm: "fall" });
 
     await router.push("/applications/app-a/summary");
     await flushPromises();
     expect(wrapper.get('[data-use="use-summary"]').attributes("data-term")).toBeUndefined();
+    expect(JSON.parse(wrapper.get('[data-use="use-summary"]').attributes("data-entry-inputs")!)).toEqual({ heading: "Summary" });
     wrapper.unmount();
   });
 

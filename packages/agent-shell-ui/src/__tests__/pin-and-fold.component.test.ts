@@ -39,7 +39,7 @@ const response = (key: string, running: boolean): ResponseItem => ({
   kind: "response", key, runId: key, workspaceCommit: null, running, end: null, answerMessageId: null, answerText: "",
   reviews: [], startedAt: null, finishedAt: null,
   process: [{ kind: "steps", key: `${key}:0`, active: running, steps: [{
-    key: `${key}:0`, kind: "thinking", text: "Reading the question", toolName: "", skill: null, args: {}, status: running ? "streaming" : "done", output: "",
+    key: `${key}:0`, kind: "thinking", text: "Reading the question", toolName: "", skill: null, activity: "other", status: running ? "streaming" : "done", output: "",
   }] }],
 });
 

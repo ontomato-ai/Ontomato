@@ -58,9 +58,42 @@ const props = defineProps<{
   entry?: ComposerEntry | null;
 }>();
 const emit = defineEmits<{ send: [text: string]; stop: [] }>();
-const text = ref("");
+const draft = defineModel<string>("draft");
+const text = ref(draft.value ?? "");
 const input = ref<HTMLTextAreaElement | null>(null);
 const composing = ref(false);
+let pendingDraft: string | undefined;
+
+function setText(value: string) {
+  if (text.value === value) return;
+  text.value = value;
+  if (draft.value !== undefined && draft.value !== value) draft.value = value;
+}
+
+const inputText = computed({
+  get: () => text.value,
+  set: value => { if (pendingDraft === undefined) setText(value); },
+});
+
+watch(draft, value => {
+  if (value === undefined || value === text.value) {
+    pendingDraft = undefined;
+  } else if (composing.value) {
+    pendingDraft = value;
+  } else {
+    text.value = value;
+  }
+});
+
+function finishComposition(event: CompositionEvent) {
+  composing.value = false;
+  if (pendingDraft === undefined) return;
+  // A distinct external prefill or reset wins once the browser finishes composing.
+  text.value = pendingDraft;
+  (event.target as HTMLTextAreaElement).value = pendingDraft;
+  pendingDraft = undefined;
+}
+
 const hasText = computed(() => text.value.trim().length > 0);
 const canSend = computed(() => !props.sending && !props.disabled && hasText.value);
 const tooltipText = (value: unknown) => typeof value === "function" ? String((value as () => unknown)()) : String(value ?? "");
@@ -369,9 +402,9 @@ onBeforeUnmount(() => {
 });
 
 function submit() {
-  if (!canSend.value) return;
+  if (!canSend.value || composing.value) return;
   emit("send", text.value);
-  text.value = "";
+  if (draft.value === undefined) text.value = "";
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -391,7 +424,7 @@ watch(() => props.entry?.seq, () => {
   const entry = props.entry;
   if (!entry) return;
   opened.value = true;
-  if (entry.text !== null) text.value = entry.text;
+  if (entry.text !== null) setText(entry.text);
   void Promise.resolve().then(() => input.value?.focus());
 }, { immediate: true });
 function unfold() {
@@ -445,7 +478,7 @@ defineExpose({ focus: () => input.value?.focus() });
     <div class="composer-body">
       <textarea
         ref="input"
-        v-model="text"
+        v-model="inputText"
         rows="1"
         :placeholder="labels.placeholder"
         :aria-label="labels.placeholder"
@@ -453,7 +486,7 @@ defineExpose({ focus: () => input.value?.focus() });
         :autofocus="autofocus"
         @keydown="onKeydown"
         @compositionstart="composing = true"
-        @compositionend="composing = false"
+        @compositionend="finishComposition"
       />
       <div class="composer-controls">
         <template v-if="!floating">

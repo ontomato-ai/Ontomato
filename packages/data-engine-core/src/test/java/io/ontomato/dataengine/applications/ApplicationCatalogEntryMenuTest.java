@@ -110,6 +110,11 @@ class ApplicationCatalogEntryMenuTest {
         var chat = catalog.resolveEntry("/agents/chat", chatReader).getObject("use", ApplicationPanelUse.class);
         assertEquals("agents", chat.id());
         assertTrue(chat.nativeEntry());
+        var content = new ApplicationPanelUse(chat.id(), chat.pageKey(), "builtin-product-agents-conversation",
+            chat.path(), null, chat.names());
+        agents.put("panelUses", List.of(content, settings));
+        assertEquals(content, catalog.resolveEntry("/agents/chat", chatReader).getObject("use", ApplicationPanelUse.class));
+        assertEquals(content, catalog.panelReadRegistrations("domain-a").apply("agents", "agents").use());
         assertEquals(List.of("/agents/chat"), catalog.visible(chatReader).getFirst().getList("entryPaths", String.class));
         assertEquals(settings, catalog.resolveEntry("/agents", settingsReader).getObject("use", ApplicationPanelUse.class));
         assertEquals(List.of(settings.path()), catalog.view("agents", settingsReader).getList("entryPaths", String.class));

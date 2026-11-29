@@ -105,6 +105,7 @@ import {
   Wallet,
   Waypoints,
   Workflow,
+  Wrench,
   X,
   XCircle,
 } from "lucide-vue-next";
@@ -238,6 +239,7 @@ const appIcons: Record<string, Component> = {
   "refresh-cw": RefreshCw,
   "rotate-cw": RotateCw,
   pencil: Pencil,
+  wrench: Wrench,
   "trash-2": Trash2,
   trash: Trash2,
   plus: Plus,

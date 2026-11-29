@@ -2,8 +2,8 @@ import type { AgentSessionHistoryValue, AgentSessionPendingQuestion } from "@ont
 import type { AgentTasksSnapshot } from "@ontomato/contracts/agent-tasks";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import type { RuntimeUsageCount } from "@ontomato/contracts/agent-runtime-messages";
-import { conversationItems, registeredConversationItems, type ConversationItem } from "../../../../../../../packages/agent-shell-ui/src/view";
-import type { ConversationState } from "../../../../../../../packages/agent-shell-ui/src/conversation";
+import { registeredConversationItems, type ConversationItem } from "../../../../../../../packages/agent-shell-ui/src/view";
+import { conversationItems, type LegacyItem, type LegacyState } from "agent-session-legacy-reference";
 import type { RegisteredConversationRun } from "../../../../../../../packages/agent-shell-ui/src/types";
 import { agentSessionRunUsage, orderAgentSessionProcess, type createAgentSessionReadState } from "../../../../../../../packages/apps-sdk/src/chat/session-read";
 
@@ -25,7 +25,7 @@ function visibleUsageCounts(counts: RuntimeUsageCount) {
 
 // Normalize only actual renderer values. Neither side reconstructs a tool or changes the display order here.
 function visibleItems(
-  items: readonly ConversationItem[], runIds: readonly string[], questions: readonly AgentSessionPendingQuestion[],
+  items: readonly (ConversationItem | LegacyItem)[], runIds: readonly string[], questions: readonly AgentSessionPendingQuestion[],
   runArtifacts: (id: string) => readonly RuntimeArtifact[],
 ) {
   const messages = items.flatMap((item): unknown[] => {
@@ -47,7 +47,7 @@ function visibleItems(
           } else {
             process.push({ kind: "tool", toolName: step.toolName, summary: step.text, skill: step.skill,
               status: step.status === "streaming" ? "running" : step.status,
-              input: step.args === undefined ? step.input : JSON.stringify(step.args, null, 2), output: step.output,
+              input: "args" in step && step.args !== undefined ? JSON.stringify(step.args, null, 2) : "input" in step ? step.input : undefined, output: step.output,
             });
           }
         }
@@ -73,7 +73,7 @@ function visibleItems(
   return { messages, runs, questions: questions.map(questionView) };
 }
 
-export function legacyView(state: ConversationState, runIds: readonly string[], tasks: AgentTasksSnapshot | null) {
+export function legacyView(state: LegacyState, runIds: readonly string[], tasks: AgentTasksSnapshot | null) {
   return visibleItems(conversationItems(state, tasks), runIds, state.pendingQuestions, id => state.runs[id]?.artifacts ?? []);
 }
 

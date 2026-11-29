@@ -16,13 +16,14 @@ vi.mock("../ontology-retrieval",()=>({OntologyRetrievalClient:class {open=mocks.
 vi.mock("../prompts",()=>({effectiveSystemPrompt:()=>"Instructions"}));
 vi.mock("../../skills/operations",()=>({withDomainSkills:async(_domain:string,fn:()=>Promise<unknown>)=>fn()}));
 vi.mock("../../agent-runtime/callback-credential",()=>({callbackCredential:mocks.callback}));
-vi.mock("../../agent-host/caller",()=>({openAgentCaller:async()=>({id:runId,domainId:owner.domainId}),restoreAgentCaller:async()=>({owner:{domainId:"domain",userId:"user"},credentials:{}})}));
+vi.mock("../../agent-host/caller",()=>({openAgentCaller:async()=>({id:runId,domainId:owner.domainId}),restoreAgentCaller:async(_actor:unknown,_domain:string,_allowExpired:boolean,credentials:unknown)=>({owner:{domainId:"domain",userId:"user"},credentials:credentials??{},expiresAt:Date.now()+900_000})}));
 vi.mock("../../../config/application",()=>({config:{dataQuery:{baseUrl:"http://ontology"}}}));
 vi.mock("../../../config/query-settings",()=>({getQueryTimeoutMs:()=>900_000}));
 vi.mock("../../../config/environment",()=>({environment:{agentRuntime:()=>({callbackUrl:"http://workbench"})}}));
 vi.mock("../../../infrastructure/postgres",()=>({getPostgresPool:()=>({query:mocks.query}),qualifiedTable:(name:string)=>name}));
+vi.mock("../../../infrastructure/postgres-transaction",()=>({transaction:(work:(client:{query:typeof mocks.query})=>unknown)=>work({query:mocks.query})}));
 vi.mock("../../../infrastructure/agent-runtime/client",()=>({RuntimeClient:class {request=(path:string,...rest:unknown[])=>mocks.request(path,...rest);run=mocks.run;status=mocks.status;createSession=mocks.createSession;finalReply=async()=>null;session=async()=>({messages:[{id:"22222222-2222-4222-8222-222222222222",runId:null,messageSeq:1,message:{role:"user",content:"Review knowledge",timestamp:1}}]});}}));
-vi.mock("../../../platform/agent-runtime/runtime",()=>({messageText:(message:{content:string})=>message.content,answerText:()=>"",runDefinition:(systemPrompt:string,modelId:string,skills:unknown[])=>({systemPrompt,modelId,skills})}));
+vi.mock("../../../platform/agent-runtime/runtime",()=>({messageText:(message:{content:string})=>message.content,answerText:()=>"",runDefinition:(systemPrompt:string,modelId:string,skills:unknown[])=>({systemPrompt,modelId,skills,sandbox:{limits:{wallTimeMs:900_000}}})}));
 import { assistantService } from "../service";
 import { assistantScheduleApplication } from "../scheduling";
 import { scheduledSessionId } from "../../scheduling/application";
@@ -83,8 +84,14 @@ it("carries the displayed page placement into human preparation and prompts with
   expect(request.context).toEqual({ pageSkillContext });
   const prepare = { ...preparation(), ...request.channel, input: request.input, context: request.context };
   mocks.skills.mockResolvedValueOnce({ skills: [{ skill, digest }], pageControl: true, currentPage });
-  const result = await assistantService.prepare(prepare, owner, credentials);
-  expect(mocks.skills).toHaveBeenCalledWith(owner.domainId, expect.anything(), credentials, pageSkillContext, owner.userId);
+  const { assistantStore: actualStore } = await vi.importActual<typeof import("../store")>("../store");
+  mocks.admitted.mockImplementationOnce(actualStore.admitted);
+  mocks.query.mockImplementation(async (sql: string) => sql.includes("UPDATE assistant_turns SET admitted=true")
+    ? { rowCount: 1, rows: [{ session_id: sessionId }] } : { rows: [{ session_id: sessionId }] });
+  const result = await agentChannelService.prepare(prepare, owner.domainId, credentials);
+  if (!("definition" in result)) throw new Error("Expected the run preparation receipt");
+  expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining("UPDATE assistant_sessions SET title=CASE"), [sessionId, message, runId]);
+  expect(mocks.skills).toHaveBeenCalledWith(owner.domainId, expect.anything(), { ...credentials, locale: "en" }, pageSkillContext, owner.userId);
   expect(result.definition.systemPrompt).toContain(JSON.stringify(currentPage));
   const resumed = await assistantService.prepare({ ...prepare, runId: agentId }, owner, credentials);
   expect(mocks.skills).toHaveBeenLastCalledWith(owner.domainId, expect.anything(), credentials, undefined, owner.userId);

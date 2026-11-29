@@ -9,6 +9,7 @@ import { panelReadOperationResultSchema } from "@ontomato/contracts/panel-operat
 import { workbenchManagement } from "@ontomato/contracts/workbench-management";
 import type { DiagnosisEvidence } from "@ontomato/contracts/ops-diagnosis";
 import {
+  AGENT_SESSION,
   AUTOTEST_CASE_ARTIFACT,
   AUTOTEST_RUN,
   BUILD_TURN_EVIDENCE,
@@ -192,6 +193,88 @@ function makeHost(domainId = "domain-a", locale = "en"): PanelOperationHost {
     request: vi.fn(),
   };
 }
+
+it("validates the registered conversation panel and its application-provided diagnosis destination", async () => {
+  const root = path.resolve(__dirname, "../../../../../..");
+  const { checkBuiltinPanelSource } = await import(path.join(root, "agent-skills/ontomato-app-builder/scripts/panel-check.mjs"));
+  await checkBuiltinPanelSource(path.join(root, "packages/workbench-ui/resources/builtin-panels/agents-conversation"),
+    { ...panelCheck, draftReadOperationIds: [] });
+  const { workbenchApplications } = await import("../../applications/builtins");
+  const doctorEntry = workbenchApplications.find(app => app.id === "operations")!.declaration.panelUses!
+    .find(use => use.id === "ops-diagnosis")!;
+  const conversation = workbenchApplications.find(app => app.id === "agents")!.declaration.panelUses!.find(use => use.id === "agents");
+  expect(conversation).toMatchObject({ panelId: "builtin-product-agents-conversation", inputs: { diagnosisPath: { literal: doctorEntry.path } } });
+});
+
+it("registers turn diagnosis on the source session and accepts only the run as input", () => {
+  const operation = objectWrite("agentSessions.diagnoseTurn");
+  const sessionId = "5164cbef-036e-4bb5-a128-d1e7b3eddf04";
+  const runId = "4dc6ed8a-4fa7-4af8-bf60-fb2cf19706fa";
+
+  expect(operation).toMatchObject({
+    binding: { kind: "PlatformOperation", id: "agentSessions.diagnoseTurn" },
+    kind: "action", effect: "write", batch: false, targetType: AGENT_SESSION,
+  });
+  expect(operation.targetSchema.parse({ kind: "object", objectType: AGENT_SESSION, primaryKey: sessionId }))
+    .toMatchObject({ primaryKey: sessionId });
+  expect(operation.inputSchema.parse({ runId })).toEqual({ runId });
+  expect(operation.inputSchema.safeParse({ runId, sessionId }).success).toBe(false);
+  expect(operation.inputSchema.safeParse({}).success).toBe(false);
+});
+
+it("refuses a run belonging to another source session before creating or sending a diagnosis", async () => {
+  const { assistantStore } = await import("../../assistant/store");
+  const sourceSessionId = "86ec92c9-9084-4948-9622-44ea4728a582";
+  const otherSessionId = "01ceba12-57a2-4550-ad5b-e2010978ad56";
+  const runId = "457bc30b-b963-46a4-963d-16dd73d8fa03";
+  const turn = vi.spyOn(assistantStore, "turn").mockResolvedValue({
+    session_id: otherSessionId,
+  } as Awaited<ReturnType<typeof assistantStore.turn>>);
+  try {
+    const operation = objectWrite("agentSessions.diagnoseTurn");
+    const host = makeHost();
+    const target = { kind: "object" as const, objectType: AGENT_SESSION, primaryKey: sourceSessionId };
+    const answer = await operation.execute(host, target, { runId }, "0e7a3897-d241-46ba-b130-cb6eddd3aa64");
+    expect(answer).toMatchObject({ kind: "refusal", message: "Run not found" });
+    expect(turn).toHaveBeenCalledWith(runId, host.executor.owner);
+    expect(host.requestWorkbench).not.toHaveBeenCalled();
+  } finally {
+    turn.mockRestore();
+  }
+});
+
+it.each([
+  { name: "admitted", doctor: true, enabled: true, use: true, entry: true, readable: true, available: true },
+  { name: "missing doctor", doctor: false, enabled: true, use: true, entry: true, readable: true, available: false },
+  { name: "disabled doctor", doctor: true, enabled: false, use: true, entry: true, readable: true, available: false },
+  { name: "doctor USE denied", doctor: true, enabled: true, use: false, entry: true, readable: true, available: false },
+  { name: "diagnosis entry denied", doctor: true, enabled: true, use: true, entry: false, readable: true, available: false },
+  { name: "unreadable source", doctor: true, enabled: true, use: true, entry: true, readable: false, available: false },
+])("admits the registered diagnosis action for $name", async scenario => {
+  const { assistantStore } = await import("../../assistant/store");
+  const { workbenchApplications, opsDiagnosisPath } = await import("../../applications/builtins");
+  const ops = workbenchApplications.find(app => app.id === "operations")!;
+  const host = makeHost();
+  const { owner, credentials } = host.executor;
+  const target = { kind: "object" as const, objectType: AGENT_SESSION, primaryKey: "source" };
+  const doctor = vi.spyOn(assistantStore, "opsDiagnosis").mockResolvedValue(scenario.doctor ? {
+    id: "doctor", domain_id: owner.domainId, owner_id: null, enabled: scenario.enabled,
+  } as NonNullable<Awaited<ReturnType<typeof assistantStore.opsDiagnosis>>> : undefined);
+  const readable = vi.spyOn(assistantStore, "readableSessions").mockResolvedValue(new Set(scenario.readable ? ["source"] : []));
+  try {
+    const visibility = { AGENT: { USE: { all: false, authorId: null, fixed: false, objectIds: scenario.use ? ["doctor"] : [] } } };
+    const { refusals, reads } = await refusalsOf(objectWrite("agentSessions.diagnoseTurn"), [target], () =>
+      ready([{ ...ops, ...ops.declaration, releaseId: null, entryPaths: scenario.entry ? [opsDiagnosisPath] : [] }], visibility),
+      { context: { owner, credentials, locale: "en" } });
+    expect(reads).toEqual([{ call: { type: "platform:Application", name: "navigation", parameters: {} },
+      visibleKinds: [{ kind: "AGENT", verbs: ["USE"] }] }]);
+    expect(refusals).toEqual([scenario.available ? undefined : { reason: "Turn diagnosis is unavailable." }]);
+    expect(readable).toHaveBeenCalledWith(owner, ["source"]);
+  } finally {
+    doctor.mockRestore();
+    readable.mockRestore();
+  }
+});
 
 function turnEvidence(turnKey: string): DiagnosisEvidence {
   return {

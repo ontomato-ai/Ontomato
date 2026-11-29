@@ -22,19 +22,17 @@ requesting run. prepare/read/cancel/settle call the owning provider directly. A 
 links to that page; an inline process reads the child runtime's public run projection. System
 prompts, host context and environment never cross into these public snapshots.
 
-GET `/assistant/sessions/:sessionId/tasks` reads the projection. Its `/events` subscription on the [Workbench browser transport](agent-host.md#workbench-browser-transport) registers
-before the initial read and pushes whole tasks_snapshot frames after runtime or provider
-changes. There is no two-second polling read. The runtime projects delegated executions; the
-workbench adds each reply's checks from the ontology service, so the read and the stream share
-one projection and a check has one job ID wherever it appears. Delivery signals the runtime after
-its facts commit; a check's admission or completion reaches the workbench, which signals the reply's
-run on its own host. The drawer renders every delegation depth and lists each check under the reply
-that cited its data, beneath its retriever task when that task belongs to the same reply. Selecting deeper inline work expands its read-only process in the drawer,
-using the existing task snapshot and event proxy; page-backed work links to its declared page.
-Opening and continuing another host's conversation belongs to
+GET `/assistant/sessions/:sessionId/tasks` returns the task projection as a snapshot.
+Registered conversations observe `AgentSession.taskSnapshot` for whole updates. The runtime
+projects delegated executions, and Workbench adds each reply's checks from the ontology service.
+A check has one job ID wherever it appears. Delivery signals the runtime after its facts commit.
+A check's admission or completion reaches Workbench, which signals the reply's run on its own host.
+
+Inline cards independently observe `AgentSession.taskProcess` with the parent session and the
+card's task ID. Workbench resolves the child through the runtime's delegation authorization and
+delivers its visible process, with a cursor for resuming that observation. Page-backed work links
+to its declared page. Opening and continuing another host's conversation belongs to
 [platform assistants and page activation](https://infohub.eloyzh.de/o/work_item-89187650).
-`/tasks/:taskId/process` and its `/events` read the task's own execution
-through the runtime's delegation authorization, under the normal public run projection.
 
 The product-external task snapshot/events expose the same provider delivery: status,
 process, result references, file references and questions.

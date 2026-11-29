@@ -238,7 +238,7 @@ const messageReceipt = z.object({
   replayed: agentHostSendResultSchema.shape.replayed,
 }).strict();
 const cancelRunReceipt = cancelRunInput.extend({ sessionId: runtimeIdSchema, accepted: z.literal(true) });
-const sessionAction = {
+export const sessionAction = {
   kind: "action", effect: "write", batch: false,
   targetType: AGENT_SESSION, targetInput: "session", targetSchema: sessionTargetSchema,
   targetLabel: (host: PanelOperationHost, target: PanelRecordTarget) => ownedSessionLabel(host, target.primaryKey),
@@ -249,7 +249,7 @@ async function refusedSessionOperation(response: Response): Promise<SinglePanelO
   return { kind: response.status >= 500 ? "failure" : "refusal", ...error };
 }
 
-async function sendSessionMessage(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>,
+export async function sendSessionMessage(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>,
   intentId: string): Promise<SinglePanelOperationOutcome> {
   const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
   // The browser dispatches automatic page intents with its own credentials; the frozen intent still identifies the agent.
@@ -263,7 +263,11 @@ async function sendSessionMessage(host: PanelOperationHost, target: PanelOperati
   });
   if (!response.ok) return refusedSessionOperation(response);
   const { delivery: { messageId, runId, delivery, status }, replayed } = agentHostSendResultSchema.parse(await response.json());
-  return { kind: "success", data: { sessionId, delivery: { messageId, runId, delivery, status }, replayed } };
+  // A started run has passed the owner's prepare callback; a queued run publishes run_started when it gets there.
+  const affected = !replayed && input.replyTo === undefined && delivery === "run" && status !== "starting"
+    ? { objectTypes: [AGENT_SESSION], objects: [{ objectType: AGENT_SESSION, primaryKey: sessionId }] }
+    : undefined;
+  return { kind: "success", data: { sessionId, delivery: { messageId, runId, delivery, status }, replayed }, ...(affected && { affected }) };
 }
 
 const reportInputSchema = z.object({ artifactId: runtimeIdSchema }).strict();

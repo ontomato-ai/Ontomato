@@ -36,10 +36,15 @@ const props = defineProps<{
   collapsed?: boolean;
   greeting?: string;
   description?: string;
+  questionDock?: HTMLElement | null;
 }>();
 const emit = defineEmits<{ send: [text: string]; stop: []; retry: []; loadOlder: []; expand: [] }>();
+const draft = defineModel<string>("draft");
+const composerKey = computed(() => `${props.agent?.id ?? ""}:${props.sessionId ?? ""}`);
 const shell = inject(shellContextKey)!;
 const labels = computed(() => shell.labels.value);
+const questionHome = ref<HTMLElement | null>(null);
+const questionTarget = computed(() => props.questionDock ?? questionHome.value);
 /** The reader's message as written: the page or file line it carries is the agent's, not shown in the bubble. */
 const written = (text: string) => writtenText(text, {
   page: labels.value.pageContext,
@@ -232,9 +237,9 @@ async function send(text: string) {
           <h1 class="greeting">{{ greeting ?? labels.greeting }}</h1>
           <p v-if="description ?? agent?.description" class="agent-description">{{ description ?? agent?.description }}</p>
         </slot>
-        <ShellQuestions />
+        <div ref="questionHome" style="display: contents" />
         <div v-if="$slots['composer-context']" class="composer-context"><slot name="composer-context" /></div>
-        <ShellComposer :busy="busy" :sending="sending" :disabled="!agent?.enabled" autofocus :labels="labels" :entry="entry" @send="send" @stop="emit('stop')" />
+        <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" autofocus :labels="labels" :entry="entry" @send="send" @stop="emit('stop')" />
         <p v-if="sendError" class="send-error" role="alert"><CircleAlert :size="14" />{{ sendError }}</p>
       </div>
     </div>
@@ -297,13 +302,16 @@ async function send(text: string) {
           <ArrowDown :size="16" />
         </button>
         <p v-if="sendError" class="send-error" role="alert"><CircleAlert :size="14" />{{ sendError }}</p>
-        <ShellQuestions />
+        <div ref="questionHome" style="display: contents" />
         <div v-if="$slots['composer-context']" class="composer-context"><slot name="composer-context" /></div>
         <div @click="expandFromComposer">
-          <ShellComposer :busy="busy" :sending="sending" :disabled="!agent?.enabled" :min-lines="collapsed ? 1 : undefined" :labels="labels" :entry="entry" @send="send" @stop="emit('stop')" />
+          <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" :min-lines="collapsed ? 1 : undefined" :labels="labels" :entry="entry" @send="send" @stop="emit('stop')" />
         </div>
       </div>
     </template>
+    <Teleport v-if="questionTarget" :to="questionTarget">
+      <ShellQuestions />
+    </Teleport>
   </div>
 </template>
 

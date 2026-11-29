@@ -52,7 +52,7 @@ import { runPanelModule, useTemplateCompiler } from "./panel-module";
 import type { PanelUseRef } from "@ontomato/contracts/panel-agent";
 import {
   pageCounterKey, panelChatHostKey, pageSessionStream, servePageComposerKey, sessionRunNotices,
-  type DisplayObjectChange, type PageCounter, type PanelChatHost,
+  type DisplayObjectChange, type PageCounter, type PanelChatHost, type ServePageComposer,
 } from "@ontomato/agent-shell-ui";
 import type { PanelSessionFeed } from "./panel-session-runs";
 import { createAssistantClient, createAssistantFeedback, createPreviewAssistantClient } from "@ontomato/workbench-ui/features/workbench/assistant-host";
@@ -268,8 +268,14 @@ export function platformPanelHost(
   feed?: PanelSessionFeed,
   /** Bundled content panel definition returned with the opening response, consumed once on initial mount. */
   initialPanel?: ProductPanelResponse | null,
+  chat?: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers">,
+  /** Registers the conversation composer serving this direct placement. */
+  serveComposer?: ServePageComposer,
 ): PanelHostPort<Extract<PanelHostSource | DirectPanelHostSource, { kind: "registered" }>> {
-  const panelChatHost = createPanelChatHost(applicationId, use.defaultAgent, { claimComposer, display });
+  const panelChatHost = createPanelChatHost(applicationId, use.defaultAgent, {
+    claimComposer, display, panelOperations: chat?.panelOperations,
+    pageLinks: chat?.pageLinks, artifactRenderers: chat?.artifactRenderers,
+  }, undefined, chat?.feedback);
   const shown: PanelUseRef = { applicationId, useId: use.id };
   const personalSource = { kind: "registered", ...shown } as const;
   const query = new URLSearchParams({ includeProjections: "1" });
@@ -377,10 +383,13 @@ export function platformPanelHost(
       const entryPanel = source.panel.id === use.panelId;
       const pending = pendingPersonalState;
       pendingPersonalState = undefined;
-      const mount = (opened: DirectPanelRun) => mountCoded(withNested({
-        ...directOptions(source, opened, shown, changed, beside, undefined, undefined, mountBundle),
-        ...(panelDomainComponents ? { panelDomainComponents } : {}),
-      }, personalSource, pageCounter, panelChatHost, feed, nestedSnapshots), target, source.panel.content.module, pageCounter, panelChatHost, feed);
+      const mount = (opened: DirectPanelRun) => mountCoded(
+        withNested({
+          ...directOptions(source, opened, shown, changed, beside, undefined, undefined, mountBundle),
+          ...(panelDomainComponents ? { panelDomainComponents } : {}),
+        }, personalSource, pageCounter, panelChatHost, feed, nestedSnapshots),
+        target, source.panel.content.module, pageCounter, panelChatHost, feed, serveComposer,
+      );
       return withPersonalState(personalSource, [], source.panel.manifest, run, mount,
         entryPanel ? controlled : new Set(), entryPanel ? pending : undefined);
     },
@@ -1118,7 +1127,7 @@ function warmTemplateCompiler() {
 export function createPanelChatHost(
   applicationId: string | undefined,
   defaultAgent?: ApplicationPanelUse["defaultAgent"],
-  options?: Pick<PanelChatHost, "claimComposer" | "display">,
+  options?: Pick<PanelChatHost, "claimComposer" | "display" | "panelOperations" | "pageLinks" | "artifactRenderers">,
   newClient: (applicationId?: string) => ReturnType<typeof createAssistantClient> = (applicationId) => createAssistantClient(undefined, { applicationId }),
   feedback: PanelChatHost["feedback"] | null = createAssistantFeedback(),
 ): PanelChatHost {
@@ -1129,6 +1138,9 @@ export function createPanelChatHost(
     ...(defaultAgent ? { defaultAgent } : {}),
     claimComposer: options?.claimComposer,
     display: options?.display,
+    panelOperations: options?.panelOperations,
+    pageLinks: options?.pageLinks,
+    artifactRenderers: options?.artifactRenderers,
   };
 }
 
@@ -1149,6 +1161,7 @@ async function mountCoded(
   pageCounter?: PageCounter | null,
   panelChatHost?: PanelChatHost,
   feed?: PanelSessionFeed,
+  serveComposer = servePageComposer,
 ): Promise<PanelRunMount> {
   const { global } = workbenchI18n();
   const language = workbenchLanguage();
@@ -1163,7 +1176,7 @@ async function mountCoded(
     install(app) {
       app.use(workbenchI18n());
       provideGlobalConfig(Vue.computed(() => ({ locale: language.elementLocale(global.locale.value) })), app, true);
-      app.provide(servePageComposerKey, servePageComposer);
+      app.provide(servePageComposerKey, serveComposer);
       app.provide(panelChatHostKey, chatHost);
       if (feed?.stream) app.provide(pageSessionStream, feed.stream);
       if (feed) app.provide(sessionRunNotices, feed.notices);

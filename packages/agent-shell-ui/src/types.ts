@@ -1,6 +1,6 @@
 import type { Component } from "vue";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
-import type { RuntimeJsonValue, RuntimeRunStatus, RuntimeStopReason } from "@ontomato/contracts/agent-runtime-values";
+import type { RuntimeRunStatus, RuntimeStopReason } from "@ontomato/contracts/agent-runtime-values";
 import type {
   AgentSessionHistoryValue,
   AgentSessionMessageRecord,
@@ -129,7 +129,7 @@ export interface ArtifactRendererOverride {
 
 export type StepActivity = Extract<AgentSessionProcessEntry, { kind: "tool" }>["activity"];
 
-/** The native AgentShell step available to a host tool renderer. */
+/** A visible process step, including the owner’s display text for tool calls. */
 export interface ProcessStepView {
   key: string;
   kind: "thinking" | "tool";
@@ -138,14 +138,11 @@ export interface ProcessStepView {
   toolName: string;
   /** Skill whose script a bash command runs (skills/<name>/...), if any. */
   skill: string | null;
-  args: Record<string, unknown>;
+  activity: StepActivity;
+  input?: string;
   status: "running" | "completed" | "failed" | "unknown" | "streaming" | "done";
   output: string;
 }
-
-export type DisplayProcessStep =
-  | (ProcessStepView & { activity?: never; input?: never })
-  | (Omit<ProcessStepView, "args"> & { activity: StepActivity; input?: string; args?: never });
 
 /** Props of a tool step renderer. `fallback` is the shell's default step view. */
 export interface ToolStepProps {
@@ -273,7 +270,6 @@ export interface MessageActionContext {
   text: string;
   workspaceCommit: string | null;
   workspaceId?: string | null;
-  outcome?: RuntimeJsonValue;
 }
 
 /** Fixed shell text supplied by the host's i18n. */

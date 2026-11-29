@@ -1,21 +1,41 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ElementPlus from "element-plus";
-import { createApp, defineComponent, h } from "vue";
+import { createApp, defineComponent, h, type Component } from "vue";
 import { createPinia } from "pinia";
-import { createMemoryHistory, createRouter } from "vue-router";
-import { pilotPageKey, platformPageAccessKey } from "@ontomato/platform-shell";
-import { TRIGGER } from "@ontomato/contracts/platform-object-types";
+import { createMemoryHistory, createRouter, RouterView } from "vue-router";
+import { pageAdmissionKey, pilotPageKey, platformPageAccessKey } from "@ontomato/platform-shell";
+import { AGENT_DEFINITION, AGENT_SESSION, TRIGGER } from "@ontomato/contracts/platform-object-types";
+import { productPanelReadRequestSchema } from "@ontomato/contracts/panel-host";
+import { isApplicationPanelUse, productPanelResponseSchema } from "@ontomato/contracts/product-panels";
+import { agentSessionHistoryValueSchema } from "@ontomato/contracts/agent-session-read-values";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { workbenchI18n } from "@ontomato/workbench-ui/i18n";
 import { BusinessWorkbench } from "@ontomato/workbench-ui/features/workbench";
+import { installCatalogueEntryGuard } from "../../../../../packages/platform-web/src/entry-access";
+import { resolveApplicationEntry } from "../../../../../packages/platform-web/src/panel-host";
 import { pilotPageResolver } from "../../../../../packages/platform-web/src/pilot-pages";
-import { SESSION, noticeStreamDouble } from "../../../../../packages/workbench-ui/src/features/workbench/__tests__/host-double";
-import { liveFormScenario, installPlatform, leaveFrame } from "./panel-frame";
-import type { PresentationFrame } from "@ontomato/contracts/agent-presentation";
+import { workbenchPages } from "../../../../../packages/platform-web/src/workbench-routes";
+import { workbenchApplications } from "../../../../../packages/workbench-server/src/services/applications/builtins";
+import { APPLICATION_ENTRY_PATH, installPlatform, leaveFrame, liveFormScenario, panelUse, type Sent } from "./panel-frame";
+import { presentationReceiptSchema, type PresentationFrame, type PresentationReceipt } from "@ontomato/contracts/agent-presentation";
 
+const SESSION = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const RUN = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const CONNECTION = "dddddddd-dddd-4ddd-8ddd-ddddddddddd1";
+const date = "2026-11-30T00:00:00.000Z";
 const agent = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Assistant", description: "", icon: null, enabled: true, applicationId: "agents" };
-const host = vi.hoisted(() => ({ stream: null as unknown as ReturnType<typeof noticeStreamDouble> }));
 vi.mock("../../../../../packages/workbench-ui/src/features/workbench/api", () => ({ getWorkbenchAppearance: async () => null }));
+// The test browser has no SharedWorker. Keep the real client and SSE handling over the fixture's network.
+vi.mock("../../../../../packages/workbench-ui/src/utils/browser-events", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../../../packages/workbench-ui/src/utils/browser-events")>();
+  const fetchWorkbench: typeof actual.fetchWorkbench = (base, path, init) =>
+    path.startsWith("/assistant/sessions/run-events?")
+      ? fetch(`${base}${path}`, init)
+      : actual.fetchWorkbench(base, path, init);
+  return { ...actual, fetchWorkbench };
+});
 vi.mock("@ontomato/foundation-ui/code", () => ({
   CodeEditor: defineComponent({
     props: { modelValue: String },
@@ -26,17 +46,103 @@ vi.mock("@ontomato/foundation-ui/code", () => ({
     }),
   }),
 }));
-vi.mock("../../../../../packages/workbench-ui/src/features/workbench/assistant-host", async (importOriginal) => {
-  const { assistantHostDouble } = await import("../../../../../packages/workbench-ui/src/features/workbench/__tests__/host-double");
-  return {
-    ...(await importOriginal<object>()),
-    createAssistantClient: () => assistantHostDouble({ agents: [agent], sessionRuns: host.stream.port }),
-    createAssistantFeedback: () => undefined,
-    createPanelOperationSettings: () => undefined,
+const declaredChatUse = workbenchApplications.find(app => app.id === "agents")?.declaration.panelUses?.find(entry => entry.id === "agents");
+if (!declaredChatUse || !isApplicationPanelUse(declaredChatUse)) throw new Error("The native chat route must have its registered use");
+const chatUse = declaredChatUse;
+
+function registeredContent(name: "agents-conversation" | "agents-picker") {
+  const directory = join(__dirname, "../../../../../packages/workbench-ui/resources/builtin-panels", name);
+  const read = (file: string) => readFileSync(join(directory, file), "utf8");
+  const metadata = { domainId: null, ownerId: null, editable: false, revision: 1, createdAt: date, updatedAt: date };
+  const { id, input } = JSON.parse(read("registration.json")).panels[0];
+  return productPanelResponseSchema.parse({
+    panel: { ...input, ...JSON.parse(read("panel.json")), ...metadata, id, visibility: "platform",
+      content: { html: read("panel.html"), module: read("panel.mjs") } },
+    projections: Object.fromEntries((JSON.parse(read("projections.json")) as { id: string; input: object }[])
+      .map(({ id, input }) => [id, { status: "ready", projection: { ...input, ...metadata, id } }])),
+  });
+}
+
+function nativeChatFixture(scenario: ReturnType<typeof liveFormScenario>) {
+  const content = registeredContent("agents-conversation");
+  const picker = registeredContent("agents-picker");
+  const session = { id: SESSION, agentId: agent.id, applicationId: "agents", title: "Unsaved-form conversation",
+    origin: "user", createdAt: date, updatedAt: date, latestRun: null };
+  const ready = (value: unknown) => Response.json({ status: "ready", value });
+  const receipts: PresentationReceipt[] = [];
+  let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const notify = (frame: unknown) => stream!.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`));
+  const other = panelUse("other-overview", "overview", scenario.panel.id, "/applications/other-app/overview");
+  const opened = (applicationId: string, entry: typeof scenario.use, bundle: typeof content | null) =>
+    Response.json({ applicationId, use: entry, content: bundle, frame: null, allowStandalone: false,
+      menu: { names: entry.names, singleEntry: true, groups: [], panelUses: [entry] } });
+  const answer = (request: Sent) => {
+    if (request.path === APPLICATION_ENTRY_PATH) {
+      const path = new URLSearchParams(request.search).get("path");
+      if (path === chatUse.path) return opened("agents", chatUse, content);
+      if (path === scenario.use.path) return opened("app-panels-trial-a", scenario.use, null);
+      if (path === other.path) return opened("other-app", other, null);
+    }
+    if (request.path === "/api/assistant/agents") return Response.json({ agents: [agent] });
+    if (request.path === "/api/assistant/sessions") return Response.json({ sessions: [session], nextCursor: null });
+    if (request.path === "/api/assistant/sessions/status") return Response.json({ sessions: [] });
+    if (request.path === "/api/assistant/sessions/run-events") {
+      expect(new URLSearchParams(request.search).get("viewId")).toBeTruthy();
+      return new Response(new ReadableStream<Uint8Array>({ start(controller) {
+        stream = controller;
+        notify({ type: "ready", connectionId: CONNECTION });
+      } }), { headers: { "Content-Type": "text/event-stream" } });
+    }
+    if (request.path === `/api/assistant/sessions/${SESSION}/runs/${RUN}/presentation-result`) {
+      const receipt = presentationReceiptSchema.parse(request.body);
+      expect(receipt.connectionId).toBe(CONNECTION);
+      receipts.push(receipt);
+      return Response.json({ ok: true });
+    }
+    if (request.path.endsWith("/feedback")) return Response.json({ feedback: [] });
+    if (request.path.startsWith("/api/product-projections/")) {
+      const id = request.path.split("/").at(-1)!;
+      const projection = content.projections?.[id] ?? picker.projections?.[id];
+      if (projection?.status === "ready") return Response.json({ projection: projection.projection });
+    }
+    if (request.path === "/api/product-panels/nested") {
+      expect(request.body).toEqual({ source: { kind: "registered", applicationId: "agents", useId: "agents" }, memberPath: [{ member: "agentPicker" }] });
+      const { id, revision, content, manifest } = picker.panel;
+      return Response.json({ panel: { id, revision, content, manifest }, projections: picker.projections });
+    }
+    if (request.path === "/api/product-panels/live-reads") {
+      return new Response(new ReadableStream<Uint8Array>(), { headers: { "Content-Type": "text/event-stream" } });
+    }
+    if (request.path === "/api/product-panels/read") {
+      const read = productPanelReadRequestSchema.parse(request.body);
+      if (read.source.kind === "registered" && read.source.applicationId === "agents") {
+        expect(read.source.useId).toBe("agents");
+        if ("operations" in read) return ready({});
+        if (read.dataName === "candidates" || read.dataName === "rows") return ready([{
+          className: AGENT_DEFINITION, primaryKey: agent.id, label: agent.name, fields: {}, outputs: { applicationId: "agents" },
+        }]);
+        expect(read.memberPath).toEqual([{ member: "chat" }]);
+        expect(read.inputs.sessionTarget).toEqual({ className: AGENT_SESSION, primaryKey: SESSION });
+        if (read.dataName === "history") return ready(agentSessionHistoryValueSchema.parse({
+          session, messages: [{
+            id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", runId: null, messageSeq: 1, contextSeq: null,
+            message: { role: "user", content: "Open the task form beside this conversation", timestamp: 1 },
+          }], runs: [], pendingQuestions: [], latestRun: null, replyPosition: null,
+          page: { olderCursor: null, nextCursor: null, throughCursor: `${SESSION}:1`, messageSeq: 1 },
+        }));
+        if (read.dataName === "taskSnapshot") return ready({ sessionId: SESSION, tasks: [], queuedRuns: [], preparationFailures: [] });
+      } else {
+        expect(read.source).toEqual({ kind: "registered", applicationId: "app-panels-trial-a", useId: scenario.use.id });
+        expect(read.memberPath).toEqual([{ member: "form" }]);
+      }
+    }
+    return scenario.answer(request);
   };
-});
+  return { answer, receipts, notify, connected: () => Boolean(stream), close: () => stream?.close() };
+}
 
 let unmount: (() => void) | undefined;
+let chat: ReturnType<typeof nativeChatFixture>;
 afterEach(() => {
   unmount?.();
   unmount = undefined;
@@ -44,29 +150,37 @@ afterEach(() => {
 });
 
 async function openDirtyForm(fixedScope = false) {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   window.dispatchEvent(new Event("pageshow"));
-  host.stream = noticeStreamDouble();
   const scenario = liveFormScenario(fixedScope);
-  installPlatform(scenario.answer);
+  chat = nativeChatFixture(scenario);
   // The conversation the reader is in, by its address, with the panel beside it.
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ ...platformRoutes.chat, component: { render: () => null } }] });
+  const router = createRouter({ history: createMemoryHistory(), routes: workbenchPages(BusinessWorkbench) });
+  const sent = installPlatform(chat.answer, router);
+  installCatalogueEntryGuard(router);
   await router.push({ path: platformRoutes.chat.path, query: { sessionId: SESSION, page: scenario.address } });
   await router.isReady();
   const onDisplayDirty = vi.fn();
-  const app = createApp({ render: () => h(BusinessWorkbench, { defaultLogo: "", defaultBrandName: "Ontomato" }) })
-    .use(router).use(workbenchI18n()).use(ElementPlus).use(createPinia())
-    .provide(pilotPageKey, (navigate) => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const app = createApp({
+    render: () => h(RouterView, {}, {
+      default: ({ Component: view }: { Component: Component }) => view && h(view, { defaultLogo: "", defaultBrandName: "Ontomato" }),
+    }),
+  }).use(router).use(workbenchI18n()).use(ElementPlus).use(createPinia())
+    .provide(pilotPageKey, navigate => {
       const resolve = pilotPageResolver(navigate);
-      return (address) => {
+      return address => {
         const page = resolve(address);
         return page && { ...page, props: { ...page.props, onDisplayDirty } };
       };
     })
-    .provide(platformPageAccessKey, () => true);
-  const root = document.createElement("div");
-  document.body.append(root);
+    .provide(platformPageAccessKey, path => path === platformRoutes.chat.path || path === scenario.use.path)
+    .provide(pageAdmissionKey, async address => ({
+      ok: true, openedEntry: await resolveApplicationEntry({ path: address.split("?")[0]! }),
+    }));
   app.mount(root);
-  unmount = () => app.unmount();
+  unmount = () => { app.unmount(); chat.close(); };
 
   const edit = await vi.waitFor(() => {
     const button = root.querySelector<HTMLButtonElement>("[data-edit]");
@@ -79,14 +193,16 @@ async function openDirtyForm(fixedScope = false) {
   await vi.waitFor(() => expect(root.querySelector('[data-field="/caseSetId"]')).not.toBeNull());
 
   // The page view's stream is ready; the agent fills the form live, leaving it unsaved and marked changed.
-  await vi.waitFor(() => expect(host.stream.opened.length).toBeGreaterThan(0));
-  await host.stream.current().frame({ type: "ready", connectionId: "dddddddd-dddd-4ddd-8ddd-ddddddddddd1" });
-  host.stream.current().view!.frame({
-    type: "presentation", sessionId: SESSION, runId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", toolCallId: "call-fill",
+  await vi.waitFor(() => {
+    expect(chat.connected(), sent.filter(request => request.path.includes("/assistant")).map(request => request.path).join(", ")).toBe(true);
+    expect(root.querySelector(".native-conversation-panel")?.textContent).toContain("Open the task form beside this conversation");
+  });
+  chat.notify({
+    type: "presentation", sessionId: SESSION, runId: RUN, toolCallId: "call-fill",
     target: { kind: "fill_form", member: "form", values: { "/caseSetId": "set-smoke" } },
   });
-  await vi.waitFor(() => expect(host.stream.receipts).toHaveLength(1));
-  expect(host.stream.receipts[0]!.receipt.result).toMatchObject({
+  await vi.waitFor(() => expect(chat.receipts).toHaveLength(1));
+  expect(chat.receipts[0]!.result).toMatchObject({
     status: "filled",
     member: "form",
     filledFields: ["/caseSetId"],
@@ -103,15 +219,15 @@ async function openDirtyForm(fixedScope = false) {
 }
 
 async function present(target: Omit<Extract<PresentationFrame["target"], { kind: "page" }>, "kind">) {
-  const toolCallId = `call-present-${host.stream.receipts.length}`;
-  host.stream.current().view!.frame({
-    type: "presentation", sessionId: SESSION, runId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", toolCallId,
+  const toolCallId = `call-present-${chat.receipts.length}`;
+  chat.notify({
+    type: "presentation", sessionId: SESSION, runId: RUN, toolCallId,
     target: { kind: "page", ...target },
   });
   return vi.waitFor(() => {
-    const receipt = host.stream.receipts.find(({ receipt }) => receipt.toolCallId === toolCallId);
+    const receipt = chat.receipts.find(receipt => receipt.toolCallId === toolCallId);
     expect(receipt).toBeDefined();
-    return receipt!.receipt.result;
+    return receipt!.result;
   });
 }
 

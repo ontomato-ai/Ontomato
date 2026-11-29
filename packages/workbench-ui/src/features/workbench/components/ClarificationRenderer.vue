@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { ElButton } from "element-plus";
 import { CircleHelp } from "lucide-vue-next";
 import type { ArtifactRendererProps } from "@ontomato/agent-shell-ui";
 import { assistantClarificationSchema } from "@ontomato/contracts/assistant-clarification";
@@ -41,7 +42,7 @@ watch(() => props.artifact.id, loadCard, { immediate: true });
       </div>
     </template>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <el-button v-if="error && !card" :loading="loading" @click="loadCard">{{ t('assistant.clarificationReload') }}</el-button>
+    <ElButton v-if="error && !card" :loading="loading" @click="loadCard">{{ t('assistant.clarificationReload') }}</ElButton>
   </section>
 </template>
 <style scoped>

@@ -3,8 +3,6 @@ import type { ShellPanelOperationsPort } from "./types";
 import { inject, onBeforeUnmount, onMounted, reactive, type InjectionKey, type Ref, type Slot } from "vue";
 import type { AgentPendingQuestion } from "@ontomato/contracts/agent-channel";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
-import type { ShellTaskPort } from "./host";
-import type { useAgentConversation } from "./useAgentConversation";
 import type {
   ArtifactRendererOverride,
   ObserveTaskProcess,
@@ -16,8 +14,6 @@ import type {
 export interface ShellContext {
   labels: Ref<ShellLabels>;
   workspaceId?: string | null;
-  /** Native AgentShell's task routes. */
-  tasks?: ShellTaskPort;
   /** Registered AgentChat observes each card through its own member data read. */
   observeTaskProcess?: ObserveTaskProcess;
   artifactRenderers: Ref<readonly ArtifactRendererOverride[]>;
@@ -77,14 +73,6 @@ export interface QuestionView {
   current: string | null;
   drafts: Record<string, QuestionDraft>;
   skipped: string[];
-}
-
-/** A conversation's questions for the shell context, with a view of its own for the page that holds the conversation. */
-export function conversationQuestions(
-  conversation: Pick<ReturnType<typeof useAgentConversation>, "pendingQuestions" | "sending" | "answerQuestion">,
-): ShellQuestions {
-  return shellQuestions(conversation.pendingQuestions, conversation.sending, async (requestId, answer, selectedOption) =>
-    Boolean((await conversation.answerQuestion(requestId, answer, selectedOption))?.delivery));
 }
 
 export function shellQuestions(

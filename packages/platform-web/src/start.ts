@@ -10,9 +10,7 @@ import { installAuthHost, type WorkbenchAuthHost } from "@ontomato/workbench-ui/
 import {
   installErrorPunctuation,
   installWorkbenchContent,
-  turnDiagnosisAccessKey,
   type ErrorPunctuation,
-  type TurnDiagnosisAccess,
   type WorkbenchContent,
 } from "@ontomato/workbench-ui";
 import { ontologyServiceAccessKey, type OntologyServiceAccess } from "@ontomato/workbench-ui";
@@ -34,8 +32,6 @@ export interface WorkbenchWebOptions {
   errorPunctuation: ErrorPunctuation;
   /** Static workbench content (original matching rules and sentences; module-level code reads it at call time). */
   content: WorkbenchContent;
-  /** Visibility of the chat turn diagnosis entry (components read it via inject). */
-  turnDiagnosis: TurnDiagnosisAccess;
   /** Visibility of the entries that open the Ontology Service (function-area link and admin tab). */
   ontologyService: OntologyServiceAccess;
   routes: (app: VueApp, router: Router, i18n: WorkbenchI18n) => RouteRecordRaw[];
@@ -81,7 +77,6 @@ export function startWorkbenchWeb(options: WorkbenchWebOptions): void {
   };
   window.addEventListener("storage", followPreferences);
   app.onUnmount(() => window.removeEventListener("storage", followPreferences));
-  app.provide(turnDiagnosisAccessKey, options.turnDiagnosis);
   app.provide(ontologyServiceAccessKey, options.ontologyService);
   app.use(i18n);
   app.use(ElementPlus);

@@ -1,0 +1,116 @@
+{
+  "manifest": {
+    "state": {
+      "agentTarget": {
+        "type": {
+          "kind": "object",
+          "objectType": "platform:AgentDefinition"
+        }
+      },
+      "sessionTarget": {
+        "type": {
+          "kind": "object",
+          "objectType": "platform:AgentSession"
+        }
+      },
+      "requestedSessionId": { "type": { "kind": "scalar", "type": "string" } },
+      "requestedAgentId": { "type": { "kind": "scalar", "type": "string" } },
+      "requestedAgentKind": { "type": { "kind": "scalar", "type": "string" } },
+      "contextSuffix": { "type": { "kind": "json" } },
+      "agentId": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        }
+      },
+      "sessionId": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        }
+      },
+      "artifact": {
+        "type": {
+          "kind": "json"
+        }
+      },
+      "busy": {
+        "type": {
+          "kind": "scalar",
+          "type": "boolean"
+        },
+        "default": false
+      },
+      "status": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        }
+      },
+      "draft": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "default": ""
+      },
+      "cancelRunId": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        }
+      },
+      "diagnosisPath": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "external": true
+      }
+    },
+    "members": {
+      "agentPicker": {
+        "target": { "panelId": "builtin-product-agents-picker" },
+        "inputs": { "agentTarget": { "state": "agentTarget" } },
+        "outputs": { "agentTarget": { "state": "agentTarget" } }
+      },
+      "chat": {
+        "target": {
+          "projectionId": "builtin-product-agents-conversation-chat"
+        },
+        "inputs": {
+          "agentTarget": {
+            "state": "agentTarget"
+          },
+          "sessionTarget": {
+            "state": "sessionTarget"
+          },
+          "sessionId": { "state": "requestedSessionId" },
+          "agentId": { "state": "requestedAgentId" },
+          "agentKind": { "state": "requestedAgentKind" },
+          "artifact": { "state": "artifact" },
+          "draft": {
+            "state": "draft"
+          }
+        },
+        "outputs": {
+          "agentTarget": {
+            "state": "agentTarget"
+          },
+          "sessionTarget": {
+            "state": "sessionTarget"
+          },
+          "agentId": {
+            "state": "agentId"
+          },
+          "artifact": {
+            "state": "artifact"
+          },
+          "draft": {
+            "state": "draft"
+          }
+        }
+      }
+    }
+  }
+}

@@ -13,6 +13,13 @@ states. The fixed diagnosis agent uses a UUID selector ID. Runtime messages,
 events, cursors and artifacts retain their existing shapes. The workbench verifies
 observe access plus user and domain session ownership on every operation, including MCP (D1).
 
+The observe router also owns two released endpoints for MCP clients and historical `ops_sessions`:
+
+| Method/path under `/api/observe/agent` | Input | Response |
+| --- | --- | --- |
+| GET `/sessions/:sessionId/history` | Optional history cursors and recovery run ID | `AgentHostSessionHistory` |
+| POST `/sessions/:sessionId/runs/:runId/events` | Subscription with `afterSeq` and `streamId` from the snapshot cursor | Public run frames after the owner check |
+
 A target action is separate from the common proxy:
 
 | Method/path | Request | Response |

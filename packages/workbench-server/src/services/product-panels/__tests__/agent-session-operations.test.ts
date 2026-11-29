@@ -60,7 +60,7 @@ const target = { kind: "object", objectType: AGENT_SESSION, primaryKey: sessionI
 const createTarget = { kind: "object", objectType: AGENT_DEFINITION, primaryKey: agentId };
 const use = { id: "chat", panelId: "chat-panel", path: "/applications/app/chat", pageKey: "chat", names: { en: "Chat" } };
 const ref = { applicationId: "app", useId: use.id };
-const operationIds = { send: "agentSessions.send", cancel: "agentSessions.cancel", answer: "agentSessions.answer" } as const;
+const operationIds = { diagnoseTurn: "agentSessions.diagnoseTurn", send: "agentSessions.send", cancel: "agentSessions.cancel", answer: "agentSessions.answer" } as const;
 const reportOperationIds = {
   stageFile: "agentSessions.stageFile",
   downloadReportPdf: "agentSessions.downloadReportPdf",
@@ -308,6 +308,41 @@ it("sends through the registered owner with the real page input and one admissio
       context: { pageSkillContext, variables: input.variables }, presentationBinding,
       channel: expect.objectContaining({ actor, userRecipient: { session: { providerId: "workbench", sessionId }, actor } }),
       credential: { token, apiKey: "" },
+    }), intentId,
+  ]]);
+});
+
+it.each(["accepted", "refused"])("keeps the same diagnosis and first turn on repeated dispatch with a %s first send", async result => {
+  const { assistantService } = await import("../../assistant/service");
+  const send = vi.spyOn(assistantService, "send");
+  if (result === "refused") send.mockRejectedValueOnce(new HttpError(403, "The doctor refused the first turn", "DOCTOR_REFUSED"));
+  const doctor = { ...agent, id: id(44), kind: "ops-diagnosis", application_id: "operations" };
+  vi.spyOn(assistantStore, "opsDiagnosis").mockResolvedValue(doctor);
+  vi.spyOn(assistantStore, "agent").mockResolvedValue(doctor);
+  vi.spyOn(assistantStore, "readableSessions").mockResolvedValue(new Set([sessionId]));
+  vi.spyOn(await import("../application-use"), "requirePanelEntry").mockResolvedValue({
+    applicationId: "operations", framePanelId: "ops-frame", menu: { singleEntry: true, groups: [], panelUses: [] },
+    use: { id: "ops-diagnosis", pageKey: "ops-diagnosis", names: { en: "New chat" }, path: "/ops/diagnosis", kind: "frame-conversation" },
+  });
+  const { workbenchApplications } = await import("../../applications/builtins");
+  const ops = workbenchApplications.find(app => app.id === "operations")!;
+  vi.spyOn(await import("../java-panel-reads"), "readViaJava").mockResolvedValue({ viewer: owner, results: [{
+    status: "ready", payload: [{ ...ops, ...ops.declaration, releaseId: null, entryPaths: ["/ops/diagnosis"] }],
+    visibility: { AGENT: { USE: { fixed: false, all: false, objectIds: [doctor.id], authorId: null } } },
+  }] });
+  const { intentId } = await prepare("diagnoseTurn", { runId });
+  const first = await dispatch(intentId);
+  const outcome = result === "accepted"
+    ? { kind: "success", data: { sessionId: intentId }, created: { objectType: AGENT_SESSION, primaryKey: intentId } }
+    : { kind: "refusal", code: "DOCTOR_REFUSED", message: "The doctor refused the first turn" };
+  expect(first).toMatchObject({ outcome });
+  expect(await dispatch(intentId)).toEqual(first);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(assistantStore.create).toHaveBeenCalledTimes(1);
+  expect(sessions.get(intentId)?.agent_id).toBe(doctor.id);
+  expect(runtimeRequest.mock.calls.filter(([path]) => path.endsWith("/runs"))).toEqual(result === "refused" ? [] : [[
+    "/v1/channel/sessions/" + intentId + "/runs", "POST", expect.objectContaining({
+      input: expect.objectContaining({ content: `Diagnose this Turn (sessionId: ${sessionId}, runId: ${runId}).` }),
     }), intentId,
   ]]);
 });

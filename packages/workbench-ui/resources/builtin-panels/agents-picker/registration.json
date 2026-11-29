@@ -1,0 +1,11 @@
+{
+  "panels": [
+    {
+      "id": "builtin-product-agents-picker",
+      "input": {
+        "name": "Conversation agent picker",
+        "description": "Choose an agent at the registered agent conversation entry."
+      }
+    }
+  ]
+}

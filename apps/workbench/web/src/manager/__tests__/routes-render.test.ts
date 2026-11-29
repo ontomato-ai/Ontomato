@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { App } from "vue";
 import type { Router } from "vue-router";
 import { agentHostAgentListSchema, agentHostSessionPageSchema } from "@ontomato/contracts/agent-host";
+import { registeredContent } from "../../../../../../packages/platform-web/src/__tests__/builtin-panel-fixture";
+import { productPanelReadRequestSchema } from "@ontomato/contracts/panel-host";
+import { AGENT_DEFINITION } from "@ontomato/contracts/platform-object-identifiers";
 import { homeStateSchema } from "@ontomato/contracts/platform-home";
 import type { WorkbenchAppearance } from "@ontomato/contracts/workbench-appearance";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
@@ -37,7 +40,7 @@ const resetShell = isolateShellPerTest();
  * workbench's appearance, and the app builder's agent without any workspace. Every other address answers the data
  * engine's envelope with nothing in it.
  */
-const AGENT = { id: "6a1f3c52-2d0e-4c1b-9a57-0f0e7c2a9b11", name: "analysis", description: "", icon: null, enabled: true, applicationId: "agents" };
+const AGENT = { id: "6a1f3c52-2d0e-4c1b-9a57-0f0e7c2a9b11", name: "analysis", kind: "regular", description: "", icon: null, enabled: true, applicationId: "agents" };
 const NODE_ANSWERS: Readonly<Record<string, unknown>> = {
   "GET /assistant/agents": agentHostAgentListSchema.parse({ agents: [AGENT] }),
   "GET /assistant/sessions": agentHostSessionPageSchema.parse({ sessions: [], nextCursor: null }),
@@ -58,11 +61,36 @@ const DATA_ENGINE_ANSWERS: Readonly<Record<string, unknown>> = {
 type FetchInput = Parameters<typeof fetch>[0];
 type FetchInit = Parameters<typeof fetch>[1];
 
-function answer(input: FetchInput, init?: FetchInit): Response {
+const chatPanel = registeredContent("agents-conversation");
+const pickerPanel = registeredContent("agents-picker");
+const candidate = { className: AGENT_DEFINITION, primaryKey: AGENT.id, label: AGENT.name, fields: {},
+  outputs: { applicationId: AGENT.applicationId, kind: AGENT.kind } };
+
+async function answer(input: FetchInput, init?: FetchInit): Promise<Response> {
   const request = input instanceof Request ? input : null;
   const url = new URL(request ? request.url : String(input), window.location.origin);
   const key = `${init?.method ?? request?.method ?? "GET"} ${url.pathname.replace(/^\/custom-base\/api/, "")}`;
-  if (key === "GET /product-panels/application-entry") return catalogEntryFixture(url);
+  if (key === "GET /product-panels/application-entry") {
+    const response = catalogEntryFixture(url);
+    if (url.searchParams.get("path") !== platformRoutes.chat.path) return response;
+    return Response.json({ ...await response.json(), content: chatPanel });
+  }
+  if (key === "POST /product-panels/nested") {
+    const { source, memberPath } = JSON.parse(String(init?.body));
+    if (source.useId === "agents" && memberPath.length === 1 && memberPath[0].member === "agentPicker") {
+      const { id, content, manifest, revision } = pickerPanel.panel;
+      return Response.json({ panel: { id, content, manifest, revision }, projections: pickerPanel.projections });
+    }
+  }
+  if (key === "POST /product-panels/read") {
+    const read = productPanelReadRequestSchema.parse(JSON.parse(String(init?.body)));
+    if (read.source.kind === "registered" && read.source.applicationId === "agents" && read.source.useId === "agents") {
+      if ("operations" in read) return Response.json({ status: "ready", value: {} });
+      if ("dataName" in read && (read.dataName === "candidates" || read.dataName === "rows")) {
+        return Response.json({ status: "ready", value: [candidate] });
+      }
+    }
+  }
   // An application's entries, as Java answers them for a page the panel route opens: the ones its declaration holds.
   const entriesOf = /\/platform\/applications\/([^/]+)\/panel-uses$/.exec(url.pathname)?.[1];
   const declared = entriesOf && catalogFixture().find((app) => app.id === decodeURIComponent(entriesOf));
@@ -214,10 +242,10 @@ describe("the open-source platform's conversations", () => {
   // The acceptance run found the agent platform drawing its shell but no conversation to type into.
   it("/agents/chat draws a conversation one can type into", async () => {
     await open("/agents/chat");
-    expect(
+    await vi.waitFor(() => expect(
       document.querySelector(".platform-page-body form.composer textarea:not([disabled])"),
       "no composer at /agents/chat"
-    ).not.toBeNull();
+    ).not.toBeNull());
   });
 
   // Operations diagnosis conversation is owned by builtin-product-ops-frame as a frame-conversation entry.

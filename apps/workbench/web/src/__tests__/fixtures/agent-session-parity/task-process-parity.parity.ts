@@ -6,9 +6,7 @@ import {
   agentSessionTaskProcessItemSchema, decodeAgentSessionRunPosition, type AgentSessionTaskProcessSnapshot,
 } from "@ontomato/contracts/agent-session-read-values";
 import { AGENT_SESSION, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
-import { createAgentHostClient } from "../../../../../../../packages/agent-shell-ui/src/host";
-import { useTaskProcess } from "../../../../../../../packages/agent-shell-ui/src/useTaskProcess";
-import type { ResponseItem } from "../../../../../../../packages/agent-shell-ui/src/view";
+import { createAgentHostClient, useTaskProcess, type LegacyResponse } from "agent-session-legacy-reference";
 import { createAgentSessionReadState } from "../../../../../../../packages/apps-sdk/src/chat/session-read";
 import { agentSessionDataReadRegistrations } from "../../../../../../../packages/workbench-server/src/services/product-panels/agent-session-panel";
 import type { RegisteredContinuousReadSink, RegisteredDataReadContext } from "../../../../../../../packages/workbench-server/src/services/product-panels/registered-data-read";
@@ -70,7 +68,7 @@ function originalSurface(recording: TaskProcessRecording, supplied: readonly Age
     },
     onEvent: (_session, envelope) => received.push(envelope.cursor),
   });
-  const response = shallowRef<ResponseItem | null>(null);
+  const response = shallowRef<LegacyResponse | null>(null);
   const root = document.createElement("div");
   const app = createApp(defineComponent({
     setup() {

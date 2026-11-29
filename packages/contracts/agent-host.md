@@ -19,15 +19,17 @@ projection, using the runtime's stored namespace/name/digest/description.
 | POST `/sessions/status` | `AgentHostSessionStatusRequest` (`{sessionIds}`) | `AgentHostSessionRunSnapshot` |
 | POST `/sessions` | `AgentHostCreateSession` | 201 `AgentHostCreateSessionResponse` |
 | GET `S` | — | `AgentHostSessionSnapshot` for complete evidence/history consumers |
-| GET `S/history` | optional before/after/through cursor, recovery runId | `AgentHostSessionHistory` for the shared conversation shell |
 | DELETE `S` | — | 204; active run: 409 `SESSION_BUSY` |
 | POST `S/runs` | `AgentHostSendRequest` (`{message,replyTo?}`) | 202 `AgentHostSendResult` |
 | GET `R` | — | `AgentHostRunSnapshot` |
-| `R/events` subscription | `afterSeq`, `streamId` from snapshot cursor | `AgentHostStreamFrame` |
 | POST `R/cancel` | `{}`, including owned unadmitted intent | `AgentHostCancelResponse` |
 | GET `R/artifacts/resolve` | workspace-relative `path` | `AgentHostArtifactResolution` |
 | GET `F` | — | existing `RuntimeArtifact` |
 | GET `F/content` | optional `download=1` | immutable bytes |
+
+The registered conversation panel reads history and observes replies through the session owner.
+The released observe host also serves paged history and per-run event subscriptions for its external clients.
+See [observe diagnosis](ops-diagnosis.md).
 
 Use the host's existing authentication, API base and language. The host checks
 verified identity, domain and resource access; the browser receives no runtime
