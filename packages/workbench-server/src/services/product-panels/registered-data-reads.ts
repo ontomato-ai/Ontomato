@@ -6,7 +6,6 @@ import { modelSettingsDataReadRegistrations } from "../admin/model-settings-pane
 import { applicationBuilderPanelDataReadRegistrations } from "../app-builder/application-panel-reads";
 import { applicationBuilderSourceDataReadRegistrations } from "../app-builder/registered-source-reads";
 import { assistantDataReadRegistrations } from "../assistant/panel-reads";
-import { businessKnowledgeDataReadRegistrations } from "../business-knowledge/panel-reads";
 import { dashboardMetricDataReadRegistrations } from "../dashboard/panel-chart-read-plan";
 import { dashboardLocalDataReadRegistrations } from "../dashboard/panel-reads";
 import { governanceDataReadRegistrations } from "../governance/registered-data-reads";
@@ -55,7 +54,6 @@ export const registeredDataReads: readonly RegisteredDataReadRegistration[] = [
   ...ontologyDataReadRegistrations,
   ...triggerDataReadRegistrations,
   ...actionDataReadRegistrations,
-  ...businessKnowledgeDataReadRegistrations,
   ...dataAdapterDataReadRegistrations,
   ...generalSettingsDataReadRegistrations,
   ...metricFunctionDataReadRegistrations,

@@ -2480,13 +2480,19 @@ it("presents BusinessKnowledge entries, counts and forms from the registered bat
   const knowledge = {
     knowledgeID: "k-1", knowledgeTitle: "Shipping rule", knowledgeText: "Compare the rule", knowledgeTags: ["Logistics"], status: 0,
   };
-  const entries = {
-    "k-1": knowledge,
-    "k-2": { ...knowledge, knowledgeID: "k-2", knowledgeTitle: "Return rule" },
-    "k-3": { ...knowledge, knowledgeID: "k-3", knowledgeTitle: "Approved rule", status: 1 },
-  };
   const labels = { pendingName: "Owner pending", approvedName: "Owner approved" };
   const text = { ...labels, fieldLabels: { knowledgeText: "Owner content", knowledgeTags: "Owner tags", status: "Owner status" } };
+  const shipping = {
+    primaryKey: "k-1", label: "Shipping rule", subtitle: "Compare the rule", fieldLabels: text.fieldLabels,
+    fields: { knowledgeText: "Compare the rule", knowledgeTags: "Logistics", status: labels.pendingName },
+    tones: { status: "warning" }, tags: { knowledgeTags: ["Logistics"] },
+    highlights: {
+      label: [{ start: 9, end: 13 }], subtitle: [{ start: 12, end: 16 }], knowledgeText: [{ start: 12, end: 16 }],
+    },
+  };
+  const returned = { ...shipping, primaryKey: "k-2", label: "Return rule", highlights: {
+    ...shipping.highlights, label: [{ start: 7, end: 11 }],
+  } };
   const fields = [{
     path: "/knowledgeTitle", label: "Owner title", control: { kind: "text", multiline: false },
     valueSchema: { type: "string" }, required: true, readOnly: false,
@@ -2504,17 +2510,19 @@ it("presents BusinessKnowledge entries, counts and forms from the registered bat
   const cases = [
     {
       method: "query", params: { search: "rule", status: "pending", cursor: "1", size: 1 }, result: "panelRecordQuery",
-      response: { status: "ready", payload: { entries, text } },
+      response: { status: "ready", payload: { rows: [shipping, returned], total: 2 } },
     },
     {
       method: "counts", params: { by: "status", search: "rule" }, result: "panelGroupCounts",
-      response: { status: "ready", payload: {
-        entries: Object.values(entries).map(({ knowledgeID: _id, ...searchable }) => searchable), labels,
-      } },
+      response: { status: "ready", payload: [
+        { key: "all", label: "All", count: 3 },
+        { key: "pending", label: labels.pendingName, count: 2 },
+        { key: "approved", label: labels.approvedName, count: 1 },
+      ] },
     },
     {
       method: "record", primaryKey: knowledge.knowledgeID, params: { search: "rule" }, result: "panelRecord",
-      response: { status: "ready", payload: { entry: knowledge, text } },
+      response: { status: "ready", payload: shipping },
     },
     {
       method: "record", primaryKey: "outside", params: {}, result: "panelRecord",

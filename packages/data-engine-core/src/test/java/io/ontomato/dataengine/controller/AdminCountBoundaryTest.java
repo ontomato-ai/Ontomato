@@ -1,6 +1,7 @@
 package io.ontomato.dataengine.controller;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
@@ -12,12 +13,15 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.dao.JSONRuleDao;
 import io.ontomato.dataengine.dao.KnowledgeEntity;
 import io.ontomato.dataengine.service.AdminService;
 import io.ontomato.dataengine.service.IdentityService;
 import io.ontomato.dataengine.service.KnowledgeService;
+import io.ontomato.dataengine.service.LangService;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.CredentialLimit;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Decision;
@@ -29,11 +33,14 @@ import io.ontomato.dataengine.service.authorization.ManagementRequestAccess;
 import io.ontomato.dataengine.service.impl.AdminServiceImpl;
 import io.ontomato.dataengine.util.SpringBeanUtil;
 import jakarta.servlet.ServletException;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
@@ -106,6 +113,133 @@ class AdminCountBoundaryTest {
         when(authorization.decide(subject, operation)).thenReturn(new Decision(true, null, null));
         when(knowledge.countBusinessKnowledge("current-domain")).thenReturn(3);
         assertEquals(Map.of("rows", List.of(), "total", 3), read.read(subject, params));
+    }
+
+    @Test
+    void namedKnowledgeReadsShareSearchAndRequireKnowledgeAccess() {
+        var authorization = mock(AuthorizationService.class);
+        var subject = new SubjectContext(new VerifiedIdentity("current-domain", "reader", CredentialLimit.UNRESTRICTED),
+                null, Map.of(), Set.of(), Set.of());
+        var operation = new Management("business-knowledge.read");
+        var management = new ManagementRequestAccess(null, authorization, null);
+        var query = controller.businessKnowledgePanelQuery(management).handler();
+        var counts = controller.businessKnowledgePanelCounts(management).handler();
+        var record = controller.businessKnowledgePanelRecord(management).handler();
+        var queryParams = Map.<String, Object>of("search", " CAFÉ　rule ", "cursor", "1", "size", 1);
+        var countParams = Map.<String, Object>of("by", "status", "search", "CAFÉ  \t rule");
+        var recordParams = Map.<String, Object>of("primaryKey", "ranked", "search", "café absent");
+        when(authorization.decide(subject, operation)).thenReturn(new Decision(false, "MANAGEMENT_FORBIDDEN", "denied"));
+        for (var denied : List.of(
+                assertThrows(ResponseStatusException.class, () -> query.read(subject, queryParams)),
+                assertThrows(ResponseStatusException.class, () -> counts.read(subject, countParams)),
+                assertThrows(ResponseStatusException.class, () -> record.read(subject, recordParams)))) {
+            assertEquals(403, denied.getStatusCode().value());
+        }
+        verifyNoInteractions(knowledge);
+
+        when(authorization.decide(subject, operation)).thenReturn(new Decision(true, null, null));
+        ReflectionTestUtils.setField(controller, "langService", (LangService) (lang, key) -> key);
+        var entries = new LinkedHashMap<String, KnowledgeEntity>();
+        entries.put("pending-b", knowledgeEntry("pending-b", "Rule B", "second source", List.of("CAFÉ"), 2));
+        entries.put("pending-a", knowledgeEntry("pending-a", "Rule A", "first source", List.of("Café"), 0));
+        String content = "x".repeat(25) + "😀CAFÉrule";
+        entries.put("ranked", knowledgeEntry("ranked", "😀CAFÉ rule", content, null, 1));
+        entries.put("skipped", knowledgeEntry("skipped", "Only rule", "", List.of(), 1));
+        when(knowledge.getBussinessKnowledge("current-domain")).thenReturn(entries);
+        var submissions = mock(PendingKnowledgeService.class);
+        when(submissions.submissions("current-domain")).thenReturn(Map.of("ranked",
+                JSONObject.of("session_id", "session", "run_id", "run", "quote", "original wording")));
+        ReflectionTestUtils.setField(controller, "pendingKnowledgeService", submissions);
+
+        var result = (JSONObject) query.read(subject, queryParams);
+        var rows = result.getJSONArray("rows");
+        assertEquals(3, result.getIntValue("total"));
+        assertEquals(List.of("ranked", "pending-b", "pending-a"), rows.toJavaList(JSONObject.class).stream()
+                .map(row -> row.getString("primaryKey")).toList());
+        var top = rows.getJSONObject(0);
+        assertEquals("…" + "x".repeat(10) + "😀CAFÉrule", top.getString("subtitle"));
+        assertEquals(Map.of("label", List.of(range(2, 6), range(7, 11)),
+                "subtitle", List.of(range(13, 21)), "knowledgeText", List.of(range(27, 35))), top.get("highlights"));
+        assertEquals(Map.of("knowledgeTags", List.of()), top.get("tags"));
+        assertEquals(Map.of("status", "success"), top.get("tones"));
+        assertEquals("session / run", top.getJSONObject("fields").getString("submissionConversation"));
+        assertEquals("original wording", top.getJSONObject("fields").getString("submissionQuote"));
+        assertEquals("Admin.knowledge.panel.submissionQuote", top.getJSONObject("fieldLabels").getString("submissionQuote"));
+        assertFalse(rows.getJSONObject(1).getJSONObject("fields").containsKey("submissionQuote"));
+        assertEquals(Map.of("status", "warning"), rows.getJSONObject(1).get("tones"));
+        assertEquals(List.of(range(0, 4)), rows.getJSONObject(1).getJSONObject("highlights").get("knowledgeTags"));
+
+        var pending = new LinkedHashMap<>(queryParams);
+        pending.put("status", "pending");
+        assertEquals(2, ((JSONObject) query.read(subject, pending)).getIntValue("total"));
+        assertEquals(List.of(
+                JSONObject.of("key", "all", "label", "Admin.knowledge.panel.statusAll", "count", 3),
+                JSONObject.of("key", "pending", "label", "Admin.knowledge.form.pending", "count", 2),
+                JSONObject.of("key", "approved", "label", "Admin.knowledge.form.approved", "count", 1)
+        ), counts.read(subject, countParams));
+
+        var unmatched = (JSONObject) record.read(subject, recordParams);
+        assertEquals(top.get("fields"), unmatched.get("fields"));
+        assertEquals(top.get("subtitle"), unmatched.get("subtitle"));
+        assertFalse(unmatched.containsKey("highlights"));
+        assertEquals(top, record.read(subject, Map.of("primaryKey", "ranked", "search", "CAFÉ rule")));
+        var missing = assertThrows(OwnerRefusal.class,
+                () -> record.read(subject, Map.of("primaryKey", "outside")));
+        assertEquals("KNOWLEDGE_UNAVAILABLE", missing.code());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "客户订单, 订单, 2, 4",
+            "Customer Order, ORDER, 9, 14",
+            "RÉSUMÉ, résumé, 0, 6",
+            "Straße, straße, 0, 6",
+            "Straße, STRASSE, -1, -1",
+            "STRAẞE, straße, 0, 6",
+            "カタカナ, タカ, 1, 3",
+            "カタカナ, かた, -1, -1",
+            "مرحبا بالعالم, العالم, 7, 13",
+            "É-Σ, σ, 2, 3",
+            "É:Σ, ς, 2, 3",
+            "😀CAFÉ, café, 2, 6",
+            "İ, i, 0, 1",
+    })
+    void namedKnowledgeReadsCompareOriginalText(String title, String search, int start, int end) {
+        var authorization = mock(AuthorizationService.class);
+        var subject = new SubjectContext(new VerifiedIdentity("current-domain", "reader", CredentialLimit.UNRESTRICTED),
+                null, Map.of(), Set.of(), Set.of());
+        when(authorization.decide(subject, new Management("business-knowledge.read"))).thenReturn(new Decision(true, null, null));
+        var management = new ManagementRequestAccess(null, authorization, null);
+        ReflectionTestUtils.setField(controller, "langService", (LangService) (lang, key) -> key);
+        when(knowledge.getBussinessKnowledge("current-domain")).thenReturn(Map.of(
+                "entry", knowledgeEntry("entry", title, "", List.of(), 1)));
+        var params = Map.<String, Object>of("search", search);
+        var query = (JSONObject) controller.businessKnowledgePanelQuery(management).handler().read(subject, params);
+        var counts = (List<?>) controller.businessKnowledgePanelCounts(management).handler().read(subject,
+                Map.of("search", search, "by", "status"));
+        var record = (JSONObject) controller.businessKnowledgePanelRecord(management).handler().read(subject,
+                Map.of("primaryKey", "entry", "search", search));
+
+        int expected = start < 0 ? 0 : 1;
+        assertEquals(expected, query.getIntValue("total"));
+        assertEquals(expected, ((JSONObject) counts.getFirst()).getIntValue("count"));
+        assertEquals(title, record.getString("label"));
+        if (start < 0) assertFalse(record.containsKey("highlights"));
+        else assertEquals(Map.of("label", List.of(range(start, end))), record.get("highlights"));
+    }
+
+    private static KnowledgeEntity knowledgeEntry(String id, String title, String content, List<String> tags, int status) {
+        var entry = new KnowledgeEntity();
+        entry.setKnowledgeID(id);
+        entry.setKnowledgeTitle(title);
+        entry.setKnowledgeText(content);
+        entry.setKnowledgeTags(tags);
+        entry.setStatus(status);
+        return entry;
+    }
+
+    private static JSONObject range(int start, int end) {
+        return JSONObject.of("start", start, "end", end);
     }
 
     @Test
