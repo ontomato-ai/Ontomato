@@ -590,9 +590,11 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
         expect(panelAddressState(app.router.currentRoute.value.fullPath)).toEqual({ selected: "fn-read-1" });
       }, { timeout: 3000 });
 
-      // Navigating back to catalog and clicking "New function" opens detail in create mode.
+      // Navigating back to catalog restores the kept page's state; clicking "New function" opens detail in create mode.
       await app.router.push(CATALOG_PATH);
       const newBtn = await vi.waitFor(() => {
+        expect(app.router.currentRoute.value.path).toBe(CATALOG_PATH);
+        expect(panelAddressState(app.router.currentRoute.value.fullPath)).toEqual({ search: "Revenue" });
         const button = [...app.element.querySelectorAll<HTMLButtonElement>(".sdk-page-header button")]
           .find((candidate) => candidate.textContent?.includes("New function")
             && candidate.closest<HTMLElement>(".panel-host")?.style.display !== "none");

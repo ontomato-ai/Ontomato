@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h } from "vue";
+import { defineComponent, h, nextTick } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
+import { ElMessageBox } from "element-plus";
 import type { PresentationFrame } from "@ontomato/contracts/agent-presentation";
 import { appsSdkComponentCatalogEntrySchema } from "@ontomato/contracts/apps-sdk";
 import { expandPanelAuthoringMember } from "@ontomato/contracts/panel-authoring-expansion";
@@ -783,7 +784,13 @@ async function mountPanelsApp(options: HarnessOptions = {}) {
   return { mounted, display, observed, reads, navigated, dispatched };
 }
 
-afterEach(() => {
+afterEach(async () => {
+  const closeButtons = document.querySelectorAll<HTMLButtonElement>(".el-message-box__headerbtn");
+  if (closeButtons.length > 0) {
+    for (const closeBtn of closeButtons) closeBtn.click();
+    await nextTick();
+  }
+  ElMessageBox.close();
   leaveFrame();
   useApplicationCatalog().applications.value = [];
   sessionStorage.clear();
@@ -978,7 +985,13 @@ describe("panels two-entry architecture (catalog + detail)", () => {
     });
 
     try {
-      await waitFor(() => Boolean(mounted.element.querySelector(".pd-tabs")), "default view mode rendered");
+      // `.pd-tabs` sits inside a `v-show` container that is present before `recordReady`/`canEdit` settle;
+      // wait for the header's primary Edit action (`v-if="selectedKey && recordReady"` + `v-if="canEdit"`).
+      await waitFor(
+        () =>
+          mounted.element.querySelector<HTMLButtonElement>(".sdk-page-header-actions .el-button--primary")?.textContent?.trim() === "Edit",
+        "default view mode and Edit action rendered",
+      );
       expect(observed.context?.state?.detailMode).toBe("view");
 
       // Click primary Edit button in header -> full-width edit mode with header Cancel + Save draft bar.

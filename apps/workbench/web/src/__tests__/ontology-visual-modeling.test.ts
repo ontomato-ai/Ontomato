@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, nextTick } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { appsSdkComponentCatalogEntrySchema } from "@ontomato/contracts/apps-sdk";
@@ -24,7 +24,7 @@ import type {
   GraphCanvasNodeViewportBox,
   GraphCanvasStyleOverrides,
 } from "@ontomato/foundation-ui/graph/g6";
-import { provideUnsavedChanges } from "@ontomato/platform-shell";
+import { hasOpenOverlay, provideUnsavedChanges } from "@ontomato/platform-shell";
 import { PENDING_GRAPH_EDGE_ID } from "../../../../../packages/apps-sdk/src/base/object-graph-export";
 import { components } from "../../../../../packages/apps-sdk/src/catalogue";
 import { useApplicationCatalog } from "../../../../../packages/platform-web/src/catalog";
@@ -41,8 +41,11 @@ import {
   panelRecord,
   panelSnapshot,
   panelUse,
+  warmPanelComponents,
   type Sent,
 } from "./panel-frame";
+
+beforeAll(() => warmPanelComponents("RecordGraph"), 30_000);
 
 const canvasState = {
   nodes: [] as readonly GraphCanvasNode[],
@@ -839,9 +842,11 @@ describe("ontology-visual-modeling builtin panel", () => {
       });
 
       // First Escape closes the create dialog while keeping the side inspector open.
+      // Wait for the dialog overlay transition to finish closing before dispatching the second Escape.
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
       await vi.waitFor(() => {
         expect(document.body.querySelector("[data-member='relationCreate']")).toBeNull();
+        expect(hasOpenOverlay(document)).toBe(false);
       });
       expect(element.querySelector(".vm-side")).not.toBeNull();
 
