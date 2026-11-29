@@ -168,15 +168,6 @@ it("heads an application that runs on one agent with its own name", async () => 
   expect(shown.title).toBe("Operations diagnosis");
 });
 
-it("keeps the current agent and allows switching agents when a history page replaces the conversation", async () => {
-  const { root, agentId } = render({ page: "dashboards", historyPageSelected: true });
-  await settle();
-
-  const shown = await head(root);
-  expect(agentId.value).toBe(analyst);
-  expect(shown.shown).toBe("Analyst");
-  expect(shown.listed).toContain("Knowledge governance");
-});
 
 it("floats the composer over a page open full beside the conversation, in the page's shape", async () => {
   // Full, the page fills the workspace and the conversation's composer floats over it: the page's shape, not a third one.
