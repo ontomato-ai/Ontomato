@@ -117,12 +117,17 @@ class ModelSettingsControllerTest {
         read.handler().read(admin, invalid));
     verifyNoInteractions(runtime);
 
-    var options = JSONObject.of("models", List.of(JSONObject.of("name", "owner-model", "type", "chat")));
-    when(runtime.json("verified-domain", "model-options", "/v1/models/options", "GET", null, null)).thenReturn(options);
+    when(runtime.checkChatModelSelection("verified-domain", "owner-model", null)).thenCallRealMethod();
+    when(runtime.checkChatModelSelections("verified-domain",
+        List.of(new AgentRuntimeClient.ChatModelSelection("owner-model", null)))).thenCallRealMethod();
+    var modelCheckRequest = Map.of("selections", List.of(JSONObject.of("modelId", "owner-model")));
+    when(runtime.json("verified-domain", "agent-model-selection", "/v1/models/chat-selection/check", "POST", modelCheckRequest, null))
+        .thenReturn(JSONObject.of("results", List.of(JSONObject.of("modelAllowed", true, "reasoningAllowed", true))));
     Map<String, Object> valid = Map.of("validation",
         JSONObject.of("oldExecutionUserId", null, "executionUserId", "member", "modelId", "owner-model"));
-    assertEquals(JSONObject.of("canSetExecutionUser", true, "modelOptions", options), read.handler().read(admin, valid));
+    assertEquals(JSONObject.of("canSetExecutionUser", true, "modelAllowed", true), read.handler().read(admin, valid));
     verify(executions).requireTarget("verified-domain", "member");
+    verify(runtime).json("verified-domain", "agent-model-selection", "/v1/models/chat-selection/check", "POST", modelCheckRequest, null);
   }
 
   @Test void describesTheUnmodifiedDraftInTheVerifiedDomainAfterPermission() throws Exception {

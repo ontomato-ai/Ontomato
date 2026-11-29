@@ -102,7 +102,7 @@ public class ModelSettingsController {
     return panelRuntimeFacts(() -> readSettings(domain));
   }
 
-  private static JSONObject panelRuntimeFacts(Callable<JSONObject> readFacts) {
+  private static <T> T panelRuntimeFacts(Callable<T> readFacts) {
     try {
       return readFacts.call();
     } catch (Exception failure) {
@@ -283,7 +283,8 @@ public class ModelSettingsController {
       return;
     }
     if (modelId != null)
-      facts.put("modelOptions", panelRuntimeFacts(() -> readModelOptions(subject.identity().domainId())));
+      facts.put("modelAllowed", panelRuntimeFacts(() ->
+          runtime.checkChatModelSelection(subject.identity().domainId(), modelId, null).modelAllowed()));
   }
 
   private static String nullableFormValue(Map<?, ?> validation, String key) {

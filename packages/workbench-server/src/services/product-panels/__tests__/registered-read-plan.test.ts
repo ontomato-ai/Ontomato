@@ -1348,13 +1348,14 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
   const local = { typeId: AGENT_DEFINITION, method: "form", primaryKey };
   const retriever = { ...local, primaryKey: RETRIEVAL_AGENT_ID };
   const create = { typeId: AGENT_DEFINITION, method: "createForm" };
-  const selections = [local, retriever, create, local, create, create];
+  const selections = [local, retriever, create, local, create, create, create, create];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const [index, selection] of selections.entries()) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
-    const params = index === 5 ? { values: {
+    const params = index >= 5 ? { values: {
       name: "New analyst", description: "", icon: null, enabled: true, systemPrompt: "",
       skills: [], enabledMcpServiceIds: [], executionUserId: "member",
+      modelSelection: { modelId: index === 5 ? null : "explicit" },
     }, changedField: null } : {};
     mocks.prepare.mockResolvedValueOnce({ declaration: { result: "panelFormDescription" }, selection, params });
   }
@@ -1367,6 +1368,8 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
     { status: "forbidden", error: "View revoked" },
     { status: "forbidden", error: "Create revoked" },
     { status: "ready", payload: { canSetExecutionUser: true } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelAllowed: false } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelAllowed: true } },
   ] });
   try {
     const prepared = await prepareRegisteredDataReads(credentials, selections.map(() => request));
@@ -1378,6 +1381,10 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
       { status: "forbidden", reason: "View revoked" },
       { status: "forbidden", reason: "Create revoked" },
       { status: "ready", value: { values: { name: "New analyst", executionUserId: "member" }, errors: [] } },
+      { status: "ready", value: { errors: [{
+        field: "/modelSelection/modelId", code: "target_unavailable", message: "The selected model does not exist in this domain",
+      }] } },
+      { status: "ready", value: { values: { modelSelection: { modelId: "explicit" } }, errors: [] } },
     ]);
     const form = results[0];
     if (form.status !== "ready") throw new Error("Expected the admitted edit form");
@@ -1393,6 +1400,12 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
       { type: AGENT_DEFINITION, name: "createForm", parameters: {} },
       { type: AGENT_DEFINITION, name: "createForm", parameters: {
         validation: { oldExecutionUserId: null, executionUserId: "member", modelId: null },
+      } },
+      { type: AGENT_DEFINITION, name: "createForm", parameters: {
+        validation: { oldExecutionUserId: null, executionUserId: "member", modelId: "explicit" },
+      } },
+      { type: AGENT_DEFINITION, name: "createForm", parameters: {
+        validation: { oldExecutionUserId: null, executionUserId: "member", modelId: "explicit" },
       } },
     ]);
     expect(mocks.read).toHaveBeenCalledOnce();
