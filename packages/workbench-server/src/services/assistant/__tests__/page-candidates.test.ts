@@ -4,6 +4,7 @@ import path from "node:path";
 import { beforeEach, expect, it, vi } from "vitest";
 import { installContentLayout } from "../../../content/layout";
 import type { RuntimeSkillRef } from "@ontomato/contracts/agent-runtime-skills";
+import { RETRIEVAL_AGENT_ID } from "@ontomato/contracts/product-governance";
 import { PAGE_OPERATOR_SKILL } from "../page-operator";
 import type { AgentRow } from "../store";
 
@@ -24,7 +25,7 @@ const { listAssistantAgents } = await import("../agents");
 const owner = { domainId: "domain", userId: "user" };
 const credentials = { token: "token", locale: "en" };
 const skill = (name: string): RuntimeSkillRef => ({ namespace: { kind: "provider", provider: "workbench" }, name });
-const row = (id: string, kind: string, skills: RuntimeSkillRef[], enabled = true, applicationId = "agents"): AgentRow => ({
+const row = (id: string, kind: string, skills: RuntimeSkillRef[], enabled = true, applicationId: string | null = "agents"): AgentRow => ({
   id,
   domain_id: owner.domainId,
   kind,
@@ -51,7 +52,8 @@ const custom = row("44444444-4444-4444-8444-444444444444", "custom", [PAGE_OPERA
 const disabled = row("55555555-5555-4555-8555-555555555555", "custom", [PAGE_OPERATOR_SKILL], false);
 const withoutOperator = row("66666666-6666-4666-8666-666666666666", "custom", [skill("assistant-report")]);
 const appBuilder = row("77777777-7777-4777-8777-777777777777", "app-builder", [PAGE_OPERATOR_SKILL], true, "app-builder");
-const rows = [regular, analysis, governance, custom, disabled, withoutOperator, appBuilder];
+const retrieval = row(RETRIEVAL_AGENT_ID, "retrieval", [PAGE_OPERATOR_SKILL], true, null);
+const rows = [regular, analysis, governance, custom, disabled, withoutOperator, appBuilder, retrieval];
 
 function entry(defaultAgent?: unknown) {
   mocks.requirePanelEntry.mockResolvedValue({
@@ -76,12 +78,20 @@ it("offers only enabled agents that explicitly carry the page operator and falls
   expect(result.defaultAgentId).toBe(regular.id);
 });
 
-it("keeps agents owned by another application out of page candidates", async () => {
+it("keeps application-owned and system-level agents out of the page composer even at their application entrance", async () => {
   const result = await listAssistantAgents(owner, credentials, {
-    applicationId: "app", entryKey: "entry", pageKey: "page",
+    applicationId: "app-builder", entryKey: "entry", pageKey: "page",
   });
 
-  expect(result.agents.map(agent => agent.id)).not.toContain(appBuilder.id);
+  expect(result.agents.map(agent => agent.id)).toEqual([regular.id, governance.id, custom.id]);
+});
+
+it("keeps the existing application host working until its candidate binding is migrated", async () => {
+  const result = await listAssistantAgents(owner, credentials, { applicationId: "app-builder" });
+
+  expect(result.agents.map(agent => agent.id)).toEqual([
+    regular.id, analysis.id, governance.id, custom.id, disabled.id, withoutOperator.id, appBuilder.id,
+  ]);
 });
 
 it("uses the entry's registered preset default when that preset is a valid candidate", async () => {

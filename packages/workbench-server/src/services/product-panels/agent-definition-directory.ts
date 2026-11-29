@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AgentHostAgent } from "@ontomato/contracts/agent-host";
 import { agentObjectAccessSchema } from "@ontomato/contracts/object-policy-access";
 import {
   ontologyAgentModelSchema, ontologyAgentModelWriteSchema, type ModelSelection,
@@ -34,8 +35,10 @@ import { localizedText } from "./localized-text";
 import { config } from "../../config/application";
 import { backendGet, buildBackendHeaders } from "../../utils/backend-client";
 import { localReadRegistration, ownerReadRegistration, type RegisteredDataReadRegistration } from "./registered-data-read";
+import { stableJson, type PanelReadVisibility } from "./java-panel-reads";
 
 const retrievalPath = `${DATA_QUERY_GATEWAY}/ontology/ai/agent-models`;
+const agentUseVisibility = [{ kind: "AGENT", verbs: ["USE"] }] satisfies PanelReadVisibility[];
 export const systemFormValues = modelSelectionWrite.extend({ name: z.string().optional(), description: z.string().optional() });
 type SystemAgent = { id: string; name: string; description: string; applicationId: string | null; modelSelection: ModelSelection; editable?: boolean };
 type SystemOwner = {
@@ -208,6 +211,18 @@ async function catalogueApplicationName(applicationId: string, viewer: Assistant
   return localizedText(data.names, viewer.locale) ?? applicationId;
 }
 
+function conversationAgentRow(agent: AgentHostAgent): PanelRecord {
+  const description = agent.description?.trim();
+  return {
+    primaryKey: agent.id,
+    className: AGENT_DEFINITION,
+    label: agent.name,
+    ...(description && { subtitle: description }),
+    fields: { icon: agent.icon ?? "" },
+    outputs: { applicationId: agent.applicationId },
+  };
+}
+
 export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: AssistantCredentials) {
   const systems = createSystemAgentOwners(owner, viewer);
   const applicationNames = new Map<string, Promise<string>>();
@@ -301,7 +316,7 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
   return {
     async available(
       params: { search?: string; favoritesOnly?: boolean } = {},
-      visibleAgents?: Awaited<ReturnType<typeof assistantService.agents>>["agents"],
+      visibleAgents?: AgentHostAgent[],
     ): Promise<PanelRecord[]> {
       const [{ agents }, favorites] = await Promise.all([
         visibleAgents ? Promise.resolve({ agents: visibleAgents }) : assistantService.agents(owner, viewer),
@@ -315,23 +330,20 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
         : enabled;
       const queryText = params.search?.trim().toLocaleLowerCase() ?? "";
       return ordered.flatMap((agent): PanelRecord[] => {
-        const description = agent.description?.trim() || undefined;
-        if (queryText && !`${agent.name}\n${description ?? ""}`.toLocaleLowerCase().includes(queryText)) {
+        const row = conversationAgentRow(agent);
+        if (queryText && !`${row.label}\n${row.subtitle ?? ""}`.toLocaleLowerCase().includes(queryText)) {
           return [];
         }
         return [{
-          primaryKey: agent.id,
-          className: AGENT_DEFINITION,
-          label: agent.name,
-          ...(description && { subtitle: description }),
+          ...row,
           fields: {
             category: "agents",
-            icon: agent.icon ?? "",
+            ...row.fields,
             favorite: favoriteSet.has(agent.id),
           },
           outputs: {
+            ...row.outputs,
             openPath: `/agents/chat?agentId=${encodeURIComponent(agent.id)}`,
-            applicationId: agent.applicationId,
           },
         }];
       });
@@ -472,13 +484,28 @@ export const agentDefinitionDataReadRegistrations: RegisteredDataReadRegistratio
     ownerReadRegistration(AGENT_DEFINITION, method, ({ owner, credentials, selection, params }) =>
       prepareAgentDefinitionRead(owner, credentials, selection, params))),
   localReadRegistration(AGENT_DEFINITION, "available", {
-    visibility: [{ kind: "AGENT", verbs: ["USE"] }],
+    visibility: agentUseVisibility,
     async read(owner, ranges, _facts, credentials, _key, params) {
       const { listAssistantAgentsInRange } = await import("../assistant/agents");
       const { agents } = await listAssistantAgentsInRange(owner, credentials, ranges!.AGENT.USE);
       return createAgentDefinitionDirectory(owner, credentials).available(params, agents);
     },
   }),
+  ownerReadRegistration(AGENT_DEFINITION, "conversationCandidates", ({ owner, credentials, entryApplication, selection, params, cache }) => ({
+    visibility: agentUseVisibility,
+    present(_payload, ranges) {
+      const range = ranges?.AGENT?.USE;
+      if (!range) throw new HttpError(502, "The panel read owner did not provide AGENT/USE visibility", "PANEL_READ_OWNER_RESPONSE_INVALID");
+      return cache.read(stableJson([selection.typeId, selection.method, selection.primaryKey ?? null, params, range]), async () => {
+        const { listAssistantAgentsInRange } = await import("../assistant/agents");
+        const { agents } = await listAssistantAgentsInRange(owner, credentials, range, entryApplication);
+        return agents.map(agent => {
+          const row = conversationAgentRow(agent);
+          return agent.kind ? { ...row, outputs: { ...row.outputs, kind: agent.kind } } : row;
+        });
+      });
+    },
+  })),
   localReadRegistration(AGENT_DEFINITION, "count", {
     visibility: [{ kind: "AGENT", verbs: ["VIEW"] }],
     readJavaFacts: true,

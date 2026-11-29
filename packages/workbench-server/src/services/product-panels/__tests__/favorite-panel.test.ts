@@ -93,6 +93,7 @@ vi.mock("../../assistant/store", () => ({
   },
 }));
 
+import { readFavoriteStatus } from "../../platform-home/panel-reads";
 import { readViaJava } from "../java-panel-reads";
 import { createFavoriteReadAdapter, favoriteServerOperations } from "../favorite-panel";
 
@@ -153,7 +154,7 @@ it("lists real object identities, checks status, and adds/removes/reorders acros
   const sessionB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
   expect(await listFavorites("objects")).toEqual([]);
-  expect((await adapter.status({ object: { className: "Order", primaryKey: "ord-1" } })).outputs).toMatchObject({
+  expect((await readFavoriteStatus(owner, credentials.locale, { object: { className: "Order", primaryKey: "ord-1" } })).outputs).toMatchObject({
     favorited: false,
     className: "Order",
     primaryKey: "ord-1",
@@ -178,7 +179,7 @@ it("lists real object identities, checks status, and adds/removes/reorders acros
     },
   });
 
-  expect((await adapter.status({ objectType: "Order", primaryKey: "ord-1" })).outputs).toMatchObject({
+  expect((await readFavoriteStatus(owner, credentials.locale, { objectType: "Order", primaryKey: "ord-1" })).outputs).toMatchObject({
     favorited: true,
     className: "Order",
     primaryKey: "ord-1",
@@ -224,7 +225,7 @@ it("lists real object identities, checks status, and adds/removes/reorders acros
     data: { favorited: false },
     affected: { objectTypes: [FAVORITE, "Order"] },
   });
-  expect((await adapter.status({ object: { className: "Order", primaryKey: "ord-1" } })).outputs).toMatchObject({
+  expect((await readFavoriteStatus(owner, credentials.locale, { object: { className: "Order", primaryKey: "ord-1" } })).outputs).toMatchObject({
     favorited: false,
   });
   expect(await listFavorites("objects")).toEqual([]);

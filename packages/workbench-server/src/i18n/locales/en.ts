@@ -102,7 +102,6 @@ export const en = {
   "panels.simplePages.saveGeneral": "Save general settings",
   "panels.simplePages.invalidGeneral": "Enter a valid setting value.",
   "panels.simplePages.builderDescription": "Application design, code generation and publishing conversations",
-  "panels.simplePages.general": "General settings",
   "panels.simplePages.diagnosisDescription": "Diagnoses issues in queries and analyses from logs and runtime records, and suggests fixes.",
   "panels.simplePages.analysisMcpAuth": "No API key is required to discover agents, start tasks or retrieve results in the open-source edition.",
   "panels.simplePages.opsMcpAuth": "No API key is required in the open-source edition. Call send with a message to start a session; pass the returned sessionId to continue it, and call send with only the sessionId to fetch the result of a run that is still in progress.",
