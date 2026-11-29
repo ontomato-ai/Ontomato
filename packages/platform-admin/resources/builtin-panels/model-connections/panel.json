@@ -20,6 +20,12 @@
           "type": "string"
         }
       },
+      "modelTab": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        }
+      },
       "editingModel": {
         "type": {
           "kind": "object",
@@ -275,6 +281,7 @@
         "models.editTitle": "Edit model",
         "models.colName": "Public name",
         "models.colSpecs": "Specifications",
+        "models.followDirectory": "Follow directory",
         "models.test": "Test",
         "models.edit": "Edit",
         "models.delete": "Delete",
@@ -322,6 +329,7 @@
         "models.editTitle": "编辑模型",
         "models.colName": "公开名",
         "models.colSpecs": "规格",
+        "models.followDirectory": "还原为跟随目录",
         "models.test": "测试连接",
         "models.edit": "编辑",
         "models.delete": "删除",
@@ -369,6 +377,7 @@
         "models.editTitle": "編輯模型",
         "models.colName": "公開名稱",
         "models.colSpecs": "規格",
+        "models.followDirectory": "還原為跟隨目錄",
         "models.test": "測試連線",
         "models.edit": "編輯",
         "models.delete": "刪除",

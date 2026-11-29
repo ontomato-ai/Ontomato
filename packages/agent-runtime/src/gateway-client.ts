@@ -1,3 +1,4 @@
+import { modelDescriptionResponseSchema } from "@ontomato/contracts/model-settings";
 import { runtimeEmbeddingsResponseSchema, type RuntimeEmbeddingsResponse } from "@ontomato/contracts/runtime-embeddings";
 import type { RuntimeModelDiscoveryRequest, RuntimeModelDiscoveryResponse } from "@ontomato/contracts/runtime-model-test";
 import { RuntimeError } from "./errors";
@@ -19,6 +20,26 @@ export class ModelGatewayClient {
       body: JSON.stringify({ models }),
     }), "MODEL_GATEWAY_FAILED") as { id: string; token: string };
     return { id: body.id, token: body.token, url: this.dataUrl };
+  }
+
+  async replace(lease: ModelLease, models: Record<string, LitellmEntry>): Promise<void> {
+    const response = await fetch(`${this.controlUrl}/leases/${lease.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ models }),
+    });
+    if (!response.ok) await this.reply(response, "MODEL_GATEWAY_FAILED");
+  }
+
+  async preview(entry: LitellmEntry, api: "chat" | "responses" | "embeddings", signal: AbortSignal) {
+    const response = await fetch(`${this.controlUrl}/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entry, api }),
+      signal,
+    });
+    return modelDescriptionResponseSchema.shape.preview.element.omit({ endpoint: true })
+      .parse(await this.reply(response, "MODEL_PREVIEW_FAILED"));
   }
 
   async release(lease: ModelLease): Promise<void> {

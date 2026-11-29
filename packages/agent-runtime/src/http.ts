@@ -135,6 +135,12 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
       await runtime.gateway.release(lease);
     }
   }));
+  app.post("/v1/models/describe", route(async (req, res) => {
+    const ctx = scope(req);
+    const controller = new AbortController();
+    res.on("close", () => controller.abort());
+    res.json(await runtime.models.describeDraft(ctx.scope.domainId, req.body, runtime.gateway, controller.signal));
+  }));
   app.get("/v1/models/migration-map", route(async (req, res) => {
     res.json(await runtime.models.migrationMap(scope(req).scope.domainId));
   }));
