@@ -259,7 +259,7 @@ it("forwards reactive class and style on <Projection> and <CurrentEntry> onto [d
     },
   );
 
-  await vi.waitFor(() => expect(element.querySelector('[data-member="list"] .sdk-object-list')).not.toBeNull(), { timeout: 4000 });
+  await vi.waitFor(() => expect(element.querySelector('[data-member="list"] .sdk-object-list')).not.toBeNull());
   const listWrap = element.querySelector<HTMLElement>('[data-member="list"]')!;
   expect(listWrap.classList.contains("sdk-panel-member")).toBe(true);
   expect(listWrap.classList.contains("pane-list")).toBe(true);
@@ -274,7 +274,7 @@ it("forwards reactive class and style on <Projection> and <CurrentEntry> onto [d
   expect(listWrap.classList.contains("is-tall")).toBe(true);
   expect(listWrap.style.height).toBe("480px");
 
-  await vi.waitFor(() => expect(element.querySelector('[data-member="content"] .sdk-panel-member-nested .sdk-current-entry .nested-root')).not.toBeNull(), { timeout: 4000 });
+  await vi.waitFor(() => expect(element.querySelector('[data-member="content"] .sdk-panel-member-nested .sdk-current-entry .nested-root')).not.toBeNull());
   const entryWrap = element.querySelector<HTMLElement>('[data-member="content"]')!;
   expect(entryWrap.classList.contains("sdk-panel-member")).toBe(true);
   expect(entryWrap.classList.contains("pane-entry")).toBe(true);
@@ -333,7 +333,7 @@ it("wraps frame <Projection> in .sdk-panel-member and forwards class and style",
   app.mount(host);
   disposers.push(() => app.unmount());
 
-  await vi.waitFor(() => expect(host.querySelector(".sdk-object-summary")).not.toBeNull(), { timeout: 4000 });
+  await vi.waitFor(() => expect(host.querySelector(".sdk-object-summary")).not.toBeNull());
   const wrap = host.querySelector<HTMLElement>('[data-member="summary"]')!;
   expect(wrap.classList.contains("sdk-panel-member")).toBe(true);
   expect(wrap.classList.contains("frame-slot")).toBe(true);
@@ -411,8 +411,8 @@ it("re-measures and re-fits RecordGraph and InstanceGraph when their container s
   );
 
   // Flush microtasks for async projection + data loading.
-  await vi.waitFor(() => expect(element.querySelector('[data-member="obj"] .g6-graph-canvas-stub')).not.toBeNull(), { timeout: 4000 });
-  await vi.waitFor(() => expect(element.querySelector('[data-member="onto"] .g6-graph-canvas-stub')).not.toBeNull(), { timeout: 4000 });
+  await vi.waitFor(() => expect(element.querySelector('[data-member="obj"] .g6-graph-canvas-stub')).not.toBeNull());
+  await vi.waitFor(() => expect(element.querySelector('[data-member="onto"] .g6-graph-canvas-stub')).not.toBeNull());
 
   const initialFits = graphRecorder.fitCalls;
   expect(initialFits).toBeGreaterThanOrEqual(2);
@@ -474,7 +474,7 @@ it("passes height='100%' from SDK MetricChart to the inner chart view instead of
     `<Projection slot="chart" style="height: 480px" />`,
   );
 
-  await vi.waitFor(() => expect(element.querySelector(".metric-chart-stub")).not.toBeNull(), { timeout: 4000 });
+  await vi.waitFor(() => expect(element.querySelector(".metric-chart-stub")).not.toBeNull());
   expect(chartRecorder.receivedHeight).toBe("100%");
   expect(element.querySelector(".metric-chart-stub")?.getAttribute("data-chart-height")).toBe("100%");
 });
@@ -550,7 +550,7 @@ it("renders ObjectForm with a scrollable body and sibling pinned actions bar", a
   app.mount(host);
   disposers.push(() => app.unmount());
 
-  await vi.waitFor(() => expect(host.querySelector(".sdk-owner-form-body")).not.toBeNull(), { timeout: 4000 });
+  await vi.waitFor(() => expect(host.querySelector(".sdk-owner-form-body")).not.toBeNull());
   const inner = host.querySelector(".sdk-owner-form-inner")!;
   const body = inner.querySelector(".sdk-owner-form-body")!;
   expect(body.querySelector('[data-field="/name"]')).not.toBeNull();

@@ -19,6 +19,7 @@ import {
   admitAgentSessionReply,
   openAgentSessionReply,
   readAgentSessionHistory,
+  readAgentSessionRunArtifacts,
 } from "../assistant/session-panel-reads";
 import {
   admitAgentSessionTaskSnapshot,
@@ -276,6 +277,7 @@ export const agentSessionServerOperations: readonly PanelWriteServerOperation[] 
   {
     ...sessionAction,
     handlerRef: SEND_AGENT_SESSION,
+    candidatePreview: true,
     labelKey: "panels.agentSession.send",
     binding: { kind: "PlatformOperation", id: SEND_AGENT_SESSION },
     inputSchema: messageInput.omit({ replyTo: true, selectedOption: true }),
@@ -285,6 +287,7 @@ export const agentSessionServerOperations: readonly PanelWriteServerOperation[] 
   {
     ...sessionAction,
     handlerRef: CANCEL_AGENT_SESSION,
+    candidatePreview: true,
     labelKey: "panels.agentSession.cancel",
     binding: { kind: "PlatformOperation", id: CANCEL_AGENT_SESSION },
     inputSchema: cancelRunInput,
@@ -303,6 +306,7 @@ export const agentSessionServerOperations: readonly PanelWriteServerOperation[] 
   {
     ...sessionAction,
     handlerRef: ANSWER_AGENT_SESSION,
+    candidatePreview: true,
     labelKey: "panels.agentSession.answer",
     binding: { kind: "PlatformOperation", id: ANSWER_AGENT_SESSION },
     inputSchema: messageInput.required({ replyTo: true }),
@@ -402,6 +406,10 @@ export const agentSessionServerOperations: readonly PanelWriteServerOperation[] 
 ];
 
 export const agentSessionDataReadRegistrations: RegisteredDataReadRegistration[] = [
+  localReadRegistration(AGENT_SESSION, "runArtifacts", {
+    read: (owner, _ranges, _facts, _credentials, sessionId, params) =>
+      readAgentSessionRunArtifacts(owner, sessionId!, runtimeIdSchema.parse(params.runId)),
+  }),
   localReadRegistration(AGENT_SESSION, "history", {
     read: (owner, _ranges, _facts, _credentials, primaryKey, params) =>
       readAgentSessionHistory(owner, primaryKey!, params),

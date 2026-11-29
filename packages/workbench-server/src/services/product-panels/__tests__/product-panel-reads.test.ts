@@ -347,7 +347,7 @@ describe("createProductPanelReadAdapter", () => {
     });
   });
 
-  it("returns normalized usedByRows and grantRows", async () => {
+  it("returns normalized usedByRows", async () => {
     const adapter = createProductPanelReadAdapter(owner, viewer);
     const usedByRows = panelReadResultSchemas.panelRecordList.parse(await adapter.usedByRows("orders-panel"));
     expect(usedByRows).toEqual([
@@ -386,16 +386,6 @@ describe("createProductPanelReadAdapter", () => {
         }),
       }),
     ]);
-
-    const grantRows = panelReadResultSchemas.panelRecordList.parse(await adapter.grantRows("orders-panel"));
-    expect(grantRows).toHaveLength(3);
-    expect(grantRows).toEqual(expect.arrayContaining([
-      expect.objectContaining({ label: "Domain members", fields: { revocable: false, verb: "USE", verbLabel: "Use" } }),
-      expect.objectContaining({ primaryKey: "owners:EDIT", label: "Owners",
-        fields: { policyId: "owners", revocable: true, verb: "EDIT", verbLabel: expect.stringMatching(/\S/u) } }),
-      expect.objectContaining({ primaryKey: "ops:USE", label: "Operators",
-        fields: { policyId: "ops", revocable: true, verb: "USE", verbLabel: "Use" } }),
-    ]));
   });
 
   it("lists and reads virtual panel source files for ObjectTree and ObjectTextReader", async () => {

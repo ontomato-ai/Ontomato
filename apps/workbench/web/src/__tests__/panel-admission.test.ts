@@ -66,7 +66,7 @@ function answer(request: Sent) {
 afterEach(leaveFrame);
 
 describe("what a panel's frame may ask the platform for", () => {
-  it("everything panel P needs, and nothing its declaration does not cover", { timeout: 20000 }, async () => {
+  it("everything panel P needs, and nothing its declaration does not cover", async () => {
     const sent = installPlatform(answer);
     const frame = panelFrame();
     // The page forwards the coordinator's change through the same refresh message as the panel host.
@@ -86,8 +86,7 @@ describe("what a panel's frame may ask the platform for", () => {
         expect(document.querySelector(".sdk-object-list [role=option]")?.textContent?.trim()).toBe(task.title);
         expect(document.querySelector(".sdk-object-summary-title")?.textContent).toBe(task.title);
         expect(document.querySelector('[data-field="/caseSetId"]')).not.toBeNull();
-      },
-      { timeout: 5000 },
+      }
     );
     const operations = context.instance.operations.value;
     const reads = sent.filter(request => isPanelDatum(request, "rows") || isPanelDatum(request, "record"));

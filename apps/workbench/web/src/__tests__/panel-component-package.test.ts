@@ -69,7 +69,7 @@ it("draws an installed package's component from its release, with the platform's
     const found = element.querySelector<HTMLElement>(".package-example");
     if (!found) throw new Error("The package's component is not drawn");
     return found;
-  }, { timeout: 5000 });
+  });
   expect(drawn.textContent).toBe("From the package");
   // What it names relative to itself is the release's, at the address the platform serves it.
   expect(drawn.dataset.icon).toBe(new URL(`${root}dist/icon.svg`, location.origin).href);

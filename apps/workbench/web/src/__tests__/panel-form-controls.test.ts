@@ -114,7 +114,7 @@ async function open(outcome: PanelOperationOutcome = { kind: "success", data: {}
   writePanelDocument(registered("ontology", use, panel), "/ontology/agents", { selected: { className: AGENT_DEFINITION, primaryKey: ID } } as never);
   inside(frame);
   const mounted = await mountPanel(panelOf("definition"));
-  await vi.waitFor(() => expect(item("/name")?.querySelector("input")?.value).toBe("Ship order"), { timeout: 5000 });
+  await vi.waitFor(() => expect(item("/name")?.querySelector("input")?.value).toBe("Ship order"));
   return { ...mounted, sent };
 }
 
@@ -266,7 +266,7 @@ it("keeps an omitted object absent, adds it from the owner's default and removes
 
 it("saves Python as text and JSON as the owner's value, and never saves JSON that does not parse", async () => {
   const { context, sent } = await open();
-  await vi.waitFor(() => expect(item("/schema")?.querySelector(".cm-editor")).toBeTruthy(), { timeout: 5000 });
+  await vi.waitFor(() => expect(item("/schema")?.querySelector(".cm-editor")).toBeTruthy());
   expect(item("/schema")!.textContent).toContain('"type": "object"');
 
   code("/schema", '{"type": ');
@@ -291,7 +291,7 @@ it("saves Python as text and JSON as the owner's value, and never saves JSON tha
 // the value instead of marking it as JSON that does not parse.
 it("draws an empty JSON value as empty and saves emptied text as no value", async () => {
   const { context, sent } = await open(undefined, { ...stored, schema: null });
-  await vi.waitFor(() => expect(item("/schema")?.querySelector(".cm-editor")).toBeTruthy(), { timeout: 5000 });
+  await vi.waitFor(() => expect(item("/schema")?.querySelector(".cm-editor")).toBeTruthy());
   expect(item("/schema")!.querySelector(".cm-content")!.textContent).toBe("");
 
   code("/schema", '{"type": "string"}');
@@ -305,7 +305,7 @@ it("draws an empty JSON value as empty and saves emptied text as no value", asyn
 
 it("discarding unparsed JSON shows the value the form holds again", async () => {
   const { context } = await open();
-  await vi.waitFor(() => expect(item("/schema")?.querySelector(".cm-editor")).toBeTruthy(), { timeout: 5000 });
+  await vi.waitFor(() => expect(item("/schema")?.querySelector(".cm-editor")).toBeTruthy());
   type("/name", "Changed");
   code("/schema", "{");
   await vi.waitFor(() => expect(error("/schema")).toMatch(/^Not valid JSON/));

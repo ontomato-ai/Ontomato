@@ -83,7 +83,7 @@ function originalSurface(recording: TaskProcessRecording, supplied: readonly Age
     view: () => originalTaskCard(response.value),
     get reads() { return reads; },
     async subscription(index: number, cursor: RuntimeCursor) {
-      await vi.waitFor(() => expect(requests).toHaveLength(index + 1), { timeout: 3_000 });
+      await vi.waitFor(() => expect(requests).toHaveLength(index + 1));
       expect(requests[index]!.after).toEqual({ seq: cursor.seq, streamId: cursor.streamId });
       return requests[index]!.pipe;
     },
@@ -279,7 +279,7 @@ it("resumes the real inline task without replacing the card at its last consumed
     old.dispose();
     sdk.dispose();
   }
-}, 15_000);
+});
 
 it("keeps controlled private task source fields out of registered author items (separate boundary probe)", async () => {
   const capture = loadTaskProcessRecording();
@@ -353,4 +353,4 @@ it.each(["S", "T"] as const)("replaces the inline card at real child snapshot %s
     old.dispose();
     sdk.dispose();
   }
-}, 15_000);
+});

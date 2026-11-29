@@ -249,4 +249,4 @@ it("runs real PI through the runtime, relays a skill callback and resumes the sa
     await admin.end();
     await rm(root, { recursive: true, force: true });
   }
-}, 30000);
+});

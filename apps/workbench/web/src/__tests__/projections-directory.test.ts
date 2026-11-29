@@ -1019,7 +1019,7 @@ describe("projections two-entry catalog & detail panels", () => {
     expect(catalogSource.manifest.members.catalogue.config.fallbackToFirst).toBe(false);
   });
 
-  it("filters projections via owner read using public componentId & objectType states, syncs URL deep links, and resets on clear filters", { timeout: 20000 }, async () => {
+  it("filters projections via owner read using public componentId & objectType states, syncs URL deep links, and resets on clear filters", async () => {
     const harness = await mountProjectionsApp();
     const { mounted, observed, reads, present } = harness;
     try {
@@ -1078,7 +1078,7 @@ describe("projections two-entry catalog & detail panels", () => {
     }
   });
 
-  it("restores componentId and objectType filters from URL deep link on initial catalog load", { timeout: 20000 }, async () => {
+  it("restores componentId and objectType filters from URL deep link on initial catalog load", async () => {
     const harness = await mountProjectionsApp({
       initialAddress: `${CATALOG_PATH}?componentId=%40ontomato%2Fsdk%3AObjectList&objectType=Student`,
     });
@@ -1105,7 +1105,7 @@ describe("projections two-entry catalog & detail panels", () => {
     }
   });
 
-  it("navigates from full-width catalog row click to /ontology/projections/detail?selected=...", { timeout: 20000 }, async () => {
+  it("navigates from full-width catalog row click to /ontology/projections/detail?selected=...", async () => {
     const harness = await mountProjectionsApp();
     const { mounted, navigated, observed } = harness;
     try {
@@ -1132,7 +1132,7 @@ describe("projections two-entry catalog & detail panels", () => {
     }
   });
 
-  it("switches to full-width create form with all owner fields, guards unsaved Back/Cancel via confirmLeaveUnsaved, and opens created projection in default detail view mode without sessionStorage", { timeout: 20000 }, async () => {
+  it("switches to full-width create form with all owner fields, guards unsaved Back/Cancel via confirmLeaveUnsaved, and opens created projection in default detail view mode without sessionStorage", async () => {
     let resolveConfirm: ((ok: boolean) => void) | null = null;
     const harness = await mountProjectionsApp({
       confirmLeave: () =>
@@ -1230,7 +1230,7 @@ describe("projections two-entry catalog & detail panels", () => {
     }
   });
 
-  it("guards edit mode Cancel with confirmLeaveUnsaved, saves via header draft Save, and navigates Back to catalog", { timeout: 20000 }, async () => {
+  it("guards edit mode Cancel with confirmLeaveUnsaved, saves via header draft Save, and navigates Back to catalog", async () => {
     let resolveConfirm: ((ok: boolean) => void) | null = null;
     const harness = await mountProjectionsApp({
       initialAddress: `${DETAIL_PATH}?selected=proj-a`,
@@ -1306,7 +1306,7 @@ describe("projections two-entry catalog & detail panels", () => {
     }
   });
 
-  it("supports More menu operations: openClass, Copy (strict owner data.id), Delete via inspectImpact, usage link to /ontology/panels/detail, and grants/share", { timeout: 20000 }, async () => {
+  it("supports More menu operations: openClass, Copy (strict owner data.id), Delete via inspectImpact, usage link to /ontology/panels/detail, and grants/share", async () => {
     let nextCopyResponse: { kind: "success"; data: Record<string, unknown> } = {
       kind: "success",
       data: { id: "owner-assigned-copy" },
@@ -1472,7 +1472,7 @@ describe("projections two-entry catalog & detail panels", () => {
     }
   });
 
-  it("handles readonly, chart, forbidden, error, missing states and atomic remote-control edit switches cleanly", { timeout: 20000 }, async () => {
+  it("handles readonly, chart, forbidden, error, missing states and atomic remote-control edit switches cleanly", async () => {
     const harness = await mountProjectionsApp({ initialAddress: `${DETAIL_PATH}?selected=proj-readonly` });
     const { mounted, observed, present } = harness;
     try {

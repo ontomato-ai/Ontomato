@@ -4,6 +4,7 @@ import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vitest/config";
 import { elementComponents } from "../../../packages/apps-sdk/element-components.mjs";
 import { panelAppearance } from "../../../packages/apps-sdk/panel-appearance.mjs";
+import { vitestTimeouts } from "../../../scripts/vitest-defaults";
 
 const editionSource = fileURLToPath(new URL("./src/sdk-edition.ts", import.meta.url));
 // A panel's own module imports the SDK by the specifier its frame's import map serves; a test running that module binds
@@ -46,9 +47,15 @@ export default defineConfig(async () => ({
       { find: /^@ontomato\/sdk\/panel$/, replacement: panelEntry },
     ],
   },
+  server: {
+    fs: {
+      // Shared Vitest timeout setup lives at repository-root scripts/, outside apps/workbench/web.
+      allow: [fileURLToPath(new URL("../../..", import.meta.url))],
+    },
+  },
   test: {
+    ...vitestTimeouts(["./vitest.setup.ts"]),
     environment: integration ? "./integration-environment.ts" : "happy-dom",
-    setupFiles: ["./vitest.setup.ts"],
     minWorkers: 1,
     maxWorkers,
     // The panel entrance's full chain runs against a real Node origin and PostgreSQL (`test:web:integration`); the

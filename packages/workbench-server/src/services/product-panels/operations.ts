@@ -13,6 +13,7 @@ import {
   type PanelHumanOperationConfirmation, type PanelHumanOperationDispatchResponse, type PanelHumanOperationIntent,
   type PanelHumanOperationPreparation,
   type PanelAgentRunRef, type PanelOperationIntent, type PanelOperationRef, type ReadPanelOperationRequest,
+  type PanelCandidateOperationRef, type PanelCandidateOperationSource, type RegisteredPanelOperationRef,
   type PanelUseRef, type BatchItemOperationOutcome, type PanelOperationOutcome, type StoredPanelOperationIntent,
 } from "@ontomato/contracts/panel-agent";
 import { hasPanelSecretInput, normalizePanelSecretPointer, panelSchemaSecretPaths, panelSecretPathsOverlap, panelSecretValuePresent, restorePanelSecrets, splitPanelSecrets } from "@ontomato/contracts/panel-secrets";
@@ -35,7 +36,7 @@ import { restoreAgentCaller, readAgentSessionActor } from "../agent-host/caller"
 import { publishObjectChanged } from "../agent-host/presentation";
 import { mergeObjectActionBoundParams } from "../action/object-actions";
 import { readCurrentPanelRecord } from "./current";
-import { declaredDirectOperation, factsContext, type DeclaredDirectOperationOptions, type PlacedOperationTarget } from "./direct-operations";
+import { declaredCandidateOperation, declaredDirectOperation, factsContext, type DeclaredDirectOperationOptions, type PlacedOperationTarget } from "./direct-operations";
 import { refuseDirect } from "./operation-availability";
 import { requireRegisteredPanelRoot } from "./member-path";
 import { requirePanelUseEntry } from "./application-use";
@@ -50,7 +51,7 @@ import { panelUploadStore as uploads } from "./upload-store";
 import { panelSecretStore } from "./secret-store";
 
 async function requireAgentPanelUse(owner: AssistantOwner, credentials: AssistantCredentials,
-  ref: PanelUseRef & Pick<PanelOperationRef, "root">) {
+  ref: PanelUseRef & Pick<RegisteredPanelOperationRef, "root">) {
   if (ref.root === "frame")
     throw new HttpError(403, "The application frame is not a page operation target", "PANEL_FRAME_SKILL_REQUIRED");
   return requirePanelUseEntry(credentials, ref, owner);
@@ -64,13 +65,17 @@ async function requireActivePageRun(owner: AssistantOwner, agentRun: PanelAgentR
   return { run, channel: run.channel, root };
 }
 
+function asPreview(credentials: AssistantCredentials): AssistantCredentials {
+  return { ...credentials, executionKind: "preview" };
+}
+
 function requireHumanSecretInput(locale: AssistantCredentials["locale"]): never {
   throw new HttpError(400, tForLocale(locale, "panels.secret.humanInput"), "PANEL_SECRET_HUMAN_INPUT_REQUIRED");
 }
 
 async function declaredOperation(
   owner: AssistantOwner, credentials: AssistantCredentials, panel: ProductPanel, rootPanelId: string, use: ApplicationPanelUse | undefined,
-  ref: PanelOperationRef, target: PanelOperationCall["target"] | undefined,
+  ref: RegisteredPanelOperationRef, target: PanelOperationCall["target"] | undefined,
   options?: DeclaredDirectOperationOptions,
 ) {
   const operation = await declaredDirectOperation(owner, credentials, use, panel, ref.operationId, target, ref.memberPath, {
@@ -81,7 +86,7 @@ async function declaredOperation(
 }
 
 async function operationForUse(
-  owner: AssistantOwner, credentials: AssistantCredentials, ref: PanelOperationRef, target?: PanelOperationCall["target"],
+  owner: AssistantOwner, credentials: AssistantCredentials, ref: RegisteredPanelOperationRef, target?: PanelOperationCall["target"],
   options?: DeclaredDirectOperationOptions,
 ) {
   if (ref.root === "frame") {
@@ -129,7 +134,7 @@ function mergeBoundParams(
 
 function mergeWriteInput(
   supplied: Record<string, unknown>,
-  resolved: Pick<ReturnType<typeof writeOperation>, "boundParams" | "bindingParams" | "handler" | "descriptor">,
+  resolved: Pick<CurrentWriteOperation, "boundParams" | "bindingParams" | "handler" | "descriptor">,
   onMismatch: (key: string) => never,
 ): Record<string, unknown> {
   const merged = mergeBoundParams(supplied, resolved, onMismatch);
@@ -161,7 +166,7 @@ function mergeWriteInput(
 /** Shared server-side materialization for both human and agent write operations. */
 function materializeWriteInvocation(
   input: CreatePanelHumanOperationIntentRequest | z.infer<typeof inspectPanelOperationImpactRequestSchema>,
-  resolved: Pick<ReturnType<typeof writeOperation>, "boundParams" | "bindingParams" | "handler" | "descriptor">,
+  resolved: Pick<CurrentWriteOperation, "boundParams" | "bindingParams" | "handler" | "descriptor">,
 ): PanelOperationInvocation {
   const rejectParamMismatch = (key: string): never => {
     throw new HttpError(403, `Operation input '${key}' does not match the panel member binding`, "OPERATION_PARAM_MISMATCH");
@@ -181,13 +186,15 @@ function materializeWriteInvocation(
   };
 }
 
-function writeOperation(current: Awaited<ReturnType<typeof declaredOperation>>) {
+function writeOperation<Current extends { effect: "read" | "write" }>(current: Current): Extract<Current, { effect: "write" }> {
   if (current.effect !== "write") throw new HttpError(422, "This operation must use the read route", "OPERATION_WRITE_REQUIRED");
-  return current;
+  return current as Extract<Current, { effect: "write" }>;
 }
 
 export async function readPanelOperationDescriptor(owner: AssistantOwner, credentials: AssistantCredentials, ref: PanelOperationRef) {
-  const current = await operationForUse(owner, credentials, ref, undefined, { mode: "describe" });
+  const current = "source" in ref
+    ? await declaredCandidateOperation({ owner, credentials }, ref)
+    : await operationForUse(owner, credentials, ref, undefined, { mode: "describe" });
   return current.descriptor;
 }
 
@@ -218,21 +225,78 @@ export async function readPanelOperation(owner: AssistantOwner, credentials: Ass
   return handler.execute(operationHost({ owner, credentials }), call);
 }
 
-function requireFrozenOperation(
-  intent: Pick<PanelOperationIntent, "panelId" | "projectionId" | "binding" | "operation"> & PanelOperationInvocation,
-  current: ReturnType<typeof writeOperation>,
+type CurrentWriteOperation = Extract<Awaited<ReturnType<typeof declaredOperation | typeof declaredCandidateOperation>>, { effect: "write" }>;
+type CandidateIntent = Extract<PanelHumanOperationIntent, { candidate: unknown }>;
+
+function intentChanged(): never {
+  throw new HttpError(409, "Operation definition changed; create a new intent", "INTENT_CHANGED");
+}
+
+function requireFrozenDefinition(
+  intent: Pick<PanelOperationIntent, "panelId" | "projectionId" | "binding" | "operation">,
+  current: CurrentWriteOperation,
 ) {
   if (current.rootPanelId !== intent.panelId || current.projection.id !== intent.projectionId ||
     !isDeepStrictEqual(current.projection.binding, intent.binding) || !isDeepStrictEqual(current.operation, intent.operation))
-    throw new HttpError(409, "Operation definition changed; create a new intent", "INTENT_CHANGED");
-  const rejectChanged = (): never => {
-    throw new HttpError(409, "Operation definition changed; create a new intent", "INTENT_CHANGED");
-  };
-  if ("calls" in intent) {
-    for (const call of intent.calls) mergeWriteInput(call.input, current, rejectChanged);
+    intentChanged();
+}
+
+function requireFrozenInput(invocation: PanelOperationInvocation, current: CurrentWriteOperation) {
+  if ("calls" in invocation) {
+    for (const call of invocation.calls) mergeWriteInput(call.input, current, intentChanged);
   } else {
-    mergeWriteInput(intent.call.input, current, rejectChanged);
+    mergeWriteInput(invocation.call.input, current, intentChanged);
   }
+}
+
+function candidateIntentLocation(
+  { source, workspaceId, bindingDigest, rootPanelId }: Extract<Awaited<ReturnType<typeof declaredCandidateOperation>>, { effect: "write" }>,
+  { operationId, memberPath }: PanelCandidateOperationRef,
+) {
+  return { panelId: rootPanelId, candidate: { ref: { source, operationId, memberPath }, workspaceId, bindingDigest: bindingDigest! } };
+}
+
+async function revalidateCandidateOperation(
+  owner: AssistantOwner, credentials: AssistantCredentials, intent: CandidateIntent, ref: PanelCandidateOperationRef,
+) {
+  const frozen = intent.candidate.ref.source;
+  const requested = ref.source;
+  if (frozen.kind === "candidate"
+    ? !isDeepStrictEqual(frozen, requested)
+    : requested.kind !== "app-candidate" || frozen.app.id !== requested.app.id || frozen.app.ref !== requested.app.ref ||
+      (requested.app.entryId !== undefined && frozen.app.entryId !== requested.app.entryId))
+    throw new HttpError(404, "Operation intent not found for this panel candidate", "NOT_FOUND");
+  const current = writeOperation(await declaredCandidateOperation({ owner, credentials }, ref, invocationTarget(intent)));
+  if (!isDeepStrictEqual(candidateIntentLocation(current, ref).candidate, intent.candidate)) intentChanged();
+  requireFrozenDefinition(intent, current);
+  return current;
+}
+
+async function resolveOperationForPreparation(
+  owner: AssistantOwner, credentials: AssistantCredentials, input: CreatePanelHumanOperationIntentRequest,
+) {
+  const target = invocationTarget(input);
+  if ("source" in input) {
+    const current = writeOperation(await declaredCandidateOperation({ owner, credentials }, input, target));
+    return { current, location: candidateIntentLocation(current, input) };
+  }
+  let resolved;
+  if (input.agentRun) {
+    const { use, framePanelId } = await requireAgentPanelUse(owner, credentials, input);
+    const panel = await readCurrentPanelRecord(owner, credentials, use.panelId);
+    resolved = await declaredOperation(owner, credentials, panel, use.panelId, use, input, target, { mode: "prepare", framePanelId });
+  } else {
+    resolved = await operationForUse(owner, credentials, input, target, { mode: "prepare" });
+  }
+  const current = writeOperation(resolved);
+  return {
+    current,
+    location: {
+      panelId: current.rootPanelId,
+      use: { applicationId: input.applicationId, useId: input.useId },
+      ...(input.root && { root: input.root }),
+    },
+  };
 }
 
 function validateCall(handler: PanelWriteServerOperation, call: PanelOperationCall, fixedTarget?: PanelOperationTarget | null) {
@@ -291,7 +355,7 @@ function mapInvocation(
 
 function redactInvocation(
   invocation: PanelOperationInvocation,
-  { handler, descriptor, acceptsDraftSecretFields }: Pick<ReturnType<typeof writeOperation>, "handler" | "descriptor" | "acceptsDraftSecretFields">,
+  { handler, descriptor, acceptsDraftSecretFields }: Pick<CurrentWriteOperation, "handler" | "descriptor" | "acceptsDraftSecretFields">,
   fields: readonly string[] = [],
 ) {
   if (fields.length && !acceptsDraftSecretFields) {
@@ -362,6 +426,8 @@ async function withStagedFile(owner: AssistantOwner, ref: PanelOperationRef, han
 ): Promise<{ invocation: CheckedInvocation; upload?: { id: string; file: PanelUploadFile } }> {
   const declared = panelOperationUpload(handler);
   if (!declared || !("call" in invocation)) return { invocation };
+  if ("source" in ref)
+    throw new HttpError(422, "Candidate operations cannot stage an upload", "OPERATION_UPLOAD_UNSUPPORTED");
   const { uploadId } = panelFileInputSchema.parse(invocation.call.input[declared.input]);
   const { bytes, ...file } = await uploads.read(owner, ref, uploadId, locale);
   const call = { ...invocation.call, input: { ...invocation.call.input, [declared.input]: { ...file, bytes } } };
@@ -372,7 +438,7 @@ async function withStagedFile(owner: AssistantOwner, ref: PanelOperationRef, han
  * Keeps a file the reader picked for an operation that declares an upload, after checking it against that operation's
  * declaration. A newer file for the same operation replaces the reader's earlier one.
  */
-export async function stagePanelUpload(owner: AssistantOwner, credentials: AssistantCredentials, ref: PanelOperationRef,
+export async function stagePanelUpload(owner: AssistantOwner, credentials: AssistantCredentials, ref: RegisteredPanelOperationRef,
   picked: { name: string; bytes: Buffer } | undefined,
 ): Promise<PanelUploadReceipt> {
   const { handler } = writeOperation(await operationForUse(owner, credentials, ref));
@@ -428,11 +494,21 @@ function humanPreparation(intent: PanelHumanOperationIntent): PanelHumanOperatio
   });
 }
 
-export async function projectPanelOperationIntent(owner: AssistantOwner, id: string, use: PanelUseRef | undefined, credentials: AssistantCredentials) {
+export async function projectPanelOperationIntent(
+  owner: AssistantOwner, id: string, scope: PanelUseRef | PanelCandidateOperationSource | undefined, credentials: AssistantCredentials,
+) {
   const record = await store.get(owner, id);
-  if (use) {
-    if (record.kind !== "current" || !isDeepStrictEqual(record.intent.use, use))
+  if (record.kind === "current" && "candidate" in record.intent) {
+    const { intent } = record;
+    if (scope && !("kind" in scope))
       throw new HttpError(404, "Operation intent not found for this panel use", "NOT_FOUND");
+    const ref = intent.candidate.ref;
+    await revalidateCandidateOperation(owner, credentials, intent, scope ? { ...ref, source: scope } : ref);
+  } else if (scope) {
+    if (record.kind !== "current" || !("use" in record.intent) || !isDeepStrictEqual(record.intent.use, scope))
+      throw new HttpError(404, "Operation intent not found for this panel use", "NOT_FOUND");
+  }
+  if (scope && record.kind === "current") {
     if (record.intent.dispatched) throw new HttpError(409, "This operation was already dispatched", "INTENT_ALREADY_DISPATCHED");
     return humanPreparation(record.intent);
   }
@@ -475,6 +551,14 @@ export async function prepareHumanPanelOperation(owner: AssistantOwner, credenti
   if (input.agentRun) {
     const existing = await store.findByAgentToolCall(owner, input.agentRun.runId, input.agentRun.toolCallId);
     if (existing?.kind === "current") {
+      if ("candidate" in existing.intent) {
+        if (!("source" in input) || existing.intent.source.kind !== "agent-page" ||
+          existing.intent.source.sessionId !== input.agentRun.sessionId) intentChanged();
+        const current = await revalidateCandidateOperation(owner, credentials, existing.intent, input);
+        materializeWriteInvocation(input, current);
+      } else if ("source" in input) {
+        intentChanged();
+      }
       return humanPreparation(existing.intent);
     }
     const { run, channel, root } = await requireActivePageRun(owner, input.agentRun);
@@ -483,13 +567,8 @@ export async function prepareHumanPanelOperation(owner: AssistantOwner, credenti
       throw new HttpError(422, PREVIEW_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN);
     // The operation is the preview's when either the run it is for or the trusted request preparing it is one: whoever
     // confirms it later, the write it executes reaches its entry as the preview.
-    const preview = runPreview || credentials.executionKind === "preview";
-    const { use, framePanelId } = await requireAgentPanelUse(owner, credentials, input);
-    const panel = await readCurrentPanelRecord(owner, credentials, use.panelId);
-    const current = writeOperation(await declaredOperation(owner, credentials, panel, use.panelId, use, input, invocationTarget(input), {
-      mode: "prepare",
-      framePanelId,
-    }));
+    const { current, location } = await resolveOperationForPreparation(owner, credentials, input);
+    const preview = "candidate" in location || runPreview || credentials.executionKind === "preview";
     refuseAgentUpload(current.handler, credentials.locale);
     const concrete = materializeWriteInvocation(input, current);
     const secrets = redactInvocation(concrete, current, input.secretFields);
@@ -498,7 +577,7 @@ export async function prepareHumanPanelOperation(owner: AssistantOwner, credenti
       requireHumanSecretInput(credentials.locale);
     }
     const prepared = confirmationInvocation(validateInvocation(current.handler, concrete, current.fixedTarget), secrets.redacted);
-    const host = operationHost({ owner, credentials });
+    const host = operationHost({ owner, credentials: "candidate" in location ? asPreview(credentials) : credentials });
     const confirmation = await humanConfirmation(current.handler, host, prepared);
     const settings = await store.settings(owner, root);
     const autoMode = !preview && !settings.confirmBeforeExecute;
@@ -541,9 +620,7 @@ export async function prepareHumanPanelOperation(owner: AssistantOwner, credenti
         ...(preview && { executionKind: "preview" as const }),
       },
       initiator: owner,
-      use: { applicationId: input.applicationId, useId: input.useId },
-      ...(input.root && { root: input.root }),
-      panelId: current.rootPanelId,
+      ...location,
       projectionId: current.projection.id,
       binding: current.projection.binding,
       operation: current.operation,
@@ -571,21 +648,19 @@ export async function prepareHumanPanelOperation(owner: AssistantOwner, credenti
     }
     return humanPreparation(intent);
   }
-  const current = writeOperation(await operationForUse(owner, credentials, input, invocationTarget(input), {
-    mode: "prepare",
-  }));
+  const { current, location } = await resolveOperationForPreparation(owner, credentials, input);
+  const preview = "candidate" in location || credentials.executionKind === "preview";
   const concrete = materializeWriteInvocation(input, current);
   const secrets = redactInvocation(concrete, current, input.secretFields);
   const prepared = confirmationInvocation(validateInvocation(current.handler, concrete, current.fixedTarget), secrets.redacted);
   const staged = await withStagedFile(owner, input, current.handler, prepared, credentials.locale);
-  const confirmation = await humanConfirmation(current.handler, operationHost({ owner, credentials }), staged.invocation, staged.upload?.file);
+  const confirmationCredentials = "candidate" in location ? asPreview(credentials) : credentials;
+  const confirmation = await humanConfirmation(current.handler, operationHost({ owner, credentials: confirmationCredentials }), staged.invocation, staged.upload?.file);
   const intent: PanelHumanOperationIntent = {
     intentId: randomUUID(),
-    source: { kind: "human", ...(credentials.executionKind === "preview" && { executionKind: "preview" as const }) },
+    source: { kind: "human", ...(preview && { executionKind: "preview" as const }) },
     initiator: owner,
-    use: { applicationId: input.applicationId, useId: input.useId },
-    ...(input.root && { root: input.root }),
-    panelId: current.rootPanelId,
+    ...location,
     projectionId: current.projection.id,
     binding: current.projection.binding,
     operation: current.operation,
@@ -652,18 +727,31 @@ export async function cancelPendingAgentPageQuestion(owner: AssistantOwner, ques
   return { stale: false as const };
 }
 
-export async function dispatchHumanPanelOperation(owner: AssistantOwner, credentials: AssistantCredentials, id: string): Promise<PanelHumanOperationDispatchResponse> {
+export async function dispatchHumanPanelOperation(
+  owner: AssistantOwner, credentials: AssistantCredentials, id: string, source?: PanelCandidateOperationSource,
+): Promise<PanelHumanOperationDispatchResponse> {
   const record = await store.get(owner, id);
   if (record.kind !== "current")
     throw new HttpError(403, "This intent was not prepared for human dispatch", "FORBIDDEN");
   const { intent } = record;
+  const ref = "candidate" in intent
+    ? intent.candidate.ref
+    : { ...intent.use, root: intent.root, operationId: intent.operation.id, memberPath: intent.operation.memberPath };
+  let candidateOperation: Awaited<ReturnType<typeof revalidateCandidateOperation>> | undefined;
+  if ("candidate" in intent) {
+    if (!source) throw new HttpError(404, "Operation intent not found for this panel candidate", "NOT_FOUND");
+    candidateOperation = await revalidateCandidateOperation(owner, credentials, intent, { ...intent.candidate.ref, source });
+  } else if (source) {
+    throw new HttpError(404, "Operation intent not found for this panel candidate", "NOT_FOUND");
+  }
   if (intent.dispatched || intent.invalidated) return replay(record, owner, credentials);
   const claimedIntent: PanelHumanOperationIntent =
     intent.source.kind === "agent-page" && !intent.source.autoMode
       ? { ...intent, source: { ...intent.source, confirmedBy: owner.userId } }
       : intent;
-  const ref = { ...intent.use, root: intent.root, operationId: intent.operation.id, memberPath: intent.operation.memberPath };
-  const current = writeOperation(await operationForUse(owner, credentials, ref, invocationTarget(intent), { mode: "dispatch" }));
+  const current = "source" in ref
+    ? candidateOperation!
+    : writeOperation(await operationForUse(owner, credentials, ref, invocationTarget(intent), { mode: "dispatch" }));
   let invocation = invocationOf(intent);
   if (intent.redactedSecretFields?.length) {
     const secrets = panelSecretStore.take(owner, id);
@@ -673,18 +761,20 @@ export async function dispatchHumanPanelOperation(owner: AssistantOwner, credent
     };
     invocation = mapInvocation(invocation, (input, index) => restorePanelSecrets(input, secrets[index]!));
   }
-  requireFrozenOperation({ ...intent, ...invocation }, current);
+  if (!candidateOperation) requireFrozenDefinition(intent, current);
+  requireFrozenInput(invocation, current);
   const prepared = validateInvocation(current.handler, invocation, current.fixedTarget);
   // An expired or missing file refuses before the intent is claimed, so nothing is spent.
   const staged = await withStagedFile(owner, ref, current.handler, prepared, credentials.locale);
   const view = current.handler.projectResult && await readAssistantSkillView(owner.domainId, credentials);
   // An intent a preview prepared (a preview run, or a person in a preview) stays the preview's: the person confirming it
   // does not lift the preview's refusal at the entry it reaches.
-  const executor = intent.source.executionKind === "preview" ? { ...credentials, executionKind: "preview" as const } : credentials;
+  const executor = "candidate" in intent || intent.source.executionKind === "preview" ? asPreview(credentials) : credentials;
   const host = operationHost({ owner, credentials: executor }, view);
   const result = await claimAndExecutePanel(owner, host, claimedIntent, current.handler, staged.invocation);
   const outcome = result?.persistedOutcome;
-  if (outcome?.kind === "success" && intent.source.kind === "agent-page" && intent.source.rootSession && "call" in staged.invocation) {
+  if (outcome?.kind === "success" && intent.panelId !== null &&
+    intent.source.kind === "agent-page" && intent.source.rootSession && "call" in staged.invocation) {
     const { target: preparedTarget } = staged.invocation;
     const target = preparedTarget?.kind === "object"
       ? { objectType: preparedTarget.objectType, primaryKey: preparedTarget.primaryKey }

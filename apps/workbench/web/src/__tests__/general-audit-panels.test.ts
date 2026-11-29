@@ -359,7 +359,7 @@ describe("built-in general settings and audit log panels", () => {
       expect(document.body.textContent).toContain("Knowledge Max Results");
       expect(document.body.textContent).toContain("DSL Timeout (s)");
       expect(document.body.textContent).toContain("Backend Language");
-    }, { timeout: 3000 });
+    });
 
     // GS-02: rows layout hides required '*' markers when showRequiredMark is false.
     const rowLabels = [...document.querySelectorAll<HTMLElement>(".sdk-form-row-label")];
@@ -389,7 +389,7 @@ describe("built-in general settings and audit log panels", () => {
     await vi.waitFor(() => {
       expect(firstInput.value).toBe("11");
       expect(secondInput.value).toBe("310");
-    }, { timeout: 3000 });
+    });
     firstInput.value = "25";
     firstInput.dispatchEvent(new Event("input", { bubbles: true }));
     firstInput.dispatchEvent(new Event("change", { bubbles: true }));
@@ -401,7 +401,7 @@ describe("built-in general settings and audit log panels", () => {
       );
       expect(btn).toBeDefined();
       return btn!;
-    }, { timeout: 3000 });
+    });
     discardBtn.click();
 
     const cancelBox = await vi.waitFor(() => {
@@ -410,7 +410,7 @@ describe("built-in general settings and audit log panels", () => {
       );
       expect(open.length).toBeGreaterThan(0);
       return open.at(-1)!;
-    }, { timeout: 3000 });
+    });
     const keepEditingBtn = [...cancelBox.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent?.trim() === "Keep editing",
     );
@@ -418,14 +418,14 @@ describe("built-in general settings and audit log panels", () => {
     keepEditingBtn!.click();
     await vi.waitFor(() => {
       expect(cancelBox.closest<HTMLElement>(".el-overlay")?.style.display).toBe("none");
-    }, { timeout: 3000 });
+    });
     expect(firstInput.value).toBe("25");
 
     discardBtn.click();
     await confirmDiscard();
     await vi.waitFor(() => {
       expect(firstInput.value).toBe("10");
-    }, { timeout: 3000 });
+    });
 
     // Edit again and save via header draft button.
     firstInput.value = "25";
@@ -437,7 +437,7 @@ describe("built-in general settings and audit log panels", () => {
         (button) => /save/i.test(button.textContent?.trim() ?? "") && !button.disabled,
       );
       expect(saveBtn).toBeDefined();
-    }, { timeout: 3000 });
+    });
 
     const saveBtn = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => /save/i.test(button.textContent?.trim() ?? "") && !button.disabled,
@@ -446,7 +446,7 @@ describe("built-in general settings and audit log panels", () => {
 
     await vi.waitFor(() => {
       expect(dispatched.length).toBe(1);
-    }, { timeout: 3000 });
+    });
     expect(dispatched[0]!.input).toMatchObject({
       values: expect.objectContaining({ knowledgeMaxResult: 25 }),
     });
@@ -530,7 +530,7 @@ describe("built-in general settings and audit log panels", () => {
       expect(document.body.textContent).toContain("Knowledge Base");
       expect(document.body.textContent).toContain("Add");
       expect(document.body.textContent).toContain("Line 1: Added policy");
-    }, { timeout: 3000 });
+    });
 
     // AL-07: table renders vertical borders and zebra striping.
     const table = document.querySelector<HTMLTableElement>("table.sdk-object-list-table");
@@ -564,7 +564,7 @@ describe("built-in general settings and audit log panels", () => {
       expect(node).not.toBeNull();
       expect(node!.textContent).toContain("Line 1: Added policy\nLine 2: Approved by Alice");
       return node!;
-    }, { timeout: 3000 });
+    });
     expect(pre.getAttribute("tabindex")).toBe("0");
     expect(document.querySelector(".al-dialog-body dl")).toBeNull();
     expect(document.body.textContent).not.toContain('{"id":"k-1","title":"Refund Policy"}');
@@ -588,10 +588,10 @@ describe("built-in general settings and audit log panels", () => {
 
     await vi.waitFor(() => {
       expect(document.querySelector("pre.sdk-object-summary-pre")).toBeNull();
-    }, { timeout: 3000 });
+    });
     await vi.waitFor(() => {
       expect(document.activeElement).toBe(detailBtn);
-    }, { timeout: 3000 });
+    });
 
     // AL-06: reread failure preserves previous rows and displays top error alert with working Retry button.
     const beforeRefreshReads = readCalls.filter((req) => req.memberPath.at(-1)?.member === "logList").length;
@@ -607,7 +607,7 @@ describe("built-in general settings and audit log panels", () => {
         beforeRefreshReads,
       );
       expect(document.querySelector('[data-testid="object-list-stale-error"]')).not.toBeNull();
-    }, { timeout: 3000 });
+    });
     expect(document.body.textContent).toContain("Alice");
     expect(document.querySelector(".al-result-scope")?.textContent?.trim()).toBe(
       "Page 1 · Business type: All · Operation: All",
@@ -619,7 +619,7 @@ describe("built-in general settings and audit log panels", () => {
     retryBtn!.click();
     await vi.waitFor(() => {
       expect(document.querySelector('[data-testid="object-list-stale-error"]')).toBeNull();
-    }, { timeout: 3000 });
+    });
 
     // AL-06: selecting a filter option without clicking Query does not alter the active status scope until Query is clicked.
     const filterSelect = document.querySelector<HTMLElement>(".al-filter-select");
@@ -631,12 +631,12 @@ describe("built-in general settings and audit log panels", () => {
       );
       expect(opt).toBeDefined();
       return opt!;
-    }, { timeout: 3000 });
+    });
     knowledgeOption.click();
 
     await vi.waitFor(() => {
       expect(filterSelect!.textContent).toContain("Knowledge Base");
-    }, { timeout: 3000 });
+    });
     expect(document.querySelector(".al-result-scope")?.textContent?.trim()).toBe(
       "Page 1 · Business type: All · Operation: All",
     );
@@ -656,7 +656,7 @@ describe("built-in general settings and audit log panels", () => {
       expect(document.querySelector(".al-result-scope")?.textContent?.trim()).toBe(
         "Page 1 · Business type: Knowledge Base · Operation: All",
       );
-    }, { timeout: 3000 });
+    });
   });
 
   it("restores audit log filters from URL deep links and passes them to logList read", async () => {
@@ -675,7 +675,7 @@ describe("built-in general settings and audit log panels", () => {
 
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain("No audit logs match these filters");
-    }, { timeout: 3000 });
+    });
 
     await router.push({ path: auditUse.path, query: { business: "BKNOWLEDGE", operation: "ADD" } });
 
@@ -687,12 +687,12 @@ describe("built-in general settings and audit log panels", () => {
           && req.inputs?.operation === "ADD",
       );
       expect(filteredRead).toBeDefined();
-    }, { timeout: 3000 });
+    });
 
     await vi.waitFor(() => {
       expect(document.querySelector(".al-result-scope")?.textContent?.trim()).toBe(
         "Page 1 · Business type: Knowledge Base · Operation: Add",
       );
-    }, { timeout: 3000 });
+    });
   });
 });

@@ -27,7 +27,6 @@ import {
   type PanelFormRequest,
   type PanelFormSection,
   type PanelFormValues,
-  type PanelRecord,
 } from "@ontomato/contracts/panel-projection";
 import {
   ACTION,
@@ -47,7 +46,7 @@ import {
   type DataQueryOperationHost,
 } from "../product-panels/data-query-operations";
 import {
-  checkSandboxPermission, sandboxPermissionPresentation, sandboxPermissionResultSchema,
+  checkSandboxPermission, sandboxPermissionResultSchema,
 } from "../product-panels/sandbox-permission";
 import { operationHost } from "../product-panels/operation-host";
 import type {
@@ -616,62 +615,6 @@ function mapMultiSourceProblemToFieldError(
   return { field: "/adapterMode", code: "invalid_format", message };
 }
 
-function summarizeRecord(
-  config: BusinessConfigView,
-  adapters: readonly DataAdapterInfo[],
-  locale?: string,
-): {
-  currentType: string;
-  mode: "single" | "multi" | "unconfigured";
-  displayName: string;
-  modeLabel: string;
-  summary: string;
-} {
-  const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
-  const currentType = config.dataAdapter || "";
-  if (!currentType) {
-    const unconfigured = t("panels.dataAdapters.record.unconfigured");
-    return {
-      currentType: "",
-      mode: "unconfigured",
-      displayName: unconfigured,
-      modeLabel: unconfigured,
-      summary: unconfigured,
-    };
-  }
-  const activeAdapter = adapters.find((a) => a.type === currentType);
-  const displayName = activeAdapter?.label ?? currentType;
-  if (currentType === multiDataSourceType) {
-    const sources = config.multiDataSource?.dataSources ?? [];
-    const byType = new Map(adapters.map((a) => [a.type, a.label]));
-    const summary = sources.length === 0
-      ? t("panels.dataAdapters.multiSourceNoSources")
-      : t("panels.dataAdapters.record.multiSummary", {
-        count: sources.length,
-        sources: sources.map((s) => `${s.id} (${byType.get(s.adapterType) ?? s.adapterType})`).join(", "),
-      });
-    return {
-      currentType,
-      mode: "multi",
-      displayName,
-      modeLabel: t("panels.dataAdapters.record.modeMulti"),
-      summary,
-    };
-  }
-  const conn = config.dataAdapterConnections[currentType] ?? {};
-  const endpoint = conn.url || conn.jdbcUrl || conn.host || conn.serverHostname || "";
-  const summary = endpoint
-    ? t("panels.dataAdapters.record.singleSummaryWithEndpoint", { name: displayName, endpoint })
-    : displayName;
-  return {
-    currentType,
-    mode: "single",
-    displayName,
-    modeLabel: t("panels.dataAdapters.record.modeSingle"),
-    summary,
-  };
-}
-
 const dataAdapterFactsSchema = z.object({ config: businessConfigPayloadSchema, catalogue: dataAdaptersPayloadSchema });
 const routingFactsSchema = dataAdapterFactsSchema.extend({ ontology: ontologyOutlineSchema });
 
@@ -684,62 +627,6 @@ function dataAdapterConfigPresentation(locale?: string) {
   const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
 
   return {
-    record({ config, catalogue: adaptersData }: DataAdapterFacts): PanelRecord {
-      const summary = summarizeRecord(
-        { ...config, dataAdapter: config.dataAdapter || adaptersData.currentType },
-        adaptersData.adapters,
-        locale,
-      );
-      const configured = summary.mode !== "unconfigured";
-      const capability = configured
-        ? config.sandboxCapability ?? {
-          status: "unchecked" as const,
-          supported: true,
-          canCreateAndDrop: false,
-          reason: t("panels.dataAdapters.sandbox.uncheckedDetail"),
-          probeNote: t("panels.dataAdapters.sandbox.probeNote"),
-        }
-        : {
-          status: "unsupported" as const,
-          supported: false,
-          canCreateAndDrop: false,
-          reason: t("panels.dataAdapters.sandbox.unconfiguredDetail"),
-          probeNote: "",
-        };
-      const sandbox = sandboxPermissionPresentation(capability, locale);
-      return {
-        primaryKey: DOMAIN_KEY,
-        label: summary.displayName,
-        fields: {
-          adapterType: summary.currentType || t("panels.dataAdapters.record.unconfigured"),
-          displayName: summary.displayName,
-          mode: summary.modeLabel,
-          summary: summary.summary,
-          sandboxStatus: configured ? sandbox.status : t("panels.dataAdapters.record.unconfigured"),
-          sandboxDetail: configured ? sandbox.detail : capability.reason,
-        },
-        fieldLabels: {
-          adapterType: t("panels.dataAdapters.record.adapterType"),
-          displayName: t("panels.dataAdapters.record.displayName"),
-          mode: t("panels.dataAdapters.record.mode"),
-          summary: t("panels.dataAdapters.record.summary"),
-          sandboxStatus: t("panels.dataAdapters.sandbox.status"),
-          sandboxDetail: t("panels.dataAdapters.sandbox.detail"),
-        },
-        tones: { sandboxStatus: sandbox.tone },
-        outputs: {
-          currentType: summary.currentType,
-          mode: summary.mode,
-          configured,
-          sandboxStatus: capability.status,
-          sandboxSupported: capability.supported,
-          sandboxCanCreateAndDrop: capability.canCreateAndDrop,
-          sandboxReason: capability.reason,
-          sandboxProbeNote: capability.probeNote,
-        },
-      };
-    },
-
     form({ config, catalogue: adaptersData }: DataAdapterFacts, inputs: DataAdapterFormInputs): PanelFormDescription {
       const adapters = adaptersData.adapters;
       const incoming = inputs.values;
@@ -1223,10 +1110,6 @@ function dataAdapterConfigPresentation(locale?: string) {
 export function createDataAdapterConfigPanelReadPresenter(locale?: string) {
   const presentation = dataAdapterConfigPresentation(locale);
   return {
-    record(payload: unknown, { primaryKey }: { primaryKey: string }) {
-      requireDomainKey(primaryKey);
-      return presentation.record(dataAdapterFactsSchema.parse(payload));
-    },
     form(payload: unknown, { primaryKey, ...inputs }: SelectedDataAdapterFormInputs) {
       requireDomainKey(primaryKey);
       return presentation.form(dataAdapterFactsSchema.parse(payload), inputs);
@@ -1707,7 +1590,6 @@ export const dataAdaptersServerOperations: readonly PanelServerOperation[] = [
 ];
 
 export const dataAdapterDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  presentedRegisteredDataRead(DATA_ADAPTER_CONFIG, "record", createDataAdapterConfigPanelReadPresenter),
   presentedRegisteredDataRead(DATA_ADAPTER_CONFIG, "form", createDataAdapterConfigPanelReadPresenter),
   presentedRegisteredDataRead(DATA_ADAPTER_CONFIG, "routingForm", createDataAdapterConfigPanelReadPresenter),
 ];
