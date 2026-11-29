@@ -1,5 +1,5 @@
-import runTextEn from "../../data-engine-core/conf-defaults/schedule-run-lang/en.json";
-import runTextZhCn from "../../data-engine-core/conf-defaults/schedule-run-lang/zh-CN.json";
+import runTextEn from "../resources/schedule-run-lang/en.json";
+import runTextZhCn from "../resources/schedule-run-lang/zh-CN.json";
 import type { PlatformTaskFrequency } from "@ontomato/contracts/platform-schedules";
 import { weekdayName } from "./frequency";
 
