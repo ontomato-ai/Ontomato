@@ -1205,44 +1205,46 @@ it("reads registered gallery sources by category and preserves favorites orderin
 
 it("keeps agent directory scopes and exact record grants in the registered batch", async () => {
   const { assistantStore } = await import("../../assistant/store");
-  const [editableId, readOnlyId, deniedId, missingId] = [1, 2, 3, 4].map(value => `10000000-0000-4000-8000-00000000000${value}`);
+  const [editableId, readOnlyId, deniedId, missingId, hiddenAppId] = [1, 2, 3, 4, 5].map(value => `10000000-0000-4000-8000-00000000000${value}`);
   const agent = (id: string) => ({
     id, domain_id: viewer.domainId, owner_id: `author-${id.at(-1)}`, kind: "custom", name: "Directory agent",
-    description: "", enabled: true, icon: null, application_id: "agents",
+    description: "", enabled: true, icon: null, application_id: id === hiddenAppId ? "hidden-app" : "agents",
   });
   const stored = vi.spyOn(assistantStore, "agent").mockImplementation(async id => {
     if (id === missingId) throw new HttpError(404, "Agent not found", "NOT_FOUND");
     return agent(id) as Awaited<ReturnType<typeof assistantStore.agent>>;
   });
-  const summaries = vi.spyOn(assistantStore, "agentDefinitionSummaries").mockResolvedValue([
-    { ...agent(readOnlyId), sort_order: 0, editable: false },
-  ]);
-  const fetch = vi.fn(async (url: string) => {
-    const path = new URL(String(url), "http://owner.test").pathname;
-    if (!path.startsWith("/platform/applications/catalogue/")) throw new Error(`Unexpected owner request: ${path}`);
-    return Response.json({ success: true, data: { id: "agents", names: { en: "Agents" } } });
-  });
+  const summaries = vi.spyOn(assistantStore, "agentDefinitionSummaries").mockImplementation(async (_domain, view) =>
+    view.objectIds.map(id => ({ ...agent(id), sort_order: 0, editable: false })));
+  const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const range = (...objectIds: string[]) => ({ fixed: false, all: false, authorId: null, objectIds });
-  const AGENT = { VIEW: range(readOnlyId), EDIT: range() };
+  const AGENT = { VIEW: range(readOnlyId, editableId), EDIT: range() };
+  const list = { method: "list", result: "panelRecordList", params: {} };
+  const facts = { retriever: null, applicationNames: { agents: "Agents", other: "Other application" } };
+  const recordIds = [editableId, readOnlyId, deniedId, missingId, hiddenAppId, RETRIEVAL_AGENT_ID];
   const cases = [
-    { method: "list", result: "panelRecordList" },
-    ...[editableId, readOnlyId, deniedId, missingId, RETRIEVAL_AGENT_ID].map(primaryKey =>
-      ({ method: "record", result: "panelRecord", primaryKey })),
+    list, { ...list, params: { applicationId: "other" } }, list, list,
+    ...recordIds.map(primaryKey =>
+      ({ method: "record", result: "panelRecord", params: {}, primaryKey })),
   ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
-  for (const { result, ...selection } of cases) {
+  for (const { result, params = {}, ...selection } of cases) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
-    mocks.prepare.mockResolvedValueOnce({ declaration: { result }, params: {}, selection: { ...selection, typeId: AGENT_DEFINITION } });
+    mocks.prepare.mockResolvedValueOnce({ declaration: { result }, params, selection: { ...selection, typeId: AGENT_DEFINITION } });
   }
   mocks.read.mockImplementationOnce(async () => {
     expect(summaries).not.toHaveBeenCalled();
     return { viewer, results: [
-      { status: "ready", payload: { retriever: null }, visibility: { AGENT } },
-      { status: "ready", payload: { editable: true, shared: true } },
-      { status: "ready", payload: { editable: false } },
+      { status: "ready", payload: facts, visibility: { AGENT } },
+      { status: "ready", payload: facts, visibility: { AGENT } },
+      { status: "ready", payload: facts, visibility: { AGENT: { VIEW: range(), EDIT: range() } } },
+      { status: "error", error: "Directory unavailable" },
+      { status: "ready", payload: { editable: true, shared: true, applicationName: "Agents" } },
+      { status: "ready", payload: { editable: false, applicationName: "Agents" } },
       { status: "forbidden", error: "Agent VIEW required" },
       { status: "ready" },
+      { status: "error", error: "Application unavailable" },
       { status: "ready", payload: { retriever: {
         id: RETRIEVAL_AGENT_ID, kind: "retrieval", name: "Retriever", applicationId: null, modelSelection: { modelId: "chat" }, editable: true,
       }, shared: false } },
@@ -1252,28 +1254,34 @@ it("keeps agent directory scopes and exact record grants in the registered batch
     const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
     const results = await runPreparedDataReads(credentials, prepared);
     expect(results).toMatchObject([
-      { status: "ready", value: [{ primaryKey: readOnlyId }] },
-      { status: "ready", value: { primaryKey: editableId, outputs: { canEdit: true, domainShared: true } } },
-      { status: "ready", value: { primaryKey: readOnlyId, outputs: { canEdit: false } } },
+      { status: "ready", value: [readOnlyId, editableId].map(primaryKey => ({ primaryKey, fields: { applicationName: "Agents" } })) },
+      { status: "empty" },
+      { status: "empty" },
+      { status: "error", message: "Directory unavailable" },
+      { status: "ready", value: { primaryKey: editableId, fields: { applicationName: "Agents" }, outputs: { canEdit: true, domainShared: true } } },
+      { status: "ready", value: { primaryKey: readOnlyId, fields: { applicationName: "Agents" }, outputs: { canEdit: false } } },
       { status: "forbidden", reason: "Agent VIEW required" },
       { status: "error", code: "NOT_FOUND", message: "Agent not found" },
-      { status: "ready", value: { primaryKey: RETRIEVAL_AGENT_ID, label: "Data retrieval", outputs: { canEdit: true, domainShared: false } } },
+      { status: "error", message: "Application unavailable" },
+      { status: "ready", value: { primaryKey: RETRIEVAL_AGENT_ID, fields: { applicationName: en["panels.agentDefinition.systemLevel"] },
+        outputs: { canEdit: true, domainShared: false } } },
     ]);
-    expect(results[2]).not.toHaveProperty("value.outputs.domainShared");
+    expect(results[5]).not.toHaveProperty("value.outputs.domainShared");
     const items: JavaPanelRead[] = mocks.read.mock.lastCall![1];
     expect(items[0].visibleKinds).toEqual([{ kind: "AGENT", verbs: ["VIEW", "EDIT"] }]);
     expect(items.map(item => item.call)).toEqual([
-      { type: AGENT_DEFINITION, name: "list", parameters: {} },
+      ...cases.slice(0, 4).map(({ params }) => ({ type: AGENT_DEFINITION, name: "list", parameters: params })),
       ...[editableId, readOnlyId, deniedId].map(primaryKey => ({ type: AGENT_DEFINITION,
-        name: "record", parameters: { primaryKey, ownerId: agent(primaryKey).owner_id } })),
+        name: "record", parameters: { primaryKey, ownerId: agent(primaryKey).owner_id, applicationId: "agents" } })),
       undefined,
+      { type: AGENT_DEFINITION, name: "record", parameters: { primaryKey: hiddenAppId, ownerId: agent(hiddenAppId).owner_id, applicationId: "hidden-app" } },
       { type: AGENT_DEFINITION, name: "record", parameters: { primaryKey: RETRIEVAL_AGENT_ID } },
     ]);
-    expect(stored.mock.calls).toEqual([editableId, readOnlyId, deniedId, missingId].map(id => [id, viewer]));
+    expect(stored.mock.calls).toEqual(recordIds.filter(id => id !== RETRIEVAL_AGENT_ID).map(id => [id, viewer]));
     expect(summaries).toHaveBeenCalledWith(viewer.domainId, AGENT.VIEW, { includeSystem: true, editRange: AGENT.EDIT });
     expect(mocks.locate).toHaveBeenCalledOnce();
     expect(mocks.read).toHaveBeenCalledOnce();
-    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/platform/applications/catalogue/agents"), expect.anything());
+    expect(fetch).not.toHaveBeenCalled();
   } finally {
     stored.mockRestore();
     summaries.mockRestore();
@@ -2809,7 +2817,7 @@ it("presents one authorized application catalogue page without a second owner re
   const raw = {
     rows: [{
       id: "app-shipping", names: { en: "Shipping" }, descriptions: { en: "Shipment catalogue" },
-      icon: "pages", source: "domain", canMaintain: true, canEditEntries: true, entryCount: 1, ownerName: "Owner",
+      icon: "pages", source: "domain", canMaintain: true, canEditEntries: true, entryCount: 1, allowStandalone: true, ownerName: "Owner",
     }],
     total: 3, nextCursor: "name-en.app-shipping.U2hpcHBpbmc",
   };
@@ -2842,7 +2850,7 @@ it("reads application detail with the admitted frame label and preserves masked 
   const framePanelId = "frame-shipping";
   const detail = {
     id: primaryKey, names: { en: "Shipping" }, descriptions: { en: "Shipment catalogue" },
-    icon: "pages", source: "domain", canMaintain: true, canEditEntries: true, entryCount: 1, ownerName: "Owner",
+    icon: "pages", source: "domain", canMaintain: true, canEditEntries: true, entryCount: 1, allowStandalone: true, ownerName: "Owner",
     entry: { path: "/applications/app-shipping", home: "/applications/app-shipping/overview" },
     panelUses: [{ id: "overview", names: { en: "overview" }, pageKey: "shipping:overview", panelId: "panel-shipping", path: "/applications/app-shipping/overview" }],
     groups: [], framePanelId, theme: { light: { accent: "#123456" } },
@@ -4012,7 +4020,7 @@ it("presents removals for the four governance lists from the same owner batch", 
     const params = query ? { search: "filtered", page: { number: 2, size: 5 } } : {};
     const primaryKey = query ? {} : { primaryKey: "selected-unit" };
     const operations = { [button]: { operation: { kind: "PlatformOperation", id }, target: { row: true } } };
-    // The list carries its rows' removal refusal only when the page binds the removal to rows.
+    // The owner answers row conclusions only when the page binds the removal to rows.
     for (const bound of [true, false]) {
       mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {
         data: { rows: { source: { type: { kind: "PlatformObjectType", id: rowType } }, read: method } },
@@ -4022,21 +4030,17 @@ it("presents removals for the four governance lists from the same owner batch", 
         declaration: { result: query ? "panelRecordQuery" : "panelRecordList", ...(!query && { rowType }) },
         selection: { typeId, method, ...primaryKey }, params, inputs: {},
       });
-      const ownerConcluded = ((typeId === ROLE || typeId === PERMISSION_POLICY) && method === "query")
-        || (typeId === ORG_UNIT && method === "members");
       results.push({
-        status: "ready", payload: ownerConcluded || !bound ? value : { value, rowRefusals: {
-          [membershipKeys.blocked]: "Owner reason", [membershipKeys.allowed]: null,
-        } },
-        ...(ownerConcluded && bound && { rowOperations: { [rowType]: {
+        status: "ready", payload: value,
+        ...(bound && { rowOperations: { [rowType]: {
           [membershipKeys.blocked]: { [id]: { available: false, unavailable: { reason: "Owner reason" } } },
           [membershipKeys.allowed]: { [id]: { available: true } },
         } } }),
       });
       calls.push({
         type: typeId, name: method,
-        parameters: { ...params, ...primaryKey, ...(!ownerConcluded && bound && { inspectRowRemoval: true }) },
-        ...(ownerConcluded && bound && { rowOperations: [id] }),
+        parameters: { ...params, ...primaryKey },
+        ...(bound && { rowOperations: [id] }),
       });
       expected.push({ status: "ready", value, ...(bound && { rowOperations: {
         [`${rowType}:${membershipKeys.blocked}`]: { [button]: { available: false, unavailable: { reason: "Owner reason" } } },
@@ -4290,7 +4294,7 @@ it("joins mixed operation facts in one read batch and keeps binding skips separa
   expect(admitted.value).not.toHaveProperty("removeMetric.unavailable");
 });
 
-it("uses workflow status once for fixed and selected buttons and reuses list rows for catalogue buttons", async () => {
+it("delivers workflow owner conclusions for fixed and catalogue row buttons in the same batch", async () => {
   const operations: RegisteredDataRead = { source, memberPath: request.memberPath, operations: true, inputs: {} };
   const action = (id: string) => ({ kind: "PlatformOperation", id });
   const target = (primaryKey: string) => ({ className: WORKFLOW, primaryKey });
@@ -4315,11 +4319,19 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
     } },
     inputs: { selected: target("revisable") },
   };
-  const workflows = [
-    { id: "active", name: "Active workflow", status: "ACTIVE", hasDraft: false },
-    { id: "revisable", name: "Active workflow with a draft", status: "ACTIVE", hasDraft: true },
-    { id: "draft", name: "Draft workflow", status: "DRAFT", hasDraft: false },
+  const rows = [
+    { primaryKey: "active", label: "Active workflow", fields: {} },
+    { primaryKey: "revisable", label: "Active workflow with a draft", fields: {} },
+    { primaryKey: "draft", label: "Draft workflow", fields: {} },
   ];
+  const yes = { available: true };
+  const no = (reason: string) => ({ available: false, unavailable: { reason } });
+  const deleteActive = no("L’opération de suppression est refusée par le propriétaire.");
+  const conclusions = {
+    active: { [ACTIVATE_WORKFLOW]: no("Actif."), [DEACTIVATE_WORKFLOW]: yes, [DELETE_WORKFLOW]: deleteActive },
+    revisable: { [ACTIVATE_WORKFLOW]: yes, [DEACTIVATE_WORKFLOW]: yes, [DELETE_WORKFLOW]: deleteActive },
+    draft: { [ACTIVATE_WORKFLOW]: yes, [DEACTIVATE_WORKFLOW]: no("Brouillon."), [DELETE_WORKFLOW]: yes },
+  };
   const localized = { ...credentials, locale: "fr" };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const placement of [catalogue, selected, selected, catalogue]) {
@@ -4333,13 +4345,13 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
     selection: { typeId: WORKFLOW, method: "query" },
   });
   const denied = { status: "forbidden", code: "OBJECT_FORBIDDEN", error: "Placement denied" };
-  // Each selected button reads its workflow's state; the batch reader sends a repeated state once.
-  const revisable = { status: "ready", payload: { id: "revisable", status: "ACTIVE", hasDraft: true } };
+  // The shared state response already contains the owner's localized conclusions.
+  const revisable = { status: "ready", payload: { id: "revisable", operations: conclusions.revisable } };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
     { status: "ready" },
     revisable, revisable, revisable, { status: "error", code: "WORKFLOW_NOT_FOUND", error: "Workflow not found" },
     denied, denied, denied, denied,
-    { status: "ready", payload: { workflows, subjects: [], actions: [], grants: [] } },
+    { status: "ready", payload: { rows, total: rows.length }, rowOperations: { [WORKFLOW]: conclusions } },
   ] });
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
@@ -4350,7 +4362,7 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
   const reads = mocks.read.mock.lastCall![1];
   expect(reads.map((item: { call?: unknown }) => item.call)).toEqual([
     undefined, ...[1, 2].flatMap(() => [state("revisable"), state("revisable"), state("revisable"), state("missing")]),
-    { type: WORKFLOW, name: "query", parameters: {} },
+    { type: WORKFLOW, name: "query", parameters: {}, rowOperations: [ACTIVATE_WORKFLOW, DEACTIVATE_WORKFLOW, DELETE_WORKFLOW] },
   ]);
   expect(reads).toMatchObject(reads.map(() => ({ uses: [{ target: { kind: "PROJECTION", id: "workflows" } }] })));
   expect(results).toMatchObject([
@@ -4360,7 +4372,7 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
     { status: "ready", value: {
       activate: { handlerRef: ACTIVATE_WORKFLOW },
       deactivate: { target: { source: "input", input: "selected" } },
-      delete: { unavailable: { reason: expect.any(String) } },
+      delete: { unavailable: deleteActive.unavailable },
       missing: { unavailable: { reason: localizedWorkflowNotFound } },
     } },
     { status: "forbidden", reason: "Placement denied" },

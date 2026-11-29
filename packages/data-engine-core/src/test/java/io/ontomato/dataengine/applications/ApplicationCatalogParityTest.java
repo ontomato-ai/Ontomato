@@ -70,6 +70,35 @@ class ApplicationCatalogParityTest {
     }
 
     @Test
+    void catalogueNamesUseTheReadersLanguageAndManagementDirectoryVisibility() {
+        var authorization = EntryAuthorizationFixture.entries((actor, key) -> key.equals("app-shared/main"));
+        var user = new QueryAccessService.GrantUser("reader", "domain-a");
+        var maintained = domainApp("app-owned", "domain-a", "reader", "Owned");
+        maintained.getJSONObject("names").put("fr", "À moi");
+        var entered = domainApp("app-shared", "domain-a", "other", "Shared");
+        entered.put("names", new JSONObject());
+        var hidden = domainApp("app-hidden", "domain-a", "other", "Hidden");
+        var foreign = domainApp("app-foreign", "domain-b", "reader", "Foreign");
+        EntryAuthorizationFixture.allowEdit(authorization, user, maintained);
+        EntryAuthorizationFixture.allowEdit(authorization, user, foreign);
+        var catalog = spy(new ApplicationCatalog(mock(JdbcTemplate.class), mock(TransactionTemplate.class),
+            mock(ApplicationAccess.class), "{}", mock(PanelResources.class), mock(IdentityPrincipalDirectory.class), authorization));
+        var apps = List.of(maintained, entered, hidden, foreign);
+        doReturn(apps).when(catalog).all();
+        doReturn(apps).when(catalog).loadApplications(true);
+        var subject = authorization.resolveSubject(new VerifiedIdentity("domain-a", "reader", CredentialLimit.UNRESTRICTED));
+        var directory = catalog.catalogue(subject, "", "visible", null, null, 20, "id", Locale.CANADA_FRENCH);
+        var directoryIds = directory.getJSONArray("rows").stream().map(row -> ((JSONObject) row).getString("id")).toList();
+        var names = catalog.catalogueApplicationNames(subject, Locale.CANADA_FRENCH);
+        assertEquals(Set.copyOf(directoryIds), names.keySet());
+        assertEquals(Map.of("app-owned", "À moi", "app-shared", "app-shared"), names);
+        for (var id : directoryIds)
+            assertEquals(names.get(id), catalog.catalogueApplicationName(id, subject, Locale.CANADA_FRENCH));
+        for (var id : List.of("app-hidden", "app-foreign", "app-missing"))
+            assertThrows(OwnerRefusal.class, () -> catalog.catalogueApplicationName(id, subject, Locale.CANADA_FRENCH));
+    }
+
+    @Test
     void catalogueSupportsNumericPageAndMineSharedScopes() {
         var access = mock(ApplicationAccess.class);
         var authorization = EntryAuthorizationFixture.allowEntries();
