@@ -315,8 +315,6 @@ export const en = {
   "panels.productCatalog.application.entryAgent": "Default agent",
   "panels.productCatalog.application.accessDomainMember": "Domain members",
   "panels.productCatalog.application.defaultAgentFallback": "General assistant",
-  "panels.productCatalog.grantDomain": "Domain members",
-  "panels.productCatalog.grantView": "View",
   "panels.productCatalog.application.grantVerb": "Permission",
   "panels.productCatalog.application.grantUse": "Use",
   "panels.productCatalog.application.grantEdit": "Maintain",

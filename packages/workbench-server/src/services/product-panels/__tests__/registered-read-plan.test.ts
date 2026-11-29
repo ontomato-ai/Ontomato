@@ -1455,7 +1455,7 @@ it("returns agent grants and grant rows from their exact admitted batch reads wi
       type: AGENT_DEFINITION, name: method,
       parameters: { primaryKey, ...(primaryKey !== RETRIEVAL_AGENT_ID && { ownerId: "stored-owner" }) },
     })));
-    expect(stored.mock.calls.toSorted(([a], [b]) => a.localeCompare(b))).toEqual([custom, custom, denied, invalid].map(id => [id, viewer]));
+    expect([...stored.mock.calls].sort(([a], [b]) => a.localeCompare(b))).toEqual([custom, custom, denied, invalid].map(id => [id, viewer]));
     expect(mocks.read).toHaveBeenCalledOnce();
     expect(fetch).not.toHaveBeenCalled();
   } finally {
