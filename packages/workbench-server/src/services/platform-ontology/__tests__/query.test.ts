@@ -68,8 +68,9 @@ import type { ObjectDecisionRequest } from "../../product-governance/authorizati
 import { readPanelComponentCatalogue } from "../../product-panels/component-catalogue";
 import type { JavaPanelReadResult } from "../../product-panels/java-panel-reads";
 import { listObjectDetailPanelMappings } from "../../product-panels/object-detail";
+import type { RegisteredDataReadContext } from "../../product-panels/registered-data-read";
 import { PlatformOntologyOwnerReaders } from "../owners";
-import { prepareRegisteredOntologyRead } from "../registered-reads";
+import { ontologyDataReadRegistrations, prepareRegisteredOntologyRead } from "../registered-reads";
 import {
   readPlatformOntologyCounts,
   readPlatformOntologyNeighbors,
@@ -560,7 +561,22 @@ describe("platform-ontology composite query", () => {
   });
 
   it("presents registered graph counts from independent same-batch facts and Node-owned scopes", async () => {
-    const plan = (await prepareRegisteredOntologyRead({ kind: "platform", typeId: ONTOLOGY_TYPE, method: "counts" }, owner, credentials, {}))!;
+    async function planRead(typeId: string, method: string) {
+      const selection = { kind: "platform", typeId, method } as const;
+      const context: RegisteredDataReadContext = {
+        selection, owner, credentials, params: {}, inputs: {}, rowOperations: [],
+        projection: {} as RegisteredDataReadContext["projection"],
+        cache: { read: vi.fn() },
+      };
+      const registration = ontologyDataReadRegistrations.find(read => read.typeId === typeId && read.method === method)!;
+      const plan = await registration.plan(context);
+      return {
+        facts: plan.reads.slice(1),
+        present: (facts: JavaPanelReadResult[]) => plan.present([{ status: "ready" }, ...facts], context),
+      };
+    }
+
+    const plan = await planRead(ONTOLOGY_TYPE, "counts");
     const range = { fixed: true, all: false, authorId: null, objectIds: ["permitted-panel"] };
     pgQueryMock.mockImplementation(async (sql: string, params: unknown[]) => {
       expect(sql).toContain("COUNT(*)");
@@ -584,7 +600,7 @@ describe("platform-ontology composite query", () => {
         return { status: "ready", visibility: { [scope.kind]: { [scope.verbs[0]]: range } } };
       return { status: "ready", payload: { total: 1 } };
     });
-    const { counts } = platformOntologyCountsResponseSchema.parse(await plan.present(owner, facts));
+    const { counts } = platformOntologyCountsResponseSchema.parse(await plan.present(facts));
     const cells = new Map(counts.map(cell => [cell.type, cell]));
     expect(cells.get(OBJECT_TYPE)).toMatchObject({ status: "ok", count: 2 });
     expect(cells.get(ROLE)).toMatchObject({ status: "ok", count: 7 });
@@ -600,11 +616,10 @@ describe("platform-ontology composite query", () => {
     expect(backendGet).not.toHaveBeenCalled();
     expect(backendPost).not.toHaveBeenCalled();
     expect(decideProductObjects).not.toHaveBeenCalled();
-    const denied = (await prepareRegisteredOntologyRead({ kind: "platform", typeId: ONTOLOGY_TYPE, method: "counts" },
-      owner, credentials, {}))!;
+    const denied = await planRead(ONTOLOGY_TYPE, "counts");
     const deniedFacts = facts.map((fact, index): JavaPanelReadResult =>
       denied.facts[index].call?.type === SKILL ? { status: "forbidden", error: "Skill library refused" } : fact);
-    const deniedCounts = platformOntologyCountsResponseSchema.parse(await denied.present(owner, deniedFacts));
+    const deniedCounts = platformOntologyCountsResponseSchema.parse(await denied.present(deniedFacts));
     expect(deniedCounts.counts.find(cell => cell.type === SKILL)).toMatchObject({ status: "refused", reason: "Skill library refused" });
 
     const declarations = JSON.parse(readFileSync(new URL(
@@ -614,9 +629,9 @@ describe("platform-ontology composite query", () => {
     for (const method of ["countRows", "graphNodes"]) {
       const declaration = reads.find(({ read }) => read === method)!;
       const typeId = declaration.source.type!.id;
-      const alias = (await prepareRegisteredOntologyRead({ kind: "platform", typeId, method: declaration.read }, owner, credentials, {}))!;
+      const alias = await planRead(typeId, declaration.read);
       expect(alias.facts).toEqual(plan.facts);
-      const rows = panelReadResultSchemas.panelRecordList.parse(await alias.present(owner, facts));
+      const rows = panelReadResultSchemas.panelRecordList.parse(await alias.present(facts));
       const objectType = rows.find(row => row.primaryKey === OBJECT_TYPE)!;
       expect(objectType.fields).toMatchObject({ count: 2, countStatus: "ok", countDisplay: "2" });
       expect(rows.find(row => row.primaryKey === SKILL)?.fields).toMatchObject({ count: 4, countStatus: "ok", countDisplay: "4" });

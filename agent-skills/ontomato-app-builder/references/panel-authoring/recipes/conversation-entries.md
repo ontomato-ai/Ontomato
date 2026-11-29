@@ -4,11 +4,12 @@ Platform conversation shell chrome (`AgentShell`, sidebar history column, dockab
 host — never import `@ontomato/sdk/chat` in `panel.mjs` (direct panels allow only `vue` and `@ontomato/sdk/panel`).
 Inside a registered panel, choose between two official projection members:
 
-- **Embedded multi-turn chat (`AgentChat`):** Place an `AgentChat` projection (`agent: "page-default"`,
-  `{ "kind": "id", "id": "<agentId>" }`, or `{ "kind": "preset", "agentKind": "<kind>" }`, optional `state.sessionId`)
-  to hold a live conversation directly inside the panel; sessions stay on the agent platform, permissions follow the
-  signed-in reader's agent grants, and any `panelUse` hosting `AgentChat` **must** set `"pageComposer": "none"`
-  (enforced by `panel check`). See `sdk read docs/components/AgentChat.md`.
+- **Embedded multi-turn chat (`AgentChat`).** Place a formal projection with the registered conversation reads
+  and operations. The selected agent is the target for session creation. The selected session is the target for
+  history, live replies, task cards and conversation actions. The reader's current application entry determines
+  which agents are available. Set `"pageComposer": "none"` on any application entry hosting `AgentChat` so the
+  page has one composer. For all six data bindings and four operations, see the
+  [conversation workbench example](conversation-workbench.md#application-tree-skeleton) and `sdk read docs/components/AgentChat.md`.
 - **Button entry (`ConversationEntry`, `presentation="button"`, default):** Add a `ConversationEntry` projection when the page needs a button
   that opens the composer with a specific agent (`agent: "page-default"`, `{ "kind": "id", "id": "<agentId>" }`, or
   `{ "kind": "preset", "agentKind": "<kind>" }`) and an optional opening line (`prefill` or multi-locale `prefillKey`
