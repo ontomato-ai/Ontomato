@@ -948,6 +948,10 @@
     "value": "No"
   },
   {
+    "key": "panels.action.explanation.details.class",
+    "value": "Class"
+  },
+  {
     "key": "panels.action.explanation.details.sourceClass",
     "value": "Source class"
   },
