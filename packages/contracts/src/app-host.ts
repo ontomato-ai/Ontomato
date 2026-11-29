@@ -66,7 +66,7 @@ export interface AppFrameInsets {
   bottom: number;
 }
 
-export interface AppHostRequestInit extends RequestInit {
+export interface AppHostRequestInit extends globalThis.RequestInit {
   registerLiveReadCompletion?(complete: (completion: AppBridgeLiveReadComplete) => void): void;
 }
 
