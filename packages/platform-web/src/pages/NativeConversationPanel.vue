@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import { usePageCounter, type ConversationDisplay, type PanelChatHost } from "@ontomato/agent-shell-ui";
@@ -27,6 +27,7 @@ type PublicPanel = Pick<PanelInstanceView, "refresh" | "applyState" | "invoke"> 
 const host = shallowRef<PublicPanel | null>(null);
 
 watch(() => Boolean(host.value?.direct), mounted => emit("ready", mounted), { immediate: true });
+onBeforeUnmount(() => { if (host.value?.direct) emit("ready", false); });
 
 function mountedPanel() {
   if (!host.value?.direct) throw new Error("The conversation panel is not mounted");

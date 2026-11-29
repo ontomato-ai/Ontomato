@@ -1,3 +1,10 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { productPanelResponseSchema } from "@ontomato/contracts/product-panels";
+import { workbenchI18n } from "@ontomato/workbench-ui/i18n";
+import { installPlatform, nothingAt } from "../../../../apps/workbench/web/src/__tests__/panel-frame";
+import NativeConversationPanel from "../pages/NativeConversationPanel.vue";
 import { expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { defineComponent, h, shallowRef, type Component, type PropType } from "vue";
@@ -182,5 +189,101 @@ it("mounts the chat panel from the navigation's admitted content without reopeni
     await vi.waitFor(() => expect(app.findComponent(PanelHost).exists()).toBe(false));
   } finally {
     app.unmount();
+  }
+});
+
+it("invokes the four published operations on the mounted chat and reports its non-address state until release", async () => {
+  const directory = join(__dirname, "../../../workbench-ui/resources/builtin-panels/agents-conversation");
+  const read = (file: string) => readFileSync(join(directory, file), "utf8");
+  const [chat] = JSON.parse(read("projections.json"));
+  const date = "2026-11-30T00:00:00Z";
+  const metadata = { domainId: null, ownerId: null, editable: false, revision: 1, createdAt: date, updatedAt: date };
+  const panel = { ...JSON.parse(read("registration.json")).panels[0].input, ...JSON.parse(read("panel.json")), ...metadata,
+    id: chatUse.panelId, visibility: "platform", content: { html: read("panel.html"), module: read("panel.mjs") } };
+  const projection = { ...chat.input, ...metadata, id: chat.id };
+  const content = productPanelResponseSchema.parse({ panel, projections: { [chat.id]: { status: "ready", projection } } });
+  const opened: ApplicationOpenResponse = { applicationId: "agents", use: chatUse, content, frame: null, allowStandalone: false,
+    menu: { names: chatUse.names, groups: [], singleEntry: true, panelUses: [chatUse] } };
+  const router = createRouter({ history: createMemoryHistory(), routes: workbenchPages({ render: () => null }) });
+  router.beforeEach(to => { to.meta.openedPanelEntry = opened; });
+  await router.push(chatUse.path);
+  const agent = { className: "platform:AgentDefinition", primaryKey: randomUUID() };
+  const session = { className: "platform:AgentSession", primaryKey: randomUUID() };
+  const descriptors = Object.fromEntries(Object.entries(projection.operations as Record<string, {
+    operation: { id: string }; target: { input: string };
+  }>).map(([name, binding]) => [name, { kind: "action", effect: "write", batch: false,
+    label: name, handlerRef: binding.operation.id, target: { source: "input", input: binding.target.input },
+    inputSchema: { type: "object" }, resultSchema: { type: "object" } }]));
+  const preparations = new Map<string, { intentId: string; operationId: string; label: string; confirmation: { kind: "none" } }>();
+  const sent = installPlatform(request => {
+    if (request.path === "/api/product-panels/read") {
+      const body = request.body as { dataName?: string; operations?: boolean };
+      const ready = (value: unknown) => Response.json({ status: "ready", value });
+      if (body.operations) return ready(descriptors);
+      if (body.dataName === "candidates") return ready([{ ...agent, label: "Assistant", fields: {}, outputs: { kind: "regular", applicationId: "agents" } }]);
+      if (body.dataName === "taskSnapshot") return ready({ sessionId: session.primaryKey, tasks: [], queuedRuns: [], preparationFailures: [] });
+      if (body.dataName === "history") return ready({
+        session: { id: session.primaryKey, agentId: agent.primaryKey, applicationId: "agents", title: "Conversation",
+          origin: "user", createdAt: date, updatedAt: date, latestRun: null },
+        messages: [], runs: [], pendingQuestions: [], latestRun: null,
+        page: { olderCursor: null, nextCursor: null, throughCursor: session.primaryKey + ":0", messageSeq: 0 },
+      });
+    }
+    if (request.path.startsWith("/api/product-projections/")) return Response.json({ projection });
+    if (request.path === "/api/product-panels/live-reads") return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } });
+    if (request.path === "/api/panel-operations/intents") {
+      const { operationId } = request.body as { operationId: string };
+      const intentId = randomUUID();
+      const prepared = { intentId, operationId, label: operationId, confirmation: { kind: "none" as const } };
+      preparations.set(intentId, prepared);
+      return Response.json(prepared);
+    }
+    if (request.path.startsWith("/api/panel-operation-intents/")) return Response.json(preparations.get(request.path.split("/").at(-1)!));
+    if (request.path.endsWith("/dispatch")) return Response.json({
+      kind: "dispatched", intentId: request.path.split("/").at(-2), outcome: { kind: "success", data: {} },
+    });
+    return nothingAt(request);
+  }, router);
+  const display = useConversationDisplay({ features: () => [], context: page => ({ url: page.address, label: "", selection: [] }),
+    leave: { leaves: () => false, confirm: async () => true } });
+  const ready = vi.fn();
+  const state = vi.fn();
+  const app = mount(NativeConversationPanel, {
+    attachTo: document.body,
+    props: { display, feed: { stream: null, notices: shallowRef(null) }, chat: {}, onReady: ready, onState: state },
+    global: { plugins: [router, workbenchI18n()] },
+  });
+  let disposed = false;
+  try {
+    await vi.waitFor(() => expect(ready).toHaveBeenLastCalledWith(true));
+    app.vm.applyState({ agentTarget: agent, sessionTarget: session });
+    await vi.waitFor(() => expect(state).toHaveBeenLastCalledWith(expect.objectContaining({
+      status: "ready", busy: false, sessionId: session.primaryKey, sessionTarget: session, agentTarget: agent,
+    })));
+    const calls = [
+      { name: "createSession", target: agent, input: {} },
+      { name: "send", target: session, input: { message: "hello", presentationBinding: { viewId: randomUUID() } } },
+      { name: "cancel", target: session, input: { runId: randomUUID() } },
+      { name: "answer", target: session, input: { message: "yes", replyTo: randomUUID(), selectedOption: 1 } },
+    ];
+    const mountedHost = app.getComponent(PanelHost);
+    await vi.waitFor(() => expect(mountedHost.vm.operations.map(operation => operation.id)).toEqual(
+        expect.arrayContaining(calls.map(call => "chat." + call.name))));
+    for (const { name, target, input } of calls) {
+      await app.vm.invoke("chat." + name, input);
+      expect(sent.filter(r => r.path === "/api/panel-operations/intents").at(-1)?.body).toMatchObject({
+        applicationId: "agents", useId: "agents", operationId: "chat." + name,
+        call: { target: { kind: "object", objectType: target.className, primaryKey: target.primaryKey }, input },
+      });
+    }
+    expect(sent.filter(r => r.path.endsWith("/dispatch"))).toHaveLength(4);
+    expect(router.currentRoute.value.fullPath).toBe(chatUse.path);
+    app.unmount();
+    disposed = true;
+    expect(ready.mock.calls.flat()).toEqual([false, true, false]);
+  } finally {
+    if (!disposed) app.unmount();
+    vi.restoreAllMocks();
+    resetApplicationCatalog();
   }
 });
