@@ -187,6 +187,26 @@ test("platform projections take a domain run identity from state, never as a sto
   assert(pinned.error.issues.some(issue => issue.path.join(".") === "data.run.params.runId.literal"));
 });
 
+test("a built-in session projection takes the task ID from the card at runtime", () => {
+  const projection = (taskId: { input: string } | { literal: string }) => ({
+    name: "Inline task process", description: "", visibility: "platform", componentId: "@ontomato/sdk:PanelData",
+    inputs: {
+      session: { kind: "object", objectType: "platform:AgentSession" },
+      taskId: { kind: "scalar", type: "string" },
+    },
+    outputs: {}, config: {},
+    data: { process: { source: { object: { input: "session" } }, read: "taskProcess", params: { taskId } } },
+  });
+  assert.equal(builtinProductProjectionInputSchema.safeParse(projection({ input: "taskId" })).success, true);
+  const pinned = builtinProductProjectionInputSchema.safeParse(projection({
+    literal: "1a111111-1111-4111-8111-111111111111",
+  }));
+  assert(!pinned.success);
+  assert(pinned.error.issues.some(issue =>
+    issue.path.join(".") === "data.process.params.taskId.literal"
+    && issue.message.includes("cannot bind a domain object")));
+});
+
 test("platform panels place only packaged products and do not pin domain object inputs", () => {
   const base = { name: "Example", description: "", visibility: "platform", content: { html: "", module: "" } };
   const projectionId = `${BUILTIN_PRODUCT_ID_PREFIX}related-tasks`;
