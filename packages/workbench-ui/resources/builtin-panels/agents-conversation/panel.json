@@ -1,0 +1,67 @@
+{
+  "manifest": {
+    "state": {
+      "agentTarget": {
+        "type": {
+          "kind": "object",
+          "objectType": "platform:AgentDefinition"
+        }
+      },
+      "sessionTarget": {
+        "type": {
+          "kind": "object",
+          "objectType": "platform:AgentSession"
+        }
+      },
+      "agentId": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        }
+      },
+      "sessionId": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        }
+      },
+      "artifact": {
+        "type": {
+          "kind": "json"
+        }
+      }
+    },
+    "members": {
+      "chat": {
+        "target": {
+          "projectionId": "builtin-product-agents-conversation-chat"
+        },
+        "inputs": {
+          "agentTarget": {
+            "state": "agentTarget"
+          },
+          "sessionTarget": {
+            "state": "sessionTarget"
+          }
+        },
+        "outputs": {
+          "agentTarget": {
+            "state": "agentTarget"
+          },
+          "sessionTarget": {
+            "state": "sessionTarget"
+          },
+          "agentId": {
+            "state": "agentId"
+          },
+          "sessionId": {
+            "state": "sessionId"
+          },
+          "artifact": {
+            "state": "artifact"
+          }
+        }
+      }
+    }
+  }
+}

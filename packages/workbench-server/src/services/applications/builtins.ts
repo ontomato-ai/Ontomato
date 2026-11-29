@@ -11,6 +11,8 @@ const taskTriggerNames = {
   "ar": "مشغّلات المهام",
 };
 
+const agentPlatformNames = { en: "Agent platform", "zh-CN": "智能体平台" };
+
 export const workbenchApplications: BuiltinApplication[] = [
   {
     id: "application-gallery", kind: "native", rail: "top", category: "business", sort: 2,
@@ -128,10 +130,7 @@ export const workbenchApplications: BuiltinApplication[] = [
     "scheduleAdapter": "java:agents",
     "allowStandalone": false,
     "declaration": {
-      "names": {
-        "en": "Agent platform",
-        "zh-CN": "智能体平台"
-      },
+      "names": agentPlatformNames,
       "descriptions": {
         "en": "Chat with an agent and get answers, analysis and reports from your data",
         "zh-CN": "与智能体对话，基于数据获得回答、分析和报告"
@@ -139,6 +138,13 @@ export const workbenchApplications: BuiltinApplication[] = [
       "icon": "agents",
       "groups": [],
       "panelUses": [{
+        "id": "agents",
+        "pageKey": "agents",
+        "path": "/agents/chat",
+        "panelId": "builtin-product-agents-conversation",
+        "pageComposer": "none",
+        "names": agentPlatformNames,
+      }, {
         "id": "agents-agent-settings",
         "pageKey": "agents-agent-settings",
         "names": {

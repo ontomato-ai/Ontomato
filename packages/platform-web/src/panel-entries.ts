@@ -35,12 +35,17 @@ export function routeOpenedEntry(
   return entry;
 }
 
+/** Chat's entry has panel content, but the native conversation shell owns the route at this address. */
+export function isNativeChatPath(path: string): boolean {
+  return panelUsePath(path) === platformRoutes.chat.path;
+}
+
 /** The paths one router has already opened an entry route for. */
 const servedEntries = new WeakMap<Router, Set<string>>();
 
 function addPanelEntryRoute(router: Router, applicationId: string, rawPath: string): void {
   const path = panelUsePath(rawPath);
-  if (path === platformRoutes.home.path || path.startsWith("/applications/")) return;
+  if (isNativeChatPath(path) || path === platformRoutes.home.path || path.startsWith("/applications/")) return;
   const served = servedEntries.get(router) ?? new Set<string>();
   servedEntries.set(router, served);
   if (served.has(path)) return;

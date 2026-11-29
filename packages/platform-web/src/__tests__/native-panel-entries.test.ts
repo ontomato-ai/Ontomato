@@ -1,4 +1,16 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { createMemoryHistory, createRouter, RouterView } from "vue-router";
+import { defineComponent, h, shallowRef, type Component, type PropType } from "vue";
+import { mount } from "@vue/test-utils";
+import { createI18n } from "vue-i18n";
+import { useConversationDisplay } from "@ontomato/agent-shell-ui";
+import { PanelHost } from "@ontomato/platform-shell";
+import { platformRoutes } from "@ontomato/platform-shell/routes";
+import type { ApplicationOpenResponse, ApplicationPanelUse } from "@ontomato/contracts/product-panels";
+import { resetApplicationCatalog, useApplicationCatalog } from "../catalog";
+import { serveOpenedEntry, servePanelEntries } from "../panel-entries";
+import { pilotPageResolver } from "../pilot-pages";
+import { workbenchPages } from "../workbench-routes";
 import { BookOpen, Network } from "lucide-vue-next";
 import { appDeclarations } from "../partition";
 import { catalogPartition } from "../native-layouts";
@@ -89,4 +101,86 @@ it("drives ontology manager from its own catalog entries without a native-layout
   expect(ontology.framePanelId).toBe("builtin-product-ontology-frame");
   expect(ontology.groups).toEqual([]);
   expect(ontology.home).toBe("/ontology/members");
+});
+
+const chatUse: ApplicationPanelUse = {
+  id: "agents", pageKey: "agents", names: { en: "Agent platform" },
+  path: platformRoutes.chat.path, panelId: "builtin-product-agents-conversation", pageComposer: "none",
+};
+
+it("binds the existing agents home to conversation content without changing the reader's entry", () => {
+  const app = catalogFixture().find(app => app.id === "agents")!;
+  const home = app.panelUses!.filter(use => use.path === platformRoutes.chat.path || use.id === "agents");
+  expect(home).toHaveLength(1);
+  expect(home[0]).toMatchObject(chatUse);
+});
+
+it("keeps the native chat route when its admitted panel entry or the warm catalogue is served", () => {
+  const component = { render: () => null };
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { ...platformRoutes.layout, component, children: workbenchPages(component) },
+  ] });
+  const address = platformRoutes.chat.path + "?prefill=draft";
+  const native = router.resolve(address).matched.at(-1);
+  const opened = { applicationId: "agents", use: chatUse, allowStandalone: false,
+    menu: { singleEntry: true, names: chatUse.names, groups: [], panelUses: [chatUse] }, content: null, frame: null };
+  serveOpenedEntry(router, opened);
+  expect(router.getRoutes().filter(record => record.path === chatUse.path)).toEqual([native]);
+  expect(router.resolve(address).name).toBe(platformRoutes.chat.name);
+  try {
+    useApplicationCatalog().applications.value = catalogFixture().map(app => app.id === "agents" ? { ...app, panelUses: [chatUse] } : app);
+    servePanelEntries(router);
+    expect(router.getRoutes().filter(record => record.path === chatUse.path)).toEqual([native]);
+  } finally {
+    resetApplicationCatalog();
+  }
+});
+
+it("does not open chat as its own paired page when the agents catalogue exposes its panel", () => {
+  try {
+    useApplicationCatalog().applications.value = catalogFixture().map(app => app.id === "agents" ? { ...app, panelUses: [chatUse] } : app);
+    expect(pilotPageResolver(vi.fn())(chatUse.path + "?sessionId=example")).toBeNull();
+  } finally {
+    resetApplicationCatalog();
+  }
+});
+
+it("mounts the chat panel from the navigation's admitted content without reopening the entry", async () => {
+  const native = defineComponent({
+    props: { conversationPanel: { type: Object as PropType<Component>, required: true } },
+    setup(props) {
+      const display = useConversationDisplay({
+        features: () => [], context: page => ({ url: page.address, label: "", selection: [] }),
+        leave: { leaves: () => false, confirm: async () => true },
+      });
+      const feed = { notices: shallowRef(null), stream: null };
+      return () => h(props.conversationPanel, { display, feed, chat: {} });
+    },
+  });
+  const router = createRouter({ history: createMemoryHistory(), routes: workbenchPages(native) });
+  const panel = {
+    id: chatUse.panelId, name: "Chat", description: "", revision: 1, visibility: "platform" as const, editable: false as const,
+    domainId: null, ownerId: null, createdAt: "", updatedAt: "",
+    manifest: { state: {}, members: {} }, content: { html: '<div id="app"></div>', module: "" },
+  };
+  const opened: ApplicationOpenResponse = {
+    applicationId: "agents", use: chatUse, menu: { singleEntry: true, names: chatUse.names, groups: [], panelUses: [chatUse] },
+    allowStandalone: false, content: { panel }, frame: null,
+  };
+  router.beforeEach(to => { to.meta.openedPanelEntry = opened; });
+  await router.push("/agents/chat?prefill=hello");
+  const app = mount(RouterView, { global: {
+    plugins: [router, createI18n({ legacy: false, locale: "en", missingWarn: false, fallbackWarn: false })],
+    stubs: { PanelHost: true },
+  } });
+  try {
+    const host = await vi.waitFor(() => app.getComponent(PanelHost));
+    const source = await host.props("port").source();
+    expect(source).toMatchObject({ kind: "registered", applicationId: "agents", use: chatUse, panel });
+    expect(host.props("shown")).toBe(true);
+    host.vm.$emit("withdrawn");
+    await vi.waitFor(() => expect(app.findComponent(PanelHost).exists()).toBe(false));
+  } finally {
+    app.unmount();
+  }
 });

@@ -1,0 +1,11 @@
+{
+  "panels": [
+    {
+      "id": "builtin-product-agents-conversation",
+      "input": {
+        "name": "Agent conversation",
+        "description": "The conversation member of the agent platform chat entry."
+      }
+    }
+  ]
+}
