@@ -265,10 +265,12 @@ final class ModelUsagePanelReads {
     private static JSONObject bodySchema() {
         var nullableText = JSONObject.of("type", List.of("string", "null"));
         var nullableLevel = JSONObject.of("anyOf", List.of(levelSchema(), JSONObject.of("type", "null")));
+        var taskLevel = JSONObject.of("anyOf", List.of(
+                JSONObject.of("$ref", "#/properties/defaultReasoningLevel/anyOf/0"), JSONObject.of("type", "null")));
         return schema(JSONObject.of("type", "object", "additionalProperties", false, "properties", JSONObject.of(
                 "defaultModel", nullableText, "defaultReasoningLevel", nullableLevel, "embeddingModel", nullableText,
                 "taskModels", JSONObject.of("type", "object", "additionalProperties", JSONObject.of("type", "string", "minLength", 1)),
-                "taskReasoningLevels", JSONObject.of("type", "object", "additionalProperties", nullableLevel))));
+                "taskReasoningLevels", JSONObject.of("type", "object", "additionalProperties", taskLevel))));
     }
 
     private String missing(String model, String language) {
