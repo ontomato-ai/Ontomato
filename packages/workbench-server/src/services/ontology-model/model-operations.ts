@@ -16,7 +16,6 @@ import {
 import { tForLocale } from "../../i18n";
 import { readyPayload } from "../product-panels/registered-data-read";
 import { HttpError } from "../../utils/errors";
-import type { JavaPanelReadResult } from "../product-panels/java-panel-reads";
 import type {
   PanelImpactInspector,
   PanelOperationAvailability,
@@ -173,80 +172,21 @@ const relationshipTargetLabel = (host: PanelOperationHost, target: PanelRecordTa
     return view.desc || view.relationship;
   });
 
-export function attributeOperationRefusal(
-  operation: typeof DELETE_ATTRIBUTE | typeof SET_PRIMARY_KEY, view: AttributeView | undefined, locale?: string,
-) {
-  const reason = (key: string) => ({ reason: tForLocale(locale, `panels.ontologyModel.unavailable.${key}`) });
-  if (!view) return reason("attributeUnavailable");
-  if (view.primaryKey) return reason(operation === DELETE_ATTRIBUTE ? "cannotDeletePrimaryKey" : "alreadyPrimaryKey");
-  if (operation === SET_PRIMARY_KEY && (view.type !== "varchar" || !view.enable)) return reason("primaryKeyInvalid");
-}
+const attributeOperationRefusalsSchema = z.array(z.string().nullable());
 
-export function attributeRelationshipUses(relationships: readonly RelationshipView[]) {
-  const uses = new Map<string, Set<string>>();
-  for (const rel of relationships) {
-    for (const [className, field] of [[rel.fromclass, rel.fromField], [rel.toclass, rel.toField]]) {
-      if (!className || !field) continue;
-      const key = attributeIdentity({ className, name: field }).primaryKey;
-      const names = uses.get(key) ?? new Set<string>();
-      names.add(rel.relationship);
-      uses.set(key, names);
-    }
-  }
-  return uses;
-}
-
-export function attributeReferenceRefusal(relationships: ReadonlySet<string> | undefined, locale?: string) {
-  if (relationships?.size) return { reason: tForLocale(locale, "panels.ontologyModel.unavailable.attributeInUse", {
-    relationships: [...relationships].join(", "),
-  }) };
-}
-
-const attributeFactsSchema = z.object({
-  views: z.array(attributeViewSchema),
-  relationshipFacts: z.union([z.object({ views: z.array(relationshipViewSchema) }), z.object({ error: z.string() })]).optional(),
-});
-
-/** An attribute as delete and set-primary-key judge it: its view, and with delete facts the relationships using it. */
-export interface AttributeFacts {
-  view?: AttributeView;
-  relationships?: ReadonlySet<string>;
-  relationshipError?: string;
-}
-
-/** Each attribute's facts from an attribute list read, by primary key; the attribute list carries the same for its rows. */
-export function attributeFactsOf(result: JavaPanelReadResult): (primaryKey: string) => AttributeFacts {
-  // The model owner's own read refusal (empty, or a denial without a placement code) leaves every attribute unavailable.
-  if (result.status === "empty" || (result.status === "forbidden" && !result.code)) return () => ({});
-  const { views, relationshipFacts } = attributeFactsSchema.parse(readyPayload(result).payload);
-  const attributes = new Map(views.map(view => [attributeIdentity(view).primaryKey, view]));
-  const uses = relationshipFacts && "views" in relationshipFacts ? attributeRelationshipUses(relationshipFacts.views) : undefined;
-  const relationshipError = relationshipFacts && "error" in relationshipFacts ? relationshipFacts.error : undefined;
-  return primaryKey => ({
-    view: attributes.get(primaryKey), relationships: uses?.get(primaryKey), ...(relationshipError && { relationshipError }),
-  });
-}
-
-function attributeAvailability(operation: typeof DELETE_ATTRIBUTE | typeof SET_PRIMARY_KEY): PanelOperationAvailability<undefined, AttributeFacts> {
+function attributeAvailability(operation: typeof DELETE_ATTRIBUTE | typeof SET_PRIMARY_KEY): PanelOperationAvailability<undefined, string | null> {
   return {
-    read: targets => {
-      const classes = new Set(targets.map(target => parseAttributePrimaryKey(target!.primaryKey).className));
-      return {
-        reads: [{ call: { type: ATTRIBUTE, name: "list", parameters: {
-          ...(classes.size === 1 && { className: [...classes][0] }),
-          ...(operation === DELETE_ATTRIBUTE && { includeDeleteFacts: true }),
-        } } }],
-        facts: ([result]) => {
-          const factsOf = attributeFactsOf(result!);
-          return targets.map(target => factsOf(target!.primaryKey));
-        },
-      };
-    },
-    refuse: ({ facts, locale }) => {
-      const refusal = attributeOperationRefusal(operation, facts.view, locale);
-      if (refusal || operation !== DELETE_ATTRIBUTE) return refusal;
-      return facts.relationshipError ? { reason: facts.relationshipError } : attributeReferenceRefusal(facts.relationships, locale);
-    },
+    read: targets => ({
+      reads: [{ call: { type: ATTRIBUTE, name: "operationRefusals", parameters: {
+        operation,
+        primaryKeys: targets.map(target => {
+          parseAttributePrimaryKey(target!.primaryKey);
+          return target!.primaryKey;
+        }),
+      } } }],
+      facts: ([result]) => attributeOperationRefusalsSchema.length(targets.length).parse(readyPayload(result!).payload),
+    }),
+    refuse: ({ facts }) => facts === null ? undefined : { reason: facts },
   };
 }
 

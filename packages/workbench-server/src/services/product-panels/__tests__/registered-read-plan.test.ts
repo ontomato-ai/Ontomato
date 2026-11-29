@@ -4510,16 +4510,21 @@ it("shares attribute facts for fixed buttons and keeps inner list-row refusals i
   const placement = (operations: object) => ({ inputs: {}, member: {}, projection: {
     inputs: {}, data: { rows: { source: { type: call(ATTRIBUTE) }, read: "list" } }, operations,
   } });
-  const ordinary = { className: "Device", name: "note", showName: "Note", type: "varchar",
-    attrDesc: "", enable: true, businessKey: false, primaryKey: false };
-  const attributes = { fieldLabels: {}, classLabels: { Device: "Device" }, views: [
-    ordinary, { ...ordinary, name: "id", primaryKey: true }, { ...ordinary, name: "site_id" },
-    { ...ordinary, name: "retired", enable: false },
-  ] };
-  const relationships = { fieldLabels: {}, views: [
-    { relationship: "owns", desc: "Display label", fromclass: "Device", fromField: "site_id", toclass: "Site", toField: "id" },
-    { relationship: "another", desc: "", fromclass: "Site", fromField: "note", toclass: "Room", toField: "id" },
-  ] };
+  const row = (field: string) => ({ primaryKey: key(field), label: field, fields: {}, fieldLabels: {} });
+  const rows = ["note", "id", "site_id", "retired"].map(row);
+  const inUse = { reason: "This attribute is used by these relationships: owns." };
+  const keyProtected = { reason: "A primary key attribute cannot be deleted." };
+  const conclusion = (reason?: string) => reason
+    ? { available: false, unavailable: { reason } }
+    : { available: true };
+  const ownerRows = (relationshipError?: string) => ({
+    [ATTRIBUTE]: {
+      [key("note")]: { [DELETE_ATTRIBUTE]: conclusion(relationshipError) },
+      [key("id")]: { [DELETE_ATTRIBUTE]: conclusion(keyProtected.reason) },
+      [key("site_id")]: { [DELETE_ATTRIBUTE]: conclusion(inUse.reason) },
+      [key("retired")]: { [DELETE_ATTRIBUTE]: conclusion() },
+    },
+  });
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.resolve.mockResolvedValueOnce(placement({
     deleteJoined: fixed(DELETE_ATTRIBUTE, "site_id"), deleteKey: fixed(DELETE_ATTRIBUTE, "id"),
@@ -4534,24 +4539,27 @@ it("shares attribute facts for fixed buttons and keeps inner list-row refusals i
     selection: { typeId: ATTRIBUTE, method: "list" },
   });
   const ready = (payload: unknown) => ({ status: "ready", payload });
-  // Delete reads the attribute list with its delete facts and set-primary-key without; the batch reader sends repeats once.
-  const withUses = { ...attributes, relationshipFacts: relationships };
+  const ownerList = (relationshipError?: string) => ({
+    status: "ready", payload: rows, rowOperations: ownerRows(relationshipError),
+  });
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    ready(withUses), ready(withUses), ready(attributes), ready(attributes),
-    ready(attributes),
-    ready(withUses),
-    ready({ ...attributes, relationshipFacts: { error: "Relationship read denied" } }),
+    ready([inUse.reason]), ready([keyProtected.reason]),
+    ready(["Only enabled text (varchar) attributes can become primary keys."]), ready([null]),
+    ready(["This attribute is already a primary key."]),
+    ownerList(), ownerList("Relationship read denied"),
     { status: "forbidden", code: "OBJECT_FORBIDDEN", error: "Model read denied" },
   ] });
   const prepared = await prepareRegisteredDataReads(credentials, [operationsRequest, operationsRequest, request, request, operationsRequest]);
   const results = await runPreparedDataReads(credentials, prepared);
-  const list = { type: ATTRIBUTE, name: "list", parameters: { className: "Device" } };
-  const listWithUses = { type: ATTRIBUTE, name: "list", parameters: { className: "Device", includeDeleteFacts: true } };
+  const operationRead = (operation: string, field: string) => ({ type: ATTRIBUTE, name: "operationRefusals", parameters: {
+    operation, primaryKeys: [key(field)],
+  } });
+  const list = { type: ATTRIBUTE, name: "list", parameters: { className: "Device" }, rowOperations: [DELETE_ATTRIBUTE] };
   expect(mocks.read.mock.lastCall?.[1].map((item: { call: unknown }) => item.call)).toEqual([
-    listWithUses, listWithUses, list, list, list, listWithUses, listWithUses, listWithUses,
+    operationRead(DELETE_ATTRIBUTE, "site_id"), operationRead(DELETE_ATTRIBUTE, "id"),
+    operationRead(SET_PRIMARY_KEY, "retired"), operationRead(SET_PRIMARY_KEY, "note"),
+    operationRead(SET_PRIMARY_KEY, "id"), list, list, operationRead(DELETE_ATTRIBUTE, "note"),
   ]);
-  const inUse = { reason: "This attribute is used by these relationships: owns." };
-  const keyProtected = { reason: "A primary key attribute cannot be deleted." };
   expect(results).toMatchObject([
     { status: "ready", value: {
       deleteJoined: { unavailable: inUse }, deleteKey: { unavailable: keyProtected },

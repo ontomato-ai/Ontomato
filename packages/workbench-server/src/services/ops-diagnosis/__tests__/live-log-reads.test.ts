@@ -99,7 +99,7 @@ async function openLogs(source: ServiceLogSourceRole = "workbench", position?: s
       updatedAt: "2026-11-29T00:00:00.000Z",
     },
     cache: new PanelReadBatchCache(owner, credentials),
-    rowOperations: [],
+
   };
   const append = vi.fn<Parameters<RegisteredContinuousReadSink["append"]>, void>();
   const end = vi.fn<Parameters<RegisteredContinuousReadSink["end"]>, void>();

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { h } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
+import { EditorView } from "../../../../../packages/foundation-ui/node_modules/@codemirror/view";
 import { appsSdkComponentCatalogEntrySchema } from "@ontomato/contracts/apps-sdk";
 import { expandPanelAuthoringMember } from "@ontomato/contracts/panel-authoring-expansion";
 import { panelAuthoringManifestSchema } from "@ontomato/contracts/panel-authoring";
@@ -635,11 +636,13 @@ describe("ops-dsl-console builtin panel (D6-4, D6-5, D6-6)", () => {
       return Response.json({ status: "ready", value: {} });
     };
 
+    const executedBodies: unknown[] = [];
     const readOpHandler = (sent: Sent) => {
       if (sent.path === "/api/panel-operations/descriptor") {
         return Response.json(executeDescriptor);
       }
       if (sent.path === "/api/panel-operations/read") {
+        executedBodies.push(sent.body);
         return Response.json(errorResult);
       }
       return undefined;
@@ -655,6 +658,24 @@ describe("ops-dsl-console builtin panel (D6-4, D6-5, D6-6)", () => {
       expect(first.element.textContent).toContain("No data");
     });
 
+    // Regression: dslForm has no own save operation and is consumed by executeDsl's readOperationInputs draft,
+    // so CodeEditor must stay editable (contenteditable="true") rather than being locked read-only.
+    const editedDsl = '{\n  "problem": "edited in editor",\n  "answer": {\n    "steps": []\n  }\n}';
+    const cmContent = await vi.waitFor(() => {
+      const content = first.element.querySelector<HTMLElement>(".ops-dsl-code-editor .cm-content");
+      expect(content).not.toBeNull();
+      expect(content!.getAttribute("contenteditable")).toBe("true");
+      return content!;
+    });
+    const editorView = EditorView.findFromDOM(cmContent);
+    expect(editorView).not.toBeNull();
+    editorView!.dispatch({
+      changes: { from: 0, to: editorView!.state.doc.length, insert: editedDsl },
+    });
+    await vi.waitFor(() => {
+      expect(cmContent.textContent).toContain("edited in editor");
+    });
+
     // D6-4: Clicking Execute DSL when backend returns HTTP 2xx business error with defaultSectionId: "raw" focuses Raw response.
     const executeBtn = await vi.waitFor(() => {
       const btn = first.element.querySelector<HTMLButtonElement>(".ops-dsl-execute-slot button");
@@ -667,6 +688,12 @@ describe("ops-dsl-console builtin panel (D6-4, D6-5, D6-6)", () => {
     await vi.waitFor(() => {
       const activeTab = first.element.querySelector<HTMLElement>(".el-tabs__item.is-active");
       expect(activeTab?.textContent?.trim()).toBe("Raw response");
+      expect(executedBodies).toHaveLength(1);
+    });
+    expect(executedBodies[0]).toMatchObject({
+      call: {
+        input: { draft: { dsl: editedDsl } },
+      },
     });
 
     // D6-6: Clicking Clear sets /dsl to "" -> persists across reload through platform localDraftStore.

@@ -151,8 +151,7 @@ final class WorkflowPanelRecords {
         var results = new LinkedHashMap<String, RowOperationAvailability>();
         for (var operation : operations) {
             var reason = refusal(workflow, operation);
-            results.put(operation, reason == null ? RowOperationAvailability.allowed()
-                    : RowOperationAvailability.unavailable(translate.apply(reason)));
+            results.put(operation, new RowOperationAvailability(reason == null ? null : translate.apply(reason)));
         }
         return results;
     }

@@ -121,7 +121,7 @@ beforeEach(() => {
       }) => {
         if (read.uses?.some(use => use.target.id === projectionIds[2])) return { status: "forbidden", error: "Projection denied" };
         if (!read.call) return { status: "ready" };
-        if (read.call.type === ATTRIBUTE) return { status: "ready", payload: { views: [], fieldLabels: {}, classLabels: {} } };
+        if (read.call.type === ATTRIBUTE) return { status: "ready", payload: [] };
         if (read.call.type === RELATIONSHIP) return { status: "error", error: "Could not read relationships" };
         return { status: "ready", payload: modelRecords };
       }) }) };
@@ -478,17 +478,26 @@ it.each(["metric", "card result", "card form", "card metric source", "customer r
       } })) }) };
     }
     const key = { name: "id", showName: "ID", type: "varchar", attrDesc: "", enable: true, businessKey: false, primaryKey: true };
-    const attributeFacts = {
-      views: [{ ...key, className: "org" }, { ...key, className: "org", name: "note", primaryKey: false }],
-      fieldLabels: {}, classLabels: { org: "Organization" },
-      relationshipFacts: relationshipError ? { error: relationshipError } : { views: [] },
+    const conclusion = (reason?: string) => reason
+      ? { available: false, unavailable: { reason } }
+      : { available: true };
+    const attributeRows = [
+      { primaryKey: '["org","id"]', label: "ID", fields: {}, fieldLabels: {} },
+      { primaryKey: '["org","note"]', label: "note", fields: {}, fieldLabels: {} },
+    ];
+    const attributeResult = {
+      payload: attributeRows,
+      rowOperations: { [ATTRIBUTE]: {
+        '["org","id"]': { [DELETE_ATTRIBUTE]: conclusion("A primary key attribute cannot be deleted.") },
+        '["org","note"]': { [DELETE_ATTRIBUTE]: conclusion(relationshipError) },
+      } },
     };
     // The rows' delete facts are the executor's own, read directly without the caller's scope.
     if (body.reads[0].source.kind === "direct") {
       expect(headers.get(scopeHeader)).toBeNull();
       expect(body.reads).toEqual([{ source: { kind: "direct" },
-        call: { type: ATTRIBUTE, name: "list", parameters: { className: "org", includeDeleteFacts: true } } }]);
-      return { text: JSON.stringify({ viewer: body.viewer, results: [{ status: "ready", payload: attributeFacts }] }) };
+        call: { type: ATTRIBUTE, name: "operationRefusals", parameters: { operation: DELETE_ATTRIBUTE, primaryKeys: ['["org","id"]', '["org","note"]'] } } }]);
+      return { text: JSON.stringify({ viewer: body.viewer, results: [{ status: "ready", payload: [null, null] }] }) };
     }
     expect(headers.get(scopeHeader)).toBe(runId);
     const name = cardRead === "form" ? "parameterForm" : cardRead === "metricSource" ? "describe" : "result";
@@ -497,7 +506,7 @@ it.each(["metric", "card result", "card form", "card metric source", "customer r
     const call = isRecord ? { type: "customer:ObjectType", name: "record", parameters: node }
       : isRelationship ? { type: "customer:Relationship", name: "neighbors", parameters: { relationshipId: "staff", node, limit: 50, offset: 0 } }
       : isModel ? { type: OBJECT_TYPE, name: "form", parameters: { primaryKey: "Order", values: modelValues } }
-      : isAttributeList ? { type: ATTRIBUTE, name: "list", parameters: { includeDeleteFacts: true } }
+      : isAttributeList ? { type: ATTRIBUTE, name: "list", parameters: {}, rowOperations: [DELETE_ATTRIBUTE] }
       : { type: METRIC_VIEW, name, parameters };
     expect(body.reads.map(({ call }: { call: unknown }) => call)).toEqual([call]);
     expect(body.viewer).toEqual({ domainId: "domain-a", userId: "executor" });
@@ -505,13 +514,14 @@ it.each(["metric", "card result", "card form", "card metric source", "customer r
       { status: "forbidden", error: "Execution exceeds the caller class scope" },
     ] }) };
     const record = { ...node, label: "o1", fields: { id: "o1" }, fieldLabels: { id: key.showName } };
-    const payload = isModel ? modelForm : isAttributeList ? attributeFacts : isRecord ? record : isRelationship ? {
+    const payload = isModel ? modelForm : isAttributeList ? attributeRows : isRecord ? record : isRelationship ? {
       anchorLabel: "o1", label: "Staff", typeLabels: {},
       directions: [{ targetClass: "person", direction: "incoming", status: "ok", rows: [{ primaryKey: "p1", label: "p1" }] }],
     } : name === "describe" ? { status: "available", metric: {
       id: metricId, revision: "rev", status: "PUBLISHED", name: "Metric", parameterDefs: [], outputColumns: columns,
     } } : name === "parameterForm" ? { revision: "rev", fields: [], values: {}, readOnly: [] } : output;
-    return { text: JSON.stringify({ viewer: body.viewer, results: [{ status: "ready", payload }] }) };
+    const item = isAttributeList ? { status: "ready", ...attributeResult } : { status: "ready", payload };
+    return { text: JSON.stringify({ viewer: body.viewer, results: [item] }) };
   });
 
   const postCallback = () => new Promise<{ status: number; body: unknown }>((resolve, reject) => {

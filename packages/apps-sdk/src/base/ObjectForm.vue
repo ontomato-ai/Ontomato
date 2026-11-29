@@ -451,6 +451,12 @@ const actionFieldReadOnlyReason = computed(() => (
     : "Not modified by the current save action"
 ));
 const isCustomerForm = isCustomerActionForm(member.projection, objectType);
+const hasSiblingDraftConsumer = Object.entries(panel.manifest.members).some(([name, declaration]) =>
+  name !== slot.slot && (
+    Object.values(declaration.operationDrafts ?? {}).some((draft) => draft.slot === slot.slot)
+    || Object.values(declaration.readOperationInputs ?? {}).some((input) => input.draft?.slot === slot.slot)
+  ),
+);
 const admittedSave = computed(() => {
   const currentTarget = target.value;
   return currentTarget ? formSave(member.operations.value, currentTarget, member.projection.operations) : null;
@@ -458,15 +464,18 @@ const admittedSave = computed(() => {
 const saveUnavailable = computed(() => admittedSave.value === null);
 
 /**
- * Field-level read-only overlay derived from the form's admitted save operation:
- * - Without an admitted save (`admittedSave === null`), every non-hidden field becomes read-only (attaching the
- *   Action reason only for customer Action forms, never misleadingly for platform `form.save` forms).
+ * Field-level read-only overlay derived from the form's admitted save operation and sibling draft consumers:
+ * - A form stays editable when its own save is admitted or a sibling member declares consuming its draft.
+ * - Without an admitted save (`admittedSave === null`) and without a sibling draft consumer, every non-hidden field
+ *   becomes read-only (attaching the Action reason only for customer Action forms, never misleadingly for platform `form.save` forms).
  * - With an admitted customer Action save, only unwired fields become read-only with the Action reason.
- * - With an admitted platform `form.save`, only `fixedFields` and owner-declared read-only rules apply.
+ * - With an admitted platform `form.save` (or no admitted own save when a sibling consumes the draft), only
+ *   `fixedFields` and owner-declared read-only rules apply.
  */
 const actionSaveReadOnlyOverlay = computed<{ wiredPaths: ReadonlySet<string>; readOnlyReason?: string } | null>(() => {
   const save = admittedSave.value;
   if (!save) {
+    if (hasSiblingDraftConsumer) return null;
     return {
       wiredPaths: emptyActionSaveWiring().wiredPaths,
       ...(isCustomerForm ? { readOnlyReason: actionFieldReadOnlyReason.value } : {}),

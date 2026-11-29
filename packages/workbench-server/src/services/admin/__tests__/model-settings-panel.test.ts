@@ -345,7 +345,7 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
     const render = async (params: Record<string, unknown>, description = directory) => {
       const context = {
         ...actor, params, selection: { kind: "platform", typeId: MODEL_ENTRY, method: "form", primaryKey: "gpt-4o" },
-        inputs: {}, rowOperations: [],
+        inputs: {},
         projection: {} as RegisteredDataReadContext["projection"],
         cache: {} as RegisteredDataReadContext["cache"],
       } satisfies RegisteredDataReadContext;
@@ -390,7 +390,7 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
     const render = async (primaryKey: string) => {
       const context = {
         ...actor, params: {}, selection: { kind: "platform", typeId: MODEL_ENTRY, method: "form", primaryKey },
-        inputs: {}, rowOperations: [],
+        inputs: {},
         projection: {} as RegisteredDataReadContext["projection"],
         cache: {} as RegisteredDataReadContext["cache"],
       } satisfies RegisteredDataReadContext;

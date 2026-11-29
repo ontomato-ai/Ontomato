@@ -89,7 +89,43 @@ export const modelOwnerRead: PanelFixtureRead = async ({ type, name, parameters 
     const facts = { [name === "list" ? "views" : "view"]: raw, fieldLabels: labels[route.labels] };
     if (type !== ATTRIBUTE) return facts;
     const views = await owner.get("/ontology/model/object-types") as { className: string; showName?: string }[];
-    return { ...facts, classLabels: Object.fromEntries(views.map(view => [view.className, view.showName || view.className])) };
+    const classLabels = Object.fromEntries(views.map(view => [view.className, view.showName || view.className]));
+    if (name === "record") return { ...facts, classLabels };
+    return (raw as {
+      className: string; name: string; showName: string; type: string; attrDesc: string;
+      enable: boolean; businessKey: boolean; primaryKey: boolean;
+    }[]).map(view => {
+      const ownerLabel = classLabels[view.className] ?? view.className;
+      const fields = {
+        className: view.className,
+        classNameLabel: ownerLabel,
+        ownerObject: { kind: "reference", className: OBJECT_TYPE, primaryKey: view.className, label: ownerLabel },
+        name: view.name,
+        type: view.type,
+        attrDesc: view.attrDesc,
+        enable: String(view.enable),
+        businessKey: String(view.businessKey),
+        primaryKey: String(view.primaryKey),
+      };
+      const fieldLabels = Object.fromEntries(Object.entries(labels.attribute as Record<string, string>)
+        .filter(([field]) => field in fields)) as Record<string, string>;
+      if (fieldLabels.className) {
+        fieldLabels.ownerObject = fieldLabels.className;
+        fieldLabels.classNameLabel = fieldLabels.className;
+      }
+      return {
+        primaryKey: JSON.stringify([view.className, view.name]),
+        label: view.showName || view.name,
+        fields,
+        fieldLabels,
+        tones: {
+          primaryKey: view.primaryKey ? "success" : "default",
+          businessKey: view.businessKey ? "info" : "default",
+          enable: view.enable ? "success" : "warning",
+        },
+        outputs: { isPrimaryKey: view.primaryKey, className: view.className },
+      };
+    });
   }
   if (name === "createForm" || name === "form" || name === "inlineForm") {
     const form = await owner.post(`/ontology/model/${route.record}/form${name === "inlineForm" ? "?mode=inline" : ""}`, {

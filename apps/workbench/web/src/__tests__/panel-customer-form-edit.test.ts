@@ -1172,4 +1172,53 @@ describe("Customer ObjectForm editability, wiring, and submit completeness", () 
     ]);
     fromNull.unmount();
   });
+
+  it("keeps fields editable when the form has no own save operation but a sibling member consumes its draft", async () => {
+    const draftFields: PanelFormField[] = [
+      { path: "/id", label: "ID", valueSchema: { type: "string" }, required: true, readOnly: true, readOnlyReason: "Owner locked", control: { kind: "text" } },
+      { path: "/name", label: "Name", valueSchema: { type: "string" }, required: true, readOnly: false, control: { kind: "text" } },
+    ];
+
+    for (const siblingBinding of [
+      { readOperationInputs: { execute: { draft: { slot: "customerForm" }, parameters: { fields: {} } } } },
+      { operationDrafts: { save: { slot: "customerForm" } } },
+    ]) {
+      const { instance, element, unmount } = mountCustomerForm({
+        objectType: FUNCTION,
+        fields: draftFields,
+        values: { id: "fn-1", name: "Draft input" },
+        operations: {},
+        admittedOperations: {},
+        extraProjections: {
+          "sibling-action": {
+            ...baseRecord,
+            id: "sibling-action",
+            name: "Sibling Action",
+            componentId: "@ontomato/sdk:OperationButton",
+            inputs: {},
+            outputs: {},
+            config: { operation: "execute" },
+            data: {},
+          },
+        },
+        extraMembers: {
+          siblingAction: {
+            target: { projectionId: "sibling-action" },
+            ...siblingBinding,
+          },
+        },
+      });
+
+      await vi.waitFor(() => expect(element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.value).toBe("Draft input"));
+      await nextTick();
+
+      const handle = instance.forms.handle("customerForm")!;
+      expect(handle.fields.value.find((f) => f.path === "/name")?.readOnly).toBe(false);
+      expect(handle.fields.value.find((f) => f.path === "/id")?.readOnly).toBe(true);
+      expect(handle.fields.value.find((f) => f.path === "/id")?.readOnlyReason).toBe("Owner locked");
+      expect(element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.disabled).toBe(false);
+      expect(element.querySelector<HTMLInputElement>('[data-field="/id"] input')?.disabled).toBe(true);
+      unmount();
+    }
+  });
 });

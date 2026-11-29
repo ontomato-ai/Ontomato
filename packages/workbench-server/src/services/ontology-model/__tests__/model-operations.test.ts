@@ -661,49 +661,26 @@ describe("ontology model server operations", () => {
     });
   });
 
-  it("judges attribute delete for many targets from one attribute list read with its delete facts", async () => {
-    const pk = { ...attributeView, name: "id", type: "varchar", primaryKey: true };
-    const joined = { ...attributeView, name: "site_id", type: "varchar", primaryKey: false };
-    const free = { ...attributeView, name: "note", type: "varchar", primaryKey: false };
-    const targets = ["id", "site_id", "note"].map(name =>
-      ({ kind: "object" as const, objectType: ATTRIBUTE, primaryKey: JSON.stringify(["Device", name]) }));
-
-    const { refusals, reads } = await refusalsOf(deleteAttribute, targets, () =>
-      ready({ views: [pk, joined, free], relationshipFacts: { views: [relationshipView] } }));
-
-    expect(reads).toEqual([{ call: { type: ATTRIBUTE, name: "list", parameters: { className: "Device", includeDeleteFacts: true } } }]);
-    expect(refusals[0]?.reason).toMatch(/primary key/i);
-    expect(refusals[1]?.reason).toContain("owns");
-    expect(refusals[2]).toBeUndefined();
-  });
-
-  it("blocks setting existing, disabled or non-text keys and deleting referenced or primary-key attributes", async () => {
-    const eligible = { ...attributeView, type: "varchar" };
-    const choices = [eligible, { ...eligible, primaryKey: true }, { ...eligible, enable: false }, attributeView];
-    for (const [index, attribute] of choices.entries()) {
-      const answer = () => ready({ views: [attribute], relationshipFacts: { views: [] } });
-      const set = await refusalsOf(setPrimaryKey, [attributeTarget], answer);
-      expect(set.reads).toEqual([{ call: { type: ATTRIBUTE, name: "list", parameters: { className: "Device" } } }]);
-      expect(Boolean(set.refusals[0])).toBe(index !== 0);
-      if (attribute.primaryKey) expect((await refusalsOf(deleteAttribute, [attributeTarget], answer)).refusals[0]).toBeDefined();
+  it("asks the attribute owner for final operation conclusions and passes them through", async () => {
+    for (const operation of [deleteAttribute, setPrimaryKey]) {
+      const answer = () => ready([null]);
+      const result = await refusalsOf(operation, [attributeTarget], answer);
+      expect(result.reads).toEqual([{ call: { type: ATTRIBUTE, name: "operationRefusals", parameters: {
+        operation: operation.handlerRef,
+        primaryKeys: [attributeTarget.primaryKey],
+      } } }]);
+      expect(result.refusals).toEqual([undefined]);
     }
-    const { refusals: [referenced] } = await refusalsOf(deleteAttribute, [attributeTarget], () => ready({
-      views: [eligible],
-      relationshipFacts: { views: [
-        { ...relationshipView, fromField: "size" },
-        { ...relationshipView, relationship: "reverse", fromclass: "Site", toclass: "Device", toField: "size" },
-        { ...relationshipView, relationship: "unrelated", toField: "size" },
-      ] },
-    }));
-    expect(referenced?.reason).toContain("owns, reverse");
-    expect(referenced?.reason).not.toContain("unrelated");
-    // Relationships the owner could not list refuse with its message instead of failing the whole read.
-    const { refusals: [unlisted] } = await refusalsOf(deleteAttribute, [attributeTarget], () =>
-      ready({ views: [eligible], relationshipFacts: { error: "Relationships unavailable" } }));
-    expect(unlisted).toEqual({ reason: "Relationships unavailable" });
-    // The owner refusing the list read itself leaves the attribute unavailable; an owner failure fails the read.
-    const { refusals: [hidden] } = await refusalsOf(setPrimaryKey, [attributeTarget], () => ({ status: "forbidden", error: "No access" }));
-    expect(hidden?.reason).toBe(en["panels.ontologyModel.unavailable.attributeUnavailable"]);
+    const { refusals: [refused] } = await refusalsOf(deleteAttribute, [attributeTarget], () => ready(["The owner refusal"]));
+    expect(refused).toEqual({ reason: "The owner refusal" });
+    const otherClassTarget = { ...attributeTarget, primaryKey: '["Site","name"]' };
+    const { reads } = await refusalsOf(setPrimaryKey, [attributeTarget, otherClassTarget], () => ready([null, null]));
+    expect(reads[0]!.call!.parameters!).toEqual({
+      operation: "attributes.setPrimaryKey",
+      primaryKeys: [attributeTarget.primaryKey, otherClassTarget.primaryKey],
+    });
+    await expect(refusalsOf(deleteAttribute, [{ ...attributeTarget, primaryKey: "not-a-composite-key" }], () => ready([])))
+      .rejects.toThrow();
     await expect(refusalsOf(deleteAttribute, [attributeTarget], () => ({ status: "error", code: "OWNER_FAILURE", error: "Failed" })))
       .rejects.toMatchObject({ response: { status: "error", code: "OWNER_FAILURE" } });
   });
