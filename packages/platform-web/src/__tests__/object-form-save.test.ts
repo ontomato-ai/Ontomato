@@ -155,7 +155,7 @@ function openForm({ platform = false, auxiliary = false, campus, actions, create
   const member: PanelMemberContext = {
     key: "form", projection, scoped: true, operations: computed(() => operations.value),
     inputs: computed(() => ({ campus: state.values.value.campus as string })),
-    data: { read, use: () => computed(() => ({ status: "awaiting" })) },
+    data: { read, observe: () => () => {}, use: () => computed(() => ({ status: "awaiting" })) },
   };
   const wrapper = mount(ObjectForm, {
     props: { fixedFields: projection.config.fixedFields as InstanceType<typeof ObjectForm>["$props"]["fixedFields"] },

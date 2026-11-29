@@ -1,8 +1,12 @@
 import { computed, onScopeDispose, shallowRef, watch } from "vue";
 import { documentVisible, onDocumentVisibility } from "@ontomato/foundation-ui/visibility";
-import { directReadDeclaration, type DirectProjectionData } from "@ontomato/contracts/panel-projection";
+import { directOwnerRead, directReadDeclaration, type DirectProjectionData } from "@ontomato/contracts/panel-projection";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
-import { awaitsInputs, memberReadKey, paramValues, readMemberDatum, runValues, type MemberData, type PanelReadPort, type MemberDataState, type MemberInputs, type MemberReadyData } from "./direct";
+import {
+  awaitsInputs, memberReadKey, paramValues, readMemberDatum, readParams, runValues,
+  type MemberData, type PanelMemberLiveReadRequest, type PanelObservePort, type PanelReadPort,
+  type MemberDataState, type MemberInputs, type MemberReadyData,
+} from "./direct";
 import type { PanelInstance } from "./instance";
 import { stateObject, type PanelFieldValue } from "./state";
 
@@ -29,6 +33,7 @@ export function frameMemberData(
   instance: PanelInstance,
   inputs: () => MemberInputs,
   read: PanelReadPort,
+  observePort?: PanelObservePort,
   ownParams?: () => MemberInputs,
 ): MemberData {
   /** What the member's component set itself; a frame's resource module takes it with the author's parameters. */
@@ -161,6 +166,62 @@ export function frameMemberData(
             else if (pendingRereadAfterMs !== undefined && !datumDisposed) reread();
           })
         : undefined;
+      const applyContinuousValue = (result: import("@ontomato/contracts/panel-host").ProductPanelReadResponse) => {
+        sequence += 1;
+        const nextTargetKey = datumTargetKeyOf();
+        lastTargetKey = nextTargetKey;
+        loadedTargetKey.value = nextTargetKey;
+        if (result.status === "ready") {
+          lastReady = snapshotReady(result);
+          state.value = result;
+          pendingRereadAfterMs = result.rereadAfterMs;
+          if (result.rereadAfterMs !== undefined) scheduleReread(result.rereadAfterMs);
+          else clearRereadTimer();
+        } else if (result.status === "error") {
+          pendingRereadAfterMs = undefined;
+          clearRereadTimer();
+          state.value = { ...result, ...(lastReady ? { previous: lastReady } : {}), retry: () => { void reread(); } };
+        } else {
+          pendingRereadAfterMs = undefined;
+          clearRereadTimer();
+          lastReady = undefined;
+          state.value = result;
+        }
+      };
+      let releaseContinuousValue: (() => void) | undefined;
+      let continuousValueEnded = false;
+      const closeContinuousValue = () => {
+        releaseContinuousValue?.();
+        releaseContinuousValue = undefined;
+      };
+      const openContinuousValue = () => {
+        if (datumDisposed || continuousValueEnded || releaseContinuousValue || !observePort) return;
+        if (awaitsInputs(projection, data, placement, inputs(), ownForDatum())) return;
+        const { runtime, authored } = readParams(projection, data, placement, inputs(), ownForDatum());
+        releaseContinuousValue = observePort({
+          memberPath: [{ member: slot }], dataName: name, inputs: authored,
+          ...(Object.keys(runtime).length ? { runtimeParams: runtime } : {}),
+        }, {
+          append: () => {},
+          value: result => applyContinuousValue(result),
+          end: result => {
+            continuousValueEnded = true;
+            closeContinuousValue();
+            applyContinuousValue(result);
+          },
+        });
+      };
+      if (declaration?.delivery === "value" && observePort) {
+        watch(
+          () => memberReadKey(projection, data, placement, inputs(), ownForDatum()),
+          () => {
+            closeContinuousValue();
+            continuousValueEnded = false;
+            openContinuousValue();
+          },
+          { immediate: true },
+        );
+      }
       // An object an operation changed is read again where it is shown: its own datum, or a list of its type.
       watch(() => memberReadKey(projection, data, placement, inputs(), ownForDatum()), reread, { immediate: true });
       const stopObjectChanged = instance.onObjectChanged((changed) => {
@@ -173,6 +234,7 @@ export function frameMemberData(
         pendingRereadAfterMs = undefined;
         clearRereadTimer();
         stopVisibility?.();
+        closeContinuousValue();
         stopObjectChanged();
       });
       return computed<MemberDataState>(() => {
@@ -185,6 +247,72 @@ export function frameMemberData(
         }
         return state.value;
       });
+    },
+    observe(name, consume, observeOptions) {
+      const fixedParams = observeOptions?.fixedParams;
+      const ownForDatum = (): MemberInputs => (fixedParams ? { ...fixedParams, ...own() } : own());
+      const data = projection.data[name]!;
+      const declaration = directOwnerRead(projection, data);
+      if (!declaration) throw new Error(`No owner registers the read '${data.read}' that datum '${name}' names`);
+      if ((declaration.delivery ?? "value") !== "append") throw new Error(`Read '${data.read}' does not deliver datum '${name}' as append`);
+      if (!observePort) throw new Error("This host does not support continuous member reads");
+      let release: (() => void) | undefined;
+      let position: string | number | undefined;
+      let ended = false;
+      let disposed = false;
+      const close = () => {
+        release?.();
+        release = undefined;
+      };
+      const finish = (state: MemberDataState) => {
+        if (disposed || ended) return;
+        ended = true;
+        close();
+        observeOptions?.onEnd?.(state);
+      };
+      const open = () => {
+        if (disposed || ended || release) return;
+        if (awaitsInputs(projection, data, placement, inputs(), ownForDatum())) return;
+        const { runtime, authored } = readParams(projection, data, placement, inputs(), ownForDatum());
+        const request: PanelMemberLiveReadRequest = {
+          memberPath: [{ member: slot }], dataName: name, inputs: authored,
+          ...(Object.keys(runtime).length ? { runtimeParams: runtime } : {}),
+          ...(position !== undefined ? { position } : {}),
+        };
+        release = observePort(request, {
+          append: (items, next, gap) => {
+            if (disposed || ended) return;
+            const parsed = items.map(item => declaration.result.schema.parse(item) as import("@ontomato/contracts/agent-runtime-values").RuntimeJsonValue);
+            consume(parsed, { position: next, ...(gap ? { gap } : {}) });
+            position = next;
+          },
+          end: (response) => {
+            finish(response.status === "ready"
+              ? { status: "error", message: "Append read ended without a terminal state" }
+              : response);
+          },
+        });
+      };
+      const stopWatch = watch(
+        () => memberReadKey(projection, data, placement, inputs(), ownForDatum()),
+        () => {
+          close();
+          position = undefined;
+          ended = false;
+          open();
+        },
+        { immediate: true },
+      );
+      let stopped = false;
+      const stop = () => {
+        if (stopped) return;
+        stopped = true;
+        disposed = true;
+        stopWatch();
+        close();
+      };
+      onScopeDispose(stop);
+      return stop;
     },
     // A refusal the module raises (a draft the owner refuses, by field) reaches the form as it was raised.
     read: (name, params, overrides = {}) => {

@@ -20,7 +20,8 @@ import {fetchWorkbench,nodeApiRequest} from '@ontomato/workbench-ui';
 import {invalidateProductData} from '@ontomato/contracts/product-invalidation';
 import {installAppBridge} from './app-bridge';
 import type {PanelObjectChange} from './panel-host';
-import type {CandidatePanelSource,ProductPanelReadSource} from '@ontomato/contracts/panel-host';
+import {PANEL_LIVE_READS_PATH,productPanelLiveReadsRequestSchema,type CandidatePanelSource,type ProductPanelLiveReadItem,type ProductPanelReadSource} from '@ontomato/contracts/panel-host';
+import {observePlatformPanelLiveRead} from './panel-live-reads';
 import type {PanelManifest} from '@ontomato/contracts/panel-manifest';
 import {METRIC_CHART_COMPONENT,productProjectionResponseSchema} from '@ontomato/contracts/product-panels';
 import {chartProjectionSourceSends,clientSends} from '@ontomato/contracts/panel-client-requests';
@@ -90,6 +91,7 @@ interface PanelFrame {
 }
 const panelFrames=new WeakMap<object,PanelFrame>();
 const PANEL_READ='/product-panels/read';
+const PANEL_LIVE_READ=PANEL_LIVE_READS_PATH;
 const PROJECTION_READ=/^\/product-projections\/([^/?]+)$/;
 const executionListeners = new WeakMap<object, Set<(context: AppExecutionContext) => void>>();
 const frameInsets = new WeakMap<object, AppFrameInsets>();
@@ -182,7 +184,7 @@ export function registerCandidateFrame(source: object,workspace:CandidatePanelSo
 function admitPanelRequest(panel:PanelFrame,method:string,path:string,service:string,body:BodyInit|null|undefined){
   // Node's one read entry, which checks the member, its data and the reader itself: what the frame asks it is read as
   // the frame's own source, which the host has put in.
-  if(service===''&&method==='POST'&&path===PANEL_READ)return;
+  if(service===''&&method==='POST'&&(path===PANEL_READ||path===PANEL_LIVE_READ))return;
   if(service===''&&method==='GET'){
     const projection=PROJECTION_READ.exec(path);
     if(projection&&panel.bindings.has(decodeURIComponent(projection[1]!)))return;
@@ -199,6 +201,51 @@ function readAsFrame(panel:PanelFrame,body:BodyInit|null|undefined){
   const asked=typeof body==='string'?JSON.parse(body):undefined;
   if(!asked||typeof asked!=='object'||'source' in asked)throw new Error('A panel frame names its member and datum, not where it reads');
   return JSON.stringify({...asked,source:panel.readSource});
+}
+
+/** A frame's continuous observations, each read as the frame's own source and merged into the page's one transport. */
+function liveReadsAsFrame(panel:PanelFrame,body:BodyInit|null|undefined){
+  const asked=typeof body==='string'?JSON.parse(body):undefined;
+  if(!asked||typeof asked!=='object'||!Array.isArray((asked as {reads?:unknown}).reads))throw new Error('A panel frame names its members and data, not where they read');
+  if((asked as {reads:unknown[]}).reads.some(read=>!read||typeof read!=='object'||'source' in read))throw new Error('A panel frame names its member and datum, not where it reads');
+  return productPanelLiveReadsRequestSchema.parse({
+    ...asked,
+    reads:(asked as {reads:Record<string,unknown>[]}).reads.map(read=>({...read,source:panel.readSource})),
+  }).reads;
+}
+
+/** The frame-facing stream of its own continuous observations; the server transport behind it is shared by the page. */
+function frameLiveReadResponse(reads:readonly ProductPanelLiveReadItem[],signal:AbortSignal|undefined){
+  const encoder=new TextEncoder();
+  let stops:(()=>void)[]=[];
+  const stream=new ReadableStream<Uint8Array>({
+    start(controller){
+      let open=reads.length;
+      let closed=false;
+      const close=()=>{
+        if(closed)return;
+        closed=true;
+        for(const stop of stops)stop();
+        stops=[];
+        controller.close();
+      };
+      const send=(frame:unknown)=>{
+        if(!closed)controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+      };
+      stops=reads.map((read,index)=>observePlatformPanelLiveRead(read,{
+        append:(items,position,gap)=>send({kind:'append',index,items,position,...(gap?{gap}:{})}),
+        value:(response,position)=>send({kind:'value',index,response,...(position!==undefined?{position}:{})}),
+        end:response=>{
+          send({kind:'status',index,response});
+          open-=1;
+          if(open===0)close();
+        },
+      }));
+      signal?.addEventListener('abort',close,{once:true});
+    },
+    cancel(){for(const stop of stops)stop();stops=[];},
+  });
+  return new Response(stream,{status:200,headers:{'content-type':'text/event-stream'}});
 }
 
 /**
@@ -383,6 +430,7 @@ export function installAppHost(options: {
       // A panel's frame asks only for what its own declaration covers; every other frame for the SDK's capabilities.
       const panel=panelFrames.get(source);
       if(panel&&service===''&&method==='POST'&&path===PANEL_READ)init={...init,body:readAsFrame(panel,init.body)};
+      const frameLiveReads=panel&&service===''&&method==='POST'&&path===PANEL_LIVE_READ?liveReadsAsFrame(panel,init.body):undefined;
       if(panel)admitPanelRequest(panel,method,path,service,init.body);
       else{
         const allowed=service==='/data-query'?['/metricView/queryById','/metricView/execute','/action/form','/action/execute']:[];
@@ -401,6 +449,7 @@ export function installAppHost(options: {
       // A preview marks every request it sends; each write entry refuses that identity itself. Reads and
       // building travel exactly as they do live because their owners do not admit writes by this header.
       if(execution.kind==='preview')headers.set(EXECUTION_CONTEXT_HEADER,previewExecutionContextHeader);
+      if(frameLiveReads)return frameLiveReadResponse(frameLiveReads,init.signal??undefined);
       const response=await fetchWorkbench(readRuntimeConfig().apiBase,`${service}${path}`,{...init,headers,credentials:'omit'});
       return panel?relayToPanel(panel,method,path,service,response):response;
     },

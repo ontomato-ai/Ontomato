@@ -564,7 +564,11 @@ it("preserves browser error replies for missing owner records and metric executi
     { status: "error", message: "Trigger or run not found" },
     { status: "error", message: "Metric not found" },
     { status: "error", message: "Function not found" },
-    { status: "ready", value: output },
+    {
+      status: "ready",
+      value: { rows: output.rows, columns: output.columns, truncation: output.truncation },
+      sourceObjectTypes: [],
+    },
     { status: "error", message: "Missing parameter: region" },
     { status: "forbidden", reason: "Field is outside the authorized scope" },
     { status: "error", message: "Executable read metric not found" },

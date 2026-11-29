@@ -15,6 +15,7 @@ import { publishedMcpDataReadRegistrations } from "../mcp/panel-reads";
 import { metricFunctionDataReadRegistrations } from "../metric-function/panel-reads";
 import { ontologyModelDataReadRegistrations } from "../ontology-model/model-reads";
 import { autotestCaseSetDataReadRegistrations } from "../ops-diagnosis/case-sets-panel";
+import { liveLogDataReadRegistrations } from "../ops-diagnosis/live-log-reads";
 import { opsDiagnosisDataReadRegistrations } from "../ops-diagnosis/panel-reads";
 import { ontologyDataReadRegistrations } from "../platform-ontology/registered-reads";
 import { triggerDataReadRegistrations } from "../scheduling/registered-trigger-reads";
@@ -63,6 +64,7 @@ export const registeredDataReads: readonly RegisteredDataReadRegistration[] = [
   ...governanceDataReadRegistrations,
   ...feedbackDataReadRegistrations,
   ...opsDiagnosisDataReadRegistrations,
+  ...liveLogDataReadRegistrations,
   ...autotestCaseSetDataReadRegistrations,
   ...sdkComponentDataReadRegistrations,
   ...agentSessionDataReadRegistrations,

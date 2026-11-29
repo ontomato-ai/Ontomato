@@ -10,11 +10,9 @@ export interface ObserveRouteOptions {
 
 const autotestPage: PageComponent = () =>
   import("@ontomato/workbench-ui/features/diagnosis").then((module) => module.AutotestPage);
-const liveLogsPage: PageComponent = () =>
-  import("@ontomato/workbench-ui/features/diagnosis").then((module) => module.LiveLogsPage);
 
 /**
- * Native operations diagnosis routes still awaiting Batch 2 panel migration (`/ops/test`, `/ops/live-logs`), plus
+ * Native operations diagnosis routes still awaiting panel migration (`/ops/test`), plus
  * legacy parameterised detail redirects (`/ops/turn/:turnKey`, `/ops/autotest/runs/:runId/cases/:caseId`) and the
  * `/ops` root redirect to the frame-conversation entry (`/ops/diagnosis`).
  * Every route renders inside the dedicated operations application frame (`builtin-product-ops-frame`).
@@ -45,11 +43,6 @@ export function observePageRoutes(options: ObserveRouteOptions = {}): RouteRecor
           ? { path: "/ops/autotest/case", query: { ...to.query, selected: `${runId}::${caseId}` } }
           : { path: routes.results.path };
       },
-    },
-    {
-      ...routes.logs,
-      component: liveLogsPage,
-      meta: { ...baseMeta, page: routes.logs.path, entryPath: routes.logs.path },
     },
   ];
 }

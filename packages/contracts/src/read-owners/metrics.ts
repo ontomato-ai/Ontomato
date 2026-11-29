@@ -1,6 +1,4 @@
-import {
-  chartProjectionTemplateSchema, dashboardMetricOutputSchema, type DashboardMetricOutput as MetricOutput,
-} from "../dashboard";
+import { chartProjectionTemplateSchema, dashboardMetricOutputSchema, type DashboardMetricOutput as MetricOutput } from "../dashboard";
 import { sdkGenericPanelReadResultShapes as sdkResults } from "../panel-operations";
 import {
   CREATE_DASHBOARD, CREATE_DASHBOARD_GROUP, DASHBOARD, DASHBOARD_CARD, DELETE_DASHBOARD,
@@ -14,7 +12,7 @@ import {
 
 const metricViewOutputShape = {
   id: "platform:MetricView/Output", schema: dashboardMetricOutputSchema, replaces: ["metricOutput"],
-  meaning: "columns identifies and types each key in rows. truncation describes a partial answer. An omitted sourceObjectTypes list means any changed object type can affect this metric; an empty list means none.",
+  meaning: "columns identifies and types each key in rows. truncation describes a partial answer. The read envelope carries sourceObjectTypes: an omitted list means any changed object type can affect this metric; an empty list means none.",
   empty: (value: MetricOutput) => value.rows.length === 0 && !value.truncation,
 } as const;
 
@@ -28,7 +26,7 @@ const metricResultRead = {
   source: "object", parameterMode: "owner", parameter: "ontologyParameter", result: metricViewOutputShape,
   meaning: "Rows produced by evaluating this metric with the bound inputs and the reader’s data scope.",
   independent: true,
-  rereadOnObjectTypes: (value: MetricOutput) => value.sourceObjectTypes,
+  rereadOnObjectTypes: true,
 } as const satisfies OwnerReadDeclaration<typeof dashboardMetricOutputSchema>;
 
 export const metricAndDashboardTypes: Readonly<Record<string, OwnerObjectDeclaration>> = {

@@ -179,6 +179,8 @@ const panelReadResults = [
     status: z.literal("ready"),
     value: runtimeJsonValueSchema,
     rereadAfterMs: z.number().int().min(1000).max(300_000).optional(),
+    /** Owner-declared object types this value depends on; omitted means any object type may affect it. */
+    sourceObjectTypes: z.array(z.string()).optional(),
     /** Batch per-row operation availability returned together with list query data to eliminate N+1 requests. */
     rowOperations: panelRowOperationsMapSchema.optional(),
   }).strict(),
@@ -197,6 +199,37 @@ export const productPanelReadBatchRequestSchema = z.object({
 export const productPanelReadBatchResponseSchema = z.object({
   results: z.array(productPanelReadResponseSchema),
 }).strict();
+
+const liveReadPositionSchema = z.union([z.string().min(1).max(1000), z.number().int().nonnegative()]);
+/** One continuous member observation. The position is owner-opaque and belongs to this exact binding. */
+export const productPanelLiveReadItemSchema = panelMemberReadRequestSchema.extend({
+  dataName: z.string().min(1).max(200),
+  position: liveReadPositionSchema.optional(),
+}).strict();
+export type ProductPanelLiveReadItem = z.infer<typeof productPanelLiveReadItemSchema>;
+export const PANEL_LIVE_READS_PATH = "/product-panels/live-reads";
+export const productPanelLiveReadsRequestSchema = z.object({
+  reads: z.array(productPanelLiveReadItemSchema).nonempty().max(PANEL_READ_BATCH_MAX),
+}).strict();
+export type ProductPanelLiveReadsRequest = z.infer<typeof productPanelLiveReadsRequestSchema>;
+/** Frames of the page's one continuous-read stream, keyed by the request's item position. */
+export const productPanelLiveReadFrameSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("append"), index: z.number().int().nonnegative(),
+    items: z.array(runtimeJsonValueSchema).nonempty(), position: liveReadPositionSchema,
+    gap: z.boolean().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal("value"), index: z.number().int().nonnegative(),
+    response: productPanelReadResponseSchema, position: liveReadPositionSchema.optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal("status"), index: z.number().int().nonnegative(),
+    response: productPanelReadResponseSchema,
+  }).strict(),
+  z.object({ kind: z.literal("heartbeat"), at: z.number() }).strict(),
+]);
+export type ProductPanelLiveReadFrame = z.infer<typeof productPanelLiveReadFrameSchema>;
 export type ProductPanelReadBatchRequest = z.infer<typeof productPanelReadBatchRequestSchema>;
 export type ProductPanelReadBatchResponse = z.infer<typeof productPanelReadBatchResponseSchema>;
 export const productPanelOperationsReadResponseSchema = z.discriminatedUnion("status", [

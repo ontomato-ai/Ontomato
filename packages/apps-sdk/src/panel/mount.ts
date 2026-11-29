@@ -20,7 +20,7 @@ import { panelContextKey, type PanelContext, type ProjectionSlot } from "./conte
 import { applyPanelRequest, createPanelInstance } from "./instance";
 import PanelProjection from "./Projection.vue";
 import { runPanel } from "./lifecycle";
-import { readProjectionRecord, readPanelData } from "./platform-requests";
+import { observePanelData, readProjectionRecord, readPanelData } from "./platform-requests";
 import { panelChatHostKey, type AgentHostClient } from "@ontomato/agent-shell-ui";
 import { createAssistantClient } from "../chat";
 import { baseComponents } from "../base-components";
@@ -124,6 +124,7 @@ export async function mountPanel(component: PanelComponent): Promise<PanelMount>
     navigateBack: () => Promise.reject(new Error("Navigating is a panel the platform runs in its own page; a frame has none")),
     notify: () => { throw new Error("Telling the reader through the platform's message is a panel the platform runs; a frame has none"); },
     readPanelData: (request) => readPanelData(transport, request),
+    observePanelData: (request, handlers) => observePanelData(transport, request, handlers, failed),
     // A frame is never an application's frame: the platform runs that panel in its own page.
     currentEntry: computed(() => null),
     entryMenu: computed(() => null),

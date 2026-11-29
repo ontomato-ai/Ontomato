@@ -897,6 +897,26 @@ export const components: readonly ComponentMetadata[] = [
     ],
   }),
   defineComponentMeta({
+    componentId: "ServiceLogColumn",
+    module: "@ontomato/sdk/base",
+    exportName: "ServiceLogColumn",
+    role: "control",
+    group: "content",
+    meaning:
+      "Shows one service-log column with independent connect, pause, clear, level and keyword controls; consumes the owner's ordered log-line append batches and keeps only the visible window.",
+    effects: "Observes the owner's service log lines as the reader through the page's continuous transport; it writes no business data.",
+    bindsElement: ["PlatformObjectType:platform:ServiceLog"],
+    data: {
+      lines: {
+        results: ["platform:Diagnosis/LogRecord"],
+        required: true,
+        delivery: "append",
+        runtimeParams: ["source", "level", "keyword"],
+      },
+    },
+    configProps: ["source", "title", "subtitle", "icon"],
+  }),
+  defineComponentMeta({
     componentId: "ObjectTree",
     module: "@ontomato/sdk/base",
     exportName: "ObjectTree",

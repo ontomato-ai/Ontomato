@@ -1,0 +1,11 @@
+{
+  "panels": [
+    {
+      "id": "builtin-product-ops-live-logs",
+      "input": {
+        "name": "Live service logs",
+        "description": "Observe workbench and ontology service logs in two independent live columns."
+      }
+    }
+  ]
+}
