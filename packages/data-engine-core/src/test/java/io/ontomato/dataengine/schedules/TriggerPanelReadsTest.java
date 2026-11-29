@@ -7,7 +7,11 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.ontomato.dataengine.bean.trigger.Trigger;
+import io.ontomato.dataengine.service.IdentityPrincipalDirectory;
+import io.ontomato.dataengine.service.IdentityPrincipalDirectory.PrincipalOption;
 import io.ontomato.dataengine.service.IdentityService;
+import io.ontomato.dataengine.service.LangService;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.RoleResolution;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
@@ -16,7 +20,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.i18n.LocaleContextHolder;
 
 class TriggerPanelReadsTest {
   private final TaskStore store = mock(TaskStore.class);
@@ -115,6 +121,57 @@ class TriggerPanelReadsTest {
         "from", "platform:Trigger", "to", "platform:Workflow", "direction", "incoming")));
     assertEquals("failed", rows.at("/0/id").asText());
     assertEquals("earlier", rows.at("/1/id").asText());
+  }
+
+  @Test
+  void searchesMembersInTheVerifiedDomainAndSlicesTheDirectoryOrder() {
+    var directory = mock(IdentityPrincipalDirectory.class);
+    var handler = reads.triggerMemberOptions(directory).handler();
+    when(directory.searchPrincipals("tenant", "Kai", 50))
+        .thenReturn(List.of(new PrincipalOption("member-k", "Kai")));
+    var defaults = (JsonNode) handler.read(subject, Map.of("keyword", "\u2003Kai "));
+    assertEquals(object("options", List.of(
+        object("primaryKey", "member-k", "value", "member-k", "label", "Kai", "description", "member-k"))), defaults);
+
+    var candidates = IntStream.range(0, 100)
+        .mapToObj(index -> new PrincipalOption("member-" + (99 - index), "Member " + (99 - index))).toList();
+    when(directory.searchPrincipals("tenant", "", 100)).thenReturn(candidates);
+    var page = (JsonNode) handler.read(subject, Map.of("page", Map.of("number", 3, "size", 40)));
+    assertEquals(20, page.get("options").size());
+    assertEquals("member-19", page.at("/options/0/value").asText());
+    assertEquals("member-0", page.at("/options/19/value").asText());
+  }
+
+  @Test
+  void resolvesHeldMemberIdsByExactMatchInInputOrderIncludingUnavailableDuplicates() {
+    var directory = mock(IdentityPrincipalDirectory.class);
+    var langService = mock(LangService.class);
+    var handler = reads.triggerMemberResolve(directory, langService).handler();
+    var jordan = new PrincipalOption("member-jordan", "Jordan");
+    var partial = new PrincipalOption("member-jordan-other", "Other Jordan");
+    var inactive = "member-disabled";
+    when(directory.searchPrincipals("tenant", inactive, 100)).thenReturn(List.of(jordan));
+    when(directory.searchPrincipals("tenant", jordan.id(), 100)).thenReturn(List.of(partial, jordan));
+    when(langService.get(LocaleContextHolder.getLocale().toLanguageTag(), "platformSchedules.form.memberUnavailable"))
+        .thenReturn("Localized reason");
+
+    assertEquals(object("options", array()), handler.read(subject, Map.of("values", List.of())));
+    for (var invalid : List.of("", 123)) {
+      var failure = assertThrows(OwnerRefusal.class,
+          () -> handler.read(subject, Map.of("values", List.of(jordan.id(), invalid))));
+      assertEquals("PANEL_READ_INPUT_INVALID", failure.code());
+    }
+    verifyNoInteractions(directory);
+
+    var held = handler.read(subject, Map.of("values", List.of(inactive, jordan.id(), inactive)));
+    var unavailable = object("primaryKey", inactive, "value", inactive, "label", inactive,
+        "unavailable", object("reason", "Localized reason"));
+    assertEquals(object("options", List.of(unavailable,
+        object("primaryKey", jordan.id(), "value", jordan.id(), "label", jordan.name(), "description", jordan.id()),
+        unavailable)), held);
+    verify(directory).searchPrincipals("tenant", inactive, 100);
+    verify(directory).searchPrincipals("tenant", jordan.id(), 100);
+    verifyNoMoreInteractions(directory);
   }
 
   private static Trigger trigger(String id) {
