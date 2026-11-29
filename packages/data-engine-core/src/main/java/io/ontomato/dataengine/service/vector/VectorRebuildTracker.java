@@ -15,6 +15,15 @@ import org.springframework.stereotype.Component;
 @Component
 public class VectorRebuildTracker {
 
+    enum PauseAvailability {
+        AVAILABLE, ALREADY_REQUESTED, NOT_RUNNING
+    }
+
+    static PauseAvailability pauseAvailability(boolean running, boolean pauseRequested) {
+        if (!running) return PauseAvailability.NOT_RUNNING;
+        return pauseRequested ? PauseAvailability.ALREADY_REQUESTED : PauseAvailability.AVAILABLE;
+    }
+
     private static class Entry {
         private boolean running;
         private boolean pauseRequested;
@@ -61,7 +70,7 @@ public class VectorRebuildTracker {
     public boolean requestPause(String domainId) {
         Entry entry = entryOf(domainId);
         synchronized (entry) {
-            if (!entry.running) {
+            if (pauseAvailability(entry.running, entry.pauseRequested) == PauseAvailability.NOT_RUNNING) {
                 return false;
             }
             entry.pauseRequested = true;

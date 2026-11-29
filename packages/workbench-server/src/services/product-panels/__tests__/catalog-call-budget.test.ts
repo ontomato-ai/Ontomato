@@ -34,9 +34,10 @@ it.each(["projection", "panel"] as const)("reads a fixed %s page with one range 
     });
     const rpc = vi.fn(async (url: string, init: NonNullable<Parameters<typeof fetch>[1]>) => {
       expect(url).toMatch(/\/authorization\/objects\/read-ranges$/);
-      expect(JSON.parse(String(init.body))).toEqual({ kind: kind.toUpperCase(), verbs: ["USE", "EDIT"] });
+      const readVerb = kind === "panel" ? "VIEW" : "USE";
+      expect(JSON.parse(String(init.body))).toEqual({ kind: kind.toUpperCase(), verbs: [readVerb, "EDIT"] });
       const scope = { authorId: owner.userId, objectIds: [], all: false };
-      return Response.json({ ranges: { USE: { ...scope, fixed: true }, EDIT: { ...scope, fixed: false } } });
+      return Response.json({ ranges: { [readVerb]: { ...scope, fixed: true }, EDIT: { ...scope, fixed: false } } });
     });
     vi.stubGlobal("fetch", rpc);
     query.mockClear().mockImplementation(async (sql: string, params: unknown[]) => {

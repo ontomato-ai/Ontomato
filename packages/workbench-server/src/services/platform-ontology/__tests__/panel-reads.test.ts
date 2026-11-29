@@ -135,26 +135,24 @@ function stubOwnerHttp(overrides: Partial<Record<string, () => Response>> = {}) 
     }
 
     if (path === "/internal/workbench-management/require") return jsonResponse({});
-    if (path === "/admin/getMetas") {
-      return jsonResponse({
+    if (path === "/internal/workbench-panel-reads") {
+      return Response.json({ viewer: owner, results: [{ status: "ready", payload: {
         classDef: [
           {
             className: "Order",
             showName: "Sales Order",
             classDesc: "Customer order record",
-            attrs: [{ name: "id", showName: "Order ID" }],
+            attrs: [{ name: "id", primaryKey: '["Order","id"]', showName: "Order ID" }],
           },
           {
             className: "Customer",
             showName: "Customer",
             classDesc: "",
-            attrs: [{ name: "id", showName: "Customer ID" }],
+            attrs: [{ name: "id", primaryKey: '["Customer","id"]', showName: "Customer ID" }],
           },
         ],
-        relationship_rule: {
-          PLACED_BY: { fromclass: "Order", toclass: "Customer", showName: "Placed By" },
-        },
-      });
+        relationDef: [{ relationship: "PLACED_BY", fromclass: "Order", toclass: "Customer", showName: "Placed By" }],
+      } }] });
     }
     if (path === "/action/queryList") {
       return jsonResponse([

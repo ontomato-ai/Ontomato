@@ -88,23 +88,23 @@ class ObjectAuthorizationControllerTest {
     @Test
     void collectionRangesUseTheSameWorkbenchAndUserBoundary() throws Exception {
         var input = """
-                {"kind":"PANEL","verbs":["USE","EDIT"]}
+                {"kind":"PANEL","verbs":["VIEW","EDIT"]}
                 """;
         http.perform(post(READ_RANGES).contentType(MediaType.APPLICATION_JSON).content(input))
                 .andExpect(status().isForbidden());
         http.perform(rpc(READ_RANGES, input).requestAttr(QueryGrantService.ATTRIBUTE, Map.of("userId", "user")))
                 .andExpect(status().isUnauthorized());
-        http.perform(rpc(READ_RANGES, input.replace("EDIT", "VIEW"))).andExpect(status().isBadRequest());
+        http.perform(rpc(READ_RANGES, input.replace("PANEL", "PROJECTION"))).andExpect(status().isBadRequest());
         http.perform(rpc(READ_RANGES, input.replace("PANEL", "METRIC"))).andExpect(status().isBadRequest());
         verifyNoInteractions(subjects, store);
 
         when(store.objectKeysByVerb("domain", Kind.PANEL, Set.of(Verb.USE, Verb.EDIT), Set.of()))
                 .thenReturn(Map.of(Verb.EDIT, Set.of("editable")));
         http.perform(rpc(READ_RANGES, input)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.ranges.USE.fixed").value(true))
-                .andExpect(jsonPath("$.ranges.USE.authorId").value("user"))
-                .andExpect(jsonPath("$.ranges.USE.objectIds").isEmpty())
-                .andExpect(jsonPath("$.ranges.USE.all").value(false))
+                .andExpect(jsonPath("$.ranges.VIEW.fixed").value(true))
+                .andExpect(jsonPath("$.ranges.VIEW.authorId").value("user"))
+                .andExpect(jsonPath("$.ranges.VIEW.objectIds[0]").value("editable"))
+                .andExpect(jsonPath("$.ranges.VIEW.all").value(false))
                 .andExpect(jsonPath("$.ranges.EDIT.fixed").value(false))
                 .andExpect(jsonPath("$.ranges.EDIT.objectIds[0]").value("editable"));
         verify(subjects).resolveRoles("domain", "user");
@@ -213,7 +213,10 @@ class ObjectAuthorizationControllerTest {
         var panel = new ObjectTarget("domain", Kind.PANEL, "panel");
         var projection = new ObjectTarget("domain", Kind.PROJECTION, "projection");
         var otherAuthor = new OwnerFacts("other", DefinitionState.PUBLISHED);
+        var viewPanel = new AuthorizationService.ObjectAccess(panel, Verb.VIEW, otherAuthor);
+        assertEquals("PRODUCT_FORBIDDEN", authorization.decide(subject, viewPanel).code());
         when(subjects.objectEntitlement("user", panel, Verb.USE)).thenReturn(true);
+        assertTrue(authorization.decide(subject, viewPanel).allowed());
         assertEquals(new AuthorizationPolicies.ProductRecordAccess(false, null),
                 policies.productRecordAccess(subject, panel, otherAuthor, true));
         assertThrows(ResponseStatusException.class, () -> policies.productAccess(subject, panel, otherAuthor));
@@ -221,6 +224,10 @@ class ObjectAuthorizationControllerTest {
 
         when(subjects.objectEntitlement("user", panel, Verb.USE)).thenReturn(false);
         when(subjects.objectEntitlement("user", panel, Verb.EDIT)).thenReturn(true);
+        assertTrue(authorization.decide(subject, viewPanel).allowed());
+        var derivedGrant = assertThrows(ResponseStatusException.class,
+                () -> policies.changeProductAccess(subject, panel, otherAuthor, "chosen", Verb.VIEW, false));
+        assertEquals(HttpStatus.BAD_REQUEST, derivedGrant.getStatusCode());
         when(store.domainPolicy("domain")).thenReturn(new PolicyRef("member", "default", PolicyKind.OBJECT));
         when(store.objectGrants(panel, Verb.USE, Set.of("default")))
                 .thenReturn(List.of(new ObjectGrant("default", panel, Verb.USE, null)));

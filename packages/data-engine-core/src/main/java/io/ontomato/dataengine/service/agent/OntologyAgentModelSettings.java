@@ -79,15 +79,10 @@ public class OntologyAgentModelSettings {
       throw AgentHttpException.invalid("reasoningLevel must be a string");
     boolean needsLevels = level != null && !"default".equals(level);
     if (model != null || needsLevels) {
-      var options = runtime.json(domain, "agent-model-selection", "/v1/models/options", "GET", null, null);
-      String name = model == null ? options.getString("defaultModel") : model;
-      var option = options.getJSONArray("models").stream()
-          .map(JSONObject.class::cast)
-          .filter(item -> "chat".equals(item.getString("type")) && item.getString("name").equals(name))
-          .findFirst();
-      if (model != null && option.isEmpty())
+      var checked = runtime.checkChatModelSelection(domain, model, (String) level);
+      if (!checked.modelAllowed())
         throw AgentHttpException.invalid("The selected model does not exist in this domain");
-      if (needsLevels && option.map(item -> item.getJSONArray("levels")).filter(levels -> levels.contains(level)).isEmpty())
+      if (!checked.reasoningAllowed())
         throw AgentHttpException.invalid("The selected model does not support this reasoning level");
     }
     selection.put("modelId", model);

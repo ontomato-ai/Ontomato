@@ -2,7 +2,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { isMaskedSecret, maskModelKey, modelSettingsConfigurationSchema,
   modelSettingsWriteSchema, modelDescriptionRequestSchema, reasoningSelectionSchema,
-  type ModelDescription, type ModelDescriptionResponse, type ModelEntryChat, type ModelOption, type ModelOptions,
+  type ChatModelSelectionInput, type ModelDescription, type ModelDescriptionResponse, type ModelEntry, type ModelEntryChat, type ModelOption, type ModelOptions,
   type ModelSettingsData, type ModelSettingsWrite, type ReasoningSelection } from "@ontomato/contracts/model-settings";
 import { legacyEmbeddingImportSchema, type ModelMigrationMap } from "@ontomato/contracts/model-migration";
 import { openSealedModelKey, sealModelKey } from "@ontomato/contracts/model-key-seal";
@@ -21,6 +21,15 @@ function describe(provider: Parameters<typeof describeModelReasoning>[0], apiBas
     describeModelReasoning(provider, apiBase, model.model, model.overrides);
   return { ...description, endpoints: endpoints.map(({ endpoint, directoryLevels, levels }) => ({ endpoint, directoryLevels, levels })),
     ...(wireError && { wireError: wireError.message }) };
+}
+
+function configuredModel<Kind extends ModelEntry["type"]>(
+  data: ModelSettingsWrite,
+  name: string | null,
+  kind: Kind,
+): Extract<ModelEntry, { type: Kind }> | undefined {
+  const model = name === null ? undefined : data.models[name];
+  return model?.type === kind ? model as Extract<ModelEntry, { type: Kind }> : undefined;
 }
 
 /** One model library per domain; every mutation and upgrade shares the same transaction lock. */
@@ -89,6 +98,19 @@ export class RuntimeModelSettings {
     return { models, defaultModel: data.defaultModel, defaultReasoningLevel: data.defaultReasoningLevel ?? "default",
       embeddingModel: data.embeddingModel };
   }
+  async checkChatSelections(domain: string, selections: readonly ChatModelSelectionInput[]) {
+    const data = await this.read(domain);
+    return selections.map(({ modelId, reasoningLevel }) => {
+      const model = configuredModel(data, modelId ?? data.defaultModel, "chat");
+      const modelAllowed = modelId === null || model !== undefined;
+      if (reasoningLevel === undefined || reasoningLevel === "default")
+        return { modelAllowed, reasoningAllowed: true };
+      if (!model) return { modelAllowed, reasoningAllowed: false };
+      const { provider, apiBase } = data.connections[model.connection]!;
+      const reasoningAllowed = describe(provider, apiBase, model).levels.some(level => level === reasoningLevel);
+      return { modelAllowed, reasoningAllowed };
+    });
+  }
   async describeDraft(domain: string, body: unknown, gateway: ModelGatewayClient, signal: AbortSignal): Promise<ModelDescriptionResponse> {
     const { target, model: draft, preview } = modelDescriptionRequestSchema.parse(body);
     const settings = await this.read(domain);
@@ -150,8 +172,8 @@ export class RuntimeModelSettings {
   async resolve(domain: string, name?: string | null, kind: "chat" | "embedding" = "chat", selection?: ReasoningSelection): Promise<ResolvedModel> {
     const data = await this.read(domain);
     const chosen = name ?? (kind === "chat" ? data.defaultModel : data.embeddingModel);
-    const model = chosen === null ? undefined : data.models[chosen];
-    if (!model || model.type !== kind)
+    const model = configuredModel(data, chosen, kind);
+    if (!model)
       throw new RuntimeError(422, "MODEL_NOT_CONFIGURED", `The selected ${kind} model is not configured`);
     return this.resolveConfigured(chosen!, model.connection, data.connections[model.connection]!, model,
       selection ?? (name == null ? data.defaultReasoningLevel : undefined));

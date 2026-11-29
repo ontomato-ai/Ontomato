@@ -2,7 +2,7 @@ import { runtimeSkillKey } from "@ontomato/contracts/agent-runtime-skills";
 import { applicationCatalogSchema } from "@ontomato/contracts/platform-identity";
 import { platformObjectTypes } from "@ontomato/contracts/platform-object-types";
 import { z } from "zod";
-import type { PlatformOntologyNodeRef } from "@ontomato/contracts/platform-ontology";
+import { platformOntologyNodeRefSchema, type PlatformOntologyNodeRef } from "@ontomato/contracts/platform-ontology";
 import {
   builtinProductPanelInputSchema,
   builtinProductProjectionInputSchema,
@@ -32,7 +32,7 @@ import type { ProductOwner } from "../product-governance/service-authentication"
 import { countCurrentDefinitionsInRange, countUsableCurrentDefinitions, currentProductVisibility, usableCurrentDefinitionIds, type DefinitionVisibilityRange } from "../product-panels/access";
 import type { ObjectKind, ObjectVerb } from "../product-governance/authorization";
 import { readPanelComponentCatalogue } from "../product-panels/component-catalogue";
-import type { JavaPanelRead, JavaPanelReadResult } from "../product-panels/java-panel-reads";
+import { readViaJava, stableJson, type JavaPanelRead, type JavaPanelReadResult } from "../product-panels/java-panel-reads";
 import { listObjectDetailPanelMappings } from "../product-panels/object-detail";
 import { triggerClient } from "../scheduling/trigger-client";
 
@@ -108,7 +108,7 @@ export interface RawClassMeta {
   className: string;
   showName?: string;
   classDesc?: string;
-  attrs: Array<{ name: string; showName?: string; type?: string; enable?: boolean }>;
+  attrs: Array<{ primaryKey: string; name: string; showName?: string }>;
 }
 
 export interface RawRelationshipMeta {
@@ -603,47 +603,48 @@ export const actionDirectorySchema = directoryRowsSchema.transform(parseActions)
 export const knowledgeDirectorySchema = z.object({ entries: z.record(z.record(z.unknown())) })
   .transform(({ entries }) => parseKnowledgeEntries(Object.values(entries)));
 
-export function parseOntologyMeta(data: Record<string, unknown>): RawOntologyMeta {
-  const classes: RawClassMeta[] = asArray(data.classDef).flatMap((item) => {
-    const className = asString(item.className);
-    if (!className) return [];
-    const attrs = asArray(item.attrs).flatMap((attr) => {
-      const name = asString(attr.name);
-      if (!name) return [];
-      const enabled = attr.enable !== false && String(attr.enable ?? "").toLowerCase() !== "false";
-      return [{ name, showName: asString(attr.showName), type: asString(attr.type), enable: enabled }];
-    });
-    return [{
-      className,
-      showName: asString(item.showName),
-      classDesc: asString(item.classDesc),
-      attrs,
-    }];
-  });
+const modelClassSchema = z.object({
+  className: z.string().min(1),
+  showName: z.unknown().transform(asString),
+  classDesc: z.unknown().transform(asString),
+  attrs: z.array(z.object({
+    primaryKey: z.string().min(1), name: z.string().min(1), showName: z.unknown().transform(asString),
+  })).default([]),
+});
+const modelRelationshipSchema = z.object({
+  relationship: z.string().min(1),
+  showName: z.string().optional(),
+  desc: z.unknown().transform(asString),
+  fromclass: z.string().optional(),
+  toclass: z.string().optional(),
+});
+const modelScopeSchema = z.object({
+  classDef: modelClassSchema.array(),
+  relationDef: modelRelationshipSchema.array(),
+});
+const modelEdgeSchema = z.object({
+  from: platformOntologyNodeRefSchema,
+  to: platformOntologyNodeRefSchema,
+});
 
-  const rawRelations = data.relationDef ?? data.relations ?? data.relationship_rule ?? [];
-  const relationEntries: Record<string, unknown>[] = Array.isArray(rawRelations)
-    ? asArray(rawRelations)
-    : Object.entries(asRecord(rawRelations) ?? {}).flatMap(([key, value]) => {
-        const rec = asRecord(value);
-        return rec ? [{ ...rec, relationship: asString(rec.relationship) ?? key }] : [];
-      });
-
-  const relationships: RawRelationshipMeta[] = relationEntries.flatMap((item) => {
-    const relationship = asString(item.relationship);
-    if (!relationship) return [];
-    return [{
-      relationship,
-      showName: asString(item.showName) ?? asString(item.relationShowName) ?? asString(item.relationshipShowName),
-      desc: asString(item.desc),
-      fromclass: asString(item.fromclass),
-      toclass: asString(item.toclass),
-    }];
-  });
-
-  return { classes, relationships };
+function parseModelScope({ classDef, relationDef }: z.infer<typeof modelScopeSchema>): RawOntologyMeta {
+  return { classes: classDef, relationships: relationDef };
 }
 
+export const modelScopeFactsSchema = modelScopeSchema.transform(parseModelScope);
+export const modelClassDirectoryFactsSchema = modelScopeSchema.pick({ classDef: true }).transform(({ classDef }) =>
+  parseModelScope({ classDef, relationDef: [] }));
+export const modelRelationshipDirectoryFactsSchema = modelScopeSchema.pick({ relationDef: true }).transform(({ relationDef }) =>
+  parseModelScope({ classDef: [], relationDef }));
+export const modelRelationFactsSchema = modelScopeSchema.extend({ edges: modelEdgeSchema.array() }).transform(scope =>
+  ({ metadata: parseModelScope(scope), edges: scope.edges }));
+export const modelNeighborFactsSchema = z.object({
+  center: z.unknown(),
+  relations: z.unknown().transform(value => z.record(z.unknown()).safeParse(value)),
+});
+
+export const modelDirectoryRead = "modelInstanceDirectory";
+export const modelNeighborsRead = "modelNeighbors";
 
 /**
  * Classifies an owner read error into per-relation refusal or failure.
@@ -869,9 +870,11 @@ export class PlatformOntologyOwnerReaders {
     return this.planCount(type).read();
   }
 
-  ontologyMeta(): Promise<OwnerReadResult<RawOntologyMeta>> {
-    return this.memo("java:/admin/getMetas", async () =>
-      parseOntologyMeta(asRecord(await this.postDataEngine("/admin/getMetas", {})) ?? {}));
+  modelFact(fact: OntologyReadFact): Promise<OwnerReadResult<JavaPanelReadResult>> {
+    return this.memo(`java:ontology-model:${stableJson(fact)}`, async () => {
+      const { results: [result] } = await readViaJava(this.owner, [{ source: { kind: "direct" }, ...fact }], this.credentials);
+      return result;
+    });
   }
 
   metricViews(): Promise<OwnerReadResult<RawMetricView[]>> {

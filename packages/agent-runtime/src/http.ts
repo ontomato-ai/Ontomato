@@ -32,6 +32,7 @@ import type {
 } from "@ontomato/contracts/agent-runtime-events";
 import { AgentRuntime } from "./runtime";
 import { RuntimeError } from "./errors";
+import { chatModelSelectionCheckRequestSchema } from "@ontomato/contracts/model-settings";
 import { runtimeEmbeddingsRequestSchema } from "@ontomato/contracts/runtime-embeddings";
 import { litellmEntry } from "./model";
 import { SESSION_FILE_MAX_BYTES } from "@ontomato/contracts/session-file";
@@ -184,6 +185,11 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     } finally {
       await runtime.gateway.release(lease);
     }
+  }));
+  app.post("/v1/models/chat-selection/check", route(async (req, res) => {
+    const domain = scope(req).scope.domainId;
+    const { selections } = chatModelSelectionCheckRequestSchema.parse(req.body);
+    res.json({ results: await runtime.models.checkChatSelections(domain, selections) });
   }));
   app.get("/v1/models/options", route(async (req, res) => {
     res.json(await runtime.models.options(scope(req).scope.domainId));

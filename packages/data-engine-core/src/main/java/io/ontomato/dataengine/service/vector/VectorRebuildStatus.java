@@ -25,6 +25,9 @@ public class VectorRebuildStatus {
     private Integer done;
     /** Where and why the latest round failed; null unless FAILED. */
     private VectorRebuildState.Failure error;
+    private boolean canRebuild;
+    private boolean canResume;
+    private boolean canPause;
 
     /** No model is a valid domain state, with no rebuild progress to report. */
     public static VectorRebuildStatus unconfigured() {

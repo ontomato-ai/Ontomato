@@ -25,7 +25,7 @@ vi.mock("../../infrastructure/postgres", () => ({
   getPostgresPool: () => state.pool,
   qualifiedTable: (name: string) => `"${state.schema}"."${name}"`,
 }));
-vi.mock("../../infrastructure/agent-runtime/client", () => ({ RuntimeClient: class { async modelOptions() { return { models: [{ name: "configured", type: "chat" }], defaultModel: "configured" }; } } }));
+vi.mock("../../infrastructure/agent-runtime/client", () => ({ RuntimeClient: class { async checkChatModelSelection(modelId: string) { return modelId === "configured"; } } }));
 vi.mock("../../services/assistant/execution-setting", () => ({
   validateExecutionSetting: state.setting,
   prepareExecutionSetting: state.prepare,
