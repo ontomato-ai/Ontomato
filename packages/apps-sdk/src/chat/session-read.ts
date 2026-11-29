@@ -140,8 +140,10 @@ interface SessionReader<Snapshot, Item> {
 export function createAgentSessionReadState(initial: AgentSessionTaskProcessSnapshot & { pendingQuestions?: never }):
   SessionReader<AgentSessionTaskProcessSnapshot, AgentSessionTaskProcessItem>;
 /** Start at the history cut. Keep this reader when an observation reopens at its last consumed cursor. */
+// eslint-disable-next-line no-redeclare -- TypeScript overload; one runtime implementation.
 export function createAgentSessionReadState(initial: AgentSessionRunSnapshotValue, historyMessages?: readonly AgentSessionMessageRecord[]):
   SessionReader<DisplaySnapshot, AgentSessionReplyItem>;
+// eslint-disable-next-line no-redeclare -- TypeScript overload; one runtime implementation.
 export function createAgentSessionReadState(
   initial: AgentSessionRunSnapshotValue | AgentSessionTaskProcessSnapshot,
   historyMessages: readonly AgentSessionMessageRecord[] = [],

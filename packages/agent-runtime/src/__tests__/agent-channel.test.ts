@@ -408,7 +408,7 @@ function processFixture(order: "A then B" | "B then A", bMode: "inline" | "page"
       rootRunId: owns(sessionId) ? runId : otherRun }));
   });
   const refused = { code: "FORBIDDEN", message: "Provider A revoked process access" };
-  const providerRead = vi.fn(async (url: string, init?: RequestInit) => {
+  const providerRead = vi.fn(async (url: string, init?: globalThis.RequestInit) => {
     const execution = JSON.parse(String(init?.body)).execution as { session: AgentRunIntent["session"]; runId: string };
     const intent = all.find(task => task.id === execution.runId)!;
     const provider = runtime.options.agentProviders!.find(entry => entry.id === intent.session.providerId)!;

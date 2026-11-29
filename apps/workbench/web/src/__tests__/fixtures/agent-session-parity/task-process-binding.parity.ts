@@ -60,7 +60,7 @@ function liveTransport() {
     signal: AbortSignal;
     send(frame: ProductPanelLiveReadFrame): void;
   }> = [];
-  request.mockReset().mockImplementation(async (path: string, init: RequestInit) => {
+  request.mockReset().mockImplementation(async (path: string, init: globalThis.RequestInit) => {
     expect(path).toBe(`/api${PANEL_LIVE_READS_PATH}`);
     expect(init.method).toBe("POST");
     const { reads } = productPanelLiveReadsRequestSchema.parse(JSON.parse(String(init.body)));

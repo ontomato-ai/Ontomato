@@ -337,7 +337,7 @@ it("never follows the run named by a forged resume cursor or returns a different
 });
 
 // Exercise the two production Express routers without opening a port. Only the wire is in memory.
-function requestApp(app: Express, url: URL, init: RequestInit = {}) {
+function requestApp(app: Express, url: URL, init: globalThis.RequestInit = {}) {
   const req = new IncomingMessage(new Socket());
   req.method = init.method ?? "GET";
   req.url = url.pathname + url.search;
