@@ -10,6 +10,9 @@ import {
   modelConnectionWriteSchema,
   modelEntrySchema,
   modelNameSchema,
+  modelOptionsSchema,
+  modelSelectionSchema,
+  reasoningSelectionSchema,
   modelProviderSchema,
   modelSettingsSchema,
   modelSettingsWriteSchema,
@@ -25,6 +28,9 @@ import {
   type ModelEntry,
   type ModelOverrides,
   type ModelProvider,
+  type ModelOptions,
+  type ModelSelection,
+  type ReasoningSelection,
   type ModelSettingsData,
   type ModelSettingsWrite,
   type OntologyAgentModel,
@@ -199,17 +205,12 @@ const modelFormValuesSchema = z.object({
 }).strict();
 type ModelFormValues = z.infer<typeof modelFormValuesSchema>;
 
-const taskModelsValuesSchema = z.object({
-  quality: z.string().min(1).optional(),
-  describe: z.string().min(1).optional(),
-  explain: z.string().min(1).optional(),
-  metric: z.string().min(1).optional(),
-}).strict();
-
 const usageFormValuesSchema = z.object({
   defaultModel: z.string().nullable().optional(),
+  defaultReasoningLevel: reasoningSelectionSchema.nullable().optional(),
   embeddingModel: z.string().nullable().optional(),
-  taskModels: taskModelsValuesSchema.optional(),
+  taskModels: z.record(z.string().min(1)).optional(),
+  taskReasoningLevels: z.record(reasoningSelectionSchema.nullable()).optional(),
 }).strict();
 
 const saveInputSchema = panelFormSaveInputSchema.omit({ revision: true }).strict();
@@ -315,9 +316,9 @@ async function readOntologyAgents(host: DataQueryOperationHost): Promise<Ontolog
 async function saveOntologyAgentModel(
   host: DataQueryOperationHost,
   agentId: string,
-  modelId: string | null,
+  modelSelection: ModelSelection,
 ): Promise<{ ok: true; data: OntologyAgentModel } | { ok: false; outcome: Extract<SinglePanelOperationOutcome, { kind: "refusal" | "failure" }> }> {
-  const body = ontologyAgentModelWriteSchema.parse({ modelSelection: { modelId } });
+  const body = ontologyAgentModelWriteSchema.parse({ modelSelection });
   const { envelope } = await requestOwnerEnvelope(
     host,
     `/ontology/ai/agent-models/${encodeURIComponent(agentId)}`,
@@ -1275,6 +1276,10 @@ function modelSettingsFormInputs(params: Record<string, unknown>): Pick<PanelFor
 }
 
 const modelUsageFactsSchema = z.object({ settings: modelSettingsSchema, agentModels: ontologyAgentModelsSchema });
+const modelUsageFormFactsSchema = modelUsageFactsSchema.extend({
+  modelOptions: modelOptionsSchema,
+  retrieverEditable: z.boolean(),
+});
 
 function prepareModelUsageFacts(
   render: (settings: ModelSettingsData, agents: OntologyAgentModel[]) => PanelRecord[] | PanelFormDescription,
@@ -1298,7 +1303,13 @@ export function prepareModelSettingsRead(
   if (typeId === MODEL_USAGE && method === "form") {
     const inputs = modelSettingsFormInputs(params);
     requireDomainKey(primaryKey!);
-    return prepareModelUsageFacts((settings, agents) => presentModelUsageForm(settings, agents, inputs, locale));
+    return {
+      call: { type: MODEL_USAGE, name: "settingsAndAgents", parameters: { usageForm: true } },
+      present(payload: unknown) {
+        const { settings, agentModels, modelOptions, retrieverEditable } = modelUsageFormFactsSchema.parse(payload);
+        return presentModelUsageForm(settings, agentModels.agents, modelOptions, retrieverEditable, inputs, locale);
+      },
+    };
   }
   if (typeId === MODEL_USAGE && method === "vectorRebuild") {
     requireDomainKey(primaryKey!);
@@ -1325,109 +1336,120 @@ function requireDomainKey(primaryKey: string) {
   if (primaryKey !== DOMAIN_KEY) throw new HttpError(404, "Domain model usage not found", "NOT_FOUND");
 }
 
-function backgroundTaskAgents(agents: readonly OntologyAgentModel[]): Map<BackgroundTaskKind, OntologyAgentModel> {
-  const byKind = new Map<BackgroundTaskKind, OntologyAgentModel>();
-  for (const kind of BACKGROUND_TASK_KINDS) {
-    const found = agents.find((agent) => agent.kind === kind);
-    if (found) byKind.set(kind, found);
-  }
-  return byKind;
-}
-
 function usageFormValues(
   settings: ModelSettingsData,
-  backgroundAgents: ReadonlyMap<BackgroundTaskKind, OntologyAgentModel> = new Map(),
+  agents: readonly OntologyAgentModel[],
 ): z.infer<typeof usageFormValuesSchema> {
-  const taskModels: Partial<Record<BackgroundTaskKind, string>> = {};
-  for (const kind of BACKGROUND_TASK_KINDS) {
-    const agent = backgroundAgents.get(kind);
-    if (agent) taskModels[kind] = agent.modelSelection.modelId ?? FOLLOW_DOMAIN_DEFAULT;
-  }
   return {
     defaultModel: settings.defaultModel ?? NO_MODEL_SELECTED,
+    ...(settings.defaultReasoningLevel !== undefined && { defaultReasoningLevel: settings.defaultReasoningLevel }),
     embeddingModel: settings.embeddingModel ?? NO_MODEL_SELECTED,
-    ...(Object.keys(taskModels).length > 0 ? { taskModels } : {}),
+    taskModels: Object.fromEntries(agents.map(({ kind, modelSelection }) =>
+      [kind, modelSelection.modelId ?? FOLLOW_DOMAIN_DEFAULT])),
+    taskReasoningLevels: Object.fromEntries(agents.flatMap(({ kind, modelSelection }) =>
+      modelSelection.reasoningLevel === undefined ? [] : [[kind, modelSelection.reasoningLevel]])),
   };
+}
+
+function unsupportedReasoning(level: unknown, levels: readonly ReasoningSelection[]) {
+  return level != null && level !== "default" && !levels.some(option => option === level);
+}
+
+function reasoningError(field: string, locale?: string): FormFieldError {
+  return { field, code: "invalid_option", message: tForLocale(locale, "panels.modelSettings.usage.reasoningUnavailable") };
 }
 
 function parseUsageDraft(
   raw: Record<string, unknown>,
   settings: ModelSettingsData,
-  backgroundAgents: ReadonlyMap<BackgroundTaskKind, OntologyAgentModel>,
+  agents: readonly OntologyAgentModel[],
   submittedFields?: readonly string[],
   locale?: string,
 ): {
   next?: ModelSettingsWrite;
-  writesDefaults: boolean;
-  taskUpdates: Array<{ kind: BackgroundTaskKind; agent: OntologyAgentModel; modelId: string | null }>;
+  taskUpdates: Array<{ agent: OntologyAgentModel; selection: ModelSelection }>;
   errors: FormFieldError[];
 } {
-  const writesDefaults = submittedFields === undefined
-    || submittedFields.includes("/defaultModel")
-    || submittedFields.includes("/embeddingModel");
+  const submitted = (field: string, parent?: string) => submittedFields === undefined
+    || submittedFields.includes(field) || (parent !== undefined && submittedFields.includes(parent));
+  const defaultReasoningLevel = submitted("/defaultReasoningLevel")
+    && (submittedFields !== undefined || Object.hasOwn(raw, "defaultReasoningLevel"))
+    ? raw.defaultReasoningLevel ?? undefined
+    : settings.defaultReasoningLevel;
   const checked = modelSettingsWriteSchema.safeParse({
     ...settingsWriteFromData(settings),
-    defaultModel: submittedFields === undefined || submittedFields.includes("/defaultModel")
-      ? decodeOptionalModelSelection(raw.defaultModel)
-      : settings.defaultModel,
-    embeddingModel: submittedFields === undefined || submittedFields.includes("/embeddingModel")
-      ? decodeOptionalModelSelection(raw.embeddingModel)
-      : settings.embeddingModel,
+    defaultModel: submitted("/defaultModel") ? decodeOptionalModelSelection(raw.defaultModel) : settings.defaultModel,
+    defaultReasoningLevel,
+    embeddingModel: submitted("/embeddingModel") ? decodeOptionalModelSelection(raw.embeddingModel) : settings.embeddingModel,
   });
   const errors: FormFieldError[] = checked.success
     ? []
-    : checked.error.issues
-      .filter((issue) => issue.path[0] === "defaultModel" || issue.path[0] === "embeddingModel")
-      .map((issue) => ({
-        field: `/${String(issue.path[0])}`,
-        code: issue.code === z.ZodIssueCode.custom ? "invalid_option" : issueCode(issue),
-        message: issue.message,
-      }));
+    : checked.error.issues.map(issue => ({
+      field: `/${issue.path.join("/")}`,
+      code: issue.code === z.ZodIssueCode.custom ? "invalid_option" : issueCode(issue),
+      message: issue.message,
+    }));
+  const taskUpdates: Array<{ agent: OntologyAgentModel; selection: ModelSelection }> = [];
+  if (!checked.success) return { taskUpdates, errors };
 
-  const rawTasks = raw.taskModels && typeof raw.taskModels === "object" && !Array.isArray(raw.taskModels)
-    ? raw.taskModels as Record<string, unknown>
-    : undefined;
-  const taskUpdates: Array<{ kind: BackgroundTaskKind; agent: OntologyAgentModel; modelId: string | null }> = [];
-  for (const kind of BACKGROUND_TASK_KINDS) {
-    const agent = backgroundAgents.get(kind);
-    if (!agent) continue;
-    const fieldPath = `/taskModels/${kind}`;
-    const included = submittedFields === undefined
-      || submittedFields.includes("/taskModels")
-      || submittedFields.includes(fieldPath);
-    if (!included) continue;
-    const incoming = rawTasks?.[kind];
-    if (incoming === undefined) continue;
-    if (incoming === FOLLOW_DOMAIN_DEFAULT) {
-      if (agent.modelSelection.modelId !== null) taskUpdates.push({ kind, agent, modelId: null });
-      continue;
-    }
-    if (typeof incoming !== "string" || incoming.length === 0) {
-      errors.push({
-        field: fieldPath,
-        code: "invalid_option",
-        message: tForLocale(locale, "panels.modelSettings.usage.unavailableReason"),
-      });
-      continue;
-    }
-    const entry = settings.models[incoming];
-    if (incoming !== agent.modelSelection.modelId && (!entry || entry.type !== "chat")) {
-      errors.push({
-        field: fieldPath,
-        code: "invalid_option",
-        message: tForLocale(locale, "panels.modelSettings.usage.missingWarning", { name: incoming }),
-      });
-      continue;
-    }
-    if (incoming !== agent.modelSelection.modelId) taskUpdates.push({ kind, agent, modelId: incoming });
+  const next = checked.data;
+  const levelsFor = (name: string | null) => name === null ? [] : settings.descriptions?.[name]?.levels ?? [];
+  if ((next.defaultModel !== null || next.defaultReasoningLevel !== settings.defaultReasoningLevel)
+    && (next.defaultModel !== settings.defaultModel || next.defaultReasoningLevel !== settings.defaultReasoningLevel)
+    && unsupportedReasoning(next.defaultReasoningLevel, levelsFor(next.defaultModel))) {
+    errors.push(reasoningError("/defaultReasoningLevel", locale));
   }
 
-  return {
-    ...(checked.success ? { next: checked.data } : {}),
-    writesDefaults,
-    taskUpdates,
-    errors,
-  };
+  const taskMaps = usageFormValuesSchema.pick({ taskModels: true, taskReasoningLevels: true }).safeParse({
+    taskModels: raw.taskModels,
+    taskReasoningLevels: raw.taskReasoningLevels,
+  });
+  if (!taskMaps.success) {
+    errors.push(...taskMaps.error.issues.map(issue => ({
+      field: `/${issue.path.join("/")}`, code: "invalid_option" as const, message: issue.message,
+    })));
+    return { next, taskUpdates, errors };
+  }
+  const { taskModels, taskReasoningLevels: taskLevels } = taskMaps.data;
+  for (const agent of agents) {
+    const { kind, modelSelection: previous } = agent;
+    const modelPath = `/taskModels/${kind}`;
+    const levelPath = `/taskReasoningLevels/${kind}`;
+    const incomingModel = submitted(modelPath, "/taskModels") ? taskModels?.[kind] : undefined;
+    const modelId = incomingModel === FOLLOW_DOMAIN_DEFAULT ? null
+      : incomingModel === undefined ? previous.modelId : incomingModel;
+    const reasoningLevel = submitted(levelPath, "/taskReasoningLevels")
+      && (submittedFields !== undefined || (taskLevels !== undefined && Object.hasOwn(taskLevels, kind)))
+      ? taskLevels?.[kind] ?? undefined : previous.reasoningLevel;
+    const parsed = modelSelectionSchema.safeParse({ modelId, reasoningLevel });
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        errors.push(issue.path[0] === "reasoningLevel" ? reasoningError(levelPath, locale) : {
+          field: modelPath, code: "invalid_option",
+          message: tForLocale(locale, "panels.modelSettings.usage.unavailableReason"),
+        });
+      }
+      continue;
+    }
+    const selection = parsed.data;
+    const changed = selection.modelId !== previous.modelId || selection.reasoningLevel !== previous.reasoningLevel;
+    if (changed && selection.modelId !== null && settings.models[selection.modelId]?.type !== "chat") {
+      errors.push({
+        field: modelPath,
+        code: "invalid_option",
+        message: tForLocale(locale, "panels.modelSettings.usage.missingWarning", { name: selection.modelId }),
+      });
+      continue;
+    }
+    const usesNewDefault = selection.modelId === null && next.defaultModel !== null && next.defaultModel !== settings.defaultModel;
+    if ((changed || usesNewDefault) && unsupportedReasoning(selection.reasoningLevel, levelsFor(selection.modelId ?? next.defaultModel))) {
+      errors.push(reasoningError(levelPath, locale));
+      continue;
+    }
+    if (changed) taskUpdates.push({ agent, selection });
+  }
+
+  return { next, taskUpdates, errors };
 }
 
 function presentConnectionUsages(
@@ -1476,26 +1498,47 @@ function presentConnectionUsages(
 
 function presentModelUsageForm(
   settings: ModelSettingsData, ontologyAgents: readonly OntologyAgentModel[],
+  modelOptions: ModelOptions, retrieverEditable: boolean,
   inputs: Pick<PanelFormRequest, "values">, locale?: string,
 ): PanelFormDescription {
   const t = (key: string, params?: Record<string, unknown>) => tForLocale(locale, key, params);
-  const tasks = backgroundTaskAgents(ontologyAgents);
   const chatModels = Object.entries(settings.models).filter(([, entry]) => entry.type === "chat");
   const embeddingModels = Object.entries(settings.models).filter(([, entry]) => entry.type === "embedding");
 
-  const baseValues = usageFormValues(settings, tasks);
-  const incomingTasks = inputs.values?.taskModels && typeof inputs.values.taskModels === "object" && !Array.isArray(inputs.values.taskModels)
-    ? inputs.values.taskModels as Record<string, unknown>
-    : undefined;
-  const mergedTaskModels = baseValues.taskModels
-    ? { ...baseValues.taskModels, ...(incomingTasks ?? {}) }
-    : incomingTasks;
-  const values: Record<string, unknown> = inputs.values
-    ? {
-      ...inputs.values,
-      ...(mergedTaskModels !== undefined ? { taskModels: mergedTaskModels } : {}),
-    }
-    : baseValues;
+  const baseValues = usageFormValues(settings, ontologyAgents);
+  const taskModels = {
+    ...baseValues.taskModels,
+    ...z.record(z.string()).optional().parse(inputs.values?.taskModels),
+  };
+  const values: PanelFormDescription["values"] = inputs.values ? { ...inputs.values, taskModels } : baseValues;
+  const taskLevels = z.record(z.unknown()).optional().parse(values.taskReasoningLevels);
+  const chatLevels = new Map(modelOptions.models.flatMap(option =>
+    option.type === "chat" ? [[option.name, option.levels ?? []] as const] : []));
+  const levelLabel = (value: unknown) => value === "default" || value == null
+    ? t("panels.modelSettings.usage.reasoningDefault")
+    : t(`panels.modelSettings.reasoning.${String(value)}`);
+  function reasoningField(
+    path: string, section: string, model: string | undefined, value: unknown,
+    placeholder: string, readOnly = false,
+  ): PanelFormField {
+    const levels = model === undefined ? [] : chatLevels.get(model) ?? [];
+    const unavailable = unsupportedReasoning(value, levels);
+    return {
+      path, section,
+      label: t("panels.modelSettings.usage.reasoningLevel"),
+      required: false,
+      readOnly,
+      refreshOnChange: path === "/defaultReasoningLevel" || unavailable,
+      ...(unavailable && { warning: reasoningError(path, locale).message }),
+      valueSchema: cachedZodToRuntimeJsonSchema(reasoningSelectionSchema),
+      control: {
+        kind: "select", placeholder,
+        options: [...new Set<ReasoningSelection>(["default", ...levels])].map(value => ({
+          value, label: levelLabel(value), description: null, disabled: false, disabledReason: null,
+        })),
+      },
+    };
+  }
 
   const rawDefault = decodeOptionalModelSelection(values.defaultModel);
   const defaultModel = typeof rawDefault === "string" ? rawDefault : undefined;
@@ -1558,8 +1601,6 @@ function presentModelUsageForm(
     });
   }
 
-  const errors = inputs.values ? parseUsageDraft(values, settings, tasks, undefined, locale).errors : [];
-
   const followDefaultLabel = defaultModel
     ? t("panels.modelSettings.usage.followDefaultNamed", { name: defaultModel })
     : t("panels.modelSettings.usage.followDefault");
@@ -1584,6 +1625,7 @@ function presentModelUsageForm(
       valueSchema: cachedZodToRuntimeJsonSchema(z.string()),
       control: { kind: "select", options: defaultChatOptions, placeholder: t("panels.modelSettings.usage.noDefaultChat") },
     },
+    reasoningField("/defaultReasoningLevel", "defaults", defaultModel, values.defaultReasoningLevel, levelLabel("default")),
     {
       path: "/embeddingModel",
       section: "defaults",
@@ -1598,11 +1640,13 @@ function presentModelUsageForm(
     },
   ];
 
-  for (const kind of BACKGROUND_TASK_KINDS) {
-    if (!tasks.has(kind)) continue;
-    const selected = typeof mergedTaskModels?.[kind] === "string"
-      ? mergedTaskModels[kind] as string
-      : FOLLOW_DOMAIN_DEFAULT;
+  for (const agent of ontologyAgents) {
+    const { kind } = agent;
+    const background = isBackgroundTaskKind(kind);
+    const section = background ? "backgroundTasks" : "ontologyAgents";
+    const readOnly = kind === "retrieval" && !retrieverEditable;
+    const selected = taskModels[kind]!;
+    const followsDefault = selected === FOLLOW_DOMAIN_DEFAULT;
     const taskOptions: PanelFormOption[] = [
       {
         value: FOLLOW_DOMAIN_DEFAULT,
@@ -1625,34 +1669,44 @@ function presentModelUsageForm(
     }
     fields.push({
       path: `/taskModels/${kind}`,
-      section: "backgroundTasks",
-      label: t(`panels.modelSettings.usage.tasks.${kind}.label`),
-      help: t(`panels.modelSettings.usage.tasks.${kind}.help`),
+      section,
+      label: ontologyAgentDisplayName(agent, locale),
+      ...(background && { help: t(`panels.modelSettings.usage.tasks.${kind}.help`) }),
       required: true,
-      readOnly: false,
+      readOnly,
+      refreshOnChange: true,
       defaultValue: FOLLOW_DOMAIN_DEFAULT,
       ...(taskMissing ? { warning: t("panels.modelSettings.usage.missingWarning", { name: selected }) } : {}),
       valueSchema: cachedZodToRuntimeJsonSchema(z.string().min(1)),
       control: { kind: "select", options: taskOptions },
-    });
+    }, reasoningField(
+      `/taskReasoningLevels/${kind}`, section, followsDefault ? defaultModel : selected, taskLevels?.[kind],
+      followsDefault
+        ? t("panels.modelSettings.usage.reasoningFollowDomain", { level: levelLabel(values.defaultReasoningLevel) })
+        : t("panels.modelSettings.usage.reasoningFollowModel"),
+      readOnly,
+    ));
   }
 
   const sections = [
     { key: "defaults", title: t("panels.modelSettings.usage.sections.defaults") },
-    ...(tasks.size > 0
+    ...(ontologyAgents.some(agent => isBackgroundTaskKind(agent.kind))
       ? [{
         key: "backgroundTasks",
         title: t("panels.modelSettings.usage.sections.backgroundTasks"),
         hint: t("panels.modelSettings.usage.sections.backgroundTasksHint"),
       }]
       : []),
+    ...(ontologyAgents.some(agent => !isBackgroundTaskKind(agent.kind))
+      ? [{ key: "ontologyAgents", title: t("panels.modelSettings.usage.sections.ontologyAgents") }]
+      : []),
   ];
 
   return {
     sections,
-    values: values as PanelFormDescription["values"],
+    values,
     fields,
-    errors,
+    errors: [],
     save: {
       method: "POST",
       path: "/api/data-query/model-settings/save",
@@ -1837,8 +1891,8 @@ const saveUsageImpact: PanelImpactInspector = {
   async inspect(host, calls) {
     const settings = await readSettings(host);
     const { values, submittedFields } = saveInputSchema.parse(calls[0]!.input);
-    const evaluated = parseUsageDraft(values, settings, new Map(), submittedFields, host.locale);
-    if (!evaluated.next || !evaluated.writesDefaults) return null;
+    const evaluated = parseUsageDraft(values, settings, [], submittedFields, host.locale);
+    if (!evaluated.next || evaluated.errors.length > 0) return null;
     const nextDefault = evaluated.next.defaultModel;
     const nextEmbedding = evaluated.next.embeddingModel;
     const notes: string[] = [];
@@ -2199,9 +2253,8 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
         readSettings(host),
         readOntologyAgents(host),
       ]);
-      const tasks = backgroundTaskAgents(ontologyAgents);
       const { values, submittedFields } = saveInputSchema.parse(input);
-      const evaluated = parseUsageDraft(values, settings, tasks, submittedFields, host.locale);
+      const evaluated = parseUsageDraft(values, settings, ontologyAgents, submittedFields, host.locale);
       if (evaluated.errors.length > 0 || !evaluated.next) {
         return {
           kind: "refusal",
@@ -2211,22 +2264,23 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
         };
       }
       let savedSettings = settings;
-      const defaultsChanged = evaluated.writesDefaults
-        && (evaluated.next.defaultModel !== settings.defaultModel || evaluated.next.embeddingModel !== settings.embeddingModel);
+      const defaultsChanged = evaluated.next.defaultModel !== settings.defaultModel
+        || evaluated.next.defaultReasoningLevel !== settings.defaultReasoningLevel
+        || evaluated.next.embeddingModel !== settings.embeddingModel;
       if (defaultsChanged) {
         const saved = await saveSettings(host, evaluated.next);
         if (!saved.ok) return saved.outcome;
         savedSettings = saved.data;
       }
-      const updatedTasks = new Map(tasks);
+      const updatedAgents = new Map(ontologyAgents.map(agent => [agent.id, agent]));
       for (const update of evaluated.taskUpdates) {
-        const savedTask = await saveOntologyAgentModel(host, update.agent.id, update.modelId);
+        const savedTask = await saveOntologyAgentModel(host, update.agent.id, update.selection);
         if (!savedTask.ok) return savedTask.outcome;
-        updatedTasks.set(update.kind, savedTask.data);
+        updatedAgents.set(update.agent.id, savedTask.data);
       }
       return {
         kind: "success",
-        data: usageFormValues(savedSettings, updatedTasks),
+        data: usageFormValues(savedSettings, [...updatedAgents.values()]),
         affected: affected(MODEL_USAGE, DOMAIN_KEY, [MODEL_USAGE, MODEL_CONNECTION, MODEL_OPTION]),
       };
     },

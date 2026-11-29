@@ -419,7 +419,7 @@ class ModelSettingsControllerTest {
   private MockMvc selectionMvc(String storedSelection) throws Exception {
     identity();
     when(runtime.json(eq("verified-domain"), anyString(), eq("/v1/models/options"), eq("GET"), isNull(), isNull()))
-        .thenReturn(JSONObject.parseObject("{\"models\":[{\"name\":\"alt1\",\"type\":\"chat\"}]}"));
+        .thenReturn(JSONObject.parseObject("{\"defaultModel\":\"alt1\",\"models\":[{\"name\":\"alt1\",\"type\":\"chat\",\"levels\":[\"default\",\"low\"]}]}"));
     when(jdbc.queryForList(anyString(), eq("verified-domain"), eq(OntologyAgentStore.RETRIEVER)))
         .thenReturn(java.util.List.of(java.util.Map.of("model_selection", storedSelection)));
     permit(Verb.EDIT, true);
@@ -429,14 +429,16 @@ class ModelSettingsControllerTest {
   }
 
   @Test void mvcSavesAnExistingModelUsingTheVerifiedDomain() throws Exception {
-    selectionMvc("{\"modelId\":\"alt1\"}")
+    selectionMvc("{\"modelId\":\"alt1\",\"reasoningLevel\":\"low\"}")
         .perform(put("/ontology/ai/agent-models/" + OntologyAgentStore.RETRIEVER)
             .header("X-Domain-Id", "untrusted-domain")
-            .contentType(MediaType.APPLICATION_JSON).content("{\"modelSelection\":{\"modelId\":\"alt1\"}}"))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.data.modelSelection.modelId").value("alt1"));
+            .contentType(MediaType.APPLICATION_JSON).content("{\"modelSelection\":{\"modelId\":\"alt1\",\"reasoningLevel\":\"low\"}}"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.modelSelection.modelId").value("alt1"))
+        .andExpect(jsonPath("$.data.modelSelection.reasoningLevel").value("low"));
     var saved = ArgumentCaptor.forClass(String.class);
     verify(jdbc).update(anyString(), eq("verified-domain"), eq(OntologyAgentStore.RETRIEVER), saved.capture());
     assertEquals("alt1", JSONObject.parseObject(saved.getValue()).getString("modelId"));
+    assertEquals("low", JSONObject.parseObject(saved.getValue()).getString("reasoningLevel"));
   }
 
   @Test void mvcSavesNullAsTheDomainDefault() throws Exception {
@@ -448,7 +450,17 @@ class ModelSettingsControllerTest {
     verify(jdbc).update(anyString(), eq("verified-domain"), eq(OntologyAgentStore.RETRIEVER), saved.capture());
     assertTrue(JSONObject.parseObject(saved.getValue()).containsKey("modelId"), saved.getValue());
     assertNull(JSONObject.parseObject(saved.getValue()).getString("modelId"), saved.getValue());
+    assertFalse(JSONObject.parseObject(saved.getValue()).containsKey("reasoningLevel"));
     verifyNoInteractions(runtime);
+  }
+
+  @Test void mvcRejectsUnsupportedReasoningForTheDomainDefaultBeforeWriting() throws Exception {
+    selectionMvc("{\"modelId\":null}")
+        .perform(put("/ontology/ai/agent-models/" + OntologyAgentStore.RETRIEVER)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"modelSelection\":{\"modelId\":null,\"reasoningLevel\":\"high\"}}"))
+        .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    verifyNoInteractions(jdbc);
   }
 
   @Test void mvcRejectsAMissingModelBeforeWriting() throws Exception {
