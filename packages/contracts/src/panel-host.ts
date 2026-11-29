@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { runtimeJsonObjectSchema, runtimeJsonValueSchema } from "./agent-runtime-values";
 import { pageContextSchema } from "./page-context";
-import { panelUseRefSchema } from "./panel-agent";
 import {
   normalizePanelDeepLinkState, normalizeExternalPanelStatePatch, panelChildObjectIdentitySchema,
   panelMemberPathSchema, panelMemberPathSegmentSchema,
@@ -14,7 +13,7 @@ import { platformObjectTypes } from "./platform-object-types";
 import { domainComponentIdSchema, domainComponentRuntimeSchema } from "./domain-component-runtime";
 import { panelCompletedOperationSchema, panelOperationAffectedSchema, panelOwnerOperationDescriptorSchema } from "./panel-operations";
 import { panelLocalOperationNameSchema } from "./panel-projection";
-import { applicationFrameSourceSchema, applicationPanelUsePathSchema, panelApplicationEntryUseSchema, panelDefinitionContentSchema, productPanelResponseSchema, productPanelSchema } from "./product-panels";
+import { applicationFrameSourceSchema, applicationPanelUsePathSchema, panelApplicationEntryUseSchema, panelDefinitionContentSchema, panelUseRefSchema, productPanelResponseSchema, productPanelSchema } from "./product-panels";
 import { productCurrentIdParamsSchema } from "./product-record-id";
 import { definitionRevisionSchema, type ProductDefinitionRevision, type ProductDefinitionTarget } from "./product-subscriptions";
 import { workspaceDiffSchema, workspaceIdSchema } from "./workspaces";
@@ -72,11 +71,19 @@ export const directPanelHostSourceSchema = panelHostSourceSchema;
 export type DirectPanelHostSource = PanelHostSource;
 
 const registeredPanelReadSourceSchema = panelUseRefSchema.extend({ kind: z.literal("registered") });
+const workspaceCandidateLocatorSchema = candidatePanelSourceSchema.pick({ kind: true, workspace: true });
+const appCandidateLocatorSchema = appCandidatePanelSourceSchema.pick({ kind: true, app: true });
+export const panelCandidateOperationSourceSchema = z.discriminatedUnion("kind", [
+  workspaceCandidateLocatorSchema,
+  appCandidateLocatorSchema,
+]);
+export type PanelCandidateOperationSource = z.infer<typeof panelCandidateOperationSourceSchema>;
+
 export const productPanelReadSourceSchema = z.discriminatedUnion("kind", [
   registeredPanelReadSourceSchema,
   applicationFrameSourceSchema,
-  candidatePanelSourceSchema.pick({ kind: true, workspace: true }),
-  appCandidatePanelSourceSchema.pick({ kind: true, app: true }),
+  workspaceCandidateLocatorSchema,
+  appCandidateLocatorSchema,
 ]);
 export type ProductPanelReadSource = z.infer<typeof productPanelReadSourceSchema>;
 

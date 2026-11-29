@@ -5,7 +5,7 @@ import {
   agentTaskCardFieldsSchema, agentTaskErrorSchema, agentTaskStatusSchema, qualityResultSchema,
   qualityTaskFieldsSchema, sessionPreparationFailureSchema, sessionQueuedRunSchema,
 } from "./agent-task-results";
-export { agentTaskStatusSchema, agentTaskErrorSchema, agentTaskRootSchema, qualityResultSchema } from "./agent-task-results";
+export { agentTaskStatusSchema, agentTaskErrorSchema, qualityResultSchema } from "./agent-task-results";
 import { runtimeIdSchema, runtimeTimestampSchema } from "./agent-runtime-values";
 
 /**

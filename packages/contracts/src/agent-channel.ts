@@ -23,7 +23,6 @@ export const agentProviderAcknowledgementSchema = z.object({ accepted: z.literal
 export const agentExecutionRefSchema = z.object({ session: agentSessionRefSchema, runId: id }).strict();
 export const agentChainStatusSchema = z.object({ settled: z.boolean(), latestRunId: id }).strict();
 export const agentMessageSourceSchema = z.union([agentExecutionRefSchema,z.object({ kind: z.enum(["external", "user"]) }).strict()]);
-export { agentQuestionOptionSchema, agentQuestionOptionsSchema } from "./agent-runtime-values";
 export const agentPendingQuestionSchema = z.object({ requestId: id, source: agentExecutionRefSchema, message: z.string(), defaultAssumption: z.string(), options: agentQuestionOptionsSchema.optional() }).strict();
 export const agentInputDeliverySchema = z.object({ messageId: id, sessionRef: agentSessionRefSchema, runId: id, delivery: z.enum(["steer", "run", "receipt"]), status: z.enum(["starting", "running", "completed"]) }).strict();
 export const agentDeliveredFileSchema = z.object({ id, name: z.string().min(1), path: z.string().min(1) }).strict();

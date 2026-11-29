@@ -132,6 +132,8 @@ interface ServerOperation extends OperationInputDescription {
   binding: OntologyElementRef;
   labelKey?: string;
   effect: "write";
+  /** The owner allows this operation from an admitted candidate panel. */
+  candidatePreview?: true;
   inspectImpact?: PanelImpactInspector;
   /** Whether the operation can act, in one declaration; absent means always available. */
   availability?: PanelOperationAvailability;

@@ -1,6 +1,6 @@
 import { AgentChannel, type AgentProvider } from "./channel";
 import { processLanguageInstruction } from "./process-language";
-import { agentChannelCommandSchema, type AgentDeliveredFile, type AgentRunIntent } from "@ontomato/contracts/agent-channel";
+import { agentChannelCommandSchema, type AgentDeliveredFile, type AgentRunContext, type AgentRunIntent } from "@ontomato/contracts/agent-channel";
 import type { RuntimePresentationCallback } from "@ontomato/contracts/agent-presentation";
 import { Workspaces } from "./workspaces";
 import type { RuntimeSessionHistory, SessionHistoryQuery } from "@ontomato/contracts/session-history";
@@ -1109,15 +1109,24 @@ export class AgentRuntime {
       };
     });
   }
-  async closeRunIntent(scope: Scope, sessionId: string, runId: string) {
+  async closeRunIntent(
+    scope: Scope, sessionId: string, runId: string,
+    executionKind: AgentRunContext["authority"]["executionKind"] = "live",
+  ) {
     const entry = (await this.store.pool.query(`SELECT intent FROM ${this.store.table("admissions")} WHERE host_id=$1 AND domain_id=$2 AND key=$3`,[scope.hostId,scope.domainId,runId])).rows[0];
     if (entry?.intent) {
       const intent = await this.channel.facts.intent(scope,runId);
       if (intent.session.sessionId !== sessionId) throw new RuntimeError(404,"NOT_FOUND","Run not found");
+      await this.channel.refusePreviewWrite(scope, sessionId, { executionKind }, intent.channel.authority.executionKind);
       await this.channel.cancel(scope,intent); return;
     }
     const admitted = await this.locked(scope, sessionId, async () => {
       await this.store.session(scope, sessionId);
+      if (executionKind === "preview") {
+        const { run } = await this.store.run(scope, runId);
+        if (run.sessionId !== sessionId) throw new RuntimeError(404, "NOT_FOUND", "Run not found");
+        await this.channel.refusePreviewWrite(scope, sessionId, { executionKind }, run.channel?.authority.executionKind ?? "live");
+      }
       return this.store.closeAdmission(scope, runId, "run", sessionId);
     });
     // Run settlement takes the session lock; never await it while holding that lock.

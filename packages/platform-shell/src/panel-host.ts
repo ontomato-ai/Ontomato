@@ -10,7 +10,7 @@ import {
   type PageActionRequestInput,
 } from "@ontomato/contracts/agent-presentation";
 import type { PanelDefinitionSnapshot, ProductDefinitionRevision, ProductDefinitionTarget } from "@ontomato/contracts/product-subscriptions";
-import { inject, onScopeDispose, shallowRef, watch, type ComputedRef, type InjectionKey, type Ref, type ShallowRef } from "vue";
+import { inject, nextTick, onScopeDispose, shallowRef, watch, type ComputedRef, type InjectionKey, type Ref, type ShallowRef } from "vue";
 import { onDocumentVisibility } from "@ontomato/foundation-ui/visibility";
 import type { PageContext } from "@ontomato/contracts/page-context";
 import type { ApplicationEntryMenu, CurrentApplicationEntry } from "@ontomato/contracts/product-panels";
@@ -600,7 +600,7 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
       kind: "panel-host-message",
       panel: { content, manifest },
       pageKey: port.pageKey,
-      use: port.use,
+      use: next.kind === "registered" ? port.use : null,
       ...(options.currentUser ? { currentUser: currentUserName ? { displayName: currentUserName } : null } : {}),
       url: requestedAddress,
       // What a message calls the page: the panel's own registered name, which its author wrote, with the application's
@@ -609,9 +609,15 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
       state: requested,
     };
     const written = panelFrameDocument(message.panel, current, message, options.labels.failures);
+    const previous = source.value;
     source.value = next;
-    // A new revision with the same definition is the document the frame already runs: it keeps its instance.
-    if (written === document.value) return;
+    if (written === document.value) {
+      if (candidateKey(previous) === candidateKey(next)) return;
+      // Identical HTML under a different candidate needs a new Window and bridge registration.
+      document.value = "";
+      await nextTick();
+      if (!active || source.value !== next) return;
+    }
     endDirect();
     state.value = requested;
     address.value = requestedAddress;
@@ -724,7 +730,7 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   function replaceDirect(next: HostedPanelSource, requested: PanelHostState, requestedAddress: string) {
     const shown = source.value;
     source.value = next;
-    if (direct.value && shown && JSON.stringify(definitionOf(shown)) === JSON.stringify(definitionOf(next))) return false;
+    if (direct.value && shown && candidateKey(shown) === candidateKey(next) && JSON.stringify(definitionOf(shown)) === JSON.stringify(definitionOf(next))) return false;
     if (shown) mountId.value = randomId();
     endDirect();
     document.value = "";
@@ -756,10 +762,11 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     requested: PanelHostState,
     overlay: Pick<ReturnType<typeof createPanelOverlayRoot>, "element" | "windowElement">,
   ): DirectPanelRun {
+    const openedMount = mountId.value;
     return {
       overlayRoot: overlay.element,
       windowOverlayRoot: overlay.windowElement,
-      shown: shownToReader,
+      shown: next.kind === "registered" ? shownToReader : () => active && openedMount === mountId.value && shownToReader(),
       pageKey: port.pageKey,
       url: () => address.value,
       label: () => options.label(next),
@@ -788,6 +795,11 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     dropStyle?.();
     dropStyle = undefined;
     notice.value = "";
+  }
+
+  function candidateKey(shown: HostedPanelSource | null) {
+    if (shown?.kind === "candidate") return JSON.stringify([shown.kind, shown.workspace.id, shown.workspace.ref]);
+    if (shown?.kind === "app-candidate") return JSON.stringify([shown.kind, shown.app.id, shown.app.ref, shown.app.entryId]);
   }
 
   /** What decides how a source is drawn: its content and declaration, not its revision or identity. */
@@ -936,7 +948,7 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     try {
       const next = await port.source();
       if (!active) return;
-      if (JSON.stringify(next.panel) !== JSON.stringify(shown.panel)) {
+      if (candidateKey(next) !== candidateKey(shown) || JSON.stringify(next.panel) !== JSON.stringify(shown.panel)) {
         pendingCandidate = next;
         await applyPending();
       }

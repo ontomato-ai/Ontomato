@@ -456,16 +456,19 @@ export const assistantService = {
       if (runtime && runtime.run.sessionId !== sessionId)
         throw new HttpError(404, "Run not found");
     }
+    const c = new RuntimeClient(owner.domainId, undefined, owner.userId);
+    const preview = credentials.executionKind === "preview";
+    const cancelIntent = () => c.request(
+      `/v1/sessions/${sessionId}/run-intents/${id}/cancel`,
+      "POST",
+      preview ? { executionKind: "preview" } : {},
+    );
+    if (preview) await cancelIntent();
     if (existing) {
       await closeAuthoringRun(id, sessionId, owner, "cancelled");
       await closeGovernanceWindow(id,owner);
     }
-    const c = new RuntimeClient(owner.domainId, undefined, owner.userId);
-    await c.request(
-      `/v1/sessions/${sessionId}/run-intents/${id}/cancel`,
-      "POST",
-      {},
-    );
+    if (!preview) await cancelIntent();
     try {
       return { run: publicRun((await c.run(id)).run) };
     } catch (e) {

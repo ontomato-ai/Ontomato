@@ -417,6 +417,12 @@ export const agentSessionReplyItemShape = {
   meaning: "One public generation, display or lifecycle event envelope, or an authoritative replacement snapshot after the runtime reports snapshot_required; positions are the runtime's own runId, streamId and seq.",
 } as const;
 
+export const agentSessionRunArtifactsShape = {
+  id: "platform:AgentSession/RunArtifacts",
+  schema: z.array(runtimeArtifactSchema),
+  meaning: "The selected run's complete produced artifact metadata, including repeated paths; an empty list means no artifacts were produced by the time of the read.",
+} as const;
+
 export const agentSessionTaskProcessItemShape = {
   id: "platform:AgentSession/TaskProcessItem",
   schema: agentSessionTaskProcessItemSchema,

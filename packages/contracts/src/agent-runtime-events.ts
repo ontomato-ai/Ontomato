@@ -156,8 +156,6 @@ export const runtimeAgentEventSchema = z.discriminatedUnion("type", [
     .strict(),
 ]);
 
-export { runtimeCursorSchema } from "./agent-runtime-values";
-
 export const runtimeEventEnvelopeSchema = z
   .object({
     sessionId: runtimeIdSchema,
