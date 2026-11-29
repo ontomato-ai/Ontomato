@@ -2335,14 +2335,26 @@ it("presents registered autotest list operations only for admitted rows, includi
 it("presents registered audit and settings facts without extra owner requests", async () => {
   const audit = { primaryKey: "audit-1", label: "Updated knowledge", fields: { userName: "Alice" } };
   const parameters = '{"source":"detail"}';
-  const settings = {
-    knowledgeMaxResult: 10, dslCookerTimeout: 90000, lang: "en", languages: ["en", "ja"],
-    fields: {
-      knowledgeMaxResult: { label: "Knowledge limit", help: "Maximum recalled records" },
-      dslCookerTimeoutSeconds: { label: "Query deadline", help: "Seconds before timeout" },
-      lang: { label: "Backend language", help: "Messages from the data engine" },
-    },
+  const generalRecord = {
+    primaryKey: "general", label: "General settings",
+    fields: { knowledgeMaxResult: "10", dslCookerTimeoutSeconds: "90", lang: "English" },
   };
+  const generalForm = {
+    values: { knowledgeMaxResult: 10, dslCookerTimeoutSeconds: 90, lang: "de" },
+    errors: [{ field: "/lang", code: "invalid_option", message: "Enter a valid setting value." }],
+    fields: [{
+      path: "/lang", label: "Backend language", help: "Messages from the data engine", required: true, readOnly: false,
+      valueSchema: { type: "string", enum: ["en", "ja"] },
+      control: {
+        kind: "select", options: [
+          { value: "en", label: "English", description: null, disabled: false, disabledReason: null },
+          { value: "ja", label: "日本語", description: null, disabled: false, disabledReason: null },
+        ],
+      },
+    }],
+    save: { method: "POST", path: "/api/system-config/general", bodySchema: { type: "object", additionalProperties: false } },
+  };
+  const invalidGeneralKey = 'Invalid values key "/lang". Use field names and nested JSON without a leading slash in value keys.';
   const page = { number: 99, size: 20 };
   const cases = [
     {
@@ -2359,15 +2371,15 @@ it("presents registered audit and settings facts without extra owner requests", 
     },
     {
       typeId: GENERAL_SETTINGS, method: "list", params: {},
-      result: "panelRecordList", response: { status: "ready", payload: settings },
+      result: "panelRecordList", response: { status: "ready", payload: [generalRecord] },
     },
     {
       typeId: GENERAL_SETTINGS, method: "record", primaryKey: "general", params: {},
-      result: "panelRecord", response: { status: "ready", payload: settings },
+      result: "panelRecord", response: { status: "ready", payload: generalRecord },
     },
     {
       typeId: GENERAL_SETTINGS, method: "form", primaryKey: "general", params: { values: { lang: "de" } },
-      result: "panelFormDescription", response: { status: "ready", payload: settings },
+      result: "panelFormDescription", response: { status: "ready", payload: generalForm },
     },
     {
       typeId: GENERAL_SETTINGS, method: "form", primaryKey: "general", params: { values: { "/lang": "en" } },
@@ -2385,23 +2397,14 @@ it("presents registered audit and settings facts without extra owner requests", 
 
   const prepared = await prepareRegisteredDataReads(credentials, cases.map(() => request));
   const replies = await runPreparedDataReads(credentials, prepared);
-  const generalRecord = { primaryKey: "general", fields: { dslCookerTimeoutSeconds: "90", lang: "English" } };
   expect(replies).toMatchObject([
     { status: "ready", value: { rows: [{ primaryKey: audit.primaryKey, fields: { userName: "Alice" } }], total: 21 } },
     { status: "ready", value: { primaryKey: audit.primaryKey, fields: { parameters } } },
     { status: "error", code: "NOT_FOUND", message: "Audit log not found" },
     { status: "ready", value: [generalRecord] },
     { status: "ready", value: generalRecord },
-    { status: "ready", value: {
-      values: { dslCookerTimeoutSeconds: 90, lang: "de" },
-      errors: [{ field: "/lang", code: "invalid_option" }],
-      fields: expect.arrayContaining([expect.objectContaining({
-        path: "/lang", control: expect.objectContaining({
-          options: [expect.objectContaining({ value: "en" }), expect.objectContaining({ value: "ja" })],
-        }),
-      })]),
-    } },
-    { status: "error", code: "INVALID_REQUEST" },
+    { status: "ready", value: generalForm },
+    { status: "error", code: "INVALID_REQUEST", message: invalidGeneralKey },
   ]);
   expect(replies[0]).not.toHaveProperty("value.rows.0.fields.parameters");
   const calls = mocks.read.mock.lastCall?.[1].map((read: { call?: unknown }) => read.call);
