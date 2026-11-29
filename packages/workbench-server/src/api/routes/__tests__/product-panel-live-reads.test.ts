@@ -289,20 +289,23 @@ it("rejects a branded workbench source without stopping the backend member", asy
 
 it("streams member frames after the HTTP request body completes and releases a Java append on response abort", async () => {
   vi.useRealTimers();
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+  const startHeartbeat = vi.spyOn(globalThis, "setInterval");
+  const stopHeartbeat = vi.spyOn(globalThis, "clearInterval");
   deniedProjection = projections.workbench.id;
   const admission = holdAdmission("placement");
   const requestClosed = latch<{ complete: boolean; response: Response }>();
-  const responseClosed = latch();
+  const responseClosed = latch<number>();
+  const readAfterMs = 20;
   const record = { message: "First backend append" };
   appendResponder = read => read.call?.position === "P"
-    ? { status: "ready", items: [record], next: "Q", position: "R", readAfterMs: 20 }
-    : { status: "ready", items: [], next: read.call?.position, readAfterMs: 20 };
+    ? { status: "ready", items: [record], next: "Q", position: "R", readAfterMs }
+    : { status: "ready", items: [], next: read.call?.position, readAfterMs };
 
   const app = express();
   app.use((req, res, next) => {
     req.once("close", () => requestClosed.open({ complete: req.complete, response: res }));
-    res.once("close", responseClosed.open);
+    res.once("close", () => responseClosed.open(appendCalls.length));
     next();
   });
   app.use(express.json());
@@ -311,7 +314,6 @@ it("streams member frames after the HTTP request body completes and releases a J
   await once(server, "listening");
 
   const client = new AbortController();
-  const initialTimers = vi.getTimerCount();
   try {
     const { port } = server.address() as AddressInfo;
     const response = await fetch(`http://127.0.0.1:${port}${PANEL_LIVE_READS_PATH}`, {
@@ -340,15 +342,17 @@ it("streams member frames after the HTTP request body completes and releases a J
     expect(request.complete).toBe(true);
     expect(frames).toEqual([]);
     const endedWhileWaiting = request.response.writableEnded;
-    const timersWhileWaiting = vi.getTimerCount();
+    expect(startHeartbeat).toHaveBeenCalledTimes(1);
+    expect(startHeartbeat).toHaveBeenCalledWith(expect.any(Function), heartbeatMs);
+    const heartbeat = startHeartbeat.mock.results[0]!.value;
+    expect(stopHeartbeat).not.toHaveBeenCalledWith(heartbeat);
 
     admission.allow();
     await admission.answered;
     const delivery = await Promise.race([received.reached.then(() => "delivered"), finished]);
     expect(admissions).toHaveLength(2);
-    expect({ endedWhileWaiting, timersWhileWaiting, delivery, frames }).toEqual({
+    expect({ endedWhileWaiting, delivery, frames }).toEqual({
       endedWhileWaiting: false,
-      timersWhileWaiting: initialTimers + 1,
       delivery: "delivered",
       frames: [
         { kind: "status", index: 0, response: { status: "forbidden", reason: "Projection access denied" } },
@@ -357,14 +361,17 @@ it("streams member frames after the HTTP request body completes and releases a J
     });
     expect(mocks.subscribe).not.toHaveBeenCalled();
 
-    const callsBeforeAbort = appendCalls.length;
     client.abort();
-    await responseClosed.reached;
+    // A poll can fall due while the client abort is still on its way to the server.
+    vi.advanceTimersByTime(readAfterMs);
+    const callsAtClose = await responseClosed.reached;
     expect(await finished).toMatchObject({ error: { name: "AbortError" } });
-    await new Promise(resolve => setTimeout(resolve, 50));
-    expect(appendCalls).toHaveLength(callsBeforeAbort);
-    expect(vi.getTimerCount()).toBe(initialTimers);
+    await vi.advanceTimersByTimeAsync(readAfterMs * 2);
+    expect(appendCalls).toHaveLength(callsAtClose);
+    expect(stopHeartbeat).toHaveBeenCalledWith(heartbeat);
   } finally {
+    stopHeartbeat.mockRestore();
+    startHeartbeat.mockRestore();
     admission.allow();
     client.abort();
     server.closeAllConnections();
