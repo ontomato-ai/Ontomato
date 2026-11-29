@@ -12,6 +12,7 @@ import { backendDelete, backendGet, backendPut } from "../../../utils/backend-cl
 import { HttpError } from "../../../utils/errors";
 import { assistantService } from "../../assistant/service";
 import { saveCurrentPanel, saveCurrentProjection } from "../../product-panels/current";
+import type { applicationCatalogueClient } from "../../product-panels/application-catalogue";
 import { panelServerOperation, registeredPanelOperation, type PanelOperationHost } from "../../product-panels/server-operations";
 import { ApplicationBuilderReadAdapter } from "../application-panel-reads";
 import { applicationBuilderServerOperations } from "../application-panel-operations";
@@ -44,6 +45,8 @@ vi.mock("../../product-panels/current", async importOriginal => ({
 vi.mock("../../assistant/service", () => ({ assistantService: { deleteWorkspaceSessions: vi.fn() } }));
 
 configureI18n({ defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false, packs: { en: { ...enLocaleMeta, messages: en } } });
+
+type OpeningAccess = Awaited<ReturnType<ReturnType<typeof applicationCatalogueClient>["create"]>>;
 
 const owner = { domainId: "school", userId: "alice" };
 const other = { ...owner, userId: "bob" };
@@ -232,10 +235,16 @@ beforeEach(() => {
     if (!app) throw new HttpError(404, "No application", "NOT_FOUND");
     return answer({ success: true, data: { ...summary(id, app), groups: app.declaration.groups, entry: app.entry, panelUses: app.panelUses } });
   });
-  vi.mocked(backendPut).mockImplementation(async (_operation, raw, values) => {
+  vi.mocked(backendPut).mockImplementation(async (operation, raw, values) => {
     const id = new URL(raw, "http://java.test").pathname.split("/").at(-2)!;
     apps.set(id, values as ApplicationSourceManifest);
-    return answer({ success: true, data: { openingAccess: { granted: ["Current panel"], pending: ["Borrowed metric"] } } });
+    if (operation === "application-catalogue-create") {
+      const data: { openingAccess: OpeningAccess } = {
+        openingAccess: { granted: ["Current panel"], pending: ["Borrowed metric"] },
+      };
+      return answer({ success: true, data });
+    }
+    return answer({ success: true });
   });
   vi.mocked(backendDelete).mockImplementation(async (_operation, raw) => {
     timeline.push("application");

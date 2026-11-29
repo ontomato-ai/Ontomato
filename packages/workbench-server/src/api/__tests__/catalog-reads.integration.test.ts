@@ -28,6 +28,9 @@ import { config } from "../../config/application";
 import { createProductPanelReadAdapter, createProductProjectionReadAdapter } from "../../services/product-panels/catalog-reads";
 import { readCurrentProjection } from "../../services/product-panels/current";
 import { mountEntryDependencyOwner } from "../../__tests__/fixtures/entry-dependency-owner";
+import type { applicationCatalogueClient } from "../../services/product-panels/application-catalogue";
+
+type OpeningAccess = Awaited<ReturnType<ReturnType<typeof applicationCatalogueClient>["create"]>>;
 
 const state = vi.hoisted(() => ({
   pool: undefined as pg.Pool | undefined,
@@ -225,7 +228,10 @@ beforeAll(async () => {
     }
     writes.push({ path: req.originalUrl, actor: req.header("tk"), body: req.body });
     if (req.query.create === "true") {
-      res.json({ success: true, data: { openingAccess: { granted: ["Reports"], pending: ["Borrowed metric"] } } });
+      const data: { openingAccess: OpeningAccess } = {
+        openingAccess: { granted: ["Reports"], pending: ["Borrowed metric"] },
+      };
+      res.json({ success: true, data });
       return;
     }
     res.json({ success: true });
