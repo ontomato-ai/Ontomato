@@ -324,6 +324,11 @@ const conversationPanelState = shallowRef<Readonly<Record<string, RuntimeJsonVal
 const conversationPanelMounted = ref(false);
 const conversationReady = computed(() => conversationPanelMounted.value && conversationPanelState.value.status === "ready");
 const sendingFromPane = ref(false);
+const cancelRunId = computed(() => {
+  const { sessionTarget, cancelRunId } = conversationPanelState.value;
+  return sessionTarget && typeof sessionTarget === "object" && "primaryKey" in sessionTarget
+    && sessionTarget.primaryKey === conversationId.value ? queryText(cancelRunId) : null;
+});
 const shell = ref<InstanceType<typeof AgentShell> | null>(null);
 const conversationServices: Pick<PanelChatHost, "feedback" | "panelOperations"> = { feedback, panelOperations };
 
@@ -352,7 +357,7 @@ watch([agentId, conversationId, conversationPanelMounted], ([agent, session, rea
   conversationPanelHost.value!.applyState(patch);
 }, { flush: "sync" });
 
-async function invokeChatOperation(operation: "createSession" | "send", input?: Record<string, unknown>) {
+async function invokeChatOperation(operation: "createSession" | "send" | "cancel", input?: Record<string, unknown>) {
   const port = conversationPanelHost.value;
   if (!port || !conversationPanelMounted.value) throw new Error(t("assistant.loadFailed"));
   const value = await port.invoke(`chat.${operation}`, input);
@@ -416,6 +421,13 @@ async function sendInConversation(text: string) {
   } finally {
     if (request === paneSubmission) sendingFromPane.value = false;
   }
+}
+
+async function cancelInConversation() {
+  const runId = cancelRunId.value;
+  if (!runId) return;
+  await invokeChatOperation("cancel", { runId }).catch(error =>
+    ElMessage.error(error instanceof Error ? error.message : String(error)));
 }
 
 let linkedSessionAdmission = 0;
@@ -1038,6 +1050,7 @@ function appearanceSaved(value: WorkbenchAppearance) {
     :client="client"
     :conversation-ready="conversationReady"
     :conversation-sending="sendingFromPane"
+    :conversation-busy="cancelRunId !== null"
     :labels="labels"
     :nav="nav"
     :panel-operations="panelOperations"
@@ -1045,6 +1058,7 @@ function appearanceSaved(value: WorkbenchAppearance) {
     @error="ElMessage.error($event)"
     @send="(text) => sendInConversation(text).then(sent => { if (!sent) shell?.fill(text); })"
     @new-conversation="resetPaneSubmission"
+    @stop="cancelInConversation"
     @feature-action="emit('featureAction', $event)"
     @open-bottom="openSettings"
     @conversation-back="returnToSchedule"
