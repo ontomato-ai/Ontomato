@@ -11,6 +11,7 @@ import { panelModuleFor, type DirectPanelMount, type PanelMemberReadRequest } fr
 import type { PanelMemberLiveReadRequest, PanelObserveHandlers } from "../../../apps-sdk/src/panel/direct";
 import en from "../../../workbench-ui/src/locales/en";
 import { loadDomainComponent } from "../domain-component";
+import guide from "../../../../agent-skills/ontomato-app-builder/references/panel-authoring/recipes/conversation-workbench.md?raw";
 
 it("offers the same member SDK to an authored component without exposing the panel host", async () => {
   const component = await loadDomainComponent({
@@ -25,6 +26,16 @@ it("offers the same member SDK to an authored component without exposing the pan
   expect(names).not.toContain("usePanelContext");
   expect(names).not.toContain("usePanelOperation");
   expect(names).not.toContain("mountPanel");
+});
+
+it("loads the published custom conversation component example with the domain SDK", async () => {
+  const section = guide.split("## Custom conversation presentation\n")[1]!;
+  const module = section.split("```js\n")[1]!.split("\n```")[0]!;
+  const component = await loadDomainComponent({
+    domainId: "author-fixture", componentId: "domain-component:published-conversation-example", revision: 1,
+    source: { template: "<output />", module },
+  });
+  expect(component).toHaveProperty("setup", expect.any(Function));
 });
 
 it("reads and writes only the bound member and passes the history seed unchanged", async () => {

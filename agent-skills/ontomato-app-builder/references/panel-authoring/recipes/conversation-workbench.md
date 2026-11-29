@@ -302,7 +302,8 @@ operations `send`, `answer`, and `cancel` to `agentSessions.send`, `agentSession
 `agentSessions.cancel` on that input. A template alone can render what it receives. The component
 module owns its member reads, live state, and event handlers.
 
-Read the tail with `useMemberRead("history")({})` from the handle created in `setup()`. Runtime
+Create `const readHistory = useMemberRead("history")` in `setup()`, then call `await readHistory({})`
+for the tail. Runtime
 selects its window using user and assistant messages. In a long tail it looks back for at least
 50 of those messages spanning at least two runs and cuts at a user message, subject to a ceiling
 of 500 such messages. Shorter sessions can fit in one page. The returned list can also contain
@@ -320,25 +321,64 @@ For a pagination check, use a conversation you own with at least 26 completed tu
 Keep each read’s error and retry UI with the datum that produced it. When a live value such as `taskSnapshot` returns to `ready`, render its new value and clear that datum’s error. A successful reply snapshot cannot settle a separate history or artifact request. Handle each explicit read’s result at its call site.
 
 ```js
-import { observeMemberData } from "@ontomato/sdk/panel";
+import { effectScope, shallowRef, watch } from "vue";
+import { observeMemberData, useMember, useMemberRead } from "@ontomato/sdk/panel";
 import { createAgentSessionReadState } from "@ontomato/sdk/chat";
 
-// In synchronous setup.
-const observeReply = observeMemberData("reply");
+export default {
+  setup() {
+    const member = useMember();
+    const readHistory = useMemberRead("history");
+    const observeReply = observeMemberData("reply");
+    const history = shallowRef(null);
+    const reply = shallowRef(null);
+    const historyError = shallowRef(null);
+    const replyError = shallowRef(null);
 
-// After a ready history answer, while this session is still selected.
-const { latestRun, messages, replyPosition } = history.value;
-if (latestRun && replyPosition !== null) {
-  const reader = createAgentSessionReadState(latestRun, messages);
-  const stop = selectionScope.run(() => observeReply(items => {
-    for (const item of items) reader.apply(item);
-    renderReply(reader.value);
-    if (reader.value.run.status === "stopped") queueMicrotask(stop);
-  }, {
-    fixedParams: { position: replyPosition },
-    onEnd: showReadError,
-  }));
-}
+    watch(() => member.inputs.value.sessionTarget?.primaryKey, async (sessionId, _previous, onCleanup) => {
+      const selection = effectScope();
+      onCleanup(() => selection.stop());
+      history.value = null;
+      reply.value = null;
+      historyError.value = null;
+      replyError.value = null;
+      if (!sessionId) return;
+
+      let result;
+      try {
+        result = await readHistory({});
+      } catch (error) {
+        if (selection.active) historyError.value = String(error);
+        return;
+      }
+      if (!selection.active) return;
+      if (result.status !== "ready") {
+        historyError.value = result.message ?? result.reason ?? null;
+        return;
+      }
+
+      history.value = result.value;
+      const { latestRun, messages, replyPosition } = result.value;
+      if (!latestRun || replyPosition === null) return;
+      const reader = createAgentSessionReadState(latestRun, messages);
+      reply.value = reader.value;
+      const stop = selection.run(() => observeReply(items => {
+        for (const item of items) reader.apply(item);
+        reply.value = reader.value;
+        replyError.value = null;
+        if (reader.value.run.status === "stopped") queueMicrotask(stop);
+      }, {
+        fixedParams: { position: replyPosition },
+        onEnd(result) {
+          if (result.status === "forbidden") reply.value = null;
+          replyError.value = result.message ?? result.reason ?? null;
+        },
+      }));
+    }, { immediate: true });
+
+    return { history, reply, historyError, replyError };
+  },
+};
 ```
 
 Pass `replyPosition` unchanged, independently of the history paging cursor. It is absent as a
@@ -355,3 +395,43 @@ zero-based option index. Use `cancel.run({ runId })` for the running operation. 
 `outcome` before clearing it. Show refusal or preparation errors to the reader. A successful
 answer with `delivery.delivery === "receipt"` starts no new run. A successful cancel receipt
 means the request was accepted. Continue reading until the run's stopped state is consumed.
+When a delivery starts a new run, read the tail again and use the new run's `replyPosition`.
+If the receipt belongs to the run you already observe, keep that observation.
+
+Create one handle per local operation in the same `setup()`. This receipt handler reports errors
+to a ref. It returns the owner's data only after a confirmed, successful dispatch.
+
+```js
+import { shallowRef } from "vue";
+import { useMemberOperation } from "@ontomato/sdk/panel";
+
+// In setup().
+const writeError = shallowRef(null);
+const send = useMemberOperation("send");
+const answer = useMemberOperation("answer");
+const cancel = useMemberOperation("cancel");
+
+async function write(operation, input) {
+  writeError.value = null;
+  try {
+    const receipt = await operation.run(input);
+    if (receipt.decision === "cancel") return null;
+    const { response } = receipt;
+    if (response.kind === "not-dispatched") {
+      writeError.value = response.message;
+      return null;
+    }
+    const { outcome } = response;
+    if (outcome?.kind === "success") return outcome.data;
+    writeError.value = outcome?.message ?? "The operation returned no success receipt.";
+  } catch (error) {
+    writeError.value = String(error);
+  }
+  return null;
+}
+
+// In the corresponding UI handlers:
+// await write(send, { message });
+// await write(answer, { message, replyTo, selectedOption });
+// await write(cancel, { runId });
+```

@@ -386,12 +386,14 @@ places, delete the fixed copy from the member's `config` and keep the page's `:v
 ### Domain component member SDK
 
 A registered domain component's `component.mjs` imports the member SDK from `@ontomato/sdk/panel`. A
-template-only component can present the props and slots it receives. Use a module with synchronous
-`setup()` when the component needs to start reads, consume live batches, or run an operation.
+template-only component renders its supplied props and slots and can place existing components. Use a
+module with synchronous `setup()` for the component's own read, append consumption, and write logic.
 
 - `useMemberData(name)` keeps a value read current. `useMemberRead(name)` returns a one-shot
-  function taking the parameter object, including `{}` for a read with no parameters. Its underlying
-  call is `member.data.read(name, params)`.
+  function taking the parameter object, including `{}` for a read with no parameters. For example,
+  capture `const readHistory = useMemberRead("history")` in `setup()`, then call
+  `await readHistory({})` or `await readHistory({ before })`. Its underlying call is
+  `member.data.read(name, params)`.
 - `observeMemberData(name, consume, { fixedParams, onEnd })` observes an append datum. Apply all
   items in the synchronous `consume(items, { position, gap })` callback. The host records the
   successful batch position and uses it on reconnect. Call the returned stop function to end
@@ -403,7 +405,8 @@ template-only component can present the props and slots it receives. Use a modul
   `run(input): Promise<PanelWriteResult>` for a declared single-object write. Call it in
   `setup()` and invoke `run` in the reader's interaction. The projection binds the target,
   the host handles confirmation, and the result carries the cancellation or dispatch receipt.
-  A failed preparation can reject the promise.
+  Treat a ready descriptor with `value.unavailable` as unavailable. Handle preparation rejections
+  and check the returned dispatch outcome before reporting a successful write or clearing input.
 
 Panel composition and cross-member operations belong to `panel.mjs`. See [custom conversation
 presentation](recipes/conversation-workbench.md#custom-conversation-presentation) for the history and reply sequence.
