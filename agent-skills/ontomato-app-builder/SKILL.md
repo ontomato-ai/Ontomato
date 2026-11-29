@@ -19,7 +19,7 @@ Build an application in three stages:
    for writes, roles/grants, and Agents where needed.
 3. **Assemble and check application source (this skill)** — inspect available reads and operations (`panel type`), pick
    components from the two-layer SDK catalogue (`sdk read docs/components.md` → `sdk read docs/components/<Name>.md`),
-   write the [application source tree](GUIDE.md#application-source), run `panel check`, and commit the changes.
+   write the [application source tree](GUIDE.md#application-source) and run `panel check`.
 
 **What other skills handle:**
 
@@ -33,9 +33,10 @@ Build an application in three stages:
 
 ## Publishing and synchronization
 
-Edit and commit application source files. Publish and synchronize through the registered Application Builder
-page operations. Under section 2.4.2 an agent may request either operation, and the page submits it after
-the user confirms. Use this flow for changes to a published application.
+Follow the [Application Builder recipe](references/panel-authoring/recipes/register-and-open.md) for the
+runtime's automatic source commit and the user's selection of that commit in the publish form. Publish and
+synchronize through the registered Application Builder page operations. Under section 2.4.2 an agent may request
+either operation, and the page submits it after the user confirms. Use this flow for changes to a published application.
 
 ## Essential commands
 
