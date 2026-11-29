@@ -177,73 +177,21 @@ public class BusinessConfigController {
         return ret;
     }
 
-	@PostMapping("/businessConfig/saveKnowledgeMaxResult")
-    @ResponseBody
-    @Owned
-    public JSONObject saveKnowledgeMaxResult(@RequestBody JSONObject input) {
-        User user = management.require(GENERAL_CHANGE);
-    	JSONObject ret = new JSONObject();
-    	try {
-    		Integer knowledgeMaxResult = input.getInteger("knowledgeMaxResult");
-    		if (knowledgeMaxResult != null) {
-    			BusinessConfig businessConfig = businessConfigService.get(user.getDomainId());
-        		businessConfig.setKnowledgeMaxResult(knowledgeMaxResult);
-        		businessConfigService.set(businessConfig, user.getDomainId());
-    		}
-    		ret.put("success", true);
-    	} catch (Exception e) {
-    		log.error(e.getMessage(), e);
-    		ret.put("success", false);
-    		ret.put("message", e.getMessage());
-    	}
-		return ret;
-	}
+    @PostMapping("/businessConfig/saveKnowledgeMaxResult")
+    public JSONObject saveKnowledgeMaxResult(@RequestBody Map<String, Object> input) {
+        return saveSingleGeneralSetting(input, KNOWLEDGE_MAX_RESULT, KNOWLEDGE_MAX_RESULT);
+    }
 
-	@PostMapping("/businessConfig/saveDslCookerTimeout")
-    @ResponseBody
-    @Owned
-    public JSONObject saveDslCookerTimeout(@RequestBody JSONObject input) {
-        User user = management.require(GENERAL_CHANGE);
-    	JSONObject ret = new JSONObject();
-    	try {
-    		Long dslCookerTimeout = input.getLong("dslCookerTimeout");
-    		if (dslCookerTimeout != null && dslCookerTimeout > 0) {
-    			BusinessConfig businessConfig = businessConfigService.get(user.getDomainId());
-        		businessConfig.setDslCookerTimeout(dslCookerTimeout);
-        		businessConfigService.set(businessConfig, user.getDomainId());
-    		}
-    		ret.put("success", true);
-    	} catch (Exception e) {
-    		log.error(e.getMessage(), e);
-    		ret.put("success", false);
-    		ret.put("message", e.getMessage());
-    	}
-		return ret;
-	}
+    @PostMapping("/businessConfig/saveDslCookerTimeout")
+    public JSONObject saveDslCookerTimeout(@RequestBody Map<String, Object> input) {
+        return saveSingleGeneralSetting(input, "dslCookerTimeout", DSL_TIMEOUT_SECONDS);
+    }
 
-	@PostMapping("/businessConfig/saveLang")
-    @ResponseBody
-    @Owned
-    public JSONObject saveLang(@RequestBody JSONObject input) {
-        User user = management.require(GENERAL_CHANGE);
-    	JSONObject ret = new JSONObject();
-    	try {
-    		String lang = input.getString("lang");
-    		if (lang != null) {
-    			lang = lang.trim();
-    		}
-    		BusinessConfig businessConfig = businessConfigService.get(user.getDomainId());
-    		businessConfig.setLang(lang);
-    		businessConfigService.set(businessConfig, user.getDomainId());
-    		ret.put("success", true);
-    	} catch (Exception e) {
-    		log.error(e.getMessage(), e);
-    		ret.put("success", false);
-    		ret.put("message", e.getMessage());
-    	}
-		return ret;
-	}
-	
+    @PostMapping("/businessConfig/saveLang")
+    public JSONObject saveLang(@RequestBody Map<String, Object> input) {
+        return saveSingleGeneralSetting(input, GENERAL_LANGUAGE, GENERAL_LANGUAGE);
+    }
+
 	@GetMapping("/businessConfig/dataAdapters")
     @ResponseBody
     public JSONObject dataAdapters() {
@@ -476,26 +424,134 @@ public class BusinessConfigController {
                 throw new OwnerRefusal("NOT_FOUND", "General settings not found");
             String locale = LocaleContextHolder.getLocale().toLanguageTag();
             BusinessConfig settings = businessConfigService.get(subject.identity().domainId());
-            var installed = langService.installedLanguages();
-            var languages = GENERAL_LANGUAGES.stream().filter(language -> installed.contains(language.value())).toList();
-            var language = languages.stream().filter(option -> option.value().equals(settings.getLang()))
-                    .findFirst().orElseGet(languages::getFirst);
-            Long timeout = settings.getDslCookerTimeout();
-            var values = new LinkedHashMap<String, Object>();
-            values.put(KNOWLEDGE_MAX_RESULT, Math.max(1, settings.getKnowledgeMaxResult()));
-            values.put(DSL_TIMEOUT_SECONDS, Math.max(1L, Math.round((timeout == null ? 300_000L : timeout) / 1000.0)));
-            values.put(GENERAL_LANGUAGE, language.value());
+            var languages = generalLanguages();
+            var values = generalValues(settings, languages);
             var captions = generalFieldCaptions(locale);
             if ("form".equals(name))
                 return generalPanelForm(locale, values, captions, languages, parameters.get("values"));
             var fields = JSONObject.of(KNOWLEDGE_MAX_RESULT, values.get(KNOWLEDGE_MAX_RESULT).toString(),
-                    DSL_TIMEOUT_SECONDS, values.get(DSL_TIMEOUT_SECONDS).toString(), GENERAL_LANGUAGE, language.label());
+                    DSL_TIMEOUT_SECONDS, values.get(DSL_TIMEOUT_SECONDS).toString(), GENERAL_LANGUAGE, generalLanguage(settings, languages).label());
             var fieldLabels = new JSONObject();
             for (String field : GENERAL_FIELDS) fieldLabels.put(field, captions.getJSONObject(field).getString("label"));
             var record = JSONObject.of("primaryKey", GENERAL_KEY, "label", langService.get(locale, "GeneralSettings.title"),
                     "fields", fields, "fieldLabels", fieldLabels);
             return "list".equals(name) ? List.of(record) : record;
         });
+    }
+
+    private List<GeneralLanguage> generalLanguages() {
+        var installed = langService.installedLanguages();
+        return GENERAL_LANGUAGES.stream().filter(language -> installed.contains(language.value())).toList();
+    }
+
+    private static GeneralLanguage generalLanguage(BusinessConfig settings, List<GeneralLanguage> languages) {
+        return languages.stream().filter(option -> option.value().equals(settings.getLang()))
+                .findFirst().orElseGet(languages::getFirst);
+    }
+
+    private static Map<String, Object> generalValues(BusinessConfig settings, List<GeneralLanguage> languages) {
+        Long timeout = settings.getDslCookerTimeout();
+        var values = new LinkedHashMap<String, Object>();
+        values.put(KNOWLEDGE_MAX_RESULT, Math.max(1, settings.getKnowledgeMaxResult()));
+        values.put(DSL_TIMEOUT_SECONDS, Math.max(1L, Math.round((timeout == null ? 300_000L : timeout) / 1000.0)));
+        values.put(GENERAL_LANGUAGE, generalLanguage(settings, languages).value());
+        return values;
+    }
+
+    public record GeneralSaveInput(Object values, List<String> submittedFields) {}
+
+    @PostMapping("/businessConfig/saveGeneral")
+    public JSONObject saveGeneral(@RequestBody GeneralSaveInput input) {
+        var user = management.require(GENERAL_READ);
+        return saveGeneralPatch(user.getDomainId(), input, false, false);
+    }
+
+    private JSONObject saveSingleGeneralSetting(Map<String, Object> input, String nativeField, String field) {
+        var user = management.require(GENERAL_CHANGE);
+        for (String supplied : input.keySet()) {
+            if (!nativeField.equals(supplied))
+                return invalidGeneralField(requestLocale(), supplied, "invalid_format", 400);
+        }
+        var values = new LinkedHashMap<String, Object>();
+        if (input.containsKey(nativeField)) values.put(field, input.get(nativeField));
+        return saveGeneralPatch(user.getDomainId(), new GeneralSaveInput(values, null), true,
+                DSL_TIMEOUT_SECONDS.equals(field));
+    }
+
+    private JSONObject saveGeneralPatch(String domain, GeneralSaveInput input, boolean alreadyAuthorized, boolean milliseconds) {
+        String locale = requestLocale();
+        if (!(input.values() instanceof Map<?, ?> values))
+            return invalidGeneralField(locale, "", "invalid_object", 400);
+
+        var languages = generalLanguages();
+        var errors = new ArrayList<JSONObject>();
+        var changes = new LinkedHashMap<String, Object>();
+        boolean invalidRequest = false;
+        for (var entry : values.entrySet()) {
+            String field = (String) entry.getKey();
+            Object value = entry.getValue();
+            if (!GENERAL_FIELDS.contains(field)) {
+                errors.add(generalFieldError(locale, field, "invalid_format"));
+                invalidRequest = true;
+                continue;
+            }
+            boolean submitted = input.submittedFields() == null || input.submittedFields().contains("/" + field);
+            if (GENERAL_LANGUAGE.equals(field)) {
+                if (!(value instanceof String lang) || (submitted && lang.isEmpty())) {
+                    errors.add(generalFieldError(locale, field, "invalid_option"));
+                    invalidRequest = true;
+                } else if (submitted && !generalLanguageAvailable(lang, languages)) {
+                    errors.add(generalFieldError(locale, field, "invalid_option"));
+                } else if (submitted) changes.put(field, lang);
+            } else {
+                var numberErrors = generalNumberErrors(value, submitted, generalNumberMaximum(field, milliseconds));
+                if (numberErrors > 0) {
+                    errors.add(generalFieldError(locale, field, "invalid_number"));
+                    invalidRequest = true;
+                } else if (submitted) {
+                    Number number = (Number) value;
+                    if (DSL_TIMEOUT_SECONDS.equals(field)) changes.put(field, number.longValue());
+                    else changes.put(field, number.intValue());
+                }
+            }
+        }
+        if (!errors.isEmpty()) return invalidGeneralSettings(locale, errors, invalidRequest ? 400 : 422);
+        var settings = businessConfigService.get(domain);
+        var baseline = alreadyAuthorized
+                ? JSONObject.of(KNOWLEDGE_MAX_RESULT, settings.getKnowledgeMaxResult(), GENERAL_LANGUAGE, settings.getLang(),
+                        DSL_TIMEOUT_SECONDS, settings.getDslCookerTimeout())
+                : generalValues(settings, languages);
+        changes.entrySet().removeIf(change -> Objects.equals(baseline.get(change.getKey()), change.getValue()));
+        if (!changes.isEmpty()) {
+            if (!alreadyAuthorized) management.require(GENERAL_CHANGE);
+            changes.forEach((field, value) -> {
+                switch (field) {
+                    case KNOWLEDGE_MAX_RESULT -> settings.setKnowledgeMaxResult((Integer) value);
+                    case DSL_TIMEOUT_SECONDS -> settings.setDslCookerTimeout((Long) value * (milliseconds ? 1 : 1000));
+                    case GENERAL_LANGUAGE -> settings.setLang((String) value);
+                }
+            });
+            businessConfigService.set(settings, domain);
+        }
+        return alreadyAuthorized ? JSONObject.of("success", true)
+                : JSONObject.of("success", true, "data", generalValues(settings, languages));
+    }
+
+    private static String requestLocale() {
+        return LocaleContextHolder.getLocale().toLanguageTag();
+    }
+
+    private JSONObject invalidGeneralField(String locale, String field, String code, int status) {
+        return invalidGeneralSettings(locale, List.of(generalFieldError(locale, field, code)), status);
+    }
+
+    private JSONObject invalidGeneralSettings(String locale, List<JSONObject> errors, int status) {
+        return JSONObject.of("success", false, "code", "INVALID_GENERAL_SETTING", "status", status,
+                "message", langService.get(locale, "GeneralSettings.invalidValue"), "errors", errors);
+    }
+
+    private static boolean generalLanguageAvailable(String lang, List<GeneralLanguage> languages) {
+        return languages.stream().anyMatch(option -> option.value().equals(lang));
     }
 
     private JSONObject generalPanelForm(String locale, Map<String, Object> values, JSONObject captions,
@@ -513,7 +569,7 @@ public class BusinessConfigController {
         for (String field : GENERAL_FIELDS) {
             boolean isLanguage = GENERAL_LANGUAGE.equals(field);
             boolean isTimeout = DSL_TIMEOUT_SECONDS.equals(field);
-            long max = isTimeout ? MAX_DSL_TIMEOUT_SECONDS : Integer.MAX_VALUE;
+            long max = generalNumberMaximum(field, false);
             var schema = isLanguage ? JSONObject.of("type", "string", "enum", languageValues)
                     : JSONObject.of("type", "integer", "minimum", 1, "maximum", max);
             saveProperties.put(field, isLanguage ? JSONObject.of("type", "string", "minLength", 1) : schema);
@@ -524,10 +580,11 @@ public class BusinessConfigController {
                     "valueSchema", generalJsonSchema(schema), "required", true, "readOnly", false, "control", control));
             Object value = values.get(field);
             if (isLanguage) {
-                if (!(value instanceof String lang) || !languageValues.contains(lang))
+                if (!(value instanceof String lang) || !generalLanguageAvailable(lang, languages))
                     errors.add(generalFieldError(locale, field, "invalid_option"));
             } else {
-                addGeneralNumberErrors(errors, locale, field, value, max);
+                int failures = generalNumberErrors(value, true, max);
+                for (int i = 0; i < failures; i++) errors.add(generalFieldError(locale, field, "invalid_number"));
             }
         }
         if (values.size() > GENERAL_FIELDS.size()) errors.add(generalFieldError(locale, GENERAL_LANGUAGE, "invalid_number"));
@@ -536,18 +593,19 @@ public class BusinessConfigController {
                 "save", JSONObject.of("method", "POST", "path", "/api/system-config/general", "bodySchema", bodySchema));
     }
 
-    private void addGeneralNumberErrors(List<JSONObject> errors, String locale, String field, Object value, long max) {
-        if (!(value instanceof Number number)) {
-            errors.add(generalFieldError(locale, field, "invalid_number"));
-            return;
-        }
+    private static long generalNumberMaximum(String field, boolean milliseconds) {
+        return DSL_TIMEOUT_SECONDS.equals(field) ? MAX_DSL_TIMEOUT_SECONDS * (milliseconds ? 1000 : 1) : Integer.MAX_VALUE;
+    }
+
+    private static int generalNumberErrors(Object value, boolean checkRange, long max) {
+        if (!(value instanceof Number number)) return 1;
         double numeric = number.doubleValue();
-        if (numeric != Math.rint(numeric)) errors.add(generalFieldError(locale, field, "invalid_number"));
-        if (numeric < 1 || numeric > max) errors.add(generalFieldError(locale, field, "invalid_number"));
+        return (numeric == Math.rint(numeric) ? 0 : 1) + (checkRange && (numeric < 1 || numeric > max) ? 1 : 0);
     }
 
     private JSONObject generalFieldError(String locale, String field, String code) {
-        return JSONObject.of("field", "/" + field, "code", code, "message", langService.get(locale, "GeneralSettings.invalidValue"));
+        String pointer = "/" + field.replace("~", "~0").replace("/", "~1");
+        return JSONObject.of("field", pointer, "code", code, "message", langService.get(locale, "GeneralSettings.invalidValue"));
     }
 
     private static JSONObject generalJsonSchema(JSONObject schema) {

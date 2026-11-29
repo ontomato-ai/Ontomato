@@ -4,14 +4,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.ontomato.dataengine.config.BusinessConfig;
+import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import io.ontomato.dataengine.service.BusinessConfigService;
 import io.ontomato.dataengine.service.LangService;
@@ -26,6 +32,8 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -36,10 +44,14 @@ class GeneralSettingsPanelContractTest {
     private final SubjectContext subject = mock(SubjectContext.class);
     private final ManagementRequestAccess management = mock(ManagementRequestAccess.class);
     private final BusinessConfig stored = new BusinessConfig();
+    private final BusinessConfigService configs = mock(BusinessConfigService.class);
 
     @BeforeEach
     void setUp() {
-        var configs = mock(BusinessConfigService.class);
+        var user = mock(User.class);
+        when(user.getDomainId()).thenReturn("settings-domain");
+        when(management.require("settings.general.read")).thenReturn(user);
+        when(management.require("settings.general.change")).thenReturn(user);
         var labels = mock(LangService.class);
         when(subject.identity()).thenReturn(new VerifiedIdentity("settings-domain", "reader", CredentialLimit.UNRESTRICTED));
         when(configs.get("settings-domain")).thenReturn(stored);
@@ -109,6 +121,59 @@ class GeneralSettingsPanelContractTest {
             assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
                     () -> answer(read, SELECTED)).getStatusCode());
         }
+    }
+
+    @Test
+    void rejectsUnknownWrongTypeAndOutOfRangeBeforeWriting() throws Exception {
+        var patch = """
+                {"values":{"knowledgeMaxResult":-1,"dslCookerTimeoutSeconds":"3","extra":true,"lang":"fr"}}
+                """;
+        var response = save(patch);
+        assertFalse(response.path("success").booleanValue());
+        assertEquals("INVALID_GENERAL_SETTING", response.path("code").asText());
+        assertEquals(400, response.path("status").asInt());
+        assertEquals(List.of("/knowledgeMaxResult", "/dslCookerTimeoutSeconds", "/extra", "/lang"),
+                java.util.stream.StreamSupport.stream(response.path("errors").spliterator(), false)
+                        .map(error -> error.path("field").asText()).toList());
+        verify(configs, never()).set(any(), anyString());
+    }
+
+    @Test
+    void writesTheWholePatchOnceAndSkipsAnUnchangedSubmission() throws Exception {
+        var unchanged = save("""
+                {"values":{"knowledgeMaxResult":1,"dslCookerTimeoutSeconds":3,"lang":"zh-TW"}}
+                """);
+        assertTrue(unchanged.path("success").booleanValue());
+        verify(configs, never()).set(any(), anyString());
+
+        var patch = """
+                {"values":{"knowledgeMaxResult":6,"dslCookerTimeoutSeconds":25,"lang":"ja"},
+                 "submittedFields":["/knowledgeMaxResult","/dslCookerTimeoutSeconds"]}
+                """;
+        var saved = save(patch);
+        assertTrue(saved.path("success").booleanValue());
+        assertEquals(6, stored.getKnowledgeMaxResult());
+        assertEquals(25_000L, stored.getDslCookerTimeout());
+        assertEquals("uninstalled", stored.getLang());
+        assertEquals(saved, save(patch));
+        verify(configs).set(stored, "settings-domain");
+    }
+
+    @Test
+    void keepsThePublishedTimeoutEndpointInMilliseconds() {
+        var reply = controller.saveDslCookerTimeout(Map.of("dslCookerTimeout", 1850));
+        assertTrue(reply.getBooleanValue("success"));
+        assertEquals(1850L, stored.getDslCookerTimeout());
+        var refused = controller.saveDslCookerTimeout(Map.of("dslCookerTimeout", 1200, "lang", "en"));
+        assertFalse(refused.getBooleanValue("success"));
+        verify(configs).set(stored, "settings-domain");
+    }
+
+    private JsonNode save(String request) throws Exception {
+        var result = MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(post("/businessConfig/saveGeneral").contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isOk()).andReturn();
+        return json.readTree(result.getResponse().getContentAsByteArray());
     }
 
     private JsonNode answer(WorkbenchPanelRead read, Map<String, Object> parameters) {

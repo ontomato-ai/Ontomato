@@ -1,51 +1,46 @@
 import { describe, expect, it, vi } from "vitest";
 import { panelHumanOperationDispatchResponseSchema } from "@ontomato/contracts/panel-agent";
 import { GENERAL_SETTINGS } from "@ontomato/contracts/platform-object-types";
-import { configureI18n, tForLocale } from "../../../i18n";
-import { en, enLocaleMeta } from "../../../i18n/locales/en";
-import { readViaJava } from "../../product-panels/java-panel-reads";
-import { generalSettingsOperations } from "../general-settings-panel";
+import { generalSettingsOperations, saveGeneralSettings } from "../general-settings-panel";
 
-vi.mock("../../product-panels/java-panel-reads", () => ({ readViaJava: vi.fn() }));
-
-configureI18n({
-  defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false,
-  packs: { en: { messages: en, ...enLocaleMeta } },
-});
+const operation = generalSettingsOperations[0];
+const target = { kind: "object", objectType: GENERAL_SETTINGS, primaryKey: "general" } as const;
+const actor = { owner: { userId: "reader", domainId: "settings-domain" }, credentials: { token: "test-token", locale: "en" } };
+const message = "Enter a valid setting value.";
 
 describe("GeneralSettings.save", () => {
   it.each([
-    [{ knowledgeMaxResult: 1 }, "/knowledgeMaxResult", "invalid_number"],
+    [{ unknown: 1 }, "/unknown", "invalid_format"],
+    [{ knowledgeMaxResult: "10" }, "/knowledgeMaxResult", "invalid_number"],
+    [{ knowledgeMaxResult: 0 }, "/knowledgeMaxResult", "invalid_number"],
     [{ lang: "" }, "/lang", "invalid_option"],
-  ] as const)("returns a dispatchable refusal for %j before writing", async (values, field, code) => {
-    const actor = { owner: { userId: "reader", domainId: "settings-domain" }, credentials: { token: "test-token", locale: "en" } };
-    const request = vi.fn();
+  ] as const)("forwards %j and keeps the owner's field refusal", async (values, field, code) => {
+    const errors = [{ field, code, message }];
+    const receipt = { success: false, status: 400, code: "INVALID_GENERAL_SETTING", message, errors };
+    const request = vi.fn().mockImplementation(async () => Response.json(receipt));
     const host = { initiator: actor, executor: actor, request, requestWorkbench: vi.fn() };
-    vi.mocked(readViaJava).mockResolvedValueOnce({
-      viewer: actor.owner,
-      results: [{
-        status: "ready",
-        payload: {
-          values: { knowledgeMaxResult: 10, dslCookerTimeoutSeconds: 90, lang: "en" },
-          fields: [{ path: "/lang", label: "Backend language", control: { kind: "select", options: [{ value: "en" }] } }],
-          save: { bodySchema: { properties: {
-            knowledgeMaxResult: { minimum: 2, maximum: 50 },
-            dslCookerTimeoutSeconds: { minimum: 1, maximum: 1000 },
-            lang: { minLength: 1 },
-          } } },
-        },
-      }],
-    });
+    const input = { values, submittedFields: [field] };
+    expect(operation.inputSchema.parse(input)).toEqual(input);
 
-    const outcome = await generalSettingsOperations[0].execute(host,
-      { kind: "object", objectType: GENERAL_SETTINGS, primaryKey: "general" }, { values });
-    const response = panelHumanOperationDispatchResponseSchema.parse({
+    const outcome = await operation.execute(host, target, input);
+    expect(request).toHaveBeenCalledWith("/api/data-query/businessConfig/saveGeneral", expect.objectContaining({
+      method: "POST", body: JSON.stringify(input),
+    }));
+    expect(panelHumanOperationDispatchResponseSchema.parse({
       kind: "dispatched", intentId: "00000000-0000-4000-8000-000000000001", outcome,
+    })).toMatchObject({
+      outcome: { kind: "refusal", code: "INVALID_GENERAL_SETTING", message, errors },
     });
-    const message = tForLocale(actor.credentials.locale, "panels.simplePages.invalidGeneral");
-    expect(response).toMatchObject({
-      outcome: { kind: "refusal", code: "INVALID_GENERAL_SETTING", message, errors: [{ field, code, message }] },
+    await expect(saveGeneralSettings(host, { values }, true)).rejects.toMatchObject({
+      status: 400, code: "INVALID_REQUEST", details: errors,
     });
-    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("uses the owner form's body schema for the operation description", () => {
+    const bodySchema = { type: "object", properties: { ownerField: { type: "integer", minimum: 2 } } };
+    expect(operation.inputForm.schema([{
+      status: "ready",
+      payload: { values: {}, errors: [], fields: [], save: { method: "POST", path: "/api/system-config/general", bodySchema } },
+    }])).toMatchObject({ properties: { values: bodySchema, submittedFields: { type: "array" } } });
   });
 });
