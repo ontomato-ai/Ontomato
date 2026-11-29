@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileException } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtemp, mkdir, chmod, chown, readdir, lstat, readFile, writeFile, rm, realpath } from "node:fs/promises";
 import path from "node:path";
@@ -32,7 +32,7 @@ export class WorkspaceGit {
   }
   async head() { return (await this.git("rev-parse", "HEAD")).toString().trim(); }
   async commit(message: string) {
-    await this.files();
+    await this.scanFiles(() => true);
     await this.git("add", "-A");
     if ((await this.git("diff", "--cached", "--name-only", "-z")).length)
       await this.git("commit", "--allow-empty-message", "-m", message);
@@ -63,16 +63,30 @@ export class WorkspaceGit {
     return { commit, baselineCommit };
   }
   async resolve(commit: string) {
-    await this.git("merge-base", "--is-ancestor", commit, "HEAD");
-    return commit;
+    try {
+      await this.git("rev-parse", "--verify", "--quiet", `${commit}^{object}`);
+      const type = (await this.git("cat-file", "-t", commit)).toString().trim();
+      if (type === "commit") {
+        await this.git("merge-base", "--is-ancestor", commit, "HEAD");
+        return commit;
+      }
+    } catch (error) {
+      const failure = error as ExecFileException & { stderr: Buffer };
+      if (failure.code !== 1 || failure.stderr.length) throw error;
+    }
+    throw new RuntimeError(404, "NOT_FOUND", "Commit is not in this workspace's history");
   }
   async files() {
+    return this.scanFiles(name => workspacePathSchema.safeParse(name).success);
+  }
+  private async scanFiles(include: (name: string) => boolean) {
     const result: { path: string; size: number }[] = [];
     let total = 0;
     const visit = async (directory: string) => {
       for (const entry of await readdir(directory, { withFileTypes: true })) {
         const file = path.join(directory, entry.name);
         const name = path.relative(this.tree, file).split(path.sep).join("/");
+        if (!include(name)) continue;
         if (entry.isDirectory()) await visit(file);
         else {
           const stat = await lstat(file);
