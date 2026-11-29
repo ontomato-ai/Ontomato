@@ -113,7 +113,7 @@ public final class EntryDependencyChanges implements DataEngineMigration {
             var target = new ObjectTarget(domainId, added.objectType(), added.objectKey());
             for (var policy : affectedPolicies) {
                 if (store.objectGrants(target, added.verb(), Set.of(policy)).stream()
-                        .anyMatch(grant -> java.util.Objects.equals(grant.scope(), added.scope()))) continue;
+                        .anyMatch(grant -> added.scope() == null || java.util.Objects.equals(grant.scope(), added.scope()))) continue;
                 var grant = new ObjectGrant(policy, target, added.verb(), added.scope());
                 store.addPendingGrant(new PendingGrant(0, source.kind(), source.sequence(), source.actorId(), entry, grant));
             }

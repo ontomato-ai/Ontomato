@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { initialEntryOpeningResultSchema } from "@ontomato/contracts/entry-dependencies";
 import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
 import {
   applicationCatalogueCreateSchema, applicationCatalogueFormRequestSchema, applicationCatalogueQueryResultSchema,
@@ -418,7 +419,7 @@ export function applicationCatalogueClient(viewer: AssistantCredentials) {
     async create(id: string, values: unknown) {
       const response = await backendPut("application-catalogue-create", url(`${entryPath(id)}/panel-uses?create=true`),
         applicationCatalogueCreateSchema.parse(values), options());
-      ownerSuccessSchema.parse(JSON.parse(response.text));
+      return ownerData(response.text, z.object({ openingAccess: initialEntryOpeningResultSchema })).openingAccess;
     },
     async saveIdentity(id: string, values: unknown) {
       const response = await backendPut("application-catalogue-identity", url(`${entryPath(id)}/identity`),

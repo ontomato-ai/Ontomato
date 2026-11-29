@@ -4,8 +4,12 @@ import static io.ontomato.dataengine.service.authorization.AuthorizationTypes.*;
 
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.action.ActionTarget;
+import io.ontomato.dataengine.bean.metricView.MetricView;
 import io.ontomato.dataengine.bean.workflow.GrantScope;
 import io.ontomato.dataengine.dao.ActionDao;
+import io.ontomato.dataengine.dao.FunctionDao;
+import io.ontomato.dataengine.dao.MetricViewDao;
+import io.ontomato.dataengine.dao.WorkflowDao;
 import io.ontomato.dataengine.service.AdminService;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Management;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.ObjectAccess;
@@ -37,15 +41,21 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
     private final AuthorizationService authorization;
     private final ActionDao actions;
     private final AdminService admin;
+    private final FunctionDao functions;
+    private final MetricViewDao metrics;
+    private final WorkflowDao workflows;
 
     public AuthorizationPolicies(AuthorizationStore store,
             ManagementOperations operations, AuthorizationService authorization,
-            ActionDao actions, AdminService admin) {
+            ActionDao actions, AdminService admin, FunctionDao functions, MetricViewDao metrics, WorkflowDao workflows) {
         this.store = store;
         this.operations = operations;
         this.authorization = authorization;
         this.actions = actions;
         this.admin = admin;
+        this.functions = functions;
+        this.metrics = metrics;
+        this.workflows = workflows;
     }
 
     @org.springframework.stereotype.Component
@@ -334,6 +344,11 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
             List<ObjectGrant> acceptedObjects) {
         requireManagement(ctx, CHANGE);
         var domainId = ctx.identity().domainId();
+        grantEntries(domainId, policyId, entries, acceptedObjects);
+    }
+
+    private void grantEntries(String domainId, String policyId, List<ObjectTarget> entries,
+            List<ObjectGrant> acceptedObjects) {
         var toGrant = new LinkedHashSet<ObjectGrant>();
         for (var entry : entries) {
             if (!domainId.equals(entry.domainId()) || entry.kind() != Kind.ENTRY)
@@ -352,6 +367,79 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
         for (var grant : toGrant) {
             store.grantObject(grant);
         }
+    }
+
+    public record EntryContentFact(Kind kind, String id, Verb verb, boolean fixed, GrantScope scope, String ownerId, String label) {}
+    public record EntryContentCandidates(String entryId, List<EntryContentFact> objects) {}
+    public record EntryOpeningResult(List<String> granted, List<String> pending) {
+        public static EntryOpeningResult empty() {
+            return new EntryOpeningResult(List.of(), List.of());
+        }
+    }
+
+    @Transactional
+    public EntryOpeningResult grantInitialEntries(SubjectContext publisher, Set<String> entryIds,
+            List<EntryContentCandidates> candidates, Map<String, String> changeSequences) {
+        if (entryIds.isEmpty()) return EntryOpeningResult.empty();
+        String domain = publisher.identity().domainId();
+        String policyId = store.domainPolicy(domain).policyId();
+        boolean mayManage = authorization.decide(publisher, new Management(CHANGE)).allowed();
+        var existing = new LinkedHashSet<>(store.policyObjectGrants(domain, policyId));
+        var entries = entryIds.stream().map(id -> new ObjectTarget(domain, Kind.ENTRY, id)).toList();
+        var granted = new LinkedHashMap<ObjectGrant, String>();
+        var pending = new LinkedHashMap<ObjectGrant, String>();
+        var proposals = new ArrayList<PendingGrant>();
+        for (var candidate : candidates) {
+            if (!entryIds.contains(candidate.entryId()))
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Opening candidates must belong to the requested entries.");
+            var entry = new ObjectTarget(domain, Kind.ENTRY, candidate.entryId());
+            for (var object : candidate.objects()) {
+                if (object.fixed()) continue;
+                var target = new ObjectTarget(domain, object.kind(), object.id());
+                var grant = new ObjectGrant(policyId, target, object.verb(), object.scope());
+                if (existing.stream().anyMatch(prior -> prior.target().equals(target) && prior.verb() == object.verb())) continue;
+                if (mayManage || ownsShareableDefinition(publisher, target, object.ownerId())) {
+                    granted.put(grant, object.label());
+                } else {
+                    pending.put(grant, object.label());
+                    proposals.add(new PendingGrant(0, "application", changeSequences.get(entry.id()),
+                            publisher.identity().userId(), entry, new ObjectGrant(policyId, target, object.verb(), null)));
+                }
+            }
+        }
+        grantEntries(domain, policyId, entries, List.copyOf(granted.keySet()));
+        proposals.forEach(store::addPendingGrant);
+        return new EntryOpeningResult(List.copyOf(granted.values()), List.copyOf(pending.values()));
+    }
+
+    private boolean ownsShareableDefinition(SubjectContext publisher, ObjectTarget target, String workbenchOwner) {
+        var facts = switch (target.kind()) {
+            case PANEL, PROJECTION, COMPONENT, AGENT -> new OwnerFacts(workbenchOwner, DefinitionState.PUBLISHED);
+            case ACTION -> {
+                var row = actions.queryById(target.id());
+                var action = row == null ? null : (Action) row[0];
+                yield action != null && target.domainId().equals(action.getDomainId()) ? ActionAuthorization.ownership(action) : null;
+            }
+            case METRIC -> {
+                var row = metrics.queryById(target.id(), target.domainId());
+                yield row == null ? null : CapabilityDefinitions.access((MetricView) row[0], Verb.EDIT).ownerFacts();
+            }
+            case READ_FUNCTION -> {
+                var function = functions.queryById(target.id());
+                yield function != null && target.domainId().equals(function.getDomainId())
+                        && CapabilityDefinitions.functionKind(function.getOperation()) == target.kind()
+                        ? CapabilityDefinitions.access(function, Verb.EDIT).ownerFacts() : null;
+            }
+            case WORKFLOW -> {
+                var workflow = workflows.queryById(target.id());
+                yield workflow != null && target.domainId().equals(workflow.getDomainId())
+                        ? CapabilityDefinitions.access(workflow, Verb.EDIT).ownerFacts() : null;
+            }
+            default -> throw new IllegalArgumentException("Unsupported entry dependency kind " + target.kind());
+        };
+        return facts != null && facts.state() == DefinitionState.PUBLISHED
+                && OwnershipAdmission.decide(publisher.identity().userId(), target.kind(), Verb.EDIT, facts, false)
+                    == OwnershipAdmission.Result.ALLOWED;
     }
 
     @Transactional

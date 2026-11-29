@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { runtimeJsonValueSchema, type RuntimeJsonObject, type RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
-import { entryDependencySchema, entryRootsSchema } from "@ontomato/contracts/entry-dependencies";
+import { entryDependencySchema, entryRootsSchema, initialEntryCandidatesSchema, type InitialEntryRoot } from "@ontomato/contracts/entry-dependencies";
 import { panelRecordSchema, type PanelRecord, type PanelRecordFieldValue } from "@ontomato/contracts/panel-projection";
 import { isDomainComponentId } from "@ontomato/contracts/product-record-id";
 import { config } from "../../config/application";
@@ -160,6 +160,34 @@ type InspectionInput = z.infer<typeof inspectPolicyAccessInputSchema>;
 const objectDetailPrefix = "object-detail:";
 const itemKey = ({ kind, id, verb }: ItemKey) => JSON.stringify([kind, id, verb]);
 const executeAction = ({ kind, verb }: ItemKey) => kind === "ACTION" && verb === "EXECUTE";
+const defaultActionGrantScope = { kind: "all" } as const;
+
+async function entryDependencyItems(
+  domainId: string, entries: Array<{ entryId: string; panelIds: string[]; agentIds: string[] }>, entryPanels: Map<string, Set<string>>,
+) {
+  const panelIds = [...new Set(entries.flatMap(entry => entry.panelIds))];
+  const dependencies = await readPanelDependencies(getPostgresPool(), domainId, panelIds);
+  const direct = new Map<string, ItemKey>();
+  const entryObjects = new Map<string, Map<string, ItemKey>>();
+  const add = (item: ItemKey, owners: string[] = []) => {
+    direct.set(itemKey(item), item);
+    for (const entryId of owners) entryObjects.get(entryId)?.set(itemKey(item), item);
+  };
+  for (const entry of entries) {
+    entryObjects.set(entry.entryId, new Map());
+    for (const id of entry.agentIds) add({ kind: "AGENT", id, verb: "USE" }, [entry.entryId]);
+  }
+  for (const panelId of panelIds) {
+    const owners = entries.filter(entry => entryPanels.get(entry.entryId)?.has(panelId)).map(entry => entry.entryId);
+    add({ kind: "PANEL", id: panelId, verb: "USE" }, owners);
+    for (const { objectType, objectKey, verb } of dependencies.get(panelId) ?? []) {
+      if (objectType === "COMPONENT" && !isDomainComponentId(objectKey)) continue;
+      add({ kind: objectType, id: objectKey, verb }, owners);
+    }
+  }
+
+  return { direct, entryObjects };
+}
 
 async function entryContext(viewer: AssistantCredentials, domainId: string, policyId: string | undefined, entryIds: string[]) {
   const roots = await policyPost(viewer, "entry-roots", { policyId, entryIds }, entryRootsResultSchema);
@@ -186,26 +214,7 @@ async function entryContext(viewer: AssistantCredentials, domainId: string, poli
     });
   }
 
-  const panelIds = [...new Set([...entries.flatMap(entry => entry.panelIds), ...detailPanels.values()])];
-  const dependencies = await readPanelDependencies(client, domainId, panelIds);
-  const direct = new Map<string, ItemKey>();
-  const entryObjects = new Map<string, Map<string, ItemKey>>();
-  const add = (item: ItemKey, owners: string[] = []) => {
-    direct.set(itemKey(item), item);
-    for (const entryId of owners) entryObjects.get(entryId)?.set(itemKey(item), item);
-  };
-  for (const entry of entries) {
-    entryObjects.set(entry.entryId, new Map());
-    for (const id of entry.agentIds) add({ kind: "AGENT", id, verb: "USE" }, [entry.entryId]);
-  }
-  for (const panelId of panelIds) {
-    const owners = entries.filter(entry => entryPanels.get(entry.entryId)?.has(panelId)).map(entry => entry.entryId);
-    add({ kind: "PANEL", id: panelId, verb: "USE" }, owners);
-    for (const { objectType, objectKey, verb } of dependencies.get(panelId) ?? []) {
-      if (objectType === "COMPONENT" && !isDomainComponentId(objectKey)) continue;
-      add({ kind: objectType, id: objectKey, verb }, owners);
-    }
-  }
+  const { direct, entryObjects } = await entryDependencyItems(domainId, entries, entryPanels);
 
   const workflows = new Set([...direct.values()].filter(item => item.kind === "WORKFLOW").map(item => item.id));
   const steps = new Map<string, WorkflowStep[]>();
@@ -238,6 +247,25 @@ function fixedByDistribution(item: ItemKey, objects: WorkbenchObjects) {
   return fixedProduct(item, objects)
     || (item.kind === "COMPONENT" && !isDomainComponentId(item.id))
     || (item.kind === "AGENT" && (item.id.startsWith("preset:") || objects.presetAgentIds.has(item.id)));
+}
+
+export async function readInitialEntryCandidates(domainId: string, entries: InitialEntryRoot[], locale?: string) {
+  const { entryObjects } = await entryDependencyItems(
+    domainId, entries.map(({ entryId, roots }) => ({ entryId, panelIds: roots.panelIds, agentIds: roots.agentIds })),
+    new Map(entries.map(({ entryId, roots }) => [entryId, new Set(roots.panelIds)])),
+  );
+  const objects = await readPolicyWorkbenchObjects(domainId, locale, true);
+  const label = labelFor(objects.catalog);
+  return initialEntryCandidatesSchema.parse([...entryObjects].map(([entryId, candidates]) => ({
+    entryId,
+    objects: [...candidates.values()].map(item => ({
+      ...item,
+      fixed: fixedByDistribution(item, objects),
+      scope: executeAction(item) ? defaultActionGrantScope : null,
+      ownerId: objects.ownerIds[item.kind as keyof WorkbenchObjects["ownerIds"]]?.get(item.id) ?? null,
+      label: label(item.kind, item.id),
+    })),
+  })));
 }
 
 function policyRecord(id: string, fields: Record<string, RuntimeJsonValue | undefined>): PanelRecord {
@@ -345,7 +373,8 @@ export async function previewEntryGrantPayload(
       ...(workflowSteps ? { workflowAuthorized: true, workflowSteps } : {}),
       ...(executeAction(item) ? { existingScopes: existing.flatMap(grant => grant.scope ? [grant.scope] : []) } : {}),
       ...(grantable && executeAction(item) ? {
-        requiresScope: true, targetClass: action?.targetClass ?? null, targetKeyField: action?.targetKeyField ?? null,
+        requiresScope: true, defaultScope: defaultActionGrantScope,
+        targetClass: action?.targetClass ?? null, targetKeyField: action?.targetKeyField ?? null,
       } : {}),
     };
   });

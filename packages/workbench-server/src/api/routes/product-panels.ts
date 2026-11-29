@@ -47,6 +47,7 @@ import {
   readCurrentPanelRecord, readCurrentProjectionRecord, saveCurrentPanel, saveCurrentProjection,
   validateApplicationPanelReferences,
 } from "../../services/product-panels/current";
+import { readInitialEntryCandidates } from "../../services/governance/policy-access";
 import { HttpError } from "../../utils/errors";
 import { readBundledPanelProjections } from "../../services/product-panels/bundled-projections";
 import { bundledPanelProjectionIds, renderDefinitionJson } from "../../services/product-panels/render-definitions";
@@ -271,7 +272,12 @@ productPanelsInternalRouter.post("/validate-references",
       const { owner, credentials } = context(req);
       if (!owner.userId || owner.userId !== req.header(APPLICATION_REGISTRANT_HEADER) || owner.domainId !== request.domainId)
         throw new HttpError(403, "Registration credentials must match the authenticated registrant and domain", "APPLICATION_REGISTRANT_MISMATCH");
-      await validateApplicationPanelReferences({ ...request, registrant: credentials }, getLocaleFromRequest(req));
+      const locale = getLocaleFromRequest(req);
+      await validateApplicationPanelReferences({ ...request, registrant: credentials }, locale);
+      if (request.initialOpenEntries) {
+        res.json(await readInitialEntryCandidates(request.domainId, request.initialOpenEntries, locale));
+        return;
+      }
     }
     res.sendStatus(204);
   }),

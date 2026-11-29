@@ -6,6 +6,7 @@ import {
   applicationEntrySettings, productProjectionUsedBySchema, productPanelUsedBySchema,
 } from "./product-catalogue-values";
 import { z } from "zod";
+import { initialEntryRootSchema } from "./entry-dependencies";
 import { objectPublicationAccessSchema } from "./object-publication";
 import { domainComponentIdSchema, domainComponentRuntimeSchema } from "./domain-component-runtime";
 import { runtimeSkillRefSchema } from "./agent-runtime-skills";
@@ -347,6 +348,7 @@ export const applicationPanelReferencesRequestSchema = z.object({
   icon: domainApplicationIconSchema.optional(),
   framePanelId: id.optional(),
   frameConversationEntryIds: z.array(id).optional(),
+  initialOpenEntries: z.array(initialEntryRootSchema).optional(),
   uses: z.array(applicationPanelUseSchema.pick({ id: true, panelId: true, inputs: true, defaultAgent: true, pageComposer: true }).extend({
     icon: domainApplicationIconSchema.optional(),
   })),

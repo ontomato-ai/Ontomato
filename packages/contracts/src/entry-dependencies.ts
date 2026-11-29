@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { applicationPanelInputsSchema } from "./product-panels";
+import { applicationPanelInputsSchema } from "./product-catalogue-values";
 
 const id = z.string().min(1);
 const eventSequence = z.string().regex(/^(0|[1-9][0-9]*)$/);
@@ -39,6 +39,25 @@ export interface ReadAffectedEntryRootsRequest {
   domainId: string | null;
   panelIds: string[];
 }
+export const initialEntryRootSchema = z.object({ entryId: id, roots: entryRootsSchema }).strict();
+export type InitialEntryRoot = z.infer<typeof initialEntryRootSchema>;
+export const initialEntryCandidateSchema = z.object({
+  kind: entryDependencySchema.shape.objectType,
+  id,
+  verb: entryDependencySchema.shape.verb,
+  fixed: z.boolean(),
+  scope: dependencyScopeSchema.nullable(),
+  ownerId: id.nullable(),
+  label: id,
+}).strict();
+export const initialEntryCandidatesSchema = z.array(z.object({
+  entryId: id, objects: z.array(initialEntryCandidateSchema),
+}).strict());
+export const initialEntryOpeningResultSchema = z.object({
+  granted: z.array(id),
+  pending: z.array(id),
+}).strict();
+
 export const affectedEntryRootSchema = z.object({ entryId: id, roots: entryRootsSchema, domainId: id.nullish() });
 export const affectedEntryRootsSchema = z.array(affectedEntryRootSchema);
 export type AffectedEntryRoot = z.infer<typeof affectedEntryRootSchema>;

@@ -56,7 +56,7 @@ class PanelResourcesTest {
                 .andRespond(withStatus(HttpStatus.FORBIDDEN).contentType(MediaType.APPLICATION_JSON)
                     .body("{\"error\":{\"code\":\"OBJECT_FORBIDDEN\",\"message\":\"Frame USE denied\"}}"));
             var refusal = assertThrows(ResponseStatusException.class, () ->
-                panels.requireUsableRegistration("domain", "frame", List.of(), null, null, null, Locale.ENGLISH));
+                panels.requireUsableRegistration("domain", "frame", List.of(), null, null, null, Locale.ENGLISH, List.of()));
             assertEquals(HttpStatus.FORBIDDEN, refusal.getStatusCode());
             assertTrue(refusal.getReason().contains("Frame USE denied"));
             server.verify();
@@ -79,7 +79,7 @@ class PanelResourcesTest {
             .andExpect(jsonPath("$.icon").value("users"))
             .andRespond(withNoContent());
 
-        panels.requireUsableRegistration("1", "frame", List.of(), null, null, null, null);
+        panels.requireUsableRegistration("1", "frame", List.of(), null, null, null, null, List.of());
         RequestContextHolder.resetRequestAttributes();
         panels.requireCurrent("1", null, List.of(), null, null, "users", null);
         server.verify();
@@ -90,7 +90,7 @@ class PanelResourcesTest {
         request.setAttribute(QueryGrantService.ATTRIBUTE, new Object());
         when(identity.getCurrentUser()).thenReturn(new SimpleUser("user", "login", "Name", true, "domain"));
         var refusal = assertThrows(ResponseStatusException.class, () ->
-            panels.requireUsableRegistration("domain", "frame", List.of(), null, null, null, null));
+            panels.requireUsableRegistration("domain", "frame", List.of(), null, null, null, null, List.of()));
         assertEquals(HttpStatus.FORBIDDEN, refusal.getStatusCode());
         server.verify();
     }

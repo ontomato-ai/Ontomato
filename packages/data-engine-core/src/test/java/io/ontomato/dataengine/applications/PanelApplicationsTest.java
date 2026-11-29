@@ -210,13 +210,13 @@ class PanelApplicationsTest {
         var savedUse = JSONObject.parseObject(result.getResponse().getContentAsString()).getJSONObject("data").getJSONArray("panelUses").getJSONObject(0);
         assertFalse(savedUse.containsKey("skill"));
         assertFalse(savedUse.containsKey("access"));
-        verify(access).initialOpenEntries(user, Set.of("app-panel-a/use-a"));
+        verify(access).initialOpenEntries(any(), eq(Set.of("app-panel-a/use-a")), anyList(), any());
         assertEquals("/applications/app-panel-a/schedules-a", savedUse.getString("path"));
         assertEquals("preferred-agent", savedUse.getJSONObject("defaultAgent").getString("id"));
         assertEquals("任务", savedUse.getJSONObject("names").getString("zh-CN"));
         verify(panels).requireUsableRegistration(eq("domain"), isNull(),
             argThat(usesPassed -> usesPassed.stream().map(ApplicationPanelUse::panelId).toList().equals(List.of("panel-p"))),
-            isNull(), isNull(), eq("calendar"), any(java.util.Locale.class));
+            isNull(), isNull(), eq("calendar"), any(java.util.Locale.class), anyList());
     }
 
     @Test void domainOpeningChecksMaintenanceAndTheActualEntryThroughHttp() throws Exception {
@@ -263,7 +263,7 @@ class PanelApplicationsTest {
     }
 
     @Test void rejectsReferencesThatAreNotInTheCurrentPanelCollectionBeforeSaving() {
-        doThrow(new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST)).when(panels).requireUsableRegistration(eq("domain"), isNull(), eq(List.of(use("schedules-a", null))), isNull(), isNull(), eq("calendar"), isNull());
+        doThrow(new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST)).when(panels).requireUsableRegistration(eq("domain"), isNull(), eq(List.of(use("schedules-a", null))), isNull(), isNull(), eq("calendar"), isNull(), anyList());
         assertThrows(ResponseStatusException.class, () -> catalog.putPanelUses("app-panel-a", body(List.of(use("schedules-a", null)), true), user));
         verify(db, never()).update(anyString(), any(Object[].class));
     }
@@ -276,7 +276,7 @@ class PanelApplicationsTest {
         catalog.putPanelUses("app-panel-a", body(List.of(use("schedules-a", null)), false), user);
         verify(db).update(startsWith("UPDATE sys_application SET entry="), any(Object[].class));
         verify(access, never()).declare(any(), any(), anyBoolean());
-        verify(access, never()).initialOpenEntries(any(), anySet());
+        verify(access, never()).initialOpenEntries(any(), anySet(), anyList(), any());
     }
 
     @Test void rejectsAnUnnamedEntryAndIdentifiesIt() {

@@ -1,3 +1,4 @@
+import type { initialEntryOpeningResultSchema } from "@ontomato/contracts/entry-dependencies";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
@@ -805,6 +806,9 @@ function assertNoForeignResourceOwnership(
   }
 }
 
+type EntryOpeningAccess = z.infer<typeof initialEntryOpeningResultSchema>;
+type BuilderPublication = { appId: string; releaseId: string; commit: string; openingAccess?: EntryOpeningAccess };
+
 async function applyPanelSourceToPlatform(
   owner: AssistantOwner,
   credentials: AssistantCredentials,
@@ -814,7 +818,7 @@ async function applyPanelSourceToPlatform(
   panels: Array<{ id: string; input: ProductPanelInput }>,
   projections: Array<{ id: string; input: ProductProjectionInput }>,
   overrides?: { name?: string; icon?: string },
-): Promise<void> {
+): Promise<EntryOpeningAccess | undefined> {
   const { initialOpenEntryIds: requestedOpenEntries, ...definition } = manifest;
   const initialOpenEntryIds = isPublished ? null : requestedOpenEntries;
   if (initialOpenEntryIds === undefined) {
@@ -881,10 +885,11 @@ async function applyPanelSourceToPlatform(
   };
 
   const registration = { ...definition, declaration: effectiveDeclaration };
-  if (initialOpenEntryIds === null) await java.publishSource(appId, registration);
-  else await java.create(appId, { ...registration, initialOpenEntryIds });
-
-
+  if (initialOpenEntryIds === null) {
+    await java.publishSource(appId, registration);
+    return undefined;
+  }
+  return java.create(appId, { ...registration, initialOpenEntryIds });
 }
 
 /**
@@ -900,7 +905,7 @@ export async function publishApplicationBuilderSource(
   credentials: AssistantCredentials,
   appId: string,
   input: { commit: string; name?: string; icon?: string },
-): Promise<{ appId: string; releaseId: string; commit: string }> {
+): Promise<BuilderPublication> {
   const ctx = await authorizeBuilderProject(owner, credentials, appId);
   if (!ctx.project) {
     throw new HttpError(409, "No source repository exists to publish", "SOURCE_NOT_MATERIALIZED");
@@ -951,8 +956,9 @@ export async function publishApplicationBuilderSource(
     throw new HttpError(400, "This commit has no publishable application files", "COMMIT_NOT_PUBLISHABLE");
   }
 
+  let openingAccess: EntryOpeningAccess | undefined;
   if (parsed.kind === "panel-app") {
-    await applyPanelSourceToPlatform(
+    openingAccess = await applyPanelSourceToPlatform(
       owner,
       credentials,
       appId,
@@ -994,7 +1000,7 @@ export async function publishApplicationBuilderSource(
       visibility: "private",
       ...parsed.panel,
     };
-    await applyPanelSourceToPlatform(owner, credentials, appId, ctx.published, manifest, [{ id: panelId, input: panelInput }], []);
+    openingAccess = await applyPanelSourceToPlatform(owner, credentials, appId, ctx.published, manifest, [{ id: panelId, input: panelInput }], []);
   }
 
   // Re-read authoritative live snapshot and update baseline fingerprint + clear draft_meta.
@@ -1010,7 +1016,7 @@ export async function publishApplicationBuilderSource(
     }, client);
   });
 
-  return { appId, releaseId: release.id, commit: input.commit };
+  return { appId, releaseId: release.id, commit: input.commit, ...(openingAccess && { openingAccess }) };
 }
 
 /**
@@ -1021,7 +1027,7 @@ export async function rollbackApplicationBuilderRelease(
   credentials: AssistantCredentials,
   appId: string,
   releaseId: string,
-): Promise<{ appId: string; releaseId: string; commit: string }> {
+): Promise<BuilderPublication> {
   const ctx = await authorizeBuilderProject(owner, credentials, appId);
   if (!ctx.published || !ctx.live || !ctx.project) {
     throw new HttpError(409, "Application has not been published", "APPLICATION_UNAVAILABLE");

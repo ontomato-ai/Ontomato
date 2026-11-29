@@ -321,7 +321,7 @@ class ModelSettingsControllerTest {
 
   @Test void panelAgentGrantRowsKeepTheOwnerEditGateAndTheRetrieverViewPrerequisite() {
     var store = mock(AuthorizationStore.class);
-    var policies = new AuthorizationPolicies(store, null, authorization, null, null);
+    var policies = new AuthorizationPolicies(store, null, authorization, null, null, null, null, null);
     var read = controller.agentDefinitionPanelGrantRows(policies);
     var id = "11111111-1111-4111-8111-111111111111";
     var facts = new OwnerFacts("stored-author", DefinitionState.PUBLISHED);

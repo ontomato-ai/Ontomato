@@ -14,6 +14,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import io.ontomato.dataengine.service.DataSandboxService;
 import io.ontomato.dataengine.service.QueryGrantService;
+import io.ontomato.dataengine.service.authorization.AuthorizationPolicies.EntryOpeningResult;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.*;
 import io.ontomato.dataengine.service.IdentityPrincipalDirectory;
@@ -1568,8 +1569,14 @@ public class ApplicationCatalog {
                 validateUseGroups(uses, supplied == null ? old.getList("groups", Group.class) : supplied.groups());
             var entry = JSONObject.of("path", entryPath, "renderer", "panels");
             validateMappings(id, user.getDomainId(), entry, uses);
-            panels.requireUsableRegistration(user.getDomainId(), settings.framePanelId(), withChangedIcons(old, uses), settings.delivery(), settings.theme(),
-                supplied == null ? null : changedIcon(old, supplied.icon()), locale);
+            var openingIds = old == null ? entryTargets(id, body.initialOpenEntryIds()) : Set.<String>of();
+            var roots = ApplicationEntryEvents.roots(id, uses, entryFramePanelId(true, settings.framePanelId()));
+            var openingRoots = openingIds.stream().sorted()
+                .map(key -> new PanelResources.InitialEntryRoot(key, roots.getOrDefault(key, ApplicationEntryEvents.Roots.EMPTY)))
+                .toList();
+            var candidates = panels.requireUsableRegistration(user.getDomainId(), settings.framePanelId(),
+                withChangedIcons(old, uses), settings.delivery(), settings.theme(),
+                supplied == null ? null : changedIcon(old, supplied.icon()), locale, openingRoots);
             boolean allowStandalone = body.allowStandalone() != null ? body.allowStandalone() : (old == null || allowsStandalone(old));
             JSONObject stored;
             if (old != null && supplied == null) {
@@ -1585,17 +1592,16 @@ public class ApplicationCatalog {
                 stored = require(id);
                 access.declare(stored, declaration, old == null);
             }
-            if (old == null) {
-                access.initialOpenEntries(user, entryTargets(id, body.initialOpenEntryIds()));
-            } else {
+            if (old != null) {
                 var removed = old.getList("panelUses", ApplicationPanelUse.class).stream().map(ApplicationPanelUse::id)
                     .filter(key -> !useIds.contains(key)).toList();
                 if (!removed.isEmpty()) access.retireEntries(user.getDomainId(), entryTargets(id, removed));
             }
-            ApplicationEntryEvents.append(db, user.getDomainId(), user.getId(),
-                old == null ? Map.of() : ApplicationEntryEvents.roots(old),
-                ApplicationEntryEvents.roots(stored));
-            return JSONObject.of("applicationId", id, "entry", entry, "panelUses", uses);
+            var changeSequences = ApplicationEntryEvents.append(db, user.getDomainId(), user.getId(),
+                old == null ? Map.of() : ApplicationEntryEvents.roots(old), ApplicationEntryEvents.roots(stored));
+            var openingAccess = openingIds.isEmpty() ? EntryOpeningResult.empty()
+                : access.initialOpenEntries(subject.context(), openingIds, candidates, changeSequences);
+            return JSONObject.of("applicationId", id, "entry", entry, "panelUses", uses, "openingAccess", openingAccess);
         });
     }
     private static Set<String> entryTargets(String id, Collection<String> keys) {

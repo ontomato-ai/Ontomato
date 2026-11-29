@@ -4,6 +4,11 @@ import io.ontomato.dataengine.applications.*;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.service.IdentityService;
 import io.ontomato.dataengine.service.authorization.AuthorizationStore;
+import io.ontomato.dataengine.service.authorization.AuthorizationPolicies.EntryContentCandidates;
+import io.ontomato.dataengine.service.authorization.AuthorizationPolicies.EntryOpeningResult;
+import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Component;
 @Component
@@ -19,7 +24,10 @@ public class AnonymousApplicationAccess implements ApplicationAccess {
     public void retire(JSONObject app) {
         authorization.retireObject(ApplicationCatalog.applicationTarget(app));
     }
-    public void initialOpenEntries(User user, Set<String> targetKeys) {}
+    public EntryOpeningResult initialOpenEntries(SubjectContext publisher, Set<String> targetKeys,
+            List<EntryContentCandidates> candidates, Map<String, String> changeSequences) {
+        return EntryOpeningResult.empty();
+    }
     public void requestDomainEntryOpening(User user, String targetKey, boolean open) {}
     public void retireEntries(String domainId, Set<String> targetKeys) {}
 }
