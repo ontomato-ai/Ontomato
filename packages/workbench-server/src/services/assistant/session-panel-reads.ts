@@ -358,7 +358,7 @@ function projectSnapshot(snapshot: AgentHostRunSnapshot, processRecords: readonl
   };
 }
 
-function projectHistory(page: AgentHostSessionHistory) {
+function projectHistory(page: AgentHostSessionHistory, tail: boolean) {
   const latestRun = page.latestRun ? projectSnapshot(page.latestRun, page.messages) : null;
   return {
     session: page.session,
@@ -366,6 +366,7 @@ function projectHistory(page: AgentHostSessionHistory) {
     pendingQuestions: page.pendingQuestions.map(projectQuestion),
     runs: page.runs.map(run => projectRun(run, page.messages, [], [])),
     latestRun,
+    replyPosition: tail && latestRun?.run.status === "running" ? encodeAgentSessionRunPosition(latestRun.cursor) : null,
     page: page.page,
   };
 }
@@ -546,7 +547,7 @@ export async function readAgentSessionHistory(
     ...(params.before !== undefined ? { before: params.before } : {}),
   });
   const { assistantService } = await import("./service");
-  return projectHistory(await assistantService.history(sessionId, owner, query));
+  return projectHistory(await assistantService.history(sessionId, owner, query), query.before === undefined);
 }
 
 /** Admission is session ownership; the run named by each position is tied to that session when the source opens. */
