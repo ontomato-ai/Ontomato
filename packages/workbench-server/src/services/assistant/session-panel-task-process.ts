@@ -115,9 +115,8 @@ export function openAgentSessionTaskProcess(
   const cursor = resumePosition(position);
   const controller = new AbortController();
   const { signal } = controller;
-  void deliverTaskProcess(selected, context.owner, cursor, sink, signal).then(() => {
-    if (!signal.aborted) sink.end({ status: "empty" });
-  }, error => {
+  // The consumer applies the terminal item, then queues release so the bridge can acknowledge it first.
+  void deliverTaskProcess(selected, context.owner, cursor, sink, signal).catch(error => {
     if (!signal.aborted) sink.end(continuousErrorResponse(error));
   });
   return () => controller.abort();

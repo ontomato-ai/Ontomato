@@ -96,7 +96,7 @@ export const agentSessionTypes: Readonly<Record<string, OwnerObjectDeclaration>>
         requiredParams: ["taskId"],
         delivery: "append",
         result: agentSessionTaskProcessItemShape,
-        meaning: "The authorized inline process of one delegated task in this parent session, from its child run snapshot and resumable position.",
+        meaning: "The authorized inline process of one delegated task in this parent session, from its child run snapshot and resumable position. Apply the terminal item, then queue release so the bridge can acknowledge it first. A reopened card reads the task again under the current authorization.",
       },
       list: {
         source: "type",

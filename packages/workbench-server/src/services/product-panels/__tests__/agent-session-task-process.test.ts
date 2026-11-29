@@ -191,15 +191,17 @@ it("admits only the reader's inline task on the parent session and rechecks the 
   expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(Array(5).fill(parentTask));
 });
 
-it("delivers one terminal child snapshot with the real display and closes without subscribing", async () => {
+it("delivers one terminal child snapshot without subscribing or ending the consumer's observation", async () => {
   const { fetch, sources } = runtime(() => snapshot(30, streamId, true));
   const output = sink();
   const release = await continuous.open(context, undefined, output);
   try {
-    await vi.waitFor(() => expect(output.end).toHaveBeenCalledWith({ status: "empty" }));
+    await vi.waitFor(() => expect(output.append).toHaveBeenCalledTimes(1));
+    await new Promise<void>(resolve => setImmediate(resolve));
     expect(continuous.delivery).toBe("append");
     expect(platformObjectTypes[AGENT_SESSION].reads!.taskProcess).toMatchObject({ params: { taskId: "taskId" }, requiredParams: ["taskId"] });
-    expect(output.calls.map(([kind]) => kind)).toEqual(["append", "end"]);
+    expect(output.calls.map(([kind]) => kind)).toEqual(["append"]);
+    expect(output.end).not.toHaveBeenCalled();
     expect(output.calls[0]).toMatchObject(["append", { type: "snapshot", snapshot: {
       cursor: { runId: childRun, streamId, seq: 30 },
       run: { status: "stopped", answerMessageId: answerId, process: expect.arrayContaining([
@@ -260,14 +262,14 @@ it("resumes the admitted child, replaces its cut when required, and releases the
       message: { ...timestampedAnswer, content: [...timestampedAnswer.content] } }, replacementStreamId));
     second.send(frame(22, { type: "agent_end", status: "stopped", stopReason: "stop", errorMessage: null, answerMessageId: answerId,
       messages: [instruction], workspaceCommit: "c".repeat(40), outcome: { private: "Private result" } }, replacementStreamId));
-    await vi.waitFor(() => expect(output.end).toHaveBeenCalledWith({ status: "empty" }));
-    expect(output.calls.at(-2)).toEqual(["append", {
+    await vi.waitFor(() => expect(second.cancel).toHaveBeenCalledTimes(1));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(output.calls.at(-1)).toEqual(["append", {
       type: "event", envelope: { cursor: { runId: childRun, streamId: replacementStreamId, seq: 22 }, timestamp: time,
         event: { type: "agent_end", status: "stopped", stopReason: "stop", answerMessageId: answerId } },
     }, encodeAgentSessionRunPosition({ runId: childRun, streamId: replacementStreamId, seq: 22 })]);
-    expect(output.calls.at(-1)).toEqual(["end", { status: "empty" }]);
+    expect(output.end).not.toHaveBeenCalled();
     expect(second.signal.aborted).toBe(true);
-    expect(second.cancel).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname))
       .toEqual([parentTask, processPath, eventPath, parentTask, processPath, eventPath]);
   } finally {
