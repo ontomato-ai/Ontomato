@@ -90,7 +90,7 @@ export const customerOwnerRead: PanelFixtureRead = async ({ type, name, paramete
 
 export const catalogueOwnerRead: PanelFixtureRead = async ({ type, name, parameters }, owner, viewer) => {
   if (type === USER && name === "principalDirectory") return owner.post("/platform/identity/principals", parameters);
-  if ((type === PRODUCT_PANEL || type === PRODUCT_PROJECTION) && name === "grantRows")
+  if ((type === PRODUCT_PANEL || type === PRODUCT_PROJECTION) && name === "grants")
     return owner.post("/authorization/objects/product-access", parameters);
   if (type === PRODUCT_PANEL && (name === "usedByRows" || name === "referenceGraph"))
     return ownerData(await owner.get("/platform/applications/panel-uses/by-panel", { domainId: viewer.domainId, panelId: String(parameters.primaryKey) }));
