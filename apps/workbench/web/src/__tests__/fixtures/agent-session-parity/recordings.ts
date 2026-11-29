@@ -10,7 +10,8 @@ import {
 import { runtimeStreamFrameSchema, type RuntimeStreamFrame } from "@ontomato/contracts/agent-runtime-events";
 import { runtimeCursorSchema, type RuntimeCursor } from "@ontomato/contracts/agent-runtime-values";
 import { agentTasksSnapshotSchema, type AgentTasksSnapshot } from "@ontomato/contracts/agent-tasks";
-import { sessionHistoryQuerySchema, type SessionHistoryQuery } from "@ontomato/contracts/session-history";
+import { runtimeSessionHistorySchema, sessionHistoryQuerySchema, type SessionHistoryQuery } from "@ontomato/contracts/session-history";
+import { publicHistoryRuns, publicSnapshot, runStatusView } from "../../../../../../../packages/workbench-server/src/platform/agent-runtime/projection";
 
 export const scenarios = [
   "ordinary", "tool", "question", "collaboration", "artifact", "stop", "error", "input-during-run",
@@ -89,9 +90,64 @@ function inputDirectory(name: string) {
 
 const captureRoot = inputDirectory("ONTOMATO_AGENT_SESSION_PARITY_RECORDINGS");
 const benchCases = inputDirectory("ONTOMATO_AGENT_SESSION_PARITY_BENCH_CASES");
+const localErrorRoot = inputDirectory("ONTOMATO_AGENT_SESSION_PARITY_LOCAL_ERROR");
 
 function readJson<T>(file: string): T {
   return JSON.parse(readFileSync(file, "utf8")) as T;
+}
+
+export function loadLocalError(): Recording {
+  const manifest = readJson<{
+    schemaVersion: number;
+    origin: { kind: string; revision: string };
+    scenario: string;
+    sessionId: string;
+    runId: string;
+    streamId: string;
+    frameCount: number;
+    initialCursor: RuntimeCursor;
+    terminalCursor: RuntimeCursor;
+    source: { workbenchHistoryAvailable: boolean };
+    inputs: Record<"initial" | "terminal" | "end" | "frames" | "runtimeHistory", string>;
+  }>(resolve(localErrorRoot, "manifest.json"));
+  if (manifest.schemaVersion !== 1 || manifest.origin.kind !== "local-no-service-directed-evidence"
+      || manifest.origin.revision !== "d6e5792bc46f86261bb5a1f57914f40f732a2c94" || manifest.scenario !== "runtime-error"
+      || manifest.source.workbenchHistoryAvailable !== false) {
+    throw new Error("The local run-error receipt must name the fixed runtime and its non-128 origin");
+  }
+  const files = Object.fromEntries(Object.entries(manifest.inputs).map(([key, file]) => [key, resolve(localErrorRoot, file)]));
+  const initial = agentHostRunSnapshotSchema.parse(readJson(files.initial!));
+  const final = agentHostRunSnapshotSchema.parse(readJson(files.terminal!));
+  const terminalFrame = runtimeStreamFrameSchema.parse(readJson(files.end!));
+  const frames = readFrames(files.frames!);
+  if (initial.run.sessionId !== manifest.sessionId || initial.cursor.runId !== manifest.runId
+    || initial.cursor.streamId !== manifest.streamId || cursorKey(initial.cursor) !== cursorKey(manifest.initialCursor)
+    || cursorKey(final.cursor) !== cursorKey(manifest.terminalCursor) || frames.length !== manifest.frameCount
+    || !isDeepStrictEqual(frames.at(-1), terminalFrame)) {
+    throw new Error("The local run-error payloads disagree with their receipt");
+  }
+  const { query, response } = readJson<{ query: unknown; response: unknown }>(files.runtimeHistory!);
+  const history = runtimeSessionHistorySchema.parse(response);
+  const { session, runs, latestRun, ...page } = history;
+  const host = agentHostSessionHistorySchema.parse({
+    ...page,
+    runs: publicHistoryRuns(runs),
+    latestRun: latestRun && publicSnapshot(latestRun),
+    // The controlled runtime has no Workbench session row. Only the host's display metadata comes from this seam.
+    session: {
+      id: session.id, agentId: session.id, title: "Local runtime error", applicationId: null, workspaceId: session.workspaceId,
+      createdAt: session.createdAt, updatedAt: session.updatedAt, latestRun: session.latestRun && runStatusView(session.latestRun),
+    },
+  });
+  return {
+    scenario: "error", source: localErrorRoot,
+    historyPages: [{ stage: "settled", query: sessionHistoryQuerySchema.parse(query), response: host }],
+    runs: [{
+      initialSnapshot: initial, frames, omittedCount: 0,
+      checkpoints: [{ snapshot: final, provenance: { kind: "recorded", evidence: files.terminal! } }],
+    }],
+    taskSnapshots: [], taskReads: [], acceptedSends: [],
+  };
 }
 
 export function loadRecordings(scenario: Scenario): Recording[] {

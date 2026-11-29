@@ -2,12 +2,13 @@
 
 The tests read the acquisition line's reviewed original files from `会话包切前/运行录制`. Set `ONTOMATO_AGENT_SESSION_PARITY_RECORDINGS` to use another capture directory. Keep credentials, host headers, authorization state, system messages, private tool arguments and environment-specific paths outside the test fixtures. Use dedicated safe inputs on 128. Keep original values and enumerate all redactions in the capture manifest. The tests do not copy the recordings into the repository.
 
-Run the comparison explicitly from the repository root with access to the two reviewed 128 recording directories. Both paths are required.
+Run the comparison explicitly from the repository root with access to the two reviewed 128 recording directories and the reviewed local runtime-error receipt. All three paths are required.
 
 ```sh
 capture_base='/path/to/rollout/analysis/live-reads-2026-11-29/会话包切前'
 ONTOMATO_AGENT_SESSION_PARITY_RECORDINGS="$capture_base/运行录制" \
 ONTOMATO_AGENT_SESSION_PARITY_BENCH_CASES="$capture_base/bench-3010-真实快照边界/cases" \
+ONTOMATO_AGENT_SESSION_PARITY_LOCAL_ERROR="$capture_base/运行级错误-本机替证" \
 pnpm --dir apps/workbench exec vitest run --root web \
   --config src/__tests__/fixtures/agent-session-parity/vitest.parity.config.ts --reporter=verbose
 ```
@@ -18,7 +19,7 @@ The additional isolated 128:3010 recording uses only the reviewed `bench-3010-�
 
 The isolated thinking cut proves that a thinking block was active with its original slot. Its text is redacted from both sides. At the partial-tool cut, the retained frame carries the partial output and the runtime snapshot carries the matching tool in running state. The snapshot's result field is still empty. Prefix and reconnect assertions cover the displayed partial output, while snapshot replacement compares the state supplied by the snapshot. The recorded failed tool has its own exact cut. A surrounding run that ended normally cannot provide the distinct top-level run error case.
 
-The controlled top-level run error is a separate alternative check. The test uses the ordinary capture’s reviewed prefix and changes only the terminal outcome and diagnostic in the history, frame and snapshot inputs sent to both paths. Their actual 128 terminal was a normal stop. The formal history and reply registrations, real SDK and old reducer are exercised across uninterrupted delivery, reconnect and snapshot replacement. The controlled case does not count as a 128 run-error recording, and no original recording is edited.
+The top-level run error is a separate alternative check. The local no-service runtime uses a controlled adapter and produces its own initial and terminal snapshots, history and event stream with no manual terminal changes. The harness receipt is in `运行级错误-本机替证/manifest.json`. The recorded Runtime history is projected with the same public projection helpers and supplied with synthetic Workbench session display metadata at the host service seam. The formal history and reply registrations, real SDK and old reducer are exercised across uninterrupted delivery, reconnect and an authoritative snapshot replacement. The local case is excluded from the 128 recording denominator.
 
 The 3000 collaboration capture at seq 698 has only the earlier compacted `07-run-get.json`. Its seq 720 settlement preserves the thinking, text and tool indices from the original message. After that settlement, the comparison excludes only the relative order of the specific adjacent note and tool. Their content, state and placement relative to all other blocks remain in the comparison. The isolated collaboration recording checks index-preserving transitions at seq 414 → 435 → 436 and seq 128 → 153 → 154, including the same three-slot layout in the latter transition.
 

@@ -27,7 +27,7 @@ import type {
   RegisteredDataReadContext,
 } from "../../../../../../../packages/workbench-server/src/services/product-panels/registered-data-read";
 import {
-  cursorKey, loadRecordings, recordedEvents, referenceCuts, scenarios,
+  cursorKey, loadLocalError, loadRecordings, recordedEvents, referenceCuts, scenarios,
   type HistoryRecording, type Recording, type RunRecording,
 } from "./recordings";
 import { legacyView, sdkView } from "./visible";
@@ -590,23 +590,21 @@ describe("128 original AgentSession page and registered SDK reads", () => {
     }
   }, 120_000);
 
-  it("compares a controlled top-level run error through history, live, reconnect and replacement (not a 128 recording)", async () => {
-    const recording = loadRecordings("ordinary")[0]!;
+  it("compares a local runtime run error through history, live, reconnect and replacement (not a 128 recording)", async () => {
+    const recording = loadLocalError();
     const { sessionId } = setupCase(recording);
+    assertScenario(recording);
     const run = recording.runs[0]!;
     const start = run.initialSnapshot.cursor;
     const events = recordedEvents(run);
     const terminal = events.at(-1)!;
     const ids = [start.runId];
-    if (terminal.event.type !== "agent_end" || terminal.event.stopReason !== "stop") {
-      throw new Error("The controlled run error needs the captured ordinary terminal position");
+    if (terminal.event.type !== "agent_end" || terminal.event.stopReason !== "error" || !terminal.event.errorMessage) {
+      throw new Error("The local runtime receipt needs its own real agent_end error");
     }
-    const original = referenceCuts(run).findLast(cut => sameCursor(cut.cursor, terminal.cursor))!;
-    const outcome = { stopReason: "error" as const, errorMessage: "Controlled engine failure for session read parity" };
-    // Keep the real prefix, identities and terminal position. Both readers get the same controlled outcome.
-    const end = { ...terminal, event: { ...terminal.event, ...outcome } };
-    const endFrame: RuntimeStreamFrame = { type: "event", envelope: end };
-    const stopped = { ...original, run: { ...original.run, ...outcome } };
+    const stopped = referenceCuts(run).findLast(cut => sameCursor(cut.cursor, terminal.cursor))!;
+    const outcome = { stopReason: terminal.event.stopReason, errorMessage: terminal.event.errorMessage };
+    expect(stopped.run).toMatchObject({ status: "stopped", ...outcome });
     const compareEnd = (route: string, actual: ReturnType<typeof sdkView>, expected: ReturnType<typeof legacyView>) => {
       expect(actual, route).toEqual(expected);
       expect(actual.runs[0]?.response, route).toMatchObject({
@@ -614,26 +612,23 @@ describe("128 original AgentSession page and registered SDK reads", () => {
       });
     };
 
-    const historyInput = structuredClone(recording.historyPages.find(entry => entry.stage === "settled")!);
+    const historyInput = recording.historyPages[0]!;
     const historyCut = historyInput.response.latestRun!;
     expect(historyCut.cursor).toEqual(terminal.cursor);
-    Object.assign(historyCut.run, outcome);
-    Object.assign(historyInput.response.runs.find(row => row.id === start.runId)!, outcome);
-    historyInput.response.session.latestRun!.stopReason = outcome.stopReason;
     const history = await readHistory(historyInput);
     const oldHistory = emptyConversation(sessionId);
     applyHistoryPage(oldHistory, structuredClone(historyInput.response));
     applyHistoryLive(oldHistory, structuredClone(historyCut));
-    compareEnd("controlled error in formal history", sdkView(history, [createAgentSessionReadState(history.latestRun!, history.messages).value], ids),
+    compareEnd("local runtime error in formal history with host display metadata supplied at the seam", sdkView(history, [createAgentSessionReadState(history.latestRun!, history.messages).value], ids),
       legacyView(oldHistory, ids, null));
 
     const live = await openReader(recording, run);
     await driveReply(sessionId, live.reader, encodeAgentSessionRunPosition(start), [{
-      after: start, frames: [...run.frames.slice(0, -1), endFrame],
+      after: start, frames: run.frames,
     }]);
     const oldLive = oldAt(live.legacyHistory, run, events.length - 1);
-    applyEnvelope(oldLive, structuredClone(end));
-    compareEnd("controlled error in uninterrupted reply", sdkView(live.history, [live.reader.value], ids), legacyView(oldLive, ids, null));
+    applyEnvelope(oldLive, structuredClone(terminal));
+    compareEnd("local runtime error in uninterrupted reply", sdkView(live.history, [live.reader.value], ids), legacyView(oldLive, ids, null));
 
     const reconnect = await openReader(recording, run);
     const prefix = await driveReply(sessionId, reconnect.reader, encodeAgentSessionRunPosition(start), [{
@@ -644,11 +639,10 @@ describe("128 original AgentSession page and registered SDK reads", () => {
     const oldReconnected = oldAt(reconnect.legacyHistory, run, consumed);
     expect(oldReconnected.runs[start.runId]?.cursor).toEqual({ seq: acknowledged.seq, streamId: acknowledged.streamId });
     await driveReply(sessionId, reconnect.reader, prefix.position, [{
-      after: acknowledged, frames: [...run.frames.slice(consumed, -1), endFrame],
+      after: acknowledged, frames: run.frames.slice(consumed),
     }]);
-    for (const envelope of events.slice(consumed, -1)) applyEnvelope(oldReconnected, structuredClone(envelope));
-    applyEnvelope(oldReconnected, structuredClone(end));
-    compareEnd("controlled error after the shared acknowledged position", sdkView(reconnect.history, [reconnect.reader.value], ids),
+    for (const envelope of events.slice(consumed)) applyEnvelope(oldReconnected, structuredClone(envelope));
+    compareEnd("local runtime error after the shared acknowledged position", sdkView(reconnect.history, [reconnect.reader.value], ids),
       legacyView(oldReconnected, ids, null));
 
     const replacement = await openReader(recording, run);
@@ -658,9 +652,9 @@ describe("128 original AgentSession page and registered SDK reads", () => {
     ], stopped);
     const oldReplacement = oldAt(replacement.legacyHistory, run, 0);
     applyRunSnapshot(oldReplacement, structuredClone(stopped));
-    compareEnd("controlled error in the terminal replacement snapshot", sdkView(replacement.history, [replacement.reader.value], ids),
+    compareEnd("local runtime error in the terminal replacement snapshot", sdkView(replacement.history, [replacement.reader.value], ids),
       legacyView(oldReplacement, ids, null));
-    console.info(`[controlled error, not 128] terminal ${cursorKey(stopped.cursor)}; history, uninterrupted reply, reconnect after ${acknowledged.seq}, replacement.`);
+    console.info(`[local runtime error, not 128] terminal ${cursorKey(stopped.cursor)}; ${outcome.errorMessage}; history with host display metadata seam, uninterrupted reply, reconnect after ${acknowledged.seq}, replacement.`);
   });
 
   it("compares the original task cards with the bound session task snapshot read and replacement stream", async () => {

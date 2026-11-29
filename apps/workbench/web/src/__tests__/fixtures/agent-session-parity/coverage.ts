@@ -92,8 +92,8 @@ const boundaries: Boundary[] = [
     name: "出错后",
     whyMissing: "3010 实录同位工具失败 seq299，父运行仍正常结束；缺真正的运行 error 终态",
     alternative: {
-      test: "agent-session-read-parity.parity.ts › compares a controlled top-level run error through history, live, reconnect and replacement (not a 128 recording)",
-      covers: "非 128 实录；同终止帧/快照和已保留前缀，经正式历史/回复属主、实际 SDK 与旧归并核对终止原因、错误正文和结束时间",
+      test: "agent-session-read-parity.parity.ts › compares a local runtime run error through history, live, reconnect and replacement (not a 128 recording)",
+      covers: "本机 Runtime 受控 adapter、无服务，非 128 实录；原终止帧/快照经正式回复属主、实际 SDK 与旧归并核对终止原因、错误正文和结束时间；Runtime 历史经 Workbench 会话展示元数据 seam 注入正式历史属主",
     },
     matches: cut => cut.run.status === "stopped" && cut.run.stopReason === "error" && Boolean(cut.run.errorMessage),
   },
