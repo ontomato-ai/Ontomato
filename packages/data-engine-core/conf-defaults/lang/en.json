@@ -264,6 +264,18 @@
     "value": "Invalid business knowledge form values"
   },
   {
+    "key": "Admin.knowledge.panel.statusAll",
+    "value": "All"
+  },
+  {
+    "key": "Admin.knowledge.panel.submissionConversation",
+    "value": "Conversation"
+  },
+  {
+    "key": "Admin.knowledge.panel.submissionQuote",
+    "value": "User wording"
+  },
+  {
     "key": "Admin.knowledge.tag.general",
     "value": "General"
   },

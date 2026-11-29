@@ -703,13 +703,10 @@ public class AdminController {
     WorkbenchPanelRead businessKnowledgePanelQuery(ManagementRequestAccess management) {
         return new WorkbenchPanelRead(BussinessKnowledgeForm.OBJECT_TYPE, "query", (subject, parameters) -> {
             management.require(subject, Operations.KNOWLEDGE_READ);
-            var entries = new JSONObject();
             String domainId = subject.identity().domainId();
-            var submissions = pendingKnowledgeService.submissions(domainId);
-            readKnowledgeEntries(domainId)
-                    .forEach((id, entry) -> entries.put(id, knowledgeEntryFacts(entry, submissions)));
             String lang = LocaleContextHolder.getLocale().toLanguageTag();
-            return JSONObject.of("entries", entries, "text", BussinessKnowledgeForm.entryText(lang, langService));
+            return BusinessKnowledgePanelReads.query(readKnowledgeEntries(domainId), pendingKnowledgeService.submissions(domainId),
+                    (String) parameters.get("search"), (String) parameters.getOrDefault("status", "all"), lang, langService);
         });
     }
 
@@ -717,10 +714,9 @@ public class AdminController {
     WorkbenchPanelRead businessKnowledgePanelCounts(ManagementRequestAccess management) {
         return new WorkbenchPanelRead(BussinessKnowledgeForm.OBJECT_TYPE, "counts", (subject, parameters) -> {
             management.require(subject, Operations.KNOWLEDGE_READ);
-            var entries = readKnowledgeEntries(subject.identity().domainId()).values().stream()
-                    .map(AdminController::knowledgeSearchFacts).toList();
             String lang = LocaleContextHolder.getLocale().toLanguageTag();
-            return JSONObject.of("entries", entries, "labels", BussinessKnowledgeForm.statusLabels(lang, langService));
+            return BusinessKnowledgePanelReads.counts(readKnowledgeEntries(subject.identity().domainId()).values(),
+                    (String) parameters.get("search"), lang, langService);
         });
     }
 
@@ -732,7 +728,8 @@ public class AdminController {
             var entry = readKnowledgeEntries(subject.identity().domainId()).get(id);
             if (entry == null) throw new OwnerRefusal("KNOWLEDGE_UNAVAILABLE", "Business knowledge " + id + " is not in this domain");
             String lang = LocaleContextHolder.getLocale().toLanguageTag();
-            return JSONObject.of("entry", knowledgeEntryFacts(entry, pendingKnowledgeService.submissions(subject.identity().domainId())), "text", BussinessKnowledgeForm.entryText(lang, langService));
+            return BusinessKnowledgePanelReads.record(entry, pendingKnowledgeService.submissions(subject.identity().domainId()).get(entry.getKnowledgeID()),
+                    (String) parameters.get("search"), lang, langService);
         });
     }
 

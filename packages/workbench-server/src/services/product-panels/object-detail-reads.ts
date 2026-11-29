@@ -8,7 +8,6 @@ import { tForLocale } from "../../i18n";
 import { findCurrentProduct } from "../../infrastructure/product-current";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import { cachedZodToRuntimeJsonSchema } from "../../utils/zod-json-schema";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { currentDefinitionAccess, definitionVisibleInRange, type DefinitionVisibilityRange } from "./access";
@@ -154,9 +153,7 @@ export const objectDetailDataReadRegistrations: RegisteredDataReadRegistration[]
   },
   {
     typeId: OBJECT_TYPE, method: "detailPanelForm",
-    plan: context => objectDetailPlan(context, objectDetailRegisteredRead((adapter, key, params) => {
-      requireFormFieldNames(params.values, "values");
-      return adapter.form(key, params.values as PanelFormValues | undefined);
-    }), "detailPanelForm"),
+    plan: context => objectDetailPlan(context, objectDetailRegisteredRead((adapter, key, params) =>
+      adapter.form(key, params.values as PanelFormValues | undefined)), "detailPanelForm"),
   },
 ];
