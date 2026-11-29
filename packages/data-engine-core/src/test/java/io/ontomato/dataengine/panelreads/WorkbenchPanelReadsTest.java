@@ -145,7 +145,7 @@ class WorkbenchPanelReadsTest {
         var executor = mock(WorkbenchPanelReadExecutor.class);
         when(executor.submit(anyLong(), any())).thenAnswer(call ->
             CompletableFuture.supplyAsync(call.<Supplier<?>>getArgument(1), worker));
-        when(executor.submitProductGraph(anyLong(), any())).thenAnswer(call ->
+        when(executor.enqueue(anyLong(), any())).thenAnswer(call ->
             CompletableFuture.supplyAsync(call.<Supplier<?>>getArgument(1), worker));
         when(executor.inReadTransaction(anyLong(), any())).thenAnswer(call -> call.<Supplier<?>>getArgument(1).get());
         class LoggingInterceptors extends InterceptorRegistry {
@@ -876,6 +876,55 @@ class WorkbenchPanelReadsTest {
         verify(callers).serviceCaller(CALLER, "d");
         verify(outputs).executeMetric(argThat(body -> "org".equals(body.getString("id"))), any(), any());
         verifyNoMoreInteractions(outputs);
+    }
+
+    @Test
+    void productGraphOnlyCapturesQueryAccessForMetricsAndKeepsItsFailureLocal() throws Exception {
+        authenticated();
+        var requestThread = Thread.currentThread();
+        var range = new ObjectVisibilityRange(false, null, Set.of(), false);
+        when(authorization.readObjectRanges(same(subject), any(), eq(Set.of(Verb.USE))))
+            .thenReturn(Map.of(Verb.USE, range));
+        when(graphModel.productGraphLabel(subject, "org")).thenAnswer(call -> {
+            assertNotSame(requestThread, Thread.currentThread());
+            return "Organization";
+        });
+        doAnswer(call -> {
+            assertSame(requestThread, Thread.currentThread());
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Query access denied");
+        }).when(identity).requireQueryAccess("u", "d");
+        var graph = directRead("platform:ObjectType", "productGraph").replace("\"parameters\":{}", """
+            "parameters":{"panelIds":[],"projectionIds":[],"objectTypes":["org"],"actions":[],"metrics":[]}
+            """);
+
+        http.perform(request(batch(graph)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[0].payload.objectTypes.org.payload").value("Organization"))
+            .andExpect(jsonPath("$.results[0].payload.metrics").isEmpty());
+        verify(identity, never()).requireQueryAccess("u", "d");
+
+        var withMetrics = graph.replace("\"metrics\":[]", "\"metrics\":[\"first\",\"second\"]");
+        http.perform(request(batch(withMetrics, withMetrics)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[*].status", org.hamcrest.Matchers.contains("ready", "ready")))
+            .andExpect(jsonPath("$.results[*].payload.objectTypes.org.payload",
+                org.hamcrest.Matchers.contains("Organization", "Organization")))
+            .andExpect(jsonPath("$.results[*].payload.metrics.*.status",
+                org.hamcrest.Matchers.contains("forbidden", "forbidden", "forbidden", "forbidden")));
+        verify(identity).requireQueryAccess("u", "d");
+        verifyNoInteractions(metrics);
+    }
+
+    @Test
+    void productGraphRejectsAppendBeforeParsingReferences() throws Exception {
+        authenticated();
+        var append = directRead("platform:ObjectType", "productGraph")
+            .replace("\"parameters\":{}", "\"parameters\":{},\"action\":\"append\"");
+        http.perform(request(batch(append)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[0].code").value("PANEL_LIVE_READ_UNSUPPORTED"));
+        verify(identity, never()).requireQueryAccess("u", "d");
+        verifyNoInteractions(graphModel, graphAction, graphGrants);
     }
 
     @Test

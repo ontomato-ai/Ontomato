@@ -28,7 +28,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 /** Product graph facts are read sequentially by their existing owners. Workbench owns the graph. */
 @Component
-final class WorkbenchProductGraphRead implements WorkbenchReadRegistration {
+final class WorkbenchProductGraphRead implements PreparedMetadataRead {
     private final ApplicationCatalog applications;
     private final AuthorizationService authorization;
     private final AuthorizationPolicyGovernanceController grants;
@@ -53,7 +53,7 @@ final class WorkbenchProductGraphRead implements WorkbenchReadRegistration {
     @Override public String type() { return "platform:ObjectType"; }
     @Override public String name() { return "productGraph"; }
 
-    boolean acceptsCallerScope() { return true; }
+    @Override public boolean acceptsCallerScope() { return true; }
 
     record References(Set<String> panelIds, Set<String> projectionIds, Set<String> objectTypes,
                       Set<String> actions, Set<String> metrics) {
@@ -80,14 +80,23 @@ final class WorkbenchProductGraphRead implements WorkbenchReadRegistration {
 
     private record ApplicationFacts(ItemResult references, ItemResult grants) {}
 
-    Facts read(SubjectContext subject, References refs, Callable<Access> queryAccess, long deadline) {
+    @Override
+    public Supplier<Object> prepare(SubjectContext subject, Map<String, Object> parameters,
+                                    long deadlineNanos, Callable<Access> captureQueryAccess) {
+        var refs = References.parse(parameters);
+        var metrics = prepareMetricLabels(refs.metrics(), captureQueryAccess, deadlineNanos);
+        return () -> read(subject, refs, metrics, deadlineNanos);
+    }
+
+    private Facts read(SubjectContext subject, References refs, Supplier<Map<String, ItemResult>> metricLabels,
+                       long deadline) {
         var panels = fact(deadline, false, () -> range(subject, Kind.PANEL, refs.panelIds()));
         var projections = fact(deadline, false, () -> range(subject, Kind.PROJECTION, refs.projectionIds()));
         var directory = applicationFacts(subject, refs.panelIds(), deadline);
         return new Facts(panels, projections, directory.references(), directory.grants(),
             labels(refs.objectTypes(), id -> fact(deadline, false, () -> model.productGraphLabel(subject, id))),
             labels(refs.actions(), id -> fact(deadline, false, () -> actions.productGraphLabel(subject, id))),
-            metricLabels(refs.metrics(), queryAccess, deadline));
+            metricLabels.get());
     }
 
     private ObjectVisibilityRange range(SubjectContext subject, Kind kind, Set<String> candidates) {
@@ -107,16 +116,17 @@ final class WorkbenchProductGraphRead implements WorkbenchReadRegistration {
                 fact(deadline, false, () -> grants.productGraphAuthorization(subject, candidates)));
     }
 
-    private Map<String, ItemResult> metricLabels(Set<String> ids, Callable<Access> queryAccess, long deadline) {
-        if (ids.isEmpty()) return Map.of();
+    private Supplier<Map<String, ItemResult>> prepareMetricLabels(Set<String> ids, Callable<Access> captureQueryAccess,
+                                                                 long deadline) {
+        if (ids.isEmpty()) return Map::of;
         Access access;
         try {
-            access = queryAccess.call();
+            access = captureQueryAccess.call();
         } catch (Exception failure) {
             var refusal = WorkbenchPanelReads.captureFailure(failure, true);
-            return labels(ids, id -> refusal);
+            return () -> labels(ids, id -> refusal);
         }
-        return labels(ids, id -> fact(deadline, true, () -> metricName(id, access)));
+        return () -> labels(ids, id -> fact(deadline, true, () -> metricName(id, access)));
     }
 
     private String metricName(String id, Access access) {
