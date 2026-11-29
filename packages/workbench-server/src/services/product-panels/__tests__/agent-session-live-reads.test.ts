@@ -403,6 +403,19 @@ describe("platform:AgentSession history and reply reads", () => {
     expect(history.runs[0]!.process).toContainEqual(expect.objectContaining({ kind: "tool", status: "running" }));
   });
 
+  it("places an input received early but consumed after the assistant inside the response", async () => {
+    const page = serviceHistoryPage();
+    const steered = { ...userRecord, id: "77777777-7777-4777-8777-777777777777", messageSeq: 2, contextSeq: 3,
+      message: { ...userMessage, content: "Follow up" } };
+    const before = { ...assistantRecord, messageSeq: 3, contextSeq: 2 };
+    service.history.mockResolvedValue({ ...page, messages: [steered, before] });
+    const ctx = context("history");
+    const history = agentSessionHistoryValueSchema.parse(await (await registration("history").plan(ctx)).present([{ status: "ready" }], ctx));
+    for (const run of [history.runs[0]!, history.latestRun!.run]) {
+      expect(run.process.at(-1)).toMatchObject({ kind: "input", messageId: steered.id, text: "Follow up" });
+    }
+  });
+
   it("resumes the exact runtime cursor, filters private system messages and does not renumber public frames", async () => {
     const initial = { runId, streamId, seq: 5 };
     runtime.frameSets = [[

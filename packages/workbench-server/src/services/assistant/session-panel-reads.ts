@@ -1,4 +1,4 @@
-import { sessionMessageProcessPart, sessionProcessInput } from "@ontomato/contracts/agent-session-message-process";
+import { orderedSessionRecords, sessionMessageProcessPart, sessionProcessInput } from "@ontomato/contracts/agent-session-message-process";
 import {
   agentSessionProcessDetailSchema,
   decodeAgentSessionRunPosition,
@@ -265,7 +265,7 @@ function projectProcess(
       execution ? toolResultOutput(execution.result) : result?.output ?? ""));
   };
   let responseOpen = false;
-  for (const record of records) {
+  for (const record of orderedSessionRecords(records)) {
     if (record.runId !== runId) continue;
     const message = record.message;
     if (message.role !== "assistant") {

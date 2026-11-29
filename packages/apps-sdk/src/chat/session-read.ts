@@ -1,4 +1,4 @@
-import { sessionMessageProcessPart, sessionProcessInput } from "@ontomato/contracts/agent-session-message-process";
+import { orderedSessionRecords, sessionMessageProcessPart, sessionProcessInput } from "@ontomato/contracts/agent-session-message-process";
 import type {
   AgentSessionMessage,
   AgentSessionMessageRecord,
@@ -70,6 +70,11 @@ function updateMessageProcess(
           };
           current = at < 0 ? [...current, named] : current.flatMap((entry, pos) =>
             pos === at ? [named] : pos === byId ? [] : [entry]);
+        } else if (settled && known?.kind === "tool") {
+          // A cut can already identify the call while the runtime is still assembling its arguments.
+          current = current.slice();
+          current[byId] = { ...known, toolName: part.name, activity: part.activity, skill: part.skill,
+            text: part.text, input: part.input };
         }
       }
       continue;
@@ -127,7 +132,8 @@ export function createAgentSessionReadState(initial: AgentSessionRunSnapshotValu
   const settled = new Map(historyMessages.map(row => [row.id, row]));
   function fromSnapshot(cut: AgentSessionRunSnapshotValue): DisplaySnapshot {
     for (const row of cut.messages) settled.set(row.id, row);
-    return { ...cut, run: { ...cut.run, usage: agentSessionRunUsage(cut.run, [...settled.values()]) } };
+    return { ...cut, messages: orderedSessionRecords(cut.messages),
+      run: { ...cut.run, usage: agentSessionRunUsage(cut.run, [...settled.values()]) } };
   }
   let value = fromSnapshot(initial);
   // Runtime block indices can skip content that has no public delta. Keep those indices until the full message arrives.
@@ -203,7 +209,7 @@ export function createAgentSessionReadState(initial: AgentSessionRunSnapshotValu
             next.run = { ...value.run, process: [...value.run.process, input] };
           }
         }
-        next.messages = [...value.messages.filter(row => row.id !== message.id), message].sort((a, b) => a.messageSeq - b.messageSeq);
+        next.messages = orderedSessionRecords([...value.messages.filter(row => row.id !== message.id), message]);
         settled.set(message.id, message);
         if (event.type === "message_end" && event.message.role === "assistant") {
           next.run = { ...next.run, usage: agentSessionRunUsage(next.run, [...settled.values()]) };

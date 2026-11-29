@@ -133,3 +133,14 @@ test("the preparing block becomes the tool at the same message index and keeps i
   assert.deepEqual(reader.value.run.process.map(entry => [entry.kind, entry.order]), [["note", 4], ["tool", 126]]);
   assert.equal(reader.value.run.process[1].toolCallId, stub.toolCallId);
 });
+
+test("a finalized message fills the already identified tool at a snapshot cut", () => {
+  const id = "77777777-7777-4777-8777-777777777777";
+  const row = { ...stub, toolName: "write", text: "", input: "{}", order: 12, status: "running", output: "previous output" };
+  const reader = createAgentSessionReadState(snapshot(streamId, 238, [row]));
+  const block = { type: "toolCall", id: row.toolCallId, name: "write", input: '{"path":"demo.md","content":"example"}',
+    activity: "write", skill: null, text: "demo.md" };
+  reader.apply(frame(streamId, 572, { type: "message_end", messageId: id, messageSeq: 7, contextSeq: 6,
+    message: { role: "assistant", content: [block], stopReason: "toolUse", timestamp: 1 } }));
+  assert.deepEqual(reader.value.run.process, [{ ...row, activity: "write", text: "demo.md", input: block.input }]);
+});

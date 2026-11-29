@@ -35,3 +35,22 @@ export function sessionProcessInput(
     ...(answer && message.replyTo !== undefined && { replyTo: message.replyTo }),
     ...(answer && questionText !== undefined && { question: questionText }) };
 }
+
+/** Consumed messages follow model order. Unconsumed records stay after all consumed records that arrived before them. */
+export function orderedSessionRecords<T extends { messageSeq: number; contextSeq: number | null }>(records: readonly T[]): T[] {
+  const consumed = records.filter(row => row.contextSeq !== null).sort((a, b) => a.contextSeq! - b.contextSeq!);
+  const received = records.filter(row => row.contextSeq === null).sort((a, b) => a.messageSeq - b.messageSeq);
+  const receiptOrder = consumed.map((row, index) => ({ seq: row.messageSeq, index })).sort((a, b) => a.seq - b.seq);
+  const after = new Map<number, T[]>();
+  let cursor = 0;
+  let anchor = -1;
+  for (const row of received) {
+    while (cursor < receiptOrder.length && receiptOrder[cursor]!.seq < row.messageSeq) {
+      anchor = Math.max(anchor, receiptOrder[cursor++]!.index);
+    }
+    const group = after.get(anchor);
+    if (group) group.push(row);
+    else after.set(anchor, [row]);
+  }
+  return [...(after.get(-1) ?? []), ...consumed.flatMap((row, index) => [row, ...(after.get(index) ?? [])])];
+}
