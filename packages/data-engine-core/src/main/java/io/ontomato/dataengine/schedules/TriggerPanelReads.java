@@ -3,6 +3,7 @@ package io.ontomato.dataengine.schedules;
 import static io.ontomato.dataengine.schedules.ScheduleJson.*;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.ontomato.dataengine.applications.ApplicationCatalog;
 import io.ontomato.dataengine.bean.trigger.Trigger;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.panelreads.OntologyNeighborScope;
@@ -123,9 +124,9 @@ class TriggerPanelReads {
   }
 
   @Bean
-  WorkbenchPanelRead triggerPanelStatus() {
+  WorkbenchPanelRead triggerPanelStatus(ApplicationCatalog applications) {
     return new WorkbenchPanelRead(TYPE, "status", (subject, parameters) ->
-        tasks.list(subject.asJavaUser(), null, null, null, true, false));
+        tasks.panelStatus(subject.asJavaUser(), applications.builtinName("schedules", LocaleContextHolder.getLocale())));
   }
 
   @Bean

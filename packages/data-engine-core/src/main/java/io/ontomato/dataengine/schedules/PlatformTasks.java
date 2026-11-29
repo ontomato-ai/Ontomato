@@ -197,6 +197,13 @@ public class PlatformTasks {
     return result;
   }
 
+  JsonNode panelStatus(SubjectContext subject, String label) {
+    var hasCredentialPaused = readable(subject, null, null, null).stream().anyMatch(PlatformTasks::pausedForCredential);
+    var actor = subject.identity();
+    return object("primaryKey", "schedules-status", "label", label, "fields", object(), "outputs",
+        object("hasCredentialPaused", hasCredentialPaused, "credentialStatus", credentialStatus(actor.domainId(), actor.userId())));
+  }
+
   private List<Trigger> readable(SubjectContext subject, String app, String kind, String status) {
     return store.candidates(subject.identity().domainId(), app, kind, status).stream()
         .filter(task -> canRead(subject, task)).toList();
