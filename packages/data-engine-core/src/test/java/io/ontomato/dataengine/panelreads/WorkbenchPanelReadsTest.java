@@ -787,15 +787,16 @@ class WorkbenchPanelReadsTest {
             .andExpect(jsonPath("$.results[2].payload.options[3].unavailable.reason").value("fr:panels.agentOptions.deleted"))
             .andExpect(jsonPath("$.results[2].payload.options[4].unavailable.reason").value("fr:panels.agentOptions.not-member"));
 
+        var paged = options.replace("{\"selected\":\"registered\"}", "{\"page\":{\"number\":%s,\"size\":%s}}");
         http.perform(request(batch(first, second, resolve.formatted("[1]"), resolve.formatted("[\"\"]"),
                 resolve.formatted("[\" \"]"), resolve.formatted("[\"anonymous\"]"),
-                options.replace("{\"selected\":\"registered\"}", "{\"page\":{\"number\":1,\"size\":101}}"))))
+                paged.formatted(1, 101), paged.formatted(2147483648L, 10), paged.formatted(1, 2147483648L))))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.results[0].payload.options[*].primaryKey", org.hamcrest.Matchers.is(List.of("@default"))))
             .andExpect(jsonPath("$.results[1].payload.options").isEmpty())
-            .andExpect(jsonPath("$.results[2:].status", org.hamcrest.Matchers.is(List.of("error", "error", "error", "error", "error"))))
+            .andExpect(jsonPath("$.results[2:].status", org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("error"))))
             .andExpect(jsonPath("$.results[2:].code", org.hamcrest.Matchers.is(List.of("PANEL_READ_INPUT_INVALID", "PANEL_READ_INPUT_INVALID",
-                "INVALID_REQUEST", "PANEL_READ_OWNER_RESPONSE_INVALID", "INVALID_REQUEST"))));
+                "INVALID_REQUEST", "PANEL_READ_OWNER_RESPONSE_INVALID", "INVALID_REQUEST", "INVALID_REQUEST", "INVALID_REQUEST"))));
         verify(executionIdentity).options("d", "", 1, 20);
         verify(executionIdentity).options("d", "ali", 2, 10);
         verify(executionIdentity, times(2)).selected("d", "off");

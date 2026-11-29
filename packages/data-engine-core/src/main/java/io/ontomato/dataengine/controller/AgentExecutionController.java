@@ -49,8 +49,10 @@ public class AgentExecutionController {
       int pageSize = 20;
       if (parameters.containsKey("page")) {
         var page = (Map<?, ?>) parameters.get("page");
-        pageNum = (Integer) page.get("number");
-        pageSize = (Integer) page.get("size");
+        if (!(page.get("number") instanceof Integer number) || !(page.get("size") instanceof Integer size))
+          throw AgentHttpException.invalid("Invalid page");
+        pageNum = number;
+        pageSize = size;
       }
       requirePage(pageNum, pageSize);
       var members = settings.options(subject, keyword, pageNum, pageSize);
