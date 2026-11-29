@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createAgentSessionReadState } from "../session-read.ts";
+import { createAgentSessionReadState, orderAgentSessionProcess } from "../session-read.ts";
 
 const runId = "33333333-3333-4333-8333-333333333333";
 const sessionId = "11111111-1111-4111-8111-111111111111";
@@ -171,4 +171,176 @@ test("a task card merges its narrow snapshot and frames without adding session f
     ...cut.run, status: "stopped", stopReason: "stop", process: [{ ...partial.run.process[0], status: "unknown" }],
   });
   assert.deepEqual(Object.keys(reader.value).sort(), Object.keys(cut).sort());
+});
+
+const firstMessageId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const secondMessageId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const firstNoteKey = `note:${firstMessageId}:0`;
+const secondNoteKey = `note:${secondMessageId}:0`;
+
+function note(id, messageSeq, timestamp) {
+  return { id, runId, contextSeq: messageSeq, messageSeq,
+    message: { role: "assistant", timestamp, stopReason: "toolUse", content: [{ type: "text", text: id }] } };
+}
+
+function detailEntry(key, ref, timestamp) {
+  return { key: `detail:${runId}:${key}`, runId, kind: "detail",
+    ...(timestamp === undefined ? {} : { timestamp }),
+    detail: { key, scope: ref ? "message" : "run", ref, category: "diagnostic", text: key, level: "info", action: null } };
+}
+
+const messages = [note(firstMessageId, 1, 100), note(secondMessageId, 2, 300)];
+const generalDetail = detailEntry("general", null, 200);
+const attachedDetail = detailEntry("attached", firstMessageId, 400);
+
+function messageEnd(seq, { id, contextSeq, messageSeq, message }) {
+  return frame(streamId, seq, { type: "message_end", messageId: id, contextSeq, messageSeq, message });
+}
+
+test("a late message detail goes after the referenced message in continuous delivery", () => {
+  const reader = createAgentSessionReadState(snapshot(streamId, 0));
+  reader.apply(messageEnd(1, messages[0]));
+  reader.apply(messageEnd(2, messages[1]));
+  reader.apply(frame(streamId, 3, { type: "process_changed", entry: detailEntry("linked-without-time", firstMessageId) }));
+  assert.deepEqual(reader.value.run.process.map(entry => entry.kind === "detail" ? entry.detail.key : entry.key),
+    [firstNoteKey, "linked-without-time", secondNoteKey]);
+  assert.equal(Object.hasOwn(reader.value.run.process[1], "timestamp"), false);
+});
+
+test("first display times give history, initial and replacement snapshots and live delivery the same process order", () => {
+  const noTime = detailEntry("without-time", null);
+  const raw = [
+    ...messages.map(({ id }, order) => ({ kind: "note", key: `note:${id}:0`, runId, messageId: id, order, text: id, final: true })),
+    { ...generalDetail, order: 2 }, { ...attachedDetail, order: 3 }, { ...noTime, order: 4 },
+  ];
+  const cut = { ...snapshot(streamId, 9, raw), messages };
+  const expected = [firstNoteKey, attachedDetail.key, generalDetail.key, secondNoteKey, noTime.key];
+  const keys = entries => entries.map(entry => entry.key);
+  const initial = createAgentSessionReadState(cut);
+  assert.deepEqual(keys(initial.value.run.process), expected);
+  assert.deepEqual(initial.value.run.process.map(entry => entry.order), [0, 3, 2, 1, 4]);
+  const historyCut = { ...cut, messages: [] };
+  assert.deepEqual(keys(createAgentSessionReadState(historyCut, messages).value.run.process), expected);
+  assert.deepEqual(keys(orderAgentSessionProcess(cut.run.process, messages)), expected);
+  assert.deepEqual(keys(cut.run.process), keys(raw));
+
+  const reader = createAgentSessionReadState(snapshot(streamId, 0));
+  const pushDetail = (seq, entry) => reader.apply(frame(streamId, seq, { type: "process_changed", entry }));
+  reader.apply(messageEnd(1, messages[0]));
+  pushDetail(2, generalDetail);
+  reader.apply(messageEnd(3, messages[1]));
+  pushDetail(4, attachedDetail);
+  pushDetail(5, noTime);
+  assert.deepEqual(keys(reader.value.run.process), expected);
+  pushDetail(6, { ...generalDetail, timestamp: 600, detail: { ...generalDetail.detail, text: "updated" } });
+  pushDetail(7, { ...noTime, timestamp: 700 });
+  assert.deepEqual(keys(reader.value.run.process), expected);
+  assert.equal(reader.value.run.process[2].timestamp, 200);
+  assert.equal(reader.value.run.process[2].detail.text, "updated");
+  assert.equal(Object.hasOwn(reader.value.run.process[4], "timestamp"), false);
+
+  reader.apply({ type: "snapshot", snapshot: cut });
+  assert.deepEqual(keys(reader.value.run.process), expected);
+});
+
+function pageNotes(messageId, texts) {
+  return texts.map((text, order) => ({ kind: "note", key: `note:${messageId}:${order}`,
+    runId, messageId, order, text, final: true }));
+}
+
+test("a process assembled from two history pages keeps both page prefixes intact", () => {
+  const early = pageNotes(firstMessageId, ["A1", "A2"]);
+  const tail = pageNotes(secondMessageId, ["B1", "B2"]);
+  const process = [...early, ...tail, { ...generalDetail, order: 2 }];
+  assert.deepEqual(orderAgentSessionProcess(process, messages).map(entry => entry.kind === "detail" ? entry.detail.key : entry.text),
+    ["A1", "A2", "general", "B1", "B2"]);
+  assert.deepEqual(process.map(entry => entry.order), [0, 1, 0, 1, 2]);
+});
+
+test("a reply reader keeps its loaded history across append and replacement without changing the cursor", () => {
+  const early = pageNotes(firstMessageId, ["A1", "A2"]);
+  const tail = pageNotes(secondMessageId, ["B1", "B2"]);
+  const cut = { ...snapshot(streamId, 9, tail), messages: [messages[1]] };
+  const reader = createAgentSessionReadState(cut);
+  const history = [...early, { ...tail[0], text: "older B1" }, { ...generalDetail, order: 2 }];
+  const text = value => value.run.process.map(entry => entry.kind === "detail" ? entry.detail.key : entry.text);
+
+  const merged = reader.mergeHistory(messages, history);
+  assert.equal(reader.value, merged);
+  assert.deepEqual(merged.cursor, cut.cursor);
+  assert.deepEqual(text(merged), ["A1", "A2", "general", "B1", "B2"]);
+  assert.deepEqual(merged.run.process.map(entry => entry.order), [0, 1, 2, 0, 1]);
+
+  reader.apply(frame(streamId, 10, { type: "process_changed", entry: attachedDetail }));
+  assert.deepEqual(text(reader.value), ["A1", "A2", "attached", "general", "B1", "B2"]);
+
+  const replacementStream = "55555555-5555-4555-8555-555555555555";
+  const replacement = { ...snapshot(replacementStream, 3, [
+    { ...tail[0], text: "new B1" }, tail[1], { ...attachedDetail, order: 2 },
+  ]), messages: cut.messages };
+  const replaced = reader.apply({ type: "snapshot", snapshot: replacement });
+  assert.deepEqual(replaced.cursor, replacement.cursor);
+  assert.deepEqual(text(replaced), ["A1", "A2", "attached", "general", "new B1", "B2"]);
+
+  const updated = reader.apply(frame(replacementStream, 4, { type: "process_changed",
+    entry: { ...generalDetail, timestamp: 600, detail: { ...generalDetail.detail, text: "updated" } } }));
+  assert.deepEqual(text(updated), ["A1", "A2", "attached", "general", "new B1", "B2"]);
+  assert.equal(updated.run.process[3].timestamp, 200);
+  assert.equal(updated.run.process[3].detail.text, "updated");
+
+  const terminal = reader.apply(frame(replacementStream, 5, {
+    type: "agent_end", status: "stopped", stopReason: "stop", errorMessage: null, workspaceCommit: null, answerMessageId: secondMessageId,
+  }));
+  assert.deepEqual(text(terminal), ["A1", "A2", "attached", "general"]);
+});
+
+function counts(input) {
+  return { input, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: input };
+}
+
+function withUsage(row, input) {
+  return { ...row, message: { ...row.message, usageCounts: counts(input) } };
+}
+
+test("same-run history pages join reply usage by message ID and keep the report authoritative", () => {
+  const early = withUsage(messages[0], 11);
+  const tail = withUsage(messages[1], 7);
+  const otherRun = withUsage({ ...note("cccccccc-cccc-4ccc-8ccc-cccccccccccc", 3, 500), runId: sessionId }, 90);
+  const cut = { ...snapshot(streamId, 9), messages: [tail] };
+  const reader = createAgentSessionReadState(cut);
+  assert.deepEqual(reader.value.run.usage, { counts: counts(7) });
+
+  const history = [early, withUsage(tail, 30), otherRun];
+  assert.deepEqual(reader.mergeHistory(history, []).run.usage, { counts: counts(18) });
+  assert.deepEqual(reader.value.cursor, cut.cursor);
+  reader.apply(messageEnd(10, early));
+  assert.deepEqual(reader.apply(messageEnd(11, early)).run.usage, { counts: counts(18) });
+
+  const report = { counts: counts(40), lastCallTokens: 7 };
+  reader.apply(frame(streamId, 12, { type: "usage_updated", usage: report }));
+  assert.deepEqual(reader.mergeHistory(history, []).run.usage, report);
+  reader.apply(frame(streamId, 13, { type: "usage_updated", usage: { counts: counts(0) } }));
+  assert.equal(reader.mergeHistory(history, []).run.usage, undefined);
+});
+
+test("a full reply snapshot replaces stale usage even when its stream is unchanged", () => {
+  const early = withUsage(messages[0], 11);
+  const tail = withUsage(messages[1], 7);
+  const obsolete = withUsage(note("dddddddd-dddd-4ddd-8ddd-dddddddddddd", 3, 500), 50);
+  const cut = { ...snapshot(streamId, 9), messages: [tail] };
+  const reader = createAgentSessionReadState(cut, [early]);
+  assert.deepEqual(reader.apply(messageEnd(10, obsolete)).run.usage, { counts: counts(68) });
+
+  const authoritative = withUsage(early, 4);
+  const replacement = { ...snapshot(streamId, 11), messages: [authoritative, messages[1]] };
+  assert.deepEqual(reader.apply({ type: "snapshot", snapshot: replacement }).run.usage, { counts: counts(4) });
+  assert.deepEqual(reader.mergeHistory([early, tail, obsolete], []).run.usage, { counts: counts(4) });
+
+  const newerTail = withUsage(tail, 9);
+  const partial = { ...snapshot(streamId, 12), messages: [newerTail] };
+  assert.deepEqual(reader.applyHistoryCut(partial).run.usage, { counts: counts(13) });
+
+  const newStream = "55555555-5555-4555-8555-555555555555";
+  const emptyReplacement = snapshot(newStream, 1);
+  assert.equal(reader.apply({ type: "snapshot", snapshot: emptyReplacement }).run.usage, undefined);
 });

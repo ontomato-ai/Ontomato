@@ -1,4 +1,4 @@
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import {
   mountPanel,
   panelAddress,
@@ -58,6 +58,78 @@ function layoutPayloadFromChange(change) {
       };
     }),
   };
+}
+
+function chartStyleOptions(file) {
+  const { series, ontomato, xAxis, yAxis } = file ?? {};
+  if (!series?.length || ontomato?.bindings?.length) return null;
+
+  if (series.length === 1 && series[0].type === "pie" && !series[0].roseType && typeof series[0].encode?.itemName === "string"
+    && typeof series[0].encode?.value === "string") {
+    const radius = series[0].radius;
+    const innerRadius = Array.isArray(radius) ? Number.parseFloat(radius[0]) : 0;
+    return { current: innerRadius > 0 ? "donut" : "pie", choices: ["pie", "donut"] };
+  }
+
+  // Use the existing category/value mapping. Multiple axes, mixed series, and stacked charts need a dedicated editor.
+  const vertical = xAxis?.type === "category" && yAxis?.type === "value";
+  const horizontal = xAxis?.type === "value" && yAxis?.type === "category";
+  if ((!vertical && !horizontal) || !series.every(item =>
+    item.type === series[0].type && ["bar", "line"].includes(item.type) && !item.stack
+    && typeof item.encode?.x === "string" && typeof item.encode?.y === "string"
+    && !item.xAxisIndex && !item.yAxisIndex && !item.markPoint && !item.markLine && !item.markArea
+    && !item.coordinateSystem && !item.encode?.xAxis && !item.encode?.yAxis
+  )) return null;
+
+  if (horizontal && series[0].type !== "bar") return null;
+  const area = series.every(item => Boolean(item.areaStyle));
+  if (series.some(item => Boolean(item.areaStyle) !== area)) return null;
+  const current = horizontal ? "horizontalBar" : series[0].type === "bar" ? "bar" : area ? "area" : "line";
+  const choices = ["bar", "line", "area"];
+  if (!file.dataZoom && !file.axisPointer && !file.visualMap && !file.tooltip?.axisPointer) choices.splice(1, 0, "horizontalBar");
+  return choices.includes(current) ? { current, choices } : null;
+}
+
+function restyleChart(file, current, next) {
+  const preview = JSON.parse(JSON.stringify(file));
+  if (next === "pie" || next === "donut") {
+    const radius = preview.series[0].radius;
+    const outer = Array.isArray(radius) ? radius[1] : radius ?? "70%";
+    const inner = typeof outer === "number" ? outer * 0.55 : `${Number.parseFloat(outer) * 0.55}%`;
+    preview.series[0].radius = next === "donut" ? [inner, outer] : outer;
+    return preview;
+  }
+
+  const transpose = (current === "horizontalBar") !== (next === "horizontalBar");
+  if (transpose) [preview.xAxis, preview.yAxis] = [preview.yAxis, preview.xAxis];
+  const type = next === "bar" || next === "horizontalBar" ? "bar" : "line";
+  for (const series of preview.series) {
+    if (transpose) [series.encode.x, series.encode.y] = [series.encode.y, series.encode.x];
+    if (series.type !== type) {
+      delete series.label;
+      delete series.emphasis?.label;
+      if (type === "line") {
+        delete series.barMaxWidth;
+        delete series.barWidth;
+        delete series.barMinWidth;
+        delete series.barGap;
+        delete series.barCategoryGap;
+      } else {
+        delete series.smooth;
+        delete series.lineStyle;
+        delete series.symbol;
+        delete series.symbolSize;
+        delete series.showSymbol;
+      }
+    } else if (transpose) {
+      delete series.label;
+      delete series.emphasis?.label;
+    }
+    series.type = type;
+    if (next === "area") series.areaStyle ??= {};
+    else delete series.areaStyle;
+  }
+  return preview;
 }
 
 function outcomeOf(receipt) {
@@ -258,6 +330,12 @@ await mountPanel({
         : t("dialog.parametersTitle"),
     );
 
+    const styleDialogTitle = computed(() =>
+      selectedCardTitle.value
+        ? t("dialog.styleTitleWithName", { name: selectedCardTitle.value })
+        : t("card.style"),
+    );
+
     const sourceDialogTitle = computed(() =>
       selectedCardTitle.value
         ? t("dialog.metricSourceTitleWithName", { name: selectedCardTitle.value })
@@ -281,6 +359,28 @@ await mountPanel({
         }
       },
     });
+
+    const styleFile = shallowRef(null);
+    const styleSelection = ref("");
+    const styleSaving = ref(false);
+    const styleOptions = computed(() => chartStyleOptions(styleFile.value));
+    const stylePreview = computed(() => {
+      if (!styleOptions.value || styleSelection.value === styleOptions.value.current) return styleFile.value;
+      return restyleChart(styleFile.value, styleOptions.value.current, styleSelection.value);
+    });
+    const styleDialogOpen = computed({
+      get: () => values.value.cardDialog === "style" && hasCard.value,
+      set: (open) => {
+        if (!open && !styleSaving.value && values.value.cardDialog === "style") closeCardDialog();
+      },
+    });
+
+    function openChartStyle(itemRef, row, title) {
+      const field = row?.fields?.chartFile;
+      styleFile.value = field?.kind === "json" ? field.value?.content ?? null : null;
+      styleSelection.value = styleOptions.value?.current ?? "";
+      openCardDialog(itemRef, "style", title);
+    }
 
     function openCardDialog(itemRef, dialog, title) {
       if (!itemRef?.primaryKey) return;
@@ -352,14 +452,16 @@ await mountPanel({
 
     const opSaveLayout = usePanelOperation("boardGrid", "saveLayout", {
       available: hasBoard,
-      onSettled(receipt) {
+      onSettled(receipt, { input }) {
+        if (input.itemOverrides) return;
         const outcome = outcomeOf(receipt);
         if (outcome.kind !== "success" && outcome.kind !== "cancel") {
           warnLayoutSaveFailed();
         }
       },
-      onError() {
-        warnLayoutSaveFailed();
+      onError(error, { input }) {
+        if (input.itemOverrides) notifyError(error);
+        else warnLayoutSaveFailed();
       },
     });
 
@@ -378,6 +480,36 @@ await mountPanel({
         }
       } finally {
         layoutSaving = false;
+      }
+    }
+
+    const canSaveStyle = computed(() =>
+      !styleSaving.value && !opSaveLayout.running.value && styleOptions.value?.choices.includes(styleSelection.value)
+      && styleSelection.value !== styleOptions.value.current,
+    );
+
+    async function saveChartStyle() {
+      if (!canSaveStyle.value || !styleDialogOpen.value) return;
+      const boardId = dashboardPrimaryKey.value;
+      const cardId = cardPrimaryKey.value;
+      const fileOverride = stylePreview.value;
+      styleSaving.value = true;
+      try {
+        await flushPendingLayout();
+        if (boardId !== dashboardPrimaryKey.value || cardId !== cardPrimaryKey.value) return;
+        const receipt = await opSaveLayout.run({ itemOverrides: { [cardId]: { fileOverride } } });
+        if (!receipt) return;
+        const outcome = outcomeOf(receipt);
+        if (outcome.kind === "success") {
+          if (cardId === cardPrimaryKey.value) closeCardDialog();
+          setCardViewMode(cardId, "chart");
+          refreshCard(cardId);
+          notify({ kind: "success", text: t("notice.styleSaved") });
+        } else {
+          notifyFailure(outcome);
+        }
+      } finally {
+        styleSaving.value = false;
       }
     }
 
@@ -548,6 +680,15 @@ await mountPanel({
       getCardTruncation,
       setCardTruncation,
       paramDialogOpen,
+      styleDialogOpen,
+      styleDialogTitle,
+      styleOptions,
+      styleSelection,
+      stylePreview,
+      styleSaving,
+      canSaveStyle,
+      openChartStyle,
+      saveChartStyle,
       sourceDialogOpen,
       paramDialogTitle,
       sourceDialogTitle,

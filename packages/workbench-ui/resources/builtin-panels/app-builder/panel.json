@@ -11,6 +11,9 @@
         "default": null,
         "deepLink": true
       },
+      "agentTarget": {
+        "type": { "kind": "object", "objectType": "platform:AgentDefinition" }
+      },
       "selectedSession": {
         "type": { "kind": "object", "objectType": "platform:AgentSession" },
         "default": null
@@ -160,13 +163,16 @@
         }
       },
       "chat": {
-        "id": "builtin-product-app-builder-chat",
-        "component": "AgentChat",
-        "agent": { "kind": "preset", "agentKind": "app-builder" },
-        "state": { "sessionId": "session" },
-        "config": {
-          "showHeader": false,
-          "placeholderKey": "chat.placeholder"
+        "target": { "projectionId": "builtin-product-app-builder-chat" },
+        "inputs": {
+          "agentTarget": { "state": "agentTarget" },
+          "sessionTarget": { "state": "selectedSession" },
+          "sessionId": { "state": "session" }
+        },
+        "outputs": {
+          "agentTarget": { "state": "agentTarget" },
+          "sessionTarget": { "state": "selectedSession" },
+          "sessionId": { "state": "session" }
         }
       },
       "sourceFiles": {

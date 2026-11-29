@@ -176,6 +176,12 @@ await mountPanel({
       ? { "--ops-floating-dock": `${floatingDockSpace.value}px` }
       : undefined);
 
+    watch(sessionId, (id) => {
+      if ((state.values.value.sessionTarget?.primaryKey ?? null) !== id) {
+        state.set("sessionTarget", id ? { className: "platform:AgentSession", primaryKey: id } : null);
+      }
+    }, { immediate: true });
+
     // Sync active session with recentSessions ObjectList highlight:
     // highlight only when viewing pure conversation on that session, so clicking any session
     // while on a feature page always navigates cleanly to pure conversation on that session.
@@ -246,8 +252,7 @@ await mountPanel({
 
     function startNewChat() {
       drawerOpen.value = false;
-      state.set("sessionId", null);
-      state.set("selectedSession", null);
+      state.setState({ sessionId: null, sessionTarget: null, selectedSession: null });
       if (!isConversationEntry.value && conversationEntry.value) {
         void context.navigate(conversationEntry.value.path);
       }

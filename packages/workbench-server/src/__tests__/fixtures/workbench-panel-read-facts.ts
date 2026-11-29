@@ -3,6 +3,35 @@ import { ownerData, type PanelFixtureRead } from "./workbench-panel-reads-owner"
 
 export const modelOwnerRead: PanelFixtureRead = async ({ type, name, parameters }, owner) => {
   const className = typeof parameters.className === "string" ? { className: parameters.className } : undefined;
+  if (type === RELATIONSHIP && name === "list") {
+    const [views, labels] = await Promise.all([
+      owner.get("/ontology/model/relationships", className),
+      owner.get("/ontology/model/field-labels"),
+    ]);
+    return views.map((view: {
+      relationship: string; fromclass: string; toclass: string; desc: string; fromField: string; toField: string;
+      fromShowName?: string; toShowName?: string;
+    }) => {
+      const { fromclass, toclass, desc, fromField, toField } = view;
+      const fromclassLabel = view.fromShowName || fromclass;
+      const toclassLabel = view.toShowName || toclass;
+      const reference = (primaryKey: string, label: string) => ({ kind: "reference", className: OBJECT_TYPE, primaryKey, label });
+      const fields = {
+        fromclass, toclass, desc, fromField, toField, fromclassLabel, toclassLabel,
+        fromObject: reference(fromclass, fromclassLabel), toObject: reference(toclass, toclassLabel),
+      };
+      const fieldLabels = {
+        fromclass: labels.relationship.fromclass, toclass: labels.relationship.toclass,
+        desc: labels.relationship.desc, fromField: labels.relationship.fromField, toField: labels.relationship.toField,
+        fromclassLabel: labels.relationship.fromclass, toclassLabel: labels.relationship.toclass,
+        fromObject: labels.relationship.fromclass, toObject: labels.relationship.toclass,
+      };
+      return {
+        primaryKey: view.relationship, label: desc || view.relationship,
+        subtitle: `${fromclassLabel} → ${toclassLabel}`, fields, fieldLabels,
+      };
+    });
+  }
   const routes = {
     [OBJECT_TYPE]: { list: "object-types", record: "object-type", key: "className", labels: "objectType" },
     [ATTRIBUTE]: { list: "attributes", record: "attribute", key: "name", labels: "attribute" },
