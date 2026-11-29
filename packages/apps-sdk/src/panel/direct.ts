@@ -452,6 +452,7 @@ export async function readMemberDatum(
     status: "ready",
     value,
     ...(result.rereadAfterMs !== undefined ? { rereadAfterMs: result.rereadAfterMs } : {}),
+    ...(result.sourceObjectTypes !== undefined ? { sourceObjectTypes: result.sourceObjectTypes } : {}),
     ...(result.rowOperations ? { rowOperations: result.rowOperations } : {}),
   };
 }
