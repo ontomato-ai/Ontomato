@@ -111,6 +111,7 @@ function mounted(save: (input: PanelFormSaveInput) => Promise<PanelOperationOutc
     key: "form", projection, inputs, operations,
     data: {
       use() { throw new Error("The form reads its description on demand"); },
+      observe: (name) => { throw new Error(`Unexpected member observation: ${name}`); },
       async read(_name, { values, changedField }, { task } = {}) {
         const primaryKey = (task as { primaryKey: string }).primaryKey;
         if (values === undefined) return { status: "ready", value: await form(primaryKey) };

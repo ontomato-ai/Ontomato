@@ -1,6 +1,4 @@
-import {
-  chartProjectionTemplateSchema, dashboardMetricOutputSchema, type DashboardMetricOutput as MetricOutput,
-} from "../dashboard";
+import { chartProjectionTemplateSchema, dashboardMetricOutputSchema, type DashboardMetricOutput as MetricOutput } from "../dashboard";
 import { sdkGenericPanelReadResultShapes as sdkResults } from "../panel-operations";
 import {
   CREATE_DASHBOARD, CREATE_DASHBOARD_GROUP, DASHBOARD, DASHBOARD_CARD, DELETE_DASHBOARD,
@@ -28,7 +26,7 @@ const metricResultRead = {
   source: "object", parameterMode: "owner", parameter: "ontologyParameter", result: metricViewOutputShape,
   meaning: "Rows produced by evaluating this metric with the bound inputs and the reader’s data scope.",
   independent: true,
-  rereadOnObjectTypes: (value: MetricOutput) => value.sourceObjectTypes,
+  rereadOnObjectTypes: true,
 } as const satisfies OwnerReadDeclaration<typeof dashboardMetricOutputSchema>;
 
 export const metricAndDashboardTypes: Readonly<Record<string, OwnerObjectDeclaration>> = {

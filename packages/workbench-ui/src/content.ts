@@ -10,7 +10,7 @@ export interface WorkbenchContent {
   opsMcpServerName: string;
   /**
    * Product protocol value of the observe page (/observe): the application log source in the live log sidebar, the same
-   * value as Node product.logSource (LiveLogsPage.vue).
+   * value as Node product.logSource.
    */
   observe: {
     appLogSource: string;

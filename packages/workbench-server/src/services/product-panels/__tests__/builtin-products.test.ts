@@ -4,7 +4,7 @@ import path from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { components } from "../../../../../apps-sdk/src/catalogue";
 import * as panelCheck from "@ontomato/contracts/panel-check";
-import { PERMISSION_POLICY } from "@ontomato/contracts/platform-object-types";
+import { PERMISSION_POLICY, SERVICE_LOG } from "@ontomato/contracts/platform-object-types";
 import { installContentLayout } from "../../../content/layout";
 import { workbenchApplications } from "../../applications/builtins";
 
@@ -136,6 +136,49 @@ describe("readBuiltinProducts", () => {
 
       await writeFile(file, JSON.stringify([candidates[0], { id: formalId, input: { ...formal, componentId: "@ontomato/sdk:MissingCount" } }]));
       await expect(readBuiltinProducts(bundle)).rejects.toMatchObject({ code: "PANEL_COMPONENT_UNAVAILABLE" });
+    } finally {
+      await rm(bundle, { recursive: true, force: true });
+    }
+  });
+
+  it("registers the shipped ops live logs entry and its two expanded projections", async () => {
+    const { registerBuiltinProducts } = await import("../builtin-products");
+    const operationApp = workbenchApplications.find(app => app.id === "operations")!;
+    const entry = operationApp.declaration.panelUses?.find(use => use.id === "ops-live-logs");
+    expect(entry).toMatchObject({
+      pageKey: "ops-live-logs",
+      panelId: "builtin-product-ops-live-logs",
+      path: "/ops/live-logs",
+    });
+    const assets = path.resolve(__dirname, "../../../../../platform-admin/resources/builtin-panels/ops-live-logs");
+    const bundle = await mkdtemp(path.join(tmpdir(), "builtin-live-logs-"));
+    const firstQuery = query.mock.calls.length;
+    try {
+      await symlink(assets, path.join(bundle, "ops-live-logs"));
+      await writeFile(path.join(bundle, "index.json"), JSON.stringify(["ops-live-logs"]));
+      await registerBuiltinProducts(bundle);
+
+      const written = new Map<string, unknown>();
+      for (const [, params] of query.mock.calls.slice(firstQuery)) {
+        const [ids, definitions] = params ?? [];
+        if (!Array.isArray(ids) || !Array.isArray(definitions)) continue;
+        ids.forEach((id: string, index) => written.set(id, JSON.parse(definitions[index])));
+      }
+      const workbench = "builtin-product-ops-live-logs-workbench";
+      const backend = "builtin-product-ops-live-logs-backend";
+      expect(written.get("builtin-product-ops-live-logs")).toMatchObject({
+        manifest: { members: {
+          workbenchLogs: { target: { projectionId: workbench } },
+          backendLogs: { target: { projectionId: backend } },
+        } },
+      });
+      for (const [id, source] of [[workbench, "ontomato"], [backend, "backend"]]) {
+        expect(written.get(id!)).toMatchObject({
+          componentId: "@ontomato/sdk:ServiceLogColumn",
+          config: { source },
+          data: { lines: { read: "lines", source: { type: { kind: "PlatformObjectType", id: SERVICE_LOG } } } },
+        });
+      }
     } finally {
       await rm(bundle, { recursive: true, force: true });
     }

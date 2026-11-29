@@ -4,8 +4,10 @@ import {
   DELETE_AUTOTEST_CASE_SET, DELETE_AUTOTEST_RUN, DELETE_TURN_EVIDENCE, DOWNLOAD_AUTOTEST_CASE_ARTIFACT,
   DOWNLOAD_AUTOTEST_RUN, DOWNLOAD_TURN_EVIDENCE, DSL_QUERY, EXECUTE_DSL_QUERY, EXPORT_FEEDBACK,
   FEEDBACK_RECORD, IMPORT_AUTOTEST_CASE_SET, KEEP_AUTOTEST_RUN, KEEP_TURN_EVIDENCE, OPS_KNOWLEDGE,
+  SERVICE_LOG,
   REFRESH_TURN_EVIDENCE, TURN_EVIDENCE, UNKEEP_AUTOTEST_RUN, UNKEEP_TURN_EVIDENCE,
 } from "../platform-object-identifiers";
+import { parsedLogRecordSchema } from "../observe";
 import { definitionFormParams, describeType, type OwnerObjectDeclaration } from "../platform-read-declarations";
 
 export const feedbackRecordTypes: Readonly<Record<string, OwnerObjectDeclaration>> = {
@@ -28,6 +30,13 @@ export const feedbackRecordTypes: Readonly<Record<string, OwnerObjectDeclaration
     operations: [EXPORT_FEEDBACK],
   },
 };
+
+
+const serviceLogRecordShape = {
+  id: "platform:Diagnosis/LogRecord",
+  schema: parsedLogRecordSchema,
+  meaning: "One admitted service log record with its source service, optional time, level, identifiers, message and error detail.",
+} as const;
 
 export const diagnosisTypes: Readonly<Record<string, OwnerObjectDeclaration>> = {
   [OPS_KNOWLEDGE]: {
@@ -138,6 +147,16 @@ export const diagnosisTypes: Readonly<Record<string, OwnerObjectDeclaration>> = 
       },
     },
     operations: [DOWNLOAD_AUTOTEST_CASE_ARTIFACT],
+  },
+  [SERVICE_LOG]: {
+    ...describeType("serviceLog"),
+    reads: {
+      lines: {
+        source: "type", parameterMode: "fixed", delivery: "append",
+        params: { source: "logSource", level: "logLevel", keyword: "keyword" },
+        requiredParams: ["source"], result: serviceLogRecordShape,
+      },
+    },
   },
   [DSL_QUERY]: {
     ...describeType("dslQuery"),

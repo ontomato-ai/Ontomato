@@ -212,6 +212,10 @@ async function main() {
   mkdirSync(join(outDir, "docs"), { recursive: true });
   writeFileSync(join(outDir, "docs/index.md"), render(readFileSync(join(HERE, "resources/docs/index.md"), "utf8"), version));
   const components = componentMetadata({ tsconfig: join(HERE, "tsconfig.json"), source: join(HERE, "src/catalogue.ts") });
+  const contractsRequire = createRequire(join(HERE, "../contracts/package.json"));
+  const { tsImport } = await import(pathToFileURL(contractsRequire.resolve("tsx/esm/api")).href);
+  const { panelDataRuntimeParams } = await tsImport("./src/catalogue.ts", import.meta.url);
+  components.find(({ metadata }) => metadata.componentId === "PanelData").metadata.data["*"].runtimeParams = panelDataRuntimeParams;
   // `@ontomato/sdk/ui` publishes the data-free UI primitives documented under `uiPrimitives` and `uiDirectives`.
   const publicEntries = ENTRIES.filter((entry) => entry.specifier.startsWith("@ontomato/") && entry.specifier !== "@ontomato/sdk/ui");
   checkCatalogue(publicEntries, components, HERE, join(HERE, "tsconfig.json"));

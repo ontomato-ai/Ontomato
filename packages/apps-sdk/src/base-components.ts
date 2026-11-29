@@ -43,6 +43,7 @@ export const baseComponents = {
   AppPreview: () => import("./preview/AppPreview.vue").then(module => module.default),
   SegmentedTextReader: () => import("@ontomato/foundation-ui/reader").then(module => module.SegmentedTextReader),
   ObjectTree: () => import("./base/ObjectTree.vue").then(module => module.default),
+  ServiceLogColumn: () => import("./base/ServiceLogColumn.vue").then(module => module.default),
   ObjectTextReader: () => import("./base/ObjectTextReader.vue").then(module => module.default),
   AnnotatedCode: () => import("./base/AnnotatedCode.vue").then(module => module.default),
   ConversationEntry: () => import("./base/ConversationEntry.vue").then(module => module.default),

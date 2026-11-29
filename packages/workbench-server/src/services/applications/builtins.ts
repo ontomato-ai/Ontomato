@@ -435,7 +435,7 @@ export const workbenchApplications: BuiltinApplication[] = [
       }, {
         "id": "ops-live-logs",
         "pageKey": "ops-live-logs",
-        "kind": "native",
+        "panelId": "builtin-product-ops-live-logs",
         "path": "/ops/live-logs",
         "icon": "activity",
         "names": {

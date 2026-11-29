@@ -1400,6 +1400,7 @@ export default {
       "ontologyRelationKind": "Relation kind",
       "feedbackRecord": "Feedback",
       "opsKnowledge": "Operations knowledge",
+      "serviceLog": "Service log",
       "turnEvidence": "Turn evidence",
       "autotestCaseSet": "Test case set",
       "autotestRun": "Autotest run",

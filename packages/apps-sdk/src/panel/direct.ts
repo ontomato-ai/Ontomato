@@ -9,7 +9,7 @@ import type { AppMenuGroup, DirectPanelRun } from "@ontomato/platform-shell";
 import { panelOperationAffectedSchema, type PanelCompletedOperation } from "@ontomato/contracts/panel-operations";
 import { authoredReadParameterSource, directObjectSourceType, directReadDeclaration, directOwnerRead, readParameterUsesStateField, type DirectProjectionData } from "@ontomato/contracts/panel-projection";
 import type { ApplicationEntryMenu, CurrentApplicationEntry, DirectProjection } from "@ontomato/contracts/product-panels";
-import type { PanelCurrentUser, PanelDataState, ProductPanelNestedReadRequest, ProductPanelReadRequest, ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
+import type { PanelCurrentUser, PanelDataState, ProductPanelLiveReadItem, ProductPanelNestedReadRequest, ProductPanelReadRequest, ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import { isDomainComponentId } from "@ontomato/contracts/product-record-id";
 import { createPanelInstance, type PanelInstance, type PanelInstanceOptions, type PanelOperationCompletion, type PublisherPath } from "./instance";
 import type { ComponentPackageReader } from "./component-packages";
@@ -72,6 +72,8 @@ export interface DirectPanelInstanceOptions extends Omit<PanelInstanceOptions, "
   loadDomainComponent?(projection: DirectProjection): Promise<Component>;
   /** Reads one named datum of one member, as the platform's read entry answers it for this panel's source. */
   read: PanelReadPort;
+  /** Observes one append-delivered named datum through the page's shared continuous transport. */
+  observe?: PanelObservePort;
   /** Reads a member's current projection by ID, as the reader. */
   readProjection(id: string, options?: DirectProjectionReadOptions): Promise<DirectProjection>;
   /**
@@ -151,12 +153,32 @@ export interface MemberDataUseOptions {
   readonly ignoreImplicitParams?: readonly string[];
 }
 
+export interface MemberDataAppendBatch {
+  /** The owner-opaque position after this batch. */
+  readonly position: string | number;
+  /** True when the owner reports that records before this batch are no longer retained. */
+  readonly gap?: boolean;
+}
+
+/** Consumes one ordered append batch synchronously. When it returns, the SDK may record the batch position. */
+export type MemberDataAppendConsume = (items: readonly RuntimeJsonValue[], batch: MemberDataAppendBatch) => void;
+
+export interface MemberDataObserveOptions extends MemberDataUseOptions {
+  /** Terminal owner or admission state of this observation; a changed binding may start a new one. */
+  readonly onEnd?: (state: MemberDataState) => void;
+}
+
 export interface MemberData {
   /**
    * The datum a component shows, kept current while the component is mounted: called in its setup, it is what makes
    * the instance read the datum at all.
    */
   use(name: string, options?: MemberDataUseOptions): ComputedRef<MemberDataState>;
+  /**
+   * Observes an append-delivered datum in binding order. The returned function explicitly ends this observation and
+   * discards its position; transport interruption and host visibility do not.
+   */
+  observe(name: string, consume: MemberDataAppendConsume, options?: MemberDataObserveOptions): () => void;
   /**
    * One more read of a datum with values of the component's own, by the read's parameter names (a form's values and
    * changed field, a picker's keyword), and inputs it overrides (the object a form is read for). A value goes to the
@@ -363,6 +385,24 @@ export type PanelMemberReadRequest =
 /** The platform's read entry for a panel's members, as the reader: the host fills in which panel it is. */
 export type PanelReadPort = (request: PanelMemberReadRequest, independent?: true) => Promise<ProductPanelReadResponse>;
 
+/** One continuous member read without the host-owned source. Its position belongs to this exact binding. */
+export type PanelMemberLiveReadRequest = Omit<ProductPanelLiveReadItem, "source">;
+
+/** Ordered delivery of one continuous member observation. */
+export interface PanelObserveHandlers {
+  append(items: readonly RuntimeJsonValue[], position: string | number, gap?: boolean): void;
+  value?(response: ProductPanelReadResponse, position?: string | number): void;
+  end(response: ProductPanelReadResponse): void;
+}
+
+/** The host's continuous-read entry for a panel's members. The returned function releases only this observation. */
+type PanelObservation = (() => void) & {
+  /** A retained observation may temporarily leave the connection while keeping its consumed position. */
+  pause?(): void;
+  resume?(): void;
+};
+export type PanelObservePort = (request: PanelMemberLiveReadRequest, handlers: PanelObserveHandlers) => PanelObservation;
+
 /**
  * One named datum of a member, read through the platform's read entry: unread while it waits for its object or a
  * required parameter; the author's values as inputs and the component's own as run-time parameters; the owner's answer
@@ -417,6 +457,7 @@ export async function readMemberDatum(
     status: "ready",
     value,
     ...(result.rereadAfterMs !== undefined ? { rereadAfterMs: result.rereadAfterMs } : {}),
+    ...(result.sourceObjectTypes !== undefined ? { sourceObjectTypes: result.sourceObjectTypes } : {}),
     ...(result.rowOperations ? { rowOperations: result.rowOperations } : {}),
   };
 }
@@ -518,6 +559,8 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
     // The shared machinery reads no projection of a direct panel; its members are read here.
     readProjection: () => Promise.reject(new Error("A direct panel's members read their projections through the instance")),
   });
+  /** Continuous observations whose sources follow this instance's active state. */
+  const continuous = new Set<{ pause(): void; resume(): void }>();
   /** Every datum shown now, with how to read it again when an operation reports its source changed. */
   const shown = new Set<{
     data: DirectProjectionData;
@@ -934,7 +977,7 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
               if (result.status === "ready") {
                 lastReady = snapshotReady(result);
                 state.value = result;
-                refresh.sourceTypes = declaration?.rereadOnObjectTypes?.(result.value);
+                refresh.sourceTypes = declaration?.rereadOnObjectTypes ? result.sourceObjectTypes : undefined;
                 if (result.rereadAfterMs !== undefined) {
                   refresh.afterMs = result.rereadAfterMs;
                   scheduleReread(result.rereadAfterMs);
@@ -956,6 +999,67 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
               }
             });
           };
+          const applyContinuousValue = (result: import("@ontomato/contracts/panel-host").ProductPanelReadResponse) => {
+            sequence += 1;
+            const nextTargetKey = datumTargetKeyOf();
+            lastTargetKey = nextTargetKey;
+            loadedTargetKey.value = nextTargetKey;
+            if (result.status === "ready") {
+              lastReady = snapshotReady(result);
+              state.value = result;
+              refresh.sourceTypes = declaration?.rereadOnObjectTypes ? result.sourceObjectTypes : undefined;
+              refresh.afterMs = result.rereadAfterMs;
+              if (result.rereadAfterMs !== undefined) scheduleReread(result.rereadAfterMs);
+              else clearRereadTimer();
+            } else if (result.status === "error") {
+              refresh.afterMs = undefined;
+              clearRereadTimer();
+              state.value = withMemberReadRetry(result, lastReady, () => { void reread(); });
+            } else {
+              refresh.afterMs = undefined;
+              clearRereadTimer();
+              lastReady = undefined;
+              state.value = result;
+            }
+          };
+          let releaseContinuousValue: (() => void) | undefined;
+          let continuousValueEnded = false;
+          const closeContinuousValue = () => {
+            releaseContinuousValue?.();
+            releaseContinuousValue = undefined;
+          };
+          const openContinuousValue = () => {
+            if (datumDisposed || continuousValueEnded || !active || releaseContinuousValue || !options.observe) return;
+            if (awaitsInputs(projection, entryData, placement, inputs(), ownForDatum(), ignoreImplicitParams)) return;
+            const { runtime, authored } = readParams(projection, entryData, placement, inputs(), ownForDatum(), ignoreImplicitParams);
+            releaseContinuousValue = options.observe({
+              memberPath: instance.memberPathOf(member), dataName: name, inputs: authored,
+              ...(Object.keys(runtime).length ? { runtimeParams: runtime } : {}),
+            }, {
+              append: () => {},
+              value: result => applyContinuousValue(result),
+              end: result => {
+                continuousValueEnded = true;
+                closeContinuousValue();
+                applyContinuousValue(result);
+              },
+            });
+          };
+          const continuousValue = declaration?.delivery === "value" && options.observe
+            ? { pause: closeContinuousValue, resume: openContinuousValue }
+            : undefined;
+          if (continuousValue) {
+            continuous.add(continuousValue);
+            watch(
+              () => memberReadKey(projection, entryData, placement, inputs(), ownForDatum(), ignoreImplicitParams),
+              () => {
+                closeContinuousValue();
+                continuousValueEnded = false;
+                openContinuousValue();
+              },
+              { immediate: true },
+            );
+          }
           const pauseReread = () => {
             clearRereadTimer();
           };
@@ -1032,6 +1136,8 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
             clearRereadTimer();
             stopVisibility?.();
             shown.delete(entry);
+            closeContinuousValue();
+            if (continuousValue) continuous.delete(continuousValue);
             const set = readers.get(name);
             if (set) {
               set.delete(reread);
@@ -1040,6 +1146,79 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
             for (const [outputName] of declaredReadOutputs) instance.setMemberOutput(member, outputName, null);
           });
           return effectiveState;
+        },
+        observe(name, consume, observeOptions) {
+          const fixedParams = observeOptions?.fixedParams;
+          const ignoreImplicitParams = observeOptions?.ignoreImplicitParams;
+          const ownForDatum = (): MemberInputs => (fixedParams ? { ...fixedParams, ...own() } : own());
+          const entryData = projection.data[name]!;
+          const declaration = directOwnerRead(projection, entryData);
+          if (!declaration) throw new Error(`No owner registers the read '${entryData.read}' that datum '${name}' names`);
+          if ((declaration.delivery ?? "value") !== "append") throw new Error(`Read '${entryData.read}' does not deliver datum '${name}' as append`);
+          const port = options.observe;
+          if (!port) throw new Error("This host does not support continuous member reads");
+          let release: PanelObservation | undefined;
+          let ended = false;
+          let disposed = false;
+          const close = () => {
+            release?.();
+            release = undefined;
+          };
+          const finish = (state: MemberDataState) => {
+            if (disposed || ended) return;
+            ended = true;
+            close();
+            observeOptions?.onEnd?.(state);
+          };
+          const open = () => {
+            if (disposed || ended || !active || release) return;
+            if (awaitsInputs(projection, entryData, placement, inputs(), ownForDatum(), ignoreImplicitParams)) return;
+            const { runtime, authored } = readParams(projection, entryData, placement, inputs(), ownForDatum(), ignoreImplicitParams);
+            const request: PanelMemberLiveReadRequest = {
+              memberPath: instance.memberPathOf(member), dataName: name, inputs: authored,
+              ...(Object.keys(runtime).length ? { runtimeParams: runtime } : {}),
+            };
+            release = port(request, {
+              append: (items, next, gap) => {
+                if (disposed || ended) return;
+                const parsed = items.map(item => declaration.result.schema.parse(item) as RuntimeJsonValue);
+                consume(parsed, { position: next, ...(gap ? { gap } : {}) });
+              },
+              end: (response) => {
+                finish(response.status === "ready"
+                  ? { status: "error", message: "Append read ended without a terminal state" }
+                  : response);
+              },
+            });
+          };
+          const observation = {
+            pause: () => release?.pause?.(),
+            resume: () => {
+              if (release) release.resume?.();
+              else open();
+            },
+          };
+          continuous.add(observation);
+          const stopWatch = watch(
+            () => memberReadKey(projection, entryData, placement, inputs(), ownForDatum(), ignoreImplicitParams),
+            () => {
+              close();
+              ended = false;
+              open();
+            },
+            { immediate: true },
+          );
+          let stopped = false;
+          const stop = () => {
+            if (stopped) return;
+            stopped = true;
+            disposed = true;
+            stopWatch();
+            continuous.delete(observation);
+            close();
+          };
+          onScopeDispose(stop);
+          return stop;
         },
         read: (name, params, overrides = {}) => {
           const { inputs: run, own: ownRun } = runValues(projection, name, params);
@@ -1119,8 +1298,10 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
       active = next;
       if (!next) {
         for (const entry of shown) entry.pauseReread();
+        for (const observation of continuous) observation.pause();
       } else if (!wasActive) {
         for (const entry of shown) entry.resumeReread();
+        for (const observation of continuous) observation.resume();
       }
       for (const mount of nestedMounts) mount.activate(next);
     },

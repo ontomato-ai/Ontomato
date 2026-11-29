@@ -77,6 +77,19 @@ export interface RegisteredDataReadPlan {
   rowFacts?(results: readonly JavaPanelReadResult[]): CarriedRowFacts;
 }
 
+export interface RegisteredContinuousReadSink {
+  append(items: readonly unknown[], position: string | number, gap?: boolean): void;
+  value(response: ProductPanelReadResponse, position?: string | number): void;
+  end(response: ProductPanelReadResponse): void;
+}
+
+/** Owner implementation of a continuous read. The returned function releases only this observation's source. */
+export type RegisteredContinuousReadOpen = (
+  context: RegisteredDataReadContext,
+  position: string | number | undefined,
+  sink: RegisteredContinuousReadSink,
+) => (() => void) | Promise<(() => void)>;
+
 export interface RegisteredDataReadRegistration {
   /** Platform reads are exact type and method pairs; customer object reads use kind without a fixed type id. */
   typeId?: string;
@@ -87,6 +100,13 @@ export interface RegisteredDataReadRegistration {
    * gives, so the operation's rule decides. The platform asks only for the ones a page needs, in `rowOperations`.
    */
   carries?: readonly string[];
+  /** Continuous delivery implementation declared by this owner, when the read supports one. */
+  continuous?: {
+    delivery: "value" | "append";
+    /** Owner admission re-checked on the fixed heartbeat, independent of stream volume. */
+    admit?: (context: RegisteredDataReadContext) => void | Promise<void>;
+    open: RegisteredContinuousReadOpen;
+  };
   plan(context: RegisteredDataReadContext): RegisteredDataReadPlan | Promise<RegisteredDataReadPlan>;
 }
 

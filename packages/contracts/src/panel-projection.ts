@@ -321,6 +321,8 @@ export const panelReadParameterSchemas = {
   panelFormValues: panelFormValuesSchema,
   changedField: fieldPath.nullable(),
   keyword: z.string(),
+  logSource: z.enum(["data-agent", "ontomato", "backend"]),
+  logLevel: z.enum(["debug", "info", "warn", "error"]),
   objectGrantField: z.string().min(1),
   agentKind: z.string().trim().min(1),
   agentId: runtimeIdSchema,
@@ -379,6 +381,8 @@ export function panelReadInputMatches(parameter: PanelReadParameterId, input: Re
   switch (parameter) {
     case "changedField":
     case "keyword":
+    case "logSource":
+    case "logLevel":
     case "objectGrantField":
     case "agentKind":
     case "agentId":
