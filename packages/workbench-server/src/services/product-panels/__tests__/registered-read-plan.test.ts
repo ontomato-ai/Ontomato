@@ -1517,50 +1517,59 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
   }
 });
 
-it("presents agent grant rows from the admitted agent-access batch without a separate request", async () => {
+it("returns agent grants and grant rows from their exact admitted batch reads without a separate request", async () => {
   const { assistantStore } = await import("../../assistant/store");
   const [custom, denied, invalid] = [1, 2, 3].map(index => "20000000-0000-4000-8000-00000000000" + index);
   const stored = vi.spyOn(assistantStore, "agent").mockImplementation(async id => ({
     id, domain_id: viewer.domainId, owner_id: "stored-owner",
   } as Awaited<ReturnType<typeof assistantStore.agent>>));
-  const agents = [custom, RETRIEVAL_AGENT_ID, denied, invalid];
+  const reads = [
+    { primaryKey: custom, method: "grantRows" },
+    { primaryKey: RETRIEVAL_AGENT_ID, method: "grantRows" },
+    { primaryKey: denied, method: "grantRows" },
+    { primaryKey: invalid, method: "grantRows" },
+    { primaryKey: custom, method: "grants" },
+  ];
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
-  for (const primaryKey of agents) {
+  for (const { primaryKey, method } of reads) {
     mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
     mocks.prepare.mockResolvedValueOnce({
-      declaration: { result: "panelRecordList" }, params: {},
-      selection: { typeId: AGENT_DEFINITION, method: "grantRows", primaryKey },
+      declaration: { result: method === "grantRows" ? "panelRecordList" : "platform:AgentAuthorization/ObjectAccess" }, params: {},
+      selection: { typeId: AGENT_DEFINITION, method, primaryKey },
     });
   }
   const view = { policyId: "support", name: "Support", level: "VIEW" };
   const edit = { policyId: "editors", name: "Editors", level: "EDIT" };
+  const viewRow = { primaryKey: view.policyId, className: AGENT_DEFINITION, label: view.name,
+    fields: { policyId: view.policyId, level: "view", revocable: true } };
+  const editRow = { primaryKey: edit.policyId, className: AGENT_DEFINITION, label: edit.name,
+    fields: { policyId: edit.policyId, level: "edit", revocable: true } };
+  const domainRow = { primaryKey: "domain", className: AGENT_DEFINITION, label: "Domain members",
+    fields: { level: "use", revocable: false } };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: { shared: true, grants: [view] } },
-    { status: "ready", payload: { shared: false, grants: [edit] } },
+    { status: "ready", payload: [viewRow, domainRow] },
+    { status: "ready", payload: [editRow] },
     { status: "forbidden", error: "Agent EDIT required" },
     { status: "ready", payload: { shared: true } },
+    { status: "ready", payload: { shared: true, grants: [view] } },
   ] });
   try {
-    const prepared = await prepareRegisteredDataReads(credentials, agents.map(() => request));
+    const prepared = await prepareRegisteredDataReads(credentials, reads.map(() => request));
     expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
-      { status: "ready", value: [
-        { primaryKey: view.policyId, fields: { policyId: view.policyId, level: "view", revocable: true } },
-        { primaryKey: "domain", fields: { level: "use", revocable: false } },
-      ] },
-      { status: "ready", value: [
-        { primaryKey: edit.policyId, fields: { policyId: edit.policyId, level: "edit", revocable: true } },
-      ] },
+      { status: "ready", value: [viewRow, domainRow] },
+      { status: "ready", value: [editRow] },
       { status: "forbidden", reason: "Agent EDIT required" },
       { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID" },
+      { status: "ready", value: { shared: true, grants: [view] } },
     ]);
-    const reads: JavaPanelRead[] = mocks.read.mock.lastCall![1];
-    expect(reads.map(read => read.call)).toEqual(agents.map(primaryKey => ({
-      type: AGENT_DEFINITION, name: "grantRows",
+    const batch: JavaPanelRead[] = mocks.read.mock.lastCall![1];
+    expect(batch.map(read => read.call)).toEqual(reads.map(({ method, primaryKey }) => ({
+      type: AGENT_DEFINITION, name: method,
       parameters: { primaryKey, ...(primaryKey !== RETRIEVAL_AGENT_ID && { ownerId: "stored-owner" }) },
     })));
-    expect(stored.mock.calls).toEqual([custom, denied, invalid].map(id => [id, viewer]));
+    expect([...stored.mock.calls].sort(([a], [b]) => a.localeCompare(b))).toEqual([custom, custom, denied, invalid].map(id => [id, viewer]));
     expect(mocks.read).toHaveBeenCalledOnce();
     expect(fetch).not.toHaveBeenCalled();
   } finally {

@@ -1,5 +1,6 @@
 package io.ontomato.dataengine.controller;
 
+import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess;
 import io.ontomato.dataengine.service.sys.bean.UserDetail;
 
@@ -452,10 +453,18 @@ class ModelSettingsControllerTest {
     verifyNoInteractions(agents, access, management, runtime);
   }
 
-  @Test void panelAgentGrantRowsKeepTheOwnerEditGateAndTheRetrieverViewPrerequisite() {
+  @Test void panelAgentGrantsAndRowsKeepTheOwnerEditGateAndTheRetrieverViewPrerequisite() {
     var store = mock(AuthorizationStore.class);
     var policies = new AuthorizationPolicies(store, null, authorization, null, null, null, null, null);
-    var read = controller.agentDefinitionPanelGrantRows(policies);
+    var read = controller.agentDefinitionPanelGrants(policies);
+    var messages = mock(LangService.class);
+    when(messages.get(anyString(), anyString())).thenAnswer(call -> Map.of(
+        "panels.productCatalog.grantView", "View",
+        "panels.productCatalog.application.grantUse", "Use",
+        "panels.productCatalog.application.grantEdit", "Maintain",
+        "panels.productCatalog.application.grantVerb", "Permission",
+        "panels.productCatalog.application.grantDomain", "Domain members").get(call.getArgument(1)));
+    var rows = controller.agentDefinitionPanelGrantRows(policies, messages);
     var id = "11111111-1111-4111-8111-111111111111";
     var facts = new OwnerFacts("stored-author", DefinitionState.PUBLISHED);
     var target = new ObjectTarget("verified-domain", Kind.AGENT, id);
@@ -465,16 +474,35 @@ class ModelSettingsControllerTest {
     when(authorization.decide(subject, edit)).thenReturn(new Decision(false, "OBJECT_FORBIDDEN", "Edit required"));
     assertEquals(403, assertThrows(ResponseStatusException.class,
         () -> read.handler().read(subject, params)).getStatusCode().value());
-    verifyNoInteractions(store);
+    assertEquals(403, assertThrows(ResponseStatusException.class,
+        () -> rows.handler().read(subject, params)).getStatusCode().value());
+    verifyNoInteractions(store, messages);
 
     when(authorization.decide(subject, edit)).thenReturn(new Decision(true, null, null));
     when(store.domainPolicy("verified-domain")).thenReturn(new PolicyRef("member", "default", PolicyKind.OBJECT));
     var editor = new AgentPolicyGrant("team", "Team", Verb.EDIT);
+    var viewer = new AgentPolicyGrant("viewers", "Viewers", Verb.VIEW);
+    var operator = new AgentPolicyGrant("operators", "Operators", Verb.USE);
     when(store.objectGrants(target, Verb.USE, Set.of("default")))
         .thenReturn(List.of(new ObjectGrant("default", target, Verb.USE, null)));
     when(store.agentPolicyGrants(target)).thenReturn(List.of(
-        new AgentPolicyGrant("default", "Members", Verb.USE), editor));
-    assertEquals(new AuthorizationPolicies.AgentAccess(true, List.of(editor)), read.handler().read(subject, params));
+        new AgentPolicyGrant("default", "Members", Verb.USE), editor, viewer, operator));
+    assertEquals(new AuthorizationPolicies.AgentAccess(true, List.of(editor, viewer, operator)), read.handler().read(subject, params));
+    var className = "platform:AgentDefinition";
+    var fieldLabels = Map.of("levelLabel", "Permission", "verbLabel", "Permission");
+    assertEquals(List.of(
+        Map.of("primaryKey", "team", "className", className, "label", "Team", "fieldLabels", fieldLabels,
+            "fields", Map.of("policyId", "team", "level", "edit", "levelLabel", "Maintain", "verb", "edit", "verbLabel", "Maintain", "revocable", true),
+            "tones", Map.of("levelLabel", "warning")),
+        Map.of("primaryKey", "viewers", "className", className, "label", "Viewers", "fieldLabels", fieldLabels,
+            "fields", Map.of("policyId", "viewers", "level", "view", "levelLabel", "View", "verb", "view", "verbLabel", "View", "revocable", true),
+            "tones", Map.of("levelLabel", "info")),
+        Map.of("primaryKey", "operators", "className", className, "label", "Operators", "fieldLabels", fieldLabels,
+            "fields", Map.of("policyId", "operators", "level", "use", "levelLabel", "Use", "verb", "use", "verbLabel", "Use", "revocable", true),
+            "tones", Map.of("levelLabel", "default")),
+        Map.of("primaryKey", "domain", "className", className, "label", "Domain members",
+            "fields", Map.of("level", "use", "levelLabel", "Use", "revocable", false))
+    ), rows.handler().read(subject, params));
     verify(authorization, never()).decide(subject, new ObjectAccess(target, Verb.VIEW, facts));
 
     var retriever = new ObjectTarget("verified-domain", Kind.AGENT, OntologyAgentStore.RETRIEVER);
@@ -482,6 +510,7 @@ class ModelSettingsControllerTest {
     permit(Verb.VIEW, false);
     permit(Verb.EDIT, true);
     assertEquals(403, assertThrows(AgentHttpException.class, () -> read.handler().read(subject, retrieverParams)).status());
+    assertEquals(403, assertThrows(AgentHttpException.class, () -> rows.handler().read(subject, retrieverParams)).status());
     verify(store, never()).agentPolicyGrants(retriever);
 
     permit(Verb.VIEW, true);
