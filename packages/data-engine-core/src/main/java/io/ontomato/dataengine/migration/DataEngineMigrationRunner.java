@@ -2,6 +2,8 @@ package io.ontomato.dataengine.migration;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
@@ -37,9 +39,28 @@ public class DataEngineMigrationRunner implements ApplicationRunner {
 
 	@Override
 	public void run(ApplicationArguments args) {
+		runAll();
+	}
+
+	void runAll() {
+		runMigrations(migrations);
+	}
+
+	void runSelected(Set<String> ids) {
+		var unknown = new TreeSet<>(ids);
+		for (DataEngineMigration migration : migrations) {
+			unknown.remove(migration.id());
+		}
+		if (!unknown.isEmpty()) {
+			throw new IllegalArgumentException("Unknown data engine migrations: " + unknown);
+		}
+		runMigrations(migrations.stream().filter(migration -> ids.contains(migration.id())).toList());
+	}
+
+	private void runMigrations(List<DataEngineMigration> selected) {
 		jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS " + TABLE
 				+ " (id VARCHAR(128) PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())");
-		List<DataEngineMigration> ordered = migrations.stream().sorted(Comparator.comparing(DataEngineMigration::id)).toList();
+		List<DataEngineMigration> ordered = selected.stream().sorted(Comparator.comparing(DataEngineMigration::id)).toList();
 		for (DataEngineMigration migration : ordered) {
 			transactions.executeWithoutResult(status -> {
 				jdbcTemplate.execute("SELECT pg_advisory_xact_lock(" + LOCK_KEY + ")");
