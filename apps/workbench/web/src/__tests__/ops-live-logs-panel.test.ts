@@ -266,7 +266,7 @@ it("keeps the latest log window in arrival order when an append crosses the buff
   const lastMessage = "line 5001";
   const messages = [...firstBatch, lastMessage];
   stream.append("workbenchLogs", "ontomato", 5000, firstBatch);
-  await vi.waitFor(() => expect(lines(left)).toHaveLength(5000), { timeout: 5000 });
+  await vi.waitFor(() => expect(lines(left)).toHaveLength(5000));
   stream.append("workbenchLogs", "ontomato", 5001, [lastMessage]);
   await vi.waitFor(() => {
     const visible = lines(left);
@@ -276,5 +276,5 @@ it("keeps the latest log window in arrival order when an append crosses the buff
     expect(visible.map(line => line.textContent?.match(/line (\d+)$/)?.[1])).toEqual(
       messages.slice(-4000).map(message => message.slice("line ".length)),
     );
-  }, { timeout: 5000 });
+  });
 });

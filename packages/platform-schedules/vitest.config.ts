@@ -1,5 +1,9 @@
 import { defineConfig } from "vitest/config";
+import { vitestTimeouts } from "../../scripts/vitest-defaults";
 
 export default defineConfig({
-  test: { include: ["src/**/__tests__/**/*.test.ts"] },
+  test: {
+    ...vitestTimeouts(),
+    include: ["src/**/__tests__/**/*.test.ts"],
+  },
 });

@@ -402,7 +402,7 @@ describe("sdk-components builtin panel", () => {
       await vi.waitFor(() => {
         const rows = element.querySelectorAll('.sdk-table-host tbody tr[data-row-item="true"]');
         expect(rows.length).toBe(3);
-      }, { timeout: 5000 });
+      });
 
       // Full-width catalog table headers, purpose group headers, and no redundant group dropdown filter.
       const headers = Array.from(element.querySelectorAll(".sdk-table-host thead th")).map((th) => th.textContent?.trim());

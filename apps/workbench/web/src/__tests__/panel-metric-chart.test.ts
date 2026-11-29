@@ -148,7 +148,7 @@ it("draws a chart a coded panel places through the platform's bridge, as the rea
   inside(frame);
   const { mountPanel } = await import("../../../../../packages/apps-sdk/src/panel/mount");
   await mountPanel(panelOf("revenue"));
-  await vi.waitFor(() => expect(JSON.parse(document.querySelector("#app .drawn")?.getAttribute("data-rows") ?? "null")).toEqual(output.rows), { timeout: 5000 });
+  await vi.waitFor(() => expect(JSON.parse(document.querySelector("#app .drawn")?.getAttribute("data-rows") ?? "null")).toEqual(output.rows));
   // This network boundary selects the registered chart's owner reads and passes the reader's authored customer.
   const reads = sentPanelReadItems(sent).flatMap(request => frameDatum(request, "revenue", projection) ?? []);
   expect(reads.map(read => read.dataName).sort()).toEqual(["result", "template"]);

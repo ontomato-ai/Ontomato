@@ -29,7 +29,7 @@ import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
 import { noOperations, warmPanelComponents } from "./panel-frame";
 
-beforeAll(() => warmPanelComponents("RecordGraph", "InstanceGraph", "ObjectRelations"), 30_000);
+beforeAll(() => warmPanelComponents("RecordGraph", "InstanceGraph", "ObjectRelations"));
 import type { PanelMemberReadRequest } from "../../../../../packages/apps-sdk/src/panel/direct";
 import { memberProjectionId } from "../../../../../packages/apps-sdk/src/panel/projection-element";
 
@@ -280,7 +280,7 @@ it("draws direct RecordGraph in a direct panel via PanelMember with member.formF
     const button = element.querySelector<HTMLButtonElement>(".sdk-object-graph-adjacent");
     if (!button || button.disabled) throw new Error("Direct PanelMember RecordGraph adjacent button is not ready");
     return button;
-  }, { timeout: 5000 });
+  });
   expect(reads.map((r) => r.dataName).sort()).toEqual(["edges", "form", "nodes"]);
   adjacentBtn.click();
   await vi.waitFor(() => {

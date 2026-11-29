@@ -154,7 +154,7 @@ describe("ObjectList Pack 2C features", () => {
       ] },
     }), { memberProps: { list: { onChoose: choose } }, navigate });
     const row = (label: string) => [...element.querySelectorAll("tbody tr")].find(tr => tr.textContent?.includes(label));
-    await vi.waitFor(() => expect(row("Inline")).toBeDefined(), { timeout: 5_000 });
+    await vi.waitFor(() => expect(row("Inline")).toBeDefined());
     const dblclick = () => new MouseEvent("dblclick", { bubbles: true });
     row("Details")!.dispatchEvent(dblclick());
     expect(navigate).toHaveBeenCalledWith(openPath);
@@ -250,8 +250,7 @@ describe("ObjectList Pack 2C features", () => {
     await vi.waitFor(
       () => {
         expect(element.querySelectorAll("tbody tr td").length).toBe(4);
-      },
-      { timeout: 5000 },
+      }
     );
 
     const rowCells = element.querySelectorAll("tbody tr td");
@@ -332,8 +331,7 @@ describe("ObjectList Pack 2C features", () => {
     await vi.waitFor(
       () => {
         expect(element.querySelectorAll("thead th").length).toBe(2);
-      },
-      { timeout: 5000 },
+      }
     );
 
     const headers = element.querySelectorAll("thead th");
@@ -400,8 +398,7 @@ describe("ObjectList Pack 2C features", () => {
     await vi.waitFor(
       () => {
         expect(element.querySelectorAll("tbody input[type='checkbox']").length).toBe(3);
-      },
-      { timeout: 5000 },
+      }
     );
 
     const headerCheck = element.querySelector("thead input[type='checkbox']") as HTMLInputElement;
@@ -528,8 +525,7 @@ describe("ObjectList Pack 2C features", () => {
     await vi.waitFor(
       () => {
         expect(element.querySelector("button.sdk-object-list-action-btn")).not.toBeNull();
-      },
-      { timeout: 5000 },
+      }
     );
 
     const actionBtn = element.querySelector("button.sdk-object-list-action-btn");
@@ -583,8 +579,7 @@ describe("ObjectList Pack 2C features", () => {
     await vi.waitFor(
       () => {
         expect(element.querySelector(".sdk-object-list-item-sub-row")).not.toBeNull();
-      },
-      { timeout: 5000 },
+      }
     );
 
     const subRow = element.querySelector(".sdk-object-list-item-sub-row");

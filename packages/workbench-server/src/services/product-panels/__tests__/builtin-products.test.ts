@@ -539,7 +539,7 @@ describe("readBuiltinProducts", () => {
     } finally {
       await rm(bundle, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 
   it("makes the capability map a shell that names neither half's projection nor its members", async () => {
     const packagesRoot = path.resolve(__dirname, "../../../../..");
@@ -600,5 +600,5 @@ describe("readBuiltinProducts", () => {
     } finally {
       await rm(bundle, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 });

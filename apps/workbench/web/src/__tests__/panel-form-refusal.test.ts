@@ -65,7 +65,7 @@ const twoFields = {
 afterEach(leaveFrame);
 
 describe("a panel's form when the owner refuses a save", () => {
-  it("shows the owner's reason, marks the field it names, and keeps the reader's form", { timeout: 15000 }, async () => {
+  it("shows the owner's reason, marks the field it names, and keeps the reader's form", async () => {
     const refusals = [conflict, invalid, mixed, twoFields];
     const intents = humanIntents(() => refusals.shift()!);
     const sent = installPlatform((request: Sent) => {
@@ -80,7 +80,7 @@ describe("a panel's form when the owner refuses a save", () => {
     });
     inside(frame);
     const { context } = await mountPanel(panelOf("form"));
-    await vi.waitFor(() => expect(document.querySelector('[data-field="/caseSetId"]')).not.toBeNull(), { timeout: 5000 });
+    await vi.waitFor(() => expect(document.querySelector('[data-field="/caseSetId"]')).not.toBeNull());
 
     // The save the header offers: the form's own, at the revision the form was read at.
     const save = context.instance.operations.value.find((operation) => operation.kind === "form.save")!;

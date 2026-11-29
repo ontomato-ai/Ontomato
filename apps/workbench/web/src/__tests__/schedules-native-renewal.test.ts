@@ -511,7 +511,7 @@ it.each([
     await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({
       path: "/api/panel-operations/intents",
       body: { applicationId: "schedules", useId: use.id, operationId, call: { target, input: {} } },
-    })), { timeout: 5000 });
+    })));
     if (refused) {
       await vi.waitFor(() => expect(element.querySelector(".schedules [role=alert]")?.textContent).toContain("Credential service unavailable"));
       expect(noticeReads()).toHaveLength(1);
@@ -671,4 +671,4 @@ it.each([
   } finally {
     app.unmount();
   }
-}, 10_000);
+});

@@ -5,7 +5,7 @@ import { prepareTemplateComponents } from "../../../../../packages/apps-sdk/src/
 
 beforeAll(async () => {
   await Promise.all([baseComponents.AgentAvatar(), baseComponents.AgentPicker()]);
-}, 30_000);
+});
 
 /*
  * A panel's HTML composes the SDK's components as tags: the ones its template names are registered before the first

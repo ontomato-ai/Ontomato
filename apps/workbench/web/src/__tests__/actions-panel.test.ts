@@ -635,7 +635,7 @@ describe("builtin actions catalog panel (actions)", () => {
       expect(mount.instance.outputs.sandboxCapability?.sandboxStatus).toBe(sandboxStatus);
       expect(element.querySelector<HTMLButtonElement>('[data-member="checkSandboxPermission"] button')?.textContent?.trim() ?? null)
         .toBe(buttonLabel);
-    }, { timeout: 3000 });
+    });
     const notice = element.querySelector<HTMLElement>(".ac-capability")!;
     expect(notice.style.display === "none").toBe(sandboxStatus === "passed");
     if (buttonLabel) expect(notice.textContent).toContain("immediately deletes one empty probe table");

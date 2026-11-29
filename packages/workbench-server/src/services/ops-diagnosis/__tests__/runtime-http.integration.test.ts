@@ -206,13 +206,13 @@ describe("diagnosis through real host/runtime/PG/skill processes", () => {
     await new Promise<void>((r) => model.listen(0, "127.0.0.1", r)); modelUrl = `http://127.0.0.1:${(model.address() as { port: number }).port}`;
     runtimeUrl = `http://127.0.0.1:${await freePort()}`; hostUrl = `http://127.0.0.1:${await freePort()}`;
     await launch("runtime"); host = await launch("host");
-  }, 60000);
+  });
   afterAll(async () => {
     for (const child of children.reverse()) await stop(child);
     if (model) { model.closeAllConnections(); await new Promise<void>((r) => model.close(() => r())); }
     await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE; DROP SCHEMA IF EXISTS "${schema}_runtime" CASCADE`); await pool.end();
     if (root) await removeWorkerFiles(root);
-  }, 30000);
+  });
   it("keeps sessions private, recovers matching admissions, runs the portable skill and rejects foreign IDs", async () => {
     const session = randomUUID(), run = randomUUID();
     expect((await api("/api/observe/agent/sessions", { agentId: DIAGNOSIS_AGENT_ID }, "alice:a", session)).status).toBe(201);
@@ -240,7 +240,7 @@ describe("diagnosis through real host/runtime/PG/skill processes", () => {
     await vi.waitFor(async () => {
       const { rows } = await pool.query(`SELECT intent->>'status' AS status FROM "${schema}_runtime".admissions WHERE key=$1`, [run]);
       expect(rows[0]?.status).toBe("failed");
-    }, { timeout: 5000 });
+    });
     host = await launch("host");
     const replay = await api(`/api/observe/agent/sessions/${session}/runs`, { message: "inspect logs" }, "alice:a", run);
     expect(replay.status, JSON.stringify(replay.body)).toBe(202);
@@ -256,7 +256,7 @@ describe("diagnosis through real host/runtime/PG/skill processes", () => {
     expect((await api(`/api/observe/evidence/runtime/workbench/sessions/${session}`, undefined, "bob:a")).status).toBe(404);
     expect((await api(`/api/observe/evidence/runtime/workbench/sessions/${session}`, undefined, "alice:b")).status).toBe(404);
     expect((await api(`/api/observe/evidence/runtime/workbench/sessions/${session}`, undefined, "denied:a")).status).toBe(403);
-  }, 60000);
+  });
   it("reads a same-domain assistant session through the evidence route", async () => {
     const session = randomUUID();
     const agents = await api("/api/assistant/agents");
@@ -277,7 +277,7 @@ describe("diagnosis through real host/runtime/PG/skill processes", () => {
     const active = randomUUID(); expect((await api(`/api/observe/agent/sessions/${session}/runs`, { message: "hold" }, "alice:a", active)).status).toBe(202);
     expect((await api(`/api/observe/agent/sessions/${session}`, undefined, "alice:a", undefined, "DELETE")).status).toBe(409);
     const cancelled = await api(`/api/observe/agent/sessions/${session}/runs/${active}/cancel`, {}); expect(cancelled.body.run.status).toBe("stopped"); expect(cancelled.body.run.stopReason).toBe("aborted");
-  }, 30000);
+  });
   it("requires diagnosis USE to write and preserves history after revocation", async () => {
     const sessions = "/api/observe/agent/sessions";
     const session = randomUUID(), run = randomUUID();
@@ -321,7 +321,7 @@ describe("diagnosis through real host/runtime/PG/skill processes", () => {
     } finally {
       stream.close();
     }
-  }, 30000);
+  });
   it("keeps the MCP send/poll shapes", async () => {
     const client = new Client({ name: "ops-contract", version: "1" });
     try {
@@ -330,5 +330,5 @@ describe("diagnosis through real host/runtime/PG/skill processes", () => {
       const data = JSON.parse((reply.content as any[])[0].text); expect(data).toMatchObject({ status: "completed", answer: "Read service evidence; no remediation was executed." });
       const poll = await client.callTool({ name: "send", arguments: { sessionId: data.sessionId } }); expect(JSON.parse((poll.content as any[])[0].text)).toEqual(data);
     } finally { await client.close(); }
-  }, 60000);
+  });
 });

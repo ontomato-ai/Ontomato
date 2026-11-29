@@ -147,7 +147,7 @@ describe("ObjectList table columns, row activation, page-mode sizing, jumper, an
       }),
     );
 
-    await vi.waitFor(() => expect(element.querySelectorAll("tbody tr[data-row-item='true']")).toHaveLength(2), { timeout: 5000 });
+    await vi.waitFor(() => expect(element.querySelectorAll("tbody tr[data-row-item='true']")).toHaveLength(2));
 
     // Leading 1-based row index header & cells.
     expect(element.querySelector("thead th.sdk-object-list-index-col")?.textContent?.trim()).toBe("#");
