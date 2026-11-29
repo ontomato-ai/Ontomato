@@ -72,6 +72,7 @@ import org.springframework.context.i18n.LocaleContextHolder;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import io.ontomato.dataengine.service.ExecutionTarget;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import io.ontomato.dataengine.util.SystemUtils;
@@ -349,6 +350,25 @@ public class ActionController {
 		return new WorkbenchPanelRead("platform:Action", "count", (subject, parameters) ->
 				Map.of("rows", List.of(), "total", actionService.count(null, null, null,
 						subject.identity().domainId(), visibleActions(subject, false))));
+	}
+
+	private record ActionInstance(String id, String name, String status) {}
+	private record ActionProvenance(String name, String createdBy, String reviewedBy) {}
+
+	@Bean
+	WorkbenchPanelRead actionInstanceDirectory() {
+		return new WorkbenchPanelRead("platform:Action", "instanceDirectory", (subject, parameters) ->
+				actionService.listVisibleDefinitions(subject, null, null).stream()
+						.map(action -> new ActionInstance(action.getId(), action.getName(), action.getStatus())).toList());
+	}
+
+	@Bean
+	WorkbenchPanelRead actionInstanceProvenance() {
+		return new WorkbenchPanelRead("platform:Action", "instanceProvenance", (subject, parameters) ->
+				actionService.listVisibleDefinitions(subject, null, null).stream()
+						.map(action -> new ActionProvenance(
+								StringUtils.hasText(action.getName()) ? action.getName() : action.getId(),
+								action.getCreatedBy(), action.getReviewedBy())).toList());
 	}
 
 	@Bean
