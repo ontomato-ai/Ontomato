@@ -1,7 +1,7 @@
 import { panelOperationImpactSchema } from "@ontomato/contracts/panel-operations";
 import { PRODUCT_PANEL } from "@ontomato/contracts/platform-object-types";
 import { panelRecordListSchema, panelRecordSchema } from "@ontomato/contracts/panel-projection";
-import { beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import type { ObjectDecisionRequest } from "../../product-governance/authorization";
 import { installContentLayout } from "../../../content/layout";
@@ -52,7 +52,7 @@ vi.mock("../../platform-home/service", () => ({
 }));
 
 import { listCurrentProducts, listProjectionFilterFacets } from "../catalog";
-import { createProductPanelReadAdapter, createProductProjectionReadAdapter } from "../catalog-reads";
+import { createProductPanelReadAdapter, createProductProjectionReadAdapter, productCatalogueDataReadRegistrations } from "../catalog-reads";
 
 const owner = { domainId: "domain", userId: "author" };
 const credentials = { token: "reader-token", locale: "en" };
@@ -81,13 +81,13 @@ const stored = [
   { ...storedPanel("nameless-panel", owner.userId), definition: {} },
 ];
 
-beforeAll(() => {
-  installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
-  configureI18n({
-    defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false,
-    packs: { en: { ...enLocaleMeta, messages: en } },
-  });
+installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
+configureI18n({
+  defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false,
+  packs: { en: { ...enLocaleMeta, messages: en } },
 });
+
+const { productCatalogServerOperations } = await import("../catalog-operations");
 
 beforeEach(() => {
   const rows = new Map(stored.map(panel => [panel.id, panel]));
@@ -219,7 +219,6 @@ it("requests only USE for panel picker options and projection facets", async () 
 });
 
 it("preserves picker options and uses the admitted range without another authorization round", async () => {
-  const { productCatalogueDataReadRegistrations } = await import("../catalog-reads");
   const registration = productCatalogueDataReadRegistrations.find(item =>
     item.typeId === PRODUCT_PANEL && item.method === "options")!;
   const keyword = "Orders";
@@ -281,7 +280,6 @@ it("preserves missing and forbidden errors for diagnostic detail reads", async (
 });
 
 it("allows the author to confirm and delete a broken panel after its Grants are gone", async () => {
-  const { productCatalogServerOperations } = await import("../catalog-operations");
   const operation = productCatalogServerOperations.find(op => op.handlerRef === "productPanels.delete");
   if (operation?.kind !== "action" || operation.targetInput === undefined) throw new Error("Missing targeted panel delete");
   const target = { kind: "object", objectType: PRODUCT_PANEL, primaryKey: "author-panel" } as const;
@@ -346,7 +344,6 @@ it("resolves ProductPanel.homePanel across default, usable custom, and unavailab
   });
   expect(forbiddenHome.fields.unavailableReason).toBeTruthy();
 
-  const { productCatalogServerOperations } = await import("../catalog-operations");
   const setAsHome = productCatalogServerOperations.find(op => op.handlerRef === "productPanels.setAsHome");
   const resetHome = productCatalogServerOperations.find(op => op.handlerRef === "productPanels.resetHome");
   if (setAsHome?.kind !== "action" || setAsHome.targetInput === undefined) throw new Error("Missing productPanels.setAsHome");

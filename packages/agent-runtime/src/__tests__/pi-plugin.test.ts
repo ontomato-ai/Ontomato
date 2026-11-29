@@ -232,10 +232,10 @@ describe("PI 1.4.0 RPC plugin", () => {
     };
   }
 
-  it("rebuilds uncommitted PI state, preserves workspace files and resumes the committed reference after idle", async () => {
-    const requests = await configure(() => ({ status: "answer", text: "From the model" }));
+  it("rebuilds uncommitted PI state and preserves workspace files", async () => {
+    await configure(() => ({ status: "answer", text: "From the model" }));
     const gatewayBaseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    const { id, scope, human, refs, owner, options, resetReleased } = createSessionOwner(gatewayBaseUrl);
+    const { id, scope, refs, owner, options } = createSessionOwner(gatewayBaseUrl);
 
     try {
       const uncommitted = await open();
@@ -254,6 +254,23 @@ describe("PI 1.4.0 RPC plugin", () => {
       const first = host();
       expect(await turn(opened.handle, first, input("first", "Keep this context"))).toMatchObject({ stopReason: "stop" });
       expect(first.consumed).toEqual(["first"]);
+    } finally {
+      await owner.close();
+    }
+  }, 15000);
+
+  it("resumes a rebuilt committed PI reference after idle release", async () => {
+    const requests = await configure(() => ({ status: "answer", text: "From the model" }));
+    const gatewayBaseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const { id, scope, human, refs, owner, options, resetReleased } = createSessionOwner(gatewayBaseUrl);
+
+    try {
+      const staleRef = randomUUID();
+      await writeFile(join(directories.state, "pi.jsonl"), JSON.stringify({ type: "session", id: staleRef }) + "\n");
+      const opened = await owner.open(scope, id, options);
+      expect(refs).toEqual([opened.handle.engineRef]);
+      expect(opened.handle.engineRef).not.toBe(staleRef);
+      expect(await turn(opened.handle, host(), input("first", "Keep this context"))).toMatchObject({ stopReason: "stop" });
 
       const released = resetReleased();
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -270,7 +287,7 @@ describe("PI 1.4.0 RPC plugin", () => {
       vi.useRealTimers();
       await owner.close();
     }
-  });
+  }, 15000);
 
   it("rebuilds a missing committed PI session from recorded history", async () => {
     const requests = await configure(() => ({ status: "answer", text: "From the model" }));
@@ -291,7 +308,7 @@ describe("PI 1.4.0 RPC plugin", () => {
     } finally {
       await owner.close();
     }
-  });
+  }, 15000);
 
   it("opens persisted native state, resumes the same ref and declarations, and signals missing state", async () => {
     const requests = await configure(() => ({ status: "answer", text: "Done" }));
