@@ -123,10 +123,24 @@ function followLoopback(origin: string) {
   return streams;
 }
 
+const deniedMessage = "Ontology log access revoked";
+const storeError = { code: "LOG_STORE_UNAVAILABLE", message: "Service log store is unavailable" };
+
 it.each([
-  { status: 403, outcome: "forbidden", reason: "Ontology log access revoked", oldRows: 0 },
-  { status: 503, outcome: "error", reason: "Ontology log service unavailable", oldRows: 1 },
-] as const)("delivers Java $status as right-column $outcome without stopping the left column", async ({ status, outcome, reason, oldRows }) => {
+  {
+    status: 403,
+    payload: { success: false, code: 403, message: deniedMessage },
+    response: { status: "forbidden", reason: deniedMessage },
+    oldRows: 0,
+  },
+  {
+    status: 503,
+    payload: { error: storeError, correlationId: randomUUID() },
+    response: { status: "error", ...storeError },
+    oldRows: 1,
+  },
+] as const)("delivers Java HTTP $status only to the right column", async ({ status, payload, response, oldRows }) => {
+  const reason = response.status === "forbidden" ? response.reason : response.message;
   const { panel, projections } = expandLogsPanel();
   const definitions = { ...projections, [panel.id]: panel };
   query.mockImplementation(async (_sql: string, [fields]: [string | string[]]) => ({
@@ -163,7 +177,7 @@ it.each([
         return res.status(204).end();
       case "/observe/logs":
         javaReads.push(javaStatus);
-        if (javaStatus !== 200) return res.status(javaStatus).json({ message: reason });
+        if (javaStatus !== 200) return res.status(javaStatus).json(payload);
         return res.json({
           service: "ontology", window: { from: req.query.from, to: req.query.to }, records: [javaLog],
           nextCursor: null, storage: { mode: "best-effort", retentionDays: 7 },
@@ -200,17 +214,14 @@ it.each([
   javaStatus = status;
   const statusFrames = () => shared.frames.filter((frame): frame is TerminalFrame => frame.kind === "status");
   await vi.waitFor(() => expect(statusFrames()).toHaveLength(1), { timeout: 6000 });
-  expect(statusFrames()).toEqual([expect.objectContaining({
-    index: rightIndex,
-    response: outcome === "forbidden" ? { status: "forbidden", reason } : expect.objectContaining({ status: "error", message: reason }),
-  })]);
+  expect(statusFrames()).toEqual([{ kind: "status", index: rightIndex, response }]);
   expect(javaReads).toContain(status);
   await vi.waitFor(() => {
     expect(button(right, "common.connect")).toBeDefined();
     expect(right.querySelector('[role="status"]')?.textContent).toContain(reason);
     expect(logTexts(right)).toHaveLength(oldRows);
   });
-  expect(logTexts(right)).toEqual(outcome === "forbidden" ? [] : before);
+  expect(logTexts(right)).toEqual(response.status === "forbidden" ? [] : before);
   expect(button(left, "common.disconnect")).toBeDefined();
 
   const next = "Workbench continued after the Java source stopped";
