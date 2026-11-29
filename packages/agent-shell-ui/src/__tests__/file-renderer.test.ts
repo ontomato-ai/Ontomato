@@ -1,9 +1,9 @@
 import { createApp, h, ref } from "vue";
 import { expect, it } from "vitest";
 import FileRenderer from "../renderers/FileRenderer.vue";
-import { shellContextKey, type ShellContext } from "../context";
+import { panelArtifactContentKey, shellContextKey, type ShellContext } from "../context";
 
-function mountFileRenderer(presentation: "inline" | "panel") {
+function mountFileRenderer(presentation: "inline" | "panel", panelArtifactContent = false) {
   const root = document.createElement("div");
   document.body.append(root);
   const app = createApp({
@@ -17,6 +17,7 @@ function mountFileRenderer(presentation: "inline" | "panel") {
   app.provide(shellContextKey, {
     labels: ref({ download: "Download", loading: "Loading", downloadFailed: "Download failed" }),
   } as unknown as ShellContext);
+  app.provide(panelArtifactContentKey, ref(panelArtifactContent));
   app.mount(root);
   return { app, root };
 }
@@ -37,5 +38,16 @@ it("keeps its own download only when embedded inline without a panel frame", () 
   } finally {
     panel.app.unmount();
     panel.root.remove();
+  }
+});
+
+it("does not give a nested attachment its own download inside a panel artifact", () => {
+  const nested = mountFileRenderer("inline", true);
+  try {
+    expect(nested.root.querySelector(".file-download")).toBeNull();
+    expect(nested.root.querySelector(".file-title")?.textContent).toBe("Archive");
+  } finally {
+    nested.app.unmount();
+    nested.root.remove();
   }
 });

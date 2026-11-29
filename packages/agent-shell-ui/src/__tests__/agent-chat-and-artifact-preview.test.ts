@@ -656,16 +656,18 @@ describe("AgentArtifactPreview standalone component", () => {
       path: "outputs/deck.pptx",
       mediaType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     });
+    const archiveArtifact = makeArtifact({ id: "art-archive", path: "outputs/archive.zip", mediaType: "application/zip" });
     const client = makeClient({
       resolveArtifact: vi.fn(async (_sessionId: string, _runId: string, path: string) => {
         if (path === "outputs/parent.md") return parentArtifact;
         if (path === "outputs/child.md") return childArtifact;
         if (path === "outputs/deck.pptx") return pptArtifact;
+        if (path === "outputs/archive.zip") return archiveArtifact;
         return null;
       }),
       readArtifact: vi.fn(async (artifact: RuntimeArtifact) => {
         if (artifact.path === "outputs/parent.md") {
-          return new Blob(["Parent body\n\nSee [Child Report](outputs/child.md)"], { type: "text/markdown" });
+          return new Blob(["Parent body\n\n![Archive](outputs/archive.zip)\n\nSee [Child Report](outputs/child.md)"], { type: "text/markdown" });
         }
         return new Blob(["Child body"], { type: "text/markdown" });
       }),
@@ -701,7 +703,9 @@ describe("AgentArtifactPreview standalone component", () => {
     try {
       await vi.waitFor(() => expect(root.querySelector(".panel-title")?.textContent).toBe("Parent Report"));
       expect(root.querySelector(".header-custom-action")?.textContent).toBe("Act:Parent Report");
-      expect(root.querySelector(".panel-download-button")).not.toBeNull();
+      expect(root.querySelectorAll(".panel-download-button")).toHaveLength(1);
+      await vi.waitFor(() => expect(root.querySelector(".file-title")?.textContent).toBe("Archive"));
+      expect(root.querySelector(".file-download")).toBeNull();
 
       // Click nested artifact card inside parent Markdown.
       await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>(".artifact-card")?.disabled).toBe(false));
@@ -726,7 +730,37 @@ describe("AgentArtifactPreview standalone component", () => {
       // Open a .pptx artifact; the preview frame still owns its download entry.
       state.artifact = { sessionId: "sess-1", runId: "run-1", path: "outputs/deck.pptx", title: "Deck" };
       await vi.waitFor(() => expect(root.querySelector(".panel-title")?.textContent).toBe("Deck"));
-      expect(root.querySelector(".panel-download-button")).not.toBeNull();
+      expect(root.querySelectorAll(".panel-download-button")).toHaveLength(1);
+      expect(root.querySelector(".file-download")).toBeNull();
+    } finally {
+      app.unmount();
+      root.remove();
+    }
+  });
+
+  it("keeps exactly one frame download when the header is hidden", async () => {
+    const archiveArtifact = makeArtifact({ id: "art-archive", path: "outputs/archive.zip", mediaType: "application/zip" });
+    const client = makeClient({
+      resolveArtifact: vi.fn(async () => archiveArtifact),
+      readArtifact: vi.fn(async () => new Blob(["zip"], { type: "application/zip" })),
+    });
+    const root = document.createElement("div");
+    document.body.append(root);
+    const app = createApp(() =>
+      h(AgentArtifactPreview, {
+        client,
+        labels: LABELS,
+        artifact: { sessionId: "sess-1", runId: "run-1", path: "outputs/archive.zip", title: "Archive" },
+        inline: true,
+        showHeader: false,
+      }),
+    );
+    app.mount(root);
+    try {
+      await vi.waitFor(() => expect(root.querySelector(".file-title")?.textContent).toBe("Archive"));
+      expect(root.querySelector(".panel-header")).toBeNull();
+      expect(root.querySelector(".panel-floating-download")).not.toBeNull();
+      expect(root.querySelectorAll(".panel-download-button")).toHaveLength(1);
       expect(root.querySelector(".file-download")).toBeNull();
     } finally {
       app.unmount();

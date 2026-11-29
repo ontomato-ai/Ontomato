@@ -96,6 +96,8 @@ export interface MessageContext {
 
 export const shellContextKey: InjectionKey<ShellContext> = Symbol("agent-shell");
 export const messageContextKey: InjectionKey<Ref<MessageContext>> = Symbol("agent-shell-message");
+/** Markdown drawn as the artifact in a panel: nested attachment cards are not the panel chrome's download target. */
+export const panelArtifactContentKey: InjectionKey<Readonly<Ref<boolean>>> = Symbol("agent-shell-panel-artifact-content");
 
 /**
  * How much of a full page's foot the shell's floating composer covers, in pixels; 0 beside the conversation. The pane

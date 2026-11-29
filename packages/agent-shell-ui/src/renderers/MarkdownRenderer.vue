@@ -16,7 +16,13 @@ const { text, error } = useArtifactText(props);
   <div class="markdown-renderer-file" :class="[presentation, { 'report-reading': isReport }]">
     <div v-if="error" class="state error">{{ error }}</div>
     <div v-else-if="text === null" class="state">{{ shell.labels.value.loading }}</div>
-    <ShellMarkdown v-else :content="text" :final="true" :run-id="artifact.runId" />
+    <ShellMarkdown
+      v-else
+      :content="text"
+      :final="true"
+      :run-id="artifact.runId"
+      :panel-artifact="presentation === 'panel'"
+    />
   </div>
 </template>
 
