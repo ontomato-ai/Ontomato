@@ -1,11 +1,12 @@
-[{
-		"as": "area",
-		"variable": "suspect",
-		"field": "area"
-	},
-	{
-		"as": "total_area",
-		"variable": "suspect",
-		"field": "total_area"
-	}
+[
+  {
+    "variable": "record",
+    "field": "lower_bound",
+    "as": "lower_bound"
+  },
+  {
+    "variable": "record",
+    "field": "upper_bound",
+    "as": "upper_bound"
+  }
 ]

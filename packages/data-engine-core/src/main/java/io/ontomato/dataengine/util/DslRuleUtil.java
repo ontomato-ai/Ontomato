@@ -17,8 +17,16 @@ public class DslRuleUtil {
      * Rule file names are enumerated from the dslRule directory on the classpath, and the content is also read from the classpath -- for the same directory there is only one locating method.
      */
     private static String assembleDslRule(Set<String> types) {
-        String dslRule = FileUtil.getResourceFileLoadAll("dslRule/main.md", "utf-8");
-        for (String ruleFileName : FileUtil.listResourceNames("dslRule")) {
+        return assembleDslRule(types, false);
+    }
+
+    private static String assembleDslRule(Set<String> types, boolean chinese) {
+        var names = FileUtil.listResourceNames("dslRule");
+        String dslRule = dslRuleResource("main.md", names, chinese);
+        for (String ruleFileName : names) {
+            if (!ruleFileName.startsWith("replace_") || ruleFileName.endsWith(".zh.md")) {
+                continue;
+            }
             boolean replace = false;
             for (String type : types) {
                 if (ruleFileName.startsWith("replace_" + type)) {
@@ -28,9 +36,25 @@ public class DslRuleUtil {
             }
             String placeholder = "{$" + ruleFileName.substring(0, ruleFileName.length() - 3) + "}";
             dslRule = dslRule.replace(placeholder,
-                    replace ? FileUtil.getResourceFileLoadAll("dslRule/" + ruleFileName, "utf-8") : "");
+                    replace ? dslRuleResource(ruleFileName, names, chinese) : "");
         }
         return dslRule;
+    }
+
+    private static String dslRuleResource(String name, List<String> names, boolean chinese) {
+        String translated = name.replace(".md", ".zh.md");
+        return FileUtil.getResourceFileLoadAll(
+                "dslRule/" + (chinese && names.contains(translated) ? translated : name), "utf-8");
+    }
+
+    public static String completeDslReference(boolean chinese) {
+        String syntax = assembleDslRule(Set.of("relationship", "text", "vector", "timeseries", "cStep"), chinese);
+        String example = generateDslExample(true, true, Set.of("text", "vector", "timeseries"));
+        return syntax.strip() + "\n\n"
+                + (chinese
+                    ? "完整语法样例（类、关系和字段均为占位名，构件支持情况由数据源适配器声明）。"
+                    : "Complete syntax example (class, relationship and field names are placeholders; construct support is declared by the source adapter).")
+                + "\n\n" + example;
     }
 
     public static String generateDslRule(JSONObject subQuery, Map<String, Object> jsonRule) {
@@ -127,14 +151,16 @@ public class DslRuleUtil {
     public static String generateDslExample(JSONObject subQuery, Map<String, Object> jsonRule) {
         boolean cStepFlag = subQuery.containsKey("C_Step") && !"".equals(subQuery.getString("C_Step").trim());
         JSONArray classes = subQuery.getJSONArray("classes");
-        boolean relationshipFlag = classes.size() > 1;
-        Set<String> attributeTypes = selectedAttributeRuleTypes(classes, jsonRule);
+        return generateDslExample(cStepFlag, classes.size() > 1, selectedAttributeRuleTypes(classes, jsonRule));
+    }
+
+    private static String generateDslExample(boolean cStepFlag, boolean relationshipFlag, Set<String> attributeTypes) {
         boolean textFlag = attributeTypes.contains("text");
         boolean vectorFlag = attributeTypes.contains("vector");
         boolean timeseriesFlag = attributeTypes.contains("timeseries");
 
         JSONObject dsl = new JSONObject();
-        dsl.put("problem", "xxxxxxxxxx...");
+        dsl.put("problem", cStepFlag ? "Summarize matching records by category and bounds" : "List matching records");
         JSONObject answer = new JSONObject();
         dsl.put("answer", answer);
         JSONArray steps = new JSONArray();
@@ -174,9 +200,6 @@ public class DslRuleUtil {
         if (cStepFlag || timeseriesFlag) {
             output0.put("to_user", false);
             output0.put("save_table", "/temp01");
-            if (timeseriesFlag) {
-                outputFields0.addAll(JSONArray.parseArray(FileUtil.getResourceFileLoadAll("dslExample/timeseries0OutputFields.json", "utf-8")));
-            }
             if (cStepFlag) {
                 outputFields0.addAll(JSONArray.parseArray(FileUtil.getResourceFileLoadAll("dslExample/cStep0OutputFields.json", "utf-8")));
             }
@@ -184,13 +207,14 @@ public class DslRuleUtil {
             JSONObject step1 = new JSONObject();
             steps.add(step1);
             step1.put("graph", JSONObject.parseObject(FileUtil.getResourceFileLoadAll("dslExample/graph1.json", "utf-8")));
-            JSONObject output1 = JSONObject.parseObject(FileUtil.getResourceFileLoadAll("dslExample/output1.json", "utf-8"));
-            step1.put("output", output1);
-            if (timeseriesFlag) {
-                output1.getJSONArray("fields").addAll(JSONArray.parseArray(FileUtil.getResourceFileLoadAll("dslExample/timeseries1OutputFields.json", "utf-8")));
-            }
             if (cStepFlag) {
+                JSONObject output1 = JSONObject.parseObject(FileUtil.getResourceFileLoadAll("dslExample/output1.json", "utf-8"));
                 output1.getJSONArray("fields").addAll(JSONArray.parseArray(FileUtil.getResourceFileLoadAll("dslExample/cStep1OutputFields.json", "utf-8")));
+                step1.put("output", output1);
+            } else {
+                outputFields0.addAll(JSONArray.parseArray(FileUtil.getResourceFileLoadAll("dslExample/timeseries0OutputFields.json", "utf-8")));
+                step1.put("output", JSONObject.of("to_user", true, "fields", JSONArray.parseArray(
+                        FileUtil.getResourceFileLoadAll("dslExample/timeseries1OutputFields.json", "utf-8"))));
             }
         } else {
             output0.put("to_user", true);

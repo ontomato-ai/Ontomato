@@ -1,20 +1,11 @@
-[{
-		"from": 1,
-		"to": 0,
-		"type": [
-			"*"
-		],
-		"min_hops": 1,
-		"max_hops": -1
-	},
-	{
-		"from": 1,
-		"to": 2,
-		"type": [
-			"contain",
-			"connect"
-		],
-		"min_hops": 1,
-		"max_hops": 1
-	}
+[
+  {
+    "from": 0,
+    "to": 1,
+    "type": [
+      "record_collection"
+    ],
+    "min_hops": 1,
+    "max_hops": 1
+  }
 ]

@@ -6,3 +6,5 @@
 			
 		- It is not allowed to perform group by and having operations on vector type fields in output
 		- It is not allowed to perform sort operations on vector type fields in output
+
+	For example, first project `{"variable":"r","field":"feature_vector","as":"record_vector"}`, then use `{"variable":"t","field":"record_vector","as":"matches","query":"example terms","topK":10}` in the detail output.

@@ -1,7 +1,7 @@
 [{
-	"as": "suspect_metrics",
+	"as": "record_metrics",
 	"variable": "temp01",
-	"field": "suspect_metrics",
+	"field": "record_metrics",
 	"time_range": {
 		"start": "2023-01-01 00:00:00",
 		"end": "2023-12-31 23:59:59"
@@ -9,7 +9,7 @@
 	"conditions": [{
 		"metric": "name",
 		"operator": "=",
-		"value": "xxx"
+		"value": "example_metric"
 	}],
 	"function": "sum",
 	"interval": "1d"
