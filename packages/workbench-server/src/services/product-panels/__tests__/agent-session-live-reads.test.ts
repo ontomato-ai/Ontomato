@@ -346,7 +346,11 @@ describe("platform:AgentSession history and reply reads", () => {
     const run = result.runs[0]!;
     expect(run.createdAt).toBe("2026-11-29T00:00:00.000Z");
     expect(run).toHaveProperty("finishedAt");
-    expect(run.usage).toEqual({ counts: { input: 3, output: 5, cacheRead: 2, cacheWrite: 1, reasoning: 4, totalTokens: 15 } });
+    expect(run).not.toHaveProperty("usage");
+    expect(run.usageReport).toBeUndefined();
+    expect(result.messages.find(row => row.id === assistantRecord.id)?.message).toMatchObject({
+      usageCounts: { input: 3, output: 5, cacheRead: 2, cacheWrite: 1, reasoning: 4, totalTokens: 15 },
+    });
     expect(run.process).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: "thinking", text: "checking the workspace", status: "done" }),
       expect.objectContaining({ kind: "note", text: "I will inspect it.", final: true }),
@@ -385,7 +389,7 @@ describe("platform:AgentSession history and reply reads", () => {
     await vi.waitFor(() => expect(reader.append).toHaveBeenCalledTimes(1));
     stop();
     for (const cut of [history.latestRun, reader.append.mock.calls[0]![0][0].snapshot]) {
-      expect(cut.run.usage.lastCallTokens).toBe(28);
+      expect(cut.run.usageReport.lastCallTokens).toBe(28);
       expect(cut.run.process).toContainEqual(expect.objectContaining({ kind: "detail", detail: diagnostic }));
     }
   });

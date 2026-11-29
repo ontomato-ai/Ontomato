@@ -95,3 +95,41 @@ test("settles an in-progress message from a cut and removes only its final answe
     assert.equal(reader.value.messages[0].message.content[1].text, "Answer");
   }
 });
+
+test("settled message counts are keyed by message ID and an independent report overrides them on every recovery", () => {
+  const reader = createAgentSessionReadState(snapshot(streamId, 2));
+  const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const usageCounts = { input: 7000, output: 576, cacheRead: 0, cacheWrite: 0, totalTokens: 7576 };
+  const message = { role: "assistant", content: [{ type: "text", text: "Answer" }], stopReason: "stop", timestamp: 10, usageCounts };
+  const end = { type: "message_end", messageId: id, messageSeq: 3, contextSeq: 2, message };
+  const at = reader.apply(frame(streamId, 206, end));
+  assert.deepEqual(at.run.usage, { counts: usageCounts });
+  const duplicate = reader.apply(frame(streamId, 207, end));
+  assert.deepEqual(duplicate.run.usage, { counts: usageCounts });
+  const report = { counts: { ...usageCounts, input: 2, output: 4, totalTokens: 6 }, lastCallTokens: 2 };
+  reader.apply(frame(streamId, 208, { type: "usage_updated", usage: report }));
+  assert.deepEqual(reader.value.run.usage, report);
+  assert.deepEqual(createAgentSessionReadState(reader.value, duplicate.messages).value.run.usage, report);
+  const zeroReport = { counts: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 } };
+  reader.apply(frame(streamId, 209, { type: "usage_updated", usage: zeroReport }));
+  assert.equal(reader.value.run.usage, undefined);
+});
+
+test("the preparing block becomes the tool at the same message index and keeps its original position", () => {
+  const reader = createAgentSessionReadState(snapshot(streamId, 2));
+  const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const message = { role: "assistant", stopReason: "pending", timestamp: 1, content: [{ type: "text", text: "Begin" }] };
+  reader.apply(frame(streamId, 4, { type: "message_start", messageId: id, message }));
+  reader.apply(frame(streamId, 126, { type: "tool_preparing", messageId: id, contentIndex: 1 }));
+  const placeholder = reader.value.run.process[1];
+  assert.equal(placeholder.kind, "toolPreparing");
+  assert.equal(placeholder.order, 126);
+  assert.equal(placeholder.toolCallId, undefined);
+  const content = [...message.content, { type: "toolCall", id: stub.toolCallId, name: stub.toolName,
+    input: stub.input, activity: stub.activity, text: stub.text, skill: stub.skill }];
+  reader.apply(frame(streamId, 177, { type: "message_end", messageId: id, messageSeq: 3, contextSeq: 2,
+    message: { ...message, stopReason: "toolUse", content } }));
+  reader.apply(frame(streamId, 178, { type: "process_started", entry: stub }));
+  assert.deepEqual(reader.value.run.process.map(entry => [entry.kind, entry.order]), [["note", 4], ["tool", 126]]);
+  assert.equal(reader.value.run.process[1].toolCallId, stub.toolCallId);
+});

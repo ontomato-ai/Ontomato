@@ -96,7 +96,7 @@ function toolActivity(toolName: string, skill: string | null, args: Record<strin
   return skill && SKILL_SCRIPT_RUN.test(command) ? "skill" : "run";
 }
 
-function projectMessage(message: RuntimeMessage): AgentSessionMessage | null {
+function projectMessage(message: RuntimeMessage, settled = false): AgentSessionMessage | null {
   switch (message.role) {
     case "user":
       return {
@@ -114,8 +114,11 @@ function projectMessage(message: RuntimeMessage): AgentSessionMessage | null {
         content: message.content.map(part => {
           if (part.type === "text") return { type: "text" as const, text: part.text };
           if (part.type === "thinking") return { type: "thinking" as const, thinking: part.thinking };
-          return { type: "toolCall" as const, id: part.id, name: part.name, input: toolInputText(part.arguments) };
+          if (!part.id || !part.name) return { type: "toolPreparing" as const };
+          const { activity, text, skill, input } = toolDisplay(part.name, part.arguments);
+          return { type: "toolCall" as const, id: part.id, name: part.name, activity, text, skill, input };
         }),
+        ...(settled && message.usage && { usageCounts: countOf(message.usage) }),
         ...(message.phase !== undefined ? { phase: message.phase } : {}),
         stopReason: message.stopReason,
         ...(message.errorMessage !== undefined ? { errorMessage: message.errorMessage } : {}),
@@ -142,7 +145,7 @@ function projectMessage(message: RuntimeMessage): AgentSessionMessage | null {
 }
 
 function projectRecord(record: RuntimeMessageRecord): AgentSessionMessageRecord | null {
-  const message = projectMessage(record.message);
+  const message = projectMessage(record.message, true);
   return message ? {
     id: record.id,
     runId: record.runId,
@@ -188,40 +191,12 @@ function countOf(usage: {
   };
 }
 
-function projectUsageUpdate(update: RuntimeUsageUpdate): AgentSessionUsage | undefined {
+function projectUsageUpdate(update: RuntimeUsageUpdate): AgentSessionUsage {
   const counts = countOf(update.total ?? update.last);
-  if (!usageHasTokens(counts)) return undefined;
   const last = countOf(update.last);
   return update.total && usageHasTokens(last) && !sameUsageCounts(counts, last)
     ? { counts, lastCallTokens: usageTotal(last) }
     : { counts };
-}
-
-function projectUsageFromMessages(runId: string, records: readonly RuntimeMessageRecord[]): AgentSessionUsage | undefined {
-  let found = false;
-  const counts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: 0 };
-  let hasReasoning = false;
-  for (const record of records) {
-    if (record.runId !== runId || record.messageSeq === null || record.message.role !== "assistant" || !record.message.usage) continue;
-    const usage = record.message.usage;
-    if (!usageHasTokens(countOf(usage))) continue;
-    found = true;
-    counts.input += usage.input;
-    counts.output += usage.output;
-    counts.cacheRead += usage.cacheRead;
-    counts.cacheWrite += usage.cacheWrite;
-    counts.totalTokens += usage.totalTokens;
-    if (usage.reasoning !== undefined) {
-      hasReasoning = true;
-      counts.reasoning += usage.reasoning;
-    }
-  }
-  if (!found) return undefined;
-  return { counts: { ...counts, ...(hasReasoning ? { reasoning: counts.reasoning } : {}) } };
-}
-
-function projectUsage(runId: string, records: readonly RuntimeMessageRecord[], presentation: RuntimeRunPresentation): AgentSessionUsage | undefined {
-  return presentation.usageUpdate ? projectUsageUpdate(presentation.usageUpdate) : projectUsageFromMessages(runId, records);
 }
 
 function toolStatusOf(status: RuntimeToolExecution["status"]): "running" | "completed" | "failed" | "unknown" {
@@ -305,7 +280,11 @@ function projectProcess(
     }
     responseOpen = true;
     message.content.forEach((part, index) => {
-      if (part.type === "toolCall") return pushTool(part);
+      if (part.type === "toolCall") {
+        if (part.id && part.name) pushTool(part);
+        else push({ kind: "toolPreparing", key: `tool-block:${record.id}:${index}`, runId, messageId: record.id, contentIndex: index, order });
+        return;
+      }
       const entry = sessionMessageProcessPart(runId, record.id, index, part, true, answerMessageId, order);
       if (entry) push(entry);
     });
@@ -313,7 +292,11 @@ function projectProcess(
   for (const pending of pendingMessages) {
     if (pending.message.role !== "assistant") continue;
     pending.message.content.forEach((part, index) => {
-      if (part.type === "toolCall") return pushTool(part);
+      if (part.type === "toolCall") {
+        if (part.id && part.name) pushTool(part);
+        else push({ kind: "toolPreparing", key: `tool-block:${pending.id}:${index}`, runId, messageId: pending.id, contentIndex: index, order });
+        return;
+      }
       const entry = sessionMessageProcessPart(runId, pending.id, index, part, false, answerMessageId, order);
       if (entry) push(entry);
     });
@@ -341,7 +324,7 @@ function projectRun(
   pendingMessages: readonly { id: string; message: RuntimeMessage }[],
   toolExecutions: readonly RuntimeToolExecution[],
 ): AgentSessionRunValue {
-  const usage = projectUsage(run.id, records, run);
+  const usageReport = run.usageUpdate ? projectUsageUpdate(run.usageUpdate) : undefined;
   return {
     id: run.id,
     status: run.status,
@@ -351,7 +334,7 @@ function projectRun(
     workspaceCommit: run.workspaceCommit,
     createdAt: run.createdAt,
     finishedAt: run.finishedAt,
-    ...(usage ? { usage } : {}),
+    ...(usageReport && { usageReport }),
     process: projectProcess(run.id, run.status, run.answerMessageId, records, pendingMessages, toolExecutions, run.details),
   };
 }
@@ -399,6 +382,9 @@ function projectEvent(envelope: RuntimeEventEnvelope): AgentSessionPublicEvent |
     }
     case "message_update": {
       const change = event.assistantMessageEvent;
+      if (change.type === "toolcall_start") {
+        return { type: "tool_preparing", messageId: event.messageId, contentIndex: change.contentIndex };
+      }
       if (change.type !== "text_delta" && change.type !== "thinking_delta") return null;
       return {
         type: "message_content_changed",
@@ -409,7 +395,7 @@ function projectEvent(envelope: RuntimeEventEnvelope): AgentSessionPublicEvent |
       };
     }
     case "message_end": {
-      const message = projectMessage(event.message);
+      const message = projectMessage(event.message, true);
       return message ? {
         type: "message_end",
         messageId: event.messageId,
@@ -423,8 +409,7 @@ function projectEvent(envelope: RuntimeEventEnvelope): AgentSessionPublicEvent |
     case "artifact_registered":
       return { type: "artifact_registered", artifact: event.artifact };
     case "usage_updated": {
-      const usage = projectUsageUpdate(event.usage);
-      return usage ? { type: "usage_updated", usage } : null;
+      return { type: "usage_updated", usage: projectUsageUpdate(event.usage) };
     }
     case "tool_execution_start":
       return { type: "process_started", entry: {

@@ -21,6 +21,15 @@ import {
 export const agentSessionRunPositionSchema = runtimeCursorSchema;
 export type AgentSessionRunPosition = z.infer<typeof agentSessionRunPositionSchema>;
 
+export const agentSessionUsageCountSchema = z.object({
+  input: runtimeSequenceSchema,
+  output: runtimeSequenceSchema,
+  cacheRead: runtimeSequenceSchema,
+  cacheWrite: runtimeSequenceSchema,
+  reasoning: runtimeSequenceSchema.optional(),
+  totalTokens: runtimeSequenceSchema,
+}).strict();
+export type AgentSessionUsageCount = z.infer<typeof agentSessionUsageCountSchema>;
 const timestampMsSchema = runtimeSequenceSchema;
 const visibleTextSchema = z.object({ type: z.literal("text"), text: z.string() }).strict();
 const visibleImageSchema = z.object({
@@ -29,11 +38,16 @@ const visibleImageSchema = z.object({
   mimeType: runtimeKeySchema,
 }).strict();
 const visibleThinkingSchema = z.object({ type: z.literal("thinking"), thinking: z.string() }).strict();
+const toolActivitySchema = z.enum(["read", "write", "edit", "run", "skill", "other", "schema", "values", "query", "knowledge", "dataset", "compute"]);
+const toolPreparingBlockSchema = z.object({ type: z.literal("toolPreparing") }).strict();
 /** Tool input is the same display text the former page showed; it is not admitted as structured arguments. */
 const visibleToolCallSchema = z.object({
   type: z.literal("toolCall"),
   id: runtimeKeySchema,
   name: runtimeKeySchema,
+  activity: toolActivitySchema,
+  text: z.string(),
+  skill: runtimeKeySchema.nullable(),
   input: z.string(),
 }).strict();
 
@@ -53,8 +67,9 @@ export const agentSessionMessageSchema = z.discriminatedUnion("role", [
   }).strict(),
   z.object({
     role: z.literal("assistant"),
-    content: z.array(z.union([visibleTextSchema, visibleThinkingSchema, visibleToolCallSchema])),
+    content: z.array(z.union([visibleTextSchema, visibleThinkingSchema, toolPreparingBlockSchema, visibleToolCallSchema])),
     phase: z.enum(["process", "answer"]).optional(),
+    usageCounts: agentSessionUsageCountSchema.optional(),
     stopReason: z.enum(["pending", "stop", "length", "toolUse", "error", "aborted"]),
     errorMessage: z.string().optional(),
     timestamp: timestampMsSchema,
@@ -102,15 +117,6 @@ export const agentSessionPendingQuestionSchema = z.object({
 }).strict();
 export type AgentSessionPendingQuestion = z.infer<typeof agentSessionPendingQuestionSchema>;
 
-export const agentSessionUsageCountSchema = z.object({
-  input: runtimeSequenceSchema,
-  output: runtimeSequenceSchema,
-  cacheRead: runtimeSequenceSchema,
-  cacheWrite: runtimeSequenceSchema,
-  reasoning: runtimeSequenceSchema.optional(),
-  totalTokens: runtimeSequenceSchema,
-}).strict();
-export type AgentSessionUsageCount = z.infer<typeof agentSessionUsageCountSchema>;
 export const agentSessionUsageSchema = z.object({
   counts: agentSessionUsageCountSchema,
   /** One display-ready number for the most recent call; its per-kind breakdown stays inside the owner. */
@@ -141,7 +147,7 @@ const toolProcessEntrySchema = z.object({
   kind: z.literal("tool"),
   toolCallId: runtimeKeySchema,
   toolName: runtimeKeySchema,
-  activity: z.enum(["read", "write", "edit", "run", "skill", "other", "schema", "values", "query", "knowledge", "dataset", "compute"]),
+  activity: toolActivitySchema,
   text: z.string(),
   skill: runtimeKeySchema.nullable(),
   status: z.enum(["running", "completed", "failed", "unknown"]),
@@ -169,6 +175,9 @@ export const agentSessionProcessEntrySchema = z.discriminatedUnion("kind", [
     text: z.string(),
     status: z.enum(["streaming", "done"]),
   }).strict(),
+  z.object({
+    ...processBase, kind: z.literal("toolPreparing"), messageId: runtimeIdSchema, contentIndex: runtimeSequenceSchema,
+  }).strict(),
   toolProcessEntrySchema,
   detailProcessEntrySchema,
   z.object({
@@ -194,7 +203,7 @@ export const agentSessionRunStateSchema = z.object({
 }).strict();
 
 export const agentSessionRunValueSchema = agentSessionRunStateSchema.extend({
-  usage: agentSessionUsageSchema.optional(),
+  usageReport: agentSessionUsageSchema.optional(),
   process: z.array(agentSessionProcessEntrySchema),
 }).strict();
 export type AgentSessionRunValue = z.infer<typeof agentSessionRunValueSchema>;
@@ -286,6 +295,9 @@ export const agentSessionPublicEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("pending_questions_changed"),
     pendingQuestions: z.array(agentSessionPendingQuestionSchema),
+  }).strict(),
+  z.object({
+    type: z.literal("tool_preparing"), messageId: runtimeIdSchema, contentIndex: runtimeSequenceSchema,
   }).strict(),
   z.object({ type: z.literal("process_started"), entry: toolProcessEntrySchema.omit({ order: true, output: true }) }).strict(),
   z.object({
