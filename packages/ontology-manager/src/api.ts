@@ -311,7 +311,7 @@ export function createManagerClient(
     const data = response.data || {};
     const objects = (data.classDef || []).map((item: Record<string, any>) => ({
       className: item.className,
-      showName: item.showName || item.classDesc || item.className,
+      showName: item.displayLabel,
       classDesc: item.classDesc || context.dataFallbacks.noBusinessDescription,
       attrs: (item.attrs || []).map((attr: Record<string, any>) => ({
         name: attr.name,

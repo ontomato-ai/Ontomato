@@ -5,6 +5,7 @@ import { formFieldErrorSchema } from "@ontomato/contracts/form-fields";
 export const objectTypeViewSchema = z.object({
   className: z.string(),
   showName: z.string(),
+  displayLabel: z.string().min(1),
   classDesc: z.string(),
   attributeCount: z.number(),
   businessKeyCount: z.number(),

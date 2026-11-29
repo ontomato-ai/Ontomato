@@ -189,7 +189,7 @@ class CustomerRecordPanelReads {
             model.objectTypes(subject.identity().domainId(), language()).stream()
                 .filter(type -> canBrowseClass(subject, target, type.className()))
                 .map(type -> Map.of("primaryKey", type.className(),
-                    "label", type.showName().isEmpty() ? type.className() : type.showName(), "fields", Map.of()))
+                    "label", type.displayLabel(), "fields", Map.of()))
                 .toList());
     }
 
@@ -222,7 +222,7 @@ class CustomerRecordPanelReads {
             var type = modelFacts(() -> model.objectType(className, subject.identity().domainId(), language));
             var record = new CustomerObjectPanelRows(className, attributes)
                     .record(primaryKey, recordFacts(subject, className, primaryKey, language, attributes).answer());
-            record.put("outputs", Map.of("typeLabel", type.showName().isEmpty() ? type.className() : type.showName(),
+            record.put("outputs", Map.of("typeLabel", type.displayLabel(),
                     "detailPath", CustomerObjectPanelRows.detailPath(className, primaryKey)));
             return record;
         });

@@ -18,6 +18,7 @@ configureI18n({
 const objectTypeView = {
   className: "Pump",
   showName: "Pump display",
+  displayLabel: "Pump display",
   classDesc: "",
   attributeCount: 1,
   businessKeyCount: 0,
@@ -26,7 +27,7 @@ const objectTypeView = {
 };
 
 const deviceView = {
-  ...objectTypeView, className: "Device", showName: "Device display", attributeCount: 2, relationshipCount: 1,
+  ...objectTypeView, className: "Device", showName: "Device display", displayLabel: "Device display", attributeCount: 2, relationshipCount: 1,
   primaryKey: { status: "ok", count: 1, name: "id", showName: "ID" },
 };
 

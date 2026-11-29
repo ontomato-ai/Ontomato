@@ -111,8 +111,7 @@ public class OntologyModelServiceImpl implements OntologyModelService {
 	}
 
 	private static String objectTypeLabel(String name, Map<String, Object> definition) {
-		String label = text(definition.get("showName"));
-		return label.isEmpty() ? name : label;
+		return OntologyModelService.objectTypeLabel(name, text(definition.get("showName")));
 	}
 
 	private List<AttributeView> attributes(Map<String, Object> rule, String className, String lang) {
@@ -1260,10 +1259,11 @@ public class OntologyModelServiceImpl implements OntologyModelService {
 	}
 
 	private List<JsonNode> objectTypeOptions(Map<String, Object> rule) {
-		return classDefs(rule).stream()
-				.map(classDef -> FormFields.option(text(classDef.get("className")),
-						optionLabel(text(classDef.get("showName")), text(classDef.get("className"))), null, null))
-				.toList();
+		return classDefs(rule).stream().map(classDef -> {
+			String name = text(classDef.get("className"));
+			String label = objectTypeLabel(name, classDef);
+			return FormFields.option(name, label.equals(name) ? name : label + " (" + name + ")", null, null);
+		}).toList();
 	}
 
 	private static List<JsonNode> attributeTypeOptions() {
@@ -1605,8 +1605,7 @@ public class OntologyModelServiceImpl implements OntologyModelService {
 			if (className.isEmpty()) {
 				continue;
 			}
-			String showName = trim(text(classDef.get("showName")));
-			names.put(className, showName.isEmpty() ? className : showName);
+			names.put(className, objectTypeLabel(className, classDef));
 		}
 		return names;
 	}

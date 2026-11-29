@@ -284,7 +284,7 @@ class AdminCountBoundaryTest {
         when(authorization.decide(subject, operation)).thenReturn(new Decision(true, null, null));
         when(admin.getJSONRule("current-domain")).thenReturn(modelRule());
         var center = ((OntologyModelPanelReads.ModelNeighborFacts) read.read(subject, params)).center();
-        assertEquals(List.of(Map.of("className", "Order", "classDesc", "Orders")), center.classDef());
+        assertEquals(List.of(Map.of("className", "Order", "displayLabel", "Order", "classDesc", "Orders")), center.classDef());
         assertEquals(List.of(), center.relationDef());
         var missing = new OntologyModelPanelReads.ModelNeighborFacts(new OntologyModelPanelReads.ModelScopeFacts(List.of(), List.of()), Map.of());
         assertEquals(missing, read.read(subject,
@@ -311,8 +311,8 @@ class AdminCountBoundaryTest {
                         from, to)));
         verify(authorization).decide(subject, operation);
         verify(admin).getJSONRule("current-domain");
-        assertEquals(List.of(Map.of("className", "Order", "classDesc", "Orders")), order.center().classDef());
-        assertEquals(List.of(Map.of("className", "Order", "classDesc", "Orders",
+        assertEquals(List.of(Map.of("className", "Order", "displayLabel", "Order", "classDesc", "Orders")), order.center().classDef());
+        assertEquals(List.of(Map.of("className", "Order", "displayLabel", "Order", "classDesc", "Orders",
                 "attrs", List.of(Map.of("name", "code", "showName", "Code", "primaryKey", "[\"Order\",\"code\"]"),
                         Map.of("name", "amount", "primaryKey", "[\"Order\",\"amount\"]")))),
                 order.relations().get(hasAttribute).classDef());
@@ -328,15 +328,15 @@ class AdminCountBoundaryTest {
         var code = (OntologyModelPanelReads.ModelNeighborFacts) read.read(subject, Map.of(
                 "className", attribute, "primaryKey", "[\"Order\",\"code\"]",
                 "relations", List.of(hasAttribute)));
-        assertEquals(List.of(Map.of("className", "Order", "classDesc", "Orders",
+        assertEquals(List.of(Map.of("className", "Order", "displayLabel", "Order", "classDesc", "Orders",
                 "attrs", List.of(Map.of("name", "code", "showName", "Code", "primaryKey", "[\"Order\",\"code\"]")))),
                 code.relations().get(hasAttribute).classDef());
 
         var ships = (OntologyModelPanelReads.ModelNeighborFacts) read.read(subject, Map.of(
                 "className", relationship, "primaryKey", "SHIPS",
                 "relations", List.of(from, to)));
-        assertEquals(List.of(Map.of("className", "Order", "classDesc", "Orders")), ships.relations().get(from).classDef());
-        assertEquals(List.of(Map.of("className", "Customer", "showName", "Customers")), ships.relations().get(to).classDef());
+        assertEquals(List.of(Map.of("className", "Order", "displayLabel", "Order", "classDesc", "Orders")), ships.relations().get(from).classDef());
+        assertEquals(List.of(Map.of("className", "Customer", "displayLabel", "Customers", "showName", "Customers")), ships.relations().get(to).classDef());
 
         var dangling = (OntologyModelPanelReads.ModelNeighborFacts) read.read(subject, Map.of(
                 "className", relationship, "primaryKey", "DANGLING", "relations", List.of(to)));
@@ -363,7 +363,8 @@ class AdminCountBoundaryTest {
 
     @Test
     void absentOrFalseCountOnlyStillReturnsTheOriginalData() throws Exception {
-        when(admin.getJSONRule("current-domain")).thenReturn(Map.of("classDef", List.of(Map.of("className", "Room"))));
+        when(admin.getJSONRule("current-domain")).thenReturn(Map.of("classDef", List.of(Map.of("className", "Room", "showName", "  Room title  "),
+                Map.of("className", "Order", "showName", "  ", "classDesc", "Orders"), Map.of("className", "Empty"))));
         var entry = new KnowledgeEntity();
         entry.setKnowledgeID("k1");
         when(knowledge.getBussinessKnowledge("current-domain")).thenReturn(Map.of("k1", entry));
@@ -371,7 +372,11 @@ class AdminCountBoundaryTest {
         mvc.perform(post("/admin/getMetas").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.data.classDef[0].className").value("Room"));
+                .andExpect(jsonPath("$.data.classDef[0].showName").value("  Room title  "))
+                .andExpect(jsonPath("$.data.classDef[0].displayLabel").value("Room title"))
+                .andExpect(jsonPath("$.data.classDef[1].classDesc").value("Orders"))
+                .andExpect(jsonPath("$.data.classDef[1].displayLabel").value("Order"))
+                .andExpect(jsonPath("$.data.classDef[2].displayLabel").value("Empty"));
         mvc.perform(post("/admin/getBussinessKnowledge").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"countOnly\":false}"))
                 .andExpect(status().isOk())

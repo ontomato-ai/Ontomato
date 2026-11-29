@@ -149,7 +149,7 @@ async function ownerName(
 const objectTypeLabel = (host: PanelOperationHost, className: string) =>
   ownerName(host, className, objectTypePath(className), body => {
     const view = objectTypeViewSchema.parse(body);
-    return view.showName || view.className;
+    return view.displayLabel;
   });
 
 const objectTypeTargetLabel = (host: PanelOperationHost, target: PanelRecordTarget) => objectTypeLabel(host, target.primaryKey);
@@ -199,7 +199,7 @@ const deleteObjectTypeImpact: PanelImpactInspector = {
       readModelView(host, objectTypePath(target.primaryKey), objectTypeViewSchema),
     ]);
     const objects = [
-      { target: objectTypeIdentity(view.className), label: view.showName || view.className },
+      { target: objectTypeIdentity(view.className), label: view.displayLabel },
       ...impact.relationships.map(view => ({
         target: { objectType: RELATIONSHIP, primaryKey: view.relationship },
         label: view.desc || view.relationship,
@@ -248,7 +248,7 @@ const setPrimaryKeyImpact: PanelImpactInspector = {
     ]);
     const next = attributes.find(view => view.name === name);
     if (!next) throw new HttpError(404, "Attribute not found", "ATTRIBUTE_NOT_FOUND");
-    return primaryKeyImpact(host, classView.showName || classView.className, next,
+    return primaryKeyImpact(host, classView.displayLabel, next,
       attributes.filter(view => view.primaryKey && view.name !== name), "panels.confirmation.setPrimaryKeyImpact");
   },
 };
@@ -286,7 +286,7 @@ const saveAttributePrimaryKeyImpact: PanelImpactInspector = {
       const replaced = attributes.filter(view => view.primaryKey);
       if (!replaced.length) return null;
       const showName = typeof values.showName === "string" ? values.showName.trim() : "";
-      return primaryKeyImpact(host, classView.showName || classView.className, { className, name, showName },
+      return primaryKeyImpact(host, classView.displayLabel, { className, name, showName },
         replaced, "panels.confirmation.createPrimaryKeyImpact");
     }
     if (call!.target?.kind !== "object" || !editSubmitsPrimaryKey(save) || values.primaryKey !== true) {
@@ -304,7 +304,7 @@ const saveAttributePrimaryKeyImpact: PanelImpactInspector = {
     const showName = typeof values.showName === "string" && values.showName.trim()
       ? values.showName.trim()
       : current.showName;
-    return primaryKeyImpact(host, classView.showName || classView.className, { className, name, showName },
+    return primaryKeyImpact(host, classView.displayLabel, { className, name, showName },
       replaced, "panels.confirmation.setPrimaryKeyImpact");
   },
 };

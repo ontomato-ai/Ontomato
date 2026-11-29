@@ -46,7 +46,7 @@ it("keeps held MCP services and object types in order when their catalogues omit
   const service = "ad4c9a59-bab6-4373-bfcf-198d3230e851";
   const missingService = "ad4c9a59-bab6-4373-bfcf-198d3230e852";
   const [services] = externalMcpServiceAdapters(json([{ id: service, name: "Active service" }]));
-  const [classes] = ontologyMetadataAdapters(json({ success: true, data: { classDef: [{ className: "Order" }] } }));
+  const [classes] = ontologyMetadataAdapters(json({ success: true, data: { classDef: [{ className: "Order", classDesc: "Orders", displayLabel: "Order" }] } }));
   for (const [adapter, values] of [
     [services, [missingService, service, missingService]],
     [classes, ["Legacy", "Order", "Legacy"]],
@@ -61,7 +61,7 @@ it("keeps held MCP services and object types in order when their catalogues omit
 it("reads all three metadata bindings through one owner request and preserves relationship endpoints as fields", async () => {
   const request = vi.fn(async () => Response.json({
     success: true, data: {
-      classDef: [{ className: "Order", attrs: [{ name: "number" }] }, { className: "Customer" }],
+      classDef: [{ className: "Order", displayLabel: "Order", attrs: [{ name: "number" }] }, { className: "Customer", displayLabel: "Customer" }],
       relationship_rule: { placedBy: { fromclass: "Order", toclass: "Customer" } },
     },
   }));

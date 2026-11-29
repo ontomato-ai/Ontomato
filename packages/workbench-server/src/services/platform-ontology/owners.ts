@@ -106,7 +106,7 @@ function countCall(type: string, name = "count"): OntologyReadFact {
 
 export interface RawClassMeta {
   className: string;
-  showName?: string;
+  displayLabel: string;
   classDesc?: string;
   attrs: Array<{ primaryKey: string; name: string; showName?: string }>;
 }
@@ -605,7 +605,7 @@ export const knowledgeDirectorySchema = z.object({ entries: z.record(z.record(z.
 
 const modelClassSchema = z.object({
   className: z.string().min(1),
-  showName: z.unknown().transform(asString),
+  displayLabel: z.string().min(1),
   classDesc: z.unknown().transform(asString),
   attrs: z.array(z.object({
     primaryKey: z.string().min(1), name: z.string().min(1), showName: z.unknown().transform(asString),
