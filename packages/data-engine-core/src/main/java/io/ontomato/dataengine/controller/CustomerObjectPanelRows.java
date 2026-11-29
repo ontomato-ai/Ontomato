@@ -8,6 +8,7 @@ import io.ontomato.dataengine.service.OntologyModelService.AttributeOption;
 import io.ontomato.dataengine.service.OntologyModelService.AttributeView;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
@@ -123,7 +124,7 @@ final class CustomerObjectPanelRows {
             if (raw instanceof Number number) value = number.doubleValue();
             else if (raw instanceof String text && !text.isBlank()) {
                 try {
-                    value = Double.parseDouble(text.trim());
+                    value = optionNumber(text.trim());
                 } catch (NumberFormatException malformedStoredValue) {
                     return null;
                 }
@@ -136,10 +137,25 @@ final class CustomerObjectPanelRows {
                 .filter(choice -> raw.equals(choice.value())).findFirst().orElse(null) : null;
     }
 
+    private static double optionNumber(String text) {
+        if (text.length() > 2 && text.charAt(0) == '0') {
+            int base = switch (Character.toLowerCase(text.charAt(1))) {
+                case 'x' -> 16;
+                case 'o' -> 8;
+                case 'b' -> 2;
+                default -> 0;
+            };
+            if (base != 0) return new BigInteger(text.substring(2), base).doubleValue();
+        }
+        return new BigDecimal(text).doubleValue();
+    }
+
     private static String displayText(Object value) {
         if (value == null) return "";
         if (value instanceof Number number) {
-            var decimal = BigDecimal.valueOf(number.doubleValue()).stripTrailingZeros();
+            double numeric = number.doubleValue();
+            if (!Double.isFinite(numeric)) return Double.toString(numeric);
+            var decimal = BigDecimal.valueOf(numeric).stripTrailingZeros();
             int exponent = decimal.precision() - decimal.scale() - 1;
             return exponent >= 21 || exponent <= -7 ? decimal.toString().replace('E', 'e') : decimal.toPlainString();
         }
@@ -149,6 +165,8 @@ final class CustomerObjectPanelRows {
     }
 
     static String detailPath(String className, String primaryKey) {
-        return "/browser/views?selected=" + URLEncoder.encode(className + "~" + primaryKey, StandardCharsets.UTF_8);
+        // Match the panel address format so the route and Vue Router fullPath compare equal.
+        return "/browser/views?selected=" + URLEncoder.encode(className + "~" + primaryKey, StandardCharsets.UTF_8)
+                .replace("%3A", ":").replace("%7E", "~");
     }
 }
