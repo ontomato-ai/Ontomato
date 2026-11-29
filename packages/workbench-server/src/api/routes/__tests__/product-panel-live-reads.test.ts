@@ -26,6 +26,30 @@ const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), query: vi.fn(), s
 vi.mock("../../../utils/backend-client", async original => ({
   ...await original<typeof import("../../../utils/backend-client")>(), backendGet: mocks.get, backendPost: mocks.post,
 }));
+vi.mock("@ontomato/contracts/platform-object-types", async original => {
+  const actual = await original<typeof import("@ontomato/contracts/platform-object-types")>();
+  const { z } = await import("zod");
+  const shape = {
+    id: "example:BackendAppend/Line", meaning: "One backend append test line.",
+    schema: z.object({ message: z.string() }).strict(),
+  };
+  const owner = {
+    source: "type" as const, parameterMode: "fixed" as const,
+    params: { term: "keyword" as const }, delivery: "append" as const, result: shape,
+  };
+  return {
+    ...actual,
+    platformObjectTypes: {
+      ...actual.platformObjectTypes,
+      "example:BackendAppend": { reads: { tail: { ...owner, result: shape.id } } },
+    },
+    platformReadResultShapes: new Map([...actual.platformReadResultShapes, [shape.id, shape]]),
+    readOwnerDeclaration(kind: string, typeId: string, method: string) {
+      if (kind === "PlatformObjectType" && typeId === "example:BackendAppend" && method === "tail") return owner;
+      return actual.readOwnerDeclaration(kind, typeId, method);
+    },
+  };
+});
 vi.mock("../../../infrastructure/postgres", async original => ({
   ...await original<typeof import("../../../infrastructure/postgres")>(), getPostgresPool: () => ({ query: mocks.query }),
 }));
@@ -44,7 +68,12 @@ const panelId = "live-log-panel";
 const projections = {
   workbench: { id: "workbench-log-column", source: "workbench" },
   backend: { id: "backend-log-column", source: "backend" },
+  append: { id: "backend-append-column", source: "backend" },
 } as const;
+const appendType = "example:BackendAppend";
+const appendMember: ProductPanelLiveReadItem = {
+  source, memberPath: [{ member: "append" }], dataName: "lines", inputs: {}, position: "P",
+};
 const reads: ProductPanelLiveReadItem[] = [
   { source, memberPath: [{ member: "workbench" }], dataName: "lines", inputs: {}, position: 20 },
   { source, memberPath: [{ member: "backend" }], dataName: "lines", inputs: {} },
@@ -107,6 +136,12 @@ let entryAllowed: boolean;
 let logsPermission: boolean;
 let workbenchSource: string;
 const admissions: JavaPanelRead[][] = [];
+const appendAdmissions: JavaPanelRead[] = [];
+const appendCalls: JavaPanelRead[] = [];
+let appendAllowed: boolean;
+let appendAdmissionGate: Promise<void> | undefined;
+let appendResponseGate: Promise<void> | undefined;
+let appendResponder: (read: JavaPanelRead) => unknown | Promise<unknown>;
 const permissionChecks: unknown[] = [];
 const tails = new Map<ParsedLogSource, {
   emit: (seq: number, record: ParsedLogRecord) => void;
@@ -122,6 +157,12 @@ beforeEach(() => {
   logsPermission = true;
   workbenchSource = projections.workbench.source;
   admissions.length = 0;
+  appendAdmissions.length = 0;
+  appendCalls.length = 0;
+  appendAllowed = true;
+  appendAdmissionGate = undefined;
+  appendResponseGate = undefined;
+  appendResponder = () => ({ status: "ready", items: [], next: "Q", readAfterMs: 60_000 });
   permissionChecks.length = 0;
   tails.clear();
 
@@ -129,7 +170,8 @@ beforeEach(() => {
     expect(options.headers.tk).toBe("reader-token");
     if (url.endsWith("/authorization/objects/decide-batch")) {
       return { text: JSON.stringify(objectDecisions(body, request =>
-        "target" in request && request.verb === "USE" && request.target.id === projections.backend.id,
+        "target" in request && request.verb === "USE"
+          && (request.target.id === projections.backend.id || request.target.id === projections.append.id),
       )) };
     }
     if (url.endsWith("/internal/workbench-management/require")) {
@@ -147,13 +189,23 @@ beforeEach(() => {
     if (body.kind !== "read") throw new Error(`Unexpected panel read request: ${body.kind}`);
     const batch = body.reads as JavaPanelRead[];
     admissions.push(batch);
-    const results = batch.map(read => {
+    const results = await Promise.all(batch.map(async read => {
       if (!entryAllowed && read.source.applicationId === source.applicationId && read.source.useId === source.useId)
         return { status: "forbidden", code: "ENTRY_FORBIDDEN", error: "Entry access denied" };
       if (deniedProjection && read.uses.some(use => use.target.id === deniedProjection))
         return { status: "forbidden", error: "Projection access denied" };
+      if (read.call?.action === "admit") {
+        appendAdmissions.push(read);
+        if (appendAdmissionGate) await appendAdmissionGate;
+        return appendAllowed ? { status: "ready" } : { status: "forbidden", error: "Backend append access revoked" };
+      }
+      if (read.call?.action === "append") {
+        appendCalls.push(read);
+        if (appendResponseGate) await appendResponseGate;
+        return appendResponder(read);
+      }
       return { status: "ready" };
-    });
+    }));
     return { text: JSON.stringify({ viewer: reader, results }) };
   });
 
@@ -171,7 +223,10 @@ beforeEach(() => {
     return { rows: Object.values(projections).filter(projection => ids.includes(projection.id)).map(projection => ({
       ...base, id: projection.id, domainId, ownerId: "author", definition: {
         ...base, componentId: "@ontomato/sdk:ServiceLogColumn", config: {}, inputs: {}, outputs: {},
-        data: { lines: {
+        data: { lines: projection === projections.append ? {
+          source: { type: { kind: "PlatformObjectType", id: appendType } },
+          read: "tail", params: { term: { literal: "backend" } },
+        } : {
           source: { type: { kind: "PlatformObjectType", id: SERVICE_LOG } },
           read: "lines", params: { source: { literal: projection === projections.workbench ? workbenchSource : projection.source } },
         } },
@@ -318,6 +373,83 @@ it("streams member frames after the HTTP request body completes and releases on 
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
+});
+
+it("resumes a same-name Java append without a Node registration and emits nothing for an empty batch", async () => {
+  appendResponder = read => read.call?.position === "P"
+    ? { status: "ready", items: [], next: "Q", readAfterMs: 500 }
+    : { status: "ready", items: [{ message: "retained" }], next: "R", position: "R", readAfterMs: 60_000 };
+  const stream = postReads([appendMember]);
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(stream.frames()).toEqual([]);
+  expect(appendCalls.map(read => read.call?.position)).toEqual(["P"]);
+  expect(appendAdmissions.at(-1)?.call).toMatchObject({ type: appendType, name: "tail", action: "admit" });
+  expect(appendAdmissions.at(-1)?.call?.position).toBeUndefined();
+  expect(admissions.map(batch => batch[0]?.call?.action)).toEqual(["admit", "append"]);
+  expect(mocks.subscribe).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(500);
+  expect(appendCalls.map(read => read.call?.position)).toEqual(["P", "Q"]);
+  expect(stream.frames()).toEqual([
+    { kind: "append", index: 0, items: [{ message: "retained" }], position: "R" },
+  ]);
+
+  stream.disconnect();
+  appendCalls.length = 0;
+  postReads([appendMember]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(appendCalls[0]?.call?.position).toBe("P");
+});
+
+it("uses owner-only admission on the fixed heartbeat, holds the in-flight Java batch, and keeps companions independent", async () => {
+  appendResponder = () => ({ status: "ready", items: [{ message: "held" }], next: "Q", position: "R", readAfterMs: 60_000 });
+  const responseHold = latch();
+  appendResponseGate = responseHold.reached;
+  const stream = postReads([reads[0]!, appendMember]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(appendCalls).toHaveLength(1);
+  expect(admissions).toHaveLength(2);
+  expect(admissions[0]).toHaveLength(2);
+  expect(admissions[0]?.filter(read => read.call?.action === "admit")).toHaveLength(1);
+
+  const admissionHold = latch();
+  appendAdmissionGate = admissionHold.reached;
+  await vi.advanceTimersByTimeAsync(heartbeatMs);
+  expect(appendAdmissions).toHaveLength(2);
+  expect(admissions).toHaveLength(3);
+  expect(admissions[2]).toHaveLength(2);
+  expect(admissions[2]?.filter(read => read.call?.action === "admit")).toHaveLength(1);
+  responseHold.open();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(stream.frames().some(frame => frame.kind === "append" && frame.index === 1)).toBe(false);
+
+  admissionHold.open();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(stream.frames()).toEqual(expect.arrayContaining([
+    { kind: "append", index: 1, items: [{ message: "held" }], position: "R" },
+    expect.objectContaining({ kind: "heartbeat" }) as ProductPanelLiveReadFrame,
+  ]));
+  appendAdmissionGate = undefined;
+
+  appendAllowed = false;
+  await vi.advanceTimersByTimeAsync(heartbeatMs);
+  expect(stream.frames()).toContainEqual({
+    kind: "status", index: 1, response: { status: "forbidden", reason: "Backend append access revoked" },
+  });
+  tails.get("ontomato")!.emit(21, { source: "ontomato", message: "companion" });
+  expect(stream.frames()).toContainEqual({
+    kind: "append", index: 0, items: [{ source: "ontomato", message: "companion" }], position: 21,
+  });
+});
+
+it("reports an ordinary Java append failure as an error rather than permission loss", async () => {
+  appendResponder = () => { throw new Error("owner store down"); };
+  const stream = postReads([appendMember]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(stream.frames()).toEqual([
+    { kind: "status", index: 0, response: { status: "error", message: "owner store down" } },
+  ]);
 });
 
 it("holds ordered appends throughout heartbeat admission and delivers them once after renewal", async () => {

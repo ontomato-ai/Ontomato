@@ -172,6 +172,8 @@ export interface BackendCallOptions {
   timeoutMs?: number;
   retries?: number;
   signal?: AbortSignal;
+  /** Decide after a buffered success whether its routine completion log carries no operational information. */
+  omitSuccessfulCompletionLog?: (response: BufferedBackendResponse) => boolean;
 }
 
 type BufferedBackendResponse = Pick<Response, "headers" | "status" | "statusText"> & {
@@ -268,6 +270,7 @@ async function backendRequest(
     const abortBridge = createAbortBridge(signal, timeoutMs);
     const started = performance.now();
     let outcome = "success";
+    let completed: BufferedBackendResponse | Response | undefined;
     try {
       const headers = new Headers(logHeaders());
       for (const [name, value] of Object.entries(options.headers ?? buildBackendHeaders(token, userId, locale, apiKey)))
@@ -291,6 +294,7 @@ async function backendRequest(
               status: response.status,
               statusText: response.statusText,
             };
+      completed = result;
       resetCircuit(endpoint);
       return result;
     } catch (error) {
@@ -298,7 +302,16 @@ async function backendRequest(
       lastError = error instanceof Error ? error : new Error(String(error));
     } finally {
       abortBridge.cleanup();
-      if (!endpoint.startsWith("/observe/logs")) logger.info("ontology call completed", { kind: "downstream", target: "ontology", durationMs: Math.floor(performance.now() - started), outcome });
+      let omitSuccess = false;
+      if (outcome === "success" && completed && typeof (completed as BufferedBackendResponse).text === "string") {
+        try {
+          omitSuccess = options.omitSuccessfulCompletionLog?.(completed as BufferedBackendResponse) === true;
+        } catch {
+          omitSuccess = false;
+        }
+      }
+      if (!endpoint.startsWith("/observe/logs") && !omitSuccess)
+        logger.info("ontology call completed", { kind: "downstream", target: "ontology", durationMs: Math.floor(performance.now() - started), outcome });
     }
 
     if (

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -12,6 +13,9 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.alibaba.fastjson2.JSONObject;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.ontomato.dataengine.applications.ApplicationCatalog;
@@ -73,10 +77,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -115,11 +122,15 @@ class WorkbenchPanelReadsTest {
     private final ActionController graphAction = mock(ActionController.class);
     private final WorkbenchPanelRead.Handler handler = mock(WorkbenchPanelRead.Handler.class);
     private final WorkbenchPanelRead.RowOperationsHandler rowAware = mock(WorkbenchPanelRead.RowOperationsHandler.class);
+    private final WorkbenchPanelRead.AdmissionHandler appendAdmission = mock(WorkbenchPanelRead.AdmissionHandler.class);
+    private final WorkbenchPanelRead.AppendHandler appendReader = mock(WorkbenchPanelRead.AppendHandler.class);
     private final SubjectContext subject = new SubjectContext(
         new VerifiedIdentity("d", "u", AuthorizationService.CredentialLimit.UNRESTRICTED), null, Map.of(), Set.of(), Set.of());
     private final User viewer = mock(User.class);
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private MockMvc http;
+    private Logger httpLogger;
+    private ListAppender<ILoggingEvent> httpEvents;
 
     @BeforeEach
     void setup() {
@@ -135,6 +146,10 @@ class WorkbenchPanelReadsTest {
             }
         }
         var logging = new ServiceLogFilter(identity);
+        httpLogger = (Logger) LoggerFactory.getLogger("http");
+        httpEvents = new ListAppender<>();
+        httpEvents.start();
+        httpLogger.addAppender(httpEvents);
         var registry = new LoggingInterceptors();
         logging.addInterceptors(registry);
         var execution = new AgentExecutionController(null, new AgentExecutionSettings(executionIdentity, null, null),
@@ -147,6 +162,7 @@ class WorkbenchPanelReadsTest {
             dataPermissions, new ObjectMapper(), List.of(
                 new WorkbenchPanelRead("example:type", "query", handler),
                 new WorkbenchPanelRead("example:rows", "query", rowAware),
+                WorkbenchPanelRead.append("example:appends", "tail", appendAdmission, appendReader),
                 new WorkbenchProductGraphRead(applications, authorization, graphGrants,
                     graphModel, graphAction, ontology, executor),
                 userOptions, userResolve,
@@ -164,6 +180,8 @@ class WorkbenchPanelReadsTest {
 
     @AfterEach
     void stopWorker() {
+        httpLogger.detachAppender(httpEvents);
+        httpEvents.stop();
         worker.shutdownNow();
     }
 
@@ -207,11 +225,160 @@ class WorkbenchPanelReadsTest {
     }
 
 
+    private static String appendRead(String action, String position) {
+        var replacement = "\"parameters\":{\"selected\":\"registered\"},\"action\":\"" + action + "\""
+            + (position == null ? "" : ",\"position\":\"" + position + "\"") + "}";
+        return read("registered", "panel", "frame", "registered")
+                .replace("example:type", "example:appends").replace("\"query\"", "\"tail\"")
+                .replace("\"parameters\":{\"selected\":\"registered\"}}", replacement);
+    }
+
     private static String rowRead(String type, String rowOperations) {
         return read("registered", "panel", "frame", "registered")
                 .replace("example:type", type)
                 .replace("\"parameters\":{\"selected\":\"registered\"}}",
                     "\"parameters\":{\"selected\":\"registered\"},\"rowOperations\":[" + rowOperations + "]}");
+    }
+
+    @Test
+    void admissionOnlyUsesTheCurrentSubjectAndPlacementWithoutReadingAnAppendBatch() throws Exception {
+        authenticated();
+        registration();
+        when(authorization.decide(same(subject), any())).thenReturn(new Decision(true, null, null));
+
+        http.perform(request(batch(appendRead("admit", null))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[0].status").value("ready"))
+            .andExpect(jsonPath("$.results[0].items").doesNotHaveJsonPath());
+        verify(applications).panelReadRegistrations("d");
+        verify(authorization, atLeastOnce()).decide(same(subject), any());
+        verify(appendAdmission).admit(same(subject), eq(Map.of("selected", "registered")));
+        verifyNoInteractions(appendReader);
+    }
+
+    @Test
+    void callerScopeRejectsAppendAndAdmissionBeforeCallingTheOwner() throws Exception {
+        authenticated();
+        registration();
+        when(authorization.decide(same(subject), any())).thenReturn(new Decision(true, null, null));
+
+        for (var item : List.of(appendRead("admit", null), appendRead("append", "position-p")))
+            http.perform(request(batch(item)).header(AgentExecutionScope.CALLER_HEADER, CALLER))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[0].status").value("forbidden"))
+                .andExpect(jsonPath("$.results[0].code").value("PANEL_READ_SCOPE_UNSUPPORTED"));
+        verifyNoInteractions(appendAdmission, appendReader);
+    }
+
+    @Test
+    void appendBatchesReturnInInputOrderWithOpaquePositionsUnconverted() throws Exception {
+        authenticated();
+        registration();
+        when(authorization.decide(same(subject), any())).thenReturn(new Decision(true, null, null));
+        when(appendReader.append(any(), any(), any()))
+            .thenReturn(new WorkbenchPanelRead.AppendBatch(List.of(Map.of("line", "first")), "scan-q", "consume-p", null, 0L))
+            .thenReturn(new WorkbenchPanelRead.AppendBatch(List.of(), "scan-r", null, null, 250L));
+
+        http.perform(request(batch(appendRead("append", "position-p"), appendRead("append", "position-q"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[0].status").value("ready"))
+            .andExpect(jsonPath("$.results[0].items[0].line").value("first"))
+            .andExpect(jsonPath("$.results[0].next").value("scan-q"))
+            .andExpect(jsonPath("$.results[0].position").value("consume-p"))
+            .andExpect(jsonPath("$.results[0].readAfterMs").value(0))
+            .andExpect(jsonPath("$.results[1].status").value("ready"))
+            .andExpect(jsonPath("$.results[1].items.length()").value(0))
+            .andExpect(jsonPath("$.results[1].next").value("scan-r"))
+            .andExpect(jsonPath("$.results[1].readAfterMs").value(250));
+        verify(appendReader).append(same(subject), eq(Map.of("selected", "registered")), eq("position-p"));
+        verify(appendReader).append(same(subject), eq(Map.of("selected", "registered")), eq("position-q"));
+        verify(appendAdmission, times(2)).admit(same(subject), eq(Map.of("selected", "registered")));
+    }
+
+    @Test
+    void successfulPositionedAppendContinuationsOmitRoutineCompletionLogs() throws Exception {
+        authenticated();
+        registration();
+        when(authorization.decide(same(subject), any())).thenReturn(new Decision(true, null, null));
+        when(appendReader.append(any(), any(), any()))
+            .thenReturn(new WorkbenchPanelRead.AppendBatch(List.of(), "scan-q", null, null, 0L))
+            .thenReturn(new WorkbenchPanelRead.AppendBatch(List.of(Map.of("line", "next")), "scan-r", "consume-q", null, 0L));
+
+        http.perform(request(batch(appendRead("append", "position-p")))).andExpect(status().isOk());
+        http.perform(request(batch(appendRead("append", "scan-q")))).andExpect(status().isOk());
+
+        assertEquals(List.of(), httpEvents.list);
+    }
+
+    @Test
+    void anAppendCompletionMarkerDoesNotHideAResponseWriteFailure() {
+        var filter = new ServiceLogFilter(identity);
+        var servletRequest = new MockHttpServletRequest("POST", WorkbenchPanelReadsController.PATH);
+        var servletResponse = new MockHttpServletResponse();
+
+        assertThrows(java.io.IOException.class, () -> filter.doFilter(servletRequest, servletResponse, (request, response) -> {
+            request.setAttribute(WorkbenchPanelReadsController.OMIT_SUCCESSFUL_COMPLETION, true);
+            throw new java.io.IOException("write failed");
+        }));
+        assertEquals(1, httpEvents.list.size());
+        assertTrue(httpEvents.list.get(0).getFormattedMessage().contains("outcome=\"failure\""));
+    }
+
+    @Test
+    void firstMixedAndFailedAppendBatchesKeepCompletionLogs() throws Exception {
+        authenticated();
+        registration();
+        when(authorization.decide(same(subject), any())).thenReturn(new Decision(true, null, null));
+        when(appendReader.append(any(), any(), any()))
+            .thenReturn(new WorkbenchPanelRead.AppendBatch(List.of(), "scan-q", null, null, 0L));
+        when(handler.read(any(), any())).thenReturn(Map.of("rows", List.of()));
+
+        http.perform(request(batch(appendRead("append", null)))).andExpect(status().isOk());
+        assertEquals(1, httpEvents.list.size());
+
+        httpEvents.list.clear();
+        http.perform(request(batch(appendRead("append", "position-p"), read("registered", "panel", "frame", "registered"))))
+            .andExpect(status().isOk());
+        assertEquals(1, httpEvents.list.size());
+
+        httpEvents.list.clear();
+        when(appendReader.append(any(), any(), any()))
+            .thenReturn(new WorkbenchPanelRead.AppendBatch(List.of(), "scan-q", null, null, -1L));
+        http.perform(request(batch(appendRead("append", "position-p")))).andExpect(status().isOk());
+        assertEquals(1, httpEvents.list.size());
+
+        httpEvents.list.clear();
+        when(appendReader.append(any(), any(), any()))
+            .thenReturn(new WorkbenchPanelRead.AppendBatch(List.of(), "scan-q", null, null, null));
+        http.perform(request(batch(appendRead("append", "position-p")))).andExpect(status().isOk());
+        assertEquals(1, httpEvents.list.size());
+
+        httpEvents.list.clear();
+        when(appendReader.append(any(), any(), any()))
+            .thenReturn(new WorkbenchPanelRead.AppendBatch(List.of(), "scan-q", null, true, 0L));
+        http.perform(request(batch(appendRead("append", "position-p")))).andExpect(status().isOk());
+        assertEquals(1, httpEvents.list.size());
+
+        httpEvents.list.clear();
+        doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "Append access denied"))
+            .when(appendAdmission).admit(any(), any());
+        http.perform(request(batch(appendRead("append", "position-p")))).andExpect(status().isOk());
+        assertEquals(1, httpEvents.list.size());
+    }
+
+    @Test
+    void appendAdmissionRefusalSkipsTheReadBatch() throws Exception {
+        authenticated();
+        registration();
+        when(authorization.decide(same(subject), any())).thenReturn(new Decision(true, null, null));
+        doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "Append access denied"))
+            .when(appendAdmission).admit(any(), any());
+
+        http.perform(request(batch(appendRead("append", "position-p"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[0].status").value("forbidden"))
+            .andExpect(jsonPath("$.results[0].error").value("Append access denied"));
+        verifyNoInteractions(appendReader);
     }
 
     @Test
