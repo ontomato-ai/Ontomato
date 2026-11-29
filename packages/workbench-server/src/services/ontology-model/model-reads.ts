@@ -102,14 +102,6 @@ export function withModelingPath(record: PanelRecord, focus: "object" | "relatio
   };
 }
 
-function objectTypeLabel(view: z.infer<typeof objectTypeViewSchema>) {
-  return view.showName || view.className;
-}
-
-export function presentObjectTypeLabel(payload: unknown): string {
-  return objectTypeLabel(objectTypeViewSchema.parse(payload));
-}
-
 function attributeRecord(view: AttributeView, classLabels: ReadonlyMap<string, string>): Omit<PanelRecord, "fieldLabels"> {
   const ownerLabel = classLabels.get(view.className) ?? view.className;
   return {

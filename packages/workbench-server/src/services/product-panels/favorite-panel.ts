@@ -658,8 +658,8 @@ export const favoriteDataReadRegistrations: RegisteredDataReadRegistration[] = [
           const first = readyPayload(results[0]!);
           const stored = await context.cache.read("favorite-state", () => readAllFavoriteState(context.owner)) as Awaited<ReturnType<typeof readAllFavoriteState>>;
           const state = shouldInclude(group, "objects") ? { ...stored, pinnedObjects: objects } : stored;
-          const titles = objects.map(({ className, primaryKey, title }, index) =>
-            readFavoriteObjectTitle(primaryKey, title, customerRecordFact(className, primaryKey, results[index + 1]!)));
+          const titles = objects.map(({ primaryKey, title }, index) =>
+            readFavoriteObjectTitle(primaryKey, title, customerRecordFact(results[index + 1]!)));
           return createFavoriteReadAdapter(context.owner, context.credentials).list({ targetGroup: group }, {
             state: () => Promise.resolve(state),
             applications: () => Promise.resolve(applications ? applicationNavigationFactsSchema.parse(first.payload) : []),
