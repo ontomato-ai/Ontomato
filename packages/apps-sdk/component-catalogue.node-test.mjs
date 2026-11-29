@@ -678,6 +678,7 @@ test("the built SDK's components.json is the catalogue its contract declares", (
       sessionTarget: { kind: "object", objectType: "platform:AgentSession" },
       sessionId: { kind: "scalar", type: "string" },
       agentId: { kind: "scalar", type: "string" },
+      agentKind: { kind: "scalar", type: "string" },
       artifact: { kind: "json" },
       draft: { kind: "scalar", type: "string" },
     });
