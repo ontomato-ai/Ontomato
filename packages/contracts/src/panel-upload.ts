@@ -20,8 +20,8 @@ export const panelUploadAcceptSchema = z.object({
 /** The owner's declaration that the operation input `input` is a file, which kinds it takes and how large it may be. */
 export const panelUploadDeclarationSchema = z.object({
   input: runtimeKeySchema,
-  /** An empty list accepts any file as application/octet-stream. */
-  accept: z.array(panelUploadAcceptSchema),
+  /** Explicitly accept any file, or require a match against a nonempty list of extensions. */
+  accept: z.union([z.literal("any"), z.array(panelUploadAcceptSchema).nonempty()]),
   maxBytes: z.number().int().positive().max(PANEL_UPLOAD_MAX_BYTES),
 }).strict();
 export type PanelUploadDeclaration = z.infer<typeof panelUploadDeclarationSchema>;
@@ -47,9 +47,14 @@ export type PanelUploadFile = z.infer<typeof panelUploadFileSchema>;
 export const panelUploadReceiptSchema = panelUploadFileSchema.extend({ uploadId: runtimeIdSchema }).strict();
 export type PanelUploadReceipt = z.infer<typeof panelUploadReceiptSchema>;
 
-/** Whether `name` ends in one of the declared extensions; the first match names the recorded MIME type. */
-export function panelUploadAccepted(declaration: { accept: readonly z.infer<typeof panelUploadAcceptSchema>[] }, name: string) {
-  if (declaration.accept.length === 0) return { mime: "application/octet-stream" };
+/** The extensions used for picker filters and validation messages. An explicit wildcard has no filters. */
+export function panelUploadExtensions({ accept }: Pick<PanelUploadDeclaration, "accept">): string[] {
+  return accept === "any" ? [] : accept.map(kind => kind.extension);
+}
+
+/** The declared MIME of the first matching extension, or the generic MIME for an explicit wildcard. */
+export function panelUploadAccepted(declaration: { accept: "any" | readonly z.infer<typeof panelUploadAcceptSchema>[] }, name: string) {
+  if (declaration.accept === "any") return { mime: "application/octet-stream" };
   const lower = name.toLowerCase();
   return declaration.accept.find(kind => lower.endsWith(kind.extension));
 }

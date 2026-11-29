@@ -2251,24 +2251,29 @@ test("a panel download validates the same basename and media type for the file a
 
 test("an upload declaration names a file input whose value is a staged upload, and the confirmation names the file", async () => {
   const {
-    PANEL_UPLOAD_MAX_BYTES, panelFileInputSchema, panelUploadAccepted, panelUploadDeclarationSchema, panelUploadReceiptSchema,
+    PANEL_UPLOAD_MAX_BYTES, panelFileInputSchema, panelUploadAccepted, panelUploadDeclarationSchema, panelUploadExtensions,
+    panelUploadReceiptSchema,
   } = await import("./panel-upload");
   const { panelHumanOperationConfirmationSchema, panelUploadRequestSchema } = await import("./panel-agent");
   const { panelOperationDeclarationSchema, describePanelOperationFromDeclaration } = await import("./panel-operations");
   const declaration = { input: "file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024 };
   assert.deepEqual(panelUploadDeclarationSchema.parse(declaration), declaration);
-  for (const invalid of [{ maxBytes: PANEL_UPLOAD_MAX_BYTES + 1 }, { accept: [{ mime: "application/zip", extension: "zip" }] }])
+  for (const invalid of [
+    { maxBytes: PANEL_UPLOAD_MAX_BYTES + 1 }, { accept: [] }, { accept: undefined },
+    { accept: [{ mime: "application/zip", extension: "zip" }] },
+  ])
     assert.equal(panelUploadDeclarationSchema.safeParse({ ...declaration, ...invalid }).success, false);
   assert.equal(panelUploadAccepted(declaration, "Report.ZIP")?.mime, "application/zip");
   assert.equal(panelUploadAccepted(declaration, "report.zip.exe"), undefined);
   const stage = panelOperationDeclarationSchema.parse({
     id: "agentSessions.stageFile", kind: "action", effect: "write", batch: false,
     target: { source: "input", input: "session" }, inputSchema: { type: "object" },
-    upload: { input: "file", accept: [], maxBytes: PANEL_UPLOAD_MAX_BYTES },
+    upload: { input: "file", accept: "any", maxBytes: PANEL_UPLOAD_MAX_BYTES },
   });
   const descriptor = describePanelOperationFromDeclaration(stage, { label: "Stage file", resultSchema: {} });
   assert.deepEqual(descriptor.target, { source: "input", input: "session" });
   assert.equal(panelUploadAccepted(descriptor.upload!, "README")?.mime, "application/octet-stream");
+  assert.deepEqual(panelUploadExtensions(descriptor.upload!), []);
 
   const uploadId = "00000000-0000-4000-8000-000000000001";
   assert.deepEqual(panelFileInputSchema.parse({ kind: "upload", uploadId }), { kind: "upload", uploadId });

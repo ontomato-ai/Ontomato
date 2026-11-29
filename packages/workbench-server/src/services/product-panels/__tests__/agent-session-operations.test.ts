@@ -8,6 +8,7 @@ import { agentInputSchema } from "@ontomato/contracts/agent-channel";
 import { agentHostSendRequestSchema } from "@ontomato/contracts/agent-host";
 import type { RuntimeRunSnapshot } from "@ontomato/contracts/agent-runtime";
 import { codeLimitsSchema } from "@ontomato/contracts/agent-runtime-code";
+import { PANEL_UPLOAD_MAX_BYTES } from "@ontomato/contracts/panel-upload";
 import {
   panelHumanOperationPreparationSchema, panelOperationIntentSchema, panelOperationOutcomeSchema,
   type PanelAgentRunRef, type PanelOperationIntent,
@@ -314,7 +315,7 @@ it("sends through the registered owner with the real page input and one admissio
 it("stages arbitrary files only in an owned session and leaves the path to the runtime", async () => {
   const uploadId = id(20), path = `session-files/${id(21)}`;
   const bytes = Buffer.from("tabular data");
-  const file = { name: "input.data", size: bytes.length, mime: "application/octet-stream" };
+  const file = { name: "README", size: bytes.length, mime: "application/octet-stream" };
   vi.spyOn(panelUploadStore, "stage").mockImplementation(async (_owner, _operation, staged) => {
     expect(staged).toEqual({ ...file, bytes });
     return { uploadId, ...file };
@@ -323,10 +324,10 @@ it("stages arbitrary files only in an owned session and leaves the path to the r
   vi.spyOn(panelUploadStore, "remove").mockResolvedValue(undefined);
   const form = new FormData();
   form.set("operation", JSON.stringify({ ...ref, operationId: "chat.stageFile" }));
-  form.set("file", new Blob([bytes]), file.name);
+  form.set("file", new Blob([bytes], { type: "text/csv" }), file.name);
   const staged = await fetch(origin + "/api/panel-operations/uploads", { method: "POST", headers: { tk: token }, body: form });
   expect(staged.status).toBe(200);
-  expect(await staged.json()).toMatchObject({ uploadId });
+  expect(await staged.json()).toEqual({ uploadId, ...file });
 
   sessions.set(foreignSessionId, { ...sessions.get(sessionId)!, id: foreignSessionId, owner_id: "someone-else" });
   const input = { file: { kind: "upload", uploadId } };
@@ -338,6 +339,15 @@ it("stages arbitrary files only in an owned session and leaves the path to the r
   const allowed = await prepare("stageFile", input);
   expect(await dispatch(allowed.intentId)).toMatchObject({ outcome: { kind: "success", data: { path } } });
   expect(runtimeRequest).toHaveBeenCalledWith(`/v1/sessions/${sessionId}/files`, "POST", { bytes: bytes.toString("base64") });
+});
+
+it("refuses a wildcard upload above the owner limit before staging it", async () => {
+  const { stagePanelUpload } = await import("../operations");
+  const stage = vi.spyOn(panelUploadStore, "stage");
+  await expect(stagePanelUpload(owner, { token, locale: "en" }, { ...ref, operationId: "chat.stageFile" }, {
+    name: "README", bytes: Buffer.alloc(PANEL_UPLOAD_MAX_BYTES + 1),
+  })).rejects.toMatchObject({ status: 413, code: "UPLOAD_TOO_LARGE" });
+  expect(stage).not.toHaveBeenCalled();
 });
 
 it("downloads a PDF from the registered report operation with its selected session and artifact", async () => {

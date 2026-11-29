@@ -3,7 +3,7 @@ import { computed, ref, shallowRef } from "vue";
 import { useI18n } from "vue-i18n";
 import type { PanelHumanOperationDispatchResponse } from "@ontomato/contracts/panel-agent";
 import type { PanelOwnerOperationDescriptor } from "@ontomato/contracts/panel-operations";
-import { panelUploadAccepted, panelUploadSize, type PanelUploadReceipt } from "@ontomato/contracts/panel-upload";
+import { panelUploadAccepted, panelUploadExtensions, panelUploadSize, type PanelUploadReceipt } from "@ontomato/contracts/panel-upload";
 import { usePanelContext, useProjectionSlot } from "../panel/context";
 import { useMemberOperations } from "../panel/member";
 import { formatOperationOutcome } from "./operation-dispatch";
@@ -87,7 +87,7 @@ const operationId = computed(() => panel.instance.operationIdOf(slot.slot, props
 
 const triggerLabel = computed(() => (props.label ? panel.t(props.label) : published.value?.label ?? ""));
 const hasRulesDialog = computed(() => Boolean(props.intro || props.rules?.length));
-const extensions = computed(() => declared.value?.accept.map((kind) => kind.extension).join(",") ?? "");
+const extensions = computed(() => declared.value ? panelUploadExtensions(declared.value).join(",") : "");
 const isDisabled = computed(() => props.disabled || uploading.value || declared.value === null || Boolean(published.value?.unavailable));
 const unavailableReason = computed(() => published.value?.unavailable?.reason || undefined);
 
