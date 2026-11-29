@@ -202,23 +202,55 @@ The agents list is the same shape with `platform:AgentDefinition.conversationCan
 
 ## Template wiring
 
+A conversation workbench normally gives the chat column a definite height. `<projection>` renders inside the platform's
+`.sdk-panel-member` wrapper, so size that wrapper in the panel CSS when the chat or preview must fill its cell; do not
+write rules inside the component and do not rely on the member box to infer the cell height.
+
+```css
+.workbench {
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr) minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+.workbench > section,
+.workbench > aside {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.workbench .chat-column > .sdk-panel-member,
+.workbench .preview-column > .sdk-panel-member {
+  height: 100%;
+  min-height: 0;
+}
+```
+
 ```html
-<projection slot="agents" @choose="selectAgent"></projection>
-<projection slot="tasks" @choose="openTask"></projection>
+<div id="app" class="workbench">
+  <aside>
+    <projection slot="agents" @choose="selectAgent"></projection>
+    <projection slot="tasks" @choose="openTask"></projection>
+  </aside>
 
-<projection
-  slot="chat"
-  @run-complete="onRunComplete"
->
-  <template #header-actions="session">
-    <sdk-button
-      v-if="session.sessionId && session.hasInitialInstruction"
-      @click="prepareSchedule(session)"
-    >Schedule from session</sdk-button>
-  </template>
-</projection>
+  <section class="chat-column">
+    <projection
+      slot="chat"
+      @run-complete="onRunComplete"
+    >
+      <template #header-actions="session">
+        <sdk-button
+          v-if="session.sessionId && session.hasInitialInstruction"
+          @click="prepareSchedule(session)"
+        >Schedule from session</sdk-button>
+      </template>
+    </projection>
+  </section>
 
-<projection slot="preview"></projection>
+  <section class="preview-column">
+    <projection slot="preview"></projection>
+  </section>
+</div>
 <projection v-if="scheduleCompose" slot="schedules"></projection>
 ```
 

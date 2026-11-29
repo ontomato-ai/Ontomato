@@ -97,7 +97,9 @@ Start here: pick the row for your task and read only that recipe or component pa
 machine checks cannot enforce:
 
 1. **Container-driven layout.** Size by container width and height (`@container`, flex, grid), never by window width or
-   hardcoded viewport subtractions; the same panel must work full-page, embedded, and beside a conversation.
+   hardcoded viewport subtractions; the same panel must work full-page, embedded, and beside a conversation. Every
+   `<projection>` sits inside the platform's `.sdk-panel-member` wrapper: when a member must fill a definite-height
+   grid or flex cell, constrain that wrapper explicitly in the panel CSS.
 2. **Reads through projections, writes through declared operations.** Never render raw ontology records in panel HTML
    or call business APIs. Use `<sdk-button>` for local UI actions only; every business write invokes a declared member
    operation, and post-action updates/navigation rely on the operation outcome (never inferred from list changes).
