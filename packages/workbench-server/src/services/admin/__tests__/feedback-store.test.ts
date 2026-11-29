@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 
-const { query, principalDirectory } = vi.hoisted(() => ({ query: vi.fn(), principalDirectory: vi.fn() }));
+const { query, principalDirectory, runMessages } = vi.hoisted(() => ({ query: vi.fn(), principalDirectory: vi.fn(), runMessages: vi.fn() }));
 vi.mock("../../../infrastructure/postgres", () => ({
   getPostgresPool: () => ({ query }),
   qualifiedTable: (name: string) => name,
@@ -10,8 +10,8 @@ vi.mock("../../../infrastructure/postgres", () => ({
 vi.mock("../../identity/principal-directory", () => ({ readPrincipalDirectory: principalDirectory }));
 vi.mock("../../../infrastructure/agent-runtime/client", () => ({
   RuntimeClient: class {
-    async run() {
-      return { messages: [] };
+    async runMessages(ids: string[]) {
+      return runMessages(ids);
     }
   },
 }));
@@ -45,6 +45,8 @@ beforeEach(() => {
   query.mockReset();
   principalDirectory.mockReset();
   principalDirectory.mockResolvedValue({ options: [] });
+  runMessages.mockReset();
+  runMessages.mockImplementation((ids: string[]) => ids.map(runId => ({ runId, messages: [] })));
 });
 
 function row() {
@@ -120,4 +122,19 @@ it("filters by one feedback id", async () => {
   const [sql, params] = query.mock.calls[0] as [string, unknown[]];
   expect(sql).toContain("f.id=$9");
   expect(params[8]).toBe("44444444-4444-4444-8444-444444444444");
+});
+
+it("bounds runtime message facts by five hundred selected feedback rows", async () => {
+  query.mockResolvedValue({
+    rows: Array.from({ length: 501 }, (_, index) => ({
+      ...row(),
+      id: `feedback-${index}`,
+      run_id: `run-${index}`,
+      total: 501,
+    })),
+  });
+
+  await listFeedback({ domainId: "domain-1", all: true, locale: "en", viewer: {} });
+
+  expect(runMessages.mock.calls.map(([ids]) => ids.length)).toEqual([500, 1]);
 });
