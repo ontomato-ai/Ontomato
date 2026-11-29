@@ -23,11 +23,13 @@ function describe(provider: Parameters<typeof describeModelReasoning>[0], apiBas
     ...(wireError && { wireError: wireError.message }) };
 }
 
-function configuredModel(data: ModelSettingsWrite, name: string | null, kind: "chat"): ModelEntryChat | undefined;
-function configuredModel(data: ModelSettingsWrite, name: string | null, kind: ModelEntry["type"]): ModelEntry | undefined;
-function configuredModel(data: ModelSettingsWrite, name: string | null, kind: ModelEntry["type"]): ModelEntry | undefined {
+function configuredModel<Kind extends ModelEntry["type"]>(
+  data: ModelSettingsWrite,
+  name: string | null,
+  kind: Kind,
+): Extract<ModelEntry, { type: Kind }> | undefined {
   const model = name === null ? undefined : data.models[name];
-  return model?.type === kind ? model : undefined;
+  return model?.type === kind ? model as Extract<ModelEntry, { type: Kind }> : undefined;
 }
 
 /** One model library per domain; every mutation and upgrade shares the same transaction lock. */

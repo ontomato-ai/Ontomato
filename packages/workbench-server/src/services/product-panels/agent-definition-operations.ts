@@ -24,8 +24,7 @@ import type {
 import { readyPayload } from "./registered-data-read";
 import { panelOperationStore } from "./operation-store";
 import { AgentDefinitionFieldError, agentDefinitionSave, parseAgentDefinitionForm, parseAgentDefinitionUpdateForm } from "../assistant/definition-form-schema";
-import { modelSelectionWrite } from "../assistant/model-panel-form";
-import { systemFormValues } from "../assistant/model-panel-form";
+import { modelSelectionWrite, systemFormValues } from "../assistant/model-panel-form";
 import { agentPolicyDefinition, createSystemAgentOwners } from "./agent-definition-directory";
 
 const resultSchema = z.union([assistantAgentDefinitionSchema, modelSelectionWrite]);
