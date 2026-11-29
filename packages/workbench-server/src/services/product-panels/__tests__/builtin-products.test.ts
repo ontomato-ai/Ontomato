@@ -172,7 +172,7 @@ describe("readBuiltinProducts", () => {
           backendLogs: { target: { projectionId: backend } },
         } },
       });
-      for (const [id, source] of [[workbench, "ontomato"], [backend, "backend"]]) {
+      for (const [id, source] of [[workbench, "workbench"], [backend, "backend"]]) {
         expect(written.get(id!)).toMatchObject({
           componentId: "@ontomato/sdk:ServiceLogColumn",
           config: { source },

@@ -88,7 +88,9 @@ class AgentChannelBoundaryTest {
   }
 
 
-  @Test void ontologyProviderListContainsNoApplicationOwnershipAndDoesNotFilterByIt() throws Exception {
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+  void ontologyProviderListPreservesRetrievalWhenActionCreationIsForbidden(boolean canCreateAction) throws Exception {
     var user=mock(io.ontomato.dataengine.core.bean.User.class);
     when(user.getId()).thenReturn("user");
     when(user.getDomainId()).thenReturn("a");
@@ -100,6 +102,10 @@ class AgentChannelBoundaryTest {
     when(retrieverAccess.subject(any())).thenReturn(subject);
     when(retrieverAccess.decide(subject,Verb.USE)).thenReturn(new Decision(true,null,null));
     var actions=mock(ActionCreationService.class);
+    if (!canCreateAction) {
+      doThrow(new AgentHttpException(403, "CREATE_FORBIDDEN", "Action creation is forbidden"))
+          .when(actions).authorize(new OntologyAgentStore.Owner("user", "a"));
+    }
     var labels=mock(OntologyAgentLabels.class);
     when(labels.localize(anyString(),any(JSONObject.class),eq("en"))).thenAnswer(call -> call.getArgument(1));
     var realDirectory=new AgentDirectory(callers,actions,labels,retrieverAccess);
@@ -108,7 +114,8 @@ class AgentChannelBoundaryTest {
     var result=http.perform(post("/platform/agent-channel/list").header("X-Domain-Id","a").contentType(MediaType.APPLICATION_JSON)
       .content(JSONObject.of("providerId","ontology","actor",actor,"language","en").toJSONString())).andExpect(status().isOk()).andReturn();
     var agents=JSONObject.parseObject(result.getResponse().getContentAsString()).getJSONArray("agents");
-    assertEquals(2,agents.size());
+    assertEquals(canCreateAction ? 2 : 1, agents.size());
+    assertEquals(OntologyAgentStore.retrieverRef(), agents.getJSONObject(0).getJSONObject("ref"));
     for(int index=0;index<agents.size();index++) assertFalse(agents.getJSONObject(index).containsKey("applicationId"));
   }
 

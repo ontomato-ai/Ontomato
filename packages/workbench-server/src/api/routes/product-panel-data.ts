@@ -8,6 +8,7 @@ import { Router, type Request, type RequestHandler } from "express";
 import type { ZodType } from "zod";
 import { resolveLocale } from "../../i18n";
 import { runWithLogContext } from "../../logging/log-context";
+import { continuousErrorResponse } from "../../services/product-panels/registered-data-read";
 import { admitPreparedDataReads, continuousRegistrationFor, prepareRegisteredDataReads, runPreparedDataReads, type RegisteredDataRead } from "../../services/product-panels/registered-read-plan";
 import { openSseResponse } from "../../utils/sse";
 import { context, wrap } from "../utils/agent-host";
@@ -64,15 +65,6 @@ export function createProductPanelReadRouter(authenticate: RequestHandler) {
       scopedAccess(req, res, error => error ? next(error) : respond(req, res, next));
     };
   }
-
-
-  const continuousErrorResponse = (error: unknown): Exclude<ProductPanelReadResponse, { status: "ready" }> => {
-    if (error instanceof Error && "status" in error && error.status === 403) return { status: "forbidden", reason: error.message };
-    const code = error && typeof error === "object" && typeof (error as { code?: unknown }).code === "string"
-      ? (error as { code: string }).code
-      : undefined;
-    return { status: "error", message: error instanceof Error ? error.message : String(error), ...(code ? { code } : {}) };
-  };
 
   async function admitContinuousOwner(plan: Extract<Awaited<ReturnType<typeof prepareRegisteredDataReads>>["plans"][number], { ok: true; kind: "data" }>) {
     const registration = continuousRegistrationFor(plan);

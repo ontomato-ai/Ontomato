@@ -38,11 +38,10 @@ import {
   readAllFavoriteState,
   removeFavoriteTarget,
 } from "../platform-home/service";
-import { createCustomerOntologyReadAdapter, customerObjectRecordCall, customerObjectRecordResult } from "../ontology-model/customer-reads";
+import { customerObjectRecordCall, customerRecordFact, readCustomerRecord } from "../ontology-model/customer-reads";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { cleanSessionDisplayTitle, formatShortDateTime, sessionOpenPath } from "./agent-session-panel";
 import { APPLICATION_NAVIGATION_READ, applicationCatalogueClient, applicationNavigationFactsSchema } from "./application-catalogue";
-import type { JavaPanelReadResult } from "./java-panel-reads";
 import { localReadRegistration, readyPayload, type RegisteredDataReadRegistration } from "./registered-data-read";
 import type { PanelOperationHost, PanelWriteServerOperation, SinglePanelOperationOutcome } from "./server-operations";
 
@@ -123,17 +122,10 @@ function favoriteObjectTitle(primaryKey: string, savedTitle?: string, recordLabe
   return recordLabel?.trim() || savedTitle?.trim() || primaryKey;
 }
 
-function readFavoriteObjectTitle(object: HomePinnedObject, fact: JavaPanelReadResult): FavoriteObjectTitle {
-  const { className, primaryKey, title: savedTitle } = object;
-  const unavailable = { title: favoriteObjectTitle(primaryKey, savedTitle), available: false };
-  if (fact.status === "forbidden" || fact.status === "empty") return unavailable;
-  if (fact.status === "error") {
-    if (fact.code === "OBJECT_TYPE_NOT_FOUND") return unavailable;
-    throw new HttpError(502, fact.error, fact.code ?? undefined);
-  }
-  const result = customerObjectRecordResult(className, primaryKey, fact.payload);
+function readFavoriteObjectTitle(primaryKey: string, savedTitle: string | undefined, result: ReturnType<typeof customerRecordFact>): FavoriteObjectTitle {
   if (!result.ok) {
-    if (result.error.status === 403 || result.error.status === 404) return unavailable;
+    if (result.error.status === 403 || result.error.status === 404)
+      return { title: favoriteObjectTitle(primaryKey, savedTitle), available: false };
     throw result.error;
   }
   return { title: favoriteObjectTitle(primaryKey, savedTitle, result.record.label), available: true };
@@ -171,25 +163,6 @@ function presentFavoriteObjectRows(
     };
   });
 }
-
-async function resolveCustomerObjectTitle(
-  owner: ProductOwner,
-  viewer: AssistantCredentials,
-  className: string,
-  primaryKey: string,
-  fallback?: string,
-): Promise<FavoriteObjectTitle> {
-  try {
-    const record = await createCustomerOntologyReadAdapter(owner, viewer).record(className, primaryKey);
-    return { title: favoriteObjectTitle(primaryKey, fallback, record.label), available: true };
-  } catch (error) {
-    if (error instanceof HttpError && (error.status === 403 || error.status === 404)) {
-      return { title: favoriteObjectTitle(primaryKey, fallback), available: false };
-    }
-    return { title: favoriteObjectTitle(primaryKey, fallback), available: true };
-  }
-}
-
 
 export function createFavoriteReadAdapter(owner: ProductOwner, viewer: AssistantCredentials) {
   const language = resolveLocale(viewer.locale);
@@ -599,7 +572,8 @@ async function resolveTargetNameAndVerify(
   if (objectType.startsWith("platform:")) {
     throw new HttpError(400, `Type '${objectType}' cannot be favorited`, "FAVORITE_TYPE_UNSUPPORTED");
   }
-  const resolved = await resolveCustomerObjectTitle(owner, credentials, objectType, primaryKey, suppliedTitle);
+  const record = await readCustomerRecord(owner, credentials, objectType, primaryKey);
+  const resolved = readFavoriteObjectTitle(primaryKey, suppliedTitle, record);
   if (!resolved.available) {
     throw new HttpError(404, "Object not found or unavailable", "NOT_FOUND");
   }
@@ -730,7 +704,8 @@ export const favoriteDataReadRegistrations: RegisteredDataReadRegistration[] = [
           const first = readyPayload(results[0]!);
           const stored = await context.cache.read("favorite-state", () => readAllFavoriteState(context.owner)) as Awaited<ReturnType<typeof readAllFavoriteState>>;
           const state = shouldInclude(group, "objects") ? { ...stored, pinnedObjects: objects } : stored;
-          const titles = objects.map((object, index) => readFavoriteObjectTitle(object, results[index + 1]!));
+          const titles = objects.map(({ className, primaryKey, title }, index) =>
+            readFavoriteObjectTitle(primaryKey, title, customerRecordFact(className, primaryKey, results[index + 1]!)));
           return createFavoriteReadAdapter(context.owner, context.credentials).list({ targetGroup: group }, {
             state: () => Promise.resolve(state),
             applications: () => Promise.resolve(applications ? applicationNavigationFactsSchema.parse(first.payload) : []),

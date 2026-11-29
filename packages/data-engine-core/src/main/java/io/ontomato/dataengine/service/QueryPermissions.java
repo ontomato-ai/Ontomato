@@ -44,6 +44,10 @@ public final class QueryPermissions {
     return permission.isFullData() || fields != null && !fields.isEmpty();
   }
 
+  public static boolean relationshipAllowed(UserDataPermission permission, String from, String to) {
+    return classAllowed(permission, from) && classAllowed(permission, to);
+  }
+
   public static boolean allowed(UserDataPermission permission, String name, String field, Use use) {
     if (permission.isFullData()) return true;
     var fields = permission.getFieldPermissionByClassName(name);
@@ -71,7 +75,7 @@ public final class QueryPermissions {
     Set<String> allowed = new LinkedHashSet<>();
     if (rule.get("relationship_rule") instanceof Map<?, ?> relationships)
       relationships.forEach((key, value) -> { var relation = JSONObject.from(value);
-        if (classAllowed(permission, relation.getString("fromclass")) && classAllowed(permission, relation.getString("toclass"))) allowed.add(key.toString());
+        if (relationshipAllowed(permission, relation.getString("fromclass"), relation.getString("toclass"))) allowed.add(key.toString());
       });
     for (Object value : dsl.getJSONObject("answer").getJSONArray("steps"))
       for (Object patternValue : JSONObject.from(value).getJSONObject("graph").getJSONArray("patterns")) {

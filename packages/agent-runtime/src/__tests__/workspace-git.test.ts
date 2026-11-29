@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from "node:fs/promises";
+import { appendFile, mkdtemp, mkdir, writeFile, readFile, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { WorkspaceGit } from "../workspace-git";
@@ -32,6 +32,54 @@ it("exports a selected commit independently of the draft and restores without re
   expect((await git.history(0, 10)).map(c => c.id)).toEqual([restored, second, first, initial]);
   expect((await git.content("index.html")).toString()).toBe("first");
 });
+
+it("lists only source paths that the workspace content endpoint accepts", async () => {
+  const git = await repository();
+  await mkdir(path.join(git.tree, ".git"));
+  await writeFile(path.join(git.tree, ".git", "HEAD"), "ref: refs/heads/main");
+  await writeFile(path.join(git.tree, "index.html"), "source");
+
+  expect(await git.files()).toEqual([{ path: "index.html", size: 6 }]);
+});
+
+it("counts files outside the list's path contract toward the commit size limit", async () => {
+  const git = await repository();
+  await writeFile(path.join(git.tree, "oversized\\source"), Buffer.alloc(WORKSPACE_FILE_BYTES + 1));
+
+  expect(await git.files()).toEqual([]);
+  await expect(git.commit("Oversized change")).rejects.toMatchObject({
+    status: 413,
+    code: "SOURCE_TOO_LARGE",
+  });
+});
+
+it("reports that missing objects, non-commits, and unrelated commits are outside the workspace history", async () => {
+  const git = await repository();
+  const head = await git.head();
+  const tree = (await git.git("rev-parse", "HEAD^{tree}")).toString().trim();
+  const source = path.join(git.tree, "index.html");
+  await writeFile(source, "source");
+  const blob = (await git.git("hash-object", "-w", source)).toString().trim();
+  const unrelated = (await git.git("commit-tree", tree, "-m", "Unrelated commit")).toString().trim();
+
+  for (const commit of ["1".repeat(40), tree, blob, unrelated]) {
+    await expect(git.export(commit)).rejects.toMatchObject({
+      status: 404,
+      code: "NOT_FOUND",
+      message: "Commit is not in this workspace's history",
+    });
+  }
+  await expect(git.export(head)).resolves.toEqual({ commit: head, files: [] });
+});
+
+it("propagates an underlying Git failure during export", async () => {
+  const git = await repository();
+  const head = await git.head();
+  await appendFile(path.join(git.repository, "config"), "\n[invalid\n");
+
+  await expect(git.export(head)).rejects.toMatchObject({ code: 128 });
+});
+
 it("rejects invalid uploads before replacing source and never reads outside the tree", async () => {
   const git = await repository();
   await git.replace([{ path: "index.html", content: "kept", encoding: "utf8" }]);

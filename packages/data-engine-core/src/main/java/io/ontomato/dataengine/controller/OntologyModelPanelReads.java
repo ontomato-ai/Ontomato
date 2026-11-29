@@ -1,13 +1,10 @@
 package io.ontomato.dataengine.controller;
 
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
-import io.ontomato.dataengine.service.ExecutionTarget;
 import io.ontomato.dataengine.service.OntologyModelException;
 import io.ontomato.dataengine.service.OntologyModelService;
 import io.ontomato.dataengine.service.OntologyModelReadScope;
-import io.ontomato.dataengine.service.OntologyModelService.AttributeView;
 import io.ontomato.dataengine.service.OntologyModelService.RelationshipView;
-import io.ontomato.dataengine.service.OntologyModelService.ObjectTypeView;
 import io.ontomato.dataengine.service.OntologyModelService.FormDescription;
 import io.ontomato.dataengine.service.OntologyModelService.FormRequest;
 import io.ontomato.dataengine.service.OntologyModelService.FormTarget;
@@ -232,24 +229,6 @@ class OntologyModelPanelReads {
             return reader.read(subject.identity().domainId(), LocaleContextHolder.getLocale().toLanguageTag(),
                     parameters, new OntologyModelReadScope(target));
         });
-    }
-
-    List<AttributeView> classAttributes(SubjectContext subject, String className, String language) {
-        requireRead(subject);
-        return model.attributes(className, subject.identity().domainId(), language);
-    }
-
-    List<RelationshipView> classRelationships(SubjectContext subject, String className, String language, ExecutionTarget target) {
-        requireRead(subject);
-        return OntologyModelService.visibleRelationships(model.relationships(className, subject.identity().domainId(), language), target);
-    }
-
-    record InstanceModel(List<AttributeView> attributes, ObjectTypeView type) {}
-
-    InstanceModel instanceModel(SubjectContext subject, String className, String language) {
-        requireRead(subject);
-        var domain = subject.identity().domainId();
-        return new InstanceModel(model.attributes(className, domain, language), model.objectType(className, domain, language));
     }
 
     private void requireRead(SubjectContext subject) {
