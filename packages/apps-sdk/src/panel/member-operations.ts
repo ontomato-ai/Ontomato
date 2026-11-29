@@ -90,23 +90,28 @@ export async function readMemberOperations(read: PanelReadPort, projection: Dire
 /**
  * A member's admitted operations, kept current: read again when the inputs they are admitted for change (the object an
  * action acts on, the form's edited object) and when `reread` is called. An answer for earlier inputs is dropped once
- * later ones were asked for; one already shown stays until its new answer arrives.
+ * later ones were asked for. A same-input refresh keeps the shown answer. Changed inputs wait for their own answer.
  */
 export function watchMemberOperations(
   read: PanelReadPort, projection: DirectProjection, memberPath: () => PublisherPath, inputs: () => MemberInputs, active: () => boolean = () => true,
 ): { state: ComputedRef<MemberOperationsState>; reread(): Promise<void> } {
-  const state = shallowRef<MemberOperationsState>({ status: "loading" });
+  const described = shallowRef<{ key: string; state: MemberOperationsState }>();
   let sequence = 0;
   let lastInputsKey: string | undefined;
-  const keyOf = () => JSON.stringify(operationInputs(projection, inputs()));
+  const keyOf = (values = inputs()) => JSON.stringify(operationInputs(projection, values));
   const reread = (): Promise<void> => {
     if (!active()) return Promise.resolve();
-    lastInputsKey = keyOf();
+    const submittedInputs = inputs();
+    const key = keyOf(submittedInputs);
+    lastInputsKey = key;
     const reading = ++sequence;
+    const publish = (state: MemberOperationsState) => {
+      if (reading === sequence) described.value = { key, state };
+    };
     // A read that fails is the member's to show, as a datum's is: its buttons say why there is nothing to press.
-    return readMemberOperations(read, projection, memberPath(), inputs()).then(
-      (result) => { if (reading === sequence) state.value = result; },
-      (reason: unknown) => { if (reading === sequence) state.value = { status: "error", message: reason instanceof Error ? reason.message : String(reason) }; },
+    return readMemberOperations(read, projection, memberPath(), submittedInputs).then(
+      publish,
+      (reason: unknown) => publish({ status: "error", message: reason instanceof Error ? reason.message : String(reason) }),
     );
   };
   watch(keyOf, (key) => {
@@ -114,5 +119,9 @@ export function watchMemberOperations(
     if (key === lastInputsKey) return;
     reread();
   }, { immediate: true });
-  return { state: computed(() => state.value), reread };
+  const state = computed<MemberOperationsState>(() => {
+    const answer = described.value;
+    return answer?.key === keyOf() ? answer.state : { status: "loading" };
+  });
+  return { state, reread };
 }

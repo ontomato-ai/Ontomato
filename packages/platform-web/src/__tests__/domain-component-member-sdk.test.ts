@@ -42,13 +42,15 @@ it("reads and writes only the bound member and passes the history seed unchanged
   const date = "2026-11-30T00:00:00.000Z";
   const id = (value: number) => `10000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
   const left = id(1), right = id(2), runId = id(3), streamId = id(4), questionId = id(5), messageId = id(6);
+  const replacement = id(10);
   const componentId = `domain-component:${id(7)}`;
   const seed = "owner-opaque-start";
   const objectInput = { kind: "object", objectType: AGENT_SESSION } as const;
   const selected = (primaryKey: string) => ({ className: AGENT_SESSION, primaryKey });
   const datum = (read: string) => ({ source: { object: { input: "sessionTarget" } }, read, params: {} });
   const operationIds = { send: SEND_AGENT_SESSION, answer: ANSWER_AGENT_SESSION, cancel: CANCEL_AGENT_SESSION,
-    batch: SEND_AGENT_SESSION, targetless: SEND_AGENT_SESSION, draft: SEND_AGENT_SESSION, denied: SEND_AGENT_SESSION };
+    batch: SEND_AGENT_SESSION, targetless: SEND_AGENT_SESSION, draft: SEND_AGENT_SESSION, denied: SEND_AGENT_SESSION,
+    upload: SEND_AGENT_SESSION };
   const projection: ProductProjection = {
     id: id(8), domainId: "author-fixture", ownerId: "author", createdAt: date, updatedAt: date,
     editable: false, visibility: "domain", revision: 1, name: "Author conversation", description: "Fixture", componentId,
@@ -80,6 +82,7 @@ it("reads and writes only the bound member and passes the history seed unchanged
         <button class="cancel" @click="cancel">Cancel</button>
         <button class="missing" @click="missing">Missing</button>
         <button class="check-scope" @click="checkScope">Check scope</button>
+        <button class="check-send" @click="checkSend">Check send</button>
         <output>{{ transcript }}</output><pre>{{ receipt }}</pre>
       </section>`,
       module: `
@@ -94,7 +97,7 @@ it("reads and writes only the bound member and passes the history seed unchanged
             const answer = useMemberOperation("answer");
             const cancel = useMemberOperation("cancel");
             const missing = useMemberOperation("notRegistered");
-            const scopeChecks = Object.fromEntries(["batch", "targetless", "draft", "denied"]
+            const scopeChecks = Object.fromEntries(["batch", "targetless", "draft", "denied", "upload"]
               .map(name => [name, useMemberOperation(name)]));
             const receipt = ref(null);
             const transcript = ref("");
@@ -120,10 +123,16 @@ it("reads and writes only the bound member and passes the history seed unchanged
                 const results = {};
                 for (const [name, handle] of Object.entries(scopeChecks)) {
                   const described = handle.state.value.value?.unavailable?.reason;
-                  try { await handle.run({ message: "Out of scope" }); }
+                  try { await handle.run({ message: "Out of scope", file: "file-fixture" }); }
                   catch (error) { results[name] = { described, refused: error.message }; }
                 }
                 receipt.value = results;
+              },
+              checkSend: async () => {
+                const state = send.state.value;
+                const described = state.value?.unavailable?.reason ?? state.status;
+                try { await send.run({ message: "Out of scope" }); receipt.value = { described, accepted: true }; }
+                catch (error) { receipt.value = { described, refused: error.message }; }
               },
             };
           }
@@ -136,14 +145,19 @@ it("reads and writes only the bound member and passes the history seed unchanged
       message: { type: "string" }, ...(name === "answer" && { replyTo: { type: "string" }, selectedOption: { type: "integer" } }),
     };
     return [name, {
-      kind: "action", effect: "write", batch: name === "batch", handlerRef, label: name,
+      kind: "action", effect: "write", batch: name === "batch" || name === "denied", handlerRef, label: name,
       target: name === "targetless" ? { source: "none" } : { source: "input", input: "sessionTarget" },
       ...(name === "denied" && { unavailable: { reason: "Owner refused this operation" } }),
+      ...(name === "upload" && { upload: { input: "file", accept: "any", maxBytes: 1024 } }),
       inputSchema: { type: "object", properties }, resultSchema: { type: "object" },
     }];
   }));
   type Call = { applicationId: string; useId: string; operationId: string; call: { target: object; input: object } };
   const calls = new Map<string, Call>();
+  let confirmFirstSend!: () => void;
+  const firstSend = new Promise<void>(resolve => { confirmFirstSend = resolve; });
+  let describeReplacement!: () => void;
+  const replacementDescription = new Promise<void>(resolve => { describeReplacement = resolve; });
   const reads: PanelMemberReadRequest[] = [];
   const observations: { request: PanelMemberLiveReadRequest; handlers: PanelObserveHandlers }[] = [];
   const element = document.createElement("div");
@@ -151,17 +165,19 @@ it("reads and writes only the bound member and passes the history seed unchanged
   let mounted: DirectPanelMount | undefined;
   const sdk = panelModuleFor({
     element,
-    template: '<projection slot="left"></projection><projection slot="right"></projection>',
+    template: '<projection slot="left"></projection><projection slot="right"></projection><projection slot="checked"></projection>',
     manifest: { state: {
       left: { type: objectInput, personal: false, deepLink: false, external: false },
       right: { type: objectInput, personal: false, deepLink: false, external: false },
+      checked: { type: { kind: "list", items: objectInput }, personal: false, deepLink: false, external: false },
     }, members: {
       left: { target: { projectionId: projection.id }, inputs: { sessionTarget: { state: "left" } } },
       right: { target: { projectionId: projection.id }, inputs: { sessionTarget: { state: "right" } },
         operationDrafts: { draft: { slot: "right" } } },
+      checked: { target: { projectionId: projection.id }, inputs: { sessionTarget: { state: "checked" } } },
     } },
     run: { pageKey: "member-sdk", url: () => "/member-sdk", label: () => "Member SDK",
-      initial: { left: selected(left), right: selected(right) },
+      initial: { left: selected(left), right: selected(right), checked: [selected(left), selected(right)] },
       state: () => {}, context: () => {}, operations: () => {}, dirty: () => {}, failed: error => { throw error; } },
     mounted: mount => { mounted = mount; },
     install(app) { app.use(createI18n({ legacy: false, locale: "en", messages: { en } })); },
@@ -176,7 +192,8 @@ it("reads and writes only the bound member and passes the history seed unchanged
         confirmation: { kind: "impact", impact: { summary: "Confirm write", total: 1, objects: [] } } });
     } },
     confirmOperation: async ({ intentId }): Promise<AppBridgeConfirmPanelOperationResult> => {
-      const { operationId } = calls.get(intentId)!;
+      const { operationId, call } = calls.get(intentId)!;
+      if (operationId === "left.send" && "primaryKey" in call.target && call.target.primaryKey === left) await firstSend;
       if (operationId === "left.cancel") return { decision: "cancel" };
       if (operationId === "right.cancel") return { decision: "confirm", response: { kind: "dispatched", intentId,
         outcome: { kind: "success", data: { sessionId: right, runId, accepted: true } } } };
@@ -189,8 +206,10 @@ it("reads and writes only the bound member and passes the history seed unchanged
     },
     read: async (request): Promise<ProductPanelReadResponse> => {
       reads.push(request);
+      const bound = request.inputs.sessionTarget as { primaryKey: string } | null;
+      if (request.operations && bound?.primaryKey === replacement) await replacementDescription;
       return request.operations ? { status: "ready", value: operations }
-        : { status: "ready", value: history((request.inputs.sessionTarget as { primaryKey: string }).primaryKey) };
+        : { status: "ready", value: history(bound!.primaryKey) };
     },
     observe(request, handlers) { observations.push({ request, handlers }); return () => {}; },
     expandPageComposer: () => false, messages: {}, locale: ref("en"), defaultLocale: "en",
@@ -202,7 +221,11 @@ it("reads and writes only the bound member and passes the history seed unchanged
     await sdk.mountPanel({});
     const member = (name: string) => element.querySelector<HTMLElement>(`[data-member="${name}"]`)!;
     const click = (side: string, css: string) => member(side).querySelector<HTMLButtonElement>(`.${css}`)!.click();
-    await vi.waitFor(() => expect(element.querySelectorAll('[data-state="ready"]')).toHaveLength(2));
+    const receipt = (side: string) => JSON.parse(member(side).querySelector("pre")!.textContent!);
+    const outOfScope = (name: string) => `Operation '${name}' is not a single-object member write.`;
+    const sameReason = (reason: string) => ({ described: reason, refused: reason });
+    const notAvailable = "Operation 'send' is not available now.";
+    await vi.waitFor(() => expect(element.querySelectorAll('[data-state="ready"]')).toHaveLength(3));
 
     click("left", "follow");
     await vi.waitFor(() => expect(observations).toHaveLength(1));
@@ -230,6 +253,11 @@ it("reads and writes only the bound member and passes the history seed unchanged
     await vi.waitFor(() => expect(member("left").querySelector("output")!.textContent).toBe("Replacement then continued"));
 
     click("left", "send");
+    await vi.waitFor(() => expect(calls.size).toBe(1));
+    click("left", "check-send");
+    await vi.waitFor(() => expect(receipt("left").refused).toBeTruthy());
+    expect.soft(receipt("left")).toEqual(sameReason(notAvailable));
+    confirmFirstSend();
     await vi.waitFor(() => expect(member("left").querySelector("pre")!.textContent).toContain('"run"'));
     click("left", "answer");
     await vi.waitFor(() => expect(member("left").querySelector("pre")!.textContent).toContain('"receipt"'));
@@ -244,14 +272,34 @@ it("reads and writes only the bound member and passes the history seed unchanged
     click("right", "missing");
     await vi.waitFor(() => expect(member("right").querySelector("pre")!.textContent).toContain("notRegistered"));
     click("right", "check-scope");
-    const outOfScope = (name: string) => `Operation '${name}' is not a single-object member write.`;
-    const sameReason = (reason: string) => ({ described: reason, refused: reason });
-    await vi.waitFor(() => expect(JSON.parse(member("right").querySelector("pre")!.textContent!)).toEqual({
+    await vi.waitFor(() => expect(receipt("right").targetless).toBeTruthy());
+    expect.soft(receipt("right")).toEqual({
       batch: sameReason(outOfScope("batch")),
       targetless: sameReason(outOfScope("targetless")),
       draft: sameReason(outOfScope("draft")),
       denied: sameReason("Owner refused this operation"),
-    }));
+      upload: sameReason(outOfScope("upload")),
+    });
+    click("checked", "check-send");
+    await vi.waitFor(() => expect(receipt("checked")).toEqual(sameReason(outOfScope("send"))));
+
+    mounted!.instance.state.set("right", null);
+    await vi.waitFor(() => {
+      expect(reads.some(request => request.operations && request.inputs.sessionTarget === null)).toBe(true);
+      expect(member("right").querySelector("section")!.dataset.state).toBe("ready");
+    });
+    click("right", "check-send");
+    await vi.waitFor(() => expect(receipt("right")).toEqual(sameReason(notAvailable)));
+
+    mounted!.instance.state.set("left", selected(replacement));
+    click("left", "check-send");
+    await vi.waitFor(() => expect(receipt("left").described).toBeTruthy());
+    expect.soft(receipt("left")).toEqual({ described: "loading", refused: "Operation 'send' is not ready yet." });
+    expect.soft(calls.size).toBe(6);
+    describeReplacement();
+    await vi.waitFor(() => expect(member("left").querySelector("section")!.dataset.state).toBe("ready"));
+    click("left", "send");
+    await vi.waitFor(() => expect(member("left").querySelector("pre")!.textContent).toContain('"run"'));
 
     const target = (primaryKey: string) => ({ kind: "object", objectType: AGENT_SESSION, primaryKey });
     expect([...calls.values()]).toEqual([
@@ -261,6 +309,7 @@ it("reads and writes only the bound member and passes the history seed unchanged
       { operationId: "right.send", call: { target: target(right), input: { message: "Hello" } } },
       { operationId: "right.answer", call: { target: target(right), input: { message: "Square", replyTo: questionId, selectedOption: 1 } } },
       { operationId: "right.cancel", call: { target: target(right), input: { runId } } },
+      { operationId: "left.send", call: { target: target(replacement), input: { message: "Hello" } } },
     ].map(call => ({ applicationId: "fixture", useId: "member-sdk", ...call })));
   } finally {
     mounted?.dispose();

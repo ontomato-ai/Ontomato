@@ -142,12 +142,14 @@ export function useMemberOperation(name: string): MemberOperationHandle {
     if (!descriptor) return { status: "empty" };
     if (descriptor.unavailable) return { status: "ready", value: descriptor };
     const target = resolveOperationTarget(panel, slot, current, descriptor, panel.instance.state.values.value);
-    const singleObjectWrite = descriptor.effect === "write" && !descriptor.batch &&
+    const singleObjectWrite = descriptor.effect === "write" && !descriptor.batch && !descriptor.upload &&
       descriptor.target.source === "input" && target.checkedState === null &&
       !panel.manifest.members[slot.slot]?.operationDrafts?.[name];
+    const busy = runner.running.value || (target.target?.kind === "object" &&
+      panel.instance.isObjectWriteInFlight(target.target, descriptor.handlerRef));
     const reason = !singleObjectWrite
       ? `Operation '${name}' is not a single-object member write.`
-      : isOperationReady(descriptor, target, false) ? undefined : `Operation '${name}' is not available now.`;
+      : isOperationReady(descriptor, target, busy) ? undefined : `Operation '${name}' is not available now.`;
     return { status: "ready", value: reason ? { ...descriptor, unavailable: { reason } } : descriptor };
   });
   return {
