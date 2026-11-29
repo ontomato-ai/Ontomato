@@ -22,9 +22,10 @@ import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.bean.metricView.MetricView;
+import io.ontomato.dataengine.controller.ActionController;
 import io.ontomato.dataengine.controller.AgentExecutionController;
 import io.ontomato.dataengine.controller.AuthorizationPolicyGovernanceController;
-import io.ontomato.dataengine.service.OntologyModelService.ObjectTypeView;
+import io.ontomato.dataengine.controller.OntologyModelPanelReads;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.ObjectVisibilityRange;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.logging.ServiceLogFilter;
@@ -92,7 +93,7 @@ class WorkbenchPanelReadsTest {
         new ApplicationPanelUse("use", "page", "panel", "/applications/app-a", null, Map.of("en", "Page"), null,
             Map.of("selected", Map.of("literal", Map.of("key", "registered", "number", new BigDecimal("1.00")))),
             null, null, null, null, false),
-        "frame");
+        "frame", false);
     private final ApplicationCatalog applications = mock(ApplicationCatalog.class);
     private final AuthorizationService authorization = mock(AuthorizationService.class);
     private final IdentityService identity = mock(IdentityService.class);
@@ -110,8 +111,8 @@ class WorkbenchPanelReadsTest {
     private final MetricViewService metrics = mock(MetricViewService.class);
     private final OntologyQueryService ontology = new OntologyQueryService(metricModel, null, metrics, null);
     private final AuthorizationPolicyGovernanceController graphGrants = mock(AuthorizationPolicyGovernanceController.class);
-    private final WorkbenchPanelRead.Handler graphModel = mock(WorkbenchPanelRead.Handler.class);
-    private final WorkbenchPanelRead.Handler graphAction = mock(WorkbenchPanelRead.Handler.class);
+    private final OntologyModelPanelReads graphModel = mock(OntologyModelPanelReads.class);
+    private final ActionController graphAction = mock(ActionController.class);
     private final WorkbenchPanelRead.Handler handler = mock(WorkbenchPanelRead.Handler.class);
     private final SubjectContext subject = new SubjectContext(
         new VerifiedIdentity("d", "u", AuthorizationService.CredentialLimit.UNRESTRICTED), null, Map.of(), Set.of(), Set.of());
@@ -145,8 +146,7 @@ class WorkbenchPanelReadsTest {
             dataPermissions, new ObjectMapper(), List.of(
                 new WorkbenchPanelRead("example:type", "query", handler),
                 new WorkbenchProductGraphRead(applications, authorization, graphGrants,
-                    new WorkbenchPanelRead("platform:ObjectType", "record", graphModel),
-                    new WorkbenchPanelRead("platform:Action", "record", graphAction), ontology, executor),
+                    graphModel, graphAction, ontology, executor),
                 userOptions, userResolve,
                 WorkbenchPanelRead.liveData("customer:ObjectType", "query", customer),
                 WorkbenchPanelRead.callerScopedLiveData("customer:Relationship", "neighbors", relationship),
@@ -508,11 +508,9 @@ class WorkbenchPanelReadsTest {
         when(applications.productGraphCandidates(same(subject), eq(Set.of("panel")))).thenReturn(candidates);
         when(graphGrants.productGraphAuthorization(same(subject), same(candidates)))
             .thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "Read denied"));
-        when(graphModel.read(same(subject), eq(Map.of("primaryKey", "org")))).thenReturn(Map.of("view",
-            new ObjectTypeView("org", "Organization", "", 0, 0, 0, null, null)));
-        when(graphAction.read(same(subject), eq(Map.of("primaryKey", "approve"))))
-            .thenReturn(new ObjectMapper().createObjectNode().put("name", "Approve"));
-        when(graphAction.read(same(subject), eq(Map.of("primaryKey", "hidden"))))
+        when(graphModel.productGraphLabel(subject, "org")).thenReturn("Organization");
+        when(graphAction.productGraphLabel(subject, "approve")).thenReturn("Approve");
+        when(graphAction.productGraphLabel(subject, "hidden"))
             .thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "Action definition denied"));
         when(callers.serviceCaller(CALLER, "d")).thenReturn(caller("u", List.of("org"), Instant.now().plusSeconds(60)));
         var requestThread = Thread.currentThread();
@@ -618,6 +616,7 @@ class WorkbenchPanelReadsTest {
             .andExpect(jsonPath("$.entries[1].entry.use.panelId").value("panel"))
             .andExpect(jsonPath("$.entries[1].entry.use.inputs.selected.literal.key").value("registered"))
             .andExpect(jsonPath("$.entries[1].entry.framePanelId").value("frame"))
+            .andExpect(jsonPath("$.entries[1].entry.includePlatformAgentsInChat").value(false))
             .andExpect(jsonPath("$.entries[1].skillSourceRefs").doesNotExist())
             .andExpect(jsonPath("$.entries[2].status").value(400));
         verify(identity).verifyWorkbenchPanelViewer();

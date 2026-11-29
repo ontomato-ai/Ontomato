@@ -617,10 +617,12 @@ describe("built-in model panels", () => {
           return Response.json({
             status: "ready",
             value: {
-              values: { defaultModel: "gpt-4o", embeddingModel: "embed-3" },
+              values: { defaultModel: "gpt-4o", defaultReasoningLevel: "low", embeddingModel: "embed-3" },
+              sections: [{ key: "defaults", title: "Domain defaults" }],
               fields: [
                 {
                   path: "/defaultModel",
+                  section: "defaults",
                   label: "Domain default chat model",
                   required: false,
                   readOnly: false,
@@ -628,13 +630,29 @@ describe("built-in model panels", () => {
                   control: {
                     kind: "select",
                     options: [
-                      { value: "", label: "No default", description: null, disabled: false, disabledReason: null },
+                      { value: "@none", label: "No default", description: null, disabled: false, disabledReason: null },
                       { value: "gpt-4o", label: "gpt-4o", description: null, disabled: false, disabledReason: null },
                     ],
                   },
                 },
                 {
+                  path: "/defaultReasoningLevel",
+                  section: "defaults",
+                  label: "Reasoning level",
+                  required: false,
+                  readOnly: false,
+                  valueSchema: { type: "string" },
+                  control: {
+                    kind: "select",
+                    options: [
+                      { value: "default", label: "Default (omit)", description: null, disabled: false, disabledReason: null },
+                      { value: "low", label: "Low", description: null, disabled: false, disabledReason: null },
+                    ],
+                  },
+                },
+                {
                   path: "/embeddingModel",
+                  section: "defaults",
                   label: "Domain embedding model",
                   required: false,
                   readOnly: false,
@@ -642,7 +660,7 @@ describe("built-in model panels", () => {
                   control: {
                     kind: "select",
                     options: [
-                      { value: "", label: "No embedding", description: null, disabled: false, disabledReason: null },
+                      { value: "@none", label: "No embedding", description: null, disabled: false, disabledReason: null },
                       { value: "embed-3", label: "embed-3 · 1536 dim", description: null, disabled: false, disabledReason: null },
                     ],
                   },
@@ -683,6 +701,9 @@ describe("built-in model panels", () => {
 
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain("Embedding configuration changed; rebuild vectors (0/10).");
+      const form = document.querySelector(".mu-form-wrap");
+      expect(form?.querySelector('[data-field="/defaultModel"]'), form?.textContent?.trim()).toBeTruthy();
+      expect(form?.querySelector('[data-field="/defaultReasoningLevel"]')).toBeTruthy();
     }, { timeout: 3000 });
     const rebuildBtn = [...document.querySelectorAll<HTMLButtonElement>("button")]
       .find((button) => button.textContent?.trim() === "Rebuild vectors");

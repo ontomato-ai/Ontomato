@@ -192,7 +192,9 @@ class OntologyRetrievalContractTest {
     jobs = mock(QueryJobService.class);
     quality = mock(QueryQualityService.class);
     changes = mock(AgentChannelChanges.class);
-    var definitions = new OntologyAgentDefinitions(runtime, new RuntimeCodeClient(runtime), org.mockito.Mockito.mock(OntologyAgentModelSettings.class));
+    var models = mock(OntologyAgentModelSettings.class);
+    when(models.selection(anyString(), anyString())).thenReturn(JSONObject.of("modelId", null));
+    var definitions = new OntologyAgentDefinitions(runtime, new RuntimeCodeClient(runtime), models);
     results = new RetrievalResults(store,mock(AgentChannelChanges.class));
     outputs = mock(QueryOutputService.class);
     tasks = new RetrievalTasks(store, jobs, results);

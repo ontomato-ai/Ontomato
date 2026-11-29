@@ -31,9 +31,9 @@ import { HttpError } from "../../utils/errors";
 import { assistantStore } from "../assistant/store";
 import { getOwnedDashboard } from "../dashboard/access";
 import { listDashboards } from "../dashboard/store";
+import { favoriteFieldLabels, favoriteStatusRead } from "../platform-home/panel-reads";
 import {
   addFavoriteTarget,
-  isFavoriteTarget,
   moveFavoriteTarget,
   readAllFavoriteState,
   removeFavoriteTarget,
@@ -129,14 +129,6 @@ function readFavoriteObjectTitle(primaryKey: string, savedTitle: string | undefi
     throw result.error;
   }
   return { title: favoriteObjectTitle(primaryKey, savedTitle, result.record.label), available: true };
-}
-
-function favoriteFieldLabels(locale?: string) {
-  return {
-    className: favoriteText(locale, "className"),
-    primaryKey: favoriteText(locale, "primaryKey"),
-    title: favoriteText(locale, "title"),
-  };
 }
 
 function presentFavoriteObjectRows(
@@ -483,44 +475,6 @@ export function createFavoriteReadAdapter(owner: ProductOwner, viewer: Assistant
         },
       };
     },
-
-    async status(params: {
-      object?: { className: string; primaryKey: string };
-      objectType?: string;
-      primaryKey?: string;
-    }): Promise<PanelRecord> {
-      const objectType = params.object?.className ?? params.objectType;
-      const primaryKey = params.object?.primaryKey ?? params.primaryKey;
-      if (!objectType || !primaryKey) {
-        throw new HttpError(400, "Favorite status requires object or objectType and primaryKey", "INVALID_REQUEST");
-      }
-      const [favorited, state] = await Promise.all([
-        isFavoriteTarget(owner, objectType, primaryKey),
-        readAllFavoriteState(owner),
-      ]);
-      const pinnedObj = !objectType.startsWith("platform:")
-        ? state.pinnedObjects.find(item => item.className === objectType && item.primaryKey === primaryKey)
-        : undefined;
-      const title = pinnedObj?.title ?? "";
-      return {
-        className: objectType,
-        primaryKey,
-        label: title || primaryKey,
-        fields: {
-          className: objectType,
-          primaryKey,
-          title,
-          status: "",
-        },
-        fieldLabels,
-        outputs: {
-          favorited,
-          className: objectType,
-          primaryKey,
-          title,
-        },
-      };
-    },
   };
 }
 
@@ -722,10 +676,7 @@ export const favoriteDataReadRegistrations: RegisteredDataReadRegistration[] = [
       };
     },
   },
-  localReadRegistration(FAVORITE, "status", {
-    read: (owner, _ranges, _facts, credentials, _key, params) => createFavoriteReadAdapter(owner, credentials)
-      .status(params as Parameters<ReturnType<typeof createFavoriteReadAdapter>["status"]>[0]),
-  }),
+  favoriteStatusRead,
   localReadRegistration(FAVORITE, "dashboardCardsStatus", {
     read: (owner, _ranges, _facts, credentials) => createFavoriteReadAdapter(owner, credentials).dashboardCardsStatus(),
   }),

@@ -468,6 +468,58 @@ class OntologyModelPanelReadsTest {
     }
 
     @Test
+    void browsableAttributesReturnTheSameOrderedDefinitionsWithinThePermittedClass() {
+        var owner = new CustomerRecordPanelReads(model, mock(DataService.class), mock(DslService.class), messages);
+        var read = owner.attributeBrowsable();
+        assertEquals("platform:Attribute", read.type());
+        assertEquals("browsable", read.name());
+        assertTrue(read.requiresLiveData());
+        var handler = (WorkbenchPanelRead.CallerScopedHandler) read.handler();
+        var fields = new FieldPermission("org");
+        fields.getVisibleFields().add("id");
+        var permission = new UserDataPermission();
+        permission.addFieldPermission(fields);
+        var viewer = subject.withLiveDataPermission(permission);
+        var params = Map.<String, Object>of("className", "org");
+        var lang = LocaleContextHolder.getLocale().toLanguageTag();
+        var allowed = new ExecutionTarget(null, null, List.of("org"), null);
+        var other = new ExecutionTarget(null, null, List.of("person"), null);
+
+        when(messages.get(lang, "Data.dataPermission.noPermission")).thenReturn("No data permission");
+        var denied = assertThrows(ResponseStatusException.class, () -> handler.read(viewer, Map.of("className", "person"), ExecutionTarget.LIVE));
+        assertEquals(HttpStatus.FORBIDDEN, denied.getStatusCode());
+        assertEquals("No data permission", denied.getReason());
+        var outside = assertThrows(ResponseStatusException.class, () -> handler.read(viewer, params, other));
+        assertEquals(HttpStatus.FORBIDDEN, outside.getStatusCode());
+        assertEquals("Execution exceeds the caller class scope", outside.getReason());
+        verifyNoInteractions(model);
+
+        when(model.attributes("org", "d1", lang)).thenReturn(List.of(
+                new AttributeView("org", "title", "Organization", "varchar", "", false, false, false),
+                new AttributeView("org", "id", "", "varchar", "", true, false, true)));
+        var expected = List.of(
+                Map.of("primaryKey", "[\"org\",\"title\"]", "label", "Organization", "fields", Map.of()),
+                Map.of("primaryKey", "[\"org\",\"id\"]", "label", "id", "fields", Map.of()));
+        assertEquals(expected, handler.read(viewer, params, allowed));
+        assertEquals(expected, handler.read(subject.withLiveDataPermission(fullPermission()), params, ExecutionTarget.LIVE));
+
+        when(model.attributes("org", "d1", lang)).thenReturn(List.of());
+        assertEquals(List.of(), handler.read(viewer, params, allowed));
+    }
+
+    @Test
+    void browsableAttributeUsesTheManagementCompositeKeyForAnEscapedApiName() {
+        var owner = new CustomerRecordPanelReads(model, mock(DataService.class), mock(DslService.class), messages);
+        var attribute = new AttributeView("expense", "费用 \"税额\"\\明细", "Tax details", "varchar", "", true, false, false);
+        when(model.attributes("expense", "d1", LocaleContextHolder.getLocale().toLanguageTag())).thenReturn(List.of(attribute));
+
+        var rows = (List<?>) owner.attributeBrowsable().handler().read(
+                subject.withLiveDataPermission(fullPermission()), Map.of("className", "expense"));
+        var row = (Map<?, ?>) rows.getFirst();
+        assertEquals("[\"expense\",\"费用 \\\"税额\\\"\\\\明细\"]", row.get("primaryKey"));
+    }
+
+    @Test
     void customerObjectRegistrationsUseExistingOwnersWithinScopeAndRejectOutsideIt() {
         var data = mock(DataService.class);
         var dsl = mock(DslService.class);

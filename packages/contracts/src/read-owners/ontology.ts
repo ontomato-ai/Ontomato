@@ -132,6 +132,7 @@ export const ontologyModelTypes: Readonly<Record<string, OwnerObjectDeclaration>
     ...describeType("attribute", "fact"),
     reads: {
       ...modelReads, list: modelListByClass, count: countRead,
+      browsable: { ...modelListByClass, requiredParams: ["className"] },
       inlineForm: modelReads.form,
       record: {
         ...modelReads.record,

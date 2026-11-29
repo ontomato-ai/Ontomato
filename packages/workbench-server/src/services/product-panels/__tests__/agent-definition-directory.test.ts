@@ -2,18 +2,20 @@ import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DIAGNOSIS_AGENT_ID } from "@ontomato/contracts/ops-diagnosis";
 import { RETRIEVAL_AGENT_ID } from "@ontomato/contracts/product-governance";
-import { panelFormDescriptionSchema } from "@ontomato/contracts/panel-projection";
+import { panelFormDescriptionSchema, panelRecordListSchema } from "@ontomato/contracts/panel-projection";
 import { AGENT_DEFINITION, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
 import { installContentLayout } from "../../../content/layout";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import type { ObjectDecisionRequest, ObjectVisibilityRange } from "../../product-governance/authorization";
 import { operationHost } from "../operation-host";
+import type { RegisteredDataReadContext } from "../registered-data-read";
 import { refusalsOf } from "./availability-fixture";
 
 const mocks = vi.hoisted(() => ({
   summaries: vi.fn(), countVisible: vi.fn(), findAgent: vi.fn(),
   appBuilder: vi.fn(), opsDiagnosis: vi.fn(), saveDiagnosis: vi.fn(), saveBuilder: vi.fn(),
+  channelAgents: vi.fn(), favorites: vi.fn(),
 }));
 vi.mock("../../../config/application", () => ({ config: { dataQuery: { baseUrl: "http://owner.test" } } }));
 vi.mock("../../app-builder/agents", () => ({ saveBuilderModel: mocks.saveBuilder }));
@@ -23,13 +25,18 @@ vi.mock("../../ops-diagnosis/model-settings", () => ({
 vi.mock("../../assistant/store", () => ({
   assistantStore: {
     agentDefinitionSummaries: mocks.summaries, countVisibleAgentDefinitions: mocks.countVisible,
+    channelAgents: mocks.channelAgents,
     findAgent: mocks.findAgent, appBuilder: mocks.appBuilder,
     opsDiagnosis: mocks.opsDiagnosis, agent: mocks.findAgent,
   },
 }));
+vi.mock("../../platform-home/service", async original => ({
+  ...await original<typeof import("../../platform-home/service")>(),
+  readFavorites: mocks.favorites,
+}));
 
 installContentLayout({ runtimeRoot: tmpdir(), prompts: [], publicSkillsRoot: tmpdir(), knowledgeRoot: tmpdir(), runtimeResources: [] });
-const { createAgentDefinitionDirectory } = await import("../agent-definition-directory");
+const { agentDefinitionDataReadRegistrations, createAgentDefinitionDirectory } = await import("../agent-definition-directory");
 const { agentDefinitionOperations } = await import("../agent-definition-operations");
 
 const owner = { domainId: "example", userId: "reader" };
@@ -138,6 +145,102 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+async function planCandidateRead(
+  method: "conversationCandidates" | "available",
+  entryApplication?: RegisteredDataReadContext["entryApplication"],
+  params: Record<string, unknown> = {},
+) {
+  const registration = agentDefinitionDataReadRegistrations.find(read => read.method === method)!;
+  const context: RegisteredDataReadContext = {
+    ...requester, entryApplication, params, inputs: {}, rowOperations: [],
+    selection: { kind: "platform", typeId: AGENT_DEFINITION, method },
+    projection: {} as RegisteredDataReadContext["projection"],
+    cache: { read: (_key, load) => load() },
+  };
+  const plan = await registration.plan(context);
+  return { plan, context };
+}
+
+function candidateFacts() {
+  const disabledId = "44444444-4444-4444-8444-444444444444";
+  const deniedId = "55555555-5555-4555-8555-555555555555";
+  const otherDomainId = "66666666-6666-4666-8666-666666666666";
+  mocks.channelAgents.mockResolvedValue([
+    preset,
+    { ...custom, enabled: true, description: "Explore accounts" },
+    { ...custom, id: disabledId },
+    { ...preset, id: deniedId },
+    { ...preset, id: otherDomainId, domain_id: "another-domain" },
+    { ...builder, name: "Builder", enabled: true, description: "", icon: null },
+    { ...diagnosis, name: "Diagnosis", enabled: true, description: "", icon: null },
+    { ...preset, id: retrievalId, kind: "retrieval", application_id: null },
+  ]);
+  return {
+    status: "ready" as const,
+    visibility: { AGENT: { USE: {
+      fixed: false, all: false, authorId: null,
+      objectIds: [presetId, customId, disabledId, otherDomainId, builderId, DIAGNOSIS_AGENT_ID, retrievalId],
+    } } },
+  };
+}
+
+it("offers the same complete set as available at the agents platform entrance", async () => {
+  const facts = candidateFacts();
+  mocks.favorites.mockResolvedValue([{ kind: "agent", id: customId }, { kind: "agent", id: builderId }]);
+  const entry = { applicationId: "agents" };
+  const candidates = await planCandidateRead("conversationCandidates", entry);
+  const available = await planCandidateRead("available", entry);
+
+  expect(candidates.plan.reads).toEqual([{ visibleKinds: [{ kind: "AGENT", verbs: ["USE"] }] }]);
+  expect(candidates.plan.reads).toEqual(available.plan.reads);
+  expect(mocks.channelAgents).not.toHaveBeenCalled();
+  const offered = panelRecordListSchema.parse(await candidates.plan.present([facts], candidates.context));
+  const listed = panelRecordListSchema.parse(await available.plan.present([facts], available.context));
+  expect(new Set(offered.map(row => row.primaryKey))).toEqual(new Set(listed.map(row => row.primaryKey)));
+  expect(new Set(offered.map(row => row.primaryKey))).toEqual(new Set([presetId, customId]));
+  expect(offered.find(row => row.primaryKey === presetId)).toMatchObject({
+    className: AGENT_DEFINITION, label: preset.name, fields: { icon: preset.icon },
+    outputs: { applicationId: "agents", kind: "regular" },
+  });
+  expect(offered.find(row => row.primaryKey === customId)?.outputs).not.toHaveProperty("kind");
+  expect(fetchOwner).not.toHaveBeenCalled();
+});
+
+it.each([{ search: " ACCOUNTS " }, { favoritesOnly: true }])("keeps the available directory's filtering with %j", async params => {
+  const facts = candidateFacts();
+  mocks.favorites.mockResolvedValue([{ kind: "agent", id: customId }, { kind: "agent", id: builderId }]);
+  const { plan, context } = await planCandidateRead("available", { applicationId: "agents" }, params);
+  expect(await plan.present([facts], context)).toMatchObject([{
+    primaryKey: customId, fields: { favorite: true },
+    outputs: { openPath: `/agents/chat?agentId=${customId}` },
+  }]);
+});
+
+it.each([
+  { name: "app builder with an omitted declaration", entry: { applicationId: "app-builder" }, ids: [presetId, customId, builderId] },
+  { name: "operations with a null declaration", entry: { applicationId: "operations", includePlatformAgentsInChat: null },
+    ids: [presetId, customId, DIAGNOSIS_AGENT_ID] },
+  { name: "operations with a narrowed declaration", entry: { applicationId: "operations", includePlatformAgentsInChat: false },
+    ids: [DIAGNOSIS_AGENT_ID] },
+  { name: "standalone preview without an application", entry: undefined, ids: [presetId, customId] },
+])("uses the admitted application scope for $name", async ({ entry, ids }) => {
+  const facts = candidateFacts();
+  const { plan, context } = await planCandidateRead("conversationCandidates", entry, {
+    applicationId: "another-app", includePlatformAgentsInChat: false,
+  });
+  const offered = panelRecordListSchema.parse(await plan.present([facts], context));
+  expect(new Set(offered.map(row => row.primaryKey))).toEqual(new Set(ids));
+  expect(mocks.favorites).not.toHaveBeenCalled();
+  expect(fetchOwner).not.toHaveBeenCalled();
+});
+
+it("does not present candidates when this member's batch read is refused", async () => {
+  const { plan, context } = await planCandidateRead("conversationCandidates", { applicationId: "app-builder" });
+  await expect(Promise.resolve().then(() => plan.present([{ status: "forbidden", error: "Denied" }], context)))
+    .rejects.toMatchObject({ status: 403 });
+  expect(mocks.channelAgents).not.toHaveBeenCalled();
 });
 
 it("combines four sources with localized category fields and stable outputs", async () => {

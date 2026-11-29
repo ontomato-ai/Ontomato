@@ -186,14 +186,23 @@ function mountCustomerForm(options: {
     render: () => h("div", memberKeys.map((member) => h(PanelMember, { instance, member }))),
   });
   app.use(createI18n({ legacy: false, locale: "en", messages: { en: publicEn } })).use(ElementPlus).mount(element);
+  let unmounted = false;
+  const unmount = () => {
+    if (unmounted) return;
+    unmounted = true;
+    app.unmount();
+  };
+  activeUnmounts.push(unmount);
 
   return {
     instance,
     element,
     prepared,
-    unmount: () => app.unmount(),
+    unmount,
   };
 }
+
+const activeUnmounts: Array<() => void> = [];
 
 const baseFields: PanelFormField[] = [
   { path: "/id", label: "ID", valueSchema: { type: "string" }, required: true, readOnly: true, control: { kind: "text" } },
@@ -203,6 +212,7 @@ const baseFields: PanelFormField[] = [
 ];
 
 afterEach(() => {
+  for (const unmount of activeUnmounts.splice(0)) unmount();
   document.body.innerHTML = "";
 });
 

@@ -45,7 +45,6 @@ import { domainProductIdSchema, isBuiltinProductId } from "@ontomato/contracts/p
 import { findCurrentProduct } from "../../infrastructure/product-current";
 import { resolveLocale, tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import { HttpError } from "../../utils/errors";
 import { cachedZodToRuntimeJsonSchema } from "../../utils/zod-json-schema";
 import { readPrincipalDirectory } from "../identity/principal-directory";
@@ -1495,7 +1494,6 @@ export async function prepareProductCatalogueRead(
   const kind = typeId === PRODUCT_PANEL ? "panel" : "projection";
   if (typeId === PRODUCT_PROJECTION && method === "createForm") {
     const values = params.values as PanelFormValues | undefined;
-    requireFormFieldNames(values, "values");
     return {
       call: { type: typeId, name: method, parameters: {} },
       ...(values?.componentId !== METRIC_CHART_COMPONENT && {
@@ -1645,7 +1643,6 @@ function projectionCatalogueRegisteredRead(
 }
 
 function registeredCatalogueFormValues(params: Record<string, unknown>) {
-  requireFormFieldNames(params.values, "values");
   return { values: params.values as PanelFormValues | undefined };
 }
 
@@ -1655,10 +1652,7 @@ export const productCatalogueDataReadRegistrations: RegisteredDataReadRegistrati
       z.literal(true).parse(facts);
       return createProductPanelReadAdapter(owner, credentials).presentCreateForm({ values: params.values as PanelFormValues | undefined });
     },
-  }, ({ params }) => {
-    registeredCatalogueFormValues(params);
-    return { type: PRODUCT_PANEL, name: "createForm", parameters: {} };
-  }),
+  }, () => ({ type: PRODUCT_PANEL, name: "createForm", parameters: {} })),
   ownerReadRegistration(PRODUCT_PROJECTION, "createForm", ({ owner, credentials, selection, params }) =>
     prepareProductCatalogueRead(owner, credentials, selection, params)),
   ...(["record", "grants", "grantRows"] as const).flatMap(method => [

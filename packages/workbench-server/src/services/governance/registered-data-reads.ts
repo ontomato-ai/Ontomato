@@ -5,7 +5,6 @@ import {
 } from "@ontomato/contracts/platform-object-types";
 import { z } from "zod";
 import { HttpError } from "../../utils/errors";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import type { JavaPanelReadResult } from "../product-panels/java-panel-reads";
 import {
   defaultReadRegistration, defaultRegisteredJavaCall, readyPayload, renderReadPayload, type RegisteredDataReadContext,
@@ -30,11 +29,6 @@ async function effectiveAccessCall({ selection, params, owner, credentials }: Re
     }),
   };
 }
-
-
-const validateGovernanceForm = ({ params }: RegisteredDataReadContext) => {
-  requireFormFieldNames(params.values, "values");
-};
 
 function customJavaRead(
   typeId: string, method: string,
@@ -116,8 +110,6 @@ export const governanceDataReadRegistrations: RegisteredDataReadRegistration[] =
   customJavaRead(ROLE, "effectiveAccess", effectiveAccessCall),
   defaultReadRegistration(ROLE, "options"),
   defaultReadRegistration(ROLE, "resolve"),
-  ...(["form", "createForm"] as const).map(method =>
-    defaultReadRegistration(ROLE, method, undefined, validateGovernanceForm)),
   customJavaRead(PERMISSION_POLICY, "objectGrantCandidates", async ({ selection, params, owner, credentials }) => ({
     type: PERMISSION_POLICY, name: "objectGrantCandidates",
     parameters: withPrimaryKey(selection, {
@@ -128,7 +120,6 @@ export const governanceDataReadRegistrations: RegisteredDataReadRegistration[] =
   {
     typeId: PERMISSION_POLICY, method: "form",
     plan: async context => {
-      validateGovernanceForm(context);
       const { selection, params, owner, credentials, cache } = context;
       return {
         reads: [{
@@ -146,5 +137,4 @@ export const governanceDataReadRegistrations: RegisteredDataReadRegistration[] =
       };
     },
   },
-  defaultReadRegistration(PERMISSION_POLICY, "createForm", undefined, validateGovernanceForm),
 ];

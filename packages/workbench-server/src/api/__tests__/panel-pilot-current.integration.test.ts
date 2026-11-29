@@ -103,6 +103,8 @@ const catalogueOwners = [
   { root: "function", objectType: "platform:Function",
     definition: { id: "function-pilot", name: "example_query", operationLabel: "Read" } },
 ] as const;
+const catalogueReadNames = new Set(["list", "query", "record"]);
+let lastCatalogueRead: { call: Parameters<PanelFixtureRead>[0]; tk?: string; language?: string } | undefined;
 /** The metric owner's output columns, its partial-result mark, and the refusals it answers some years with. */
 const columns = [{ key: "value", label: null, type: null }];
 const metricTruncation = { truncated: true as const, rowLimit: 1, truncationHint: "Narrow the year to see every customer" };
@@ -221,12 +223,28 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
       return { editable: edit.allowed, ...(edit.allowed && { shared: false }) };
     }
   }
-  const root = type === ACTION ? "action" : catalogueOwners.find(({ objectType }) => objectType === type)?.root;
+  const catalogueOwner = catalogueOwners.find(({ objectType }) => objectType === type);
   if (type === METRIC_VIEW && name === "result") {
     const { revision, sourceObjectTypes } = await owner.post("/ontology/query/metrics/describe", { id: key });
     const output = await owner.post("/ontology/query/metrics/execute", { id: key, revision, parameters: parameters.parameters });
     return { ...output, sourceObjectTypes };
   }
+  if (catalogueOwner && catalogueReadNames.has(name)) {
+    const { definition } = catalogueOwner;
+    const record = {
+      primaryKey: definition.id,
+      label: definition.name,
+      fields: catalogueOwner.objectType === METRIC_VIEW
+        ? { status: catalogueOwner.definition.statusLabel, function: catalogueOwner.definition.function.name }
+        : { operation: catalogueOwner.definition.operationLabel },
+    };
+    if (name === "record") {
+      if (key !== definition.id) throw new HttpError(422, "Definition not found");
+      return record;
+    }
+    return { rows: [record], total: 1 };
+  }
+  const root = type === ACTION ? "action" : catalogueOwner?.root;
   if (root) {
     if (type === ACTION && (name === "list" || name === "record" || name === "definition" || name === "explanation")) {
       type ActionRecordFact = { id: string; name: string; statusLabel: string };
@@ -245,9 +263,7 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
       const { function: { code }, codeHash, explanationVersion, codeSegments } = action;
       return { code, codeHash, explanationVersion, codeSegments };
     }
-    if (name === "list" || name === "query") return ownerData(await owner.post(`/${root}/queryList`, {}));
-    if (name === "record")
-      return ownerData(await owner.post(`/${root}/queryById`, { id: key }));
+    if (type === ACTION && name === "query") return ownerData(await owner.post("/action/queryList", {}));
     if (name === "form" || name === "createForm") return ownerData(await owner.post(`/${root}/${type === ACTION ? "definitionForm" : "form"}`, {
       target: name === "createForm" ? { kind: "draft" } : { kind: "object", objectType: type, primaryKey: key },
       changedField: parameters.changedField ?? null, values: parameters.values,
@@ -749,6 +765,15 @@ beforeAll(async () => {
     Object.assign(req, { domainId: "pilot", userId: "reader", userName: "Pilot Reader", token: "pilot-reader", locale: req.header("Accept-Language") });
     next();
   };
+  app.post("/internal/workbench-panel-reads", (req, _res, next) => {
+    if (req.body.kind === "read") {
+      for (const { call } of req.body.reads as { call?: Parameters<PanelFixtureRead>[0] }[]) {
+        if (call && (call.type === METRIC_VIEW || call.type === FUNCTION) && catalogueReadNames.has(call.name))
+          lastCatalogueRead = { call, tk: req.header("tk"), language: req.header("Accept-Language") };
+      }
+    }
+    next();
+  });
   mountWorkbenchPanelReadsOwner(app, { token: "fixture-service", viewer: () => ({ domainId: "pilot", userId: "reader", userName: "Pilot Reader" }), read: pilotOwnerRead });
   const { createProductPanelReadRouter } = await import("../routes/product-panel-data");
   app.use("/api", createProductPanelReadRouter(authenticate));
@@ -1400,10 +1425,13 @@ async function ownerReadPanel(
 it("reads the metric and function catalogues, a definition and its forms with the panel viewer", async () => {
   for (const { objectType, definition } of catalogueOwners) {
     const type = { kind: "PlatformObjectType", id: objectType };
+    const search = definition.name.slice(0, 4);
+    const size = 10;
+    const identity = { tk: "pilot-reader", language: "zh-CN" };
     const selected = (primaryKey: string) => ({ object: { literal: { className: objectType, primaryKey } } });
     const read = await ownerReadPanel(`owner-${objectType.slice("platform:".length).toLowerCase()}`, {
       list: { componentId: "@ontomato/sdk:ObjectList", data: { rows: {
-        source: { type }, read: "query", params: { search: { literal: definition.name.slice(0, 4) }, size: { literal: 10 } },
+        source: { type }, read: "query", params: { search: { literal: search }, size: { literal: size } },
       } } },
       summary: { componentId: "@ontomato/sdk:ObjectSummary", data: {
         record: { source: selected(definition.id), read: "record", params: {} },
@@ -1420,7 +1448,11 @@ it("reads the metric and function catalogues, a definition and its forms with th
     expect(await read("list", "rows")).toMatchObject({
       status: "ready", value: { rows: [{ primaryKey: definition.id, label: definition.name }], total: 1 },
     });
+    expect(lastCatalogueRead).toEqual({ call: { type: objectType, name: "query", parameters: { search, size } }, ...identity });
     expect(await read("summary", "record")).toMatchObject({ status: "ready", value: { primaryKey: definition.id } });
+    expect(lastCatalogueRead).toEqual({
+      call: { type: objectType, name: "record", parameters: { primaryKey: definition.id } }, ...identity,
+    });
     expect(await read("missing", "record")).toEqual({ status: "error", message: "Definition not found" });
     expect(await read("definition", "form")).toMatchObject({ status: "ready", value: { values: { name: "Draft" }, errors: [] } });
     expect(await read("create", "form")).toMatchObject({ status: "ready", value: { values: { name: "" } } });

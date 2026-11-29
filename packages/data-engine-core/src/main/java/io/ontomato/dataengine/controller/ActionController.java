@@ -412,6 +412,13 @@ public class ActionController {
 		return actionDefinitionPanelRead("record", (action, lang) -> actionRecord(action, actionRecordLabels(lang)));
 	}
 
+	public String productGraphLabel(SubjectContext subject, String id) {
+		Action action = ownedAction(id, subject.identity().domainId());
+		if (action == null) return null;
+		authorization.requireDefinition(subject, action);
+		return action.getName();
+	}
+
 	@Bean
 	WorkbenchPanelRead actionPanelTrialSummary() {
 		return actionDefinitionPanelRead("trialSummary", this::actionTrialSummary);

@@ -48,7 +48,6 @@ import {
 import { getCollectingTurnWorkspace, listCollectingTurnWorkspaces } from "../../platform/diagnosis/observe/workspaces/builder";
 import { listWorkspaces, loadManifest } from "../../platform/diagnosis/observe/workspaces/store";
 import { HttpError } from "../../utils/errors";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import { withReadDirective } from "../product-panels/read-directive";
 
@@ -902,10 +901,8 @@ export const opsDiagnosisDataReadRegistrations: RegisteredDataReadRegistration[]
     }),
   {
     typeId: DSL_QUERY, method: "form",
-    plan: context => localReadPlan(context, managedRegisteredOpsRead(createRegisteredDslQueryReadAdapter, (reads, _key, params) => {
-      requireFormFieldNames(params.values, "values");
-      return reads.form(params as NonNullable<Parameters<typeof reads.form>[0]>);
-    }), {
+    plan: context => localReadPlan(context, managedRegisteredOpsRead(createRegisteredDslQueryReadAdapter, (reads, _key, params) =>
+      reads.form(params as NonNullable<Parameters<typeof reads.form>[0]>)), {
       type: DSL_QUERY, name: context.selection.method,
       parameters: { ...(context.selection.primaryKey !== undefined && { primaryKey: context.selection.primaryKey }) },
     }),

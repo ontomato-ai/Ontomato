@@ -20,6 +20,14 @@
     "value": "This user no longer belongs to this domain."
   },
   {
+    "key": "GeneralSettings.title",
+    "value": "General settings"
+  },
+  {
+    "key": "GeneralSettings.invalidValue",
+    "value": "Enter a valid setting value."
+  },
+  {
     "key": "GeneralSettings.knowledgeMaxResult",
     "value": "Knowledge Max Results"
   },
@@ -254,6 +262,18 @@
   {
     "key": "Admin.knowledge.form.invalidValues",
     "value": "Invalid business knowledge form values"
+  },
+  {
+    "key": "Admin.knowledge.panel.statusAll",
+    "value": "All"
+  },
+  {
+    "key": "Admin.knowledge.panel.submissionConversation",
+    "value": "Conversation"
+  },
+  {
+    "key": "Admin.knowledge.panel.submissionQuote",
+    "value": "User wording"
   },
   {
     "key": "Admin.knowledge.tag.general",
@@ -808,6 +828,10 @@
     "value": "Failed to parse code explanation result"
   },
   {
+    "key": "panels.function.fields.operation",
+    "value": "Operation"
+  },
+  {
     "key": "Function.notFound",
     "value": "Function does not exist"
   },
@@ -854,6 +878,30 @@
   {
     "key": "MetricView.notGenerated",
     "value": "MetricView not generated"
+  },
+  {
+    "key": "panels.metricView.fields.function",
+    "value": "Function"
+  },
+  {
+    "key": "panels.metricView.fields.origin",
+    "value": "Origin"
+  },
+  {
+    "key": "panels.metricView.fields.status",
+    "value": "Status"
+  },
+  {
+    "key": "panels.metricView.fields.createdBy",
+    "value": "Created by"
+  },
+  {
+    "key": "panels.metricView.fields.reviewedBy",
+    "value": "Reviewed by"
+  },
+  {
+    "key": "panels.metricView.fields.modified",
+    "value": "Updated"
   },
   {
     "key": "MetricView.notFound",

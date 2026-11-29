@@ -36,6 +36,15 @@ export const agentDefinitionTypes: Readonly<Record<string, OwnerObjectDeclaratio
           applicationId: { kind: "scalar", type: "string" },
         },
       },
+      conversationCandidates: {
+        source: "type", parameterMode: "fixed", params: {},
+        meaning: "Enabled agents the reader can use for conversation at this application entrance.",
+        result: sdkResults.panelRecordList,
+        outputs: {
+          applicationId: { kind: "scalar", type: "string" },
+          kind: { kind: "scalar", type: "string" },
+        },
+      },
       record: {
         ...catalogueRecord, result: sdkResults.panelRecord,
         outputs: {

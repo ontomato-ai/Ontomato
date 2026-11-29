@@ -126,11 +126,13 @@ class OntologyGenerationContractTest {
     var admission=new org.springframework.beans.factory.support.DefaultListableBeanFactory();
     admission.registerSingleton("callers",callers);
     admission.registerSingleton("channel",channel);
+    var models = mock(OntologyAgentModelSettings.class);
+    when(models.selection(anyString(), anyString())).thenReturn(JSONObject.of("modelId", null));
     generation =
         new OntologyGenerationService(
             store,
             runtime,
-            new OntologyAgentDefinitions(runtime, code, org.mockito.Mockito.mock(OntologyAgentModelSettings.class)),
+            new OntologyAgentDefinitions(runtime, code, models),
             grants,
             sessions,
             operations,
