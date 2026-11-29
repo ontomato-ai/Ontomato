@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { panelDownloadFileSchema } from "@ontomato/contracts/panel-download";
 
 const mocks = vi.hoisted(() => ({
   artifact: vi.fn(), content: vi.fn(), resolve: vi.fn(), exportMarkdown: vi.fn(), pdf: vi.fn(),
@@ -37,6 +38,28 @@ it("exports the opened report snapshot with its original run and reference rende
   });
   expect(mocks.exportMarkdown).toHaveBeenCalledWith("session", report.runId, "# Sales\n", owner, undefined, undefined, "zh-CN", expect.any(Object));
   expect(mocks.pdf).toHaveBeenCalledWith(expect.objectContaining({ markdown: "# Sales with rendered evidence", offline: true }));
+});
+
+it.each([
+  [". .销售", "销售.pdf"],
+  ["...", "report.pdf"],
+  ["a".repeat(250) + "😀extra", "a".repeat(250) + ".pdf"],
+])("returns a valid PDF attachment name for an unusual report basename", async (title, expected) => {
+  mocks.artifact.mockResolvedValue({ ...report, path: `outputs/${title}.md` });
+  markdown("# Sales");
+  mocks.exportMarkdown.mockResolvedValue("# Sales");
+  const bytes = new Uint8Array([37, 80, 68, 70]);
+  mocks.pdf.mockResolvedValue(bytes);
+  const file = await downloadAssistantReport("session", report.id, owner);
+  expect(panelDownloadFileSchema.parse({ bytes: file.bytes, mime: "application/pdf", suggestedName: file.fileName }))
+    .toMatchObject({ suggestedName: expected });
+});
+
+it("rejects preview dashboard writes before reading or saving a report", async () => {
+  await expect(createDashboardFromReport("session", report.id, "Sales", owner, { executionKind: "preview" }))
+    .rejects.toMatchObject({ status: 422, code: "PREVIEW_WRITE_FORBIDDEN" });
+  expect(mocks.artifact).not.toHaveBeenCalled();
+  expect(mocks.create).not.toHaveBeenCalled();
 });
 
 it("creates one board from the report's actual links and deduplicates repeated evidence", async () => {

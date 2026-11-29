@@ -10,7 +10,8 @@ const extensions: Record<PanelDownloadMime, string> = {
   "application/pdf": ".pdf",
 };
 
-export const panelDownloadBasenameSchema = z.string().min(1).max(255).refine(
+export const PANEL_DOWNLOAD_BASENAME_MAX_LENGTH = 255;
+export const panelDownloadBasenameSchema = z.string().min(1).max(PANEL_DOWNLOAD_BASENAME_MAX_LENGTH).refine(
   (name) => name.trim().length > 0 && !name.startsWith(".") && !/[/\\\p{Cc}]/u.test(name),
   "Expected a single file basename without control characters or a leading dot",
 );

@@ -2,11 +2,12 @@
 import { computed, ref, shallowRef } from "vue";
 import { useI18n } from "vue-i18n";
 import type { PanelHumanOperationDispatchResponse } from "@ontomato/contracts/panel-agent";
+import type { PanelOperationCall } from "@ontomato/contracts/panel-manifest";
 import type { PanelOwnerOperationDescriptor } from "@ontomato/contracts/panel-operations";
 import { panelUploadAccepted, panelUploadExtensions, panelUploadSize, type PanelUploadReceipt } from "@ontomato/contracts/panel-upload";
 import { usePanelContext, useProjectionSlot } from "../panel/context";
 import { useMemberOperations } from "../panel/member";
-import { formatOperationOutcome } from "./operation-dispatch";
+import { formatOperationOutcome, isOperationReady, resolveMemberOperationTarget } from "./operation-dispatch";
 import UnavailableTooltip from "./UnavailableTooltip.vue";
 
 /**
@@ -87,8 +88,11 @@ const operationId = computed(() => panel.instance.operationIdOf(slot.slot, props
 
 const triggerLabel = computed(() => (props.label ? panel.t(props.label) : published.value?.label ?? ""));
 const hasRulesDialog = computed(() => Boolean(props.intro || props.rules?.length));
-const extensions = computed(() => declared.value ? panelUploadExtensions(declared.value).join(",") : "");
-const isDisabled = computed(() => props.disabled || uploading.value || declared.value === null || Boolean(published.value?.unavailable));
+const extensions = computed(() => declared.value ? panelUploadExtensions(declared.value).join(",") || undefined : undefined);
+const targetInfo = computed(() =>
+  resolveMemberOperationTarget(panel.manifest, slot.slot, published.value, panel.instance.state.values.value));
+const isDisabled = computed(() => props.disabled || declared.value === null || targetInfo.value.batch ||
+  !isOperationReady(published.value, targetInfo.value, uploading.value));
 const unavailableReason = computed(() => published.value?.unavailable?.reason || undefined);
 
 function openPicker() {
@@ -112,11 +116,11 @@ function fail(reason: unknown) {
 }
 
 /** Writes once with the staged file. */
-async function write(file: PanelUploadReceipt): Promise<void> {
+async function write(file: PanelUploadReceipt, target: PanelOperationCall["target"]): Promise<void> {
   const input = {
     ...(props.params ?? {}), [declared.value!.input]: { kind: "upload", uploadId: file.uploadId },
   };
-  const answer = await panel.instance.writeOperation(operationId.value, { call: { target: null, input } });
+  const answer = await panel.instance.writeOperation(operationId.value, { call: { target, input } });
   if (answer.decision === "cancel") return;
   const response = answer.response;
   if (response.kind === "not-dispatched") {
@@ -143,7 +147,8 @@ async function onFileChange(event: Event) {
   inputEl.value = "";
   rulesOpen.value = false;
   const upload = declared.value;
-  if (!file || !upload) return;
+  if (!file || !upload || isDisabled.value) return;
+  const { target } = targetInfo.value;
   failure.value = null;
   receipt.value = null;
   // The owner's declaration is checked here so a wrong file is named at once; the server checks it again.
@@ -151,7 +156,7 @@ async function onFileChange(event: Event) {
   if (file.size > upload.maxBytes) return fail(new Error(t("platform.uploadTooLarge", { size: panelUploadSize(upload.maxBytes, locale.value) })));
   uploading.value = true;
   try {
-    await write(await panel.instance.uploadFile(operationId.value, file));
+    await write(await panel.instance.uploadFile(operationId.value, file), target);
   } catch (reason) {
     fail(reason);
   } finally {

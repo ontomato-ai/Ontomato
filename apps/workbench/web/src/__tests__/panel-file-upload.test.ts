@@ -4,7 +4,7 @@ import { createI18n } from "vue-i18n";
 import ElementPlus from "element-plus";
 import publicEn from "@ontomato/workbench-ui/locales/en";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
-import { IMPORT_SKILL, SKILL } from "@ontomato/contracts/platform-object-types";
+import { AGENT_SESSION, IMPORT_SKILL, SKILL, STAGE_SESSION_FILE } from "@ontomato/contracts/platform-object-types";
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import type { PanelHumanOperationPreparation, PanelOperationOutcome } from "@ontomato/contracts/panel-agent";
 import type { PanelUploadReceipt } from "@ontomato/contracts/panel-upload";
@@ -40,17 +40,31 @@ const imported: PanelOperationOutcome = {
   kind: "success", message: "Imported skill alpha.", data: { id: "alpha", title: "alpha" }, secret,
   affected: { objects: [{ objectType: SKILL, primaryKey: "alpha" }], objectTypes: [SKILL] },
 };
+const session = { className: AGENT_SESSION, primaryKey: "8d1b8a0e-3c2f-4a51-9e07-2b8c4d1f0a93" };
 
 /** Mounts the control; with `exists`, the owner refuses the first import of the name. */
-function open(exists: boolean, unavailable?: { reason: string }) {
+function open(exists: boolean, unavailable?: { reason: string }, targeted = false) {
+  const projection: ProductProjection = targeted ? {
+    ...importer,
+    inputs: { session: { kind: "object", objectType: AGENT_SESSION } },
+    operations: { import: { operation: { kind: "PlatformOperation", id: STAGE_SESSION_FILE }, target: { input: "session" } } },
+  } : importer;
+  const uploadManifest = targeted ? definePanel({
+    state: { session: { type: { kind: "object", objectType: AGENT_SESSION } } },
+    members: { importer: { target: { projectionId: importer.id }, inputs: { session: { state: "session" } } } },
+  }) : manifest;
+  const operation = targeted ? {
+    ...importSkill, handlerRef: STAGE_SESSION_FILE, target: { source: "input", input: "session" },
+    upload: { ...importSkill.upload, accept: "any" },
+  } : importSkill;
   const uploads: File[] = [];
   const prepared: unknown[] = [];
   const preparations: PanelHumanOperationPreparation[] = [];
   const refused: unknown[] = [];
-  const instance = createDirectPanelInstance(manifest, {
+  const instance = createDirectPanelInstance(uploadManifest, {
     readComponentPackage: noOperations.readComponentPackage,
     pageKey: "skills", url: () => "/skills", label: () => "Skills",
-    initial: {},
+    initial: targeted ? { session } : {},
     text: createPanelText({}, { value: "en" } as never, "en"),
     operations: {
       ...noOperations.operations,
@@ -80,10 +94,10 @@ function open(exists: boolean, unavailable?: { reason: string }) {
       outcome: exists && confirmation.kind === "none"
         ? { kind: "refusal", code: "SKILL_EXISTS", message: "A skill named alpha already exists.", details: { skillId: "alpha" } }
         : imported } }),
-    readProjection: async () => importer,
+    readProjection: async () => projection,
     read: async (request) => ({
       status: "ready",
-      value: (request.operations ? { import: unavailable ? { ...importSkill, unavailable } : importSkill } : null) as never,
+      value: (request.operations ? { import: unavailable ? { ...operation, unavailable } : operation } : null) as never,
     }),
   });
   const element = document.createElement("div");
@@ -100,12 +114,12 @@ function open(exists: boolean, unavailable?: { reason: string }) {
 }
 
 /** Picks a file, as the reader does in the browser's picker. */
-async function pick(element: HTMLElement, file: File) {
+async function pick(element: HTMLElement, file: File, accept: string | null = ".zip") {
   await vi.waitFor(() => {
     if (element.querySelector<HTMLButtonElement>(".sdk-file-upload-trigger")?.disabled !== false) throw new Error("Not ready");
   });
   const input = element.querySelector<HTMLInputElement>("input[type=file]")!;
-  expect(input.accept).toBe(".zip");
+  expect(input.getAttribute("accept")).toBe(accept);
   Object.defineProperty(input, "files", { value: [file], configurable: true });
   input.dispatchEvent(new Event("change"));
 }
@@ -127,6 +141,23 @@ it("stages the picked file once and writes with it as the declared input, with n
   expect(instance.secretDeliveries.value).toEqual([secret]);
   expect(element.textContent).not.toContain(secret.items[0]!.value);
   unmount();
+});
+
+it("opens an unrestricted picker and hands the staged file to the selected session", async () => {
+  const { element, uploads, prepared, unmount } = open(false, undefined, true);
+  try {
+    const file = new File(["notes"], "README");
+    await pick(element, file, null);
+    await vi.waitFor(() => expect(prepared).toEqual([["importer.import", {
+      call: {
+        target: { kind: "object", objectType: AGENT_SESSION, primaryKey: session.primaryKey },
+        input: { file: { kind: "upload", uploadId } },
+      },
+    }]]));
+    expect(uploads).toEqual([file]);
+  } finally {
+    unmount();
+  }
 });
 
 it("does not retry on owner refusal and emits refused with the staged file receipt for panel-owned follow-up", async () => {

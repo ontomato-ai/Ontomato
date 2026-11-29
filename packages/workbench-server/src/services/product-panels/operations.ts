@@ -442,6 +442,8 @@ async function withStagedFile(owner: AssistantOwner, ref: PanelOperationRef, han
 export async function stagePanelUpload(owner: AssistantOwner, credentials: AssistantCredentials, ref: RegisteredPanelOperationRef,
   picked: { name: string; bytes: Buffer } | undefined,
 ): Promise<PanelUploadReceipt> {
+  if (credentials.executionKind === "preview")
+    throw new HttpError(422, PREVIEW_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN);
   const { handler } = writeOperation(await operationForUse(owner, credentials, ref));
   const declared = panelOperationUpload(handler);
   if (!declared) throw new HttpError(422, "This operation does not take a file", "OPERATION_UPLOAD_UNSUPPORTED");

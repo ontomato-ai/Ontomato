@@ -6,8 +6,9 @@ import {
 } from "@ontomato/contracts/agent-host";
 import { runtimeIdSchema } from "@ontomato/contracts/agent-runtime-values";
 import { panelDownloadReceiptSchema } from "@ontomato/contracts/panel-download";
-import { PANEL_UPLOAD_MAX_BYTES, panelFileInputSchema } from "@ontomato/contracts/panel-upload";
-import { stagedSessionFileSchema } from "@ontomato/contracts/session-file";
+import { panelFileInputSchema } from "@ontomato/contracts/panel-upload";
+import { SESSION_FILE_MAX_BYTES, stagedSessionFileSchema } from "@ontomato/contracts/session-file";
+import { PREVIEW_WRITE_FORBIDDEN, PREVIEW_WRITE_MESSAGE } from "@ontomato/contracts/execution-context";
 import type { PanelRecord, PanelRecordQuery } from "@ontomato/contracts/panel-projection";
 import {
   AGENT_SESSION, ANSWER_AGENT_SESSION, CANCEL_AGENT_SESSION, CREATE_REPORT_DASHBOARD, DASHBOARD, DELETE_AGENT_SESSION,
@@ -314,10 +315,12 @@ export const agentSessionServerOperations: readonly PanelServerOperation[] = [
     labelKey: "panels.agentSession.stageFile",
     binding: { kind: "PlatformOperation", id: STAGE_SESSION_FILE },
     inputSchema: z.object({ file: panelFileInputSchema }).strict(),
-    upload: { input: "file", accept: "any", maxBytes: PANEL_UPLOAD_MAX_BYTES },
+    upload: { input: "file", accept: "any", maxBytes: SESSION_FILE_MAX_BYTES },
     resultSchema: stagedSessionFileSchema,
-    async execute({ executor: { owner } }: PanelOperationHost, target: PanelOperationTarget,
+    async execute({ executor: { owner, credentials } }: PanelOperationHost, target: PanelOperationTarget,
       input: Record<string, unknown>): Promise<SinglePanelOperationOutcome> {
+      if (credentials.executionKind === "preview")
+        return { kind: "refusal", code: PREVIEW_WRITE_FORBIDDEN, message: PREVIEW_WRITE_MESSAGE };
       const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
       const { file } = input as { file: PanelUploadedFile };
       try {

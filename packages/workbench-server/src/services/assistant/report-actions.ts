@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { parseProductMarkdown, type ImageNode, type LinkNode } from "@ontomato/markdown";
 import type { DashboardGroup } from "@ontomato/contracts/dashboard";
+import { PANEL_DOWNLOAD_BASENAME_MAX_LENGTH } from "@ontomato/contracts/panel-download";
+import { PREVIEW_WRITE_FORBIDDEN, PREVIEW_WRITE_MESSAGE } from "@ontomato/contracts/execution-context";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 import { nodesOfType } from "../analysis-agent/delivery/markdown-nodes";
@@ -30,7 +32,10 @@ export async function downloadAssistantReport(sessionId: string, artifactId: str
   const report = await readReport(sessionId, artifactId, owner);
   const markdown = await exportMarkdown(sessionId, report.artifact.runId, report.markdown, owner, undefined, undefined, locale, exportAssistantReportChartTheme());
   const bytes = await exportMarkdownPdf({ title: report.title, markdown, locale, offline: true, renderInlineCharts: true });
-  return { bytes, fileName: `${report.title}.pdf` };
+  const extension = ".pdf";
+  const basename = report.title.replace(/[/\\\p{Cc}\p{Cs}]/gu, "_").replace(/^[.\s]+/u, "").trimEnd()
+    .slice(0, PANEL_DOWNLOAD_BASENAME_MAX_LENGTH - extension.length).replace(/\p{Cs}/gu, "");
+  return { bytes, fileName: `${basename || "report"}${extension}` };
 }
 
 export async function createDashboardFromReport(
@@ -40,6 +45,8 @@ export async function createDashboardFromReport(
   owner: AssistantOwner,
   credentials: AssistantCredentials,
 ) {
+  if (credentials.executionKind === "preview")
+    throw new HttpError(422, PREVIEW_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN);
   const { artifact, markdown } = await readReport(sessionId, artifactId, owner);
   const nodes = parseProductMarkdown(markdown);
   const paths = new Set([

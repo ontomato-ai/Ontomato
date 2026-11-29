@@ -8,7 +8,7 @@ import { agentInputSchema } from "@ontomato/contracts/agent-channel";
 import { agentHostSendRequestSchema } from "@ontomato/contracts/agent-host";
 import type { RuntimeRunSnapshot } from "@ontomato/contracts/agent-runtime";
 import { codeLimitsSchema } from "@ontomato/contracts/agent-runtime-code";
-import { PANEL_UPLOAD_MAX_BYTES } from "@ontomato/contracts/panel-upload";
+import { SESSION_FILE_MAX_BYTES } from "@ontomato/contracts/session-file";
 import {
   panelHumanOperationPreparationSchema, panelOperationIntentSchema, panelOperationOutcomeSchema,
   type PanelAgentRunRef, type PanelOperationIntent,
@@ -321,7 +321,7 @@ it("stages arbitrary files only in an owned session and leaves the path to the r
     return { uploadId, ...file };
   });
   vi.spyOn(panelUploadStore, "read").mockResolvedValue({ ...file, bytes });
-  vi.spyOn(panelUploadStore, "remove").mockResolvedValue(undefined);
+  const remove = vi.spyOn(panelUploadStore, "remove").mockResolvedValue(undefined);
   const form = new FormData();
   form.set("operation", JSON.stringify({ ...ref, operationId: "chat.stageFile" }));
   form.set("file", new Blob([bytes], { type: "text/csv" }), file.name);
@@ -334,20 +334,62 @@ it("stages arbitrary files only in an owned session and leaves the path to the r
   const denied = await prepare("stageFile", input, { primaryKey: foreignSessionId });
   expect(await dispatch(denied.intentId)).toMatchObject({ outcome: { kind: "refusal", code: "NOT_FOUND" } });
   expect(runtimeRequest).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
 
   runtimeRequest.mockResolvedValueOnce({ path });
   const allowed = await prepare("stageFile", input);
   expect(await dispatch(allowed.intentId)).toMatchObject({ outcome: { kind: "success", data: { path } } });
   expect(runtimeRequest).toHaveBeenCalledWith(`/v1/sessions/${sessionId}/files`, "POST", { bytes: bytes.toString("base64") });
+  expect(remove).toHaveBeenCalledWith(owner, uploadId);
 });
 
 it("refuses a wildcard upload above the owner limit before staging it", async () => {
   const { stagePanelUpload } = await import("../operations");
   const stage = vi.spyOn(panelUploadStore, "stage");
   await expect(stagePanelUpload(owner, { token, locale: "en" }, { ...ref, operationId: "chat.stageFile" }, {
-    name: "README", bytes: Buffer.alloc(PANEL_UPLOAD_MAX_BYTES + 1),
+    name: "README", bytes: Buffer.alloc(SESSION_FILE_MAX_BYTES + 1),
   })).rejects.toMatchObject({ status: 413, code: "UPLOAD_TOO_LARGE" });
   expect(stage).not.toHaveBeenCalled();
+});
+
+it("refuses batch invocation of the single-target file operation before reading a staged upload", async () => {
+  const read = vi.spyOn(panelUploadStore, "read");
+  const response = await post("/panel-operations/intents", {
+    ...ref, operationId: "chat.stageFile",
+    calls: [{ target, input: { file: { kind: "upload", uploadId: id(20) } } }],
+  });
+  expect(response.status).toBe(422);
+  expect(await response.json()).toMatchObject({ error: { code: "OPERATION_BATCH_UNSUPPORTED" } });
+  expect(read).not.toHaveBeenCalled();
+  expect(runtimeRequest).not.toHaveBeenCalled();
+});
+
+it("rejects preview multipart staging before touching the upload store", async () => {
+  const stage = vi.spyOn(panelUploadStore, "stage");
+  const form = new FormData();
+  form.set("operation", JSON.stringify({ ...ref, operationId: "chat.stageFile" }));
+  form.set("file", new Blob(["preview"]), "README");
+  const response = await fetch(origin + "/api/panel-operations/uploads", {
+    method: "POST", headers: { tk: token, [EXECUTION_CONTEXT_HEADER]: previewExecutionContextHeader }, body: form,
+  });
+  expect(response.status).toBe(422);
+  expect(await response.json()).toMatchObject({ error: { code: PREVIEW_WRITE_FORBIDDEN } });
+  expect(stage).not.toHaveBeenCalled();
+});
+
+it("refuses preview file and dashboard intents even when dispatched outside preview", async () => {
+  const bytes = Buffer.from("temporary file");
+  vi.spyOn(panelUploadStore, "read").mockResolvedValue({
+    name: "README", size: bytes.length, mime: "application/octet-stream", bytes,
+  });
+  const remove = vi.spyOn(panelUploadStore, "remove");
+  const headers = { [EXECUTION_CONTEXT_HEADER]: previewExecutionContextHeader };
+  const staged = await prepare("stageFile", { file: { kind: "upload", uploadId: id(20) } }, { headers });
+  expect(await dispatch(staged.intentId)).toMatchObject({ outcome: { kind: "refusal", code: PREVIEW_WRITE_FORBIDDEN } });
+  const dashboard = await prepare("createReportDashboard", { artifactId: id(21), name: "Preview" }, { headers });
+  expect(await dispatch(dashboard.intentId)).toMatchObject({ outcome: { kind: "refusal", code: PREVIEW_WRITE_FORBIDDEN } });
+  expect(runtimeRequest).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
 });
 
 it("downloads a PDF from the registered report operation with its selected session and artifact", async () => {
@@ -372,7 +414,10 @@ it("returns the new dashboard identity or the report owner's refusal", async () 
   const parameters = { artifactId, name: " Sales " };
   const success = await prepare("createReportDashboard", parameters);
   expect(await dispatch(success.intentId)).toMatchObject({
-    outcome: { kind: "success", data: dashboard, affected: { objects: [{ objectType: DASHBOARD, primaryKey: dashboard.id }] } },
+    outcome: {
+      kind: "success", data: dashboard, created: { objectType: DASHBOARD, primaryKey: dashboard.id },
+      affected: { objects: [{ objectType: DASHBOARD, primaryKey: dashboard.id }] },
+    },
   });
   expect(create).toHaveBeenCalledWith(sessionId, artifactId, name, owner, expect.any(Object));
   const denied = await prepare("createReportDashboard", parameters);

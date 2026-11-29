@@ -34,12 +34,10 @@ import { AgentRuntime } from "./runtime";
 import { RuntimeError } from "./errors";
 import { runtimeEmbeddingsRequestSchema } from "@ontomato/contracts/runtime-embeddings";
 import { litellmEntry } from "./model";
-import { PANEL_UPLOAD_MAX_BYTES } from "@ontomato/contracts/panel-upload";
+import { SESSION_FILE_MAX_BYTES } from "@ontomato/contracts/session-file";
 
-const maxSessionFileBase64Length = Math.ceil(PANEL_UPLOAD_MAX_BYTES / 3) * 4;
-const sessionFileUploadSchema = z.object({
-  bytes: z.string().min(4).max(maxSessionFileBase64Length).regex(/^[A-Za-z0-9+/]+={0,2}$/),
-}).strict();
+const maxSessionFileBase64Length = Math.ceil(SESSION_FILE_MAX_BYTES / 3) * 4;
+const sessionFileUploadSchema = z.object({ bytes: z.string() }).strict();
 
 function readEventSubscription(query: Request["query"]) {
   const { afterSeq } = query;
@@ -115,11 +113,19 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     (req: Request, res: Response, next: NextFunction) => {
       void fn(req, res).catch(next);
     };
-  app.post("/v1/sessions/:sessionId/files", express.json({ limit: maxSessionFileBase64Length + 12 }), route(async (req, res) => {
+  // Allow JSON syntax and formatting in addition to a full-size encoded file.
+  app.post("/v1/sessions/:sessionId/files", express.json({ limit: maxSessionFileBase64Length + 1024 }), route(async (req, res) => {
     const ctx = scope(req), sessionId = runtimeIdSchema.parse(req.params.sessionId);
-    const bytes = Buffer.from(sessionFileUploadSchema.parse(req.body).bytes, "base64");
-    if (bytes.length === 0 || bytes.length > PANEL_UPLOAD_MAX_BYTES)
-      throw new RuntimeError(400, "INVALID_SESSION_FILE", "The session file size is invalid");
+    const { bytes: encoded } = sessionFileUploadSchema.parse(req.body);
+    if (encoded.length > maxSessionFileBase64Length)
+      throw new RuntimeError(413, "SESSION_FILE_TOO_LARGE", "The session file exceeds the size limit");
+    if (encoded.length === 0 || encoded.length % 4 !== 0)
+      throw new RuntimeError(400, "INVALID_SESSION_FILE", "Expected a nonempty canonical base64 file");
+    const bytes = Buffer.from(encoded, "base64");
+    if (bytes.toString("base64") !== encoded)
+      throw new RuntimeError(400, "INVALID_SESSION_FILE", "Expected a nonempty canonical base64 file");
+    if (bytes.length > SESSION_FILE_MAX_BYTES)
+      throw new RuntimeError(413, "SESSION_FILE_TOO_LARGE", "The session file exceeds the size limit");
     res.status(201).json(await runtime.stageFile(ctx.scope, sessionId, bytes));
   }));
   app.use(express.json({ limit: "32mb" }));
@@ -744,6 +750,8 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
       }
       if ((error as { code?: string }).code === "55P03")
         error = new RuntimeError(409, "WORKSPACE_BUSY", "Workspace is being modified");
+      if ((error as { type?: string }).type === "entity.too.large")
+        error = new RuntimeError(413, "REQUEST_TOO_LARGE", "The request body exceeds the size limit");
       const status =
         (error instanceof RuntimeError || error instanceof LogQueryError)
           ? error.status
