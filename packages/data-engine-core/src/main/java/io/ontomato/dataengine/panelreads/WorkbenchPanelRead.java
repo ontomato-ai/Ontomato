@@ -1,9 +1,11 @@
 package io.ontomato.dataengine.panelreads;
 
 import com.alibaba.fastjson2.JSONObject;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.ontomato.dataengine.service.ExecutionTarget;
 import io.ontomato.dataengine.service.QueryAccessService.Access;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
+import java.util.List;
 import java.util.Map;
 import org.springframework.context.i18n.LocaleContextHolder;
 
@@ -48,6 +50,25 @@ public record WorkbenchPanelRead(String type, String name, Handler handler, bool
         });
     }
 
+    /** A read value and the row-operation conclusions answered beside it, never inside the owner's payload shape. */
+    public record RowOperationsResult(
+            Object payload,
+            Map<String, Map<String, Map<String, RowOperationAvailability>>> rowOperations) {}
+
+    /** One operation's conclusion for one object primary key. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record RowOperationAvailability(boolean available, Unavailable unavailable) {
+        public static RowOperationAvailability allowed() {
+            return new RowOperationAvailability(true, null);
+        }
+
+        public static RowOperationAvailability unavailable(String reason) {
+            return new RowOperationAvailability(false, new Unavailable(reason));
+        }
+
+        public record Unavailable(String reason) {}
+    }
+
     @FunctionalInterface
     public interface FormReader {
         JSONObject read(JSONObject request, String language, SubjectContext subject);
@@ -59,6 +80,17 @@ public record WorkbenchPanelRead(String type, String name, Handler handler, bool
         Object read(SubjectContext subject, Map<String, Object> parameters);
     }
 
+    /** A handler that also answers the requested row operations when its read returns rows. */
+    @FunctionalInterface
+    public interface RowOperationsHandler extends Handler {
+        Object read(SubjectContext subject, Map<String, Object> parameters, List<String> rowOperations);
+
+        @Override
+        default Object read(SubjectContext subject, Map<String, Object> parameters) {
+            return read(subject, parameters, List.of());
+        }
+    }
+
     @FunctionalInterface
     public interface CallerScopedHandler extends Handler {
         /** The owner must apply the recovered caller target before reading its facts. */
@@ -67,6 +99,27 @@ public record WorkbenchPanelRead(String type, String name, Handler handler, bool
         @Override
         default Object read(SubjectContext subject, Map<String, Object> parameters) {
             return read(subject, parameters, ExecutionTarget.LIVE);
+        }
+    }
+
+    /** A caller-scoped handler that also answers row operations. */
+    @FunctionalInterface
+    public interface CallerScopedRowOperationsHandler extends RowOperationsHandler, CallerScopedHandler {
+        Object read(SubjectContext subject, Map<String, Object> parameters, List<String> rowOperations, ExecutionTarget target);
+
+        @Override
+        default Object read(SubjectContext subject, Map<String, Object> parameters) {
+            return read(subject, parameters, List.of(), ExecutionTarget.LIVE);
+        }
+
+        @Override
+        default Object read(SubjectContext subject, Map<String, Object> parameters, List<String> rowOperations) {
+            return read(subject, parameters, rowOperations, ExecutionTarget.LIVE);
+        }
+
+        @Override
+        default Object read(SubjectContext subject, Map<String, Object> parameters, ExecutionTarget target) {
+            return read(subject, parameters, List.of(), target);
         }
     }
 

@@ -5,13 +5,9 @@ import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import type { JavaPanelRead, JavaPanelReadResult } from "../java-panel-reads";
 import type { RegisteredDataRead } from "../registered-read-plan";
-import type { PanelOperationAvailability, PanelServerOperation } from "../server-operations";
+import type { PanelServerOperation } from "../server-operations";
 
-/*
- * One check added to one operation's declaration reaches every place the operation is shown: a formal detail, a formal
- * list's rows and a page outside the formal read. A formal list that cannot carry the operation's facts back refuses
- * the read instead of showing the operation as available.
- */
+/* The role list and the independent role delete check use the owner's same conclusion, carried beside the generic item. */
 
 const mocks = vi.hoisted(() => ({ locate: vi.fn(), read: vi.fn(), resolve: vi.fn(), prepare: vi.fn() }));
 vi.mock("../java-panel-reads", async original => ({
@@ -49,41 +45,58 @@ const detail = {
   projection: { inputs: { role: port }, data: {}, operations: { delete: { operation: binding, target: { input: "role" } } } },
   inputs: { role: { className: ROLE, primaryKey: "frozen" } },
 };
-const list = (read: string) => ({
-  panel: { manifest: { state: {}, members: {} } }, member: {}, inputs: {},
-  projection: {
-    inputs: {}, data: { rows: { source: { type: { kind: "PlatformObjectType", id: ROLE } }, read } },
-    operations: { delete: { operation: binding, target: { row: true } } },
-  },
-});
 const rows = [{ primaryKey: "frozen", label: "Frozen", fields: {} }, { primaryKey: "open", label: "Open", fields: {} }];
 const operationsRead: RegisteredDataRead = { source, memberPath: [{ member: "header" }], operations: true, inputs: {} };
 const dataRead: RegisteredDataRead = { source, memberPath: [{ member: "list" }], dataName: "rows", inputs: {} };
+const fakeA = "test.aRowOperation";
+const fakeZ = "test.zRowOperation";
+
+function list(read: string, operations: Record<string, unknown> = {
+  delete: { operation: binding, target: { row: true } },
+}) {
+  return {
+    panel: { manifest: { state: {}, members: {} } }, member: {}, inputs: {},
+    projection: {
+      inputs: {}, data: { rows: { source: { type: { kind: "PlatformObjectType", id: ROLE } }, read } }, operations,
+    },
+  };
+}
+
+function conclusions(refs: readonly string[]) {
+  return { [ROLE]: Object.fromEntries(rows.map(row => [row.primaryKey, Object.fromEntries(refs.map(ref => [ref,
+    row.primaryKey === "frozen" ? { available: false, unavailable: frozen } : { available: true },
+  ]))])) };
+}
 
 beforeEach(() => {
   vi.restoreAllMocks();
   mocks.locate.mockReset().mockResolvedValue({ viewer, entries: [{ kind: "ready", entry }] });
-  // The Java owner refuses nothing: the added check alone decides.
-  mocks.read.mockReset().mockImplementation(async (_viewer, reads: JavaPanelRead[]) => ({ viewer, results: reads.map(({ call }) =>
-    call?.name === "query"
-      ? { status: "ready", payload: { value: { rows, total: rows.length }, rowRefusals: { frozen: null, open: null } } }
-      : { status: "ready", payload: { reason: null } }) satisfies JavaPanelReadResult[] }));
-  const { handler } = serverOperations.registeredPanelOperation(DELETE_ROLE)!;
-  const declared = handler.availability as PanelOperationAvailability<unknown, { reason: string | null }>;
-  // The new check, written only in the operation's declaration.
-  const checked = { ...handler, availability: {
-    ...declared, refuse: input => declared.refuse(input) ?? (input.target!.primaryKey === "frozen" ? frozen : undefined),
-  } satisfies PanelOperationAvailability<unknown, { reason: string | null }> } as PanelServerOperation;
-  vi.spyOn(serverOperations, "registeredPanelOperation").mockImplementation(id => id === DELETE_ROLE
-    ? { handler: checked, declaration: serverOperations.operationDeclaration(checked), targetType: checked.targetType }
-    : undefined);
+  mocks.read.mockReset().mockImplementation(async (_viewer, reads: JavaPanelRead[]) => ({ viewer, results: reads.map(({ call }) => {
+    if (call?.name === "query") return { status: "ready", payload: { rows, total: rows.length }, rowOperations: conclusions(call.rowOperations ?? []) };
+    if (call?.name === "deleteRefusal")
+      return { status: "ready", payload: { reason: call.parameters.primaryKey === "frozen" ? frozen.reason : null } };
+    return { status: "ready", payload: { reason: null } };
+  }) satisfies JavaPanelReadResult[] }));
+  const base = serverOperations.registeredPanelOperation(DELETE_ROLE)!;
+  const owned = (id: string) => {
+    const handler = {
+      ...base.handler, handlerRef: id, binding: { kind: "PlatformOperation", id },
+    } as PanelServerOperation;
+    return { handler, declaration: serverOperations.operationDeclaration(handler), targetType: handler.targetType };
+  };
+  vi.spyOn(serverOperations, "registeredPanelOperation").mockImplementation(id =>
+    id === DELETE_ROLE || id === fakeA || id === fakeZ ? owned(id) : undefined);
 });
 
-it("shows a check added to the role delete declaration in the formal detail, the formal list rows and outside the formal read", async () => {
-  mocks.resolve.mockResolvedValueOnce(detail).mockResolvedValueOnce(list("query"));
+function prepareRoleQuery(read = "query") {
   mocks.prepare.mockResolvedValueOnce({
-    declaration: { result: "panelRecordQuery" }, params: {}, inputs: {}, selection: { kind: "platform", typeId: ROLE, method: "query" },
+    declaration: { result: "panelRecordQuery" }, params: {}, inputs: {}, selection: { kind: "platform", typeId: ROLE, method: read },
   });
+}
+
+it("uses the same owner conclusion in the formal detail, the formal list rows and outside the formal read", async () => {
+  mocks.resolve.mockResolvedValueOnce(detail).mockResolvedValueOnce(list("query"));
+  prepareRoleQuery();
   const formal = await plan.runPreparedDataReads(credentials, await plan.prepareRegisteredDataReads(credentials, [operationsRead, dataRead]));
   expect(formal).toMatchObject([
     { status: "ready", value: { delete: { unavailable: frozen } } },
@@ -92,26 +105,55 @@ it("shows a check added to the role delete declaration in the formal detail, the
       [`${ROLE}:open`]: { delete: { available: true } },
     } },
   ]);
-  // The detail read the role's refusal and the list carried its rows' refusals back, both in the second read.
   expect(mocks.read.mock.lastCall![1].map(({ call }: JavaPanelRead) => call)).toEqual([
     { type: ROLE, name: "deleteRefusal", parameters: { primaryKey: "frozen" } },
-    { type: ROLE, name: "query", parameters: { inspectRowRemoval: true } },
+    { type: ROLE, name: "query", parameters: {}, rowOperations: [DELETE_ROLE] },
   ]);
 
-  const actor = { owner: viewer, credentials };
-  const outside = await readRegisteredProjectionOperations(actor, { ...detail, slot: "header" } as never, detail.inputs);
+  const outside = await readRegisteredProjectionOperations({ owner: viewer, credentials }, { ...detail, slot: "header" } as never, detail.inputs);
   expect(outside.delete?.unavailable).toEqual(frozen);
   expect(mocks.read.mock.lastCall![1]).toEqual([
     { source: { kind: "direct" }, call: { type: ROLE, name: "deleteRefusal", parameters: { primaryKey: "frozen" } } },
   ]);
 });
 
-it("refuses a formal list read whose list cannot carry the rows' facts instead of showing the operation as available", async () => {
+it("deduplicates and sorts requested handler references and maps every local alias back to its row", async () => {
+  mocks.resolve.mockResolvedValueOnce(list("query", {
+    zRow: { operation: { kind: "PlatformOperation", id: fakeZ }, target: { row: true } },
+    delete: { operation: binding, target: { row: true } },
+    aRow: { operation: { kind: "PlatformOperation", id: fakeA }, target: { row: true } },
+    deleteAgain: { operation: binding, target: { row: true } },
+  }));
+  prepareRoleQuery();
+  const [answer] = await plan.runPreparedDataReads(credentials, await plan.prepareRegisteredDataReads(credentials, [dataRead]));
+  const call = mocks.read.mock.lastCall![1][0].call;
+  expect(call.rowOperations).toEqual([DELETE_ROLE, fakeA, fakeZ]);
+  expect(answer).toMatchObject({ status: "ready", rowOperations: {
+    [`${ROLE}:frozen`]: {
+      zRow: { available: false, unavailable: frozen }, delete: { available: false, unavailable: frozen },
+      aRow: { available: false, unavailable: frozen }, deleteAgain: { available: false, unavailable: frozen },
+    },
+    [`${ROLE}:open`]: {
+      zRow: { available: true }, delete: { available: true }, aRow: { available: true }, deleteAgain: { available: true },
+    },
+  } });
+});
+
+it("refuses a list whose owner cannot answer the requested row operation", async () => {
   mocks.resolve.mockResolvedValueOnce(list("list"));
-  mocks.prepare.mockResolvedValueOnce({
-    declaration: { result: "panelRecordList" }, params: {}, inputs: {}, selection: { kind: "platform", typeId: ROLE, method: "list" },
-  });
+  prepareRoleQuery("list");
+  mocks.read.mockImplementationOnce(async () => ({ viewer, results: [
+    { status: "error", code: "PANEL_OPERATION_READ_UNAVAILABLE", error: "The owner read does not carry row operations" },
+  ] }));
   const [refused] = await plan.runPreparedDataReads(credentials, await plan.prepareRegisteredDataReads(credentials, [dataRead]));
   expect(refused).toMatchObject({ status: "error", code: "PANEL_OPERATION_READ_UNAVAILABLE" });
   expect(refused).not.toHaveProperty("rowOperations");
+});
+
+it("does not substitute a missing owner conclusion", async () => {
+  mocks.resolve.mockResolvedValueOnce(list("query"));
+  prepareRoleQuery();
+  mocks.read.mockImplementationOnce(async () => ({ viewer, results: [{ status: "ready", payload: { rows, total: rows.length } }] }));
+  const [answer] = await plan.runPreparedDataReads(credentials, await plan.prepareRegisteredDataReads(credentials, [dataRead]));
+  expect(answer).toMatchObject({ status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID" });
 });

@@ -63,6 +63,16 @@ function preparationFailure(error: unknown, directResolution = false): ProductPa
   return refusal(error);
 }
 
+function withRequestedRowOperations(
+  items: readonly RegisteredDataReadPlan["reads"][number][], rowOperations: readonly string[],
+): RegisteredDataReadPlan["reads"] {
+  if (!rowOperations.length) return items;
+  const [first, ...rest] = items;
+  if (!first?.call)
+    throw new HttpError(422, "The row list owner cannot carry row operation conclusions", "PANEL_OPERATION_READ_UNAVAILABLE");
+  return [{ ...first, call: { ...first.call, rowOperations } }, ...rest];
+}
+
 function planOwnerDataRead(
   context: RegisteredDataReadContext, declaration: PlatformReadDeclaration | undefined,
   registration: RegisteredDataReadRegistration | undefined,
@@ -163,7 +173,8 @@ export async function prepareRegisteredDataReads(
         cache: { read: (key, load) => cache.read(stableJson([application ?? null, admittedPath, key]), load) },
       };
       const dataPlan = await planOwnerDataRead(readContext, declaration, registration);
-      const readItems = [...dataPlan.reads, ...rows?.reads ?? []].map(item => ({ ...admittedPath, ...javaReadItem(item) }));
+      const readItems = [...withRequestedRowOperations(dataPlan.reads, rows?.requested ?? []), ...rows?.reads ?? []]
+        .map(item => ({ ...admittedPath, ...javaReadItem(item) }));
       return {
         ok: true as const, kind: "data" as const, reads: readItems, dataPlan, prepared: { ...prepared, resultShape }, readContext,
         rows: rows && { ...rows, rowType: rowFallbackClassName(placement.projection, request.dataName, declaration) },
@@ -223,7 +234,7 @@ export async function runPreparedDataReads(
       if (answer.status !== "ready" || !plan.rows) return answer;
       const rows = declaration.result === "panelRecordList" ? answer.value as PanelRecord[] : (answer.value as PanelRecordQuery).rows;
       const rowOperations = await plan.rows.present(readResults.slice(plan.dataPlan.reads.length), rows, plan.rows.rowType,
-        plan.dataPlan.rowFacts?.(dataResults));
+        plan.dataPlan.rowFacts?.(dataResults), dataResults[0]?.status === "ready" ? dataResults[0].rowOperations : undefined);
       return { ...answer, ...(rowOperations && { rowOperations }) };
     } catch (error) {
       return presentationFailure(error);
