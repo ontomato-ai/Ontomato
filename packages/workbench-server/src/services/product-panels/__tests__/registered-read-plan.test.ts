@@ -3038,6 +3038,8 @@ it("reads registered product panel and projection contents with their original v
       typeId: PRODUCT_PROJECTION, method, key: proj.id, result: "panelRecordList",
     })),
     { typeId: PRODUCT_PROJECTION, method: "configRows", key: "projection-hidden", result: "panelRecordList" },
+    { typeId: PRODUCT_PROJECTION, method: "usedBy", key: proj.id, result: "platform:ProductProjection/UsedBy" },
+    { typeId: PRODUCT_PROJECTION, method: "usedBy", key: "projection-hidden", result: "platform:ProductProjection/UsedBy" },
     { typeId: PRODUCT_PROJECTION, method: "usedByRows", key: proj.id, result: "panelRecordList" },
     { typeId: PRODUCT_PANEL, method: "members", key: parent.id, result: "platform:ProductPanel/Members" },
     { typeId: PRODUCT_PROJECTION, method: "referenceGraph", key: proj.id, result: "panelRecord" },
@@ -3063,6 +3065,8 @@ it("reads registered product panel and projection contents with their original v
       { status: "ready", value: [{ primaryKey: broken.id, fields: { revision: 7, canDelete: true } }] },
       ...["rows", "keyword", "count", "layout"].map(primaryKey => ({ status: "ready", value: [{ primaryKey }] })),
       { status: "forbidden" },
+      { status: "ready", value: { panels: [{ id: parent.id, name: parent.id }], hiddenCount: 1 } },
+      { status: "forbidden" },
       { status: "ready", value: [{ primaryKey: parent.id }] },
       { status: "ready", value: {
         visible: { target: { projectionId: proj.id } },
@@ -3077,7 +3081,11 @@ it("reads registered product panel and projection contents with their original v
     expect(reads.every(item => !("call" in item))).toBe(true);
     expect(reads[0].visibleKinds).toEqual([{ kind: "PANEL", verbs: ["USE", "VIEW", "EDIT"] }, { kind: "PROJECTION", verbs: ["USE"] }]);
     expect(reads[4].visibleKinds).toEqual([{ kind: "PROJECTION", verbs: ["USE"] }]);
+    expect(reads[9].visibleKinds).toEqual([{ kind: "PROJECTION", verbs: ["USE"] }, { kind: "PANEL", verbs: ["USE"] }]);
+    expect(reads[10].visibleKinds).toEqual(reads[9].visibleKinds);
+    expect(reads[11].visibleKinds).toEqual(reads[9].visibleKinds);
     expect(reads.at(-1)?.visibleKinds).toEqual([{ kind: "PROJECTION", verbs: ["USE"] }, { kind: "PANEL", verbs: ["USE"] }]);
+    expect(mocks.read).toHaveBeenCalledTimes(1);
     expect(fetch).not.toHaveBeenCalled();
   } finally {
     mocks.currentProduct.mockReset();
