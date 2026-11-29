@@ -2,7 +2,7 @@ import { APPLICATION, APPLICATION_PANEL_USE, OBJECT_TYPE, PRODUCT_PANEL, PRODUCT
 import { panelOperationImpactSchema } from "@ontomato/contracts/panel-operations";
 import type { PanelFormField } from "@ontomato/contracts/panel-projection";
 import { productProjectionSchema } from "@ontomato/contracts/product-panels";
-import { beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { applicationCatalogueClient } from "../application-catalogue";
 
 type CreateApplication = ReturnType<typeof applicationCatalogueClient>["create"];
@@ -55,16 +55,16 @@ import { installContentLayout } from "../../../content/layout";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 
-beforeAll(() => {
-  installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
-  configureI18n({
-    defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: true,
-    packs: {
-      en: { ...enLocaleMeta, messages: en },
-      fr: { ...enLocaleMeta, messages: { "panels.productCatalog.save": "Enregistrer" } },
-    },
-  });
+installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
+configureI18n({
+  defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: true,
+  packs: {
+    en: { ...enLocaleMeta, messages: en },
+    fr: { ...enLocaleMeta, messages: { "panels.productCatalog.save": "Enregistrer" } },
+  },
 });
+
+const { readRegisteredProjectionOperations } = await import("./registered-operations-fixture");
 
 beforeEach(() => {
   applicationRecord.mockReset();
@@ -156,7 +156,6 @@ it.each([
 });
 
 it.each([PRODUCT_PROJECTION, PRODUCT_PANEL, APPLICATION])("describes %s save in the reader's language", async type => {
-  const { readRegisteredProjectionOperations } = await import("./registered-operations-fixture");
   const owner = { domainId: "domain", userId: "reader" };
   const projection = productProjectionSchema.parse({
     id: "editor", domainId: owner.domainId, ownerId: owner.userId, editable: true,
@@ -232,7 +231,6 @@ it.each([
     { status: "error", code: "PANEL_READ_FAILED", message: "ECONNREFUSED" }],
 ] as const)("refuses applications.delete for a missing application and fails on an owner refusal (%s)", async (_kind, result, failure) => {
   javaReads.answer = () => result;
-  const { readRegisteredProjectionOperations } = await import("./registered-operations-fixture");
   const owner = { domainId: "domain", userId: "reader" };
   const projection = productProjectionSchema.parse({
     id: "app-actions", domainId: owner.domainId, ownerId: owner.userId, editable: true,
@@ -281,7 +279,6 @@ it.each([
 });
 
 it("marks applications.delete unavailable for read-only applications and available when maintainable", async () => {
-  const { readRegisteredProjectionOperations } = await import("./registered-operations-fixture");
   const owner = { domainId: "domain", userId: "reader" };
   const projection = productProjectionSchema.parse({
     id: "app-delete", domainId: owner.domainId, ownerId: owner.userId, editable: true,

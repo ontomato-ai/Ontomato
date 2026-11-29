@@ -9,7 +9,7 @@ import {
   SDK_COMPONENT,
 } from "@ontomato/contracts/platform-object-types";
 import { panelReadResultSchemas } from "@ontomato/contracts/panel-operations";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installContentLayout } from "../../../content/layout";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
@@ -75,17 +75,17 @@ vi.mock("../../../utils/backend-client", async original => ({
 
 import { createProductPanelReadAdapter, createProductProjectionReadAdapter } from "../catalog-reads";
 
-beforeAll(() => {
-  installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
-  configureI18n({
-    defaultLocale: "en",
-    appTextLocale: "en",
-    languageSwitchEnabled: true,
-    packs: {
-      en: { ...enLocaleMeta, messages: en },
-    },
-  });
+installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
+configureI18n({
+  defaultLocale: "en",
+  appTextLocale: "en",
+  languageSwitchEnabled: true,
+  packs: {
+    en: { ...enLocaleMeta, messages: en },
+  },
 });
+
+const { productCatalogServerOperations } = await import("../catalog-operations");
 
 const owner = { domainId: "domain-1", userId: "user-1" };
 const viewer = {
@@ -424,7 +424,6 @@ describe("createProductPanelReadAdapter", () => {
   });
 
   it("supports optional template flag on productPanels.copy and guards productPanels.delete availability", async () => {
-    const { productCatalogServerOperations } = await import("../catalog-operations");
     const copyOp = productCatalogServerOperations.find(op => op.handlerRef === "productPanels.copy");
     const deleteOp = productCatalogServerOperations.find(op => op.handlerRef === "productPanels.delete");
     expect(copyOp).toBeDefined();
