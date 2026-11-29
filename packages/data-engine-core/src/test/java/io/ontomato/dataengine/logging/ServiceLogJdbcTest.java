@@ -30,6 +30,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.sql.DataSource;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.core.appender.db.jdbc.AbstractConnectionSource;
 import org.apache.logging.log4j.core.config.DefaultConfiguration;
@@ -128,6 +129,56 @@ class ServiceLogJdbcTest {
   }
 
   @Test
+  void initializationWaitsPastTheNormalStatementTimeoutWithoutLeakingDdlSettings() throws Exception {
+    withDatabase(database -> {
+      try (Connection connection = database.connection(); Statement statement = connection.createStatement()) {
+        ServiceLogStore.createLogTable(statement, database.schema(), LOG_TABLE);
+      }
+      ServiceLogStore store = newStore(database);
+      AtomicReference<Throwable> failure = new AtomicReference<>();
+      CountDownLatch done = new CountDownLatch(1);
+      try {
+        try (Connection locker = database.connection()) {
+          locker.setAutoCommit(false);
+          try (Statement lock = locker.createStatement()) {
+            lock.execute("LOCK TABLE " + LOG_TABLE + " IN ACCESS EXCLUSIVE MODE");
+          }
+          Thread initializer = new Thread(() -> {
+            try {
+              store.initializeStorage();
+            } catch (Throwable error) {
+              failure.set(error);
+            } finally {
+              done.countDown();
+            }
+          }, "service-log-initialization-ddl-test");
+          initializer.start();
+          await().atMost(5, TimeUnit.SECONDS).until(() -> database.jdbcTemplate().queryForObject(
+            "SELECT count(*) FROM pg_locks locks JOIN pg_class tbl ON tbl.oid=locks.relation JOIN pg_namespace nsp ON nsp.oid=tbl.relnamespace " +
+              "WHERE nsp.nspname=current_schema() AND tbl.relname=? AND NOT locks.granted",
+            Integer.class, LOG_TABLE) > 0);
+          Thread.sleep(2600);
+          locker.commit();
+          assertTrue(done.await(10, TimeUnit.SECONDS));
+          initializer.join(5000);
+        }
+        if (failure.get() != null) throw new AssertionError(failure.get());
+        DataSource pool = (DataSource) ReflectionTestUtils.getField(store, "pool");
+        try (Connection pooled = pool.getConnection()) {
+          assertEquals(2000, pooled.getNetworkTimeout());
+          assertEquals(2000, queryInt(pooled, "SELECT setting::int FROM pg_settings WHERE name='statement_timeout'"));
+          assertEquals(0, queryInt(pooled, "SELECT setting::int FROM pg_settings WHERE name='lock_timeout'"));
+        }
+        assertEquals(1, database.jdbcTemplate().queryForObject(
+          "SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=? AND column_name='resume_seq'",
+          Integer.class, LOG_TABLE));
+      } finally {
+        store.close();
+      }
+    });
+  }
+
+  @Test
   void writeTransactionsCannotTakeLaterSequencesBeforeEarlierTransactionsCommit() throws Exception {
     withStore((database, store) -> {
       UUID firstId = UUID.randomUUID(), secondId = UUID.randomUUID();
@@ -197,6 +248,31 @@ class ServiceLogJdbcTest {
       ServiceLogStore.ResumeBatch continuation = store.readResumeBatch(position, 10, Map.of());
       assertNull(continuation.gap());
       assertEquals(List.of(lateCommit.id().toString()), rowIds(continuation));
+    });
+  }
+
+  @Test
+  void positionsAboveTheVisibleOwnerUpperBoundAreRejectedWhileAClearedTablePositionStaysLegal() throws Exception {
+    withStore((database, store) -> {
+      insertNumberedLog(database, Instant.now(), "first row later cleared");
+      InsertedLog last = insertNumberedLog(database, Instant.now(), "last row later cleared");
+      ServiceLogStore.ResumeBatch initial = store.readResumeBatch(null, 10, Map.of());
+      String consumed = initial.consumablePosition();
+
+      database.jdbcTemplate().update("UPDATE " + LOG_TABLE + " SET time=now()-interval '8 days'");
+      ReflectionTestUtils.invokeMethod(store, "cleanup");
+      assertEquals(0, database.jdbcTemplate().queryForObject("SELECT count(*) FROM " + LOG_TABLE, Integer.class));
+      assertEquals(last.sequence(), database.jdbcTemplate().queryForObject("SELECT max_deleted_resume_seq FROM " + LOG_TABLE + "_cleanup", Long.class));
+
+      ServiceLogStore.ResumeBatch cleared = store.readResumeBatch(consumed, 10, Map.of());
+      assertTrue(cleared.rows().isEmpty());
+      assertNull(cleared.gap());
+
+      String tooHigh = new ServiceLogStore.ResumePosition(last.sequence() + 1, 0).encode();
+      ServiceLogStore.QueryException error = assertThrows(ServiceLogStore.QueryException.class,
+        () -> store.readResumeBatch(tooHigh, 10, Map.of()));
+      assertEquals(400, error.status);
+      assertEquals("INVALID_LOG_QUERY", error.code);
     });
   }
 
@@ -274,17 +350,31 @@ class ServiceLogJdbcTest {
         ServiceLogStore.createLogTable(statement, schema, "bench_locked");
         ServiceLogStore.upgradeStorage(statement, schema, "bench_locked");
       }
-      int writers = 4, batchesPerWriter = 10, batchRows = 25;
-      Measurement unlocked = measureBatchWrites(database, "bench_unlocked", writers, batchesPerWriter, batchRows);
-      Measurement locked = measureBatchWrites(database, "bench_locked", writers, batchesPerWriter, batchRows);
-      int rows = writers * batchesPerWriter * batchRows, samples = writers * batchesPerWriter;
-      assertEquals(rows, database.jdbcTemplate().queryForObject("SELECT count(*) FROM bench_unlocked", Integer.class));
-      assertEquals(rows, database.jdbcTemplate().queryForObject("SELECT count(*) FROM bench_locked", Integer.class));
+      int writers = 4, batchesPerWriter = 5, rounds = 4, warmupBatchesPerWriter = 1;
+      int batchRows = ServiceLogFormat.DEFAULTS.getJSONObject("postgres").getIntValue("batchRows");
+      measureBatchWrites(database, "bench_unlocked", writers, warmupBatchesPerWriter, batchRows);
+      measureBatchWrites(database, "bench_locked", writers, warmupBatchesPerWriter, batchRows);
+      List<Long> unlockedDurations = new ArrayList<>(), lockedDurations = new ArrayList<>();
+      for (int round = 0; round < rounds; round++) {
+        if (round % 2 == 0) {
+          unlockedDurations.addAll(measureBatchWrites(database, "bench_unlocked", writers, batchesPerWriter, batchRows));
+          lockedDurations.addAll(measureBatchWrites(database, "bench_locked", writers, batchesPerWriter, batchRows));
+        } else {
+          lockedDurations.addAll(measureBatchWrites(database, "bench_locked", writers, batchesPerWriter, batchRows));
+          unlockedDurations.addAll(measureBatchWrites(database, "bench_unlocked", writers, batchesPerWriter, batchRows));
+        }
+      }
+      Measurement unlocked = Measurement.of(unlockedDurations), locked = Measurement.of(lockedDurations);
+      int measuredRows = writers * batchesPerWriter * batchRows * rounds;
+      int warmupRows = writers * warmupBatchesPerWriter * batchRows;
+      int samples = writers * batchesPerWriter * rounds;
+      assertEquals(measuredRows + warmupRows, database.jdbcTemplate().queryForObject("SELECT count(*) FROM bench_unlocked", Integer.class));
+      assertEquals(measuredRows + warmupRows, database.jdbcTemplate().queryForObject("SELECT count(*) FROM bench_locked", Integer.class));
       assertEquals(samples, unlocked.samples());
       assertEquals(samples, locked.samples());
       System.out.printf(Locale.ROOT,
-        "SERVICE_LOG_RESUME_BENCHMARK writers=%d batchesPerWriter=%d batchRows=%d samples=%d unlockedP50Ms=%.3f unlockedP95Ms=%.3f lockedP50Ms=%.3f lockedP95Ms=%.3f%n",
-        writers, batchesPerWriter, batchRows, samples, unlocked.p50Millis(), unlocked.p95Millis(), locked.p50Millis(), locked.p95Millis());
+        "SERVICE_LOG_RESUME_BENCHMARK writers=%d batchesPerWriter=%d batchRows=%d rounds=%d samples=%d unlockedP50Ms=%.3f unlockedP95Ms=%.3f lockedP50Ms=%.3f lockedP95Ms=%.3f%n",
+        writers, batchesPerWriter, batchRows, rounds, samples, unlocked.p50Millis(), unlocked.p95Millis(), locked.p50Millis(), locked.p95Millis());
     });
   }
 
@@ -361,7 +451,7 @@ class ServiceLogJdbcTest {
     }
   }
 
-  private static Measurement measureBatchWrites(IsolatedPostgres database, String table, int writers, int batchesPerWriter, int batchRows) throws Exception {
+  private static List<Long> measureBatchWrites(IsolatedPostgres database, String table, int writers, int batchesPerWriter, int batchRows) throws Exception {
     ExecutorService executor = Executors.newFixedThreadPool(writers);
     CountDownLatch ready = new CountDownLatch(writers), start = new CountDownLatch(1);
     List<Future<List<Long>>> futures = new ArrayList<>();
@@ -399,7 +489,7 @@ class ServiceLogJdbcTest {
       start.countDown();
       List<Long> durations = new ArrayList<>();
       for (Future<List<Long>> future : futures) durations.addAll(future.get(30, TimeUnit.SECONDS));
-      return Measurement.of(durations);
+      return durations;
     } finally {
       executor.shutdownNow();
     }

@@ -68,12 +68,19 @@ public final class ServiceLogStore {
     catch (RuntimeException error) { warn("Service log PG appender could not be installed"); }
   }
   void initializeStorage() throws SQLException {
-    try (Connection connection = pool.getConnection(); Statement statement = connection.createStatement()) {
-      String schema = connection.getSchema(); schema = schema == null ? "public" : schema;
-      String tableName = ServiceLogFormat.DEFINITION.getJSONObject("tables").getString("ontology");
-      table = qualifiedName(schema, tableName); cleanupTable = qualifiedName(schema, tableName + "_cleanup");
-      createLogTable(statement, schema, tableName);
-      upgradeStorage(statement, schema, tableName);
+    try (Connection connection = pool.getConnection()) {
+      connection.setNetworkTimeout(Runnable::run, 0);
+      connection.setAutoCommit(false);
+      try (Statement statement = connection.createStatement()) {
+        statement.execute("SET LOCAL statement_timeout=0");
+        statement.execute("SET LOCAL lock_timeout='5s'");
+        String schema = connection.getSchema(); schema = schema == null ? "public" : schema;
+        String tableName = ServiceLogFormat.DEFINITION.getJSONObject("tables").getString("ontology");
+        table = qualifiedName(schema, tableName); cleanupTable = qualifiedName(schema, tableName + "_cleanup");
+        createLogTable(statement, schema, tableName);
+        upgradeStorage(statement, schema, tableName);
+      }
+      connection.commit();
     }
   }
   static void createLogTable(Statement statement, String schema, String tableName) throws SQLException {
@@ -221,6 +228,7 @@ public final class ServiceLogStore {
         positionSequence = consumed.sequence(); acknowledgedCleanup = consumed.cleanupAcknowledged();
         initialSnapshot = consumed.initialSnapshot(); initialCutoff = consumed.initialCutoff();
       }
+      if (!firstOpen && positionSequence > Math.max(snapshotMax, maxDeleted)) throw new QueryException(400, "INVALID_LOG_QUERY", "Invalid log query");
       boolean warn = positionSequence < maxDeleted && acknowledgedCleanup < maxDeleted;
       if (warn) {
         ResumePosition warningPosition = new ResumePosition(positionSequence, maxDeleted, initialSnapshot, initialCutoff);
