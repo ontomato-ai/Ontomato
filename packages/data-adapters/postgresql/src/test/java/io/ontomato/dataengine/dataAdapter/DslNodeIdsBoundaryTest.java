@@ -63,7 +63,7 @@ class DslNodeIdsBoundaryTest {
 			""";
 
 	@Test
-	void joinedSortQualifiesTheSourceColumnAndKeepsTheOutputAliasUnqualified() {
+	void orderByResolvesOutputAliasesBeforeSourceColumns() {
 		var ontology = Map.<String, Object>of("classDef", ONTOLOGY.get("classDef"),
 				"relationship_rule", Map.of("related", Map.of(
 						"fromclass", "item", "toclass", "item", "fromField", "id", "toField", "name")));
@@ -75,11 +75,22 @@ class DslNodeIdsBoundaryTest {
 				    "relationship":[{"from":0,"to":1,"type":["related"],"min_hops":1,"max_hops":1}]
 				  }]},
 				  "output":{"to_user":true,"fields":[{"variable":"j","field":"name","as":"label"}],
-				    "sort":{"fields":[{"variable":"i","field":"name","order":"desc"},{"field":"label","order":"asc"}]}}
+				    "sort":{"fields":[{"variable":"i","field":"name","order":"desc"},{"variable":"j","field":"label","order":"asc"}]}}
 				}]}}
 				""");
 		String sql = ReflectionTestUtils.invokeMethod(adapter, "toSql", query, ontology, new DslRowLimit.Tracker());
 		assertTrue(sql.contains("order by\n    \"i\".\"name\" desc,\"label\" "), sql);
+		var aggregate = JSONObject.parseObject("""
+				{"answer":{"steps":[
+				  {"graph":{"patterns":[{"objects":[{"idx":0,"class":"item","variable":"i"}]}]},
+				   "output":{"to_user":false,"save_table":"details","fields":[{"variable":"i","field":"id","as":"item_id"}]}},
+				  {"graph":{"patterns":[{"objects":[{"idx":0,"class":"details","variable":"t"}]}]},
+				   "output":{"to_user":true,"fields":[{"variable":"t","field":"item_id","function":"count","as":"item_count"}],
+				     "sort":{"fields":[{"variable":"t","field":"item_count","order":"desc"}]}}}
+				]}}
+				""");
+		String aggregateSql = ReflectionTestUtils.invokeMethod(adapter, "toSql", aggregate, ontology, new DslRowLimit.Tracker());
+		assertTrue(aggregateSql.contains("order by\n    \"item_count\" desc"), aggregateSql);
 	}
 
 	@Test
