@@ -11,13 +11,13 @@ from unittest.mock import patch
 
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
 
+import aiohttp
 import httpx
 import litellm
 
 import egress
 from leases import LeaseStore, Model
 from server import CONTROL, DATA, app
-from litellm.llms.openai.common_utils import BaseOpenAILLM
 
 CHAT = "openai-chat-completions"
 RESPONSES = "openai-responses"
@@ -183,6 +183,7 @@ class GatewayEgressTest(unittest.IsolatedAsyncioTestCase):
                             self.assertIn("data: [DONE]", response.text)
                     request, actual, _ = self.upstream[-1]
                     self.assertEqual(request.method, "POST")
+                    self.assertNotIn(egress.TICKET_HEADER, request.headers)
                     expected_path = ":streamGenerateContent" if endpoint == GEMINI and stream else path
                     self.assertTrue(request.url.path.endswith(expected_path), str(request.url))
                     self.assertEqual(actual["test_marker"], [False, None])
@@ -257,14 +258,36 @@ class GatewayEgressTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["vendor_metadata"], ["extra"])
         self.assertTrue(controls.keys().isdisjoint(body))
 
-    async def test_bypassed_client_errors_before_the_post(self):
+    async def test_missing_ticket_errors_before_the_post(self):
         lease = self.lease("openai/gpt-5", additional={"test_marker": "must-send"}, timeout=17)
-        with patch.object(egress, "attach", side_effect=lambda client: client):
+        with patch.object(egress.Call, "tag_headers"):
             response = await self.call(lease)
         self.assertGreaterEqual(response.status_code, 400, response.text)
         self.assertIn("bypassed the gateway", response.text)
         self.assertEqual(self.upstream, [])
         self.assertIsNone(egress.current_call.get())
+
+    async def test_ticket_from_another_call_is_rejected_before_transport(self):
+        async def unreachable(request):
+            self.fail("A request with a ticket outside its issuing call reached the transport")
+
+        issued = egress.Call(None, None)
+        headers = {egress.TICKET_HEADER: issued.ticket}
+        async with httpx.AsyncClient(transport=httpx.MockTransport(unreachable)) as client:
+            with egress.Call(None, None).active(), self.assertRaises(egress.MissingEgress):
+                await client.post("https://upstream.test", headers=headers, json={})
+            with self.assertRaises(egress.MissingEgress):
+                await client.post("https://upstream.test", headers=headers, json={})
+
+    async def test_ticket_is_stripped_and_lease_headers_reach_transport(self):
+        for additional in ({"test_marker": "patched"}, None):
+            with self.subTest(additional=additional):
+                lease = self.lease("openai/gpt-5", additional=additional, extra_headers={"x-model-header": "leased"})
+                response = await self.call(lease)
+                self.assertEqual(response.status_code, 200, response.text)
+                request, _, _ = self.upstream[-1]
+                self.assertNotIn(egress.TICKET_HEADER, request.headers)
+                self.assertEqual(request.headers["x-model-header"], "leased")
 
     async def test_concurrent_leases_existing_retry_and_context_reset(self):
         retry = self.lease("openai/gpt-5", additional={"test_marker": "retry"}, max_retries=1)
@@ -286,7 +309,8 @@ class GatewayEgressTest(unittest.IsolatedAsyncioTestCase):
         patched = self.lease("openai/text-embedding-3-small", additional={"test_marker": 1, "encoding_format": None})
         response = await self.call(patched, "embeddings")
         self.assertEqual(response.status_code, 200, response.text)
-        _, actual, _ = self.upstream[-1]
+        request, actual, _ = self.upstream[-1]
+        self.assertNotIn(egress.TICKET_HEADER, request.headers)
         self.assertEqual(actual["test_marker"], 1)
         self.assertNotIn("encoding_format", actual)
         self.assertNotIn("reasoning_effort", actual)
@@ -296,56 +320,73 @@ class GatewayEgressTest(unittest.IsolatedAsyncioTestCase):
             response = await self.call(blank, "embeddings")
             self.assertEqual(response.status_code, 200, response.text)
         wrapped = self.upstream[-1][0].content
-        with patch.object(egress, "attach", side_effect=lambda client: client):
-            response = await self.call(self.lease("openai/text-embedding-3-small", timeout=16), "embeddings")
-            self.assertEqual(response.status_code, 200, response.text)
+        await litellm.aembedding(model="openai/text-embedding-3-small", api_key="fixture-key", max_retries=0,
+                                 timeout=16, **SAMPLES["embeddings"])
         self.assertEqual(wrapped, self.upstream[-1][0].content)
 
-    async def test_transport_options_pools_and_ownership_before_and_after_wrapping(self):
+    async def test_transport_options_and_pools_before_and_after_encoding(self):
         outcomes = []
-        for wrapped in (False, True):
-            self.upstream.clear()
-            clients = []
-            attach = egress.attach
-
-            def inspect_client(client):
-                clients.append(client)
-                return attach(client) if wrapped else client
-
-            with (
-                patch.object(egress, "attach", side_effect=inspect_client),
-                patch.dict(os.environ, {"HTTPS_PROXY": "http://proxy.test:8080", "NO_PROXY": ""}),
-                patch.object(litellm, "ssl_verify", ssl.create_default_context()),
-            ):
+        transports = []
+        with (
+            patch.dict(os.environ, {"HTTPS_PROXY": "http://proxy.test:8080", "NO_PROXY": ""}),
+            patch.object(litellm, "ssl_verify", ssl.create_default_context()),
+        ):
+            for patched in (False, True):
+                self.upstream.clear()
                 for index, timeout in enumerate((15, 30)):
                     lease = self.lease(
-                        "openai/gpt-5", timeout=timeout, api_key=f"transport-key-{wrapped}-{index}",
-                        additional={"test_marker": "patched"} if wrapped else None,
+                        "openai/gpt-5", timeout=timeout, api_key=f"transport-key-{index}",
+                        additional={"test_marker": "patched"} if patched else None,
                     )
                     response = await self.call(lease)
                     self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(len(clients), 2)
-            self.assertIsNot(clients[0], clients[1])
-            first, second = self.upstream
-            self.assertIsNot(first[2]._pool, second[2]._pool)
-            scopes = []
-            for (request, body, transport), client in zip(self.upstream, clients, strict=True):
-                self.assertIs(transport, client._transport_for_url(request.url))
-                self.assertTrue(BaseOpenAILLM.owns_wrapped_http_client(client))
-                self.assertEqual(int(request.headers["content-length"]), len(request.content))
-                proxy = transport._pool._proxy_url
-                context = transport._pool._ssl_context
-                headers = dict(request.headers)
-                del headers["content-length"]
-                # API keys vary to force independent LiteLLM cache entries in this comparison.
-                del headers["authorization"]
-                marker = body.pop("test_marker", None)
-                self.assertEqual(marker, "patched" if wrapped else None)
-                scopes.append((str(request.url), request.method, request.extensions["timeout"], headers, body,
-                               proxy.host, proxy.port, context.verify_mode, context.check_hostname,
-                               context.get_ca_certs()))
-            outcomes.append(scopes)
+                first, second = self.upstream
+                self.assertIsNot(first[2]._pool, second[2]._pool)
+                transports.append((first[2], second[2]))
+                scopes = []
+                for request, body, transport in self.upstream:
+                    self.assertEqual(int(request.headers["content-length"]), len(request.content))
+                    proxy = transport._pool._proxy_url
+                    context = transport._pool._ssl_context
+                    headers = dict(request.headers)
+                    del headers["content-length"]
+                    marker = body.pop("test_marker", None)
+                    self.assertEqual(marker, "patched" if patched else None)
+                    scopes.append((str(request.url), request.method, request.extensions["timeout"], headers, body,
+                                   proxy.host, proxy.port, context.verify_mode, context.check_hostname,
+                                   context.get_ca_certs()))
+                outcomes.append(scopes)
+        for original, patched in zip(*transports, strict=True):
+            self.assertIs(original, patched)
         self.assertEqual(outcomes[0], outcomes[1])
+
+    async def test_default_aiohttp_bytes(self):
+        class Stop(BaseException):
+            pass
+
+        captured = []
+
+        def capture(session, **kwargs):
+            captured.append(kwargs)
+            raise Stop
+
+        lease = self.lease(
+            "anthropic/claude-sonnet-4-5", plan={ANTHROPIC: STANDARD},
+            additional={"thinking": {"budget_tokens": None}, "test_marker": "aiohttp"},
+            api_base="https://aiohttp.test", timeout=28,
+        )
+        with (
+            patch.object(litellm, "disable_aiohttp_transport", False),
+            patch.object(aiohttp.ClientSession, "request", capture),
+            self.assertRaises(Stop),
+        ):
+            await self.call(lease)
+        upstream, = captured
+        body = json.loads(upstream["data"])
+        self.assertEqual(body["thinking"], {"type": "enabled"})
+        self.assertEqual(body["test_marker"], "aiohttp")
+        self.assertNotIn(egress.TICKET_HEADER, upstream["headers"])
+        self.assertEqual(int(upstream["headers"]["content-length"]), len(upstream["data"]))
 
     async def test_preview_uses_formal_encoder_without_a_transport_send(self):
         info = {"reasoning_plan": {ANTHROPIC: STANDARD},
