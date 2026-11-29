@@ -224,6 +224,10 @@ beforeAll(async () => {
       createdApplications.add(req.params.id);
     }
     writes.push({ path: req.originalUrl, actor: req.header("tk"), body: req.body });
+    if (req.query.create === "true") {
+      res.json({ success: true, data: { openingAccess: { granted: [], pending: [] } } });
+      return;
+    }
     res.json({ success: true });
   });
   const authenticate: express.RequestHandler = (req, _res, next) => {
