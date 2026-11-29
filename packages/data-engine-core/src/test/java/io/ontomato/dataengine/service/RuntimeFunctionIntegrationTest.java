@@ -191,12 +191,21 @@ class RuntimeFunctionIntegrationTest {
               """
 {"id":"function-a","domainId":"domain-a","operation":"OPERATION_READ","description":null,"logic":null,
  "parameters":[{"name":"multiplier","type":"TYPE_NUMBER","value":3,"sample":null,"classNames":null}],
- "returnDef":{"isVoid":false,"classNames":["/sales"],"value":null,"outKeyRefs":[
- {"key":"count","className":"/sales","attrName":"count","asGroupBy":false,"statCal":true},
- {"key":"region","className":"/sales","attrName":"region","asGroupBy":true,"statCal":false},
- {"key":"valid","className":"/sales","attrName":"valid","asGroupBy":false,"statCal":false}]}}
+ "returnDef":{"isVoid":false,"classNames":["/sales"],"value":null}}
 """,
               Function.class);
+      List<Map<String, Object>> definitions = List.of(JSONObject.of("className", "/sales", "attrs",
+          JSONArray.of(JSONObject.of("name", "count"), JSONObject.of("name", "region"), JSONObject.of("name", "valid"))));
+      var source = QuerySourceAnalysis.fromDsl(JSON.parseObject("""
+          {"problem":"Sales summary","answer":{"steps":[{
+            "graph":{"patterns":[{"objects":[{"idx":0,"variable":"s","class":"/sales"}]}]},
+            "output":{"group_by":{"fields":[{"variable":"s","field":"region"}]},"fields":[
+              {"variable":"s","field":"count","function":"SUM","as":"count"},
+              {"variable":"s","field":"region","as":"region"},
+              {"variable":"s","field":"valid","as":"valid"}]}
+          }]}}
+          """), definitions);
+      function.getReturnDef().setSourceAnalysis(source);
       function.setCode(
           """
           # ontomato-python:2
@@ -223,10 +232,7 @@ class RuntimeFunctionIntegrationTest {
       metric.setFunction(function);
       var ontology = mock(OntologyQueryService.class);
       when(ontology.metric(eq("metric-a"), eq("revision-a"), any())).thenReturn(metric);
-      when(ontology.rule(any()))
-          .thenReturn(
-              JSON.parseObject(
-                  "{\"classDef\":[{\"className\":\"/sales\",\"attrs\":[{\"name\":\"count\",\"enable\":null},{\"name\":\"region\"},{\"name\":\"valid\"}]}]}"));
+      when(ontology.rule(any())).thenReturn(Map.of("classDef", definitions));
       var config = mock(BusinessConfigService.class);
       var settings = new BusinessConfig();
       settings.setDslCookerTimeout(60000L);
@@ -255,10 +261,12 @@ class RuntimeFunctionIntegrationTest {
                       null),
                   "en");
       assertEquals(8, output.getJSONArray("rows").getJSONObject(0).getIntValue("count"));
+      assertEquals(source, output.getJSONObject("sourceAnalysis"));
+      assertFalse(output.containsKey("outKeyRefs"));
       var saved = new ABCHarnessProgram();
       saved.setCode(output.getJSONObject("recipe").getJSONObject("legacySource").getJSONArray("files").getJSONObject(0).getString("content"));
       saved.setParameterValues(output.getJSONObject("recipe").getJSONObject("parameters"));
-      saved.setOutKeyRefs(function.getReturnDef().getOutKeyRefs());
+      saved.setSourceAnalysis(output.getJSONObject("sourceAnalysis"));
       rows =
           (JSONArray)
               programs.execute("saved", saved, "reader", permission, "en", 1, "domain-a")[0];

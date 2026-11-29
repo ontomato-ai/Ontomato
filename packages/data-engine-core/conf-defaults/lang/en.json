@@ -1688,24 +1688,12 @@
     "value": "Query package"
   },
   {
-    "key": "PanelForm.queryPackageLegacyHelp",
-    "value": "This metric still uses a legacy Python function; define a query package instead."
-  },
-  {
     "key": "PanelForm.columnLabels",
     "value": "Column labels"
   },
   {
     "key": "PanelForm.logic",
     "value": "Logic description"
-  },
-  {
-    "key": "PanelForm.legacyCode",
-    "value": "Legacy Python code"
-  },
-  {
-    "key": "PanelForm.legacyCodeHint",
-    "value": "This function uses the old format. Turn its query logic into a package before saving a change; the saved function still runs."
   },
   {
     "key": "PanelForm.metricBindingsHelp",
