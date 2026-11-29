@@ -77,6 +77,7 @@ const graphPanelId = "panel-ontology-pilot";
 const dataPanelId = "panel-data-port-pilot";
 const agentPanelId = "panel-agent-settings-pilot";
 const agentId = randomUUID();
+const pilotAgentApplicationName = "智能体平台";
 const mcpServiceId = randomUUID();
 const pilotModel = {
   classDef: [{ className: "warehouse", showName: "Warehouse", attrs: [] }, { className: "item", attrs: [] }],
@@ -198,7 +199,12 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
     ] };
   }
   if (type === AGENT_DEFINITION) {
-    if (name === "list" || ((name === "record" || name === "form") && key === RETRIEVAL_AGENT_ID))
+    if (name === "list")
+      return {
+        retriever: ownerData(await owner.get(`/ontology/ai/agent-models/${RETRIEVAL_AGENT_ID}`)),
+        applicationNames: { agents: pilotAgentApplicationName },
+      };
+    if ((name === "record" || name === "form") && key === RETRIEVAL_AGENT_ID)
       return { retriever: ownerData(await owner.get(`/ontology/ai/agent-models/${RETRIEVAL_AGENT_ID}`)) };
     if (name === "createForm") {
       const { decisions: [create] } = await owner.post("/authorization/objects/decide-batch", { requests: [{ create: "AGENT" }] });
@@ -220,7 +226,8 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
         const { canSetExecutionUser } = await owner.get("/platform/agent-execution/options");
         return { editable: edit.allowed, canSetExecutionUser };
       }
-      return { editable: edit.allowed, ...(edit.allowed && { shared: false }) };
+      expect(parameters.applicationId).toBe("agents");
+      return { editable: edit.allowed, ...(edit.allowed && { shared: false }), applicationName: pilotAgentApplicationName };
     }
   }
   const catalogueOwner = catalogueOwners.find(({ objectType }) => objectType === type);
@@ -667,10 +674,6 @@ beforeAll(async () => {
         entryAvailable: true,
       }],
     });
-  });
-  app.get("/platform/applications/catalogue/agents", (req, res) => {
-    expect(req.header("tk")).toBe("pilot-reader");
-    res.json({ success: true, data: { id: "agents", names: { en: "Agents", "zh-CN": "智能体平台" } } });
   });
   app.get(`/ontology/ai/agent-models/${RETRIEVAL_AGENT_ID}`, (req, res) => {
     expect(req.header("tk")).toBe("pilot-reader");
