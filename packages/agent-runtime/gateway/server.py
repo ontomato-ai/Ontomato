@@ -173,11 +173,13 @@ async def close(iterator: object) -> None:
 
 def prepare(model: Model, body: dict, api: str) -> tuple[dict, Call]:
     is_chat = api == "chat"
+    downstream_stream = bool(body.get("stream"))
+    info = model.model_info
+    upstream_stream = downstream_stream and info.get("response_mode", "stream") != "complete"
     params = call_params(
-        model, body, bool(body.get("stream")),
+        model, body, upstream_stream,
         CHAT_OUTPUT_LIMITS if is_chat else RESPONSES_OUTPUT_LIMITS,
     )
-    info = model.model_info
     plan = None
     if "reasoning_plan" in info:
         _, provider, _, api_base = litellm.get_llm_provider(model=params["model"], api_base=params.get("api_base"))
@@ -212,18 +214,71 @@ def prepare(model: Model, body: dict, api: str) -> tuple[dict, Call]:
     return params, call
 
 
+def chat_terminal_chunks(response: dict):
+    base = {key: value for key, value in response.items() if key not in {"object", "choices", "usage"}}
+    first, ending = [], []
+    for choice in response.get("choices", []):
+        delta = {key: value for key, value in choice.items() if key not in {"message", "finish_reason"}}
+        delta["delta"] = choice.get("message") or {}
+        delta["finish_reason"] = None
+        first.append(delta)
+        ending.append({"index": choice.get("index", 0), "delta": {}, "finish_reason": choice.get("finish_reason")})
+    yield {**base, "object": "chat.completion.chunk", "choices": first}
+    yield {**base, "object": "chat.completion.chunk", "choices": ending}
+    if response.get("usage") is not None:
+        yield {**base, "object": "chat.completion.chunk", "choices": [], "usage": response["usage"]}
+
+
+def responses_terminal_events(response: dict):
+    created = {**response, "status": "in_progress", "output": []}
+    yield {"type": "response.created", "response": created}
+    for output_index, item in enumerate(response.get("output", [])):
+        added = dict(item)
+        if "status" in added:
+            added["status"] = "in_progress"
+        yield {"type": "response.output_item.added", "output_index": output_index, "item": added}
+        if item.get("type") == "message":
+            for content_index, part in enumerate(item.get("content", [])):
+                if part.get("type") == "output_text":
+                    yield {
+                        "type": "response.output_text.delta", "output_index": output_index,
+                        "content_index": content_index, "item_id": item.get("id"), "delta": part.get("text", ""),
+                    }
+        yield {"type": "response.output_item.done", "output_index": output_index, "item": item}
+    yield {"type": "response.completed", "response": response}
+
+
+def terminal_stream(result: object, is_chat: bool) -> StreamingResponse:
+    response = result.model_dump()
+
+    async def frames() -> AsyncIterator[bytes]:
+        if is_chat:
+            for chunk in chat_terminal_chunks(response):
+                yield sse(json.dumps(chunk))
+            yield sse("[DONE]")
+        else:
+            for event in responses_terminal_events(response):
+                yield event_frame(event)
+
+    return StreamingResponse(frames(), media_type="text/event-stream")
+
+
 async def complete(request: Request, api: str) -> Response:
     body = await request.json()
     model = leased_model(authorized(request), body)
     params, call = prepare(model, body, api)
     is_chat = api == "chat"
     invoke = litellm.acompletion if is_chat else litellm.aresponses
+    downstream_stream = bool(body.get("stream"))
     try:
         with call.active():
             result = await invoke(**params)
-            if not params["stream"]:
+            if not downstream_stream:
                 call.check()
                 return JSONResponse(result.model_dump())
+            if not params["stream"]:
+                call.check()
+                return terminal_stream(result, is_chat)
             try:  # Close lazy provider streams that fail before opening the response.
                 first = await first_chunk(result)
                 call.check()

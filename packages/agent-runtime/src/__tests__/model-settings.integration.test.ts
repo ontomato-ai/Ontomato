@@ -41,7 +41,7 @@ describe("persisted domain model settings and upgrade", () => {
     expect(JSON.stringify(await models.options("d1"))).not.toContain("apiKey");
   });
   it("keeps overrides and private model parameters out of model options", async () => {
-    const model = { type: "chat" as const, model: "deepseek-flash", connection: "official",
+    const model = { type: "chat" as const, model: "deepseek-flash", connection: "official", responseMode: "complete" as const,
       extraHeaders: { "X-Model": "private-header" }, additionalRequestParameters: { stop: ["private", null] } };
     const config = { ...emptyModelSettings(),
       connections: { official: { provider: "deepseek" as const, apiKey: "private-key" } },
@@ -55,8 +55,10 @@ describe("persisted domain model settings and upgrade", () => {
     const options = await models.options("directory");
     expect(options.models).toContainEqual({ name: "main", type: "chat", levels: ["default", "none", "low", "high", "max"] });
     expect(JSON.stringify(options)).not.toContain("private");
+    expect(read.models.main).toMatchObject({ responseMode: "complete" });
     const lease = litellmEntry(await models.resolve("directory"));
     expect(lease.model_info).toMatchObject({
+      response_mode: "complete",
       reasoning_plan: { "openai-chat-completions": { kind: "standard", actual: "none" } },
       additional_request_parameters: model.additionalRequestParameters,
     });

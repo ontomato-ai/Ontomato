@@ -343,6 +343,50 @@ class GatewayEgressTest(unittest.IsolatedAsyncioTestCase):
                 else:
                     self.assertNotIn("dimensions", body)
 
+    async def test_complete_response_mode_adapts_chat_and_responses_streams(self):
+        for api in ("chat", "responses"):
+            for mode in ("complete", "stream"):
+                with self.subTest(api=api, mode=mode):
+                    self.upstream.clear()
+                    info = {} if mode == "stream" else {"response_mode": "complete"}
+                    lease = self.store.issue({"public": Model(
+                        {"model": "openai/gpt-5", "api_key": "fixture-key", "max_retries": 0}, info,
+                    )})
+
+                    streaming = await self.call(lease, api, stream=True)
+                    self.assertEqual(streaming.status_code, 200, streaming.text)
+                    self.assertTrue(streaming.headers["content-type"].startswith("text/event-stream"))
+                    self.assertIs(self.upstream[-1][1].get("stream", False), mode == "stream")
+                    if mode == "stream":
+                        self.assertIn("data: [DONE]" if api == "chat" else "event: response.completed", streaming.text)
+                    elif api == "chat":
+                        frames = [json.loads(line[5:]) for line in streaming.text.splitlines()
+                                  if line.startswith("data: ") and line != "data: [DONE]"]
+                        self.assertEqual(frames[0]["choices"][0]["delta"]["content"], "ok")
+                        self.assertIsNone(frames[0]["choices"][0]["finish_reason"])
+                        self.assertEqual(frames[1]["choices"][0], {"index": 0, "delta": {}, "finish_reason": "stop"})
+                        self.assertEqual(frames[2]["choices"], [])
+                        self.assertEqual(frames[2]["usage"]["total_tokens"], 2)
+                        self.assertIn("data: [DONE]", streaming.text)
+                    else:
+                        positions = [streaming.text.index(f"event: {name}") for name in (
+                            "response.created", "response.output_item.added", "response.output_text.delta",
+                            "response.output_item.done", "response.completed",
+                        )]
+                        self.assertEqual(positions, sorted(positions))
+                        self.assertIn('"delta": "ok"', streaming.text)
+                        self.assertIn('"status": "completed"', streaming.text)
+
+                    complete_json = await self.call(lease, api, stream=False)
+                    self.assertEqual(complete_json.status_code, 200, complete_json.text)
+                    self.assertIs(self.upstream[-1][1].get("stream", False), False)
+                    self.assertIn("application/json", complete_json.headers["content-type"])
+
+    async def test_egress_merge_has_no_stream_special_case(self):
+        request = httpx.Request("POST", "https://upstream.test", content=json.dumps({"stream": True}))
+        encoded = await egress.encode_request(request, egress.Call(None, {"stream": False}))
+        self.assertIs(json.loads(encoded.content)["stream"], False)
+
     async def test_transport_options_and_pools_before_and_after_encoding(self):
         outcomes = []
         transports = []

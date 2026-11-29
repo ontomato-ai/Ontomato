@@ -44,7 +44,13 @@ saved key in the same domain and model ID, consuming duplicate masks in stored o
 Ciphertext and unmatched masks are rejected; plaintext replacement values are never echoed.
 Tests restore masks against saved data, never save, and cancel when the upstream request is
 cancelled. Connection errors expose the safe `MODEL_TEST_FAILED` result. Read failures never
-become empty writable state. Existing parameter defaults and custom-request overrides remain.
+become empty writable state. Existing parameter defaults and custom-request overrides remain, with one boundary: a chat model's
+optional `responseMode` (`"stream"` by default, or `"complete"`) owns upstream response transport.
+Custom request parameters must not set top-level `stream`; the contract rejects it because that value
+is determined by the model's response mode. When a complete-mode model answers a downstream streaming
+request, the gateway requests a complete upstream response and adapts only the terminal response into
+the API's terminal SSE sequence; it does not fabricate token-by-token increments. Downstream
+non-streaming requests remain JSON, and streaming models keep their existing pass-through stream.
 
 Ontology is the browser's management host. The gateway prefix is `/api/data-query`:
 

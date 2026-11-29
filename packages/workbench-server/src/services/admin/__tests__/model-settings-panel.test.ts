@@ -403,11 +403,15 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
     };
 
     const embedding = await render("embed-3");
-    expect(embedding.values).toMatchObject({ dimensions: 1536, sendDimensions: true });
+    expect(embedding.values).toMatchObject({ dimensions: 1536, sendDimensions: true, responseMode: null });
     expect(embedding.fields.find(field => field.path === "/sendDimensions"))
       .toMatchObject({ section: "parameters", control: { kind: "switch" } });
+    expect(embedding.fields.some(field => field.path === "/responseMode")).toBe(false);
 
     const chat = await render("gpt-4o");
+    expect(chat.values).toMatchObject({ responseMode: "stream" });
+    expect(chat.fields.find(field => field.path === "/responseMode"))
+      .toMatchObject({ section: "parameters", control: { kind: "select" } });
     expect(chat.fields.some(field => field.path === "/sendDimensions")).toBe(false);
   });
 
@@ -421,6 +425,18 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
     );
     expect(result.kind).toBe("success");
     expect(storedSettings.models["embed-3"]).toMatchObject({ dimensions: 1536, sendDimensions: false });
+  });
+
+  it("saves a chat model's complete response mode", async () => {
+    const editModel = writeOp(`${MODEL_ENTRY}.save`);
+    const result = await editModel.execute(
+      makeHost(),
+      { kind: "object", objectType: MODEL_ENTRY, primaryKey: "gpt-4o" },
+      { values: { responseMode: "complete" } },
+      "chat-response-mode",
+    );
+    expect(result.kind).toBe("success");
+    expect(storedSettings.models["gpt-4o"]).toMatchObject({ type: "chat", responseMode: "complete" });
   });
 
   it("compares submitted values with the owner's current directory before saving", async () => {

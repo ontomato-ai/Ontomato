@@ -157,6 +157,7 @@ const modelFormValuesSchema = z.object({
   name: z.string(),
   model: z.string(),
   type: z.enum(["chat", "embedding"]),
+  responseMode: z.enum(["stream", "complete"]).nullable().optional(),
   contextWindow: z.number().nullable().optional(),
   maxOutputTokens: z.number().nullable().optional(),
   capabilities: z.array(modelCapabilitySchema).nullish(),
@@ -561,6 +562,7 @@ function toModelFormValues(name: string, entry: ModelEntry): ModelFormValues {
     name,
     model: entry.model,
     type: entry.type,
+    responseMode: entry.type === "chat" ? entry.responseMode ?? "stream" : null,
     contextWindow: entry.contextWindow ?? null,
     maxOutputTokens: entry.maxOutputTokens ?? null,
     capabilities: entry.type === "chat" ? entry.overrides?.capabilities ?? null : null,
@@ -657,6 +659,7 @@ function parseModelEntryDraft(raw: Record<string, unknown>, connectionName: stri
     : {
       ...common,
       type: raw.type,
+      ...(defined(raw.responseMode) ? { responseMode: raw.responseMode } : {}),
       ...(defined(raw.contextWindow) ? { contextWindow: raw.contextWindow } : {}),
       ...(defined(raw.maxOutputTokens) ? { maxOutputTokens: raw.maxOutputTokens } : {}),
       ...(Object.keys(overrides).length && { overrides }),
@@ -755,6 +758,7 @@ function buildModelForm(
       name: "",
       model: "",
       type: "chat",
+      responseMode: "stream",
       contextWindow: null,
       maxOutputTokens: null,
       capabilities: null,
@@ -903,6 +907,23 @@ function buildModelForm(
         control: { kind: "switch" as const },
       }]
       : [
+        {
+          path: "/responseMode",
+          label: t("panels.modelSettings.fields.responseMode"),
+          help: t("panels.modelSettings.fields.responseModeHelp"),
+          section: "parameters",
+          required: false,
+          readOnly: false,
+          fullWidth: true,
+          valueSchema: cachedZodToRuntimeJsonSchema(z.enum(["stream", "complete"])),
+          control: {
+            kind: "select" as const,
+            options: ["stream", "complete"].map(value => ({
+              value, label: t(`panels.modelSettings.responseMode.${value}`),
+              description: null, disabled: false, disabledReason: null,
+            })),
+          },
+        },
         {
           path: "/contextWindow",
           label: t("panels.modelSettings.fields.contextWindow"),

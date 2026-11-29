@@ -25,6 +25,7 @@ export interface LitellmEntry {
     max_output_tokens?: number;
     supports_vision?: boolean;
     supports_reasoning?: boolean;
+    response_mode?: "stream" | "complete";
     dimensions?: number;
     send_dimensions?: boolean;
     reasoning_plan?: ReasoningPlan;
@@ -58,6 +59,7 @@ export interface ResolvedChatModel extends ResolvedBase {
   supportsVision: boolean;
   supportsReasoning: boolean;
   reasoningPlan: ReasoningPlan;
+  responseMode: "stream" | "complete";
 }
 
 export interface ResolvedEmbeddingModel extends ResolvedBase {
@@ -107,6 +109,7 @@ export function resolvedModel<M extends ModelEntry>(name: string, connectionName
     supportsVision: reasoning.capabilities.includes("vision"),
     supportsReasoning: reasoning.capabilities.includes("reasoning"),
     reasoningPlan: reasoning.reasoning_plan,
+    responseMode: model.responseMode ?? "stream",
   } as ResolvedOf<M>;
 }
 
@@ -137,6 +140,7 @@ export function litellmEntry(model: ResolvedModel): LitellmEntry {
         ...(model.supportsVision ? { supports_vision: true } : {}),
         ...(model.supportsReasoning ? { supports_reasoning: true } : {}),
         reasoning_plan: model.reasoningPlan,
+        ...(model.responseMode === "complete" ? { response_mode: "complete" } : {}),
       }),
     },
   };
