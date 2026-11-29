@@ -4217,7 +4217,7 @@ it("joins mixed operation facts in one read batch and keeps binding skips separa
   expect(admitted.value).not.toHaveProperty("removeMetric.unavailable");
 });
 
-it("uses workflow status once for fixed and selected buttons and reuses list rows for catalogue buttons", async () => {
+it("delivers workflow owner conclusions for fixed and catalogue row buttons in the same batch", async () => {
   const operations: RegisteredDataRead = { source, memberPath: request.memberPath, operations: true, inputs: {} };
   const action = (id: string) => ({ kind: "PlatformOperation", id });
   const target = (primaryKey: string) => ({ className: WORKFLOW, primaryKey });
@@ -4242,11 +4242,19 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
     } },
     inputs: { selected: target("revisable") },
   };
-  const workflows = [
-    { id: "active", name: "Active workflow", status: "ACTIVE", hasDraft: false },
-    { id: "revisable", name: "Active workflow with a draft", status: "ACTIVE", hasDraft: true },
-    { id: "draft", name: "Draft workflow", status: "DRAFT", hasDraft: false },
+  const rows = [
+    { primaryKey: "active", label: "Active workflow", fields: {} },
+    { primaryKey: "revisable", label: "Active workflow with a draft", fields: {} },
+    { primaryKey: "draft", label: "Draft workflow", fields: {} },
   ];
+  const yes = { available: true };
+  const no = (reason: string) => ({ available: false, unavailable: { reason } });
+  const deleteActive = no("L’opération de suppression est refusée par le propriétaire.");
+  const conclusions = {
+    active: { [ACTIVATE_WORKFLOW]: no("Actif."), [DEACTIVATE_WORKFLOW]: yes, [DELETE_WORKFLOW]: deleteActive },
+    revisable: { [ACTIVATE_WORKFLOW]: yes, [DEACTIVATE_WORKFLOW]: yes, [DELETE_WORKFLOW]: deleteActive },
+    draft: { [ACTIVATE_WORKFLOW]: yes, [DEACTIVATE_WORKFLOW]: no("Brouillon."), [DELETE_WORKFLOW]: yes },
+  };
   const localized = { ...credentials, locale: "fr" };
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const placement of [catalogue, selected, selected, catalogue]) {
@@ -4260,13 +4268,13 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
     selection: { typeId: WORKFLOW, method: "query" },
   });
   const denied = { status: "forbidden", code: "OBJECT_FORBIDDEN", error: "Placement denied" };
-  // Each selected button reads its workflow's state; the batch reader sends a repeated state once.
-  const revisable = { status: "ready", payload: { id: "revisable", status: "ACTIVE", hasDraft: true } };
+  // The shared state response already contains the owner's localized conclusions.
+  const revisable = { status: "ready", payload: { id: "revisable", operations: conclusions.revisable } };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
     { status: "ready" },
     revisable, revisable, revisable, { status: "error", code: "WORKFLOW_NOT_FOUND", error: "Workflow not found" },
     denied, denied, denied, denied,
-    { status: "ready", payload: { workflows, subjects: [], actions: [], grants: [] } },
+    { status: "ready", payload: { rows, total: rows.length }, rowOperations: { [WORKFLOW]: conclusions } },
   ] });
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
@@ -4277,7 +4285,7 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
   const reads = mocks.read.mock.lastCall![1];
   expect(reads.map((item: { call?: unknown }) => item.call)).toEqual([
     undefined, ...[1, 2].flatMap(() => [state("revisable"), state("revisable"), state("revisable"), state("missing")]),
-    { type: WORKFLOW, name: "query", parameters: {} },
+    { type: WORKFLOW, name: "query", parameters: {}, rowOperations: [ACTIVATE_WORKFLOW, DEACTIVATE_WORKFLOW, DELETE_WORKFLOW] },
   ]);
   expect(reads).toMatchObject(reads.map(() => ({ uses: [{ target: { kind: "PROJECTION", id: "workflows" } }] })));
   expect(results).toMatchObject([
@@ -4287,7 +4295,7 @@ it("uses workflow status once for fixed and selected buttons and reuses list row
     { status: "ready", value: {
       activate: { handlerRef: ACTIVATE_WORKFLOW },
       deactivate: { target: { source: "input", input: "selected" } },
-      delete: { unavailable: { reason: expect.any(String) } },
+      delete: { unavailable: deleteActive.unavailable },
       missing: { unavailable: { reason: localizedWorkflowNotFound } },
     } },
     { status: "forbidden", reason: "Placement denied" },

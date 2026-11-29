@@ -1718,5 +1718,105 @@
   {
     "key": "panels.workflow.automaticReserved",
     "value": "Automatic invocation is reserved for future use."
+  },
+  {
+    "key": "panels.workflow.fields.status",
+    "value": "Status"
+  },
+  {
+    "key": "panels.workflow.fields.statusBadges",
+    "value": "Status"
+  },
+  {
+    "key": "panels.workflow.fields.version",
+    "value": "Version"
+  },
+  {
+    "key": "panels.workflow.fields.activeGrantVersion",
+    "value": "Active grant revision"
+  },
+  {
+    "key": "panels.workflow.fields.statusCode",
+    "value": "Status code"
+  },
+  {
+    "key": "panels.workflow.fields.hasDraft",
+    "value": "Has draft"
+  },
+  {
+    "key": "panels.workflow.fields.hasDraftLabel",
+    "value": "Draft"
+  },
+  {
+    "key": "panels.workflow.fields.stepsSummary",
+    "value": "Steps"
+  },
+  {
+    "key": "panels.workflow.fields.grantsSummary",
+    "value": "Grants"
+  },
+  {
+    "key": "panels.workflow.fields.createdBy",
+    "value": "Created by"
+  },
+  {
+    "key": "panels.workflow.fields.reviewedBy",
+    "value": "Last activated by"
+  },
+  {
+    "key": "panels.workflow.fields.canActivate",
+    "value": "Can activate"
+  },
+  {
+    "key": "panels.workflow.fields.canDeactivate",
+    "value": "Can deactivate"
+  },
+  {
+    "key": "panels.workflow.status.ACTIVE",
+    "value": "Active"
+  },
+  {
+    "key": "panels.workflow.status.INACTIVE",
+    "value": "Inactive"
+  },
+  {
+    "key": "panels.workflow.status.DRAFT",
+    "value": "Draft"
+  },
+  {
+    "key": "panels.workflow.noSteps",
+    "value": "No steps defined"
+  },
+  {
+    "key": "panels.workflow.noGrants",
+    "value": "No grants"
+  },
+  {
+    "key": "panels.workflow.grantsSummary",
+    "value": "{capabilities} capabilities granted to {roles} roles"
+  },
+  {
+    "key": "panels.workflow.caseScopedSummary",
+    "value": "{steps} steps use per-case authorization"
+  },
+  {
+    "key": "panels.workflow.grantsUnavailable",
+    "value": "Could not read grants"
+  },
+  {
+    "key": "panels.workflow.unspecified",
+    "value": "Unspecified"
+  },
+  {
+    "key": "panels.workflow.unavailable.alreadyActive",
+    "value": "This workflow is already active and has no draft."
+  },
+  {
+    "key": "panels.workflow.unavailable.notActive",
+    "value": "Only an active workflow can be deactivated."
+  },
+  {
+    "key": "panels.workflow.unavailable.activeCannotDelete",
+    "value": "Deactivate this workflow before deleting it."
   }
 ]
