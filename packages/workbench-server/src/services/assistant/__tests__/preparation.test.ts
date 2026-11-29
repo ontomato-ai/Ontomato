@@ -21,6 +21,16 @@ function request(executionUserId:string|null=null):AssistantPreparation {
 }
 beforeEach(()=>{vi.resetAllMocks();mocks.open.mockResolvedValue({id:"run"});mocks.turns.mockResolvedValue([]);mocks.identities.mockResolvedValue({runs:[]});
  mocks.session.mockResolvedValue({messages:[{id:'input',runId:null,messageSeq:1,message:{role:'user',content:'Question',timestamp:1}}]});mocks.skills.mockResolvedValue({skills:[{skill:analyst,digest}],pageControl:true});mocks.callback.mockReturnValue({value:'wbc2.sealed-callback'});mocks.overview.mockResolvedValue('Ontology');});
+it('injects stored delegation targets for configurable assistants and omits them for hosted system assistants',async()=>{
+ const targets=[{providerId:'workbench',agentId:'target-agent'},{providerId:'ontology',agentId:'dd3b91b9-9214-4aa6-9937-fb07fd37b232'}];
+ const input=request();input.a.delegation_targets=targets;
+ expect((await prepareAnalystRun(input)).definition.delegationTargets).toEqual(targets);
+ input.a.delegation_targets=[];
+ expect((await prepareAnalystRun(input)).definition.delegationTargets).toEqual([]);
+ input.a.delegation_targets=targets;input.a.kind='ops-diagnosis';
+ expect((await prepareAnalystRun(input)).definition).not.toHaveProperty('delegationTargets');
+});
+
 it('keeps the initiator identity for caller ownership and native skills in self mode',async()=>{
  const input=request();const run=await prepareAnalystRun(input);
  expect(run.definition.engine).toBe('pi');

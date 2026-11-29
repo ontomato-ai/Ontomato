@@ -224,7 +224,7 @@ export async function saveAgentDefinitionSnapshot(
       set("icon", "icon", input.icon);
       set("classNames", "class_names", JSON.stringify(input.classNames));
       set("enabledMcpServiceIds", "enabled_mcp_service_ids", JSON.stringify(input.enabledMcpServiceIds));
-      set("delegationTargets", "delegation_targets", input.delegationTargets === undefined ? undefined : JSON.stringify(input.delegationTargets));
+      set("delegationTargets", "delegation_targets", input.delegationTargets === undefined || input.delegationTargets === null ? input.delegationTargets : JSON.stringify(input.delegationTargets));
       set("sortOrder", "sort_order", input.sortOrder);
       set("executionUserId", "execution_user_id", executionUserId);
       set("skills", "skills", skills === undefined ? undefined : JSON.stringify(skills));
@@ -288,7 +288,7 @@ export async function createAgentDefinitionSnapshot(
           id, owner.domainId, input.name, input.description, input.enabled, input.systemPrompt,
           JSON.stringify(input.modelSelection), JSON.stringify(skills), input.icon,
           JSON.stringify(input.classNames), JSON.stringify(input.enabledMcpServiceIds),
-          input.delegationTargets === undefined ? null : JSON.stringify(input.delegationTargets),
+          input.delegationTargets == null ? null : JSON.stringify(input.delegationTargets),
           assistantAgentDefinitionSchema.shape.sortOrder.parse(input.sortOrder), executionUserId, input.engine,
           owner.userId,
         ],

@@ -1355,7 +1355,16 @@ it("parses a task-stream notification with no invented pending-question property
 it("authenticates the session command, uses its active run, delegates a preview run as itself and refuses late calls", async () => {
   const { channel: port } = channel();
   const workspace = await mkdtemp(path.join(os.tmpdir(), "channel-cmd-"));
-  const activeRun: RuntimeRun = { ...run, status: "running", executionUserId: "exec-user", channel: humanChannel };
+  const activeRun: RuntimeRun = {
+    ...run,
+    status: "running",
+    executionUserId: "exec-user",
+    channel: humanChannel,
+    definition: {
+      systemPrompt: "", modelId: null, skills: [], externalMcp: [], delegationTargets: [context.agent],
+      sandbox: { limits: codeLimitsSchema.parse({ memoryBytes: 1_000_000_000, wallTimeMs: 60_000, cpuSeconds: 60 }) },
+    },
+  };
   const secret = "session-channel-secret";
   const active = { scope, run: activeRun, controller: new AbortController(), sealed: false, workspace, skillCommands: new Set() };
   const session = { runId: runId as string | undefined, credential: Buffer.from(secret) };
@@ -1400,6 +1409,13 @@ it("authenticates the session command, uses its active run, delegates a preview 
     const reserve = vi.spyOn(port.facts, "reserve").mockResolvedValue(childIntent);
     vi.spyOn(port, "prepare").mockResolvedValue();
     mockStartDirectory(port);
+    const outsideList = await post(commandUrl(), {
+      "X-Ontomato-Callback-Credential": secret,
+      "X-Ontomato-Run-Id": runId,
+    }, { op: "start", agent: { providerId: "registered-custom", agentId: "other" }, message: "Count active rows" });
+    expect(outsideList.status).toBe(403);
+    expect((await outsideList.json()).error).toMatchObject({ code: "AGENT_NOT_DELEGATABLE" });
+    expect(reserve).not.toHaveBeenCalled();
     // What a caller says about its execution context is not its identity: the run's channel is.
     const started = await post(commandUrl(), {
       "X-Ontomato-Callback-Credential": secret,
@@ -1753,26 +1769,42 @@ it("RuntimeStore.deleteSession rejects a preparing session and purges unclaimed 
 });
 
 describe("delegation target narrowing", () => {
-  const delegatedRun = (delegationTargets: Array<{ providerId: string; agentId: string }> | null | undefined) => ({
+  const delegatedRun = (delegationTargets: ReadonlyArray<{ providerId: string; agentId: string }> | null | undefined) => ({
     ...run,
-    definition: { systemPrompt: "", modelId: null, skills: [], externalMcp: [], delegationTargets },
+    definition: { systemPrompt: "", modelId: null, skills: [], externalMcp: [], delegationTargets, sandbox: { limits: codeLimitsSchema.parse({ memoryBytes: 1_000_000_000, wallTimeMs: 60_000, cpuSeconds: 60 }) } },
   } as RuntimeRun);
-  const directory = {
-    agents: [
+  const directories = {
+    "registered-custom": [
       { ref: { providerId: "registered-custom", agentId: "reviewer" }, name: "Reviewer", description: "" },
       { ref: { providerId: "registered-custom", agentId: "other" }, name: "Other", description: "" },
     ],
+    ontology: [
+      { ref: { providerId: "ontology", agentId: "dd3b91b9-9214-4aa6-9937-fb07fd37b232" }, name: "Data retrieval", description: "" },
+    ],
   };
+  const allAgents = [...directories["registered-custom"], ...directories.ontology];
+  const crossProviderTargets = [
+    { providerId: "registered-custom", agentId: "reviewer" },
+    { providerId: "ontology", agentId: "dd3b91b9-9214-4aa6-9937-fb07fd37b232" },
+  ];
 
   it.each([
-    ["unconfigured", undefined, 2],
-    ["unrestricted", null, 2],
-    ["empty", [], 0],
-    ["configured", [{ providerId: "registered-custom", agentId: "reviewer" }], 1],
-  ] as const)("filters list only when %s", async (_label, delegationTargets, count) => {
-    vi.stubGlobal("fetch", async () => Response.json(directory));
-    const result = await channel().channel.execute(scope, delegatedRun(delegationTargets), { op: "list" });
-    expect(result).toEqual({ agents: directory.agents.slice(0, count) });
+    ["unconfigured", undefined, allAgents],
+    ["unrestricted", null, allAgents],
+    ["empty", [], []],
+    ["configured across providers", crossProviderTargets, [directories["registered-custom"][0], directories.ontology[0]]],
+  ] as const)("filters list only when %s", async (_label, delegationTargets, agents) => {
+    const { runtime, channel: port } = channel();
+    runtime.options.agentProviders = [
+      ...(runtime.options.agentProviders ?? []),
+      { id: "ontology", hostId: scope.hostId, url: "http://ontology.test/channel", token: "service" },
+    ];
+    vi.stubGlobal("fetch", async (_url: unknown, init: { body?: string }) => {
+      const providerId = JSON.parse(init.body!).providerId as keyof typeof directories;
+      return Response.json({ agents: directories[providerId] });
+    });
+    const result = await port.execute(scope, delegatedRun(delegationTargets), { op: "list" });
+    expect(result).toEqual({ agents });
   });
 
   it("rejects start before creating a session when the target is outside the configured list", async () => {
@@ -1782,6 +1814,44 @@ describe("delegation target narrowing", () => {
     await expect(port.execute(scope, targetRun, { op: "start", agent: { providerId: "registered-custom", agentId: "reviewer" }, message: "Go" }))
       .rejects.toMatchObject({ status: 403, code: "AGENT_NOT_DELEGATABLE" });
     expect(reserve).not.toHaveBeenCalled();
+  });
+
+  it("rejects the same target through the model-facing agent tool wrapper", async () => {
+    const { channel: port } = channel();
+    const targetRun = delegatedRun([{ providerId: "registered-custom", agentId: "other" }]);
+    const tool = port.tool(scope, targetRun);
+    await expect(tool.execute({
+      toolCallId: inputId,
+      toolName: "agent",
+      args: { op: "start", agent: { providerId: "registered-custom", agentId: "reviewer" }, message: "Go" },
+      signal: new AbortController().signal,
+    })).rejects.toMatchObject({ status: 403, code: "AGENT_NOT_DELEGATABLE" });
+  });
+
+  it("documents that the direct /v1/channel/commands gateway carries an external caller, not a run definition", async () => {
+    const { runtime, channel: port } = channel();
+    runtime.options.hosts = [{ id: scope.hostId, token: "fixture-host-token", providers: [context.agent.providerId], channelGateway: true }];
+    Object.assign(runtime, { channel: port });
+    const execute = vi.spyOn(port, "execute").mockResolvedValue({ taskId: runId, sessionRef: source.session, status: "starting" });
+    const server = createRuntimeHttp(runtime).listen(0);
+    try {
+      const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/channel/commands`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer fixture-host-token", "x-domain-id": scope.domainId, "x-correlation-id": inputId },
+        body: JSON.stringify({
+          actor: context.actor,
+          authority: context.authority,
+          language: "en",
+          credential: initiatingCredential,
+          command: { op: "start", agent: { providerId: "registered-custom", agentId: "reviewer" }, message: "Go" },
+        }),
+      });
+      expect(response.status).toBe(200);
+      expect(execute.mock.calls[0]?.[1]).toMatchObject({ kind: "external", actor: { id: runId } });
+      expect(execute.mock.calls[0]?.[1]).not.toHaveProperty("definition");
+    } finally {
+      await new Promise<void>((done) => server.close(() => done()));
+    }
   });
 
   it("does not apply the configured list to send, read, wait, or cancel", async () => {

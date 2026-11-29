@@ -313,7 +313,7 @@
         "component": "PickerDialog",
         "type": "platform:AgentDefinition",
         "data": {
-          "options": "delegationTargetOptions"
+          "rows": "list"
         },
         "state": {
           "open": "delegationPickerOpen",
@@ -332,14 +332,13 @@
         "component": "ReferencePicker",
         "type": "platform:AgentDefinition",
         "data": {
-          "options": "delegationTargetOptions",
-          "selected": "delegationTargetResolve"
+          "rows": "list"
         },
         "config": {
           "refreshable": true
         },
         "name": "可派活智能体数据源（不绘制）",
-        "description": "不绘制；仅由面板脚本读取 delegationTargetOptions 与 delegationTargetResolve，为已选目标表格补充名称、所属应用和状态。",
+        "description": "不绘制；仅由面板脚本读取管理目录 list，为已选目标表格补充名称、所属应用和状态；每行由属主携带 delegationProviderId 与 delegationAgentId。",
         "id": "builtin-product-bf0eb037-ef5c-4606-83be-25b1cc2572d2"
       },
       "executor": {
