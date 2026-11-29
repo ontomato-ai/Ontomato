@@ -14,6 +14,7 @@ import { CHECK, ENTRIES, STYLESHEET } from "./release-entries.mjs";
 import { elementComponents } from "./element-components.mjs";
 import { panelAppearance } from "./panel-appearance.mjs";
 import { writePackageComponentsRelease } from "./package-components-release.mjs";
+import { officePreviewStaticCopyPlugin } from "../agent-shell-ui/build/office-preview-static-copy.mjs";
 import { sdkChunks } from "./sdk-chunks.mjs";
 import {
   catalogueMarkdown,
@@ -169,7 +170,7 @@ async function main() {
     configFile: false,
     root: HERE,
     base: "./",
-    plugins: [vue(), elementComponents(), await panelAppearance(resolve(editionArg)), oneVueRuntime()],
+    plugins: [vue(), officePreviewStaticCopyPlugin(), elementComponents(), await panelAppearance(resolve(editionArg)), oneVueRuntime()],
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
     resolve: {
       alias: [
