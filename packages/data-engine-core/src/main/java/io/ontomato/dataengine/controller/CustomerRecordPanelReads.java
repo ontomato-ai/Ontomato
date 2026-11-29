@@ -6,7 +6,10 @@ import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import io.ontomato.dataengine.service.DataService;
 import io.ontomato.dataengine.service.DslService;
 import io.ontomato.dataengine.service.ExecutionTarget;
+import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OntologyModelException;
+import io.ontomato.dataengine.service.OntologyModelService;
+import io.ontomato.dataengine.service.QueryPermissions;
 import io.ontomato.dataengine.service.OntologyModelService.AttributeView;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
@@ -28,14 +31,16 @@ class CustomerRecordPanelReads {
     private static final String CUSTOMER = "customer:ObjectType";
     private static final String OBJECT_TYPE = "platform:ObjectType";
 
-    private final OntologyModelPanelReads model;
+    private final OntologyModelService model;
     private final DataService data;
     private final DslService dsl;
+    private final LangService messages;
 
-    CustomerRecordPanelReads(OntologyModelPanelReads model, DataService data, DslService dsl) {
+    CustomerRecordPanelReads(OntologyModelService model, DataService data, DslService dsl, LangService messages) {
         this.model = model;
         this.data = data;
         this.dsl = dsl;
+        this.messages = messages;
     }
 
     record Facts(List<AttributeView> attributes, JSONObject answer) {}
@@ -51,7 +56,7 @@ class CustomerRecordPanelReads {
     private NeighborFacts neighbors(SubjectContext subject, Map<String, Object> parameters, ExecutionTarget target) {
         String relationshipId = primaryKey(parameters.get("relationshipId"));
         if (!(parameters.get("node") instanceof Map<?, ?> node)) throw invalid("Expected a center node");
-        String className = scopedClassName(node.get("className"), target);
+        String className = scopedClassName(subject, node.get("className"), target);
         String key = primaryKey(node.get("primaryKey"));
         int limit = positiveInteger(parameters, "limit");
         if (limit > 100) throw invalid("Expected a neighbor limit of at most 100");
@@ -68,7 +73,10 @@ class CustomerRecordPanelReads {
         anchor = new Facts(attributes, JSONObject.of("success", true, "data",
                 JSONObject.of("data", anchor.answer().getJSONObject("data").getJSONObject("data"))));
 
-        var catalog = model.classRelationships(subject, className, language, target);
+        var catalog = OntologyModelService.visibleRelationships(
+                model.relationships(className, subject.identity().domainId(), language), target).stream()
+                .filter(row -> QueryPermissions.relationshipAllowed(subject.liveDataPermission(), row.fromclass(), row.toclass()))
+                .toList();
         var relation = catalog.stream().filter(row -> row.relationship().equals(relationshipId)).findFirst();
         var typeLabels = new LinkedHashMap<String, String>();
         for (var row : catalog) {
@@ -168,8 +176,8 @@ class CustomerRecordPanelReads {
 
     @Bean
     WorkbenchPanelRead customerCreateForm() {
-        return WorkbenchPanelRead.callerScopedMetadata(CUSTOMER, "createForm", (subject, parameters, target) ->
-            Map.of("attributes", classAttributes(subject, scopedClassName(parameters.get("className"), target), language())));
+        return WorkbenchPanelRead.callerScopedLiveData(CUSTOMER, "createForm", (subject, parameters, target) ->
+            Map.of("attributes", classAttributes(subject, scopedClassName(subject, parameters.get("className"), target), language())));
     }
 
     @Bean
@@ -180,12 +188,13 @@ class CustomerRecordPanelReads {
     @Bean
     WorkbenchPanelRead objectTypeInstanceRecord() {
         return WorkbenchPanelRead.callerScopedLiveData(OBJECT_TYPE, "instanceRecord", (subject, parameters, target) -> {
-            String className = scopedClassName(parameters.get("className"), target);
+            String className = scopedClassName(subject, parameters.get("className"), target);
             String primaryKey = primaryKey(parameters.get("primaryKey"));
             String language = language();
-            var definition = modelFacts(() -> model.instanceModel(subject, className, language));
-            return Map.of("record", recordFacts(subject, className, primaryKey, language, definition.attributes()),
-                "type", definition.type());
+            var attributes = classAttributes(subject, className, language);
+            var type = modelFacts(() -> model.objectType(className, subject.identity().domainId(), language));
+            return Map.of("record", recordFacts(subject, className, primaryKey, language, attributes),
+                "type", type);
         });
     }
 
@@ -225,7 +234,7 @@ class CustomerRecordPanelReads {
     }
 
     private Facts query(SubjectContext subject, Map<String, Object> parameters, ExecutionTarget target) {
-        String className = scopedClassName(parameters.get("classname"), target);
+        String className = scopedClassName(subject, parameters.get("classname"), target);
         var page = JSONObject.of("classname", className,
                 "pagenum", positiveInteger(parameters, "pagenum"),
                 "pagecount", positiveInteger(parameters, "pagecount"));
@@ -241,7 +250,7 @@ class CustomerRecordPanelReads {
     }
 
     private Facts record(SubjectContext subject, Map<?, ?> parameters, ExecutionTarget target, boolean requiresPrimaryKey) {
-        String className = scopedClassName(parameters.get("className"), target);
+        String className = scopedClassName(subject, parameters.get("className"), target);
         String primaryKey = primaryKey(parameters.get("primaryKey"));
         String language = language();
         var attributes = classAttributes(subject, className, language);
@@ -257,7 +266,7 @@ class CustomerRecordPanelReads {
     }
 
     private List<AttributeView> classAttributes(SubjectContext subject, String className, String language) {
-        return modelFacts(() -> model.classAttributes(subject, className, language));
+        return modelFacts(() -> model.attributes(className, subject.identity().domainId(), language));
     }
 
     private static <T> T modelFacts(Supplier<T> read) {
@@ -279,9 +288,11 @@ class CustomerRecordPanelReads {
         return key;
     }
 
-    private static String scopedClassName(Object value, ExecutionTarget target) {
+    private String scopedClassName(SubjectContext subject, Object value, ExecutionTarget target) {
         String className = className(value);
         target.requireClasses(List.of(className));
+        if (!QueryPermissions.classAllowed(subject.liveDataPermission(), className))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, messages.get(language(), "Data.dataPermission.noPermission"));
         return className;
     }
 

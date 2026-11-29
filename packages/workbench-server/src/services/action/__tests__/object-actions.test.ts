@@ -3,7 +3,7 @@ import {
   describePanelOperationFromDeclaration, panelOperationDeclarationSchema, panelOwnerOperationDescriptorSchema,
 } from "@ontomato/contracts/panel-operations";
 import { HttpError } from "../../../utils/errors";
-import { createCustomerOntologyReadAdapter } from "../../ontology-model/customer-reads";
+import { readViaJava } from "../../product-panels/java-panel-reads";
 import type { PanelOperationHost } from "../../product-panels/server-operations";
 import {
   ACTIONS_EXECUTE, OBJECT_ACTION_TARGET, describeObjectAction, mergeObjectActionBoundParams, objectActionDeclaration,
@@ -17,7 +17,7 @@ import {
  * with the owner's own refusals.
  */
 
-vi.mock("../../ontology-model/customer-reads", () => ({ createCustomerOntologyReadAdapter: vi.fn() }));
+vi.mock("../../product-panels/java-panel-reads", () => ({ readViaJava: vi.fn() }));
 
 type Init = NonNullable<Parameters<typeof fetch>[1]>;
 function hostWith(answers: Record<string, (init: Init) => Response>) {
@@ -259,17 +259,24 @@ describe("executing an action on a customer object", () => {
   });
 
   it("names the object as the confirming person reads it from the customer ontology owner", async () => {
-    const record = vi.fn(async () => ({ primaryKey: "00123", label: "Order 00123 · ACME", fields: {} }));
-    vi.mocked(createCustomerOntologyReadAdapter).mockReturnValue({ record } as never);
     const { host } = hostWith({});
+    const initiator = { owner: { userId: "confirming", domainId: "d" }, credentials: { token: "confirming-token" } };
+    const confirmingHost = { ...host, initiator };
+    const attribute = { className: "Order", type: "varchar", attrDesc: "", enable: true };
+    const attributes = [
+      { ...attribute, name: "id", showName: "ID", primaryKey: true, businessKey: false },
+      { ...attribute, name: "name", showName: "Name", primaryKey: false, businessKey: true },
+    ];
+    vi.mocked(readViaJava).mockResolvedValueOnce({ viewer: initiator.owner, results: [{
+      status: "ready", payload: { attributes, answer: { success: true, data: { data: { name: "Order 00123 · ACME" } } } },
+    }] });
+    expect(await operation.targetLabel(confirmingHost, target)).toBe("Order 00123 · ACME");
+    expect(readViaJava).toHaveBeenCalledWith(initiator.owner, [{
+      source: { kind: "direct" }, call: { type: "customer:ObjectType", name: "record", parameters: { className: "Order", primaryKey: "00123" } },
+    }], initiator.credentials);
 
-    expect(await operation.targetLabel(host, target)).toBe("Order 00123 · ACME");
-    expect(createCustomerOntologyReadAdapter).toHaveBeenCalledWith(host.initiator.owner, host.initiator.credentials);
-    expect(record).toHaveBeenCalledWith("Order", "00123");
-
-    const refusal = new HttpError(403, "No permission to read this object", "CUSTOMER_DATA_PERMISSION");
-    record.mockRejectedValueOnce(refusal);
-    await expect(operation.targetLabel(host, target)).rejects.toBe(refusal);
+    vi.mocked(readViaJava).mockResolvedValueOnce({ viewer: initiator.owner, results: [{ status: "forbidden", error: "No data permission" }] });
+    await expect(operation.targetLabel(confirmingHost, target)).rejects.toMatchObject({ status: 403, message: "No data permission" });
   });
 
   it("checks the values through the owner's form, then executes its typed parameters", async () => {
