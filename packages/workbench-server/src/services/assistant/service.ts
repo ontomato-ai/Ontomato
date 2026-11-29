@@ -39,6 +39,7 @@ import {
   getPostgresPool,
   qualifiedTable as table,
 } from "../../infrastructure/postgres";
+import { readOwnedSessionDirectoryPage } from "./session-directory";
 import { assistantStore, type AssistantOwner, type SessionRow, type TurnRow } from "./store";
 import {
   answerText,
@@ -143,49 +144,23 @@ export const assistantService = {
     }
     if (cursor && (cursor.agentId !== input.agentId || cursor.workspaceId !== input.workspaceId))
       throw new HttpError(400, "Cursor filters differ");
-    const rows = (
-      await db().query(
-        `SELECT s.*, a.application_id FROM ${table("assistant_sessions")} s LEFT JOIN ${table("assistant_agents")} a ON a.id=s.agent_id AND a.domain_id=s.domain_id WHERE s.domain_id=$1 AND s.owner_id=$2 AND ($3::uuid IS NULL OR s.agent_id=$3) AND ($7::uuid IS NULL OR s.workspace_id=$7) AND ($4::timestamptz IS NULL OR (s.updated_at,s.id)<($4,$5::uuid))
-         ORDER BY s.updated_at DESC,s.id DESC LIMIT $6`,
-        [
-          owner.domainId,
-          owner.userId,
-          input.agentId ?? null,
-          cursor?.updatedAt ?? null,
-          cursor?.id ?? null,
-          input.limit + 1,
-          input.workspaceId ?? null,
-        ],
-      )
-    ).rows as SessionRow[];
-    const selected = rows.slice(0, input.limit);
-    // One status read per page: a row names its latest run, and the run's body is only read by
-    // the history call that opens the conversation.
-    const statuses = selected.length
-      ? await new RuntimeClient(owner.domainId, undefined, owner.userId).sessionStatuses(
-          selected.map((row) => row.id),
-        )
-      : [];
-    const sessions = selected.map((row) =>
-      sessionView(
-        row,
-        statuses.find((s) => s.session.id === row.id)?.latestRun ?? null,
-      ),
-    );
-    const last = selected.at(-1);
+    const { items, next } = await readOwnedSessionDirectoryPage(owner, {
+      agentId: input.agentId,
+      workspaceId: input.workspaceId,
+      limit: input.limit,
+      paginate: true,
+      after: cursor ? { updatedAt: cursor.updatedAt, id: cursor.id } : undefined,
+    });
     return {
-      sessions,
-      nextCursor:
-        rows.length > input.limit && last
-          ? Buffer.from(
-              JSON.stringify({
-                updatedAt: new Date(last.updated_at).toISOString(),
-                id: last.id,
-                agentId: input.agentId,
-                workspaceId: input.workspaceId,
-              }),
-            ).toString("base64url")
-          : null,
+      sessions: items.map(({ session, latestRun }) => sessionView(session, latestRun)),
+      nextCursor: next
+        ? Buffer.from(JSON.stringify({
+          updatedAt: new Date(next.updatedAt).toISOString(),
+          id: next.id,
+          agentId: input.agentId,
+          workspaceId: input.workspaceId,
+        })).toString("base64url")
+        : null,
     };
   },
   async readableSessions(owner: AssistantOwner, ids: string[]) {
