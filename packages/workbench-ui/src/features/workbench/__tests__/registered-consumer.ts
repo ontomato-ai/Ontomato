@@ -1,6 +1,5 @@
+import { registeredContent } from "../../../../../platform-web/src/__tests__/builtin-panel-fixture";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { mount } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 import { afterEach, expect, vi } from "vitest";
@@ -11,7 +10,7 @@ import type { AgentSessionHistoryValue } from "@ontomato/contracts/agent-session
 import { AGENT_DEFINITION, AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
 import type { PanelHumanOperationPreparation } from "@ontomato/contracts/panel-agent";
 import { productPanelReadRequestSchema, type ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
-import { isApplicationPanelUse, productPanelResponseSchema, type ApplicationOpenResponse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
+import { isApplicationPanelUse, type ApplicationOpenResponse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
 import { pilotPageKey, platformPageAccessKey } from "@ontomato/platform-shell";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { installPlatform, nothingAt } from "../../../../../../apps/workbench/web/src/__tests__/panel-frame";
@@ -57,18 +56,6 @@ export function directoryValue(agents: readonly AgentHostAgent[]): ProductPanelR
   })) };
 }
 
-function registeredContent(name = "agents-conversation") {
-  const directory = join(__dirname, "../../../../resources/builtin-panels", name);
-  const read = (name: string) => readFileSync(join(directory, name), "utf8");
-  const metadata = { domainId: null, ownerId: null, editable: false, revision: 1, createdAt: date, updatedAt: date };
-  const { id, input } = JSON.parse(read("registration.json")).panels[0];
-  const panel = { ...input, ...JSON.parse(read("panel.json")), ...metadata,
-    id, visibility: "platform", content: { html: read("panel.html"), module: read("panel.mjs") } };
-  const projections = Object.fromEntries((JSON.parse(read("projections.json")) as { id: string; input: object }[])
-    .map(({ id, input }) => [id, { status: "ready", projection: { ...input, ...metadata, id } }]));
-  return productPanelResponseSchema.parse({ panel, projections });
-}
-
 function eventStream(first?: unknown) {
   return new Response(new ReadableStream({ start(controller) {
     if (first) controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(first)}\n\n`));
@@ -97,7 +84,7 @@ type Options = {
 };
 
 export async function mountRegisteredConsumer(options: Options = {}) {
-  const content = registeredContent();
+  const content = registeredContent("agents-conversation");
   const picker = registeredContent("agents-picker");
   const opened: ApplicationOpenResponse = { applicationId: "agents", use, content, frame: null, allowStandalone: false,
     menu: { names: use.names, singleEntry: true, groups: [], panelUses: [use] } };
