@@ -192,7 +192,13 @@ public class ModelSettingsController {
     return new WorkbenchPanelRead("platform:ModelUsage", "settingsAndAgents", (subject, parameters) -> {
       management.require(subject, READ);
       management.require(subject, AGENTS_READ);
-      return JSONObject.of("settings", panelSettings(subject.identity().domainId()), "agentModels", readAgentModels(subject));
+      String domain = subject.identity().domainId();
+      var facts = JSONObject.of("settings", panelSettings(domain), "agentModels", readAgentModels(subject));
+      if (Boolean.TRUE.equals(parameters.get("usageForm"))) {
+        facts.put("modelOptions", panelRuntimeFacts(() -> readModelOptions(domain)));
+        facts.put("retrieverEditable", retrieverAccess.decide(subject, Verb.EDIT).allowed());
+      }
+      return facts;
     });
   }
 

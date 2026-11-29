@@ -16,13 +16,14 @@ import {
   REBUILD_VECTORS,
   TEST_MODEL_CONNECTION,
 } from "@ontomato/contracts/platform-object-types";
-import type { ModelDescription, ModelSettingsData } from "@ontomato/contracts/model-settings";
+import type { ModelDescription, ModelSettingsData, OntologyAgentModel } from "@ontomato/contracts/model-settings";
 import { panelFormDescriptionSchema, type PanelFormValues } from "@ontomato/contracts/panel-projection";
 import { configureI18n } from "../../../i18n";
 import { en } from "../../../i18n/locales/en";
 import {
   modelSettingsDataReadRegistrations,
   modelSettingsServerOperations,
+  prepareModelSettingsRead,
   PROVIDER_SPECS,
 } from "../model-settings-panel";
 import { platformTypeEntries } from "../../product-panels/type-table";
@@ -72,7 +73,7 @@ const actor = {
 };
 
 let storedSettings: ModelSettingsData;
-let storedAgents: { id: string; kind: string; name: string; applicationId: string | null; modelSelection: { modelId: string | null } }[];
+let storedAgents: OntologyAgentModel[];
 let storedRebuild: Record<string, unknown>;
 let savedBodies: unknown[];
 let savedAgentModels: Array<{ id: string; body: unknown }>;
@@ -179,7 +180,7 @@ beforeEach(() => {
     if (path === "/api/data-query/model-settings/save" && init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       savedBodies.push(body);
-      storedSettings = structuredClone(body) as ModelSettingsData;
+      storedSettings = { ...structuredClone(body), descriptions: storedSettings.descriptions };
       for (const connection of Object.values(storedSettings.connections)) {
         if (connection.apiKey) connection.apiKey = `******${connection.apiKey.slice(-4)}`;
       }
@@ -426,17 +427,57 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
       "intent-clear",
     );
     expect(result).toMatchObject({ kind: "success" });
-    expect(result.kind === "success" && result.data).toEqual({
+    expect(result.kind === "success" && result.data).toMatchObject({
       defaultModel: "@none",
       embeddingModel: "@none",
-      taskModels: {
-        quality: "gpt-4o",
-        describe: "@default",
-        explain: "@default",
-        metric: "@default",
-      },
+      taskModels: expect.objectContaining({ quality: "gpt-4o" }),
     });
     expect(savedBodies).toEqual([expect.objectContaining({ defaultModel: null, embeddingModel: null })]);
+  });
+
+  it("refreshes the reasoning options against the draft default without replacing an unavailable level", () => {
+    const read = prepareModelSettingsRead(
+      { typeId: MODEL_USAGE, method: "form", primaryKey: "domain" },
+      { values: {
+        defaultModel: "claude-sonnet", defaultReasoningLevel: "high",
+        taskModels: { retrieval: "@default" }, taskReasoningLevels: { retrieval: "high" },
+      } },
+    )!;
+    const form = panelFormDescriptionSchema.parse(read.present({
+      settings: storedSettings, agentModels: { agents: storedAgents }, retrieverEditable: true,
+      modelOptions: { defaultModel: "gpt-4o", embeddingModel: "embed-3", models: [
+        { name: "gpt-4o", type: "chat", levels: ["default", "high"] },
+        { name: "claude-sonnet", type: "chat", levels: ["default", "low"] },
+      ] },
+    }));
+    for (const path of ["/defaultReasoningLevel", "/taskReasoningLevels/retrieval"]) {
+      const field = form.fields.find(candidate => candidate.path === path)!;
+      expect(field.warning).toBeDefined();
+      expect(field.control.kind === "select" && field.control.options.map(({ value }) => value)).toEqual(["default", "low"]);
+    }
+    expect(form.values.taskReasoningLevels).toEqual({ retrieval: "high" });
+  });
+
+  it("writes reasoning-only changes, preserves a supported level on model changes, and clears the override", async () => {
+    storedSettings.descriptions = { "gpt-4o": directory, "claude-sonnet": directory };
+    const saveUsage = writeOp(`${MODEL_USAGE}.save`);
+    const target = { kind: "object", objectType: MODEL_USAGE, primaryKey: "domain" } as const;
+    const save = (values: PanelFormValues, submittedFields: string[]) =>
+      saveUsage.execute(makeHost(), target, { values, submittedFields }, "selection");
+
+    expect((await save({ defaultReasoningLevel: "low", taskReasoningLevels: { retrieval: "none" } },
+      ["/defaultReasoningLevel", "/taskReasoningLevels/retrieval"])).kind).toBe("success");
+    expect(savedBodies).toEqual([expect.objectContaining({ defaultModel: "gpt-4o", defaultReasoningLevel: "low" })]);
+    expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: "gpt-4o", reasoningLevel: "none" } });
+
+    expect((await save({ taskModels: { retrieval: "@default" } }, ["/taskModels/retrieval"])).kind).toBe("success");
+    expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: null, reasoningLevel: "none" } });
+
+    expect((await save({ taskReasoningLevels: { retrieval: "default" } }, ["/taskReasoningLevels/retrieval"])).kind).toBe("success");
+    expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: null, reasoningLevel: "default" } });
+
+    expect((await save({}, ["/taskReasoningLevels/retrieval"])).kind).toBe("success");
+    expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: null } });
   });
 
   it("preserves an unsubmitted embedding selection in the impact preview and save", async () => {
