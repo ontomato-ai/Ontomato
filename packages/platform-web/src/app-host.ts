@@ -371,21 +371,21 @@ export function expandDeclaredComposer(entry:PageComposerRequest){
 async function confirmPanelOperation(source:object,{intentId}:AppBridgeConfirmPanelOperation):Promise<AppBridgeConfirmPanelOperationResult>{
   const panel=panelFrames.get(source);
   if(!panel)throw new Error('This operation is not declared by the panel');
+  const admit = (operationId: string) => {
+    const declared = [...panel.memberProjections].some(([member, projectionId]) =>
+      operationId.startsWith(`${member}.`) && operationId.length > member.length + 1 && panel.bindings.get(projectionId) != null);
+    if (!declared) throw new Error("This operation is not declared by the panel");
+  };
   const locator = panel.readSource;
   if (locator.kind === "candidate" || locator.kind === "app-candidate") {
-    // Node checks the frozen member path and local operation under this candidate on both calls.
-    return confirmPanelIntent(locator, intentId, undefined, undefined, {
+    return confirmPanelIntent(locator, intentId, undefined, admit, {
       beforeDispatch() {
         if (panelFrames.get(source) !== panel || !panel.open) throw new Error("This candidate is no longer shown");
       },
     });
   }
   const registered = panel.registered!;
-  return confirmPanelIntent(registered.use,intentId,registered.changed,operationId=>{
-    const declared=[...panel.memberProjections].some(([member,projectionId])=>operationId.startsWith(`${member}.`)
-      &&operationId.length>member.length+1&&panel.bindings.get(projectionId)!=null);
-    if(!declared)throw new Error('This operation is not declared by the panel');
-  });
+  return confirmPanelIntent(registered.use, intentId, registered.changed, admit);
 }
 
 /** Both mounts use Node's frozen confirmation and dispatch under the same placement. */
