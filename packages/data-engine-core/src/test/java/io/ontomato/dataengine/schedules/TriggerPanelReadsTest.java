@@ -4,6 +4,8 @@ import static io.ontomato.dataengine.schedules.ScheduleJson.*;
 import static io.ontomato.dataengine.service.authorization.AuthorizationService.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.ontomato.dataengine.applications.ApplicationCatalog;
@@ -27,6 +29,8 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class TriggerPanelReadsTest {
   private final TaskStore store = mock(TaskStore.class);
@@ -101,6 +105,144 @@ class TriggerPanelReadsTest {
   }
 
   @Test
+  void countsAndPanelRowsUseTheSameAttentionWithExistingVisibilityAndFilter() {
+    var paused = trigger("paused");
+    var recent = trigger("recent");
+    var hidden = trigger("hidden");
+    for (var task : List.of(paused, recent)) {
+      when(task.summary()).thenReturn(array());
+      when(task.executor()).thenReturn("admin");
+      when(task.updatedAt()).thenReturn(Instant.EPOCH);
+    }
+    var frequency = object("kind", "daily", "time", "09:00");
+    when(paused.definition()).thenReturn(new TaskDefinition("paused", null, object(), null, frequency,
+        "UTC", null, null, "workflow", "wf"));
+    when(recent.definition()).thenReturn(new TaskDefinition("recent", "agents", object("agentId", "agent-1"), "v1",
+        frequency, "UTC", null, null, "application", null));
+    when(paused.pause()).thenReturn(new TaskStore.Failure("credential_invalid", "Expired"));
+    when(store.candidates("tenant", null, null, null)).thenReturn(List.of(paused, recent, hidden));
+    when(store.candidates("tenant", null, null, Trigger.PUBLISHED)).thenReturn(List.of(paused, recent, hidden));
+    when(definitions.canRead(argThat(actor -> actor.identity().userId().equals("admin")),
+        argThat(access -> !access.target().id().equals("hidden")))).thenReturn(true);
+    var activeId = UUID.randomUUID();
+    var completed = mock(TaskStore.Run.class);
+    when(completed.status()).thenReturn("completed");
+    when(completed.summaryView("admin")).thenReturn(object("status", "completed"));
+    when(store.runViews(List.of("paused", "recent"), "admin")).thenReturn(List.of(
+        new TaskStore.RunViews("paused", activeId, null, null, null),
+        new TaskStore.RunViews("recent", null, null, null, completed)));
+    when(capabilities.names("tenant", List.of(paused, recent))).thenReturn(new TriggerCapabilities.Names(Map.of(), Map.of()));
+
+    var catalogue = reads.triggerPanelCatalogue().handler();
+    var rows = JSON.valueToTree(catalogue.read(subject, Map.of("status", Trigger.PUBLISHED)));
+    assertEquals("paused", rows.at("/0/task/id").asText());
+    assertEquals(object("isRunning", true, "needsIntervention", true, "attentionGroup", "issues"), rows.at("/0/attention"));
+    assertEquals("results", rows.at("/1/attention/attentionGroup").asText());
+    when(store.runViews(List.of("recent"), "admin"))
+        .thenReturn(List.of(new TaskStore.RunViews("recent", null, null, null, completed)));
+    when(capabilities.names("tenant", List.of(recent))).thenReturn(new TriggerCapabilities.Names(Map.of(), Map.of()));
+    var selected = JSON.valueToTree(catalogue.read(subject, Map.of(
+        "scope", "agents", "workspace", "agent", "selectedTask", "recent", "workspaceAgent", "another-agent")));
+    assertEquals(1, selected.size());
+    assertEquals("recent", selected.at("/0/task/id").asText());
+    var lang = mock(LangService.class);
+    when(lang.get(anyString(), anyString())).thenAnswer(call -> call.getArgument(1));
+    var counts = reads.triggerPanelCounts(lang).handler();
+    assertEquals(array().add(object("key", "issues", "label", "platformSchedules.attention.issues", "count", 1L))
+        .add(object("key", "results", "label", "platformSchedules.attention.results", "count", 1L))
+        .add(object("key", "running", "label", "platformSchedules.attention.running", "count", 0L)),
+        counts.read(subject, Map.of("by", "attention")));
+    var kinds = (JsonNode) counts.read(subject, Map.of());
+    assertEquals(2, kinds.at("/0/count").asInt());
+    assertEquals(1, kinds.at("/1/count").asInt());
+    assertEquals(0, kinds.at("/2/count").asInt());
+    assertEquals(1, kinds.at("/3/count").asInt());
+  }
+
+  @Test
+  void reportsFrequencyBoundsFromTheSameRuleOnDraftAndStandaloneRest() throws Exception {
+    var schedules = mock(PlatformTasks.class);
+    when(schedules.create(any(), any(), anyString(), anyBoolean())).thenAnswer(call ->
+        TaskDefinition.input(call.getArgument(1), "UTC", false));
+    var lang = mock(LangService.class);
+    when(lang.get("en", "platformSchedules.frequency.aboveMaximum"))
+        .thenReturn("Number must be less than or equal to {limit}");
+    when(lang.get("zh-CN", "platformSchedules.frequency.belowMinimum"))
+        .thenReturn("数字必须大于或等于 {limit}");
+    var http = MockMvcBuilders.standaloneSetup(new PlatformTaskController(schedules, lang)).build();
+
+    var draftTasks = mock(PlatformTasks.class);
+    when(draftTasks.panelCreateForm()).thenAnswer(call -> object("timeZone", "UTC"));
+    var formReader = new TriggerPanelReads(draftTasks).triggerPanelCreateForm(lang).handler();
+    var published = (JsonNode) formReader.read(subject, Map.of());
+    var frequencySchema = published.path("frequencyValueSchema");
+    var baseline = parse("""
+        {
+        "anyOf": [
+          {"type": "object", "properties": {
+              "kind": {"type": "string", "const": "interval"},
+              "every": {"type": "integer", "minimum": 1, "maximum": 1000},
+              "unit": {"type": "string", "enum": ["minute", "hour", "day"]}
+            }, "required": ["kind", "every", "unit"], "additionalProperties": false},
+          {"type": "object", "properties": {
+              "kind": {"type": "string", "const": "daily"},
+              "time": {"type": "string", "pattern": "^([01]\\\\d|2[0-3]):[0-5]\\\\d$"}
+            }, "required": ["kind", "time"], "additionalProperties": false},
+          {"type": "object", "properties": {
+              "kind": {"type": "string", "const": "weekly"},
+              "weekday": {"type": "integer", "minimum": 1, "maximum": 7},
+              "time": {"$ref": "#/anyOf/1/properties/time"}
+            }, "required": ["kind", "weekday", "time"], "additionalProperties": false},
+          {"type": "object", "properties": {
+              "kind": {"type": "string", "const": "monthly"},
+              "day": {"type": "integer", "minimum": 1, "maximum": 31},
+              "time": {"$ref": "#/anyOf/1/properties/time"}
+            }, "required": ["kind", "day", "time"], "additionalProperties": false},
+          {"type": "object", "properties": {
+              "kind": {"type": "string", "const": "cron"},
+              "expression": {"type": "string", "minLength": 1}
+            }, "required": ["kind", "expression"], "additionalProperties": false}
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+        """);
+    assertEquals(baseline.toString(), frequencySchema.toString());
+    var every = frequencySchema.at("/anyOf/0/properties/every");
+    assertEquals(1, every.path("minimum").intValue());
+    assertEquals(1000, every.path("maximum").intValue());
+    for (int accepted : List.of(every.path("minimum").intValue(), every.path("maximum").intValue())) {
+      var form = (JsonNode) formReader.read(subject, Map.of("frequency",
+          Map.of("kind", "interval", "every", accepted, "unit", "hour")));
+      assertTrue(form.path("frequencyErrors").isEmpty());
+      TaskDefinition.input(intervalDraft(accepted), "UTC", false);
+    }
+    for (var violation : List.of(
+        new FrequencyCase(1001, Locale.ENGLISH, "Number must be less than or equal to 1000"),
+        new FrequencyCase(1e21, Locale.ENGLISH, "Number must be less than or equal to 1000"),
+        new FrequencyCase(0, Locale.SIMPLIFIED_CHINESE, "数字必须大于或等于 1"))) {
+      var form = (JsonNode) formReader.read(subject, Map.of("frequency",
+          Map.of("kind", "interval", "every", violation.every(), "unit", "hour")));
+      assertEquals("every", form.at("/frequencyErrors/0").asText());
+      http.perform(post("/platform/triggers").locale(violation.locale()).header("Idempotency-Key", UUID.randomUUID())
+              .contentType(MediaType.APPLICATION_JSON).content(intervalDraft(violation.every()).toString()))
+          .andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"))
+          .andExpect(jsonPath("$.error.message").value("Invalid every"))
+          .andExpect(jsonPath("$.error.fields[0].field").value("/frequency/every"))
+          .andExpect(jsonPath("$.error.fields[0].code").value("invalid_number"))
+          .andExpect(jsonPath("$.error.fields[0].message").value(violation.message()));
+    }
+  }
+
+  private record FrequencyCase(Number every, Locale locale, String message) {}
+
+  private static JsonNode intervalDraft(Number every) {
+    return object("title", "Report", "targetKind", "workflow", "targetId", "workflow",
+        "notifyEmail", null, "content", object("inputs", object()),
+        "frequency", object("kind", "interval", "every", every, "unit", "hour"));
+  }
+
+  @Test
   void masksAnotherExecutorsRunEvenForAReadableDefinition() {
     var id = UUID.randomUUID();
     var readable = trigger("readable");
@@ -137,7 +279,7 @@ class TriggerPanelReadsTest {
     when(capabilities.targets(argThat(actor -> actor.identity().userId().equals("admin")
         && actor.identity().domainId().equals("tenant") && actor.roles() == subject.roles()))).thenReturn(targets);
 
-    var result = (JsonNode) reads.triggerPanelForm().handler().read(subject, Map.of("primaryKey", "editable"));
+    var result = (JsonNode) reads.triggerPanelForm(mock(LangService.class)).handler().read(subject, Map.of("primaryKey", "editable"));
     assertEquals("agents", result.at("/task/appId").asText());
     assertEquals("Edit refused", result.at("/edit/reason").asText());
     assertSame(targets, reads.triggerPanelTargets().handler().read(subject, Map.of()));

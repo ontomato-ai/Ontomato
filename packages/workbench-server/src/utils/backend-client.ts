@@ -310,7 +310,7 @@ async function backendRequest(
           omitSuccess = false;
         }
       }
-      if (!endpoint.startsWith("/observe/logs") && !omitSuccess)
+      if (!omitSuccess)
         logger.info("ontology call completed", { kind: "downstream", target: "ontology", durationMs: Math.floor(performance.now() - started), outcome });
     }
 

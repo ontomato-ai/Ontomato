@@ -172,10 +172,9 @@ export type PanelWriteServerOperation = ServerOperation & (
        * leaves nothing to read after) and gives the sentence as the success's message, for the reader and an agent.
        */
       done?(host: PanelOperationHost, name: string): string;
-      upload?: undefined;
     } & (
-      { batch: false } |
-      { batch: true; executeBatch(host: PanelOperationHost, calls: readonly PanelBatchCalls[number][], intentId: string): Promise<PanelOperationOutcome> }
+      { batch: false; upload?: PanelUploadDeclaration } |
+      { batch: true; upload?: undefined; executeBatch(host: PanelOperationHost, calls: readonly PanelBatchCalls[number][], intentId: string): Promise<PanelOperationOutcome> }
     )) |
     UntargetedExecution & {
       /** An action that acts on no selected object, such as creating one from a file. */
@@ -244,7 +243,7 @@ const runtimeJsonSchema = (schema: z.ZodTypeAny) => cachedZodToRuntimeJsonSchema
 const declarationCache = new WeakMap<PanelServerOperation, PanelOperationDeclaration>();
 const operations = new Map(registrations.map(operation => {
   requirePanelOperationLabelKey(operation);
-  requireDeclaredUploadInput(operation);
+  if (panelOperationUpload(operation)) operationDeclaration(operation);
   requirePlatformFormSaveAgreement(operation);
   return [operation.handlerRef, operation];
 }));
@@ -259,12 +258,14 @@ function requirePlatformFormSaveAgreement(handler: PanelServerOperation) {
 
 function requireDeclaredUploadInput(handler: PanelServerOperation) {
   const upload = panelOperationUpload(handler);
+  if (upload && handler.batch)
+    throw new Error(`Owner operation '${handler.handlerRef}' cannot declare an upload for a batch`);
   const properties = upload && (jsonSchema(handler.inputSchema) as { properties?: Record<string, unknown> }).properties;
   if (upload && !properties?.[upload.input])
     throw new Error(`Owner operation '${handler.handlerRef}' declares upload input '${upload.input}' outside its input schema`);
 }
 
-/** The declared file input of a write action without a target. */
+/** The declared file input of a single write action. */
 export function panelOperationUpload(handler: PanelServerOperation) {
   return handler.effect === "write" && handler.kind === "action" ? handler.upload : undefined;
 }
@@ -272,6 +273,7 @@ export function panelOperationUpload(handler: PanelServerOperation) {
 export function operationDeclaration(handler: PanelServerOperation): PanelOperationDeclaration {
   const cached = declarationCache.get(handler);
   if (cached) return cached;
+  requireDeclaredUploadInput(handler);
   const declaration = deepFreeze(panelOperationDeclarationSchema.parse({
     id: handler.handlerRef,
     kind: handler.kind,

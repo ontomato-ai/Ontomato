@@ -9,7 +9,6 @@ import { scheduledTaskPanelTextEn as schedulePanelText } from "../panel-text";
 export default {
   platformSchedules: {
     panelFields: schedulePanelText.panelFields,
-    targetKind: schedulePanelText.targetKind,
     definitionStatus: schedulePanelText.definitionStatus,
     panelRunStarted: schedulePanelText.panelRunStarted,
     title: "Task triggers",

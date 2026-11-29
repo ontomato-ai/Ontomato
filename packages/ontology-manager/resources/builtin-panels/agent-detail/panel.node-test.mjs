@@ -52,13 +52,65 @@ test("unsaved changes are owned by the sticky save bar rather than the page head
   assert.equal(header.includes(":draft"), false);
 });
 
-test("chat asks the user to save a dirty draft before navigating", async () => {
+test("chat asks the user to save a dirty draft before navigating and honors default or configured chatPath", async () => {
+  assert.deepEqual(panel.manifest.state.chatPath, {
+    type: { kind: "scalar", type: "string" },
+    external: true,
+    default: "/agents/chat",
+  });
+  assert.notEqual(panel.manifest.state.chatPath.deepLink, true);
+  assert.deepEqual(Object.keys(panel.manifest.state).sort(), [
+    "catalogPath",
+    "chatPath",
+    "classChecked",
+    "delegationPickerOpen",
+    "delegationPickerSelected",
+    "grantDialog",
+    "grantPolicy",
+    "grantPolicyId",
+    "grantVerb",
+    "selected",
+    "skillPickerOpen",
+    "skillPickerSelected",
+    "tab",
+    "toolPickerOpen",
+    "toolPickerSelected",
+  ]);
+  assert.match(moduleSource, /import\s*\{[\s\S]*\bpanelAddress\b[\s\S]*\}\s*from\s*"@ontomato\/sdk\/panel"/u);
+  assert.match(moduleSource, /const DEFAULT_CHAT_PATH = "\/agents\/chat"/u);
+
+  const resolvePanelPath = vm.runInNewContext(`${extractFunctionSource(moduleSource, "resolvePanelPath")}; resolvePanelPath`, {});
+  assert.equal(resolvePanelPath(undefined, "/agents/chat"), "/agents/chat");
+  assert.equal(resolvePanelPath("", "/agents/chat"), "/agents/chat");
+  assert.equal(resolvePanelPath("agents/chat", "/agents/chat"), "/agents/chat");
+  assert.equal(resolvePanelPath("/applications/custom-app/workbench", "/agents/chat"), "/applications/custom-app/workbench");
+
+  const stubPanelAddress = (path, state) => {
+    const separator = path.indexOf("?");
+    const route = separator < 0 ? path : path.slice(0, separator);
+    const params = new URLSearchParams(separator < 0 ? "" : path.slice(separator + 1));
+    for (const [key, value] of Object.entries(state)) {
+      params.delete(key);
+      if (value !== null && value !== undefined) params.append(key, String(value));
+    }
+    const search = params.toString().replaceAll("%3A", ":").replaceAll("%7E", "~");
+    return search ? `${route}?${search}` : route;
+  };
+
   const detailDraft = { value: { dirty: true } };
+  const selectedKey = { value: "agent/example" };
+  const chatPath = { value: "/agents/chat" };
   const notices = [];
   const navigations = [];
+  const addressCalls = [];
   const openChat = vm.runInNewContext(`async ${extractFunctionSource(moduleSource, "openChat")}; openChat`, {
-    selectedKey: { value: "agent/example" },
+    selectedKey,
+    chatPath,
     detailDraft,
+    panelAddress: (path, state) => {
+      addressCalls.push([path, { ...state }]);
+      return stubPanelAddress(path, state);
+    },
     notify: ({ kind, text }) => notices.push([kind, text]),
     t: (key) => panel.content.messages.en[key],
     navigate: async (path) => { navigations.push(path); },
@@ -66,12 +118,29 @@ test("chat asks the user to save a dirty draft before navigating", async () => {
 
   await openChat();
   assert.deepEqual(navigations, []);
+  assert.deepEqual(addressCalls, []);
   assert.deepEqual(notices, [["warning", "Save your changes before starting a chat with this agent."]]);
   assert.equal(detailDraft.value.dirty, true);
 
   detailDraft.value.dirty = false;
   await openChat();
+  assert.deepEqual(addressCalls, [["/agents/chat", { agentId: "agent/example" }]]);
   assert.deepEqual(navigations, ["/agents/chat?agentId=agent%2Fexample"]);
+
+  chatPath.value = "/applications/custom-app/workbench";
+  selectedKey.value = "agent/team&x#1";
+  await openChat();
+  assert.deepEqual(navigations.at(-1), "/applications/custom-app/workbench?agentId=agent%2Fteam%26x%231");
+
+  chatPath.value = "/applications/custom-app/workbench?view=chat";
+  await openChat();
+  assert.deepEqual(navigations.at(-1), "/applications/custom-app/workbench?view=chat&agentId=agent%2Fteam%26x%231");
+
+  detailDraft.value.dirty = true;
+  const countBeforeDirty = navigations.length;
+  await openChat();
+  assert.equal(navigations.length, countBeforeDirty);
+  assert.equal(notices.length, 2);
 });
 
 test("agent detail does not use Element Plus tags, classes, or theme tokens directly", () => {

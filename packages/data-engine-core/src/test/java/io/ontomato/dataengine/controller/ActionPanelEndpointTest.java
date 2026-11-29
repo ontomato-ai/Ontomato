@@ -369,13 +369,173 @@ class ActionPanelEndpointTest {
   }
 
   @Test
+  void derivedPanelReadsPreservePresentationAndCrossSectionReferences() throws Exception {
+    var action = new Action();
+    action.setId("approve-order");
+    action.setDomainId("domain");
+    var function = new Function();
+    function.setCode("# ontomato-python:2");
+    action.setFunction(function);
+    var meaning = new BusinessMeaning();
+    meaning.setOperations(List.of(" Approve the order ", "Notify billing"));
+    meaning.setNegativeEffect(" Billing has started. ");
+    action.setBusinessMeaning(meaning);
+    action.setDefinition(JSONObject.parseObject("""
+        {"name":"Approve order","description":" Approves and links an order ",
+         "declaredTarget":{"className":"Order","keyParameter":"order_id"},"affects":["Order","AuditEntry"],
+         "effects":[
+           {"kind":"EXTERNAL_CALL","narrative":" Calls billing "},
+           {"kind":"DELETE_VECTOR","attrName":"summary_vec","fileIdFrom":"order_id"},
+           {"kind":"CREATE_EDGE","relation":"APPROVED_BY","sourceClass":"Order","targetClass":"Reviewer",
+            "sourceObjectIdFrom":"order_id","targetObjectIdFrom":"reviewer_id"},
+           {"kind":"DELETE_OBJECT","className":"Draft"},
+           {"kind":"UPDATE_OBJECT","title":" Mark approved ","className":"Order","objectIdFrom":"order_id",
+            "assignments":[{"field":"status","valueFrom":"approved"}],
+            "guards":{"properties":{"operator":"logic","and":[
+              {"field":"Order.status","operator":"=","value":"open"},
+              {"field":"Order.id","operator":"=","value":"order_id"}]}}},
+           {"kind":"CREATE_OBJECT","title":"Record audit","className":"AuditEntry"}],
+         "parameters":[
+           {"name":"order_id","type":"STRING","description":" Target order key ","sample":"ORD-1","objectTypes":["Order"],
+            "required":null,"constraints":null},
+           {"name":"order","type":"STRING","sample":{"state":"open"},"objectTypes":[]},
+           {"name":"unused","type":"STRING"}],
+         "submissionCriteria":{"operator":"oR","conditions":[
+           {"objectParameter":"order_id","className":"Order","field":"status","operator":"=","value":"open",
+            "message":"Order must be open"},
+           {"objectParameter":"order_id","className":"Order","field":"status","operator":"=","value":"pending",
+            "failureMessage":"Must be pending"}],
+          "unrepresentable":[null,{"reason":""},{"description":"Reviewer has authority","reason":"Check helper for order_id"}]}}
+        """));
+    action.setCodeSegments(JSONArray.parseArray("""
+        [{"id":"try-1","kind":"TRY_CATCH","title":"Protected approval","narrative":"Guard the write",
+          "codeRange":{"start":1,"end":10},
+          "trySegs":[{"id":"upd-1","kind":"UPDATE_OBJECT","title":"Mark approved","codeRange":{"start":2,"end":5},
+            "class":"Order","objectIdFrom":"order_id","assignments":[{"field":"note","valueFrom":"concat(order_id, order)"}],
+            "filters":{"objects":[{"alias":"o","class":"Order","conditions":"o.id == order_id"}],
+                       "relationship":[{"from":"o","type":"HAS","to":"i"}]},
+            "output":{"fields":["status"],"group_by":"status","sort":"created_at","limit":10}}],
+          "branchArms":[{"condition":"order_id != ''","segs":[{"id":"loop-1","kind":"LOOP","title":"Iterate items",
+            "codeRange":{"start":6,"end":7},"segs":[{"id":"query-1","kind":"QUERY","title":"Read item",
+              "codeRange":{"start":7,"end":7},"expression":"order_id"}]}]}],
+          "catchs":[{"error":"RuntimeError","segs":[{"id":"err-1","kind":"ERROR_HANDLING","title":"Handle failure",
+            "codeRange":{"start":8,"end":8}}]}],
+          "finallySegs":[{"id":"fin-1","kind":"CUSTOM","kindLabel":"Cleanup","title":"Release lock",
+            "codeRange":{"start":9,"end":9},"expression":"order_id"}]}]
+        """));
+    when(actionService.queryById(action.getId())).thenReturn(action);
+    var reader = subject("domain", "user-1");
+    var target = Map.<String, Object>of("primaryKey", action.getId());
+    var mapper = new ObjectMapper();
+    var orderReference = mapper.readTree("""
+        {"kind":"child-reference","parent":{"objectType":"platform:Action","primaryKey":"approve-order"},
+         "collection":"parameters","primaryKey":"order_id","label":"order_id"}
+        """);
+
+    var summary = (JsonNode) controller.actionPanelDerivedSummary().handler().read(reader, target);
+    assertEquals("Approves and links an order", summary.path("subtitle").asText());
+    assertEquals("Order ← order_id", summary.at("/fields/declaredTarget").asText());
+    assertEquals("Billing has started.", summary.at("/fields/negativeEffect").asText());
+    assertEquals("warning", summary.at("/tones/negativeEffect").asText());
+    assertEquals(mapper.readTree("[\"Order\",\"AuditEntry\"]"), summary.at("/tags/affects"));
+    assertFalse(summary.path("fields").has("businessOperations"));
+    assertFalse(summary.path("fields").has("affects"));
+
+    var effects = (JsonNode) controller.actionPanelDerivedEffects().handler().read(reader, target);
+    var effectKeys = new java.util.ArrayList<String>();
+    var effectTones = new java.util.ArrayList<String>();
+    effects.forEach(effect -> { effectKeys.add(effect.path("primaryKey").asText()); effectTones.add(effect.at("/tones/kind").asText()); });
+    assertEquals(List.of("effect-create-0", "effect-update-0", "effect-delete-0", "effect-link-0", "effect-vector-0", "effect-other-0"), effectKeys);
+    assertEquals(List.of("success", "info", "danger", "success", "danger", "warning"), effectTones);
+    assertEquals("status ← approved", effects.at("/1/fields/fields").asText());
+    assertEquals("Order.status = open panels.action.derived.and Order.id = ", effects.at("/1/fields/guards/0").asText());
+    assertEquals(orderReference, effects.at("/1/fields/guards/1"));
+    assertEquals(orderReference, effects.at("/1/fields/locate/1"));
+    assertEquals("Order —APPROVED_BY→ Reviewer", effects.at("/3/fields/target").asText());
+    assertEquals(orderReference, effects.at("/3/fields/locate/1"));
+    assertEquals(" · panels.action.derived.targetTarget ← reviewer_id", effects.at("/3/fields/locate/2").asText());
+    assertEquals("Calls billing", effects.at("/5/subtitle").asText());
+    assertEquals("ActionSegment.kind.EXTERNAL_CALL", effects.at("/5/label").asText());
+
+    var parameters = (JsonNode) controller.actionPanelDerivedParameters().handler().read(reader, target);
+    assertEquals("Target order key", parameters.at("/0/subtitle").asText());
+    assertEquals("Order", parameters.at("/0/tags/objectTypes/0").asText());
+    assertEquals("", parameters.at("/0/fields/required").textValue());
+    assertEquals("{\"state\":\"open\"}", parameters.at("/1/fields/sample").asText());
+    assertEquals("", parameters.at("/2/fields/objectTypes").textValue());
+    assertEquals("", parameters.at("/2/fields/constraints").textValue());
+    assertFalse(parameters.get(2).path("fields").has("codeLocations"));
+    var locations = parameters.at("/0/fields/codeLocations");
+    var locationKeys = new java.util.ArrayList<String>();
+    locations.forEach(location -> locationKeys.add(location.path("primaryKey").asText()));
+    assertEquals(List.of("try-1", "upd-1", "query-1", "fin-1"), locationKeys);
+    assertEquals(mapper.readTree("""
+        {"kind":"child-reference","parent":{"objectType":"platform:Action","primaryKey":"approve-order"},
+         "collection":"codeSegments","primaryKey":"upd-1","label":"Mark approved (L2–5)"}
+        """), locations.get(1));
+
+    var conditions = (JsonNode) controller.actionPanelDerivedConditions().handler().read(reader, target);
+    assertEquals(3, conditions.size());
+    assertEquals("panels.action.derived.or", conditions.at("/0/fields/join").asText());
+    assertEquals(orderReference, conditions.at("/0/fields/expression/0"));
+    assertEquals(" Order.status = open", conditions.at("/0/fields/expression/1").asText());
+    assertEquals("Must be pending", conditions.at("/1/subtitle").asText());
+    assertEquals("custom-0", conditions.at("/2/primaryKey").asText());
+    assertEquals("warning", conditions.at("/2/tones/kind").asText());
+    assertEquals(orderReference, conditions.at("/2/fields/detail/1"));
+
+    var annotated = (JsonNode) controller.actionPanelAnnotatedExplanation().handler().read(reader, target);
+    assertEquals(function.getCode(), annotated.path("code").asText());
+    assertEquals("python", annotated.path("language").asText());
+    var root = annotated.at("/segments/0");
+    assertEquals("Guard the write", root.path("note").asText());
+    assertEquals("warning", root.path("tone").asText());
+    assertEquals(mapper.readTree("{\"start\":1,\"end\":10}"), root.path("lineRange"));
+    assertEquals("ActionSegment.kind.UPDATE_OBJECT", root.at("/children/0/kindLabel").asText());
+    assertEquals("accent", root.at("/children/0/tone").asText());
+    assertEquals("info", root.at("/children/1/children/0/tone").asText());
+    assertEquals("danger", root.at("/children/2/tone").asText());
+    assertEquals("neutral", root.at("/children/3/tone").asText());
+    var details = root.at("/children/0/details");
+    assertEquals(mapper.readTree("""
+        [{"text":"note ← concat("},{"text":"order_id","refKey":"order_id"},{"text":", "},
+         {"text":"order","refKey":"order"},{"text":")"}]
+        """), details.at("/1/parts"));
+    assertEquals("o · Order", details.at("/3/parts/0/text").asText());
+    assertEquals("order_id", details.at("/4/parts/1/refKey").asText());
+    assertEquals("o —HAS→ i", details.at("/5/parts/0/text").asText());
+    assertEquals("10", details.at("/9/parts/0/text").asText());
+    assertEquals(" Approve the order ", annotated.at("/summary/0/items/0").asText());
+    assertEquals(" Billing has started. ", annotated.at("/summary/1/text").asText());
+    assertEquals("warning", annotated.at("/summary/1/tone").asText());
+
+    action.setDefinition(JSONObject.of("name", "Approve order", "description", "  "));
+    var withoutRules = (JsonNode) controller.actionPanelDerivedSummary().handler().read(reader, target);
+    assertFalse(withoutRules.has("subtitle"));
+    assertEquals("• Approve the order\n• Notify billing", withoutRules.at("/fields/businessOperations").asText());
+    assertEquals("panels.action.derived.noTarget", withoutRules.at("/fields/declaredTarget").asText());
+    assertEquals("panels.action.derived.noAffects", withoutRules.at("/fields/affects").asText());
+    assertEquals(mapper.createArrayNode(), controller.actionPanelDerivedEffects().handler().read(reader, target));
+    assertEquals(mapper.createArrayNode(), controller.actionPanelDerivedParameters().handler().read(reader, target));
+    assertEquals(mapper.createArrayNode(), controller.actionPanelDerivedConditions().handler().read(reader, target));
+
+    action.setCodeSegments(null);
+    action.setBusinessMeaning(null);
+    action.setFunction(null);
+    assertEquals(mapper.readTree("{\"language\":\"python\",\"segments\":[]}"),
+        controller.actionPanelAnnotatedExplanation().handler().read(reader, target));
+  }
+
+  @Test
   void selectedActionReadsKeepMissingAndForeignActionsEmptyAndSameDomainRefusals() {
     var reader = subject("domain", "user-1");
     var action = executionAction("a1");
     when(actionService.queryById("a1")).thenReturn(action);
     var target = Map.<String, Object>of("primaryKey", "a1");
     var reads = List.of(controller.actionPanelRecord(), controller.actionPanelTrialSummary(),
-        controller.actionPanelDefinition(), controller.actionPanelExplanation());
+        controller.actionPanelDefinition(), controller.actionPanelExplanation(),
+        controller.actionPanelDerivedSummary(), controller.actionPanelDerivedEffects(), controller.actionPanelDerivedParameters(),
+        controller.actionPanelDerivedConditions(), controller.actionPanelAnnotatedExplanation());
     var denied = new ActionAuthorization.Denied("ACTION_NOT_GRANTED", "Action definition not granted");
     doThrow(denied).when(authorization).requireDefinition(reader, action);
     for (WorkbenchPanelRead read : reads) {

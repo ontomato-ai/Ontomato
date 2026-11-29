@@ -440,7 +440,7 @@ public class ApplicationCatalog {
         for (var row : ordered) {
             var app = row.app();
             boolean maintain = subject.canEdit(app);
-            if (!maintain && !canEnter(app, subject, pageKeys)) continue;
+            if (!canViewCatalogue(app, subject, pageKeys, maintain)) continue;
             boolean isMine = app.getString("domainId") != null && Objects.equals(app.getString("ownerUserId"), ownerId);
             if ("maintainable".equals(scope) && !maintain) continue;
             if ("mine".equals(scope) && !isMine) continue;
@@ -519,6 +519,28 @@ public class ApplicationCatalog {
     private static String catalogueName(JSONObject app, Locale locale) {
         var name = localizedText(app.getJSONObject("names"), locale);
         return name != null ? name : app.getString("id");
+    }
+
+    public Map<String, String> catalogueApplicationNames(SubjectContext subject, Locale locale) {
+        var caller = catalogueSubject(subject);
+        var apps = applicationsInDomain(caller.actor.domainId());
+        var pageKeys = new BuiltinPageKeys(apps);
+        var names = new LinkedHashMap<String, String>();
+        for (var app : apps) {
+            if (canViewCatalogue(app, caller, pageKeys, caller.canEdit(app)))
+                names.put(app.getString("id"), catalogueName(app, locale));
+        }
+        return names;
+    }
+
+    public String catalogueApplicationName(String id, SubjectContext subject, Locale locale) {
+        var caller = catalogueSubject(subject);
+        var apps = applicationsInDomain(caller.actor.domainId());
+        var app = apps.stream().filter(candidate -> id.equals(candidate.getString("id"))).findFirst()
+            .orElseThrow(() -> catalogueNotFound(locale, CatalogueView.PANEL_RECORD));
+        if (!canViewCatalogue(app, caller, new BuiltinPageKeys(apps), caller.canEdit(app)))
+            throw catalogueNotFound(locale, CatalogueView.PANEL_RECORD);
+        return catalogueName(app, locale);
     }
 
     public String builtinName(String id, Locale locale) {
@@ -616,7 +638,7 @@ public class ApplicationCatalog {
             .orElseThrow(() -> catalogueNotFound(locale, view));
         boolean maintain = subject.canEdit(app);
         var pageKeys = new BuiltinPageKeys(apps);
-        if (!maintain && !canEnter(app, subject, pageKeys))
+        if (!canViewCatalogue(app, subject, pageKeys, maintain))
             throw catalogueNotFound(locale, view);
         if (view == CatalogueView.DELETE_AVAILABILITY) return JSONObject.of("canMaintain", maintain);
         if (view == CatalogueView.BUILDER_METADATA) {
@@ -996,6 +1018,10 @@ public class ApplicationCatalog {
 
     private boolean canEnter(JSONObject app, ApplicationSubject subject, BuiltinPageKeys pageKeys) {
         return enterableEntries(app, subject, pageKeys).findFirst().isPresent();
+    }
+
+    private boolean canViewCatalogue(JSONObject app, ApplicationSubject subject, BuiltinPageKeys pageKeys, boolean maintain) {
+        return maintain || canEnter(app, subject, pageKeys);
     }
 
     public boolean canEnter(String id, User user) {

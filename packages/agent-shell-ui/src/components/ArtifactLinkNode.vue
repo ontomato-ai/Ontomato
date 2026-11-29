@@ -6,7 +6,6 @@ import { plainText, type InlineMarkdownNode } from "../artifacts";
 import { messageContextKey, shellContextKey } from "../context";
 import type { ArtifactLinkSlotScope } from "../types";
 import ArtifactCard from "./ArtifactCard.vue";
-import PptArtifactCard from "./PptArtifactCard.vue";
 import SlotOutlet from "./SlotOutlet.vue";
 
 /** markstream link node: outputs/ files become side-panel cards; web links stay links. */
@@ -52,7 +51,7 @@ const linkSlotScope = computed<ArtifactLinkSlotScope>(() => {
       shell.openArtifact({ key: `${runId}:${currentPath}`, artifact: resolvedArtifact.value, title });
     },
     fallback: {
-      component: /\.pptx$/i.test(currentPath) ? PptArtifactCard : ArtifactCard,
+      component: ArtifactCard,
       props: { runId, path: currentPath, title },
     },
   };
@@ -67,13 +66,6 @@ const linkSlotScope = computed<ArtifactLinkSlotScope>(() => {
     :key="`${message.runId}:${path}`"
     :content="shell.slots.artifactLink"
     :scope="linkSlotScope"
-  />
-  <PptArtifactCard
-    v-else-if="path && /\.pptx$/i.test(path)"
-    :key="message.runId + ':' + path"
-    :run-id="message.runId"
-    :path="path"
-    :title="label"
   />
   <ArtifactCard
     v-else-if="path"

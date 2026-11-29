@@ -347,7 +347,7 @@ interface PanelBackHandle {
 Saves one file for the reader, under its own name, and says what was saved.
 
 ```ts
-function savePanelFile(file: { mime: "image/png" | "text/csv" | "application/zip"; bytes: ArrayBuffer | Uint8Array<ArrayBuffer> | Blob; suggestedName: string; }): { kind: "file"; name: string; mime: "image/png" | "text/csv" | "application/zip"; }
+function savePanelFile(file: { mime: "image/png" | "text/csv" | "application/zip" | "application/pdf"; bytes: ArrayBuffer | Uint8Array<ArrayBuffer> | Blob; suggestedName: string; }): { kind: "file"; name: string; mime: "image/png" | "text/csv" | "application/zip" | "application/pdf"; }
 ```
 
 ## Projection outputs and operations

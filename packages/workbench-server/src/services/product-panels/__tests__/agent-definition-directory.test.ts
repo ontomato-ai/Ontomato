@@ -71,6 +71,9 @@ async function deleteRefusal(id: string) {
   return refusal;
 }
 const local = [preset, custom, builder, diagnosis];
+const range = (...objectIds: string[]) => ({ fixed: false, all: false, authorId: null, objectIds });
+const allLocal = range(...local.map(agent => agent.id));
+const applicationNames = { agents: "Agents", "app-builder": "Builder" };
 const definition = (id: string, ownerId: string | null = null) => ({
   target: { domainId: owner.domainId, kind: "AGENT", id },
   ownerFacts: { ownerId, state: "PUBLISHED" },
@@ -111,10 +114,6 @@ beforeEach(() => {
   retrievalWrite.mockImplementation(() => Response.json({ success: true, data: retrieval }));
   fetchOwner.mockImplementation(async (url, init) => {
     const path = new URL(String(url)).pathname;
-    if (path.startsWith("/platform/applications/catalogue/")) {
-      const applicationId = decodeURIComponent(path.split("/").at(-1)!);
-      return Response.json({ success: true, data: { id: applicationId, names: { en: `${applicationId} application` } } });
-    }
     if (path === retrievalPath && init?.method === "GET") return retrievalRead();
     if (path === retrievalPath && init?.method === "PUT") return retrievalWrite();
     if (path === "/authorization/objects/decide-batch") {
@@ -260,15 +259,16 @@ it("does not present candidates when this member's batch read is refused", async
 
 it("combines four sources with localized category fields and stable outputs", async () => {
   const directory = createAgentDefinitionDirectory(owner, credentials);
-  const rows = await directory.list();
+  const rows = await directory.listFromBatch({ VIEW: allLocal, EDIT: allLocal }, {
+    retriever: { ...retrieval, editable: true }, applicationNames,
+  });
   expect(rows.map(row => [row.primaryKey, row.outputs?.category, row.fields?.category])).toEqual([
     [presetId, "preset", "Preset"], [customId, "custom", "Custom"],
     [builderId, "system", "System"], [DIAGNOSIS_AGENT_ID, "system", "System"], [retrievalId, "system", "System"],
   ]);
-  expect(rpcBodies("decide-batch")).toEqual([]);
-  expect(rpcBodies("read-ranges")).toEqual([{ kind: "AGENT", verbs: ["VIEW", "EDIT"] }]);
-  expect(new Headers(rpcCalls("read-ranges")[0][1]?.headers).get("tk")).toBe(credentials.token);
-  expect(new Headers(rpcCalls("read-ranges")[0][1]?.headers).get("X-Ontomato-Query-Service-Token")).toBe("workbench-test-token");
+  expect(rows.map(row => row.fields?.applicationName)).toEqual([
+    "Agents", "Agents", "Builder", "operations", en["panels.agentDefinition.systemLevel"],
+  ]);
   expect(rows.slice(2).every(row => row.tones?.enabled === "success")).toBe(true);
   expect(rows.map(row => [row.primaryKey, row.fields?.icon, row.fields?.agentTitle])).toEqual([
     [presetId, '{"key":"Sparkles","color":"#EEF7FF"}', ["Preset", '{"key":"Sparkles","color":"#EEF7FF"}']],
@@ -277,17 +277,15 @@ it("combines four sources with localized category fields and stable outputs", as
     [DIAGNOSIS_AGENT_ID, "", ["Operations diagnosis", ""]],
     [retrievalId, "", ["Data retrieval", ""]],
   ]);
-  const customRecord = await directory.record(customId);
-  expect(customRecord.outputs).toMatchObject({ category: "custom", canEdit: true, canGrant: true, domainShared: true });
-  expect(customRecord.fields?.domainShared).toBe(true);
-  expect((await directory.record(presetId)).fields?.icon).toBe('{"key":"Sparkles","color":"#EEF7FF"}');
-  expect((await directory.record(retrievalId)).fieldLabels?.category).toBe("Category");
+  expect(fetchOwner).not.toHaveBeenCalled();
   await expect(presentDirectoryCount(local.map(agent => agent.id), 1)).resolves.toEqual({ rows: [], total: 5 });
 });
 
 it("projects delegation candidate owner references without a duplicate observe row", async () => {
   const directory = createAgentDefinitionDirectory(owner, credentials);
-  const rows = await directory.list();
+  const rows = await directory.listFromBatch({ VIEW: allLocal, EDIT: allLocal }, {
+    retriever: { ...retrieval, editable: true }, applicationNames,
+  });
   const refs = rows.map(row => [row.primaryKey, row.fields?.delegationProviderId, row.fields?.delegationAgentId]);
   expect(refs).toEqual([
     [presetId, "workbench", presetId],
@@ -305,34 +303,34 @@ it("omits hidden local system agents without loading their model settings and ke
   decision.mockImplementation(request => "target" in request &&
     (request.target.id === customId || (request.target.id === builderId && request.verb === "VIEW")));
   retrievalRead.mockImplementation(() => Response.json({ success: false, code: 403 }, { status: 403 }));
-  const rows = await directory.list();
+  const rows = await directory.listFromBatch({ VIEW: range(customId, builderId), EDIT: range(customId) }, {
+    retriever: null, applicationNames,
+  });
   expect(rows.map(row => row.primaryKey)).toEqual([customId, builderId]);
   expect(rows.find(row => row.primaryKey === builderId)?.outputs).toMatchObject({ category: "system", canEdit: false, canGrant: false });
   await expect(presentDirectoryCount([customId, builderId], 0)).resolves.toMatchObject({ total: 2 });
   expect(mocks.opsDiagnosis).not.toHaveBeenCalled();
-  await expect(directory.record(retrievalId)).rejects.toMatchObject({ status: 403 });
   decision.mockReturnValue(false);
-  await expect(directory.list()).resolves.toEqual([]);
+  await expect(directory.listFromBatch({ VIEW: range(), EDIT: range() }, { retriever: null, applicationNames })).resolves.toEqual([]);
   await expect(presentDirectoryCount([], 0)).resolves.toMatchObject({ total: 0 });
-  retrievalRead.mockImplementation(() => Response.json({ success: true, data: { ...retrieval, editable: false } }));
-  await expect(directory.list()).resolves.toMatchObject([{ primaryKey: retrievalId, outputs: { canEdit: false, canGrant: false } }]);
+  await expect(directory.listFromBatch({ VIEW: range(), EDIT: range() }, {
+    retriever: { ...retrieval, editable: false }, applicationNames,
+  })).resolves.toMatchObject([{ primaryKey: retrievalId, outputs: { canEdit: false, canGrant: false } }]);
   await expect(presentDirectoryCount([], 1)).resolves.toMatchObject({ total: 1 });
 });
 
 it("shows all system definitions with editable models in the administrator settings directory", async () => {
   const directory = createAgentDefinitionDirectory(owner, credentials);
-  const range = (...objectIds: string[]) => ({ fixed: false, all: false, authorId: null, objectIds });
   const scopes = { VIEW: range(presetId, customId, builderId, DIAGNOSIS_AGENT_ID), EDIT: range(customId, builderId, DIAGNOSIS_AGENT_ID) };
-  const rows = await directory.listFromBatch(scopes, { retriever: { ...retrieval, editable: true } });
+  const rows = await directory.listFromBatch(scopes, { retriever: { ...retrieval, editable: true }, applicationNames });
   expect(rows.filter(row => row.outputs?.category === "system").map(row => [row.primaryKey, row.outputs?.canEdit]))
     .toEqual(expect.arrayContaining(systemIds.map(id => [id, true])));
   expect(mocks.summaries).toHaveBeenCalledWith(owner.domainId, scopes.VIEW, { includeSystem: true, editRange: scopes.EDIT });
   mocks.opsDiagnosis.mockClear();
-  const catalogueReads = fetchOwner.mock.calls.length;
-  const restricted = await directory.listFromBatch({ VIEW: range(customId), EDIT: range() }, { retriever: null });
+  const restricted = await directory.listFromBatch({ VIEW: range(customId), EDIT: range() }, { retriever: null, applicationNames });
   expect(restricted.map(row => row.primaryKey)).toEqual([customId]);
   expect(mocks.opsDiagnosis).not.toHaveBeenCalled();
-  expect(fetchOwner).toHaveBeenCalledTimes(catalogueReads);
+  expect(fetchOwner).not.toHaveBeenCalled();
 });
 
 async function readSystemAgentForm(id: string, facts: JavaPanelReadResult) {
@@ -357,7 +355,12 @@ it.each(systemIds)("checks view and edit separately for system agent %s", async 
   canManage = false;
   retrievalRead.mockImplementation(() => Response.json({ success: true, data: { ...retrieval, editable: false } }));
   retrievalWrite.mockImplementation(() => Response.json({ success: false, code: 403 }, { status: 403 }));
-  const record = await directory.record(id);
+  const agent = local.find(agent => agent.id === id)!;
+  const record = id === retrievalId
+    ? directory.retrievalRecordFromBatch({ retriever: { ...retrieval, editable: false } })
+    : await directory.localRecordFromBatch(agent as Parameters<typeof directory.localRecordFromBatch>[0], {
+      editable: false, applicationName: "Linked application",
+    });
   const expectedApplicationId = id === builderId ? "app-builder" : id === DIAGNOSIS_AGENT_ID ? "operations" : null;
   expect(record.outputs).toEqual({ category: "system", canEdit: false, canGrant: false, applicationId: expectedApplicationId });
   expect(record.fields?.domainShared).toBeUndefined();
@@ -383,8 +386,6 @@ it.each(systemIds)("checks view and edit separately for system agent %s", async 
   }
   decision.mockReturnValue(false);
   retrievalRead.mockImplementation(() => Response.json({ success: false, code: 403 }, { status: 403 }));
-  const viewCode = id === retrievalId ? "FORBIDDEN" : "OBJECT_FORBIDDEN";
-  await expect(directory.record(id)).rejects.toMatchObject({ status: 403, code: viewCode });
   await expect(readSystemAgentForm(id, { status: "forbidden", error: "Agent VIEW required" })).rejects.toMatchObject({ status: 403 });
 });
 

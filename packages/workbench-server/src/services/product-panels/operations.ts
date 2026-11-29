@@ -21,7 +21,8 @@ import { panelOperationImpactSchema } from "@ontomato/contracts/panel-operations
 import { panelFormDescriptionSchema, type PanelFormField } from "@ontomato/contracts/panel-projection";
 import { EXECUTE_OBJECT_ACTION } from "@ontomato/contracts/platform-object-types";
 import {
-  AGENT_UPLOAD_UNSUPPORTED, panelFileInputSchema, panelUploadAccepted, panelUploadFileSchema, type PanelUploadFile, type PanelUploadReceipt,
+  AGENT_UPLOAD_UNSUPPORTED, panelFileInputSchema, panelUploadAccepted, panelUploadExtensions, panelUploadFileSchema,
+  type PanelUploadFile, type PanelUploadReceipt,
 } from "@ontomato/contracts/panel-upload";
 import type { PanelObjectIdentity, PanelOperationCall } from "@ontomato/contracts/panel-manifest";
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
@@ -441,15 +442,19 @@ async function withStagedFile(owner: AssistantOwner, ref: PanelOperationRef, han
 export async function stagePanelUpload(owner: AssistantOwner, credentials: AssistantCredentials, ref: RegisteredPanelOperationRef,
   picked: { name: string; bytes: Buffer } | undefined,
 ): Promise<PanelUploadReceipt> {
+  if (credentials.executionKind === "preview")
+    throw new HttpError(422, PREVIEW_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN);
   const { handler } = writeOperation(await operationForUse(owner, credentials, ref));
   const declared = panelOperationUpload(handler);
   if (!declared) throw new HttpError(422, "This operation does not take a file", "OPERATION_UPLOAD_UNSUPPORTED");
   const { locale } = credentials;
   if (!picked) throw new HttpError(400, tForLocale(locale, "panels.upload.fileRequired"), "UPLOAD_FILE_REQUIRED");
   const accepted = panelUploadAccepted(declared, picked.name);
-  const extensions = declared.accept.map(kind => kind.extension);
-  if (!accepted) throw new HttpError(400, tForLocale(locale, "panels.upload.typeUnsupported", { extensions: extensions.join(", ") }),
-    "UPLOAD_TYPE_UNSUPPORTED", { extensions });
+  if (!accepted) {
+    const extensions = panelUploadExtensions(declared);
+    throw new HttpError(400, tForLocale(locale, "panels.upload.typeUnsupported", { extensions: extensions.join(", ") }),
+      "UPLOAD_TYPE_UNSUPPORTED", { extensions });
+  }
   if (picked.bytes.length > declared.maxBytes)
     throw new HttpError(413, tForLocale(locale, "panels.upload.tooLarge", { megabytes: declared.maxBytes / 1024 / 1024 }),
       "UPLOAD_TOO_LARGE", { maxBytes: declared.maxBytes });

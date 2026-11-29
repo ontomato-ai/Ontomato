@@ -356,8 +356,8 @@ async function planFavoriteList({
     async present(results): Promise<PanelRecord[]> {
       const { payload, visibility } = readyPayload(results[0]!);
       const state = await cache.read("favorite-state", () => readAllFavoriteState(owner)) as Awaited<ReturnType<typeof readAllFavoriteState>>;
-      const titles = objects.map(({ className, primaryKey, title }, index) =>
-        resolveFavoriteObjectTitle(primaryKey, title, customerRecordFact(className, primaryKey, results[index + 1]!)));
+      const titles = objects.map(({ primaryKey, title }, index) =>
+        resolveFavoriteObjectTitle(primaryKey, title, customerRecordFact(results[index + 1]!)));
 
       const { locale } = credentials;
       const language = resolveLocale(locale);

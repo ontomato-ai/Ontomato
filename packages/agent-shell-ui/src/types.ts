@@ -381,8 +381,6 @@ export interface ShellLabels {
   close: string;
   preparing: string;
   artifactMissing: string;
-  downloadPptx?: string;
-  fileDetails?: string;
   downloadFailed?: string;
   menu: string;
   /** Accessible name of the mark on links that open in a new tab; without it the mark is decorative. */

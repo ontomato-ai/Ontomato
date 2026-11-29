@@ -55,7 +55,7 @@ beforeEach(() => {
   saveBlobMock.mockClear();
 });
 
-it("uses the shared artifact download name and disables the frame entry while saving", async () => {
+it("downloads under the artifact file name and disables the frame entry while saving", async () => {
   let finish!: (blob: Blob) => void;
   const mounted = mountPanel({
     readArtifact: vi.fn(async () => new Promise<Blob>((resolve) => { finish = resolve; })),
@@ -68,7 +68,7 @@ it("uses the shared artifact download name and disables the frame entry while sa
 
     finish(new Blob(["pptx"]));
     await vi.waitFor(() => expect(saveBlobMock).toHaveBeenCalledTimes(1));
-    expect(saveBlobMock.mock.calls[0]?.[1]).toBe("deck 2026-11-28_01-02-03.000Z.pptx");
+    expect(saveBlobMock.mock.calls[0]?.[1]).toBe("deck.pptx");
     await vi.waitFor(() => expect(button.disabled).toBe(false));
   } finally {
     mounted.app.unmount();

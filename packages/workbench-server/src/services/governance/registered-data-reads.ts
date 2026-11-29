@@ -1,5 +1,5 @@
 import {
-  DELETE_ORG_POSITION, GENERATE_USER_API_KEY, ORG_UNIT, PERMISSION_POLICY,
+  GENERATE_USER_API_KEY, ORG_UNIT, PERMISSION_POLICY,
   REGENERATE_USER_API_KEY, REMOVE_USER, REVOKE_USER_API_KEY, ROLE, USER,
 } from "@ontomato/contracts/platform-object-types";
 import { z } from "zod";
@@ -49,27 +49,6 @@ function carriedRefusal(reason: string | null | undefined, operation: string, pr
   return { reason };
 }
 
-/** A governance list that carries each row's removal refusal when asked with `inspectRowRemoval`. */
-function removalCarryingList(typeId: string, method: string, removal: string): RegisteredDataReadRegistration {
-  const carried = z.object({ value: z.unknown(), rowRefusals: z.record(refusalSchema) });
-  return {
-    typeId, method, carries: [removal],
-    plan(context) {
-      const call = defaultRegisteredJavaCall(context);
-      if (!context.rowOperations.includes(removal))
-        return { reads: [{ call }], present: results => readyPayload(results[0]).payload };
-      return {
-        reads: [{ call: { ...call, parameters: { ...call.parameters, inspectRowRemoval: true } } }],
-        present: results => carried.parse(readyPayload(results[0]).payload).value,
-        rowFacts(results) {
-          const { rowRefusals } = carried.parse(readyPayload(results[0]).payload);
-          return (operation, { primaryKey }) => carriedRefusal(rowRefusals[primaryKey], operation, primaryKey);
-        },
-      };
-    },
-  };
-}
-
 /** The member owner's refusal field of each operation the member list carries for its rows. */
 const memberRefusalFields: Readonly<Record<string, string>> = {
   [REMOVE_USER]: "remove",
@@ -101,7 +80,7 @@ export const governanceDataReadRegistrations: RegisteredDataReadRegistration[] =
   defaultReadRegistration(ROLE, "query"),
   defaultReadRegistration(PERMISSION_POLICY, "query"),
   defaultReadRegistration(ORG_UNIT, "members"),
-  removalCarryingList(ORG_UNIT, "positions", DELETE_ORG_POSITION),
+  defaultReadRegistration(ORG_UNIT, "positions"),
   memberQueryRegistration,
   customJavaRead(USER, "effectiveAccess", effectiveAccessCall),
   customJavaRead(ROLE, "effectiveAccess", effectiveAccessCall),

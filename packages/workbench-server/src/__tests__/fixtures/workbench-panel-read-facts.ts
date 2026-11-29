@@ -1,5 +1,6 @@
 import { panelAddress } from "@ontomato/contracts/panel-host";
 import { ACTION, APPLICATION, ATTRIBUTE, METRIC_VIEW, OBJECT_TYPE, PRODUCT_PANEL, PRODUCT_PROJECTION, RELATIONSHIP, USER } from "@ontomato/contracts/platform-object-types";
+import { HttpError } from "../../utils/errors";
 import { ownerData, type PanelFixtureRead } from "./workbench-panel-reads-owner";
 
 export const modelOwnerRead: PanelFixtureRead = async ({ type, name, parameters }, owner) => {
@@ -134,28 +135,66 @@ export const metricOwnerRead: PanelFixtureRead = async ({ type, name, parameters
   });
 };
 
+type CustomerFixtureAttribute = {
+  name: string; showName: string; type: string; enable: boolean; businessKey: boolean; primaryKey: boolean;
+};
+
+function customerFixtureRecord(className: string, attributes: CustomerFixtureAttribute[], row: Record<string, unknown>) {
+  const fields = Object.fromEntries(Object.entries(row).map(([name, value]) =>
+    [name, value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value)]));
+  const primaryKey = fields[attributes.find(attribute => attribute.primaryKey)!.name];
+  const parts = attributes.filter(attribute => attribute.enable && attribute.businessKey).map(attribute => fields[attribute.name] ?? "");
+  return {
+    className, primaryKey, label: parts.some(Boolean) ? parts.join(" / ") : primaryKey, fields,
+    fieldLabels: Object.fromEntries(Object.keys(fields).map(name =>
+      [name, attributes.find(attribute => attribute.name === name)?.showName ?? name])),
+  };
+}
+
 export const customerOwnerRead: PanelFixtureRead = async ({ type, name, parameters }, owner) => {
   if (type === OBJECT_TYPE && name === "instanceNeighbors")
     return owner.post("/data/instance-graph/neighborhood", parameters);
-  if (type === OBJECT_TYPE && name === "instanceRecord") {
-    const className = String(parameters.className);
-    const [attributes, answer, view] = await Promise.all([
-      owner.get("/ontology/model/attributes", { className }),
-      owner.post("/data/queryInfoByNode", { class: className, id: `${className}:${parameters.primaryKey}` }),
-      owner.get("/ontology/model/object-type", { className }),
-    ]);
-    return { record: { attributes, answer }, type: view };
-  }
-  if (type !== "customer:ObjectType" && (type !== OBJECT_TYPE || name !== "instances")) return;
+  if (type !== "customer:ObjectType" && (type !== OBJECT_TYPE || !["instances", "instanceRecord"].includes(name))) return;
   if (name === "query" || name === "instances") {
-    const attributes = await owner.get("/ontology/model/attributes", { className: String(parameters.classname) });
-    return { attributes, answer: await owner.post("/data/getWholeClassDataByPage", parameters) };
+    const className = String(parameters.classname);
+    const attributes = await owner.get("/ontology/model/attributes", { className }) as CustomerFixtureAttribute[];
+    const answer = await owner.post("/data/getWholeClassDataByPage", parameters);
+    if (!answer.success) throw new HttpError(422, answer.message, answer.code);
+    const fieldLabels = Object.fromEntries(attributes.filter(attribute =>
+      attribute.enable && answer.readable_fields.includes(attribute.name) && !["array", "string[]", "list"].includes(attribute.type.toLowerCase()))
+      .map(({ name, showName }) => [name, showName]));
+    const rows = (answer.data as Record<string, unknown>[]).map(row => {
+      const record = customerFixtureRecord(className, attributes, row);
+      return {
+        ...record, fieldLabels,
+        ...(name === "instances" && { outputs: {
+          detailPath: panelAddress("/browser/views", { selected: { className, primaryKey: record.primaryKey } }),
+        } }),
+      };
+    });
+    return { rows, fieldLabels, total: answer.total_count };
   }
-  if (name === "record" || name === "form" || name === "createForm") {
+  if (name === "record" || name === "instanceRecord" || name === "form" || name === "createForm") {
     const className = String(parameters.className);
-    const attributes = await owner.get("/ontology/model/attributes", { className });
+    const primaryKey = String(parameters.primaryKey);
+    const attributes = await owner.get("/ontology/model/attributes", { className }) as CustomerFixtureAttribute[];
     if (name === "createForm") return { attributes };
-    return { attributes, answer: await owner.post("/data/queryInfoByNode", { class: className, id: `${className}:${parameters.primaryKey}` }) };
+    const answer = await owner.post("/data/queryInfoByNode", { class: className, id: `${className}:${primaryKey}` });
+    if (name === "form") return { attributes, answer };
+    if (!answer.success) {
+      if (answer.code === "DATA_PERMISSION_DENIED") throw new HttpError(403, answer.message, "CUSTOMER_DATA_PERMISSION");
+      if (answer.code === "OBJECT_NOT_FOUND") throw new HttpError(404, answer.message, "OBJECT_NOT_FOUND");
+      throw new HttpError(502, answer.message, "CUSTOMER_OBJECT_READ_FAILED");
+    }
+    const record = customerFixtureRecord(className, attributes, {
+      ...answer.data.data, [attributes.find(attribute => attribute.primaryKey)!.name]: primaryKey,
+    });
+    if (name === "record") return record;
+    const type = await owner.get("/ontology/model/object-type", { className });
+    return { ...record, outputs: {
+      detailPath: panelAddress("/browser/views", { selected: { className, primaryKey } }),
+      typeLabel: type.showName || className,
+    } };
   }
 };
 
