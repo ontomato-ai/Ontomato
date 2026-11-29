@@ -251,9 +251,7 @@ final class WorkbenchPanelReads {
             if (scope != null && owner instanceof WorkbenchPanelRead.CallerScopedRowOperationsHandler scopedRowOwner)
                 return scopedRowOwner.read(subject, call.parameters(), rowOperations,
                     executionScope.callerTarget(scope, user, subject.liveDataPermission()));
-            if (owner instanceof WorkbenchPanelRead.RowOperationsHandler rowOwner)
-                return rowOwner.read(subject, call.parameters(), rowOperations);
-            throw new OwnerRefusal("PANEL_OPERATION_READ_UNAVAILABLE", "The owner read does not carry row operations");
+            return ((WorkbenchPanelRead.RowOperationsHandler) owner).read(subject, call.parameters(), rowOperations);
         }
         if (scope != null && owner instanceof WorkbenchPanelRead.CallerScopedHandler scopedOwner)
             return scopedOwner.read(subject, call.parameters(), executionScope.callerTarget(scope, user, subject.liveDataPermission()));
@@ -298,6 +296,10 @@ final class WorkbenchPanelReads {
             if (handler == null) return failed(Status.ERROR, "PANEL_READ_UNKNOWN", "The owner read is not registered");
             if (scoped && rejectsCallerScope(handler))
                 return failed(Status.FORBIDDEN, "PANEL_READ_SCOPE_UNSUPPORTED", "The owner read does not accept the caller scope");
+            if (call.rowOperations() != null && !call.rowOperations().isEmpty()
+                    && !(handler instanceof WorkbenchPanelRead read
+                        && read.handler() instanceof WorkbenchPanelRead.RowOperationsHandler))
+                return failed(Status.ERROR, "PANEL_OPERATION_READ_UNAVAILABLE", "The owner read does not carry row operations");
         }
         return new ItemResult(Status.READY, null, null, null, visibility);
     }

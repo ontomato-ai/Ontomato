@@ -346,6 +346,28 @@ class WorkbenchPanelReadsTest {
             """.formatted(type, name);
     }
 
+    private static String directRowOperationRead(String type, String name) {
+        return directRead(type, name).replace("\"parameters\":{}",
+            "\"parameters\":{},\"rowOperations\":[\"roles.delete\"]");
+    }
+
+    @Test
+    void queryAndProductGraphRegistrationTypesRejectRowOperationsBeforeAnyOwnerRead() throws Exception {
+        authenticated();
+
+        http.perform(request(batch(
+                directRowOperationRead("example:type", "query"),
+                directRowOperationRead("platform:MetricView", "parameterForm"),
+                directRowOperationRead("platform:MetricView", "result"),
+                directRowOperationRead("platform:ObjectType", "productGraph"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[*].status", org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("error"))))
+            .andExpect(jsonPath("$.results[*].code", org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("PANEL_OPERATION_READ_UNAVAILABLE"))));
+        verifyNoInteractions(handler, metricForm, metricResult, graphGrants, graphModel, graphAction);
+        verify(identity, never()).requireQueryAccess("u", "d");
+        verifyNoInteractions(dataPermissions);
+    }
+
     @Test
     void directReadRunsMetadataWithoutRegistrationOrUses() throws Exception {
         authenticated();
