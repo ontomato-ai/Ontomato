@@ -1,4 +1,4 @@
-import { agentRunContextSchema, agentAuthoritySchema, agentPendingQuestionSchema, agentExecutionActorRefSchema } from "./agent-channel";
+import { agentRunContextSchema, agentAuthoritySchema, agentPendingQuestionSchema, agentExecutionActorRefSchema, agentRefSchema } from "./agent-channel";
 import { workspaceCommitSchema } from "./workspaces";
 import { serviceLogCorrelationSchema } from "./service-logging";
 import { z } from "zod";
@@ -69,6 +69,7 @@ export const runtimeAgentDefinitionSchema = z
       .strict()
       .optional(),
     externalMcp: z.array(runtimeMcpRefSchema),
+    delegationTargets: z.array(agentRefSchema).nullable().optional(),
   })
   .strict();
 

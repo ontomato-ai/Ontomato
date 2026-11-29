@@ -53,6 +53,7 @@ export const agentDefinitionFromRow = (a: AgentRow, locale?: string) =>
     skills: a.skills,
     classNames: a.class_names,
     enabledMcpServiceIds: a.enabled_mcp_service_ids,
+    delegationTargets: a.delegation_targets ?? null,
     sortOrder: a.sort_order,
     systemPrompt: effectiveSystemPrompt(a, locale),
   });
@@ -223,6 +224,7 @@ export async function saveAgentDefinitionSnapshot(
       set("icon", "icon", input.icon);
       set("classNames", "class_names", JSON.stringify(input.classNames));
       set("enabledMcpServiceIds", "enabled_mcp_service_ids", JSON.stringify(input.enabledMcpServiceIds));
+      set("delegationTargets", "delegation_targets", input.delegationTargets === undefined ? undefined : JSON.stringify(input.delegationTargets));
       set("sortOrder", "sort_order", input.sortOrder);
       set("executionUserId", "execution_user_id", executionUserId);
       set("skills", "skills", skills === undefined ? undefined : JSON.stringify(skills));
@@ -267,7 +269,7 @@ export async function createAgentDefinitionSnapshot(
         const { publicationAccess: _publicationAccess, ...definitionInput } = input;
         const expected = assistantAgentDefinitionSchema
           .omit({ id: true, applicationId: true })
-          .parse({ ...definitionInput, executionUserId, skills });
+          .parse({ ...definitionInput, delegationTargets: input.delegationTargets ?? null, executionUserId, skills });
         const same = (Object.keys(expected) as (keyof typeof expected)[]).every(
           (key) => JSON.stringify(actual[key]) === JSON.stringify(expected[key]),
         );
@@ -279,13 +281,14 @@ export async function createAgentDefinitionSnapshot(
       const { rows: [inserted] } = await client.query<AgentRow>(
         `INSERT INTO ${t("assistant_agents")}
            (id,domain_id,kind,name,description,enabled,system_prompt,model_selection,skills,icon,
-            class_names,enabled_mcp_service_ids,sort_order,execution_user_id,engine,owner_id)
-         VALUES($1::uuid,$2,($1::uuid)::text,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+            class_names,enabled_mcp_service_ids,delegation_targets,sort_order,execution_user_id,engine,owner_id)
+         VALUES($1::uuid,$2,($1::uuid)::text,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
          ON CONFLICT DO NOTHING RETURNING *`,
         [
           id, owner.domainId, input.name, input.description, input.enabled, input.systemPrompt,
           JSON.stringify(input.modelSelection), JSON.stringify(skills), input.icon,
           JSON.stringify(input.classNames), JSON.stringify(input.enabledMcpServiceIds),
+          input.delegationTargets === undefined ? null : JSON.stringify(input.delegationTargets),
           assistantAgentDefinitionSchema.shape.sortOrder.parse(input.sortOrder), executionUserId, input.engine,
           owner.userId,
         ],

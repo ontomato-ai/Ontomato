@@ -319,6 +319,9 @@ await mountPanel({
     const toolsMemberRef = shallowRef(null);
     const toolOptionsRef = shallowRef(null);
     const resolvedHeldTools = shallowRef([]);
+    const delegationMemberRef = shallowRef(null);
+    const delegationOptionsRef = shallowRef(null);
+    const resolvedHeldDelegationTargets = shallowRef([]);
 
     if (hasMemberContext) {
       let active = true;
@@ -338,6 +341,11 @@ await mountPanel({
         if (!active) return;
         toolsMemberRef.value = member;
         toolOptionsRef.value = member.data.use("options");
+      }).catch(() => undefined);
+      void instance.memberContext("delegationTargets").then((member) => {
+        if (!active) return;
+        delegationMemberRef.value = member;
+        delegationOptionsRef.value = member.data.use("options");
       }).catch(() => undefined);
     }
 
@@ -651,6 +659,98 @@ await mountPanel({
       handle.set("/enabledMcpServiceIds", (Array.isArray(keys) ? keys : []).filter((key) => typeof key === "string"));
     }
 
+
+    // Delegation targets use the owner-projected provider references; the form stores only `{ providerId, agentId }`.
+    const delegationKey = (ref) => ref && typeof ref.providerId === "string" && typeof ref.agentId === "string"
+      ? JSON.stringify({ providerId: ref.providerId, agentId: ref.agentId })
+      : "";
+    const delegationRefs = (value) => (Array.isArray(value) ? value : []).flatMap((ref) => {
+      const key = delegationKey(ref);
+      return key ? [{ providerId: ref.providerId, agentId: ref.agentId }] : [];
+    });
+    const heldDelegationRefs = computed(() => delegationRefs(liveDraftValues.value?.delegationTargets));
+
+    let delegationResolveSeq = 0;
+    watch(
+      [delegationMemberRef, selectedKey, () => JSON.stringify(heldDelegationRefs.value)],
+      ([member]) => {
+        const seq = ++delegationResolveSeq;
+        const held = heldDelegationRefs.value;
+        if (!member || held.length === 0) {
+          resolvedHeldDelegationTargets.value = [];
+          return;
+        }
+        void member.data.read("selected", { values: [...held] }).then((result) => {
+          if (seq !== delegationResolveSeq) return;
+          if (result.status === "ready" && Array.isArray(result.value?.options)) {
+            resolvedHeldDelegationTargets.value = result.value.options;
+          }
+        }).catch(() => undefined);
+      },
+      { immediate: true },
+    );
+
+    const delegationOptionsState = computed(() => delegationOptionsRef.value?.value ?? null);
+    const delegationLoading = computed(() => !delegationOptionsState.value || delegationOptionsState.value.status === "loading");
+    const delegationError = computed(() => {
+      const current = delegationOptionsState.value;
+      if (!current || (current.status !== "error" && current.status !== "forbidden")) return "";
+      const message = typeof current.message === "string" ? current.message.trim() : "";
+      return message || t("delegation.loadError");
+    });
+    const delegationOptionsByKey = computed(() => {
+      const byKey = new Map();
+      const catalog = delegationOptionsState.value;
+      if (catalog?.status === "ready" && Array.isArray(catalog.value?.options)) {
+        for (const option of catalog.value.options) byKey.set(delegationKey(option.value), option);
+      }
+      for (const option of resolvedHeldDelegationTargets.value) byKey.set(delegationKey(option.value), option);
+      return byKey;
+    });
+    const delegationModeOptions = computed(() => [
+      { value: "unlimited", label: t("delegation.modeUnlimited") },
+      { value: "restricted", label: t("delegation.modeRestricted") },
+    ]);
+    const delegationModeValue = (value) => value === null || value === undefined ? "unlimited" : "restricted";
+    function setDelegationMode(currentValue, mode, set) {
+      if (mode === "unlimited") set(null);
+      else if (!Array.isArray(currentValue)) set([]);
+    }
+    function selectedDelegationRows(currentValue) {
+      return delegationRefs(currentValue).map((ref) => {
+        const key = delegationKey(ref);
+        const option = delegationOptionsByKey.value.get(key);
+        return {
+          key,
+          label: option?.label || ref.agentId,
+          description: option?.description || "",
+          missing: !option,
+          disabled: option?.disabled === true,
+        };
+      });
+    }
+    function removeDelegationTarget(currentValue, key, set) {
+      set(delegationRefs(currentValue).filter((ref) => delegationKey(ref) !== key));
+    }
+    function openDelegationPicker(currentValue) {
+      state.setState({
+        delegationPickerSelected: delegationRefs(currentValue).map(delegationKey),
+        delegationPickerOpen: true,
+      });
+    }
+    function onDelegationPickerConfirm(keys) {
+      const handle = formHandle.value;
+      if (!handle) return;
+      handle.set("/delegationTargets", (Array.isArray(keys) ? keys : []).flatMap((key) => {
+        try {
+          const ref = JSON.parse(key);
+          return delegationKey(ref) ? [{ providerId: ref.providerId, agentId: ref.agentId }] : [];
+        } catch {
+          return [];
+        }
+      }));
+    }
+
     // Grant dialog state aligned with edit/grant permission and readiness.
     const grantEntryAllowed = computed(() => detailReady.value && canGrant.value);
     const grantDialogOpen = computed({
@@ -884,6 +984,15 @@ await mountPanel({
       removeTool,
       openToolPicker,
       onToolPickerConfirm,
+      delegationLoading,
+      delegationError,
+      delegationModeOptions,
+      delegationModeValue,
+      setDelegationMode,
+      selectedDelegationRows,
+      removeDelegationTarget,
+      openDelegationPicker,
+      onDelegationPickerConfirm,
       grantEntryAllowed,
       grantDialogOpen,
       grantVerbModel,

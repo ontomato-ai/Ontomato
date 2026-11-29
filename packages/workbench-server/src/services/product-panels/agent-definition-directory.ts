@@ -7,6 +7,7 @@ import {
 import { DATA_QUERY_GATEWAY } from "@ontomato/contracts/panel-client-requests";
 import { RETRIEVAL_AGENT_ID } from "@ontomato/contracts/product-governance";
 import { AGENT_DEFINITION } from "@ontomato/contracts/platform-object-types";
+import { agentRefSchema } from "@ontomato/contracts/agent-channel";
 import type { PanelFormDescription, PanelFormRequest, PanelRecord } from "@ontomato/contracts/panel-projection";
 import { tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
@@ -279,6 +280,37 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
     }
   }
 
+  const delegationRef = (id: string) => id === RETRIEVAL_AGENT_ID
+    ? { providerId: "ontology", agentId: id }
+    : { providerId: "workbench", agentId: id };
+  const delegationTargetOption = (record: PanelRecord) => {
+    const disabled = record.fields.enabledValue === false;
+    return {
+      value: delegationRef(record.primaryKey),
+      label: record.label,
+      description: [record.fields.applicationName, record.fields.description].filter((part): part is string => typeof part === "string" && part.length > 0).join(" · "),
+      disabled,
+      disabledReason: disabled ? tForLocale(viewer.locale, "panels.agentForm.enabledOff") : null,
+    };
+  };
+  const delegationTargetOptions = async () => ({ options: (await listInRanges(await readObjectRanges("AGENT", ["VIEW", "EDIT"], viewer), viewRetrieval)).map(delegationTargetOption) });
+  const delegationTargetResolve = async (params: Record<string, unknown>) => {
+    const refs = z.array(agentRefSchema).parse(params.values ?? []);
+    const current = new Map((await delegationTargetOptions()).options.map(option => [JSON.stringify(option.value), option]));
+    return {
+      options: refs.map(ref => {
+        const key = JSON.stringify(ref);
+        return current.get(key) ?? {
+          value: ref,
+          label: ref.agentId,
+          description: null,
+          disabled: true,
+          disabledReason: "No longer exists",
+        };
+      }),
+    };
+  };
+
   async function grants(id: string) {
     validateId(id);
     return readAgentAccess(await agentPolicyDefinition(owner, viewer, id), viewer);
@@ -314,6 +346,8 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
   }
 
   return {
+    delegationTargetOptions,
+    delegationTargetResolve,
     async available(
       params: { search?: string; favoritesOnly?: boolean } = {},
       visibleAgents?: AgentHostAgent[],
@@ -517,5 +551,15 @@ export const agentDefinitionDataReadRegistrations: RegisteredDataReadRegistratio
     readJavaFacts: true,
     read: (owner, ranges, facts, credentials, _key, params) =>
       createAgentDefinitionDirectory(owner, credentials).listFromBatch(ranges!.AGENT, facts, params),
+  }),
+  localReadRegistration(AGENT_DEFINITION, "delegationTargetOptions", {
+    visibility: [{ kind: "AGENT", verbs: ["VIEW", "EDIT"] }],
+    readJavaFacts: true,
+    read: (owner, _ranges, _facts, credentials) => createAgentDefinitionDirectory(owner, credentials).delegationTargetOptions(),
+  }),
+  localReadRegistration(AGENT_DEFINITION, "delegationTargetResolve", {
+    visibility: [{ kind: "AGENT", verbs: ["VIEW", "EDIT"] }],
+    readJavaFacts: true,
+    read: (owner, _ranges, _facts, credentials, _key, params) => createAgentDefinitionDirectory(owner, credentials).delegationTargetResolve(params),
   }),
 ];

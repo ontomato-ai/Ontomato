@@ -18,6 +18,8 @@ import { OntologyRetrievalClient } from "./ontology-retrieval";
 import { getQueryTimeoutMs } from "../../config/query-settings";
 import { agentVisibilityPrompt, type AgentVisibilityReader } from "../agent-host/visibility";
 import { createLogger } from "../../logging/logger";
+import { isAppBuilderKind } from "../app-builder/definition";
+import { isOpsDiagnosisKind } from "../ops-diagnosis/definition";
 
 const queryTiming = createLogger("query-timing");
 
@@ -107,6 +109,7 @@ export async function prepareAnalystRun({ a, session, turn, input, inputId, onto
         a.enabled_mcp_service_ids.map(id => ({ id })),
         pageControl,
       ),
+      ...(isAppBuilderKind(a.kind) || isOpsDiagnosisKind(a.kind) ? {} : { delegationTargets: a.delegation_targets ?? null }),
     },
     businessCallbacks,
   };

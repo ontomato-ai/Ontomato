@@ -1751,3 +1751,50 @@ it("RuntimeStore.deleteSession rejects a preparing session and purges unclaimed 
   expect(executed.some(q => q.sql.includes("DELETE FROM") && q.sql.includes("messages"))).toBe(true);
   expect(executed.some(q => q.sql.includes("DELETE FROM") && q.sql.includes("sessions"))).toBe(true);
 });
+
+describe("delegation target narrowing", () => {
+  const delegatedRun = (delegationTargets: Array<{ providerId: string; agentId: string }> | null | undefined) => ({
+    ...run,
+    definition: { systemPrompt: "", modelId: null, skills: [], externalMcp: [], delegationTargets },
+  } as RuntimeRun);
+  const directory = {
+    agents: [
+      { ref: { providerId: "registered-custom", agentId: "reviewer" }, name: "Reviewer", description: "" },
+      { ref: { providerId: "registered-custom", agentId: "other" }, name: "Other", description: "" },
+    ],
+  };
+
+  it.each([
+    ["unconfigured", undefined, 2],
+    ["unrestricted", null, 2],
+    ["empty", [], 0],
+    ["configured", [{ providerId: "registered-custom", agentId: "reviewer" }], 1],
+  ] as const)("filters list only when %s", async (_label, delegationTargets, count) => {
+    vi.stubGlobal("fetch", async () => Response.json(directory));
+    const result = await channel().channel.execute(scope, delegatedRun(delegationTargets), { op: "list" });
+    expect(result).toEqual({ agents: directory.agents.slice(0, count) });
+  });
+
+  it("rejects start before creating a session when the target is outside the configured list", async () => {
+    const { channel: port } = channel();
+    const targetRun = delegatedRun([{ providerId: "registered-custom", agentId: "other" }]);
+    const reserve = vi.spyOn(port.facts, "reserve");
+    await expect(port.execute(scope, targetRun, { op: "start", agent: { providerId: "registered-custom", agentId: "reviewer" }, message: "Go" }))
+      .rejects.toMatchObject({ status: 403, code: "AGENT_NOT_DELEGATABLE" });
+    expect(reserve).not.toHaveBeenCalled();
+  });
+
+  it("does not apply the configured list to send, read, wait, or cancel", async () => {
+    const { channel: port } = channel();
+    const targetRun = delegatedRun([]);
+    vi.spyOn(port.facts, "binding").mockResolvedValue({ agent: context.agent, actor: context.actor, parent: null });
+    await expect(port.execute(scope, targetRun, { op: "send", session: "parent", message: "Result" })).rejects.not.toMatchObject({ code: "AGENT_NOT_DELEGATABLE" });
+    for (const command of [
+      { op: "read", taskId: runId },
+      { op: "wait", taskId: runId },
+      { op: "cancel", taskId: runId },
+    ] as const) {
+      await expect(port.execute(scope, targetRun, command)).rejects.not.toMatchObject({ code: "AGENT_NOT_DELEGATABLE" });
+    }
+  });
+});

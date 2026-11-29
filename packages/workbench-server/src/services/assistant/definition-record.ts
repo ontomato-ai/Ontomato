@@ -18,6 +18,7 @@ export function agentDefinitionRecord(
       icon: icon ?? "",
       agentTitle: [name, icon ?? ""],
       enabled: tForLocale(locale, enabled ? "panels.agentForm.enabledOn" : "panels.agentForm.enabledOff"),
+      enabledValue: enabled,
       category: tForLocale(locale, `panels.agentDefinition.category.${category}`),
       ...(applicationName !== undefined && { applicationName }),
       ...(domainShared !== undefined && { domainShared }),
