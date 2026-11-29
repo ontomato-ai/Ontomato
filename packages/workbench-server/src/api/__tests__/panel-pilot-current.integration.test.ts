@@ -1,4 +1,4 @@
-import { mountWorkbenchPanelReadsOwner, ownerData, type PanelFixtureRead } from "../../__tests__/fixtures/workbench-panel-reads-owner";
+import { mountWorkbenchPanelReadsOwner, ownerData, ownerValue, type PanelFixtureRead } from "../../__tests__/fixtures/workbench-panel-reads-owner";
 import { customerOwnerRead, modelOwnerRead } from "../../__tests__/fixtures/workbench-panel-read-facts";
 import { RETRIEVAL_AGENT_ID } from "@ontomato/contracts/product-governance";
 import { agentObjectDecisions } from "../../__tests__/fixtures/agent-object-decisions";
@@ -248,7 +248,7 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
   if (type === METRIC_VIEW && name === "result") {
     const { revision, sourceObjectTypes } = await owner.post("/ontology/query/metrics/describe", { id: key });
     const output = await owner.post("/ontology/query/metrics/execute", { id: key, revision, parameters: parameters.parameters });
-    return { ...output, sourceObjectTypes };
+    return ownerValue({ ...output, sourceObjectTypes }, { sourceObjectTypes });
   }
   if (catalogueOwner && catalogueReadNames.has(name)) {
     const { definition } = catalogueOwner;

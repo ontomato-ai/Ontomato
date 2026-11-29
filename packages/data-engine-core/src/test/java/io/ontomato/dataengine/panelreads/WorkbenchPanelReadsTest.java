@@ -752,6 +752,9 @@ class WorkbenchPanelReadsTest {
                 directMetricRead("result", "person"), metricRead("describe", "person"))).header(AgentExecutionScope.CALLER_HEADER, CALLER))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.results[0].status").value("ready"))
+            .andExpect(jsonPath("$.results[0].payload.sourceObjectTypes", org.hamcrest.Matchers.contains("org")))
+            .andExpect(jsonPath("$.results[0].sourceObjectTypes", org.hamcrest.Matchers.contains("org")))
+            .andExpect(jsonPath("$.results[0].rereadAfterMs").doesNotExist())
             .andExpect(jsonPath("$.results[1].status").value("ready"))
             .andExpect(jsonPath("$.results[2].status").value("forbidden"))
             .andExpect(jsonPath("$.results[3].status").value("forbidden"));

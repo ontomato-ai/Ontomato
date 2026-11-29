@@ -711,7 +711,7 @@ it("preserves browser error replies for missing owner records and metric executi
   mocks.read.mockResolvedValueOnce({ viewer, results: [
     { status: "ready" }, error("TASK_NOT_FOUND", "Trigger or run not found"), { status: "ready" }, { status: "ready" },
     { status: "error", error: "Metric not found" }, { status: "error", error: "Function not found" },
-    { status: "ready", payload: output },
+    { status: "ready", payload: output, sourceObjectTypes: output.sourceObjectTypes },
     error("ONTOLOGY_QUERY_FAILED", "Missing parameter: region"),
     { status: "forbidden", error: "Field is outside the authorized scope" },
     error("METRIC_VIEW_NOT_EXECUTABLE", "Executable read metric not found"),
@@ -922,10 +922,22 @@ it("keeps metric source object types in the public output and read envelope", as
   };
   const cardKey = dashboardCardPrimaryKey({ dashboardId: board.id, cardId: "kpi" });
   const items = [
-    { selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-listed" }, payload: withSources },
-    { selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-absent" }, payload: withoutSources },
-    { selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-empty" }, payload: emptySources },
-    { selection: { typeId: DASHBOARD_CARD, method: "result", primaryKey: cardKey }, payload: cardSources },
+    {
+      selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-listed" },
+      answer: { payload: withSources, sourceObjectTypes: withSources.sourceObjectTypes },
+    },
+    {
+      selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-absent" },
+      answer: { payload: withoutSources },
+    },
+    {
+      selection: { typeId: METRIC_VIEW, method: "result", primaryKey: "mv-empty" },
+      answer: { payload: emptySources, sourceObjectTypes: emptySources.sourceObjectTypes },
+    },
+    {
+      selection: { typeId: DASHBOARD_CARD, method: "result", primaryKey: cardKey },
+      answer: { payload: cardSources, sourceObjectTypes: cardSources.sourceObjectTypes },
+    },
   ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   mocks.dashboard.mockResolvedValue(board);
@@ -937,7 +949,7 @@ it("keeps metric source object types in the public output and read envelope", as
   }
   mocks.read.mockResolvedValueOnce({
     viewer,
-    results: items.map(({ payload }) => ({ status: "ready", payload })),
+    results: items.map(({ answer }) => ({ status: "ready", ...answer })),
   });
 
   const prepared = await prepareRegisteredDataReads(credentials, items.map(() => request));
