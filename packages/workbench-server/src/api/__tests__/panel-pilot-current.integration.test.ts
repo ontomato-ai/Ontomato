@@ -228,6 +228,23 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
     return { ...output, sourceObjectTypes };
   }
   if (root) {
+    if (type === ACTION && (name === "list" || name === "record" || name === "definition" || name === "explanation")) {
+      type ActionRecordFact = { id: string; name: string; statusLabel: string };
+      const toRecord = (action: ActionRecordFact) => ({
+        primaryKey: action.id, label: action.name, fields: { status: action.statusLabel },
+      });
+      if (name === "list") {
+        const actions = ownerData(await owner.post("/action/queryList", {})) as ActionRecordFact[];
+        return actions.map(toRecord);
+      }
+      const action = ownerData(await owner.post("/action/queryById", { id: key })) as ActionRecordFact & {
+        definition: unknown; function: { code: string }; codeHash: string; explanationVersion: number; codeSegments: unknown;
+      };
+      if (name === "record") return toRecord(action);
+      if (name === "definition") return action.definition;
+      const { function: { code }, codeHash, explanationVersion, codeSegments } = action;
+      return { code, codeHash, explanationVersion, codeSegments };
+    }
     if (name === "list" || name === "query") return ownerData(await owner.post(`/${root}/queryList`, {}));
     if (name === "record")
       return ownerData(await owner.post(`/${root}/queryById`, { id: key }));
