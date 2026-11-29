@@ -15,6 +15,7 @@ import { autotestCaseSetDataReadRegistrations } from "../ops-diagnosis/case-sets
 import { liveLogDataReadRegistrations } from "../ops-diagnosis/live-log-reads";
 import { opsDiagnosisDataReadRegistrations } from "../ops-diagnosis/panel-reads";
 import { ontologyDataReadRegistrations } from "../platform-ontology/registered-reads";
+import { homePanelDataReadRegistrations } from "../platform-home/panel-reads";
 import { triggerDataReadRegistrations } from "../scheduling/registered-trigger-reads";
 import { skillDataReadRegistrations } from "../skills/registered-library-reads";
 import { workflowDataReadRegistrations } from "../workflow/panel-reads";
@@ -37,6 +38,7 @@ export const registeredDataReads: readonly RegisteredDataReadRegistration[] = [
   ...applicationCatalogueDataReadRegistrations,
   ...agentDefinitionDataReadRegistrations,
   ...productCatalogueDataReadRegistrations,
+  ...homePanelDataReadRegistrations,
   ...assetGraphDataReadRegistrations,
   ...favoriteDataReadRegistrations,
   ...recentVisitDataReadRegistrations,
