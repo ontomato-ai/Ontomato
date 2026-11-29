@@ -73,6 +73,8 @@ const props = withDefaults(
     showBatchCount?: boolean;
     /** Optional leading icon on the button (`"trash"`, `"check"`, or any curated platform icon name such as `"plug"` or `"refresh-cw"`). */
     icon?: string;
+    /** Display only the icon, using the surface label for the tooltip and accessible name. */
+    iconOnly?: boolean;
     /** Optional pre-supplied operation parameters (for example a row-scoped `{ sourceId }` for a read-only probe); skips the input dialog when all required inputs are provided. */
     parameters?: Readonly<Record<string, RuntimeJsonValue>>;
     /** Optional custom surface label for the button; defaults to the owner's formal operation label (confirmation dialogs and agent catalogs always keep the owner's formal label). */
@@ -251,6 +253,10 @@ const resolvedPlatformIcon = computed(() => {
   return hasAppIcon(kebab) ? appIcon(kebab) : null;
 });
 
+const showIconOnly = computed(() => props.iconOnly && Boolean(
+  resolvedPlatformIcon.value || props.icon === "trash" || props.icon === "check",
+));
+
 function onTriggerClick() {
   if (!descriptor.value || !ready.value) return;
   if (targetInfo.value.batch) publishBatchReceipt?.(null);
@@ -371,6 +377,8 @@ onBeforeUnmount(unregisterAction);
           :size="size"
           :plain="plain"
           :text="text || (type === 'danger' && !plain)"
+          :title="showIconOnly ? label : undefined"
+          :aria-label="showIconOnly ? label : undefined"
           :loading="dispatching"
           :disabled="!ready"
           @click="onTriggerClick"
@@ -416,7 +424,7 @@ onBeforeUnmount(unregisterAction);
             :size="14"
             aria-hidden="true"
           />
-          <span>{{ label }}</span>
+          <span v-if="!showIconOnly">{{ label }}</span>
         </el-button>
       </UnavailableTooltip>
       <operation-input-dialog

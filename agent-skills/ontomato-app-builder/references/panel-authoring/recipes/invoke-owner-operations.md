@@ -6,6 +6,10 @@ operations) the target object or checked list. When an operation is unavailable 
 `OperationButton` keeps the button disabled and shows the owner's reason in a hover/focus tooltip rather than adding a
 second line below the button.
 
+For a compact action in a row or message toolbar, set `"iconOnly": true` and choose a platform icon
+such as `"icon": "wrench"`. The button uses its label for the hover title and accessible name.
+An existing `label` or `labelKey` can customize that wording. Confirmation still uses the owner's operation label.
+
 ### Wire a customer business `Action` on `OperationButton`
 
 - **Standalone projection file (`projections/<id>.json`):** set `"componentId": "@ontomato/sdk:OperationButton"`,
