@@ -19,34 +19,56 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** Save read Functions for which the release tool supplied an equivalent plain DSL. */
 final class OfflineReadFunctionUpgrade {
   private final FunctionDao functions;
-  private final JSONRuleDao ontology;
   private final TransactionTemplate transactions;
 
-  OfflineReadFunctionUpgrade(FunctionDao functions, JSONRuleDao ontology, TransactionTemplate transactions) {
+  OfflineReadFunctionUpgrade(FunctionDao functions, TransactionTemplate transactions) {
     this.functions = functions;
-    this.ontology = ontology;
     this.transactions = transactions;
   }
 
-  void run(Path input, Path results) throws IOException {
+  void run(Path input, Path results, JSONRuleDao ontology) throws IOException {
     try (var reader = Files.newBufferedReader(input);
          var writer = Files.newBufferedWriter(results, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
       for (String line; (line = reader.readLine()) != null; ) {
-        if (!(JSON.parse(line) instanceof JSONObject request)
-            || !(request.get("id") instanceof String id) || id.isBlank()
-            || !(request.get("domainId") instanceof String domain) || domain.isBlank()
-            || !(request.get("dsl") instanceof JSONObject dsl)) {
-          throw new IllegalArgumentException("Each read Function input needs id, domainId and an equivalent DSL object");
+        var request = readRequest(line);
+        if (!(request.get("dsl") instanceof JSONObject dsl)) {
+          throw new IllegalArgumentException("Each read Function conversion needs an equivalent DSL object");
         }
-        var result = transactions.execute(status -> convert(id, domain, dsl));
+        var result = transactions.execute(status ->
+            convert(request.getString("id"), request.getString("domainId"), dsl, ontology));
         writer.write(result.toJSONString());
         writer.newLine();
       }
     }
   }
 
+  void retire(Path input) throws IOException {
+    try (var lines = Files.lines(input)) {
+      transactions.executeWithoutResult(status -> lines.forEach(line -> {
+        var request = readRequest(line);
+        String id = request.getString("id");
+        String domain = request.getString("domainId");
+        var stored = functions.queryByIds(Set.of(id)).get(id);
+        if (stored == null || !domain.equals(stored.getDomainId())
+            || !Function.OPERATION_READ.equals(stored.getOperation()) || stored.getQueryPackage() != null) {
+          throw new IllegalArgumentException("Expected an old read Function " + id + " in its source domain " + domain);
+        }
+        functions.delete(id);
+      }));
+    }
+  }
+
+  private static JSONObject readRequest(String line) {
+    if (!(JSON.parse(line) instanceof JSONObject request)
+        || !(request.get("id") instanceof String id) || id.isBlank()
+        || !(request.get("domainId") instanceof String domain) || domain.isBlank()) {
+      throw new IllegalArgumentException("Each read Function input needs id and domainId");
+    }
+    return request;
+  }
+
   @SuppressWarnings("unchecked")
-  private JSONObject convert(String id, String domain, JSONObject dsl) {
+  private JSONObject convert(String id, String domain, JSONObject dsl, JSONRuleDao ontology) {
     var result = JSONObject.of("id", id, "domainId", domain);
     var function = functions.queryByIds(Set.of(id)).get(id);
     if (function == null || !domain.equals(function.getDomainId())) {

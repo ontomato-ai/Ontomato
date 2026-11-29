@@ -29,10 +29,12 @@ public final class OfflineDataEngineMigration {
 
   static List<String> run(String[] args) throws ClassNotFoundException, IOException {
     if (args.length < 2
-        || (args[1].equals("read-functions") && args.length != 4)) {
+        || (args[1].equals("read-functions") && args.length != 4)
+        || (args[1].equals("retire-read-functions") && args.length != 3)) {
       throw new IllegalArgumentException(
           "Usage: OfflineDataEngineMigration <application-class> "
-              + "(<migration-id>=<bean-name>... | read-functions <input.jsonl> <results.jsonl>)");
+              + "(<migration-id>=<bean-name>... | read-functions <input.jsonl> <results.jsonl>"
+              + " | retire-read-functions <input.jsonl>)");
     }
     Class<?> application = Class.forName(args[0]);
     try (var context = new AnnotationConfigApplicationContext()) {
@@ -47,10 +49,14 @@ public final class OfflineDataEngineMigration {
         context.removeBeanDefinition(TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME);
       });
       context.refresh();
-      if (args[1].equals("read-functions")) {
-        new OfflineReadFunctionUpgrade(context.getBean(FunctionDao.class),
-            context.getBean(JSONRuleDao.class), context.getBean(TransactionTemplate.class))
-            .run(Path.of(args[2]), Path.of(args[3]));
+      if (args[1].equals("read-functions") || args[1].equals("retire-read-functions")) {
+        var functions = new OfflineReadFunctionUpgrade(
+            context.getBean(FunctionDao.class), context.getBean(TransactionTemplate.class));
+        if (args[1].equals("read-functions")) {
+          functions.run(Path.of(args[2]), Path.of(args[3]), context.getBean(JSONRuleDao.class));
+        } else {
+          functions.retire(Path.of(args[2]));
+        }
       } else {
         var migrationNames = Set.of(context.getBeanNamesForType(DataEngineMigration.class, true, false));
         var selection = Arrays.stream(args, 1, args.length).map(argument -> {

@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -52,6 +53,7 @@ class OfflineDataEngineMigrationTest {
   private static final Set<String> applied = new HashSet<>();
   private static final Map<String, Function> stored = new HashMap<>();
   private static final List<Function> saved = new ArrayList<>();
+  private static final List<String> retired = new ArrayList<>();
 
   @BeforeEach
   void clearLedger() {
@@ -60,6 +62,7 @@ class OfflineDataEngineMigrationTest {
     applied.clear();
     stored.clear();
     saved.clear();
+    retired.clear();
   }
 
   @Test
@@ -165,6 +168,30 @@ class OfflineDataEngineMigrationTest {
     return function;
   }
 
+  @Test
+  void retiresOnlyTheOldReadFunctionFromItsSourceDomain(@TempDir Path directory) throws Exception {
+    var old = oldReadFunction("old");
+    var converted = oldReadFunction("converted");
+    converted.setQueryPackage(new JSONObject());
+    stored.put("old", old);
+    stored.put("converted", converted);
+    Path input = directory.resolve("retire.jsonl");
+    String app = Application.class.getName();
+
+    Files.writeString(input, JSONObject.of("id", "converted", "domainId", "domain").toJSONString());
+    assertThrows(IllegalArgumentException.class,
+        () -> OfflineDataEngineMigration.run(new String[] {app, "retire-read-functions", input.toString()}));
+    Files.writeString(input, JSONObject.of("id", "old", "domainId", "other").toJSONString());
+    assertThrows(IllegalArgumentException.class,
+        () -> OfflineDataEngineMigration.run(new String[] {app, "retire-read-functions", input.toString()}));
+    assertEquals(List.of(), retired);
+
+    Files.writeString(input, JSONObject.of("id", "old", "domainId", "domain").toJSONString());
+    var beans = OfflineDataEngineMigration.run(new String[] {app, "retire-read-functions", input.toString()});
+    assertEquals(List.of("old"), retired);
+    assertFalse(beans.contains("ontology"));
+  }
+
   @Configuration(proxyBeanMethods = false)
   @EnableScheduling
   @Import(DataEngineMigrationRunner.class)
@@ -202,6 +229,10 @@ class OfflineDataEngineMigrationTest {
         saved.add(function);
         return function;
       });
+      doAnswer(call -> {
+        retired.add(call.getArgument(0));
+        return null;
+      }).when(dao).delete(anyString());
       return dao;
     }
 
