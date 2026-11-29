@@ -768,6 +768,50 @@
     "value": "The sandbox for this action trial is unavailable"
   },
   {
+    "key": "panels.action.fields.status",
+    "value": "Status"
+  },
+  {
+    "key": "panels.action.fields.origin",
+    "value": "Origin"
+  },
+  {
+    "key": "panels.action.fields.createdBy",
+    "value": "Created by"
+  },
+  {
+    "key": "panels.action.fields.reviewedBy",
+    "value": "Last published by"
+  },
+  {
+    "key": "panels.action.fields.function",
+    "value": "Linked function"
+  },
+  {
+    "key": "panels.action.fields.updatedAt",
+    "value": "Last updated"
+  },
+  {
+    "key": "panels.action.trial.fields.status",
+    "value": "Sandbox trial"
+  },
+  {
+    "key": "panels.action.trial.fields.testedAt",
+    "value": "Last trial"
+  },
+  {
+    "key": "panels.action.trial.fields.detail",
+    "value": "Details"
+  },
+  {
+    "key": "panels.action.trial.readyToPublish",
+    "value": "Ready to publish."
+  },
+  {
+    "key": "panels.action.trial.alreadyPublished",
+    "value": "Action already published."
+  },
+  {
     "key": "Action.sandboxTrial.notRun",
     "value": "Sandbox trial: not run for this definition"
   },
