@@ -46,7 +46,12 @@ import {
   orgUnitInstanceDirectorySchema,
   workflowDirectorySchema,
   ontologyApplicationName,
-  parseOntologyMeta,
+  modelClassDirectoryFactsSchema,
+  modelRelationshipDirectoryFactsSchema,
+  modelDirectoryRead,
+  modelNeighborFactsSchema,
+  modelNeighborsRead,
+  modelRelationFactsSchema,
   permissionPolicyDirectorySchema,
   PlatformOntologyOwnerReaders,
   readOntologyOwnerFact,
@@ -751,29 +756,36 @@ export function modelInstanceObjects(type: ModelInstanceType, metadata: RawOntol
   }
 }
 
+function modelDirectoryObjects(
+  type: ModelInstanceType, result: JavaPanelReadResult | undefined,
+): OwnerObjectsResult {
+  const schema = type === RELATIONSHIP ? modelRelationshipDirectoryFactsSchema : modelClassDirectoryFactsSchema;
+  const metadata = readOntologyOwnerFact(result, schema, modelDirectoryRead);
+  return metadata.ok ? { ok: true, data: modelInstanceObjects(type, metadata.data) } : metadata;
+}
+
 function planModelInstanceDirectory(
   readers: PlatformOntologyOwnerReaders, type: ModelInstanceType,
 ): InstanceDirectoryPlan {
-  const name = "modelInstanceDirectory";
-  const schema: z.ZodType<Record<string, unknown>> = type === RELATIONSHIP
-    ? z.object({ relationDef: z.union([z.array(z.unknown()), z.record(z.unknown())]) })
-    : z.object({ classDef: z.array(z.unknown()) });
   return {
-    facts: [{ call: { type: ONTOLOGY_TYPE, name, parameters: { type } } }],
+    facts: [{ call: { type: ONTOLOGY_TYPE, name: modelDirectoryRead, parameters: { type } } }],
     async read(results) {
-      let metadata: RawOntologyMeta;
-      if (results) {
-        const raw = readOntologyOwnerFact(results[0], schema, name);
-        if (!raw.ok) return raw;
-        metadata = parseOntologyMeta(raw.data);
-      } else {
-        const data = await readers.ontologyMeta();
-        if (!data.ok) return data;
-        metadata = data.data;
-      }
-      return { ok: true, data: modelInstanceObjects(type, metadata) };
+      if (results) return modelDirectoryObjects(type, results[0]);
+      const model = await readers.modelFacts();
+      return model.ok ? modelDirectoryObjects(type, model.data[0]) : model;
     },
   };
+}
+
+export function modelNeighborFact(node: PlatformOntologyNodeRef, relations: readonly string[]): OntologyReadFact {
+  const { className, primaryKey } = node;
+  return { call: { type: ONTOLOGY_TYPE, name: modelNeighborsRead, parameters: {
+    className, primaryKey, relations: [...relations], ...(className === ATTRIBUTE && { attributeKey: parseAttributeKey(primaryKey) }),
+  } } };
+}
+
+export function readModelRelationFact(payload: unknown, relation: string) {
+  return readOntologyOwnerFact(payload === undefined ? undefined : { status: "ready", payload }, modelRelationFactsSchema, relation);
 }
 
 export function ontologyAgentDefinitionObject(
@@ -1413,67 +1425,6 @@ export function evaluateProjectionComponent(
   return { status: "ok", edges };
 }
 
-export function modelRelationEdges(kind: string, node: PlatformOntologyNodeRef, metadata: RawOntologyMeta): RawEdgeCandidate[] {
-  switch (kind) {
-    case "object-type.has-attribute": {
-      const edges: RawEdgeCandidate[] = [];
-      if (node.className === OBJECT_TYPE) {
-        const cls = metadata.classes.find((c) => c.className === node.primaryKey);
-        if (cls) {
-          for (const attr of cls.attrs) {
-            edges.push({
-              from: node,
-              to: { className: ATTRIBUTE, primaryKey: attributeKey(cls.className, attr.name) },
-              fromLabel: cls.showName || cls.classDesc || cls.className,
-              toLabel: attr.showName || attr.name,
-              toDetail: cls.className,
-            });
-          }
-        }
-      } else if (node.className === ATTRIBUTE) {
-        const parsed = parseAttributeKey(node.primaryKey);
-        if (parsed) {
-          const [className, attrName] = parsed;
-          const cls = metadata.classes.find((c) => c.className === className);
-          const attr = cls?.attrs.find((a) => a.name === attrName);
-          if (cls && attr) {
-            edges.push({
-              from: { className: OBJECT_TYPE, primaryKey: cls.className },
-              to: node,
-              fromLabel: cls.showName || cls.classDesc || cls.className,
-              toLabel: attr.showName || attr.name,
-            });
-          }
-        }
-      }
-      return edges;
-    }
-
-    case "relationship.from-object-type":
-    case "relationship.to-object-type": {
-      const field = kind === "relationship.from-object-type" ? "fromclass" : "toclass";
-      const edges: RawEdgeCandidate[] = [];
-      for (const rel of metadata.relationships) {
-        const targetClass = rel[field];
-        if (!targetClass) continue;
-        if (
-          (node.className === RELATIONSHIP && rel.relationship === node.primaryKey) ||
-          (node.className === OBJECT_TYPE && targetClass === node.primaryKey)
-        ) {
-          edges.push({
-            from: { className: RELATIONSHIP, primaryKey: rel.relationship },
-            to: { className: OBJECT_TYPE, primaryKey: targetClass },
-            fromLabel: rel.showName || rel.desc || rel.relationship,
-          });
-        }
-      }
-      return edges;
-    }
-
-    default: throw new Error("Unexpected ontology model relation: " + kind);
-  }
-}
-
 /** Evaluates one declared relation kind for the requested center node (outgoing or incoming). */
 async function evaluateRelationKind(
   readers: PlatformOntologyOwnerReaders,
@@ -1482,15 +1433,6 @@ async function evaluateRelationKind(
 ): Promise<RelationEvalResult> {
   const locale = readers.credentials.locale;
   switch (spec.id) {
-    case "object-type.has-attribute":
-    case "relationship.from-object-type":
-    case "relationship.to-object-type": {
-      const res = await readers.ontologyMeta();
-      return res.ok
-        ? { status: "ok", edges: modelRelationEdges(spec.id, node, res.data) }
-        : { status: res.status, reason: res.reason, edges: [] };
-    }
-
     case "metric-view.uses-function": {
       const res = await readers.metricViews();
       if (!res.ok) return { status: res.status, reason: res.reason, edges: [] };
@@ -1965,10 +1907,29 @@ export async function readPlatformOntologyNeighbors(
   const started = performance.now();
   const readers = new PlatformOntologyOwnerReaders(owner, credentials);
   const applicable = selectPlatformOntologyRelations(input);
+  const modelCenter = isModelInstanceType(input.node.className);
+  const modelRelations = applicable.filter(spec => spec.owner === "java-ontology").map(spec => spec.id);
+  const modelGraph = () => readers.modelFacts(modelRelations.length ? modelNeighborFact(input.node, modelRelations) : undefined);
+  const objects = async (type: string) => {
+    if (!modelCenter || !isModelInstanceType(type)) return readObjectsOfType(readers, type);
+    const model = await modelGraph();
+    return model.ok ? modelDirectoryObjects(type, model.data[0]) : model;
+  };
   const response = await assemblePlatformOntologyNeighbors(owner, input, callerUserName, applicable, {
-    center: () => readObjectsOfType(readers, input.node.className),
-    objects: type => readObjectsOfType(readers, type),
-    relation: spec => evaluateRelationKind(readers, spec, input.node),
+    center: () => objects(input.node.className),
+    objects,
+    async relation(spec) {
+      if (spec.owner !== "java-ontology") return evaluateRelationKind(readers, spec, input.node);
+      const model = await modelGraph();
+      if (!model.ok) return { status: model.status, reason: model.reason, edges: [] };
+      const read = readOntologyOwnerFact(model.data[1], modelNeighborFactsSchema, modelNeighborsRead);
+      if (!read.ok) return { status: read.status, reason: read.reason, edges: [] };
+      const sections = read.data.relations;
+      if (!sections.success) return { status: "failed", reason: sections.error.message, edges: [] };
+      const relation = readModelRelationFact(sections.data[spec.id], spec.id);
+      return relation.ok ? { status: "ok", edges: relation.data.edges }
+        : { status: relation.status, reason: relation.reason, edges: [] };
+    },
   });
   logger.info("platform ontology neighbors read", {
     durationMs: Math.round(performance.now() - started),

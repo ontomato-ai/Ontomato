@@ -66,11 +66,11 @@ import { assistantSkillCatalog, countAssistantSkills } from "../../assistant/ski
 import { countPublishedDefinitions, listPublishedDefinitions } from "../../business-definitions/definitions";
 import type { ObjectDecisionRequest } from "../../product-governance/authorization";
 import { readPanelComponentCatalogue } from "../../product-panels/component-catalogue";
-import type { JavaPanelReadResult } from "../../product-panels/java-panel-reads";
+import type { JavaPanelReadResult, JavaPanelViewer } from "../../product-panels/java-panel-reads";
 import { listObjectDetailPanelMappings } from "../../product-panels/object-detail";
-import type { RegisteredDataReadContext } from "../../product-panels/registered-data-read";
+import type { PanelReadSelection, RegisteredDataReadContext } from "../../product-panels/registered-data-read";
 import { PlatformOntologyOwnerReaders } from "../owners";
-import { ontologyDataReadRegistrations, prepareRegisteredOntologyRead } from "../registered-reads";
+import { ontologyDataReadRegistrations } from "../registered-reads";
 import {
   readPlatformOntologyCounts,
   readPlatformOntologyNeighbors,
@@ -107,6 +107,7 @@ vi.mock("../../product-governance/authorization", async original => ({
 vi.mock("../../product-governance/service-authentication", async original => ({
   ...await original<typeof import("../../product-governance/service-authentication")>(),
   productDefinitionOwnerHeaders: vi.fn(() => ({})),
+  productGovernanceServiceHeaders: vi.fn(() => ({})),
 }));
 vi.mock("../../product-panels/component-catalogue", () => ({
   readPanelComponentCatalogue: vi.fn(),
@@ -160,6 +161,23 @@ configureI18n({
 afterEach(() => {
   vi.restoreAllMocks();
 });
+
+async function prepareRegisteredOntologyRead(
+  selection: PanelReadSelection, owner: JavaPanelViewer, credentials: AssistantCredentials, params: Record<string, unknown> = {},
+) {
+  const context: RegisteredDataReadContext = {
+    selection, owner, credentials, params, inputs: {}, rowOperations: [],
+    projection: {} as RegisteredDataReadContext["projection"],
+    cache: { read: vi.fn() },
+  };
+  const registration = ontologyDataReadRegistrations.find(read => read.typeId === selection.typeId && read.method === selection.method)!;
+  const plan = await registration.plan(context);
+  return {
+    facts: plan.reads.slice(1),
+    present: (javaViewer: JavaPanelViewer, facts: readonly JavaPanelReadResult[]) =>
+      plan.present([{ status: "ready" }, ...facts], { ...context, javaViewer }),
+  };
+}
 
 function okJson(data: unknown) {
   return {
@@ -287,17 +305,32 @@ beforeEach(() => {
   }]);
   vi.mocked(listAgentExecutionUserRelations).mockResolvedValue([{ ...agent, executionUserId: "user-1" }]);
 
-  vi.mocked(backendPost).mockImplementation(async (_endpoint, url) => {
-    if (url.endsWith("/admin/getMetas")) {
-      return okJson({
-        classDef: [
-          { className: "Order", showName: "Order", attrs: [{ name: "id", showName: "Order ID" }, { name: "amount", showName: "Amount" }] },
-          { className: "Customer", showName: "Customer", attrs: [{ name: "id", showName: "Customer ID" }] },
-        ],
-        relationship_rule: {
-          PLACED_BY: { fromclass: "Order", toclass: "Customer", showName: "Placed By" },
-        },
+  vi.mocked(backendPost).mockImplementation(async (_endpoint, url, body) => {
+    if (url.endsWith("/internal/workbench-panel-reads")) {
+      const { reads } = body as { reads: { call: { name: string; parameters: { relations: string[] } } }[] };
+      const order = { className: OBJECT_TYPE, primaryKey: "Order" };
+      const classDef = [
+        { className: "Order", showName: "Order", attrs: [{ name: "id", showName: "Order ID" }, { name: "amount", showName: "Amount" }] },
+        { className: "Customer", showName: "Customer", attrs: [{ name: "id", showName: "Customer ID" }] },
+      ];
+      const relationDef = [{ relationship: "PLACED_BY", fromclass: "Order", toclass: "Customer", showName: "Placed By" }];
+      const results = reads.map(({ call }) => {
+        if (call.name === "modelInstanceDirectory") return { status: "ready", payload: { classDef, relationDef } };
+        expect(call.name).toBe("modelNeighbors");
+        const sections = {
+          "object-type.has-attribute": { classDef: [classDef[0]], relationDef: [], edges: classDef[0].attrs.map(attr => ({
+            from: order, to: { className: ATTRIBUTE, primaryKey: JSON.stringify(["Order", attr.name]) },
+          })) },
+          "relationship.from-object-type": { classDef: [], relationDef, edges: [{
+            from: { className: RELATIONSHIP, primaryKey: "PLACED_BY" }, to: order,
+          }] },
+          "relationship.to-object-type": { classDef: [], relationDef: [], edges: [] },
+        };
+        return { status: "ready", payload: { center: { classDef: [classDef[0]], relationDef: [] },
+          relations: Object.fromEntries(call.parameters.relations.map(kind => [kind, sections[kind as keyof typeof sections]])),
+        } };
       });
+      return { ...okJson(null), text: JSON.stringify({ viewer: owner, results }) };
     }
     if (url.endsWith("/metricView/queryList")) {
       return okJson([
@@ -561,20 +594,8 @@ describe("platform-ontology composite query", () => {
   });
 
   it("presents registered graph counts from independent same-batch facts and Node-owned scopes", async () => {
-    async function planRead(typeId: string, method: string) {
-      const selection = { kind: "platform", typeId, method } as const;
-      const context: RegisteredDataReadContext = {
-        selection, owner, credentials, params: {}, inputs: {}, rowOperations: [],
-        projection: {} as RegisteredDataReadContext["projection"],
-        cache: { read: vi.fn() },
-      };
-      const registration = ontologyDataReadRegistrations.find(read => read.typeId === typeId && read.method === method)!;
-      const plan = await registration.plan(context);
-      return {
-        facts: plan.reads.slice(1),
-        present: (facts: JavaPanelReadResult[]) => plan.present([{ status: "ready" }, ...facts], context),
-      };
-    }
+    const planRead = (typeId: string, method: string) =>
+      prepareRegisteredOntologyRead({ kind: "platform", typeId, method }, owner, credentials);
 
     const plan = await planRead(ONTOLOGY_TYPE, "counts");
     const range = { fixed: true, all: false, authorId: null, objectIds: ["permitted-panel"] };
@@ -600,7 +621,7 @@ describe("platform-ontology composite query", () => {
         return { status: "ready", visibility: { [scope.kind]: { [scope.verbs[0]]: range } } };
       return { status: "ready", payload: { total: 1 } };
     });
-    const { counts } = platformOntologyCountsResponseSchema.parse(await plan.present(facts));
+    const { counts } = platformOntologyCountsResponseSchema.parse(await plan.present(owner, facts));
     const cells = new Map(counts.map(cell => [cell.type, cell]));
     expect(cells.get(OBJECT_TYPE)).toMatchObject({ status: "ok", count: 2 });
     expect(cells.get(ROLE)).toMatchObject({ status: "ok", count: 7 });
@@ -619,7 +640,7 @@ describe("platform-ontology composite query", () => {
     const denied = await planRead(ONTOLOGY_TYPE, "counts");
     const deniedFacts = facts.map((fact, index): JavaPanelReadResult =>
       denied.facts[index].call?.type === SKILL ? { status: "forbidden", error: "Skill library refused" } : fact);
-    const deniedCounts = platformOntologyCountsResponseSchema.parse(await denied.present(deniedFacts));
+    const deniedCounts = platformOntologyCountsResponseSchema.parse(await denied.present(owner, deniedFacts));
     expect(deniedCounts.counts.find(cell => cell.type === SKILL)).toMatchObject({ status: "refused", reason: "Skill library refused" });
 
     const declarations = JSON.parse(readFileSync(new URL(
@@ -631,7 +652,7 @@ describe("platform-ontology composite query", () => {
       const typeId = declaration.source.type!.id;
       const alias = await planRead(typeId, declaration.read);
       expect(alias.facts).toEqual(plan.facts);
-      const rows = panelReadResultSchemas.panelRecordList.parse(await alias.present(facts));
+      const rows = panelReadResultSchemas.panelRecordList.parse(await alias.present(owner, facts));
       const objectType = rows.find(row => row.primaryKey === OBJECT_TYPE)!;
       expect(objectType.fields).toMatchObject({ count: 2, countStatus: "ok", countDisplay: "2" });
       expect(rows.find(row => row.primaryKey === SKILL)?.fields).toMatchObject({ count: 4, countStatus: "ok", countDisplay: "4" });
@@ -823,10 +844,10 @@ describe("platform-ontology composite query", () => {
     const model = (classDef: unknown[], relationDef: object = []) => ({ classDef, relationDef });
     const links = [
       ["object-type.has-attribute", OBJECT_TYPE, ATTRIBUTE, "Order", attributeId, model([attributes]), model([attributes]), "Orders", "Line code"],
-      ["relationship.from-object-type", RELATIONSHIP, OBJECT_TYPE, "SHIPS", "Order", model([], { persisted: relationship }),
-        model([order], { persisted: relationship }), "Ships to", "Orders"],
-      ["relationship.to-object-type", RELATIONSHIP, OBJECT_TYPE, "SHIPS", "Customer", model([], { persisted: relationship }),
-        model([customer], { persisted: relationship }), "Ships to", "Customers"],
+      ["relationship.from-object-type", RELATIONSHIP, OBJECT_TYPE, "SHIPS", "Order", model([], [relationship]),
+        model([order], [relationship]), "Ships to", "Orders"],
+      ["relationship.to-object-type", RELATIONSHIP, OBJECT_TYPE, "SHIPS", "Customer", model([], [relationship]),
+        model([customer], [relationship]), "Ships to", "Customers"],
     ] as const;
     for (const [kind, from, to, fromId, toId, fromCenter, edge, fromLabel, toLabel] of links) {
       const toCenter = to === ATTRIBUTE ? model([{
@@ -840,10 +861,18 @@ describe("platform-ontology composite query", () => {
         }))!;
         const center = node.className === ATTRIBUTE ? { ...node, attributeKey: ["Order", 'line"code'] } : node;
         expect(plan.facts).toEqual([{ call: { type: ONTOLOGY_TYPE, name: "modelNeighbors", parameters: {
-          ...center, relations: [{ kind, direction }],
+          ...center, relations: [kind],
         } } }]);
+        const fromRef = { className: from, primaryKey: fromId };
+        const toRef = { className: to, primaryKey: toId };
+        const edges = [
+          { from: fromRef, to: toRef },
+          ...(kind === "object-type.has-attribute" && outgoing ? [
+            { from: fromRef, to: { className: ATTRIBUTE, primaryKey: '["Order","amount"]' } },
+          ] : []),
+        ];
         const page = platformOntologyNeighborsResponseSchema.parse(await plan.present(owner, [{
-          status: "ready", payload: { center: outgoing ? fromCenter : toCenter, relations: { [kind]: edge } },
+          status: "ready", payload: { center: outgoing ? fromCenter : toCenter, relations: { [kind]: { ...edge, edges } } },
         }]));
         expect(page.node.label).toBe(outgoing ? fromLabel : toLabel);
         expect(page.neighbors).toMatchObject([{ label: outgoing ? toLabel : fromLabel }]);
@@ -865,26 +894,27 @@ describe("platform-ontology composite query", () => {
       node, relationKinds: kinds, targetClass: OBJECT_TYPE,
     }))!;
     expect(plan.facts).toEqual([{ call: { type: ONTOLOGY_TYPE, name: "modelNeighbors", parameters: {
-      ...node, relations: kinds.map(kind => ({ kind, direction: "outgoing" })),
+      ...node, relations: kinds,
     } } }]);
     const center = { classDef: [], relationDef: [
       { relationship: "LINK", desc: "Related to", fromclass: "Order", toclass: "Missing" },
     ] };
     const model = (relations: unknown, centerFact: unknown = center): JavaPanelReadResult =>
       ({ status: "ready", payload: { center: centerFact, relations } });
-    const graph = await plan.present(owner, [model({ [kinds[1]]: center })]);
+    const section = { ...center, edges: [{ from: node, to: { className: OBJECT_TYPE, primaryKey: "Missing" } }] };
+    const graph = await plan.present(owner, [model({ [kinds[1]]: section })]);
     expect(graph).toMatchObject({
       node: { label: "Related to", detail: "Order → Missing" },
       neighbors: [{ primaryKey: "Missing", label: "Missing" }],
       relations: [{ status: "failed", edgeCount: 0 }, { status: "ok", edgeCount: 1 }],
     });
-    await expect(plan.present(owner, [model({ [kinds[0]]: null, [kinds[1]]: center })])).resolves.toMatchObject({
+    await expect(plan.present(owner, [model({ [kinds[0]]: null, [kinds[1]]: section })])).resolves.toMatchObject({
       relations: [{ status: "failed", edgeCount: 0 }, { status: "ok", edgeCount: 1 }],
     });
     await expect(plan.present(owner, [model(null)])).resolves.toMatchObject({
       node: { label: "Related to" }, relations: [{ status: "failed", edgeCount: 0 }, { status: "failed", edgeCount: 0 }],
     });
-    await expect(plan.present(owner, [model({ [kinds[1]]: center }, null)])).rejects.toMatchObject({ status: 502 });
+    await expect(plan.present(owner, [model({ [kinds[1]]: section }, null)])).rejects.toMatchObject({ status: 502 });
     await expect(plan.present(owner, [{ status: "forbidden", error: "Model read refused" }]))
       .rejects.toMatchObject({ status: 403 });
     await expect(plan.present(owner, [model({}, { classDef: [], relationDef: [] })]))
@@ -1890,9 +1920,9 @@ describe("platform-ontology composite query", () => {
     [OBJECT_TYPE, "orders", { classDef: [{ className: "Order", classDesc: "Orders" }] }, "Order", "Orders", "Order"],
     ["platform:Attribute", "amount", { classDef: [{ className: "Order", attrs: [{ name: "amount", showName: "Amount" }] }] },
       '["Order","amount"]', "Amount", "Order"],
-    ["platform:Relationship", "contains", { relationDef: { contains: {
-      relationShowName: "Contains", fromclass: "Order", toclass: "Item",
-    } } }, "contains", "Contains", "Order → Item"],
+    ["platform:Relationship", "contains", { relationDef: [{
+      relationship: "contains", relationShowName: "Contains", fromclass: "Order", toclass: "Item",
+    }] }, "contains", "Contains", "Order → Item"],
   ])("searches the original model display fields from the selected %s directory", async (
     className, search, payload, primaryKey, label, detail,
   ) => {
