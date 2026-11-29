@@ -1,16 +1,16 @@
 import { z } from "zod";
-import { agentTasksSnapshotSchema, channelAgentTaskSchema, qualityTaskSchema } from "./agent-tasks";
-import { qualityResultSchema } from "./agent-task-results";
+import {
+  agentTaskCardFieldsSchema, qualityResultSchema, qualityTaskFieldsSchema,
+  sessionPreparationFailureSchema, sessionQueuedRunSchema,
+} from "./agent-task-results";
+import { runtimeIdSchema } from "./agent-runtime-values";
 
 export const agentSessionTaskPageHrefSchema = z.string().regex(
   /^\/(?!\/)[^\\\s\p{Cc}]*$/u,
   "Expected a site-relative task page link",
 );
 
-const agentTaskCardSchema = channelAgentTaskSchema.pick({
-  kind: true, id: true, root: true, parentTaskId: true, createdAt: true,
-  agentName: true, title: true, status: true, error: true,
-}).extend({
+const agentTaskCardSchema = agentTaskCardFieldsSchema.extend({
   process: z.discriminatedUnion("mode", [
     z.object({ mode: z.literal("inline") }).strict(),
     z.object({ mode: z.literal("page"), href: agentSessionTaskPageHrefSchema }).strict(),
@@ -18,19 +18,18 @@ const agentTaskCardSchema = channelAgentTaskSchema.pick({
   ]),
 });
 
-const qualityReviewCardSchema = qualityTaskSchema.pick({
+const qualityReviewCardSchema = qualityTaskFieldsSchema.pick({
   kind: true, id: true, root: true, status: true, error: true, checks: true,
 }).extend({
   result: qualityResultSchema.pick({ score: true, summary: true, conclusion: true, fittedQuestion: true }).nullable(),
 });
 
-export const agentSessionTaskSnapshotSchema = agentTasksSnapshotSchema.pick({ sessionId: true }).extend({
+export const agentSessionTaskSnapshotSchema = z.object({
+  sessionId: runtimeIdSchema,
   tasks: z.array(z.discriminatedUnion("kind", [agentTaskCardSchema, qualityReviewCardSchema])),
-  queuedRuns: z.array(agentTasksSnapshotSchema.shape.queuedRuns.unwrap().element.pick({ runId: true, inputIds: true })),
-  preparationFailures: z.array(agentTasksSnapshotSchema.shape.preparationFailures.unwrap().element.pick({
-    runId: true, inputId: true, error: true,
-  })),
-});
+  queuedRuns: z.array(sessionQueuedRunSchema),
+  preparationFailures: z.array(sessionPreparationFailureSchema),
+}).strict();
 
 export type AgentSessionTaskSnapshot = z.infer<typeof agentSessionTaskSnapshotSchema>;
 
