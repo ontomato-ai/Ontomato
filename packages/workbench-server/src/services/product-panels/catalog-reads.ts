@@ -52,7 +52,7 @@ import type { ProductOwner } from "../product-governance/service-authentication"
 import { readHomePanel } from "../platform-home/service";
 import { platformHomeStore } from "../platform-home/store";
 import {
-  catalogueAuthorCandidates, catalogueObject, cataloguePanel, currentProductGrants, currentProductUsedBy, currentProjectionUsedBy, listCurrentProductNames, listCurrentProductRecords, listCurrentPanelsInRanges, listCurrentProducts, listCurrentProductsInRanges, listPanelPickerInRange, listProjectionFilterFacets, listUnavailablePanels,
+  catalogueAuthorCandidates, catalogueObject, cataloguePanel, currentProductGrants, currentProductUsedBy, currentProjectionUsedBy, listCurrentProductNames, listCurrentProductRecords, listCurrentPanelsInRanges, listCurrentProducts, listCurrentProjectionsInRanges, listPanelPickerInRange, listProjectionFilterFacets, listUnavailablePanels,
   readCataloguePanel, readProjectionFilterFacets, readScopedPanelNames, readScopedProjectionNames, readScopedProjectionSummaries, readUnavailablePanels, requireCataloguePanelInRanges,
 } from "./catalog";
 import { currentDefinition, currentProductVisibility, definitionVisibleInRange, panelUseForbidden, type DefinitionVisibilityRange, type ProductUseRanges } from "./access";
@@ -1563,7 +1563,7 @@ export async function prepareProductCatalogueQuery(
       const directory = requireReadyCatalogueFact(directoryFact);
       const names = ids.length ? principalDirectoryResponseSchema.parse(directory.payload).options : [];
       const { USE, EDIT } = directory.visibility!.PROJECTION;
-      const listed = await listCurrentProductsInRanges(subject, "projection", input, { USE, EDIT });
+      const listed = await listCurrentProjectionsInRanges(subject, input, { USE, EDIT });
       const byId = new Map(names.map(({ id, name }) => [id, name]));
       const pageNames = new Map(listed.items.flatMap(({ ownerId }) => ownerId === null ? [] : [[ownerId, byId.get(ownerId) ?? ownerId] as const]));
       const components = await readAuthorComponentCatalogueInRange(subject.domainId, directory.visibility!.COMPONENT.USE);

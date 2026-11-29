@@ -213,7 +213,10 @@ class ObjectAuthorizationControllerTest {
         var panel = new ObjectTarget("domain", Kind.PANEL, "panel");
         var projection = new ObjectTarget("domain", Kind.PROJECTION, "projection");
         var otherAuthor = new OwnerFacts("other", DefinitionState.PUBLISHED);
+        var viewPanel = new AuthorizationService.ObjectAccess(panel, Verb.VIEW, otherAuthor);
+        assertEquals("PRODUCT_FORBIDDEN", authorization.decide(subject, viewPanel).code());
         when(subjects.objectEntitlement("user", panel, Verb.USE)).thenReturn(true);
+        assertTrue(authorization.decide(subject, viewPanel).allowed());
         assertEquals(new AuthorizationPolicies.ProductRecordAccess(false, null),
                 policies.productRecordAccess(subject, panel, otherAuthor, true));
         assertThrows(ResponseStatusException.class, () -> policies.productAccess(subject, panel, otherAuthor));
@@ -221,6 +224,10 @@ class ObjectAuthorizationControllerTest {
 
         when(subjects.objectEntitlement("user", panel, Verb.USE)).thenReturn(false);
         when(subjects.objectEntitlement("user", panel, Verb.EDIT)).thenReturn(true);
+        assertTrue(authorization.decide(subject, viewPanel).allowed());
+        var derivedGrant = assertThrows(ResponseStatusException.class,
+                () -> policies.changeProductAccess(subject, panel, otherAuthor, "chosen", Verb.VIEW, false));
+        assertEquals(HttpStatus.BAD_REQUEST, derivedGrant.getStatusCode());
         when(store.domainPolicy("domain")).thenReturn(new PolicyRef("member", "default", PolicyKind.OBJECT));
         when(store.objectGrants(panel, Verb.USE, Set.of("default")))
                 .thenReturn(List.of(new ObjectGrant("default", panel, Verb.USE, null)));

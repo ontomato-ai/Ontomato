@@ -277,11 +277,11 @@ export async function listCurrentProducts(owner: ProductOwner, credentials: Assi
   return cataloguePage(owner, kind, input, visibility, cursor, undefined, picker);
 }
 
-export function listCurrentProductsInRanges(
-  owner: ProductOwner, kind: CurrentProductKind, input: CatalogueInput, ranges: ProductUseRanges, matchingAuthors?: readonly string[],
+export function listCurrentProjectionsInRanges(
+  owner: ProductOwner, input: CatalogueInput, ranges: ProductUseRanges,
 ) {
-  const visibility = currentProductVisibility(kind, owner.domainId, ranges.USE, ranges.EDIT);
-  return cataloguePage(owner, kind, input, visibility, readCursor(input), matchingAuthors);
+  const visibility = currentProductVisibility("projection", owner.domainId, ranges.USE, ranges.EDIT);
+  return cataloguePage(owner, "projection", input, visibility, readCursor(input));
 }
 
 export function listCurrentPanelsInRanges(

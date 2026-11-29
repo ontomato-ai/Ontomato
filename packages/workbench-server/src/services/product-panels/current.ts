@@ -19,7 +19,7 @@ import { tForLocale } from "../../i18n";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import type { ObjectPublicationAccess } from "@ontomato/contracts/object-publication";
 import { decideObjects, requireAllowed, requireObject, writeFirstPublication } from "../product-governance/authorization";
-import { currentDefinition, currentDefinitionAccess, definitionKinds, definitionVisibleInRange, requireCurrentDefinitionUse, requireCurrentUseAllowed, type ProductUseRanges } from "./access";
+import { currentDefinition, currentDefinitionAccess, definitionKinds, definitionVisibleInRange, panelUseForbidden, requireCurrentDefinitionUse, requireCurrentUseAllowed, type ProductUseRanges } from "./access";
 import { notifyProductDefinitionChanged } from "./definition-stream";
 import { assistantStore } from "../assistant/store";
 import { configuredAssistantSkills } from "../assistant/skill-selection";
@@ -61,6 +61,11 @@ async function readCurrentRecord(
   if (!row) {
     const label = kind === "panel" ? "Panel" : "Projection";
     throw new HttpError(404, management ? `${label} '${id}' does not exist` : "Current product definition not found", "PRODUCT_UNAVAILABLE");
+  }
+  if (kind === "panel" && management) {
+    const { allowed, editable } = await readPanelManagementAccess(owner, credentials, row);
+    if (!allowed) throw panelUseForbidden(credentials.locale);
+    return { row, editable };
   }
   const { decisions, editable } = await currentDefinitionAccess(kind, [row], owner.domainId, credentials);
   const canEdit = editable.has(id);
