@@ -1,10 +1,11 @@
 import { z } from "zod";
-import { agentHostErrorSchema } from "@ontomato/contracts/agent-host";
+import { agentHostCreateSessionResponseSchema, agentHostCreateSessionSchema, agentHostErrorSchema } from "@ontomato/contracts/agent-host";
 import { assistantAgentDefinitionSchema } from "@ontomato/contracts/assistant-chat";
 import { formFieldErrorSchema } from "@ontomato/contracts/form-fields";
 import { AGENT_DEFINITION, DELETE_AGENT } from "@ontomato/contracts/panel-client-requests";
 import { panelFormSaveInputSchema } from "@ontomato/contracts/panel-projection";
 import { panelFormTargetSchema } from "@ontomato/contracts/panel-manifest";
+import { AGENT_SESSION, CREATE_AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
 import { RETRIEVAL_AGENT_ID } from "@ontomato/contracts/product-governance";
 import { tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
@@ -20,6 +21,7 @@ import type {
   SinglePanelOperationOutcome,
 } from "./server-operations";
 import { readyPayload } from "./registered-data-read";
+import { panelOperationStore } from "./operation-store";
 import { AgentDefinitionFieldError, agentDefinitionSave, parseAgentDefinitionForm, parseAgentDefinitionUpdateForm } from "../assistant/definition-form-schema";
 import { modelSelectionWrite } from "../assistant/model-panel-form";
 import { agentPolicyDefinition, createSystemAgentOwners, systemFormValues } from "./agent-definition-directory";
@@ -244,6 +246,37 @@ export const agentDefinitionOperations = [
       return response.ok
         ? { kind: "success", data: {}, affected: { ...affectedDefinition(target.primaryKey), removed: affectedDefinition(target.primaryKey).objects } }
         : unsuccessfulWrite(response);
+    },
+  },
+  {
+    handlerRef: CREATE_AGENT_SESSION,
+    labelKey: "panels.agentDefinition.createSession",
+    kind: "action",
+    binding: { kind: "PlatformOperation", id: CREATE_AGENT_SESSION },
+    effect: "write",
+    batch: false,
+    targetType: AGENT_DEFINITION,
+    targetInput: "agent",
+    targetSchema,
+    inputSchema: agentHostCreateSessionSchema.omit({ agentId: true }),
+    resultSchema: z.object({ sessionId: agentHostCreateSessionResponseSchema.shape.session.shape.id }).strict(),
+    targetLabel: definitionLabel,
+    async execute(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>, intentId: string): Promise<SinglePanelOperationOutcome> {
+      const { primaryKey: agentId } = targetSchema.parse(target);
+      const record = await panelOperationStore.get(host.initiator.owner, intentId);
+      if (record.kind === "current" && record.intent.source.kind === "agent-page" && record.intent.source.autoMode) {
+        return { kind: "refusal", code: "FORBIDDEN", message: tForLocale(host.locale, "panels.agentDefinition.humanCreateSessionRequired") };
+      }
+      const response = await host.requestWorkbench("/assistant/sessions", {
+        method: "POST", headers: { "Idempotency-Key": intentId }, body: JSON.stringify({ ...input, agentId }),
+      });
+      if (!response.ok) return unsuccessfulWrite(response);
+      const { session } = agentHostCreateSessionResponseSchema.parse(await response.json());
+      return {
+        kind: "success",
+        data: { sessionId: session.id },
+        created: { objectType: AGENT_SESSION, primaryKey: session.id },
+      };
     },
   },
   grantOperation("grant", grantInput, (definition, credentials, { policyId, verb }) =>

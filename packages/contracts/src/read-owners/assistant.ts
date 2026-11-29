@@ -3,7 +3,7 @@ import { agentSessionTaskSnapshotShape } from "../agent-session-task-snapshot";
 import { agentObjectAccessSchema } from "../object-policy-access";
 import { sdkGenericPanelReadResultShapes as sdkResults } from "../panel-operations";
 import {
-  AGENT_DEFINITION, AGENT_SESSION, ANSWER_AGENT_SESSION, CANCEL_AGENT_SESSION, DELETE_AGENT, DELETE_AGENT_SESSION,
+  AGENT_DEFINITION, AGENT_SESSION, ANSWER_AGENT_SESSION, CANCEL_AGENT_SESSION, CREATE_AGENT_SESSION, DELETE_AGENT, DELETE_AGENT_SESSION,
   RENAME_AGENT_SESSION, SEND_AGENT_SESSION,
 } from "../platform-object-identifiers";
 import {
@@ -54,7 +54,7 @@ export const agentDefinitionTypes: Readonly<Record<string, OwnerObjectDeclaratio
       form: { source: "object", parameterMode: "fixed", params: definitionFormParams, result: sdkResults.panelFormDescription },
       createForm: { source: "type", parameterMode: "fixed", params: definitionFormParams, result: sdkResults.panelFormDescription },
     },
-    operations: [`${AGENT_DEFINITION}.save`, DELETE_AGENT, "agents.grant", "agents.revoke", "agents.share"],
+    operations: [`${AGENT_DEFINITION}.save`, DELETE_AGENT, CREATE_AGENT_SESSION, "agents.grant", "agents.revoke", "agents.share"],
   },
 };
 

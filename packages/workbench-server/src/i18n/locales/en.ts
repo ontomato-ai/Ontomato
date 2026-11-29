@@ -227,6 +227,8 @@ export const en = {
   "panels.agentDefinition.share": "Share agent with domain",
   "panels.agentDefinition.save": "Save agent",
   "panels.agentDefinition.delete": "Delete agent",
+  "panels.agentDefinition.createSession": "Create conversation",
+  "panels.agentDefinition.humanCreateSessionRequired": "An automatic agent operation cannot create a conversation as the user.",
   "panels.agentDefinition.favorite": "Pin to personal workspace",
   "panels.agentDefinition.unfavorite": "Remove from personal workspace",
   "panels.agentDefinition.presetCannotDelete": "Built-in agents come with the product and cannot be deleted",

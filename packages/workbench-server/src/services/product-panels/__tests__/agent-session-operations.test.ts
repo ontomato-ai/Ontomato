@@ -2,7 +2,8 @@ import { createServer, type Server } from "node:http";
 import express from "express";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { AGENT_EXECUTION_HEADER } from "@ontomato/contracts/agent-runtime-business-callbacks";
-import { AGENT_SESSION, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
+import { EXECUTION_CONTEXT_HEADER, previewExecutionContextHeader } from "@ontomato/contracts/execution-context";
+import { AGENT_DEFINITION, AGENT_SESSION, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
 import { panelHumanOperationPreparationSchema, type PanelAgentRunRef, type PanelOperationIntent } from "@ontomato/contracts/panel-agent";
 import { installContentLayout } from "../../../content/layout";
 import { configureI18n } from "../../../i18n";
@@ -11,10 +12,11 @@ import { installWorkbenchIdentity } from "../../../identity/installed";
 import type { WorkbenchIdentity } from "../../../identity/types";
 import { RuntimeClient } from "../../../infrastructure/agent-runtime/client";
 import { HttpError } from "../../../utils/errors";
-import { assistantStore, type AgentRow } from "../../assistant/store";
+import { assistantStore, type AgentRow, type SessionRow } from "../../assistant/store";
 
 const mocks = vi.hoisted(() => ({
   query: vi.fn(), entry: vi.fn(), panel: vi.fn(), placement: vi.fn(), requireObject: vi.fn(), caller: vi.fn(),
+  workspace: vi.fn(),
 }));
 vi.mock("../../../infrastructure/postgres", async original => ({
   ...await original<typeof import("../../../infrastructure/postgres")>(),
@@ -33,23 +35,34 @@ vi.mock("../../product-governance/authorization", async original => ({
 vi.mock("../../agent-host/caller", async original => ({
   ...await original<typeof import("../../agent-host/caller")>(), openAgentCaller: mocks.caller,
 }));
+vi.mock("../../app-builder/project-service", async original => ({
+  ...await original<typeof import("../../app-builder/project-service")>(), ensureMaterializedWorkspace: mocks.workspace,
+}));
 
 const id = (suffix: number) => "11111111-1111-4111-8111-" + String(suffix).padStart(12, "0");
 const sessionId = id(1), foreignSessionId = id(2), agentId = id(3), runId = id(4);
 const messageId = id(5), questionId = id(6), viewId = id(7);
+const workspaceId = id(10);
 const owner = { domainId: "test-domain", userId: "alice" };
 const token = "human-test-token";
 const actor = { id: id(8), domainId: owner.domainId };
 const target = { kind: "object", objectType: AGENT_SESSION, primaryKey: sessionId };
+const createTarget = { kind: "object", objectType: AGENT_DEFINITION, primaryKey: agentId };
 const use = { id: "chat", panelId: "chat-panel", path: "/applications/app/chat", pageKey: "chat", names: { en: "Chat" } };
 const ref = { applicationId: "app", useId: use.id };
 const operationIds = { send: "agentSessions.send", cancel: "agentSessions.cancel", answer: "agentSessions.answer" } as const;
+const createOperationId = "agents.createSession";
 const pageSkillContext = {
   ...ref, entryKey: use.id, panelId: use.panelId, path: use.path, pageKey: use.pageKey,
   memberPath: [{ member: "chat" }],
 };
 const presentationBinding = { viewId };
 const intents = new Map<string, PanelOperationIntent>();
+const sessions = new Map<string, SessionRow>();
+const time = new Date("2026-11-29T00:00:00.000Z");
+const agent = {
+  id: agentId, domain_id: owner.domainId, owner_id: owner.userId, enabled: true, kind: "custom", class_names: [],
+} as AgentRow;
 let server: Server;
 let origin: string;
 let runtimeRequest: ReturnType<typeof vi.spyOn<RuntimeClient, "request">>;
@@ -82,30 +95,48 @@ afterAll(async () => {
 
 beforeEach(() => {
   intents.clear();
+  sessions.clear();
+  const saveSession = (key: string, by: typeof owner, selectedAgentId: string, origin: SessionRow["origin"] = "user", workspace?: string) => {
+    const row: SessionRow = {
+      id: key, domain_id: by.domainId, owner_id: by.userId, agent_id: selectedAgentId, origin,
+      workspace_id: workspace ?? null, title: "Chat", latest_run_id: null, application_id: null, created_at: time, updated_at: time,
+    };
+    sessions.set(key, row);
+    return row;
+  };
+  saveSession(sessionId, owner, agentId);
   vi.stubEnv("AGENT_RUNTIME_CALLBACK_URL", origin);
-  const member = { target: { projectionId: "chat-projection" }, inputs: { session: { state: "session" } } };
+  const member = { target: { projectionId: "chat-projection" }, inputs: { session: { state: "session" }, agent: { state: "agent" } } };
   mocks.entry.mockResolvedValue({ use, framePanelId: "frame" });
   mocks.panel.mockResolvedValue({
     id: use.panelId, manifest: {
-      state: { session: { type: { kind: "object", objectType: AGENT_SESSION } } },
+      state: {
+        session: { type: { kind: "object", objectType: AGENT_SESSION } },
+        agent: { type: { kind: "object", objectType: AGENT_DEFINITION } },
+      },
       members: { chat: member },
     },
   });
   mocks.placement.mockResolvedValue({
     member, projection: {
       id: member.target.projectionId,
-      inputs: { session: { kind: "object", objectType: AGENT_SESSION } },
+      inputs: {
+        session: { kind: "object", objectType: AGENT_SESSION },
+        agent: { kind: "object", objectType: AGENT_DEFINITION },
+      },
       data: {},
-      operations: Object.fromEntries(Object.entries(operationIds).map(([name, op]) => [
-        name, { operation: { kind: "PlatformOperation", id: op }, target: { input: "session" } },
-      ])),
+      operations: {
+        ...Object.fromEntries(Object.entries(operationIds).map(([name, op]) => [
+          name, { operation: { kind: "PlatformOperation", id: op }, target: { input: "session" } },
+        ])),
+        create: { operation: { kind: "PlatformOperation", id: createOperationId }, target: { input: "agent" } },
+      },
     },
   });
   mocks.query.mockImplementation(async (sql: string, values: unknown[]) => {
     if (sql.startsWith("SELECT s.*, a.application_id FROM assistant_sessions")) {
-      const rows = values[0] === sessionId && values[1] === owner.domainId && values[2] === owner.userId
-        ? [{ id: sessionId, agent_id: agentId, title: "Chat", workspace_id: null }]
-        : [];
+      const row = sessions.get(String(values[0]));
+      const rows = row && values[1] === row.domain_id && values[2] === row.owner_id ? [row] : [];
       return { rowCount: rows.length, rows };
     }
     if (sql.startsWith("SELECT session_id FROM assistant_turns")) return { rows: [] };
@@ -129,24 +160,38 @@ beforeEach(() => {
     }
     throw new Error("Unexpected SQL: " + sql);
   });
-  vi.spyOn(assistantStore, "agent").mockResolvedValue({
-    id: agentId, domain_id: owner.domainId, owner_id: owner.userId, enabled: true, kind: "custom", class_names: [],
-  } as AgentRow);
+  vi.spyOn(assistantStore, "agent").mockResolvedValue(agent);
+  vi.spyOn(assistantStore, "create").mockImplementation(async (key, by, selectedAgentId, sessionOrigin, workspace) => ({
+    row: saveSession(key, by, selectedAgentId, sessionOrigin, workspace),
+    replayed: false,
+  }));
   mocks.requireObject.mockImplementation(async (_request, credentials) => {
     if (credentials.apiKey === "no-use") throw new HttpError(403, "USE was refused", "USE_REFUSED");
   });
   mocks.caller.mockResolvedValue(actor);
+  mocks.workspace.mockResolvedValue({ workspaceId });
   vi.spyOn(RuntimeClient.prototype, "run").mockRejectedValue(new HttpError(404, "Not started", "NOT_FOUND"));
-  runtimeRequest = vi.spyOn(RuntimeClient.prototype, "request").mockImplementation(async (path, _method, raw, key) => {
+  runtimeRequest = vi.spyOn(RuntimeClient.prototype, "request").mockImplementation(async (path, method, raw, key) => {
     if (path.endsWith("/bind") || path.endsWith("/cancel")) return;
-    if (path !== "/v1/channel/sessions/" + sessionId + "/runs") throw new Error("Unexpected Runtime call: " + path);
+    if (path.startsWith("/v1/sessions")) {
+      const created = path === "/v1/sessions" && method === "POST";
+      const row = sessions.get(created ? key! : path.split("/").at(-1)!);
+      if (!row) throw new Error("Unexpected session request: " + path);
+      const session = {
+        id: row.id, domainId: row.domain_id, workspaceId: row.workspace_id, activeRunId: null, latestRunId: null,
+        createdAt: row.created_at.toISOString(), updatedAt: row.updated_at.toISOString(),
+      };
+      return created ? { session, replayed: false } : { session, messages: [], pendingQuestions: [], latestRun: null };
+    }
+    const runSession = path.split("/")[4]!;
+    if (!path.endsWith("/runs") || !sessions.has(runSession)) throw new Error("Unexpected Runtime call: " + path);
     const body = raw as { replyTo?: string; selectedOption?: number; input: { content: string; timestamp: number } };
     const message = body.replyTo
       ? { ...body.input, role: "notification", kind: "agent-answer", source: { kind: "user" }, replyTo: body.replyTo, selectedOption: body.selectedOption }
       : body.input;
     return {
       delivery: {
-        messageId, sessionRef: { providerId: "workbench", sessionId },
+        messageId, sessionRef: { providerId: "workbench", sessionId: runSession },
         runId: body.replyTo ? runId : key, delivery: body.replyTo ? "receipt" : "run",
         status: body.replyTo ? "completed" : "starting",
       },
@@ -169,11 +214,12 @@ function post(path: string, input: unknown, headers: Record<string, string> = {}
   });
 }
 
-async function prepare(name: keyof typeof operationIds, input: object, { primaryKey = sessionId, headers, agentRun }: {
+async function prepare(name: keyof typeof operationIds | "create", input: object, { primaryKey, headers, agentRun }: {
   primaryKey?: string; headers?: Record<string, string>; agentRun?: PanelAgentRunRef;
 } = {}) {
+  const selected = name === "create" ? createTarget : target;
   const response = await post("/panel-operations/intents", {
-    ...ref, operationId: "chat." + name, call: { target: { ...target, primaryKey }, input }, agentRun,
+    ...ref, operationId: "chat." + name, call: { target: { ...selected, primaryKey: primaryKey ?? selected.primaryKey }, input }, agentRun,
   }, headers);
   return panelHumanOperationPreparationSchema.parse(await response.json());
 }
@@ -230,20 +276,22 @@ it("stops a queued run by its owned session and returns only the cancellation re
   expect(runtimeRequest).toHaveBeenCalledWith("/v1/sessions/" + sessionId + "/run-intents/" + runId + "/cancel", "POST", {});
 });
 
-const messageOperations = [
+const humanOperations = [
   ["send", { message: "Send on my behalf" }],
   ["answer", { message: "Yes", replyTo: questionId }],
+  ["create", {}],
 ] as const;
 
-it.each(messageOperations)("keeps the trusted agent marker and refuses an agent attempting to %s as the user", async (name, input) => {
+it.each(humanOperations)("keeps the trusted agent marker and refuses an agent attempting to %s as the user", async (name, input) => {
   const headers = { [AGENT_EXECUTION_HEADER]: id(9) };
   const { intentId } = await prepare(name, input, { headers });
   expect(await dispatch(intentId, headers)).toMatchObject({ outcome: { kind: "refusal", code: "FORBIDDEN" } });
   expect(mocks.caller).not.toHaveBeenCalled();
+  expect(assistantStore.create).not.toHaveBeenCalled();
   expect(runtimeRequest).not.toHaveBeenCalled();
 });
 
-it.each(messageOperations)("refuses an automatic agent-page %s even when dispatched by the browser", async (name, input) => {
+it.each(humanOperations)("refuses an automatic agent-page %s even when dispatched by the browser", async (name, input) => {
   const session = { providerId: "workbench", sessionId };
   vi.mocked(RuntimeClient.prototype.run).mockResolvedValueOnce({
     run: { id: runId, sessionId, status: "running", channel: {
@@ -254,6 +302,7 @@ it.each(messageOperations)("refuses an automatic agent-page %s even when dispatc
   expect(prepared.autoMode).toBe(true);
   expect(await dispatch(prepared.intentId)).toMatchObject({ outcome: { kind: "refusal", code: "FORBIDDEN" } });
   expect(mocks.caller).not.toHaveBeenCalled();
+  expect(assistantStore.create).not.toHaveBeenCalled();
   expect(runtimeRequest).not.toHaveBeenCalled();
 });
 
@@ -271,4 +320,44 @@ it("keeps the original session, run and agent USE permission checks", async () =
   const foreignRun = await prepare("cancel", { runId });
   expect(await dispatch(foreignRun.intentId)).toMatchObject({ outcome: { kind: "refusal", code: "NOT_FOUND" } });
   expect(runtimeRequest).not.toHaveBeenCalled();
+});
+
+it("creates on the selected AgentDefinition and retains the workspace, context and trusted preview identity", async () => {
+  expect(platformObjectTypes[AGENT_DEFINITION]?.operations).toContain(createOperationId);
+  vi.mocked(assistantStore.agent).mockResolvedValue({ ...agent, kind: "app-builder" });
+  const headers = { [EXECUTION_CONTEXT_HEADER]: previewExecutionContextHeader };
+  const context = { appId: "test-app" };
+  const { intentId } = await prepare("create", { workspaceId, context }, { headers });
+  const response = await dispatch(intentId);
+  expect(response).toEqual({ kind: "dispatched", intentId, outcome: {
+    kind: "success", data: { sessionId: intentId }, created: { objectType: AGENT_SESSION, primaryKey: intentId },
+  } });
+  expect(await dispatch(intentId)).toEqual(response);
+  expect(assistantStore.create).toHaveBeenCalledTimes(1);
+  expect(assistantStore.create).toHaveBeenCalledWith(intentId, owner, agentId, "user", workspaceId);
+  expect(mocks.workspace).toHaveBeenCalledWith(owner, expect.objectContaining({ token, executionKind: "preview" }), context.appId);
+  expect(runtimeRequest).toHaveBeenCalledWith("/v1/sessions", "POST", { workspaceId }, intentId);
+});
+
+it("cannot supply a different agent ID or create a session without agent USE", async () => {
+  const override = await post("/panel-operations/intents", {
+    ...ref, operationId: "chat.create", call: { target: createTarget, input: { agentId: id(11) } },
+  });
+  expect(override.status).toBe(400);
+  const { intentId } = await prepare("create", {});
+  expect(await dispatch(intentId, { "X-API-Key": "no-use" })).toMatchObject({ outcome: { kind: "refusal", code: "USE_REFUSED" } });
+  expect(assistantStore.create).not.toHaveBeenCalled();
+  expect(runtimeRequest).not.toHaveBeenCalled();
+  expect(sessions.has(intentId)).toBe(false);
+});
+
+it("keeps a created session available for the next send after the first send is refused", async () => {
+  const { intentId: createdSession } = await prepare("create", {});
+  expect(await dispatch(createdSession)).toMatchObject({ outcome: { kind: "success", data: { sessionId: createdSession } } });
+  const refused = await prepare("send", { message: "Start here" }, { primaryKey: createdSession });
+  const restricted = { "X-API-Key": "no-use" };
+  expect(await dispatch(refused.intentId, restricted)).toMatchObject({ outcome: { kind: "refusal", code: "USE_REFUSED" } });
+  const retry = await prepare("send", { message: "Try again" }, { primaryKey: createdSession });
+  expect(await dispatch(retry.intentId)).toMatchObject({ outcome: { kind: "success", data: { sessionId: createdSession } } });
+  expect(assistantStore.create).toHaveBeenCalledTimes(1);
 });
