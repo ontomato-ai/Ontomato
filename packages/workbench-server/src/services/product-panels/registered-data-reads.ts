@@ -30,7 +30,7 @@ import { productCatalogueDataReadRegistrations } from "./catalog-reads";
 import { sdkComponentDataReadRegistrations } from "./component-catalogue";
 import { customerDataReadRegistrations } from "./customer-data-read-plan";
 import { favoriteDataReadRegistrations } from "../platform-home/panel-reads";
-import { objectDetailDataReadRegistrations } from "./object-detail-reads";
+import { objectDetailDataReadRegistrations } from "../ontology-model/object-detail-reads";
 import { recentVisitDataReadRegistrations } from "../personal-workspace/recent-visits";
 import type { RegisteredDataReadRegistration } from "./registered-data-read";
 
