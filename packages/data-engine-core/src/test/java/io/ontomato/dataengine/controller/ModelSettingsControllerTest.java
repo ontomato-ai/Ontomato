@@ -117,12 +117,13 @@ class ModelSettingsControllerTest {
         read.handler().read(admin, invalid));
     verifyNoInteractions(runtime);
 
-    var options = JSONObject.of("models", List.of(JSONObject.of("name", "owner-model", "type", "chat")));
-    when(runtime.json("verified-domain", "model-options", "/v1/models/options", "GET", null, null)).thenReturn(options);
+    when(runtime.checkChatModelSelection("verified-domain", "owner-model", null))
+        .thenReturn(new AgentRuntimeClient.ChatModelSelectionCheck(true, true));
     Map<String, Object> valid = Map.of("validation",
         JSONObject.of("oldExecutionUserId", null, "executionUserId", "member", "modelId", "owner-model"));
-    assertEquals(JSONObject.of("canSetExecutionUser", true, "modelOptions", options), read.handler().read(admin, valid));
+    assertEquals(JSONObject.of("canSetExecutionUser", true, "modelAllowed", true), read.handler().read(admin, valid));
     verify(executions).requireTarget("verified-domain", "member");
+    verify(runtime).checkChatModelSelection("verified-domain", "owner-model", null);
   }
 
   @Test void describesTheUnmodifiedDraftInTheVerifiedDomainAfterPermission() throws Exception {
@@ -418,8 +419,6 @@ class ModelSettingsControllerTest {
 
   private MockMvc selectionMvc(String storedSelection) throws Exception {
     identity();
-    when(runtime.json(eq("verified-domain"), anyString(), eq("/v1/models/options"), eq("GET"), isNull(), isNull()))
-        .thenReturn(JSONObject.parseObject("{\"defaultModel\":\"alt1\",\"models\":[{\"name\":\"alt1\",\"type\":\"chat\",\"levels\":[\"default\",\"low\"]}]}"));
     when(jdbc.queryForList(anyString(), eq("verified-domain"), eq(OntologyAgentStore.RETRIEVER)))
         .thenReturn(java.util.List.of(java.util.Map.of("model_selection", storedSelection)));
     permit(Verb.EDIT, true);
@@ -429,6 +428,8 @@ class ModelSettingsControllerTest {
   }
 
   @Test void mvcSavesAnExistingModelUsingTheVerifiedDomain() throws Exception {
+    when(runtime.checkChatModelSelection("verified-domain", "alt1", "low"))
+        .thenReturn(new AgentRuntimeClient.ChatModelSelectionCheck(true, true));
     selectionMvc("{\"modelId\":\"alt1\",\"reasoningLevel\":\"low\"}")
         .perform(put("/ontology/ai/agent-models/" + OntologyAgentStore.RETRIEVER)
             .header("X-Domain-Id", "untrusted-domain")
@@ -455,6 +456,8 @@ class ModelSettingsControllerTest {
   }
 
   @Test void mvcRejectsUnsupportedReasoningForTheDomainDefaultBeforeWriting() throws Exception {
+    when(runtime.checkChatModelSelection("verified-domain", null, "high"))
+        .thenReturn(new AgentRuntimeClient.ChatModelSelectionCheck(true, false));
     selectionMvc("{\"modelId\":null}")
         .perform(put("/ontology/ai/agent-models/" + OntologyAgentStore.RETRIEVER)
             .contentType(MediaType.APPLICATION_JSON)
@@ -464,6 +467,8 @@ class ModelSettingsControllerTest {
   }
 
   @Test void mvcRejectsAMissingModelBeforeWriting() throws Exception {
+    when(runtime.checkChatModelSelection("verified-domain", "missing", null))
+        .thenReturn(new AgentRuntimeClient.ChatModelSelectionCheck(false, true));
     selectionMvc("{\"modelId\":null}")
         .perform(put("/ontology/ai/agent-models/" + OntologyAgentStore.RETRIEVER)
             .contentType(MediaType.APPLICATION_JSON).content("{\"modelSelection\":{\"modelId\":\"missing\"}}"))

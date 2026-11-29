@@ -137,6 +137,18 @@ public class AgentRuntimeClient {
     return value.isBlank() ? new JSONObject() : JSON.parseObject(value);
   }
 
+  public record ChatModelSelectionCheck(boolean modelAllowed, boolean reasoningAllowed) {}
+
+  public ChatModelSelectionCheck checkChatModelSelection(String domain, String modelId, String reasoningLevel) throws Exception {
+    var body = JSONObject.of("modelId", modelId);
+    if (reasoningLevel != null) body.put("reasoningLevel", reasoningLevel);
+    var result = json(domain, "agent-model-selection", "/v1/models/chat-selection/check", "POST", body, null);
+    if (!(result.get("modelAllowed") instanceof Boolean modelAllowed)
+        || !(result.get("reasoningAllowed") instanceof Boolean reasoningAllowed))
+      throw new AgentHttpException(502, "DEPENDENCY_UNAVAILABLE", "Runtime returned an invalid model selection check");
+    return new ChatModelSelectionCheck(modelAllowed, reasoningAllowed);
+  }
+
   public record SkillVersion(Map<String, Object> skill, String digest, boolean preload) {
     public SkillVersion(Map<String, Object> skill, String digest) {
       this(skill, digest, false);

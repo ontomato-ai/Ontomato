@@ -7,19 +7,15 @@ import {
 import { DATA_QUERY_GATEWAY } from "@ontomato/contracts/panel-client-requests";
 import { RETRIEVAL_AGENT_ID } from "@ontomato/contracts/product-governance";
 import { AGENT_DEFINITION } from "@ontomato/contracts/platform-object-types";
-import type { PanelFormDescription, PanelFormRequest, PanelRecord } from "@ontomato/contracts/panel-projection";
+import type { PanelRecord } from "@ontomato/contracts/panel-projection";
 import { tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 import { isAppBuilderKind } from "../app-builder/definition";
 import { createAppBuilderDefinition } from "../app-builder/panel-model";
 import { isOpsDiagnosisKind } from "../ops-diagnosis/definition";
+import { validateAgentDefinitionId } from "../assistant/definition-target";
 import { agentDefinitionRecord } from "../assistant/definition-record";
-import { agentDefinitionFromRow } from "../assistant/definitions";
-import { formJsonSchema, modelPanelField, modelSelectionWrite } from "../assistant/model-panel-form";
-import {
-  agentFormExecutionFactsSchema, describeAgentDefinitionForm, prepareAgentDefinitionFormFromFacts,
-} from "../assistant/definition-form";
 import { assistantDescription, assistantName } from "../assistant/labels";
 import { isPresetAgentKind } from "../assistant/preset-definitions";
 import { assistantService } from "../assistant/service";
@@ -30,7 +26,7 @@ import { decideObjects, readAgentAccess, readObjectRanges, requireAllowed, type 
 import { agentObject, allowedAgents } from "../assistant/authorization";
 import { ownerEnvelopeSchema } from "./data-query-operations";
 import { operationHost } from "./operation-host";
-import { formParams, type PanelReadSelection } from "./registered-data-read";
+import type { PanelReadSelection } from "./registered-data-read";
 import { localizedText } from "./localized-text";
 import { config } from "../../config/application";
 import { backendGet, buildBackendHeaders } from "../../utils/backend-client";
@@ -39,22 +35,19 @@ import { stableJson, type PanelReadVisibility } from "./java-panel-reads";
 
 const retrievalPath = `${DATA_QUERY_GATEWAY}/ontology/ai/agent-models`;
 const agentUseVisibility = [{ kind: "AGENT", verbs: ["USE"] }] satisfies PanelReadVisibility[];
-export const systemFormValues = modelSelectionWrite.extend({ name: z.string().optional(), description: z.string().optional() });
-type SystemAgent = { id: string; name: string; description: string; applicationId: string | null; modelSelection: ModelSelection; editable?: boolean; delegationProviderId: string };
+export type SystemAgent = { id: string; name: string; description: string; applicationId: string | null; modelSelection: ModelSelection; editable?: boolean; delegationProviderId: string };
 type SystemOwner = {
   read(): Promise<SystemAgent>;
   save(id: string, selection: ModelSelection): Promise<{ modelSelection: ModelSelection }>;
 };
 
-const retrieverFactsSchema = ontologyAgentModelSchema.extend({ editable: z.boolean() }).strict();
+export const retrieverFactsSchema = ontologyAgentModelSchema.extend({ editable: z.boolean() }).strict();
 const agentListFactsSchema = z.object({ retriever: retrieverFactsSchema.nullable() });
 const retrieverCountSchema = z.union([z.literal(0), z.literal(1)]);
 const localRecordFactsSchema = z.object({ editable: z.boolean(), shared: z.boolean().optional() });
-const localFormFactsSchema = agentFormExecutionFactsSchema.extend({ editable: z.boolean() });
-const retrievalFormFactsSchema = z.object({ retriever: retrieverFactsSchema });
 const retrievalRecordFactsSchema = z.object({ retriever: retrieverFactsSchema, shared: z.boolean().optional() });
 
-function retrievalDefinition({ id, applicationId, modelSelection, editable }: z.infer<typeof retrieverFactsSchema>, locale?: string) {
+export function retrievalDefinition({ id, applicationId, modelSelection, editable }: z.infer<typeof retrieverFactsSchema>, locale?: string) {
   return {
     id, applicationId, modelSelection, editable,
     name: tForLocale(locale, "panels.agentDefinition.retrievalName"),
@@ -119,43 +112,6 @@ export async function agentPolicyDefinition(
   return agentObject(await assistantStore.agent(id, owner));
 }
 
-function systemAgentForm(agent: SystemAgent, inputs: Pick<PanelFormRequest, "values">, canEdit: boolean, locale?: string): PanelFormDescription {
-  const { name, description, modelSelection } = agent;
-  const text = (key: string) => tForLocale(locale, `panels.agentForm.${key}`);
-  const readOnlyField = (key: "name" | "description") => ({
-    path: `/${key}`, label: text(key), section: "basics",
-    valueSchema: formJsonSchema(z.string()), readOnly: true, required: false,
-    control: { kind: "text" as const, ...(key === "description" ? { multiline: true } : {}) },
-  });
-  return {
-    sections: [
-      { key: "basics", title: text("sections.basics") },
-      { key: "model", title: text("sections.model"), hint: text("sections.modelHint") },
-    ],
-    fields: [
-      readOnlyField("name"),
-      readOnlyField("description"),
-      {
-        ...modelPanelField(locale), section: "model",
-        ...(!canEdit && { readOnly: true, readOnlyReason: text("editReadOnly") }),
-      },
-    ],
-    values: { name, description, modelSelection: inputs.values?.modelSelection ?? modelSelection },
-    errors: [],
-    save: {
-      method: "PUT",
-      path: `/assistant/agent-definitions/${agent.id}`,
-      bodySchema: formJsonSchema(systemFormValues),
-    },
-  };
-}
-
-const agentId = z.string().uuid();
-function validateId(primaryKey: string) {
-  if (!agentId.safeParse(primaryKey).success)
-    throw new HttpError(400, "Invalid agent definition target", "INVALID_REQUEST");
-}
-
 export interface VisibleAgentMcpUsage {
   /** Whether the caller can view at least one MCP-capable agent definition in this domain. */
   readonly hasVisibleAgents: boolean;
@@ -194,8 +150,6 @@ function visibleAgentMcpUsage(
   }
   return { hasVisibleAgents: visible.length > 0, byServiceId };
 }
-
-type FormInputs = Pick<PanelFormRequest, "values" | "changedField">;
 
 const catalogueApplicationSchema = z.object({
   success: z.literal(true),
@@ -285,7 +239,7 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
   }
 
   async function grants(id: string) {
-    validateId(id);
+    validateAgentDefinitionId(id);
     return readAgentAccess(await agentPolicyDefinition(owner, viewer, id), viewer);
   }
 
@@ -380,7 +334,7 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
       return presentCount(await countLocal(view), retrievers);
     },
     async record(primaryKey: string) {
-      validateId(primaryKey);
+      validateAgentDefinitionId(primaryKey);
       if (primaryKey === RETRIEVAL_AGENT_ID) {
         const retriever = await systems.retrieval.read();
         const shared = retriever.editable ? (await grants(primaryKey)).shared : undefined;
@@ -389,46 +343,6 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
       const { agent, object, canEdit } = await viewLocal(primaryKey);
       const shared = canEdit ? (await readAgentAccess(object, viewer)).shared : undefined;
       return localRecord(agent, canEdit, shared);
-    },
-    async form(primaryKey: string, inputs: FormInputs) {
-      validateId(primaryKey);
-      if (primaryKey === RETRIEVAL_AGENT_ID) {
-        const retriever = await systems.retrieval.read();
-        return systemAgentForm(retriever, inputs, retriever.editable === true, viewer.locale);
-      }
-      const source = await systems.forTarget(primaryKey);
-      if (!source)
-        return describeAgentDefinitionForm({ target: { kind: "object", objectType: AGENT_DEFINITION, primaryKey }, ...inputs }, owner, viewer);
-      const { canEdit } = await viewLocal(primaryKey);
-      return systemAgentForm(await source.read(), inputs, canEdit, viewer.locale);
-    },
-    prepareLocalForm(agent: AgentRow, inputs: FormInputs) {
-      const source = isAppBuilderKind(agent.kind) ? systems.builder : isOpsDiagnosisKind(agent.kind) ? systems.diagnosis : undefined;
-      if (source) return {
-        validation: undefined,
-        present: (payload: unknown) => {
-          const { editable } = localRecordFactsSchema.parse(payload);
-          return source.read().then(value => systemAgentForm(value, inputs, editable, viewer.locale));
-        },
-      };
-      const form = prepareAgentDefinitionFormFromFacts({
-        target: { kind: "object", objectType: AGENT_DEFINITION, primaryKey: agent.id }, ...inputs,
-      }, agentDefinitionFromRow(agent, viewer.locale), owner, viewer);
-      return { validation: form.validation, present: (payload: unknown) => form.present(localFormFactsSchema.parse(payload)) };
-    },
-    retrievalFormFromBatch(inputs: FormInputs, payload: unknown) {
-      const { retriever } = retrievalFormFactsSchema.parse(payload);
-      return systemAgentForm(retrievalDefinition(retriever, viewer.locale), inputs, retriever.editable, viewer.locale);
-    },
-    prepareCreateForm(inputs: FormInputs) {
-      const form = prepareAgentDefinitionFormFromFacts({ target: { kind: "draft" }, ...inputs }, undefined, owner, viewer);
-      return {
-        validation: form.validation,
-        present: (payload: unknown) => form.present({ ...agentFormExecutionFactsSchema.parse(payload), editable: true }),
-      };
-    },
-    async createForm(inputs: FormInputs) {
-      return describeAgentDefinitionForm({ target: { kind: "draft" }, ...inputs }, owner, viewer);
     },
     grants,
     async grantRows(primaryKey: string): Promise<PanelRecord[]> {
@@ -441,33 +355,13 @@ export function createAgentDefinitionDirectory(owner: AssistantOwner, viewer: As
 }
 
 export async function prepareAgentDefinitionRead(
-  owner: AssistantOwner, viewer: AssistantCredentials, selection: PanelReadSelection, params: Record<string, unknown>,
+  owner: AssistantOwner, viewer: AssistantCredentials, selection: PanelReadSelection,
 ) {
   const { typeId, method } = selection;
-  if (typeId !== AGENT_DEFINITION || !["record", "grants", "grantRows", "form", "createForm"].includes(method)) return;
+  if (typeId !== AGENT_DEFINITION || !["record", "grants", "grantRows"].includes(method)) return;
   const directory = createAgentDefinitionDirectory(owner, viewer);
-  if (method === "createForm") {
-    const { validation, present } = directory.prepareCreateForm(formParams(params));
-    return {
-      call: { type: AGENT_DEFINITION, name: method, parameters: { ...(validation && { validation }) } },
-      present,
-    };
-  }
   const primaryKey = selection.primaryKey!;
-  validateId(primaryKey);
-  if (method === "form") {
-    const inputs = formParams(params);
-    if (primaryKey === RETRIEVAL_AGENT_ID) return {
-      call: { type: AGENT_DEFINITION, name: method, parameters: { primaryKey } },
-      present: (payload: unknown) => directory.retrievalFormFromBatch(inputs, payload),
-    };
-    const agent = await assistantStore.agent(primaryKey, owner);
-    const { validation, present } = directory.prepareLocalForm(agent, inputs);
-    return {
-      call: { type: AGENT_DEFINITION, name: method, parameters: { primaryKey, ownerId: agent.owner_id, ...(validation && { validation }) } },
-      present,
-    };
-  }
+  validateAgentDefinitionId(primaryKey);
   if (primaryKey === RETRIEVAL_AGENT_ID) {
     return {
       call: { type: AGENT_DEFINITION, name: method === "grants" ? "grantRows" : method, parameters: { primaryKey } },
@@ -485,9 +379,9 @@ export async function prepareAgentDefinitionRead(
 }
 
 export const agentDefinitionDataReadRegistrations: RegisteredDataReadRegistration[] = [
-  ...(["record", "grants", "grantRows", "form", "createForm"] as const).map(method =>
-    ownerReadRegistration(AGENT_DEFINITION, method, ({ owner, credentials, selection, params }) =>
-      prepareAgentDefinitionRead(owner, credentials, selection, params))),
+  ...(["record", "grants", "grantRows"] as const).map(method =>
+    ownerReadRegistration(AGENT_DEFINITION, method, ({ owner, credentials, selection }) =>
+      prepareAgentDefinitionRead(owner, credentials, selection))),
   localReadRegistration(AGENT_DEFINITION, "available", {
     visibility: agentUseVisibility,
     async read(owner, ranges, _facts, credentials, _key, params) {

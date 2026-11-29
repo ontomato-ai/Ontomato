@@ -226,6 +226,15 @@ export const modelOptionsSchema = z.object({
 }).strict();
 export type ModelOptions = z.output<typeof modelOptionsSchema>;
 
+export const chatModelSelectionCheckRequestSchema = z.object({
+  modelId: modelNameSchema.nullable(),
+  reasoningLevel: z.string().optional(),
+}).strict();
+export const chatModelSelectionCheckSchema = z.object({
+  modelAllowed: z.boolean(),
+  reasoningAllowed: z.boolean(),
+}).strict();
+
 /** The ontology host owns its agent catalog and selections, outside runtime model settings. */
 export const ontologyAgentModelSchema = z.object({
   id: z.string().uuid(), kind: z.string().min(1), name: z.string().min(1), applicationId: z.string().nullable(), modelSelection: modelSelectionSchema,

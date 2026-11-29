@@ -25,7 +25,8 @@ import { readyPayload } from "./registered-data-read";
 import { panelOperationStore } from "./operation-store";
 import { AgentDefinitionFieldError, agentDefinitionSave, parseAgentDefinitionForm, parseAgentDefinitionUpdateForm } from "../assistant/definition-form-schema";
 import { modelSelectionWrite } from "../assistant/model-panel-form";
-import { agentPolicyDefinition, createSystemAgentOwners, systemFormValues } from "./agent-definition-directory";
+import { systemFormValues } from "../assistant/model-panel-form";
+import { agentPolicyDefinition, createSystemAgentOwners } from "./agent-definition-directory";
 
 const resultSchema = z.union([assistantAgentDefinitionSchema, modelSelectionWrite]);
 const targetSchema = panelFormTargetSchema.options[0].extend({

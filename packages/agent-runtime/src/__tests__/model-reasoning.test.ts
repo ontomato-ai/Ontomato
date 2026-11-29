@@ -1,8 +1,45 @@
-import { describe, expect, it } from "vitest";
+import { sealModelKey } from "@ontomato/contracts/model-key-seal";
+import type { PoolClient } from "pg";
+import { describe, expect, it, vi } from "vitest";
 import { describeModelReasoning, MissingReasoningWire, resolveModelReasoning } from "../model-reasoning";
+import { emptyModelSettings } from "../model-migration";
+import { RuntimeModelSettings } from "../model-settings";
+import type { RuntimeStore } from "../store";
 
 const chat = "openai-chat-completions";
 const responses = "openai-responses";
+
+it("checks chat selection in the caller's domain and preserves the default model's reasoning levels", async () => {
+  const token = "fixture";
+  const library = {
+    ...emptyModelSettings(),
+    connections: { official: { provider: "deepseek", apiKey: sealModelKey("fixture-key", token) } },
+    models: {
+      chat: { type: "chat", connection: "official", model: "deepseek-flash" },
+      embedding: { type: "embedding", connection: "official", model: "fixture-embedding", dimensions: 3 },
+    },
+    defaultModel: "chat",
+    embeddingModel: "embedding",
+  };
+  const query = vi.fn(async (sql: string, values: unknown[]) => ({
+    rows: sql.startsWith("SELECT settings")
+      ? [{ settings: values[0] === "owner" ? library : emptyModelSettings() }]
+      : [],
+  }));
+  const store = {
+    schema: "fixture",
+    table: (name: string) => name,
+    transaction: <T>(read: (client: PoolClient) => Promise<T>) => read({ query } as unknown as PoolClient),
+  } as unknown as RuntimeStore;
+  const settings = new RuntimeModelSettings(store, token);
+
+  await expect(settings.checkChatSelection("owner", "chat")).resolves.toEqual({ modelAllowed: true, reasoningAllowed: true });
+  await expect(settings.checkChatSelection("owner", "embedding")).resolves.toMatchObject({ modelAllowed: false });
+  await expect(settings.checkChatSelection("owner", "deleted")).resolves.toMatchObject({ modelAllowed: false });
+  await expect(settings.checkChatSelection("other", "chat")).resolves.toMatchObject({ modelAllowed: false });
+  await expect(settings.checkChatSelection("owner", null, "low")).resolves.toEqual({ modelAllowed: true, reasoningAllowed: true });
+  await expect(settings.checkChatSelection("owner", null, "minimal")).resolves.toEqual({ modelAllowed: true, reasoningAllowed: false });
+});
 
 describe("offline model reasoning", () => {
   it("matches compatibility connections by normalized endpoint URL and applies exact endpoint controls", () => {

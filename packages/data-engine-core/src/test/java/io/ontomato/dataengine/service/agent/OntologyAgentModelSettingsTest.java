@@ -23,12 +23,20 @@ class OntologyAgentModelSettingsTest {
     verifyNoInteractions(runtime,jdbc);
   }
 
-  @Test void aMissingModelIsRejectedBeforeWriting() throws Exception {
-    when(runtime.json(eq("d"),anyString(),eq("/v1/models/options"),eq("GET"),isNull(),isNull()))
-        .thenReturn(JSONObject.of("models",new com.alibaba.fastjson2.JSONArray()));
+  @Test void unavailableModelAndReasoningLevelAreRejectedBeforeWriting() throws Exception {
+    when(runtime.checkChatModelSelection("d", "legacy/missing", null))
+        .thenReturn(new AgentRuntimeClient.ChatModelSelectionCheck(false, true));
     var failure=assertThrows(AgentHttpException.class,()->models.save("d",OntologyAgentStore.RETRIEVER,
         JSONObject.of("modelSelection",JSONObject.of("modelId","legacy/missing"))));
-    assertEquals(400,failure.status()); verifyNoInteractions(jdbc);
+    assertEquals(400, failure.status());
+    assertEquals("The selected model does not exist in this domain", failure.getMessage());
+    when(runtime.checkChatModelSelection("d", null, "high"))
+        .thenReturn(new AgentRuntimeClient.ChatModelSelectionCheck(true, false));
+    var unsupported = assertThrows(AgentHttpException.class, () -> models.save("d", OntologyAgentStore.RETRIEVER,
+        JSONObject.of("modelSelection", JSONObject.of("modelId", null, "reasoningLevel", "high"))));
+    assertEquals(400, unsupported.status());
+    assertEquals("The selected model does not support this reasoning level", unsupported.getMessage());
+    verifyNoInteractions(jdbc);
   }
 
   @Test void defaultNeedsNoModelReadAndStoredMissingIdsStayVisible() throws Exception {

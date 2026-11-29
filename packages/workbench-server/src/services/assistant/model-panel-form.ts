@@ -12,6 +12,7 @@ export const DOMAIN_DEFAULT_MODEL_OPTION = "@default";
 
 export const modelPanelValues = z.object({ modelId: modelNameSchema.nullable() }).strict();
 export const modelSelectionWrite = z.object({ modelSelection: modelPanelValues }).strict();
+export const systemFormValues = modelSelectionWrite.extend({ name: z.string().optional(), description: z.string().optional() });
 const modelOptionsResponse = z.object({ success: z.literal(true), data: z.unknown() });
 
 /**

@@ -8,6 +8,7 @@ import { installContentLayout } from "../../../content/layout";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import type { ObjectDecisionRequest, ObjectVisibilityRange } from "../../product-governance/authorization";
+import type { JavaPanelReadResult } from "../java-panel-reads";
 import { operationHost } from "../operation-host";
 import type { RegisteredDataReadContext } from "../registered-data-read";
 import { refusalsOf } from "./availability-fixture";
@@ -37,6 +38,7 @@ vi.mock("../../platform-home/service", async original => ({
 
 installContentLayout({ runtimeRoot: tmpdir(), prompts: [], publicSkillsRoot: tmpdir(), knowledgeRoot: tmpdir(), runtimeResources: [] });
 const { agentDefinitionDataReadRegistrations, createAgentDefinitionDirectory } = await import("../agent-definition-directory");
+const { agentDefinitionFormReadRegistrations } = await import("../../assistant/definition-form-reads");
 const { agentDefinitionOperations } = await import("../agent-definition-operations");
 
 const owner = { domainId: "example", userId: "reader" };
@@ -320,6 +322,22 @@ it("shows all system definitions with editable models in the administrator setti
   expect(fetchOwner).toHaveBeenCalledTimes(catalogueReads);
 });
 
+async function readSystemAgentForm(id: string, facts: JavaPanelReadResult) {
+  const registration = agentDefinitionFormReadRegistrations.find(read => read.method === "form")!;
+  const context: RegisteredDataReadContext = {
+    ...requester, params: { changedField: null }, inputs: {}, rowOperations: [],
+    selection: { kind: "platform", typeId: AGENT_DEFINITION, method: "form", primaryKey: id },
+    projection: {} as RegisteredDataReadContext["projection"],
+    cache: { read: (_key, load) => load() },
+  };
+  const plan = await registration.plan(context);
+  return panelFormDescriptionSchema.parse(await plan.present([facts], context));
+}
+
+function systemFormFacts(id: string, editable: boolean): JavaPanelReadResult {
+  return { status: "ready", payload: id === retrievalId ? { retriever: { ...retrieval, editable } } : { editable } };
+}
+
 it.each(systemIds)("checks view and edit separately for system agent %s", async id => {
   const directory = createAgentDefinitionDirectory(owner, credentials);
   decision.mockImplementation(request => "verb" in request && request.verb === "VIEW");
@@ -331,7 +349,7 @@ it.each(systemIds)("checks view and edit separately for system agent %s", async 
   expect(record.outputs).toEqual({ category: "system", canEdit: false, canGrant: false, applicationId: expectedApplicationId });
   expect(record.fields?.domainShared).toBeUndefined();
   expect(rpcBodies("agent-access")).toEqual([]);
-  const form = await directory.form(id, { changedField: null });
+  const form = await readSystemAgentForm(id, systemFormFacts(id, false));
   expect(form.fields.find(field => field.path === "/modelSelection/modelId")).toMatchObject({
     readOnly: true, readOnlyReason: expect.any(String),
   });
@@ -354,7 +372,7 @@ it.each(systemIds)("checks view and edit separately for system agent %s", async 
   retrievalRead.mockImplementation(() => Response.json({ success: false, code: 403 }, { status: 403 }));
   const viewCode = id === retrievalId ? "FORBIDDEN" : "OBJECT_FORBIDDEN";
   await expect(directory.record(id)).rejects.toMatchObject({ status: 403, code: viewCode });
-  await expect(directory.form(id, { changedField: null })).rejects.toMatchObject({ status: 403, code: viewCode });
+  await expect(readSystemAgentForm(id, { status: "forbidden", error: "Agent VIEW required" })).rejects.toMatchObject({ status: 403 });
 });
 
 it.each(systemIds)("allows editors to read and change grants for system agent %s", async id => {
@@ -376,7 +394,7 @@ it.each(systemIds)("allows editors to read and change grants for system agent %s
 });
 
 it.each(systemIds)("exposes only the model as an editable field for %s", async id => {
-  const form = panelFormDescriptionSchema.parse(await createAgentDefinitionDirectory(owner, credentials).form(id, { changedField: null }));
+  const form = await readSystemAgentForm(id, systemFormFacts(id, true));
   expect(form.sections?.map(section => section.key)).toEqual(["basics", "model"]);
   expect(form.fields.map(field => [field.path, field.readOnly, field.section])).toEqual([
     ["/name", true, "basics"], ["/description", true, "basics"], ["/modelSelection/modelId", false, "model"],
