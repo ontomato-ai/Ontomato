@@ -751,7 +751,7 @@ it.each([
   })));
 });
 
-it("reads the five Action answers from the owner's same-named registered reads", async () => {
+it("reads the Action answers from the owner's same-named registered reads", async () => {
   const primaryKey = "approve-order";
   const definition = {
     version: 1, source: "DERIVED", verified: false, name: "Approve order", description: null, codeHash: "a".repeat(64),
@@ -780,6 +780,18 @@ it("reads the five Action answers from the owner's same-named registered reads",
     { method: "trialSummary", result: "panelRecord", target: { primaryKey }, payload: trialSummary },
     { method: "definition", result: "platform:Action/Definition", target: { primaryKey }, payload: definition },
     { method: "explanation", result: "platform:Action/Explanation", target: { primaryKey }, payload: explanation },
+    { method: "derivedSummary", result: "panelRecord", target: { primaryKey },
+      payload: { primaryKey, label: definition.name, fields: { declaredTarget: "Order ← order_id" } } },
+    { method: "derivedEffects", result: "panelRecordList", target: { primaryKey },
+      payload: [{ primaryKey: "effect-update-0", label: "Approve", fields: { target: "Order" } }] },
+    { method: "derivedParameters", result: "panelRecordList", target: { primaryKey },
+      payload: [{ primaryKey: "order_id", label: "order_id", fields: { type: "STRING" } }] },
+    { method: "derivedConditions", result: "panelRecordList", target: { primaryKey },
+      payload: [{ primaryKey: "condition-0", label: "Order.status = open", fields: { join: "" } }] },
+    { method: "annotatedExplanation", result: "platform:Action/AnnotatedCode", target: { primaryKey },
+      payload: { code, language: "python", segments: [
+        { id: "s1", kind: "UPDATE_OBJECT", kindLabel: "Update object", title: "Approve", lineRange: { start: 1, end: 4 }, tone: "accent" },
+      ] } },
   ];
   mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
   for (const { method, result, target } of cases) {
@@ -4037,7 +4049,7 @@ it("presents owner facts with the compiled search, cursor and selected object in
     {
       selection: { typeId: ACTION, method: "derivedSummary", primaryKey: "approve" },
       params: {}, result: "panelRecord",
-      payload: withReadDirective({ definition: { version: 1, source: "DERIVED", verified: false, name: "Approve" } }, { rereadAfterMs: 500 }),
+      payload: withReadDirective({ primaryKey: "approve", label: "Approve", fields: {} }, { rereadAfterMs: 500 }),
     },
     {
       selection: { typeId: FUNCTION, method: "list" },
