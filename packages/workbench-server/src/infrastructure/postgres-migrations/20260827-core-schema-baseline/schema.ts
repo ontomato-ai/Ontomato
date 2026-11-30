@@ -8,8 +8,6 @@ import type { QueryableClient } from "../helpers.js";
  */
 export async function ensureCoreSchemaBaseline(client: QueryableClient): Promise<void> {
   await ensureThreadMetadata(client);
-  await ensureAnalysisAgents(client);
-  await ensureAnalysisDimensions(client);
   await ensureAnalysisReportHotCards(client);
   await ensureDashboards(client);
   await ensureAnalysisTasks(client);
@@ -47,71 +45,6 @@ async function ensureThreadMetadata(client: QueryableClient): Promise<void> {
     "thread_type TEXT DEFAULT 'qa'",
     "last_request_seq INTEGER NOT NULL DEFAULT -1",
   ]);
-}
-
-async function ensureAnalysisAgents(client: QueryableClient): Promise<void> {
-  await client.query(`
-    CREATE TABLE IF NOT EXISTS ${qualifiedTable("analysis_agents")} (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      description TEXT,
-      icon TEXT,
-      execution_mode TEXT NOT NULL DEFAULT 'dimension',
-      loop_prompt TEXT,
-      analysis_dimension_prompt TEXT,
-      summarizer_prompt TEXT,
-      conclusion_maker_prompt TEXT,
-      enabled_skill_ids TEXT[] DEFAULT '{}',
-      enabled_visualization_skill_ids TEXT[] DEFAULT '{}',
-      class_names TEXT[] DEFAULT '{}',
-      is_enabled BOOLEAN DEFAULT true,
-      sort_order INTEGER DEFAULT 0,
-      domain_id TEXT,
-       graph_scope JSONB NOT NULL DEFAULT '{"mode":"panorama"}'::jsonb,
-       created_at BIGINT NOT NULL,
-      updated_at BIGINT NOT NULL
-    )
-  `);
-  await addColumns(client, "analysis_agents", [
-    "domain_id TEXT",
-    "sort_order INTEGER DEFAULT 0",
-    "class_names TEXT[] DEFAULT '{}'",
-    // Existing agents keep dimension orchestration
-    "execution_mode TEXT NOT NULL DEFAULT 'dimension'",
-     "loop_prompt TEXT",
-    "graph_scope JSONB NOT NULL DEFAULT '{\"mode\":\"panorama\"}'::jsonb",
-  ]);
-  await client.query(`
-    CREATE INDEX IF NOT EXISTS idx_agents_enabled
-      ON ${qualifiedTable("analysis_agents")} (is_enabled)
-  `);
-}
-
-async function ensureAnalysisDimensions(client: QueryableClient): Promise<void> {
-  await client.query(`
-    CREATE TABLE IF NOT EXISTS ${qualifiedTable("analysis_dimensions")} (
-      id TEXT PRIMARY KEY,
-      agent_id TEXT NOT NULL,
-      name TEXT NOT NULL,
-      dimension_type TEXT,
-      values JSONB,
-      value_source TEXT,
-      dataset_field TEXT,
-      sub_question_template TEXT,
-      "order" INTEGER DEFAULT 0,
-      is_enabled BOOLEAN DEFAULT true,
-      created_at BIGINT NOT NULL,
-      updated_at BIGINT NOT NULL
-    )
-  `);
-  await client.query(`
-    CREATE INDEX IF NOT EXISTS idx_dims_agent
-      ON ${qualifiedTable("analysis_dimensions")} (agent_id)
-  `);
-  await client.query(`
-    CREATE INDEX IF NOT EXISTS idx_dims_agent_enabled
-      ON ${qualifiedTable("analysis_dimensions")} (agent_id, is_enabled)
-  `);
 }
 
 async function ensureAnalysisReportHotCards(client: QueryableClient): Promise<void> {
