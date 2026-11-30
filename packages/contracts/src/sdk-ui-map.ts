@@ -322,6 +322,7 @@ export const SDK_PLATFORM_THEME_TOKENS: readonly SdkPlatformThemeToken[] = [
   { name: "--control-height", kind: "length", overridable: true },
   { name: "--control-height-lg", kind: "length", overridable: true },
   { name: "--list-row-two-line-height", kind: "length", overridable: false },
+  { name: "--list-card-min-height", kind: "length", overridable: true },
   { name: "--pane-list-width", kind: "length", overridable: false },
   { name: "--pane-narrow-breakpoint", kind: "length", overridable: true },
   { name: "--workbench-aside-width", kind: "length", overridable: false },

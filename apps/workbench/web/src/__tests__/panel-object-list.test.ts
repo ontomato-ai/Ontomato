@@ -1709,6 +1709,7 @@ it("applies single-line vs two-line list row density, fixed table height tokens,
   );
   expect(objectListSource).toContain("min-height: var(--list-row-height, 44px);");
   expect(objectListSource).toContain("min-height: var(--list-row-two-line-height, 60px);");
+  expect(objectListSource).toContain("min-height: var(--list-card-min-height, 106px);");
   expect(objectListSource).toContain("height: var(--table-head-height, 36px);");
   expect(objectListSource).toContain("height: var(--table-row-height, 40px);");
 });

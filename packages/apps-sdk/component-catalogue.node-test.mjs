@@ -623,6 +623,7 @@ test("the built SDK's components.json is the catalogue its contract declares", (
       ],
     );
     assert.ok(catalogue.themeTokens.some((token) => token.name === "--sdk-color-primary" && token.overridable));
+    assert.ok(catalogue.themeTokens.some((token) => token.name === "--list-card-min-height" && token.overridable));
     const uiJson = JSON.stringify({
       uiPrimitives: catalogue.uiPrimitives,
       uiDirectives: catalogue.uiDirectives,

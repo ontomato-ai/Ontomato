@@ -26,6 +26,7 @@ the list without replacing the whole table.
   - Set `minContainerWidth` (pixels) on table columns to automatically hide lower-priority columns when the list
     container narrows below that threshold (always keeping at least one column visible).
   - `runOperation(localName, overrides?)` only accepts parameters declared on that row operation's allowlist.
+- **Card minimum height:** In `layout: "cards"`, `ObjectList` defaults each card's minimum height via the public design token `--list-card-min-height` (`106px` by default). Panels rendering compact custom `#card` items can override `--list-card-min-height` on their wrapper (for example `--list-card-min-height: 60px;`) without styling internal component classes.
 
 ```json
 {

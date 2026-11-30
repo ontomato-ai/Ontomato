@@ -7338,7 +7338,7 @@ defineExpose({
 }
 .sdk-object-list-card-skeleton {
   box-sizing: border-box;
-  min-height: 108px;
+  min-height: var(--list-card-min-height, 108px);
   padding: var(--spacing-lg);
   border: 1px solid var(--el-border-color, var(--ui-border));
   border-radius: var(--radius-lg);
@@ -7359,7 +7359,7 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: var(--spacing-sm);
-  min-height: 106px;
+  min-height: var(--list-card-min-height, 106px);
   min-width: 0;
   padding: var(--spacing-lg);
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast), background-color var(--transition-fast);
