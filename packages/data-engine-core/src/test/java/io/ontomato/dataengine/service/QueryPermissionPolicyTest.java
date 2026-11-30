@@ -225,12 +225,8 @@ class QueryPermissionPolicyTest {
   }
 
   private io.ontomato.dataengine.bean.metricView.MetricView storedMetric(String id, boolean complete) {
-    var ref = new io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgramOutKeyRef();
-    ref.setKey("total"); ref.setClassName("/Employee"); ref.setAttrName("salary");
-    ref.setAsGroupBy(false); ref.setStatCal(true);
     var returns = new io.ontomato.dataengine.bean.function.ReturnDef();
-    returns.setOutKeyRefs(List.of(ref));
-    if (complete) returns.setSourceAnalysis(QuerySourceAnalysis.fromStoredSources(List.of(ref)));
+    if (complete) returns.setSourceAnalysis(QuerySourceAnalysis.fromDsl(query("SUM", "total"), definitions()));
     var function = new io.ontomato.dataengine.bean.function.Function();
     function.setDomainId("domain"); function.setOperation(io.ontomato.dataengine.bean.function.Function.OPERATION_READ);
     function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nprint('{}')")));
@@ -246,8 +242,9 @@ class QueryPermissionPolicyTest {
     var broken = storedMetric("broken", false);
     var unknown = storedMetric("unknown", true);
     var unknownReturn = unknown.getFunction().getReturnDef();
-    unknownReturn.getOutKeyRefs().get(0).setAttrName("missing");
-    unknownReturn.setSourceAnalysis(QuerySourceAnalysis.fromStoredSources(unknownReturn.getOutKeyRefs()));
+    unknownReturn.getSourceAnalysis().getJSONArray("nodes").stream().map(JSONObject::from)
+        .filter(node -> "field".equals(node.getString("kind")))
+        .forEach(node -> node.put("attrName", "missing"));
     var valid = storedMetric("valid", true);
     var metrics = mock(MetricViewService.class);
     when(metrics.queryForRetrieval(eq("domain"), eq(""), isNull(), isNull(), anyInt()))
@@ -275,8 +272,6 @@ class QueryPermissionPolicyTest {
     var function = storedMetric("broken", false).getFunction();
     var program = new io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgram();
     program.setFiles(FunctionPackage.fromDsl(query("", "total")));
-    program.setOutKeyRefs(function.getReturnDef().getOutKeyRefs());
-    program.setSourceAnalysis(JSONObject.of("client", "forged"));
     var python = mock(PythonExecuteService.class);
     var ontology = mock(OntologyQueryService.class);
     when(ontology.rule(any())).thenReturn(Map.of("classDef", definitions()));

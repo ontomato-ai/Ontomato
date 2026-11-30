@@ -421,18 +421,23 @@ public class OntologyGenerationService {
     reconcileCancellation(session,run,owner,false);
   }
 
+  public static String packageOutputPath(Object entry) {
+    String prefix = "outputs/";
+    if (!(entry instanceof String path) || !path.startsWith(prefix))
+      throw new AgentHttpException(422, "INVALID_RESULT_PATH", "filePaths must list files under outputs/");
+    return FunctionPackage.path(path.substring(prefix.length()));
+  }
+
   private List<io.ontomato.dataengine.bean.function.FunctionFile> deliverFiles(
       String domain, String session, String run, JSONArray filePaths,
       List<io.ontomato.dataengine.bean.function.Parameter> parameters, String lang) throws Exception {
     if (filePaths == null || filePaths.isEmpty())
       throw AgentHttpException.invalid("filePaths must be a non-empty array of outputs/ file paths");
     var delivered = new ArrayList<io.ontomato.dataengine.bean.function.FunctionFile>();
-    for (int i = 0; i < filePaths.size(); i++) {
-      Object entry = filePaths.get(i);
-      if (!(entry instanceof String path) || path.isBlank())
-        throw AgentHttpException.invalid("filePaths[" + i + "] must be a non-empty string");
-      String packagePath = path.startsWith("outputs/") ? path.substring("outputs/".length()) : path;
-      delivered.add(new io.ontomato.dataengine.bean.function.FunctionFile(packagePath, file(domain, session, run, path)));
+    for (Object entry : filePaths) {
+      String packagePath = packageOutputPath(entry);
+      delivered.add(new io.ontomato.dataengine.bean.function.FunctionFile(
+          packagePath, file(domain, session, run, (String) entry)));
     }
     return FunctionPackage.accept(delivered, parameters, lang);
   }

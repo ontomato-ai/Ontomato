@@ -551,8 +551,9 @@ class ActionPanelEndpointTest {
     action.setCodeSegments(null);
     action.setBusinessMeaning(null);
     action.setFunction(null);
-    assertEquals(mapper.readTree("{\"language\":\"python\",\"files\":[],\"segments\":[]}"),
-        controller.actionPanelAnnotatedExplanation().handler().read(reader, target));
+    var emptyExplanation = (JsonNode) controller.actionPanelAnnotatedExplanation().handler().read(reader, target);
+    assertFalse(emptyExplanation.has("files"));
+    assertEquals(mapper.createArrayNode(), emptyExplanation.path("segments"));
   }
 
   @Test

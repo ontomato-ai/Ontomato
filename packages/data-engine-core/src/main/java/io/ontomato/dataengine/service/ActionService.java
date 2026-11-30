@@ -9,8 +9,6 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.PythonExecuteResult;
 import io.ontomato.dataengine.bean.action.Action;
-import io.ontomato.dataengine.bean.action.BusinessMeaning;
-import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 
@@ -58,16 +56,6 @@ public interface ActionService {
 	 */
 	public Action save(Action action, String explanationRef, Owner owner, String lang) throws Exception;
 
-	/** An unsaved draft's explanation, and the reference a later save of exactly this code reuses it by. */
-	record ExplainedDraft(JSONArray codeSegments, BusinessMeaning businessMeaning, String explanationRef) {}
-
-	/**
-	 * Explains code that is not saved, as the given owner, through the same explanation core a save uses; nothing is
-	 * saved. The accepted result is recorded on the explanation run with the code's digest and the explanation version,
-	 * so a later save of the same code reuses it by reference instead of explaining again.
-	 */
-	public ExplainedDraft explainDraft(String code, List<Parameter> parameters, Owner owner, String lang);
-	
 	public void delete(String id, String lang, User user) throws Exception;
 
 	String deleteRefusal(String id, String lang, SubjectContext subject);

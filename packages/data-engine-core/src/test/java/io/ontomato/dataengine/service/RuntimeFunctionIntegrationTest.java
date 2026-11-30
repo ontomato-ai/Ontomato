@@ -81,7 +81,7 @@ class RuntimeFunctionIntegrationTest {
                       exchange.getRequestMethod(), exchange.getRequestURI().getPath());
               if (!"reader".equals(claims.getString("userId"))
                   || !"domain-a".equals(claims.getString("domainId"))
-                  || !java.util.Set.of("user-read", "user-read-oneshot").contains(claims.getString("purpose")))
+                  || !"user-read".equals(claims.getString("purpose")))
                 throw new IllegalStateException("Wrong execution authority");
               var request = JSON.parseObject(exchange.getRequestBody().readAllBytes());
               if (!request.keySet().equals(java.util.Set.of("dsl")))
@@ -284,7 +284,6 @@ class RuntimeFunctionIntegrationTest {
       var saved = new ABCHarnessProgram();
       saved.setFiles(FunctionPackage.parseFilesInput(output.getJSONObject("recipe").get("files")));
       saved.setParameterValues(output.getJSONObject("recipe").getJSONObject("parameters"));
-      saved.setSourceAnalysis(output.getJSONObject("sourceAnalysis"));
       rows =
           (JSONArray)
               programs.execute("saved", saved, "reader", permission, "en", 1, "domain-a")[0];

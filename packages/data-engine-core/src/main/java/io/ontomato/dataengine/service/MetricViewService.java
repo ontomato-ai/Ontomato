@@ -49,6 +49,8 @@ public interface MetricViewService {
 
     MetricView saveAdoptedCandidate(MetricView metric, User user, String lang);
 
+    MetricView saveAdoptedCandidate(MetricView metric, User user, String explanationRef, String lang);
+
     MetricView requireExecutable(String id, User user);
 	
 	public void delete(String id, String domainId, String lang) throws Exception;

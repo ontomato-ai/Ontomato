@@ -27,7 +27,6 @@ class QueryBlindViewTest {
     program.setQuestion("USER_WORDS");
     program.setFiles(original);
     program.setParameterValues(JSONObject.of("threshold", 25));
-    program.setSourceAnalysis(JSONObject.of("title", "AUTHOR_HINT"));
     var view = QueryBlindView.of(program);
     String text = view.toJSONString();
     assertFalse(text.contains("AUTHOR_HINT"));

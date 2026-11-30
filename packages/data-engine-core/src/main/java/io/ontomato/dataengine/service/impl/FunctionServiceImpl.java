@@ -64,6 +64,7 @@ public class FunctionServiceImpl implements FunctionService {
   @Autowired private OntologyScheduleReferences scheduledTasks;
 
   @Autowired(required = false) private FunctionCodeExplanationService explanationService;
+  @Autowired private FunctionDraftExplanation draftExplanations;
 
   @PostConstruct
 	public void initService() {
@@ -167,6 +168,7 @@ public class FunctionServiceImpl implements FunctionService {
         Owner owner = new Owner(subject.identity().userId(), function.getDomainId());
         Function saved = saveUserFunction(function, stored, explanationRef, owner, lang);
         if (firstPublish) firstPublication.grantUse(subject, access(saved, Verb.USE).target(), publication);
+        if (explanationService != null && draftExplanations != null) draftExplanations.schedule(saved, owner, lang);
         return saved;
     }
 
@@ -199,7 +201,7 @@ public class FunctionServiceImpl implements FunctionService {
         String newHash = FunctionPackage.hash(files);
         boolean read = Function.OPERATION_READ.equals(function.getOperation());
 
-        if (stored != null && Objects.equals(stored.getCodeHash(), newHash) && FunctionPackage.isExplanationReady(stored)) {
+        if (stored != null && Objects.equals(stored.getCodeHash(), newHash) && FunctionCodeExplanationValidator.ready(stored)) {
             function.setCodeSegments(stored.getCodeSegments());
             function.setBusinessMeaning(stored.getBusinessMeaning());
             function.setCodeHash(stored.getCodeHash());

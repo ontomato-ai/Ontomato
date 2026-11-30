@@ -13,12 +13,14 @@ import io.ontomato.dataengine.bean.metricView.OriginCheckResult;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.service.agent.AgentJson;
 import io.ontomato.dataengine.service.agent.AgentHttpException;
+import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
 import io.ontomato.dataengine.service.agent.OntologyGenerationService;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /** One settlement operation shared by explicit dashboard adoption and background quality candidates. */
@@ -28,6 +30,8 @@ public class MetricSettlementService {
   private final OntologyQueryService ontology;
   private final OntologyGenerationService generation;
   private final SubjectValueResolver subjects;
+  @Autowired(required = false)
+  private FunctionCodeExplanationService explanationService;
 
   public MetricSettlementService(MetricViewService metrics, OntologyQueryService ontology,
       OntologyGenerationService generation, SubjectValueResolver subjects) {
@@ -92,34 +96,48 @@ public class MetricSettlementService {
         """ + task.toJSONString();
     try (var generated = generation.settleMetricView(businessId, prompt, lang, user.getDomainId())) {
       JSONObject result = generated.result();
+      if ("reuse".equals(result.getString("kind")))
+        return generated.settle(() -> commit.run(() -> reuse(result.getString("metricId"),
+            result.getString("revision"), null, result.getJSONObject("parameters"), question, user)));
+      Function function = new Function();
+      function.setOrigin(Function.ORIGIN_USER);
+      function.setOperation(Function.OPERATION_READ);
+      function.setDomainId(user.getDomainId());
+      function.setName(AgentJson.text(result, "name"));
+      function.setLogic(AgentJson.text(result, "logic"));
+      List<FunctionFile> files = FunctionPackage.parseFilesInput(result.get("files"));
+      List<Parameter> parametersList = result.get("parameters") == null
+          ? new ArrayList<>() : result.getList("parameters", Parameter.class);
+      function.setParameters(parametersList);
+      function.setFiles(FunctionPackage.accept(files, parametersList, lang));
+      ReturnDef returns = new ReturnDef();
+      returns.setIsVoid(false);
+      returns.setColumnLabels(result.getJSONObject("columnLabels"));
+      function.setReturnDef(returns);
+      MetricView metric = metrics.generateFromFunction(function);
+      metric.setCreatedBy(user.getId());
+      metric.setOriginQuestion(question);
+      metric.setOriginCheckResult(quality);
+      metric.setMatchQuestions(new HashSet<>(Set.of(question)));
+      JSONObject parameters = MetricViewBindings.values(function);
+      metric.setBindings(new ArrayList<>(List.of(binding(question, parameters))));
+      String explanationRef = result.getString("explanationRef");
+      if ((explanationRef == null || explanationRef.isBlank()) && explanationService != null
+          && !FunctionPackage.isPureDsl(function.getFiles(), parametersList)) {
+        var owner = new Owner(user.getId(), user.getDomainId());
+        explanationRef = explanationService.explainDraft(Function.OPERATION_READ, function.getFiles(),
+            parametersList, returns.getColumnLabels(), owner, lang).explanationRef();
+      }
+      String verifiedRef = explanationRef;
       return generated.settle(() -> commit.run(() -> {
-        if ("reuse".equals(result.getString("kind")))
-          return reuse(result.getString("metricId"), result.getString("revision"), null,
-              result.getJSONObject("parameters"), question, user);
-        Function function = new Function();
-        function.setOrigin(Function.ORIGIN_USER);
-        function.setOperation(Function.OPERATION_READ);
-        function.setDomainId(user.getDomainId());
-        function.setName(AgentJson.text(result, "name"));
-        function.setLogic(AgentJson.text(result, "logic"));
-        List<FunctionFile> files = FunctionPackage.parseFilesInput(result.get("files"));
-        List<Parameter> parametersList = result.get("parameters") == null
-            ? new ArrayList<>() : result.getList("parameters", Parameter.class);
-        function.setParameters(parametersList);
-        function.setFiles(FunctionPackage.accept(files, parametersList, lang));
-        ReturnDef returns = new ReturnDef();
-        returns.setIsVoid(false);
-        returns.setColumnLabels(result.getJSONObject("columnLabels"));
-        function.setReturnDef(returns);
-        MetricView metric = metrics.generateFromFunction(function);
-        metric.setCreatedBy(user.getId());
-        metric.setOriginQuestion(question);
-        metric.setOriginCheckResult(quality);
-        metric.setMatchQuestions(new HashSet<>(Set.of(question)));
-        JSONObject parameters = MetricViewBindings.values(function);
-        metric.setBindings(new ArrayList<>(List.of(binding(question, parameters))));
-        metric = adopt ? metrics.saveAdoptedCandidate(metric, user, lang) : metrics.save(metric, lang);
-        return reference(metric, parameters);
+        MetricView saved;
+        if (verifiedRef == null || verifiedRef.isBlank()) {
+          saved = adopt ? metrics.saveAdoptedCandidate(metric, user, lang) : metrics.save(metric, lang);
+        } else {
+          saved = adopt ? metrics.saveAdoptedCandidate(metric, user, verifiedRef, lang)
+              : metrics.save(metric, verifiedRef, lang, null);
+        }
+        return reference(saved, parameters);
       }));
     }
   }

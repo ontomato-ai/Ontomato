@@ -23,6 +23,7 @@ public class MetricView {
 	private String origin;
 	private List<MetricViewBinding> bindings;
 	private Function function;
+	private String explanationRef;
 	private String description;
 	private String status;
 	private Long createTimestamp;

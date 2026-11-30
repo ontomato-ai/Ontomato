@@ -116,8 +116,7 @@ final class ActionDefinitionProjector {
     }
     return JSONObject.of(
         "isVoid", returnDef.getIsVoid(),
-        "classNames", returnDef.getClassNames(),
-        "outKeyRefs", returnDef.getOutKeyRefs());
+        "classNames", returnDef.getClassNames());
   }
 
   private static void walk(JSONArray segments, List<JSONObject> effects, List<JSONObject> reads) {

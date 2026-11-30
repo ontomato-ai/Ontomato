@@ -4,12 +4,11 @@ import io.ontomato.dataengine.dataAdapter.DslContractViolationException;
 import static io.ontomato.dataengine.dataAdapter.DslContractViolationException.Code.INVALID_GRAMMAR;
 
 import com.alibaba.fastjson2.*;
-import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgramOutKeyRef;
 import io.ontomato.dataengine.util.DBSchemaUtil;
 import java.util.*;
 import java.util.regex.Pattern;
 
-/** Builds the shared subgraph from executed DSL structure or stored declaration boundaries. */
+/** Builds the shared subgraph from executed DSL structure. */
 public final class QuerySourceAnalysis {
   private QuerySourceAnalysis() {}
   private static final Pattern REFERENCE = Pattern.compile("([\\p{L}_][\\p{L}\\p{N}_]*)\\.([\\p{L}_][\\p{L}\\p{N}_]*)");
@@ -24,29 +23,8 @@ public final class QuerySourceAnalysis {
     return new DslGraph(definitions).build(dsl);
   }
 
-  /** Read-boundary compatibility for permission evaluation of persisted outKeyRefs.
-   * Never writes back or invents display labels; this is not a second editable analysis.
-   */
-  public static JSONObject fromStoredSources(List<ABCHarnessProgramOutKeyRef> refs) {
-    if (refs == null) throw new IllegalArgumentException("Stored program has no source declaration");
-    Builder graph = new Builder();
-    graph.queries.add(JSONObject.of("id", "stored-query", "label", "Stored program sources"));
-    Map<String, String> classes = new HashMap<>();
-    for (var ref : refs) {
-      if (ref.getClassName() == null || ref.getAttrName() == null || ref.getAsGroupBy() == null || ref.getStatCal() == null)
-        throw new IllegalArgumentException("Incomplete stored source declaration");
-      String owner = classes.computeIfAbsent(ref.getClassName(), name -> graph.node("class", name,
-          "queryId", "stored-query", "className", name, "variable", "stored_" + classes.size()));
-      String field = graph.node("field", ref.getAttrName(), "attrName", ref.getAttrName());
-      graph.edge("contains", owner, field);
-      String value = field;
-      if (ref.getAsGroupBy() || ref.getStatCal()) {
-        value = graph.operation(ref.getAsGroupBy() ? "group" : "aggregate", "stored-query", ref.getKey(), ref.getKey());
-        graph.dependency(field, value, "value");
-      }
-      graph.output(ref.getKey(), value);
-    }
-    return QuerySubgraphContract.validate(graph.result());
+  static JSONObject empty() {
+    return new Builder().result();
   }
 
   public static List<String> outputKeys(JSONObject graph) {

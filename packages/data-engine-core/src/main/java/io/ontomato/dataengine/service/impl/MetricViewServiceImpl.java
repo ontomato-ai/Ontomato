@@ -106,6 +106,7 @@ public class MetricViewServiceImpl implements MetricViewService {
 
   @Autowired private AdminService adminService;
   @Autowired(required = false) private FunctionCodeExplanationService explanationService;
+  @Autowired private FunctionDraftExplanation draftExplanations;
 
   @Autowired private ABCProgramService abcProgramService;
   @Autowired @Lazy private OntologyQueryService ontologyQueryService;
@@ -203,13 +204,30 @@ public class MetricViewServiceImpl implements MetricViewService {
       returnDef.setColumnLabels(envelope.getJSONObject("columnLabels"));
       function.setReturnDef(returnDef);
 
+      Owner owner = new Owner(subject.identity().userId(), domainId);
       if (FunctionPackage.isPureDsl(function.getFiles(), function.getParameters())) {
         var det = FunctionPackage.buildPureDslExplanation(
             function.getFiles(), returnDef.getColumnLabels(), classDefs, lang);
         FunctionDefinitionWriter.applyDeterministicExplanation(function, det);
+      } else if (explanationService != null) {
+        var explained = explanationRef == null || explanationRef.isBlank()
+            ? explanationService.explainDraft(Function.OPERATION_READ, function.getFiles(), parameters,
+                returnDef.getColumnLabels(), owner, lang)
+            : explanationService.loadVerifiedExplanation(explanationRef, Function.OPERATION_READ,
+                function.getFiles(), returnDef.getColumnLabels(), owner);
+        explanationRef = explained.explanationRef();
+        function.setCodeSegments(explained.codeSegments());
+        function.setBusinessMeaning(explained.businessMeaning());
+        function.setCodeHash(explained.codeHash());
+        function.setExplanationVersion(explained.explanationVersion());
+        FunctionDefinitionWriter.applyReadSourceAnalysis(function, explained.sourceAnalysis());
+        // Persistence verifies the same evidence against the original requested labels.
+        if (persistence) function.getReturnDef().setColumnLabels(envelope.getJSONObject("columnLabels"));
       }
 
+      String verifiedRef = explanationRef;
       MetricView metricView = generateFromFunction(function);
+      if (!persistence) metricView.setExplanationRef(verifiedRef);
       metricView.setStatus(MetricView.STATUS_PUBLISHED);
       Set<String> matchQuestions = new HashSet<String>();
       matchQuestions.add(question);
@@ -217,7 +235,7 @@ public class MetricViewServiceImpl implements MetricViewService {
       return generation.settle(
           () -> {
             if (persistence) {
-              return save(metricView, explanationRef, lang, publication);
+              return save(metricView, verifiedRef, lang, publication);
             }
             return metricView;
           });
@@ -254,10 +272,15 @@ public class MetricViewServiceImpl implements MetricViewService {
 
   @Override
   public MetricView saveAdoptedCandidate(MetricView metric, User user, String lang) {
+    return saveAdoptedCandidate(metric, user, null, lang);
+  }
+
+  @Override
+  public MetricView saveAdoptedCandidate(MetricView metric, User user, String explanationRef, String lang) {
     metric.setDomainId(user.getDomainId());
     metric.setCreatedBy(user.getId());
     metric.setStatus(MetricView.STATUS_PENDING_REVIEW);
-    return new TransactionTemplate(transactionManager).execute(status -> persist(metric, WriteKind.ADOPTION, lang, definitions.subject(user), null, null, null));
+    return new TransactionTemplate(transactionManager).execute(status -> persist(metric, WriteKind.ADOPTION, lang, definitions.subject(user), null, null, explanationRef));
   }
 
   @Override
@@ -381,6 +404,10 @@ public class MetricViewServiceImpl implements MetricViewService {
       if (Objects.equals(other.getId(), metric.getId())) continue;
       other.setFunction(function);
       metricViewDao.save(other);
+    }
+    if (kind == WriteKind.SAVE && !explanationRequiredForPublish && actor != null
+        && explanationService != null && draftExplanations != null) {
+      draftExplanations.schedule(function, new Owner(actor.identity().userId(), domain), lang);
     }
     return metric;
   }
