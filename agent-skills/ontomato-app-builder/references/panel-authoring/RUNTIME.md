@@ -401,16 +401,14 @@ template-only component renders its supplied props and slots and can place exist
 module with synchronous `setup()` for the component's own read, append consumption, and write logic.
 
 - `useMemberData(name)` keeps a value read current. `useMemberRead(name)` returns a one-shot
-  function taking the parameter object, including `{}` for a read with no parameters. For example,
-  capture `const readHistory = useMemberRead("history")` in `setup()`, then call
-  `await readHistory({})` or `await readHistory({ before })`. Its underlying call is
-  `member.data.read(name, params)`.
+  function taking the parameter object, including `{}` for a read with no parameters. Its
+  underlying call is `member.data.read(name, params)`.
 - `observeMemberData(name, consume, { fixedParams, onEnd })` observes an append datum. Apply all
   items in the synchronous `consume(items, { position, gap })` callback. The host records the
   successful batch position and uses it on reconnect. Call the returned stop function to end
-  this observation. For a new conversation, start a new observation from that conversation's history.
+  this observation.
   To start after an asynchronous initial read, capture `const observe = observeMemberData(name)`
-  in `setup()`, then call `observe(consume, options)` in the selected session's effect scope.
+  in `setup()`, then call `observe(consume, options)` in the effect scope for the selected target.
 - `useMemberOperations()` gives the current member's admission descriptors by local name.
   `useMemberOperation(name)` gives the reactive `state` of one descriptor and
   `run(input): Promise<PanelWriteResult>` for a declared single-object write. Call it in
