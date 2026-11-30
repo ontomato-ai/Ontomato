@@ -1,28 +1,33 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from "vue";
 import { useI18n } from "vue-i18n";
+import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import type { PanelHumanOperationDispatchResponse } from "@ontomato/contracts/panel-agent";
 import type { PanelOperationCall } from "@ontomato/contracts/panel-manifest";
 import type { PanelOwnerOperationDescriptor } from "@ontomato/contracts/panel-operations";
-import { panelUploadAccepted, panelUploadExtensions, panelUploadSize, type PanelUploadReceipt } from "@ontomato/contracts/panel-upload";
+import { panelUploadExtensions, panelUploadSize, writePanelUploadInput, type PanelUploadDeclaration, type PanelUploadReceipt } from "@ontomato/contracts/panel-upload";
 import { usePanelContext, useProjectionSlot } from "../panel/context";
-import { useMemberOperations } from "../panel/member";
-import { formatOperationOutcome, isOperationReady, resolveMemberOperationTarget } from "./operation-dispatch";
+import { useMember, useMemberOperations } from "../panel/member";
+import { stageOperationUploads } from "../panel/operation-uploads";
+import { formatOperationOutcome, isOperationReady, resolveBoundOperationParams, resolveOperationTarget } from "./operation-dispatch";
+import { isActionValuesEnvelope, wrapActionOperationInput } from "./operation-input-schema";
 import UnavailableTooltip from "./UnavailableTooltip.vue";
 
 /**
- * The control of one operation that takes a file (its owner declares an `upload`), run as the reader the way an
+ * The control of one operation that takes a file (its owner declares `uploads`), run as the reader the way an
  * `OperationButton` runs a write. It may first show the format rules, then opens the file picker limited to the declared
- * kinds, checks the picked file against the declared kinds and size, stages it, and writes once with the staged file as
- * the declared input. The host confirms where the owner asks, naming the file. The owner's receipt is shown beneath,
- * and a refusal emits `refused` with the staged file receipt so the hosting panel can decide any domain-specific follow-up.
- * When the owner marks the operation unavailable, the trigger stays disabled and shows the owner's reason in a hover/focus
- * tooltip.
+ * kinds, checks the picked file against the declared kinds and size, stages it via the shared upload helper, and writes
+ * once with the staged file as the declared input. The host confirms where the owner asks, naming the file. The owner's
+ * receipt is shown beneath, and a refusal emits `refused` with the staged file receipt so the hosting panel can decide
+ * any domain-specific follow-up. When the owner marks the operation unavailable, the trigger stays disabled and shows
+ * the owner's reason in a hover/focus tooltip.
  */
 const props = withDefaults(
   defineProps<{
-    /** The operation it runs: the projection's local name for it, under `operations`; its owner declares the upload. */
+    /** The operation it runs: the projection's local name for it, under `operations`; its owner declares `uploads`. */
     operation: string;
+    /** JSON Pointer of the upload input when the operation declares more than one upload slot (e.g. `"/values/doc"`). */
+    input?: string;
     /** Further operation input sent beside the file. */
     params?: Readonly<Record<string, unknown>>;
     /** Trigger button label (panel message key via `panel.t` or literal; defaults to the operation label). */
@@ -41,6 +46,7 @@ const props = withDefaults(
     disabled?: boolean;
   }>(),
   {
+    input: undefined,
     params: undefined,
     label: undefined,
     type: "primary",
@@ -64,6 +70,7 @@ const emit = defineEmits<{
 const { t, locale } = useI18n();
 const slot = useProjectionSlot();
 const panel = usePanelContext();
+const member = useMember();
 
 const fileInput = ref<HTMLInputElement | null>(null);
 const rulesOpen = ref(false);
@@ -79,10 +86,20 @@ if (!Object.hasOwn(slot.projection.operations ?? {}, props.operation))
 /** The owner's description of the upload; nothing is sent until the owner admits it. */
 const published = computed<PanelOwnerOperationDescriptor | null>(() =>
   operations.value.status === "ready" ? operations.value.value[props.operation] ?? null : null);
-const declared = computed(() => {
-  const upload = published.value?.upload;
-  if (published.value && !upload) throw new Error(`Operation '${props.operation}' takes no file`);
-  return upload ?? null;
+const declared = computed<PanelUploadDeclaration | null>(() => {
+  const descriptor = published.value;
+  if (!descriptor) return null;
+  const uploads = descriptor.uploads;
+  if (!uploads?.length) throw new Error(`Operation '${props.operation}' takes no file`);
+  if (props.input) {
+    const matched = uploads.find(upload => upload.input === props.input);
+    if (!matched) throw new Error(`Operation '${props.operation}' declares no upload input '${props.input}'`);
+    return matched;
+  }
+  if (uploads.length > 1) {
+    throw new Error(`Operation '${props.operation}' declares multiple uploads; specify the 'input' pointer prop`);
+  }
+  return uploads[0]!;
 });
 const operationId = computed(() => panel.instance.operationIdOf(slot.slot, props.operation));
 
@@ -90,7 +107,7 @@ const triggerLabel = computed(() => (props.label ? panel.t(props.label) : publis
 const hasRulesDialog = computed(() => Boolean(props.intro || props.rules?.length));
 const extensions = computed(() => declared.value ? panelUploadExtensions(declared.value).join(",") || undefined : undefined);
 const targetInfo = computed(() =>
-  resolveMemberOperationTarget(panel.manifest, slot.slot, published.value, panel.instance.state.values.value));
+  resolveOperationTarget(panel, slot, member, published.value, panel.instance.state.values.value));
 const isDisabled = computed(() => props.disabled || declared.value === null || targetInfo.value.batch ||
   !isOperationReady(published.value, targetInfo.value, uploading.value));
 const unavailableReason = computed(() => published.value?.unavailable?.reason || undefined);
@@ -116,10 +133,11 @@ function fail(reason: unknown) {
 }
 
 /** Writes once with the staged file. */
-async function write(file: PanelUploadReceipt, target: PanelOperationCall["target"]): Promise<void> {
-  const input = {
-    ...(props.params ?? {}), [declared.value!.input]: { kind: "upload", uploadId: file.uploadId },
-  };
+async function write(
+  input: Record<string, RuntimeJsonValue>,
+  file: PanelUploadReceipt,
+  target: PanelOperationCall["target"],
+): Promise<void> {
   const answer = await panel.instance.writeOperation(operationId.value, { call: { target, input } });
   if (answer.decision === "cancel") return;
   const response = answer.response;
@@ -146,17 +164,30 @@ async function onFileChange(event: Event) {
   const file = inputEl.files?.[0];
   inputEl.value = "";
   rulesOpen.value = false;
+  const descriptor = published.value;
   const upload = declared.value;
-  if (!file || !upload || isDisabled.value) return;
+  if (!file || !descriptor || !upload || isDisabled.value) return;
   const { target } = targetInfo.value;
   failure.value = null;
   receipt.value = null;
-  // The owner's declaration is checked here so a wrong file is named at once; the server checks it again.
-  if (!panelUploadAccepted(upload, file.name)) return fail(new Error(t("platform.uploadInvalidType", { accept: extensions.value })));
-  if (file.size > upload.maxBytes) return fail(new Error(t("platform.uploadTooLarge", { size: panelUploadSize(upload.maxBytes, locale.value) })));
   uploading.value = true;
   try {
-    await write(await panel.instance.uploadFile(operationId.value, file), target);
+    const boundInput = resolveBoundOperationParams(slot, member, props.operation);
+    const rawProvided = { ...(props.params ?? {}) };
+    let rawInput: Record<string, unknown> = isActionValuesEnvelope(descriptor.inputSchema)
+      ? wrapActionOperationInput(descriptor.inputSchema, boundInput, rawProvided)
+      : { ...rawProvided, ...boundInput };
+    rawInput = writePanelUploadInput(rawInput, upload.input, file);
+    const { input, receipts } = await stageOperationUploads({
+      stager: panel.instance,
+      operationId: operationId.value,
+      descriptor: { uploads: [upload] },
+      input: rawInput,
+      target,
+      locale: locale.value,
+      t,
+    });
+    await write(input, receipts[0]!, target);
   } catch (reason) {
     fail(reason);
   } finally {

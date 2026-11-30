@@ -21,6 +21,7 @@ import {
   isOperationReady,
   resolveMemberOperationTarget,
   agentOperationSecretRefusal,
+  agentOperationUploadRefusal,
 } from "../base/operation-dispatch";
 import {
   isActionValuesEnvelope,
@@ -51,6 +52,7 @@ import {
   PanelSubmissionStaleError,
   type SubmissionEvaluator,
 } from "./operation-binding";
+import { stageOperationUploads, type UploadTranslator } from "./operation-uploads";
 import { slotInputValues, type PanelProjectionRegistration } from "./ports";
 import { readOperationInput } from "./read-operation-input";
 import type { PanelOperationBinding } from "./types";
@@ -166,6 +168,16 @@ export function executeDeclaredPageAction(
   return createOperationHandle(instance, member, name).handleAgentAction(request);
 }
 
+const fallbackUploadTranslator: UploadTranslator = (key, params) => {
+  if (key === "platform.uploadInvalidType") {
+    return `Unsupported file type. Expected: ${String(params?.accept ?? "")}`;
+  }
+  if (key === "platform.uploadTooLarge") {
+    return `File exceeds maximum size (${String(params?.size ?? "")}).`;
+  }
+  return key;
+};
+
 function createOperationHandle(
   instance: PanelInstance, member: string, name: string,
   component?: { directMount: DirectPanelMount | null; options: UsePanelOperationOptions },
@@ -255,31 +267,32 @@ function createOperationHandle(
   }
 
   function resolveInputFields(desc: PanelOwnerOperationDescriptor): readonly OperationInputField[] {
-    if (desc.upload) return [];
     const hasDeclaredReadInputs = manifest.members[member]?.readOperationInputs?.[name] !== undefined;
     if (desc.effect === "read" && (desc.target.source === "draft" || hasDeclaredReadInputs) && !options.prepareInput) return [];
     const hasDeclaredDraft = manifest.members[member]?.operationDrafts?.[name] !== undefined;
     if (desc.effect === "write" && hasDeclaredDraft) return [];
     const boundKeys = new Set(Object.keys(currentOperationBinding()?.params ?? {}));
-    return operationInputFields(desc.inputSchema, boundKeys, desc.secretFields);
+    return operationInputFields(desc.inputSchema, boundKeys, desc.secretFields, desc.uploads);
   }
 
   function buildInput(
     desc: PanelOwnerOperationDescriptor,
-    providedInput: Readonly<Record<string, RuntimeJsonValue>> | undefined,
+    providedInput: Readonly<Record<string, unknown>> | undefined,
     filterForAgent: boolean,
   ): {
     readonly allowedFields: readonly OperationInputField[];
-    readonly prepared: Readonly<Record<string, RuntimeJsonValue>>;
-    readonly effectiveInput: Record<string, RuntimeJsonValue>;
+    readonly prepared: Readonly<Record<string, unknown>>;
+    readonly effectiveInput: Record<string, unknown>;
   } {
     const boundInput = resolveBoundParams();
     const allowedFields = resolveInputFields(desc);
     const baseProvided = filterForAgent
       ? filterAllowedOperationInput(providedInput, allowedFields)
       : { ...(providedInput ?? {}) };
-    const prepared = options.prepareInput ? options.prepareInput(baseProvided) : baseProvided;
-    const effectiveInput: Record<string, RuntimeJsonValue> = isActionValuesEnvelope(desc.inputSchema)
+    const prepared = options.prepareInput
+      ? options.prepareInput(baseProvided as Readonly<Record<string, RuntimeJsonValue>>)
+      : baseProvided;
+    const effectiveInput: Record<string, unknown> = isActionValuesEnvelope(desc.inputSchema)
       ? wrapActionOperationInput(desc.inputSchema, boundInput, prepared)
       : { ...prepared, ...boundInput };
     return { allowedFields, prepared, effectiveInput };
@@ -365,7 +378,16 @@ function createOperationHandle(
     runningRef.value = true;
     dispatchingRef.value = desc.effect === "read";
     try {
-      effectiveInput = buildInput(desc, rawProvided, false).effectiveInput;
+      const rawEffectiveInput = buildInput(desc, providedInput, false).effectiveInput;
+      const staged = await stageOperationUploads({
+        stager: instance,
+        operationId: id,
+        descriptor: desc,
+        input: rawEffectiveInput,
+        target: targetInfo.target,
+        t: fallbackUploadTranslator,
+      });
+      effectiveInput = staged.input;
       if (desc.effect === "read") {
         const hasDeclaredReadInputs = manifest.members[member]?.readOperationInputs?.[name] !== undefined;
         const useDeclaredReadInput =
@@ -453,6 +475,7 @@ function createOperationHandle(
     if (!desc) {
       return missingOperationDescriptorResult(operationsState.value, name);
     }
+    if (agentContext && desc.uploads?.length) return agentOperationUploadRefusal;
     if (agentContext && hasAgentOperationSecretInput(desc, input)) return agentOperationSecretRefusal;
     const targetInfo = resolveMemberOperationTarget(manifest, member, desc, instance.state.values.value);
     if (expectedCheckedKeys !== undefined && targetInfo.checkedState !== null) {
@@ -493,8 +516,8 @@ function createOperationHandle(
     try {
       const built = buildInput(desc, input, true);
       allowedFields = built.allowedFields;
-      prepared = built.prepared;
-      effectiveInput = built.effectiveInput;
+      prepared = built.prepared as Readonly<Record<string, RuntimeJsonValue>>;
+      effectiveInput = built.effectiveInput as Record<string, RuntimeJsonValue>;
     } catch (reason) {
       const err = reason instanceof Error ? reason : new Error(String(reason));
       options.onError?.(err, { operationId: id, input: input ?? {} });

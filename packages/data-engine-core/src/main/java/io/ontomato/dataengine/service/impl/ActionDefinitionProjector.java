@@ -41,7 +41,7 @@ final class ActionDefinitionProjector {
           Map.entry("TYPE_TIME_ARRAY", "ARRAY<TIMESTAMP>"),
           Map.entry("TYPE_ONTOOBJ", "OBJECT_REFERENCE"),
           Map.entry("TYPE_DATASET", "OBJECT_SET"),
-          Map.entry("TYPE_VECTOR", "FILE"));
+          Map.entry(Parameter.TYPE_FILE, "FILE"));
 
   private ActionDefinitionProjector() {}
 

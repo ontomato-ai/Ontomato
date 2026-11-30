@@ -142,12 +142,12 @@ export function allowedRowOperationInputKeys(
 }
 
 /** Filters caller-supplied or dialog-supplied parameters to the owner-declared editable whitelist. */
-export function filterAllowedRowOperationInput(
-  input: Readonly<Record<string, RuntimeJsonValue>> | undefined,
+export function filterAllowedRowOperationInput<T = RuntimeJsonValue>(
+  input: Readonly<Record<string, T>> | undefined,
   allowedKeys: ReadonlySet<string>,
-): Record<string, RuntimeJsonValue> {
+): Record<string, T> {
   if (!input) return {};
-  const filtered: Record<string, RuntimeJsonValue> = {};
+  const filtered: Record<string, T> = {};
   for (const [key, value] of Object.entries(input)) {
     if (allowedKeys.has(key) && value !== undefined) {
       filtered[key] = value;

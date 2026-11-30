@@ -72,6 +72,7 @@ import {
   resolveOperationInputFields,
 } from "./operation-dispatch";
 import { isActionValuesEnvelope, wrapActionOperationInput, type OperationInputField } from "./operation-input-schema";
+import { stageOperationUploads } from "../panel/operation-uploads";
 import { displayFieldText, recordFieldDisplayValue } from "./record-field";
 import OperationInputDialog from "./OperationInputDialog.vue";
 
@@ -952,7 +953,7 @@ async function executeRowOperation(
   operation: string,
   descriptor: PanelOwnerOperationDescriptor,
   boundInput: Record<string, RuntimeJsonValue>,
-  providedInput: Record<string, RuntimeJsonValue>,
+  providedInput: Record<string, unknown>,
 ) {
   const binding = member.projection.operations?.[operation];
   if (!binding) return;
@@ -967,13 +968,22 @@ async function executeRowOperation(
   ) {
     return;
   }
-  const input: Record<string, RuntimeJsonValue> = isActionValuesEnvelope(descriptor.inputSchema)
+  const rawInput: Record<string, unknown> = isActionValuesEnvelope(descriptor.inputSchema)
     ? wrapActionOperationInput(descriptor.inputSchema, boundInput, providedInput)
     : { ...providedInput, ...boundInput };
 
   rowOpRunning.value = true;
   lastOpNotice.value = null;
   try {
+    const { input } = await stageOperationUploads({
+      stager: panel.instance,
+      operationId,
+      descriptor,
+      input: rawInput,
+      target,
+      locale: locale.value,
+      t,
+    });
     if (descriptor.effect === "read") {
       await panel.instance.readOperation(operationId, { target, input });
       return;
@@ -1001,7 +1011,7 @@ async function executeRowOperation(
   }
 }
 
-async function submitPendingInputDialog(values: Record<string, RuntimeJsonValue>) {
+async function submitPendingInputDialog(values: Record<string, unknown>) {
   const pending = pendingInputDialog.value;
   if (!pending) return;
   pendingInputDialog.value = null;

@@ -30,8 +30,10 @@ import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.dao.KnowledgeDao;
+import io.ontomato.dataengine.dao.WorkflowDao;
 import io.ontomato.dataengine.schedules.ScheduleJson;
 import io.ontomato.dataengine.service.ABCProgramService;
+import io.ontomato.dataengine.service.ActionExecutionFiles;
 import io.ontomato.dataengine.service.ActionForm;
 import io.ontomato.dataengine.service.ActionPreconditionService;
 import io.ontomato.dataengine.service.ActionService;
@@ -120,6 +122,8 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
   @Autowired private IdentitySnapshotLookup identitySnapshots;
 
   @Autowired private WorkflowRunResolver workflowRuns;
+
+  @Autowired(required = false) private WorkflowDao workflowDao;
 
 
   @PostConstruct
@@ -325,6 +329,14 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         if (scheduledReferences.referencesAction(action.getId())
             && !Objects.equals(previous.getFunction().getId(), action.getFunction().getId()))
           throw new OwnerRefusal("ACTION_REFERENCED", "A scheduled action must retain its referenced function");
+        if (Parameter.hasFileParameter(action.getFunction().getParameters())) {
+          if (scheduledReferences != null && scheduledReferences.referencesAction(action.getId()))
+            throw new OwnerRefusal("ACTION_FILE_TRIGGER_UNSUPPORTED",
+                "An action referenced by a scheduled task cannot declare TYPE_FILE parameters");
+          if (workflowDao != null && workflowDao.referencesAction(owner.domainId(), action.getId()))
+            throw new OwnerRefusal("ACTION_FILE_WORKFLOW_UNSUPPORTED",
+                "An action referenced by a workflow cannot declare TYPE_FILE parameters");
+        }
       }
       action.setDomainId(owner.domainId());
       action.setCreatedBy(previous == null ? owner.userId() : previous.getCreatedBy());
@@ -791,9 +803,16 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
   @Override
   public PythonExecuteResult execute(String id, JSONObject param, String lang, User user, UserDataPermission permission,
       int timeoutMinutes, ExecutionTarget target, ActionPath path, String callerToken) throws Exception {
+    return execute(id, param, lang, user, permission, timeoutMinutes, target, path, callerToken, List.of());
+  }
+
+  @Override
+  public PythonExecuteResult execute(String id, JSONObject param, String lang, User user, UserDataPermission permission,
+      int timeoutMinutes, ExecutionTarget target, ActionPath path, String callerToken,
+      List<ActionExecutionFiles.UploadedFile> uploadedFiles) throws Exception {
     Action action = queryById(id);
     requireExecutable(action, lang, user, target);
-    Object[] o = executeAction(action, param, lang, user, permission, timeoutMinutes, target, null, path, callerToken);
+    Object[] o = executeAction(action, param, lang, user, permission, timeoutMinutes, target, null, path, callerToken, uploadedFiles);
     PythonExecuteResult result = (PythonExecuteResult)o[1];
     if (result.getError() != null && !result.getError().isBlank()) { result.setResult(null); }
     else if (o[0] != null) {
@@ -808,9 +827,14 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
   public PythonExecuteResult executeScheduled(Action action, JSONObject param, String lang, User creator,
       UserDataPermission permission, int timeoutMinutes, UUID runId) throws Exception {
     requireExecutable(action, lang, creator, ExecutionTarget.LIVE);
+    if (Parameter.hasFileParameter(action.getFunction().getParameters())) {
+      PythonExecuteResult result = new PythonExecuteResult();
+      result.setError("Scheduled tasks cannot execute actions with TYPE_FILE parameters");
+      return result;
+    }
     try {
       return (PythonExecuteResult) executeAction(action, param, lang, creator, permission, timeoutMinutes,
-          ExecutionTarget.LIVE, runId, new Standalone(), null)[1];
+          ExecutionTarget.LIVE, runId, new Standalone(), null, List.of())[1];
     } catch (ActionAuthorization.Denied denied) {
       throw denied;
     } catch (OwnerRefusal refusal) {
@@ -821,16 +845,20 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
   }
 
   private Object[] executeAction(Action action, JSONObject param, String lang, User user, UserDataPermission permission,
-      int timeoutMinutes, ExecutionTarget target, UUID runId, ActionPath path, String callerToken) throws Exception {
+      int timeoutMinutes, ExecutionTarget target, UUID runId, ActionPath path, String callerToken,
+      List<ActionExecutionFiles.UploadedFile> uploadedFiles) throws Exception {
     requireActiveWorkflowStep(action, path, target);
+    if (path instanceof WorkflowStep && Parameter.hasFileParameter(action.getFunction().getParameters()))
+      throw new ActionAuthorization.Denied("WORKFLOW_STEP_FORBIDDEN", "Workflow steps do not support TYPE_FILE actions.");
     var admission = authorization.requireExecution(authorization.subject(user), action, path, target);
+    ActionExecutionFiles.verifyNoForgedFileParams(action.getFunction(), param, uploadedFiles, "ACTION_FILE_INVALID");
     Function function = MetricViewBindings.executionWriteFunction(action.getFunction(), param);
     preconditions.requireCallerClasses(action, user.getDomainId(), target);
     checkExecutionTarget(action, param, lang, user, permission, target, admission, path);
     var grant = ActionRuntimeGrant.capture(action, user, param, path);
     List<String> affectedTypes = ActionDefinitionProjector.project(action).getList("affects", String.class);
     Object[] execution = abcProgramService.execute((runId == null ? UUID.randomUUID() : runId).toString(), function, user.getId(), permission, target.testing() ? target.sandboxId() : ServiceConst.NOT_SANDBOX, lang, timeoutMinutes, user.getDomainId(),
-        new ABCProgramService.ExecutionContext(runId, identitySnapshot(user, path), target, grant, callerToken));
+        new ABCProgramService.ExecutionContext(runId, identitySnapshot(user, path), target, grant, callerToken, uploadedFiles));
     PythonExecuteResult result = (PythonExecuteResult) execution[1];
     if (result.getError() == null || result.getError().isBlank()) {
       result.setAffects(affectedTypes == null ? List.of() : affectedTypes);

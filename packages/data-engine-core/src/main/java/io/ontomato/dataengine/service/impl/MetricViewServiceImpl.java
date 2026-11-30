@@ -352,6 +352,7 @@ public class MetricViewServiceImpl implements MetricViewService {
     Function function = Objects.requireNonNull(metric.getFunction(), "Function is required");
     if (!Function.OPERATION_READ.equals(function.getOperation()))
       throw new OwnerRefusal("METRIC_VIEW_FUNCTION_INVALID", "MetricView requires a read Function");
+    FunctionForm.requireValidParametersForOperation(function, "/function");
     Function storedFunction = null;
     if (function.getId() != null) {
       if (kind != WriteKind.DOMAIN_CONFIG) functionDao.lock(function.getId());
@@ -1039,6 +1040,7 @@ private MetricViewContent generateContent(JSONArray rows, PythonExecuteResult ex
     Function function = Objects.requireNonNull(metric.getFunction(), "Function is required");
     if (!Function.OPERATION_READ.equals(function.getOperation()))
       throw new OwnerRefusal("METRIC_VIEW_FUNCTION_INVALID", "MetricView requires a read Function");
+    FunctionForm.requireValidParametersForOperation(function, "/function");
     if (function.getId() != null) {
       Function stored = functionDao.queryById(function.getId());
       if (stored == null || !domain.equals(stored.getDomainId()) || !Function.OPERATION_READ.equals(stored.getOperation()))

@@ -305,7 +305,7 @@ export const agentSessionServerOperations: readonly PanelServerOperation[] = [
     labelKey: "panels.agentSession.stageFile",
     binding: { kind: "PlatformOperation", id: STAGE_SESSION_FILE },
     inputSchema: z.object({ file: panelFileInputSchema }).strict(),
-    upload: { input: "file", accept: "any", maxBytes: SESSION_FILE_MAX_BYTES },
+    uploads: [{ input: "/file", accept: "any", maxBytes: SESSION_FILE_MAX_BYTES }],
     resultSchema: stagedSessionFileSchema,
     async execute({ executor: { owner, credentials } }: PanelOperationHost, target: PanelOperationTarget,
       input: Record<string, unknown>): Promise<SinglePanelOperationOutcome> {

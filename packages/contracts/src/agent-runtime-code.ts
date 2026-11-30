@@ -35,7 +35,11 @@ export const codeLimitsSchema = z
   })
   .strict();
 export const codeFileSchema = z
-  .object({ path: runtimeRelativePathSchema, content: z.string() })
+  .object({
+    path: runtimeRelativePathSchema,
+    content: z.string(),
+    encoding: z.enum(["utf8", "base64"]).optional(),
+  })
   .strict();
 export const codeExecutionRequestSchema = z
   .object({
@@ -56,6 +60,12 @@ export const codeExecutionRequestSchema = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: "Unique files including the entry are required",
+      });
+    const entryFile = value.files.find((f) => f.path === value.entry);
+    if (entryFile?.encoding === "base64")
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "The entry file must use utf8 text encoding",
       });
   });
 export const codeExecutionSchema = z

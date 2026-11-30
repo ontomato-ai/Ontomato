@@ -53,6 +53,7 @@ import {
 } from "../panel/operation-binding";
 import { useMember, useMemberData, useMemberOperations, useMemberOutput, useMemberParam, useMemberRefresh } from "../panel/member";
 import { admittedOperations, missingOperationDescriptorResult } from "../panel/member-operations";
+import { stageOperationUploads } from "../panel/operation-uploads";
 import type {
   PlatformChildFieldReference,
   PlatformFieldReference,
@@ -88,6 +89,7 @@ import {
   type OperationOutcome,
   type SingleOperationOutcome,
   agentOperationSecretRefusal,
+  agentOperationUploadRefusal,
 } from "./operation-dispatch";
 import {
   isActionValuesEnvelope,
@@ -4009,7 +4011,7 @@ async function executeRowOperation(
   operationName: string,
   descriptor: PanelOwnerOperationDescriptor,
   boundInput: Record<string, RuntimeJsonValue>,
-  providedInput: Record<string, RuntimeJsonValue>,
+  providedInput: Record<string, unknown>,
   agentContext?: PanelAgentActionContext,
 ): Promise<RowOperationExecutionOutcome> {
   const rowIdKey = rowIdentityKey(row);
@@ -4028,7 +4030,7 @@ async function executeRowOperation(
     isWriteOp && target?.kind === "object" && Boolean(panel.instance.isObjectWriteInFlight?.(target, operationKey));
   if (busyRowActions.value.has(busyKey) || (isWriteOp && writeRowOpRunning.value) || isSharedWriteBusy()) return { status: "skipped" };
   const ref = rowObjectRef(row);
-  const input: Record<string, RuntimeJsonValue> = isActionValuesEnvelope(descriptor.inputSchema)
+  const rawInput: Record<string, unknown> = isActionValuesEnvelope(descriptor.inputSchema)
     ? wrapActionOperationInput(descriptor.inputSchema, boundInput, providedInput)
     : { ...providedInput, ...boundInput };
 
@@ -4065,9 +4067,9 @@ async function executeRowOperation(
       return { ok: false, message: `Operation '${operationName}' no longer resolves a valid target for row '${capturedCompositeKey}'.` };
     }
     const liveBoundInput = resolveRowOperationParams(liveBinding, liveRow, member.inputs.value);
-    const liveInput: Record<string, RuntimeJsonValue> = isActionValuesEnvelope(liveDescriptor.inputSchema)
+    const liveInput = (isActionValuesEnvelope(liveDescriptor.inputSchema)
       ? wrapActionOperationInput(liveDescriptor.inputSchema, liveBoundInput, providedInput)
-      : { ...providedInput, ...liveBoundInput };
+      : { ...providedInput, ...liveBoundInput }) as Record<string, RuntimeJsonValue>;
     return {
       ok: true,
       instanceId: panel.instance.instanceId,
@@ -4080,6 +4082,15 @@ async function executeRowOperation(
   markRowActionBusy(busyKey, true, isWriteOp);
   setRowOpState(rowIdKey, operationName, { running: true });
   try {
+    const { input } = await stageOperationUploads({
+      stager: panel.instance,
+      operationId,
+      descriptor,
+      input: rawInput,
+      target,
+      locale: locale.value,
+      t,
+    });
     if (descriptor.effect === "read") {
       const readResult = await panel.instance.readOperation(operationId, { target, input }, agentContext?.agentRun);
       setRowOpState(rowIdKey, operationName, { running: false, result: readResult });
@@ -4265,7 +4276,7 @@ async function runRowOperation(
   await executeRowOperation(row, operationName, descriptor, boundInput, filteredExtra);
 }
 
-async function confirmRowOpInput(providedInput: Record<string, RuntimeJsonValue>) {
+async function confirmRowOpInput(providedInput: Record<string, unknown>) {
   const row = rowOpPendingRow.value;
   const operationName = rowOpPendingName.value;
   const descriptor = rowOpPendingDescriptor.value;
@@ -4274,10 +4285,10 @@ async function confirmRowOpInput(providedInput: Record<string, RuntimeJsonValue>
   if (!binding) return;
   const allFields = resolveOperationInputFields(panel, slot, operationName, descriptor);
   const allowedKeys = allowedRowOperationInputKeys(binding, allFields);
-  const filteredProvided = filterAllowedRowOperationInput(providedInput, allowedKeys);
+  const filteredProvided = filterAllowedRowOperationInput<unknown>(providedInput, allowedKeys);
   const boundInput = resolveRowOperationParams(binding, row, member.inputs.value);
   // Dialog input can only populate unbound editable fields and never overrides base or bound parameters.
-  const provided: Record<string, RuntimeJsonValue> = {
+  const provided: Record<string, unknown> = {
     ...filteredProvided,
     ...rowOpPendingExtraInput.value,
   };
@@ -4370,6 +4381,7 @@ watch(
               message: rowOp?.unavailable?.reason ?? `Operation '${operationName}' is not available on row '${rowKey}'.`,
             };
           }
+          if (agentContext && descriptor.uploads?.length) return agentOperationUploadRefusal;
           if (agentContext && hasAgentOperationSecretInput(descriptor, input)) return agentOperationSecretRefusal;
           const boundInput = resolveRowOperationParams(binding, row, member.inputs.value);
           const allFields = resolveOperationInputFields(panel, slot, operationName, descriptor);

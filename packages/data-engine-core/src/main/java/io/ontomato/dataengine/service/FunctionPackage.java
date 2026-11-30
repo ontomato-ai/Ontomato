@@ -30,6 +30,8 @@ public final class FunctionPackage {
 
   public static final String ENTRY_PATH = "main.py";
   public static final String PURE_DSL_QUERY_PATH = "query.json";
+  public static final String UPLOADS_DIR = "_uploads";
+  public static final String UPLOADS_PREFIX = UPLOADS_DIR + "/";
   public static final Set<String> RESERVED_PATHS =
       Set.of("query_runtime.py", "parameters.json", "identity.json", "query-status.json");
   public static final int MAX_FILES = 64;
@@ -66,6 +68,8 @@ public final class FunctionPackage {
         throw new IllegalArgumentException("Expected a package-relative file path: " + name);
     if (RESERVED_PATHS.contains(name))
       throw new IllegalArgumentException("Reserved runtime filename is not allowed in package: " + name);
+    if (UPLOADS_DIR.equals(name) || name.startsWith(UPLOADS_PREFIX))
+      throw new IllegalArgumentException("Reserved upload directory is not allowed in package: " + name);
     return name;
   }
 

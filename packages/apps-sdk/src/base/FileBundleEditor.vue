@@ -13,6 +13,7 @@ const RESERVED_PATHS = new Set([
   "identity.json",
   "query-status.json",
 ]);
+const RESERVED_PREFIXES = ["_uploads"] as const;
 
 /**
  * Multi-file code bundle editor backed by `@ontomato/foundation-ui/code`'s `CodeEditor`.
@@ -177,7 +178,10 @@ function validateFilePath(candidate: string, ignorePath?: string): string | null
   if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
     return t("platform.fileBundlePathInvalid");
   }
-  if (RESERVED_PATHS.has(candidate)) {
+  if (
+    RESERVED_PATHS.has(candidate)
+    || RESERVED_PREFIXES.some((prefix) => candidate === prefix || candidate.startsWith(`${prefix}/`))
+  ) {
     return t("platform.fileBundlePathReserved", { path: candidate });
   }
   if (normalizedFiles.value.some((file) => file.path === candidate && file.path !== ignorePath)) {

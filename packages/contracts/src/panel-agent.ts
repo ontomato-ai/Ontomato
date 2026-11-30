@@ -15,7 +15,7 @@ import { ontologyElementRefSchema } from "./ontology-element-ref";
 import { EXECUTE_OBJECT_ACTION } from "./platform-object-types";
 import { panelLocalOperationNameSchema } from "./panel-read-values";
 import { applicationFrameSourceSchema, panelUseRefSchema } from "./product-panels";
-import { panelUploadFileSchema } from "./panel-upload";
+import { panelUploadFileSchema, panelUploadInputPointerSchema } from "./panel-upload";
 import { runtimeIdSchema, runtimeJsonObjectSchema, runtimeJsonValueSchema, runtimeKeySchema } from "./agent-runtime-values";
 
 const key = z.string().min(1).max(200);
@@ -55,10 +55,15 @@ export type PanelOperationRef = RegisteredPanelOperationRef |
   (PanelCandidateOperationRef & { applicationId?: never; useId?: never; root?: never });
 
 /**
- * Multipart fields of `POST /api/panel-operations/uploads` besides the `file` part: `operation` is this ref as JSON text.
- * The file is kept for the reader and that operation only, and its receipt goes into the call's declared file input.
+ * Multipart fields of `POST /api/panel-operations/uploads` besides the `file` part: `operation` is this ref as JSON text,
+ * optional `input` names the JSON Pointer upload slot when the operation declares more than one, and optional `target`
+ * carries the selected target object for target-scoped admission.
  */
-export const panelUploadRequestSchema = z.object({ operation: registeredPanelOperationRefSchema }).strict();
+export const panelUploadRequestSchema = z.object({
+  operation: registeredPanelOperationRefSchema,
+  input: panelUploadInputPointerSchema.optional(),
+  target: panelOperationCallSchema.shape.target.optional(),
+}).strict();
 
 /** Identifies the active agent tool call that asked the displayed page to execute an operation. */
 export const panelAgentRunRefSchema = z.object({
@@ -123,8 +128,8 @@ export const panelHumanOperationConfirmationSchema = z.discriminatedUnion("kind"
   z.object({
     kind: z.literal("impact"),
     impact: panelOperationImpactSchema,
-    /** The staged file the call hands its owner, named beside what the owner said it affects. */
-    upload: panelUploadFileSchema.optional(),
+    /** The staged files the call hands its owner, named beside what the owner said it affects. */
+    uploads: z.array(panelUploadFileSchema).nonempty().optional(),
   }).strict(),
   z.object({
     kind: z.literal("batch"),

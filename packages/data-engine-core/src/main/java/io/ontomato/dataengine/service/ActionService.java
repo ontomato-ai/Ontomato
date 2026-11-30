@@ -32,6 +32,17 @@ public interface ActionService {
             io.ontomato.dataengine.service.authorization.AuthorizationService.ActionPath path,
             String callerToken) throws Exception;
 
+    /** Execute with validated uploaded files injected into the isolated runtime workspace under {@code _uploads/}. */
+    default PythonExecuteResult execute(String id, JSONObject param, String lang, User user, UserDataPermission permission,
+            int timeoutMinutes, ExecutionTarget target,
+            io.ontomato.dataengine.service.authorization.AuthorizationService.ActionPath path,
+            String callerToken, List<ActionExecutionFiles.UploadedFile> uploadedFiles) throws Exception {
+        if (uploadedFiles == null || uploadedFiles.isEmpty()) {
+            return execute(id, param, lang, user, permission, timeoutMinutes, target, path, callerToken);
+        }
+        throw new UnsupportedOperationException("execute with uploadedFiles must be implemented");
+    }
+
     default PythonExecuteResult execute(String id, JSONObject param, String lang, User user,
             UserDataPermission permission, int timeoutMinutes, ExecutionTarget target) throws Exception {
         return execute(id, param, lang, user, permission, timeoutMinutes, target,

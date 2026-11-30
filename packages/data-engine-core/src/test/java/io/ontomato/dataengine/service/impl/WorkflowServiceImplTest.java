@@ -449,4 +449,46 @@ class WorkflowServiceImplTest {
     verify(grants).grant(DOMAIN, "w1", "LEADER", CapabilityGrantLookup.ACTION, "approve", 1, 1,
         new GrantScope(GrantScope.Kind.self_organization, "Report", "department"));
   }
+
+  @Test
+  void saveAndActivateRefuseBindingActionsWithFileParameters() {
+    var fileParam = new io.ontomato.dataengine.bean.function.Parameter();
+    fileParam.setName("doc");
+    fileParam.setType(io.ontomato.dataengine.bean.function.Parameter.TYPE_FILE);
+    var function = new io.ontomato.dataengine.bean.function.Function();
+    function.setId("f-file");
+    function.setParameters(List.of(fileParam));
+
+    var action = new Action();
+    action.setId("upload-action");
+    action.setDomainId(DOMAIN);
+    action.setStatus(Action.STATUS_PUBLISHED);
+    action.setFunction(function);
+    when(actions.queryById("upload-action")).thenReturn(new Object[]{action, "f-file"});
+
+    Workflow workflow = workflow(step(1, "LEADER", "upload-action"));
+    when(workflows.queryByIdForUpdate("w1", DOMAIN)).thenReturn(workflow);
+
+    var saveError = assertThrows(IllegalArgumentException.class, () -> service.save(workflow));
+    assertTrue(saveError.getMessage().contains("TYPE_FILE"), saveError.getMessage());
+
+    var activateError = assertThrows(IllegalArgumentException.class, () -> service.activate("w1", DOMAIN, "U1"));
+    assertTrue(activateError.getMessage().contains("TYPE_FILE"), activateError.getMessage());
+    verify(workflows, never()).publishVersion(any());
+    verifyNoInteractions(grants);
+
+    // Also verify FunctionDao lookup when Action row does not have its Function pre-hydrated.
+    var unhydrated = new Action();
+    unhydrated.setId("upload-action-2");
+    unhydrated.setDomainId(DOMAIN);
+    unhydrated.setStatus(Action.STATUS_PUBLISHED);
+    var functionDao = mock(io.ontomato.dataengine.dao.FunctionDao.class);
+    when(functionDao.queryById("f-file")).thenReturn(function);
+    org.springframework.test.util.ReflectionTestUtils.setField(service, "functionDao", functionDao);
+    when(actions.queryById("upload-action-2")).thenReturn(new Object[]{unhydrated, "f-file"});
+
+    Workflow workflow2 = workflow(step(1, "LEADER", "upload-action-2"));
+    var lookupError = assertThrows(IllegalArgumentException.class, () -> service.save(workflow2));
+    assertTrue(lookupError.getMessage().contains("TYPE_FILE"), lookupError.getMessage());
+  }
 }

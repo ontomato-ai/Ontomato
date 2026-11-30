@@ -516,12 +516,12 @@ const components: readonly ComponentMetadata[] = [
     role: "control",
     group: "action",
     meaning:
-      "Validates, uploads and runs a declared file-upload operation on the file the reader picks; use for file imports.\n\n- The operation is the projection's and its owner must declare an upload: the control checks the picked file's kind and size against that declaration, uploads it, and runs the operation once with it. When the owner marks the operation unavailable, the trigger stays disabled and shows the owner's reason in a hover/focus tooltip.\n- An owner refusal is the panel's to follow up: the control hands back the host's response and the staged file's receipt and stops there.\n- It reads no datum: the operation's owner describes it as admitted now.",
+      "Validates, uploads and runs a declared file-upload operation on the file the reader picks; use for file imports and single-file Actions.\n\n- The operation is the projection's and its owner must declare upload inputs (`uploads[]`): the control checks the picked file's kind and size against that declaration, stages it with the resolved target, and runs the operation once with it. When an operation declares multiple upload inputs, set `input` to select the target input pointer. When the owner marks the operation unavailable, the trigger stays disabled and shows the owner's reason in a hover/focus tooltip.\n- An owner refusal is the panel's to follow up: the control hands back the host's response and the staged file's receipt and stops there.\n- It reads no datum: the operation's owner describes it as admitted now.",
     effects: "Uploads the picked file for the named operation and runs it as the reader, as its owner admits it now.",
-    bindsElement: ["PlatformOperation:*"],
+    bindsElement: ["PlatformOperation:*", "Action:*"],
     // The control reads no datum: its operation is the projection's, described by its owner as admitted now.
     data: {},
-    configProps: ["operation", "params", "label", "type", "dialogTitle", "intro", "rules", "chooseLabel", "disabled"],
+    configProps: ["operation", "input", "params", "label", "type", "dialogTitle", "intro", "rules", "chooseLabel", "disabled"],
   }),
   defineComponentMeta({
     componentId: "ReferencePicker",

@@ -106,7 +106,7 @@ public final class ActionForm {
             "/function/parameters",
             text(langService, lang, "PanelForm.parameters"),
             PanelFormFields.objectArray(
-                FunctionForm.parameterFields(lang, langService, readOnlyReason),
+                FunctionForm.parameterFields(lang, langService, readOnlyReason, true),
                 FunctionForm.defaultParameter(),
                 null,
                 "inline"),
@@ -173,7 +173,7 @@ public final class ActionForm {
       if (returnDef != null)
         errors.stringArray(returnDef, "classNames", "/function/returnDef/classNames");
       FunctionForm.checkFiles(function.get("files"), errors, "/function");
-      FunctionForm.checkParameters(function.get("parameters"), errors, "/function");
+      FunctionForm.checkParameters(function.get("parameters"), errors, "/function", true);
     }
     if (!errors.isEmpty()) return errors.list();
     try {

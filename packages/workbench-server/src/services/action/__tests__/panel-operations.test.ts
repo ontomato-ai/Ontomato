@@ -95,6 +95,58 @@ describe("action panel server operations", () => {
     });
   });
 
+  it("declares dynamic trial uploads from owner trialInput facts and submits multipart files to /action/trial", async () => {
+    const trial = action(TRIAL_ACTION);
+    expect(trial.inputForm?.readsForTarget?.(actionTarget)).toEqual([
+      { call: { type: ACTION, name: "trialInput", parameters: { primaryKey: "a1" } } },
+    ]);
+    const factWithFiles = ready({
+      parameters: [
+        { name: "note", type: "TYPE_STRING", description: "Note" },
+        { name: "doc", type: "TYPE_FILE", description: "Source PDF" },
+      ],
+      maxFileBytes: 10 * 1024 * 1024,
+    });
+    const schemaWithFiles = trial.inputForm!.schema([factWithFiles], "en");
+    expect((schemaWithFiles.properties as Record<string, unknown>).files).toMatchObject({
+      type: "object",
+      properties: { doc: { title: "doc", description: "Source PDF" } },
+    });
+    expect(trial.inputForm!.uploads?.([factWithFiles])).toEqual([
+      { input: "/files/doc", maxBytes: 10 * 1024 * 1024 },
+    ]);
+
+    const factWithoutFiles = ready({
+      parameters: [{ name: "note", type: "TYPE_STRING" }],
+      maxFileBytes: 10 * 1024 * 1024,
+    });
+    expect((trial.inputForm!.schema([factWithoutFiles], "en").properties as Record<string, unknown>).files).toBeUndefined();
+    expect(trial.inputForm!.uploads?.([factWithoutFiles])).toBeUndefined();
+
+    const receipt = {
+      trialId: "84c443da-3f66-4a7c-ac39-0a0dce42ec1d", actionId: "a1", digest: "b".repeat(64),
+      status: "PASSED", passed: true, result: "{\"pages\":2}", error: null,
+      spendTime: 85, testedAt: "2026-11-30T10:00:00Z", trialStatus: "passed", trialStatusLabel: "Sandbox trial: passed",
+    };
+    const { host, sent } = hostWith(() => Response.json({ success: true, data: receipt }));
+    const bytes = Buffer.from("%PDF-trial");
+    await expect(trial.execute(host, actionTarget, {
+      sample: "{}",
+      parameters: "{\"note\":\"ok\"}",
+      files: { doc: { name: "trial.pdf", mime: "application/pdf", size: bytes.length, bytes } },
+    })).resolves.toMatchObject({ kind: "success", data: receipt });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.path).toBe("/api/data-query/action/trial");
+    const body = sent[0]!.init.body as FormData;
+    expect(body).toBeInstanceOf(FormData);
+    expect(body.get("id")).toBe("a1");
+    expect(JSON.parse(String(body.get("parameters")))).toEqual({ note: "ok" });
+    expect(JSON.parse(String(body.get("fileMap")))).toEqual({ doc: 0 });
+    const uploaded = body.getAll("file")[0] as File;
+    expect(uploaded.name).toBe("trial.pdf");
+    expect(Buffer.from(await uploaded.arrayBuffer())).toEqual(bytes);
+  });
+
   it("checks sandbox permission with an empty POST and invalidates both panels", async () => {
     const sandboxCapability = {
       status: "passed", supported: true, canCreateAndDrop: true, reason: "Allowed", probeNote: "Probe removed", details: {},
