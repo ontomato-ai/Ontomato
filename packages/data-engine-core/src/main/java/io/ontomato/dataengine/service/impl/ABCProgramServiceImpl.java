@@ -5,7 +5,6 @@ import io.ontomato.dataengine.dao.FunctionDao;
 import com.alibaba.fastjson2.JSONArray;
 import io.ontomato.dataengine.bean.PythonExecuteResult;
 import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgram;
-import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgramOutKeyRef;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.service.*;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
@@ -60,7 +59,7 @@ public class ABCProgramServiceImpl implements ABCProgramService {
     var parameters = MetricViewBindings.values(function);
     if (read) {
       var access = new QueryAccessService.Access(new QueryAccessService.GrantUser(user, domain), permission, null, null, null).withTarget(target);
-      var result = FunctionPackageExecution.executeSaved(id, function, parameters, access, lang, timeout, ontology, pythonExecuteService);
+      var result = FunctionPackageExecution.executeSaved(id, function, parameters, access, lang, timeout, ontology, pythonExecuteService, null, executedQueryTracker);
       return new Object[]{result.rows(), result.execution()};
     }
     // Action trials grant exactly the provisioned sandbox sample classes (so actions that read extra sample
@@ -95,9 +94,4 @@ public class ABCProgramServiceImpl implements ABCProgramService {
 
   @Override
   public JSONArray parsePythonReturn(String output, String error) throws Exception { return PythonRows.parse(output, error); }
-  @Override
-  public JSONArray dealPythonReturn(String output, String error, List<ABCHarnessProgramOutKeyRef> refs,
-      UserDataPermission permission) throws Exception {
-    return QueryPermissions.mask(PythonRows.parse(output, error), QuerySourceAnalysis.fromStoredSources(refs), permission);
-  }
 }

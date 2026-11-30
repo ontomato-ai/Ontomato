@@ -293,18 +293,6 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       if (explanationService != null) {
         var explained = explanationService.explainFunction(function, lang);
         setExplanation(action, explained.codeHash(), explained.codeSegments(), explained.businessMeaning());
-      } else {
-        Object[] explain =
-            explainCode(
-                function.getParameters(),
-                FunctionPackage.entryContent(function.getFiles()),
-                action.getDomainId(),
-                lang,
-                businessId,
-                (explanation, segments, meaning) -> new Object[] {segments, meaning});
-        JSONArray codeSegments = (JSONArray) explain[0];
-        BusinessMeaning businessMeaning = (BusinessMeaning) explain[1];
-        setExplanation(action, FunctionPackage.hash(function.getFiles()), codeSegments, businessMeaning);
       }
       action.setDefinition(ActionDefinitionProjector.project(action));
       return generation.settle(
@@ -357,6 +345,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       clearExplanation(action);
       action.setReviewedBy(previous == null ? null : previous.getReviewedBy());
       if (explanationRef != null) {
+        ActionFunctionAdmission.requireSupported(function, langService, lang);
         if (explanationService != null) {
           try {
             var explained = explanationService.loadVerifiedExplanation(
@@ -373,11 +362,12 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
           }
         } else {
           JSONObject evidence = generationService.explanationEvidence(explanationRef, owner);
+          JSONObject accepted = evidence.getJSONObject("acceptedResult");
           if (!newHash.equals(evidence.getString("sourceDigest"))
-              || evidence.getIntValue("explanationVersion") != Function.EXPLANATION_VERSION)
+              || evidence.getIntValue("explanationVersion") != Function.EXPLANATION_VERSION
+              || accepted == null || !Function.OPERATION_WRITE.equals(accepted.getString("operation")))
             throw new OwnerFieldRefusal("ACTION_EXPLANATION_MISMATCH", "/explanationRef", "invalid_object",
                 "The explanation belongs to other code or an older version. Explain the current code again.");
-          JSONObject accepted = evidence.getJSONObject("acceptedResult");
           setExplanation(action, newHash, accepted.getJSONArray("codeSegments"),
               accepted.getObject("businessMeaning", BusinessMeaning.class));
         }
@@ -410,11 +400,9 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         log.warn("Could not index action {}", id, error);
       }
     });
-    if (FunctionPackage.isExplanationReady(action.getFunction())) return;
+    if (explanationService == null || FunctionPackage.isExplanationReady(action.getFunction())) return;
     Function function = action.getFunction();
     String codeHash = FunctionPackage.hash(function.getFiles());
-    String code = FunctionPackage.entryContent(function.getFiles());
-    List<Parameter> parameters = function.getParameters();
     OntologyAgentAccess.Context capturedContext = generationService.captureContext(owner, lang);
     String sourceRun = capturedContext != null
         && (capturedContext.token() != null || capturedContext.apiKey() != null)
@@ -422,13 +410,8 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     Thread.startVirtualThread(() -> {
       try {
         OntologyGenerationService.Work<Object> explain = () -> {
-          if (explanationService != null) {
-            var explained = explanationService.explainFunction(function, lang);
-            return writeExplanation(id, domain, codeHash, explained.codeSegments(), explained.businessMeaning());
-          }
-          return explainCode(parameters, code, domain, lang,
-              UUID.randomUUID().toString(),
-              (explanation, segments, meaning) -> writeExplanation(id, domain, codeHash, segments, meaning));
+          var explained = explanationService.explainFunction(function, lang);
+          return writeExplanation(id, domain, codeHash, explained.codeSegments(), explained.businessMeaning());
         };
         OntologyGenerationService.Work<Object> run = sourceRun == null
             ? explain : () -> OntologyGenerationService.asSourceRun(sourceRun, explain);
@@ -606,6 +589,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     String domainId = user.getDomainId();
     String importer = user.getId();
     var subject = authorization.subject(user);
+    boolean trustedImport = subject != null && subject.roles() != null && subject.roles().administrator();
     int successCount = 0;
     JSONArray failures = new JSONArray();
     for (int i = 0; i < array.size(); i++) {
@@ -639,6 +623,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
           if (parsedFunction.getExplanationVersion() == null && json.get("explanationVersion") != null)
             parsedFunction.setExplanationVersion(json.getInteger("explanationVersion"));
           action.setFunction(parsedFunction);
+          if (!trustedImport) clearExplanation(action);
           Function function = action.getFunction();
           if (function == null || function.getId() == null) {
             throw new IllegalArgumentException("Action " + id + " has no embedded function");
@@ -734,20 +719,8 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
           skippedCount++;
           continue;
         }
-        boolean written;
-        if (explanationService != null) {
-          var explained = explanationService.explainFunction(function, lang);
-          written = writeExplanation(id, action.getDomainId(), codeHash, explained.codeSegments(), explained.businessMeaning());
-        } else {
-          written = explainCode(
-              function.getParameters(),
-              FunctionPackage.entryContent(function.getFiles()),
-              action.getDomainId(),
-              lang,
-              UUID.randomUUID().toString(),
-              (explanation, segments, meaning) ->
-                  writeExplanation(id, action.getDomainId(), codeHash, segments, meaning));
-        }
+        var explained = explanationService.explainFunction(function, lang);
+        boolean written = writeExplanation(id, action.getDomainId(), codeHash, explained.codeSegments(), explained.businessMeaning());
         if (written) successCount++;
         else skippedCount++;
       } catch (Exception e) {
@@ -1075,96 +1048,12 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     return message;
   }
 
-  @Override
-  public ExplainedDraft explainDraft(String code, List<Parameter> parameters, Owner owner, String lang) {
-    List<FunctionFile> files = List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, code));
-    if (explanationService != null) {
-      try {
-        var explained = explanationService.explainDraft(
-            Function.OPERATION_WRITE, files, parameters, null, owner, lang);
-        return new ExplainedDraft(
-            explained.codeSegments(), explained.businessMeaning(), explained.explanationRef());
-      } catch (RuntimeException error) {
-        throw error;
-      } catch (Exception error) {
-        throw new IllegalStateException(error.getMessage(), error);
-      }
-    }
-    String digest = FunctionPackage.hash(files);
-    return OntologyGenerationService.asOwner(
-        new SimpleUser(owner.userId(), null, null, true, owner.domainId()),
-        () ->
-            explainCode(
-                parameters,
-                code,
-                owner.domainId(),
-                lang,
-                UUID.randomUUID().toString(),
-                (explanation, segments, meaning) ->
-                    new ExplainedDraft(
-                        segments,
-                        meaning,
-                        explanation.acceptExplanation(
-                            digest,
-                            Function.EXPLANATION_VERSION,
-                            JSONObject.of("codeSegments", segments, "businessMeaning", meaning)))));
-  }
-
-  /**
-   * Fills the explanation of an already assembled draft Action.
-   */
+  /** Fills the explanation of an already assembled draft Action. */
   public void explainForDraft(Action action, String lang) throws Exception {
     Function function = action.getFunction();
-    if (function == null) throw new Exception("The draft has no function");
-    if (explanationService != null) {
-      var explained = explanationService.explainFunction(function, lang);
-      function.setCodeSegments(explained.codeSegments());
-      function.setBusinessMeaning(explained.businessMeaning());
-      function.setCodeHash(explained.codeHash());
-      function.setExplanationVersion(explained.explanationVersion());
-      return;
-    }
-    explainCode(
-        function.getParameters(),
-        FunctionPackage.entryContent(function.getFiles()),
-        action.getDomainId(),
-        lang,
-        UUID.randomUUID().toString(),
-        (explanation, segments, meaning) -> {
-          function.setCodeSegments(segments);
-          function.setBusinessMeaning(meaning);
-          return null;
-        });
-  }
-
-  @FunctionalInterface
-  private interface ExplanationConsumer<T> {
-    T accept(OntologyGenerationService.Generation explanation, JSONArray segments, BusinessMeaning meaning)
-        throws Exception;
-  }
-
-  private <T> T explainCode(
-      List<Parameter> parameters,
-      String code,
-      String domainId,
-      String lang,
-      String businessId,
-      ExplanationConsumer<T> consumer)
-      throws Exception {
-    var schema = generationService.authorizedRule(adminService.getJSONRule(domainId), domainId);
-    String prompt =
-        OntologyGenerationPrompts.getActionCodeExplainerUserMessage(
-            parameters, schema, lang, langService);
-    try (var generation =
-        generationService.generate("explain", businessId, prompt, lang, domainId, code)) {
-      JSONObject result = generation.result();
-      JSONArray segments = ActionCodeExplanationValidator.segments(result);
-      BusinessMeaning meaning = ActionCodeExplanationValidator.businessMeaning(result);
-      return generation.settle(() -> consumer.accept(generation, segments, meaning));
-    } catch (Exception error) {
-      throw new Exception(
-          langService.get(lang, "Action.parseCodeExplainFailed") + ": " + error.getMessage(),
-          error);
-    }
+    if (function == null) throw new IllegalArgumentException("The draft has no function");
+    if (explanationService == null) return;
+    var explained = explanationService.explainFunction(function, lang);
+    setExplanation(action, explained.codeHash(), explained.codeSegments(), explained.businessMeaning());
   }
 }

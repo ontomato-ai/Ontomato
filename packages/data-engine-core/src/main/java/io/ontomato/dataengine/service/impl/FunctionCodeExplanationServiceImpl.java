@@ -63,9 +63,8 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
 
   @Override
   public ExplainedFunction explainFunction(Function function, String lang) {
-    var returns = function.getReturnDef();
     return explain(function.getOperation(), function.getFiles(), function.getParameters(),
-        returns == null ? null : returns.getColumnLabels(), generations.owner(function.getDomainId()), lang, false);
+        null, generations.owner(function.getDomainId()), lang, false);
   }
 
   private ExplainedFunction explain(String operation, List<FunctionFile> files, List<Parameter> parameters,

@@ -40,7 +40,7 @@ public class WorkflowPendingQuery {
         WorkflowStep.requireDistinctNames(revision.steps());
         var predicate = pendingPredicate(contract, source.workflowId(), revision.steps(), steps);
         return FunctionPackageExecution.executeSaved(id, metric.getFunction(), values,
-                access, lang, 1, ontology, null, predicate);
+                access, lang, 1, ontology, null, predicate, null);
     }
 
     /**

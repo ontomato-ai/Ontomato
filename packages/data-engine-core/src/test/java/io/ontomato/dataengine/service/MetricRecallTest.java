@@ -56,14 +56,12 @@ class MetricRecallTest {
     function.setParameters(List.of(parameter));
     var returns = new io.ontomato.dataengine.bean.function.ReturnDef();
     returns.setClassNames(List.of(classes));
-    var ref = new io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgramOutKeyRef();
-    ref.setKey("value");
-    ref.setClassName(classes[0]);
-    ref.setAttrName("id");
-    ref.setAsGroupBy(false);
-    ref.setStatCal(false);
-    returns.setOutKeyRefs(List.of(ref));
-    returns.setSourceAnalysis(QuerySourceAnalysis.fromStoredSources(List.of(ref)));
+    returns.setSourceAnalysis(FunctionPackage.toSourceAnalysis(
+        com.alibaba.fastjson2.JSONArray.of(JSONObject.of("key", "value", "transform", "Project object ID",
+            "sources", com.alibaba.fastjson2.JSONArray.of(
+                JSONObject.of("className", classes[0], "attrName", "id", "use", "detail")))),
+        null, List.of(JSONObject.of("className", classes[0],
+            "attrs", List.of(JSONObject.of("name", "id"))))));
     function.setReturnDef(returns);
     var metric = new MetricView();
     metric.setId(id);

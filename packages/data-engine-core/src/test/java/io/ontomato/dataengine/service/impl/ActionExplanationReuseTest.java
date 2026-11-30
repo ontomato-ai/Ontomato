@@ -12,7 +12,7 @@ import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.dao.FunctionDao;
-import io.ontomato.dataengine.service.AdminService;
+import io.ontomato.dataengine.service.FunctionCodeExplanationService;
 import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.scheduling.OntologyScheduleReferences;
 import io.ontomato.dataengine.service.LangService;
@@ -22,7 +22,6 @@ import io.ontomato.dataengine.service.agent.OntologyGenerationService;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import java.util.function.Supplier;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -86,6 +85,7 @@ class ActionExplanationReuseTest {
         "explanationVersion", explanationVersion,
         "acceptedResultRef", "run-1",
         "acceptedResult", JSONObject.of(
+            "operation", Function.OPERATION_WRITE,
             "codeSegments", segments,
             "businessMeaning", JSONObject.of("operations", List.of("Approve the expense"), "negativeEffect", "")));
   }
@@ -138,35 +138,30 @@ class ActionExplanationReuseTest {
       return saved;
     });
 
-    var admin = mock(AdminService.class);
-    var lang = mock(LangService.class);
-    ReflectionTestUtils.setField(service, "adminService", admin);
-    ReflectionTestUtils.setField(service, "langService", lang);
-    Map<String, Object> rule = Map.of("datasetdesc", "fixture", "classDef", List.of(), "relationship_rule", Map.of());
-    when(admin.getJSONRule("domain-a")).thenReturn(rule);
-    when(generation.authorizedRule(rule, "domain-a")).thenReturn(rule);
-    when(lang.get("en", "lang")).thenReturn("English");
-
-    var delivery = mock(OntologyGenerationService.Generation.class);
-    when(delivery.result()).thenReturn(JSONObject.of("segs", JSONArray.of(JSONObject.of(
-        "id", "s1", "kind", "COMPUTE", "title", "Calculate", "codeRange", JSONObject.of("start", 1, "end", 2)))));
     var completed = new CompletableFuture<Boolean>();
-    when(delivery.settle(any())).thenAnswer(call -> {
+    var store = (OntologyAgentStore) ReflectionTestUtils.getField(service, "store");
+    doAnswer(call -> {
+      inTransaction.set(true);
       try {
-        boolean written = call.<OntologyGenerationService.Work<Boolean>>getArgument(0).run();
-        completed.complete(written);
-        return written;
+        Object result = call.<Supplier<?>>getArgument(0).get();
+        if (result instanceof Boolean written) completed.complete(written);
+        return result;
       } catch (AssertionError error) {
         completed.completeExceptionally(error);
         throw error;
+      } finally {
+        inTransaction.remove();
       }
-    });
+    }).when(store).transaction(any());
     var finish = new CountDownLatch(1);
-    when(generation.generate(eq("explain"), anyString(), anyString(), eq("en"), eq("domain-a"), anyString()))
-        .thenAnswer(call -> {
-          assertTrue(finish.await(5, TimeUnit.SECONDS));
-          return delivery;
-        });
+    var explanations = mock(FunctionCodeExplanationService.class);
+    ReflectionTestUtils.setField(service, "explanationService", explanations);
+    when(explanations.explainFunction(any(), eq("en"))).thenAnswer(call -> {
+      assertTrue(finish.await(5, TimeUnit.SECONDS));
+      Function function = call.getArgument(0);
+      return new FunctionCodeExplanationService.ExplainedFunction(null, segments, null, null,
+          FunctionPackage.hash(function.getFiles()), Function.EXPLANATION_VERSION);
+    });
 
     Action edited = draft();
     edited.setId("a1");

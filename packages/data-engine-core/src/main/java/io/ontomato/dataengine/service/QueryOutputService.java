@@ -76,7 +76,7 @@ public class QueryOutputService {
       int minutes = FunctionPackage.isPureDsl(canonical, function.getParameters()) ? 1 : timeoutMinutes(access);
       FunctionPackageExecution.Result result = selectedMetric.isWorkflowPending()
           ? pending.execute(id, selectedMetric, values, scopedAccess, lang)
-          : FunctionPackageExecution.executeSaved(id, function, values, scopedAccess, lang, minutes, ontology, python);
+          : FunctionPackageExecution.executeSaved(id, function, values, scopedAccess, lang, minutes, ontology, python, null, executedQueryTracker);
       recipe.put("files", QuerySourceSnapshot.filesJson(canonical));
       recipe.put("parameters", result.parameters());
       recipe.put("columnLabels", FunctionPackage.extractLabels(result.analysis()));
@@ -89,12 +89,13 @@ public class QueryOutputService {
   }
 
   private JSONObject receipt(String id, JSONObject recipe, FunctionPackageExecution.Result result) {
-    var columns = result.analysis().getJSONArray("nodes").stream().map(JSONObject::from)
+    var analysis = result.analysis() == null ? QuerySourceAnalysis.empty() : result.analysis();
+    var columns = analysis.getJSONArray("nodes").stream().map(JSONObject::from)
         .filter(n -> "output".equals(n.getString("kind"))).map(n ->
             JSONObject.of("key", n.getString("key"), "label", n.getString("label"), "type", null)).toList();
     return JSONObject.of("receiptId", id, "executedAt", java.time.Instant.now().toString(),
         "recipe", recipe, "columns", columns, "rows", result.rows(),
-        "sourceAnalysis", result.analysis(), "truncation", result.execution().getPartialQuery());
+        "sourceAnalysis", analysis, "truncation", result.execution().getPartialQuery());
   }
 
   private int timeoutMinutes(QueryAccessService.Access access) {

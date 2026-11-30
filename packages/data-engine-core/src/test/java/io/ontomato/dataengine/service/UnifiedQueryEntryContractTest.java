@@ -171,13 +171,47 @@ class UnifiedQueryEntryContractTest {
   }
 
   @Test
-  void oneShotPythonReceivesMaskedRestrictedDetailRows() throws Exception {
+  void oneShotPythonCanAggregateRawRestrictedValuesAndMasksDetailsAtExit() throws Exception {
     stubSalaries(false);
-    var id = UUID.randomUUID().toString();
-    var authority = PythonAuthority.oneShotRead(USER, DOMAIN).forExecution(id);
-    var result = executeFiles(FunctionPackage.fromDsl(query(EMPLOYEE, "salary")), authority);
-    var rows = PythonRows.parse(result.getResult(), result.getError());
-    assertEquals("****", rows.getJSONObject(0).getString("salary"));
+    var dsl = query(EMPLOYEE, "salary");
+    dsl.getJSONObject("answer").getJSONArray("steps").getJSONObject(0).getJSONObject("output")
+        .getJSONArray("fields").add(JSONObject.of("variable", "e", "field", "department", "as", "department"));
+    var files = FunctionPackage.normalize(List.of(
+        new FunctionFile("input.json", dsl.toJSONString()),
+        new FunctionFile("main.py", """
+            # ontomato-python:2
+            import json
+            from pathlib import Path
+            from query_runtime import query
+
+            rows = query(json.loads(Path("input.json").read_text()))
+            salaries = [row["salary"] for row in rows]
+            print(json.dumps({"answer": [{
+                "avg_salary": sum(salaries) / len(salaries),
+                "raw_salary": salaries[0],
+                "department": rows[0]["department"],
+            }]}))
+            """)));
+    var python = mock(PythonExecuteService.class);
+    when(python.executeFiles(anyString(), eq(files), eq(1), eq("en"), any(), any()))
+        .thenAnswer(call -> executeFiles(files, call.getArgument(4, PythonAuthority.class)));
+    var explainer = mock(FunctionCodeExplanationService.class);
+    var analysis = FunctionPackage.toSourceAnalysis(JSONArray.of(
+        output("avg_salary", "aggregate", "Calculate the average"),
+        output("raw_salary", "detail", "Copy the first value"),
+        JSONObject.of("key", "department", "transform", "Copy department", "sources",
+            JSONArray.of(JSONObject.of("className", EMPLOYEE, "attrName", "department", "use", "detail")))),
+        null, DEFINITIONS);
+    when(explainer.explainOneShotColumns(eq(files), argThat(queries -> queries.size() == 1),
+        eq(Set.of("avg_salary", "raw_salary", "department")), isNull(), eq(DOMAIN), anyString(), eq("en")))
+        .thenReturn(analysis);
+
+    var access = new QueryAccessService.Access(user, permission, null, null, null);
+    var result = FunctionPackageExecution.executeOneShot("run", files, null, null, access, "en", 1,
+        ontology, python, tracker, explainer).rows().getJSONObject(0);
+    assertEquals(150, result.getDoubleValue("avg_salary"));
+    assertEquals("****", result.getString("raw_salary"));
+    assertEquals("sales", result.getString("department"));
   }
 
   @Test
@@ -197,13 +231,7 @@ class UnifiedQueryEntryContractTest {
     var child = authority.withParent(new PythonAuthority.ParentGrant(token, "read-run", expiry));
     assertEquals(403, assertThrows(ResponseStatusException.class,
         () -> grants.issueExecution(child, "child", expiry)).getStatusCode().value());
-    var oneShot = PythonAuthority.oneShotRead(USER, DOMAIN);
-    String once = grants.issueExecution(oneShot, "oneshot-run", expiry);
-    assertEquals(Set.of("DATA_QUERY", "DATA_DISTINCT"), Set.copyOf(
-        grants.verifyRequest(once, "oneshot-run", "POST", QUERY).getList("operations", String.class)));
-    assertEquals(403, assertThrows(ResponseStatusException.class, () -> grants.issueExecution(
-        oneShot.withParent(new PythonAuthority.ParentGrant(once, "oneshot-run", expiry)), "nested", expiry))
-        .getStatusCode().value());
+
   }
 
   @Test
@@ -213,18 +241,21 @@ class UnifiedQueryEntryContractTest {
     var claim = JSONObject.of("purpose", "action-execution", "operations", List.of("DATA_QUERY"),
         "classNames", List.of(EMPLOYEE), "expiresAt", Long.MAX_VALUE);
     var live = new QueryAccessService.Access(user, permission, claim, null, null);
-    assertEquals("****", datum(ontology.execute(dsl, live)).getJSONArray("answer").getJSONObject(0).get("salary"));
+    assertEquals(100, datum(ontology.execute(dsl, live)).getJSONArray("answer").getJSONObject(0).getIntValue("salary"));
     var savedRead = new QueryAccessService.Access(user, permission, JSONObject.of("purpose", "user-read",
         "operations", List.of("DATA_QUERY"), "classNames", List.of(EMPLOYEE), "expiresAt", Long.MAX_VALUE), null, null);
     assertEquals(100, datum(ontology.execute(dsl, savedRead)).getJSONArray("answer").getJSONObject(0).getIntValue("salary"));
     verifyNoInteractions(writes);
-    var sandbox = live.withTarget(ExecutionTarget.actionTrial("sample", List.of(EMPLOYEE), Long.MAX_VALUE));
+    var sandboxGrant = JSONObject.of("purpose", "sandbox-write", "operations", List.of("DATA_QUERY"),
+        "classNames", List.of(EMPLOYEE), "expiresAt", Long.MAX_VALUE);
+    var sandbox = new QueryAccessService.Access(user, permission, sandboxGrant, null, null)
+        .withTarget(ExecutionTarget.actionTrial("sample", List.of(EMPLOYEE), Long.MAX_VALUE));
     when(writes.query(eq(dsl), eq("sample"), eq(DOMAIN), any())).thenAnswer(call -> {
       UserDataPermission admitted = call.getArgument(3);
       assertEquals(permission.getRowPermissionMQLByClassName(EMPLOYEE), admitted.getRowPermissionMQLByClassName(EMPLOYEE));
       return JSONObject.of("data", JSONArray.of(JSONObject.of("answer", JSONArray.of(JSONObject.of("salary", 70)))));
     });
-    assertEquals("****", datum(ontology.execute(dsl, sandbox)).getJSONArray("answer").getJSONObject(0).get("salary"));
+    assertEquals(70, datum(ontology.execute(dsl, sandbox)).getJSONArray("answer").getJSONObject(0).getIntValue("salary"));
   }
 
   @Test
@@ -285,6 +316,9 @@ class UnifiedQueryEntryContractTest {
           .getJSONObject(0).getJSONObject("conditions");
       assertTrue(condition != null && condition.toJSONString().contains("\"sales\""), "Missing sales row rule");
       var data = JSONObject.of("answer", JSONArray.of(JSONObject.of("salary", 100), JSONObject.of("salary", 200)));
+      var fields = executable.getJSONObject("answer").getJSONArray("steps").getJSONObject(0)
+          .getJSONObject("output").getJSONArray("fields");
+      if (fields.size() > 1) data.getJSONArray("answer").forEach(row -> ((JSONObject) row).put("department", "sales"));
       if (truncated) data.putAll(TRUNCATION);
       return JSONArray.of(data).toJSONString();
     });

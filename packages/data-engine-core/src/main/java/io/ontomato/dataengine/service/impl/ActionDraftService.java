@@ -356,15 +356,12 @@ public class ActionDraftService {
 
   private List<FunctionFile> deliverFiles(Owner owner, String session, String run, JSONArray paths)
       throws Exception {
-    String prefix = "outputs/";
     if (paths == null || paths.isEmpty())
       throw new AgentHttpException(422, "INVALID_RESULT", "filePaths must list files under outputs/");
     List<FunctionFile> files = new ArrayList<>();
     for (Object entry : paths) {
-      if (!(entry instanceof String path) || !path.startsWith(prefix))
-        throw new AgentHttpException(422, "INVALID_RESULT_PATH", "filePaths must list files under outputs/");
-      String relativePath = FunctionPackage.path(path.substring(prefix.length()));
-      files.add(new FunctionFile(relativePath, file(owner.domainId(), session, run, path)));
+      String relativePath = OntologyGenerationService.packageOutputPath(entry);
+      files.add(new FunctionFile(relativePath, file(owner.domainId(), session, run, (String) entry)));
     }
     return files;
   }

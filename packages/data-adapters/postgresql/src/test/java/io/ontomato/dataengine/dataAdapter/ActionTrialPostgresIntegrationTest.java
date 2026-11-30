@@ -411,10 +411,15 @@ class ActionTrialPostgresIntegrationTest {
    var invalid=JSON.parseObject(JSON.toJSONString(function),Function.class);
    invalid.getReturnDef().setClassNames(List.of("outside"));
    expectCode("SANDBOX_FORBIDDEN",()->programs.execute(UUID.randomUUID().toString(),invalid,"builder",permission,target.sandboxId(),"en",1,"contract",new ABCProgramService.ExecutionContext(null, null, target)));
-   expectCode("SANDBOX_FORBIDDEN",()->grants.issueExecution(PythonAuthority.read("builder","contract").withTarget(target).withClasses(List.of("outside")),UUID.randomUUID().toString(),target.expiresAt()));
+   var trialAccess = new QueryAccessService.Access(new QueryAccessService.GrantUser("builder", "contract"),
+       permission, null, null, target.expiresAt(), target.classNames(), target);
+   var outsideAccess = new QueryAccessService.Access(trialAccess.user(), permission, null, null,
+       target.expiresAt(), List.of("outside"), target);
+   expectCode("SANDBOX_FORBIDDEN", () -> grants.issueForTarget("user-read", UUID.randomUUID().toString(),
+       target.expiresAt(), outsideAccess, new JSONObject()));
    assertEquals(grantsBefore,jdbc.queryForObject("SELECT count(*) FROM query_runtime_grants WHERE context_id=?",Integer.class,id));
    String grantRun=UUID.randomUUID().toString();
-   String token=grants.issueExecution(PythonAuthority.read("builder","contract").withTarget(target),grantRun,target.expiresAt());
+   String token=grants.issueForTarget("user-read", grantRun, target.expiresAt(), trialAccess, new JSONObject());
    var claims=JSON.parseObject(Base64.getUrlDecoder().decode(token.split("\\.")[1]));
    claims.put("classNames",new JSONArray());String emptyScope=signedClaims(claims);
    expectCode("This grant cannot call this operation",()->grants.verifyRequest(emptyScope, grantRun, "POST", "/ontology/query/execute-dsl"));
@@ -424,7 +429,7 @@ class ActionTrialPostgresIntegrationTest {
    expectCode("SANDBOX_EXPIRED",()->sandboxes.requireActionTrial(id,"builder","contract"));
    expectCode("SANDBOX_EXPIRED",()->grants.verifyRequest(token, grantRun, "POST", "/ontology/query/execute-dsl"));
    // This protocol-only credential never started a runtime execution; remove its fixture row.
-   jdbc.update("DELETE FROM query_runtime_grants WHERE run_id=? AND context_id=?",grantRun,id);
+   jdbc.update("DELETE FROM query_runtime_grants WHERE run_id=?",grantRun);
    jdbc.update("UPDATE data_sandboxes SET expires_at=? WHERE id=?",System.currentTimeMillis()+3_600_000,id);
    System.out.println("ACTION_TRIAL_LIFECYCLE_PASS missing/forbidden-owner/forbidden-domain/not-ready/empty-scope/outside-scope/expired; rejected executions issued no grants; protocol-only grant fixture removed");
  }

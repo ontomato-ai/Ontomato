@@ -143,28 +143,27 @@ class RuntimePythonClientTest {
         .thenReturn(JSONObject.parseObject("{\"status\":\"stopped\",\"exitCode\":0,\"outputs\":[{\"name\":\"stdout\"}]}"));
     when(runtime.output(anyString(), anyString(), eq("stdout")))
         .thenReturn("{\"answer\":[{\"count\":0,\"region\":null,\"valid\":false}]}");
-    var function =
-        JSONObject.parseObject(
-            """
-{"id":"published","domainId":"domain","operation":"OPERATION_READ","description":null,"logic":null,
- "parameters":[{"name":"date","type":"TYPE_TIME","sample":null,"value":null,"classNames":null}],
- "returnDef":{"isVoid":false,"value":null,"classNames":["/sales"],"outKeyRefs":[
-   {"key":"count","className":"/sales","attrName":"count","asGroupBy":false,"statCal":true},
-   {"key":"region","className":"/sales","attrName":"region","asGroupBy":true,"statCal":false},
-   {"key":"valid","className":"/sales","attrName":"valid","asGroupBy":false,"statCal":false}]}}
-""",
-            io.ontomato.dataengine.bean.function.Function.class);
+    var function = JSONObject.parseObject("""
+        {"id":"published","domainId":"domain","operation":"OPERATION_READ",
+         "parameters":[{"name":"date","type":"TYPE_TIME"}],
+         "returnDef":{"isVoid":false,"classNames":["/sales"]}}
+        """, io.ontomato.dataengine.bean.function.Function.class);
     function.setDomainId("domain");
     var files = java.util.List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nfrom query_runtime import query, parameters"));
     function.setFiles(files);
-    function.getReturnDef().setSourceAnalysis(QuerySourceAnalysis.fromStoredSources(function.getReturnDef().getOutKeyRefs()));
+    var schema = java.util.List.<java.util.Map<String, Object>>of(
+        JSONObject.of("className", "/sales", "attrs", java.util.List.of(
+            JSONObject.of("name", "count"), JSONObject.of("name", "region"), JSONObject.of("name", "valid"))));
+    var columns = new com.alibaba.fastjson2.JSONArray();
+    java.util.Map.of("count", "aggregate", "region", "group", "valid", "detail").forEach((key, use) ->
+        columns.add(JSONObject.of("key", key, "transform", "Read " + key, "sources",
+            com.alibaba.fastjson2.JSONArray.of(JSONObject.of("className", "/sales", "attrName", key, "use", use)))));
+    function.getReturnDef().setSourceAnalysis(FunctionPackage.toSourceAnalysis(columns, null, schema));
     function.setCodeSegments(com.alibaba.fastjson2.JSONArray.of(JSONObject.of("id", "s1", "file", "main.py", "kind", "QUERY", "title", "Run", "codeRange", JSONObject.of("start", 1, "end", 2))));
     function.setCodeHash(FunctionPackage.hash(files));
     function.setExplanationVersion(io.ontomato.dataengine.bean.function.Function.EXPLANATION_VERSION);
     var ontology = mock(OntologyQueryService.class);
-    when(ontology.rule(any())).thenReturn(java.util.Map.of("classDef", java.util.List.of(
-        JSONObject.of("className", "/sales", "attrs", java.util.List.of(
-            JSONObject.of("name", "count"), JSONObject.of("name", "region"), JSONObject.of("name", "valid"))))));
+    when(ontology.rule(any())).thenReturn(java.util.Map.of("classDef", schema));
     var service = new io.ontomato.dataengine.service.impl.ABCProgramServiceImpl();
     org.springframework.test.util.ReflectionTestUtils.setField(service, "ontology", ontology);
     org.springframework.test.util.ReflectionTestUtils.setField(

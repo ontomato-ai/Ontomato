@@ -674,9 +674,6 @@ public class ActionController {
 			if (files.size() == 1 && files.get(0).hasNonNull("content")) {
 				explanation.set("code", files.get(0).get("content"));
 			}
-		} else {
-			var code = function.path("code");
-			if (!code.isMissingNode() && !code.isNull()) explanation.set("code", code);
 		}
 		for (String key : List.of("codeHash", "explanationVersion", "businessMeaning"))
 			if (action.hasNonNull(key)) explanation.set(key, action.get(key));

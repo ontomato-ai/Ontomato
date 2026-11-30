@@ -4,11 +4,38 @@ import com.alibaba.fastjson2.JSONObject;
 import java.util.List;
 
 /** Created by trusted Java callers, never deserialized from a model or HTTP body. */
-public record PythonAuthority(String domainId, String userId, String purpose, String sandboxId,
-    List<String> classNames, String executionId, ParentGrant parentGrant,
-    JSONObject identity, ExecutionTarget target, String executionUserId, String initiatorUserId, ActionRuntimeGrant action,
-    String callerToken) {
-  public PythonAuthority(String domainId, String userId, String purpose, String sandboxId, List<String> classNames,
+@lombok.EqualsAndHashCode
+@lombok.ToString
+public final class PythonAuthority {
+  private final String domainId;
+  private final String userId;
+  private final String purpose;
+  private final String sandboxId;
+  private final List<String> classNames;
+  private final String executionId;
+  private final ParentGrant parentGrant;
+  private final JSONObject identity;
+  private final ExecutionTarget target;
+  private final String executionUserId;
+  private final String initiatorUserId;
+  private final ActionRuntimeGrant action;
+  private final String callerToken;
+
+  public String domainId() { return domainId; }
+  public String userId() { return userId; }
+  public String purpose() { return purpose; }
+  public String sandboxId() { return sandboxId; }
+  public List<String> classNames() { return classNames; }
+  public String executionId() { return executionId; }
+  public ParentGrant parentGrant() { return parentGrant; }
+  public JSONObject identity() { return identity; }
+  public ExecutionTarget target() { return target; }
+  public String executionUserId() { return executionUserId; }
+  public String initiatorUserId() { return initiatorUserId; }
+  public ActionRuntimeGrant action() { return action; }
+  public String callerToken() { return callerToken; }
+
+  PythonAuthority(String domainId, String userId, String purpose, String sandboxId, List<String> classNames,
       String executionId, ParentGrant parentGrant, JSONObject identity, ExecutionTarget target) {
     this(domainId,userId,purpose,sandboxId,classNames,executionId,parentGrant,identity,target,null,null,null,null);
   }
@@ -24,12 +51,27 @@ public record PythonAuthority(String domainId, String userId, String purpose, St
    * established about the caller, and every derived authority below must keep it: a copy that dropped
    * it would silently run with no identity at all.</p>
    */
-  public PythonAuthority {
-    identity = identity == null ? null : new JSONObject(identity);
+  PythonAuthority(String domainId, String userId, String purpose, String sandboxId,
+      List<String> classNames, String executionId, ParentGrant parentGrant, JSONObject identity,
+      ExecutionTarget target, String executionUserId, String initiatorUserId, ActionRuntimeGrant action,
+      String callerToken) {
+    this.domainId = domainId;
+    this.userId = userId;
+    this.purpose = purpose;
+    this.sandboxId = sandboxId;
+    this.classNames = classNames;
+    this.executionId = executionId;
+    this.parentGrant = parentGrant;
+    this.identity = identity == null ? null : new JSONObject(identity);
+    this.target = target;
+    this.executionUserId = executionUserId;
+    this.initiatorUserId = initiatorUserId;
+    this.action = action;
+    this.callerToken = callerToken;
   }
 
   /** An authority for a run whose identity the server did not establish. */
-  public PythonAuthority(String domainId, String userId, String purpose, String sandboxId,
+  PythonAuthority(String domainId, String userId, String purpose, String sandboxId,
       List<String> classNames, String executionId, ParentGrant parentGrant) {
     this(domainId, userId, purpose, sandboxId, classNames, executionId, parentGrant, null, ExecutionTarget.LIVE);
   }
@@ -84,11 +126,8 @@ public record PythonAuthority(String domainId, String userId, String purpose, St
         token == null || token.isBlank() ? null : token);
   }
 
-  public static PythonAuthority read(String user, String domain) {
+  static PythonAuthority read(String user, String domain) {
     return new PythonAuthority(domain, user, "user-read", null, List.of(), null, null);
-  }
-  public static PythonAuthority oneShotRead(String user, String domain) {
-    return new PythonAuthority(domain, user, "user-read-oneshot", null, List.of(), null, null);
   }
   public static PythonAuthority exploration(String user, String domain) {
     return new PythonAuthority(domain, user, "retrieval-exploration", null, List.of(), null, null);

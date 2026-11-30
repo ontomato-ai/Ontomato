@@ -338,10 +338,10 @@ public class QueryGrantService {
 
   private static boolean allowsDelegation(JSONObject parent, String childPurpose) {
     return switch (parent.getString("purpose")) {
-      case "user-read", "user-read-oneshot", "knowledge-governance", ACTION_EXECUTION -> false;
+      case "user-read", "knowledge-governance", ACTION_EXECUTION -> false;
       case "authoring-test" -> childPurpose.equals(parent.getString("delegatedPurpose"));
       case "retrieval-exploration", "ontology-generation", "sandbox-write" ->
-          "user-read".equals(childPurpose) || "user-read-oneshot".equals(childPurpose);
+          "user-read".equals(childPurpose);
       default -> false;
     };
   }
@@ -353,7 +353,7 @@ public class QueryGrantService {
         operations.addAll(QueryGrantOperation.QUERY);
         operations.addAll(QueryGrantOperation.RETRIEVAL);
       }
-      case "user-read", "user-read-oneshot" -> {
+      case "user-read" -> {
         operations.add(QueryGrantOperation.DATA_QUERY);
         operations.add(QueryGrantOperation.DATA_DISTINCT);
       }

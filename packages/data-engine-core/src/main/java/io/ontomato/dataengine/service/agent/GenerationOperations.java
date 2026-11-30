@@ -346,48 +346,38 @@ public class GenerationOperations {
         : readFileDigest(files, function.getParameters(), parameters);
     String execution = UUID.randomUUID().toString();
     var access = window.access();
-    String sandboxId = write ? sandbox(gate) : null;
-    var authority = write
-        ? PythonAuthority.write(access.user().getId(), domain, sandboxId).withAuthorSandbox(sandboxId)
-        : PythonAuthority.read(access.user().getId(), domain);
-    authority = authority.withClasses(access.classNames()).withTarget(access.target())
-        .withExecution(access.executionUserId(), window.owner().userId());
-    String token = startTest(window, execution, digest, authority);
-    var executionAuthority = authority.forExecution(execution)
-        .withParent(new PythonAuthority.ParentGrant(token, window.run(), access.expiresAt()));
     if (write) {
+      String sandboxId = sandbox(gate);
+      var authority = PythonAuthority.write(access.user().getId(), domain, sandboxId)
+          .withAuthorSandbox(sandboxId).withClasses(access.classNames()).withTarget(access.target())
+          .withExecution(access.executionUserId(), window.owner().userId()).forExecution(execution);
+      String token = startTest(window, execution, digest, authority);
+      var executionAuthority = authority.withParent(new PythonAuthority.ParentGrant(token, window.run(), access.expiresAt()));
       var result = python.executeFiles(window.run(), files, 10, "en", executionAuthority, parameters);
       result.setResult(result.getError() != null && !result.getError().isBlank() ? null : "{\"completed\":true}");
       return finishTest(window, execution, digest, result);
     }
 
-    executedQueries.begin(execution);
+    var testAccess = access.withExecution(access.executionUserId(), window.owner().userId());
     PythonExecuteResult result;
-    List<ExecutedQueryTracker.ExecutedQuery> queries;
+    var started = new java.util.concurrent.atomic.AtomicBoolean();
     try {
-      result = python.executeFiles(window.run(), files, 10, "en", executionAuthority, parameters);
-    } finally {
-      queries = executedQueries.finish(execution);
-    }
-    if (result.getError() == null || result.getError().isBlank()) {
-      try {
-        var rows = PythonRows.parse(result.getResult(), result.getError());
-        var labels = body.getJSONObject("columnLabels");
-        JSONObject graph;
-        if (FunctionPackage.isPureDsl(files, function.getParameters())) {
-          @SuppressWarnings("unchecked")
-          var classes = (List<Map<String, Object>>) ontology.rule(access).get("classDef");
-          graph = FunctionPackage.buildPureDslExplanation(files, labels, classes, "en").sourceAnalysis();
-          QueryPermissions.authorizeInputs(graph, access.permission(), classes);
-        } else {
-          var keys = rows.isEmpty() ? Set.<String>of() : rows.getJSONObject(0).keySet();
-          graph = explanations.explainOneShotColumns(files, queries, keys, labels, domain, execution, "en");
-        }
-        result.setResult(AgentJson.json(JSONObject.of("answer", QueryPermissions.mask(rows, graph, access.permission()))));
-      } catch (PythonRows.InvalidResult | IllegalArgumentException invalid) {
-        result.setError(invalid.getMessage());
-        result.setResult(null);
-      }
+      var run = FunctionPackageExecution.executeOneShot(
+          window.run(), files, parameters, body.getJSONObject("columnLabels"), testAccess, "en", 10,
+          ontology, python, executedQueries, explanations, execution, authority -> {
+            String token = startTest(window, execution, digest, authority);
+            started.set(true);
+            return new PythonAuthority.ParentGrant(token, window.run(), access.expiresAt());
+          });
+      result = run.execution();
+      result.setResult(AgentJson.json(JSONObject.of("answer", run.rows())));
+    } catch (Exception error) {
+      if (!started.get()) throw error;
+      SessionCancelledException.throwIfCancelled(error);
+      if (error instanceof InterruptedException) throw error;
+      result = new PythonExecuteResult();
+      result.setError(error instanceof PythonRows.InvalidResult || error instanceof IllegalArgumentException
+          ? error.getMessage() : ErrorText.programError(error, "en"));
     }
     return finishTest(window, execution, digest, result);
   }

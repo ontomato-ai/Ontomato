@@ -186,7 +186,7 @@ public class OntologyQueryService {
     JSONObject normalizedQuery = normalized(query);
     var result = executeAuthorized(normalizedQuery, access, null);
     var grant = access.grant();
-    if (grant != null && grant.getString("runId") != null)
+    if (grant != null && "user-read".equals(grant.getString("purpose")))
       executedQueries.record(grant.getString("runId"), normalizedQuery,
           JSONObject.from(result).getJSONObject("sourceAnalysis"));
     return result;
@@ -230,7 +230,7 @@ public class OntologyQueryService {
     validateQuery(query, access);
     var grant = access.grant();
     String purpose = grant == null ? null : grant.getString("purpose");
-    boolean internal = "user-read".equals(purpose);
+    boolean internal = "user-read".equals(purpose) || "action-execution".equals(purpose) || "sandbox-write".equals(purpose);
     if (access.target().mode() == ExecutionTarget.Mode.SANDBOX) {
       var definitions = classes(access);
       var analysis = QuerySourceAnalysis.fromDsl(query, definitions);
@@ -470,8 +470,6 @@ public class OntologyQueryService {
     var function = metric.getFunction();
     if (function.getReturnDef() != null && function.getReturnDef().getClassNames() != null)
       involved.addAll(function.getReturnDef().getClassNames());
-    if (function.getReturnDef() != null && function.getReturnDef().getOutKeyRefs() != null)
-      for (var ref : function.getReturnDef().getOutKeyRefs()) involved.add(ref.getClassName());
     if (function.getParameters() != null)
       for (var parameter : function.getParameters())
         if (parameter.getClassNames() != null) involved.addAll(parameter.getClassNames());

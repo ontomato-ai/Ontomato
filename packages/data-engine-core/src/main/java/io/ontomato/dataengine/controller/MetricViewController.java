@@ -431,7 +431,7 @@ public class MetricViewController {
 		return new WorkbenchPanelRead("platform:MetricView", "annotatedExplanation", (subject, parameters) -> {
 			String lang = LocaleContextHolder.getLocale().toLanguageTag();
 			MetricView metric = requireMetric((String) parameters.get("primaryKey"), lang, subject, null);
-			if (metric.getFunction() == null) return null;
+			if (metric.getFunction() == null) return objectMapper.createObjectNode().set("segments", objectMapper.createArrayNode());
 			return io.ontomato.dataengine.service.ActionDerivedPanelPresentation.forFunction(
 					objectMapper.valueToTree(metric.getFunction()), key -> langService.get(lang, key));
 		});

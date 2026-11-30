@@ -184,9 +184,9 @@ public final class ActionDerivedPanelPresentation {
     var result = JSON.objectNode().put("language", "python");
     var function = action.path("function");
     var rawFiles = function.path("files");
-    var filesArray = result.putArray("files");
-    String singleCode = null;
     if (rawFiles.isArray() && !rawFiles.isEmpty()) {
+      var filesArray = result.putArray("files");
+      String singleCode = null;
       for (JsonNode file : rawFiles) {
         String path = file.path("path").asText(FunctionPackage.ENTRY_PATH);
         String content = file.path("content").asText("");
@@ -201,13 +201,6 @@ public final class ActionDerivedPanelPresentation {
       if (rawFiles.size() == 1 && singleCode != null) {
         result.put("code", singleCode);
       }
-    } else if (function.hasNonNull("code")) {
-      String code = function.get("code").textValue();
-      result.put("code", code);
-      filesArray.addObject()
-          .put("path", FunctionPackage.ENTRY_PATH)
-          .put("content", code)
-          .put("language", "python");
     }
     var segments = result.putArray("segments");
     for (JsonNode segment : action.path("codeSegments")) segments.add(annotatedSegment(segment, pattern));

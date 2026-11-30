@@ -91,8 +91,17 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
   public JSONObject start(List<String> ids, boolean missingOnly, User user, String lang) {
     String domain = user.getDomainId();
     boolean domainWide = ids == null || ids.isEmpty();
-    List<Function> candidates = domainWide ? functions.queryExecutableByDomain(domain)
-        : new LinkedHashSet<>(ids).stream().map(functions::queryById).toList();
+    var failures = new JSONArray();
+    List<Function> candidates = new ArrayList<>();
+    if (domainWide) {
+      candidates.addAll(functions.queryExecutableByDomain(domain));
+    } else {
+      for (String requested : new LinkedHashSet<>(ids)) {
+        var function = functions.queryById(requested);
+        if (executableInDomain(function, domain)) candidates.add(function);
+        else failures.add(JSONObject.of("id", requested, "message", "Function not found"));
+      }
+    }
     var subject = capabilities.subject(user);
     var selected = candidates.stream()
         .filter(fn -> executableInDomain(fn, domain))
@@ -103,9 +112,9 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
     var context = selected.isEmpty() ? null : generations.captureBatchContext(new Owner(user.getId(), domain), lang);
     UUID id = UUID.randomUUID();
     var initial = JSONObject.of("jobId", id.toString(), "domainId", domain, "status", "running",
-        "missingOnly", missingOnly, "total", selected.size(), "processed", 0, "succeeded", 0,
-        "skipped", 0, "failed", 0, "startedAt", Instant.now().toString(), "finishedAt", null,
-        "failures", new JSONArray());
+        "missingOnly", missingOnly, "total", selected.size() + failures.size(), "processed", failures.size(), "succeeded", 0,
+        "skipped", 0, "failed", failures.size(), "startedAt", Instant.now().toString(), "finishedAt", null,
+        "failures", failures);
     var running = AgentJson.copy(initial);
     activeJobs.add(id);
     try {
@@ -187,7 +196,15 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
       throw new IllegalArgumentException("Function source or parameters changed during explanation");
     ReturnDef returns = current.getReturnDef() == null ? new ReturnDef() : current.getReturnDef();
     var graph = explanation.sourceAnalysis();
-    if (graph != null) FunctionPackage.applyLabels(graph, returns.getColumnLabels());
+    if (graph != null) {
+      var labels = FunctionPackage.extractLabels(graph);
+      var existing = returns.getColumnLabels();
+      if (existing != null) existing.forEach((key, label) -> {
+        if (labels.containsKey(key)) labels.put(key, label);
+      });
+      FunctionPackage.applyLabels(graph, labels);
+      returns.setColumnLabels(FunctionPackage.extractLabels(graph));
+    }
     returns.setSourceAnalysis(graph);
     if (Function.OPERATION_READ.equals(current.getOperation())) {
       returns.setClassNames(FunctionPackage.sourceClasses(graph));
@@ -242,22 +259,27 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
 
   private JSONObject scopedState(String filter, String order, User user, Object... filters) {
     boolean admin = isAdmin(user);
-    String sql = "SELECT job_id, owner_node, state FROM function_reexplain_jobs WHERE "
+    String sql = """
+        SELECT job_id, owner_node, state, updated_at < now() - interval '30 minutes' AS stale
+        FROM function_reexplain_jobs WHERE
+        """
         + filter + "domain_id=?" + (admin ? "" : " AND user_id=?") + order;
     var values = new ArrayList<>(List.of(filters));
     values.add(user.getDomainId());
     if (!admin) values.add(user.getId());
     var row = store.one(sql, values.toArray());
     var state = row.getJSONObject("state");
-    if (!"running".equals(state.getString("status"))
-        || !Objects.equals(sessions.getNodeId(), row.getString("owner_node"))) return state;
+    if (!"running".equals(state.getString("status"))) return state;
     UUID id = UUID.fromString(row.getString("job_id"));
-    if (activeJobs.contains(id)) return state;
+    boolean abandoned = Objects.equals(sessions.getNodeId(), row.getString("owner_node"))
+        && !activeJobs.contains(id);
+    if (!abandoned && !row.getBooleanValue("stale")) return state;
     var interrupted = interrupted();
+    String staleOnly = abandoned ? "" : " AND updated_at < now() - interval '30 minutes'";
     int changed = store.update("""
         UPDATE function_reexplain_jobs SET state=state || ?::jsonb, updated_at=now()
         WHERE job_id=? AND state->>'status'='running'
-        """, AgentJson.json(interrupted), id);
+        """ + staleOnly, AgentJson.json(interrupted), id);
     if (changed == 0) return store.one(sql, values.toArray()).getJSONObject("state");
     state.putAll(interrupted);
     return state;

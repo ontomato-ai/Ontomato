@@ -12,9 +12,6 @@ import io.ontomato.dataengine.service.ExecutedQueryTracker.ExecutedQuery;
 import io.ontomato.dataengine.service.QueryPermissions.Source;
 import io.ontomato.dataengine.service.QueryPermissions.Use;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -46,7 +43,7 @@ public final class FunctionPackageExecution {
       OntologyQueryService ontology,
       PythonExecuteService python)
       throws Exception {
-    return executeSaved(id, function, parameters, access, lang, minutes, ontology, python, null);
+    return executeSaved(id, function, parameters, access, lang, minutes, ontology, python, null, null);
   }
 
   @SuppressWarnings("unchecked")
@@ -59,7 +56,8 @@ public final class FunctionPackageExecution {
       int minutes,
       OntologyQueryService ontology,
       PythonExecuteService python,
-      JSONObject workflowPredicate)
+      JSONObject workflowPredicate,
+      ExecutedQueryTracker tracker)
       throws Exception {
     if (function == null) {
       throw new IllegalArgumentException("Function is required");
@@ -93,6 +91,7 @@ public final class FunctionPackageExecution {
 
     JSONArray rows;
     PythonExecuteResult execution;
+    List<ExecutedQuery> executedQueries = List.of();
     if (FunctionPackage.isPureDsl(files, function.getParameters())) {
       JSONObject query = FunctionPackage.pureDslQuery(files, function.getParameters());
       JSONObject result =
@@ -109,13 +108,17 @@ public final class FunctionPackageExecution {
       execution.setResult(JSON.toJSONString(JSONObject.of("answer", rows), Feature.WriteMapNullValue));
       execution.setPartialQuery(OntologyQueryService.partial(datum));
     } else {
-      PythonAuthority authority = bindAuthority(
-          PythonAuthority.read(access.user().getId(), access.user().getDomainId()),
-          isUuid(id) ? id : null, access);
-      execution = python.executeFiles(id, files, minutes, lang, authority, values);
+      String execId = isUuid(id) ? id : UUID.randomUUID().toString();
+      PythonAuthority authority = readAuthority(execId, access);
+      if (tracker != null) tracker.begin(execId);
+      try {
+        execution = python.executeFiles(id, files, minutes, lang, authority, values);
+      } finally {
+        executedQueries = tracker == null ? List.of() : tracker.finish(execId);
+      }
       rows = PythonRows.parse(execution.getResult(), execution.getError());
     }
-    return new Result(QueryPermissions.mask(rows, analysis, access.permission()), analysis, values, execution);
+    return new Result(maskReadOutputs(rows, analysis, access.permission(), executedQueries), analysis, values, execution);
   }
 
   /**
@@ -123,7 +126,6 @@ public final class FunctionPackageExecution {
    * deterministically with zero LLM calls; Python bundles track executed DSL queries and run a fast
    * single-call column lineage classification before masking and returning rows.
    */
-  @SuppressWarnings("unchecked")
   public static Result executeOneShot(
       String id,
       List<FunctionFile> rawFiles,
@@ -137,6 +139,37 @@ public final class FunctionPackageExecution {
       ExecutedQueryTracker tracker,
       FunctionCodeExplanationService explainer)
       throws Exception {
+    String runId = isUuid(id) ? id : UUID.randomUUID().toString();
+    return executeOneShot(id, rawFiles, parameters, columnLabels, access, lang, minutes, ontology,
+        python, tracker, explainer, runId, null);
+  }
+
+  @FunctionalInterface
+  public interface ParentGrantIssuer {
+    PythonAuthority.ParentGrant issue(PythonAuthority authority) throws Exception;
+  }
+
+  @SuppressWarnings("unchecked")
+  public static Result executeOneShot(
+      String id,
+      List<FunctionFile> rawFiles,
+      JSONObject parameters,
+      JSONObject columnLabels,
+      QueryAccessService.Access access,
+      String lang,
+      int minutes,
+      OntologyQueryService ontology,
+      PythonExecuteService python,
+      ExecutedQueryTracker tracker,
+      FunctionCodeExplanationService explainer,
+      String runId,
+      ParentGrantIssuer parentGrantIssuer)
+      throws Exception {
+    PythonAuthority authority = null;
+    if (parentGrantIssuer != null) {
+      authority = readAuthority(runId, access);
+      authority = authority.withParent(parentGrantIssuer.issue(authority));
+    }
     JSONObject values =
         parameters == null
             ? new JSONObject()
@@ -165,10 +198,7 @@ public final class FunctionPackageExecution {
       return new Result(QueryPermissions.mask(rows, analysis, access.permission()), analysis, values, execution);
     }
 
-    String runId = isUuid(id) ? id : UUID.randomUUID().toString();
-    PythonAuthority authority = bindAuthority(
-        PythonAuthority.oneShotRead(access.user().getId(), access.user().getDomainId()),
-        runId, access);
+    if (authority == null) authority = readAuthority(runId, access);
     List<ExecutedQuery> executedQueries;
     PythonExecuteResult execution;
     if (tracker != null) tracker.begin(runId);
@@ -178,7 +208,8 @@ public final class FunctionPackageExecution {
       executedQueries = tracker == null ? List.of() : tracker.finish(runId);
     }
     JSONArray rows = PythonRows.parse(execution.getResult(), execution.getError());
-    Set<String> returnedKeys = collectReturnedKeys(rows, columnLabels);
+    if (rows.isEmpty()) return new Result(rows, null, values, execution);
+    Set<String> returnedKeys = collectReturnedKeys(rows);
     if (explainer == null) {
       throw new IllegalStateException("FunctionCodeExplanationService is not configured");
     }
@@ -191,100 +222,47 @@ public final class FunctionPackageExecution {
             access.user().getDomainId(),
             runId,
             lang);
-    enforceConservativeOneShotLineage(analysis, executedQueries, access.permission());
     QueryPermissions.authorizeInputs(analysis, access.permission(), definitions);
-    return new Result(QueryPermissions.mask(rows, analysis, access.permission()), analysis, values, execution);
+    return new Result(maskReadOutputs(rows, analysis, access.permission(), executedQueries), analysis, values, execution);
   }
 
-  private static void enforceConservativeOneShotLineage(
-      JSONObject analysis, List<ExecutedQuery> executedQueries, UserDataPermission permission) {
-    Set<Source> restrictedRaw = new LinkedHashSet<>();
+  private record Field(String className, String attrName) {}
+
+  private static JSONArray maskReadOutputs(JSONArray rows, JSONObject analysis,
+      UserDataPermission permission, List<ExecutedQuery> executedQueries) {
+    Set<Field> restrictedRaw = new HashSet<>();
     for (var query : executedQueries) {
       for (var sources : QueryPermissions.sources(query.sourceAnalysis()).values()) {
         for (var source : sources) {
           if (source.use() == Use.DETAIL
-              && !QueryPermissions.allowed(permission, source.className(), source.attrName(), Use.DETAIL))
-            restrictedRaw.add(source);
+              && !QueryPermissions.allowed(permission, source.className(), source.attrName(), Use.DETAIL)) {
+            restrictedRaw.add(new Field(source.className(), source.attrName()));
+          }
         }
       }
     }
-    if (restrictedRaw.isEmpty()) return;
+    JSONArray masked = QueryPermissions.mask(rows, analysis, permission, !restrictedRaw.isEmpty());
+    if (restrictedRaw.isEmpty()) return masked;
 
     var sourcesByKey = QueryPermissions.sources(analysis);
-    var nodes = analysis.getJSONArray("nodes");
-    var edges = analysis.getJSONArray("edges");
-    var byId = new HashMap<String, JSONObject>();
-    var incoming = new HashMap<String, List<JSONObject>>();
-    var outputs = new ArrayList<JSONObject>();
-    for (int i = 0; i < nodes.size(); i++) {
-      var node = nodes.getJSONObject(i);
-      byId.put(node.getString("id"), node);
-      if ("output".equals(node.getString("kind"))) outputs.add(node);
-    }
-    for (int i = 0; i < edges.size(); i++) {
-      var edge = edges.getJSONObject(i);
-      if ("dependency".equals(edge.getString("kind")))
-        incoming.computeIfAbsent(edge.getString("target"), ignored -> new ArrayList<>()).add(edge);
-    }
+    Set<Field> declaredFields = new HashSet<>();
+    for (var sources : sourcesByKey.values())
+      for (Source source : sources) declaredFields.add(new Field(source.className(), source.attrName()));
 
-    String restrictedField = null;
-    for (var output : outputs) {
-      var sources = sourcesByKey.get(output.getString("key"));
-      String outputId = output.getString("id");
-      if (sources.isEmpty()) {
-        if (restrictedField == null) {
-          var source = restrictedRaw.iterator().next();
-          String owner = "restricted-class-" + UUID.randomUUID();
-          restrictedField = "restricted-field-" + UUID.randomUUID();
-          nodes.add(JSONObject.of("id", owner, "kind", "class", "label", source.className(),
-              "queryId", analysis.getJSONArray("queries").getJSONObject(0).getString("id"),
-              "className", source.className(), "variable", "restricted"));
-          nodes.add(JSONObject.of("id", restrictedField, "kind", "field", "label",
-              source.attrName(), "attrName", source.attrName()));
-          edges.add(JSONObject.of("id", "restricted-owner-" + UUID.randomUUID(), "kind", "contains",
-              "source", owner, "target", restrictedField));
-        }
-        String operationId = incoming.get(outputId).getFirst().getString("source");
-        byId.get(operationId).put("operation", "project");
-        edges.add(JSONObject.of("id", "restricted-value-" + UUID.randomUUID(),
-            "kind", "dependency", "source", restrictedField, "target", operationId, "role", "value", "label", ""));
-      } else if (sources.stream().anyMatch(source ->
-          restrictedRaw.contains(new Source(source.className(), source.attrName(), Use.DETAIL)))) {
-        clampUpstreamDetail(outputId, byId, incoming);
-      }
+    boolean incomplete = !declaredFields.containsAll(restrictedRaw);
+    for (Object value : masked) {
+      ((JSONObject) value).replaceAll((key, cell) ->
+          incomplete || sourcesByKey.getOrDefault(key, Set.of()).isEmpty() ? "****" : cell);
     }
+    return masked;
   }
 
-  private static void clampUpstreamDetail(String outputId, Map<String, JSONObject> nodes,
-      Map<String, List<JSONObject>> incoming) {
-    var upstream = new ArrayDeque<String>();
-    var visited = new HashSet<String>();
-    upstream.push(outputId);
-    while (!upstream.isEmpty()) {
-      String id = upstream.pop();
-      if (!visited.add(id)) continue;
-      var node = nodes.get(id);
-      if ("operation".equals(node.getString("kind"))) {
-        String operation = node.getString("operation");
-        // A constant has no inputs, so it cannot reduce the use of an upstream field.
-        if ("aggregate".equals(operation) || "group".equals(operation))
-          node.put("operation", "project");
-      }
-      for (var edge : incoming.getOrDefault(id, List.of())) {
-        if ("group".equals(edge.getString("role"))) edge.put("role", "value");
-        upstream.push(edge.getString("source"));
-      }
-    }
-  }
-
-  private static PythonAuthority bindAuthority(
-      PythonAuthority authority, String executionId, QueryAccessService.Access access) {
-    authority = authority.withExecution(access.executionUserId(), access.initiatorUserId())
+  private static PythonAuthority readAuthority(String executionId, QueryAccessService.Access access) {
+    var authority = PythonAuthority.read(access.user().getId(), access.user().getDomainId())
+        .withExecution(access.executionUserId(), access.initiatorUserId())
         .withClasses(QueryAccessService.classScope(access.permission(), access.classNames()))
-        .withTarget(access.target());
-    if (executionId != null) {
-      authority = authority.forExecution(executionId);
-    }
+        .withTarget(access.target())
+        .forExecution(executionId);
     if (access.grant() != null) {
       authority =
           authority.withParent(
@@ -319,16 +297,11 @@ public final class FunctionPackageExecution {
         .toList();
   }
 
-  private static Set<String> collectReturnedKeys(JSONArray rows, JSONObject columnLabels) {
+  private static Set<String> collectReturnedKeys(JSONArray rows) {
     Set<String> keys = new LinkedHashSet<>();
-    if (rows != null) {
-      for (int i = 0; i < rows.size(); i++) {
-        JSONObject row = rows.getJSONObject(i);
-        if (row != null) keys.addAll(row.keySet());
-      }
-    }
-    if (keys.isEmpty() && columnLabels != null) {
-      keys.addAll(columnLabels.keySet());
+    for (Object row : rows) {
+      if (!(row instanceof Map<?, ?>)) throw new IllegalArgumentException("Result rows must be objects");
+      keys.addAll(JSONObject.from(row).keySet());
     }
     return keys;
   }

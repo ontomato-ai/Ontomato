@@ -217,7 +217,7 @@ class FunctionUnificationContractTest {
   }
 
   @Test
-  void oneShotCannotRelabelRestrictedDetailAsAggregateGroupOrConstant() throws Exception {
+  void oneShotKeepsDeclaredAggregatesAndMasksUnexplainedColumns() throws Exception {
     var ontology = mock(OntologyQueryService.class);
     var python = mock(PythonExecuteService.class);
     var explainer = mock(FunctionCodeExplanationService.class);
@@ -249,7 +249,7 @@ class FunctionUnificationContractTest {
       String id = java.util.UUID.randomUUID().toString();
       when(python.executeFiles(eq(id), eq(files), eq(1), eq("en"), any(), any())).thenAnswer(call -> {
         PythonAuthority authority = call.getArgument(4);
-        assertEquals("user-read-oneshot", authority.purpose());
+        assertEquals("user-read", authority.purpose());
         tracker.record(authority.executionId(), dsl, QuerySourceAnalysis.fromDsl(dsl, classDefs()));
         var execution = new PythonExecuteResult();
         execution.setResult("{\"answer\":[{\"claimed_sum\":100,\"claimed_group\":100,\"claimed_constant\":100}]}");
@@ -259,11 +259,79 @@ class FunctionUnificationContractTest {
       var result = FunctionPackageExecution.executeOneShot(
           id, files, new JSONObject(), null, access, "en", 1, ontology, python, tracker, explainer);
       var row = result.rows().getJSONObject(0);
-      for (String key : row.keySet()) assertEquals(aggregatedInDsl ? 100 : "****", row.get(key));
-      if (!aggregatedInDsl)
-        QueryPermissions.sources(result.analysis()).values().forEach(sources -> assertEquals(
-            Set.of(new QueryPermissions.Source("Employee", "salary", QueryPermissions.Use.DETAIL)), sources));
+      assertEquals(100, row.getIntValue("claimed_sum"));
+      assertEquals(100, row.getIntValue("claimed_group"));
+      assertEquals(aggregatedInDsl ? 100 : "****", row.get("claimed_constant"));
     }
+  }
+
+  @Test
+  void oneShotWithNoRowsDoesNotExplainColumns() throws Exception {
+    var ontology = mock(OntologyQueryService.class);
+    when(ontology.rule(any())).thenReturn(Map.of("classDef", classDefs()));
+    var python = mock(PythonExecuteService.class);
+    var execution = new PythonExecuteResult();
+    execution.setResult("{\"answer\":[]}");
+    when(python.executeFiles(anyString(), anyList(), eq(1), eq("en"), any(), any())).thenReturn(execution);
+    var explainer = mock(FunctionCodeExplanationService.class);
+    var permission = new UserDataPermission();
+    permission.setFullData(true);
+    var access = new QueryAccessService.Access(new QueryAccessService.GrantUser("u1", DOMAIN),
+        permission, null, null, null);
+    var files = List.of(new FunctionFile("main.py", "# ontomato-python:2\nprint('{\"answer\":[]}')"));
+
+    var result = FunctionPackageExecution.executeOneShot("run", files, new JSONObject(),
+        JSONObject.of("salary", "Salary"), access, "en", 1, ontology, python, new ExecutedQueryTracker(), explainer);
+
+    assertTrue(result.rows().isEmpty());
+    assertNull(result.analysis());
+    verifyNoInteractions(explainer);
+  }
+
+  @Test
+  void savedReadMasksOmittedRestrictedDetailButAllowsDeclaredAggregation() throws Exception {
+    var ontology = mock(OntologyQueryService.class);
+    when(ontology.rule(any())).thenReturn(Map.of("classDef", classDefs()));
+    var python = mock(PythonExecuteService.class);
+    var tracker = new ExecutedQueryTracker();
+    var detail = JSON.parseObject(PURE_DSL);
+    detail.getJSONObject("answer").getJSONArray("steps").getJSONObject(0)
+        .getJSONObject("output").getJSONArray("fields").getJSONObject(0).remove("function");
+    when(python.executeFiles(anyString(), anyList(), eq(1), eq("en"), any(), any())).thenAnswer(call -> {
+      PythonAuthority authority = call.getArgument(4);
+      tracker.record(authority.executionId(), detail, QuerySourceAnalysis.fromDsl(detail, classDefs()));
+      var execution = new PythonExecuteResult();
+      execution.setResult("{\"answer\":[{\"total_salary\":100}]}");
+      return execution;
+    });
+    var permission = new UserDataPermission();
+    var fields = new FieldPermission("Employee");
+    fields.getGroupableColumns().add("salary");
+    fields.getVisibleFields().add("name");
+    permission.addFieldPermission(fields);
+    var access = new QueryAccessService.Access(new QueryAccessService.GrantUser("u1", DOMAIN),
+        permission, null, null, null);
+    var function = new Function();
+    function.setOperation(Function.OPERATION_READ);
+    function.setFiles(List.of(new FunctionFile("main.py", "# ontomato-python:2\nfrom query_runtime import query")));
+    function.setCodeSegments(JSONArray.of(JSONObject.of("file", "main.py")));
+    function.setCodeHash(FunctionPackage.hash(function.getFiles()));
+    function.setExplanationVersion(Function.EXPLANATION_VERSION);
+    function.setParameters(List.of());
+    FunctionDefinitionWriter.applyReadSourceAnalysis(function, FunctionPackage.toSourceAnalysis(
+        JSONArray.of(JSONObject.of("key", "total_salary", "transform", "Copy employee name",
+            "sources", JSONArray.of(JSONObject.of("className", "Employee", "attrName", "name", "use", "detail")))),
+        null, classDefs()));
+
+    var unexplained = FunctionPackageExecution.executeSaved(
+        "run", function, new JSONObject(), access, "en", 1, ontology, python, null, tracker);
+    assertEquals("****", unexplained.rows().getJSONObject(0).getString("total_salary"));
+
+    FunctionDefinitionWriter.applyReadSourceAnalysis(function,
+        QuerySourceAnalysis.fromDsl(JSON.parseObject(PURE_DSL), classDefs()));
+    var result = FunctionPackageExecution.executeSaved(
+        "run", function, new JSONObject(), access, "en", 1, ontology, python, null, tracker);
+    assertEquals(100, result.rows().getJSONObject(0).getIntValue("total_salary"));
   }
 
   @Test
