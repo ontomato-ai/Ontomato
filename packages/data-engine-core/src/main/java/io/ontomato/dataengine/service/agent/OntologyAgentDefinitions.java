@@ -62,8 +62,8 @@ public class OntologyAgentDefinitions {
 
   public List<SkillVersion> publish() throws Exception {
     var files = new ArrayList<Map<String, String>>();
-    // The retriever reads its own guide to Python packages; the developer contract stays with the generators.
-    for (String path : List.of("SKILL.md", "scripts/dataset.mjs", "references/query-package.md"))
+    // The retriever's guide to Python packages is part of its SKILL.md; the developer contract stays with the generators.
+    for (String path : List.of("SKILL.md", "scripts/dataset.mjs"))
       files.add(
           Map.of("path", path, "content", resource("ontology-skills/data-retrieval/" + path)));
     var dataset = runtime.publishSkill("ontology-retrieval-skills", DATASET_SKILL, files);
