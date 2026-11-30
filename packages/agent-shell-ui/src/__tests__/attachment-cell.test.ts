@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createApp, h, nextTick } from "vue";
 import { expect, it } from "vitest";
 import AttachmentCell from "../renderers/AttachmentCell.vue";
@@ -85,4 +87,48 @@ it("opens the clicked image in the row gallery, updates its caption and closes t
     await nextTick();
     expect(document.body.querySelector(".el-image-viewer__wrapper")).toBeNull();
   } finally { app.unmount(); root.remove(); }
+});
+
+it("keeps file links single-line with ellipsis, full-title hover, non-wrapping badges, and a minimum column width", () => {
+  const fullTitle = "Hardware-aware neural architecture search space with depthwise separable convolutions and quantization-friendly layers.pdf";
+  const fileRoot = document.createElement("div"); document.body.append(fileRoot);
+  const imageRoot = document.createElement("div"); document.body.append(imageRoot);
+  const fileApp = createApp({ render: () => h(AttachmentCell, {
+    text: JSON.stringify({ path: "/files/paper.pdf", text: fullTitle }),
+  }) });
+  const imageApp = createApp({ render: () => h(AttachmentCell, {
+    text: JSON.stringify({ path: "/files/figure.png", text: "Figure 1" }),
+  }) });
+  fileApp.mount(fileRoot);
+  imageApp.mount(imageRoot);
+  try {
+    const container = fileRoot.querySelector<HTMLElement>(".cell-attachments")!;
+    expect(container.classList.contains("has-files")).toBe(true);
+    expect(container.getAttribute("title")).toBe("");
+
+    const link = fileRoot.querySelector<HTMLAnchorElement>("a.cell-file")!;
+    expect(link.getAttribute("title")).toBe(fullTitle);
+    const caption = link.querySelector<HTMLElement>(".file-caption")!;
+    expect(caption.textContent).toBe(fullTitle);
+    const kind = link.querySelector<HTMLElement>(".file-kind")!;
+    expect(kind.textContent).toBe("PDF");
+    expect(link.querySelectorAll("svg")).toHaveLength(2);
+
+    // Image-only cells stay compact without the file-column minimum width.
+    const imageContainer = imageRoot.querySelector<HTMLElement>(".cell-attachments")!;
+    expect(imageContainer.classList.contains("has-files")).toBe(false);
+
+    // Guard the layout contract in the component stylesheet so table-layout: auto cannot squeeze file cells vertically.
+    const source = readFileSync(resolve(__dirname, "../renderers/AttachmentCell.vue"), "utf8");
+    const style = source.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? "";
+    expect(style).toMatch(/\.cell-attachments\.has-files\s*\{[^}]*min-width:\s*\d+px/);
+    expect(style).toMatch(/\.cell-file\s*\{[^}]*white-space:\s*nowrap/);
+    expect(style).toMatch(/\.cell-file\s*>\s*svg\s*\{[^}]*flex-shrink:\s*0/);
+    expect(style).toMatch(/\.file-caption\s*\{[^}]*min-width:\s*0[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis[^}]*white-space:\s*nowrap/);
+    expect(style).not.toMatch(/\.file-caption\s*\{[^}]*overflow-wrap:\s*anywhere/);
+    expect(style).toMatch(/\.file-kind\s*\{[^}]*flex-shrink:\s*0[^}]*white-space:\s*nowrap/);
+  } finally {
+    fileApp.unmount(); fileRoot.remove();
+    imageApp.unmount(); imageRoot.remove();
+  }
 });
