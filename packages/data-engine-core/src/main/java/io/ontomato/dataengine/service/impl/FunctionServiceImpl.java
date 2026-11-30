@@ -125,8 +125,7 @@ public class FunctionServiceImpl implements FunctionService {
   @Override
 	@Transactional(rollbackFor = Exception.class)
     public Function save(Function function, String lang, Selection publication) throws Exception {
-        if (!Function.OPERATION_READ.equals(function.getOperation()) && !Function.OPERATION_WRITE.equals(function.getOperation()))
-            throw new IllegalArgumentException("Function.operation: expected OPERATION_READ or OPERATION_WRITE");
+        requireEditableOperation(function);
         var subject = definitions.current();
         var kind = functionKind(function.getOperation());
         boolean firstPublish = false;
@@ -156,6 +155,25 @@ public class FunctionServiceImpl implements FunctionService {
             firstPublish = !stored.isPublished() && publication != null;
             function.setPublished(stored.isPublished() || firstPublish);
         }
+        Function saved = saveDefinition(function, lang);
+        if (firstPublish) firstPublication.grantUse(subject, access(saved, Verb.USE).target(), publication);
+        return saved;
+    }
+
+    @Override
+    public Function insertDomainConfig(Function function, String lang) {
+        requireEditableOperation(function);
+        if (functionDao.queryByIds(java.util.Set.of(function.getId())).containsKey(function.getId()))
+            throw new IllegalArgumentException("Function ID is already in use");
+        return saveDefinition(function, lang);
+    }
+
+    private static void requireEditableOperation(Function function) {
+        if (!Function.OPERATION_READ.equals(function.getOperation()) && !Function.OPERATION_WRITE.equals(function.getOperation()))
+            throw new IllegalArgumentException("Function.operation: expected OPERATION_READ or OPERATION_WRITE");
+    }
+
+    private Function saveDefinition(Function function, String lang) {
         if (Function.OPERATION_READ.equals(function.getOperation())) {
             try {
                 QueryPackage.prepareReadFunction(function,
@@ -164,9 +182,7 @@ public class FunctionServiceImpl implements FunctionService {
                 throw new OwnerFieldRefusal("FUNCTION_QUERY_PACKAGE_INVALID", "/queryPackage", "invalid_object", error.getMessage());
             }
         }
-        Function saved = functionDao.save(function, lang);
-        if (firstPublish) firstPublication.grantUse(subject, access(saved, Verb.USE).target(), publication);
-        return saved;
+        return functionDao.save(function, lang);
     }
 
 	private void isReferenced(String functionId, String lang) throws Exception {

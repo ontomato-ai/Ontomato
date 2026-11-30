@@ -17,6 +17,9 @@ public interface FunctionService {
     }
 
     Function save(Function function, String lang, Selection publication) throws Exception;
+
+    /** Insert a domain package definition inside the caller's authorized replacement transaction. */
+    Function insertDomainConfig(Function function, String lang);
 	
 	/** Deletes a Function of this domain; one that is not in it is left alone, as a missing one is. */
 	public void delete(String id, String domainId, String lang) throws Exception;
