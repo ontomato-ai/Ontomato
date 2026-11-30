@@ -1,14 +1,10 @@
 package io.ontomato.dataengine.dao;
 
-import java.util.List;
-import java.util.Map;
-
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONReader;
 import com.alibaba.fastjson2.JSONWriter.Feature;
 import io.ontomato.dataengine.config.BusinessConfig;
@@ -28,7 +24,7 @@ public class BusinessConfigDao {
 	@Autowired(required = false)
 	private ConnectionSecretCodec connectionSecretCodec;
 
-	private static final String TABLE_NAME = "business_config";
+	static final String TABLE_NAME = "business_config";
 
 
 	@PostConstruct
@@ -78,46 +74,6 @@ public class BusinessConfigDao {
 			connectionSecretCodec.decryptInPlace(businessConfig);
 		}
 		return businessConfig;
-	}
-
-	/**
-	 * Encrypt every stored connection secret that is still plaintext. Idempotent:
-	 * rows already carrying {@code enc:v1:} are left untouched. Gated by
-	 * {@code ontomato.connection-secrets.backfill} when called from the runner.
-	 *
-	 * @return number of records rewritten
-	 */
-	public int backfillConnectionSecrets() {
-		if (connectionSecretCodec == null) {
-			return 0;
-		}
-		List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-				"SELECT id, content FROM " + TABLE_NAME);
-		int changed = 0;
-		for (Map<String, Object> row : rows) {
-			String id = (String) row.get("id");
-			Object raw = row.get("content");
-			if (raw == null) {
-				continue;
-			}
-			String content = raw.toString();
-			String candidate = content;
-			try {
-				JSONObject stored = JSON.parseObject(content);
-				if (stored != null && LegacyDataAdapterConnections.migrate(stored)) {
-					candidate = JSON.toJSONString(stored, Feature.WriteMapNullValue);
-				}
-			} catch (RuntimeException e) {
-				log.warn("Connection-secret backfill skipped a malformed record (domainId={})", id, e);
-				continue;
-			}
-			String encrypted = connectionSecretCodec.encryptJson(candidate).json();
-			if (!encrypted.equals(content)) {
-				jdbcTemplate.update("UPDATE " + TABLE_NAME + " SET content = ? WHERE id = ?", encrypted, id);
-				changed++;
-			}
-		}
-		return changed;
 	}
 
 }

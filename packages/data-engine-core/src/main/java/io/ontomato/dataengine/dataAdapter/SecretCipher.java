@@ -127,7 +127,7 @@ public class SecretCipher {
 		if (!isEncrypted(value)) {
 			if (isEnforced()) {
 				throw new IllegalStateException(
-						"A connection secret is still plaintext; run the connection-secret backfill first");
+						"A connection secret is still plaintext; run OfflineDataEngineMigration connections apply first");
 			}
 			return value;
 		}
