@@ -63,7 +63,21 @@ let frameOwnsComposer = false;
 let frameChangedCallbacks: Array<(change: PanelObjectChange) => void> = [];
 let contentChangedCallbacks: Array<(change: PanelObjectChange) => void> = [];
 
+vi.mock("../FrameConversationApplicationHost.vue", async () => {
+  const { defineComponent, h } = await import("vue");
+  return {
+    default: defineComponent({
+      props: ["applicationId", "menu", "conversationEntry"],
+      setup(props) {
+        return () => h("div", { "data-frame-conversation-host": props.applicationId });
+      },
+    }),
+  };
+});
+
 vi.mock("../catalog", () => ({
+  builtinApplicationForPath: () => null,
+  panelEntryApplication: () => null,
   useApplicationCatalog: () => ({
     applications: catalogApplications,
     loading: ref(false),
@@ -398,45 +412,18 @@ afterEach(() => {
 });
 
 describe("ApplicationFrameHost single persistent outer frame", () => {
-  it("switches a frame-only conversation to live content within the same frame using one session feed", async () => {
+  it("uses the standard conversation host instead of an outer frame for a frame-conversation application", async () => {
     const entries = [conversationUse, appBHomeUse];
     catalogApplications.value = [{ id: "app-b", framePanelId: appBFrameId, panelUses: entries }];
     resolveApplicationEntryMock.mockImplementation(async ({ path }) =>
       resolutionOf("app-b", path === conversationUse.path ? conversationUse : appBHomeUse, entries, appBFrameId),
     );
-    frameOwnsComposer = true;
-    const { router, wrapper } = await mountPlatformShell(conversationUse.path);
+    const { wrapper } = await mountPlatformShell(conversationUse.path);
     await flushPromises();
-    const frame = mountedHosts.find(host => host.kind === "frame")!;
-    expect(frame.currentEntry?.entry.value).toMatchObject({ kind: "frame-conversation", defaultAgent: { kind: "preset", agentKind: "ops-diagnosis" } });
-    expect(frame.currentEntry?.entry.value.panelId).toBeUndefined();
-    expect(mountedHosts.some(host => host.kind === "content")).toBe(false);
-    const display = frameDisplay!();
-    expect(display.snapshot()).toMatchObject({ known: true, target: null });
-    expect(display.pageSkill.value).toBeNull();
-
-    const frameInput = { type: "presentation" as const, sessionId: "session", runId: "run", toolCallId: "show" };
-    await display.present({ ...frameInput, target: { kind: "page", address: appBHomeUse.path } });
-    await flushPromises();
-    expect(router.currentRoute.value.path).toBe(appBHomeUse.path);
-    const content = mountedHosts.find(host => host.kind === "content")!;
-    expect(frame.unmounted).toBe(false);
-    expect(display.snapshot()).toMatchObject({ target: { url: appBHomeUse.path, state: { tab: appBHomeUse.id } } });
-    await display.present({ ...frameInput, target: { kind: "page", address: appBHomeUse.path, state: { tab: "detail" } } });
-    expect(content.applyState).toHaveBeenCalledWith({ tab: "detail" });
-    expect(wrapper.find(".page-ask").exists()).toBe(false);
-
-    expect(runFeed.subscribe).toHaveBeenCalledTimes(1);
-    const handlers: SessionRunHandlers = runFeed.subscribe.mock.calls[0]![0];
-    await handlers.frame({ type: "run_started", sessionId: "session", runId: "run" });
-    for (const host of [content, frame]) {
-      expect(host.refreshes.at(-1)).toMatchObject({
-        target: { objectType: AGENT_SESSION, primaryKey: "session" },
-        affected: { objectTypes: [AGENT_SESSION] },
-      });
-    }
+    expect(wrapper.find('[data-frame-conversation-host="app-b"]').exists()).toBe(true);
+    expect(mountedHosts.filter(host => host.kind === "frame")).toHaveLength(0);
+    expect(mountedHosts.filter(host => host.kind === "content")).toHaveLength(0);
     wrapper.unmount();
-    expect(runFeed.detach).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the outer frame mounted across native <-> panel <-> panel <-> native switches in a hybrid app with zero teardown and live menu highlight", async () => {

@@ -80,26 +80,26 @@ const serveNativeComposer: ServePageComposer = expand => watch(
 // The route guard already admitted the agent platform's exact entry, including the bundled content. An application's
 // frame-conversation entry instead uses the platform's one standard conversation panel for that entry.
 const placement = shallowRef<{ use: ApplicationPanelUse; port: ReturnType<typeof platformPanelHost> } | null>(null);
-watch(() => [props.applicationId, props.conversationEntry, routeOpenedEntry(route, platformRoutes.chat.path)] as const, () => {
-  if (props.conversationEntry && props.applicationId) {
-    const entry = props.conversationEntry;
-    const use: ApplicationPanelUse = {
-      id: entry.id,
-      pageKey: entry.pageKey,
-      panelId: PLATFORM_CONVERSATION_PANEL_ID,
-      path: entry.path,
-      names: entry.names,
-      inputs: { sessionApplicationId: { literal: props.applicationId } },
-      defaultAgent: entry.defaultAgent,
-      pageComposer: "none",
-    };
-    placement.value = {
-      use,
-      port: platformPanelHost(props.applicationId, use, changed, undefined, undefined, pageCounter,
-        undefined, undefined, () => props.display, props.feed, null, props.chat, serveNativeComposer),
-    };
-    return;
-  }
+if (props.conversationEntry && props.applicationId) {
+  const entry = props.conversationEntry;
+  const use: ApplicationPanelUse = {
+    id: entry.id,
+    pageKey: entry.pageKey,
+    panelId: PLATFORM_CONVERSATION_PANEL_ID,
+    path: entry.path,
+    names: entry.names,
+    inputs: { sessionApplicationId: { literal: props.applicationId } },
+    defaultAgent: entry.defaultAgent,
+    pageComposer: "none",
+  };
+  placement.value = {
+    use,
+    port: platformPanelHost(props.applicationId, use, changed, undefined, undefined, pageCounter,
+      undefined, undefined, () => props.display, props.feed, null, props.chat, serveNativeComposer),
+  };
+}
+watch(() => props.conversationEntry ? null : routeOpenedEntry(route, platformRoutes.chat.path), () => {
+  if (props.conversationEntry) return;
   const opened = routeOpenedEntry(route, platformRoutes.chat.path);
   if (!opened || opened.applicationId !== "agents" || opened.use.id !== "agents" || !isApplicationPanelUse(opened.use)) {
     placement.value = null;
