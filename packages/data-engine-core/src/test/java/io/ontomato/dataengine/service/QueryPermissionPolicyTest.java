@@ -139,6 +139,37 @@ class QueryPermissionPolicyTest {
   }
 
   @Test
+  void sortAndHavingInputsDoNotChangeOutputLineage() {
+    var dsl = query("", "unit");
+    var step = dsl.getJSONObject("answer").getJSONArray("steps").getJSONObject(0);
+    var output = step.getJSONObject("output");
+    output.getJSONArray("fields").getJSONObject(0).put("field", "department");
+    var original = QuerySourceAnalysis.fromDsl(dsl, definitions());
+    output.put("sort", JSONObject.of("fields", JSONArray.of(
+        JSONObject.of("field", "unit", "order", "asc"),
+        JSONObject.of("variable", "e", "field", "salary", "order", "desc"))));
+    var sorted = QuerySourceAnalysis.fromDsl(dsl, definitions());
+    QueryPermissions.authorizeInputs(sorted, permission(), definitions());
+    assertEquals(QueryPermissions.sources(original), QueryPermissions.sources(sorted));
+
+    output.remove("sort");
+    output.put("save_table", "payroll");
+    output.getJSONArray("fields").add(JSONObject.of("variable", "e", "field", "salary", "as", "pay"));
+    var terminal = JSON.parseObject("""
+        {
+          "graph":{"patterns":[{"objects":[{"idx":0,"variable":"t","class":"payroll"}]}]},
+          "output":{"to_user":true,"fields":[{"variable":"t","field":"unit","as":"department"}],
+            "sort":{"fields":[{"variable":"t","field":"pay","order":"asc"}]}}
+        }
+        """);
+    dsl.getJSONObject("answer").getJSONArray("steps").add(terminal);
+    var fromTemporary = QuerySourceAnalysis.fromDsl(dsl, definitions());
+    QueryPermissions.authorizeInputs(fromTemporary, permission(), definitions());
+    assertEquals(Set.of(new QueryPermissions.Source("/Employee", "department", QueryPermissions.Use.DETAIL)),
+        QueryPermissions.sources(fromTemporary).get("department"));
+  }
+
+  @Test
   void queryValidationAndPermissionErrorsRemainActionableInBothModes() {
     var admin = mock(AdminService.class);
     when(admin.getJSONRule("domain")).thenReturn(Map.of("classDef", definitions()));
@@ -174,6 +205,23 @@ class QueryPermissionPolicyTest {
       assertEquals(403, forbidden.getStatusCode().value());
       assertEquals("Field is outside the authorized scope", forbidden.getReason());
       verify(grants).recordQueryError(grant, forbidden.getReason());
+
+      var orderOnly = query("", "unit");
+      var sortOutput = orderOnly.getJSONObject("answer").getJSONArray("steps").getJSONObject(0).getJSONObject("output");
+      sortOutput.getJSONArray("fields").getJSONObject(0).put("field", "department");
+      sortOutput.put("sort", JSONObject.of("fields", JSONArray.of(
+          JSONObject.of("variable", "e", "field", "salary", "order", "asc"))));
+      var havingOnly = query("COUNT", "staff");
+      var havingOutput = havingOnly.getJSONObject("answer").getJSONArray("steps").getJSONObject(0).getJSONObject("output");
+      havingOutput.put("group_by", JSONObject.of(
+          "fields", JSONArray.of(JSONObject.of("variable", "e", "field", "department")),
+          "having", JSONArray.of(JSONObject.of("variable", "e", "field", "salary", "function", "SUM", "operator", ">", "value", 0))));
+      for (var query : List.of(orderOnly, havingOnly)) {
+        var rejected = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+            () -> ontology.execute(query, forbiddenAccess));
+        assertEquals(403, rejected.getStatusCode().value());
+        assertEquals("Field is outside the authorized scope", rejected.getReason());
+      }
 
       var execution = assertThrows(org.springframework.web.server.ResponseStatusException.class,
           () -> ontology.execute(query("", "salary"), access));

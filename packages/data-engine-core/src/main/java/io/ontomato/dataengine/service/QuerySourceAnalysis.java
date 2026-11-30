@@ -174,6 +174,23 @@ public final class QuerySourceAnalysis {
           }
           fields.put(key, source);
         }
+        // These references are inputs to the query, not value dependencies of its output columns.
+        var sort = output.getJSONObject("sort");
+        if (sort != null && sort.getJSONArray("fields") != null) {
+          for (Object item : sort.getJSONArray("fields")) {
+            var order = JSONObject.from(item);
+            String name = order.getString("field");
+            if (!fields.containsKey(name)) field(order.getString("variable"), name);
+          }
+        }
+        if (grouping != null && grouping.getJSONArray("having") != null) {
+          for (Object item : grouping.getJSONArray("having")) {
+            var predicate = JSONObject.from(item);
+            String name = predicate.getString("field");
+            if (!"*".equals(name) || !"count".equalsIgnoreCase(predicate.getString("function")))
+              field(predicate.getString("variable"), name);
+          }
+        }
         if (output.get("having") != null && !fields.isEmpty()) {
           String predicate = JSON.toJSONString(output.get("having"));
           filters.add(JSONObject.of("id", id("filter-"), "queryId", query, "targetIds", new ArrayList<>(fields.values()),
