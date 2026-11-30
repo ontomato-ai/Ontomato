@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { PanelUseRef } from "@ontomato/contracts/panel-agent";
 import {
-  applicationEntryResolutionSchema, applicationMenuEntrySchema, isApplicationPanelUse,
+  PLATFORM_CONVERSATION_PANEL_ID, applicationEntryResolutionSchema, applicationMenuEntrySchema, isApplicationPanelUse, isFrameConversationEntry,
   type ApplicationEntryResolution, type ApplicationEntryResolutionQuery,
 } from "@ontomato/contracts/product-panels";
 import { config } from "../../config/application";
@@ -18,9 +18,19 @@ const registeredResponseSchema = z.object({
     .extend({ use: applicationMenuEntrySchema }),
 });
 
-export function withPanelReadRegistration<T extends Pick<ApplicationEntryResolution, "use" | "framePanelId">>(entry: T) {
+export function withPanelReadRegistration<T extends Pick<ApplicationEntryResolution, "applicationId" | "use" | "framePanelId">>(entry: T) {
   const use = isApplicationPanelUse(entry.use) ? entry.use : null;
-  return { ...entry, registration: { panelId: use?.panelId ?? null, framePanelId: entry.framePanelId ?? null, inputs: use?.inputs } };
+  const conversation = isFrameConversationEntry(entry.use) ? entry.use : null;
+  return {
+    ...entry,
+    registration: conversation
+      ? {
+          panelId: PLATFORM_CONVERSATION_PANEL_ID,
+          framePanelId: entry.framePanelId ?? null,
+          inputs: { sessionApplicationId: { literal: entry.applicationId } },
+        }
+      : { panelId: use?.panelId ?? null, framePanelId: entry.framePanelId ?? null, inputs: use?.inputs },
+  };
 }
 
 export async function personalEntry<T extends Pick<ApplicationEntryResolution, "applicationId" | "use">>(entry: T, owner?: PlatformHomeOwner): Promise<T> {

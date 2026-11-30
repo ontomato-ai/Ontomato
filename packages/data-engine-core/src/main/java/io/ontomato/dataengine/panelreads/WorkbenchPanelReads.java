@@ -62,6 +62,7 @@ final class WorkbenchPanelReads {
     private static final long DEFAULT_TIMEOUT_MS = 600_000;
     private static final Object ADMITTED = new Object();
     private static final Set<Kind> CATALOGUE_KINDS = Set.of(Kind.PANEL, Kind.PROJECTION, Kind.COMPONENT, Kind.AGENT);
+    private static final String PLATFORM_CONVERSATION_PANEL_ID = "builtin-product-agents-conversation";
     private record ReadKey(String type, String name) {}
     private record PlacementAdmissions(BiFunction<String, String, PanelReadRegistration> registrations,
                                        Map<ObjectTarget, Decision> entryDecisions) {}
@@ -374,14 +375,16 @@ final class WorkbenchPanelReads {
         var source = item.source();
         var prepared = item.registration();
         if (source == null || source.kind() == null || blank(source.applicationId()) || blank(source.useId())
-                || prepared == null || blank(prepared.framePanelId())
+                || prepared == null
+                || source.kind() == SourceKind.FRAME && blank(prepared.framePanelId())
                 || source.kind() == SourceKind.REGISTERED && blank(prepared.panelId()))
             throw badRequest("The registered source and its prepared entry facts are required");
         var entryAdmission = admitEntryPlacement(subject, source.applicationId(), source.useId(), placements, true);
         if (entryAdmission.refusal() != null) return entryAdmission.refusal();
         var current = entryAdmission.registration();
-        if (!Objects.equals(prepared.panelId(), current.use().panelId()) || !prepared.framePanelId().equals(current.framePanelId())
-                || !sameInputs(prepared.inputs(), current.use().inputs())) return changed();
+        if (!Objects.equals(prepared.panelId(), admittedPanelId(current))
+                || !Objects.equals(prepared.framePanelId(), current.framePanelId())
+                || !sameInputs(prepared.inputs(), admittedInputs(current))) return changed();
 
         if (item.uses() == null) throw badRequest("A uses array is required");
         for (var use : item.uses()) {
@@ -392,6 +395,16 @@ final class WorkbenchPanelReads {
             if (!decision.allowed()) return failed(Status.FORBIDDEN, decision.code(), decision.reason());
         }
         return null;
+    }
+
+
+    private static String admittedPanelId(PanelReadRegistration registration) {
+        return registration.use().frameConversationEntry() ? PLATFORM_CONVERSATION_PANEL_ID : registration.use().panelId();
+    }
+
+    private static Map<String, Map<String, Object>> admittedInputs(PanelReadRegistration registration) {
+        if (!registration.use().frameConversationEntry()) return registration.use().inputs();
+        return Map.of("sessionApplicationId", Map.of("literal", registration.applicationId()));
     }
 
     private boolean sameInputs(Map<String, Map<String, Object>> prepared, Map<String, Map<String, Object>> current) {

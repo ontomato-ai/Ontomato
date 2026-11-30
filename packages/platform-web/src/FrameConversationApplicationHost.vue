@@ -54,28 +54,35 @@ const features = computed<ShellFeatureDeclaration[]>(() =>
 </script>
 
 <template>
-  <BusinessWorkbench
-    class="frame-conversation-application-host"
-    default-logo=""
-    :default-brand-name="title"
-    :conversation-panel="NativeConversationPanel"
-    :conversation-panel-props="{ applicationId, conversationEntry }"
-    :features="features"
-    :application-id="applicationId"
-    :workbench-id="applicationId"
-    :conversation-path="conversationEntry.path"
-    :default-agent="conversationEntry.defaultAgent"
-    :use-platform-appearance="false"
-    :show-agent-settings="false"
-    :agent-picker="false"
-  />
+  <div class="frame-conversation-application-host">
+    <BusinessWorkbench
+      default-logo=""
+      :default-brand-name="title"
+      :conversation-panel="NativeConversationPanel"
+      :conversation-panel-props="{ applicationId, conversationEntry }"
+      :features="features"
+      :application-id="applicationId"
+      :workbench-id="applicationId"
+      :conversation-path="conversationEntry.path"
+      :default-agent="conversationEntry.defaultAgent"
+      :use-platform-appearance="false"
+      :show-agent-settings="false"
+      :agent-picker="false"
+    />
+  </div>
 </template>
 
 <style scoped>
 .frame-conversation-application-host {
+  display: flex;
   flex: 1;
   min-width: 0;
   height: 100%;
   min-height: 0;
+}
+
+.frame-conversation-application-host > :deep(.business-conversation-shell) {
+  flex: 1;
+  min-width: 0;
 }
 </style>

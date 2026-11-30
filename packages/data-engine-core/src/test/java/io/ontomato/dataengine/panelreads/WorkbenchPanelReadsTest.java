@@ -21,6 +21,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.ontomato.dataengine.applications.ApplicationCatalog;
 import io.ontomato.dataengine.applications.ApplicationCatalog.PanelReadRegistration;
 import io.ontomato.dataengine.applications.ApplicationPanelUse;
+import io.ontomato.dataengine.applications.DefaultAgentTarget;
 import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgramOutKeyRef;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.bean.function.Parameter;
@@ -336,6 +337,51 @@ class WorkbenchPanelReadsTest {
             .andExpect(jsonPath("$.results[3].payload.label").value("Example"))
             .andExpect(jsonPath("$.results[3].sourceObjectTypes").doesNotExist())
             .andExpect(jsonPath("$.results[3].rereadAfterMs").doesNotExist());
+    }
+
+    @Test
+    void frameConversationAdmissionUsesThePlatformConversationPanelWithoutAnApplicationFrame() throws Exception {
+        authenticated();
+        var conversation = new ApplicationPanelUse("use", "page", null, "/ops/diagnosis",
+            new DefaultAgentTarget("preset", null, "ops-diagnosis"), Map.of("en", "Diagnosis"),
+            null, null, null, null, "frame-conversation", null, false);
+        var registration = new PanelReadRegistration("app-a", conversation, null, false);
+        when(applications.panelReadRegistrations("d")).thenReturn((appId, useId) -> registration);
+        when(authorization.decide(same(subject), any())).thenReturn(new Decision(true, null, null));
+        when(handler.read(any(), any())).thenReturn(Map.of("label", "Example"));
+        var item = """
+            {"source":{"kind":"registered","applicationId":"app-a","useId":"use"},
+            "registration":{"panelId":"builtin-product-agents-conversation","inputs":{"sessionApplicationId":{"literal":"app-a"}}},
+            "uses":[%s],"call":{"type":"example:type","name":"query","parameters":{"selected":"registered"}}}
+            """.formatted(FACT);
+
+        http.perform(request(batch(item)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[0].status").value("ready"))
+            .andExpect(jsonPath("$.results[0].payload.label").value("Example"));
+        verify(handler).read(same(subject), eq(Map.of("selected", "registered")));
+    }
+
+
+    @Test
+    void registeredAdmissionAcceptsAPanelEntryWithoutAnApplicationFrame() throws Exception {
+        authenticated();
+        var use = new ApplicationPanelUse("use", "page", "panel", "/ops/test", null, Map.of("en", "Page"), null,
+            Map.of("selected", Map.of("literal", Map.of("key", "registered", "number", new BigDecimal("1.00")))),
+            null, null, null, null, false);
+        var registration = new PanelReadRegistration("app-a", use, null, false);
+        when(applications.panelReadRegistrations("d")).thenReturn((appId, useId) -> registration);
+        when(authorization.decide(same(subject), any())).thenReturn(new Decision(true, null, null));
+        when(handler.read(any(), any())).thenReturn(Map.of("label", "Example"));
+        var item = """
+            {"source":{"kind":"registered","applicationId":"app-a","useId":"use"},
+            "registration":{"panelId":"panel","inputs":{"selected":{"literal":{"number":1,"key":"registered"}}}},
+            "uses":[%s],"call":{"type":"example:type","name":"query","parameters":{"selected":"registered"}}}
+            """.formatted(FACT);
+
+        http.perform(request(batch(item)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.results[0].status").value("ready"));
     }
 
     @Test
