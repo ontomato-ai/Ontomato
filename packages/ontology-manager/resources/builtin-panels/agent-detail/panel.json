@@ -217,20 +217,6 @@
         "description": "删除当前自建智能体；预置、系统内置及只读权限下由属主标为不可用并隐藏。",
         "id": "builtin-product-8a1b2e98-239b-4c0b-878a-5cfa141eeed1"
       },
-      "model": {
-        "component": "ReferencePicker",
-        "type": "platform:ModelOption",
-        "data": {
-          "options": "options",
-          "selected": "resolve"
-        },
-        "config": {
-          "refreshable": true
-        },
-        "name": "模型选择",
-        "description": "选择智能体使用的对话模型。",
-        "id": "builtin-product-cc37f7cd-0a61-4b15-a2a1-64b2d571dc08"
-      },
       "skillPicker": {
         "component": "PickerDialog",
         "type": "platform:Skill",
