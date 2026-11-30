@@ -49,6 +49,7 @@ import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.dao.KnowledgeDao;
 import io.ontomato.dataengine.dao.MetricViewDao;
+import io.ontomato.dataengine.dao.MetricViewStatusWriter;
 import io.ontomato.dataengine.dataAdapter.DslRowLimit;
 import io.ontomato.dataengine.service.ABCProgramService;
 import io.ontomato.dataengine.service.AdminService;
@@ -92,6 +93,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class MetricViewServiceImpl implements MetricViewService {
 
   @Autowired private MetricViewDao metricViewDao;
+  @Autowired private MetricViewStatusWriter metricViewStatusWriter;
   @Autowired private CapabilityDefinitions definitions;
   @Autowired private DefinitionFirstPublication firstPublication;
 
@@ -400,8 +402,12 @@ public class MetricViewServiceImpl implements MetricViewService {
     String subject = actor == null ? null : actor.identity().userId();
     metric.setCreatedBy(previous == null ? actor == null ? metric.getCreatedBy() : subject : previous.getCreatedBy());
     metric.setReviewedBy(published && subject != null ? subject : previous == null ? null : previous.getReviewedBy());
-    if (kind != WriteKind.STATUS) functionDao.save(function, lang);
-    metricViewDao.save(metric);
+    if (kind == WriteKind.STATUS) {
+      metricViewStatusWriter.save(metric);
+    } else {
+      functionDao.save(function, lang);
+      metricViewDao.save(metric);
+    }
     if (firstPublish) firstPublication.grantUse(actor, access(metric, Verb.USE).target(), publication);
     if (kind == WriteKind.STATUS) return metric;
     // A shared definition's class projection follows the same edit as its bindings.
@@ -767,9 +773,7 @@ public class MetricViewServiceImpl implements MetricViewService {
   public List<StatusResult> setStatus(String domainId, List<String> ids, String status, String lang, Selection publication) {
     if (ids == null || ids.isEmpty())
       throw new OwnerRefusal("METRIC_VIEW_STATUS_INVALID", "ids: expected at least one metric id");
-    if (status == null
-        || !Set.of(MetricView.STATUS_PENDING_REVIEW, MetricView.STATUS_PUBLISHED, MetricView.STATUS_UNUSED).contains(status))
-      throw new OwnerRefusal("METRIC_VIEW_STATUS_INVALID", "status: expected PENDING_REVIEW, PUBLISHED or UNUSED");
+    MetricViewStatusWriter.requireStatus(status);
     var subject = definitions.current();
     List<StatusResult> results = new ArrayList<>();
     for (String id : new LinkedHashSet<>(ids)) {

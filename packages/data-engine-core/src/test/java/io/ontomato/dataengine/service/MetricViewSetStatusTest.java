@@ -16,6 +16,7 @@ import io.ontomato.dataengine.controller.OntologyQueryErrors;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.dao.MetricViewDao;
+import io.ontomato.dataengine.dao.MetricViewStatusWriter;
 import io.ontomato.dataengine.service.impl.MetricViewServiceImpl;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Decision;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
@@ -37,6 +38,7 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
@@ -50,6 +52,7 @@ class MetricViewSetStatusTest {
 
   private final MetricViewServiceImpl service = new MetricViewServiceImpl();
   private final MetricViewDao metricViewDao = mock(MetricViewDao.class);
+  private final MetricViewStatusWriter statusWriter = mock(MetricViewStatusWriter.class);
   private final FunctionDao functionDao = mock(FunctionDao.class);
   private final AdminService adminService = mock(AdminService.class);
   private final LangService langService = mock(LangService.class);
@@ -66,6 +69,7 @@ class MetricViewSetStatusTest {
     ReflectionTestUtils.setField(service, "firstPublication", publication);
     ReflectionTestUtils.setField(service, "transactionManager", transactions);
     ReflectionTestUtils.setField(service, "metricViewDao", metricViewDao);
+    ReflectionTestUtils.setField(service, "metricViewStatusWriter", statusWriter);
     ReflectionTestUtils.setField(service, "functionDao", functionDao);
     ReflectionTestUtils.setField(service, "adminService", adminService);
     ReflectionTestUtils.setField(service, "langService", langService);
@@ -104,7 +108,8 @@ class MetricViewSetStatusTest {
     assertEquals("Revenue", saved.getName());
     assertEquals(1, saved.getBindings().size());
     ArgumentCaptor<MetricView> captured = ArgumentCaptor.forClass(MetricView.class);
-    verify(metricViewDao).save(captured.capture());
+    verify(statusWriter).save(captured.capture());
+    verify(metricViewDao, never()).save(any());
     assertEquals(MetricView.STATUS_PUBLISHED, captured.getValue().getStatus());
     assertEquals("Revenue", captured.getValue().getName());
   }
@@ -154,7 +159,7 @@ class MetricViewSetStatusTest {
         service.setStatus("domain-a", List.of("m1", "m1"), MetricView.STATUS_UNUSED, "en");
 
     assertEquals(1, results.size());
-    verify(metricViewDao, times(1)).save(any());
+    verify(statusWriter, times(1)).save(any());
   }
 
   @Test
@@ -191,15 +196,15 @@ class MetricViewSetStatusTest {
     put(definition);
     doCallRealMethod().when(publication).requireSelection(any());
     when(publication.requiresSelection()).thenReturn(true);
-    when(metricViewDao.save(any())).thenAnswer(call -> {
+    doAnswer(call -> {
       MetricView stored = call.getArgument(0);
       put(stored);
-      return stored;
-    });
+      return null;
+    }).when(statusWriter).save(any());
 
     var refused = service.setStatus("domain-a", List.of("m1"), MetricView.STATUS_PUBLISHED, "en").getFirst();
     assertEquals("FIRST_PUBLICATION_AUDIENCE_REQUIRED", refused.refusal().code());
-    verify(metricViewDao, never()).save(any());
+    verify(statusWriter, never()).save(any());
     var selected = new Selection(Audience.policy, "policy-one");
     var first = service.setStatus("domain-a", List.of("m1"), MetricView.STATUS_PUBLISHED, "en", selected).getFirst();
     assertEquals(MetricView.STATUS_PUBLISHED, first.data().getStatus());
@@ -209,6 +214,26 @@ class MetricViewSetStatusTest {
     assertEquals(MetricView.STATUS_PUBLISHED, restored.data().getStatus());
     verify(publication).grantUse(any(), eq(access(definition, Verb.USE).target()), eq(selected));
     verify(publication, times(1)).grantUse(any(), any(), any());
+  }
+
+  @Test
+  void offlineWithdrawalUsesTheOwnersStatusWriteWithoutChangingVectorOrReference() {
+    JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    var writer = new MetricViewStatusWriter(jdbc);
+    when(jdbc.queryForObject(startsWith("SELECT status"), eq(String.class), eq("m1"), eq("domain-a"), eq("f-m1")))
+        .thenReturn(MetricView.STATUS_PUBLISHED);
+    when(jdbc.queryForObject(startsWith("UPDATE metric_view"), eq(Boolean.class),
+        eq(MetricView.STATUS_UNUSED), anyLong(), isNull(), eq(MetricView.STATUS_PUBLISHED),
+        eq(false), eq("m1"), eq("domain-a"))).thenReturn(true);
+
+    assertEquals(MetricView.STATUS_UNUSED, writer.withdrawPlaceholderMetric("domain-a", "m1", "f-m1"));
+    var statement = ArgumentCaptor.forClass(String.class);
+    verify(jdbc).queryForObject(statement.capture(), eq(Boolean.class),
+        eq(MetricView.STATUS_UNUSED), anyLong(), isNull(), eq(MetricView.STATUS_PUBLISHED),
+        eq(false), eq("m1"), eq("domain-a"));
+    assertFalse(statement.getValue().contains("brief_vector"));
+    assertFalse(statement.getValue().contains("function_id"));
+    assertTrue(statement.getValue().contains("previously_published OR"));
   }
 
   @Test

@@ -9,6 +9,8 @@ import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.scheduling.config.TaskManagementConfigUtils;
@@ -37,7 +39,8 @@ public final class OfflineDataEngineMigration {
     if (args.length < 2) {
       throw new IllegalArgumentException(
           "Usage: OfflineDataEngineMigration <application-class> "
-              + "(<migration-id>=<bean-name>... | connections <check|apply> <report.json>)");
+              + "(<migration-id>=<bean-name>... | connections <check|apply> <report.json>"
+              + " | functions <input.jsonl> <report.jsonl>)");
     }
     Class<?> application = Class.forName(args[0]);
     try (var context = new AnnotationConfigApplicationContext()) {
@@ -54,6 +57,12 @@ public final class OfflineDataEngineMigration {
       context.refresh();
       if (args[1].equals("connections")) {
         runConnections(context, args);
+      } else if (args[1].equals("functions")) {
+        if (args.length != 4) {
+          throw new IllegalArgumentException("Expected functions <input.jsonl> <report.jsonl>");
+        }
+        new OfflineFunctionUpgrade(context.getBean(JdbcTemplate.class),
+            context.getBean(TransactionTemplate.class)).run(Path.of(args[2]), Path.of(args[3]));
       } else {
         runMigrations(context, args);
       }
