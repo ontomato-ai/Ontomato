@@ -5,6 +5,7 @@ import { ensureAgentExecutionSchema } from "./20261117-agent-execution/schema";
 import { ensureBusinessDefinitionsSchema } from "./20261119-business-definitions/schema";
 import { ensureProductPanelsSchema } from "./20261118-product-panels/schema";
 import { ensureAppBuilderProjectsSchema } from "./20261125-app-builder-projects/schema";
+import { ensureApplicationAssetsSchema } from "./20261130-application-assets/schema";
 import { ensureWorkspacesSchema } from "./20261109-workspaces/schema";
 import { ensurePlatformHomeSchema } from "./20261111-platform-home/schema";
 import {
@@ -22,6 +23,8 @@ import { ensureAssistantDefaultPromptSchema } from "./20261105-assistant-default
 import { ASSISTANT_CHART_SKILLS_NAME, ASSISTANT_CHART_SKILLS_VERSION, migrateAssistantChartSkills } from "./20261118-assistant-chart-skills/migration";
 import { PAGE_OPERATOR_SKILL_NAME, PAGE_OPERATOR_SKILL_VERSION, migratePageOperatorSkill } from "./20261127-page-operator-skill-backfill/migration";
 import { SKILL_PRELOAD_NAME, SKILL_PRELOAD_VERSION, migrateSkillPreload } from "./20261127-skill-preload-backfill/migration";
+import { ONTOLOGY_QUERY_SKILL_NAME, ONTOLOGY_QUERY_SKILL_VERSION, migrateOntologyQuerySkill } from "./20261127-ontology-query-skill-backfill/migration";
+import { KNOWLEDGE_SUBMIT_SKILL_NAME, KNOWLEDGE_SUBMIT_SKILL_VERSION, migrateKnowledgeSubmitSkill } from "./20261127-knowledge-submit-skill-backfill/migration";
 import { GOVERNANCE_REPORT_SKILL_NAME, GOVERNANCE_REPORT_SKILL_VERSION, migrateGovernanceReportSkill } from "./20261121-governance-report-skill/migration";
 import {
   ASSISTANT_DEFAULT_PROMPTS_NAME,
@@ -167,6 +170,40 @@ export const POSTGRES_MIGRATION_REGISTRY: MigrationRegistration[] = [
       },
     },
   },
+  {
+    directory: "20261127-ontology-query-skill-backfill",
+    ensureSchema: () => Promise.resolve(),
+    migration: {
+      version: ONTOLOGY_QUERY_SKILL_VERSION,
+      name: ONTOLOGY_QUERY_SKILL_NAME,
+      run: async (client, migration) => {
+        if (await isMigrationApplied(client, migration.version)) return;
+        const result = await inMigrationTransaction(client, async () => {
+          const migrated = await migrateOntologyQuerySkill(client);
+          await recordMigration(client, migration.version, migration.name);
+          return migrated;
+        });
+        logger.info("Ontology query skill backfill migrated", { version: migration.version, ...result });
+      },
+    },
+  },
+  {
+    directory: "20261127-knowledge-submit-skill-backfill",
+    ensureSchema: () => Promise.resolve(),
+    migration: {
+      version: KNOWLEDGE_SUBMIT_SKILL_VERSION,
+      name: KNOWLEDGE_SUBMIT_SKILL_NAME,
+      run: async (client, migration) => {
+        if (await isMigrationApplied(client, migration.version)) return;
+        const result = await inMigrationTransaction(client, async () => {
+          const migrated = await migrateKnowledgeSubmitSkill(client);
+          await recordMigration(client, migration.version, migration.name);
+          return migrated;
+        });
+        logger.info("Knowledge submit skill backfill migrated", { version: migration.version, ...result });
+      },
+    },
+  },
   { directory: "20261118-product-panels", ensureSchema: ensureProductPanelsSchema },
   { directory: "20261103-platform-events", ensureSchema: ensurePlatformEventCursorSchema },
   { directory: "20261029-ops-diagnosis", ensureSchema: ensureOpsDiagnosisSchema },
@@ -174,6 +211,7 @@ export const POSTGRES_MIGRATION_REGISTRY: MigrationRegistration[] = [
   { directory: "20261117-agent-execution", ensureSchema: ensureAgentExecutionSchema },
   { directory: "20261109-workspaces", ensureSchema: ensureWorkspacesSchema },
   { directory: "20261125-app-builder-projects", ensureSchema: ensureAppBuilderProjectsSchema },
+  { directory: "20261130-application-assets", ensureSchema: ensureApplicationAssetsSchema },
   { directory: "20261111-platform-home", ensureSchema: ensurePlatformHomeSchema },
   {
     directory: "20261125-platform-home-favorites",

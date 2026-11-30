@@ -1,25 +1,31 @@
 import { z } from "zod";
-import { agentHostErrorSchema } from "@ontomato/contracts/agent-host";
+import { agentHostCreateSessionResponseSchema, agentHostCreateSessionSchema, agentHostErrorSchema } from "@ontomato/contracts/agent-host";
 import { assistantAgentDefinitionSchema } from "@ontomato/contracts/assistant-chat";
 import { formFieldErrorSchema } from "@ontomato/contracts/form-fields";
 import { AGENT_DEFINITION, DELETE_AGENT } from "@ontomato/contracts/panel-client-requests";
-import { assistantService } from "../assistant/service";
 import { panelFormSaveInputSchema } from "@ontomato/contracts/panel-projection";
 import { panelFormTargetSchema } from "@ontomato/contracts/panel-manifest";
+import { AGENT_SESSION, CREATE_AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
 import { RETRIEVAL_AGENT_ID } from "@ontomato/contracts/product-governance";
 import { tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
 import { replaceAgentLevel, setAgentDomainUse } from "../product-governance/authorization";
-import { agentAllowed, requireAgent } from "../assistant/authorization";
-import { assistantStore, type AgentRow, type AssistantOwner } from "../assistant/store";
+import { requireAgent } from "../assistant/authorization";
+import { assistantName } from "../assistant/labels";
+import { assistantStore, type AgentRow } from "../assistant/store";
 import {
   agentDefinitionDeletionRestriction, createAgentDefinitionSnapshot, projectAgentDefinitionSkills, saveAgentDefinitionSnapshot,
 } from "../assistant/definitions";
 import type { AssistantSkillView } from "../assistant/skills";
-import type { PanelImpactInspector, PanelOperationHost, PanelOperationTarget, PanelRecordTarget, PanelServerOperation, SinglePanelOperationOutcome } from "./server-operations";
+import type {
+  PanelImpactInspector, PanelOperationAvailability, PanelOperationHost, PanelOperationTarget, PanelRecordTarget, PanelServerOperation,
+  SinglePanelOperationOutcome,
+} from "./server-operations";
+import { readyPayload } from "./registered-data-read";
+import { panelOperationStore } from "./operation-store";
 import { AgentDefinitionFieldError, agentDefinitionSave, parseAgentDefinitionForm, parseAgentDefinitionUpdateForm } from "../assistant/definition-form-schema";
-import { modelSelectionWrite } from "../assistant/model-panel-form";
-import { agentPolicyDefinition, createSystemAgentOwners, systemFormValues } from "./agent-definition-directory";
+import { modelSelectionWrite, systemFormValues } from "../assistant/model-panel-form";
+import { agentPolicyDefinition, createSystemAgentOwners } from "./agent-definition-directory";
 
 const resultSchema = z.union([assistantAgentDefinitionSchema, modelSelectionWrite]);
 const targetSchema = panelFormTargetSchema.options[0].extend({
@@ -95,18 +101,35 @@ async function systemDeletionRestriction(host: AgentDeletionActor, target: Panel
     return { reason: tForLocale(host.locale, "panels.agentDefinition.systemCannotDelete") };
 }
 
-export async function prepareAgentDeletionTarget(
-  host: AgentDeletionActor, target: PanelRecordTarget,
-): Promise<{ restriction: { reason: string } } | { agent: AgentRow }> {
-  const restriction = await systemDeletionRestriction(host, target);
-  if (restriction) return { restriction };
-  return { agent: await assistantStore.agent(target.primaryKey, host.initiator.owner) };
-}
+type AgentDeletionFacts = { system: true } | { system: false; editable: boolean; restriction?: { reason: string } };
 
-export async function agentDeletionRefusal(owner: AssistantOwner, id: string, editable: boolean, locale?: string) {
-  if (!editable) return { reason: tForLocale(locale, "panels.agentForm.editReadOnly") };
-  return agentDefinitionDeletionRestriction(id, owner, locale);
-}
+/**
+ * A system agent is never deleted; another needs the reader's edit right on the stored agent, judged on its stored
+ * owner, and no remaining use.
+ */
+const deleteAvailability: PanelOperationAvailability<undefined, AgentDeletionFacts> = {
+  async read(targets, { owner, credentials, locale }) {
+    const systems = createSystemAgentOwners(owner, credentials);
+    const agents = await Promise.all(targets.map(async target =>
+      await systems.forTarget(target!.primaryKey) ? undefined : assistantStore.agent(target!.primaryKey, owner)));
+    const stored = agents.filter((agent): agent is AgentRow => agent !== undefined);
+    return {
+      reads: stored.map(agent => ({
+        call: { type: AGENT_DEFINITION, name: "deleteAvailability", parameters: { primaryKey: agent.id, ownerId: agent.owner_id } },
+      })),
+      facts: results => Promise.all(agents.map(async (agent): Promise<AgentDeletionFacts> => {
+        if (!agent) return { system: true };
+        const editable = z.boolean().parse(readyPayload(results[stored.indexOf(agent)]!).payload);
+        return { system: false, editable, ...(editable && { restriction: await agentDefinitionDeletionRestriction(agent.id, owner, locale) }) };
+      })),
+    };
+  },
+  refuse: ({ facts, locale }) => {
+    if (facts.system) return { reason: tForLocale(locale, "panels.agentDefinition.systemCannotDelete") };
+    if (!facts.editable) return { reason: tForLocale(locale, "panels.agentForm.editReadOnly") };
+    return facts.restriction;
+  },
+};
 
 const policyInput = z.object({ policyId: z.string().trim().min(1) }).strict();
 const grantInput = policyInput.extend({ verb: z.enum(["use", "view", "edit"]) });
@@ -175,7 +198,7 @@ export const agentDefinitionOperations = [
           if (source) {
             if (target.primaryKey !== RETRIEVAL_AGENT_ID)
               await requireAgent(await assistantStore.agent(target.primaryKey, caller.owner), "EDIT", caller.credentials);
-            if (submittedFields?.some(path => path !== "/modelSelection" && path !== "/modelSelection/modelId"))
+            if (submittedFields?.some(path => path !== "/modelSelection"))
               throw new HttpError(400, "Only the model selection can be changed", "INVALID_REQUEST");
             const data = submittedFields?.length === 0
               ? { modelSelection: (await source.read()).modelSelection }
@@ -216,12 +239,7 @@ export const agentDefinitionOperations = [
     targetLabel: definitionLabel,
     done: (host, name) => tForLocale(host.locale, "panels.agentDefinition.deleted", { name }),
     inspectImpact: deleteImpact,
-    async unavailable(host: PanelOperationHost, target: PanelRecordTarget) {
-      const definition = await prepareAgentDeletionTarget(host, target);
-      if ("restriction" in definition) return definition.restriction;
-      const { owner, credentials } = host.initiator;
-      return agentDeletionRefusal(owner, target.primaryKey, await agentAllowed(definition.agent, "EDIT", credentials), host.locale);
-    },
+    availability: deleteAvailability,
     async execute(host: PanelOperationHost, target: PanelRecordTarget): Promise<SinglePanelOperationOutcome> {
       const restriction = await systemDeletionRestriction(host, target);
       if (restriction) return { kind: "refusal", code: "SYSTEM_AGENT_READ_ONLY", message: restriction.reason };
@@ -237,4 +255,42 @@ export const agentDefinitionOperations = [
     replaceAgentLevel(definition, policyId, null, credentials)),
   grantOperation("share", z.object({ shared: z.boolean() }).strict(), (definition, credentials, { shared }) =>
     setAgentDomainUse(definition, shared, credentials)),
+  {
+    handlerRef: CREATE_AGENT_SESSION,
+    candidatePreview: true,
+    labelKey: "panels.agentDefinition.createSession",
+    kind: "action",
+    binding: { kind: "PlatformOperation", id: CREATE_AGENT_SESSION },
+    effect: "write",
+    batch: false,
+    targetType: AGENT_DEFINITION,
+    targetInput: "agent",
+    targetSchema,
+    inputSchema: agentHostCreateSessionSchema.omit({ agentId: true }),
+    resultSchema: z.object({ sessionId: agentHostCreateSessionResponseSchema.shape.session.shape.id }).strict(),
+    async targetLabel({ initiator }: PanelOperationHost, { primaryKey }: PanelRecordTarget) {
+      const { assistantService } = await import("../assistant/service");
+      const { agent } = await assistantService.admitAgent(primaryKey, initiator.owner, initiator.credentials);
+      return assistantName(agent, initiator.credentials.locale);
+    },
+    execute: createPanelAgentSession,
+  },
 ] as const satisfies readonly PanelServerOperation[];
+
+export async function createPanelAgentSession(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>, intentId: string): Promise<SinglePanelOperationOutcome> {
+  const { primaryKey: agentId } = targetSchema.parse(target);
+  const record = await panelOperationStore.get(host.initiator.owner, intentId);
+  if (record.kind === "current" && record.intent.source.kind === "agent-page" && record.intent.source.autoMode) {
+    return { kind: "refusal", code: "FORBIDDEN", message: tForLocale(host.locale, "panels.agentDefinition.humanCreateSessionRequired") };
+  }
+  const response = await host.requestWorkbench("/assistant/sessions", {
+    method: "POST", headers: { "Idempotency-Key": intentId }, body: JSON.stringify({ ...input, agentId }),
+  });
+  if (!response.ok) return unsuccessfulWrite(response);
+  const { session } = agentHostCreateSessionResponseSchema.parse(await response.json());
+  return {
+    kind: "success",
+    data: { sessionId: session.id },
+    created: { objectType: AGENT_SESSION, primaryKey: session.id },
+  };
+}

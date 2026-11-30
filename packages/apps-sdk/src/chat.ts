@@ -2,8 +2,8 @@ import { createAssistantClient as createWorkbenchAssistantClient } from "@ontoma
 import { contextTransport, type AppContext } from "./context";
 
 /**
- * The conversation client of the platform's agents, as the app's user: the same agents and conversations the user has
- * in the platform. Pass it to `<agent-chat>` or `<agent-shell>`.
+ * Access platform agents and their artifacts under the app reader's identity.
+ * Panel AgentChat uses the registered session reads and operations for conversation content.
  */
 export function createAssistantClient(context: AppContext) {
   const transport = contextTransport(context);

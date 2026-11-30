@@ -4,7 +4,7 @@ import { mount, flushPromises } from "@vue/test-utils";
 import { createRouter, createMemoryHistory } from "vue-router";
 import type { PlatformPreferences } from "@ontomato/platform-admin";
 import { APP_HOST_GLOBAL, type AppHost } from "@ontomato/contracts/app-host";
-import { buildExecutionContext,BUILD_TEST_HEADER } from "@ontomato/contracts/build-tests";
+import { EXECUTION_CONTEXT_HEADER } from "@ontomato/contracts/execution-context";
 import { installAppHost, registerBuildPreview, registerLiveFrame } from "../app-host";
 import ApplicationRoute from "../pages/ApplicationRoute.vue";
 import {installAuthHost} from '@ontomato/workbench-ui/utils/auth';
@@ -28,42 +28,39 @@ describe("explicit frame execution bindings",()=>{
     await expect(host().request!(source,'//other-host/path',{},'/data-query')).rejects.toThrow('Invalid SDK request');
     await expect(host().request!(source,'/business-definitions/../admin/delete',{},'')).rejects.toThrow('Invalid SDK request');
   });
-  it("reads only the exact vector resource through the live frame host", async () => {
-    installAppHost({
-      credential: { type: "token", token: "current-domain" },
-      preferences: { locale: ref("en"), theme: ref("light") } as PlatformPreferences,
-      router: createRouter({ history: createMemoryHistory(), routes: [] }),
-      onAuthFailure: vi.fn(),
-    });
-    const source = frame();
-    registerLiveFrame(source, "published");
-    const preview = frame();
-    registerBuildPreview(preview, buildExecutionContext("workspace", null));
-    const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("attachment"));
-    const path = "/vectorResource/resource/vector-Order-proof-domain/file.pdf";
-    const response = await host().request!(source, path, { method: "GET", headers: { tk: "forged" } }, "/data-query");
-    expect(await response.text()).toBe("attachment");
-    expect(String(request.mock.calls[0]![0]).endsWith(`/data-query${path}`)).toBe(true);
-    expect(new Headers(request.mock.calls[0]![1]?.headers).get("tk")).toBe("current-domain");
-    expect(request.mock.calls[0]![1]?.redirect).toBe("error");
-    await expect(host().request!(preview, path, { method: "GET" }, "/data-query")).rejects.toThrow("declared SDK capability");
-    await expect(host().request!(source, path, { method: "POST" }, "/data-query")).rejects.toThrow("declared SDK capability");
-    await expect(host().request!(source, `${path}/extra`, { method: "GET" }, "/data-query")).rejects.toThrow("declared SDK capability");
-    expect(request).toHaveBeenCalledTimes(1);
-  });
-  it('derives preview execution headers from the registered frame rather than trusting source headers',async()=>{
-    const source=frame();const context=buildExecutionContext('workspace',null);registerBuildPreview(source,context);
+  it('marks every request a preview frame sends, from the registered frame rather than the source headers',async()=>{
+    const source=frame();const context={kind:"preview" as const};registerBuildPreview(source,context);
     const request=vi.spyOn(globalThis,'fetch').mockResolvedValue(Response.json({success:true,data:[]}));
-    await host().request!(source,'/metricView/execute',{method:'POST',headers:{[BUILD_TEST_HEADER]:'forged',tk:'forged'},body:'{}'},'/data-query');
+    await host().request!(source,'/action/execute',{method:'POST',headers:{[EXECUTION_CONTEXT_HEADER]:'forged',tk:'forged'},body:'{}'},'/data-query');
     const headers=new Headers(request.mock.calls[0][1]?.headers);
-    expect(headers.get(BUILD_TEST_HEADER)).toBe(JSON.stringify({kind:'build-test',contextId:context.contextId}));
+    expect(headers.get(EXECUTION_CONTEXT_HEADER)).toBe('preview');
     expect(headers.has('tk')).toBe(false);
+    // Reads and definition writes carry the same identity; their owners simply do not treat it as a write refusal.
+    request.mockClear();
+    await host().request!(source,'/metricView/execute',{method:'POST',body:'{}'},'/data-query');
+    expect(new Headers(request.mock.calls[0][1]?.headers).get(EXECUTION_CONTEXT_HEADER)).toBe('preview');
+    request.mockClear();
+    await host().request!(source,'/business-definitions',{method:'POST',body:'{}'},'');
+    expect(new Headers(request.mock.calls[0][1]?.headers).get(EXECUTION_CONTEXT_HEADER)).toBe('preview');
   });
-  it('keeps a hosted build preview off Node: its product request is refused here, with the preview refusal code',async()=>{
-    const source=frame();registerBuildPreview(source,buildExecutionContext('workspace',null));
-    const request=vi.spyOn(globalThis,'fetch');
-    await expect(host().request!(source,'/assistant/sessions',{method:'POST',body:'{}'},'')).rejects.toMatchObject({code:'BUILD_TEST_UNSUPPORTED'});
-    expect(request).not.toHaveBeenCalled();
+  it('marks conversation and definition requests from a build preview as the preview',async()=>{
+    const source=frame();registerBuildPreview(source,{kind:"preview" as const});
+    const request=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>Response.json({success:true,data:[]}));
+    const marker=async(path:string)=>{
+      request.mockClear();
+      await expect(host().request!(source,path,{method:'POST',body:'{}'},'')).resolves.toBeInstanceOf(Response);
+      expect(request).toHaveBeenCalledTimes(1);
+      return new Headers(request.mock.calls[0][1]?.headers).get(EXECUTION_CONTEXT_HEADER);
+    };
+    // The conversation and each of its runs are the preview's, so what they execute is refused where it is executed.
+    expect(await marker('/assistant/sessions')).toBe('preview');
+    expect(await marker('/assistant/sessions/8f5df4a4-e30b-48cb-831a-33b759144f76/runs')).toBe('preview');
+    expect(await marker('/assistant/agent-definitions')).toBe('preview');
+    // A live frame's conversation runs live.
+    const live=frame();registerLiveFrame(live,'published');
+    request.mockClear();
+    await host().request!(live,'/assistant/sessions',{method:'POST',body:'{}'},'');
+    expect(new Headers(request.mock.calls[0][1]?.headers).get(EXECUTION_CONTEXT_HEADER)).toBeNull();
   });
   it("throws for unregistered frames instead of selecting live",()=>{
     const source=frame();
@@ -84,15 +81,15 @@ describe("explicit frame execution bindings",()=>{
     const element=route.get("iframe").element as HTMLIFrameElement;
     expect(host().executionContext(element.contentWindow!)).toEqual({kind:"live"});
   });
-  it("keeps preview bindings build-test and requires a new frame to change targets",()=>{
-    const source=frame(),initial=buildExecutionContext("workspace",null);
+  it("keeps preview bindings preview and requires a new frame to change kinds",()=>{
+    const source=frame(),initial={kind:"preview" as const};
     const registration=registerBuildPreview(source,initial),changed=vi.fn();
     const stop=host().subscribeExecutionContext(source,changed);
     expect(host().executionContext(source)).toEqual(initial);
-    registration.update({...initial,status:"PREPARING"});expect(changed).toHaveBeenCalledOnce();
-    expect(()=>registration.update({...initial,contextId:"new-context"})).toThrow("Reload");
+    registration.update({...initial});expect(changed).toHaveBeenCalledOnce();
+    expect(()=>registration.update({kind:"live"})).toThrow("Reload");
     expect(()=>registerLiveFrame(source)).toThrow("Reload");
     expect(host()).not.toHaveProperty("registerLiveFrame");
-    stop();registration.dispose();expect(host().executionContext(source).kind).toBe("build-test");
+    stop();registration.dispose();expect(host().executionContext(source).kind).toBe("preview");
   });
 });

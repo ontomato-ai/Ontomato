@@ -1,21 +1,16 @@
 import type { ProductDefinitionRevision } from "@ontomato/contracts/product-subscriptions";
 import { describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { effectScope, nextTick, ref, shallowRef } from "vue";
 import type { ApplicationPanelUse, ProductPanel } from "@ontomato/contracts/product-panels";
-import { panelAddress, panelAddressState, PANEL_HOST_CHANNEL } from "@ontomato/contracts/panel-host";
+import { panelAddress, panelAddressState } from "@ontomato/contracts/panel-host";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
 import PanelHost from "../PanelHost.vue";
 import {
-  panelFrameDocument,
   usePanelInstance,
   type DirectPanelRun,
   type PanelHostLabels,
   type PanelHostPort,
-  type PanelSdkRelease,
 } from "../panel-host";
 
 /*
@@ -71,9 +66,6 @@ function record(id: string, name: string, manifest: ProductPanel["manifest"]): P
   };
 }
 
-/** The renderable definition a record's frame receives. */
-const definition = ({ content, manifest }: ProductPanel) => ({ content, manifest });
-
 function useRelation(id: string, pageKey: string, panelId: string, path: string): ApplicationPanelUse {
   return {
     id,
@@ -106,12 +98,10 @@ function platform(input: { applicationId?: string; panels: Map<string, ProductPa
     port(useId: string): PanelHostPort {
       const use = input.uses.find(candidate => candidate.id === useId)!;
       return {
-        source: async () => ({ kind: "registered", applicationId: input.applicationId ?? "app-a", use, panel: await stand.panel(use.panelId) }),
+        source: async () => ({ kind: "registered", applicationId: input.applicationId ?? "app-a", use, ...(await stand.panel(use.panelId)) }),
         pageKey: use.pageKey,
         use: { applicationId: input.applicationId ?? "app-a", useId: use.id },
         panel: stand.panel,
-        release: () => stand.release(),
-        frame: stand.frame,
         // The panel runs in the platform's document, started here.
         coded: async (_source, run) => {
           if (stand.codedFailure) throw stand.codedFailure;
@@ -146,19 +136,7 @@ function platform(input: { applicationId?: string; panels: Map<string, ProductPa
         mode: stand.mode,
       };
     },
-    panel: async (panelId: string) => input.panels.get(panelId)!,
-    release: async () => release,
-    frame: (frame: Window) => {
-      frames.set(frame, []);
-      const post = frame.postMessage.bind(frame);
-      const posted = sent.get(frame) ?? [];
-      sent.set(frame, posted);
-      frame.postMessage = ((message: unknown, ...rest: unknown[]) => {
-        posted.push(message);
-        return post(message as never, ...(rest as [never]));
-      }) as Window["postMessage"];
-      return { dispose: () => frames.delete(frame), open: () => {} };
-    },
+    panel: async (panelId: string) => ({ panel: input.panels.get(panelId)! }),
     snapshot: async (id: string) => ({ panel: { id, revision: input.panels.get(id)!.revision }, projections: [] }),
     mode: {
       kind: "author" as const,
@@ -170,7 +148,6 @@ function platform(input: { applicationId?: string; panels: Map<string, ProductPa
       },
     } satisfies PanelHostPort["mode"],
     changed: (revision: ProductDefinitionRevision) => listeners.forEach(listener => listener([revision])),
-    posted: (frame: Window) => sent.get(frame) ?? [],
     /** What the host gave the instance it started for a use, and what it told it since. */
     started: (useId: string) => coded.get(useId)!,
     /** Why the next panel with a module fails to start, when it should. */
@@ -178,39 +155,6 @@ function platform(input: { applicationId?: string; panels: Map<string, ProductPa
   };
   return stand;
 }
-
-/**
- * A frame: an iframe's own window, as a shell sees it. What the host posts into it and what the frame posts back go
- * through that window, so a test reads the one and dispatches the other.
- */
-function frameWindow(): Window {
-  const frame = document.createElement("iframe");
-  document.body.append(frame);
-  return frame.contentWindow!;
-}
-
-/** What the host posted into a frame. */
-function postedTo(port: { posted(frame: Window): unknown[] }, frame: Window): unknown[] {
-  return port.posted(frame);
-}
-
-/** What a frame tells its host. */
-function fromFrame(frame: Window, message: Record<string, unknown>): void {
-  window.dispatchEvent(new MessageEvent("message", { source: frame, data: { channel: PANEL_HOST_CHANNEL, ...message } }));
-}
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-
-/** The deployment's current SDK release, as Node and its manifest name it. */
-const release: PanelSdkRelease = {
-  base: "/apps-sdk/current",
-  manifest: {
-    version: "1.1.0", product: "workbench", executionContext: 1, hostTransport: 1, messageBridge: 2,
-    entries: { vue: "vue.js", "@ontomato/sdk/panel": "panel.js" }, stylesheet: "styles/sdk.css", components: "components.json",
-    check: "node/panel-check.mjs",
-    packageComponents: "node/package-components.mjs", libraries: { vue: "3.5.0" }, docs: "docs/index.md",
-  },
-};
 
 describe("the panel host", () => {
   it("opens one instance per application use, each from its own relation and record", async () => {
@@ -245,6 +189,20 @@ describe("the panel host", () => {
     expect(q.address.value).toBe("/applications/app-a/use-q");
     expect(a.state.value).toEqual({});
     expect(b.state.value).toEqual({});
+    scope.stop();
+  });
+
+  it("starts a panel without a script module in the platform document", async () => {
+    const withoutModule = record("panel-plain", "Plain panel", definePanel({ state: {}, members: {} }));
+    withoutModule.content = { html: '<div id="app"><p>Plain panel content</p></div>' };
+    const panels = new Map([[withoutModule.id, withoutModule]]);
+    const port = platform({ panels, uses: [useRelation("use-plain", "plain", withoutModule.id, "/a/plain")] });
+    const scope = effectScope();
+    const view = scope.run(() => usePanelInstance(port.port("use-plain"), { labels, label: () => "Plain panel", address: () => "/a/plain", initial: () => ({}) }))!;
+    await view.ready;
+    await vi.waitFor(() => expect(view.direct.value).not.toBeNull());
+    expect(view.error.value).toBe("");
+    expect(view.displayLoad.value.status).not.toBe("error");
     scope.stop();
   });
 
@@ -487,77 +445,6 @@ describe("the panel host", () => {
     scope.stop();
   });
 
-  it("runs the trial's own panel content in a document of its own making", () => {
-    // The example written with code as it is registered: its texts, and the record is what carries the manifest. P has no
-    // code; the platform draws it and writes no document for it.
-    const trial = join(HERE, "..", "..", "..", "apps-sdk", "examples", "panels", "schedules-trial");
-    for (const directory of ["q"]) {
-      const html = readFileSync(join(trial, directory, "panel.html"), "utf8");
-      const module = readFileSync(join(trial, directory, "panel.mjs"), "utf8");
-      const document = panelFrameDocument(
-        { ...record(`panel-${directory}`, `Trial ${directory}`, panelP), content: { html, module } },
-        release,
-        { kind: "panel-host-message", panel: definition(record(`panel-${directory}`, `Trial ${directory}`, panelP)), pageKey: `trial-${directory}`, use: null, url: "/applications/app-panels-trial-a/tasks", label: "Scheduled tasks", state: {} },
-        labels.failures,
-      );
-      // The panel's HTML is a fragment the host's document holds: no document of its own, and nothing left for the host
-      // to substitute — a `{{head}}` would be drawn literally, since the host inserts this as content.
-      expect(document).not.toContain("{{");
-      expect(html).not.toMatch(/<!doctype|<html|<head|<body/i);
-      expect(html).toContain("<style>");
-      // The module imports only names the frame's import map serves: a relative path would resolve against the platform's
-      // own document, not beside a file, because the panel's module is text inside this document.
-      const imported = [...module.matchAll(/(?:from|import)\s*["']([^"']+)["']/g)].map((found) => found[1]!);
-      expect(imported.length).toBeGreaterThan(0);
-      for (const specifier of imported) expect(specifier.startsWith("@ontomato/sdk") || ["vue", "element-plus"].includes(specifier)).toBe(true);
-      // And the module is in the document, escaped: it is content, not a template of the host's.
-      expect(document).toContain("mountPanel");
-    }
-  });
-
-  it("reports what the frame could not load or run, instead of drawing nothing", () => {
-    const panel = record("panel-p", "Scheduled tasks", panelP);
-    const document = panelFrameDocument(panel, release, {
-      kind: "panel-host-message",
-      panel: definition(panel),
-      pageKey: "schedules",
-      use: null,
-      url: "/a/schedules",
-      label: "Scheduled tasks",
-      state: {},
-    }, labels.failures);
-    // A listener runs before the module, and it reports a module that cannot be fetched and a rejection nothing handled.
-    expect(document.indexOf("unhandledrejection")).toBeGreaterThan(-1);
-    expect(document.indexOf("unhandledrejection")).toBeLessThan(document.indexOf("mountPanel"));
-    expect(document).toContain("panel_file_unavailable");
-    expect(document).toContain("panel_script_threw");
-    expect(document).toContain("panel_script_rejected");
-    // In the reader's language: the words are the platform's, and the frame puts the file it could not load in its place.
-    expect(document).toContain(JSON.stringify(labels.failures));
-    expect(document).toContain('words.fileUnavailable.replace("{file}"');
-  });
-
-  it("runs the panel's own text with the modules and stylesheet the current release names", () => {
-    const panel = record("panel-p", "Scheduled tasks", panelP);
-    const document = panelFrameDocument(panel, release, {
-      kind: "panel-host-message",
-      panel: definition(panel),
-      pageKey: "schedules",
-      use: null,
-      url: "/a/schedules",
-      label: "Scheduled tasks",
-      state: {},
-    }, labels.failures);
-    // Exactly the release's own modules, under its base: no table of modules or version path of the host's own.
-    expect(JSON.parse(/<script type="importmap">\n(.*)\n<\/script>/.exec(document)![1]!)).toEqual({
-      imports: { vue: "/apps-sdk/current/vue.js", "@ontomato/sdk/panel": "/apps-sdk/current/panel.js" },
-    });
-    expect(document).toContain('<link rel="stylesheet" href="/apps-sdk/current/styles/sdk.css">');
-    expect(document).toContain("data-panel-host-message");
-    // The panel's module is content, never a template of the host's own document.
-    expect(document).toContain('import {mountPanel} from "@ontomato/sdk/panel";');
-  });
-
   it("hands an operation's call to its instance, and each call its own answer", async () => {
     const panels = new Map([["panel-p", record("panel-p", "Scheduled tasks", panelP)]]);
     const port = platform({ panels, uses: [useRelation("use-a", "schedules", "panel-p", "/a/schedules")] });
@@ -712,7 +599,7 @@ describe("the panel host", () => {
       label: (source) => source.kind === "registered" ? source.panel.name : "",
       address: () => "/applications/app-a/a/schedules",
       initial: () => ({}),
-      liveState: () => ({ search: "daily", selectedTask: { className: SCHEDULED_TASK, primaryKey: "task-9" } }),
+      liveState: () => [{ search: "daily", selectedTask: { className: SCHEDULED_TASK, primaryKey: "task-9" } }],
     }))!;
     await a.ready;
     const started = port.started("use-a");
@@ -729,8 +616,139 @@ describe("the panel host", () => {
     a.applyState({ search: "hourly" });
     expect(a.direct.value).toBe(mountedDirect);
     expect(started.statePatches).toEqual([{ search: "hourly" }]);
-    expect(() => a.applyState({ undeclared: "x" })).toThrow(/no declared public field/);
-    expect(() => a.applyState({ search: 42 })).toThrow(/holds no/);
+    expect(() => a.validateState({ undeclared: "x" })).toThrow(/no declared public field/);
+    expect(() => a.validateState({ search: 42 })).toThrow(/Invalid value for state 'search': expected a string/);
+    a.applyState({ undeclared: "x", search: 42 });
+    expect(started.statePatches).toEqual([{ search: "hourly" }]);
+    scope.stop();
+  });
+
+  it("normalizes flat external object state, rejects an invalid pre-mount patch without poisoning the page, and accepts a later valid patch", async () => {
+    const objectStatePanel = definePanel({
+      state: {
+        selectedClass: { type: { kind: "object", objectType: "platform:ObjectType" }, deepLink: true },
+        chosen: { type: { kind: "object-union", objectTypes: ["platform:ObjectType", "platform:Action"] }, deepLink: true },
+      },
+      members: {},
+    });
+    const panels = new Map([["panel-objects", record("panel-objects", "Objects", objectStatePanel)]]);
+    const port = platform({ panels, uses: [useRelation("use-a", "objects", "panel-objects", "/a/objects")] });
+    const scope = effectScope();
+    const a = scope.run(() => usePanelInstance(port.port("use-a"), {
+      labels,
+      label: () => "Objects",
+      address: () => "/applications/app-a/a/objects",
+      initial: () => ({}),
+      liveState: () => [{ selectedClass: "platform:ObjectType~celestial_body", chosen: "badly-formed" }],
+    }))!;
+    await a.ready;
+
+    // The whole invalid patch is dropped, but the page still mounts and reports ready.
+    expect(a.displayLoad.value).toEqual({ status: "ready" });
+    const started = port.started("use-a");
+    expect(started.run.initial).toEqual({});
+    expect(started.statePatches).toEqual([]);
+    expect(() => a.validateState({ selectedClass: "platform:ObjectType~celestial_body", chosen: "badly-formed" }))
+      .toThrow(/Invalid value for state 'chosen': expected an object reference/);
+
+    // A later valid patch uses the same mounted instance and normalizes both external string forms.
+    const mountedDirect = a.direct.value;
+    a.applyState({ selectedClass: "celestial_body", chosen: "platform:Action~act-1" });
+    expect(a.direct.value).toBe(mountedDirect);
+    expect(started.statePatches).toEqual([{
+      selectedClass: { className: "platform:ObjectType", primaryKey: "celestial_body" },
+      chosen: { className: "platform:Action", primaryKey: "act-1" },
+    }]);
+    scope.stop();
+  });
+
+  it("keeps pre-mount live patches atomic in order so a bad package cannot discard a later valid package", async () => {
+    const objectStatePanel = definePanel({
+      state: {
+        selectedClass: { type: { kind: "object", objectType: "platform:ObjectType" }, deepLink: true },
+        chosen: { type: { kind: "object-union", objectTypes: ["platform:ObjectType", "platform:Action"] }, deepLink: true },
+      },
+      members: {},
+    });
+    const panels = new Map([["panel-objects", record("panel-objects", "Objects", objectStatePanel)]]);
+    const port = platform({ panels, uses: [useRelation("use-a", "objects", "panel-objects", "/a/objects")] });
+    const scope = effectScope();
+    const a = scope.run(() => usePanelInstance(port.port("use-a"), {
+      labels,
+      label: () => "Objects",
+      address: () => "/applications/app-a/a/objects",
+      initial: () => ({}),
+    }))!;
+
+    a.applyState({ chosen: "badly-formed" });
+    a.applyState({ selectedClass: "celestial_body" });
+    await a.ready;
+
+    expect(port.started("use-a").run.initial).toEqual({
+      selectedClass: { className: "platform:ObjectType", primaryKey: "celestial_body" },
+    });
+    expect(a.displayLoad.value).toEqual({ status: "ready" });
+    scope.stop();
+  });
+
+  it("resolves a parent-scoped live patch against the target address consistently", async () => {
+    const dashboardPanel = definePanel({
+      state: {
+        dashboardId: { type: { kind: "object", objectType: "platform:Dashboard" }, deepLink: true },
+        cardId: { type: { kind: "object", objectType: "platform:DashboardCard" }, deepLink: true },
+      },
+      members: {},
+    });
+    const panels = new Map([["panel-dashboard", record("panel-dashboard", "Dashboard", dashboardPanel)]]);
+    const port = platform({ panels, uses: [useRelation("use-a", "dashboard", "panel-dashboard", "/a/dashboard")] });
+    const checkedPatches: Record<string, unknown>[] = [];
+    const basePort = port.port("use-a");
+    const wrappedPort: PanelHostPort = {
+      ...basePort,
+      async coded(source, run, target) {
+        const mount = await basePort.coded(source, run, target);
+        return {
+          ...mount,
+          async checkAgentStateChange(patch) {
+            checkedPatches.push({ ...patch });
+            return { ok: true as const };
+          },
+        };
+      },
+    };
+    const currentAddress = "/applications/app-a/a/dashboard?dashboardId=dash-1&cardId=card-1";
+    const scope = effectScope();
+    const a = scope.run(() => usePanelInstance(wrappedPort, {
+      labels,
+      label: () => "Dashboard",
+      address: () => currentAddress,
+      initial: () => panelAddressState(currentAddress, dashboardPanel),
+    }))!;
+    await a.ready;
+
+    const targetAddress = "/applications/app-a/a/dashboard?dashboardId=dash-2";
+    const normalized = a.validateState({ cardId: "card-2" }, targetAddress);
+    expect(normalized).toEqual({
+      cardId: { className: "platform:DashboardCard", primaryKey: "dash-2/card-2" },
+    });
+
+    port.started("use-a").run.dirty(true);
+    const written = a.presentationAddress(targetAddress, normalized);
+    expect(written).toContain("dashboardId=dash-2");
+    expect(written).toContain("cardId=card-2");
+    expect(written).not.toContain("dash-1%2Fcard-2");
+
+    await expect(a.guardAgentPresentation({ address: targetAddress, state: normalized })).resolves.toEqual({ ok: true });
+    expect(checkedPatches).toHaveLength(1);
+    expect(checkedPatches[0]).toMatchObject({
+      dashboardId: { className: "platform:Dashboard", primaryKey: "dash-2" },
+      cardId: { className: "platform:DashboardCard", primaryKey: "dash-2/card-2" },
+    });
+
+    const rawPatch = { cardId: "card-2" };
+    expect(a.presentationAddress(targetAddress, rawPatch)).toBe(written);
+    await expect(a.guardAgentPresentation({ address: targetAddress, state: rawPatch })).resolves.toEqual({ ok: true });
+    expect(checkedPatches[1]).toEqual(checkedPatches[0]);
     scope.stop();
   });
 
@@ -884,5 +902,193 @@ describe("the panel host", () => {
       selectedTask: { className: SCHEDULED_TASK, primaryKey: "task-2" },
     });
     scope.stop();
+  });
+
+  it("prepares assets before template compilation and stylesheet adoption, and disposes blob URLs on unmount or failure", async () => {
+    const mediaPanel = {
+      ...record("panel-media", "Media", panelP),
+      content: {
+        html: `<div id="app"><img src="app-asset:assets/hero.png" /></div><style>.hero { background: url("app-asset:assets/hero.png"); }</style>`,
+        style: `.extra { background: url("app-asset:assets/bg.png"); }`,
+        module: `import {mountPanel} from "@ontomato/sdk/panel";`,
+      },
+    };
+    const panels = new Map([["panel-media", mediaPanel]]);
+    const port = platform({ panels, uses: [useRelation("use-media", "media", "panel-media", "/a/media")] });
+    const basePort = port.port("use-media");
+    const disposed = vi.fn();
+    let seenTemplate = "";
+    const wrappedPort: typeof basePort = {
+      ...basePort,
+      async prepareAssets(source) {
+        return {
+          html: source.panel.content.html.replaceAll("app-asset:assets/hero.png", "blob:https://host/hero"),
+          style: source.panel.content.style?.replaceAll("app-asset:assets/bg.png", "blob:https://host/bg"),
+          dispose: disposed,
+        };
+      },
+      async coded(source, run, target) {
+        seenTemplate = target.template;
+        return basePort.coded(source, run, target);
+      },
+    };
+
+    const scope = effectScope();
+    const instance = scope.run(() =>
+      usePanelInstance(wrappedPort, {
+        labels,
+        label: () => "Media",
+        address: () => "/applications/app-a/a/media",
+        initial: () => ({}),
+      }),
+    )!;
+    await instance.ready;
+
+    expect(seenTemplate).toContain("blob:https://host/hero");
+    expect(seenTemplate).not.toContain("app-asset:");
+    const adoptedCss = document.adoptedStyleSheets
+      .flatMap(sheet => Array.from(sheet.cssRules, rule => rule.cssText))
+      .join("\n");
+    expect(adoptedCss).toContain("blob:https://host/hero");
+    expect(adoptedCss).toContain("blob:https://host/bg");
+    expect(disposed).not.toHaveBeenCalled();
+
+    scope.stop();
+    expect(disposed).toHaveBeenCalledTimes(1);
+
+    // Also verifies disposal when mount fails after prepareAssets.
+    const failedDispose = vi.fn();
+    const failingScope = effectScope();
+    const failingInstance = failingScope.run(() =>
+      usePanelInstance({
+        ...basePort,
+        async prepareAssets(source) {
+          return { html: source.panel.content.html, dispose: failedDispose };
+        },
+        async coded() {
+          throw new Error("module crashed");
+        },
+      }, {
+        labels,
+        label: () => "Media",
+        address: () => "/applications/app-a/a/media",
+        initial: () => ({}),
+      }),
+    )!;
+    await failingInstance.ready;
+    expect(failedDispose).toHaveBeenCalledTimes(1);
+    failingScope.stop();
+
+    // Also verifies immediate disposal when adoptStyle() throws before entering port.coded().
+    const styleThrowDispose = vi.fn();
+    const styleThrowCodedSpy = vi.fn();
+    const replaceSpy = vi.spyOn(CSSStyleSheet.prototype, "replaceSync").mockImplementationOnce(() => {
+      throw new Error("stylesheet compilation failed");
+    });
+    const styleThrowScope = effectScope();
+    try {
+      const styleThrowInstance = styleThrowScope.run(() =>
+        usePanelInstance({
+          ...basePort,
+          async prepareAssets(source) {
+            return { html: source.panel.content.html, style: ".hero { color: red; }", dispose: styleThrowDispose };
+          },
+          coded: styleThrowCodedSpy,
+        }, {
+          labels,
+          label: () => "Media",
+          address: () => "/applications/app-a/a/media",
+          initial: () => ({}),
+        }),
+      )!;
+      await styleThrowInstance.ready;
+      expect(styleThrowDispose).toHaveBeenCalledTimes(1);
+      expect(styleThrowCodedSpy).not.toHaveBeenCalled();
+    } finally {
+      replaceSpy.mockRestore();
+      styleThrowScope.stop();
+    }
+  });
+
+  it("remounts an open panel and replaces/clears applicationAssets on asset digest rollback or removal without HTML changes", async () => {
+    const digestV2 = "2".repeat(64);
+    const digestV1 = "1".repeat(64);
+    const mediaPanel = {
+      ...record("panel-media", "Media", panelP),
+      content: {
+        html: `<div id="app"><img src="app-asset:assets/hero.png" /></div>`,
+        module: `import {mountPanel} from "@ontomato/sdk/panel";`,
+      },
+    };
+    const panels = new Map([["panel-media", mediaPanel]]);
+    const stand = platform({ panels, uses: [useRelation("use-media", "media", "panel-media", "/a/media")] });
+    const basePort = stand.port("use-media");
+    let currentAssets: Record<string, { digest: string; mime: "image/png"; size: number }> | undefined = {
+      "assets/hero.png": { digest: digestV2, mime: "image/png", size: 12 },
+    };
+    const preparedDigests: Array<string | undefined> = [];
+    const disposedDigests: Array<string | undefined> = [];
+    const shown = ref(true);
+
+    const port: PanelHostPort = {
+      ...basePort,
+      async source() {
+        const base = await basePort.source();
+        return { ...base, ...(currentAssets ? { applicationAssets: currentAssets } : {}) };
+      },
+      async panel(panelId) {
+        const base = await basePort.panel(panelId);
+        return { ...base, ...(currentAssets ? { applicationAssets: currentAssets } : {}) };
+      },
+      async applicationAssets() {
+        return currentAssets;
+      },
+      async prepareAssets(source) {
+        const digest = source.applicationAssets?.["assets/hero.png"]?.digest;
+        preparedDigests.push(digest);
+        return {
+          html: source.panel.content.html.replaceAll("app-asset:assets/hero.png", `blob:https://host/${digest ?? "none"}`),
+          dispose() {
+            disposedDigests.push(digest);
+          },
+        };
+      },
+    };
+
+    const scope = effectScope();
+    const instance = scope.run(() =>
+      usePanelInstance(port, {
+        labels,
+        label: () => "Media",
+        address: () => "/applications/app-a/a/media",
+        initial: () => ({}),
+        shown: () => shown.value,
+      }),
+    )!;
+    await instance.ready;
+    expect(preparedDigests).toEqual([digestV2]);
+    expect(disposedDigests).toEqual([]);
+
+    // 1. Asset-only rollback (HTML and panel.revision unchanged) detected on reopen: disposes v2 and mounts v1.
+    currentAssets = { "assets/hero.png": { digest: digestV1, mime: "image/png", size: 10 } };
+    shown.value = false;
+    await nextTick();
+    shown.value = true;
+    await flushPromises();
+    expect(preparedDigests).toEqual([digestV2, digestV1]);
+    expect(disposedDigests).toEqual([digestV2]);
+    expect(instance.source.value?.applicationAssets).toEqual(currentAssets);
+
+    // 2. Revision move where assets are removed: old manifest must NOT be retained on next source.
+    currentAssets = undefined;
+    panels.set("panel-media", { ...mediaPanel, revision: 2 });
+    stand.changed({ kind: "panel", id: "panel-media", revision: 2 });
+    await flushPromises();
+    expect(preparedDigests).toEqual([digestV2, digestV1, undefined]);
+    expect(disposedDigests).toEqual([digestV2, digestV1]);
+    expect(instance.source.value?.applicationAssets).toBeUndefined();
+
+    scope.stop();
+    expect(disposedDigests).toEqual([digestV2, digestV1, undefined]);
   });
 });

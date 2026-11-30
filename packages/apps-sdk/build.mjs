@@ -1,4 +1,4 @@
-import { BUILD_TEST_SDK_CAPABILITY } from "../contracts/src/build-tests.ts";
+import { PREVIEW_SDK_CAPABILITY } from "../contracts/src/execution-context.ts";
 // Builds one product's apps SDK: `node build.mjs <edition module> <output root>`. The output root then holds exactly
 // current.json and one release directory with the browser modules, the stylesheet, the docs, the examples and the Node
 // module a check of panel sources runs. A platform serves the one release it ships at `/apps-sdk/current/`. The source
@@ -7,16 +7,13 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import vue from "@vitejs/plugin-vue";
 import { build, normalizePath } from "vite";
 import { finalizeSdk, VERSION_PLACEHOLDER } from "./content-version.mjs";
 import { CHECK, ENTRIES, STYLESHEET } from "./release-entries.mjs";
-import { elementComponents } from "./element-components.mjs";
-import { panelAppearance } from "./panel-appearance.mjs";
+import { workbenchBrowserPlugins } from "./workbench-web-plugins.mjs";
 import { writePackageComponentsRelease } from "./package-components-release.mjs";
 import { sdkChunks } from "./sdk-chunks.mjs";
 import {
-  baseComponentIds,
   catalogueMarkdown,
   checkCatalogue,
   componentMetadata,
@@ -88,6 +85,7 @@ const CHECK_EXPORTS = [
   "panelRecordItemKey", "matchPanelRecordItemKey",
   "registerProductPanelRequestSchema", "registerProductProjectionRequestSchema", "directReadDeclaration", "platformObjectTypes",
   "panelReadParameterSchemas", "panelReadResultSchemas", "appsSdkComponentCatalogSchema",
+  "panelComponentAcceptsResult", "panelComponentResultsSchema", "sdkGenericPanelReadResultIds",
   "appsSdkUiPrimitiveEntrySchema", "appsSdkUiDirectiveEntrySchema", "appsSdkThemeTokenEntrySchema",
   "panelAuthoringManifestSchema", "panelAuthoringMemberSchema", "expandPanelAuthoringMember", "bindPanelAuthoringChart",
   "CHART_PROJECTION_SOURCES_PATH", "chartProjectionLookupResponseSchema", "registerChartProjectionResponseSchema",
@@ -102,6 +100,13 @@ const CHECK_EXPORTS = [
   "applicationIconKeys", "domainApplicationIconKeys", "applicationCatalogueRecordSchema", "applicationIdentityUpdateSchema", "draftReadOperationIds",
   "COMPONENT_PACKAGES_PATH", "componentPackageNameSchema",
   "componentPackageDeclarationSchema", "componentPackageResponseSchema",
+  "APPLICATION_ASSET_ALLOWED_EXTENSIONS", "APPLICATION_ASSET_HTML_ATTRIBUTES", "APPLICATION_ASSET_MAX_FILE_BYTES",
+  "APPLICATION_ASSET_MAX_TOTAL_BYTES", "APPLICATION_ASSET_PREFIX", "APPLICATION_ASSET_ROOT", "APPLICATION_ASSET_SCHEME",
+  "APPLICATION_ASSET_TYPES", "APPLICATION_ASSETS_API_PATH", "applicationAssetDigestSchema", "applicationAssetEntrySchema",
+  "applicationAssetManifestResponseSchema", "applicationAssetManifestSchema", "applicationAssetMimeSchema",
+  "applicationAssetPathSchema", "detectApplicationAssetMime", "isApplicationAssetSourcePath", "rewritePanelAssetReferences",
+  "scanPanelContentAssetReferences", "scanPanelCssAssetReferences", "scanPanelHtmlAssetReferences",
+  "validateApplicationAssetBytes", "validateApplicationAssetPath", "validateApplicationSourceTotalSize",
 ];
 
 /** Only the draft requirement of registered platform operations is needed by the offline checker. */
@@ -169,7 +174,7 @@ async function main() {
     configFile: false,
     root: HERE,
     base: "./",
-    plugins: [vue(), elementComponents(), await panelAppearance(resolve(editionArg)), oneVueRuntime()],
+    plugins: await workbenchBrowserPlugins(resolve(editionArg), { additional: [oneVueRuntime()] }),
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
     resolve: {
       alias: [
@@ -212,6 +217,10 @@ async function main() {
   mkdirSync(join(outDir, "docs"), { recursive: true });
   writeFileSync(join(outDir, "docs/index.md"), render(readFileSync(join(HERE, "resources/docs/index.md"), "utf8"), version));
   const components = componentMetadata({ tsconfig: join(HERE, "tsconfig.json"), source: join(HERE, "src/catalogue.ts") });
+  const contractsRequire = createRequire(join(HERE, "../contracts/package.json"));
+  const { tsImport } = await import(pathToFileURL(contractsRequire.resolve("tsx/esm/api")).href);
+  const { panelDataRuntimeParams } = await tsImport("./src/catalogue.ts", import.meta.url);
+  components.find(({ metadata }) => metadata.componentId === "PanelData").metadata.data["*"].runtimeParams = panelDataRuntimeParams;
   // `@ontomato/sdk/ui` publishes the data-free UI primitives documented under `uiPrimitives` and `uiDirectives`.
   const publicEntries = ENTRIES.filter((entry) => entry.specifier.startsWith("@ontomato/") && entry.specifier !== "@ontomato/sdk/ui");
   checkCatalogue(publicEntries, components, HERE, join(HERE, "tsconfig.json"));
@@ -221,20 +230,21 @@ async function main() {
   // own schema accepts the catalogue before it ships, so a component this version cannot describe, or a datum naming a
   // read result no owner registers, fails the build rather than the reader.
   const ports = componentPorts({ root: HERE, tsconfig: join(HERE, "tsconfig.json"), entries: publicEntries });
-  const panelBaseIds = baseComponentIds(join(HERE, "src/base-components.ts"));
   const { uiPrimitives, uiDirectives, themeTokens } = buildUiCatalogue();
   const catalogue = check.appsSdkComponentCatalogSchema.parse({
     version,
     components: components.map(({ metadata }) => {
+      if (metadata.panelUsable === false) {
+        throw new Error(
+          `Catalogue component '${metadata.componentId}' cannot declare panelUsable: false; official SDK components must be panel-usable`,
+        );
+      }
       const { declaredProps, ports: templatePorts } = ports.get(`${metadata.module}#${metadata.exportName}`);
-      // Derive panel usability from runtime facts unless explicitly overridden: a component is usable in a registered
-      // panel if it declares projection `data` or is registered in `baseComponents` as a panel template tag.
-      const panelUsable = metadata.panelUsable ?? (metadata.data !== undefined || panelBaseIds.has(metadata.componentId));
       const restMetadata = { ...metadata };
       delete restMetadata.configProps;
-      const resolvedConfig = resolveDeclaredConfig(metadata, declaredProps, { requireDeclaration: panelUsable });
+      const resolvedConfig = resolveDeclaredConfig(metadata, declaredProps, { requireDeclaration: true });
       // A component with no author-facing configuration declares none rather than an empty list.
-      return { ...restMetadata, panelUsable, ...(resolvedConfig?.length ? { config: resolvedConfig } : {}), ports: templatePorts };
+      return { ...restMetadata, panelUsable: true, ...(resolvedConfig?.length ? { config: resolvedConfig } : {}), ports: templatePorts };
     }),
     uiPrimitives,
     uiDirectives,
@@ -268,7 +278,7 @@ async function main() {
   writeFileSync(join(outDir, "sdk.json"), `${JSON.stringify(check.appsSdkReleaseManifestSchema.parse({
     version,
     product: facts.product,
-    executionContext: BUILD_TEST_SDK_CAPABILITY,
+    executionContext: PREVIEW_SDK_CAPABILITY,
     hostTransport: 1,
     messageBridge: 2,
     entries: Object.fromEntries(ENTRIES.map((entry) => [entry.specifier, entry.file])),

@@ -1,6 +1,6 @@
 /* eslint-disable vue/one-component-per-file -- test doubles define inline member components */
 import { afterEach, expect, it, vi } from "vitest";
-import { computed, createApp, defineComponent, h, onMounted, provide, ref, type Component } from "vue";
+import { defineComponent, h, onMounted, ref, type Component } from "vue";
 import { createI18n } from "vue-i18n";
 import publicEn from "@ontomato/workbench-ui/locales/en";
 import type { DomainComponentRuntime } from "@ontomato/contracts/domain-components";
@@ -10,10 +10,6 @@ import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import { OBJECT_TYPE, PRODUCT_PROJECTION } from "@ontomato/contracts/platform-object-types";
 import { panelModuleFor, type DirectPanelMount } from "../../../../../packages/apps-sdk/src/direct";
 import type { PanelMemberReadRequest } from "../../../../../packages/apps-sdk/src/panel/direct";
-import { createPanelInstance } from "../../../../../packages/apps-sdk/src/panel/instance";
-import { panelContextKey, type PanelContext } from "../../../../../packages/apps-sdk/src/panel/context";
-import Projection from "../../../../../packages/apps-sdk/src/panel/Projection.vue";
-import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
 import { directRun, noOperations } from "./panel-frame";
 
 /*
@@ -250,62 +246,4 @@ it("contains a member component error thrown in onMounted inside PanelMember wit
   expect(element.querySelector('[data-member="ok"] .ok-widget')?.textContent).toBe("Sibling intact");
   expect(failed).not.toHaveBeenCalled();
   (await mount).dispose();
-});
-
-it("contains a projection component error inside Projection without bubbling to the host error handler", async () => {
-  // An ObjectForm projection with no operations fails synchronously in useProjectionForm during setup.
-  const brokenForm: DirectProjection = {
-    ...classFormProjection,
-    id: "broken-form",
-    operations: {},
-  };
-  const manifest: DirectPanelManifest = {
-    state: {},
-    members: { broken: { target: { projectionId: brokenForm.id } } },
-  };
-  const text = createPanelText({}, ref("en"), "en");
-  const instance = createPanelInstance(manifest, {
-    pageKey: "frame-test", url: () => "/frame-test", label: () => "Frame", initial: {},
-    text,
-    readProjection: async () => brokenForm,
-    ...noOperations,
-  });
-  const context: PanelContext = {
-    get panel(): never { throw new Error("unused"); },
-    manifest,
-    instance,
-    currentEntry: computed(() => null),
-    entryMenu: computed(() => null),
-    currentUser: computed(() => null),
-    hasLocalDraft: () => false,
-    projection: async () => brokenForm,
-    invoke: async () => null,
-    projectionsChanged: () => () => {},
-    holdUnsaved: () => () => {},
-    t: text,
-    resources: async () => {},
-    expandPageComposer: async () => {},
-    navigate: async () => {},
-    navigateBack: async () => {},
-    notify: () => {},
-    readPanelData: async () => ({ status: "ready", value: {} as never }),
-  };
-  const appError = vi.fn();
-  const element = document.createElement("div");
-  document.body.append(element);
-  const app = createApp({
-    setup() {
-      provide(panelContextKey, context);
-      return () => h("div", { class: "frame-host" }, [h("p", { class: "host-title" }, "Frame intact"), h(Projection, { slot: "broken" })]);
-    },
-  });
-  app.config.errorHandler = appError;
-  app.use(createI18n({ legacy: false, locale: "en", messages: { en: publicEn } })).mount(element);
-
-  await vi.waitFor(() => {
-    expect(element.querySelector('[role="alert"]')?.textContent).toContain("names no operation");
-  });
-  expect(element.querySelector(".host-title")?.textContent).toBe("Frame intact");
-  expect(appError).not.toHaveBeenCalled();
-  app.unmount();
 });

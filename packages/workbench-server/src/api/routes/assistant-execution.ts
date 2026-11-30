@@ -1,4 +1,3 @@
-import { isLivePresentationEligibleRun } from "../../services/agent-host/presentation";
 import type { AuthenticatedRequest } from "../../utils/request-identity";
 import {
   directPanelMemberPathSchema, productPanelNestedReadRequestSchema, productPanelNestedReadResponseSchema, productPanelReadRequestSchema,
@@ -8,8 +7,7 @@ import { readAssistantPanelMember } from "../../services/assistant/registered-pa
 import { readNestedPanel, resolvePanelMemberPath } from "../../services/product-panels/member-path";
 import { requirePanelUseEntry } from "../../services/product-panels/application-use";
 import { readCurrentPanelRecord } from "../../services/product-panels/current";
-import { BUILD_TEST_HEADER } from "@ontomato/contracts/build-tests";
-import { isAssistantBuildTestOperation } from "../build-test-access";
+import { EXECUTION_CONTEXT_HEADER, previewExecutionContextHeader } from "@ontomato/contracts/execution-context";
 import { PROJECTION_REUSE_PANEL_HEADER } from "@ontomato/contracts/product-panels";
 import { Router, type Request } from "express";
 import { AGENT_DEFINITION, SKILL, ONTOLOGY_TYPE, bindingKey, panelClientReads } from "@ontomato/contracts/panel-client-requests";
@@ -19,15 +17,17 @@ import { z } from "zod";
 import { context, wrap } from "../utils/agent-host";
 import { proxyResponse } from "../utils/proxy";
 import { config } from "../../config/application";
+import { getApiConfig } from "../../config/data-query-api";
 import { environment } from "../../config/environment";
-import { buildBackendHeaders } from "../../utils/backend-client";
+import { backendPost, buildBackendHeaders } from "../../utils/backend-client";
 import { HttpError } from "../../utils/errors";
 import {assistantRetrievalOperationSchema} from "@ontomato/contracts/assistant-retrieval";
 import { pageCatalogRequestSchema, pageDescriptionRequestSchema, pageSearchRequestSchema } from "@ontomato/contracts/page-context";
 import { readPageCatalog, readPageDescription, searchPages } from "../../services/product-panels/page-discovery";
 import {OntologyRetrievalClient} from "../../services/assistant/ontology-retrieval";
 import { credentialsForRun, ownedRun, runForOwner } from "../../services/assistant/execution";
-import { sessionBuildTestWorkspace, WorkspaceBuildTests } from "../../services/app-builder/build-tests";
+import { assistantStore } from "../../services/assistant/store";
+import { isAppBuilderKind } from "../../services/app-builder/definition";
 import type { RuntimeCallback } from "../../services/agent-runtime/callback-credential";
 import { adoptAppBuilderDefinition, executeAuthoring, type AuthoringOperation } from "../../services/assistant/authoring";
 import { authoringAdoptionRequestSchema, authoringKindSchema, authoringOperations } from "@ontomato/contracts/authoring";
@@ -50,9 +50,6 @@ async function panelReader(req: Request, runId: string, source: ProductPanelRead
   const run = await runForOwner(owner, runId);
   if (!run.channel || run.status !== "running")
     throw new HttpError(409, "Execution is closed", "RUN_CLOSED");
-  if (run.channel.authority.executionKind === "build-test"
-      && !isLivePresentationEligibleRun({ host: "workbench", owner, runId, sessionId: run.sessionId, channel: run.channel }))
-    throw new HttpError(422, "Page operation reads do not support test data", "BUILD_TEST_UNSUPPORTED");
   if (source.kind === "frame")
     throw new HttpError(403, "The application frame is not a page operation target", "PANEL_FRAME_SKILL_REQUIRED");
   const { use } = await requirePanelUseEntry(credentials, source, owner);
@@ -95,8 +92,8 @@ assistantExecutionRouter.post("/:runId/panels/description", wrap(async (req, res
 assistantExecutionRouter.post("/:runId/panels/read", wrap(async (req, res) => {
   const runId = callbackRun(req, res.locals.runtimeCallback);
   const input = productPanelReadRequestSchema.parse(req.body);
-  const { reader, credentials, retrievalScopeId, userName } = await panelReader(req, runId, input.source, input.memberPath);
-  res.json(await readAssistantPanelMember({ owner: reader, credentials }, input, userName, retrievalScopeId ?? undefined));
+  const { reader, credentials } = await panelReader(req, runId, input.source, input.memberPath);
+  res.json(await readAssistantPanelMember({ owner: reader, credentials }, input));
 }));
 
 const assistantNestedPanelReadRequestSchema = productPanelNestedReadRequestSchema.extend({
@@ -129,6 +126,24 @@ assistantExecutionRouter.post("/:runId/retrieval",wrap(async(req,res)=>{
   if(operation.operation==="close")res.status(204).end();else res.json(value);
 }));
 
+const knowledgeSubmissionSchema = z.object({
+  title: z.string().trim().min(1),
+  text: z.string().trim().min(1),
+  quote: z.string().trim().min(1),
+}).strict();
+
+assistantExecutionRouter.post("/:runId/knowledge-submit", wrap(async (req, res) => {
+  const runId = callbackRun(req, res.locals.runtimeCallback);
+  const input = knowledgeSubmissionSchema.parse(req.body);
+  const { owner, credentials: initiator } = context(req);
+  const { run, credentials } = await credentialsForRun(owner, runId, initiator);
+  const result = await backendPost("knowledge-submit",
+    getApiConfig().baseUrl!.replace(/\/$/, "") + "/ontology/knowledge-submissions",
+    { ...input, source: { sessionId: run.sessionId, runId } },
+    { headers: buildBackendHeaders(credentials.token, undefined, credentials.locale, credentials.apiKey, {...credentials.headers, "X-Ontomato-Query-Service-Token": environment.agentRuntime().queryServiceToken, "X-Domain-Id": owner.domainId}), retries: 1 });
+  res.json(JSON.parse(result.text));
+}));
+
 function callbackRun(req: Request, callback: RuntimeCallback | undefined) {
   const runId = z.string().uuid().parse(req.params.runId);
   if (!callback || callback.runId !== runId) throw new HttpError(403, "A run callback is required", "FORBIDDEN");
@@ -139,9 +154,12 @@ assistantExecutionRouter.get("/:runId/workbench/api/app-builder/workspace", wrap
   const runId = callbackRun(req, res.locals.runtimeCallback);
   const { owner } = context(req);
   const run = await runForOwner(owner, runId);
-  if (run.status !== "running" || run.channel?.authority.executionKind !== "build-test")
-    throw new HttpError(403, "An active App Builder run is required", "FORBIDDEN");
-  res.json({ workspaceId: await sessionBuildTestWorkspace(owner, run.sessionId) });
+  if (run.status !== "running") throw new HttpError(403, "An active App Builder run is required", "FORBIDDEN");
+  const session = await assistantStore.session(run.sessionId, owner);
+  const agent = await assistantStore.agent(session.agent_id, owner);
+  if (!isAppBuilderKind(agent.kind)) throw new HttpError(403, "An active App Builder run is required", "FORBIDDEN");
+  if (!session.workspace_id) throw new HttpError(422, "The run has no workspace", "WORKSPACE_REQUIRED");
+  res.json({ workspaceId: session.workspace_id });
 }));
 
 for (const kind of ["action", "metric-view"] as const) {
@@ -187,8 +205,7 @@ assistantExecutionRouter.all(assistantOwnerCallbackPath, wrap(async (req, res) =
   const businessGrant = target === "ontology" && governanceAction.test(path) ? callback.businessGrant : undefined;
   let credentials: AssistantCredentials = initiatorCredentials;
   let retrievalScopeId: string | null = null;
-  const requestedContext = req.header(BUILD_TEST_HEADER);
-  let executionContext: string | undefined;
+  let authority: { executionKind: string } | undefined;
   if (initiatorResourceRead || ownership || businessGrant) {
     if (target === "ontology") {
       const { turn, run } = await ownedRun(owner, runId);
@@ -196,29 +213,22 @@ assistantExecutionRouter.all(assistantOwnerCallbackPath, wrap(async (req, res) =
         throw new HttpError(409, "Execution is closed", "RUN_CLOSED");
       }
       retrievalScopeId = turn?.retrieval_scope_id ?? null;
+      authority = run.channel?.authority;
     } else {
       const run = await runForOwner(owner, runId);
       if (initiatorResourceRead && (!run.channel || run.status !== "running")) {
         throw new HttpError(409, "Execution is closed", "RUN_CLOSED");
       }
+      authority = run.channel?.authority;
     }
   } else {
     const resolved = await credentialsForRun(owner, runId, initiatorCredentials);
     credentials = resolved.credentials;
     retrievalScopeId = resolved.retrievalScopeId ?? resolved.credentials.headers?.["X-Ontomato-Retrieval-Caller-Id"] ?? null;
-    const authority = resolved.run.channel?.authority;
-    if (authority?.executionKind === "build-test") {
-      let contextId = authority.executionContextId ?? null;
-      if (contextId === null && target === "ontology" && isAssistantBuildTestOperation(req.method, path)) {
-        const workspaceId = await sessionBuildTestWorkspace(owner, resolved.run.sessionId);
-        const current = await new WorkspaceBuildTests(owner, initiatorCredentials, workspaceId).current();
-        contextId = current?.contextId ?? null;
-      }
-      executionContext = JSON.stringify({ kind: "build-test", contextId });
-    }
+    authority = resolved.run.channel?.authority;
   }
-  if (requestedContext !== undefined && requestedContext !== executionContext)
-    throw new HttpError(403, "Execution context differs from the run's bound target", "BUILD_TEST_FORBIDDEN");
+  const executionContext = authority?.executionKind === "preview" ? previewExecutionContextHeader : undefined;
+  // The run's own identity decides every callback request. What the caller supplied is never merged or forwarded.
   const headers = buildBackendHeaders(credentials.token, undefined, credentials.locale, credentials.apiKey, credentials.headers);
   if (businessGrant) {
     headers.tk = businessGrant;
@@ -228,7 +238,7 @@ assistantExecutionRouter.all(assistantOwnerCallbackPath, wrap(async (req, res) =
   headers[AGENT_EXECUTION_HEADER] = runId;
   if (retrievalScopeId) headers["X-Ontomato-Retrieval-Caller-Id"] = retrievalScopeId;
   else delete headers["X-Ontomato-Retrieval-Caller-Id"];
-  if (executionContext !== undefined) headers[BUILD_TEST_HEADER] = executionContext;
+  if (executionContext !== undefined) headers[EXECUTION_CONTEXT_HEADER] = executionContext;
   const reusePanel = req.header(PROJECTION_REUSE_PANEL_HEADER);
   if (reusePanel !== undefined) headers[PROJECTION_REUSE_PANEL_HEADER] = reusePanel;
   const upstream = new URL(target === "ontology" ? config.dataQuery.baseUrl : environment.agentRuntime().callbackUrl);

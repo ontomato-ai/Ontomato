@@ -3,7 +3,7 @@ import {
   describePanelOperationFromDeclaration, panelOperationDeclarationSchema, panelOwnerOperationDescriptorSchema,
 } from "@ontomato/contracts/panel-operations";
 import { HttpError } from "../../../utils/errors";
-import { createCustomerOntologyReadAdapter } from "../../ontology-model/customer-reads";
+import { readViaJava } from "../../product-panels/java-panel-reads";
 import type { PanelOperationHost } from "../../product-panels/server-operations";
 import {
   ACTIONS_EXECUTE, OBJECT_ACTION_TARGET, describeObjectAction, mergeObjectActionBoundParams, objectActionDeclaration,
@@ -17,7 +17,7 @@ import {
  * with the owner's own refusals.
  */
 
-vi.mock("../../ontology-model/customer-reads", () => ({ createCustomerOntologyReadAdapter: vi.fn() }));
+vi.mock("../../product-panels/java-panel-reads", () => ({ readViaJava: vi.fn() }));
 
 type Init = NonNullable<Parameters<typeof fetch>[1]>;
 function hostWith(answers: Record<string, (init: Init) => Response>) {
@@ -259,17 +259,19 @@ describe("executing an action on a customer object", () => {
   });
 
   it("names the object as the confirming person reads it from the customer ontology owner", async () => {
-    const record = vi.fn(async () => ({ primaryKey: "00123", label: "Order 00123 · ACME", fields: {} }));
-    vi.mocked(createCustomerOntologyReadAdapter).mockReturnValue({ record } as never);
     const { host } = hostWith({});
+    const initiator = { owner: { userId: "confirming", domainId: "d" }, credentials: { token: "confirming-token" } };
+    const confirmingHost = { ...host, initiator };
+    vi.mocked(readViaJava).mockResolvedValueOnce({ viewer: initiator.owner, results: [{
+      status: "ready", payload: { className: "Order", primaryKey: "00123", label: "Order 00123 · ACME", fields: { name: "Order 00123 · ACME" } },
+    }] });
+    expect(await operation.targetLabel(confirmingHost, target)).toBe("Order 00123 · ACME");
+    expect(readViaJava).toHaveBeenCalledWith(initiator.owner, [{
+      source: { kind: "direct" }, call: { type: "customer:ObjectType", name: "record", parameters: { className: "Order", primaryKey: "00123" } },
+    }], initiator.credentials);
 
-    expect(await operation.targetLabel(host, target)).toBe("Order 00123 · ACME");
-    expect(createCustomerOntologyReadAdapter).toHaveBeenCalledWith(host.initiator.owner, host.initiator.credentials);
-    expect(record).toHaveBeenCalledWith("Order", "00123");
-
-    const refusal = new HttpError(403, "No permission to read this object", "CUSTOMER_DATA_PERMISSION");
-    record.mockRejectedValueOnce(refusal);
-    await expect(operation.targetLabel(host, target)).rejects.toBe(refusal);
+    vi.mocked(readViaJava).mockResolvedValueOnce({ viewer: initiator.owner, results: [{ status: "forbidden", error: "No data permission" }] });
+    await expect(operation.targetLabel(confirmingHost, target)).rejects.toMatchObject({ status: 403, message: "No data permission" });
   });
 
   it("checks the values through the owner's form, then executes its typed parameters", async () => {
@@ -296,6 +298,19 @@ describe("executing an action on a customer object", () => {
     const body = sent[1]?.init.body as FormData;
     expect(body.get("id")).toBe("approve-order");
     expect(JSON.parse(String(body.get("param")))).toEqual({ order_id: "00123", amount: 12.5 });
+  });
+
+  it("keeps the owner's preview refusal of /action/execute as it answered", async () => {
+    const { host } = hostWith({
+      "/api/data-query/action/form": ok({ ...openedForm, parameters: { order_id: "00123" } }),
+      "/api/data-query/action/execute": () => Response.json({
+        success: false, code: "PREVIEW_WRITE_FORBIDDEN", message: "预览里不执行写操作，动作的对错用动作试跑验",
+      }, { status: 422 }),
+    });
+
+    expect(await operation.execute(host, target, { values: {} }, "intent-1")).toEqual({
+      kind: "refusal", code: "PREVIEW_WRITE_FORBIDDEN", message: "预览里不执行写操作，动作的对错用动作试跑验",
+    });
   });
 
   it("forwards explicit empty string and JSON null clear values to /action/form and /action/execute without dropping them", async () => {

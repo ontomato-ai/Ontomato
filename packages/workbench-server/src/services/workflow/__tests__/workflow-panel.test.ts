@@ -12,6 +12,7 @@ beforeAll(() => {
     runtimeRoot: process.cwd(),
     publicSkillsRoot: process.cwd(),
     prompts: [],
+    knowledgeRoot: process.cwd(),
     runtimeResources: [],
   });
 });
@@ -148,5 +149,5 @@ describe("built-in workflows panel validation", () => {
       path: "/ontology/assets/workflows",
       groupKey: "capabilities",
     });
-  }, 30_000);
+  });
 });

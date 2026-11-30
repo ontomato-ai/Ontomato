@@ -1,4 +1,4 @@
-import { mountWorkbenchPanelReadsOwner, ownerData, type PanelFixtureRead } from "../../__tests__/fixtures/workbench-panel-reads-owner";
+import { mountWorkbenchPanelReadsOwner, ownerData, ownerValue, type PanelFixtureRead } from "../../__tests__/fixtures/workbench-panel-reads-owner";
 import { customerOwnerRead, modelOwnerRead } from "../../__tests__/fixtures/workbench-panel-read-facts";
 import { RETRIEVAL_AGENT_ID } from "@ontomato/contracts/product-governance";
 import { agentObjectDecisions } from "../../__tests__/fixtures/agent-object-decisions";
@@ -18,11 +18,11 @@ import { fileURLToPath } from "node:url";
 import { panelFormDescriptionSchema, panelOptionListSchema } from "@ontomato/contracts/panel-projection";
 import { productPanelReadResponseSchema } from "@ontomato/contracts/panel-host";
 import {
-  ACTION, AGENT_DEFINITION, APPLICATION, DELETE_FUNCTION, FUNCTION, METRIC_VIEW, MODEL_OPTION, OBJECT_TYPE, ONTOLOGY_TYPE,
-  SKILL, TEST_EXECUTE_METRIC_VIEW, TEST_METRIC_VIEW, TRIGGER, USER,
+  ACTION, AGENT_DEFINITION, APPLICATION, DELETE_FUNCTION, FUNCTION, METRIC_VIEW, OBJECT_TYPE, ONTOLOGY_TYPE,
+  RELATIONSHIP, SKILL, TEST_EXECUTE_METRIC_VIEW, TEST_METRIC_VIEW, TRIGGER, USER,
 } from "@ontomato/contracts/platform-object-types";
 import { skillEditorAccessRequestSchema } from "@ontomato/contracts/skill-editor-access";
-import { platformScheduleFormSchema, platformTaskRunSchema, platformTaskSchema } from "@ontomato/contracts/platform-schedules";
+import { platformScheduleFormSchema, platformTaskListSchema, platformTaskRunSchema, platformTaskSchema, type PlatformTask } from "@ontomato/contracts/platform-schedules";
 import { scheduledTaskPanelMessages, scheduledTaskPanelTextZhCn } from "@ontomato/platform-schedules/panel-text";
 import examples from "../../../../contracts/examples/platform-schedules.json";
 import { writeBundledAppSdkFixture } from "../../__tests__/fixtures/bundled-app-sdk";
@@ -77,9 +77,10 @@ const graphPanelId = "panel-ontology-pilot";
 const dataPanelId = "panel-data-port-pilot";
 const agentPanelId = "panel-agent-settings-pilot";
 const agentId = randomUUID();
+const pilotAgentApplicationName = "智能体平台";
 const mcpServiceId = randomUUID();
 const pilotModel = {
-  classDef: [{ className: "warehouse", showName: "Warehouse", attrs: [] }, { className: "item", attrs: [] }],
+  classDef: [{ className: "warehouse", displayLabel: "Warehouse", attrs: [] }, { className: "item", displayLabel: "item", attrs: [] }],
   relationship_rule: { contains: { fromclass: "warehouse", toclass: "item", desc: "Contains" } },
 };
 const task = platformTaskSchema.parse(examples.creates.find(item => item.name === "agents-instruction")!.response);
@@ -103,6 +104,8 @@ const catalogueOwners = [
   { root: "function", objectType: "platform:Function",
     definition: { id: "function-pilot", name: "example_query", operationLabel: "Read" } },
 ] as const;
+const catalogueReadNames = new Set(["list", "query", "record"]);
+let lastCatalogueRead: { call: Parameters<PanelFixtureRead>[0]; tk?: string; language?: string } | undefined;
 /** The metric owner's output columns, its partial-result mark, and the refusals it answers some years with. */
 const columns = [{ key: "value", label: null, type: null }];
 const metricTruncation = { truncated: true as const, rowLimit: 1, truncationHint: "Narrow the year to see every customer" };
@@ -133,14 +136,9 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
     expect(parameters).toEqual({
       relationshipId: "person_to_org", node: { className: "person", primaryKey: "p1" }, limit: 10, offset: 0,
     });
-    const attributes = (className: string) => [
-      { className, name: "id", showName: "Identifier", type: "string", attrDesc: "", enable: true, businessKey: false, primaryKey: true },
-      { className, name: "name", showName: "Name", type: "string", attrDesc: "", enable: true, businessKey: true, primaryKey: false },
-    ];
     return {
-      anchor: { attributes: attributes("person"), answer: { success: true, data: { data: { name: "Alice" } } } },
-      label: "Contains", typeLabels: {}, targetAttributes: { org: attributes("org") },
-      directions: [{ targetClass: "org", direction: "outgoing", status: "ok", rows: [{ id: "org1", name: "Example Org" }] }],
+      anchorLabel: "Alice", label: "Contains", typeLabels: {},
+      directions: [{ targetClass: "org", direction: "outgoing", status: "ok", rows: [{ primaryKey: "org1", label: "Example Org" }] }],
     };
   }
   if (type === SKILL && name === "editorAccess") return pilotSkillEditorAccess(parameters);
@@ -155,12 +153,18 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
     if (name === "modelNeighbors") {
       expect(parameters.className).toBe(OBJECT_TYPE);
       const classDef = pilotModel.classDef.filter(row => row.className === key);
-      const requested = parameters.relations as { kind: string }[];
-      const relations = Object.fromEntries(requested.map(({ kind }) => {
-        if (kind === "object-type.has-attribute") return [kind, { classDef, relationDef: [] }];
+      const requested = parameters.relations as string[];
+      const relations = Object.fromEntries(requested.map(kind => {
+        if (kind === "object-type.has-attribute") return [kind, { classDef, relationDef: [], edges: [] }];
         const field = kind === "relationship.from-object-type" ? "fromclass" : "toclass";
-        const relationDef = Object.fromEntries(Object.entries(pilotModel.relationship_rule).filter(([, relation]) => relation[field] === key));
-        return [kind, { classDef: [], relationDef }];
+        const relationDef = Object.entries(pilotModel.relationship_rule)
+          .filter(([, relation]) => relation[field] === key)
+          .map(([relationship, relation]) => ({ relationship, ...relation }));
+        const edges = relationDef.map(relation => ({
+          from: { className: RELATIONSHIP, primaryKey: relation.relationship },
+          to: { className: OBJECT_TYPE, primaryKey: relation[field] },
+        }));
+        return [kind, { classDef: [], relationDef, edges }];
       }));
       return { center: { classDef, relationDef: [] }, relations };
     }
@@ -168,36 +172,70 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
   if (type === APPLICATION && name === "scheduleTargets")
     return ownerData(await owner.get("/platform/applications", { purpose: "schedules" }));
   if (type === TRIGGER) {
-    if (name === "list" || name === "status") return owner.get("/platform/triggers");
+    const row = (item: PlatformTask) => ({
+      task: item, attention: item.activeRunId == null
+        ? { isRunning: false, needsIntervention: false, attentionGroup: "idle" }
+        : { isRunning: true, needsIntervention: false, attentionGroup: "running" },
+    });
+    const formFacts = {
+      targetKindLabels: [
+        { key: "application", label: "应用" }, { key: "action", label: "动作" }, { key: "workflow", label: "流程" },
+      ],
+      frequencyValueSchema: { anyOf: [] }, frequencyErrors: [],
+    };
+    if (name === "status") return owner.get("/platform/triggers");
+    if (name === "list") return platformTaskListSchema.parse(await owner.get("/platform/triggers")).tasks.map(row);
     if (name === "record") return owner.get(`/platform/triggers/${key}`);
+    if (name === "panelRecord") return row(platformTaskSchema.parse(await owner.get(`/platform/triggers/${key}`)));
     if (name === "targets") return owner.get("/platform/triggers/targets");
-    if (name === "form") return { task: await owner.get(`/platform/triggers/${key}`), edit: { allowed: true } };
-    if (name === "createForm") return { timeZone: task.timeZone };
+    if (name === "form") return { task: await owner.get(`/platform/triggers/${key}`), edit: { allowed: true }, ...formFacts };
+    if (name === "createForm") return { timeZone: task.timeZone, ...formFacts };
     if (name === "applicationLabelAccess") return { inspection: { allowed: false }, caseSets: { allowed: false } };
     if (name === "runs") return owner.get(`/platform/triggers/${key}/runs`, { cursor: String(parameters.cursor) });
     if (name === "run") return owner.get(`/platform/triggers/${key}/runs/${parameters.runId}`);
   }
-  if (type === MODEL_OPTION && (name === "options" || name === "resolve")) return ownerData(await owner.get("/model-options"));
+  /** The model settings owner's choices for the selection a form shows: one per chat model, the null choice first. */
+  const modelChoices = async () => {
+    const { models } = ownerData(await owner.get("/model-options")) as { models: { name: string; type: string }[] };
+    const choice = (modelId: string | null, label: string) =>
+      ({ value: { modelId }, label, description: null, disabled: false, disabledReason: null });
+    return { options: [choice(null, "Follow domain default"),
+      ...models.filter(model => model.type === "chat").map(model => choice(model.name, model.name))] };
+  };
   if (type === USER && name === "options") {
-    const query = parameters.keyword ? {
-      keyword: String(parameters.keyword), pageNum: String(parameters.pageNum), pageSize: String(parameters.pageSize),
-    } : undefined;
-    const { users } = await owner.get("/platform/agent-execution/options", query);
-    return users;
+    expect(parameters).toEqual({ keyword: "Ada", page: { number: 2, size: 5 } });
+    const { keyword, page } = parameters as { keyword: string; page: { number: number; size: number } };
+    const { users: [user] } = await owner.get("/platform/agent-execution/options", {
+      keyword, pageNum: String(page.number), pageSize: String(page.size),
+    });
+    return { options: [{ primaryKey: user.id, value: user.id, label: user.name }] };
   }
   if (type === USER && name === "resolve") {
-    return Promise.all((parameters.ids as string[]).map(async selected =>
-      (await owner.get("/platform/agent-execution/options", { selected })).selected));
+    expect(parameters).toEqual({ values: ["former", null] });
+    const [id] = parameters.values as [string, null];
+    const { selected } = await owner.get("/platform/agent-execution/options", { selected: id });
+    return { options: [
+      { primaryKey: selected.id, value: selected.id, label: selected.name, unavailable: { reason: "This user is disabled." } },
+      { primaryKey: "@default", value: null, label: "The reader's own permissions" },
+    ] };
   }
   if (type === AGENT_DEFINITION) {
-    if (name === "list" || ((name === "record" || name === "form") && key === RETRIEVAL_AGENT_ID))
+    if (name === "list")
+      return {
+        retriever: ownerData(await owner.get(`/ontology/ai/agent-models/${RETRIEVAL_AGENT_ID}`)),
+        applicationNames: { agents: pilotAgentApplicationName },
+      };
+    if (name === "record" && key === RETRIEVAL_AGENT_ID)
       return { retriever: ownerData(await owner.get(`/ontology/ai/agent-models/${RETRIEVAL_AGENT_ID}`)) };
+    if (name === "form" && key === RETRIEVAL_AGENT_ID)
+      return { retriever: ownerData(await owner.get(`/ontology/ai/agent-models/${RETRIEVAL_AGENT_ID}`)), modelChoices: await modelChoices() };
     if (name === "createForm") {
       const { decisions: [create] } = await owner.post("/authorization/objects/decide-batch", { requests: [{ create: "AGENT" }] });
       if (!create.allowed) throw new HttpError(403, create.reason, create.code);
       expect(parameters.validation).toBeUndefined();
+      expect(parameters.modelSelection).toEqual({ modelId: null });
       const { canSetExecutionUser } = await owner.get("/platform/agent-execution/options");
-      return { canSetExecutionUser };
+      return { canSetExecutionUser, modelChoices: await modelChoices() };
     }
     if (name === "record" || name === "deleteAvailability" || name === "form") {
       const requests = ["VIEW", "EDIT"].map(verb => ({
@@ -210,28 +248,59 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
       if (name === "form") {
         expect(parameters.validation).toBeUndefined();
         const { canSetExecutionUser } = await owner.get("/platform/agent-execution/options");
-        return { editable: edit.allowed, canSetExecutionUser };
+        return { editable: edit.allowed, canSetExecutionUser, modelChoices: await modelChoices() };
       }
-      return { editable: edit.allowed, ...(edit.allowed && { shared: false }) };
+      expect(parameters.applicationId).toBe("agents");
+      return { editable: edit.allowed, ...(edit.allowed && { shared: false }), applicationName: pilotAgentApplicationName };
     }
   }
-  const root = type === ACTION ? "action" : catalogueOwners.find(({ objectType }) => objectType === type)?.root;
+  const catalogueOwner = catalogueOwners.find(({ objectType }) => objectType === type);
   if (type === METRIC_VIEW && name === "result") {
     const { revision, sourceObjectTypes } = await owner.post("/ontology/query/metrics/describe", { id: key });
     const output = await owner.post("/ontology/query/metrics/execute", { id: key, revision, parameters: parameters.parameters });
-    return { ...output, sourceObjectTypes };
+    return ownerValue({ ...output, sourceObjectTypes }, { sourceObjectTypes });
   }
+  if (catalogueOwner && catalogueReadNames.has(name)) {
+    const { definition } = catalogueOwner;
+    const record = {
+      primaryKey: definition.id,
+      label: definition.name,
+      fields: catalogueOwner.objectType === METRIC_VIEW
+        ? { status: catalogueOwner.definition.statusLabel, function: catalogueOwner.definition.function.name }
+        : { operation: catalogueOwner.definition.operationLabel },
+    };
+    if (name === "record") {
+      if (key !== definition.id) throw new HttpError(422, "Definition not found");
+      return record;
+    }
+    return { rows: [record], total: 1 };
+  }
+  const root = type === ACTION ? "action" : catalogueOwner?.root;
   if (root) {
-    if (name === "list" || name === "query") return ownerData(await owner.post(`/${root}/queryList`, {}));
-    if (name === "record")
-      return ownerData(await owner.post(`/${root}/queryById`, { id: key }));
+    if (type === ACTION && (name === "list" || name === "record" || name === "definition" || name === "explanation")) {
+      type ActionRecordFact = { id: string; name: string; statusLabel: string };
+      const toRecord = (action: ActionRecordFact) => ({
+        primaryKey: action.id, label: action.name, fields: { status: action.statusLabel },
+      });
+      if (name === "list") {
+        const actions = ownerData(await owner.post("/action/queryList", {})) as ActionRecordFact[];
+        return actions.map(toRecord);
+      }
+      const action = ownerData(await owner.post("/action/queryById", { id: key })) as ActionRecordFact & {
+        definition: unknown; function: { code: string }; codeHash: string; explanationVersion: number; codeSegments: unknown;
+      };
+      if (name === "record") return toRecord(action);
+      if (name === "definition") return action.definition;
+      const { function: { code }, codeHash, explanationVersion, codeSegments } = action;
+      return { code, codeHash, explanationVersion, codeSegments };
+    }
+    if (type === ACTION && name === "query") return ownerData(await owner.post("/action/queryList", {}));
     if (name === "form" || name === "createForm") return ownerData(await owner.post(`/${root}/${type === ACTION ? "definitionForm" : "form"}`, {
       target: name === "createForm" ? { kind: "draft" } : { kind: "object", objectType: type, primaryKey: key },
       changedField: parameters.changedField ?? null, values: parameters.values,
     }));
-    if (name === "deleteRefusal") return type === ACTION
-      ? ownerData(await owner.post("/action/queryById", { id: key, purpose: "delete-availability" }))
-      : ownerData(await owner.post(`/${root}/deleteRefusal`, { id: key }));
+    // The fixture owner's delete rules stand in for the Java delete refusal reads.
+    if (name === "deleteRefusal") return ownerData(await owner.post(`/fixture/${root}/deleteRefusal`, { id: key }));
   }
   return await customerOwnerRead(call, owner, viewer) ?? await modelOwnerRead(call, owner, viewer);
 };
@@ -299,7 +368,7 @@ beforeAll(async () => {
   contentRoot = await mkdtemp(path.join(os.tmpdir(), "panel-pilot-"));
   cataloguePath = await writeBundledAppSdkFixture(contentRoot);
   installContentLayout({
-    runtimeRoot: contentRoot, publicSkillsRoot: contentRoot, runtimeResources: [],
+    runtimeRoot: contentRoot, publicSkillsRoot: contentRoot, knowledgeRoot: contentRoot, runtimeResources: [],
     prompts: [{ from: fileURLToPath(new URL("../../../prompts", import.meta.url)), to: "." }],
   });
 
@@ -410,7 +479,7 @@ beforeAll(async () => {
   });
   app.get("/ontology/model/object-types", (req, res) => {
     expect(req.header("tk")).toBe("pilot-reader");
-    res.json([{ className: "warehouse", showName: "Warehouse", classDesc: "", attributeCount: 1,
+    res.json([{ className: "warehouse", showName: "Warehouse", displayLabel: "Warehouse", classDesc: "", attributeCount: 1,
       businessKeyCount: 0, relationshipCount: 1, primaryKey: { status: "ok", count: 1, name: "id", showName: "id" } }]);
   });
   app.get("/ontology/model/relationships", (req, res) => {
@@ -507,12 +576,6 @@ beforeAll(async () => {
       if (endpoint === "queryList") {
         expect(req.body).toEqual({});
         res.json({ success: true, data: [action] });
-      } else if (endpoint === "queryById" && req.body.purpose === "delete-availability") {
-        expect(req.header("Accept-Language")).toBe("zh-CN");
-        expect([action.id, "system-review"]).toContain(req.body.id);
-        res.json({ success: true, data: {
-          reason: req.body.id === "system-review" ? "系统自带动作不能删除" : null,
-        } });
       } else if (endpoint === "queryById") {
         expect(req.body).toEqual({ id: action.id });
         res.json({ success: true, data: action });
@@ -567,8 +630,15 @@ beforeAll(async () => {
       } });
     });
   }
+  // The action owner's deletion rule: a system action cannot be deleted.
+  app.post("/fixture/action/deleteRefusal", (req, res) => {
+    expect(req.header("tk")).toBe("pilot-reader");
+    expect(req.header("Accept-Language")).toBe("zh-CN");
+    expect(["review", "system-review"]).toContain(req.body.id);
+    res.json({ success: true, data: { reason: req.body.id === "system-review" ? "系统自带动作不能删除" : null } });
+  });
   // The function owner's deletion rule in the reader's language: the pilot function is referenced, any other is free.
-  app.post("/function/deleteRefusal", (req, res) => {
+  app.post("/fixture/function/deleteRefusal", (req, res) => {
     expect(req.header("tk")).toBe("pilot-reader");
     const referenced: Record<string, string> = {
       "zh-CN": "被指标引用的函数不能修改或删除", en: "Function referenced by MetricView cannot be modified or deleted",
@@ -634,7 +704,7 @@ beforeAll(async () => {
     res.json({
       success: true,
       data: {
-        id: RETRIEVAL_AGENT_ID, kind: "retrieval", name: "Data retrieval", modelSelection: { modelId: null }, editable: false,
+        id: RETRIEVAL_AGENT_ID, kind: "retrieval", name: "Data retrieval", applicationId: null, modelSelection: { modelId: null }, editable: false,
       },
     });
   });
@@ -722,6 +792,15 @@ beforeAll(async () => {
     Object.assign(req, { domainId: "pilot", userId: "reader", userName: "Pilot Reader", token: "pilot-reader", locale: req.header("Accept-Language") });
     next();
   };
+  app.post("/internal/workbench-panel-reads", (req, _res, next) => {
+    if (req.body.kind === "read") {
+      for (const { call } of req.body.reads as { call?: Parameters<PanelFixtureRead>[0] }[]) {
+        if (call && (call.type === METRIC_VIEW || call.type === FUNCTION) && catalogueReadNames.has(call.name))
+          lastCatalogueRead = { call, tk: req.header("tk"), language: req.header("Accept-Language") };
+      }
+    }
+    next();
+  });
   mountWorkbenchPanelReadsOwner(app, { token: "fixture-service", viewer: () => ({ domainId: "pilot", userId: "reader", userName: "Pilot Reader" }), read: pilotOwnerRead });
   const { createProductPanelReadRouter } = await import("../routes/product-panel-data");
   app.use("/api", createProductPanelReadRouter(authenticate));
@@ -1110,7 +1189,7 @@ it("registers and reads an author-named datum through the SDK catalogue wildcard
     components: [...catalogue.components, {
       componentId: "Data", module: "@ontomato/sdk/base", exportName: "Data", role: "presentation",
       meaning: "Supplies author-named data to the panel.", ports: { props: [], events: [], slots: [] },
-      data: { "*": { results: ["panelGraphNeighbors"], required: false, runtimeParams: ["node", "page"] } },
+      data: { "*": { results: ["platform:OntologyGraph/Neighbors"], required: false, runtimeParams: ["node", "page"] } },
     }],
   }));
 
@@ -1182,7 +1261,6 @@ it("reads agent settings and reference options with the panel viewer", async () 
         remove: { operation: { kind: "PlatformOperation", id: "agents.delete" }, target: { input: "agent" } },
       },
     },
-    models: picker("platform:ModelOption"),
     tools: picker("platform:ExternalMcpService"),
     users: picker("platform:User", { keyword: { kind: "scalar", type: "string" }, page: { kind: "json" } },
       { keyword: { input: "keyword" }, page: { input: "page" } }),
@@ -1245,20 +1323,20 @@ it("reads agent settings and reference options with the panel viewer", async () 
     status: "ready", value: { save: { kind: "form.save", target: { source: "draft", slot: "definition" } } },
   });
   const disabled = { primaryKey: agentId, label: "Inventory analyst",
-    fields: { name: "Inventory analyst", description: "Inventory summary", icon: "", agentTitle: ["Inventory analyst", ""], enabled: "Disabled", category: "Custom" }, tones: { enabled: "default" } };
+    fields: { name: "Inventory analyst", description: "Inventory summary", icon: "", agentTitle: ["Inventory analyst", ""], enabled: "Disabled", enabledValue: false, delegationProviderId: "workbench", delegationAgentId: agentId, category: "Custom", applicationName: "智能体平台" }, tones: { enabled: "default" } };
   expect(await ready("agents", "rows")).toEqual(expect.arrayContaining([
     expect.objectContaining(disabled),
     expect.objectContaining({ primaryKey: RETRIEVAL_AGENT_ID, outputs: expect.objectContaining({ canEdit: false }) }),
   ]));
   expect(await ready("summary", "record", { agent })).toMatchObject({
-    ...disabled, fieldLabels: { description: "Description", enabled: "Enabled", category: "Category" },
+    ...disabled, fieldLabels: { description: "Description", enabled: "Enabled", category: "Category", applicationName: "Application" },
   });
   const setEnabled = (enabled: boolean) => state.pool!.query(
     `UPDATE "${state.schema}".assistant_agents SET enabled=$2 WHERE id=$1`, [agentId, enabled],
   );
   await setEnabled(true);
   try {
-    const enabled = { ...disabled, fields: { ...disabled.fields, enabled: "Enabled" }, tones: { enabled: "success" } };
+    const enabled = { ...disabled, fields: { ...disabled.fields, enabled: "Enabled", enabledValue: true }, tones: { enabled: "success" } };
     expect(await ready("agents", "rows")).toContainEqual(expect.objectContaining(enabled));
     expect(await ready("summary", "record", { agent })).toMatchObject(enabled);
   } finally {
@@ -1277,10 +1355,11 @@ it("reads agent settings and reference options with the panel viewer", async () 
     name: "", enabled: true, modelSelection: { modelId: null }, skills: [], publicationAccess: { kind: "private" },
   });
   // The empty choice, following the domain's default model, comes first (原页面对照《智能体设置》, f3468a825).
-  expect(panelOptionListSchema.parse(await ready("models", "options")).options.map(option => option.value)).toEqual([null, "demo-chat"]);
-  const models = panelOptionListSchema.parse(await ready("models", "selected", { values: ["missing", "demo-chat", null] }));
-  expect(models.options.map(option => option.value)).toEqual(["missing", "demo-chat", null]);
-  expect(models.options[0]?.unavailable?.reason).toEqual(expect.any(String));
+  for (const answer of [form, createForm]) {
+    const model = answer.fields.find(field => field.path === "/modelSelection")?.control;
+    expect(model).toMatchObject({ kind: "select", presentation: "cascade" });
+    expect(model?.kind === "select" && model.options.map(option => option.value)).toEqual([{ modelId: null }, { modelId: "demo-chat" }]);
+  }
   const service = { primaryKey: mcpServiceId, value: mcpServiceId, label: "Inventory tools" };
   expect(panelOptionListSchema.parse(await ready("tools", "options")).options).toEqual([service]);
   const unavailableId = randomUUID();
@@ -1292,7 +1371,8 @@ it("reads agent settings and reference options with the panel viewer", async () 
   const users = panelOptionListSchema.parse(await ready("users", "options", { keyword: "Ada", page: { number: 2, size: 5 } }));
   expect(users).toEqual({ options: [{ primaryKey: "ada", value: "ada", label: "Ada" }] });
   expect(panelOptionListSchema.parse(await ready("users", "selected", { values: ["former", null] })).options).toMatchObject([
-    { value: "former", label: "Former reader", unavailable: { reason: expect.any(String) } }, { value: null },
+    { primaryKey: "former", value: "former", label: "Former reader", unavailable: { reason: expect.stringMatching(/\S/u) } },
+    { primaryKey: "@default", value: null },
   ]);
   const governance = { namespace: { kind: "provider", provider: "ontology" }, name: "knowledge-governance" };
   const missing = { namespace: { kind: "domain", domainId: "elsewhere" }, name: "private-skill" };
@@ -1372,10 +1452,13 @@ async function ownerReadPanel(
 it("reads the metric and function catalogues, a definition and its forms with the panel viewer", async () => {
   for (const { objectType, definition } of catalogueOwners) {
     const type = { kind: "PlatformObjectType", id: objectType };
+    const search = definition.name.slice(0, 4);
+    const size = 10;
+    const identity = { tk: "pilot-reader", language: "zh-CN" };
     const selected = (primaryKey: string) => ({ object: { literal: { className: objectType, primaryKey } } });
     const read = await ownerReadPanel(`owner-${objectType.slice("platform:".length).toLowerCase()}`, {
       list: { componentId: "@ontomato/sdk:ObjectList", data: { rows: {
-        source: { type }, read: "query", params: { search: { literal: definition.name.slice(0, 4) }, size: { literal: 10 } },
+        source: { type }, read: "query", params: { search: { literal: search }, size: { literal: size } },
       } } },
       summary: { componentId: "@ontomato/sdk:ObjectSummary", data: {
         record: { source: selected(definition.id), read: "record", params: {} },
@@ -1392,7 +1475,11 @@ it("reads the metric and function catalogues, a definition and its forms with th
     expect(await read("list", "rows")).toMatchObject({
       status: "ready", value: { rows: [{ primaryKey: definition.id, label: definition.name }], total: 1 },
     });
+    expect(lastCatalogueRead).toEqual({ call: { type: objectType, name: "query", parameters: { search, size } }, ...identity });
     expect(await read("summary", "record")).toMatchObject({ status: "ready", value: { primaryKey: definition.id } });
+    expect(lastCatalogueRead).toEqual({
+      call: { type: objectType, name: "record", parameters: { primaryKey: definition.id } }, ...identity,
+    });
     expect(await read("missing", "record")).toEqual({ status: "error", message: "Definition not found" });
     expect(await read("definition", "form")).toMatchObject({ status: "ready", value: { values: { name: "Draft" }, errors: [] } });
     expect(await read("create", "form")).toMatchObject({ status: "ready", value: { values: { name: "" } } });
@@ -1655,7 +1742,7 @@ async function withMetricProjection(
   const catalogue = appsSdkComponentCatalogSchema.parse(JSON.parse(installed));
   await writeFile(cataloguePath, JSON.stringify({
     ...catalogue, components: catalogue.components.map(component => component.componentId === "MetricViewData"
-      ? { ...component, data: { result: { results: ["metricOutput"], required: true } } } : component),
+      ? { ...component, data: { result: { results: ["platform:MetricView/Output"], required: true } } } : component),
   }));
   try {
     const read = await ownerReadPanel(family, {
@@ -1691,10 +1778,10 @@ it("gives a metric parameter the chosen object's key and keeps the owner's trunc
     const customer = { className: "person", primaryKey: "p1" };
     // A partial result is still the owner's answer, with its hint, even when the processed part has no rows.
     expect(await read({ customer, year: 2024 })).toEqual({
-      status: "ready", value: { columns, rows: [{ value: 15 }], truncation: metricTruncation, sourceObjectTypes: [] },
+      status: "ready", value: { columns, rows: [{ value: 15 }], truncation: metricTruncation, sourceObjectTypes: [] }, sourceObjectTypes: [],
     });
     expect(await read({ customer, year: 2025 })).toEqual({
-      status: "ready", value: { columns, rows: [], truncation: metricTruncation, sourceObjectTypes: [] },
+      status: "ready", value: { columns, rows: [], truncation: metricTruncation, sourceObjectTypes: [] }, sourceObjectTypes: [],
     });
     for (const [year, { status, message }] of Object.entries(metricRefusals))
       expect(await read({ customer, year: Number(year) }))

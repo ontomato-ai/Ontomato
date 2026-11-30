@@ -8,7 +8,7 @@ import {
 } from "@ontomato/contracts/panel-operations";
 import { HttpError } from "../../utils/errors";
 import { cachedZodToRuntimeJsonSchema } from "../../utils/zod-json-schema";
-import { createCustomerOntologyReadAdapter } from "../ontology-model/customer-reads";
+import { readCustomerRecord } from "../ontology-model/customer-reads";
 import {
   affected, ownerEnvelopeSchema, ownerPost, ownerWriteFailure, type DataQueryOperationHost as Host,
 } from "../product-panels/data-query-operations";
@@ -290,7 +290,8 @@ async function execute(host: Host, resolved: ResolvedObjectAction, values: Recor
   body.set("id", resolved.actionId);
   body.set("param", JSON.stringify(form.parameters));
   const response = await host.request(`${DATA_QUERY_GATEWAY}/action/execute`, { method: "POST", body });
-  if (!response.ok && response.status !== 403)
+  // 403 and 422 (a preview's Action never runs) carry the owner's own refusal envelope, shown as it answered.
+  if (!response.ok && response.status !== 403 && response.status !== 422)
     throw new HttpError(response.status, "Owner request failed: /action/execute", "OWNER_UNAVAILABLE");
   const envelope = ownerEnvelopeSchema.parse(await response.json());
   if (!envelope.success) return ownerWriteFailure(envelope, "ACTION_EXECUTE_FAILED", "The owner could not execute the action");
@@ -359,8 +360,11 @@ export function objectActionOperation<T extends ResolvedObjectAction>(resolved: 
     inputSchema,
     resultSchema: objectActionResultSchema,
     // The object's name as the confirming person reads it; the customer ontology owner answers a refusal or a missing one.
-    targetLabel: async (host: PanelOperationHost) =>
-      (await createCustomerOntologyReadAdapter(host.initiator.owner, host.initiator.credentials).record(objectType, primaryKey)).label,
+    async targetLabel(host: PanelOperationHost) {
+      const result = await readCustomerRecord(host.initiator.owner, host.initiator.credentials, objectType, primaryKey);
+      if (!result.ok) throw result.error;
+      return result.record.label;
+    },
     execute: (host: PanelOperationHost, _target: { kind: "object"; objectType: string; primaryKey: string }, input: Record<string, unknown>) =>
       execute(host, resolved, (input as z.infer<typeof objectActionInputSchema>).values),
   } satisfies TargetedObjectActionOperation;

@@ -1,17 +1,17 @@
-import { sessionHistoryQuerySchema } from "@ontomato/contracts/session-history";
 import { Router } from "express";
 import { z } from "zod";
 import { agentHostSessionPageQuerySchema, agentHostCreateSessionSchema, agentHostSendRequestSchema, agentHostRenameSessionSchema, agentHostSessionStatusRequestSchema, agentHostSessionRunSnapshotSchema, agentHostSessionRunEventsQuerySchema } from "@ontomato/contracts/agent-host";
 import { presentationCallRequestSchema, presentationReceiptSchema } from "@ontomato/contracts/agent-presentation";
 import { runtimeRelativePathSchema } from "@ontomato/contracts/agent-runtime-values";
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
-import { publicSnapshot, publicFrame, runStatusView } from "../../platform/agent-runtime/projection";
+import { publicSnapshot, runStatusView } from "../../platform/agent-runtime/projection";
 import { buildAttachmentContentDisposition } from "../utils/http";
 import { context, id, wrap } from "../utils/agent-host";
 import type { AgentHostService } from "../../services/agent-host/types";
 import { openPresentationView, PRESENTATION_CALL_PATH, receivePresentation, requestPresentation } from "../../services/agent-host/presentation";
 import type { RuntimeCallback } from "../../services/agent-runtime/callback-credential";
 import { HttpError } from "../../utils/errors";
+import { refuseAgentExecution } from "../../utils/request-identity";
 import { publishBrowserEvents } from "./browser-events";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 export function createAgentHostRouter(service: AgentHostService<[AssistantCredentials]>, workspaces = false) {
@@ -32,6 +32,7 @@ router.get(
 router.post(
   "/sessions",
   wrap(async (req, res) => {
+    refuseAgentExecution(req);
     const { owner, credentials } = context(req);
     res
       .status(201)
@@ -113,9 +114,6 @@ router.post(
     );
   }),
 );
-router.get("/sessions/:sessionId/history", wrap(async (req, res) => {
-  res.json(await service.history(id(req, "sessionId"), context(req).owner, sessionHistoryQuerySchema.parse(req.query)));
-}));
 router.get(
   "/sessions/:sessionId",
   wrap(async (req, res) => {
@@ -138,6 +136,8 @@ router.patch("/sessions/:sessionId", wrap(async (req, res) => {
 router.post(
   "/sessions/:sessionId/runs",
   wrap(async (req, res) => {
+    // A run messages another conversation only through its own agent channel, never as its user.
+    refuseAgentExecution(req);
     const c = context(req);
     res
       .status(202)
@@ -179,25 +179,6 @@ router.post(
         c.credentials,
       ),
     );
-  }),
-);
-router.post(
-  "/sessions/:sessionId/runs/:runId/events",
-  wrap(async (req, res) => {
-    const { owner } = context(req), runId = id(req, "runId");
-    const cursor = {
-      runId,
-      seq: z.coerce.number().int().nonnegative().parse(req.query.afterSeq),
-      streamId: uuid.parse(req.query.streamId),
-    };
-    await publishBrowserEvents(req, res, async ({ signal, open, send }) => {
-      await service.ownRun(id(req, "sessionId"), runId, owner);
-      open();
-      await new RuntimeClient(owner.domainId).stream(cursor, async raw => {
-        const frame = publicFrame(raw);
-        if (frame) send(frame);
-      }, signal);
-    });
   }),
 );
 router.get(

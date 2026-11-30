@@ -13,7 +13,7 @@ import AdmZip from "adm-zip";
 import pg from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
-  AGENT_DEFINITION, DELETE_SKILL, EXPORT_FEEDBACK, EXPORT_SKILL, FEEDBACK_RECORD, IMPORT_SKILL, SKILL,
+  AGENT_DEFINITION, DELETE_SKILL, EXPORT_FEEDBACK, EXPORT_SKILL, FEEDBACK_RECORD, IMPORT_SKILL, SKILL, USER,
 } from "@ontomato/contracts/panel-client-requests";
 import { productPanelOperationsReadResponseSchema } from "@ontomato/contracts/panel-host";
 import { workbenchManagement } from "@ontomato/contracts/workbench-management";
@@ -266,7 +266,7 @@ beforeAll(async () => {
   contentRoot = await mkdtemp(path.join(os.tmpdir(), "panel-m7-content-"));
   publicSkillsRoot = await mkdtemp(path.join(os.tmpdir(), "panel-m7-public-"));
   await writeBundledAppSdkFixture(contentRoot);
-  installContentLayout({ runtimeRoot: contentRoot, publicSkillsRoot, prompts: [], runtimeResources: [] });
+  installContentLayout({ runtimeRoot: contentRoot, publicSkillsRoot, prompts: [], knowledgeRoot: contentRoot, runtimeResources: [] });
 
   await mkdir(path.join(publicSkillsRoot, "builtin-skill"), { recursive: true });
   await writeFile(
@@ -368,6 +368,38 @@ beforeAll(async () => {
       },
     });
   });
+  const fixtureRunMessages = (runId: string) => {
+    const targetId = Object.entries(runIds).find(([, value]) => value === runId)?.[0];
+    const msgId = targetId ? messageTargets[targetId as keyof typeof messageTargets] : randomUUID();
+    return [
+      {
+        id: randomUUID(),
+        runId,
+        messageSeq: 1,
+        contextSeq: 1,
+        message: { role: "user", content: `Prompt for ${runId}`, timestamp: 1 },
+      },
+      {
+        id: msgId,
+        runId,
+        messageSeq: 2,
+        contextSeq: 2,
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: `Answer for ${runId}` }],
+          api: null,
+          provider: null,
+          model: null,
+          usage: null,
+          stopReason: "stop",
+          timestamp: 2,
+        },
+      },
+    ];
+  };
+  app.post("/v1/runs/messages", (req, res) => {
+    res.json({ runs: (req.body.runIds as string[]).map(runId => ({ runId, messages: fixtureRunMessages(runId) })) });
+  });
   app.get("/v1/runs/:runId", (req, res) => {
     const runId = req.params.runId;
     const targetId = Object.entries(runIds).find(([, value]) => value === runId)?.[0];
@@ -434,18 +466,21 @@ beforeAll(async () => {
     Object.assign(req, { domainId, userId: "owner-1", token, locale: req.header("Accept-Language") ?? "en" });
     next();
   };
-  const m7OwnerRead: PanelFixtureRead = async ({ type, name }, owner) => {
+  const m7OwnerRead: PanelFixtureRead = async ({ type, name, parameters }, owner) => {
     if (type === FEEDBACK_RECORD && ["query", "counts", "record"].includes(name)) {
       const operationId = workbenchManagement.feedbackRead.id;
       await owner.post("/internal/workbench-management/require", { domainId, operationId });
       return operationId;
     }
+    if (type === USER && name === "principalDirectory") {
+      return { options: (parameters as { ids?: string[] }).ids?.map(id => ({ id, name: "Owner One", kind: "member" })) ?? [] };
+    }
     if (type === SKILL) {
-      if (name === "count" || name === "queryWithDeleteAccess") {
+      if (name === "count") {
         await owner.post("/internal/workbench-management/require", { domainId, operationId: workbenchManagement.skillLibraryRead.id });
-        if (name === "count") return true;
+        return true;
       }
-      if (name === "queryWithDeleteAccess" || name === "deleteAccess")
+      if (name === "deleteAccess")
         return managementOperations.has(workbenchManagement.skillLibraryChange.id)
           ? { allowed: true }
           : { allowed: false, code: "PERMISSION_DENIED", reason: "Management operation forbidden" };

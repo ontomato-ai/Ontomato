@@ -312,7 +312,7 @@ describe("RecordGraph Pack C enhancements (G3 + G4)", () => {
       componentId: "@ontomato/sdk:RecordGraph",
       onChoose: (value) => chosen.push(value),
     });
-    await vi.waitFor(() => expect(canvasState.nodes).toHaveLength(2), { timeout: 5000 });
+    await vi.waitFor(() => expect(canvasState.nodes).toHaveLength(2));
     await nextTick();
 
     // Single-click selects the node without firing choose.
@@ -577,7 +577,7 @@ describe("ProductAssetGraph (D1, panelUsable: false)", () => {
     app.use(createTestI18n());
     app.mount(host);
     mounted.push(app);
-    await vi.waitFor(() => expect(host.querySelector("[data-product-graph-node='asset:app-1']")).not.toBeNull(), { timeout: 5000 });
+    await vi.waitFor(() => expect(host.querySelector("[data-product-graph-node='asset:app-1']")).not.toBeNull());
 
     expect(host.querySelector("[data-product-graph-action='expand']")).toBeNull();
     host.querySelector<SVGGElement>("[data-product-graph-node='asset:app-1']")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));

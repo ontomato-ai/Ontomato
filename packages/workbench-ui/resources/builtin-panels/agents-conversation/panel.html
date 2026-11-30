@@ -1,0 +1,26 @@
+<div id="app" class="agents-conversation">
+  <Projection slot="chat" @error="reportConversationError">
+    <template #message-actions="{ sessionId, runId }">
+      <OperationButton v-if="diagnosisPath && sessionId && runId" operation="diagnoseTurn"
+        icon="wrench" icon-only text hide-when-unavailable :notify-success="false"
+        :parameters="{ runId }" @done="openDiagnosis" />
+    </template>
+  </Projection>
+</div>
+<style>
+  .agents-conversation { display: flex; flex: 1; min-width: 0; min-height: 0; height: 100%; }
+  .agents-conversation > .sdk-panel-member { flex: 1; }
+  .agents-conversation .response-footer .sdk-operation-button button {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    color: var(--sdk-text-color-placeholder);
+  }
+  .agents-conversation .response-footer .sdk-operation-button button:hover {
+    background: var(--sdk-fill-color);
+    color: var(--sdk-text-color-regular);
+  }
+  .agents-conversation .sdk-agent-chat { flex: 1; min-height: 0; border: 0; border-radius: 0; }
+</style>

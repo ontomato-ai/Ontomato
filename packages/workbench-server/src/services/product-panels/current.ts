@@ -1,3 +1,4 @@
+import { fixedProductAllows } from "@ontomato/contracts/fixed-product-access";
 import { themeOverrideProblems } from "@ontomato/design-tokens/theme-overrides";
 import { PAGE_OPERATOR_SKILL, runtimeSkillKey } from "@ontomato/contracts/agent-runtime-skills";
 import {
@@ -17,8 +18,11 @@ import { HttpError } from "../../utils/errors";
 import { tForLocale } from "../../i18n";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import type { ObjectPublicationAccess } from "@ontomato/contracts/object-publication";
-import { requireAllowed, requireObject, writeFirstPublication } from "../product-governance/authorization";
-import { currentDefinition, currentDefinitionAccess, definitionKinds, definitionVisibleInRange, requireCurrentDefinitionUse, requireCurrentUseAllowed, type ProductUseRanges } from "./access";
+import { decideObjects, requireAllowed, requireObject, writeFirstPublication } from "../product-governance/authorization";
+import { applicationAssetsStore } from "../application-assets/store";
+import { assertPanelAssetReferencesExist, type PanelAssetCheckTarget } from "../application-assets/validate";
+import { scanPanelContentAssetReferences } from "@ontomato/contracts/application-assets";
+import { currentDefinition, currentDefinitionAccess, definitionKinds, definitionVisibleInRange, panelUseForbidden, requireCurrentDefinitionUse, requireCurrentUseAllowed, type ProductUseRanges } from "./access";
 import { notifyProductDefinitionChanged } from "./definition-stream";
 import { assistantStore } from "../assistant/store";
 import { configuredAssistantSkills } from "../assistant/skill-selection";
@@ -61,6 +65,11 @@ async function readCurrentRecord(
     const label = kind === "panel" ? "Panel" : "Projection";
     throw new HttpError(404, management ? `${label} '${id}' does not exist` : "Current product definition not found", "PRODUCT_UNAVAILABLE");
   }
+  if (kind === "panel" && management) {
+    const { allowed, editable } = await readPanelManagementAccess(owner, credentials, row);
+    if (!allowed) throw panelUseForbidden(credentials.locale);
+    return { row, editable };
+  }
   const { decisions, editable } = await currentDefinitionAccess(kind, [row], owner.domainId, credentials);
   const canEdit = editable.has(id);
   if (!management || !canEdit) requireCurrentUseAllowed(kind, decisions[0], credentials.locale);
@@ -83,8 +92,10 @@ export async function readCurrentContentInRange(
 }
 
 export async function readPanelManagementAccess(owner: ProductOwner, credentials: AssistantCredentials, row: CurrentProductRow) {
-  const { decisions, editable } = await currentDefinitionAccess("panel", [row], owner.domainId, credentials);
-  return { allowed: decisions[0].allowed || editable.has(row.id), editable: editable.has(row.id) };
+  if (row.domainId === null) return { allowed: fixedProductAllows("PANEL", "USE"), editable: false };
+  const panel = currentDefinition("panel", row, owner.domainId);
+  const [view, edit] = await decideObjects([{ ...panel, verb: "VIEW" }, { ...panel, verb: "EDIT" }], credentials);
+  return { allowed: view.allowed, editable: edit.allowed };
 }
 export async function readCurrentProjection(owner: ProductOwner, credentials: AssistantCredentials, id: string, reportMissingToAuthor = false) {
   const { row, editable } = await readCurrentRecord(owner, credentials, "projection", id, reportMissingToAuthor);
@@ -274,7 +285,7 @@ export async function validateApplicationPanelReferences(request: ApplicationRef
 async function validateApplicationReferences(client: PoolClient,
   request: ApplicationReferences, locale?: string) {
   const { domainId, framePanelId, uses, delivery } = request;
-  const panels = new Map<string, Pick<ProductPanel, "manifest">>();
+  const panels = new Map<string, Pick<ProductPanel, "manifest" | "content">>();
   const projections = new Set<string>();
   const pending = new Set(uses.map(use => use.panelId));
   if (framePanelId !== undefined) pending.add(framePanelId);
@@ -363,11 +374,9 @@ async function validateApplicationReferences(client: PoolClient,
     const { defaultAgent } = use;
     if (!defaultAgent || domainId === null) continue;
     if (!definitions) {
-      const stored = await assistantStore.agents(domainId);
-      const diagnosis = await assistantStore.opsDiagnosis?.(domainId);
-      definitions = diagnosis ? [...stored, diagnosis] : stored;
+      definitions = await assistantStore.channelAgents(domainId);
     }
-    const unavailable = (reason: "missing" | "disabled" | "missingSkill") => new HttpError(
+    const unavailable = (reason: "missing" | "disabled" | "missingSkill" | "wrongApplication") => new HttpError(
       409,
       tForLocale(locale, `panels.productCatalog.defaultAgent.${reason}`),
       "PAGE_DEFAULT_AGENT_UNAVAILABLE",
@@ -375,6 +384,7 @@ async function validateApplicationReferences(client: PoolClient,
     );
     const choice = resolveDefaultAgent(definitions, defaultAgent);
     if ("reason" in choice) throw unavailable(choice.reason);
+    if (choice.agent.application_id !== "agents") throw unavailable("wrongApplication");
 
     const key = runtimeSkillKey(PAGE_OPERATOR_SKILL);
     if (!configuredAssistantSkills(choice.agent).some(skill => runtimeSkillKey(skill) === key))
@@ -384,6 +394,29 @@ async function validateApplicationReferences(client: PoolClient,
     if (!panels.has(id)) throw new HttpError(400, `Panel '${id}' is not reachable from the application`, "INVALID_PANEL_DELIVERY");
   for (const id of delivery.projections)
     if (!projections.has(id)) throw new HttpError(400, `Projection '${id}' is not reachable from the application`, "INVALID_PANEL_DELIVERY");
+
+  const assetTargets: PanelAssetCheckTarget[] = [];
+  let hasAssetRefs = false;
+  for (const [panelId, panel] of panels) {
+    const scanned = scanPanelContentAssetReferences(
+      { html: panel.content.html, ...(panel.content.style !== undefined && { style: panel.content.style }) },
+      { html: `panel '${panelId}' (panel.html)`, style: `panel '${panelId}' (panel.css)` },
+    );
+    if (scanned.all.length > 0) hasAssetRefs = true;
+    assetTargets.push({
+      fileLabelHtml: `panel '${panelId}' (panel.html)`,
+      fileLabelStyle: `panel '${panelId}' (panel.css)`,
+      html: panel.content.html,
+      ...(panel.content.style !== undefined && { style: panel.content.style }),
+    });
+  }
+  if (hasAssetRefs) {
+    const manifest = domainId !== null && "applicationId" in request && request.applicationId
+      ? await applicationAssetsStore.listManifest(domainId, request.applicationId, client)
+      : {};
+    assertPanelAssetReferencesExist(assetTargets, new Set(Object.keys(manifest)));
+  }
+
   await compileRegisteredPanelRoots(client, domainId, pending);
 }
 

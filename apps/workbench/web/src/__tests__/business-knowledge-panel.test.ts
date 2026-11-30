@@ -706,25 +706,25 @@ afterEach(() => {
 });
 
 describe("business-knowledge builtin panel formTarget synchronization", () => {
-  it("human flow: editing and saving A, then selecting B and clicking Edit targets and saves B", { timeout: 20000 }, async () => {
+  it("human flow: editing and saving A, then selecting B and clicking Edit targets and saves B", async () => {
     const route = mountKnowledgeRoute({ initialState: { selected: knowledgeRef(ENTRY_A) } });
     const { app, element } = await route.open();
     try {
       await vi.waitFor(() => {
         expect(findButton(element, "Edit")).toBeTruthy();
         expect(findListOption(element, "Refund SLA")).toBeTruthy();
-      }, { timeout: 5000 });
+      });
 
       findButton(element, "Edit")!.click();
       await vi.waitFor(() => {
         expect(formHeading(element)).toBe("Edit Knowledge");
         expect(titleInput(element)?.value).toBe("Order Cutoff Rule");
-      }, { timeout: 5000 });
+      });
 
       setTitleInput(element, "Order Cutoff Rule v2");
       await vi.waitFor(() => {
         expect(findButton(element, "Save")?.disabled).toBe(false);
-      }, { timeout: 5000 });
+      });
       findButton(element, "Save")!.click();
 
       await vi.waitFor(() => {
@@ -732,31 +732,31 @@ describe("business-knowledge builtin panel formTarget synchronization", () => {
         expect(route.savedCalls[0]?.targetPrimaryKey).toBe(ENTRY_A);
         expect(route.savedCalls[0]?.values.knowledgeTitle).toBe("Order Cutoff Rule v2");
         expect(formHeading(element)).toBeNull();
-      }, { timeout: 5000 });
+      });
 
       clickListOption(element, "Refund SLA");
       await vi.waitFor(() => {
         expect(route.router.currentRoute.value.query.selected).toBe(ENTRY_B);
         expect(element.textContent).toContain("Refunds settle within 3 business days.");
-      }, { timeout: 5000 });
+      });
 
       findButton(element, "Edit")!.click();
       await vi.waitFor(() => {
         expect(formHeading(element)).toBe("Edit Knowledge");
         expect(titleInput(element)?.value).toBe("Refund SLA");
-      }, { timeout: 5000 });
+      });
 
       setTitleInput(element, "Refund SLA v2");
       await vi.waitFor(() => {
         expect(findButton(element, "Save")?.disabled).toBe(false);
-      }, { timeout: 5000 });
+      });
       findButton(element, "Save")!.click();
 
       await vi.waitFor(() => {
         expect(route.savedCalls).toHaveLength(2);
         expect(route.savedCalls[1]?.targetPrimaryKey).toBe(ENTRY_B);
         expect(route.savedCalls[1]?.values.knowledgeTitle).toBe("Refund SLA v2");
-      }, { timeout: 5000 });
+      });
       expect(route.records.get(ENTRY_A)?.knowledgeTitle).toBe("Order Cutoff Rule v2");
       expect(route.records.get(ENTRY_B)?.knowledgeTitle).toBe("Refund SLA v2");
     } finally {
@@ -764,32 +764,32 @@ describe("business-knowledge builtin panel formTarget synchronization", () => {
     }
   });
 
-  it("agent present flow: after saving A and returning to view, applying { selected: B, mode: 'edit' } retargets and saves B instead of A", { timeout: 20000 }, async () => {
+  it("agent present flow: after saving A and returning to view, applying { selected: B, mode: 'edit' } retargets and saves B instead of A", async () => {
     const route = mountKnowledgeRoute({ initialState: { selected: knowledgeRef(ENTRY_A) } });
     const { app, element } = await route.open();
     try {
       await vi.waitFor(() => {
         expect(findButton(element, "Edit")).toBeTruthy();
         expect(route.getController()).not.toBeNull();
-      }, { timeout: 5000 });
+      });
 
       // Edit and save A so formTarget holds A when returning to view mode.
       findButton(element, "Edit")!.click();
       await vi.waitFor(() => {
         expect(titleInput(element)?.value).toBe("Order Cutoff Rule");
-      }, { timeout: 5000 });
+      });
 
       setTitleInput(element, "Order Cutoff Rule Saved");
       await vi.waitFor(() => {
         expect(findButton(element, "Save")?.disabled).toBe(false);
-      }, { timeout: 5000 });
+      });
       findButton(element, "Save")!.click();
 
       await vi.waitFor(() => {
         expect(route.savedCalls).toHaveLength(1);
         expect(route.savedCalls[0]?.targetPrimaryKey).toBe(ENTRY_A);
         expect(formHeading(element)).toBeNull();
-      }, { timeout: 5000 });
+      });
 
       // Agent present per recipes.md: switch directly to editing B.
       route.getController()!.applyState({ selected: knowledgeRef(ENTRY_B), mode: "edit" });
@@ -797,7 +797,7 @@ describe("business-knowledge builtin panel formTarget synchronization", () => {
       await vi.waitFor(() => {
         expect(formHeading(element)).toBe("Edit Knowledge");
         expect(titleInput(element)?.value).toBe("Refund SLA");
-      }, { timeout: 5000 });
+      });
 
       const filled = await route.getController()!.fillForm!({
         member: "form",
@@ -808,14 +808,14 @@ describe("business-knowledge builtin panel formTarget synchronization", () => {
       await vi.waitFor(() => {
         expect(titleInput(element)?.value).toBe("Refund SLA by Agent");
         expect(findButton(element, "Save")?.disabled).toBe(false);
-      }, { timeout: 5000 });
+      });
       findButton(element, "Save")!.click();
 
       await vi.waitFor(() => {
         expect(route.savedCalls).toHaveLength(2);
         expect(route.savedCalls[1]?.targetPrimaryKey).toBe(ENTRY_B);
         expect(route.savedCalls[1]?.values.knowledgeTitle).toBe("Refund SLA by Agent");
-      }, { timeout: 5000 });
+      });
       expect(route.records.get(ENTRY_A)?.knowledgeTitle).toBe("Order Cutoff Rule Saved");
       expect(route.records.get(ENTRY_B)?.knowledgeTitle).toBe("Refund SLA by Agent");
     } finally {
@@ -823,20 +823,20 @@ describe("business-knowledge builtin panel formTarget synchronization", () => {
     }
   });
 
-  it("agent edit-mode switch: while already in edit mode on A, applying { selected: B, mode: 'edit' } switches formTarget to B", { timeout: 20000 }, async () => {
+  it("agent edit-mode switch: while already in edit mode on A, applying { selected: B, mode: 'edit' } switches formTarget to B", async () => {
     const route = mountKnowledgeRoute({ initialState: { selected: knowledgeRef(ENTRY_A) } });
     const { app, element } = await route.open();
     try {
       await vi.waitFor(() => {
         expect(findButton(element, "Edit")).toBeTruthy();
         expect(route.getController()).not.toBeNull();
-      }, { timeout: 5000 });
+      });
 
       findButton(element, "Edit")!.click();
       await vi.waitFor(() => {
         expect(formHeading(element)).toBe("Edit Knowledge");
         expect(titleInput(element)?.value).toBe("Order Cutoff Rule");
-      }, { timeout: 5000 });
+      });
 
       route.getController()!.applyState({ selected: knowledgeRef(ENTRY_B), mode: "edit" });
 
@@ -845,25 +845,25 @@ describe("business-knowledge builtin panel formTarget synchronization", () => {
         expect(route.router.currentRoute.value.query.selected).toBeUndefined();
         expect(formHeading(element)).toBe("Edit Knowledge");
         expect(titleInput(element)?.value).toBe("Refund SLA");
-      }, { timeout: 5000 });
+      });
 
       setTitleInput(element, "Refund SLA Switched");
       await vi.waitFor(() => {
         expect(findButton(element, "Save")?.disabled).toBe(false);
-      }, { timeout: 5000 });
+      });
       findButton(element, "Save")!.click();
 
       await vi.waitFor(() => {
         expect(route.savedCalls).toHaveLength(1);
         expect(route.savedCalls[0]?.targetPrimaryKey).toBe(ENTRY_B);
         expect(route.savedCalls[0]?.values.knowledgeTitle).toBe("Refund SLA Switched");
-      }, { timeout: 5000 });
+      });
     } finally {
       app.unmount();
     }
   });
 
-  it("dirty edit guard on row click: declining leave keeps A and unsaved edits; confirming switches to B view and syncs formTarget", { timeout: 20000 }, async () => {
+  it("dirty edit guard on row click: declining leave keeps A and unsaved edits; confirming switches to B view and syncs formTarget", async () => {
     let resolveConfirm: ((ok: boolean) => void) | null = null;
     const route = mountKnowledgeRoute({
       initialState: { selected: knowledgeRef(ENTRY_A) },
@@ -877,24 +877,24 @@ describe("business-knowledge builtin panel formTarget synchronization", () => {
       await vi.waitFor(() => {
         expect(findButton(element, "Edit")).toBeTruthy();
         expect(findListOption(element, "Refund SLA")).toBeTruthy();
-      }, { timeout: 5000 });
+      });
 
       findButton(element, "Edit")!.click();
       await vi.waitFor(() => {
         expect(titleInput(element)?.value).toBe("Order Cutoff Rule");
-      }, { timeout: 5000 });
+      });
 
       setTitleInput(element, "Unsaved Draft On A");
       await vi.waitFor(() => {
         expect(findButton(element, "Save")?.disabled).toBe(false);
-      }, { timeout: 5000 });
+      });
 
       const formReadsBeforeClick = route.formTargetReads.length;
       clickListOption(element, "Refund SLA");
       await vi.waitFor(() => {
         expect(route.confirmLeaveUnsaved).toHaveBeenCalledTimes(1);
         expect(resolveConfirm).not.toBeNull();
-      }, { timeout: 5000 });
+      });
 
       // While waiting for confirmation, formTarget must NOT have been overwritten with B.
       expect(
@@ -909,7 +909,7 @@ describe("business-knowledge builtin panel formTarget synchronization", () => {
 
       await vi.waitFor(() => {
         expect(route.router.currentRoute.value.query.selected).toBeUndefined();
-      }, { timeout: 5000 });
+      });
       expect(formHeading(element)).toBe("Edit Knowledge");
       expect(titleInput(element)?.value).toBe("Unsaved Draft On A");
       expect(findButton(element, "Save")?.disabled).toBe(false);
@@ -919,7 +919,7 @@ describe("business-knowledge builtin panel formTarget synchronization", () => {
       await vi.waitFor(() => {
         expect(route.confirmLeaveUnsaved).toHaveBeenCalledTimes(2);
         expect(resolveConfirm).not.toBeNull();
-      }, { timeout: 5000 });
+      });
 
       resolveConfirm!(true);
       resolveConfirm = null;
@@ -928,7 +928,7 @@ describe("business-knowledge builtin panel formTarget synchronization", () => {
         expect(formHeading(element)).toBeNull();
         expect(route.router.currentRoute.value.query.selected).toBe(ENTRY_B);
         expect(element.textContent).toContain("Refunds settle within 3 business days.");
-      }, { timeout: 5000 });
+      });
 
       // Entering Edit on B confirms formTarget is synced to B (no wasted form read while staying in view mode).
       findButton(element, "Edit")!.click();
@@ -936,20 +936,20 @@ describe("business-knowledge builtin panel formTarget synchronization", () => {
         expect(formHeading(element)).toBe("Edit Knowledge");
         expect(route.formTargetReads.at(-1)).toEqual({ dataName: "form", targetPrimaryKey: ENTRY_B });
         expect(titleInput(element)?.value).toBe("Refund SLA");
-      }, { timeout: 5000 });
+      });
     } finally {
       app.unmount();
     }
   });
 
-  it("create mode: sets formTarget to null for the create form and restores the previous entry on cancel", { timeout: 20000 }, async () => {
+  it("create mode: sets formTarget to null for the create form and restores the previous entry on cancel", async () => {
     const route = mountKnowledgeRoute({ initialState: { selected: knowledgeRef(ENTRY_A) } });
     const { app, element } = await route.open();
     try {
       await vi.waitFor(() => {
         expect(findButton(element, "Add Knowledge")).toBeTruthy();
         expect(element.textContent).toContain("Orders after 18:00 ship next day.");
-      }, { timeout: 5000 });
+      });
 
       findButton(element, "Add Knowledge")!.click();
 
@@ -958,7 +958,7 @@ describe("business-knowledge builtin panel formTarget synchronization", () => {
         expect(route.router.currentRoute.value.query.selected).toBeUndefined();
         expect(route.formTargetReads.at(-1)).toEqual({ dataName: "createForm", targetPrimaryKey: null });
         expect(titleInput(element)?.value).toBe("");
-      }, { timeout: 5000 });
+      });
 
       findButton(element, "Cancel")!.click();
 
@@ -966,7 +966,7 @@ describe("business-knowledge builtin panel formTarget synchronization", () => {
         expect(formHeading(element)).toBeNull();
         expect(route.router.currentRoute.value.query.selected).toBe(ENTRY_A);
         expect(element.textContent).toContain("Orders after 18:00 ship next day.");
-      }, { timeout: 5000 });
+      });
     } finally {
       app.unmount();
     }
@@ -982,17 +982,17 @@ describe("business-knowledge builtin panel formTarget synchronization", () => {
     try {
       await vi.waitFor(() => {
         expect(directCreateRoute.getController()).not.toBeNull();
-      }, { timeout: 5000 });
+      });
       directCreateRoute.getController()!.applyState({ mode: "create" });
       await vi.waitFor(() => {
         expect(formHeading(directCreate.element)).toBe("Add Knowledge");
         expect(directCreateRoute.formTargetReads.at(-1)).toEqual({ dataName: "createForm", targetPrimaryKey: null });
-      }, { timeout: 5000 });
+      });
 
       releaseList();
       await vi.waitFor(() => {
         expect(directCreate.element.querySelectorAll(".sdk-object-list [role='option']")).toHaveLength(2);
-      }, { timeout: 5000 });
+      });
 
       expect(formHeading(directCreate.element)).toBe("Add Knowledge");
       expect(
@@ -1007,7 +1007,7 @@ describe("business-knowledge builtin panel formTarget synchronization", () => {
 });
 
 describe("business-knowledge builtin panel unmounts hidden form and actions", () => {
-  it("unmounts form and form.save in view mode (initial, after cancel, after save), and unmounts approve/remove in edit mode", { timeout: 20000 }, async () => {
+  it("unmounts form and form.save in view mode (initial, after cancel, after save), and unmounts approve/remove in edit mode", async () => {
     const route = mountKnowledgeRoute({ initialState: { selected: knowledgeRef(ENTRY_B) } });
     const { app, element } = await route.open();
     try {
@@ -1018,7 +1018,7 @@ describe("business-knowledge builtin panel unmounts hidden form and actions", ()
         expect(findButton(element, "Approve")).toBeTruthy();
         expect(findButton(element, "Edit")).toBeTruthy();
         expect(findButton(element, "Delete")).toBeTruthy();
-      }, { timeout: 5000 });
+      });
 
       expect(titleInput(element)).toBeNull();
       expect(element.querySelector(".bk-form-actions")).toBeNull();
@@ -1035,7 +1035,7 @@ describe("business-knowledge builtin panel unmounts hidden form and actions", ()
         expect(formHeading(element)).toBe("Edit Knowledge");
         expect(titleInput(element)?.value).toBe("Refund SLA");
         expect(element.querySelector(".bk-form-actions")).not.toBeNull();
-      }, { timeout: 5000 });
+      });
 
       expect(element.querySelector(".bk-detail-actions")).toBeNull();
       expect(findButton(element, "Approve")).toBeUndefined();
@@ -1060,7 +1060,7 @@ describe("business-knowledge builtin panel unmounts hidden form and actions", ()
         expect(element.querySelector(".bk-detail-actions")).not.toBeNull();
         expect(findButton(element, "Approve")).toBeTruthy();
         expect(findButton(element, "Delete")).toBeTruthy();
-      }, { timeout: 5000 });
+      });
 
       expect(titleInput(element)).toBeNull();
       expect(element.querySelector(".bk-form-actions")).toBeNull();
@@ -1076,7 +1076,7 @@ describe("business-knowledge builtin panel unmounts hidden form and actions", ()
       await vi.waitFor(() => {
         expect(formHeading(element)).toBe("Edit Knowledge");
         expect(titleInput(element)?.value).toBe("Refund SLA");
-      }, { timeout: 5000 });
+      });
 
       await expect(
         route.getController()!.executeAction!({ operation: "approve.approve", agentRun: AGENT_RUN }),
@@ -1102,7 +1102,7 @@ describe("business-knowledge builtin panel unmounts hidden form and actions", ()
         expect(element.querySelector(".bk-detail-actions")).not.toBeNull();
         expect(findButton(element, "Approve")).toBeTruthy();
         expect(findButton(element, "Delete")).toBeTruthy();
-      }, { timeout: 5000 });
+      });
 
       expect(titleInput(element)).toBeNull();
       expect(element.querySelector(".bk-form-actions")).toBeNull();
@@ -1132,7 +1132,7 @@ describe("business-knowledge builtin panel unmounts hidden form and actions", ()
     }
   });
 
-  it("unmounts approve and remove in create mode, allows form fill/save, and unmounts form again after cancel or save", { timeout: 20000 }, async () => {
+  it("unmounts approve and remove in create mode, allows form fill/save, and unmounts form again after cancel or save", async () => {
     const route = mountKnowledgeRoute({ initialState: { selected: knowledgeRef(ENTRY_B) } });
     const { app, element } = await route.open();
     try {
@@ -1141,7 +1141,7 @@ describe("business-knowledge builtin panel unmounts hidden form and actions", ()
         expect(findButton(element, "Add Knowledge")).toBeTruthy();
         expect(findButton(element, "Approve")).toBeTruthy();
         expect(findButton(element, "Delete")).toBeTruthy();
-      }, { timeout: 5000 });
+      });
 
       // Enter create mode: form mounts, view-mode approve/remove unmount.
       findButton(element, "Add Knowledge")!.click();
@@ -1149,7 +1149,7 @@ describe("business-knowledge builtin panel unmounts hidden form and actions", ()
         expect(formHeading(element)).toBe("Add Knowledge");
         expect(titleInput(element)?.value).toBe("");
         expect(element.querySelector(".bk-form-actions")).not.toBeNull();
-      }, { timeout: 5000 });
+      });
 
       expect(element.querySelector(".bk-detail-actions")).toBeNull();
       await expect(
@@ -1173,7 +1173,7 @@ describe("business-knowledge builtin panel unmounts hidden form and actions", ()
         expect(element.querySelector(".bk-detail-actions")).not.toBeNull();
         expect(findButton(element, "Approve")).toBeTruthy();
         expect(findButton(element, "Delete")).toBeTruthy();
-      }, { timeout: 5000 });
+      });
 
       expect(titleInput(element)).toBeNull();
       await expect(
@@ -1188,7 +1188,7 @@ describe("business-knowledge builtin panel unmounts hidden form and actions", ()
       await vi.waitFor(() => {
         expect(formHeading(element)).toBe("Add Knowledge");
         expect(titleInput(element)?.value).toBe("");
-      }, { timeout: 5000 });
+      });
 
       const createFill = await route.getController()!.fillForm!({
         member: "form",
@@ -1207,7 +1207,7 @@ describe("business-knowledge builtin panel unmounts hidden form and actions", ()
         expect(element.querySelector(".bk-detail-actions")).not.toBeNull();
         expect(findButton(element, "Approve")).toBeTruthy();
         expect(findButton(element, "Delete")).toBeTruthy();
-      }, { timeout: 5000 });
+      });
 
       expect(titleInput(element)).toBeNull();
       await expect(
@@ -1261,7 +1261,7 @@ function installMockResizeObserver(initialWidth: number) {
 }
 
 describe("business-knowledge builtin panel narrow layout detailOpen behavior", () => {
-  it("opens detail directly on cold start with ?selected=ENTRY_A in a narrow container", { timeout: 20000 }, async () => {
+  it("opens detail directly on cold start with ?selected=ENTRY_A in a narrow container", async () => {
     const ro = installMockResizeObserver(560);
     const route = mountKnowledgeRoute({ initialState: { selected: knowledgeRef(ENTRY_A) } });
     const { app, element } = await route.open();
@@ -1271,14 +1271,14 @@ describe("business-knowledge builtin panel narrow layout detailOpen behavior", (
         expect(root?.classList.contains("narrow")).toBe(true);
         expect(root?.classList.contains("detail-open")).toBe(true);
         expect(element.textContent).toContain("Orders after 18:00 ship next day.");
-      }, { timeout: 5000 });
+      });
     } finally {
       app.unmount();
       ro.restore();
     }
   });
 
-  it("keeps narrow container on list view when opened without selected despite fallbackToFirst, then opens detail on agent present", { timeout: 20000 }, async () => {
+  it("keeps narrow container on list view when opened without selected despite fallbackToFirst, then opens detail on agent present", async () => {
     const ro = installMockResizeObserver(560);
     const route = mountKnowledgeRoute();
     const { app, element } = await route.open();
@@ -1289,7 +1289,7 @@ describe("business-knowledge builtin panel narrow layout detailOpen behavior", (
         expect(findListOption(element, "Refund SLA")).toBeTruthy();
         // fallbackToFirst selects ENTRY_A in state, while narrow container keeps the list visible.
         expect(route.router.currentRoute.value.query.selected).toBe(ENTRY_A);
-      }, { timeout: 5000 });
+      });
 
       const root = element.querySelector<HTMLElement>(".bk");
       expect(root?.classList.contains("narrow")).toBe(true);
@@ -1301,14 +1301,14 @@ describe("business-knowledge builtin panel narrow layout detailOpen behavior", (
         expect(root?.classList.contains("detail-open")).toBe(true);
         expect(route.router.currentRoute.value.query.selected).toBe(ENTRY_B);
         expect(element.textContent).toContain("Refunds settle within 3 business days.");
-      }, { timeout: 5000 });
+      });
     } finally {
       app.unmount();
       ro.restore();
     }
   });
 
-  it("supports returning to list and re-opening the same or another entry by click or agent present in a narrow container", { timeout: 20000 }, async () => {
+  it("supports returning to list and re-opening the same or another entry by click or agent present in a narrow container", async () => {
     const ro = installMockResizeObserver(560);
     const route = mountKnowledgeRoute({ initialState: { selected: knowledgeRef(ENTRY_A) } });
     const { app, element } = await route.open();
@@ -1320,7 +1320,7 @@ describe("business-knowledge builtin panel narrow layout detailOpen behavior", (
         expect(root?.classList.contains("detail-open")).toBe(true);
         expect(findButton(element, "Back to list")).toBeTruthy();
         expect(findListOption(element, "Order Cutoff Rule")).toBeTruthy();
-      }, { timeout: 5000 });
+      });
 
       const root = element.querySelector<HTMLElement>(".bk")!;
 
@@ -1328,51 +1328,51 @@ describe("business-knowledge builtin panel narrow layout detailOpen behavior", (
       findButton(element, "Back to list")!.click();
       await vi.waitFor(() => {
         expect(root.classList.contains("detail-open")).toBe(false);
-      }, { timeout: 5000 });
+      });
 
       // Clicking the same entry ENTRY_A again re-opens detail.
       clickListOption(element, "Order Cutoff Rule");
       await vi.waitFor(() => {
         expect(root.classList.contains("detail-open")).toBe(true);
         expect(route.router.currentRoute.value.query.selected).toBe(ENTRY_A);
-      }, { timeout: 5000 });
+      });
 
       // Return to list again, then click ENTRY_B.
       findButton(element, "Back to list")!.click();
       await vi.waitFor(() => {
         expect(root.classList.contains("detail-open")).toBe(false);
-      }, { timeout: 5000 });
+      });
 
       clickListOption(element, "Refund SLA");
       await vi.waitFor(() => {
         expect(root.classList.contains("detail-open")).toBe(true);
         expect(route.router.currentRoute.value.query.selected).toBe(ENTRY_B);
-      }, { timeout: 5000 });
+      });
 
       // Return to list again, then re-present the same ENTRY_B from agent.
       findButton(element, "Back to list")!.click();
       await vi.waitFor(() => {
         expect(root.classList.contains("detail-open")).toBe(false);
-      }, { timeout: 5000 });
+      });
 
       route.getController()!.applyState({ selected: knowledgeRef(ENTRY_B) });
       await vi.waitFor(() => {
         expect(root.classList.contains("detail-open")).toBe(true);
         expect(route.router.currentRoute.value.query.selected).toBe(ENTRY_B);
-      }, { timeout: 5000 });
+      });
 
       // BK-07: Entering edit mode and clicking Back to list hides the narrow detail pane while preserving the edit draft.
       findButton(element, "Edit")!.click();
       await vi.waitFor(() => {
         expect(formHeading(element)).toBe("Edit Knowledge");
         expect(root.classList.contains("detail-open")).toBe(true);
-      }, { timeout: 5000 });
+      });
 
       findButton(element, "Back to list")!.click();
       await vi.waitFor(() => {
         expect(root.classList.contains("detail-open")).toBe(false);
         expect(formHeading(element)).toBe("Edit Knowledge");
-      }, { timeout: 5000 });
+      });
     } finally {
       app.unmount();
       ro.restore();
@@ -1381,19 +1381,19 @@ describe("business-knowledge builtin panel narrow layout detailOpen behavior", (
 });
 
 describe("business-knowledge builtin panel Save button aligns with form.canSubmit", () => {
-  it("keeps Save enabled when an edited field is changed back to its original value, matching form.save", { timeout: 20000 }, async () => {
+  it("keeps Save enabled when an edited field is changed back to its original value, matching form.save", async () => {
     const route = mountKnowledgeRoute({ initialState: { selected: knowledgeRef(ENTRY_A) } });
     const { app, element } = await route.open();
     try {
       await vi.waitFor(() => {
         expect(findButton(element, "Edit")).toBeTruthy();
-      }, { timeout: 5000 });
+      });
 
       findButton(element, "Edit")!.click();
       await vi.waitFor(() => {
         expect(formHeading(element)).toBe("Edit Knowledge");
         expect(titleInput(element)?.value).toBe("Order Cutoff Rule");
-      }, { timeout: 5000 });
+      });
 
       // Before any edit, Save is disabled because canSettle/canSubmit is false.
       expect(findButton(element, "Save")?.disabled).toBe(true);
@@ -1402,13 +1402,13 @@ describe("business-knowledge builtin panel Save button aligns with form.canSubmi
       setTitleInput(element, "Order Cutoff Rule Temp");
       await vi.waitFor(() => {
         expect(findButton(element, "Save")?.disabled).toBe(false);
-      }, { timeout: 5000 });
+      });
 
       // Revert title back to its original value -> Save stays enabled because the field is still in `submitted` (`canSettle === true`).
       setTitleInput(element, "Order Cutoff Rule");
       await vi.waitFor(() => {
         expect(titleInput(element)?.value).toBe("Order Cutoff Rule");
-      }, { timeout: 5000 });
+      });
       expect(findButton(element, "Save")?.disabled).toBe(false);
 
       // Clicking Save submits successfully.
@@ -1418,13 +1418,13 @@ describe("business-knowledge builtin panel Save button aligns with form.canSubmi
         expect(route.savedCalls[0]?.targetPrimaryKey).toBe(ENTRY_A);
         expect(route.savedCalls[0]?.values.knowledgeTitle).toBe("Order Cutoff Rule");
         expect(formHeading(element)).toBeNull();
-      }, { timeout: 5000 });
+      });
     } finally {
       app.unmount();
     }
   });
 
-  it("disables Save while the form is loading or when the form read fails", { timeout: 20000 }, async () => {
+  it("disables Save while the form is loading or when the form read fails", async () => {
     const formReadGate: { release: (() => void) | null } = { release: null };
     let shouldFail = false;
     const route = mountKnowledgeRoute({
@@ -1445,14 +1445,14 @@ describe("business-knowledge builtin panel Save button aligns with form.canSubmi
       await vi.waitFor(() => {
         expect(findButton(element, "Add Knowledge")).toBeTruthy();
         expect(findButton(element, "Edit")).toBeTruthy();
-      }, { timeout: 5000 });
+      });
 
       // Create mode while form description is still loading: Save must be disabled.
       findButton(element, "Add Knowledge")!.click();
       await vi.waitFor(() => {
         expect(formHeading(element)).toBe("Add Knowledge");
         expect(formReadGate.release).not.toBeNull();
-      }, { timeout: 5000 });
+      });
       expect(findButton(element, "Save")?.disabled).toBe(true);
 
       // Release loading; still disabled until a field is set, then enables on edit.
@@ -1460,14 +1460,14 @@ describe("business-knowledge builtin panel Save button aligns with form.canSubmi
       formReadGate.release = null;
       await vi.waitFor(() => {
         expect(titleInput(element)).not.toBeNull();
-      }, { timeout: 5000 });
+      });
       expect(findButton(element, "Save")?.disabled).toBe(true);
 
       findButton(element, "Cancel")!.click();
       await vi.waitFor(() => {
         expect(formHeading(element)).toBeNull();
         expect(findButton(element, "Edit")).toBeTruthy();
-      }, { timeout: 5000 });
+      });
 
       // Form read failure: once the failed read settles, Save must remain disabled.
       shouldFail = true;
@@ -1476,7 +1476,7 @@ describe("business-knowledge builtin panel Save button aligns with form.canSubmi
         expect(formHeading(element)).toBe("Edit Knowledge");
         expect(route.formTargetReads.some((r) => r.dataName === "form")).toBe(true);
         expect(element.textContent).toContain("Form load failed");
-      }, { timeout: 5000 });
+      });
 
       expect(titleInput(element)).toBeNull();
       expect(findButton(element, "Save")?.disabled).toBe(true);
@@ -1488,14 +1488,14 @@ describe("business-knowledge builtin panel Save button aligns with form.canSubmi
 });
 
 describe("business-knowledge builtin panel batch approve skipped receipt", () => {
-  it("shows persistent OperationBatchReceipt with skipped reason for a mixed batch, removes succeeded items from checked, and dismisses manually", { timeout: 20000 }, async () => {
+  it("shows persistent OperationBatchReceipt with skipped reason for a mixed batch, removes succeeded items from checked, and dismisses manually", async () => {
     const route = mountKnowledgeRoute({ initialState: { selected: knowledgeRef(ENTRY_A) } });
     const { app, element } = await route.open();
     try {
       await vi.waitFor(() => {
         expect(findListCheckbox(element, "Order Cutoff Rule")).not.toBeNull();
         expect(findListCheckbox(element, "Refund SLA")).not.toBeNull();
-      }, { timeout: 5000 });
+      });
 
       toggleListCheckbox(element, "Order Cutoff Rule", true);
       toggleListCheckbox(element, "Refund SLA", true);
@@ -1504,7 +1504,7 @@ describe("business-knowledge builtin panel batch approve skipped receipt", () =>
         const approveBatch = findBatchActionButton(element, "Approve");
         expect(approveBatch).toBeTruthy();
         expect(approveBatch?.disabled).toBe(false);
-      }, { timeout: 5000 });
+      });
 
       findBatchActionButton(element, "Approve")!.click();
 
@@ -1512,13 +1512,13 @@ describe("business-knowledge builtin panel batch approve skipped receipt", () =>
         const button = document.body.querySelector<HTMLButtonElement>(".el-message-box__btns .el-button--primary");
         expect(button).not.toBeNull();
         return button!;
-      }, { timeout: 5000 });
+      });
       confirmButton.click();
 
       const receiptSelector = ".sdk-object-list-batch-receipt";
       await vi.waitFor(() => {
         expect(element.querySelector(receiptSelector)).not.toBeNull();
-      }, { timeout: 5000 });
+      });
 
       expect(route.dispatchedActions).toEqual([{ operationId: "approveAll.approve", targetPrimaryKey: ENTRY_B }]);
       expect(element.querySelectorAll(".sdk-batch-receipt")).toHaveLength(1);
@@ -1533,21 +1533,21 @@ describe("business-knowledge builtin panel batch approve skipped receipt", () =>
       await vi.waitFor(() => {
         expect(findListCheckbox(element, "Order Cutoff Rule")?.checked).toBe(true);
         expect(findListCheckbox(element, "Refund SLA")?.checked).toBe(false);
-      }, { timeout: 5000 });
+      });
 
       // Receipt remains visible until manually dismissed.
       expect(element.querySelector(receiptSelector)).not.toBeNull();
       element.querySelector<HTMLButtonElement>(`${receiptSelector} .sdk-batch-receipt-dismiss`)!.click();
       await vi.waitFor(() => {
         expect(element.querySelector(receiptSelector)).toBeNull();
-      }, { timeout: 5000 });
+      });
       expect(findListCheckbox(element, "Order Cutoff Rule")?.checked).toBe(true);
     } finally {
       app.unmount();
     }
   });
 
-  it("hides batch approve when all checked items are already approved and renders all-skipped receipt when items become approved before dispatch", { timeout: 20000 }, async () => {
+  it("hides batch approve when all checked items are already approved and renders all-skipped receipt when items become approved before dispatch", async () => {
     const initialRecords: KnowledgeRecord[] = [
       {
         primaryKey: ENTRY_A,
@@ -1578,13 +1578,13 @@ describe("business-knowledge builtin panel batch approve skipped receipt", () =>
         expect(findListCheckbox(element, "Order Cutoff Rule")).not.toBeNull();
         expect(findListCheckbox(element, "Refund SLA")).not.toBeNull();
         expect(findListCheckbox(element, "Shipping SLA")).not.toBeNull();
-      }, { timeout: 5000 });
+      });
 
       // Checking only already-approved ENTRY_A hides approveAll via hideWhenUnavailable.
       toggleListCheckbox(element, "Order Cutoff Rule", true);
       await vi.waitFor(() => {
         expect(findBatchActionButton(element, "Delete")).toBeTruthy();
-      }, { timeout: 5000 });
+      });
       expect(findBatchActionButton(element, "Approve")).toBeUndefined();
       toggleListCheckbox(element, "Order Cutoff Rule", false);
 
@@ -1595,7 +1595,7 @@ describe("business-knowledge builtin panel batch approve skipped receipt", () =>
         const approveBatch = findBatchActionButton(element, "Approve");
         expect(approveBatch).toBeTruthy();
         expect(approveBatch?.disabled).toBe(false);
-      }, { timeout: 5000 });
+      });
 
       route.records.set(ENTRY_B, { ...route.records.get(ENTRY_B)!, status: "1" });
       route.records.set(ENTRY_C, { ...route.records.get(ENTRY_C)!, status: "1" });
@@ -1606,13 +1606,13 @@ describe("business-knowledge builtin panel batch approve skipped receipt", () =>
         const button = document.body.querySelector<HTMLButtonElement>(".el-message-box__btns .el-button--primary");
         expect(button).not.toBeNull();
         return button!;
-      }, { timeout: 5000 });
+      });
       confirmButton.click();
 
       const receiptSelector = ".sdk-object-list-batch-receipt";
       await vi.waitFor(() => {
         expect(element.querySelector(receiptSelector)).not.toBeNull();
-      }, { timeout: 5000 });
+      });
 
       expect(route.dispatchedActions).toHaveLength(0);
       const items = [...element.querySelectorAll(`${receiptSelector} li`)];
@@ -1630,7 +1630,7 @@ describe("business-knowledge builtin panel batch approve skipped receipt", () =>
       element.querySelector<HTMLButtonElement>(`${receiptSelector} .sdk-batch-receipt-dismiss`)!.click();
       await vi.waitFor(() => {
         expect(element.querySelector(receiptSelector)).toBeNull();
-      }, { timeout: 5000 });
+      });
     } finally {
       app.unmount();
     }
@@ -1638,20 +1638,20 @@ describe("business-knowledge builtin panel batch approve skipped receipt", () =>
 });
 
 describe("business-knowledge builtin panel same-page unsaved navigation guard", () => {
-  it("guards selection before mutation and rolls back mode changes that would discard the draft", { timeout: 20000 }, async () => {
+  it("guards selection before mutation and rolls back mode changes that would discard the draft", async () => {
     const route = mountKnowledgeRoute({ initialState: { selected: knowledgeRef(ENTRY_A) } });
     const { app, element } = await route.open();
     try {
       await vi.waitFor(() => {
         expect(route.getController()).not.toBeNull();
         expect(findButton(element, "Edit")).toBeTruthy();
-      }, { timeout: 5000 });
+      });
 
       findButton(element, "Edit")!.click();
       await vi.waitFor(() => {
         expect(formHeading(element)).toBe("Edit Knowledge");
         expect(titleInput(element)?.value).toBe("Order Cutoff Rule");
-      }, { timeout: 5000 });
+      });
 
       // Agent or human edits leave the form dirty and signal display-dirty to the panel host.
       const fillResult = await route.getController()!.fillForm!({
@@ -1667,7 +1667,7 @@ describe("business-knowledge builtin panel same-page unsaved navigation guard", 
         expect(route.onDisplayDirty).toHaveBeenLastCalledWith(true);
         expect(titleInput(element)?.value).toBe("Order Cutoff Rule Unsaved Draft");
         expect(element.querySelector(".sdk-owner-form-changed")).not.toBeNull();
-      }, { timeout: 5000 });
+      });
 
       const controller = route.getController()!;
       const formEl = element.querySelector('[data-field="/knowledgeTitle"]');
@@ -1716,7 +1716,7 @@ describe("business-knowledge builtin panel same-page unsaved navigation guard", 
         expect(route.savedCalls).toHaveLength(1);
         expect(formHeading(element)).toBeNull();
         expect(route.onDisplayDirty).toHaveBeenLastCalledWith(false);
-      }, { timeout: 5000 });
+      });
       expect(controller.blocksNavigation!({ address: use.path, state: { mode: "view" } })).toBe(false);
     } finally {
       app.unmount();

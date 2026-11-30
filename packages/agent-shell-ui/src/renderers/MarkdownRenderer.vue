@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject } from "vue";
 import ShellMarkdown from "../components/ShellMarkdown.vue";
-import { shellContextKey } from "../context";
+import { panelArtifactContentKey, shellContextKey } from "../context";
 import type { ArtifactRendererProps } from "../types";
 import { useArtifactText } from "./useArtifactBlob";
 
@@ -9,6 +9,8 @@ import { useArtifactText } from "./useArtifactBlob";
 const props = defineProps<ArtifactRendererProps>();
 const isReport = computed(() => /^outputs\/reports\//.test(props.artifact.path));
 const shell = inject(shellContextKey)!;
+const outerPanelArtifact = inject(panelArtifactContentKey, null);
+const panelArtifact = computed(() => outerPanelArtifact?.value === true || props.presentation === "panel");
 const { text, error } = useArtifactText(props);
 </script>
 
@@ -16,7 +18,13 @@ const { text, error } = useArtifactText(props);
   <div class="markdown-renderer-file" :class="[presentation, { 'report-reading': isReport }]">
     <div v-if="error" class="state error">{{ error }}</div>
     <div v-else-if="text === null" class="state">{{ shell.labels.value.loading }}</div>
-    <ShellMarkdown v-else :content="text" :final="true" :run-id="artifact.runId" />
+    <ShellMarkdown
+      v-else
+      :content="text"
+      :final="true"
+      :run-id="artifact.runId"
+      :panel-artifact="panelArtifact"
+    />
   </div>
 </template>
 

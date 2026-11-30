@@ -54,7 +54,7 @@ const layoutLabels = {
   externalLinkCopied: "Copied",
 };
 
-const agent = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Analyst", description: "", icon: null, enabled: true };
+const agent = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "Analyst", description: "", icon: null, enabled: true, applicationId: "agents" };
 const pageCounter = {
   agents: async () => [agent],
   pageAgents: async () => ({ agents: [agent], defaultAgentId: agent.id }),

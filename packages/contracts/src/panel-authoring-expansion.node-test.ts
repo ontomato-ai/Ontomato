@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { agentArtifactTargetSchema, agentRunCompleteSchema } from "./agent-host";
 import { appsSdkComponentCatalogEntrySchema } from "./apps-sdk";
 import { bindPanelAuthoringChart, expandPanelAuthoringMember, panelAuthoringMemberSchema, panelManifestSchema } from "./panel-check";
 import { panelOperationDeclarationSchema } from "./panel-operations";
@@ -214,7 +215,7 @@ test("a required read parameter can come from the component's declared runtime v
   });
   assert("component" in member);
   const graph = (runtimeParams: string[]) => buildComponent("Graph", {
-    data: { "*": { results: ["panelGraphNeighbors"], required: false, runtimeParams } },
+    data: { "*": { results: ["platform:OntologyGraph/Neighbors"], required: false, runtimeParams } },
   });
   assert.deepEqual(expandPanelAuthoringMember("graph", member, {
     state, typeTable: table, components: [graph(["node"])],
@@ -231,7 +232,7 @@ test("ObjectRelations specializes education state and resolves the customer rela
   const refs = { kind: "list", items: { kind: "object", objectType: "SchoolRelationKind" } };
   const anyObject = { kind: "object", objectType: "@any" };
   const component = buildComponent("ObjectRelations", {
-    data: { neighbors: { results: ["panelRelationNeighbors"], required: true, runtimeParams: ["node"] } },
+    data: { neighbors: { results: ["platform:Relationship/Neighbors"], required: true, runtimeParams: ["node"] } },
     inputs: { selected: anyObject, visibleRelationKinds: ids },
     outputs: { selected: anyObject, start: anyObject, visibleRelationKinds: ids },
   });
@@ -580,7 +581,7 @@ test("customer ObjectType expands standard form/createForm, cross-member operati
     buildComponent("ObjectRefCard", {
       role: "presentation",
       meaning: "Reference card",
-      data: { record: { results: ["panelRecord"], required: false }, result: { results: ["metricOutput"], required: false } },
+      data: { record: { results: ["panelRecord"], required: false }, result: { results: ["platform:MetricView/Output"], required: false } },
       outputs: {
         navigate: {
           kind: "object-union",
@@ -1212,67 +1213,24 @@ test("customer ObjectList expands json state bindings for server filters and sor
   }));
 });
 
-test("AgentChat short member expands declared agent target and optional sessionId state", async () => {
-  const { builtinProductProjectionInputSchema, productProjectionInputSchema } = await import("./product-panels");
-  const chatComponent = buildComponent("AgentChat", {
-    data: {},
-    inputs: { sessionId: { kind: "scalar", type: "string" } },
-    outputs: { sessionId: { kind: "scalar", type: "string" } },
-  });
-  const chatState = panelManifestSchema.parse({
-    state: {
-      sessionId: { type: { kind: "scalar", type: "string" }, deepLink: true },
-    },
-    members: {},
-  }).state;
-  const agentId = "11111111-1111-4111-8111-111111111111";
+test("a chat member without bindings reports the required data from the SDK catalogue", async () => {
+  const { components: catalogue } = await import("../../apps-sdk/src/catalogue");
+  const chat = catalogue.find(component => component.componentId === "AgentChat");
+  assert.ok(chat);
+  const oldMember = panelAuthoringMemberSchema.safeParse({ component: "AgentChat", agent: "page-default" });
+  assert.equal(oldMember.success, false);
+  assert.ok(oldMember.error.issues.some(issue => issue.path[0] === "data" && issue.message.includes("explicit projection")));
 
-  const withId = panelAuthoringMemberSchema.parse({
-    component: "AgentChat",
-    agent: { kind: "id", id: agentId },
-    state: { sessionId: "sessionId" },
-    config: { showHeader: false },
+  const incomplete = panelAuthoringMemberSchema.parse({ component: "AgentChat", operations: { send: "agentSessions.send" } });
+  assert.ok("component" in incomplete);
+  assert.throws(() => expandPanelAuthoringMember("chat", incomplete, {
+    state: {}, components: [appsSdkComponentCatalogEntrySchema.parse({ ...chat, ports: { props: [], events: [], slots: [] } })], typeTable,
+  }), (error: Error) => {
+    for (const name of ["candidates", "history", "reply", "taskSnapshot", "taskProcess", "runArtifacts"]) {
+      assert.ok(error.message.includes(name), error.message);
+    }
+    return error.message.includes("explicit projection");
   });
-  assert("component" in withId);
-  const expanded = expandPanelAuthoringMember("chat", withId, {
-    state: chatState, components: [chatComponent], typeTable,
-  });
-  assert.deepEqual(expanded.projection, {
-    componentId: "@ontomato/sdk:AgentChat",
-    inputs: { sessionId: { kind: "scalar", type: "string" } },
-    outputs: { sessionId: { kind: "scalar", type: "string" } },
-    data: {},
-    config: { showHeader: false },
-    conversationEntry: { target: { kind: "id", id: agentId } },
-  });
-  assert.deepEqual(expanded.placement.inputs, { sessionId: { state: "sessionId" } });
-  assert.deepEqual(expanded.placement.outputs, { sessionId: { state: "sessionId" } });
-  assert.doesNotThrow(() => productProjectionInputSchema.parse({
-    ...expanded.projection, name: "Assistant chat", description: "", visibility: "domain",
-  }));
-  // Built-in projections still forbid domain-specific agent IDs.
-  assert.equal(builtinProductProjectionInputSchema.safeParse({
-    ...expanded.projection, name: "Assistant chat", description: "", visibility: "platform",
-  }).success, false);
-
-  const withDefault = panelAuthoringMemberSchema.parse({
-    component: "AgentChat",
-    agent: "page-default",
-  });
-  assert("component" in withDefault);
-  const defaultExpanded = expandPanelAuthoringMember("chat", withDefault, {
-    state: {}, components: [chatComponent], typeTable,
-  });
-  assert.deepEqual(defaultExpanded.projection.conversationEntry, { target: { kind: "page-default" } });
-
-  // AgentChat requires agent and forbids prefill/prefillKey/data.
-  assert.equal(panelAuthoringMemberSchema.safeParse({ component: "AgentChat" }).success, false);
-  assert.equal(panelAuthoringMemberSchema.safeParse({
-    component: "AgentChat", agent: "page-default", prefill: "hi",
-  }).success, false);
-  assert.equal(panelAuthoringMemberSchema.safeParse({
-    component: "AgentChat", agent: "page-default", data: { rows: "list" },
-  }).success, false);
 });
 
 test("read parameter named target allocates a distinct input port when member.target already uses port target", () => {
@@ -1459,7 +1417,7 @@ test("InstanceGraph accepts customer Relationship.neighbors via capability decla
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "Relationship:*"],
     data: {
       neighbors: {
-        results: ["panelGraphNeighbors", "panelRelationNeighbors"],
+        results: ["platform:OntologyGraph/Neighbors", "platform:Relationship/Neighbors"],
         required: true,
         runtimeParams: ["node", "layers", "relationKinds", "targetClass", "direction", "limit", "offset"],
       },
@@ -1568,4 +1526,84 @@ test("InstanceGraph accepts customer Relationship.neighbors via capability decla
     typeTable: customerTypeTable,
   });
   assert.deepEqual(expandedGrid.projection.data.rows.source, { type: { kind: "ObjectType", id: "Course" } });
+});
+
+test("agent artifact target, run complete, AgentArtifactPreview short member, and panelUsable enforcement contracts", () => {
+  const sessionId = "11111111-1111-4111-8111-111111111111";
+  const runId = "22222222-2222-4222-8222-222222222222";
+  const artifactId = "33333333-3333-4333-8333-333333333333";
+  const target = agentArtifactTargetSchema.parse({
+    sessionId,
+    runId,
+    path: "outputs/report.md",
+    title: "Monthly report",
+  });
+  assert.deepEqual(target, {
+    sessionId,
+    runId,
+    path: "outputs/report.md",
+    title: "Monthly report",
+  });
+  assert.throws(() => agentArtifactTargetSchema.parse({ sessionId, runId, path: "../secret.txt" }));
+  assert.throws(() => agentArtifactTargetSchema.parse({ sessionId: "not-a-uuid", runId, path: "outputs/a.md" }));
+
+  const withoutArtifacts = agentRunCompleteSchema.parse({ sessionId, runId, ok: true });
+  assert.equal("artifacts" in withoutArtifacts, false);
+  const emptyArtifacts = agentRunCompleteSchema.parse({ sessionId, runId, ok: true, artifacts: [] });
+  assert.deepEqual(emptyArtifacts.artifacts, []);
+  const withArtifacts = agentRunCompleteSchema.parse({
+    sessionId,
+    runId,
+    ok: true,
+    outcome: { result: "complete" },
+    artifacts: [{
+      id: artifactId,
+      sessionId,
+      runId,
+      toolCallId: null,
+      path: "outputs/report.md",
+      sha256: "a".repeat(64),
+      size: 128,
+      mediaType: "text/markdown",
+      createdAt: "2026-11-28T00:00:00.000Z",
+      seq: 1,
+    }],
+  });
+  assert.equal(withArtifacts.artifacts?.length, 1);
+
+  const previewComponent = buildComponent("AgentArtifactPreview", {
+    module: "@ontomato/sdk/chat",
+    role: "presentation",
+    data: {},
+    inputs: { artifact: { kind: "json" } },
+    outputs: { artifact: { kind: "json" } },
+    config: [{ name: "inline", type: "boolean", description: "Inline mode", required: false }],
+  });
+  const previewMember = panelAuthoringMemberSchema.parse({
+    component: "AgentArtifactPreview",
+    state: { artifact: "activeArtifact" },
+    config: { inline: true },
+  });
+  assert("component" in previewMember);
+  const expandedPreview = expandPanelAuthoringMember("preview", previewMember, {
+    state: { activeArtifact: { type: { kind: "json" }, personal: false, deepLink: false, external: false } },
+    components: [previewComponent],
+    typeTable,
+  });
+  assert.deepEqual(expandedPreview.projection.data, {});
+  assert.deepEqual(expandedPreview.placement.inputs, { artifact: { state: "activeArtifact" } });
+  assert.deepEqual(expandedPreview.placement.outputs, { artifact: { state: "activeArtifact" } });
+
+  assert.throws(
+    () => appsSdkComponentCatalogEntrySchema.parse({
+      componentId: "ForbiddenShell",
+      module: "@ontomato/sdk/chat",
+      exportName: "ForbiddenShell",
+      role: "control",
+      panelUsable: false,
+      meaning: "Host only",
+      ports: { props: [], slots: [], events: [] },
+    }),
+    /Invalid literal value|expected true/i,
+  );
 });

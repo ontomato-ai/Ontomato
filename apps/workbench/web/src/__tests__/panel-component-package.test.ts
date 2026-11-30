@@ -69,7 +69,7 @@ it("draws an installed package's component from its release, with the platform's
     const found = element.querySelector<HTMLElement>(".package-example");
     if (!found) throw new Error("The package's component is not drawn");
     return found;
-  }, { timeout: 5000 });
+  });
   expect(drawn.textContent).toBe("From the package");
   // What it names relative to itself is the release's, at the address the platform serves it.
   expect(drawn.dataset.icon).toBe(new URL(`${root}dist/icon.svg`, location.origin).href);
@@ -112,11 +112,15 @@ it("gives component packages @ontomato/sdk/ui with untouched primitive identity 
     .rejects.toThrow(/imports 'element-plus'/u);
 });
 
-it("keeps useMemberData/useMemberRead for component packages while removing them from panel entry and blocking bare echarts", async () => {
+it("exposes member reads and execution to installed components, keeps the panel script boundary, and blocks bare echarts", async () => {
   const { packageComponent } = await import("../../../../../packages/apps-sdk/src/panel/component-packages");
   const panelEntry = await import("../../../../../packages/apps-sdk/src/entries/panel");
+
+  const memberApi = await import("../../../../../packages/apps-sdk/src/panel/member-api");
   expect("useMemberData" in panelEntry).toBe(false);
   expect("useMemberRead" in panelEntry).toBe(false);
+  expect("useMemberOperation" in panelEntry).toBe(false);
+  expect(panelEntry.observeMemberData).toBe(memberApi.observeMemberData);
 
   const guardRoot = "/apps-sdk/component-packages/example-guard/1.0.0-ghi/";
   const guardRelease: ComponentPackageResponse = {
@@ -132,7 +136,7 @@ it("keeps useMemberData/useMemberRead for component packages while removing them
     styles: [],
   };
   const pkgFiles: Record<string, string> = {
-    [`${guardRoot}dist/member.mjs`]: 'import { useMemberData, useMemberRead } from "@ontomato/sdk/panel"; export const MemberReader = { useMemberData, useMemberRead };',
+    [`${guardRoot}dist/member.mjs`]: 'import { useMemberData, useMemberRead, observeMemberData, useMemberOperation } from "@ontomato/sdk/panel"; export const MemberReader = { useMemberData, useMemberRead, observeMemberData, useMemberOperation };',
     [`${guardRoot}dist/echarts.mjs`]: 'import * as echarts from "echarts"; export const BareEcharts = echarts;',
   };
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
@@ -140,12 +144,13 @@ it("keeps useMemberData/useMemberRead for component packages while removing them
     return pkgFiles[path] === undefined ? new Response("missing", { status: 404 }) : new Response(pkgFiles[path], { headers: { "content-type": "text/javascript" } });
   }));
 
-  const loaded = await packageComponent("@example/guard-pkg:MemberReader", async () => guardRelease) as unknown as {
-    useMemberData: unknown;
-    useMemberRead: unknown;
-  };
-  expect(typeof loaded.useMemberData).toBe("function");
-  expect(typeof loaded.useMemberRead).toBe("function");
+  const loaded = await packageComponent("@example/guard-pkg:MemberReader", async () => guardRelease);
+  expect(loaded).toEqual({
+    useMemberData: memberApi.useMemberData,
+    useMemberRead: memberApi.useMemberRead,
+    observeMemberData: memberApi.observeMemberData,
+    useMemberOperation: memberApi.useMemberOperation,
+  });
 
   await expect(packageComponent("@example/guard-pkg:BareEcharts", async () => guardRelease))
     .rejects.toThrow(/imports 'echarts'/u);

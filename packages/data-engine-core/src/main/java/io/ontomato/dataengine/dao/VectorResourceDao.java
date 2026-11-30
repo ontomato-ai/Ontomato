@@ -54,6 +54,12 @@ public class VectorResourceDao extends BaseDao {
 	/** pgvector builds HNSW indexes on {@code halfvec} of at most this many dimensions. */
 	static final int HNSW_MAX_DIMENSIONS = 4000;
 
+	/** pgvector's maximum stored vector width. */
+	private static final int VECTOR_MAX_DIMENSIONS = 16000;
+
+	/** Minimum number of binary-index neighbors before exact full-vector reranking. */
+	private static final int MIN_BINARY_CANDIDATES = 200;
+
 	/** The fewest HNSW candidates a search keeps; pgvector's own default. */
 	private static final int MIN_EF_SEARCH = 40;
 
@@ -113,19 +119,18 @@ public class VectorResourceDao extends BaseDao {
 		if (ensuredIndexes.contains(key)) {
 			return;
 		}
-		if (dimensions > HNSW_MAX_DIMENSIONS) {
-			log.warn("Vector table {} holds {}-dimension vectors; pgvector indexes at most {} dimensions, so its searches scan the table",
-					indexName, dimensions, HNSW_MAX_DIMENSIONS);
-			ensuredIndexes.add(key);
-			return;
-		}
+		requireSupportedDimensions(dimensions);
 		String name = vectorIndexName(indexName, dimensions);
 		Integer existing = jdbcTemplate.queryForObject(
 				"SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema() AND indexname = ?", Integer.class, name);
 		if (existing == null || existing == 0) {
 			log.info("Creating vector index {} on {} for {} dimensions", name, indexName, dimensions);
+			boolean binary = dimensions > HNSW_MAX_DIMENSIONS;
+			String expression = binary
+					? "binary_quantize(brief_vector)::bit(" + dimensions + ")"
+					: "brief_vector::halfvec(" + dimensions + ")";
 			jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS \"" + name + "\" ON " + quotedTable(indexName)
-					+ " USING hnsw ((brief_vector::halfvec(" + dimensions + ")) halfvec_l2_ops)"
+					+ " USING hnsw ((" + expression + ") " + (binary ? "bit_hamming_ops" : "halfvec_l2_ops") + ")"
 					+ " WHERE vector_dims(brief_vector) = " + dimensions);
 		}
 		ensuredIndexes.add(key);
@@ -314,12 +319,35 @@ public class VectorResourceDao extends BaseDao {
 		return retrievalGate.read(domainId, () -> search(question, topK, sandboxTable == null ? generateIndexName(className, attrName, domainId) : sandboxTable, domainId));
 	}
 
+	/** Reject widths pgvector cannot store before a write or search reaches SQL. */
+	private static void requireSupportedDimensions(int dimensions) {
+		if (dimensions <= 0 || dimensions > VECTOR_MAX_DIMENSIONS) {
+			throw new IllegalArgumentException("Unsupported vector dimensions: " + dimensions);
+		}
+	}
+
 	/** The nearest-first search of one table; its filter and ordering match the index of {@link #ensureVectorIndex}. */
 	static String searchSql(String indexName, int dimensions) {
+		requireSupportedDimensions(dimensions);
+		if (dimensions > HNSW_MAX_DIMENSIONS) {
+			return "WITH candidates AS MATERIALIZED ("
+					+ " SELECT id, brief, path, class_name, attr_name, object_id, brief_vector FROM \"" + indexName + "\""
+					+ " WHERE vector_dims(brief_vector) = " + dimensions
+					+ " ORDER BY binary_quantize(brief_vector)::bit(" + dimensions + ")"
+					+ " <~> binary_quantize(?::vector)::bit(" + dimensions + ") LIMIT ?)"
+					+ " SELECT id, brief, path, class_name, attr_name, object_id FROM candidates"
+					+ " ORDER BY brief_vector <-> ?::vector LIMIT ?";
+		}
 		return "SELECT id, brief, path, class_name, attr_name, object_id FROM " + "\"" + indexName + "\""
 				+ " WHERE vector_dims(brief_vector) = " + dimensions
 				+ " ORDER BY brief_vector::halfvec(" + dimensions + ") <-> (?::vector)::halfvec(" + dimensions + ")"
 				+ " LIMIT ?";
+	}
+
+	private static int candidateLimit(int topK, int dimensions) {
+		return dimensions > HNSW_MAX_DIMENSIONS
+				? Math.max(topK, Math.max(MIN_BINARY_CANDIDATES, (int) Math.min(1000L, 10L * topK)))
+				: topK;
 	}
 
 	/**
@@ -342,8 +370,12 @@ public class VectorResourceDao extends BaseDao {
 			queryString = searchSql(indexName, dimensions);
 			String sql = queryString;
 			PGvector pgVector = new PGvector(findVector);
+			int candidates = candidateLimit(topK, dimensions);
+			Object[] args = dimensions > HNSW_MAX_DIMENSIONS
+					? new Object[] { pgVector, candidates, pgVector, topK }
+					: new Object[] { pgVector, topK };
 			List<VectorResource> rows = transactions.execute(status -> {
-				jdbcTemplate.execute("SET LOCAL hnsw.ef_search = " + Math.max(MIN_EF_SEARCH, topK));
+				jdbcTemplate.execute("SET LOCAL hnsw.ef_search = " + Math.max(MIN_EF_SEARCH, candidates));
 				return jdbcTemplate.query(sql, (rs, rowNum) -> {
 						VectorResource vectorResource = new VectorResource();
 					vectorResource.setId(rs.getString("id"));
@@ -353,7 +385,7 @@ public class VectorResourceDao extends BaseDao {
 					vectorResource.setAttrName(rs.getString("attr_name"));
 					vectorResource.setObjectId(rs.getString("object_id"));
 					return vectorResource;
-				}, pgVector, topK);
+				}, args);
 			});
 			log.info("Vector search of {} returned {} of top {}", indexName, rows.size(), topK);
 			return rows;
@@ -367,22 +399,8 @@ public class VectorResourceDao extends BaseDao {
 		}
 	}
 
-    public record ResourceObject(String className, String attribute, String objectId) {}
-
-    public ResourceObject findResourceObject(String indexName, String fileName, String domainId) {
-        if (indexName.indexOf('/') >= 0 || indexName.indexOf('\\') >= 0
-                || !indexName.startsWith("vector-") || !indexName.endsWith("-" + domainId)
-                || !fileName.matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")) return null;
-        String table = quotedTable(indexName);
-        if (jdbcTemplate.queryForObject("SELECT to_regclass(?)", String.class, table) == null) return null;
-        return jdbcTemplate.query("SELECT class_name, attr_name, object_id FROM " + table + " WHERE path = ?",
-                (row, number) -> new ResourceObject(row.getString("class_name"), row.getString("attr_name"),
-                        row.getString("object_id")), indexName + "/" + fileName).stream()
-                .filter(object -> indexName.equals(generateIndexName(object.className(), object.attribute(), domainId)))
-                .findFirst().orElse(null);
-    }
-
 	public File getFile(String indexName, String fileName) {
+		if (!indexName.matches("vector-[^/\\\\]+") || !fileName.matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")) return null;
 		return new File("conf/" + dirName + "/" + indexName + "/" + fileName);
 	}
 

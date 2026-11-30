@@ -15,7 +15,9 @@ import { APPLICATION, PRODUCT_PANEL, PRODUCT_PROJECTION } from "@ontomato/contra
 import { productPanelReadResponseSchema } from "@ontomato/contracts/panel-host";
 import { writeBundledAppSdkFixture } from "../../__tests__/fixtures/bundled-app-sdk";
 import { mountCurrentProductDecisions } from "../../__tests__/fixtures/product-grant-check";
+import { z } from "zod";
 import { panelReadResultSchemas } from "@ontomato/contracts/panel-operations";
+import { panelManifestSchema } from "@ontomato/contracts/panel-manifest";
 import { ensurePanelOperationsSchema } from "../../infrastructure/postgres-migrations/20261118-panel-operations/schema";
 import { ensureDomainComponentsSchema } from "../../infrastructure/postgres-migrations/20261122-domain-components/schema";
 import { ensureProductPanelsSchema } from "../../infrastructure/postgres-migrations/20261118-product-panels/schema";
@@ -26,6 +28,9 @@ import { config } from "../../config/application";
 import { createProductPanelReadAdapter, createProductProjectionReadAdapter } from "../../services/product-panels/catalog-reads";
 import { readCurrentProjection } from "../../services/product-panels/current";
 import { mountEntryDependencyOwner } from "../../__tests__/fixtures/entry-dependency-owner";
+import type { applicationCatalogueClient } from "../../services/product-panels/application-catalogue";
+
+type OpeningAccess = Awaited<ReturnType<ReturnType<typeof applicationCatalogueClient>["create"]>>;
 
 const state = vi.hoisted(() => ({
   pool: undefined as pg.Pool | undefined,
@@ -137,7 +142,7 @@ beforeAll(async () => {
 
   root = await mkdtemp(join(tmpdir(), "m2-catalogue-"));
   await writeBundledAppSdkFixture(root);
-  installContentLayout({ runtimeRoot: root, publicSkillsRoot: root, prompts: [], runtimeResources: [] });
+  installContentLayout({ runtimeRoot: root, publicSkillsRoot: root, prompts: [], knowledgeRoot: root, runtimeResources: [] });
   const { productPanelsRouter, panelOperationsRouter } = await import("../routes/product-panels");
   const app = express();
   app.use(express.json());
@@ -155,7 +160,7 @@ beforeAll(async () => {
       menu: { singleEntry: true, names: declaration.names, groups: [], panelUses: [] } } });
   });
   const summary = { id: applicationId, names: declaration.names, descriptions: {}, icon: "pages",
-    source: "domain", canMaintain: false, canEditEntries: false, entryCount: 1 };
+    source: "domain", canMaintain: false, canEditEntries: false, entryCount: 1, allowStandalone: true };
   app.get("/java/platform/applications/catalogue", (req, res) => {
     expect(req.header("tk")).toBe(viewer.token);
     expect(req.query).toEqual({ search: "App", scope: "visible", size: "4" });
@@ -175,11 +180,11 @@ beforeAll(async () => {
     expect(req.header("X-Ontomato-Query-Service-Token")).toBe("governance");
     expect([viewer.token, "executor"]).toContain(req.header("tk"));
     expect(["PANEL", "PROJECTION"]).toContain(req.body.kind);
-    const { verbs } = req.body as { verbs: ("USE" | "EDIT")[] };
+    const { verbs } = req.body as { verbs: ("USE" | "VIEW" | "EDIT")[] };
     res.json({ ranges: Object.fromEntries(verbs.map(verb => [verb, {
-      fixed: verb === "USE" && state.fixed,
-      authorId: verb === "EDIT" ? state.editAuthorId : null,
-      objectIds: verb === "USE" ? state.use : state.edit,
+      fixed: verb !== "EDIT" && state.fixed,
+      authorId: verb === "USE" ? null : state.editAuthorId,
+      objectIds: verb === "VIEW" ? [...new Set([...state.use, ...state.edit])] : verb === "USE" ? state.use : state.edit,
       all: false,
     }])) });
   });
@@ -222,6 +227,13 @@ beforeAll(async () => {
       createdApplications.add(req.params.id);
     }
     writes.push({ path: req.originalUrl, actor: req.header("tk"), body: req.body });
+    if (req.query.create === "true") {
+      const data: { openingAccess: OpeningAccess } = {
+        openingAccess: { granted: ["Reports"], pending: ["Borrowed metric"] },
+      };
+      res.json({ success: true, data });
+      return;
+    }
     res.json({ success: true });
   });
   const authenticate: express.RequestHandler = (req, _res, next) => {
@@ -271,7 +283,7 @@ it("keeps members and editable form values with their current authorized panel",
     label: "Alpha directory",
     outputs: { canEdit: true, canGrant: true, canDelete: true, isBuiltin: false, revision: 1 },
   });
-  expect(panelReadResultSchemas.productPanelMembers.parse(await adapter.members("one"))).toEqual(manifest.members);
+  expect(z.record(panelManifestSchema.innerType().shape.members).readonly().parse(await adapter.members("one"))).toEqual(manifest.members);
   const sourceFiles = panelReadResultSchemas.panelRecordList.parse(await adapter.sourceFiles("one"));
   expect(sourceFiles.map(file => file.primaryKey)).toContain("panel.html");
   const htmlFile = panelReadResultSchemas.panelRecord.parse(await adapter.sourceFile("one", "panel.html"));
@@ -511,8 +523,10 @@ it("reuses the allocated draft ID and dispatches a create-only application save 
   expect(refreshed).toMatchObject({ values, save: { path: initial.save.path } });
 
   const args = { values: initial.values, submittedFields: ["/declaration/names"] };
-  expect(await submitApplicationForm({ kind: "draft" }, args))
-    .toMatchObject({ kind: "dispatched", outcome: { kind: "success", data: { id: draftId } } });
+  const dispatched = await submitApplicationForm({ kind: "draft" }, args);
+  expect(dispatched).toMatchObject({ kind: "dispatched", outcome: { kind: "success", data: { id: draftId } } });
+  expect(dispatched.outcome.message).toContain("Reports");
+  expect(dispatched.outcome.message).toContain("Borrowed metric");
   expect(writes.at(-1)).toEqual({
     path: `/java/platform/applications/${draftId}/panel-uses?create=true`, actor: viewer.token, body: initialCreateValues,
   });

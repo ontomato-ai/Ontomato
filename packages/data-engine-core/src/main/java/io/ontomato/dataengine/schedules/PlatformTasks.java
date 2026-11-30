@@ -4,14 +4,15 @@ import static io.ontomato.dataengine.schedules.ScheduleJson.*;
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions.access;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.ontomato.dataengine.bean.trigger.Trigger;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.service.IdentityService;
 import io.ontomato.dataengine.service.OntologyNeighborFacts.Name;
+import io.ontomato.dataengine.service.PreviewExecution;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Create;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Management;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
-import io.ontomato.dataengine.service.authorization.AuthorizationService.VerifiedIdentity;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
@@ -27,6 +28,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -93,12 +95,6 @@ public class PlatformTasks {
     return new ScheduleException(404, "TASK_NOT_FOUND", "Trigger or run not found");
   }
 
-  static SubjectContext panelSubject(SubjectContext subject) {
-    var actor = new VerifiedIdentity(subject.identity().domainId(), subject.javaUserId(), subject.identity().limit());
-    return new SubjectContext(actor, subject.roles(), subject.policyRefsByRole(), subject.objectPolicyIds(),
-        subject.managementPolicyIds(), subject.liveDataPermission(), subject.javaUserId());
-  }
-
   private Trigger accessible(String id, User user, Verb verb, boolean lock) {
     return accessible(id, definitions.subject(user), verb, lock);
   }
@@ -149,14 +145,20 @@ public class PlatformTasks {
 
   private List<JsonNode> views(List<Trigger> tasks, String domainId, String member) {
     var names = capabilities.names(domainId, tasks);
-    var runs = store.runViews(tasks.stream().map(Trigger::id).toList(), member).stream()
+    var runs = runViews(tasks, member);
+    return orderedTasks(tasks, runs).map(task -> view(task, runs.get(task.id()), names, member)).toList();
+  }
+
+  private Map<String, TaskStore.RunViews> runViews(List<Trigger> tasks, String member) {
+    return store.runViews(tasks.stream().map(Trigger::id).toList(), member).stream()
         .collect(Collectors.toMap(TaskStore.RunViews::id, Function.identity()));
-    return tasks.stream().filter(task -> runs.containsKey(task.id()))
-        .sorted(listOrder(id -> {
-          var lastRun = runs.get(id).lastRun();
-          return lastRun == null ? null : lastRun.status();
-        }))
-        .map(task -> view(task, runs.get(task.id()), names, member)).toList();
+  }
+
+  private static Stream<Trigger> orderedTasks(List<Trigger> tasks, Map<String, TaskStore.RunViews> runs) {
+    return tasks.stream().filter(task -> runs.containsKey(task.id())).sorted(listOrder(id -> {
+      var lastRun = runs.get(id).lastRun();
+      return lastRun == null ? null : lastRun.status();
+    }));
   }
 
   private JsonNode view(Trigger task, User user) {
@@ -203,6 +205,88 @@ public class PlatformTasks {
     return result;
   }
 
+  record PanelRow(JsonNode task, TaskAttention attention) {}
+  record TargetKindLabel(String key, String label) {}
+
+  private record TaskAttention(boolean isRunning, boolean needsIntervention, String attentionGroup) {
+    static TaskAttention of(Trigger task, TaskStore.RunViews runs) {
+      var lastRun = runs.lastRun();
+      var status = lastRun == null ? null : lastRun.status();
+      boolean running = runs.active() != null || "running".equals(status);
+      boolean intervention = task.pause() != null || (!running && "failed".equals(status));
+      var group = intervention ? "issues" : running ? "running" : "completed".equals(status) ? "results" : "idle";
+      return new TaskAttention(running, intervention, group);
+    }
+  }
+
+  List<PanelRow> panelRows(SubjectContext subject, String scope, String status, String workspace,
+      String selectedTask, String agentId) {
+    var tasks = readable(subject, null, null, status).stream()
+        .filter(task -> matchesScope(task.definition(), scope))
+        .filter(task -> matchesWorkspace(task, workspace, selectedTask, agentId)).toList();
+    return panelRows(subject, tasks);
+  }
+
+  private static boolean matchesScope(TaskDefinition task, String scope) {
+    return scope == null || scope.isEmpty() || scope.equals(task.targetKind()) || scope.equals(task.appId());
+  }
+
+  private static boolean matchesWorkspace(Trigger task, String workspace, String selectedTask, String agentId) {
+    if (!"agent".equals(workspace)) return true;
+    if (selectedTask != null) return selectedTask.equals(task.id());
+    return agentId == null || agentId.isEmpty() || (task.definition().application()
+        && "agents".equals(task.definition().appId()) && agentId.equals(task.definition().content().path("agentId").textValue()));
+  }
+
+  private List<PanelRow> panelRows(SubjectContext subject, List<Trigger> tasks) {
+    var actor = subject.identity();
+    var names = capabilities.names(actor.domainId(), tasks);
+    var runs = runViews(tasks, actor.userId());
+    return orderedTasks(tasks, runs).map(task -> {
+      var run = runs.get(task.id());
+      return new PanelRow(view(task, run, names, actor.userId()), TaskAttention.of(task, run));
+    }).toList();
+  }
+
+  PanelRow panelRecord(SubjectContext subject, String id) {
+    var task = accessible(id, subject, Verb.VIEW, false);
+    return panelRows(subject, List.of(task)).stream().findFirst().orElseThrow(PlatformTasks::missing);
+  }
+
+  JsonNode panelCounts(SubjectContext subject, String by, Function<String, String> label) {
+    var tasks = readable(subject, null, null, null);
+    var runs = runViews(tasks, subject.identity().userId());
+    var result = array();
+    if ("attention".equals(by)) {
+      var groups = tasks.stream().filter(task -> runs.containsKey(task.id())).map(task -> TaskAttention.of(task, runs.get(task.id())).attentionGroup())
+          .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
+      for (var key : List.of("issues", "results", "running"))
+        result.add(object("key", key, "label", label.apply("platformSchedules.attention." + key),
+            "count", groups.getOrDefault(key, 0L)));
+      return result;
+    }
+    var groups = tasks.stream().filter(task -> runs.containsKey(task.id())).map(task -> task.definition().targetKind())
+        .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
+    result.add(object("key", "", "label", label.apply("platformSchedules.panelFields.allApplications"),
+        "count", runs.size()));
+    for (var kind : targetKindLabels(label))
+      result.add(object("key", kind.key(), "label", kind.label(), "count", groups.getOrDefault(kind.key(), 0L)));
+    return result;
+  }
+
+  static List<TargetKindLabel> targetKindLabels(Function<String, String> label) {
+    return List.of(new TargetKindLabel("application", label.apply("platformSchedules.targetKind.application")),
+        new TargetKindLabel("action", label.apply("Trigger.effect.action")),
+        new TargetKindLabel("workflow", label.apply("platformSchedules.targetKind.workflow")));
+  }
+
+  JsonNode panelStatus(SubjectContext subject, String label) {
+    var hasCredentialPaused = readable(subject, null, null, null).stream().anyMatch(PlatformTasks::pausedForCredential);
+    var actor = subject.identity();
+    return object("primaryKey", "schedules-status", "label", label, "fields", object(), "outputs",
+        object("hasCredentialPaused", hasCredentialPaused, "credentialStatus", credentialStatus(actor.domainId(), actor.userId())));
+  }
+
   private List<Trigger> readable(SubjectContext subject, String app, String kind, String status) {
     return store.candidates(subject.identity().domainId(), app, kind, status).stream()
         .filter(task -> canRead(subject, task)).toList();
@@ -241,13 +325,13 @@ public class PlatformTasks {
 
   JsonNode targets(SubjectContext subject) { return capabilities.targets(subject); }
 
-  JsonNode panelForm(SubjectContext subject, String id) {
+  ObjectNode panelForm(SubjectContext subject, String id) {
     var task = accessible(id, subject, Verb.VIEW, false);
     return object("task", view(task, subject.identity().userId()),
         "edit", definitions.decide(subject, access(task, Verb.EDIT)));
   }
 
-  JsonNode panelCreateForm() { return object("timeZone", zone()); }
+  ObjectNode panelCreateForm() { return object("timeZone", zone()); }
 
   public JsonNode form(String appId, JsonNode input, String locale) {
     keys(input, "values", "changedField", "taskId", "timeZone");
@@ -447,9 +531,15 @@ public class PlatformTasks {
     });
   }
 
-  public JsonNode manual(String id, UUID runId, String locale) {
+  /**
+   * Starts one run now as the caller. A preview caller is refused before anything is admitted, whatever the target: the
+   * run executes it on the spot, and an Action, a workflow or an application all go on to write business data. Saving
+   * the trigger and its scheduled runs are not this.
+   */
+  public JsonNode manual(String id, UUID runId, String locale, boolean preview) {
     var user = current();
     var task = accessible(id, user, Verb.USE, false);
+    if (preview) throw new ScheduleException(422, PreviewExecution.WRITE_CODE, PreviewExecution.WRITE_MESSAGE);
     var old = store.run(runId);
     if (old != null) return replayRun(id, old, user);
     prepare(task.definition(), user, user.getId(), locale, true);
@@ -505,19 +595,36 @@ public class PlatformTasks {
   }
 
   private JsonNode history(Trigger task, String member, String cursor, int limit) {
+    var page = runPage(task, member, cursor, limit);
+    return object("runs", page.runs().stream().map(run -> run.wire(member)).toList(), "nextCursor", page.nextCursor());
+  }
+
+  private record RunPage(List<TaskStore.Run> runs, String nextCursor) {}
+
+  private RunPage runPage(Trigger task, String member, String cursor, int limit) {
     if (limit < 1 || limit > 100) throw bad("Invalid limit");
     var after = cursor == null ? null : run(task, UUID.fromString(cursor), member);
     var rows = store.history(task, member, after == null ? null : after.startedAt(), after == null ? null : after.id(), limit + 1);
     var selected = rows.subList(0, Math.min(limit, rows.size()));
-    return object("runs", selected.stream().map(run -> run.wire(member)).toList(),
-        "nextCursor", rows.size() > limit ? selected.getLast().id().toString() : null);
+    return new RunPage(selected, rows.size() > limit ? selected.getLast().id().toString() : null);
   }
 
-  JsonNode panelRunRecord(SubjectContext subject, String id, UUID runId) {
+  Object panelRunRecords(SubjectContext subject, String id, String cursor, Function<String, String> labels) {
     var task = accessible(id, subject, Verb.VIEW, false);
     var member = subject.identity().userId();
-    if (runId != null) return object("run", run(task, runId, member).wire(member));
-    return object("task", view(task, member), "history", history(task, member, null, 1));
+    var page = runPage(task, member, cursor, 20);
+    return new TriggerRunRecords(labels).page(page.runs(), page.nextCursor(), member);
+  }
+
+  Object panelRunRecord(SubjectContext subject, String id, UUID runId, Function<String, String> labels) {
+    var task = accessible(id, subject, Verb.VIEW, false);
+    var member = subject.identity().userId();
+    var records = new TriggerRunRecords(labels);
+    if (runId != null) return records.detail(run(task, runId, member), member, null);
+    var page = runPage(task, member, null, 1);
+    var pause = pauseView(task, member);
+    if (page.runs().isEmpty()) return records.noRun(id, task.definition().timeZone(), pause);
+    return records.detail(page.runs().getFirst(), member, pause);
   }
 
   private static boolean pausedForCredential(Trigger task) {

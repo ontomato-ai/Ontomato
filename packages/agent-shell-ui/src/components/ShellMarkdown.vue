@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, provide } from "vue";
 import { MarkdownView } from "@ontomato/foundation-ui/markdown";
-import { messageContextKey } from "../context";
+import { messageContextKey, panelArtifactContentKey } from "../context";
 import ArtifactImageNode from "./ArtifactImageNode.vue";
 import ArtifactLinkNode from "./ArtifactLinkNode.vue";
 import ArtifactParagraphNode from "./ArtifactParagraphNode.vue";
@@ -10,7 +10,10 @@ import ArtifactParagraphNode from "./ArtifactParagraphNode.vue";
 const artifactNodes = { image: ArtifactImageNode, link: ArtifactLinkNode, paragraph: ArtifactParagraphNode };
 
 /** One assistant text block in the product Markdown; files go through renderers. */
-const props = defineProps<{ content: string; final: boolean; runId: string }>();
+const props = withDefaults(
+  defineProps<{ content: string; final: boolean; runId: string; panelArtifact?: boolean }>(),
+  { panelArtifact: false },
+);
 // Artifact links render as blocks, so a trailing sentence mark must not occupy its own line.
 const displayContent = computed(() => props.content.replace(
   /完整分析见\s*[：:]?\s*(\[[^\]\n]+\]\((?:\.\/)?outputs\/[^\n)]+\))/g,
@@ -23,6 +26,7 @@ provide(
   messageContextKey,
   computed(() => ({ runId: props.runId })),
 );
+provide(panelArtifactContentKey, computed(() => props.panelArtifact));
 </script>
 
 <template>

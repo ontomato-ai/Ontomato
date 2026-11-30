@@ -11,11 +11,16 @@ import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import { backendGet } from "../../../utils/backend-client";
 import { readPrincipalDirectory } from "../../identity/principal-directory";
 import {
-  createApplicationPanelReadPresenter, createApplicationReadAdapter, presentApplicationCatalogueRecord, toApplicationPanelRecord,
+  applicationCatalogueClient, createApplicationPanelReadPresenter, presentRegisteredApplicationRecord,
+  presentRegisteredApplicationReferenceGraph, toApplicationPanelRecord,
 } from "../application-catalogue";
-import { currentProductGrants, currentProjectionUsedBy, listCurrentProductNames, listCurrentProducts } from "../catalog";
+import {
+  currentProductGrants, listCurrentProducts, readScopedPanelNames,
+  readScopedPanels, readScopedProjectionNames,
+} from "../catalog";
 import { createProductProjectionReadAdapter, toProductProjectionPanelRecord } from "../catalog-reads";
 import { readCurrentProjection } from "../current";
+import { panelsUsingProjection } from "../used-by";
 
 vi.mock("../component-catalogue", () => ({
   readAuthorComponentCatalogue: async () => new Map([["@ontomato/sdk:Example", {
@@ -39,9 +44,14 @@ vi.mock("../../identity/principal-directory", () => ({ readPrincipalDirectory: v
 vi.mock("../catalog", async (importOriginal) => ({
   ...await importOriginal<typeof import("../catalog")>(),
   listCurrentProducts: vi.fn(),
-  listCurrentProductNames: vi.fn(),
-  currentProjectionUsedBy: vi.fn(),
+  readScopedPanelNames: vi.fn(),
+  readScopedPanels: vi.fn(),
+  readScopedProjectionNames: vi.fn(),
   currentProductGrants: vi.fn(),
+}));
+vi.mock("../used-by", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../used-by")>(),
+  panelsUsingProjection: vi.fn(),
 }));
 vi.mock("../current", async (importOriginal) => ({
   ...await importOriginal<typeof import("../current")>(),
@@ -49,10 +59,11 @@ vi.mock("../current", async (importOriginal) => ({
 }));
 
 const owner = { domainId: "domain", userId: "reader" };
+const view = { fixed: false, all: true, authorId: null, objectIds: [] };
 const viewer = { token: "reader-token", locale: "en" };
 
 beforeAll(() => {
-  installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], runtimeResources: [] });
+  installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
   configureI18n({
     defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false,
     packs: {
@@ -92,8 +103,7 @@ it("forwards application catalogue scope, paging and sort, and shares the owner 
     text: JSON.stringify({ success: true, data: page }),
   } as Awaited<ReturnType<typeof backendGet>>);
 
-  const adapter = createApplicationReadAdapter(owner, viewer);
-  const result = await adapter.query({
+  const facts = await applicationCatalogueClient(viewer).query({
     search: "Public", scope: "maintainable", sort: "name", cursor, page: { number: 2, size: 20 }, size: 10,
   });
   const request = new URL(vi.mocked(backendGet).mock.lastCall![1], "http://localhost");
@@ -102,7 +112,8 @@ it("forwards application catalogue scope, paging and sort, and shares the owner 
     search: "Public", scope: "maintainable", sort: "name", cursor, page: "2", size: "10",
   });
   const calls = vi.mocked(backendGet).mock.calls.length;
-  expect(createApplicationPanelReadPresenter(viewer.locale).query(page)).toEqual(result);
+  expect(facts).toEqual(page);
+  const result = createApplicationPanelReadPresenter(viewer.locale).query(facts);
   expect(result).toMatchObject({ rows: [{ primaryKey: applicationSummary.id }], total: 3, nextCursor: cursor });
   expect(backendGet).toHaveBeenCalledTimes(calls);
 });
@@ -116,6 +127,7 @@ const applicationSummary = {
   canMaintain: false,
   canEditEntries: false,
   entryCount: 3,
+  allowStandalone: true,
 };
 
 it("maps a Java catalogue row to typed fields with localized display values and stable capability facts", () => {
@@ -136,13 +148,13 @@ it("maps a Java catalogue row to typed fields with localized display values and 
 });
 
 it("loads the authorized frame label only when the owner includes a frame panel", async () => {
-  const loadNames = vi.fn(async () => new Map([["frame-panel", "Authorized frame"]]));
+  const loadNames = vi.mocked(readScopedPanelNames).mockResolvedValueOnce(new Map([["frame-panel", "Authorized frame"]]));
   const legacy = applicationCatalogueRecordSchema.parse({
     ...applicationSummary,
     names: { en: "Legacy app" }, descriptions: { en: "" },
     entry: { path: "/applications/app-public" }, groups: [], panelUses: [],
   });
-  const row = panelRecordSchema.parse(await presentApplicationCatalogueRecord(legacy, "fr", loadNames));
+  const row = panelRecordSchema.parse(await presentRegisteredApplicationRecord(owner.domainId, "fr", legacy, view));
   expect(loadNames).not.toHaveBeenCalled();
   expect(row.label).toBe("Legacy app");
   expect(row).not.toHaveProperty("subtitle");
@@ -156,7 +168,7 @@ it("loads the authorized frame label only when the owner includes a frame panel"
     entry: { ...legacy.entry, renderer: "panels", home: "/applications/app-public/start", entryKey: "start" },
     framePanelId: "frame-panel",
   });
-  expect(panelRecordSchema.parse(await presentApplicationCatalogueRecord(panels, "en", loadNames))).toMatchObject({
+  expect(panelRecordSchema.parse(await presentRegisteredApplicationRecord(owner.domainId, "en", panels, view))).toMatchObject({
     fields: {
       home: "/applications/app-public/start", renderer: "panels",
       framePanel: { kind: "reference", className: "platform:ProductPanel", primaryKey: "frame-panel", label: "Authorized frame" },
@@ -164,7 +176,7 @@ it("loads the authorized frame label only when the owner includes a frame panel"
     },
     tones: { maintenance: "success" },
   });
-  expect(loadNames).toHaveBeenCalledTimes(1);
+  expect(loadNames.mock.calls).toEqual([[owner.domainId, ["frame-panel"], view]]);
 });
 
 it("maps projection summaries and details to standard PanelRecord records with outputs and sub-tables", async () => {
@@ -260,7 +272,7 @@ it("maps projection summaries and details to standard PanelRecord records with o
     grants: [{ policyId: "policy-edit", name: "Editors", verb: "EDIT" }],
     shared: true,
   });
-  vi.mocked(currentProjectionUsedBy).mockResolvedValue({
+  vi.mocked(panelsUsingProjection).mockResolvedValue({
     panels: [{ id: "panel-orders", name: "Orders page" }],
     hiddenCount: 2,
   });
@@ -300,11 +312,6 @@ it("maps projection summaries and details to standard PanelRecord records with o
     },
   })]);
 
-  const grantRows = panelRecordListSchema.parse(await adapter.grantRows("proj-sample"));
-  expect(grantRows).toHaveLength(2);
-  expect(grantRows.find(row => row.primaryKey === "domain")).toMatchObject({ fields: { verb: "USE", revocable: false } });
-  expect(grantRows.find(row => row.primaryKey === "policy-edit:EDIT")).toMatchObject({ label: "Editors", fields: { policyId: "policy-edit", verb: "EDIT", revocable: true } });
-
   const dataRows = panelRecordListSchema.parse(await adapter.dataRows("proj-sample"));
   expect(dataRows).toEqual([expect.objectContaining({
     primaryKey: "rows",
@@ -334,34 +341,19 @@ it("maps projection summaries and details to standard PanelRecord records with o
 });
 
 it("builds local referenceGraph payload for an application with its entry panels (AP-08)", async () => {
-  const row = {
-    id: "app-graph-demo",
-    names: { en: "Graph Demo App" },
-    descriptions: { en: "" },
-    icon: "layout-grid",
-    source: "domain" as const,
-    canMaintain: true,
-    canEditEntries: true,
-    entryCount: 1,
-    entry: { path: "/applications/app-graph-demo" },
-    framePanelId: "panel-frame",
-    panelUses: [{
-      id: "use-1",
-      pageKey: "orders",
-      panelId: "panel-orders",
-      path: "/orders",
-      names: { en: "Orders" },
-    }],
-    groups: [],
+  const facts = {
+    id: "app-graph-demo", names: { en: "Graph Demo App" },
+    framePanelId: "panel-frame", panelIds: ["panel-orders"],
   };
-  vi.mocked(backendGet).mockResolvedValueOnce({
-    text: JSON.stringify({ success: true, data: row }),
-  } as Awaited<ReturnType<typeof backendGet>>);
-  vi.mocked(listCurrentProductNames)
-    .mockResolvedValueOnce(new Map([["panel-frame", "Frame"], ["panel-orders", "Orders page"]]))
-    .mockResolvedValueOnce(new Map());
-  const adapter = createApplicationReadAdapter(owner, viewer);
-  const graphRecord = panelRecordSchema.parse(await adapter.referenceGraph(row.id));
+  const use = { ...view, all: false };
+  const projectionUse = { ...view, all: false };
+  vi.mocked(readScopedPanels).mockResolvedValueOnce(new Map());
+  vi.mocked(readScopedPanelNames).mockResolvedValueOnce(new Map());
+  vi.mocked(readScopedProjectionNames).mockResolvedValueOnce(new Map());
+  const graphRecord = panelRecordSchema.parse(await presentRegisteredApplicationReferenceGraph(
+    owner.domainId, viewer.locale, facts, view, use, projectionUse,
+  ));
+  expect(readScopedPanels).toHaveBeenCalledWith(owner.domainId, ["panel-frame", "panel-orders"], view);
   const graph = (graphRecord.fields.graph as { kind: "json"; value: { nodes: Array<{ id: string }>; edges: Array<{ source: string; target: string }> } }).value;
   expect(graph.nodes.map(node => node.id)).toEqual(expect.arrayContaining([
     "asset:app-graph-demo",

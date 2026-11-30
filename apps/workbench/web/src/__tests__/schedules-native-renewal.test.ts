@@ -8,6 +8,7 @@ import { definePanel } from "@ontomato/contracts/panel-manifest";
 import type { ProductPanelReadRequest } from "@ontomato/contracts/panel-host";
 import { applicationPanelUseSchema, type ProductProjection } from "@ontomato/contracts/product-panels";
 import { platformObjectTypes } from "@ontomato/contracts/platform-object-types";
+import { platformTaskSchema } from "@ontomato/contracts/platform-schedules";
 import { platformTypeTableEntrySchema } from "@ontomato/contracts/platform-type-table";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { components } from "../../../../../packages/apps-sdk/src/catalogue";
@@ -22,7 +23,8 @@ import module from "../../../../../packages/platform-schedules/resources/builtin
 import runDetailSource from "../../../../../packages/platform-schedules/resources/builtin-panels/scheduled-task-run-detail/panel.json";
 import runDetailHtml from "../../../../../packages/platform-schedules/resources/builtin-panels/scheduled-task-run-detail/panel.html?raw";
 import runDetailModule from "../../../../../packages/platform-schedules/resources/builtin-panels/scheduled-task-run-detail/panel.mjs?raw";
-import { sentPanelReadItems, humanIntents, installPlatform, leaveFrame, mountPlatformPage, nothingAt, panelAnswer, panelRecord, panelSnapshot } from "./panel-frame";
+import { createTriggerReadPresenter } from "../../../../../packages/platform-schedules/src/panel-reads";
+import { confirmDiscard, sentPanelReadItems, humanIntents, installPlatform, leaveFrame, mountPlatformPage, nothingAt, panelAnswer, panelRecord, panelSnapshot } from "./panel-frame";
 
 const application = catalogFixture().find(app => app.id === "schedules")!;
 const use = applicationPanelUseSchema.parse(application.panelUses![0]!);
@@ -32,10 +34,17 @@ const deleteOperation = "tasks.delete";
 const deleteMessage = "Task “Nightly test” deleted";
 const taskId = "10000000-0000-4000-8000-000000000001";
 const runId = "20000000-0000-4000-8000-000000000001";
-const run = { ...examples.runs.find(item => item.response.status === "completed")!.response, id: runId, taskId };
+const sessionId = "40000000-0000-4000-8000-000000000001";
+const conversationResultLink = {
+  appId: "agents",
+  path: `/agents/chat?sessionId=${sessionId}`,
+  object: { className: "platform:AgentSession", primaryKey: sessionId },
+};
+const plainResultLink = { appId: "operations", path: "/reports/non-conversation" };
+const run = { ...examples.runs.find(item => item.response.status === "completed")!.response, id: runId, taskId, resultLink: conversationResultLink };
 const olderRun = {
   ...run, id: "20000000-0000-4000-8000-000000000002", result: "Earlier run result",
-  executionDetails: { source: "owner snapshot" },
+  executionDetails: { source: "owner snapshot" }, resultLink: plainResultLink,
 };
 function toRunRecord(item: {
   id: string;
@@ -45,7 +54,7 @@ function toRunRecord(item: {
   resultSummary: string | null;
   result: string | null;
   executionDetails: Record<string, unknown> | null;
-  resultLink: { path: string } | null;
+  resultLink: { path: string; object?: { className: string; primaryKey: string } } | null;
 }) {
   return {
     primaryKey: item.id,
@@ -58,6 +67,11 @@ function toRunRecord(item: {
       ...(item.resultSummary ? { resultSummary: item.resultSummary } : {}),
       ...(item.result !== null ? { result: item.result } : {}),
       ...(item.executionDetails !== null ? { executionDetails: { kind: "json" as const, value: item.executionDetails } } : {}),
+      ...(item.resultLink?.path ? { resultPath: item.resultLink.path } : {}),
+      ...(item.resultLink ? { resultLink: { kind: "json" as const, value: item.resultLink } } : {}),
+      ...(item.resultLink?.object
+        ? { resultObject: { kind: "reference" as const, ...item.resultLink.object, label: "View result" } }
+        : {}),
     },
     tones: { status: "success" as const },
     outputs: {
@@ -194,9 +208,66 @@ const panel = {
   content: { html, module, messages: source.content.messages },
 };
 
+const nestedSchedules = { ...panel, id: "builtin-product-schedules-embedded-test" };
+const agentId = "30000000-0000-4000-8000-000000000001";
+const triggerRef = { className: "platform:Trigger", primaryKey: taskId };
+const parent = {
+  ...panelRecord(use.panelId, "Schedule composer host", definePanel({
+    state: {
+      compose: { type: { kind: "scalar", type: "string" }, default: "new" },
+      created: { type: { kind: "object", objectType: "platform:Trigger" } },
+      cancelled: { type: { kind: "scalar", type: "boolean" } },
+      initialValues: { type: { kind: "json" }, default: { "/task/title": "Review", "/instruction": "Summarize the conversation" } },
+    },
+    members: {
+      schedules: {
+        target: { panelId: nestedSchedules.id },
+        inputs: {
+          workspace: { literal: "agent" }, app: { literal: "agents" }, workspaceAgent: { literal: agentId },
+          workspaceCompose: { state: "compose" }, initialValues: { state: "initialValues" },
+          chatPath: { literal: "/applications/conversation-host/workbench" },
+        },
+        outputs: {
+          workspaceCompose: { state: "compose" }, createdTask: { state: "created" }, createCancelled: { state: "cancelled" },
+        },
+      },
+    },
+  })),
+  visibility: "platform" as const, domainId: null, ownerId: null, editable: false as const,
+};
+parent.content.html = `<div>
+  <button data-change-default @click="changeDefault">Change default</button>
+  <button data-reopen @click="reopen">Reopen</button>
+  <output :data-created="values.created?.primaryKey" :data-cancelled="values.cancelled"></output>
+  <projection slot="schedules"></projection>
+</div>`;
+parent.content.module = `import { mountPanel, usePanelContext } from "@ontomato/sdk/panel";
+await mountPanel({
+  setup() {
+    const { state } = usePanelContext().instance;
+    return {
+      values: state.values,
+      changeDefault: () => state.set("initialValues", { "/task/title": "Next draft" }),
+      reopen: () => state.set("compose", "new"),
+    };
+  },
+});`;
+
 afterEach(() => {
   leaveFrame();
   useApplicationCatalog().applications.value = [];
+});
+
+it("exposes the latest structured result link on the task card", () => {
+  const task = platformTaskSchema.parse({
+    ...examples.creates.find(item => item.name === "agents-instruction")!.response,
+    id: taskId,
+    latestResult: { runId, link: conversationResultLink },
+  });
+  const presenter = createTriggerReadPresenter("en", key => key);
+  const row = presenter.rows([{ task, attention: { isRunning: false, needsIntervention: false, attentionGroup: "none" } }])[0]!;
+  expect(row.fields.latestResultLink).toEqual({ kind: "json", value: conversationResultLink });
+  expect(row.outputs?.latestResultPath).toBe(conversationResultLink.path);
 });
 
 it("removes usePanelData, setInterval, and business-data PanelData members from the schedules builtin panel", () => {
@@ -216,9 +287,19 @@ it.each([
   { scenario: "opens without renewing a valid credential", credentialStatus: "valid", refused: false },
   { scenario: "opens without renewing when there are no remote tasks", credentialStatus: "no-remote-tasks", refused: false },
   { scenario: "shows the selected task, its history and editing inline in the agent workspace", credentialStatus: "valid", refused: false, inline: true },
-])("$scenario", async ({ credentialStatus, refused, inline }) => {
+  { scenario: "opens an unconfigured conversation run result through the provider link", credentialStatus: "valid", refused: false, unconfiguredResult: true },
+  { scenario: "opens a configured conversation focus result in the owning chat surface", credentialStatus: "valid", refused: false, focusNavigation: "conversation" },
+  { scenario: "prefills editable values and returns create outcomes to an embedding panel", credentialStatus: "valid", refused: false, embedded: true },
+  { scenario: "opens a configured conversation latest result in the owning chat surface", credentialStatus: "valid", refused: false, embedded: true, resultNavigation: "conversation" },
+  { scenario: "keeps a configured non-conversation latest result on the provider link", credentialStatus: "valid", refused: false, embedded: true, resultNavigation: "plain" },
+])("$scenario", async ({ credentialStatus, refused, inline, embedded, unconfiguredResult, resultNavigation, focusNavigation }) => {
+  const destination = { render: () => h("div") };
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { ...platformRoutes.layout, component: RouterView, children: [] }, unknownAddressRoute,
+    { ...platformRoutes.layout, component: RouterView, children: [
+      { path: "/agents/chat", name: "test-agent-chat", component: destination },
+      { path: "/applications/conversation-host/workbench", name: "test-conversation-host", component: destination },
+      { path: "/reports/non-conversation", name: "test-non-conversation-result", component: destination },
+    ] }, unknownAddressRoute,
   ] });
   router.beforeEach(detailSelectionGuard(DETAIL_SELECTIONS));
   router.beforeEach(panelEntryGuard(router));
@@ -226,10 +307,21 @@ it.each([
   let ownerCredentialStatus = credentialStatus;
   const historyReads: Array<string | null> = [];
   let checkHistory = false;
-  const writes = humanIntents((operation) => operation === deleteOperation
-    ? { kind: "success", message: deleteMessage, data: { id: taskId } }
-    : { kind: "success", data: {} }, undefined, {
+  const writes = humanIntents((operation) => {
+    if (operation === deleteOperation) return { kind: "success", message: deleteMessage, data: { id: taskId } };
+    if (embedded) return {
+      kind: "success", data: { id: taskId }, created: { objectType: triggerRef.className, primaryKey: taskId },
+      affected: { objects: [{ objectType: triggerRef.className, primaryKey: taskId }], objectTypes: [triggerRef.className] },
+    };
+    return { kind: "success", data: {} };
+  }, undefined, {
     admitted(member, inputs) {
+      if (member === "newForm") return {
+        save: {
+          kind: "form.save", handlerRef: "triggers.create", effect: "write", label: "Create task", batch: false,
+          target: { source: "draft", slot: member }, inputSchema: {}, resultSchema: {},
+        },
+      };
       if ((member === "tasks" || member === "opDelete") && inputs.task) return {
         delete: {
           kind: "action", handlerRef: "triggers.delete", effect: "write", label: "Delete task", batch: false,
@@ -239,26 +331,29 @@ it.each([
       return {};
     },
   });
+  const entryUse = focusNavigation
+    ? { ...use, inputs: { ...use.inputs, chatPath: { literal: "/applications/conversation-host/workbench" } } }
+    : use;
   const sent = installPlatform(request => {
     const { path } = request;
     if (path === "/api/data-query/platform/applications/schedules/panel-uses")
-      return Response.json({ data: { applicationId: application.id, entry: application.entry, panelUses: [use] } });
-    if (path === `/api/product-panels/${panel.id}`) return panelAnswer(panel, request);
+      return Response.json({ data: { applicationId: application.id, entry: application.entry, panelUses: [entryUse] } });
+    const entryPanel = embedded ? parent : panel;
+    if (path === `/api/product-panels/${entryPanel.id}`) return panelAnswer(entryPanel, request);
     if (path === `/api/product-panels/${runDetailPanel.id}`) return panelAnswer(runDetailPanel, request);
-    if (path === `/api/product-panels/${panel.id}/snapshot`) return panelSnapshot(panel, Object.fromEntries(projections), request);
+    if (path === `/api/product-panels/${entryPanel.id}/snapshot`) return panelSnapshot(entryPanel, Object.fromEntries(projections), request);
+    if (path === `/api/product-panels/${nestedSchedules.id}/snapshot`) return panelSnapshot(nestedSchedules, Object.fromEntries(projections), request);
     if (path === `/api/product-panels/${runDetailPanel.id}/snapshot`) return panelSnapshot(runDetailPanel, Object.fromEntries(projections), request);
-    if (path === "/api/product-panels/nested") return Response.json({
-      panel: {
-        id: runDetailPanel.id,
-        revision: runDetailPanel.revision,
-        manifest: runDetailPanel.manifest,
-        content: runDetailPanel.content,
-      },
-    });
+    if (path === "/api/product-panels/nested") {
+      const { memberPath } = request.body as { memberPath: Array<{ member: string }> };
+      const { id, revision, manifest, content } = memberPath.at(-1)?.member === "schedules" ? nestedSchedules : runDetailPanel;
+      return Response.json({ panel: { id, revision, manifest, content } });
+    }
     if (path.startsWith("/api/product-projections/")) return Response.json({ projection: projections.get(path.split("/").at(-1)!) });
     if (path === "/api/product-panels/read") {
       const body = request.body as ProductPanelReadRequest;
-      if ("operations" in body && body.memberPath[0].member === "tasks") {
+      const member = body.memberPath.at(-1)!.member;
+      if ("operations" in body && member === "tasks") {
         return Response.json({
           status: "ready",
           value: {
@@ -285,14 +380,13 @@ it.each([
           },
         });
       }
-      if ("operations" in body && body.memberPath[0].member === "opDelete") return writes(request)!;
-      if ("operations" in body) return Response.json({ status: "ready", value: body.memberPath[0].member === "renew" ? {
+      if ("operations" in body && (member === "opDelete" || member === "newForm")) return writes(request)!;
+      if ("operations" in body) return Response.json({ status: "ready", value: member === "renew" ? {
         renewCredential: {
           kind: "action", label: "Renew background credential", handlerRef: "triggers.renewCredential",
           effect: "write", batch: false, target: { source: "input", input: "application" }, inputSchema: {}, resultSchema: {},
         },
       } : {} });
-      const member = body.memberPath[0].member;
       if (member === "pageNotice" && body.dataName === "record") {
         return Response.json({
           status: "ready",
@@ -313,12 +407,25 @@ it.each([
         return Response.json({ status: "ready", value: countsFixture });
       }
       if (member === "tasks" && body.dataName === "rows") {
+        const link = resultNavigation === "plain" ? plainResultLink : conversationResultLink;
+        const rows = resultNavigation ? [{
+          ...row,
+          fields: {
+            ...row.fields,
+            latestResultPath: link.path,
+            latestResultLink: { kind: "json" as const, value: link },
+            hasLatestResult: true,
+            resultActionState: "latest",
+            resultStateLabel: "View result",
+          },
+          outputs: { ...row.outputs, latestResultPath: link.path },
+        }] : allTaskRows;
         const app = typeof body.inputs.scope === "string" ? body.inputs.scope : "";
         const search = typeof body.inputs.search === "string" ? body.inputs.search.trim().toLowerCase() : "";
         const selected = body.inputs.workspace === "agent" && typeof body.inputs.selectedTask === "object"
           ? (body.inputs.selectedTask as { primaryKey?: string } | null)?.primaryKey
           : undefined;
-        const filtered = allTaskRows.filter((item) => {
+        const filtered = rows.filter((item) => {
           if (selected && item.primaryKey !== selected) return false;
           if (app && item.fields.application !== app) return false;
           if (search && !item.label.toLowerCase().includes(search)) return false;
@@ -326,7 +433,7 @@ it.each([
         });
         return Response.json({ status: "ready", value: filtered });
       }
-      if ((member === "focus" || member === "runDetail") && body.dataName === "record") {
+      if ((body.memberPath.at(-2)?.member === "focus" || member === "runDetail") && body.dataName === "record") {
         return Response.json({ status: "ready", value: toRunRecord(body.inputs.runId === olderRun.id ? olderRun : run) });
       }
       if (member === "history" && body.dataName === "rows") {
@@ -345,6 +452,16 @@ it.each([
         const found = allTaskRows.find(item => item.primaryKey === targetId) ?? row;
         return Response.json({ status: "ready", value: found });
       }
+      if (body.dataName === "createForm") {
+        expect(body.inputs.defaultAgentId).toBe(embedded ? agentId : undefined);
+        return Response.json({ status: "ready", value: {
+          fields: ["/task/title", "/instruction", "/agentId"].map(path => ({
+            path, label: path, readOnly: false, required: true, valueSchema: { type: "string" }, control: { kind: "text" },
+          })),
+          values: { task: { title: "" }, instruction: "", agentId: body.inputs.defaultAgentId ?? "" },
+          errors: [], save: { method: "POST", path: "/scheduled-tasks", bodySchema: {} },
+        } });
+      }
       if (body.dataName === "form") {
         return Response.json({ status: "ready", value: {
           fields: [], values: {}, errors: [], revision: 1,
@@ -353,6 +470,7 @@ it.each([
       }
       return Response.json({ status: "empty" });
     }
+    if (embedded && path.startsWith("/api/panel-operation")) return writes(request) ?? nothingAt(request);
     if (path === "/api/panel-operations/intents") {
       if (refused) return Response.json({ error: { code: "DEPENDENCY_UNAVAILABLE", message: "Credential service unavailable" } }, { status: 503 });
       if ((request.body as { operationId: string }).operationId === deleteOperation) return writes(request)!;
@@ -382,6 +500,55 @@ it.each([
       const read = body as ProductPanelReadRequest;
       return read.memberPath[0].member === "pageNotice" && "dataName" in read && read.dataName === "record";
     });
+    if (embedded) {
+      const field = (path: string) => element.querySelector<HTMLInputElement>(`[data-field="${path}"] input`)!;
+      const button = (selector: string) => element.querySelector<HTMLButtonElement>(selector)!;
+      const output = () => element.querySelector("output")!;
+      const formActions = ".schedules-form-actions";
+      await vi.waitFor(() => expect(field("/task/title")?.value ?? element.querySelector("[role=alert]")?.textContent).toBe("Review"));
+      expect(field("/instruction").value).toBe("Summarize the conversation");
+      expect(field("/agentId").value).toBe(agentId);
+      expect(field("/task/title").readOnly).toBe(false);
+      field("/task/title").value = "Edited title";
+      field("/task/title").dispatchEvent(new Event("input", { bubbles: true }));
+      button("[data-change-default]").click();
+      await vi.waitFor(() => expect(field("/task/title").value).toBe("Edited title"));
+
+      button(`${formActions} button.el-button--primary`).click();
+      await vi.waitFor(() => expect(output().dataset.created).toBe(taskId));
+      expect(sent).toContainEqual(expect.objectContaining({
+        path: "/api/panel-operations/intents",
+        body: expect.objectContaining({ call: expect.objectContaining({
+          input: expect.objectContaining({ values: { task: { title: "Edited title" }, instruction: "Summarize the conversation", agentId } }),
+        }) }),
+      }));
+
+      button("[data-reopen]").click();
+      await vi.waitFor(() => expect(field("/task/title")?.value).toBe("Next draft"));
+      expect(output().dataset.created).toBeUndefined();
+      field("/task/title").value = "Discard this change";
+      field("/task/title").dispatchEvent(new Event("input", { bubbles: true }));
+      button(`${formActions} > button:not(.el-button--primary)`).click();
+      expect(output().dataset.cancelled).toBeUndefined();
+      await confirmDiscard();
+      await vi.waitFor(() => expect(output().dataset.cancelled).toBe("true"));
+      expect(element.querySelector('[data-form="create"]')).toBeNull();
+      if (resultNavigation) {
+        const resultButton = await vi.waitFor(() => {
+          const button = element.querySelector<HTMLButtonElement>('[data-local-action="viewResult"]');
+          expect(button).not.toBeNull();
+          return button!;
+        });
+        resultButton.click();
+        if (resultNavigation === "conversation") {
+          await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/applications/conversation-host/workbench"));
+          expect(router.currentRoute.value.query.sessionId).toBe(sessionId);
+        } else {
+          await vi.waitFor(() => expect(router.currentRoute.value.path).toBe(plainResultLink.path));
+        }
+      }
+      return;
+    }
     if (inline) {
       await vi.waitFor(() => {
         expect(element.querySelectorAll(".schedules-list-col .sdk-sts-card")).toHaveLength(1);
@@ -389,6 +556,12 @@ it.each([
       });
       expect(document.querySelector(".el-drawer")).toBeNull();
       expect(element.querySelector(".schedules-toolbar")).toBeNull();
+
+      const heading = element.querySelector(".schedules-shell > .sdk-page-header");
+      expect(heading).not.toBeNull();
+      await router.push("/schedules?workspace=agent&app=agents&workspaceCompose=new");
+      await vi.waitFor(() => expect(element.querySelector('[data-form="create"]')).not.toBeNull());
+      expect(element.querySelector(".schedules-shell > .sdk-page-header")).toBe(heading);
 
       await router.push(`/schedules?workspace=agent&app=agents&selectedTask=${taskId}&workspaceCompose=edit`);
       await vi.waitFor(() => expect(element.querySelector('.schedules-inline-section [data-form="edit"]')).not.toBeNull());
@@ -399,12 +572,27 @@ it.each([
       await vi.waitFor(() => expect(element.querySelector(".schedules-list-col .sdk-sts-card")?.textContent).toContain("Finished"));
       expect(noticeReads()).toHaveLength(1);
       expect(sent.some(({ path }) => path === "/api/panel-operations/intents")).toBe(false);
+      if (unconfiguredResult || focusNavigation) {
+        await router.push(`/schedules?taskId=${taskId}&runId=${runId}`);
+        const focus = `.schedules-focus[data-run="${runId}"]`;
+        const resultButton = await vi.waitFor(() => {
+          const button = document.body.querySelector<HTMLButtonElement>(`${focus} .sdk-typed-value-link`);
+          expect(button).not.toBeNull();
+          return button!;
+        });
+        expect(document.body.querySelector<HTMLElement>(`${focus} [data-action="run-result"]`)).not.toBeNull();
+        resultButton.click();
+        await vi.waitFor(() => expect(router.currentRoute.value.path).toBe(
+          focusNavigation ? "/applications/conversation-host/workbench" : "/agents/chat",
+        ));
+        expect(router.currentRoute.value.query.sessionId).toBe(sessionId);
+      }
       return;
     }
     await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({
       path: "/api/panel-operations/intents",
       body: { applicationId: "schedules", useId: use.id, operationId, call: { target, input: {} } },
-    })), { timeout: 5000 });
+    })));
     if (refused) {
       await vi.waitFor(() => expect(element.querySelector(".schedules [role=alert]")?.textContent).toContain("Credential service unavailable"));
       expect(noticeReads()).toHaveLength(1);
@@ -481,7 +669,7 @@ it.each([
       const linked = `.schedules-focus[data-run="${olderRun.id}"]`;
       await vi.waitFor(() => expect(document.body.querySelector(linked)?.textContent ?? "").toContain("Earlier run result"));
       expect(document.body.querySelector(linked)?.textContent).toContain("owner snapshot");
-      expect(document.body.querySelector(`${linked} .result-link`)).not.toBeNull();
+      expect(document.body.querySelector(`${linked} [data-action="run-result"], ${linked} .sdk-typed-value-link`)).not.toBeNull();
 
       const retryHistory = async () => {
         const retry = await vi.waitFor(() => {
@@ -564,4 +752,4 @@ it.each([
   } finally {
     app.unmount();
   }
-}, 10_000);
+});

@@ -68,9 +68,11 @@ describe("Wave 2B Cat-2 B-block wiring contracts", () => {
     expect(mjs).not.toContain("setInterval");
   });
 
-  it("AG-09: wires refreshable option reload on agent-detail model, MCP tools, and execution identity pickers", () => {
+  it("AG-09: wires refreshable option reload on agent-detail MCP tools and execution identity pickers", () => {
     const members = readMembers(resolve(ontologyPanels, "agent-detail/panel.json"));
-    for (const slot of ["model", "tools", "executor"] as const) {
+    // The model and its reasoning level are the owner form's own cascade field, not a picker.
+    expect(members.model).toBeUndefined();
+    for (const slot of ["tools", "executor"] as const) {
       expect(members[slot]?.component).toBe("ReferencePicker");
       expect((members[slot]?.config as Record<string, unknown>)?.refreshable).toBe(true);
     }

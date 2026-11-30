@@ -125,8 +125,7 @@ public class FunctionServiceImpl implements FunctionService {
   @Override
 	@Transactional(rollbackFor = Exception.class)
     public Function save(Function function, String lang, Selection publication) throws Exception {
-        if (!Function.OPERATION_READ.equals(function.getOperation()) && !Function.OPERATION_WRITE.equals(function.getOperation()))
-            throw new IllegalArgumentException("Function.operation: expected OPERATION_READ or OPERATION_WRITE");
+        requireEditableOperation(function);
         var subject = definitions.current();
         var kind = functionKind(function.getOperation());
         boolean firstPublish = false;
@@ -156,6 +155,25 @@ public class FunctionServiceImpl implements FunctionService {
             firstPublish = !stored.isPublished() && publication != null;
             function.setPublished(stored.isPublished() || firstPublish);
         }
+        Function saved = saveDefinition(function, lang);
+        if (firstPublish) firstPublication.grantUse(subject, access(saved, Verb.USE).target(), publication);
+        return saved;
+    }
+
+    @Override
+    public Function insertDomainConfig(Function function, String lang) {
+        requireEditableOperation(function);
+        if (functionDao.queryByIds(java.util.Set.of(function.getId())).containsKey(function.getId()))
+            throw new IllegalArgumentException("Function ID is already in use");
+        return saveDefinition(function, lang);
+    }
+
+    private static void requireEditableOperation(Function function) {
+        if (!Function.OPERATION_READ.equals(function.getOperation()) && !Function.OPERATION_WRITE.equals(function.getOperation()))
+            throw new IllegalArgumentException("Function.operation: expected OPERATION_READ or OPERATION_WRITE");
+    }
+
+    private Function saveDefinition(Function function, String lang) {
         if (Function.OPERATION_READ.equals(function.getOperation())) {
             try {
                 QueryPackage.prepareReadFunction(function,
@@ -164,9 +182,7 @@ public class FunctionServiceImpl implements FunctionService {
                 throw new OwnerFieldRefusal("FUNCTION_QUERY_PACKAGE_INVALID", "/queryPackage", "invalid_object", error.getMessage());
             }
         }
-        Function saved = functionDao.save(function, lang);
-        if (firstPublish) firstPublication.grantUse(subject, access(saved, Verb.USE).target(), publication);
-        return saved;
+        return functionDao.save(function, lang);
     }
 
 	private void isReferenced(String functionId, String lang) throws Exception {
@@ -210,21 +226,12 @@ public class FunctionServiceImpl implements FunctionService {
 	}
 
   @Override
-	public String deleteRefusal(String id, String domainId, String lang) {
-		return deleteRefusal(id, domainId, lang, () -> definitions.current());
-	}
-
-	@Override
 	public String deleteRefusal(String id, String lang, SubjectContext subject) {
-		return deleteRefusal(id, subject.identity().domainId(), lang, () -> subject);
-	}
-
-	private String deleteRefusal(String id, String domainId, String lang, java.util.function.Supplier<SubjectContext> subject) {
 		Function function = functionDao.queryById(id);
-		if (function == null || !domainId.equals(function.getDomainId()))
+		if (function == null || !subject.identity().domainId().equals(function.getDomainId()))
 			throw new OwnerRefusal("FUNCTION_NOT_FOUND", langService.get(lang, "Function.notFound"));
 		if (!Function.OPERATION_PRODUCT.equals(function.getOperation()))
-            definitions.require(subject.get(), access(function, Verb.EDIT));
+            definitions.require(subject, access(function, Verb.EDIT));
         OwnerRefusal refusal = deletionRefusal(function, lang);
 		return refusal == null ? null : refusal.getMessage();
 	}
@@ -296,6 +303,9 @@ public class FunctionServiceImpl implements FunctionService {
         throw new OwnerRefusal("FUNCTION_NOT_FOUND", langService.get(lang, "Function.notFound"));
       if (!Function.OPERATION_PRODUCT.equals(function.getOperation()))
           definitions.requireRead(subject, access(function, Verb.USE));
+      if (Function.OPERATION_READ.equals(function.getOperation()) && function.getQueryPackage() == null)
+          throw new OwnerFieldRefusal("FUNCTION_QUERY_PACKAGE_INVALID", "/queryPackage", "required",
+              "Stored read Function requires a query package");
       existing = true;
     } else if ("draft".equals(kind)) {
       var values = request.getJSONObject("values");
@@ -313,9 +323,7 @@ public class FunctionServiceImpl implements FunctionService {
     JSONObject values = request.getJSONObject("values");
     // A stored Function and a refresh carry no verdict; an incoming draft is checked and its errors returned with it.
     List<ObjectNode> errors = List.of();
-    JSONObject current = PanelFormFields.asset(function);
-    // A new definition has no ID yet; its form must not offer one for the create to carry.
-    if (!existing) current.remove("id");
+    JSONObject current = PanelFormFields.definitionValues(function, !existing);
     FunctionForm.labelColumnsFromAnalysis(current);
     if (values == null) {
       values = current;

@@ -78,7 +78,6 @@ vi.mock("../../app-builder/sdk", () => ({
           exportName: "WildcardBox",
           role: "presentation",
           group: "layout",
-          panelUsable: false,
           meaning: "Accepts any datum name.",
           data: {
             "*": { results: ["panelRecord"], required: false },
@@ -124,7 +123,8 @@ vi.mock("../../domain-components/store", () => ({
   domainComponentForProjection: componentAccess.resolve,
   domainComponentRecord: (row: { definition: object }) => row.definition,
 }));
-vi.mock("../../product-governance/authorization", () => ({
+vi.mock("../../product-governance/authorization", async original => ({
+  ...await original<typeof import("../../product-governance/authorization")>(),
   decideObjects: componentAccess.decide,
   requireAllowed: (decision: { allowed: boolean }) => {
     if (!decision.allowed) throw Object.assign(new Error("Object use denied"), { status: 403 });
@@ -151,7 +151,6 @@ beforeAll(() => {
           "panels.sdkComponent.group.layout": "布局",
           "panels.sdkComponent.panelUsable": "使用范围",
           "panels.sdkComponent.panelUsableYes": "面板可用",
-          "panels.sdkComponent.panelUsableShellOnly": "仅平台外壳",
           "panels.sdkComponent.yes": "是",
           "panels.sdkComponent.no": "否",
           "panels.sdkComponent.wildcard": "任意名称",
@@ -274,8 +273,8 @@ it("lists components in canonical purpose group order with summary attributes an
     },
     {
       primaryKey: "@ontomato/sdk:WildcardBox",
-      fields: { package: "@ontomato/sdk", role: "展示组件", panelUsable: "仅平台外壳", group: "布局" },
-      tones: { role: "default", panelUsable: "default" },
+      fields: { package: "@ontomato/sdk", role: "展示组件", panelUsable: "面板可用", group: "布局" },
+      tones: { role: "default", panelUsable: "success" },
     },
     {
       primaryKey: "@acme/widgets:ActionCard",
@@ -291,8 +290,8 @@ it("lists components in canonical purpose group order with summary attributes an
   const byGroupLabel = panelRecordListSchema.parse(await listSdkComponents(owner, { locale: "zh-CN" }, "图谱"));
   expect(byGroupLabel.map(row => row.primaryKey)).toEqual(["@ontomato/sdk:ObjectRelations"]);
 
-  const byAvailability = panelRecordListSchema.parse(await listSdkComponents(owner, { locale: "zh-CN" }, "仅平台外壳"));
-  expect(byAvailability.map(row => row.primaryKey)).toEqual(["@ontomato/sdk:WildcardBox"]);
+  const byAvailability = panelRecordListSchema.parse(await listSdkComponents(owner, { locale: "zh-CN" }, "面板可用"));
+  expect(byAvailability).toHaveLength(4);
 
   const byMeaning = panelRecordListSchema.parse(await listSdkComponents(owner, { locale: "zh-CN" }, "records"));
   expect(byMeaning.map(row => row.primaryKey)).toEqual(["@ontomato/sdk:SampleList"]);
@@ -310,6 +309,42 @@ it("lists components in canonical purpose group order with summary attributes an
     "MetricView:*",
     "Relationship:*",
   ]);
+});
+
+
+it("reports retired and unknown result references of a persisted domain component with the owner correction", async () => {
+  const componentId = "domain-component:00000000-0000-0000-0000-000000000010";
+  const source = { template: "<div>persisted</div>" };
+  const declaration = {
+    componentId,
+    role: "presentation",
+    meaning: "Persisted component",
+    data: { output: { results: ["metricOutput"], required: false } },
+    ports: { props: [], slots: [], events: [] },
+  };
+  componentAccess.resolve.mockResolvedValue({
+    id: componentId, domainId: owner.domainId, ownerId: null, revision: 1, createdAt: new Date(), updatedAt: new Date(),
+    definition: { domainId: owner.domainId, revision: 1, source, declaration },
+  });
+  componentAccess.decide.mockResolvedValue([{ allowed: true }]);
+  const projection = productProjectionSchema.parse({
+    componentId, id: "persisted-projection", domainId: owner.domainId, ownerId: "projection-author", revision: 1, editable: false,
+    name: "Projection", description: "", visibility: "domain", inputs: {}, outputs: {}, data: {}, config: {},
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  });
+  const scope = { domainId: owner.domainId, credentials: { token: "allowed" } };
+
+  await expect(validateProjectionComponent("persisted-projection", projection, undefined, scope)).rejects.toMatchObject({
+    status: 400, code: "PANEL_READ_RESULT_UNDECLARED",
+  });
+  await expect(validateProjectionComponent("persisted-projection", projection, undefined, scope)).rejects.toThrow(
+    /data\.output\.results entry 'metricOutput'.*platform:MetricView\/Output/u,
+  );
+
+  declaration.data.output.results = ["platform:MetricView/Missing"];
+  await expect(validateProjectionComponent("persisted-projection", projection, undefined, scope)).rejects.toThrow(
+    /data\.output\.results references undeclared result 'platform:MetricView\/Missing'/u,
+  );
 });
 
 it("checks component use for each viewer before returning source, including a cached projection", async () => {

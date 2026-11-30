@@ -25,6 +25,8 @@ const props = defineProps<{
   historyRevision: number;
   sendError: string | null;
   pendingInput: string | null;
+  revealLatestInput?: number;
+  customInput?: (text: string) => boolean;
   busy: boolean;
   /** A panel's conversation entry for the composer here; see ShellComposer. */
   entry?: ComposerEntry | null;
@@ -34,10 +36,15 @@ const props = defineProps<{
   collapsed?: boolean;
   greeting?: string;
   description?: string;
+  questionDock?: HTMLElement | null;
 }>();
 const emit = defineEmits<{ send: [text: string]; stop: []; retry: []; loadOlder: []; expand: [] }>();
+const draft = defineModel<string>("draft");
+const composerKey = computed(() => `${props.agent?.id ?? ""}:${props.sessionId ?? ""}`);
 const shell = inject(shellContextKey)!;
 const labels = computed(() => shell.labels.value);
+const questionHome = ref<HTMLElement | null>(null);
+const questionTarget = computed(() => props.questionDock ?? questionHome.value);
 /** The reader's message as written: the page or file line it carries is the agent's, not shown in the bubble. */
 const written = (text: string) => writtenText(text, {
   page: labels.value.pageContext,
@@ -63,12 +70,6 @@ const stick = ref(true);
 const pinned = ref(false);
 /** The message on its way starts a new turn: it was sent while nothing ran, so it is not an input to a running reply. */
 const pendingTurn = ref(false);
-/**
- * A task the reader picked from the task list, held in view: its reply's process and the content above it keep laying
- * out after it opens (some of it only as it enters the view), so every layout change places it again, instantly, until
- * the reader scrolls. While it is held the tail is not followed.
- */
-const anchor = ref<string | null>(null);
 let observer: ResizeObserver | null = null;
 let lastScrollTop = 0;
 /** The gap left above the pinned question, the thread's own top padding. */
@@ -92,7 +93,7 @@ const pinTarget = computed(() => {
 
 function onScroll() {
   const el = scroller.value;
-  if (!el || anchor.value) return;
+  if (!el) return;
   const upward = el.scrollTop < lastScrollTop;
   lastScrollTop = el.scrollTop;
   atBottom();
@@ -151,12 +152,11 @@ function pin() {
 }
 
 onMounted(() => {
-  // A held task is placed again on every layout change. The tail is followed only while an opened conversation lays
-  // out, never while a run adds to it or after the reader started a turn here.
+  // The tail is followed only while an opened conversation lays out, never while a run adds to it or after the reader
+  // started a turn here.
   observer = new ResizeObserver(() => {
     measureRoom();
-    if (anchor.value) holdAnchor();
-    else if (stick.value && !pinned.value && !props.busy) toBottom();
+    if (stick.value && !pinned.value && !props.busy) toBottom();
     atBottom();
   });
   if (content.value) observer.observe(content.value);
@@ -177,7 +177,6 @@ watch([content, scroller], ([el, outer], [previous, previousOuter]) => {
  * not: the reader is still in it.
  */
 function startOver() {
-  anchor.value = null;
   pinned.value = false;
   stick.value = true;
   lastScrollTop = 0;
@@ -201,28 +200,11 @@ watch(lastUserKey, (key, previous) => {
   if (pinned.value && key !== null && key !== previous) pin();
 }, { flush: "post" });
 
-function holdAnchor() {
-  const el = scroller.value, target = anchor.value && document.getElementById(anchor.value);
-  if (!el || !target) return;
-  el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientHeight / 4;
-  lastScrollTop = el.scrollTop;
-}
-
-/** The reader's own scrolling releases a held task. */
-function release() {
-  if (!anchor.value) return;
-  anchor.value = null;
-  onScroll();
-}
-
-// Its reply opens the process or the review in the same flush; the task is placed once that has rendered.
-watch(() => shell.taskFocus?.value, async (focus) => {
-  if (!focus) return;
-  stick.value = false;
-  anchor.value = `agent-task-${focus.taskId}`;
+watch(() => props.revealLatestInput, async () => {
+  pinned.value = true;
   await nextTick();
-  holdAnchor();
-});
+  pin();
+}, { flush: "post" });
 
 /** A message sent while nothing runs starts a turn and takes the top; one sent into a running reply joins its process. */
 function expandFromComposer(event: MouseEvent) {
@@ -231,7 +213,6 @@ function expandFromComposer(event: MouseEvent) {
 
 async function send(text: string) {
   if (props.collapsed) emit("expand");
-  anchor.value = null;
   const starts = !props.busy;
   if (starts) {
     pinned.value = true;
@@ -256,9 +237,9 @@ async function send(text: string) {
           <h1 class="greeting">{{ greeting ?? labels.greeting }}</h1>
           <p v-if="description ?? agent?.description" class="agent-description">{{ description ?? agent?.description }}</p>
         </slot>
-        <ShellQuestions />
+        <div ref="questionHome" style="display: contents" />
         <div v-if="$slots['composer-context']" class="composer-context"><slot name="composer-context" /></div>
-        <ShellComposer :busy="busy" :sending="sending" :disabled="!agent?.enabled" autofocus :labels="labels" :entry="entry" :send-text="$slots.welcome ? labels.send : undefined" @send="send" @stop="emit('stop')" />
+        <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" autofocus :labels="labels" :entry="entry" @send="send" @stop="emit('stop')" />
         <p v-if="sendError" class="send-error" role="alert"><CircleAlert :size="14" />{{ sendError }}</p>
       </div>
     </div>
@@ -269,10 +250,6 @@ async function send(text: string) {
          class="scroller"
         :class="{ 'initial-load-error': loadError && !loading && !items.length && pendingInput === null }"
         @scroll.passive="onScroll"
-        @wheel.passive="release"
-        @touchstart.passive="release"
-        @keydown="release"
-        @pointerdown="release"
       >
         <div ref="content" class="thread">
           <div v-if="hasOlder && !loading" class="history-more">
@@ -291,23 +268,22 @@ async function send(text: string) {
           </div>
           <template v-for="item in items" :key="item.key">
             <div v-if="item.kind === 'user'" class="user-turn" :class="{ queued: item.queued }" :data-pin="item.key === pinTarget || undefined">
-              <div class="user-bubble">
-                <QuestionAnswer v-if="item.answer" :text="written(item.text)" :question="item.question" />
-                <template v-else>{{ written(item.text) }}</template>
+              <div v-if="item.answer" class="user-bubble">
+                <QuestionAnswer :text="written(item.text)" :question="item.question" />
               </div>
+              <slot v-else-if="customInput?.(written(item.text))" name="input" :input-id="item.key" :text="written(item.text)" :queued="Boolean(item.queued)" />
+              <div v-else class="user-bubble">{{ written(item.text) }}</div>
               <div v-if="item.queued" class="user-queued" role="status" aria-live="polite">
                 <Clock :size="12" aria-hidden="true" />
                 <span>{{ labels.queuedWaiting }}</span>
               </div>
             </div>
             <div v-else-if="item.kind === 'notification'" class="agent-notification" :class="{ failed: item.error }" :role="item.error ? 'alert' : 'note'"><CircleAlert :size="14" /><span>{{ item.text }}</span></div>
-            <template v-else>
-              <ShellResponse :item="item" :session-id="sessionId" :feedback="feedback" />
-              <slot name="message-actions" :item="item" :run-id="item.runId" />
-            </template>
+            <ShellResponse v-else :item="item" :session-id="sessionId" :feedback="feedback" />
           </template>
           <div v-if="pendingInput !== null" class="user-turn" :data-pin="pinTarget === PENDING || undefined">
-            <div class="user-bubble pending">{{ written(pendingInput) }}</div>
+            <slot v-if="customInput?.(written(pendingInput))" name="input" :input-id="null" :text="written(pendingInput)" :queued="false" />
+            <div v-else class="user-bubble pending">{{ written(pendingInput) }}</div>
           </div>
           <div v-if="waiting" class="waiting" aria-live="polite" :aria-label="labels.working">
             <span class="dot" /><span class="dot" /><span class="dot" />
@@ -326,13 +302,16 @@ async function send(text: string) {
           <ArrowDown :size="16" />
         </button>
         <p v-if="sendError" class="send-error" role="alert"><CircleAlert :size="14" />{{ sendError }}</p>
-        <ShellQuestions />
+        <div ref="questionHome" style="display: contents" />
         <div v-if="$slots['composer-context']" class="composer-context"><slot name="composer-context" /></div>
         <div @click="expandFromComposer">
-          <ShellComposer :busy="busy" :sending="sending" :disabled="!agent?.enabled" :min-lines="collapsed ? 1 : undefined" :labels="labels" :entry="entry" @send="send" @stop="emit('stop')" />
+          <ShellComposer :key="composerKey" v-model:draft="draft" :busy="busy" :sending="sending" :disabled="!agent?.enabled" :min-lines="collapsed ? 1 : undefined" :labels="labels" :entry="entry" @send="send" @stop="emit('stop')" />
         </div>
       </div>
     </template>
+    <Teleport v-if="questionTarget" :to="questionTarget">
+      <ShellQuestions />
+    </Teleport>
   </div>
 </template>
 
@@ -447,10 +426,6 @@ async function send(text: string) {
 /* A new question starts a new visual group; streaming and pending messages keep the same geometry. */
 .thread > .response + .user-turn {
   margin-top: calc(var(--conversation-turn-gap) - var(--conversation-message-gap));
-}
-/* A folded handoff and the following process belong to the same turn, even when that process expands. */
-.thread > .collapsed-handoff + .response:has(> .process-region) {
-  margin-block-start: calc(var(--conversation-process-gap) - var(--conversation-message-gap));
 }
 /* The question: a right-aligned sunken bubble. */
 .user-bubble {

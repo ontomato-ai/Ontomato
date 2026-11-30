@@ -62,9 +62,10 @@ public class PostgreAdapter extends SandboxDataAdapter {
 
 	@Override
 	public String executeDsl(String queryJson, String sessionId, DslExecutionMode mode, List<String> generatedMqls) throws Exception {
-		JSONArray dsls = JSONArray.parseArray(queryJson);
+		JSONObject dsl = JSONArray.parseArray(queryJson).getJSONObject(0);
+		SqlDslChecks.requireSupported(dsl, PostgreAdapter.class);
 		DslRowLimit.Tracker rowLimit = new DslRowLimit.Tracker();
-		String sql = toSql(dsls.getJSONObject(0), jsonRule, rowLimit);
+		String sql = toSql(dsl, jsonRule, rowLimit);
 		generatedMqls.add(sql);
 		JSONArray data = querySql(sql);
 		boolean truncated = rowLimit.defaulted() && data.size() > rowLimit.effectiveLimit();
@@ -589,15 +590,21 @@ public class PostgreAdapter extends SandboxDataAdapter {
 	}
 
 	private String appendOrderBy(JSONObject step, String sql, String tmpClassAs) {
-		if (step.getJSONObject("output").getJSONObject("sort") == null) {
+		JSONObject output = step.getJSONObject("output");
+		JSONObject orderBy = output.getJSONObject("sort");
+		if (orderBy == null) {
 			return sql;
 		}
-		JSONObject orderBy = step.getJSONObject("output").getJSONObject("sort");
+		JSONArray fields = output.getJSONArray("fields");
 		if (orderBy.getJSONArray("fields") != null && orderBy.getJSONArray("fields").size() > 0) {
 			sql += "\norder by\n    ";
 			for (int i = 0; i < orderBy.getJSONArray("fields").size(); i++) {
 				JSONObject order = orderBy.getJSONArray("fields").getJSONObject(i);
-				sql += quoteIdentifier(order.getString("field")) + " "
+				String variable = order.getString("variable");
+				String field = order.getString("field");
+				boolean outputAlias = fields.stream().anyMatch(projection -> field.equals(((JSONObject) projection).getString("as")));
+				sql += (variable == null || outputAlias ? quoteIdentifier(field)
+						: columnReference(variable, tmpClassAs == null ? physicalIdentifier(field) : quoteIdentifier(field))) + " "
 						+ ("desc".equals(order.getString("order")) ? "desc" : "")
 						+ (i == orderBy.getJSONArray("fields").size() - 1 ? "" : ",");
 			}

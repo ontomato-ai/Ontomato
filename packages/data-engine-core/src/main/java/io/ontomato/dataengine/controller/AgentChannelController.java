@@ -3,7 +3,7 @@ package io.ontomato.dataengine.controller;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owned;
 
 import com.alibaba.fastjson2.*;
-import io.ontomato.dataengine.service.RuntimeCodeClient;
+import io.ontomato.dataengine.service.PreviewExecution;
 import io.ontomato.dataengine.service.WorkbenchServiceAuthentication;
 import io.ontomato.dataengine.service.agent.*;
 import jakarta.servlet.http.HttpServletRequest;
@@ -15,7 +15,6 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/platform/agent-channel")
 public class AgentChannelController {
   private final OntologyAgentAccess access;
-  private final io.ontomato.dataengine.service.LangService language;
   private final AgentCaller callers;
   private final AgentDirectory directory;
   private final OntologyRetrievalService retrieval;
@@ -25,12 +24,10 @@ public class AgentChannelController {
   private final OntologyAgentStore store;
   private final AgentRuntimeClient runtime;
   private final WorkbenchServiceAuthentication services;
-  private final RuntimeCodeClient code;
-  public AgentChannelController(AgentCaller callers,AgentDirectory directory,OntologyAgentStore store,AgentRuntimeClient runtime,WorkbenchServiceAuthentication services,OntologyRetrievalService retrieval,RetrievalTasks retrievalTasks,ActionCreationService actions,OntologyGenerationService generation,OntologyAgentAccess access,io.ontomato.dataengine.service.LangService language,RuntimeCodeClient code) {
-    this.language=language;
+  public AgentChannelController(AgentCaller callers,AgentDirectory directory,OntologyAgentStore store,AgentRuntimeClient runtime,WorkbenchServiceAuthentication services,OntologyRetrievalService retrieval,RetrievalTasks retrievalTasks,ActionCreationService actions,OntologyGenerationService generation,OntologyAgentAccess access) {
     this.access=access;
     this.retrieval=retrieval;this.retrievalTasks=retrievalTasks;this.actions=actions;this.generation=generation;
-    this.callers=callers; this.directory=directory; this.store=store; this.runtime=runtime; this.services=services; this.code=code;
+    this.callers=callers; this.directory=directory; this.store=store; this.runtime=runtime; this.services=services;
   }
   private JSONObject body(Map<String,Object> body) { return JSONObject.from(body); }
   private String domain(HttpServletRequest request) {
@@ -38,11 +35,6 @@ public class AgentChannelController {
     String domain=request.getHeader("X-Domain-Id");
     if (domain==null || domain.isBlank()) throw AgentHttpException.invalid("Domain is required");
     return domain;
-  }
-  @PostMapping("/assistant-skill")
-  public AgentRuntimeClient.SkillVersion publishAssistantSkill(HttpServletRequest request) throws Exception {
-    services.authenticate(request);
-    return code.registerAssistantSkill();
   }
   private JSONObject taskActor(String task,OntologyAgentAccess.Context context) throws Exception {
     var ref=runtime.json(context.owner().domainId(),task,"/v1/channel/tasks/"+AgentJson.id(task)+"/actor","GET",null,null).getJSONObject("actor");
@@ -83,6 +75,8 @@ public class AgentChannelController {
   }
   @PostMapping("/commands")
   public Object commands(@RequestBody Map<String,Object> input,HttpServletRequest request) throws Exception {
+    // The entry for callers outside the product. A run's commands go through its own runtime channel, never through here.
+    OntologyAgentAccess.refuseAgentExecution(request);
     var command=body(input);String op=validateCommand(command);var context=access.authenticated(request);
     JSONObject actor;
     if(op.equals("read") || op.equals("cancel")) actor=taskActor(command.getString("taskId"),context);
@@ -90,7 +84,9 @@ public class AgentChannelController {
       if(op.equals("send")) sessionActor(command.getJSONObject("session"),context);
       actor=callers.open(UUID.randomUUID().toString(),context);
     }
-    return runtime.json(context.owner().domainId(),actor.getString("id"),"/v1/channel/commands","POST",JSONObject.of("actor",actor,"authority",JSONObject.of("classNames",List.of(),"executionKind","live"),"language",context.language(),"command",command,"credential",AgentChannelRuns.credential(context)),null);
+    // An agent a preview starts or messages here runs as the preview, as one it delegates to does.
+    String executionKind=PreviewExecution.isPreview(request)?"preview":"live";
+    return runtime.json(context.owner().domainId(),actor.getString("id"),"/v1/channel/commands","POST",JSONObject.of("actor",actor,"authority",JSONObject.of("classNames",List.of(),"executionKind",executionKind),"language",context.language(),"command",command,"credential",AgentChannelRuns.credential(context)),null);
   }
   @GetMapping("/tasks/{task}/events")
   public org.springframework.http.ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody> events(@PathVariable String task,HttpServletRequest request) throws Exception {
@@ -130,8 +126,9 @@ public class AgentChannelController {
     String agent=ref.getString("agentId"),session=AgentJson.id(body.getString("sessionId")),run=AgentJson.id(body.getString("runId"));
     String kind=OntologyGenerationService.kindForAgent(agent);
     if(!OntologyAgentStore.isKnownAgent(agent)) throw AgentHttpException.missing();
+    // A delegated run keeps the identity its caller runs with: a preview's reads its data, and its runs are refused where
+    // they would run.
     var authority=body.getJSONObject("authority");
-    if("build-test".equals(authority.getString("executionKind")) && (body.getJSONObject("requestedBy")!=null || kind==null)) throw new AgentHttpException(422,"BUILD_TEST_UNSUPPORTED","The agent channel is not available in a build-test execution");
     var actor=body.getJSONObject("actor");String language=body.getString("language");
     var requestedBy=body.getJSONObject("requestedBy");
     var root=body.getJSONObject("root");
@@ -142,7 +139,7 @@ public class AgentChannelController {
       var context=callers.retrieval(actor,domain,language,authority,requestedBy,root,executionActor);
       if(steer) return retrieval.prepareSteer(session,run,body.getJSONObject("input"),context);
       var prepared=retrieval.prepareRun(session,run,body.getJSONObject("input"),body.getString("inputId"),
-          body.getJSONObject("context"),root.getString("runId"),context);
+          body.getJSONObject("context"),root.getString("runId"),context,authority.getString("executionKind"));
       prepared.put("executionActor",executionActor);
       return OntologyAgentDefinitions.withVisibility(prepared,reader);
     }
@@ -159,7 +156,6 @@ public class AgentChannelController {
     var narrowed=AgentJson.copy(authority);
     if(context.access()!=null) {
       narrowed.put("classNames",context.access().classNames());
-      if(context.access().target().testing()) narrowed.put("executionContextId",context.access().target().contextId());
     }
     prepared.put("authority",narrowed);prepared.put("executionActor",executionActor);
     return OntologyAgentDefinitions.withVisibility(prepared,reader);
@@ -255,26 +251,17 @@ public class AgentChannelController {
     if(OntologyAgentStore.RETRIEVER.equals(execution.agent())) {
       var projection=retrievalTasks.read(execution.session(),execution.run(),owner);
       var files=new ArrayList<JSONObject>();
-      long rows=0;
       for(var delivery:retrieval.deliveries(execution.session(),execution.run(),owner)) for(Object item:delivery.getJSONObject("data").getJSONArray("datasets")) {
-        var dataset=JSONObject.from(item);String id=dataset.getString("id");rows+=dataset.getLongValue("rowCount");
+        var dataset=JSONObject.from(item);String id=dataset.getString("id");
         files.add(JSONObject.of("id",id,"name",id+".dataset.json","mediaType","application/json","href","/platform/agent-channel/tasks/"+execution.run()+"/files/"+id));
       }
       var run=store.run(execution.session(),execution.run(),owner);
-      // The summary states what was delivered, never file names: a name is not a path the requester can cite or a sign the
-      // user has seen the file. The files themselves stay in files[] for the requester's own read.
-      String summary=java.text.MessageFormat.format(language.get(run.getString("language"),"AgentChannel.retrieval."+projection.getString("status")),files.size(),rows);
       boolean admitted=run.getBooleanValue("runtime_admitted");
       Object process=admitted?JSONObject.of("mode","inline","runtimeSessionId",execution.session(),"runtimeRunId",execution.run()):JSONObject.of("mode","none");
-      return JSONObject.of("settled",projection.getBooleanValue("settled"),"status",projection.getString("status"),"summary",summary,"process",process,"results",List.of(),"retrieval",projection.get("retrieval"),"files",files);
+      return JSONObject.of("settled",projection.getBooleanValue("settled"),"status",projection.getString("status"),"process",process,"results",List.of(),"files",files);
     }
     var status=runtime.status(owner.domainId(),execution.run());
     String state="running".equals(status.getString("status"))?"running":"aborted".equals(status.getString("stopReason"))?"cancelled":"stop".equals(status.getString("stopReason"))?"completed":"failed";
-    String summary=state;
-    if("completed".equals(state)) {
-      var reply=runtime.json(owner.domainId(),execution.run(),"/v1/runs/"+execution.run()+"/final-reply","GET",null,null);
-      if(reply!=null) {StringBuilder text=new StringBuilder();for(Object item:reply.getJSONArray("content")){var block=JSONObject.from(item);if("text".equals(block.getString("type")))text.append(block.getString("text"));}summary=text.toString();}
-    }
     Object process=JSONObject.of("mode","inline","runtimeSessionId",execution.session(),"runtimeRunId",execution.run());
     var results=new ArrayList<JSONObject>();
     var files=new ArrayList<JSONObject>();
@@ -282,6 +269,6 @@ public class AgentChannelController {
       var file=JSONObject.from(item);String path=file.getString("path");
       if(execution.run().equals(file.getString("runId")) && path.startsWith("outputs/")) files.add(JSONObject.of("id",file.getString("id"),"name",path.substring(path.lastIndexOf('/')+1),"mediaType",file.getString("mediaType"),"href","/platform/agent-channel/tasks/"+execution.run()+"/files/"+file.getString("id")));
     }
-    return JSONObject.of("settled",!"running".equals(state),"status",state,"summary",summary,"process",process,"results",results,"files",files);
+    return JSONObject.of("settled",!"running".equals(state),"status",state,"process",process,"results",results,"files",files);
   }
 }

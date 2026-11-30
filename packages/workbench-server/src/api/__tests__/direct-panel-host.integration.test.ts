@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import pg from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { customerRelationReads } from "@ontomato/contracts/platform-object-types";
 import { appsSdkComponentCatalogSchema } from "@ontomato/contracts/apps-sdk";
 import { domainApplicationIconKeys } from "@ontomato/contracts/application-icons";
 import { DOMAIN_COMPONENTS_PATH, domainComponentResponseSchema } from "@ontomato/contracts/domain-components";
@@ -124,7 +125,7 @@ beforeAll(async () => {
   cataloguePath = await writeBundledAppSdkFixture(contentRoot);
   const publicSkillsRoot = path.join(contentRoot, "public-skills");
   await mkdir(publicSkillsRoot);
-  installContentLayout({ runtimeRoot: contentRoot, publicSkillsRoot, prompts: [], runtimeResources: [] });
+  installContentLayout({ runtimeRoot: contentRoot, publicSkillsRoot, prompts: [], knowledgeRoot: contentRoot, runtimeResources: [] });
 
   const { panelOperationsRouter, productPanelsInternalRouter, productPanelsRouter, productProjectionsRouter } = await import("../routes/product-panels");
   const { appBuilderRouter } = await import("../routes/app-builder");
@@ -244,7 +245,7 @@ beforeAll(async () => {
       return;
     }
     res.json(["expense", "CostCenter"].map(className => ({
-      className, showName: className, classDesc: "", attributeCount: 1,
+      className, showName: className, displayLabel: className, classDesc: "", attributeCount: 1,
       businessKeyCount: 0, relationshipCount: 0, primaryKey: { status: "ok", count: 1, name: "id", showName: "id" },
     })));
   });
@@ -414,7 +415,6 @@ it("registers the shipped ontology catalogues with addressable creation, preview
     operations: { save: { operation: { id: "platform:AgentDefinition.save" } } },
   });
   for (const [slot, slotName, ownerType] of [
-    ["model", "#field-modelSelection.modelId", "platform:ModelOption"],
     ["skills", "#field-skills", "platform:Skill"],
     ["tools", "#field-enabledMcpServiceIds", "platform:ExternalMcpService"],
     ["executor", "#field-executionUserId", "platform:User"],
@@ -431,6 +431,9 @@ it("registers the shipped ontology catalogues with addressable creation, preview
       },
     });
   }
+  // The model and its reasoning level are the owner form's own cascade field, with no picker beside it.
+  expect(agentDetail.manifest.members.model).toBeUndefined();
+  expect(agentDetail.content.html).not.toContain("#field-modelSelection");
   const scope = agentDetail.manifest.members.scope;
   expect(agentDetail.content.html).toContain("#field-classNames");
   if (!scope || !("projectionId" in scope.target)) throw new Error("Expected a data-scope projection");
@@ -516,13 +519,18 @@ it("reads the authoritative operation type table while isolating stale published
   expect(objectTypes["platform:Trigger"].operations).toContainEqual(expect.objectContaining({
     id: "triggers.runNow", target: { source: "input", input: "task" }, batch: false, effect: "write",
   }));
-  const usedResults = new Set(Object.values(objectTypes).flatMap(entry => Object.values(entry.reads ?? {}).map(read => read.result)));
+  // Customer relationship reads are available to the author independently of the domain's object type list.
+  const reads = [...Object.values(objectTypes).flatMap(entry => Object.values(entry.reads ?? {})), ...Object.values(customerRelationReads)];
+  const usedResults = new Set(reads.map(read => read.result));
   expect(new Set(Object.keys(table.resultSchemas))).toEqual(usedResults);
+  expect(table.resultSchemas[customerRelationReads.neighbors.result]).toMatchObject({
+    properties: { relations: { items: { required: expect.arrayContaining(["truncated"]) } } },
+  });
   expect(table.resultSchemas.panelRecordQuery).toMatchObject({ properties: { rows: { type: "array" } } });
   expect(table.resultSchemas.panelRecord).toMatchObject({ properties: { primaryKey: { type: "string" } } });
-  expect(table.resultSchemas.actionDefinition).toMatchObject({ properties: { effects: { type: "array" } } });
-  expect(table.resultSchemas.actionExplanation).toMatchObject({ properties: { codeSegments: { type: "array" } } });
-  expect(table.resultSchemas.sdkComponentDefinition).toMatchObject({ properties: { componentId: { type: "string" } } });
+  expect(table.resultSchemas["platform:Action/Definition"]).toMatchObject({ properties: { effects: { type: "array" } } });
+  expect(table.resultSchemas["platform:Action/Explanation"]).toMatchObject({ properties: { codeSegments: { type: "array" } } });
+  expect(table.resultSchemas["platform:SDKComponent/Definition"]).toMatchObject({ properties: { componentId: { type: "string" } } });
   const customerReads = {
     query: { source: "type", parameterMode: "fixed", params: { search: "keyword", page: "page", size: "size", filters: "recordFilters", sort: "recordSort" }, result: "panelRecordQuery" },
     record: { source: "object", parameterMode: "fixed", params: {}, result: "panelRecord" },

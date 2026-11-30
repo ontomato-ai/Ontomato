@@ -8,14 +8,17 @@ import io.ontomato.dataengine.service.authorization.DefinitionFirstPublication.S
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions.access;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.i18n.LocaleContextHolder;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -123,34 +126,6 @@ public class FunctionController {
 		return ret;
 	}
 	
-	/**
-	 * Why deleting this domain's Function would be refused, in the reader's language ({@code reason}, null when it may be
-	 * deleted). It reads the delete's own rule; the delete still refuses for itself.
-	 */
-	@BuildTestAccess(BuildTestAccess.Access.NO_BUSINESS_DATA)
-	@PostMapping("/function/deleteRefusal")
-    @ResponseBody
-    public JSONObject deleteRefusal(@RequestHeader(ControllerConst.LANG_HEADER_KEY) String lang, @RequestBody JSONObject param) {
-		JSONObject ret = new JSONObject();
-		try {
-			String reason = functionService.deleteRefusal(param.getString("id"), SystemUtils.getCurUser().getDomainId(), lang);
-			JSONObject data = new JSONObject();
-			data.put("reason", reason);
-			ret.put("data", data);
-			ret.put("success", true);
-		} catch (OwnerRefusal e) {
-			e.writeTo(ret);
-		} catch (org.springframework.web.server.ResponseStatusException e) {
-            throw e;
-        } catch (Exception e) {
-			log.error(e.getMessage(), e);
-			ret.put("success", false);
-			ret.put("message", e.getMessage());
-		}
-		return ret;
-	}
-
-	@BuildTestAccess(BuildTestAccess.Access.NO_BUSINESS_DATA)
 	@PostMapping("/function/queryById")
     @ResponseBody
     public JSONObject queryById(@RequestHeader(ControllerConst.LANG_HEADER_KEY) String lang, @RequestBody JSONObject param) {
@@ -171,8 +146,6 @@ public class FunctionController {
 		}
 		return ret;
 	}
-	
-	@BuildTestAccess(BuildTestAccess.Access.NO_BUSINESS_DATA)
 	@PostMapping("/function/form")
     @ResponseBody
     public JSONObject form(@RequestHeader(ControllerConst.LANG_HEADER_KEY) String lang, @RequestBody JSONObject param) {
@@ -204,8 +177,6 @@ public class FunctionController {
 		return new WorkbenchPanelRead("platform:Function", "count", (subject, parameters) ->
 				Map.of("rows", List.of(), "total", functionService.countVisible(subject)));
 	}
-
-	@BuildTestAccess(BuildTestAccess.Access.NO_BUSINESS_DATA)
 	@PostMapping("/function/queryList")
     @ResponseBody
     public JSONObject queryList(@RequestHeader(value = ControllerConst.LANG_HEADER_KEY, defaultValue = "en") String lang,
@@ -234,16 +205,32 @@ public class FunctionController {
 		return ret;
 	}
 
+	private record FunctionInstance(String id, String name, String operation) {}
+
+	@Bean
+	WorkbenchPanelRead functionInstanceDirectory() {
+		return new WorkbenchPanelRead("platform:Function", "instanceDirectory", (subject, parameters) ->
+				functionService.listVisible(null, null, subject).stream()
+						.map(function -> new FunctionInstance(function.getId(), function.getName(), function.getOperation())).toList());
+	}
+
 	@Bean
 	WorkbenchPanelRead functionPanelList() {
-		return new WorkbenchPanelRead("platform:Function", "list", (subject, parameters) ->
-				readFunctions((String) parameters.get("operation"), null, LocaleContextHolder.getLocale().toLanguageTag(), subject));
+		return functionCatalogueRead("list", false);
+	}
+
+	@Bean
+	WorkbenchPanelRead functionPanelQuery() {
+		return functionCatalogueRead("query", true);
 	}
 
 	@Bean
 	WorkbenchPanelRead functionPanelRecord() {
-		return new WorkbenchPanelRead("platform:Function", "record", (subject, parameters) ->
-				readFunction((String) parameters.get("primaryKey"), LocaleContextHolder.getLocale().toLanguageTag(), subject));
+		return new WorkbenchPanelRead("platform:Function", "record", (subject, parameters) -> {
+			String lang = LocaleContextHolder.getLocale().toLanguageTag();
+			Function function = requireFunction((String) parameters.get("primaryKey"), lang, subject, null);
+			return panelRecord(function, panelFieldLabels(lang), lang);
+		});
 	}
 
 	@Bean
@@ -256,14 +243,42 @@ public class FunctionController {
 		return WorkbenchPanelRead.form("platform:Function", true, functionService::form);
 	}
 
+	private WorkbenchPanelRead functionCatalogueRead(String name, boolean paged) {
+		return new WorkbenchPanelRead("platform:Function", name, (subject, parameters) -> {
+			String lang = LocaleContextHolder.getLocale().toLanguageTag();
+			var functions = functionService.listVisible((String) parameters.get("operation"), null, subject);
+			var labels = panelFieldLabels(lang);
+			var records = functions.stream().map(function -> panelRecord(function, labels, lang)).toList();
+			return MetricFunctionPanelRecords.page(records, parameters, paged);
+		});
+	}
+
+	private Map<String, String> panelFieldLabels(String lang) {
+		return Map.of("operation", langService.get(lang, "panels.function.fields.operation"));
+	}
+
+	private Map<String, Object> panelRecord(Function function, Map<String, String> labels, String lang) {
+		Map<String, Object> record = new LinkedHashMap<>();
+		record.put("primaryKey", function.getId());
+		record.put("label", function.getName());
+		if (StringUtils.hasLength(function.getDescription())) record.put("subtitle", function.getDescription());
+		record.put("fieldLabels", labels);
+		record.put("fields", Map.of("operation", Objects.toString(operationLabel(function.getOperation(), lang), "")));
+		return record;
+	}
+
 	private ObjectNode readFunction(String id, String lang, SubjectContext subject) {
+		return withDisplay(requireFunction(id, lang, subject, "FUNCTION_NOT_FOUND"), lang);
+	}
+
+	private Function requireFunction(String id, String lang, SubjectContext subject, String notFoundCode) {
 		Function function = functionService.queryById(id);
 		// A Function is read in its own domain, as the list and the form read it; elsewhere it does not exist.
 		if (function == null || !subject.identity().domainId().equals(function.getDomainId()))
-			throw new OwnerRefusal("FUNCTION_NOT_FOUND", langService.get(lang, "Function.notFound"));
+			throw new OwnerRefusal(notFoundCode, langService.get(lang, "Function.notFound"));
 		if (!Function.OPERATION_PRODUCT.equals(function.getOperation()))
 			definitions.requireRead(subject, access(function, Verb.USE));
-		return withDisplay(function, lang);
+		return function;
 	}
 
 	private ArrayNode readFunctions(String operation, String className, String lang, SubjectContext subject) {

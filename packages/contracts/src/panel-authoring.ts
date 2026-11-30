@@ -92,7 +92,7 @@ export const panelAuthoringInlineMemberSchema = z.object({
   state: z.record(stateKey, stateKey).optional().describe("Map typed component port names or owner read parameter names to panel state fields."),
   inputs: z.record(stateKey, authoringInputBindingSchema).optional().describe("Explicit projection input bindings: {state: stateName}, {state: stateName, field: primaryKey or objectType}, {literal: value}, {output: {member, name, path?}}, or {fromSlot: true} when supplied by an enclosing Vue slot."),
   config: runtimeJsonObjectSchema.optional().describe("Component configuration from the released SDK catalogue."),
-  agent: z.union([z.literal("page-default"), defaultAgentSchema]).optional().describe('Required for ConversationEntry and AgentChat. Use "page-default", {kind:"id", id}, or {kind:"preset", agentKind}.'),
+  agent: z.union([z.literal("page-default"), defaultAgentSchema]).optional().describe('Required for ConversationEntry. Use "page-default", {kind:"id", id}, or {kind:"preset", agentKind}.'),
   prefill: panelConversationEntryFields.shape.prefill.describe("ConversationEntry text placed in the page composer without sending it."),
   prefillKey: panelConversationEntryFields.shape.prefillKey.describe("ConversationEntry opening sentence as a key in this panel's content.messages, read in the reader's language. Use it instead of prefill in a panel shipped to several languages."),
   submit: panelConversationEntryFields.shape.submit.describe("ConversationEntry flag to submit non-empty prefill immediately on a reader click."),
@@ -120,15 +120,14 @@ export const panelAuthoringInlineMemberSchema = z.object({
     }
     return;
   }
-  if (isOfficialComponent(member.component, "AgentChat")) {
-    if (member.agent === undefined) issue(["agent"], "AgentChat needs an agent target");
-    for (const field of ["type", "target", "data", "operation", "operationParams", "operations", "draft", "parameters", "bindingId", "prefill", "prefillKey", "submit", "newSession"] as const) {
-      if (member[field] !== undefined) issue([field], "AgentChat uses only its declared agent, optional session state/inputs, and config");
+  if (isOfficialComponent(member.component, "AgentArtifactPreview")) {
+    for (const field of ["type", "target", "data", "operation", "operationParams", "operations", "draft", "parameters", "bindingId", "agent", "prefill", "prefillKey", "submit", "newSession"] as const) {
+      if (member[field] !== undefined) issue([field], "AgentArtifactPreview uses only its optional artifact state/inputs and config");
     }
     return;
   }
   for (const field of ["agent", "prefill", "prefillKey", "submit", "newSession"] as const) {
-    if (member[field] !== undefined) issue([field], field === "agent" ? "This field is only for ConversationEntry or AgentChat" : "This field is only for ConversationEntry");
+    if (member[field] !== undefined) issue([field], "This field is only for ConversationEntry");
   }
 
   const data = Object.entries(member.data ?? {});
@@ -136,7 +135,7 @@ export const panelAuthoringInlineMemberSchema = z.object({
   const isStaticGroupedGrid = isOfficialComponent(member.component, "GroupedGrid")
     && (Array.isArray(member.config?.items) || member.state?.layout !== undefined || member.inputs?.layout !== undefined);
   if (!data.length && !hasOperations && !isStaticGroupedGrid) {
-    issue(["data"], "Declare a named read or an operation");
+    issue(["data"], "Declare a named read or an operation from the component catalogue, or bind them in an explicit projection");
   }
   if (member.operationParams !== undefined && member.operation === undefined) {
     issue(["operationParams"], "operationParams requires an operation");

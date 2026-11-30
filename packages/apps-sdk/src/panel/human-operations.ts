@@ -1,8 +1,9 @@
 import {
   panelHumanOperationPreparationSchema, panelOperationDescriptorResponseSchema, readPanelOperationResponseSchema,
-  type PanelAgentRunRef, type PanelHumanOperationPreparation, type PanelLocalConfirmationRequest, type PanelUseRef,
+  type PanelAgentRunRef, type PanelHumanOperationPreparation, type PanelOperationConfirmationResult, type PanelLocalConfirmationRequest, type PanelUseRef,
 } from "@ontomato/contracts/panel-agent";
-import type { AppBridgeConfirmPanelOperationResult } from "@ontomato/contracts/app-bridge";
+import type { PanelCandidateOperationSource } from "@ontomato/contracts/panel-host";
+import { PREVIEW_WRITE_FORBIDDEN, PREVIEW_WRITE_MESSAGE } from "@ontomato/contracts/execution-context";
 import type { PanelMemberPath, PanelOperationCall } from "@ontomato/contracts/panel-manifest";
 import type { PanelReadOperationResult } from "@ontomato/contracts/panel-operations";
 import type { PlatformRequests } from "./platform-objects";
@@ -89,7 +90,7 @@ export interface ConfirmPanelOperationHooks {
 export type ConfirmPanelOperation = (
   preparation: PanelHumanOperationPreparation,
   hooks?: ConfirmPanelOperationHooks,
-) => Promise<AppBridgeConfirmPanelOperationResult>;
+) => Promise<PanelOperationConfirmationResult>;
 
 /** The coordinator's answer, or its refusal or failure with its own message. */
 async function sent(response: Promise<Response>): Promise<Response> {
@@ -114,32 +115,38 @@ async function answer(response: Promise<Response>): Promise<unknown> {
  */
 export type PanelOperationUse = PanelUseRef & { root?: "frame" };
 
-/**
- * The operations of the application use this panel runs as. A candidate preview runs as no use: it shows the panel but
- * runs none of its operations.
- */
-export function panelHumanOperations(use: PanelOperationUse | null, requests: PlatformRequests): PanelHumanOperations {
-  // A nested publisher's operation is found through its path in the opened panel, the selections that placed it included.
-  const of = (operationId: string, memberPath?: PanelMemberPath) => {
-    if (!use) throw new Error("A panel preview runs no operations; they run in the panel's application");
-    return {
-      applicationId: use.applicationId, useId: use.useId, ...(use.root ? { root: use.root } : {}), operationId,
-      ...(memberPath ? { memberPath } : {}),
-    };
+/** Bind writes to the host's registered use or the candidate it actually opened. */
+export function panelHumanOperations(
+  use: PanelOperationUse | null, requests: PlatformRequests, candidate?: PanelCandidateOperationSource | "host-frame",
+): PanelHumanOperations {
+  const registeredRef = (operationId: string, memberPath?: PanelMemberPath) => {
+    if (!use) throw Object.assign(new Error(PREVIEW_WRITE_MESSAGE), { code: PREVIEW_WRITE_FORBIDDEN });
+    return { ...use, operationId, ...(memberPath ? { memberPath } : {}) };
+  };
+  const operationRef = (operationId: string, memberPath?: PanelMemberPath) => {
+    if (!candidate) return registeredRef(operationId, memberPath);
+    // Fixed top-level publishers omit their path; their published ID is <member>.<local name>.
+    const separator = operationId.lastIndexOf(".");
+    if (!memberPath?.length && separator < 1) throw new Error("A candidate operation must name its member");
+    const path = memberPath ?? [{ member: operationId.slice(0, separator) }];
+    return { ...(candidate !== "host-frame" && { source: candidate }), memberPath: path, operationId: operationId.slice(separator + 1) };
   };
   const post = (path: string, body: unknown) =>
     answer(requests.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, ""));
   return {
     async describe(operationId, memberPath) {
-      const { memberPath: path, ...ref } = of(operationId, memberPath);
-      const query = new URLSearchParams({ ...ref, ...(path ? { memberPath: JSON.stringify(path) } : {}) });
+      const ref = operationRef(operationId, memberPath);
+      const query = new URLSearchParams("applicationId" in ref
+        ? { applicationId: ref.applicationId, useId: ref.useId, operationId: ref.operationId, ...(ref.root && { root: ref.root }) }
+        : { operationId: ref.operationId, ...(ref.source && { source: JSON.stringify(ref.source) }) });
+      if (ref.memberPath) query.set("memberPath", JSON.stringify(ref.memberPath));
       return panelOperationDescriptorResponseSchema.parse(await answer(requests.request(`/panel-operations/descriptor?${query}`, {}, "")));
     },
     async read(operationId, { target, input }, memberPath, agentRun) {
       // A read acts on the chosen object or the draft, or on nothing, which the call then leaves out.
       const call = { ...(target ? { target } : {}), input };
       const response = await sent(requests.request("/panel-operations/read", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...of(operationId, memberPath), call, ...(agentRun && { agentRun }) }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...registeredRef(operationId, memberPath), call, ...(agentRun && { agentRun }) }),
       }, ""));
       // An owner's file comes as its bytes, an attachment of one of the allowed types: the reader saves it.
       const disposition = response.headers.get("Content-Disposition");
@@ -152,15 +159,15 @@ export function panelHumanOperations(use: PanelOperationUse | null, requests: Pl
     async upload(operationId, file, memberPath) {
       // The browser sets the multipart boundary; the operation travels beside the file as JSON text.
       const form = new FormData();
-      form.set("operation", JSON.stringify(of(operationId, memberPath)));
+      form.set("operation", JSON.stringify(registeredRef(operationId, memberPath)));
       form.set("file", file, file.name);
       return panelUploadReceiptSchema.parse(await answer(requests.request(PANEL_UPLOADS_PATH, { method: "POST", body: form }, "")));
     },
     async prepare(operationId, invocation, memberPath, agentRun) {
       return panelHumanOperationPreparationSchema.parse(await post("/panel-operations/intents", {
-        ...of(operationId, memberPath),
-        ...(agentRun ? { agentRun } : {}),
         ...invocation,
+        ...operationRef(operationId, memberPath),
+        ...(agentRun ? { agentRun } : {}),
       }));
     },
     async cancel(intentId, reason) {

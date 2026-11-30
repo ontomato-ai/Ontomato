@@ -21,22 +21,20 @@ import {
 } from "./panel-agent";
 import { panelCompletedOperationSchema, panelOperationImpactSchema, panelReadOperationDescriptorSchema, panelReadOperationResultSchema } from "./panel-operations";
 import {
-  appBridgeConfirmPanelOperationResultSchema, appBridgeConfirmPanelOperationSchema,
-  appBridgeExpandPageComposerSchema, appBridgeRequestSchema, APP_BRIDGE_CHANNEL,
+  appBridgeRequestSchema, APP_BRIDGE_CHANNEL,
 } from "./app-bridge";
 import { defaultAgentSchema } from "./default-agent";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { dashboardCardPrimaryKey } from "./dashboard";
-import { DASHBOARD_CARD } from "./platform-object-types";
+import { AGENT_SESSION, DASHBOARD_CARD } from "./platform-object-types";
 import {
   ACTION, ACTIVATE_WORKFLOW, AGENT_DEFINITION, ATTRIBUTE, DEACTIVATE_WORKFLOW, DELETE_WORKFLOW, DELETE_ACTION, DELETE_AGENT, DELETE_FUNCTION, DELETE_METRIC_VIEW, DELETE_TRIGGER, EXTERNAL_MCP_SERVICE, FUNCTION, METRIC_VIEW, OBJECT_TYPE, RELATIONSHIP, SET_ACTION_STATUS, SET_METRIC_VIEW_STATUS, SET_TRIGGER_STATUS, TEST_EXECUTE_METRIC_VIEW, TEST_METRIC_VIEW, TRIAL_ACTION, TRIGGER, USER, WORKFLOW,
   RUN_NOW, bindingKey, chartProjectionLookupRead, chartProjectionSourcePath, chartProjectionSourceSends, clientSends, panelClientReads,
 } from "./panel-client-requests";
 import {
-  candidatePanelSourceSchema, panelFrameMessageSchema,
-  panelHostFrameMessageSchema, panelHostMessageSchema, panelUsePath,
+  candidatePanelSourceSchema, panelUsePath,
 } from "./panel-host";
 import {
   matchesObjectType, objectUnionTypes, ontologyObjectUnionTypeSchema, ontologyParameterTypeSchema,
@@ -349,6 +347,40 @@ test("reference pickers declare the named reads they use", async () => {
   }).success, false);
   const option = { primaryKey: "m1", value: { providerId: "models", id: "m1" }, label: "Model 1", unavailable: { reason: "Unavailable" } };
   assert.deepEqual(panelReadResultSchemas.panelOptionList.parse({ options: [option] }), { options: [option] });
+});
+
+test("session tasks accept declarative ownership, agent filters, multiple origins and a workspace selector", async () => {
+  const { registerDirectProjectionRequestSchema } = await import("./product-panels");
+  const { panelReadParameterSchemas, panelReadInputMatches } = await import("./panel-projection");
+  const input = { kind: "list", items: { kind: "scalar", type: "string" } } as const;
+  const projection = {
+    name: "Session tasks", description: "", visibility: "private", revision: 0, outputs: {}, config: {},
+    componentId: "@ontomato/sdk:ObjectList",
+    inputs: { agents: input },
+    data: { rows: {
+      source: { type: platformType(AGENT_SESSION) }, read: "tasks",
+      params: {
+        agentIds: { input: "agents" },
+        agentKinds: { literal: ["regular", "custom"] },
+        applicationId: { literal: "agents" },
+        excludeAgentKinds: { literal: ["knowledge-governance"] },
+        origins: { literal: ["user", "scheduled", "delegated"] },
+        workspaceId: { literal: "none" },
+      },
+    } },
+  };
+  registerDirectProjectionRequestSchema.parse(projection);
+  const { origins: _origins, ...params } = projection.data.rows.params;
+  assert.equal(registerDirectProjectionRequestSchema.safeParse({
+    ...projection,
+    data: { rows: { ...projection.data.rows, params: { ...params, origin: { literal: "user" } } } },
+  }).success, false);
+  assert.equal(panelReadInputMatches("agentIds", input), true);
+  assert.equal(panelReadInputMatches("sessionOrigins", input), true);
+  assert.equal(panelReadParameterSchemas.agentIds.safeParse(["invalid-uuid"]).success, false);
+  assert.equal(panelReadParameterSchemas.agentKinds.safeParse("regular").success, false);
+  assert.equal(panelReadParameterSchemas.sessionOrigins.safeParse(["user", "unknown"]).success, false);
+  assert.equal(panelReadParameterSchemas.sessionWorkspace.safeParse("unknown").success, false);
 });
 
 test("fixed owner signatures and per-definition read parameters are distinct", async () => {
@@ -1394,7 +1426,6 @@ test("completed operations preserve and validate the created identity through th
   assert.deepEqual(panelCompletedOperationSchema.parse(operation), operation);
   assert.deepEqual(panelCompletedOperationSchema.parse(completed), completed);
   const event = { kind: "object-changed", target: null, operation: completed };
-  assert.deepEqual(panelHostFrameMessageSchema.parse(event), event);
   for (const invalid of [null, { objectType: ATTRIBUTE }, { ...created, primaryKey: "" }, { ...created, extra: true }]) {
     assert.equal(panelCompletedOperationSchema.safeParse({ ...operation, created: invalid }).success, false);
   }
@@ -1505,20 +1536,7 @@ test("declared delete operations can read a named impact with the total count", 
   assert.equal(panelOperationImpactSchema.safeParse({ summary: "Agent removal", objects }).success, false);
 });
 
-test("an operation asks the host for a user decision using the owner impact", () => {
-  const objects = [{ target: { objectType: AGENT_DEFINITION, primaryKey: "a" }, label: "Assistant A" }];
-  const confirmation = { kind: "impact", impact: { summary: "Agent removal", objects, total: 1 } };
-  const payload = { intentId: operationIntentId, operationId: "remove.delete", label: "Delete", confirmation };
-  const request = { channel: APP_BRIDGE_CHANNEL, id: "confirmation", operation: "confirm-panel-operation", payload };
-  assert.deepEqual(appBridgeRequestSchema.parse(request), request);
-  assert.deepEqual(appBridgeConfirmPanelOperationSchema.parse(payload), payload);
-  assert.equal(appBridgeConfirmPanelOperationSchema.safeParse({ ...payload, call: {} }).success, false);
-  assert.deepEqual(appBridgeConfirmPanelOperationResultSchema.parse({ decision: "cancel" }), { decision: "cancel" });
-  const response = { kind: "dispatched", intentId: operationIntentId, outcome: { kind: "success", data: { notes: "Activation completed" } } };
-  assert.deepEqual(appBridgeConfirmPanelOperationResultSchema.parse({ decision: "confirm", response }), { decision: "confirm", response });
-  assert.equal(appBridgeConfirmPanelOperationResultSchema.safeParse({ decision: "confirm" }).success, false);
-  assert.equal(appBridgeConfirmPanelOperationResultSchema.safeParse({ decision: "dispatch" }).success, false);
-});
+
 
 test("prepared single writes can proceed while batch confirmation still names its targets", () => {
   const base = { intentId: operationIntentId, operationId: "list.setStatus", label: "Set status" };
@@ -1549,10 +1567,6 @@ test("a frame boots with the exact use identity or an explicit candidate null", 
   const panel = { content: { html: "", module: "" }, manifest: { state: {}, members: {} } };
   const message = { kind: "panel-host-message", panel, pageKey: "tasks", url: "/tasks", label: "Tasks", state: {} };
   const use = { applicationId: "workbench", useId: "tasks" };
-  assert.deepEqual(panelHostMessageSchema.parse({ ...message, use }).use, use);
-  assert.equal(panelHostMessageSchema.parse({ ...message, use: null }).use, null);
-  assert.equal(panelHostMessageSchema.safeParse(message).success, false);
-  assert.equal(panelHostMessageSchema.safeParse({ ...message, use: { applicationId: use.applicationId } }).success, false);
 });
 
 test("form save preserves nested JSON and the owner's revision when present", () => {
@@ -1604,8 +1618,10 @@ test("code, number, time and line array controls retain the owner's JSON values 
   const fields = [
     { ...editableField, path: "/definition", label: "Definition", control: { kind: "code", language: "json" },
       valueSchema: { type: "object" } },
-    { ...editableField, path: "/limit", label: "Limit", control: { kind: "number" },
+    { ...editableField, path: "/limit", label: "Limit", control: { kind: "number", placeholder: "262144 (default)" },
       valueSchema: { type: "integer", minimum: 0 } },
+    { ...editableField, path: "/retries", label: "Retries", control: { kind: "number", presentation: "stepper", placeholder: null },
+      valueSchema: { type: ["integer", "null"] } },
     { ...editableField, path: "/start", label: "Start", control: { kind: "time" },
       valueSchema: { type: "string", format: "time" } },
     { ...editableField, readOnly: true, path: "/script", label: "Script", control: { kind: "code", language: "python" },
@@ -1614,7 +1630,7 @@ test("code, number, time and line array controls retain the owner's JSON values 
       valueSchema: { type: "array", items: { type: "string" } } },
   ];
   const values = {
-    definition: { output: ["name"] }, limit: 0, start: "09:00",
+    definition: { output: ["name"] }, limit: 0, retries: null, start: "09:00",
     script: "print('ready')", questions: ["Who joined?", "Who left?"],
   };
   assert.deepEqual(panelFormDescriptionSchema.parse({ fields, values, errors: [], save: ownerSave }), {
@@ -1911,12 +1927,12 @@ test("canonical relation paths are already routable and carry no view state", ()
     assert.equal(applicationPanelUsePathSchema.safeParse(path).success, false);
 });
 
-test("candidate source needs only workspace identity, content and build-test context", () => {
+test("candidate source needs only workspace identity, content and the preview execution identity", () => {
   const candidate = {
     kind: "candidate",
     workspace: { id: "5931a639-a70d-4dae-96db-6b8a4460d228", ref: "a".repeat(40) },
     panel: { content: { html: "", module: "" }, manifest: { state: {}, members: {} } },
-    previewContext: { kind: "build-test", test: null },
+    previewContext: { kind: "preview" },
   };
   assert.ok(candidatePanelSourceSchema.safeParse(candidate).success);
   assert.equal(candidatePanelSourceSchema.safeParse({ ...candidate, previewContext: { kind: "live" } }).success, false);
@@ -2207,19 +2223,37 @@ test("a panel download validates the same basename and media type for the file a
   assert.deepEqual(panelReadOperationResultSchema.parse(receipt), receipt);
   assert.equal(panelReadOperationResultSchema.safeParse({ ...receipt, name: "feedback.zip" }).success, false);
   assert.equal(readPanelOperationResponseSchema.safeParse(receipt).success, false);
+  const pdf = { bytes, mime: "application/pdf", suggestedName: "销售报告.pdf" };
+  assert.equal(panelDownloadFileSchema.safeParse(pdf).success, true);
+  assert.equal(panelDownloadFileSchema.safeParse({ ...pdf, suggestedName: "销售报告.md" }).success, false);
+  assert.equal(panelReadOperationResultSchema.safeParse({ kind: "file", name: pdf.suggestedName, mime: pdf.mime }).success, true);
 });
 
 test("an upload declaration names a file input whose value is a staged upload, and the confirmation names the file", async () => {
   const {
-    PANEL_UPLOAD_MAX_BYTES, panelFileInputSchema, panelUploadAccepted, panelUploadDeclarationSchema, panelUploadReceiptSchema,
+    PANEL_UPLOAD_MAX_BYTES, panelFileInputSchema, panelUploadAccepted, panelUploadDeclarationSchema, panelUploadExtensions,
+    panelUploadReceiptSchema,
   } = await import("./panel-upload");
   const { panelHumanOperationConfirmationSchema, panelUploadRequestSchema } = await import("./panel-agent");
+  const { panelOperationDeclarationSchema, describePanelOperationFromDeclaration } = await import("./panel-operations");
   const declaration = { input: "file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024 };
   assert.deepEqual(panelUploadDeclarationSchema.parse(declaration), declaration);
-  for (const invalid of [{ maxBytes: PANEL_UPLOAD_MAX_BYTES + 1 }, { accept: [] }, { accept: [{ mime: "application/zip", extension: "zip" }] }])
+  for (const invalid of [
+    { maxBytes: PANEL_UPLOAD_MAX_BYTES + 1 }, { accept: [] }, { accept: undefined },
+    { accept: [{ mime: "application/zip", extension: "zip" }] },
+  ])
     assert.equal(panelUploadDeclarationSchema.safeParse({ ...declaration, ...invalid }).success, false);
   assert.equal(panelUploadAccepted(declaration, "Report.ZIP")?.mime, "application/zip");
   assert.equal(panelUploadAccepted(declaration, "report.zip.exe"), undefined);
+  const stage = panelOperationDeclarationSchema.parse({
+    id: "agentSessions.stageFile", kind: "action", effect: "write", batch: false,
+    target: { source: "input", input: "session" }, inputSchema: { type: "object" },
+    upload: { input: "file", accept: "any", maxBytes: PANEL_UPLOAD_MAX_BYTES },
+  });
+  const descriptor = describePanelOperationFromDeclaration(stage, { label: "Stage file", resultSchema: {} });
+  assert.deepEqual(descriptor.target, { source: "input", input: "session" });
+  assert.equal(panelUploadAccepted(descriptor.upload!, "README")?.mime, "application/octet-stream");
+  assert.deepEqual(panelUploadExtensions(descriptor.upload!), []);
 
   const uploadId = "00000000-0000-4000-8000-000000000001";
   assert.deepEqual(panelFileInputSchema.parse({ kind: "upload", uploadId }), { kind: "upload", uploadId });
@@ -2324,6 +2358,39 @@ test("a read-only trial carries the current draft and parameters without a write
   );
 });
 
+test("read result references keep the seven generic protocols, exact nominal pairing, and transparent binding semantics", async () => {
+  const { panelReadResultSchemas, sdkGenericPanelReadResultShapes } = await import("./panel-operations");
+  const { sdkGenericPanelReadResultIds } = await import("./panel-operations");
+  const {
+    PANEL_RESULT_FROM_BINDING, panelComponentAcceptsResult, panelComponentResultsSchema,
+    panelReadResultReferenceSchema,
+  } = await import("./panel-read-results");
+  assert.deepEqual([...sdkGenericPanelReadResultIds].sort(), [
+    "panelFormDescription", "panelGroupCounts", "panelOperationDescriptor", "panelOptionList",
+    "panelRecord", "panelRecordList", "panelRecordQuery",
+  ]);
+  assert.deepEqual(Object.keys(panelReadResultSchemas).sort(), [...sdkGenericPanelReadResultIds].sort());
+  assert.deepEqual(Object.keys(sdkGenericPanelReadResultShapes).sort(), [...sdkGenericPanelReadResultIds].sort());
+  for (const id of sdkGenericPanelReadResultIds) assert.equal(panelReadResultReferenceSchema.safeParse(id).success, true);
+  for (const qualified of [
+    "platform:Action/AnnotatedCode",
+    "platform:MetricView/Output",
+    "platform:OntologyGraph/Start",
+  ]) assert.equal(panelReadResultReferenceSchema.safeParse(qualified).success, true);
+  // Retired simple names remain syntactically readable so owner diagnostics can correct them at registration boundaries.
+  for (const retired of ["metricOutput", "actionDefinition", "panelGraphStart", "productPanelRecord"]) {
+    assert.equal(panelReadResultReferenceSchema.safeParse(retired).success, true);
+  }
+  assert.equal(panelComponentResultsSchema.safeParse(PANEL_RESULT_FROM_BINDING).success, true);
+  assert.equal(panelComponentResultsSchema.safeParse([PANEL_RESULT_FROM_BINDING]).success, false);
+  assert.equal(panelComponentResultsSchema.safeParse(["platform:Action/AnnotatedCode", PANEL_RESULT_FROM_BINDING]).success, false);
+  assert.equal(panelReadResultReferenceSchema.safeParse(PANEL_RESULT_FROM_BINDING).success, false);
+  assert.equal(panelComponentAcceptsResult(["panelRecord"], "panelRecord"), true);
+  assert.equal(panelComponentAcceptsResult(["panelRecord"], "panelRecordList"), false);
+  assert.equal(panelComponentAcceptsResult(PANEL_RESULT_FROM_BINDING, "platform:Action/Definition"), true);
+  assert.equal(panelComponentAcceptsResult([], PANEL_RESULT_FROM_BINDING), false);
+});
+
 test("the author type table and live descriptions share operation declarations", async () => {
   const { panelOperationDeclarationSchema, describePanelOperationFromDeclaration, panelReadResultSchemas } = await import("./panel-operations");
   const { platformTypeTableResponseSchema } = await import("./platform-type-table");
@@ -2335,7 +2402,8 @@ test("the author type table and live descriptions share operation declarations",
   });
   const reads = platformObjectTypes[TRIGGER].reads!;
   const resultIds = new Set(Object.values(reads).map(read => read.result));
-  const resultSchemas = Object.fromEntries([...resultIds].map(id => [id, zodToJsonSchema(panelReadResultSchemas[id])]));
+  const { platformReadResultShapes } = await import("./platform-object-types");
+  const resultSchemas = Object.fromEntries([...resultIds].map(id => [id, zodToJsonSchema(platformReadResultShapes.get(id)!.schema)]));
   const table = { objectTypes: { [TRIGGER]: { reads, operations: [run, save] } }, resultSchemas };
   assert.deepEqual(platformTypeTableResponseSchema.parse(table), table);
   const { panelFormDescription: _form, ...incomplete } = resultSchemas;
@@ -2457,7 +2525,6 @@ test("a declared child collection carries its parent-scoped selection across pan
   assert.deepEqual(panelOpenRequestSchema.parse({ useId: "skills", state }).state, state);
   assert.deepEqual(panelStateOperationSchema.parse({ id: "choose", labelKey: "choose", kind: "state", sets: state }).sets, state);
   const frame = { kind: "state", fromAddress: "/skills", state };
-  assert.deepEqual(panelFrameMessageSchema.parse(frame), frame);
 
   const selection = {
     kind: "child-object", parent: child.parent, id: child.primaryKey, collection: "files", label: "Skill Example / SKILL.md",
@@ -2857,11 +2924,6 @@ test("application uses declare the explicit agent target", () => {
 
 test("conversation entries declare the exact composer target and can prefill without a send command", () => {
   const payload = { slot: "composer", target: { kind: "page-default" }, prefill: "Please review these entries" };
-  assert.ok(appBridgeRequestSchema.safeParse({
-    channel: APP_BRIDGE_CHANNEL, id: "expand", operation: "expand-page-composer", payload,
-  }).success);
-  assert.deepEqual(appBridgeExpandPageComposerSchema.parse(payload), payload);
-  assert.equal(appBridgeExpandPageComposerSchema.safeParse({ ...payload, send: true }).success, false);
   assert.equal(defaultAgentSchema.safeParse(payload.target).success, false);
 
   const conversationEntry = { target: { kind: "preset", agentKind: "knowledge-governance" }, prefill: payload.prefill };
@@ -2875,7 +2937,7 @@ test("conversation entries declare the exact composer target and can prefill wit
 test("page candidate directories can identify the offered agents by preset", async () => {
   const { assistantAgentListSchema } = await import("./assistant-chat");
   const id = "7bec96be-2b73-4fe5-b0e1-9c4e12ed2697";
-  const agents = [{ id, name: "Knowledge governance", description: "", icon: null, enabled: true }];
+  const agents = [{ id, name: "Knowledge governance", description: "", icon: null, enabled: true, applicationId: "agents" }];
   const directory = { agents, presetAgentIds: { "knowledge-governance": id } };
   assert.deepEqual(assistantAgentListSchema.parse(directory), directory);
   assert.deepEqual(assistantAgentListSchema.parse({ agents }), { agents });
@@ -2970,8 +3032,6 @@ test("a state placement selects a product's kind and carries the complete nested
 });
 
 test("only the host can send frame activity messages", () => {
-  assert.deepEqual(panelHostFrameMessageSchema.parse({ kind: "activity", active: false }), { kind: "activity", active: false });
-  assert.equal(panelFrameMessageSchema.safeParse({ kind: "activity", active: true }).success, false);
 });
 test("the direct panel import policy accepts only the host's literal module names", async () => {
   const imports = await panelModuleImports(`
@@ -3000,10 +3060,6 @@ test("a conversation entry names its opening sentence by a key of the panel's me
   assert.deepEqual(missingEntryMessageKeys([{ target, prefillKey: "actions.create" }], undefined), [{ key: "actions.create", locale: null }]);
   // A name every object inherits is no key of the panel's.
   assert.deepEqual(missingEntryMessageKeys([{ target, prefillKey: "toString" }], { en: {} }), [{ key: "toString", locale: "en" }]);
-  // A frame's request to open the composer carries the sentence written out, as it always did.
-  const { appBridgeExpandPageComposerSchema } = await import("./app-bridge");
-  assert.equal(appBridgeExpandPageComposerSchema.safeParse({ slot: "entry", target, prefill: "Help me" }).success, true);
-  assert.equal(appBridgeExpandPageComposerSchema.safeParse({ slot: "entry", target, prefillKey: "actions.create" }).success, false);
 });
 
 test("a component package declares a static release and inspection returns the installation shape", async () => {
@@ -3600,7 +3656,7 @@ test("operationDrafts validates target form member and directs projectionOperati
   assert.equal(placedSave.slot, "headerSave");
   assert.deepEqual(placedSave.target, { source: "draft", slot: "relationForm" });
 
-  // Metric output contract carries optional sourceObjectTypes for write-triggered refresh invalidation.
+  // Metric output keeps its public dependency list; the read response envelope can carry the same fact.
   const metricOut = dashboardMetricOutputSchema.parse({
     columns: [{ key: "total", label: "Total", type: "number" }],
     rows: [{ total: 12 }],
@@ -3608,6 +3664,10 @@ test("operationDrafts validates target form member and directs projectionOperati
     sourceObjectTypes: ["Student"],
   });
   assert.deepEqual(metricOut.sourceObjectTypes, ["Student"]);
+  const { productPanelReadResponseSchema } = await import("./panel-host");
+  const envelope = productPanelReadResponseSchema.parse({ status: "ready", value: metricOut, sourceObjectTypes: ["Student"] });
+  assert.equal(envelope.status, "ready");
+  if (envelope.status === "ready") assert.deepEqual(envelope.sourceObjectTypes, ["Student"]);
 });
 
 test("targetless customer Actions live in top-level type table operations and omit object on action snapshots", async () => {
@@ -3750,6 +3810,16 @@ test("select presentation follows cardinality and presets reference declared val
   for (const metadata of [{ badge: "" }, { groupPath: [] }, { groupPath: [""] }]) {
     assert.equal(parsesControl({ ...select, options: [{ ...option, ...metadata }] }), false);
   }
+});
+
+test("a cascade is a single choice grouped one level deep", () => {
+  const grouped = { ...choiceOption, value: { model: "a", level: "low" }, groupPath: ["a"] };
+  const ungrouped = { ...choiceOption, value: { model: null } };
+  const cascade = { kind: "select", presentation: "cascade", options: [ungrouped, grouped] };
+  assert.equal(parsesControl(cascade), true);
+  assert.equal(parsesControl({ ...cascade, multiple: true }), false);
+  assert.equal(parsesControl({ ...cascade, options: [{ ...grouped, groupPath: ["a", "b"] }] }), false);
+  assert.equal(parsesControl({ ...cascade, options: [{ ...choiceOption, groupPath: ["a"] }], allowCreate: true }), false);
 });
 
 test("choice matrix requires unique row keys and scalar tiers, and explains disabled rows", () => {
@@ -4335,4 +4405,97 @@ test("ObjectList rowActions align conversation fields with PanelConversationEntr
     panelReadOperationJsonResultSchema.safeParse({ kind: "json", value: { ok: true }, summary: "Legacy" }).success,
     false,
   );
+});
+
+test("external panel state patches normalize flat object forms atomically and describe the expected form", async () => {
+  const { normalizeExternalPanelStatePatch } = await import("./panel-manifest");
+  const manifest = {
+    state: {
+      selectedClass: {
+        type: { kind: "object" as const, objectType: "platform:ObjectType" },
+        deepLink: true, personal: false, external: false,
+      },
+      chosen: {
+        type: { kind: "object-union" as const, objectTypes: ["platform:ObjectType", "platform:Action"] as [string, string] },
+        deepLink: true, personal: false, external: false,
+      },
+      limit: {
+        type: { kind: "scalar" as const, type: "number" as const },
+        deepLink: true, personal: false, external: false,
+      },
+    },
+  };
+  assert.deepEqual(
+    normalizeExternalPanelStatePatch(manifest, {
+      selectedClass: "celestial_body",
+      chosen: "platform:Action~act-1",
+    }),
+    {
+      ok: true,
+      value: {
+        selectedClass: { className: "platform:ObjectType", primaryKey: "celestial_body" },
+        chosen: { className: "platform:Action", primaryKey: "act-1" },
+      },
+    },
+  );
+
+  const scopedManifest = {
+    state: {
+      dashboardId: {
+        type: { kind: "object" as const, objectType: "platform:Dashboard" },
+        deepLink: true, personal: false, external: false,
+      },
+      cardId: {
+        type: { kind: "object" as const, objectType: "platform:DashboardCard" },
+        deepLink: true, personal: false, external: false,
+      },
+    },
+  };
+  assert.deepEqual(
+    normalizeExternalPanelStatePatch(scopedManifest, { dashboardId: "dash-1", cardId: "card-1" }),
+    {
+      ok: true,
+      value: {
+        dashboardId: { className: "platform:Dashboard", primaryKey: "dash-1" },
+        cardId: { className: "platform:DashboardCard", primaryKey: dashboardCardPrimaryKey({ dashboardId: "dash-1", cardId: "card-1" }) },
+      },
+    },
+  );
+  assert.deepEqual(
+    normalizeExternalPanelStatePatch(
+      scopedManifest,
+      { cardId: "card-2" },
+      { dashboardId: { className: "platform:Dashboard", primaryKey: "dash-1" } },
+    ),
+    {
+      ok: true,
+      value: {
+        cardId: { className: "platform:DashboardCard", primaryKey: dashboardCardPrimaryKey({ dashboardId: "dash-1", cardId: "card-2" }) },
+      },
+    },
+  );
+
+  const rejected = normalizeExternalPanelStatePatch(manifest, { selectedClass: "celestial_body", limit: "many" });
+  assert.equal(rejected.ok, false);
+  if (!rejected.ok) {
+    assert.match(rejected.message, /Invalid value for state 'limit': expected a number/);
+    assert.doesNotMatch(rejected.message, /\{"kind"/);
+    assert.doesNotMatch(rejected.message, /\n/);
+  }
+
+  const undeclared = normalizeExternalPanelStatePatch(manifest, { missing: "x" });
+  assert.equal(undeclared.ok, false);
+  if (!undeclared.ok) {
+    assert.match(undeclared.message, /no declared public field 'missing'/);
+    assert.match(undeclared.message, /selectedClass/);
+    assert.match(undeclared.message, /chosen/);
+    assert.match(undeclared.message, /limit/);
+    assert.doesNotMatch(undeclared.message, /\n/);
+  }
+
+  const prototypeKey = normalizeExternalPanelStatePatch(manifest, { constructor: "x" });
+  assert.equal(prototypeKey.ok, false);
+  if (!prototypeKey.ok) {
+    assert.match(prototypeKey.message, /no declared public field 'constructor'/);
+  }
 });

@@ -4,7 +4,7 @@ import { platformSchedulesPath, platformTaskSchema } from "@ontomato/contracts/p
 import examples from "../../../contracts/examples/platform-schedules.json";
 import { createScheduledTaskServerOperations } from "../panel-server-operations";
 
-const operations = createScheduledTaskServerOperations((_, key) => key);
+const operations = createScheduledTaskServerOperations((_, key) => key, async () => "Task triggers");
 const example = examples.creates[0];
 const action = platformTaskSchema.parse(example.response);
 const idempotencyKey = example.headers["Idempotency-Key"];
@@ -28,6 +28,28 @@ it("submits native parameters and explicit run-start dates without an applicatio
   } }, idempotencyKey);
   expect(host.request).toHaveBeenCalledOnce();
   expect(outcome).toMatchObject({ kind: "success", created: { objectType: TRIGGER, primaryKey: action.id } });
+});
+
+it.each([
+  [1001, "Number must be less than or equal to 1000"],
+  [0, "数字必须大于或等于 1"],
+])("displays the owner's exact frequency refusal for %s", async (every, message) => {
+  const create = operations.find(operation => operation.handlerRef === CREATE_TRIGGER)!;
+  const frequency = { kind: "interval", every, unit: "hour" };
+  const request = vi.fn(async (_path: string, init: RequestInit) => {
+    expect(JSON.parse(String(init.body)).frequency).toEqual(frequency);
+    return Response.json({
+      error: { code: "INVALID_REQUEST", message: "Invalid every",
+        fields: [{ field: "/frequency/every", code: "invalid_number", message }] },
+      correlationId: "schedule",
+    }, { status: 400 });
+  });
+  const result = await create.execute({ request }, { kind: "draft" }, { values: {
+    task: { title: action.title, targetKind: "action", targetId: action.targetId, frequency, timeZone: action.timeZone },
+  } }, idempotencyKey);
+  expect(request).toHaveBeenCalledOnce();
+  expect(result).toMatchObject({ kind: "refusal", code: "FIELD_VALIDATION_FAILED",
+    errors: [{ field: "/task/frequency/every", code: "invalid_format", message }] });
 });
 
 it("edits and publishes a trigger with a text ID, preserving the observed revision and unedited typed parameters", async () => {

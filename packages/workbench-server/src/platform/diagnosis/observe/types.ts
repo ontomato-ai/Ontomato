@@ -51,8 +51,6 @@ export interface BackendLogQueryParams {
 export interface LiveLogFilter {
   source?: ParsedLogSource[];
   level?: LogLevel[];
-  turnKey?: string;
-  taskId?: string;
   keyword?: string;
   sinceSeq?: number;
 }

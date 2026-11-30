@@ -1,12 +1,12 @@
 import type { ObjectDecisionRequest } from "../../product-governance/authorization";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
   type CreatePanelHumanOperationIntentRequest,
   type PanelOperationIntent,
 } from "@ontomato/contracts/panel-agent";
 import {
-  AGENT_DEFINITION, APPLICATION, BUSINESS_KNOWLEDGE, GENERATE_USER_API_KEY, PRODUCT_PANEL,
+  AGENT_DEFINITION, APPLICATION, BUSINESS_KNOWLEDGE, GENERATE_USER_API_KEY, ORG_UNIT, PRODUCT_PANEL,
   REGENERATE_USER_API_KEY, REMOVE_USER, REVOKE_USER_API_KEY, TRIGGER, USER,
 } from "@ontomato/contracts/platform-object-types";
 import type { PanelRecord } from "@ontomato/contracts/panel-projection";
@@ -15,11 +15,13 @@ import type { ApplicationPanelUse, ProductPanel, ProductProjection } from "@onto
 import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
 import type { RuntimeRun } from "@ontomato/contracts/agent-runtime";
 import { components as sdkComponents } from "../../../../../apps-sdk/src/catalogue";
+import { installContentLayout } from "../../../content/layout";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import { HttpError } from "../../../utils/errors";
 import type { CurrentProductKind, CurrentProductRow } from "../../../infrastructure/product-current";
 import * as serverOperations from "../server-operations";
+import { triggerFixture } from "../../scheduling/__tests__/fixtures";
 
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
@@ -34,10 +36,10 @@ const mocks = vi.hoisted(() => ({
   sessionActor: vi.fn(),
   notify: vi.fn(),
   findProduct: vi.fn(),
-  listScheduledTasks: vi.fn(),
   queryKnowledge: vi.fn(),
-  usedPanels: vi.fn(),
   readCatalogue: vi.fn(),
+  javaLocate: vi.fn(),
+  javaRead: vi.fn(),
 }));
 
 vi.mock("../../../infrastructure/postgres", () => ({
@@ -46,6 +48,11 @@ vi.mock("../../../infrastructure/postgres", () => ({
 }));
 vi.mock("../../../infrastructure/product-current", () => ({
   findCurrentProduct: mocks.findProduct,
+  findCurrentProducts: async (_domainId: string, kind: CurrentProductKind, ids: readonly string[]) =>
+    new Map(ids.flatMap(id => {
+      const row = products.get(`${kind}:${id}`);
+      return row ? [[id, row] as const] : [];
+    })),
   currentProductRecord: (row: CurrentProductRow, editable: boolean) => ({
     ...row.definition,
     id: row.id,
@@ -72,7 +79,7 @@ vi.mock("../../product-governance/authorization", async original => ({
   }),
 }));
 vi.mock("../../../config/environment", () => ({
-  environment: { agentRuntime: () => ({ callbackUrl: "http://workbench.test" }) },
+  environment: { agentRuntime: () => ({ callbackUrl: "http://workbench.test", queryServiceToken: "service-token" }) },
 }));
 vi.mock("../../../config/application", () => ({
   config: { dataQuery: { baseUrl: "http://owner.test" } },
@@ -102,28 +109,11 @@ vi.mock("../../agent-host/caller", () => ({
   readAgentSessionActor: mocks.sessionActor,
 }));
 vi.mock("../../agent-host/presentation", () => ({ publishObjectChanged: mocks.notify }));
-vi.mock("../../scheduling/panel-reads", () => ({
-  createScheduledTaskReadAdapter: (viewer: unknown) => ({
-    list: () => mocks.listScheduledTasks(viewer),
-  }),
+vi.mock("../java-panel-reads", async importOriginal => ({
+  ...await importOriginal<typeof import("../java-panel-reads")>(),
+  locateViaJava: mocks.javaLocate,
+  readViaJava: mocks.javaRead,
 }));
-vi.mock("../../business-knowledge/panel-reads", () => ({
-  createBusinessKnowledgeReadAdapter: (viewer: unknown) => ({
-    query: (params: Record<string, unknown>) => mocks.queryKnowledge(viewer, params),
-    counts: vi.fn(),
-    record: vi.fn(),
-    form: vi.fn(),
-  }),
-}));
-vi.mock("../application-catalogue", async importOriginal => {
-  const actual = await importOriginal<typeof import("../application-catalogue")>();
-  return {
-    ...actual,
-    createApplicationReadAdapter: () => ({
-      usedPanels: (primaryKey: string) => mocks.usedPanels(primaryKey),
-    }),
-  };
-});
 vi.mock("../component-catalogue", async importOriginal => {
   const actual = await importOriginal<typeof import("../component-catalogue")>();
   return {
@@ -140,7 +130,7 @@ import {
   dispatchHumanPanelOperation, prepareHumanPanelOperation,
   readPanelOperation,
 } from "../operations";
-import { readScopedPanelData } from "../data-reads";
+let readPanelData: typeof import("../registered-read-plan").readPanelData;
 
 configureI18n({
   defaultLocale: "en",
@@ -160,6 +150,11 @@ configureI18n({
       },
     },
   },
+});
+
+beforeAll(async () => {
+  installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
+  ({ readPanelData } = await import("../registered-read-plan"));
 });
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -269,6 +264,14 @@ beforeEach(() => {
   mocks.resolve.mockImplementation(async () => ({ credentials }));
   mocks.findProduct.mockImplementation(async (_domainId: string, kind: CurrentProductKind, id: string) =>
     products.get(`${kind}:${id}`) ?? null);
+  mocks.javaLocate.mockImplementation(async () => ({
+    viewer: owner,
+    entries: [{ kind: "ready", entry: { applicationId: "A", framePanelId: "frame", use: currentUse } }],
+  }));
+  mocks.javaRead.mockImplementation(async (_viewer: unknown, reads: readonly unknown[]) => ({
+    viewer: owner,
+    results: reads.map(() => ({ status: "ready" })),
+  }));
   mocks.readCatalogue.mockResolvedValue({
     version: "1.0.0",
     digest: "sha256:test",
@@ -344,17 +347,10 @@ afterEach(() => {
 
 describe("list row-scoped operations, batch availability, and server-pinned injection", () => {
   it("returns batch per-row operation availability alongside list data without N+1 requests", async () => {
-    const unavailableBatch = vi.fn(async (_host, targets: readonly { target: { primaryKey: string }; rowKey: string }[]) => {
-      const map = new Map<string, { reason: string }>();
-      for (const entry of targets) {
-        if (entry.target.primaryKey === "task-2") {
-          map.set(entry.rowKey, { reason: "Built-in schedule cannot be deleted" });
-        }
-      }
-      return map;
-    });
-    const unavailableSingle = vi.fn(async (_host, target: { primaryKey: string } | null) =>
-      target!.primaryKey === "app-1" ? { reason: "Application is archived" } : undefined);
+    const builtinTasks = vi.fn(async (targets: readonly serverOperations.PanelOperationAvailabilityTarget[]) =>
+      targets.map(target => target!.primaryKey === "task-2"));
+    const archivedApps = vi.fn(async (targets: readonly serverOperations.PanelOperationAvailabilityTarget[]) =>
+      targets.map(target => target!.primaryKey === "app-1"));
 
     const deleteTaskOp: serverOperations.PanelWriteServerOperation = {
       effect: "write",
@@ -369,7 +365,10 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
       resultSchema: z.object({ deleted: z.boolean() }).strict(),
       batch: false,
       targetLabel: async (_host, target) => `Task:${target.primaryKey}`,
-      unavailableBatch,
+      availability: {
+        local: builtinTasks,
+        refuse: ({ facts }) => facts ? { reason: "Built-in schedule cannot be deleted" } : undefined,
+      },
       execute: async () => ({ kind: "success", data: { deleted: true } }),
     };
 
@@ -386,7 +385,10 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
       resultSchema: z.object({ revoked: z.boolean() }).strict(),
       batch: false,
       targetLabel: async (_host, target) => `App:${target.primaryKey}`,
-      unavailable: unavailableSingle,
+      availability: {
+        local: archivedApps,
+        refuse: ({ facts }) => facts ? { reason: "Application is archived" } : undefined,
+      },
       execute: async () => ({ kind: "success", data: { revoked: true } }),
     };
 
@@ -400,8 +402,6 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
       { primaryKey: "task-2", className: TRIGGER, label: "System GC", fields: { schedule: "0 3 * * *" } },
       { primaryKey: "task-3", className: TRIGGER, label: "Weekly Report", fields: { schedule: "0 9 * * 1" } },
     ];
-    mocks.listScheduledTasks.mockResolvedValue(rows);
-
     setProduct(makeProjection("list-proj", {
       componentId: "@ontomato/sdk:ObjectList",
       inputs: {
@@ -439,7 +439,25 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
       },
     }));
 
-    const res = await readScopedPanelData(owner, credentials, {
+    const tasks = rows.map((row, index) => ({
+      ...triggerFixture,
+      id: row.primaryKey,
+      title: row.label!,
+      frequency: { kind: "daily" as const, time: "09:00" },
+      nextRunAt: index === 1 ? null : triggerFixture.nextRunAt,
+    }));
+    mocks.javaRead.mockImplementation(async () => ({ viewer: owner, results: [
+      { status: "ready" },
+      { status: "ready", payload: tasks.map(task => ({
+        task, attention: { isRunning: false, needsIntervention: false, attentionGroup: "idle" },
+      })) },
+      { status: "ready", payload: [] },
+      { status: "ready", payload: {
+        inspection: { allowed: true }, caseSets: { allowed: true },
+      }, visibility: { AGENT: { USE: { fixed: false, all: true, authorId: null, objectIds: [] } } } },
+    ] }));
+
+    const res = await readPanelData(owner, credentials, {
       source: { kind: "registered", applicationId: "A", useId: "tasks" },
       memberPath: [{ member: "tasks" }],
       dataName: "rows",
@@ -448,10 +466,11 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
 
     expect(res.status).toBe("ready");
     if (res.status !== "ready") throw new Error("expected ready");
-    // unavailableBatch called once for all 3 rows, not 3 times.
-    expect(unavailableBatch).toHaveBeenCalledTimes(1);
-    // Shared outer target `app-1` deduplicated: called once across all 3 rows, not 3 times.
-    expect(unavailableSingle).toHaveBeenCalledTimes(1);
+    // Each operation's facts are read once for all 3 rows, not 3 times.
+    expect(builtinTasks).toHaveBeenCalledTimes(1);
+    // The shared fixed target `app-1` is deduplicated across all 3 rows.
+    expect(archivedApps).toHaveBeenCalledTimes(1);
+    expect(archivedApps.mock.calls[0]![0]).toEqual([{ kind: "object", objectType: APPLICATION, primaryKey: "app-1" }]);
 
     const k1 = panelRowOperationKey(rows[0]!, TRIGGER);
     const k2 = panelRowOperationKey(rows[1]!, TRIGGER);
@@ -486,26 +505,35 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
     }));
     setProduct(makePanel("P", { state: {}, members: { members: { target: { projectionId: "members-list" } } } }));
     const rows = Array.from({ length: size }, (_, i) => ({ primaryKey: `member-${i}`, label: `Member ${i}`, fields: {} }));
-    mocks.backendPost.mockImplementation(async (_name: string, url: string) => {
-      if (!url.endsWith("/panel/governance/users/query")) throw new Error(`Unexpected RPC: ${url}`);
-      return { text: JSON.stringify({ success: true, data: { rows, total: size } }) };
+    const memberReads: unknown[][] = [];
+    mocks.javaRead.mockImplementation(async (_viewer: unknown, reads: readonly unknown[]) => {
+      memberReads.push([...reads]);
+      const operations = [GENERATE_USER_API_KEY, REGENERATE_USER_API_KEY, REMOVE_USER, REVOKE_USER_API_KEY];
+      return { viewer: owner, results: [{ status: "ready", payload: { rows, total: size }, rowOperations: {
+        [USER]: Object.fromEntries(rows.map(row => [row.primaryKey,
+          Object.fromEntries(operations.map(operation => [operation, { available: true }]))])),
+      } }] };
     });
-    const availabilityRpc = vi.fn(async (url: string) => {
-      if (!/\/panel\/governance\/users\/(remove\/batch\/unavailable|api-key\/rows\/unavailable)$/.test(url)) throw new Error(`Unexpected RPC: ${url}`);
-      return Response.json({ success: true, data: {} });
-    });
-    vi.stubGlobal("fetch", availabilityRpc);
 
-    const res = await readScopedPanelData(owner, credentials, {
+    const res = await readPanelData(owner, credentials, {
       source: { kind: "registered", applicationId: "A", useId: "tasks" },
       memberPath: [{ member: "members" }], dataName: "rows", inputs: {},
     });
 
     expect(res).toMatchObject({ status: "ready", value: { rows, total: size } });
-    expect(mocks.backendGet.mock.calls.length).toBeLessThanOrEqual(1);
-    expect(mocks.backendPost.mock.calls.length).toBeLessThanOrEqual(1);
-    // Round 2 #4: the four row operations each resolve the whole page in one batch owner read.
-    expect(availabilityRpc.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(mocks.backendGet).not.toHaveBeenCalled();
+    expect(mocks.backendPost).not.toHaveBeenCalled();
+    // The owner answers all four operations' row conclusions in the same admitted Java batch, independent of page size.
+    expect(mocks.javaRead).toHaveBeenCalledTimes(1);
+    expect(memberReads).toHaveLength(1);
+    expect(memberReads[0]).toHaveLength(1);
+    expect(memberReads[0]![0]).toMatchObject({
+      source: { kind: "registered", applicationId: "A", useId: "tasks" },
+      call: {
+        type: USER, name: "query", parameters: {},
+        rowOperations: [GENERATE_USER_API_KEY, REGENERATE_USER_API_KEY, REMOVE_USER, REVOKE_USER_API_KEY],
+      },
+    });
   });
 
   it("executes row-scoped operations on human and agent channels and rejects wrong target class", async () => {
@@ -816,7 +844,7 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
       },
     }));
 
-    await expect(readScopedPanelData(owner, credentials, {
+    await expect(readPanelData(owner, credentials, {
       source: { kind: "registered", applicationId: "A", useId: "tasks" },
       memberPath: [{ member: "tasks" }],
       operations: true,
@@ -888,24 +916,15 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
   });
 
   it("aligns server rowOperations keys and row targets with read declaration rowType for cross-type rows without className", async () => {
-    const observedBatchTargets: Array<{ rowKey: string; target: { objectType: string; primaryKey: string } }> = [];
-    const unavailableBatch = vi.fn(async (
-      _host,
-      targets: readonly { target: { objectType: string; primaryKey: string }; rowKey: string }[],
-    ) => {
+    const observedBatchTargets: serverOperations.PanelOperationAvailabilityTarget[] = [];
+    const builtinPanels = vi.fn(async (targets: readonly serverOperations.PanelOperationAvailabilityTarget[]) => {
       observedBatchTargets.push(...targets);
-      const map = new Map<string, { reason: string }>();
-      for (const entry of targets) {
-        if (entry.target.primaryKey === "panel-builtin") {
-          map.set(entry.rowKey, { reason: "Built-in panel cannot be deleted" });
-        }
-      }
-      return map;
+      return targets.map(target => target!.primaryKey === "panel-builtin");
     });
-    const observedParentTargets: Array<{ objectType: string; primaryKey: string }> = [];
-    const unavailableParent = vi.fn(async (_host, target: { objectType: string; primaryKey: string } | null) => {
-      observedParentTargets.push(target!);
-      return target!.primaryKey === "app-1" ? { reason: "Application is locked" } : undefined;
+    const observedParentTargets: serverOperations.PanelOperationAvailabilityTarget[] = [];
+    const lockedApps = vi.fn(async (targets: readonly serverOperations.PanelOperationAvailabilityTarget[]) => {
+      observedParentTargets.push(...targets);
+      return targets.map(target => target!.primaryKey === "app-1");
     });
 
     const deletePanelOp: serverOperations.PanelWriteServerOperation = {
@@ -921,7 +940,10 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
       resultSchema: z.object({ deleted: z.boolean() }).strict(),
       batch: false,
       targetLabel: async (_host, target) => `Panel:${target.primaryKey}`,
-      unavailableBatch,
+      availability: {
+        local: builtinPanels,
+        refuse: ({ facts }) => facts ? { reason: "Built-in panel cannot be deleted" } : undefined,
+      },
       execute: async () => ({ kind: "success", data: { deleted: true } }),
     };
 
@@ -938,7 +960,10 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
       resultSchema: z.object({ detached: z.boolean() }).strict(),
       batch: false,
       targetLabel: async (_host, target) => `App:${target.primaryKey}`,
-      unavailable: unavailableParent,
+      availability: {
+        local: lockedApps,
+        refuse: ({ facts }) => facts ? { reason: "Application is locked" } : undefined,
+      },
       execute: async () => ({ kind: "success", data: { detached: true } }),
     };
 
@@ -954,7 +979,6 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
       { primaryKey: "panel-builtin", label: "Built-in Panel", fields: {} },
       { primaryKey: "panel-explicit", className: PRODUCT_PANEL, label: "Explicit Panel", fields: {} },
     ];
-    mocks.usedPanels.mockResolvedValue(rows);
 
     setProduct(makeProjection("used-panels-proj", {
       componentId: "@ontomato/sdk:ObjectList",
@@ -993,7 +1017,14 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
       },
     }));
 
-    const res = await readScopedPanelData(owner, credentials, {
+    const panelRange = { fixed: false, all: true, authorId: null, objectIds: [] };
+    mocks.javaRead.mockImplementation(async () => ({ viewer: owner, results: [
+      { status: "ready", payload: { panelIds: rows.map(row => row.primaryKey) }, visibility: {
+        PANEL: { VIEW: panelRange },
+      } },
+    ] }));
+
+    const res = await readPanelData(owner, credentials, {
       source: { kind: "registered", applicationId: "A", useId: "tasks" },
       memberPath: [{ member: "panels" }],
       dataName: "rows",
@@ -1004,15 +1035,8 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
     if (res.status !== "ready") throw new Error("expected ready");
 
     // Row-targeted availability checks receive `objectType: PRODUCT_PANEL` (from `rowType`), not parent `APPLICATION`.
-    expect(observedBatchTargets.map(entry => ({
-      rowKey: entry.rowKey,
-      objectType: entry.target.objectType,
-      primaryKey: entry.target.primaryKey,
-    }))).toEqual([
-      { rowKey: panelRowOperationKey(rows[0]!, PRODUCT_PANEL), objectType: PRODUCT_PANEL, primaryKey: "panel-custom" },
-      { rowKey: panelRowOperationKey(rows[1]!, PRODUCT_PANEL), objectType: PRODUCT_PANEL, primaryKey: "panel-builtin" },
-      { rowKey: panelRowOperationKey(rows[2]!, PRODUCT_PANEL), objectType: PRODUCT_PANEL, primaryKey: "panel-explicit" },
-    ]);
+    expect(observedBatchTargets).toEqual(["panel-custom", "panel-builtin", "panel-explicit"]
+      .map(primaryKey => ({ kind: "object", objectType: PRODUCT_PANEL, primaryKey })));
 
     // Parent-targeted availability check still resolves `objectType: APPLICATION` (deduplicated once).
     expect(observedParentTargets).toEqual([{ kind: "object", objectType: APPLICATION, primaryKey: "app-1" }]);
@@ -1045,7 +1069,6 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
       { primaryKey: "agent-1", className: AGENT_DEFINITION, label: "Analyst", fields: { name: "Analyst" } },
       { primaryKey: "panel-1", className: PRODUCT_PANEL, label: "Custom Panel", fields: { name: "Custom Panel" } },
     ];
-    mocks.usedPanels.mockResolvedValueOnce(rows);
 
     const observedTargets: Array<{ objectType: string; primaryKey: string }> = [];
     const multiTargetOp: serverOperations.PanelWriteServerOperation = {
@@ -1060,13 +1083,12 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
       resultSchema: z.object({ pinned: z.boolean() }).strict(),
       batch: false,
       targetLabel: async (_host, target) => target.primaryKey,
-      unavailableBatch: async (_host, targets) => {
-        const out = new Map<string, { reason: string } | undefined>();
-        for (const item of targets) {
-          observedTargets.push({ objectType: item.target.objectType, primaryKey: item.target.primaryKey });
-          out.set(item.rowKey, item.target.primaryKey === "agent-1" ? { reason: "Already pinned" } : undefined);
-        }
-        return out;
+      availability: {
+        local: targets => targets.map(target => {
+          observedTargets.push({ objectType: target!.objectType, primaryKey: target!.primaryKey });
+          return target!.primaryKey === "agent-1";
+        }),
+        refuse: ({ facts }) => facts ? { reason: "Already pinned" } : undefined,
       },
       execute: async () => ({ kind: "success", data: { pinned: true } }),
     };
@@ -1078,8 +1100,8 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
       inputs: { app: { kind: "object", objectType: APPLICATION } },
       data: {
         rows: {
-          source: { object: { input: "app" } },
-          read: "usedPanels",
+          source: { type: { kind: "PlatformObjectType", id: ORG_UNIT } },
+          read: "list",
           params: {},
         },
       },
@@ -1103,7 +1125,11 @@ describe("list row-scoped operations, batch availability, and server-pinned inje
       },
     }));
 
-    const res = await readScopedPanelData(owner, credentials, {
+    mocks.javaRead.mockImplementation(async () => ({ viewer: owner, results: [
+      { status: "ready", payload: rows },
+    ] }));
+
+    const res = await readPanelData(owner, credentials, {
       source: { kind: "registered", applicationId: "A", useId: "tasks" },
       memberPath: [{ member: "items" }],
       dataName: "rows",

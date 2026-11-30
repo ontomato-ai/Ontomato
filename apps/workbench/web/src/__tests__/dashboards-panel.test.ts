@@ -371,7 +371,6 @@ function initialBoardState(): MockBoardState {
 
 async function openDashboardsPanel(options: {
   initialPath?: string;
-  legacyLayout?: boolean;
   state?: MockBoardState;
   onRead?: (request: ProductPanelReadRequest) => void;
   onOperation?: (operationId: string, call: PanelOperationCall) => Record<string, unknown> | undefined;
@@ -423,7 +422,6 @@ async function openDashboardsPanel(options: {
             component: PanelApplicationRoute,
             props: {
               applicationId: appId,
-              legacyDashboardLayout: options.legacyLayout,
               registerPageController: (controller: { fillForm?: (req: Record<string, unknown>) => Promise<unknown> }) => {
                 pageController = controller;
                 return () => {
@@ -658,26 +656,6 @@ async function openDashboardsPanel(options: {
 }
 
 describe("builtin-product-dashboards panel", () => {
-  it("keeps group and chart controls available in DataAgent without the platform-only board and metric controls", async () => {
-    const { element } = await openDashboardsPanel({ initialPath: "/dashboards?dashboardId=d1", legacyLayout: true });
-    await vi.waitFor(() => {
-      expect(element.querySelector('.db-canvas--legacy')).not.toBeNull();
-      expect(element.querySelector('[data-action="group-menu"]')).not.toBeNull();
-      expect(element.querySelector('[data-action="card-toggle-view"]')).not.toBeNull();
-      expect(element.querySelector('[data-action="card-zoom"]')).not.toBeNull();
-      expect(element.querySelector('[data-action="card-parameters"]')).not.toBeNull();
-    });
-    expect(element.querySelector('[data-member="createBoard"]')).toBeNull();
-    const metric = element.querySelector(".db-card-projection--metric")!.closest(".sdk-grouped-grid-item")!;
-    (metric.querySelector(".sdk-object-list-action-more-btn") as HTMLButtonElement).click();
-    const menuId = metric.querySelector(".sdk-object-list-action-more-btn")?.getAttribute("aria-controls");
-    const menu = () => menuId ? document.getElementById(menuId) : null;
-    await vi.waitFor(() => expect(menu()?.querySelector('[data-operation="renameCard"]')).toBeTruthy());
-    expect(menu()?.querySelector('[data-operation="deleteCard"]')).toBeTruthy();
-    expect(menu()?.querySelector('[data-local-action="parameters"]')).toBeNull();
-    expect(menu()?.querySelector('[data-local-action="metricSource"]')).toBeNull();
-  });
-
   it("lists boards in tabs, renders groups including empty groups with independent chart/metric cards, and creates a board", async () => {
     const { element, dispatched } = await openDashboardsPanel();
 
@@ -686,7 +664,7 @@ describe("builtin-product-dashboards panel", () => {
       expect(element.querySelectorAll(".sdk-grouped-grid-group").length, element.innerHTML).toBe(2);
       expect(element.querySelector(".mock-echart"), element.innerHTML).not.toBeNull();
       expect(element.textContent).toContain("4,200");
-    }, { timeout: 4000 });
+    });
 
     // Empty group "Pipeline" is rendered with the restored group-empty guidance and highlight copy.
     const groups = [...element.querySelectorAll<HTMLElement>(".sdk-grouped-grid-group")];
@@ -761,7 +739,7 @@ describe("builtin-product-dashboards panel", () => {
 
     await vi.waitFor(() => {
       expect(dispatched.some((item) => item.operationId.endsWith("boardGrid.saveLayout"))).toBe(true);
-    }, { timeout: 1500 });
+    });
 
     const saveCall = dispatched.find((item) => item.operationId.endsWith("boardGrid.saveLayout"))!.call;
     expect(saveCall.target).toEqual({ kind: "object", objectType: DASHBOARD, primaryKey: "d1" });
@@ -834,8 +812,9 @@ describe("builtin-product-dashboards panel", () => {
     // Clicking Parameters on the chart card opens ObjectForm with the card name in the dialog title.
     chartCardEl.querySelector<HTMLButtonElement>('[data-action="card-parameters"]')!.click();
     await vi.waitFor(() => {
-      expect(document.body.textContent).toContain("Revenue by Region · Edit parameters");
-      expect(document.body.textContent).toContain("Fiscal year");
+      const dialog = document.querySelector(".el-dialog");
+      expect(dialog?.querySelector(".el-dialog__title")?.textContent).toContain("Revenue by Region");
+      expect(dialog?.textContent).toContain("Fiscal year");
     });
 
     // Opening Metric Source from the metric card's overflow menu shows the card name in the title and a Close button.

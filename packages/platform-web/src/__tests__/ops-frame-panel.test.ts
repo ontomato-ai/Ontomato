@@ -215,6 +215,7 @@ describe("builtin-product-ops-frame", () => {
 
   it("keeps a single persistent AgentChat mounted across pure, full+floating, folded, and side states", async () => {
     const mounted = await mountOpsFrame({
+      initialState: { sessionId: "sess-deep-link" },
       initialEntry: {
         applicationId: "operations",
         useId: "ops-turn-evidence",
@@ -229,6 +230,11 @@ describe("builtin-product-ops-frame", () => {
       expect(workspace.dataset.opsLayout).toBe("full");
       expect(mounted.chatMounts).toBe(1);
       expect(mounted.chatProps.collapsed).toBe(true);
+      expect(mounted.stateValues.sessionTarget).toEqual({
+        className: "platform:AgentSession",
+        primaryKey: "sess-deep-link",
+      });
+      expect(mounted.stateValues.selectedSession).toBeNull();
 
       // Toggle side-by-side pane via header action button (full -> side -> full).
       mounted.host.querySelector<HTMLButtonElement>("[data-ops-toggle-pane]")!.click();
@@ -263,6 +269,10 @@ describe("builtin-product-ops-frame", () => {
       expect(workspace.dataset.opsLayout).toBe("side");
       expect(mounted.stateValues.pane).toBe("side");
       expect(mounted.stateValues.sessionId).toBe("sess-ops-42");
+      expect(mounted.stateValues.sessionTarget).toEqual({
+        className: "platform:AgentSession",
+        primaryKey: "sess-ops-42",
+      });
       expect(mounted.chatProps.collapsed).toBe(false);
       expect(mounted.host.querySelector("[data-ops-resize-handle]")).not.toBeNull();
       expect(mounted.chatMounts).toBe(1);
@@ -283,6 +293,7 @@ describe("builtin-product-ops-frame", () => {
       mounted.host.querySelector<HTMLButtonElement>("[data-ops-new-chat]")!.click();
       await nextTick();
       expect(mounted.stateValues.sessionId).toBeNull();
+      expect(mounted.stateValues.sessionTarget).toBeNull();
       expect(mounted.stateValues.selectedSession).toBeNull();
       expect(mounted.chatMounts).toBe(1);
 
@@ -296,6 +307,7 @@ describe("builtin-product-ops-frame", () => {
       });
       await nextTick();
       expect(mounted.stateValues.sessionId).toBe("sess-ops-99");
+      expect(mounted.stateValues.sessionTarget).toEqual(mounted.stateValues.selectedSession);
       expect(workspace.dataset.opsLayout).toBe("pure");
 
       // Show more pagination advances sessionLimit from 20 to 40 when a full page is loaded.
@@ -308,6 +320,45 @@ describe("builtin-product-ops-frame", () => {
       expect(mounted.stateValues.sessionLimit).toBe(40);
     } finally {
       mounted.unmount();
+    }
+  });
+
+  it("reserves the measured height of the expanded floating composer", async () => {
+    const observers: Array<{ callback: ResizeObserverCallback; element?: Element }> = [];
+    class MockResizeObserver {
+      element?: Element;
+      constructor(readonly callback: ResizeObserverCallback) {
+        observers.push(this);
+      }
+      observe(element: Element) { this.element = element; }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", MockResizeObserver);
+    const mounted = await mountOpsFrame({
+      initialEntry: {
+        applicationId: "operations",
+        useId: "ops-test",
+        pageKey: "ops-test",
+        kind: "native",
+        path: "/ops/test",
+      },
+    });
+    try {
+      const pane = mounted.host.querySelector<HTMLElement>("[data-ops-chat-pane]")!;
+      const body = mounted.host.querySelector<HTMLElement>(".ops-feature-body")!;
+      Object.defineProperty(pane, "offsetHeight", { configurable: true, value: 137 });
+      expect(observers[0]?.element).toBe(pane);
+      observers[0]!.callback([], {} as ResizeObserver);
+      await nextTick();
+      expect(body.style.getPropertyValue("--ops-floating-dock")).toBe("137px");
+
+      mounted.host.querySelector<HTMLButtonElement>("[data-ops-fold-composer]")!.click();
+      await nextTick();
+      expect(body.style.getPropertyValue("--ops-floating-dock")).toBe("");
+    } finally {
+      mounted.unmount();
+      vi.unstubAllGlobals();
     }
   });
 

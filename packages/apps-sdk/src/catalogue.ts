@@ -8,6 +8,7 @@ import type {
   AppsSdkThemeTokenEntry,
   AppsSdkUiDirectiveEntry,
 } from "@ontomato/contracts/apps-sdk";
+import { customerOntologyReads, customerRelationReads, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
 import { defineComponentMeta, type ComponentMetadata } from "./components";
 
 export const uiPrimitiveEntries = SDK_UI_COMPONENTS.map(({ sdkTag, sdkExport }) => ({
@@ -34,7 +35,7 @@ export const themeTokens: readonly AppsSdkThemeTokenEntry[] = sdkThemeTokenCatal
  * Only components this version actually exports may be declared, and the build checks that: a declaration for something
  * absent, or a public component with no declaration, fails it rather than shipping an undescribed component.
  */
-export const components: readonly ComponentMetadata[] = [
+const components: readonly ComponentMetadata[] = [
   defineComponentMeta({
     componentId: "MetricViewData",
     module: "@ontomato/sdk",
@@ -45,6 +46,7 @@ export const components: readonly ComponentMetadata[] = [
       "Reads one published MetricView and hands its result to the page's own template; the loading state and a failed read reach it as values, and it draws nothing itself.",
     effects: "Reads the MetricView through the data engine as the reader; it computes no metric of its own.",
     bindsElement: ["MetricView:*"],
+    configProps: ["metricViewId", "parameters", "parameterTexts"],
   }),
   defineComponentMeta({
     componentId: "EChart",
@@ -129,75 +131,83 @@ export const components: readonly ComponentMetadata[] = [
     role: "control",
     group: "conversation",
     meaning:
-      "Holds a live conversation with one declared platform agent, inside a panel member or in a standalone page; use for an embedded chat where `AgentShell` is the platform's own.\n\n- The member's `agent` declaration says who the chat talks to (`'page-default'`, `{ kind: 'id', id }` or `{ kind: 'preset', agentKind }`); the component grants nothing, so the reader's own agent grants and business gates decide what the conversation may reach.\n- Sessions and history stay on the agent platform and are never duplicated per panel: binding `sessionId` is how two placements, or a page reopened later, land in one conversation.\n- While the chat owns that surface the host suppresses its default composer, so the reader types in one place only.\n- `sessionContext` is opaque creation input the platform passes through untouched.",
-    effects: "Sends the reader's messages to the agent platform as the signed-in user, shares its session history, and writes only the panel's optional `sessionId` state.",
-    bindsElement: ["PlatformObjectType:platform:AgentDefinition"],
-    data: {},
+      "Displays the selected agent's conversation. Bind candidates to AgentDefinition.conversationCandidates and history, reply, taskSnapshot, taskProcess and runArtifacts to the selected AgentSession. The member's agent declaration supplies the initial selection. The optional agentKind input requests an agent from the registered candidates. A supplied agentId takes precedence even when that ID is unavailable. Bind the draft input and output to the same string state to prefill and observe the current composer text. The read-only cancelRunId identifies the run that the selected session can stop; offer a stop action only when it has a value. For an additional composer, contextSuffix supplies { sessionId, suffix } from the same member; append a nonempty suffix after a blank line only for the matching session. Bind createSession to the selected agent, and send, answer and cancel to the selected session. Session and agent IDs support reopening a conversation. Set sessionApplicationId to admit requested session IDs against their registered history before opening. Artifact identifies the selected file for AgentArtifactPreview. Use the projection ref to call component.requestArtifactAction(message) to request an artifact action in the open session; it requires acceptance of a new run. A custom conversation component can call useAgentSessionReader() from @ontomato/sdk/chat during setup to use the same history and reply reader as AgentChat. Its member must declare the sessionTarget input and both history and reply reads. Setup reports the name of any missing declaration. The reader exposes history and reply values with separate historyState and replyState. Call refreshTail() for a manual refresh or pass the original successful member operation receipt to follow its run. Calls within one member share their observation. The component claims the page composer while mounted. sessionContext supplies the creation context.",
+    effects: "Creates conversations and sends, answers or cancels through the member's registered operations. Reads and operations use the current reader's permissions.",
+    bindsElement: ["PlatformObjectType:platform:AgentDefinition", "PlatformObjectType:platform:AgentSession"],
+    data: {
+      candidates: { results: ["panelRecordList"], required: true },
+      history: { results: ["platform:AgentSession/History"], required: true, runtimeParams: ["before"] },
+      reply: { results: ["platform:AgentSession/ReplyItem"], required: true, delivery: "append", runtimeParams: ["position"] },
+      taskSnapshot: { results: ["platform:AgentSession/TaskSnapshot"], required: true, delivery: "value" },
+      taskProcess: { results: ["platform:AgentSession/TaskProcessItem"], required: true, delivery: "append", runtimeParams: ["taskId"] },
+      runArtifacts: { results: ["platform:AgentSession/RunArtifacts"], required: true, runtimeParams: ["runId"] },
+    },
     inputs: {
+      agentTarget: { kind: "object", objectType: "platform:AgentDefinition" },
+      sessionTarget: { kind: "object", objectType: "platform:AgentSession" },
       sessionId: { kind: "scalar", type: "string" },
+      agentId: { kind: "scalar", type: "string" },
+      agentKind: { kind: "scalar", type: "string" },
+      artifact: { kind: "json" },
+      draft: { kind: "scalar", type: "string" },
     },
     outputs: {
+      agentTarget: { kind: "object", objectType: "platform:AgentDefinition" },
+      sessionTarget: { kind: "object", objectType: "platform:AgentSession" },
       sessionId: { kind: "scalar", type: "string" },
+      agentId: { kind: "scalar", type: "string" },
+      artifact: { kind: "json" },
+      draft: { kind: "scalar", type: "string" },
     },
     readOnlyOutputs: {
       status: { kind: "scalar", type: "string" },
       sessionId: { kind: "scalar", type: "string" },
       busy: { kind: "scalar", type: "boolean" },
+      cancelRunId: { kind: "scalar", type: "string" },
+      contextSuffix: { kind: "json" },
     },
     configProps: [
-      "showHeader", "placeholderKey", "sessionContext", "collapsed", "greeting", "greetingKey", "description",
-      "descriptionKey", "feedback",
+      "showHeader", "placeholderKey", "sessionContext", "sessionApplicationId", "collapsed", "greeting", "greetingKey", "description",
+      "descriptionKey", "feedback", "customInput", "artifactRenderers", "inlineArtifactAlreadyShown",
+    ],
+    parts: [
+      { selector: ".sdk-agent-chat", description: "Root container of the embedded chat projection (`.collapsed` when collapsed)." },
+      { selector: ".sdk-agent-chat-header", description: "Header bar shown when `showHeader` is enabled and the chat is not collapsed." },
+      { selector: ".sdk-agent-chat-title", description: "Header title text." },
+      { selector: ".sdk-agent-chat-header-actions", description: "Header actions container holding `#header-actions` slot content and the built-in new-conversation button." },
+      { selector: ".sdk-agent-chat-header-actions > button.sdk-agent-chat-btn", description: "Built-in new-conversation button in the header (distinct from the error-state retry `.sdk-agent-chat-btn` outside the header)." },
+      { selector: ".sdk-agent-chat-body", description: "Main conversation body container below the header." },
+      { selector: ".sdk-agent-chat-state", description: "Loading, forbidden, or error state container (`.sdk-agent-chat-message` for message text, `.sdk-agent-chat-btn` for retry)." },
+      { selector: ".empty-inner", description: "Empty/welcome container before a session starts (`.empty-inner.custom-welcome` when `#welcome` is provided)." },
+      { selector: ".user-turn .user-bubble", description: "User message bubble (`.user-turn.queued` while queued, `.user-bubble.pending` while sending)." },
+      { selector: ".response", description: "Assistant reply block containing process, answer text, and footer." },
+      { selector: ".response > .response-text", description: "Assistant reply Markdown text body." },
+      { selector: ".response-footer", description: "Reply footer containing actions, timestamp, and usage summary." },
+      { selector: ".response-footer > .actions", description: "Reply footer action row containing copy, feedback, and `#message-actions` slot buttons." },
+      { selector: ".response-footer .actions .shell-message-action", description: "Built-in reply action buttons (copy, like, dislike; `.on` and `[aria-pressed=\"true\"]` when active)." },
+      { selector: "form.composer", description: "Composer card container (supports `:focus-within` and `.disabled`)." },
+      { selector: ".composer-body", description: "Composer inner layout wrapping the editable textarea (`.composer-body > textarea`) and controls row (`.composer-controls`)." },
+      { selector: ".composer-actions button.composer-button[type=\"submit\"]", description: "Composer send button (supports `:disabled`)." },
+      { selector: ".composer-actions button.composer-button.stop", description: "Composer stop-generation button shown while a run is active." },
     ],
   }),
   defineComponentMeta({
-    componentId: "AgentShell",
+    componentId: "AgentArtifactPreview",
     module: "@ontomato/sdk/chat",
-    exportName: "AgentShell",
-    role: "control",
+    exportName: "AgentArtifactPreview",
+    role: "presentation",
     group: "conversation",
     meaning:
-      "Platform-owned full conversation shell (sidebar, conversation stream, and side page dock) for the platform host itself — not a panel projection member. Inside a panel, place `AgentChat` for an embedded conversation or `ConversationEntry` to open/hand off to the platform shell.",
-    effects: "Sends the reader's messages to the agent service as the signed-in user.",
-  }),
-  defineComponentMeta({
-    componentId: "ShellComposer",
-    module: "@ontomato/sdk/chat",
-    exportName: "ShellComposer",
-    role: "control",
-    group: "conversation",
-    meaning: "The input a reader types a message into, with what the message would carry; it sends nothing itself.",
-  }),
-  defineComponentMeta({
-    componentId: "PageComposer",
-    module: "@ontomato/sdk/chat",
-    exportName: "PageComposer",
-    role: "control",
-    group: "conversation",
-    meaning: "The composer of a page shown full beside the conversation, with the page the message will carry.",
-  }),
-  defineComponentMeta({
-    componentId: "ShellColumn",
-    module: "@ontomato/sdk/chat",
-    exportName: "ShellColumn",
-    role: "presentation",
-    group: "conversation",
-    meaning: "The conversation's own column: its agents and sessions, as the host lists them.",
-  }),
-  defineComponentMeta({
-    componentId: "ShellNavBody",
-    module: "@ontomato/sdk/chat",
-    exportName: "ShellNavBody",
-    role: "presentation",
-    group: "conversation",
-    meaning: "The rows of the conversation column, with their counts and their state.",
-  }),
-  defineComponentMeta({
-    componentId: "ShellDockRoom",
-    module: "@ontomato/sdk/chat",
-    exportName: "ShellDockRoom",
-    role: "presentation",
-    group: "conversation",
-    meaning: "The room the shell's own controls cover at the foot of a page, so the page's end scrolls clear.",
+      "Displays one run artifact resolved through the platform chat host, with nested artifact trail navigation, download, and customizable preview slots; bind `artifact` to `AgentChat` or any panel state.\n\n- Accepts a serializable `{ sessionId, runId, path, title? }` target and resolves the artifact metadata and content through the signed-in user's chat host client.\n- Supports both inline layout containers and resizable side-panel presentation (`inline`), optional header bar (`showHeader`), and `#artifact`, `#artifact-actions`, and `#artifact-link` slots.\n- Following a nested artifact link or stepping back updates the bound `artifact` target; closing emits `null`.",
+    effects: "Reads the bound artifact metadata and file content through the agent platform as the signed-in user, and writes only the panel's optional `artifact` state.",
+    data: {},
+    inputs: {
+      artifact: { kind: "json" },
+    },
+    outputs: {
+      artifact: { kind: "json" },
+    },
+    configProps: ["showHeader", "inline", "artifactRenderers", "continueConversation"],
   }),
   defineComponentMeta({
     componentId: "AgentPicker",
@@ -205,11 +215,25 @@ export const components: readonly ComponentMetadata[] = [
     exportName: "AgentPicker",
     role: "control",
     group: "conversation",
-    // The platform's own picker: a panel writes it as a tag when its composer skin differs from the standard one. Not an
-    // author-facing component of its own — the generic conversation entry already carries the default picker.
-    panelUsable: false,
     meaning:
-      "Chooses one of the agents the host serves; it grants nothing: the server decides what the reader may use. The generic conversation entry draws the standard picker itself; a platform page whose composer skin differs writes `<agent-picker variant=\"home\" :agents=\"…\" :agent-id=\"…\" :label=\"…\" @select=\"…\">` through the entry's `#agent-picker` slot.",
+      "Displays the current agent and lets the reader choose another. A projection can bind rows to AgentDefinition.conversationCandidates and bind selected in both directions to the conversation’s agentTarget state. Selecting an option publishes that agent reference. The read-only selectedAgentDisplay supplies { id, name, icon } for the selected authorized row, or null. It is suitable for a secondary heading while another chooser filters its own candidates. The conversation chooses its default. A template can also supply agents, agentId and label directly, including inside ConversationEntry’s #agent-picker slot.",
+    bindsElement: ["PlatformObjectType:platform:AgentDefinition"],
+    data: { rows: { results: ["panelRecordList"], required: false } },
+    inputs: { selected: { kind: "object", objectType: "platform:AgentDefinition" } },
+    outputs: { selected: { kind: "object", objectType: "platform:AgentDefinition" } },
+    readOnlyOutputs: { selectedAgentDisplay: { kind: "json" } },
+    configProps: ["agents", "agentId", "currentAgent", "label", "variant"],
+    parts: [
+      { selector: ".agent-switch", description: "Root container of the agent picker (`.agent-switch.head`, `.agent-switch.pill`, or `.agent-switch.home` per `variant`)." },
+      { selector: ".switch-trigger", description: "Native trigger button (`:hover`, `:focus-visible`, `:disabled`, `[aria-expanded=\"true\"]`)." },
+      { selector: ".switch-name", description: "Currently selected agent name inside the trigger." },
+      { selector: ".switch-chevron", description: "Dropdown chevron icon inside the trigger (`.open` when expanded)." },
+      { selector: ".agent-menu", description: "Popover candidate listbox (`[role=\"listbox\"]`; items are `li[role=\"option\"]` with `[aria-selected=\"true\"]` on the current option)." },
+      { selector: ".agent-option", description: "Candidate option button inside the dropdown menu (`.agent-option.current` for the currently selected agent)." },
+      { selector: ".agent-option .agent-avatar", description: "Candidate avatar inside a dropdown option." },
+      { selector: ".option-text", description: "Text column inside a dropdown option holding `.option-name` and optional `.option-description`." },
+      { selector: ".option-check", description: "Selected checkmark icon shown on the active dropdown option." },
+    ],
   }),
   defineComponentMeta({
     componentId: "AgentAvatar",
@@ -221,22 +245,15 @@ export const components: readonly ComponentMetadata[] = [
     configProps: ["icon", "size"],
   }),
   defineComponentMeta({
-    componentId: "ToolStep",
-    module: "@ontomato/sdk/chat",
-    exportName: "ToolStep",
-    role: "presentation",
-    group: "conversation",
-    meaning: "One tool call of a run: what was called, what it answered, and whether it failed.",
-  }),
-  defineComponentMeta({
     componentId: "Projection",
     module: "@ontomato/sdk/panel",
     exportName: "Projection",
     role: "presentation",
     group: "layout",
     meaning:
-      "Stands where one projection of a panel is drawn: it reads that projection's current record by ID, draws the component it names, and registers its ports. A panel places and sizes the member container via CSS (including `class` and `style` on `<Projection>`), and the official component fills that box or uses its default height when none is given; it never draws a projection itself. What it draws has one owner per value: the projection's `config` holds its fixed presentation, and a value that follows the page is passed as `:values=\"{ … }\"` where the member is placed (the member's declared inputs carry the same values from the panel's state or outputs). No other attribute on `<Projection>` configures the component; the panel's `@event` listeners still reach it.",
+      "Stands where one projection of a panel is drawn: it reads that projection's current record by ID, draws the component it names, and registers its ports. A panel places and sizes the member container via CSS (including `class` and `style` on `<Projection>`), and the official component fills that box or uses its default height when none is given; it never draws a projection itself. What it draws has one owner per value: the projection's `config` holds its fixed presentation, and a value that follows the page is passed as `:values=\"{ … }\"` where the member is placed (the member's declared inputs carry the same values from the panel's state or outputs). No other attribute on `<Projection>` configures the component; the panel's `@event` listeners still reach it. A template ref exposes `refresh()` and `component`, the mounted component's own exposed API.",
     effects: "Reads the projection's current definition through the platform as the reader, and again when that definition changes.",
+    configProps: ["slot", "inputs", "values"],
   }),
   defineComponentMeta({
     componentId: "ObjectList",
@@ -281,6 +298,22 @@ export const components: readonly ComponentMetadata[] = [
       "pinPrimaryColumn", "rowActivation", "showPageJumper", "showRangeBar", "inlineRenameOperation",
       "inlineRenameField", "renamingKey", "rowExpandMode", "rowResultDisplay", "showDraftIndicator", "rowToneField",
       "checkDisabledWhen", "metaField",
+    ],
+    parts: [
+      { selector: ".sdk-object-list", description: "Root container of the list projection (`.sdk-object-list-compact` in compact mode, `.sdk-object-list-tabs-mode` in tabs layout)." },
+      { selector: ".sdk-object-list-toolbar", description: "Top toolbar holding search (`.sdk-object-list-search-wrap`, `.sdk-object-list-search`), `#filters` (`.sdk-object-list-filters`), check controls, and `#toolbar-actions` (`.sdk-object-list-toolbar-actions`)." },
+      { selector: ".sdk-object-list-items", description: "Vertical list container in `layout: \"list\"`." },
+      { selector: ".sdk-object-list-row", description: "Row item in `layout: \"list\"` (`.chosen` when selected, `.expanded` when expanded)." },
+      { selector: ".sdk-object-list-item-btn", description: "Clickable content area inside a list row (`.sdk-object-list-item-leading`, `.sdk-object-list-item-label`, `.sdk-object-list-item-sub`, `.sdk-object-list-item-meta`)." },
+      { selector: ".sdk-object-list-cards", description: "Card grid container in `layout: \"cards\"`." },
+      { selector: ".sdk-object-list-card", description: "Card item in `layout: \"cards\"` (`.chosen` when selected, `.expanded` when expanded; `.sdk-object-list-card-head`, `.sdk-object-list-card-title`, `.sdk-object-list-card-sub`, `.sdk-object-list-card-actions`)." },
+      { selector: ".sdk-object-list-table-wrap", description: "Scrollable table wrapper in `layout: \"table\"`." },
+      { selector: ".sdk-object-list-table", description: "Table element in `layout: \"table\"` (`.sdk-object-list-cell`, `.sdk-object-list-cell-main`, `.sdk-object-list-cell-sub`)." },
+      { selector: ".sdk-object-list-tabs-bar", description: "Horizontal tab bar in `layout: \"tabs\"` (`.sdk-object-list-tab` per tab, `.chosen` when active)." },
+      { selector: ".sdk-object-list-group-header", description: "Group header row when `groupBy` is set (`.sdk-object-list-group-btn`, `.sdk-object-list-group-label`, `.sdk-object-list-group-count`)." },
+      { selector: ".sdk-object-list-row-actions", description: "Built-in per-row action button group (`.sdk-object-list-action-btn` for inline actions, `.sdk-object-list-action-more-btn` for overflow trigger)." },
+      { selector: ".sdk-object-list-tag", description: "Status or tag pill rendered in rows, cards, tables, or tabs (`[data-tone]` indicates semantic tone)." },
+      { selector: ".sdk-object-list-footer", description: "Bottom pagination and total-count bar (`.sdk-object-list-pagination`, `.sdk-object-list-page-total`, `.sdk-object-list-page-pill`)." },
     ],
   }),
   defineComponentMeta({
@@ -402,7 +435,7 @@ export const components: readonly ComponentMetadata[] = [
     role: "control",
     group: "form",
     meaning:
-      "Renders an owner-declared create or edit form with validation, dirty tracking, assistant filling and Save/Discard; use to create or edit one object.\n\n- The owner declares the form and the component asks it again whenever a field the form depends on changes. What it saves is the owner's own form save, and only the fields the reader set.\n- A hidden owner field has no control, a refused field is marked, a failed read offers a retry, and a declared default gets a Reset that restores a copy without saving. A field the owner marks with `submitOn` to save on blur or change saves itself, and the assistant's filling of one goes through the reader's own confirmation.\n- It registers with the panel's form protocol, so drafts, back-navigation and assistant filling act on one form state wherever the page slices its fields.\n- Slot content replaces a field in that field's own place, keeping the owner's order and sections; a reference with no slot is shown as unavailable to edit rather than guessed at.\n- Unsaved work is protected before it can be lost: Discard asks first, a switch away from a dirty form confirms, and the pinned bar stays hidden while the form is clean.",
+      "Renders an owner-declared create or edit form with validation, dirty tracking, assistant filling and Save/Discard; use to create or edit one object.\n\n- The owner declares the form and the component asks it again whenever a field the form depends on changes. What it saves is the owner's own form save, and only the fields the reader set.\n- A hidden owner field has no control, a refused field is marked, a failed read offers a retry, and a declared default gets a Reset that restores a copy without saving. A field the owner marks with `submitOn` to save on blur or change saves itself, and the assistant's filling of one goes through the reader's own confirmation.\n- It registers with the panel's form protocol, so drafts, back-navigation and assistant filling act on one form state wherever the page slices its fields.\n- Slot content replaces a field in that field's own place, keeping the owner's order and sections; a reference with no slot is shown as unavailable to edit rather than guessed at.\n- A single `select` whose options fall into one level of groups (each option's `groupPath` has one entry) may be drawn as `presentation: \"cascade\"`: the groups and ungrouped options in a first column, the options of the group pointed at in a second; choosing a group keeps the list open on its options, and the closed field shows `group · option`.\n- Unsaved work is protected before it can be lost: Discard asks first, a switch away from a dirty form confirms, and the pinned bar stays hidden while the form is clean.",
     effects: "Reads the owner's form and saves through the owner's own interface; it saves through the owner's form save its projection names.",
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "Action:*"],
     // A form edits an existing record or creates a new one; which of the two a placement shows is its own choice.
@@ -417,8 +450,8 @@ export const components: readonly ComponentMetadata[] = [
       draft: { kind: "json" },
     },
     configProps: [
-      "fixedFields", "layout", "labelPosition", "labelWidth", "actions", "presentation", "groups", "cardColumns",
-      "activeGroup", "allowStepJump", "unassignedFields", "showToc", "columns", "showChangeSummary",
+      "fixedFields", "initialValues", "layout", "labelPosition", "labelWidth", "actions", "presentation", "groups", "cardColumns",
+      "activeGroup", "allowStepJump", "unassignedFields", "showToc", "columns", "showChangeSummary", "emptyText",
       "changeSummaryTitle", "persistDraft", "unsavedSwitchMode",
     ],
   }),
@@ -428,9 +461,8 @@ export const components: readonly ComponentMetadata[] = [
     exportName: "TestcaseWorkbench",
     role: "control",
     group: "form",
-    panelUsable: false,
     meaning:
-      "Platform-dedicated editor for ops diagnosis test case sets (`platform:AutotestCaseSet`): a resizable case list beside one structured case form and a collapsible JSON pane kept in step with it. It binds the standard projection form protocol and registers with `instance.forms`, so drafts, back-navigation and unsaved-edit handling behave as an official form does.",
+      "Structured editor for ops diagnosis test case sets (`platform:AutotestCaseSet`): a resizable case list beside one structured case form and a collapsible JSON pane kept in step with it. It binds the standard projection form protocol and registers with `instance.forms`, so drafts, back-navigation and unsaved-edit handling behave as an official form does.",
     effects: "Reads the test case set form and saves through the projection's declared save operation.",
     bindsElement: ["PlatformObjectType:platform:AutotestCaseSet"],
     data: {
@@ -441,6 +473,7 @@ export const components: readonly ComponentMetadata[] = [
       dirty: { kind: "scalar", type: "boolean" },
       draft: { kind: "json" },
     },
+    configProps: ["persistDraft", "unsavedSwitchMode", "showFooterBar", "emptyText"],
   }),
   defineComponentMeta({
     componentId: "OperationButton",
@@ -449,14 +482,21 @@ export const components: readonly ComponentMetadata[] = [
     role: "control",
     group: "action",
     meaning:
-      "Runs one declared platform operation or customer business Action on an object, on a checked list, or with no target; use for writes and batch actions.\n\n- It shows and runs the operation as its owner admits it now, never a copy of what the page knew when the panel was written. When the owner marks the operation unavailable and `hideWhenUnavailable` is false, the button stays disabled and shows the owner's reason in a hover/focus tooltip.\n- When the owner declares editable inputs, a click collects and validates them in a parameter dialog first; an operation without editable parameters runs straight away.\n- The outcome is reported where the reader is looking: one message for a single write, item by item beside a batch, and a refusal or failure beside the button. A read that answers with a top-level message is said in the owner's words too.\n- What a write removed is let go of by the panel: a selection holding it is cleared and a checked list drops it.",
+      "Runs one declared platform operation or customer business Action on an object, on a checked list, or with no target; use for writes and batch actions.\n\n- It shows and runs the operation as its owner admits it now, never a copy of what the page knew when the panel was written. Set `iconOnly` with an `icon` to show a compact action. Its surface label supplies the hover title and accessible name. When the owner marks the operation unavailable and `hideWhenUnavailable` is false, the button stays disabled and shows the owner's reason in a hover/focus tooltip.\n- When the owner declares editable inputs, a click collects and validates them in a parameter dialog first; an operation without editable parameters runs straight away.\n- The outcome is reported where the reader is looking: one message for a single write, item by item beside a batch, and a refusal or failure beside the button. A read that answers with a top-level message is said in the owner's words too.\n- What a write removed is let go of by the panel: a selection holding it is cleared and a checked list drops it.",
     effects: "Runs the named operation as the reader, as its owner admits it now.",
     bindsElement: ["PlatformOperation:*", "Action:*"],
     // The button reads no datum: its operation is the projection's, described by its owner as admitted now.
     data: {},
     configProps: [
-      "operation", "type", "plain", "text", "showBatchCount", "icon", "parameters", "label", "labelKey", "size",
+      "operation", "type", "plain", "text", "showBatchCount", "icon", "iconOnly", "parameters", "label", "labelKey", "size",
       "disabled", "hideWhenUnavailable", "showResult", "notifySuccess",
+    ],
+    parts: [
+      { selector: ".sdk-operation-button", description: "Root wrapper of the operation button projection." },
+      { selector: ".sdk-operation-button .sdk-unavailable-trigger", description: "Wrapper attaching the unavailable-reason tooltip around the button." },
+      { selector: ".sdk-operation-button button", description: "Rendered action button element (supports `:hover`, `:focus-visible`, `:disabled`)." },
+      { selector: ".sdk-operation-icon", description: "Leading icon rendered inside the button when `icon` is configured." },
+      { selector: ".sdk-operation-batch", description: "Batch operation receipt rendered inline when no external receipt host captures it." },
     ],
   }),
   defineComponentMeta({
@@ -490,7 +530,7 @@ export const components: readonly ComponentMetadata[] = [
     role: "control",
     group: "form",
     meaning:
-      "Chooses one object reference from the bound type's records or option catalogue, in either of two modes; use in toolbars, or inside an `ObjectForm` field slot.\n\n- Inside a form field slot it is not a control of its own: it connects to the enclosing field and writes the owner's own value into the form, so the choice is saved, validated and discarded with the form.\n- Outside one it is a compact filterable dropdown at the `<Projection>` site, writing its choice through the panel's `selected` state; the workbench path start and target pickers are this mode.\n- A complete list is filtered in memory with no request; a paged query passes the reader's search to the owner's read.\n- Choices already loaded keep their labels while a reload runs or fails, with a retry in place (`MemberDataState` keeps them, and `refreshable` adds a refresh button); a value the owner no longer offers stays listed with the owner's reason, and forbidden or unreachable choices disable the dropdown rather than emptying it.",
+      "Chooses one object reference from the bound type's records or option catalogue, in either of two modes; use in toolbars, or inside an `ObjectForm` field slot.\n\n- Inside a form field slot, a projection declaring `options` is not a control of its own: it connects to the enclosing field and writes the owner's own value into the form, so the choice is saved, validated and discarded with the form. Only `options` carries that owner value.\n- A projection declaring `rows` without `options` is a compact filterable dropdown at the `<Projection>` site, even inside a form field slot, writing its choice through the panel's `selected` state; when both are declared, `options` takes precedence in a form field slot. The workbench path start and target pickers are this mode.\n- Object type choices use the ontology model’s display label.\n- A complete list is filtered in memory with no request; a paged query passes the reader's search to the owner's read.\n- Choices already loaded keep their labels while a reload runs or fails, with a retry in place (`MemberDataState` keeps them, and `refreshable` adds a refresh button); a value the owner no longer offers stays listed with the owner's reason, and forbidden or unreachable choices disable the dropdown rather than emptying it.",
     effects: "Reads the bound type's options or records as the reader; writes only the target form field in form-field mode, or the panel's `selected` state in standalone inline mode.",
     bindsElement: ["PlatformObjectType:*", "ObjectType:*"],
     // A standalone picker can read a selected object outside the current page through the owner's record read.
@@ -597,8 +637,8 @@ export const components: readonly ComponentMetadata[] = [
     bindsElement: ["MetricView:*"],
     // The chart file and the output it is filled with: drawn once both are read.
     data: {
-      template: { results: ["chartTemplate"], required: true },
-      result: { results: ["metricOutput"], required: true },
+      template: { results: ["platform:DashboardCard/ChartTemplate"], required: true },
+      result: { results: ["platform:MetricView/Output"], required: true },
     },
     configProps: [
       "title", "fileOverride", "metricOverride", "viewMode", "allowViewToggle", "allowZoom", "zoomed",
@@ -640,13 +680,13 @@ export const components: readonly ComponentMetadata[] = [
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "Relationship:*"],
     // Expanding from a node is what the graph does; optional overview, deferred connections, counts, and start reads activate when a placement supplies them.
     data: {
-      counts: { results: ["panelGraphCounts"], required: false },
-      start: { results: ["panelGraphStart"], required: false },
-      overview: { results: ["panelGraphOverview"], required: false },
-      connections: { results: ["panelGraphConnections"], required: false, runtimeParams: ["version", "sampleToken"] },
+      counts: { results: ["platform:OntologyGraph/Counts"], required: false },
+      start: { results: ["platform:OntologyGraph/Start"], required: false },
+      overview: { results: ["platform:OntologyGraph/Overview"], required: false },
+      connections: { results: ["platform:OntologyGraph/Connections"], required: false, runtimeParams: ["version", "sampleToken"] },
       // The node the reader expands, plus optional layers, relation kinds, target group, direction, and paging parameters.
       neighbors: {
-        results: ["panelGraphNeighbors", "panelRelationNeighbors"],
+        results: ["platform:OntologyGraph/Neighbors", "platform:Relationship/Neighbors"],
         required: true,
         runtimeParams: ["node", "layers", "relationKinds", "targetClass", "direction", "limit", "offset"],
       },
@@ -711,7 +751,7 @@ export const components: readonly ComponentMetadata[] = [
     effects: "Reads the bound graph source's one-hop neighbors as the reader; writes only the panel's own selection, start, and visible relation kinds state.",
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "Relationship:*"],
     // The node a reader moved to, when no state the author bound holds it.
-    data: { neighbors: { results: ["panelGraphNeighbors", "panelRelationNeighbors"], required: true, runtimeParams: ["node"] } },
+    data: { neighbors: { results: ["platform:OntologyGraph/Neighbors", "platform:Relationship/Neighbors"], required: true, runtimeParams: ["node"] } },
     inputs: {
       selected: { kind: "object", objectType: "@any" },
       visibleRelationKinds: { kind: "list", items: { kind: "scalar", type: "string" } },
@@ -777,8 +817,26 @@ export const components: readonly ComponentMetadata[] = [
     role: "presentation",
     group: "layout",
     meaning:
-      "Draws a page header \u2014 a back link, an optional leading visual, a title, a description and right-side actions, with the page's own draft controls; use at the top of a panel's content.\n\n- The title is plain text, a locale map or a projection-bound component, so a header can name the record the page follows without the page assembling it.\n- It asks nothing of the platform host and lays itself out by its own width, so a panel places it and a narrow column still reads.\n- The back button only emits `back`; on a detail entry wire `@back` to `usePanelContext().navigateBack(catalogPath)` so the host steps back to the in-platform previous page or falls back to the catalog, and use `usePanelBack` for panel-local views.\n- Save and Discard appear only when the page hands it a draft; a header without one is a title bar.\n- When another panel embeds it, only the actions and the draft controls are drawn, in one compact row, and a header with neither draws nothing.",
+      "Draws a page header \u2014 a back link, an optional leading visual, a title, a description and right-side actions, with the page's own draft controls; use at the top of a panel's content.\n\n- The title is plain text, a locale map or a projection-bound component, so a header can name the record the page follows without the page assembling it.\n- It asks nothing of the platform host and lays itself out by its own width, so a panel places it and a narrow column still reads.\n- The back button only emits `back`; on a detail entry wire `@back` to `usePanelContext().navigateBack(catalogPath)` so the host steps back to the in-platform previous page or falls back to the catalog, and use `usePanelBack` for panel-local views.\n- Save and Discard appear only when the page hands it a draft; a header without one is a title bar.\n- When another panel embeds it, the header adds `.nested`, keeps `#title` and other slots mounted so record projections stay active, and hides the heading block by default (and collapses the whole header when no actions are present). An embedding panel can reveal the heading with CSS on the published style parts.",
     configProps: ["title", "description", "backLabel", "density", "draft", "labels"],
+    parts: [
+      {
+        selector: ".sdk-page-header",
+        description: "Page header root element; carries `.nested` when rendered inside another panel (defaulting to hidden when nested without visible actions).",
+      },
+      {
+        selector: ".sdk-page-header-text",
+        description: "Heading block holding leading media, back button, title slot or heading, and description (hidden by default inside a nested panel).",
+      },
+      {
+        selector: ".sdk-page-header-back",
+        description: "Back button rendered inside the heading block when `backLabel` is provided.",
+      },
+      {
+        selector: ".sdk-page-header-actions",
+        description: "Right-side container for action buttons, controls, and Save/Discard draft actions.",
+      },
+    ],
   }),
   defineComponentMeta({
     componentId: "AppMenu",
@@ -803,7 +861,7 @@ export const components: readonly ComponentMetadata[] = [
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "MetricView:*"],
     data: {
       record: { results: ["panelRecord"], required: false },
-      result: { results: ["metricOutput"], required: false },
+      result: { results: ["platform:MetricView/Output"], required: false },
     },
     configProps: [
       "value", "field", "rowIndex", "kind", "tone", "valueMap", "unit", "numberFormat", "separator", "listStyle",
@@ -822,7 +880,7 @@ export const components: readonly ComponentMetadata[] = [
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "MetricView:*"],
     data: {
       record: { results: ["panelRecord"], required: false },
-      result: { results: ["metricOutput"], required: false },
+      result: { results: ["platform:MetricView/Output"], required: false },
     },
     configProps: [
       "template", "templateKey", "values", "rowIndex", "fieldFormats", "emptyPlaceholder", "emptyText", "emptyKey",
@@ -841,7 +899,7 @@ export const components: readonly ComponentMetadata[] = [
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "MetricView:*"],
     data: {
       record: { results: ["panelRecord"], required: false },
-      result: { results: ["metricOutput"], required: false },
+      result: { results: ["platform:MetricView/Output"], required: false },
     },
     configProps: [
       "tone", "toneField", "valueMap", "icon", "title", "titleKey", "text", "textKey", "field", "template",
@@ -860,7 +918,7 @@ export const components: readonly ComponentMetadata[] = [
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "MetricView:*"],
     data: {
       record: { results: ["panelRecord"], required: false },
-      result: { results: ["metricOutput"], required: false },
+      result: { results: ["platform:MetricView/Output"], required: false },
     },
     outputs: {
       navigate: {
@@ -886,7 +944,7 @@ export const components: readonly ComponentMetadata[] = [
     effects: "Reads the bound MetricView `result`, `record`, `rows`, or `objects` datum as the reader when declared; writes nothing.",
     bindsElement: ["PlatformObjectType:*", "ObjectType:*", "MetricView:*"],
     data: {
-      result: { results: ["metricOutput"], required: false },
+      result: { results: ["platform:MetricView/Output"], required: false },
       record: { results: ["panelRecord"], required: false },
       rows: { results: ["panelRecordList", "panelRecordQuery"], required: false },
     },
@@ -931,6 +989,26 @@ export const components: readonly ComponentMetadata[] = [
       "sources", "anchor", "activeAnchor", "activeSourceId", "page", "loading", "error", "moreLabel", "closeLabel",
       "emptyText", "loadingText",
     ],
+  }),
+  defineComponentMeta({
+    componentId: "ServiceLogColumn",
+    module: "@ontomato/sdk/base",
+    exportName: "ServiceLogColumn",
+    role: "control",
+    group: "content",
+    meaning:
+      "Shows one service-log column with independent connect, pause, clear, level and keyword controls; consumes the owner's ordered log-line append batches and keeps only the visible window.",
+    effects: "Observes the owner's service log lines as the reader through the page's continuous transport; it writes no business data.",
+    bindsElement: ["PlatformObjectType:platform:ServiceLog"],
+    data: {
+      lines: {
+        results: ["platform:Diagnosis/LogRecord"],
+        required: true,
+        delivery: "append",
+        runtimeParams: ["source", "level", "keyword"],
+      },
+    },
+    configProps: ["source", "title", "subtitle", "icon"],
   }),
   defineComponentMeta({
     componentId: "ObjectTree",
@@ -989,7 +1067,7 @@ export const components: readonly ComponentMetadata[] = [
     effects: "Reads the bound object's annotatedCode datum as the reader; writes only the panel's own segment selection state and read-only outputs.",
     bindsElement: ["PlatformObjectType:*"],
     data: {
-      content: { results: ["annotatedCode"], required: true },
+      content: { results: ["platform:Action/AnnotatedCode"], required: true },
     },
     inputs: {
       currentCode: { kind: "scalar", type: "string" },
@@ -1028,9 +1106,8 @@ export const components: readonly ComponentMetadata[] = [
     exportName: "ScheduledTaskSummaryList",
     role: "control",
     group: "list",
-    panelUsable: false,
     meaning:
-      "Platform-dedicated list of scheduled tasks, as workspace attention counters with a Resolve action or as full task cards carrying an application's schedule and latest run.",
+      "Lists scheduled tasks as workspace attention counters with a Resolve action or as full task cards carrying an application's schedule and latest run.",
     effects: "Reads its bound `rows` datum as the reader and writes `selected` / `resolveTarget` when the reader opens or resolves a task. Cards dispatch the declared row operation `setEnabled` with enabled and the observed revision, and dispatch other named row operations through the panel instance.",
     bindsElement: ["PlatformObjectType:*"],
     data: {
@@ -1048,6 +1125,7 @@ export const components: readonly ComponentMetadata[] = [
       resultCount: { kind: "scalar", type: "number" },
       runningCount: { kind: "scalar", type: "number" },
     },
+    configProps: ["presentation", "rowActions", "maxPerGroup", "resolveLabel", "showResolveAction", "emptyText"],
   }),
   defineComponentMeta({
     componentId: "EffectivePermissionsView",
@@ -1055,7 +1133,6 @@ export const components: readonly ComponentMetadata[] = [
     exportName: "EffectivePermissionsView",
     role: "presentation",
     group: "detail",
-    panelUsable: false,
     meaning:
       "Governance-domain effective permissions view shared by Organization Management and Member Detail. Renders a bordered description table (direct roles, organization role grants, indented shared-data sources with row-rule popovers, app-grouped menus, collapsible searchable API list) and three-tab data permission tables.\n\n- One read per display: each record or list a parent hands over is drawn alone and its datum is not read again; `null` says the parent has nothing yet, and `undefined` alone leaves that datum to this view.",
     effects: "Reads bound permission summary and list data as the reader; writes nothing.",
@@ -1068,6 +1145,7 @@ export const components: readonly ComponentMetadata[] = [
       managedData: { results: ["panelRecordList"], required: false },
       effectiveData: { results: ["panelRecordList"], required: false },
     },
+    configProps: ["defaultDataTab"],
   }),
   defineComponentMeta({
     componentId: "ProductAssetGraph",
@@ -1075,9 +1153,8 @@ export const components: readonly ComponentMetadata[] = [
     exportName: "ProductAssetGraph",
     role: "control",
     group: "graph",
-    panelUsable: false,
     meaning:
-      "Platform-dedicated layered graph of a product asset's references, drawn as category columns of cards joined by arrows; several product pages share it.\n\n- Hovering, focusing or selecting an asset highlights the edges and relation labels that touch it and dims the rest, so one reference is read without leaving the page.\n- Activating an asset is the panel's to act on: the graph says which real asset was opened and writes only the navigation output its placement declares.",
+      "Layered graph of a product asset's references, drawn as category columns of cards joined by arrows.\n\n- Hovering, focusing or selecting an asset highlights the edges and relation labels that touch it and dims the rest, so one reference is read without leaving the page.\n- Activating an asset is the panel's to act on: the graph says which real asset was opened and writes only the navigation output its placement declares.",
     effects: "Reads its bound `graph` datum as the reader when declared and writes the optional `navigate` output state on asset activation; writes nothing to any owner.",
     bindsElement: ["PlatformObjectType:*"],
     data: {
@@ -1095,6 +1172,7 @@ export const components: readonly ComponentMetadata[] = [
       nodeCount: { kind: "scalar", type: "number" },
       edgeCount: { kind: "scalar", type: "number" },
     },
+    configProps: ["title", "showCaption", "emptyText"],
   }),
   defineComponentMeta({
     componentId: "OntologyTypeGraph",
@@ -1102,9 +1180,8 @@ export const components: readonly ComponentMetadata[] = [
     exportName: "OntologyTypeGraph",
     role: "control",
     group: "graph",
-    panelUsable: false,
     meaning:
-      "Platform-dedicated ontology type graph canvas built on the shared `ObjectGraphCanvas` engine, carrying the ontology graph's fixed visual language.\n\n- Its drawing is fixed rather than configurable: node and edge strokes, selection and path emphasis, non-match dimming and a radial force layout are the ontology page's own.\n- A platform page places it; it writes only the panel state its outputs bind and never an owner, and its exported image keeps a solid background and carries the date.",
+      "Ontology type graph canvas built on the shared `ObjectGraphCanvas` engine, carrying the ontology graph's fixed visual language.\n\n- Its drawing is fixed rather than configurable: node and edge strokes, selection and path emphasis, non-match dimming and a radial force layout follow the ontology graph visual style.\n- It writes only the panel state its outputs bind and never an owner, and its exported image keeps a solid background and carries the date.",
     effects: "Reads its bound `nodes` and `edges` lists as the reader and writes the panel state its outputs bind; never writes to any owner.",
     bindsElement: ["PlatformObjectType:*"],
     data: {
@@ -1133,6 +1210,7 @@ export const components: readonly ComponentMetadata[] = [
       nodeCount: { kind: "scalar", type: "number" },
       edgeCount: { kind: "scalar", type: "number" },
     },
+    configProps: ["edgeEnds", "categories", "nodeCategory", "categoryLabels", "edgeDashedField", "showCategoryLegend", "hint"],
   }),
   defineComponentMeta({
     componentId: "ModelingGraphEditor",
@@ -1140,9 +1218,8 @@ export const components: readonly ComponentMetadata[] = [
     exportName: "ModelingGraphEditor",
     role: "control",
     group: "graph",
-    panelUsable: false,
     meaning:
-      "Platform-dedicated visual modeling graph canvas built on the shared `ObjectGraphCanvas` engine, carrying the gestures a model is edited with.\n\n- Its connection ports are the editor's own: four directions per node, a live drag preview and a pending edge that shows a connection the reader has not committed — never written to an owner.\n- Selection keeps its own halo, edge labels are capsules, and the view toolbar carries zoom, fit and relayout beside whatever the page adds.\n- A double-click activates a node or edge rather than only selecting it.",
+      "Visual modeling graph canvas built on the shared `ObjectGraphCanvas` engine, carrying the gestures a model is edited with.\n\n- Its connection ports are the editor's own: four directions per node, a live drag preview and a pending edge that shows a connection the reader has not committed — never written to an owner.\n- Selection keeps its own halo, edge labels are capsules, and the view toolbar carries zoom, fit and relayout beside whatever the page adds.\n- A double-click activates a node or edge rather than only selecting it.",
     effects: "Reads its bound `nodes` and `edges` lists as the reader and writes selection, position, and pending connection endpoint state (`connectFrom`, `connectTo`); temporary visual edges are never written to any owner.",
     bindsElement: ["PlatformObjectType:*"],
     data: {
@@ -1173,6 +1250,7 @@ export const components: readonly ComponentMetadata[] = [
       nodeCount: { kind: "scalar", type: "number" },
       edgeCount: { kind: "scalar", type: "number" },
     },
+    configProps: ["edgeEnds", "categories", "nodeCategory", "hint"],
   }),
   defineComponentMeta({
     componentId: "CurrentEntry",
@@ -1193,32 +1271,33 @@ export const components: readonly ComponentMetadata[] = [
     group: "action",
     meaning:
       "Draws nothing: it is a projection member that exists only so a panel can declare the operations it runs from code; never use it to read or render business fields.\n\n- Its operations are reached through `usePanelOperation`, which registers a mounted page action by default; a background flow passes `{ entry: false }` and gets no entry.\n- It reads whatever datum the placement names, under the author's own name and with any read result, and the read's own signature still bounds what may be given to it.\n- For business fields, use an official component, configure it, or write one for that slot.",
-    // Any datum the projection names, under the author's own name, with any read result and the run-time values the
-    // other components give; the read's own signature still bounds them. The catalogue test keeps these lists whole.
+    // Any datum the projection names, under the author's own name; the actual binding supplies its result shape and
+    // the read's own signature still bounds the run-time values the other components give.
     data: {
       "*": {
-        results: [
-          "panelRecordList", "panelRecord", "panelRecordQuery", "panelGroupCounts", "panelApplicationMenu",
-          "productProjectionList", "productPanelList", "productProjectionRecord", "productPanelRecord", "productProjectionUsedBy",
-          "productPanelUsedBy", "productPanelMembers", "productObjectAccess", "agentObjectAccess", "applicationEntries",
-          "panelFormDescription", "panelOperationDescriptor", "panelOptionList", "panelGraphConnections",
-          "panelGraphCounts", "panelGraphOverview", "panelGraphStart", "panelGraphNeighbors",
-          "panelRelationNeighbors", "chartTemplate", "metricOutput",
-          "sdkComponentDefinition", "actionDefinition", "actionExplanation", "annotatedCode",
-          "scheduledTaskRunPage", "scheduledTaskRun",
-        ],
+        results: "fromBinding",
+
         required: false,
-        // What another component gives itself, and every parameter an owner's read declares in a fixed signature: the
-        // page's own code may give any of them (a datum read for a class takes `className`).
-        runtimeParams: [
-          "agentId", "agentKind", "agentTarget", "business", "by", "category", "changedField", "className", "commit", "componentId", "cursor", "defaultAgentId", "defaultAppId", "defaultCommit", "direction", "editMode",
-          "entryId", "favoritesOnly", "field", "filters", "keyword", "layers", "limit", "node", "object", "objectType", "offset",
-          "operation", "orgId", "origin", "page", "parentId", "path", "primaryKey", "rating", "relationKinds",
-          "runId", "sampleToken", "scope", "search", "section", "selectedTask", "size", "sort", "source", "sourceType", "status",
-          "target", "targetClass", "targetGroup", "template", "type", "values", "verdict", "version", "workspace", "workspaceAgent",
-        ],
       },
     },
     configProps: [],
   }),
 ];
+
+const ownerReads = [
+  ...Object.values(platformObjectTypes).flatMap(({ reads }) => Object.values(reads ?? {})),
+  ...Object.values(customerOntologyReads),
+  ...Object.values(customerRelationReads),
+];
+
+export const panelDataRuntimeParams = [...new Set([
+  ...ownerReads.flatMap(read => read.parameterMode === "fixed" ? Object.keys(read.params) : []),
+  ...components.filter(({ componentId }) => componentId !== "PanelData")
+    .flatMap(({ data }) => Object.values(data ?? {}).flatMap(datum => datum.runtimeParams ?? [])),
+])].sort();
+
+// The release extracts the literal declarations for build-only config and uses this same parameter array.
+const assembledComponents = components.map(component => component.componentId === "PanelData"
+  ? { ...component, data: { "*": { ...component.data!["*"]!, runtimeParams: panelDataRuntimeParams } } }
+  : component);
+export { assembledComponents as components };

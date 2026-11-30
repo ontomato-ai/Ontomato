@@ -2,11 +2,21 @@ import { describe, expect, it } from "vitest";
 import { createApp, defineComponent, h, nextTick, type PropType } from "vue";
 import { artifactPath } from "@ontomato/contracts/agent-artifact-markdown";
 import { MarkdownView } from "@ontomato/foundation-ui/markdown";
-import { resolveArtifactRenderer } from "../artifacts";
-import { skillOfCommand, stepActivity } from "../tools";
+import { linkedArtifacts, resolveArtifactRenderer } from "../artifacts";
 
 /** The artifact Markdown contract: which destinations are files, and which renderer gets them. */
 describe("artifact references", () => {
+  it("finds a nested report citation in a saved reply without treating code or external links as artifacts", () => {
+    const answer = [
+      "- [Report](./outputs/reports/regional%20sales.md)",
+      "- [External document](https://example.test/outputs/external.md)",
+      "- [Dataset](outputs/sales.csv)",
+      "`[Example](outputs/example.md)`",
+    ].join("\n");
+    const reports = linkedArtifacts(answer, path => path.endsWith(".md"));
+    expect([...reports.keys()]).toEqual(["outputs/reports/regional sales.md"]);
+  });
+
   it("accepts only workspace outputs paths", () => {
     expect(artifactPath("outputs/sales.chart.json")).toBe("outputs/sales.chart.json");
     expect(artifactPath("./outputs/a%20b.csv")).toBe("outputs/a b.csv");
@@ -30,18 +40,6 @@ describe("artifact references", () => {
       fallback: table.component,
     });
     expect(resolveArtifactRenderer("outputs/a.csv", [csv, report], defaults).component).toBe(csv.component);
-  });
-
-  it("names the skill whose script a bash command runs", () => {
-    expect(skillOfCommand("python skills/ontomato-analyst/scripts/query.py --q x")).toBe("ontomato-analyst");
-    expect(skillOfCommand("cd /w && node ./skills/report-writer/run.mjs")).toBe("report-writer");
-    expect(skillOfCommand("python outputs/skills.py")).toBeNull();
-  });
-
-  it("shows asking for data as calling the skill, and reading the script as neither", () => {
-    const step = (command: string) => ({ toolName: "bash", skill: "ontomato-analyst", args: { command } });
-    expect(stepActivity(step("cd skills/ontomato-analyst && node ontomato.mjs ask --question q"))).toBe("skill");
-    expect(stepActivity(step("cat skills/ontomato-analyst/ontomato.mjs"))).toBe("run");
   });
 
   it("keeps unclosed references pending while streaming", async () => {

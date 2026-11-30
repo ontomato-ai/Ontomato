@@ -2,7 +2,7 @@ import path from "node:path";
 import { RuntimeError } from "./errors";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
-import { workspaceNameSchema, workspaceImportSchema, workspaceRestoreSchema, workspacePageSchema, workspaceReadSchema, workspaceContentSchema, workspaceDiffSchema, workspaceIdSchema } from "@ontomato/contracts/workspaces";
+import { workspaceNameSchema, workspaceImportSchema, workspaceRestoreSchema, workspacePageSchema, workspaceReadSchema, workspaceContentSchema, workspaceDiffSchema, workspaceIdSchema, workspaceSourceDiffQuerySchema, workspaceStateBatchRequestSchema } from "@ontomato/contracts/workspaces";
 import type { AgentRuntime } from "./runtime";
 import type { Scope } from "./store";
 export const workspaceOwner = (req: Request) => z.string().min(1).parse(req.header("X-Workspace-Owner-Id"));
@@ -17,6 +17,11 @@ export function workspaceRouter(runtime: AgentRuntime, scope: (req: Request) => 
   }));
   router.post("/", route(async (req, res) => {
     res.status(201).json(await runtime.workspaces.create(scope(req), workspaceOwner(req), workspaceNameSchema.parse(req.body).name));
+  }));
+  router.post("/states", route(async (req, res) => {
+    const current = scope(req);
+    const { workspaces } = workspaceStateBatchRequestSchema.parse(req.body);
+    res.json({ states: await runtime.workspaces.states(current, workspaces) });
   }));
   router.use("/:id", (req, _res, next) => {
     void runtime.workspaces.row(scope(req), workspaceOwner(req), workspaceIdSchema.parse(req.params.id)).then(() => next(), next);
@@ -45,6 +50,10 @@ export function workspaceRouter(runtime: AgentRuntime, scope: (req: Request) => 
   router.get("/:id/diff", route(async (req, res) => {
     const input = workspaceDiffSchema.parse(req.query);
     res.json({ patch: await git(req).diff(input.from, input.to) });
+  }));
+  router.get("/:id/source-diff", route(async (req, res) => {
+    const { target } = workspaceSourceDiffQuerySchema.parse(req.query);
+    res.json(await git(req).sourceDiff(target));
   }));
   router.post("/:id/import", route(async (req, res) => { const input = workspaceImportSchema.parse(req.body); res.json(await runtime.workspaces.replace(scope(req), workspaceOwner(req), id(req), input.files, input.message, input.baseline)); }));
   router.post("/:id/restore", route(async (req, res) => { res.json(await runtime.workspaces.restore(scope(req), workspaceOwner(req), id(req), workspaceRestoreSchema.parse(req.body).commit)); }));

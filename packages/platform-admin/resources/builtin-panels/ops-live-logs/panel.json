@@ -1,0 +1,95 @@
+{
+  "manifest": {
+    "state": {},
+    "members": {
+      "workbenchLogs": {
+        "component": "ServiceLogColumn",
+        "type": "platform:ServiceLog",
+        "data": {
+          "lines": "workbenchLines"
+        },
+        "config": {
+          "source": "workbench",
+          "title": "panel.workbenchTitle",
+          "subtitle": "panel.workbenchSubtitle",
+          "icon": "monitor"
+        },
+        "id": "builtin-product-ops-live-logs-workbench"
+      },
+      "backendLogs": {
+        "component": "ServiceLogColumn",
+        "type": "platform:ServiceLog",
+        "data": {
+          "lines": "backendLines"
+        },
+        "config": {
+          "source": "backend",
+          "title": "panel.backendTitle",
+          "subtitle": "panel.backendSubtitle",
+          "icon": "database"
+        },
+        "id": "builtin-product-ops-live-logs-backend"
+      }
+    }
+  },
+  "content": {
+    "messages": {
+      "en": {
+        "panel.title": "Live service logs",
+        "panel.workbenchTitle": "Workbench Logs",
+        "panel.workbenchSubtitle": "Node",
+        "panel.backendTitle": "Ontology Service Logs",
+        "panel.backendSubtitle": "Java"
+      },
+      "zh-CN": {
+        "panel.title": "实时服务日志",
+        "panel.workbenchTitle": "工作台日志",
+        "panel.workbenchSubtitle": "Node",
+        "panel.backendTitle": "本体服务日志",
+        "panel.backendSubtitle": "Java"
+      },
+      "zh-TW": {
+        "panel.title": "即時服務日誌",
+        "panel.workbenchTitle": "工作台日誌",
+        "panel.workbenchSubtitle": "Node",
+        "panel.backendTitle": "本體服務日誌",
+        "panel.backendSubtitle": "Java"
+      },
+      "ja": {
+        "panel.title": "ライブサービスログ",
+        "panel.workbenchTitle": "ワークベンチログ",
+        "panel.workbenchSubtitle": "Node",
+        "panel.backendTitle": "オントロジーサービスログ",
+        "panel.backendSubtitle": "Java"
+      },
+      "de": {
+        "panel.title": "Live-Dienstprotokolle",
+        "panel.workbenchTitle": "Workbench-Protokolle",
+        "panel.workbenchSubtitle": "Node",
+        "panel.backendTitle": "Ontologiedienst-Protokolle",
+        "panel.backendSubtitle": "Java"
+      },
+      "fr": {
+        "panel.title": "Journaux de service en direct",
+        "panel.workbenchTitle": "Journaux du workbench",
+        "panel.workbenchSubtitle": "Node",
+        "panel.backendTitle": "Journaux du service d'ontologie",
+        "panel.backendSubtitle": "Java"
+      },
+      "it": {
+        "panel.title": "Log di servizio in tempo reale",
+        "panel.workbenchTitle": "Log del workbench",
+        "panel.workbenchSubtitle": "Node",
+        "panel.backendTitle": "Log del servizio ontology",
+        "panel.backendSubtitle": "Java"
+      },
+      "ar": {
+        "panel.title": "سجلات الخدمة المباشرة",
+        "panel.workbenchTitle": "سجلات منصة العمل",
+        "panel.workbenchSubtitle": "Node",
+        "panel.backendTitle": "سجلات خدمة الأنطولوجيا",
+        "panel.backendSubtitle": "Java"
+      }
+    }
+  }
+}

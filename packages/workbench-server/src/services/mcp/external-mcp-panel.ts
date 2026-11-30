@@ -35,7 +35,7 @@ import { HttpError } from "../../utils/errors";
 import { cachedZodToRuntimeJsonSchema } from "../../utils/zod-json-schema";
 import type { AssistantOwner } from "../assistant/store";
 import type { VisibleAgentMcpUsage } from "../product-panels/agent-definition-directory";
-import type { ObjectVisibilityRange } from "../product-governance/authorization";
+import { localReadRegistration, type RegisteredDataReadContext, type RegisteredDataReadRegistration, type RegisteredLocalDataRead } from "../product-panels/registered-data-read";
 import type {
   PanelImpactInspector,
   PanelOperationHost,
@@ -400,113 +400,14 @@ async function readMaskedServiceConfiguration<T>(read: () => Promise<T>): Promis
   }
 }
 
-function externalMcpFormReads(runtime: RuntimeClient, locale?: string) {
-  return {
-    async form(primaryKey: string, inputs: FormInputs): Promise<PanelFormDescription> {
-      const service = await readMaskedServiceConfiguration(() => findService(runtime, primaryKey));
-      return buildFormDescription(false, service, inputs, locale);
-    },
-    async createForm(inputs: FormInputs): Promise<PanelFormDescription> {
-      return buildFormDescription(true, null, inputs, locale);
-    },
-  };
-}
-
 const mcpServicesReadApproval = z.literal(workbenchManagement.mcpServicesRead.id);
 
-function externalMcpDirectoryReads(runtime: RuntimeClient, locale: string | undefined, readUsage: () => Promise<VisibleAgentMcpUsage>) {
-  return {
-    async list(): Promise<PanelRecord[]> {
-      const [{ services }, usage] = await Promise.all([
-        readMaskedServiceConfiguration(() => runtime.mcpServices()), readUsage(),
-      ]);
-      return services.map(service => toServiceRecord(service, usage, locale));
-    },
-    async record(primaryKey: string): Promise<PanelRecord> {
-      const [service, usage] = await Promise.all([
-        readMaskedServiceConfiguration(() => findService(runtime, primaryKey)), readUsage(),
-      ]);
-      return toServiceRecord(service, usage, locale);
-    },
-  };
-}
-
-export function createRegisteredExternalMcpDirectoryReads(
-  owner: AssistantOwner, locale: string | undefined, javaFacts: unknown, view: ObjectVisibilityRange,
-) {
-  mcpServicesReadApproval.parse(javaFacts);
-  return externalMcpDirectoryReads(createRuntime(owner), locale, async () => {
-    const { readVisibleAgentMcpUsagesInRange } = await import("../product-panels/agent-definition-directory");
-    return readVisibleAgentMcpUsagesInRange(owner.domainId, locale, view);
-  });
-}
-
-async function readExternalMcpTools(runtime: ReturnType<typeof createRuntime>, primaryKey: string, locale: string | undefined) {
-  const id = validateServiceId(primaryKey);
-  const { tools } = await runtime.mcpTools(id, new AbortController().signal);
-  return tools.map((tool) => mcpToolToPanelRecord(tool, locale));
-}
-
-export function readRegisteredExternalMcpTools(
-  owner: AssistantOwner, locale: string | undefined, javaFacts: unknown, primaryKey: string,
-) {
-  mcpServicesReadApproval.parse(javaFacts);
-  return readExternalMcpTools(createRuntime(owner), primaryKey, locale);
-}
-
-export function createRegisteredExternalMcpFormReads(owner: AssistantOwner, locale: string | undefined, javaFacts: unknown) {
-  mcpServicesReadApproval.parse(javaFacts);
-  return externalMcpFormReads(createRuntime(owner), locale);
-}
-
-export function createExternalMcpReads(owner: AssistantOwner, viewer: AssistantCredentials) {
-  const runtime = createRuntime(owner);
-  const forms = externalMcpFormReads(runtime, viewer.locale);
-  const directory = externalMcpDirectoryReads(runtime, viewer.locale, () => readSafeAgentUsages(owner, viewer));
-
-  const optionList = async (): Promise<PanelOption[]> =>
-    (await runtime.mcpOptions()).map(({ id, name }) => ({
-      primaryKey: id,
-      value: id,
-      label: name,
-    }));
-
-  return {
-    // Agent editors use the names endpoint to pick references.
-    async options() {
-      return { options: await optionList() };
-    },
-    async resolve(values: readonly unknown[]) {
-      const ids = values.map((value) => runtimeIdSchema.parse(value));
-      const options = new Map((await optionList()).map((option) => [option.primaryKey, option]));
-      const reason = tForLocale(viewer.locale, "panels.agentOptions.unavailable");
-      return {
-        options: ids.map(
-          (id) => options.get(id) ?? { primaryKey: id, value: id, label: id, unavailable: { reason } },
-        ),
-      };
-    },
-    async list(): Promise<PanelRecord[]> {
-      await assertManagement(workbenchManagement.mcpServicesRead, owner, viewer);
-      return directory.list();
-    },
-    async record(primaryKey: string): Promise<PanelRecord> {
-      await assertManagement(workbenchManagement.mcpServicesRead, owner, viewer);
-      return directory.record(primaryKey);
-    },
-    async form(primaryKey: string, inputs: FormInputs): Promise<PanelFormDescription> {
-      await assertManagement(workbenchManagement.mcpServicesRead, owner, viewer);
-      return forms.form(primaryKey, inputs);
-    },
-    async createForm(inputs: FormInputs): Promise<PanelFormDescription> {
-      await assertManagement(workbenchManagement.mcpServicesRead, owner, viewer);
-      return forms.createForm(inputs);
-    },
-    async tools(primaryKey: string): Promise<PanelRecord[]> {
-      await assertManagement(workbenchManagement.mcpServicesRead, owner, viewer);
-      return readExternalMcpTools(runtime, primaryKey, viewer.locale);
-    },
-  };
+async function externalMcpOptions(owner: AssistantOwner): Promise<PanelOption[]> {
+  return (await createRuntime(owner).mcpOptions()).map(({ id, name }) => ({
+    primaryKey: id,
+    value: id,
+    label: name,
+  }));
 }
 
 function mapSaveError(error: unknown, locale?: string): SinglePanelOperationOutcome {
@@ -798,4 +699,85 @@ export const externalMcpServerOperations: readonly PanelServerOperation[] = [
       };
     },
   },
+];
+
+function externalMcpDirectoryRegisteredRead(
+  read: (
+    runtime: RuntimeClient, locale: string | undefined, readUsage: () => Promise<VisibleAgentMcpUsage>, key: string,
+  ) => Promise<PanelRecord[] | PanelRecord>,
+): RegisteredLocalDataRead {
+  return {
+    visibility: [{ kind: "AGENT", verbs: ["VIEW"] }],
+    readJavaFacts: true,
+    read(owner, ranges, facts, credentials, key) {
+      const view = ranges?.AGENT?.VIEW;
+      if (!view) throw new HttpError(502, "The panel read owner did not provide AGENT/VIEW visibility", "PANEL_READ_OWNER_RESPONSE_INVALID");
+      mcpServicesReadApproval.parse(facts);
+      const locale = credentials.locale;
+      const readUsage = async () => {
+        const { readVisibleAgentMcpUsagesInRange } = await import("../product-panels/agent-definition-directory");
+        return readVisibleAgentMcpUsagesInRange(owner.domainId, locale, view);
+      };
+      return read(createRuntime(owner), locale, readUsage, key!);
+    },
+  };
+}
+
+function externalMcpFormApprovalCall({ selection }: RegisteredDataReadContext) {
+  return {
+    type: EXTERNAL_MCP_SERVICE, name: selection.method,
+    parameters: selection.primaryKey === undefined ? {} : { primaryKey: selection.primaryKey },
+  };
+}
+
+export const externalMcpDataReadRegistrations: RegisteredDataReadRegistration[] = [
+  localReadRegistration(EXTERNAL_MCP_SERVICE, "list", externalMcpDirectoryRegisteredRead(async (runtime, locale, readUsage) => {
+    const [{ services }, usage] = await Promise.all([
+      readMaskedServiceConfiguration(() => runtime.mcpServices()), readUsage(),
+    ]);
+    return services.map(service => toServiceRecord(service, usage, locale));
+  })),
+  localReadRegistration(EXTERNAL_MCP_SERVICE, "record", externalMcpDirectoryRegisteredRead(async (runtime, locale, readUsage, key) => {
+    const [service, usage] = await Promise.all([
+      readMaskedServiceConfiguration(() => findService(runtime, key)), readUsage(),
+    ]);
+    return toServiceRecord(service, usage, locale);
+  })),
+  localReadRegistration(EXTERNAL_MCP_SERVICE, "tools", {
+    readJavaFacts: true,
+    async read(owner, _ranges, facts, credentials, key) {
+      mcpServicesReadApproval.parse(facts);
+      const id = validateServiceId(key!);
+      const { tools } = await createRuntime(owner).mcpTools(id, new AbortController().signal);
+      return tools.map(tool => mcpToolToPanelRecord(tool, credentials.locale));
+    },
+  }),
+  localReadRegistration(EXTERNAL_MCP_SERVICE, "options", {
+    async read(owner) {
+      return { options: await externalMcpOptions(owner) };
+    },
+  }),
+  localReadRegistration(EXTERNAL_MCP_SERVICE, "resolve", {
+    async read(owner, _ranges, _facts, credentials, _key, params) {
+      const ids = (params.values as readonly unknown[]).map(value => runtimeIdSchema.parse(value));
+      const options = new Map((await externalMcpOptions(owner)).map(option => [option.primaryKey, option]));
+      const reason = tForLocale(credentials.locale, "panels.agentOptions.unavailable");
+      return {
+        options: ids.map(id => options.get(id) ?? { primaryKey: id, value: id, label: id, unavailable: { reason } }),
+      };
+    },
+  }),
+  localReadRegistration(EXTERNAL_MCP_SERVICE, "form", {
+    async read(owner, _ranges, facts, credentials, key, params) {
+      mcpServicesReadApproval.parse(facts);
+      const service = await readMaskedServiceConfiguration(() => findService(createRuntime(owner), key!));
+      return buildFormDescription(false, service, params as FormInputs, credentials.locale);
+    },
+  }, externalMcpFormApprovalCall),
+  localReadRegistration(EXTERNAL_MCP_SERVICE, "createForm", {
+    read(_owner, _ranges, facts, credentials, _key, params) {
+      mcpServicesReadApproval.parse(facts);
+      return buildFormDescription(true, null, params as FormInputs, credentials.locale);
+    },
+  }, externalMcpFormApprovalCall),
 ];

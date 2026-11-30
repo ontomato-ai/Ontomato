@@ -12,11 +12,14 @@ export async function ensureAssistantSchema(c: QueryableClient) {
     system_prompt text NOT NULL, model_selection jsonb NOT NULL DEFAULT '{"modelId":null}',
     skills jsonb NOT NULL DEFAULT '[]', class_names jsonb NOT NULL DEFAULT '[]',
     enabled_mcp_service_ids jsonb NOT NULL DEFAULT '[]',
+    application_id text NOT NULL DEFAULT 'agents',
     sort_order integer NOT NULL DEFAULT 0, UNIQUE(domain_id,kind));
   ALTER TABLE ${t("assistant_agents")} ADD COLUMN IF NOT EXISTS owner_id text;
+  ALTER TABLE ${t("assistant_agents")} ADD COLUMN IF NOT EXISTS application_id text NOT NULL DEFAULT 'agents';
   ALTER TABLE ${t("assistant_agents")} ADD COLUMN IF NOT EXISTS engine text NOT NULL DEFAULT 'pi';
   ALTER TABLE ${t("assistant_agents")} DROP COLUMN IF EXISTS graph_scope;
   ALTER TABLE ${t("assistant_agents")} ADD COLUMN IF NOT EXISTS enabled_mcp_service_ids jsonb NOT NULL DEFAULT '[]';
+  ALTER TABLE ${t("assistant_agents")} ADD COLUMN IF NOT EXISTS delegation_targets jsonb;
   CREATE TABLE IF NOT EXISTS ${t("ops_diagnosis_settings")} (
     domain_id text PRIMARY KEY, model_selection jsonb NOT NULL);
   CREATE TABLE IF NOT EXISTS ${t("assistant_sessions")} (

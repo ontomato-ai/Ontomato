@@ -692,7 +692,7 @@ describe("builtin-product-data-adapters panel", () => {
       expect(document.body.textContent).toContain("Connection URL");
       expect(document.body.textContent).toContain("Not checked yet");
       expect(document.body.textContent).toContain("Already saved. Leave blank to keep the existing value.");
-    }, { timeout: 3000 });
+    });
 
     // DA-03 & DA-04: no TOC sidebar; 2-column grid with fullWidth fields spanning full width.
     expect(document.querySelector(".sdk-owner-form-toc")).toBeNull();
@@ -705,7 +705,7 @@ describe("builtin-product-data-adapters panel", () => {
         .find((btn) => btn.textContent?.trim() === "Test connection");
       expect(testBtn).toBeDefined();
       expect(testBtn!.disabled).toBe(false);
-    }, { timeout: 3000 });
+    });
     testBtn!.click();
 
     await vi.waitFor(() => {
@@ -717,7 +717,7 @@ describe("builtin-product-data-adapters panel", () => {
       expect(report!.textContent).toContain("PostgreSQL JDBC Driver 42.7.3");
       expect(report!.textContent).toContain("orders");
       expect(report!.textContent).toContain("active_orders");
-    }, { timeout: 3000 });
+    });
 
     expect(readOpCalls[0]).toMatchObject({
       applicationId: "settings",
@@ -742,7 +742,7 @@ describe("builtin-product-data-adapters panel", () => {
 
     await vi.waitFor(() => {
       expect(document.querySelector(".da-test-report")).toBeNull();
-    }, { timeout: 3000 });
+    });
 
     // Failed test renders the error alert inside the inline test report region.
     failNextTest = true;
@@ -752,7 +752,7 @@ describe("builtin-product-data-adapters panel", () => {
       expect(report).not.toBeNull();
       expect(report!.querySelector(".el-alert--error")).not.toBeNull();
       expect(report!.textContent).toContain("Connection refused by host");
-    }, { timeout: 3000 });
+    });
   });
 
   it("renders per-card test connection with independent inline reports and compact class/relationship routing tables (DA-03/05/06/07)", async () => {
@@ -836,7 +836,7 @@ describe("builtin-product-data-adapters panel", () => {
     await vi.waitFor(() => {
       expect(document.querySelectorAll(".da-source-card-footer")).toHaveLength(2);
       expect(document.querySelectorAll(".sdk-form-table")).toHaveLength(2);
-    }, { timeout: 3000 });
+    });
 
     // DA-03: no TOC sidebar in multi-source mode and no bottom standalone connection test section.
     expect(document.querySelector(".sdk-owner-form-toc")).toBeNull();
@@ -849,13 +849,13 @@ describe("builtin-product-data-adapters panel", () => {
     await vi.waitFor(() => {
       expect(card0Btn.disabled).toBe(false);
       expect(card1Btn.disabled).toBe(false);
-    }, { timeout: 3000 });
+    });
 
     card0Btn.click();
     await vi.waitFor(() => {
       expect(footers[0]!.querySelector(".da-test-report")?.textContent).toContain("PostgreSQL 16.2");
       expect(footers[1]!.querySelector(".da-test-report")).toBeNull();
-    }, { timeout: 3000 });
+    });
 
     card1Btn.click();
     await vi.waitFor(() => {
@@ -863,7 +863,7 @@ describe("builtin-product-data-adapters panel", () => {
       expect(footers[1]!.querySelector(".da-test-report")?.textContent).toContain("prod-es");
       // Card 0's report stays visible alongside card 1's report.
       expect(footers[0]!.querySelector(".da-test-report")?.textContent).toContain("PostgreSQL 16.2");
-    }, { timeout: 3000 });
+    });
 
     expect(readOpCalls.map((c) => (c.call as { input: { parameters: { sourceId: string } } }).input.parameters.sourceId))
       .toEqual(["crm", "graph"]);
@@ -936,7 +936,7 @@ describe("builtin-product-data-adapters panel", () => {
 
     await vi.waitFor(() => {
       expect(document.querySelectorAll(".da-source-card-footer")).toHaveLength(2);
-    }, { timeout: 3000 });
+    });
 
     const labelInput = [...document.querySelectorAll<HTMLInputElement>("input")]
       .find((el) => el.value === "CRM DB");
@@ -950,7 +950,7 @@ describe("builtin-product-data-adapters panel", () => {
         .find((btn) => btn.textContent?.trim() === "Save");
       expect(saveBtn).toBeDefined();
       expect(saveBtn!.disabled).toBe(false);
-    }, { timeout: 3000 });
+    });
     saveBtn!.click();
 
     await vi.waitFor(() => {
@@ -960,7 +960,7 @@ describe("builtin-product-data-adapters panel", () => {
       expect(codes).toEqual(["dataSources[crm]", "classDef[Order]"]);
       expect(problemAlert!.textContent).toContain("data source crm has invalid adapter type");
       expect(problemAlert!.textContent).toContain("class Order is not routed to a data source");
-    }, { timeout: 3000 });
+    });
   });
 
   it("preserves inactive branch unsaved draft when switching adapterMode A -> B -> A (DA-09)", async () => {
@@ -1058,7 +1058,7 @@ describe("builtin-product-data-adapters panel", () => {
 
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain("Connection URL");
-    }, { timeout: 3000 });
+    });
 
     // Edit branch A (postgresql)
     const pgUrl = [...document.querySelectorAll<HTMLInputElement>("input")]
@@ -1077,7 +1077,7 @@ describe("builtin-product-data-adapters panel", () => {
 
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain("Graph URL");
-    }, { timeout: 3000 });
+    });
 
     // Edit branch B (m3)
     const m3Inputs = [...document.querySelectorAll<HTMLInputElement>('input:not([type="radio"])')];
@@ -1091,7 +1091,7 @@ describe("builtin-product-data-adapters panel", () => {
       const restored = [...document.querySelectorAll<HTMLInputElement>("input")]
         .find((el) => el.value === "jdbc:postgresql://draft-a:5432/app");
       expect(restored).toBeDefined();
-    }, { timeout: 3000 });
+    });
 
     // Switch back to branch B (m3) => unsaved draft B is also restored!
     clickRadio("M3 Graph");
@@ -1100,7 +1100,7 @@ describe("builtin-product-data-adapters panel", () => {
       const restored = [...document.querySelectorAll<HTMLInputElement>("input")]
         .find((el) => el.value === "m3://draft-b:8080");
       expect(restored).toBeDefined();
-    }, { timeout: 3000 });
+    });
   });
 
   it("asks once before discarding combined adapterForm and routingForm drafts, preserving on cancel and resetting both on confirm (DA-10)", async () => {
@@ -1155,15 +1155,15 @@ describe("builtin-product-data-adapters panel", () => {
     await vi.waitFor(() => {
       expect(document.querySelectorAll(".da-source-card-footer")).toHaveLength(2);
       expect(document.querySelectorAll(".sdk-form-table")).toHaveLength(2);
-    }, { timeout: 3000 });
+    });
 
     // Run a card test so we also verify discard clears card test results.
     const card0Btn = document.querySelector<HTMLButtonElement>(".da-source-card-footer button")!;
-    await vi.waitFor(() => expect(card0Btn.disabled).toBe(false), { timeout: 3000 });
+    await vi.waitFor(() => expect(card0Btn.disabled).toBe(false));
     card0Btn.click();
     await vi.waitFor(() => {
       expect(document.querySelector(".da-test-report")).not.toBeNull();
-    }, { timeout: 3000 });
+    });
 
     // Dirty BOTH adapterForm and routingForm.
     const labelInput = [...document.querySelectorAll<HTMLInputElement>("input")]
@@ -1182,7 +1182,7 @@ describe("builtin-product-data-adapters panel", () => {
         .find((btn) => btn.textContent?.trim() === "Discard");
       expect(discardBtn).toBeDefined();
       expect(discardBtn!.disabled).toBe(false);
-    }, { timeout: 3000 });
+    });
 
     // 1. Click Discard and choose "Keep editing" -> both drafts and test report stay intact.
     discardBtn!.click();
@@ -1214,7 +1214,7 @@ describe("builtin-product-data-adapters panel", () => {
       expect([...document.querySelectorAll<HTMLInputElement>("input")].some((el) => el.value === "CRM DB")).toBe(true);
       expect([...document.querySelectorAll<HTMLInputElement>("input")].some((el) => el.value === "mounted_in_rack")).toBe(true);
       expect(document.querySelector(".da-test-report")).toBeNull();
-    }, { timeout: 3000 });
+    });
     expect(confirmSpy).toHaveBeenCalledTimes(2);
   });
 });

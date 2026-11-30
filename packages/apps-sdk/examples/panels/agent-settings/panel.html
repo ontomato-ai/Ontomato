@@ -21,11 +21,6 @@
       <projection v-if="mode === 'edit'" slot="summary"></projection>
       <section-group :title="mode === 'create' ? t('agents.creating') : t('agents.definition')">
         <projection slot="definition">
-          <template #field-modelSelection.modelId>
-            <section-group :title="t('agents.model')" :description="t('agents.modelHint')">
-              <projection slot="model"></projection>
-            </section-group>
-          </template>
           <template #field-skills>
             <section-group :title="t('agents.skills')" :description="t('agents.skillsHint')">
               <projection v-if="mode === 'create'" slot="draftSkills"></projection>

@@ -1,10 +1,16 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileException } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtemp, mkdir, chmod, chown, readdir, lstat, readFile, writeFile, rm, realpath } from "node:fs/promises";
 import path from "node:path";
 import { workspacePathSchema, WORKSPACE_FILE_BYTES, WORKSPACE_TOTAL_BYTES, type WorkspaceFile } from "@ontomato/contracts/workspaces";
 import { RuntimeError } from "./errors";
 const execute = promisify(execFile);
+const HISTORY_FORMAT = "--format=%H%x00%P%x00%aI%x00%s";
+
+function historyEntry(line: string) {
+  const [id, parents, createdAt, message] = line.split("\0");
+  return { id, parentIds: parents ? parents.split(" ") : [], createdAt, message };
+}
 
 /** Git metadata stays outside the tool-writable source tree. */
 export class WorkspaceGit {
@@ -32,7 +38,7 @@ export class WorkspaceGit {
   }
   async head() { return (await this.git("rev-parse", "HEAD")).toString().trim(); }
   async commit(message: string) {
-    await this.files();
+    await this.scanFiles(() => true);
     await this.git("add", "-A");
     if ((await this.git("diff", "--cached", "--name-only", "-z")).length)
       await this.git("commit", "--allow-empty-message", "-m", message);
@@ -62,17 +68,31 @@ export class WorkspaceGit {
     await this.git("update-ref", "HEAD", commit, previous);
     return { commit, baselineCommit };
   }
-  async resolve(commit: string) {
-    await this.git("merge-base", "--is-ancestor", commit, "HEAD");
-    return commit;
+  async resolve(commit: string, notFoundMessage = "Commit is not in this workspace's history") {
+    try {
+      await this.git("rev-parse", "--verify", "--quiet", `${commit}^{object}`);
+      const type = (await this.git("cat-file", "-t", commit)).toString().trim();
+      if (type === "commit") {
+        await this.git("merge-base", "--is-ancestor", commit, "HEAD");
+        return commit;
+      }
+    } catch (error) {
+      const failure = error as ExecFileException & { stderr: Buffer };
+      if (failure.code !== 1 || failure.stderr.length) throw error;
+    }
+    throw new RuntimeError(404, "NOT_FOUND", notFoundMessage);
   }
   async files() {
+    return this.scanFiles(name => workspacePathSchema.safeParse(name).success);
+  }
+  private async scanFiles(include: (name: string) => boolean) {
     const result: { path: string; size: number }[] = [];
     let total = 0;
     const visit = async (directory: string) => {
       for (const entry of await readdir(directory, { withFileTypes: true })) {
         const file = path.join(directory, entry.name);
         const name = path.relative(this.tree, file).split(path.sep).join("/");
+        if (!include(name)) continue;
         if (entry.isDirectory()) await visit(file);
         else {
           const stat = await lstat(file);
@@ -153,11 +173,18 @@ export class WorkspaceGit {
     await visit(this.tree);
   }
   async history(offset: number, limit: number) {
-    const log = await this.git("log", `--skip=${offset}`, `--max-count=${limit}`, "--format=%H%x00%P%x00%aI%x00%s");
-    return log.toString().trim().split("\n").filter(Boolean).map(line => {
-      const [id, parents, createdAt, message] = line.split("\0");
-      return { id, parentIds: parents ? parents.split(" ") : [], createdAt, message };
-    });
+    const log = await this.git("log", `--skip=${offset}`, `--max-count=${limit}`, HISTORY_FORMAT);
+    return log.toString().trim().split("\n").filter(Boolean).map(historyEntry);
+  }
+  async sourceDiff(target: string) {
+    const head = await this.head();
+    const commitId = target === "latest" ? head : target;
+    const commit = target === "working" ? null : historyEntry((await this.git(
+      "log", "-1", HISTORY_FORMAT, await this.resolve(commitId, "Commit not found"), "--",
+    )).toString().trimEnd());
+    const from = commit ? (commit.parentIds[0] ?? null) : head;
+    const to = commit?.id ?? "working";
+    return { patch: from ? await this.diff(from, to) : "", from, to, commit, materialized: true };
   }
   async diff(from: string, to: string) {
     await this.resolve(from);

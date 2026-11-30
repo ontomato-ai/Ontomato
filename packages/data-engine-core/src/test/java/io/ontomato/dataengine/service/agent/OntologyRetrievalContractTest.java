@@ -55,6 +55,7 @@ class OntologyRetrievalContractTest {
       files = new ConcurrentHashMap<>();
   final Map<String,JSONArray> inputs=new ConcurrentHashMap<>();
   final Set<String> cancelled = ConcurrentHashMap.newKeySet();
+  volatile String runAdmittedDuringObservation;
   final String skillDigest = "a".repeat(64);
 
   static String id() {
@@ -124,6 +125,11 @@ class OntologyRetrievalContractTest {
                 r.put("finishedAt", Instant.now().toString());
               }
               status = 204;
+            } else if (path.matches("/v1/channel/sessions/[^/]+/intents/[^/]+")) {
+              String[] parts = path.split("/");
+              String run = parts[6];
+              if (run.equals(runAdmittedDuringObservation)) runs.putIfAbsent(run, snapshot(parts[4], run));
+              value = JSONObject.of("status", runs.containsKey(run) ? "running" : "starting");
             } else if (path.startsWith("/v1/runs/")) {
               String run = path.split("/")[3];
               if (!runs.containsKey(run)) {
@@ -186,7 +192,9 @@ class OntologyRetrievalContractTest {
     jobs = mock(QueryJobService.class);
     quality = mock(QueryQualityService.class);
     changes = mock(AgentChannelChanges.class);
-    var definitions = new OntologyAgentDefinitions(runtime, new RuntimeCodeClient(runtime), org.mockito.Mockito.mock(OntologyAgentModelSettings.class));
+    var models = mock(OntologyAgentModelSettings.class);
+    when(models.selection(anyString(), anyString())).thenReturn(JSONObject.of("modelId", null));
+    var definitions = new OntologyAgentDefinitions(runtime, new RuntimeCodeClient(runtime), models);
     results = new RetrievalResults(store,mock(AgentChannelChanges.class));
     outputs = mock(QueryOutputService.class);
     tasks = new RetrievalTasks(store, jobs, results);
@@ -220,7 +228,7 @@ class OntologyRetrievalContractTest {
     var grantFilter = new QueryGrantFilter(grants, executions, identity);
     var channelController = new AgentChannelController(callers, mock(AgentDirectory.class), store, runtime,
         new WorkbenchServiceAuthentication("fixture-service"), retrieval, tasks, mock(ActionCreationService.class),
-        mock(OntologyGenerationService.class), authorization, mock(LangService.class), new RuntimeCodeClient(runtime));
+        mock(OntologyGenerationService.class), authorization);
     http =
         MockMvcBuilders.standaloneSetup(
                 new OntologyAgentController(host, authorization, runtime, retrieval),
@@ -257,7 +265,7 @@ class OntologyRetrievalContractTest {
                         "namespace",
                         Map.of("kind", "provider", "provider", "ontology"),
                         "name",
-                        "ontomato-analyst"),
+                        "ontology-query"),
                     "digest",
                     skillDigest,
                     "description",
@@ -291,7 +299,7 @@ class OntologyRetrievalContractTest {
     var context=new OntologyAgentAccess.Context(owner,new QueryAccessService.Access(new QueryAccessService.GrantUser(owner.userId(),owner.domainId()),permission,null,null,null,List.of()),"fixture-user",null,"en",Instant.now().plusSeconds(60).toEpochMilli(),caller);
     var parameters=new JSONObject(value);parameters.remove("question");
     inputs.computeIfAbsent(session,ignored->new JSONArray()).add(JSONObject.of("id",run,"message",input));
-    var prepared=retrieval.prepareRun(session,run,input,run,answer?null:parameters,caller==null?run:caller,context);
+    var prepared=retrieval.prepareRun(session,run,input,run,answer?null:parameters,caller==null?run:caller,context,"live");
     runtime.json(owner.domainId(),run,"/v1/sessions/"+session+"/runs","POST",prepared,run);
     retrieval.recover();
     for(int attempt=0;attempt<200 && !store.run(session,run,owner).getBooleanValue("runtime_admitted");attempt++) Thread.sleep(10);
@@ -605,6 +613,26 @@ class OntologyRetrievalContractTest {
   }
 
   @Test
+  void recoveryKeepsADelegatedRunAdmittedDuringObservation() throws Exception {
+    executorPermission = visibleClasses("org");
+    String caller = classScopeCaller(List.of("org"), true);
+    String session = id(), run = id();
+    prepareChannel(channelRequest(caller, session, run, List.of("org"), null, true), 200);
+    runAdmittedDuringObservation = run;
+
+    retrieval.recover();
+
+    org.awaitility.Awaitility.await().atMost(5, TimeUnit.SECONDS).until(() -> {
+      var state = store.run(session, run, owner);
+      return state.getBooleanValue("runtime_admitted") || state.getString("admission_error") != null;
+    });
+    var state = store.run(session, run, owner);
+    assertNull(state.getString("admission_error"));
+    assertTrue(state.getBooleanValue("runtime_admitted"));
+    assertTrue(state.getBooleanValue("open"));
+  }
+
+  @Test
   void explicitCancellationIsObservedStoppedAndEndsTheBusinessProjection() throws Exception {
     String caller = id();
     store.openCaller(caller, owner, JSONObject.of("classNames", List.of(), "continuationIds", List.of(),
@@ -689,7 +717,7 @@ class OntologyRetrievalContractTest {
     assertEquals(run,decision.getString("runId"));assertEquals("Current year",decision.getString("text"));assertEquals("task",decision.getString("scope"));assertEquals("user",decision.getString("source"));assertNull(decision.get("supersedesId"));
     runs.get(run).getJSONObject("run").put("status","stopped");runs.get(run).getJSONObject("run").put("stopReason","stop");
     retrieval.reconcile(session,run,owner,runtime.run(owner.domainId(),run));
-    String next=id();input.put("content","Active employees only");inputs.get(session).add(JSONObject.of("id",next,"message",input));retrieval.prepareRun(session,next,input,next,null,next,context);
+    String next=id();input.put("content","Active employees only");inputs.get(session).add(JSONObject.of("id",next,"message",input));retrieval.prepareRun(session,next,input,next,null,next,context,"live");
     assertEquals(2,store.run(session,next,owner).getIntValue("decision_revision"));
     assertEquals("Active employees only",store.retrieval(session,owner).getJSONArray("decisions").getJSONObject(1).getString("text"));
   }
@@ -697,7 +725,7 @@ class OntologyRetrievalContractTest {
   @Test
   void datasetExampleIsCompleteAndInvalidSubmissionsIdentifyTheirField() throws Exception {
     String reference;
-    try (var stream = getClass().getResourceAsStream("/ontology-skills/data-retrieval/references/dataset.md")) {
+    try (var stream = getClass().getResourceAsStream("/ontology-skills/data-retrieval/SKILL.md")) {
       reference = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
     }
     var example = JSON.parseObject(reference.split("```json\\R", 2)[1].split("```", 2)[0]);
@@ -945,7 +973,7 @@ class OntologyRetrievalContractTest {
         ExecutionTarget.LIVE, executor.getId(), owner.userId());
     var context = new OntologyAgentAccess.Context(owner, selected, null, null, "en", deadline, caller, executor.getId());
     var message = JSONObject.of("role", "user", "content", "U delegated question", "timestamp", 1);
-    var prepared = retrieval.prepareRun(session, run, message, id(), null, run, context);
+    var prepared = retrieval.prepareRun(session, run, message, id(), null, run, context, "live");
     var originalContext = JSON.parseObject(prepared.getJSONObject("definition").getString("context"));
     assertEquals(List.of("U original words"), originalContext.getList("userQuotes", String.class));
     var answer = JSONObject.of("role", "notification", "kind", "agent-answer", "source", JSONObject.of("kind", "user"),

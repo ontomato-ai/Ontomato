@@ -2,13 +2,13 @@ import {
   createAgentHostClient,
   type AgentHostClientOptions,
   type AgentHostWorkspaceScope,
-  type ReadVectorResource,
   type ShellFeedbackPort,
   type ShellFeedbackTarget,
   type ShellFeedbackValue,
   type ShellPanelOperationsPort,
 } from "@ontomato/agent-shell-ui";
 import { agentHostErrorSchema } from "@ontomato/contracts/agent-host";
+import { EXECUTION_CONTEXT_HEADER, previewExecutionContextHeader } from "@ontomato/contracts/execution-context";
 import { panelOperationSettingsSchema } from "@ontomato/contracts/panel-agent";
 import {
   assistantDatasetSourceSchema,
@@ -29,15 +29,7 @@ const workbenchRequest: AgentHostClientOptions["request"] = (path, init) =>
   nodeApiFetch(path, init.method ?? "GET", typeof init.body === "string" ? JSON.parse(init.body) : undefined, {
     headers: init.headers,
     signal: init.signal,
-    redirect: init.redirect,
   });
-
-function vectorResourceReader(request: AgentHostClientOptions["request"]): ReadVectorResource {
-  return async ({ indexName, fileName }, signal) => (await request(
-    `/data-query/vectorResource/resource/${encodeURIComponent(indexName)}/${encodeURIComponent(fileName)}`,
-    { method: "GET", signal, redirect: "error" },
-  )).blob();
-}
 
 /**
  * The shared shell client of the assistant's agents. `request` is an authenticated request to a path under the API
@@ -45,31 +37,27 @@ function vectorResourceReader(request: AgentHostClientOptions["request"]): ReadV
  */
 export function createAssistantClient(
   request: AgentHostClientOptions["request"] = workbenchRequest,
-  { excludeGovernance = false, workspaceIdForAgent }: Pick<AgentHostClientOptions, "workspaceIdForAgent"> & { excludeGovernance?: boolean } = {},
+  { applicationId, workspaceIdForAgent }: Pick<AgentHostClientOptions, "workspaceIdForAgent" | "applicationId"> = {},
 ) {
   return createAgentHostClient({
-    request: (path, init) => {
-      if (excludeGovernance && (path === "/agents" || path.startsWith("/agents?"))) {
-        const [pathname, search] = path.split("?");
-        const query = new URLSearchParams(search);
-        query.set("excludePreset", "knowledge-governance");
-        return request(`${PREFIX}${pathname}?${query}`, init);
-      }
-      return request(`${PREFIX}${path}`, init);
-    },
+    request: (path, init) => request(`${PREFIX}${path}`, init),
+    applicationId,
     workspaceIdForAgent,
-    readVectorResource: vectorResourceReader(request),
-    tasks: true,
   });
+}
+
+/**
+ * The client of the conversations a preview drawn in this document opens: every request carries the preview's
+ * identity, so the conversation and every run in it are the preview's and each write entry refuses that identity itself.
+ */
+export function createPreviewAssistantClient() {
+  return createAssistantClient((path, init) => workbenchRequest(path,
+    { ...init, headers: { ...Object.fromEntries(new Headers(init.headers)), [EXECUTION_CONTEXT_HEADER]: previewExecutionContextHeader } }));
 }
 
 /** The same client with its conversations bound to one workspace (the app builder's): made in it, listed from it. */
 export function createWorkspaceAssistantClient(workspace: AgentHostWorkspaceScope) {
-  return createAgentHostClient({
-    request: (path, init) => workbenchRequest(`${PREFIX}${path}`, init),
-    readVectorResource: vectorResourceReader(workbenchRequest),
-    workspace,
-  });
+  return createAgentHostClient({ request: (path, init) => workbenchRequest(`${PREFIX}${path}`, init), workspace });
 }
 
 /** Answer feedback, stored by the workbench, shown by the shell's rating buttons. */

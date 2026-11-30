@@ -5,7 +5,7 @@ import type { AgentHostAgent } from "@ontomato/contracts/agent-host";
 import AgentAvatar from "./AgentAvatar.vue";
 
 /**
- * Chooses one agent: a trigger with the current agent's avatar and name, and a list of every agent (avatar, name, one
+ * Chooses one agent: a trigger naming the current agent, and a list of every agent (avatar, name, one
  * line of description, a check on the current one). The conversation shell's column heads with it; the platform home's
  * question box carries it as a borderless pill. The list floats above the page, so a clipping container does not cut it.
  */
@@ -14,7 +14,7 @@ const props = withDefaults(
     agents: readonly Pick<AgentHostAgent, "id" | "name" | "description" | "icon">[];
     agentId: string | null;
     /** The current agent when it is outside `agents` (an active conversation whose agent is not a page candidate). */
-    currentAgent?: Pick<AgentHostAgent, "id" | "name" | "description" | "icon"> | null;
+    currentAgent?: Pick<AgentHostAgent, "id" | "name" | "icon"> | null;
     /** What it chooses ("Agent"): its accessible name, and the trigger's text while no agent is shown. */
     label: string;
     variant?: "head" | "pill" | "home";
@@ -109,9 +109,9 @@ onBeforeUnmount(() => close());
       @click="open ? close() : show()"
       @keydown.escape.stop="close(true)"
     >
-      <AgentAvatar v-if="current" :icon="current.icon" :size="variant === 'pill' ? 20 : 24" />
+      <AgentAvatar v-if="current && variant !== 'head'" :icon="current.icon" :size="variant === 'pill' ? 20 : 24" />
       <span class="switch-name">{{ current?.name ?? label }}</span>
-      <ChevronDown :size="variant === 'head' ? 16 : variant === 'home' ? 12 : 14" class="switch-chevron" :class="{ open }" aria-hidden="true" />
+      <ChevronDown :size="variant === 'home' ? 12 : 14" class="switch-chevron" :class="{ open }" aria-hidden="true" />
     </button>
     <Transition name="home-agent-menu" :css="variant === 'home'">
       <ul v-if="open" ref="popup" popover="manual" :style="popupStyle" class="agent-menu" role="listbox" :aria-label="label" @keydown.escape.stop="close(true)">
@@ -135,6 +135,7 @@ onBeforeUnmount(() => close());
   position: relative;
 }
 .agent-switch.head {
+  min-width: 0;
   min-height: 36px;
 }
 .switch-trigger {
@@ -149,16 +150,16 @@ onBeforeUnmount(() => close());
   font: inherit;
   cursor: pointer;
 }
-/* The column's head: the full width of the column, in the head's type. */
 .head .switch-trigger {
-  width: 100%;
+  width: fit-content;
+  gap: 4px;
   height: 36px;
   padding: 0 10px;
   border-radius: var(--radius-md);
   font-size: var(--text-lg);
   font-weight: var(--font-semibold);
 }
-.head .switch-trigger:hover {
+.head .switch-trigger:is(:hover, [aria-expanded="true"]) {
   background: var(--shell-panel-hover);
 }
 /* A borderless pill among other controls (a composer's row): the row's control height, no height of its own. */
@@ -197,9 +198,6 @@ onBeforeUnmount(() => close());
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.head .switch-name {
-  flex: 1;
 }
 .switch-chevron {
   flex-shrink: 0;

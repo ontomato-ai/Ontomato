@@ -1,7 +1,6 @@
 import { AgentChannel, type AgentProvider } from "./channel";
 import { processLanguageInstruction } from "./process-language";
-import { agentChannelCommandSchema, type AgentRunIntent } from "@ontomato/contracts/agent-channel";
-import { BUILD_TEST_UNSUPPORTED } from "@ontomato/contracts/build-tests";
+import { agentChannelCommandSchema, type AgentDeliveredFile, type AgentRunContext } from "@ontomato/contracts/agent-channel";
 import type { RuntimePresentationCallback } from "@ontomato/contracts/agent-presentation";
 import { Workspaces } from "./workspaces";
 import type { RuntimeSessionHistory, SessionHistoryQuery } from "@ontomato/contracts/session-history";
@@ -13,7 +12,7 @@ import type { RuntimeBusinessCallbacks } from "@ontomato/contracts/agent-runtime
 import { SessionEngines, type SessionEngineSandboxFactory } from "./session-engines";
 import { defaultEngineId, type HarnessRegistry } from "./adapters/registry";
 import type { HarnessEvent, HarnessPlugin, HarnessSession } from "./adapters/contract";
-import { mkdir, chmod, readFile, writeFile, rename } from "node:fs/promises";
+import { mkdir, chmod, readFile } from "node:fs/promises";
 import { CodeExecutor } from "./code";
 import { type WorkerPolicy } from "./worker";
 import { randomUUID } from "node:crypto";
@@ -52,10 +51,12 @@ import {
 import type { ResolvedChatModel } from "./model";
 import type { ModelGatewayClient } from "./gateway-client";
 import { RuntimeError, safeMessage } from "./errors";
+import { sessionSandboxDirectory } from "./sandbox";
 import { connectMcp } from "./tools";
 import { RuntimeMcpServices } from "./mcp";
 import { RuntimeModelSettings } from "./model-settings";
 import { modelKeySealKey } from "@ontomato/contracts/model-key-seal";
+import { stageSessionFile } from "./session-file";
 
 type Subscriber = (frame: RuntimeStreamFrame) => void;
 type SessionRunSubscriber = (frame: RuntimeSessionRunFrame) => void;
@@ -95,6 +96,15 @@ interface Active {
 class RunStop extends Error {}
 const stopMessage = (signal: AbortSignal) =>
   signal.reason instanceof RunStop ? signal.reason.message : "Run cancelled";
+
+const DELEGATED_TASK_PROMPT = `Delegated task
+
+Another agent started you to carry out a task for it. Your final reply in this run is the result that agent reads verbatim; the user does not see it directly. Write it for that agent:
+- the result itself, with the key figures or conclusions;
+- what it rests on: the assumptions and choices you made, and why;
+- what to keep in mind when using it, such as what a figure covers and what it leaves out;
+- what each file you leave in outputs/ contains. Those files are delivered with that result.
+To ask the agent that started you something, use the agent tool with needsInput.`;
 /** Digits and whitespace are noise for a command that only drifts a line number or an ID. */
 const shape = (value: string) => value.replace(/\d+/g, "#").replace(/\s+/g, " ").trim();
 
@@ -242,8 +252,7 @@ export class AgentRuntime {
       if (!admitted.rowCount || reserved) {
         const binding = await this.store.sessionEngine(scope, sessionId);
         plugin = this.sessionEngines.plugin(binding.engine ?? request.definition.engine ?? defaultEngineId);
-        if (this.sessionEngines.needsOpen(scope, sessionId))
-          config = await this.models.resolve(scope.domainId, request.definition.modelId);
+        config = await this.models.resolve(scope.domainId, request.definition.modelId, "chat", request.definition.reasoningLevel);
         skills = await Promise.all(
           request.definition.skills.map((version) =>
             this.registry.resolve(host, scope.domainId, version),
@@ -335,7 +344,7 @@ export class AgentRuntime {
         await loading;
         const presentation = reserved ? presentationCallback : undefined;
         await withServiceLogContext(logContext, () =>
-          this.execute(active, plugin!, config, accepted.inputId!, request, skills, presentation));
+          this.execute(active, plugin!, config!, accepted.inputId!, request, skills, presentation));
       })().finally(() => this.active.delete(key(scope, runId)));
       void active.done.catch(() =>
         withServiceLogContext(logContext, () => runtimeLogger.error("Runtime execution finalization failed")),
@@ -349,12 +358,44 @@ export class AgentRuntime {
       return { run: accepted.run, replayed: false };
     });
   }
-  async importAgentFile(scope:Scope,runId:string,taskId:string,file:{id:string;name:string},data:Buffer) {
-    const workspace=this.active.get(key(scope,runId))!.workspace!;
-    const relative=path.posix.join("outputs","agents",taskId,`${file.id}-${file.name}`),destination=path.join(workspace,relative),temporary=destination+`.${randomUUID()}.download`;
-    await mkdir(path.dirname(destination),{recursive:true});
-    await writeFile(temporary,data);await rename(temporary,destination);
-    return relative;
+  async stageFile(scope: Scope, sessionId: string, bytes: Buffer) {
+    return this.locked(scope, sessionId, async () => {
+      await this.store.session(scope, sessionId);
+      const workspace = path.join(sessionSandboxDirectory(this.options.root, scope, sessionId), "workspace");
+      return stageSessionFile(workspace, bytes);
+    });
+  }
+  /** Map a child delivery into the parent session workspace as read-only hard links and register resolvable references. */
+  async linkAgentFiles(parentScope: Scope, parentSessionId: string, childScope: Scope, childSessionId: string, taskId: string, files: Array<{ id: string; name: string }>): Promise<AgentDeliveredFile[]> {
+    const workspace = path.join(sessionSandboxDirectory(this.options.root, parentScope, parentSessionId), "workspace");
+    const outputs = path.join(workspace, "outputs");
+    const agents = path.join(outputs, "agents");
+    const taskDirectory = path.join(agents, taskId);
+    await mkdir(agents, { recursive: true });
+    await chmod(agents, 0o755);
+    await mkdir(taskDirectory, { recursive: true });
+    await chmod(taskDirectory, 0o755);
+    try {
+      const delivered: AgentDeliveredFile[] = [];
+      for (const file of files) {
+        const source = await this.store.artifact(childScope, file.id);
+        if (source.runId !== taskId || source.sessionId !== childSessionId)
+          throw new RuntimeError(502, "INVALID_PROVIDER_DELIVERY", "A provider must deliver artifacts of this runtime execution");
+        const relative = path.posix.join("outputs", "agents", taskId, `${file.id}-${file.name}`);
+        await this.files.link(source, path.join(workspace, relative));
+        const reference = await this.store.registerArtifactReference(parentScope, {
+          sessionId: parentSessionId,
+          taskId,
+          source,
+          path: relative,
+        });
+        delivered.push({ id: reference.id, name: file.name, path: relative });
+      }
+      return delivered;
+    } finally {
+      await chmod(taskDirectory, 0o555);
+      await chmod(agents, 0o555);
+    }
   }
   async updateHostContext(scope: Scope,runId: string,context: string) {
     const active=this.active.get(key(scope,runId))!;
@@ -362,6 +403,11 @@ export class AgentRuntime {
     await this.store.pool.query(`UPDATE ${this.store.table("runs")} SET run=jsonb_set(run,'{definition,context}',$4::jsonb) WHERE host_id=$1 AND domain_id=$2 AND id=$3`,[scope.hostId,scope.domainId,runId,JSON.stringify(context)]);
   }
   acceptsInput(scope: Scope, runId: string) { const active=this.active.get(key(scope,runId));return !!active && !active.sealed; }
+  /** Inputs already handed to the engine but not yet consumed by the model. */
+  inputInFlight(scope: Scope, runId: string) {
+    const active = this.active.get(key(scope, runId));
+    return active ? [...active.sentInputs].map(([id, input]) => ({ id, message: input.message })) : [];
+  }
   private activeForSkillCallback(scope: Scope, sessionId: string, credential: string | undefined) {
     const runId = this.sessionEngines.callbackRun(scope, sessionId, credential);
     const active = this.active.get(key(scope, runId))!;
@@ -380,11 +426,10 @@ export class AgentRuntime {
     }
   }
 
-  async sessionChannelCommand(scope: Scope, sessionId: string, credential: string | undefined, executionContext: string | undefined, body: unknown) {
+  /** A preview run's command runs as that run: an agent it starts inherits its identity from its channel. */
+  async sessionChannelCommand(scope: Scope, sessionId: string, credential: string | undefined, body: unknown) {
     const active = this.activeForSkillCallback(scope, sessionId, credential);
     const { run, controller } = active;
-    if (executionContext !== undefined || run.channel?.authority.executionKind === "build-test")
-      throw new RuntimeError(422, BUILD_TEST_UNSUPPORTED, "The agent channel is not available in a build-test execution");
     if (!run.channel)
       throw new RuntimeError(403, "FORBIDDEN", "Skill commands are not authorized for this run");
     return this.trackSkillCommand(active, this.channel.execute(scope, run, agentChannelCommandSchema.parse(body), controller.signal));
@@ -611,6 +656,7 @@ export class AgentRuntime {
           active.sealed = true;
           return;
         }
+        this.channel.inputHandedOff(scope, run.sessionId);
       }
     }
   }
@@ -639,7 +685,12 @@ export class AgentRuntime {
     );
     const messages = await Promise.all(rows
       .filter(row => row.contextSeq! > Number(summary?.covered_seq ?? 0) && row.message.role !== "system")
-      .map(row => this.channel.modelMessage(scope.domainId, row.message)));
+      .map(({ message }): Promise<RuntimeMessage> => {
+        if (message.role === "assistant" && message.origin === "runtime") return Promise.resolve({
+          role: "user", content: `Runtime notice: ${message.errorMessage ?? message.stopReason}`, timestamp: message.timestamp,
+        });
+        return this.channel.modelMessage(scope.domainId, message);
+      }));
     if (summary) messages.unshift({
       role: "user", timestamp: Date.now(), content: `Previous conversation summary:\n${summary.summary}`,
     });
@@ -651,18 +702,19 @@ export class AgentRuntime {
     const policy = active.run.definition.toolCallPolicy;
     if (!policy || active.controller.signal.aborted) return;
     active.toolCalls++;
+    const waiting = toolName === "agent" && typeof args === "object" && args !== null && (args as { op?: unknown }).op === "wait";
     const key = shape(toolName) + ":" + shape(JSON.stringify(args ?? null));
-    const same = (active.toolShapes.get(key) ?? 0) + 1;
-    active.toolShapes.set(key, same);
+    const same = waiting ? 0 : (active.toolShapes.get(key) ?? 0) + 1;
+    if (!waiting) active.toolShapes.set(key, same);
     if (active.toolCalls > policy.maxCalls)
       active.controller.abort(new RunStop(`Stopped after more than ${policy.maxCalls} tool calls`));
-    else if (same >= policy.maxSameShape)
+    else if (!waiting && same >= policy.maxSameShape)
       active.controller.abort(new RunStop(`Stopped after ${same} repeated ${toolName} calls without progress`));
   }
   private async execute(
     active: Active,
     plugin: HarnessPlugin,
-    config: ResolvedChatModel | undefined,
+    config: ResolvedChatModel,
     openingInputId: string,
     request: RuntimeStartRunRequest,
     skills: InstalledSkill[],
@@ -688,9 +740,11 @@ export class AgentRuntime {
         onClose: mcp.close,
       });
       closeMcp = () => bound.close();
+      // The admission intent is the authority for delegation; run.channel is only the copy carried by this start request.
+      const delegated = (await this.channel.facts.findIntent(scope, run.id))?.channel.requestedBy != null;
       const engine = await this.sessionEngines.open(scope, run.sessionId, {
         plugin,
-        config: () => config ? Promise.resolve(config) : this.models.resolve(scope.domainId, request.definition.modelId),
+        config,
         skills: skills.map(skill => ({ name: skill.skill.name, directory: skill.directory })),
         language: run.language,
         limits: request.definition.sandbox.limits,
@@ -707,6 +761,7 @@ export class AgentRuntime {
               skill.skillDocument,
             )),
             request.definition.systemPrompt,
+            delegated ? DELEGATED_TASK_PROMPT : "",
             processLanguageInstruction(run.language),
           ].filter(Boolean).join("\n\n"),
         }),
@@ -781,24 +836,42 @@ export class AgentRuntime {
       failure = safeMessage(error);
     }
     runtimeLogger.info(reason === "error" ? "run failed" : "run completed");
-    let next: AgentRunIntent | undefined;
-    await this.locked(scope, run.sessionId, async () => {
+    const { stopped, queued } = await this.locked(scope, run.sessionId, async () => {
       active.sealed = true;
       active.pending.clear();
       const before = (await this.store.run(scope, run.id)).seq;
       await this.store.finish(scope, run.id, reason, failure, workspaceCommit, () => this.allocateSeq(active));
-      this.sessionEngines.idle(scope, run.sessionId);
       // The lifecycle notice follows the finish commit, independently of subsequent intent preparation.
       this.publishSessionRun(scope, { type: "run_stopped", sessionId: run.sessionId, runId: run.id });
       const stopped = (await this.store.run(scope, run.id)).run;
-      next = await this.channel.nextLocked(scope, stopped);
+      const queued = await this.channel.nextLocked(scope, stopped);
+      await this.sessionEngines.settled(scope, stopped, queued !== undefined);
       for (const envelope of await this.store.events(scope, run.id))
         if (envelope.cursor.seq > before) this.publish(active, envelope);
+      return { stopped, queued };
     });
-    await this.channel.stopped(scope, (await this.store.run(scope, run.id)).run, next);
-    // The stop is committed: wake everyone waiting for it.
-    for (const wake of this.waiters.get(key(scope, run.id)) ?? []) wake();
+    let next = queued;
+    try {
+      if (!next && stopped.channel?.requestedBy) {
+        try {
+          next = await this.channel.continueDelegationAfterStop(scope, stopped);
+        } catch (error) {
+          const code = error instanceof RuntimeError ? error.code : "INTERNAL_ERROR";
+          runtimeLogger.error(`Delegated follow-up admission failed (${code})`, runtimeDiagnostic(error));
+        }
+      }
+      await this.channel.stopped(scope, stopped, next);
+    } finally {
+      // The stop is committed even if its delivery or follow-up admission failed.
+      for (const wake of this.waiters.get(key(scope, run.id)) ?? []) wake();
+    }
   }
+
+  delegatedRunDelivered(scope: Scope, sessionId: string, runId: string) {
+    void this.sessionEngines.delivered(scope, sessionId, runId, async () =>
+      (await this.channel.facts.waiting(scope, sessionId)) !== null);
+  }
+
   private async collect(active: Active, toolCallId: string | null) {
     if (!active.workspace) return [];
     const workspace = active.workspace;
@@ -833,7 +906,7 @@ export class AgentRuntime {
       this.locked(scope, id, async () => {
         const hashes = (
           await this.store.pool.query(
-            `SELECT DISTINCT sha256 FROM ${this.store.table("artifacts")} WHERE host_id=$1 AND domain_id=$2 AND session_id=$3`,
+            `SELECT DISTINCT sha256 FROM ${this.store.table("artifacts")} WHERE host_id=$1 AND domain_id=$2 AND session_id=$3 UNION SELECT DISTINCT sha256 FROM ${this.store.table("artifact_references")} WHERE host_id=$1 AND domain_id=$2 AND session_id=$3`,
             [scope.hostId, scope.domainId, id],
           )
         ).rows;
@@ -841,7 +914,7 @@ export class AgentRuntime {
         for (const { sha256 } of hashes) {
           const referenced = (
             await this.store.pool.query(
-              `SELECT EXISTS(SELECT 1 FROM ${this.store.table("artifacts")} WHERE sha256=$1) OR EXISTS(SELECT 1 FROM ${this.store.table("code_executions")} c, jsonb_each(c.outputs) o WHERE o.value->>'sha256'=$1) AS present`,
+              `SELECT EXISTS(SELECT 1 FROM ${this.store.table("artifacts")} WHERE sha256=$1) OR EXISTS(SELECT 1 FROM ${this.store.table("artifact_references")} WHERE sha256=$1) OR EXISTS(SELECT 1 FROM ${this.store.table("code_executions")} c, jsonb_each(c.outputs) o WHERE o.value->>'sha256'=$1) AS present`,
               [sha256],
             )
           ).rows[0].present;
@@ -1048,15 +1121,24 @@ export class AgentRuntime {
       };
     });
   }
-  async closeRunIntent(scope: Scope, sessionId: string, runId: string) {
+  async closeRunIntent(
+    scope: Scope, sessionId: string, runId: string,
+    executionKind: AgentRunContext["authority"]["executionKind"] = "live",
+  ) {
     const entry = (await this.store.pool.query(`SELECT intent FROM ${this.store.table("admissions")} WHERE host_id=$1 AND domain_id=$2 AND key=$3`,[scope.hostId,scope.domainId,runId])).rows[0];
     if (entry?.intent) {
       const intent = await this.channel.facts.intent(scope,runId);
       if (intent.session.sessionId !== sessionId) throw new RuntimeError(404,"NOT_FOUND","Run not found");
+      await this.channel.refusePreviewWrite(scope, sessionId, { executionKind }, intent.channel.authority.executionKind);
       await this.channel.cancel(scope,intent); return;
     }
     const admitted = await this.locked(scope, sessionId, async () => {
       await this.store.session(scope, sessionId);
+      if (executionKind === "preview") {
+        const { run } = await this.store.run(scope, runId);
+        if (run.sessionId !== sessionId) throw new RuntimeError(404, "NOT_FOUND", "Run not found");
+        await this.channel.refusePreviewWrite(scope, sessionId, { executionKind }, run.channel?.authority.executionKind ?? "live");
+      }
       return this.store.closeAdmission(scope, runId, "run", sessionId);
     });
     // Run settlement takes the session lock; never await it while holding that lock.

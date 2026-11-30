@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { applicationMetadataSchema } from "./application-metadata";
-import { panelFormRequestSchema } from "./panel-projection";
+import { panelFormRequestSchema } from "./panel-read-values";
 import { applicationFormSectionSchema } from "./product-catalog-query";
 import { productCurrentIdParamsSchema } from "./product-record-id";
-import {
-  applicationPanelUsesManagementSchema, applicationPanelUsesResponseSchema, registerApplicationPanelUsesRequestSchema,
-} from "./product-panels";
+import { applicationCatalogueEntriesSchema, applicationPanelUsesManagementSchema } from "./product-catalogue-values";
+import { registerApplicationPanelUsesRequestSchema } from "./product-panels";
+
+export { applicationCatalogueEntriesSchema } from "./product-catalogue-values";
 
 const summary = applicationMetadataSchema.pick({ names: true, descriptions: true, icon: true }).extend({
   id: productCurrentIdParamsSchema.shape.id,
@@ -13,7 +14,7 @@ const summary = applicationMetadataSchema.pick({ names: true, descriptions: true
   canMaintain: z.boolean(),
   canEditEntries: z.boolean(),
   entryCount: z.number().int().nonnegative(),
-  allowStandalone: z.boolean().optional(),
+  allowStandalone: z.boolean(),
   updatedAt: z.string().optional(),
   ownerName: z.string().optional(),
 });
@@ -24,25 +25,12 @@ export const applicationCatalogueQueryResultSchema = z.object({
   nextCursor: z.string().optional(),
 }).strict();
 
-const panelUseEntry = applicationPanelUsesResponseSchema.shape.entry.shape;
-const applicationCatalogueEntrySchema = z.object({
-  path: panelUseEntry.path,
-  renderer: panelUseEntry.renderer.optional(),
-  home: panelUseEntry.home,
-  entryKey: panelUseEntry.entryKey,
-}).strict();
-
-export const applicationCatalogueEntriesSchema = applicationPanelUsesResponseSchema.extend({
-  entry: applicationCatalogueEntrySchema,
-  groups: applicationMetadataSchema.shape.groups.optional(),
-}).merge(applicationPanelUsesManagementSchema.pick({ framePanelId: true, theme: true }).partial());
-
 export const applicationCatalogueRecordSchema = summary
   .merge(applicationCatalogueEntriesSchema.pick({ entry: true, panelUses: true }))
   .merge(applicationPanelUsesManagementSchema.pick({
     framePanelId: true, theme: true, delivery: true,
   }).partial())
-  .extend({ groups: applicationMetadataSchema.shape.groups })
+  .extend(applicationMetadataSchema.shape)
   .strict();
 
 export const applicationCatalogueFormRequestSchema = panelFormRequestSchema.extend({
@@ -62,11 +50,26 @@ export const applicationEntriesUpdateSchema = registerApplicationPanelUsesReques
 });
 
 const sourcePath = z.string().regex(/^\/(?!\/)/);
+const sourceEntryBase = registerApplicationPanelUsesRequestSchema.shape.entry.extend({
+  path: sourcePath,
+});
+const sourceEntry = sourceEntryBase.passthrough().superRefine((entry, ctx) => {
+  for (const key of Object.keys(entry)) {
+    if (key === "path" || key === "renderer") continue;
+    if (key === "home") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["home"],
+        message: "entry.home is derived by the platform from admitted entries and must not be written in application.json",
+      });
+    } else {
+      ctx.addIssue({ code: z.ZodIssueCode.unrecognized_keys, keys: [key] });
+    }
+  }
+}) as unknown as typeof sourceEntryBase;
+
 export const applicationSourceManifestSchema = registerApplicationPanelUsesRequestSchema.extend({
   declaration: applicationMetadataSchema,
-  entry: registerApplicationPanelUsesRequestSchema.shape.entry.extend({
-    path: sourcePath,
-    home: sourcePath.optional(),
-  }),
+  entry: sourceEntry,
 });
 export type ApplicationSourceManifest = z.infer<typeof applicationSourceManifestSchema>;

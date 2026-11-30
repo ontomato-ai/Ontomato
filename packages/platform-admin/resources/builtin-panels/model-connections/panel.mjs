@@ -35,6 +35,21 @@ await mountPanel({
     });
     const editingModelKey = computed(() => values.value.editingModel?.primaryKey ?? "");
 
+    const modelFormSlot = computed(() => modelDialogMode.value === "edit" ? "editModelForm" : "createModelForm");
+    function canRestoreDirectory(field) {
+      return instance.forms.handle(modelFormSlot.value)?.values.value.directoryOverrides?.includes(field);
+    }
+
+    function visibleModelGroup(groups) {
+      const selected = values.value.modelTab;
+      return groups.find(group => group.title && group.key === selected)?.key
+        ?? groups.find(group => group.title)?.key;
+    }
+
+    function setModelTab(tab) {
+      instance.state.set("modelTab", tab);
+    }
+
     const discoverOpen = computed({
       get: () => values.value.discoverDialog === true,
       set: (open) => instance.state.set("discoverDialog", open ? true : null),
@@ -177,6 +192,7 @@ await mountPanel({
       instance.state.setState({
         editingModel: null,
         modelDialog: "create",
+        modelTab: null,
       });
     }
 
@@ -203,6 +219,7 @@ await mountPanel({
       pendingCandidateId.value = "";
       instance.state.setState({
         modelDialog: null,
+        modelTab: null,
         editingModel: null,
       });
     }
@@ -240,6 +257,7 @@ await mountPanel({
         instance.state.setState({
           editingModel: { className: MODEL_TYPE, primaryKey: modelName },
           modelDialog: "edit",
+        modelTab: null,
         });
       }
     }
@@ -290,6 +308,10 @@ await mountPanel({
       onModelSaved,
       onModelRowAction,
       formatModelTestResult,
+      modelFormSlot,
+      visibleModelGroup,
+      canRestoreDirectory,
+      setModelTab,
     };
   },
 });

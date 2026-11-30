@@ -13,7 +13,6 @@ import { assistantStore } from "../assistant/store";
 import { diagnosisService, createDiagnosis, requireDiagnosisAgent, prepareDiagnosis } from "../ops-diagnosis/service";
 import { allowedAgents } from "../assistant/authorization";
 import { restoreAgentCaller } from "./caller";
-import { answerText } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 import { presentationCallback, releasePresentationRun, visibilityReader } from "./presentation";
 
@@ -41,7 +40,6 @@ export const agentChannelService = {
     const owner = restored.owner, credentials = { ...restored.credentials,locale: body.language };
     const provider = body.agent.providerId;
     if (provider !== "workbench" && provider !== "observe") throw new HttpError(404, "Agent provider not found", "NOT_FOUND");
-    if (body.authority.executionKind === "build-test" && body.requestedBy) throw new HttpError(422,"Agent delegation is not available in a build-test execution","BUILD_TEST_UNSUPPORTED");
     if (body.mode === "steer") {
       const service = body.agent.providerId === "observe" ? diagnosisService : assistantService;
       await service.ownRun(body.sessionId, body.runId, owner);
@@ -66,9 +64,11 @@ export const agentChannelService = {
     let prepared;
     // Legacy "observe" provider compatibility layer for `/api/observe/agent/*` and pre-migration ops_sessions.
     if (provider === "observe") {
-      if (body.agent.agentId !== DIAGNOSIS_AGENT_ID || body.authority.executionKind !== "live") throw new HttpError(403, "Diagnosis requires live execution authority", "BUILD_TEST_FORBIDDEN");
+      if (body.agent.agentId !== DIAGNOSIS_AGENT_ID) throw new HttpError(404, "Agent not found", "NOT_FOUND");
       await createDiagnosis(body.sessionId, owner, credentials, null, true);
-      prepared = await prepareDiagnosis(body.sessionId, body.runId, body.input, owner, credentials, visibilityReader(body));
+      // A preview's diagnosis run keeps the account the runtime binds it to; a live one runs as its initiator, as before.
+      prepared = await prepareDiagnosis(body.sessionId, body.runId, body.input, owner, credentials, visibilityReader(body), body.authority,
+        body.authority.executionKind === "preview" ? body.executionActor : undefined);
     } else {
       prepared = await assistantService.prepare(body,owner,credentials);
     }
@@ -113,7 +113,7 @@ export const agentChannelService = {
     // A reply holds its credential chain until the checks of the datasets it cited and their candidates have ended.
     const settled = status !== "running" && (body.execution.session.providerId !== "workbench"
       || await assistantService.qualitySettled(body.execution.runId, owner));
-    return { settled, status, summary: answerText(snapshot) || snapshot.run.errorMessage || status,
+    return { settled, status,
       process: { mode: "inline", runtimeSessionId: snapshot.run.sessionId, runtimeRunId: snapshot.run.id },
       results: [],
       files:snapshot.artifacts.filter(file=>file.runId===snapshot.run.id && file.path.startsWith("outputs/")).map(file=>({id:file.id,name:path.posix.basename(file.path),mediaType:file.mediaType,href:`/platform/agent-channel/tasks/${snapshot.run.id}/files/${file.id}`})) };

@@ -5,7 +5,7 @@ question: {{USER_QUESTION}}
 
 Read the metricview-generation skill and query-package reference. Investigate
 schema, declared relationships, exact values and relevant business knowledge
-through ontomato-analyst. Do not invent joins, filters, field types or data values.
+through ontology-query. Do not invent joins, filters, field types or data values.
 Ask for a material missing business decision instead of choosing it silently.
 
 Dataset: {{DATASET_DESC}}
@@ -17,7 +17,7 @@ Business knowledge:
 {{BUSSINESS_KNOWLEDGE}}
 
 DSL rules:
-{{DSL_RULE}}
+Use the DSL section of the ontology-query skill.
 
 Prefer DSL for filtering, joins, aggregation, grouping, deduplication and sorting
 where supported. A plain DSL JSON is a complete simple package. Use Python only

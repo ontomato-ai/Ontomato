@@ -6,7 +6,8 @@
           "kind": "object",
           "objectType": "platform:AgentDefinition"
         },
-        "deepLink": true
+        "deepLink": true,
+        "external": true
       },
       "catalogPath": {
         "type": {
@@ -15,6 +16,14 @@
         },
         "external": true,
         "default": "/ontology/agents"
+      },
+      "chatPath": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "external": true,
+        "default": "/agents/chat"
       },
       "tab": {
         "type": {
@@ -87,6 +96,25 @@
         "deepLink": false
       },
       "toolPickerSelected": {
+        "type": {
+          "kind": "list",
+          "items": {
+            "kind": "scalar",
+            "type": "string"
+          }
+        },
+        "default": [],
+        "deepLink": false
+      },
+      "delegationPickerOpen": {
+        "type": {
+          "kind": "scalar",
+          "type": "boolean"
+        },
+        "default": false,
+        "deepLink": false
+      },
+      "delegationPickerSelected": {
         "type": {
           "kind": "list",
           "items": {
@@ -189,20 +217,6 @@
         "description": "删除当前自建智能体；预置、系统内置及只读权限下由属主标为不可用并隐藏。",
         "id": "builtin-product-8a1b2e98-239b-4c0b-878a-5cfa141eeed1"
       },
-      "model": {
-        "component": "ReferencePicker",
-        "type": "platform:ModelOption",
-        "data": {
-          "options": "options",
-          "selected": "resolve"
-        },
-        "config": {
-          "refreshable": true
-        },
-        "name": "模型选择",
-        "description": "选择智能体使用的对话模型。",
-        "id": "builtin-product-cc37f7cd-0a61-4b15-a2a1-64b2d571dc08"
-      },
       "skillPicker": {
         "component": "PickerDialog",
         "type": "platform:Skill",
@@ -289,6 +303,38 @@
         "name": "外部工具数据源（不绘制）",
         "description": "不绘制；仅由面板脚本读取 options 与 resolve，为已选外部工具表格补充标签、说明和已删除或不可用原因。",
         "id": "builtin-product-733252d6-8534-4654-944a-a1f5f8ce0a27"
+      },
+      "delegationPicker": {
+        "component": "PickerDialog",
+        "type": "platform:AgentDefinition",
+        "data": {
+          "rows": "list"
+        },
+        "state": {
+          "open": "delegationPickerOpen",
+          "selected": "delegationPickerSelected"
+        },
+        "config": {
+          "titleKey": "delegation.addTitle",
+          "confirmLabelKey": "delegation.addConfirm",
+          "searchPlaceholderKey": "delegation.searchPlaceholder"
+        },
+        "name": "添加可派活智能体选择弹窗",
+        "description": "从属主智能体候选投影中挑选要写入 delegationTargets 表单字段的智能体；候选引用由属主给出。",
+        "id": "builtin-product-38af6c1d-fcb9-4b2b-a831-c9a027239d3f"
+      },
+      "delegationTargets": {
+        "component": "ReferencePicker",
+        "type": "platform:AgentDefinition",
+        "data": {
+          "rows": "list"
+        },
+        "config": {
+          "refreshable": true
+        },
+        "name": "可派活智能体数据源（不绘制）",
+        "description": "不绘制；仅由面板脚本读取管理目录 list，为已选目标表格补充名称、所属应用和状态；每行由属主携带 delegationProviderId 与 delegationAgentId。",
+        "id": "builtin-product-bf0eb037-ef5c-4606-83be-25b1cc2572d2"
       },
       "executor": {
         "component": "ReferencePicker",
@@ -629,7 +675,19 @@
         "tools.loading": "Loading external tools…",
         "tools.loadError": "Failed to load external tools.",
         "tools.searchPlaceholder": "Search external tools",
-        "capabilities.preloadColumn": "Load at start"
+        "capabilities.preloadColumn": "Load at start",
+        "delegation.modeUnlimited": "No delegation restrictions",
+        "delegation.modeRestricted": "Restrict delegation targets",
+        "delegation.addTitle": "Select agents",
+        "delegation.addConfirm": "OK",
+        "delegation.searchPlaceholder": "Search agents",
+        "delegation.emptyRestricted": "No agents selected. This agent cannot delegate work.",
+        "delegation.providerColumn": "Provider",
+        "delegation.statusMissing": "No longer exists",
+        "delegation.statusDisabled": "Disabled",
+        "delegation.loading": "Loading agents",
+        "delegation.loadError": "Failed to load agents.",
+        "delegation.applicationColumn": "Application / description"
       },
       "zh-CN": {
         "action.cancel": "取消",
@@ -736,7 +794,19 @@
         "tools.loading": "正在加载外部工具…",
         "tools.loadError": "加载外部工具失败。",
         "tools.searchPlaceholder": "搜索外部工具",
-        "capabilities.preloadColumn": "开局加载"
+        "capabilities.preloadColumn": "开局加载",
+        "delegation.modeUnlimited": "不限制派活",
+        "delegation.modeRestricted": "限定可派活名单",
+        "delegation.addTitle": "选择智能体",
+        "delegation.addConfirm": "确定",
+        "delegation.searchPlaceholder": "搜索智能体",
+        "delegation.emptyRestricted": "尚未选择智能体。当前配置为不派活。",
+        "delegation.providerColumn": "提供方",
+        "delegation.statusMissing": "已不存在",
+        "delegation.statusDisabled": "已停用",
+        "delegation.loading": "正在加载智能体",
+        "delegation.loadError": "加载智能体失败。",
+        "delegation.applicationColumn": "所属应用 / 说明"
       },
       "zh-TW": {
         "action.cancel": "取消",
@@ -843,7 +913,19 @@
         "tools.loading": "正在載入外部工具…",
         "tools.loadError": "載入外部工具失敗。",
         "tools.searchPlaceholder": "搜尋外部工具",
-        "capabilities.preloadColumn": "開局載入"
+        "capabilities.preloadColumn": "開局載入",
+        "delegation.modeUnlimited": "不限制派活",
+        "delegation.modeRestricted": "限定可派活名單",
+        "delegation.addTitle": "選擇智能體",
+        "delegation.addConfirm": "確定",
+        "delegation.searchPlaceholder": "搜尋智能體",
+        "delegation.emptyRestricted": "尚未選擇智能體。目前配置為不派活。",
+        "delegation.providerColumn": "提供方",
+        "delegation.statusMissing": "已不存在",
+        "delegation.statusDisabled": "已停用",
+        "delegation.loading": "正在載入智能體",
+        "delegation.loadError": "載入智能體失敗。",
+        "delegation.applicationColumn": "所屬應用 / 說明"
       },
       "ja": {
         "action.cancel": "キャンセル",
@@ -950,7 +1032,19 @@
         "tools.loading": "外部ツールを読み込み中…",
         "tools.loadError": "外部ツールの読み込みに失敗しました。",
         "tools.searchPlaceholder": "外部ツールを検索",
-        "capabilities.preloadColumn": "開始時に読み込む"
+        "capabilities.preloadColumn": "開始時に読み込む",
+        "delegation.modeUnlimited": "派活を制限しない",
+        "delegation.modeRestricted": "派活先を限定する",
+        "delegation.addTitle": "エージェントを選択",
+        "delegation.addConfirm": "決定",
+        "delegation.searchPlaceholder": "エージェントを検索",
+        "delegation.emptyRestricted": "エージェントが選択されていません。このエージェントは派活できません。",
+        "delegation.providerColumn": "プロバイダー",
+        "delegation.statusMissing": "存在しません",
+        "delegation.statusDisabled": "無効",
+        "delegation.loading": "エージェントを読み込み中",
+        "delegation.loadError": "エージェントの読み込みに失敗しました。",
+        "delegation.applicationColumn": "所属アプリ / 説明"
       },
       "ar": {
         "action.cancel": "إلغاء",
@@ -1057,7 +1151,19 @@
         "tools.loading": "جارٍ تحميل الأدوات الخارجية…",
         "tools.loadError": "تعذر تحميل الأدوات الخارجية.",
         "tools.searchPlaceholder": "البحث في الأدوات الخارجية",
-        "capabilities.preloadColumn": "التحميل عند البدء"
+        "capabilities.preloadColumn": "التحميل عند البدء",
+        "delegation.modeUnlimited": "بلا قيود على التفويض",
+        "delegation.modeRestricted": "تقييد أهداف التفويض",
+        "delegation.addTitle": "تحديد الوكلاء",
+        "delegation.addConfirm": "موافق",
+        "delegation.searchPlaceholder": "البحث في الوكلاء",
+        "delegation.emptyRestricted": "لم يتم تحديد وكلاء. لا يمكن لهذا الوكيل تفويض العمل.",
+        "delegation.providerColumn": "الموفر",
+        "delegation.statusMissing": "لم يعد موجوداً",
+        "delegation.statusDisabled": "معطّل",
+        "delegation.loading": "جارٍ تحميل الوكلاء",
+        "delegation.loadError": "تعذر تحميل الوكلاء.",
+        "delegation.applicationColumn": "التطبيق / الوصف"
       },
       "fr": {
         "action.cancel": "Annuler",
@@ -1164,7 +1270,19 @@
         "tools.loading": "Chargement des outils externes…",
         "tools.loadError": "Échec du chargement des outils externes.",
         "tools.searchPlaceholder": "Rechercher des outils externes",
-        "capabilities.preloadColumn": "Charger au démarrage"
+        "capabilities.preloadColumn": "Charger au démarrage",
+        "delegation.modeUnlimited": "Aucune restriction de délégation",
+        "delegation.modeRestricted": "Limiter les cibles de délégation",
+        "delegation.addTitle": "Sélectionner des agents",
+        "delegation.addConfirm": "OK",
+        "delegation.searchPlaceholder": "Rechercher des agents",
+        "delegation.emptyRestricted": "Aucun agent sélectionné. Cet agent ne peut pas déléguer.",
+        "delegation.providerColumn": "Fournisseur",
+        "delegation.statusMissing": "N’existe plus",
+        "delegation.statusDisabled": "Désactivé",
+        "delegation.loading": "Chargement des agents",
+        "delegation.loadError": "Échec du chargement des agents.",
+        "delegation.applicationColumn": "Application / description"
       },
       "de": {
         "action.cancel": "Abbrechen",
@@ -1271,7 +1389,19 @@
         "tools.loading": "Externe Werkzeuge werden geladen…",
         "tools.loadError": "Externe Werkzeuge konnten nicht geladen werden.",
         "tools.searchPlaceholder": "Externe Werkzeuge suchen",
-        "capabilities.preloadColumn": "Beim Start laden"
+        "capabilities.preloadColumn": "Beim Start laden",
+        "delegation.modeUnlimited": "Keine Delegationsbeschränkung",
+        "delegation.modeRestricted": "Delegationsziele einschränken",
+        "delegation.addTitle": "Agenten auswählen",
+        "delegation.addConfirm": "OK",
+        "delegation.searchPlaceholder": "Agenten suchen",
+        "delegation.emptyRestricted": "Keine Agenten ausgewählt. Dieser Agent kann nicht delegieren.",
+        "delegation.providerColumn": "Anbieter",
+        "delegation.statusMissing": "Nicht mehr vorhanden",
+        "delegation.statusDisabled": "Deaktiviert",
+        "delegation.loading": "Agenten werden geladen",
+        "delegation.loadError": "Agenten konnten nicht geladen werden.",
+        "delegation.applicationColumn": "Anwendung / Beschreibung"
       },
       "it": {
         "action.cancel": "Annulla",
@@ -1378,7 +1508,19 @@
         "tools.loading": "Caricamento strumenti esterni…",
         "tools.loadError": "Impossibile caricare gli strumenti esterni.",
         "tools.searchPlaceholder": "Cerca strumenti esterni",
-        "capabilities.preloadColumn": "Carica all’avvio"
+        "capabilities.preloadColumn": "Carica all’avvio",
+        "delegation.modeUnlimited": "Nessuna restrizione di delega",
+        "delegation.modeRestricted": "Limita destinazioni di delega",
+        "delegation.addTitle": "Seleziona agenti",
+        "delegation.addConfirm": "OK",
+        "delegation.searchPlaceholder": "Cerca agenti",
+        "delegation.emptyRestricted": "Nessun agente selezionato. Questo agente non può delegare.",
+        "delegation.providerColumn": "Provider",
+        "delegation.statusMissing": "Non esiste più",
+        "delegation.statusDisabled": "Disattivato",
+        "delegation.loading": "Caricamento agenti",
+        "delegation.loadError": "Impossibile caricare gli agenti.",
+        "delegation.applicationColumn": "Applicazione / descrizione"
       }
     }
   }

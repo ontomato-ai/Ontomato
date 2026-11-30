@@ -8,12 +8,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import com.alibaba.fastjson2.JSONObject;
-import io.ontomato.dataengine.controller.BuildTestAccessInterceptor;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.service.*;
+import java.sql.ResultSet;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -95,6 +96,7 @@ class PanelApplicationsTest {
         app.put("names", Map.of("en", "Panel app"));
         app.put("groups", List.of());
         app.put("allowStandalone", false);
+        app.put("includePlatformAgentsInChat", false);
         app.put("panelSettings", JSONObject.of("framePanelId", "frame-root"));
         doReturn(List.of(app)).when(catalog).all();
         var actor = new io.ontomato.dataengine.service.authorization.AuthorizationService.VerifiedIdentity("domain", "author",
@@ -106,7 +108,7 @@ class PanelApplicationsTest {
         assertEquals(use, opened.get("use"));
         assertEquals("frame-root", opened.getString("framePanelId"));
         assertFalse(opened.getBooleanValue("allowStandalone"));
-        assertEquals(new ApplicationCatalog.PanelReadRegistration("app-panel-a", use, "frame-root"),
+        assertEquals(new ApplicationCatalog.PanelReadRegistration("app-panel-a", use, "frame-root", false),
             catalog.panelReadRegistrations("domain").apply("app-panel-a", use.id()));
         assertEquals(404, assertThrows(ResponseStatusException.class,
             () -> catalog.panelReadRegistrations("another-domain").apply("app-panel-a", use.id())).getStatusCode().value());
@@ -114,6 +116,64 @@ class PanelApplicationsTest {
             () -> catalog.openPanelEntry(null, "app-panel-a", "use-menu", subject)).getStatusCode().value());
         verify(authorization, never()).resolveSubject(any());
         verifyNoInteractions(grants);
+    }
+
+    @Test void applicationRowsLoadTheOptionalPlatformAgentDeclaration() throws Exception {
+        var row = mock(ResultSet.class);
+        when(row.getString("id")).thenReturn("app-panel-a");
+        when(row.getString("coauthor_ids")).thenReturn("[]");
+        when(row.getString("names")).thenReturn("{}");
+        when(row.getString("descriptions")).thenReturn("{}");
+        when(row.getString("entry")).thenReturn("{}");
+        when(row.getString("panel_uses")).thenReturn("[]");
+        when(row.getString("groups")).thenReturn("[]");
+        when(row.getString("panel_settings")).thenReturn("{}");
+        when(row.getObject("allow_standalone")).thenReturn(true);
+        when(row.getObject("include_platform_agents_in_chat")).thenReturn(false);
+        when(db.query(anyString(), any(RowMapper.class))).thenAnswer(call ->
+            List.of(call.getArgument(1, RowMapper.class).mapRow(row, 0)));
+
+        var rows = new ApplicationCatalog(db, tx, access, "{}", panels, grants, authorization);
+        assertFalse(rows.all().getFirst().getBooleanValue("includePlatformAgentsInChat"));
+    }
+
+    @Test void managePanelUsesReturnsTheStoredPlatformAgentDeclarationForRepublishing() {
+        var existing = app("app-panel-a", "panels", List.of(use("tasks", null)));
+        existing.put("names", JSONObject.of("en", "Panel app"));
+        existing.put("descriptions", new JSONObject());
+        existing.put("icon", "pages");
+        existing.put("groups", List.of());
+        existing.put("includePlatformAgentsInChat", false);
+        doReturn(List.of(existing)).when(catalog).all();
+        EntryAuthorizationFixture.allowEdit(authorization, user, existing);
+        when(grants.principalNames(any(), anyList())).thenReturn(Map.of());
+
+        var declaration = catalog.managePanelUses("app-panel-a", user).getJSONObject("declaration");
+        assertFalse(declaration.getBooleanValue("includePlatformAgentsInChat"));
+        assertFalse(catalog.catalogueRecord("app-panel-a", user).getBooleanValue("includePlatformAgentsInChat"));
+    }
+
+    @Test void builtinReregistrationKeepsThePlatformAgentDeclarationWhileMergingUses() {
+        doAnswer(call -> {
+            call.<java.util.function.Consumer<org.springframework.transaction.TransactionStatus>>getArgument(0).accept(null);
+            return null;
+        }).when(tx).executeWithoutResult(any());
+        var existing = app("ontology", "panels", List.of());
+        existing.put("domainId", null);
+        existing.put("kind", "native");
+        existing.put("ownerService", "data-engine");
+        doReturn(existing).when(catalog).require("ontology");
+        var platformUse = new ApplicationPanelUse("use-settings", "settings", "builtin-product-panel-p",
+            "/ontology/settings", null, Map.of("en", "Settings"));
+        var declaration = new ApplicationCatalog.Declaration(Map.of("en", "Ontology"), Map.of(), "pages", List.of(),
+            false, List.of(platformUse));
+
+        catalog.builtins("data-engine", List.of(new ApplicationCatalog.Builtin("ontology", "native", "apps", "admin", 1,
+            JSONObject.of("renderer", "panels", "path", "/ontology"), null, declaration)));
+
+        var declared = ArgumentCaptor.forClass(ApplicationCatalog.Declaration.class);
+        verify(access).declare(any(), declared.capture(), eq(true));
+        assertEquals(false, declared.getValue().includePlatformAgentsInChat());
     }
 
     @Test void rejectsDomainPathsOutsideTheAssignedSpaceAndNormalizedDuplicatesWithoutWrites() {
@@ -204,20 +264,28 @@ class PanelApplicationsTest {
         var mvc = MockMvcBuilders.standaloneSetup(new ApplicationController(catalog, identity, mock(WorkbenchServiceAuthentication.class))).build();
         var result = mvc.perform(put("/platform/applications/app-panel-a/panel-uses").contentType(MediaType.APPLICATION_JSON).content("""
             {"entry":{"path":"/applications/app-panel-a/","renderer":"panels"},"initialOpenEntryIds":["use-a"],
-             "declaration":{"names":{"en":"Example"},"descriptions":{},"icon":"calendar","groups":[]},
+             "declaration":{"names":{"en":"Example"},"descriptions":{},"icon":"calendar","groups":[],"includePlatformAgentsInChat":false},
              "panelUses":[{"id":"use-a","pageKey":"schedules-a","panelId":"panel-p","path":"/applications/app-panel-a/%73chedules-a/","defaultAgent":{"kind":"id","id":"preferred-agent"},"names":{"en":"Tasks","zh-CN":"任务"}}]}
             """)).andExpect(status().isOk()).andReturn();
         assertEquals("panels", JSONObject.parseObject(result.getResponse().getContentAsString()).getJSONObject("data").getJSONObject("entry").getString("renderer"));
         var savedUse = JSONObject.parseObject(result.getResponse().getContentAsString()).getJSONObject("data").getJSONArray("panelUses").getJSONObject(0);
         assertFalse(savedUse.containsKey("skill"));
         assertFalse(savedUse.containsKey("access"));
-        verify(access).initialOpenEntries(user, Set.of("app-panel-a/use-a"));
+        verify(access).initialOpenEntries(any(), eq(Set.of("app-panel-a/use-a")), anyList(), any());
         assertEquals("/applications/app-panel-a/schedules-a", savedUse.getString("path"));
         assertEquals("preferred-agent", savedUse.getJSONObject("defaultAgent").getString("id"));
         assertEquals("任务", savedUse.getJSONObject("names").getString("zh-CN"));
-        verify(panels).requireUsableRegistration(eq("domain"), isNull(),
+        verify(panels).requireUsableRegistration(eq("domain"), eq("app-panel-a"), isNull(),
             argThat(usesPassed -> usesPassed.stream().map(ApplicationPanelUse::panelId).toList().equals(List.of("panel-p"))),
-            isNull(), isNull(), eq("calendar"), any(java.util.Locale.class));
+            isNull(), isNull(), eq("calendar"), any(java.util.Locale.class), anyList());
+        var declaration = ArgumentCaptor.forClass(ApplicationCatalog.Declaration.class);
+        verify(access).declare(any(), declaration.capture(), eq(true));
+        assertEquals(false, declaration.getValue().includePlatformAgentsInChat());
+        var sql = ArgumentCaptor.forClass(String.class);
+        var args = ArgumentCaptor.forClass(Object[].class);
+        verify(db).update(sql.capture(), args.capture());
+        assertTrue(sql.getValue().contains("include_platform_agents_in_chat"));
+        assertEquals(false, args.getValue()[args.getValue().length - 1]);
     }
 
     @Test void domainOpeningChecksMaintenanceAndTheActualEntryThroughHttp() throws Exception {
@@ -264,7 +332,7 @@ class PanelApplicationsTest {
     }
 
     @Test void rejectsReferencesThatAreNotInTheCurrentPanelCollectionBeforeSaving() {
-        doThrow(new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST)).when(panels).requireUsableRegistration(eq("domain"), isNull(), eq(List.of(use("schedules-a", null))), isNull(), isNull(), eq("calendar"), isNull());
+        doThrow(new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST)).when(panels).requireUsableRegistration(eq("domain"), eq("app-panel-a"), isNull(), eq(List.of(use("schedules-a", null))), isNull(), isNull(), eq("calendar"), isNull(), anyList());
         assertThrows(ResponseStatusException.class, () -> catalog.putPanelUses("app-panel-a", body(List.of(use("schedules-a", null)), true), user));
         verify(db, never()).update(anyString(), any(Object[].class));
     }
@@ -275,9 +343,10 @@ class PanelApplicationsTest {
         verify(db, never()).update(anyString(), any(Object[].class));
         EntryAuthorizationFixture.allowEdit(authorization, user, existing);
         catalog.putPanelUses("app-panel-a", body(List.of(use("schedules-a", null)), false), user);
-        verify(db).update(startsWith("UPDATE sys_application SET entry="), any(Object[].class));
+        verify(db).update(argThat((String sql) -> sql.startsWith("UPDATE sys_application SET entry=")
+            && !sql.contains("include_platform_agents_in_chat")), any(Object[].class));
         verify(access, never()).declare(any(), any(), anyBoolean());
-        verify(access, never()).initialOpenEntries(any(), anySet());
+        verify(access, never()).initialOpenEntries(any(), anySet(), anyList(), any());
     }
 
     @Test void rejectsAnUnnamedEntryAndIdentifiesIt() {
@@ -385,7 +454,7 @@ class PanelApplicationsTest {
         when(identity.getCurrentUser()).thenReturn(user);
         var http = MockMvcBuilders.standaloneSetup(new AppEntryController(catalog, access),
             new ApplicationController(catalog, identity, new WorkbenchServiceAuthentication("service-fixture")))
-            .setControllerAdvice(new ApplicationErrors()).addInterceptors(new BuildTestAccessInterceptor()).build();
+            .setControllerAdvice(new ApplicationErrors()).build();
 
         var proxy = "/internal/app-entry";
         http.perform(get(proxy).header("X-App-Request-Uri", "/apps/app-connected/config?view=one"))
@@ -395,9 +464,10 @@ class PanelApplicationsTest {
             .andExpect(status().isNoContent())
             .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
                 .string("X-App-Proxy-Path", "/connector/config?view=one"));
+        // A preview's own request to a connected application is the caller's, as it is live.
         http.perform(get(proxy).header("X-App-Request-Uri", "/apps/app-connected/config")
-                .header("X-App-Credential", "verified-user").header(DataSandboxService.HEADER, "{}"))
-            .andExpect(status().isUnprocessableEntity());
+                .header("X-App-Credential", "verified-user").header(PreviewExecution.HEADER, "preview"))
+            .andExpect(status().isNoContent());
 
         String select = "?applicationId=app-panel-a&useId=use-denied";
         http.perform(get("/platform/applications/resolve-entry" + select))

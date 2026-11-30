@@ -1,0 +1,122 @@
+<script setup lang="ts">
+import { cloneVNode, computed, inject, onBeforeUnmount, shallowRef, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { useRoute } from "vue-router";
+import { usePageCounter, type ConversationDisplay, type PanelChatHost, type ServePageComposer } from "@ontomato/agent-shell-ui";
+import type { DirectPanelMount } from "@ontomato/apps-sdk/direct";
+import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
+import { isApplicationPanelUse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
+import { PanelHost, type PanelHostLabels, type PanelInstanceView } from "@ontomato/platform-shell";
+import { platformRoutes } from "@ontomato/platform-shell/routes";
+import { applicationFrameHostKey } from "../application-frame-context";
+import { servePageComposer } from "../app-host";
+import { panelEntryInputs, routeOpenedEntry } from "../panel-entries";
+import { platformPanelHost, type PanelObjectChange } from "../panel-host";
+import type { PanelSessionFeed } from "../panel-session-runs";
+
+const props = defineProps<{
+  display: ConversationDisplay;
+  feed: PanelSessionFeed;
+  chat: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers">;
+}>();
+const emit = defineEmits<{
+  state: [values: Readonly<Record<string, RuntimeJsonValue>>];
+  ready: [mounted: boolean];
+}>();
+const route = useRoute();
+const frame = inject(applicationFrameHostKey, null);
+const pageCounter = usePageCounter();
+const { t, locale, fallbackLocale } = useI18n();
+type PublicPanel = Pick<PanelInstanceView, "refresh" | "applyState" | "invoke"> & {
+  direct: PanelInstanceView["direct"]["value"];
+  mountId: PanelInstanceView["mountId"]["value"];
+};
+const host = shallowRef<PublicPanel | null>(null);
+
+watch(() => Boolean(host.value?.direct), mounted => emit("ready", mounted), { immediate: true });
+onBeforeUnmount(() => { if (host.value?.direct) emit("ready", false); });
+
+function mountedPanel() {
+  if (!host.value?.direct) throw new Error("The conversation panel is not mounted");
+  return host.value;
+}
+
+defineExpose({
+  applyState: (patch: Readonly<Record<string, RuntimeJsonValue>>) => mountedPanel().applyState(patch),
+  invoke: (id: string, input?: Readonly<Record<string, unknown>>) => mountedPanel().invoke(id, input),
+  renderAgentPicker() {
+    const panel = host.value;
+    if (!panel?.direct) return null;
+    const { mount } = panel.direct;
+    if (!("member" in mount) || typeof mount.member !== "function") return null;
+    // Draw this instance's declared nested member in the native column using the SDK's usual member renderer.
+    const picker = (mount as Pick<DirectPanelMount, "member">).member("agentPicker");
+    return cloneVNode(picker, { key: `${panel.mountId}:${String(picker.key)}` });
+  },
+});
+
+function changed(change: PanelObjectChange) {
+  host.value?.refresh(change.target, change.affected, change.operation);
+  props.display.refreshObjects(change);
+}
+
+// The shell resolves entry targets while the adjacent page supplies its own candidate directory.
+const serveNativeComposer: ServePageComposer = expand => watch(
+  () => Boolean(props.display.pageSkill.value ?? props.display.feature.value?.pageSkill),
+  (pageOwnsEntry, _previous, onCleanup) => {
+    if (!pageOwnsEntry) onCleanup(servePageComposer(expand));
+  },
+  { immediate: true, flush: "sync" },
+);
+
+// The route guard already admitted this exact entry for this navigation, including the bundled content.
+const placement = shallowRef<{ use: ApplicationPanelUse; port: ReturnType<typeof platformPanelHost> } | null>(null);
+watch(() => routeOpenedEntry(route, platformRoutes.chat.path), opened => {
+  if (!opened || opened.applicationId !== "agents" || opened.use.id !== "agents" || !isApplicationPanelUse(opened.use)) {
+    placement.value = null;
+    return;
+  }
+  placement.value = {
+    use: opened.use,
+    port: platformPanelHost(opened.applicationId, opened.use, changed, undefined, undefined, pageCounter,
+      undefined, undefined, () => props.display, props.feed, opened.content, props.chat, serveNativeComposer),
+  };
+}, { immediate: true });
+const labels = computed<PanelHostLabels>(() => ({
+  notStarted: t("platform.panelNotStarted"),
+  failures: {
+    fileUnavailable: t("platform.panelFileUnavailable", { file: "{file}" }),
+    scriptThrew: t("platform.panelScriptThrew"),
+    scriptRejected: t("platform.panelScriptRejected"),
+  },
+  content: { styleOutside: t("platform.panelStyleOutside") },
+  refresh: t("common.refresh"),
+}));
+const language = computed(() => ({ locale: locale.value, fallback: String(fallbackLocale.value) }));
+</script>
+
+<template>
+  <PanelHost
+    v-if="placement"
+    :key="placement.use.panelId"
+    :entry-inputs="panelEntryInputs(placement.use, frame?.frameState.value ?? {})"
+    ref="host"
+    class="native-conversation-panel"
+    :port="placement.port"
+    :address="platformRoutes.chat.path"
+    :labels="labels"
+    :language="language"
+    @context="emit('state', $event.state ?? {})"
+    @withdrawn="placement = null"
+  />
+  <p v-else role="alert">{{ t("assistant.loadFailed") }}</p>
+</template>
+
+<style scoped>
+.native-conversation-panel {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+</style>

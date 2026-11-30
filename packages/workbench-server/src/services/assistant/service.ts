@@ -10,12 +10,11 @@ import { ChannelProcessClient } from "../agent-host/process";
 import { agentExecutionCredentials, executionActor } from "./execution";
 import { openAgentCaller } from "../agent-host/caller";
 import type { AgentPrepareRequest, AgentRunContext } from "@ontomato/contracts/agent-channel";
-import type { RuntimeStartRunRequest } from "@ontomato/contracts/agent-runtime";
+import type { RuntimeSessionSnapshot, RuntimeStartRunRequest } from "@ontomato/contracts/agent-runtime";
 import { prepareAnalystRun } from "./prepare";
 import { prepareAppBuilderRun } from "../app-builder/prepare";
 import { visibilityReader } from "../agent-host/presentation";
 import {isAppBuilderKind} from '../app-builder/definition';
-import { presetAgents } from "./preset-definitions";
 import { isOpsDiagnosisKind } from "../ops-diagnosis/definition";
 import { prepareOpsDiagnosisRun } from "../ops-diagnosis/prepare";
 import type { SessionHistoryQuery } from "@ontomato/contracts/session-history";
@@ -27,9 +26,6 @@ import {
 } from "@ontomato/contracts/assistant-chat";
 import { agentHostSessionSchema } from "@ontomato/contracts/agent-host";
 import { listAssistantAgents } from "./agents";
-
-/** The platform's own assistants: the personal workspace lists the sessions of the agents its users built. */
-const platformAgentKinds = presetAgents.map(preset => preset.kind);
 import {
   runtimeArtifactSchema,
   type RuntimeArtifact,
@@ -43,6 +39,7 @@ import {
   getPostgresPool,
   qualifiedTable as table,
 } from "../../infrastructure/postgres";
+import { readOwnedSessionDirectoryPage } from "./session-directory";
 import { assistantStore, type AssistantOwner, type SessionRow, type TurnRow } from "./store";
 import {
   answerText,
@@ -54,7 +51,6 @@ import { agentTasksSnapshotSchema, type AgentTasksSnapshot } from "@ontomato/con
 import { citedDatasetPaths } from "./cited-datasets";
 import { transaction } from "../../infrastructure/postgres-transaction";
 import { HttpError } from "../../utils/errors";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import { createLogger } from "../../logging/logger";
 const db = () => getPostgresPool(),
   logger = createLogger("assistant"),
@@ -68,6 +64,7 @@ const sessionView = (s: SessionRow, latestRun: LatestRun | null) =>
   agentHostSessionSchema.parse({
     id: s.id,
     agentId: s.agent_id,
+    applicationId: s.application_id,
     title: s.title,
     workspaceId: s.workspace_id,
     createdAt: new Date(s.created_at).toISOString(),
@@ -75,7 +72,14 @@ const sessionView = (s: SessionRow, latestRun: LatestRun | null) =>
     latestRun: latestRun ? runStatusView(latestRun) : null,
     origin: s.origin,
   });
-export { sessionView };
+export function assistantSessionSnapshot(row: SessionRow, snapshot: RuntimeSessionSnapshot) {
+  return {
+    session: sessionView(row, snapshot.latestRun?.run ?? null),
+    pendingQuestions: snapshot.pendingQuestions,
+    messages: publicMessages(snapshot.messages),
+    latestRun: snapshot.latestRun ? publicSnapshot(snapshot.latestRun) : null,
+  };
+}
 function requiredBuilderAppId(context: AgentHostCreateSession["context"]) {
   const parsed = z.string().min(1).max(128).safeParse(context?.appId);
   if (!parsed.success)
@@ -118,7 +122,6 @@ export const assistantService = {
     input: {
       agentId?: string;
       workspaceId?: string;
-      analysisOnly?: boolean;
       limit: number;
       cursor?: string;
     },
@@ -132,62 +135,32 @@ export const assistantService = {
             id: z.string().uuid(),
             agentId: z.string().optional(),
             workspaceId: z.string().optional(),
-            analysisOnly: z.boolean().optional(),
           })
+          .strict()
           .parse(JSON.parse(Buffer.from(input.cursor, "base64url").toString()));
       } catch {
         throw new HttpError(400, "Invalid session cursor", "INVALID_REQUEST");
       }
     }
-    if (cursor && (cursor.agentId !== input.agentId || cursor.workspaceId !== input.workspaceId || cursor.analysisOnly !== input.analysisOnly))
+    if (cursor && (cursor.agentId !== input.agentId || cursor.workspaceId !== input.workspaceId))
       throw new HttpError(400, "Cursor filters differ");
-    const rows = (
-      await db().query(
-        `SELECT s.* FROM ${table("assistant_sessions")} s WHERE s.domain_id=$1 AND s.owner_id=$2 AND ($3::uuid IS NULL OR s.agent_id=$3) AND ($7::uuid IS NULL OR s.workspace_id=$7) AND ($4::timestamptz IS NULL OR (s.updated_at,s.id)<($4,$5::uuid))
-         AND (NOT $8::boolean OR (s.workspace_id IS NULL AND EXISTS (SELECT 1 FROM ${table("assistant_agents")} a WHERE a.id=s.agent_id AND a.domain_id=s.domain_id AND a.kind <> ALL($9::text[]))))
-         ORDER BY s.updated_at DESC,s.id DESC LIMIT $6`,
-        [
-          owner.domainId,
-          owner.userId,
-          input.agentId ?? null,
-          cursor?.updatedAt ?? null,
-          cursor?.id ?? null,
-          input.limit + 1,
-          input.workspaceId ?? null,
-          input.analysisOnly ?? false,
-          platformAgentKinds,
-        ],
-      )
-    ).rows as SessionRow[];
-    const selected = rows.slice(0, input.limit);
-    // One status read per page: a row names its latest run, and the run's body is only read by
-    // the history call that opens the conversation.
-    const statuses = selected.length
-      ? await new RuntimeClient(owner.domainId, undefined, owner.userId).sessionStatuses(
-          selected.map((row) => row.id),
-        )
-      : [];
-    const sessions = selected.map((row) =>
-      sessionView(
-        row,
-        statuses.find((s) => s.session.id === row.id)?.latestRun ?? null,
-      ),
-    );
-    const last = selected.at(-1);
+    const { items, next } = await readOwnedSessionDirectoryPage(owner, {
+      agentId: input.agentId,
+      workspaceId: input.workspaceId,
+      limit: input.limit,
+      paginate: true,
+      after: cursor ? { updatedAt: cursor.updatedAt, id: cursor.id } : undefined,
+    });
     return {
-      sessions,
-      nextCursor:
-        rows.length > input.limit && last
-          ? Buffer.from(
-              JSON.stringify({
-                updatedAt: new Date(last.updated_at).toISOString(),
-                id: last.id,
-                agentId: input.agentId,
-                 workspaceId: input.workspaceId,
-                 analysisOnly: input.analysisOnly,
-              }),
-            ).toString("base64url")
-          : null,
+      sessions: items.map(({ session, latestRun }) => sessionView(session, latestRun)),
+      nextCursor: next
+        ? Buffer.from(JSON.stringify({
+          updatedAt: new Date(next.updatedAt).toISOString(),
+          id: next.id,
+          agentId: input.agentId,
+          workspaceId: input.workspaceId,
+        })).toString("base64url")
+        : null,
     };
   },
   async readableSessions(owner: AssistantOwner, ids: string[]) {
@@ -205,12 +178,7 @@ export const assistantService = {
   async snapshot(id: string, owner: AssistantOwner) {
     const row = await assistantStore.session(id, owner),
       s = await new RuntimeClient(owner.domainId, undefined, owner.userId).session(id);
-    return {
-      session: sessionView(await assistantStore.session(row.id, owner), s.latestRun?.run ?? null),
-      pendingQuestions: s.pendingQuestions,
-      messages: publicMessages(s.messages),
-      latestRun: s.latestRun ? publicSnapshot(s.latestRun) : null,
-    };
+    return assistantSessionSnapshot(await assistantStore.session(row.id, owner), s);
   },
   /** The run belongs to this user's session by the workbench's own turn record; no runtime read is needed. */
   async ownRun(sessionId: string, id: string, owner: AssistantOwner) {
@@ -239,11 +207,10 @@ export const assistantService = {
   async channelTasks(sessionId: string, owner: AssistantOwner) {
     return agentTasksSnapshotSchema.parse(await new RuntimeClient(owner.domainId, undefined, owner.userId).request(`/v1/channel/sessions/${sessionId}/tasks`));
   },
-  /** A retrieval task's own run, through the caller scope of the reply that delegated it. */
+  /** Check the reader's parent session. The runtime authorizes the selected task under that parent. */
   async taskProcess(sessionId:string,taskId:string,owner:AssistantOwner) {
-    const task=(await this.tasks(sessionId,owner)).snapshot.tasks.find(task=>task.id===taskId);
-    if(task?.kind!=="agent" || task.process.mode!=="inline") throw new HttpError(404,"Task process not found","NOT_FOUND");
-    return {client:new ChannelProcessClient(owner,sessionId,taskId),process:task.process};
+    await assistantStore.session(sessionId, owner);
+    return new ChannelProcessClient(owner, sessionId, taskId);
   },
   /**
    * Parent completion records its own turn only; delegated executions retain their authorization. A reply that ended
@@ -301,9 +268,12 @@ export const assistantService = {
   async prepare(body: AgentPrepareRequest, owner: AssistantOwner, credentials: AssistantCredentials): Promise<RuntimeStartRunRequest> {
     const { sessionId, runId: id, input, authority } = body;
     const { agent: a } = await this.admitAgent(body.agent.agentId,owner,credentials,authority);
-    // When a logged-in user is present (direct chat or delegated sub-agent under a user chat),
-    // both reads and writes inherit that user's permissions. `execution_user_id` is only for unattended automation.
-    const executionUserId = isAppBuilderKind(a.kind) || isOpsDiagnosisKind(a.kind) || body.userRecipient != null ? null : a.execution_user_id;
+    // With a logged-in user present the run reads and writes as that user, and `execution_user_id` is only for unattended
+    // automation: this agent's own configuration chooses, for a live run whether it is delegated or not. A preview's run
+    // keeps the execution account the runtime binds it to (`executionActor`, null being the initiator's own), so the
+    // preview carries its identity and permissions down; the runtime refuses a start under any other.
+    const executionUserId = authority.executionKind === "preview" && body.executionActor !== undefined ? body.executionActor?.userId ?? null
+      : isAppBuilderKind(a.kind) || isOpsDiagnosisKind(a.kind) || body.userRecipient != null ? null : a.execution_user_id;
     const executionCredentials = await agentExecutionCredentials(a.id, executionUserId, owner, credentials);
     const appId = isAppBuilderKind(a.kind) ? requiredBuilderAppId(body.context) : undefined;
     const project = appId ? await ensureMaterializedWorkspace(owner, credentials, appId) : undefined;
@@ -315,6 +285,7 @@ export const assistantService = {
     const { row: session } = await assistantStore.create(sessionId, owner, a.id, "delegated", project?.workspaceId, true);
     const message = input.content;
     const { row: turn } = await assistantStore.reserve(sessionId,id,message,owner,a.class_names);
+    const preview = isAppBuilderKind(a.kind) || authority.executionKind === "preview";
     const request = await withDomainSkills(owner.domainId,async () => {
       const prepare = isAppBuilderKind(a.kind)
         ? prepareAppBuilderRun
@@ -330,12 +301,11 @@ export const assistantService = {
       return prepare({ a,session,turn,message,input,pageSkillContext,inputId:body.inputId,ontologyContext:null,owner,credentials,executionUserId,executionCredentials,externalVariables:variables.success?variables.data:undefined,reader }, appId);
     });
     await assistantStore.admitted(id,message);
-    return { ...request,input,executionActor:executionActor(executionUserId,owner.domainId),authority: { classNames: a.class_names,executionKind: isAppBuilderKind(a.kind) ? "build-test" : "live" } };
+    return { ...request,input,executionActor:executionActor(executionUserId,owner.domainId),authority: { classNames: a.class_names,executionKind: preview ? "preview" : "live" } };
   },
   async admitAgent(id: string, owner: AssistantOwner, credentials: AssistantCredentials, authority?: AgentRunContext["authority"]) {
     const a = await assistantStore.agent(id,owner);
     if (!a.enabled) throw new HttpError(409,"Agent disabled","AGENT_DISABLED");
-    if (authority?.executionKind === "build-test" && !isAppBuilderKind(a.kind)) throw new HttpError(403,"Build-test runs cannot delegate to a live agent","BUILD_TEST_FORBIDDEN");
     if (authority?.classNames.length) {
       a.class_names = a.class_names.length ? a.class_names.filter(name => authority.classNames.includes(name)) : authority.classNames;
       if (!a.class_names.length) throw new HttpError(403,"No authorized classes in the delegated scope","FORBIDDEN");
@@ -358,7 +328,9 @@ export const assistantService = {
     const client = new RuntimeClient(owner.domainId, undefined, owner.userId, appId ? appWorkspaceSlot(appId) : owner.userId);
     const actor = await openAgentCaller(owner, credentials), agent = { providerId: "workbench", agentId: session.agent_id };
     await client.request(`/v1/channel/sessions/${sessionId}/bind`, "POST", { agent, actor });
-    const channel: AgentRunContext = { agent, actor, authority: { classNames: a.class_names, executionKind: isAppBuilderKind(a.kind) ? "build-test" : "live" }, requestedBy: null, root: { session: { providerId: "workbench", sessionId }, runId: id }, userRecipient: entry === "human" ? {session: {providerId: "workbench",sessionId: sessionId},actor} : null };
+    // The host reports only whether this request itself came from a preview; the runtime owns the conversation identity.
+    const preview = credentials.executionKind === "preview";
+    const channel: AgentRunContext = { agent, actor, authority: { classNames: a.class_names, executionKind: preview ? "preview" : "live" }, requestedBy: null, root: { session: { providerId: "workbench", sessionId }, runId: id }, userRecipient: entry === "human" ? {session: {providerId: "workbench",sessionId: sessionId},actor} : null };
     const context = {
       ...(appId ? { appId } : {}),
       ...(input.variables ? { variables: input.variables } : {}),
@@ -452,16 +424,19 @@ export const assistantService = {
       if (runtime && runtime.run.sessionId !== sessionId)
         throw new HttpError(404, "Run not found");
     }
+    const c = new RuntimeClient(owner.domainId, undefined, owner.userId);
+    const preview = credentials.executionKind === "preview";
+    const cancelIntent = () => c.request(
+      `/v1/sessions/${sessionId}/run-intents/${id}/cancel`,
+      "POST",
+      preview ? { executionKind: "preview" } : {},
+    );
+    if (preview) await cancelIntent();
     if (existing) {
       await closeAuthoringRun(id, sessionId, owner, "cancelled");
       await closeGovernanceWindow(id,owner);
     }
-    const c = new RuntimeClient(owner.domainId, undefined, owner.userId);
-    await c.request(
-      `/v1/sessions/${sessionId}/run-intents/${id}/cancel`,
-      "POST",
-      {},
-    );
+    if (!preview) await cancelIntent();
     try {
       return { run: publicRun((await c.run(id)).run) };
     } catch (e) {

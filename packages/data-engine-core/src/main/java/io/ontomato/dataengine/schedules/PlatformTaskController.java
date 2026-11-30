@@ -1,6 +1,8 @@
 package io.ontomato.dataengine.schedules;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.ontomato.dataengine.service.LangService;
+import io.ontomato.dataengine.service.PreviewExecution;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owned;
 import java.util.Locale;
 import java.util.UUID;
@@ -14,13 +16,14 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class PlatformTaskController {
   private final PlatformTasks service;
+  private final LangService language;
 
   @ExceptionHandler({io.ontomato.dataengine.service.agent.AgentHttpException.class,
       org.springframework.web.server.ResponseStatusException.class, IllegalArgumentException.class,
       org.springframework.http.converter.HttpMessageNotReadableException.class,
       org.springframework.beans.TypeMismatchException.class,
       org.springframework.web.bind.ServletRequestBindingException.class})
-  public ResponseEntity<?> failure(Exception error) {
+  public ResponseEntity<?> failure(Exception error, Locale locale) {
     int status =
         error instanceof io.ontomato.dataengine.service.agent.AgentHttpException credential
             ? credential.status()
@@ -58,7 +61,9 @@ public class PlatformTaskController {
             "code", code, "message", message == null ? "Task request refused" : message);
     if (error instanceof ScheduleException schedule)
       schedule.details.forEach(
-          (key, value) -> detail.set(key, ScheduleJson.JSON.valueToTree(value)));
+          (key, value) -> detail.set(key, value instanceof TaskDefinition.FrequencyBound bound
+              ? ScheduleJson.array().add(bound.localized(language, locale.toLanguageTag()))
+              : ScheduleJson.JSON.valueToTree(value)));
     return ResponseEntity.status(status)
         .body(
             ScheduleJson.object(
@@ -143,8 +148,9 @@ public class PlatformTaskController {
 
   @PostMapping("/{id}/runs")
   public ResponseEntity<JsonNode> run(
-      @PathVariable String id, @RequestHeader("Idempotency-Key") UUID key, Locale locale) {
-    return ResponseEntity.accepted().body(service.manual(id, key, locale.toLanguageTag()));
+      @PathVariable String id, @RequestHeader("Idempotency-Key") UUID key, Locale locale,
+      jakarta.servlet.http.HttpServletRequest request) {
+    return ResponseEntity.accepted().body(service.manual(id, key, locale.toLanguageTag(), PreviewExecution.isPreview(request)));
   }
 
   @GetMapping("/{id}/runs")

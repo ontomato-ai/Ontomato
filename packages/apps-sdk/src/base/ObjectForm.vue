@@ -13,6 +13,7 @@ import { randomId } from "@ontomato/contracts/random-id";
 import type { PanelFormTarget } from "@ontomato/contracts/panel-manifest";
 import {
   declaredCustomerFormSaveName,
+  panelFormInitialValuesSchema,
   panelFormObjectActiveFields,
   pruneInactivePanelFormVariants,
   type PanelFormDescription,
@@ -122,6 +123,8 @@ const props = withDefaults(defineProps<{
    * the field is not fixed.
    */
   fixedFields?: Record<string, { state: string; path?: string } | { literal: RuntimeJsonValue }>;
+  /** Editable defaults by field pointer, captured when the create form mounts. */
+  initialValues?: Readonly<Record<string, RuntimeJsonValue>> | null;
   /**
    * How top-level fields are arranged: `stacked` (default) draws each field's label above its control; `rows` draws
    * each top-level field as a settings row with its name and help on the left, its control and messages in the middle,
@@ -180,6 +183,8 @@ const props = withDefaults(defineProps<{
    * initial baseline value, showing field label, strikethrough previous value, and bold new value. Defaults to `false`.
    */
   showChangeSummary?: boolean;
+  /** Panel message key for a successfully loaded form with no fields. */
+  emptyText?: string;
   /** Optional heading (panel message key or plain text) shown above the change comparison table when `showChangeSummary` is enabled. */
   changeSummaryTitle?: string;
   /**
@@ -446,6 +451,12 @@ const actionFieldReadOnlyReason = computed(() => (
     : "Not modified by the current save action"
 ));
 const isCustomerForm = isCustomerActionForm(member.projection, objectType);
+const hasSiblingDraftConsumer = Object.entries(panel.manifest.members).some(([name, declaration]) =>
+  name !== slot.slot && (
+    Object.values(declaration.operationDrafts ?? {}).some((draft) => draft.slot === slot.slot)
+    || Object.values(declaration.readOperationInputs ?? {}).some((input) => input.draft?.slot === slot.slot)
+  ),
+);
 const admittedSave = computed(() => {
   const currentTarget = target.value;
   return currentTarget ? formSave(member.operations.value, currentTarget, member.projection.operations) : null;
@@ -453,15 +464,18 @@ const admittedSave = computed(() => {
 const saveUnavailable = computed(() => admittedSave.value === null);
 
 /**
- * Field-level read-only overlay derived from the form's admitted save operation:
- * - Without an admitted save (`admittedSave === null`), every non-hidden field becomes read-only (attaching the
- *   Action reason only for customer Action forms, never misleadingly for platform `form.save` forms).
+ * Field-level read-only overlay derived from the form's admitted save operation and sibling draft consumers:
+ * - A form stays editable when its own save is admitted or a sibling member declares consuming its draft.
+ * - Without an admitted save (`admittedSave === null`) and without a sibling draft consumer, every non-hidden field
+ *   becomes read-only (attaching the Action reason only for customer Action forms, never misleadingly for platform `form.save` forms).
  * - With an admitted customer Action save, only unwired fields become read-only with the Action reason.
- * - With an admitted platform `form.save`, only `fixedFields` and owner-declared read-only rules apply.
+ * - With an admitted platform `form.save` (or no admitted own save when a sibling consumes the draft), only
+ *   `fixedFields` and owner-declared read-only rules apply.
  */
 const actionSaveReadOnlyOverlay = computed<{ wiredPaths: ReadonlySet<string>; readOnlyReason?: string } | null>(() => {
   const save = admittedSave.value;
   if (!save) {
+    if (hasSiblingDraftConsumer) return null;
     return {
       wiredPaths: emptyActionSaveWiring().wiredPaths,
       ...(isCustomerForm ? { readOnlyReason: actionFieldReadOnlyReason.value } : {}),
@@ -744,6 +758,8 @@ function restoreDraft(draft: PanelFormDraft) {
   agentFilledPaths.value = draft.agentFilledPaths;
 }
 
+const createDefaults = Object.entries(panelFormInitialValuesSchema.parse(props.initialValues ?? {}));
+
 async function describeBaseline(next: PanelFormTarget, reading: number) {
   let current = await forms.describe({ target: next, changedField: null });
   if (reading !== latestRead) return current;
@@ -752,8 +768,26 @@ async function describeBaseline(next: PanelFormTarget, reading: number) {
   const refresh = Object.entries(fixedValues.value).filter(([path, value]) =>
     !jsonValuesEqual(value, valueAt(current.values, path)) && activeFieldAt(current.fields, fixed, path)?.refreshOnChange,
   );
-  for (const [path] of refresh) {
-    current = await forms.describe({ target: next, values: fixValues(current.values), changedField: path });
+  const defaults = next.kind === "draft" ? createDefaults : [];
+  for (const [path, value, initial] of [
+    ...refresh.map(([path, value]) => [path, value, false] as const),
+    ...defaults.map(([path, value]) => [path, value, true] as const),
+  ]) {
+    let values = fixValues(current.values);
+    if (initial) {
+      const fields = fixDescription(current).fields;
+      const resolved = resolveActiveField(fields, values, path);
+      if (!resolved || resolved.readOnly || isFixed(path) || formSecretPaths(fields, values, { target: path }).length) {
+        throw new Error(`Initial value names a field that cannot be prefilled: ${path}`);
+      }
+      if (jsonValuesEqual(value, valueAt(values, path))) continue;
+      values = withValueAt(values, path, value);
+      if (!resolved.field.refreshOnChange) {
+        current = { ...current, values };
+        continue;
+      }
+    }
+    current = await forms.describe({ target: next, values, changedField: path });
     if (reading !== latestRead) break;
   }
   return current;
@@ -810,7 +844,7 @@ onBeforeUnmount(() => {
   unregisterSave?.();
 });
 
-function activeUserEditedPaths(): string[] {
+function carriedUserEditedPaths(): string[] {
   const invalidPaths = Object.keys(activeInvalid.value);
   return [...userEditedPaths.value].filter((userPath) =>
     invalidPaths.some((invalidPath) => pathsOverlap(invalidPath, userPath))
@@ -886,7 +920,7 @@ async function handleDiscardAction(
   const targetLabel = currentTarget.kind === "object"
     ? panel.instance.objectName(currentTarget.objectType, currentTarget.primaryKey) ?? currentTarget.primaryKey
     : objectType;
-  const hasHumanUnsavedEdits = activeUserEditedPaths().length > 0;
+  const hasHumanUnsavedEdits = carriedUserEditedPaths().length > 0;
   const created = await panel.instance.requestLocalConfirmation({
     agentRun: request.agentContext.agentRun,
     operationLabel: t("platform.discard"),
@@ -1228,8 +1262,9 @@ function remove(path: string) {
 
 /**
  * Local per-branch unsaved draft cache for `refreshOnChange` discriminator fields: switching away from a branch keeps
- * its edited field values locally without polluting the active branch's values or `dirty` state, and switching back
- * restores them.
+ * its edited field values locally without polluting the active branch's values or `dirty` state. When the owner's answer
+ * keeps one of those values at a field the new branch still describes, that edit stays live; values it does not keep stay
+ * in the cache, and switching back restores them.
  */
 interface RefreshBranchDraft {
   readonly entries: readonly { readonly path: string; readonly value: RuntimeJsonValue | undefined }[];
@@ -1252,8 +1287,9 @@ function edit(path: string, next: PanelFormValues, source: "user" | "agent" = "u
   const switchingRefreshBranch = Boolean(
     field?.refreshOnChange && !jsonValuesEqual(valueAt(previousValues, path), valueAt(next, path)),
   );
+  let previousBranchKey: string | null = null;
   if (switchingRefreshBranch) {
-    const previousBranchKey = branchDraftKey(path, valueAt(previousValues, path));
+    previousBranchKey = branchDraftKey(path, valueAt(previousValues, path));
     const branchEdited = [...editedPaths.value].filter(
       (editedPath) => !pathsOverlap(editedPath, path) && !isFixed(editedPath)
         && activeFieldAt(previousFields, previousValues, editedPath) !== undefined,
@@ -1304,7 +1340,7 @@ function edit(path: string, next: PanelFormValues, source: "user" | "agent" = "u
   values.value = next;
   editedAt.set(path, ++edits);
   syncLocalDraft();
-  if (field?.refreshOnChange) askOwner(path);
+  if (field?.refreshOnChange) askOwner(path, previousBranchKey);
 }
 
 /** How many edits the reader has made, and when each path was last edited, counted in them. */
@@ -1313,7 +1349,7 @@ const editedAt = new Map<string, number>();
 /** A question to the owner on its way, and the field changed since that the next question is about. */
 const asking = ref(false);
 let latestAsk = 0;
-let askNext: string | null = null;
+let askNext: { changedField: string; previousBranchKey: string | null } | null = null;
 let askSettledResolvers: (() => void)[] = [];
 function waitForOwnerAsk(): Promise<void> {
   if (!asking.value && askNext === null) return Promise.resolve();
@@ -1332,9 +1368,9 @@ function flushOwnerAskWaiters() {
  * question at a time: edits made while one is on its way wait for its answer and set off one more, for the values then.
  * An answer is for the values it was asked with, so what the reader edited after asking stays as they left it.
  */
-function askOwner(changedField: string) {
+function askOwner(changedField: string, previousBranchKey: string | null = null) {
   if (asking.value) {
-    askNext = changedField;
+    askNext = { changedField, previousBranchKey };
     return;
   }
   asking.value = true;
@@ -1352,8 +1388,41 @@ function askOwner(changedField: string) {
     if (reading !== latestRead) return;
     const localDraft = values.value;
     ownerShown.value = answer;
-    description.value = fixDescription(answer);
-    let baseValues = description.value.values;
+    const shown = fixDescription(answer);
+    description.value = shown;
+    let baseValues = shown.values;
+    if (previousBranchKey !== null) {
+      const previousBranch = branchDrafts.get(previousBranchKey);
+      if (previousBranch) {
+        const carriedEntries = previousBranch.entries.filter((entry) =>
+          activeFieldAt(shown.fields, baseValues, entry.path) !== undefined
+          && jsonValuesEqual(valueAt(baseValues, entry.path), entry.value),
+        );
+        const carriedPaths = new Set(carriedEntries.map((entry) => entry.path));
+        const carriedEdited = previousBranch.editedPaths.filter((entry) => carriedPaths.has(entry));
+        const carriedUserEdited = previousBranch.userEditedPaths.filter((entry) => carriedPaths.has(entry));
+        const carriedAgentFilled = previousBranch.agentFilledPaths.filter((entry) => carriedPaths.has(entry));
+        const carriedSubmitted = previousBranch.submitted.filter((entry) =>
+          carriedPaths.has(entry) || carriedEntries.some((carried) => pathsOverlap(carried.path, entry)),
+        );
+        if (carriedEdited.length > 0) editedPaths.value = new Set([...editedPaths.value, ...carriedEdited]);
+        if (carriedUserEdited.length > 0) userEditedPaths.value = new Set([...userEditedPaths.value, ...carriedUserEdited]);
+        if (carriedAgentFilled.length > 0) agentFilledPaths.value = new Set([...agentFilledPaths.value, ...carriedAgentFilled]);
+        if (carriedSubmitted.length > 0) submitted.value = new Set([...submitted.value, ...carriedSubmitted]);
+        const remainingEntries = previousBranch.entries.filter((entry) => !carriedPaths.has(entry.path));
+        const remaining = {
+          entries: remainingEntries,
+          editedPaths: previousBranch.editedPaths.filter((entry) => !carriedPaths.has(entry)),
+          userEditedPaths: previousBranch.userEditedPaths.filter((entry) => !carriedPaths.has(entry)),
+          agentFilledPaths: previousBranch.agentFilledPaths.filter((entry) => !carriedPaths.has(entry)),
+          submitted: previousBranch.submitted.filter((entry) =>
+            !carriedSubmitted.includes(entry) || remainingEntries.some((remainingEntry) => pathsOverlap(remainingEntry.path, entry)),
+          ),
+        };
+        if (remaining.entries.length === 0 && remaining.submitted.length === 0) branchDrafts.delete(previousBranchKey);
+        else branchDrafts.set(previousBranchKey, remaining);
+      }
+    }
     const cachedBranch = branchDrafts.get(branchDraftKey(changedField, valueAt(localDraft, changedField)));
     if (cachedBranch) {
       for (const entry of cachedBranch.entries) {
@@ -1376,13 +1445,13 @@ function askOwner(changedField: string) {
     errors.value = fieldMessages(answer.errors);
     syncLocalDraft();
   }, (reason) => {
-    if (reading === latestRead) fail(reason, () => askOwner(changedField));
+    if (reading === latestRead) fail(reason, () => askOwner(changedField, previousBranchKey));
   }).finally(() => {
     if (ask !== latestAsk) return;
     asking.value = false;
     const again = askNext;
     askNext = null;
-    if (again !== null) askOwner(again);
+    if (again !== null) askOwner(again.changedField, again.previousBranchKey);
     else flushOwnerAskWaiters();
   });
 }
@@ -1835,9 +1904,9 @@ useProjectionForm({
     // Standard detail 3.8: only block when filling fields that overlap unsaved edits made by the user.
     // Filling untouched fields or revising fields filled by the agent earlier in this session proceeds directly.
     if (!options?.overwriteUnsaved) {
-      const activeUserEdited = activeUserEditedPaths();
+      const carriedUserEdited = carriedUserEditedPaths();
       const conflicts = [...pending.keys()].filter((pointer) =>
-        !isSecret(pointer) && activeUserEdited.some((userPath) => pathsOverlap(pointer, userPath)),
+        !isSecret(pointer) && carriedUserEdited.some((userPath) => pathsOverlap(pointer, userPath)),
       );
       if (conflicts.length > 0) {
         return {
@@ -2547,9 +2616,10 @@ const shown = computed<DataStateResult<PanelFormDescription>>(() => {
       ? reason.state : { status: "error", message: reason.message, retry };
   }
   if (loading.value) return { status: "loading" };
+  if (description.value && props.emptyText && description.value.fields.length === 0) return { status: "empty" };
   return description.value ? { status: "ready", value: description.value } : { status: "awaiting" };
 });
-const labels = useDataStateLabels();
+const labels = useDataStateLabels(() => props.emptyText ? panel.t(props.emptyText) : t("platform.dataEmpty"));
 
 /**
  * Bottom action bar visibility:
@@ -2625,7 +2695,7 @@ const slotScope = computed<ObjectFormSlotScope>(() => ({
     ]"
   >
     <data-state :result="shown" :labels="labels">
-    <!-- The panel frame is sandboxed without allow-forms, so the browser drops a native form submission before any
+    <!-- A panel never uses a native form submission; the SDK handles saving itself, so the browser drops one before any
          submit handler runs: the reader's save is the button's own click. -->
     <el-form
       :label-position="effectiveLabelPosition"

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
   DEFAULT_CHAT_CONTEXT_WINDOW, DEFAULT_MODEL_MAX_RETRIES, DEFAULT_MODEL_TIMEOUT_SECONDS,
-  modelSettingsConfigurationSchema, type ModelEntry, type ModelProvider, type ModelSettingsConfiguration,
+  additionalRequestParametersSchema, modelSettingsConfigurationSchema, type ModelEntry, type ModelProvider, type ModelSettingsConfiguration,
 } from "@ontomato/contracts/model-settings";
 import type { LegacyEmbeddingImport, ModelMigrationMap } from "@ontomato/contracts/model-migration";
 
@@ -40,7 +40,7 @@ const legacyModelSchema = z.object({
   contextWindow: z.number().int().positive().nullish(), maxTokens: z.number().int().positive().nullish(),
   temperature: z.number().nullish(), topP: z.number().nullish(),
   organizationId: z.string().nullish(), projectId: z.string().nullish(),
-  customHeaders: z.record(z.string()).nullish(), customRequestParameters: z.record(z.unknown()).nullish(),
+  customHeaders: z.record(z.string()).nullish(), customRequestParameters: additionalRequestParametersSchema.nullish(),
 }).passthrough();
 const legacyProvidersSchema = z.object({
   providers: z.record(legacyProviderSchema),
@@ -63,29 +63,24 @@ const normalizedHeaders = (headers: Record<string, string> = {}) => Object.fromE
   Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]).sort(([a], [b]) => a!.localeCompare(b!)),
 );
 
-/**
- * A model's public name: the upstream's own ID, and the connection's name appended when the domain already uses that
- * ID. Two models of one connection can never share an upstream ID, so this is the only collision to expect.
- */
+/** Keep the upstream ID where available, then qualify the name within its connection. */
 function publicName(models: Record<string, ModelEntry>, preferred: string, connection: string): string {
   if (!models[preferred]) return preferred;
-  const qualified = `${preferred} (${connection})`;
-  if (!models[qualified]) return qualified;
-  throw new Error(`Two models of connection ${connection} share the name ${preferred}`);
+  let qualified = `${preferred} (${connection})`;
+  for (let suffix = 2; models[qualified]; suffix++) qualified = `${preferred} (${connection}-${suffix})`;
+  return qualified;
 }
 
 interface ConnectionSource {
   provider: ModelProvider;
   apiBase?: string;
   apiKey: string;
-  extraHeaders?: Record<string, string>;
 }
 
 /** Reuse a connection with the same upstream, or take a free name derived from its host. */
 function connectionFor(settings: ModelSettingsConfiguration, source: ConnectionSource): string {
   const equal = (connection: ConnectionSource) => connection.provider === source.provider
-    && connection.apiBase === source.apiBase && connection.apiKey === source.apiKey
-    && JSON.stringify(normalizedHeaders(connection.extraHeaders)) === JSON.stringify(normalizedHeaders(source.extraHeaders));
+    && connection.apiBase === source.apiBase && connection.apiKey === source.apiKey;
   const found = Object.entries(settings.connections).find(([, connection]) => equal(connection));
   if (found) return found[0];
   const base = new URL(source.apiBase ?? "https://gateway").hostname.replace(/[^a-zA-Z0-9.-]/g, "-") || "gateway";
@@ -110,8 +105,6 @@ function chatEntry(model: z.output<typeof legacyProviderSchema>["models"][number
     maxRetries,
     ...(temperature === undefined ? {} : { temperature }),
     ...(topP === undefined ? {} : { topP }),
-    ...(model.input?.includes("image") ? { supportsVision: true } : {}),
-    ...(model.reasoning ? { supportsReasoning: true } : {}),
   };
 }
 
@@ -126,16 +119,16 @@ function migrateProviders(raw: z.output<typeof legacyProvidersSchema>, open: (ke
       provider: legacyApiProviders[provider.api]!,
       apiBase: provider.baseUrl,
       apiKey: open(provider.apiKey),
-      ...(provider.headers && Object.keys(provider.headers).length ? { extraHeaders: provider.headers } : {}),
     };
     settings.connections[id] = connection;
     for (const model of provider.models) {
       const name = publicName(settings.models, model.id, id);
       mapping.references[`${id}/${model.id}`] = name;
-      settings.models[name] = model.type === "chat"
+      const entry: ModelEntry = model.type === "chat"
         ? chatEntry(model, id, timeoutSeconds, maxRetries)
         : { connection: id, model: model.id, type: "embedding", dimensions: model.dimensions!,
           ...(model.maxTokens == null ? {} : { maxOutputTokens: model.maxTokens }), timeoutSeconds, maxRetries };
+      settings.models[name] = { ...entry, ...(provider.headers && { extraHeaders: provider.headers }) };
     }
   }
   return { settings, mapping, discardedKeys: 0 };
@@ -153,14 +146,10 @@ function migrateModels(raw: z.output<typeof legacyModelsSchema>, open: (key: str
     if (model.projectId) headers["openai-project"] = model.projectId;
     Object.assign(headers, normalizedHeaders(model.customHeaders ?? {}));
     const connection = connectionFor(settings, { provider: "custom_openai", apiBase: model.baseUrl,
-      apiKey: model.apiKeys[0] ? open(model.apiKeys[0]) : "unused",
-      ...(Object.keys(headers).length ? { extraHeaders: headers } : {}) });
+      apiKey: model.apiKeys[0] ? open(model.apiKeys[0]) : "unused" });
     const name = publicName(settings.models, model.modelName, connection);
     mapping.references[model.name] = name;
-    // A stored request parameter was merged over the named one, so it is what the model actually called with.
-    const parameters = model.customRequestParameters ?? {};
-    const temperature = (parameters.temperature as number | undefined) ?? model.temperature ?? undefined;
-    const topP = (parameters.top_p as number | undefined) ?? model.topP ?? undefined;
+    const { temperature, topP } = model;
     settings.models[name] = {
       connection,
       model: model.modelName,
@@ -169,8 +158,10 @@ function migrateModels(raw: z.output<typeof legacyModelsSchema>, open: (key: str
       ...(model.maxTokens == null ? {} : { maxOutputTokens: model.maxTokens }),
       timeoutSeconds: model.timeout ? Math.max(1, Math.round(durationMs(model.timeout) / 1000)) : defaults.timeoutSeconds,
       maxRetries: model.maxRetries ?? defaults.maxRetries,
-      ...(temperature === undefined ? {} : { temperature }),
-      ...(topP === undefined ? {} : { topP }),
+      ...(temperature == null ? {} : { temperature }),
+      ...(topP == null ? {} : { topP }),
+      ...(Object.keys(headers).length ? { extraHeaders: headers } : {}),
+      ...(model.customRequestParameters && { additionalRequestParameters: model.customRequestParameters }),
     };
     discardedKeys += Math.max(0, model.apiKeys.length - 1);
   }
@@ -201,10 +192,12 @@ export function migrateLegacyModelSettings(raw: unknown, open: (key: string) => 
 /** One domain's embedding settings from before the model library imported once, as a connection of its own. */
 export function importLegacyEmbedding(settings: ModelSettingsConfiguration, input: LegacyEmbeddingImport): string {
   const connection = connectionFor(settings, { provider: "custom_openai", apiBase: input.baseUrl, apiKey: input.apiKey,
-    ...(input.headers ? { extraHeaders: input.headers } : {}) });
+  });
   const name = publicName(settings.models, input.modelName, connection);
   settings.models[name] = {
     connection, model: input.modelName, type: "embedding", dimensions: input.dimensions,
+    ...(input.sendDimensions === undefined ? {} : { sendDimensions: input.sendDimensions }),
+    ...(input.headers && { extraHeaders: input.headers }),
     timeoutSeconds: input.timeoutMs ? Math.max(1, Math.round(input.timeoutMs / 1000)) : DEFAULT_MODEL_TIMEOUT_SECONDS,
     maxRetries: DEFAULT_MODEL_MAX_RETRIES,
   };

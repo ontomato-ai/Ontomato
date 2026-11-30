@@ -9,12 +9,12 @@ import { directPanelContext } from "./direct";
 import { localDraftStoreKey } from "./local-drafts";
 import { mountDirectPanel, type DirectPanelMount, type DirectPanelMountOptions } from "./direct-mount";
 import DirectProjection, { directMountKey } from "./direct-projection";
-import type { PanelComponent, PanelMount } from "./mount";
+import type { PanelComponent, PanelMount } from "./panel-api";
 import { prepareTemplateComponents } from "./template-components";
 
 /*
  * A panel written with code, run in the platform's own document (big main's ruling, 2026-11-20): reviewed code runs
- * directly, and the frame is the deployment's switch for code that is not. The author writes what a frame runs —
+ * directly, and every panel runs this way. The author writes
  * `panel.html`'s template and `panel.mjs`, which mounts its component with `mountPanel` — and the module runs here on the
  * platform's own Vue and SDK: the instance, its reads (through Node's `/read`), a person's operations, drafts and the
  * conversation entry are a directly rendered panel's, not a second copy.
@@ -130,7 +130,7 @@ async function mountDirectPanelComponent(component: PanelComponent, port: Direct
   return {
     context,
     get appContext(): never {
-      throw new Error("The platform context of a hosted application is a panel frame's; a panel run in the platform's document has none");
+      throw new Error("A panel run in the platform's document has no hosted-application platform context");
     },
   };
 }

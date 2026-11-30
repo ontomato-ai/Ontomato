@@ -39,7 +39,7 @@ beforeEach(() => {
     if (sql.includes("INSERT INTO assistant_sessions")) {
       persisted = {
         id: sessionId, domain_id: owner.domainId, owner_id: owner.userId, agent_id: agentId, workspace_id: params[5],
-        title: "", origin: "user", created_at: now, updated_at: now,
+        title: "", origin: "user", latest_run_id: null, application_id: "app-builder", created_at: now, updated_at: now,
       } as SessionRow;
       return { rowCount: 1 };
     }
@@ -90,4 +90,73 @@ it("allocates no workspace when agent use is denied", async () => {
   await expect(assistantService.create(sessionId, owner, { agentId }, credentials)).rejects.toHaveProperty("status", 403);
   expect(RuntimeClient.prototype.request).not.toHaveBeenCalled();
   expect(persisted).toBeUndefined();
+});
+
+it("binds session filters inside the owner's query before applying the page limit", async () => {
+  mocks.query.mockResolvedValue({ rows: [] });
+  const after = { updatedAt: "2026-11-25T00:00:00.000123Z", id: sessionId };
+  await assistantStore.listSessions(owner, {
+    agentIds: [agentId], agentKinds: ["regular", "custom"], applicationId: "agents", excludeAgentKinds: ["knowledge-governance"],
+    origins: ["user", "scheduled", "delegated"], workspaceId: null, after, search: "%Plan", limit: 3,
+  });
+  const [sql, params] = mocks.query.mock.lastCall!;
+  expect(sql).toContain("LEFT JOIN assistant_agents a ON a.id = s.agent_id AND a.domain_id = s.domain_id");
+  expect(sql).toContain("s.domain_id=$1 AND s.owner_id=$2 AND s.origin=ANY($3::text[])");
+  expect(sql).toContain("s.agent_id=ANY($5::uuid[]) AND a.kind=ANY($6::text[]) AND a.application_id=$7 AND a.kind <> ALL($8::text[])");
+  expect(sql).toContain("s.workspace_id IS NULL AND (s.updated_at,s.id)<($9::timestamptz,$10::uuid)");
+  expect(sql).toContain("ORDER BY s.updated_at DESC, s.id DESC");
+  expect(sql.indexOf("a.application_id=$7")).toBeLessThan(sql.indexOf("LIMIT $11"));
+  expect(sql.indexOf("a.kind <> ALL($8::text[])")).toBeLessThan(sql.indexOf("LIMIT $11"));
+  expect(sql).not.toContain("a.enabled");
+  expect(sql).not.toContain("'agents'");
+  expect(sql).not.toContain("'knowledge-governance'");
+  expect(params).toEqual([
+    owner.domainId, owner.userId, ["user", "scheduled", "delegated"], "%\\%Plan%", [agentId], ["regular", "custom"],
+    "agents", ["knowledge-governance"], after.updatedAt, after.id, 3,
+  ]);
+
+  await assistantStore.listSessions(owner, { agentId, workspaceId, limit: 3 });
+  const [unfilteredSql, unfilteredParams] = mocks.query.mock.lastCall!;
+  expect(unfilteredSql).not.toContain("s.origin");
+  expect(unfilteredSql).not.toContain("s.latest_run_id IS NOT NULL");
+  expect(unfilteredSql).toContain("s.agent_id=$3 AND s.workspace_id=$4");
+  expect(unfilteredParams).toEqual([owner.domainId, owner.userId, agentId, workspaceId, 3]);
+});
+
+
+it("shares the owner page selection while keeping the workspace cursor and raw run status", async () => {
+  const nextId = "44444444-4444-4444-8444-444444444444";
+  const runId = "55555555-5555-4555-8555-555555555555";
+  const row = {
+    id: sessionId, domain_id: owner.domainId, owner_id: owner.userId, agent_id: agentId,
+    workspace_id: workspaceId, title: "My project conversation", origin: "user", latest_run_id: runId,
+    application_id: "app-demo", created_at: now, updated_at: now,
+    cursorUpdatedAt: "2026-11-25T00:00:00.000123Z",
+  };
+  mocks.query.mockResolvedValueOnce({ rows: [row, { ...row, id: nextId }] }).mockResolvedValueOnce({ rows: [] });
+  const select = vi.spyOn(assistantStore, "listSessions");
+  const latestRun = { id: runId, status: "stopped", stopReason: "stop", delegatedRunning: true } as const;
+  const statuses = vi.spyOn(RuntimeClient.prototype, "sessionStatuses").mockResolvedValue([{
+    session: {
+      id: sessionId, domainId: owner.domainId, workspaceId, activeRunId: null,
+      latestRunId: runId, createdAt: now.toISOString(), updatedAt: now.toISOString(),
+    },
+    latestRun,
+  }]);
+
+  const page = await assistantService.list(owner, { workspaceId, agentId, limit: 1 });
+  const cursor = Buffer.from(JSON.stringify({ updatedAt: now.toISOString(), id: sessionId, agentId, workspaceId })).toString("base64url");
+  expect(page).toMatchObject({ sessions: [{ id: sessionId, latestRun }], nextCursor: cursor });
+  expect(statuses.mock.calls).toEqual([[[sessionId]]]);
+  expect(select).toHaveBeenLastCalledWith(owner, { workspaceId, agentId, limit: 2, after: undefined });
+
+  await expect(assistantService.list(owner, { workspaceId, agentId, limit: 1, cursor }))
+    .resolves.toEqual({ sessions: [], nextCursor: null });
+  expect(select).toHaveBeenLastCalledWith(owner, {
+    workspaceId, agentId, limit: 2, after: { id: sessionId, updatedAt: now.toISOString() },
+  });
+  await expect(assistantService.list(owner, { workspaceId: nextId, agentId, limit: 1, cursor }))
+    .rejects.toMatchObject({ status: 400, message: "Cursor filters differ" });
+  expect(select).toHaveBeenCalledTimes(2);
+  expect(statuses.mock.calls).toEqual([[[sessionId]]]);
 });

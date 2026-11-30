@@ -17,6 +17,8 @@ function typeReadDeclarationSchema<ResultId extends string>(result: z.ZodType<Re
   const readDeclaration = {
     source: z.enum(["type", "object"]),
     result,
+    meaning: z.string().min(1).optional(),
+    delivery: z.enum(["value", "append"]).optional(),
     rowType: runtimeKeySchema.optional(),
     outputs: z.record(runtimeKeySchema, panelReadOutputTypeSchema).optional(),
   };
@@ -72,8 +74,10 @@ export const platformTypeTableResponseSchema = z.object({
   objectTypes: z.record(runtimeKeySchema, platformTypeTableEntrySchema),
   /** Targetless domain operations (such as creation or global Actions), listed once by unique ID. */
   operations: z.array(z.lazy(() => platformTypeTableOperationSchema)).optional(),
-  /** Standalone JSON Schemas for the distinct result IDs referenced by the returned reads. */
+  /** JSON Schemas for results used by the returned object reads and the generic customer relationship reads. */
   resultSchemas: z.record(z.lazy(() => panelReadResultIdSchema), runtimeJsonObjectSchema),
+  /** Diagnostic-only rewrite text for retired short names; never valid result references. */
+  retiredResultGuidance: z.record(z.string().min(1), z.string().min(1)).optional(),
   /** Broken published actions have no executable declaration. A missing target has no object type. */
   unavailableActions: z.array(unavailableObjectActionSchema).optional(),
   /** The owner refused the class catalogue without returning class identities. */

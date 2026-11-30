@@ -1,5 +1,5 @@
 import { zodToJsonSchema } from "zod-to-json-schema";
-import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
+import { runtimeJsonObjectSchema, type RuntimeJsonObject } from "@ontomato/contracts/agent-runtime-values";
 import { formFieldPointer, type FormFieldError, type FormValues } from "@ontomato/contracts/form-fields";
 import {
   platformSchedulesPath, platformTaskEnabledSchema, platformTaskInputSchema, platformTaskUpdateSchema,
@@ -14,16 +14,37 @@ export const scheduledTaskPanelSaveSchema = panelFormSaveInputSchema.extend({ re
 
 const taskCreateBody = runtimeJsonObjectSchema.parse(zodToJsonSchema(platformTaskInputSchema));
 const taskUpdateBody = runtimeJsonObjectSchema.parse(zodToJsonSchema(platformTaskUpdateSchema));
-export function scheduledTaskSaveDescription(id: string): PanelFormDescription["save"] {
+type FrequencyVariant = { properties: Record<string, RuntimeJsonObject> };
+
+function withFrequencyMetadata(body: RuntimeJsonObject, valueSchema: RuntimeJsonObject): RuntimeJsonObject {
+  const result = structuredClone(body);
+  // The action and workflow branches already reference the application branch's frequency definition.
+  const [application] = result.anyOf as { properties: { frequency: { anyOf: FrequencyVariant[] } } }[];
+  const variants = application!.properties.frequency.anyOf;
+  for (const { properties: ownerFields } of valueSchema.anyOf as FrequencyVariant[]) {
+    const variant = variants.find(({ properties }) => properties.kind!.const === ownerFields.kind!.const)!;
+    for (const [key, { minimum, maximum }] of Object.entries(ownerFields)) {
+      if (minimum !== undefined) variant.properties[key]!.minimum = minimum;
+      if (maximum !== undefined) variant.properties[key]!.maximum = maximum;
+    }
+  }
+  return result;
+}
+
+export function scheduledTaskSaveDescription(id: string, frequencyValueSchema: RuntimeJsonObject): PanelFormDescription["save"] {
   return {
     method: "PUT",
     path: `${platformSchedulesPath}/${encodeURIComponent(id)}`,
-    bodySchema: taskUpdateBody,
+    bodySchema: withFrequencyMetadata(taskUpdateBody, frequencyValueSchema),
   };
 }
 
-export function scheduledTaskCreateDescription(enabled: boolean): PanelFormDescription["save"] {
-  return { method: "POST", path: `${platformSchedulesPath}?enabled=${enabled}`, bodySchema: taskCreateBody };
+export function scheduledTaskCreateDescription(enabled: boolean, frequencyValueSchema: RuntimeJsonObject): PanelFormDescription["save"] {
+  return {
+    method: "POST",
+    path: `${platformSchedulesPath}?enabled=${enabled}`,
+    bodySchema: withFrequencyMetadata(taskCreateBody, frequencyValueSchema),
+  };
 }
 
 export function taskInput(
@@ -53,6 +74,14 @@ export function applicationDraftErrors(form: PlatformScheduleForm, parameters: F
   for (const { key, required, label } of form.fields) if (required && !form.values[key].trim())
     errors.push({ field: formFieldPointer("/", key), code: "required", message: `${label} is required` });
   return errors;
+}
+
+function presentFrequencyRefusal(error: unknown): never {
+  if (!(error instanceof ScheduleRequestError) || error.code !== "INVALID_REQUEST") throw error;
+  const fields = error.refusal?.fields;
+  if (!fields?.length || !fields.every(field => field.code === "invalid_number" && field.field.startsWith("/frequency/"))) throw error;
+  const panelFields = fields.map(field => ({ ...field, field: `/task${field.field}`, code: "invalid_format" as const }));
+  throw new ScheduleRequestError(422, { code: "FIELD_VALIDATION_FAILED", message: panelFields[0]!.message, fields: panelFields });
 }
 
 /** The same panel submission is executed for a human or an agent. */
@@ -96,14 +125,14 @@ export function scheduledTaskPanelOperations(host: Pick<PlatformSchedulesHost, "
   return {
     async create(values: Readonly<PanelFormValues>, intentId: string) {
       const { input, enabled } = await submission(values);
-      return api.create(input, intentId, enabled);
+      return api.create(input, intentId, enabled).catch(presentFrequencyRefusal);
     },
     async save(id: string, values: Readonly<PanelFormValues>, revision: number, submittedFields?: readonly string[]) {
       const task = await api.task(id);
       const selection = scheduledTaskPanelSubmission(values, submittedFields);
       const { input } = await submission(selection, task, submittedFields !== undefined);
       // Echo the observed revision, not the one returned by the preparatory read.
-      return api.update(id, { ...input, revision });
+      return api.update(id, { ...input, revision }).catch(presentFrequencyRefusal);
     },
     renewCredential: api.renewCredential,
     setEnabled: api.setEnabled,

@@ -25,7 +25,7 @@ configureI18n({
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "skill-panel-reads-"));
 const publicSkillsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "skill-panel-public-"));
 const skillTranslationsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "skill-panel-translations-"));
-installContentLayout({ runtimeRoot: root, prompts: [], runtimeResources: [], publicSkillsRoot, publicSkillTranslationsRoot: skillTranslationsRoot });
+installContentLayout({ runtimeRoot: root, prompts: [], knowledgeRoot: root, runtimeResources: [], publicSkillsRoot, publicSkillTranslationsRoot: skillTranslationsRoot });
 const { createSkillReadAdapter } = await import("../panel-reads");
 const { countAssistantSkills } = await import("../../assistant/skills");
 
@@ -34,7 +34,7 @@ const owner = { domainId: domain, userId: "reader" };
 const credentials = { token: "initiator-token", locale: "en" };
 const governance: RuntimeSkillRef = { namespace: { kind: "provider", provider: "ontology" }, name: "knowledge-governance" };
 const domainSkill: RuntimeSkillRef = { namespace: { kind: "domain", domainId: domain }, name: "domain-helper" };
-const systemOnlySkillNames = ["ontomato-app-builder", "ops-diagnosis", "ontomato-analyst", "data-retrieval"];
+const systemOnlySkillNames = ["ontomato-app-builder", "ops-diagnosis", "data-retrieval"];
 const skillName = (value: unknown) => {
   const parsed = runtimeSkillRefSchema.safeParse(value);
   return parsed.success ? parsed.data.name : undefined;
@@ -171,12 +171,12 @@ it("queries the skill library with search, cursor/size paging, and read-only mar
   const adapter = createSkillReadAdapter(owner, credentials);
 
   const page1 = panelRecordQuerySchema.parse(await adapter.query({ size: 2 }));
-  expect(page1.total).toBe(13);
+  expect(page1.total).toBe(14);
   expect(page1.nextCursor).toBe("2");
   expect(page1.rows).toHaveLength(2);
 
   const page2 = panelRecordQuerySchema.parse(await adapter.query({ cursor: "2", size: 2 }));
-  expect(page2.total).toBe(13);
+  expect(page2.total).toBe(14);
   expect(page2.nextCursor).toBe("4");
   expect(page2.rows).toHaveLength(2);
 
@@ -192,9 +192,10 @@ it("queries the skill library with search, cursor/size paging, and read-only mar
     "ontomato-agent-builder",
     "ontomato-page-operator",
     "ontomato-analyst-assistant",
+    "ontology-query",
+    "knowledge-submit",
     "ontomato-app-builder",
     "ops-diagnosis",
-    "ontomato-analyst",
     "data-retrieval",
     "builtin-guide",
     "alpha-helper",

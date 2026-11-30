@@ -40,13 +40,14 @@ public interface MetricViewService {
 
     MetricView save(MetricView metricView, String lang, Selection publication) throws Exception;
 
+    /** Insert a domain package metric and its stored brief and vector in the replacement transaction. */
+    MetricView insertDomainConfig(MetricView metric, String brief, String vector, String lang);
+
     MetricView saveAdoptedCandidate(MetricView metric, User user, String lang);
 
     MetricView requireExecutable(String id, User user);
 	
 	public void delete(String id, String domainId, String lang) throws Exception;
-
-	String systemDeletionRefusal(String id, String domainId, String lang);
 
 	String systemDeletionRefusal(String id, String lang, SubjectContext subject);
 	

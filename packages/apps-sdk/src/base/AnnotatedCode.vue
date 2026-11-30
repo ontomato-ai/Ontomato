@@ -40,7 +40,7 @@ interface LegendItem {
  * highlighting and scrolling, a deduplicated kind legend, expandable structured detail rows with clickable reference
  * tokens (`refKey`), an optional outdated-code notice when `currentCode` differs from the annotated `code`, and
  * optional summary blocks. Pure presentation: all labels, segments, reference keys, and summaries come from the bound
- * owner's `annotatedCode` datum.
+ * owner's `platform:Action/AnnotatedCode` datum.
  */
 const props = withDefaults(
   defineProps<{

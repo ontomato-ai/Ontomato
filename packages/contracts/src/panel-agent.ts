@@ -2,6 +2,7 @@ import { z } from "zod";
 import { agentExecutionRefSchema, agentSessionRefSchema } from "./agent-channel";
 import { agentQuestionAnswerReceiptSchema } from "./agent-user-questions";
 import { formFieldErrorSchema } from "./form-fields";
+import { panelCandidateOperationSourceSchema, directPanelMemberPathSchema } from "./panel-host";
 import {
   panelMemberPathSchema, panelObjectIdentitySchema, panelOperationCallSchema, panelOperationIdSchema,
   panelOperationSchema,
@@ -12,6 +13,7 @@ import {
 } from "./panel-operations";
 import { ontologyElementRefSchema } from "./ontology-element-ref";
 import { EXECUTE_OBJECT_ACTION } from "./platform-object-types";
+import { panelLocalOperationNameSchema } from "./panel-read-values";
 import { applicationFrameSourceSchema, panelUseRefSchema } from "./product-panels";
 import { panelUploadFileSchema } from "./panel-upload";
 import { runtimeIdSchema, runtimeJsonObjectSchema, runtimeJsonValueSchema, runtimeKeySchema } from "./agent-runtime-values";
@@ -19,6 +21,7 @@ import { runtimeIdSchema, runtimeJsonObjectSchema, runtimeJsonValueSchema, runti
 const key = z.string().min(1).max(200);
 
 export { panelUseRefSchema, type PanelUseRef } from "./product-panels";
+export { panelCandidateOperationSourceSchema, type PanelCandidateOperationSource } from "./panel-host";
 
 /** Node-owned user identity. Unlike a channel actor, userId is the restored initiator's actual host owner ID. */
 const initiatorSchema = z.object({ domainId: runtimeKeySchema, userId: runtimeKeySchema }).strict();
@@ -33,18 +36,29 @@ export const updatePanelOperationSettingsRequestSchema = z.object({ confirmBefor
 export type UpdatePanelOperationSettingsRequest = z.infer<typeof updatePanelOperationSettingsRequestSchema>;
 
 /** Locate the published operation through its actual application use and any nested publisher. */
-export const panelOperationRefSchema = panelUseRefSchema.extend({
+const registeredPanelOperationRefSchema = panelUseRefSchema.extend({
   root: applicationFrameSourceSchema.shape.kind.optional(),
   operationId: panelOperationIdSchema,
   memberPath: z.lazy(() => panelMemberPathSchema.nonempty()).optional(),
 }).strict();
-export type PanelOperationRef = z.infer<typeof panelOperationRefSchema>;
+export type RegisteredPanelOperationRef = z.infer<typeof registeredPanelOperationRefSchema>;
+
+export const panelCandidateOperationRefSchema = z.object({
+  source: panelCandidateOperationSourceSchema,
+  memberPath: directPanelMemberPathSchema,
+  operationId: panelLocalOperationNameSchema,
+}).strict();
+export type PanelCandidateOperationRef = z.infer<typeof panelCandidateOperationRefSchema>;
+
+export const panelOperationRefSchema = z.union([registeredPanelOperationRefSchema, panelCandidateOperationRefSchema]);
+export type PanelOperationRef = RegisteredPanelOperationRef |
+  (PanelCandidateOperationRef & { applicationId?: never; useId?: never; root?: never });
 
 /**
  * Multipart fields of `POST /api/panel-operations/uploads` besides the `file` part: `operation` is this ref as JSON text.
  * The file is kept for the reader and that operation only, and its receipt goes into the call's declared file input.
  */
-export const panelUploadRequestSchema = z.object({ operation: panelOperationRefSchema }).strict();
+export const panelUploadRequestSchema = z.object({ operation: registeredPanelOperationRefSchema }).strict();
 
 /** Identifies the active agent tool call that asked the displayed page to execute an operation. */
 export const panelAgentRunRefSchema = z.object({
@@ -55,7 +69,7 @@ export const panelAgentRunRefSchema = z.object({
 export type PanelAgentRunRef = z.infer<typeof panelAgentRunRefSchema>;
 
 /** Resolve the declared read under the caller's authority without creating a write intent. */
-export const readPanelOperationRequestSchema = panelOperationRefSchema.extend({
+export const readPanelOperationRequestSchema = registeredPanelOperationRefSchema.extend({
   call: panelReadOperationCallSchema,
   agentRun: panelAgentRunRefSchema.optional(),
 });
@@ -67,8 +81,8 @@ const panelHumanSingleInvocationSchema = panelSingleInvocationSchema;
 
 /** Both human and agent confirmation inspect the exact calls that will be decided together. */
 export const inspectPanelOperationImpactRequestSchema = z.union([
-  panelOperationRefSchema.merge(panelSingleInvocationSchema),
-  panelOperationRefSchema.merge(panelBatchInvocationSchema),
+  registeredPanelOperationRefSchema.merge(panelSingleInvocationSchema),
+  registeredPanelOperationRefSchema.merge(panelBatchInvocationSchema),
 ]);
 
 /** Requests conversation confirmation for a destructive action on the live panel. */
@@ -81,15 +95,19 @@ export const localPanelConfirmationRequestSchema = z.object({
 }).strict();
 export type PanelLocalConfirmationRequest = z.infer<typeof localPanelConfirmationRequestSchema>;
 
-const panelHumanIntentScopeSchema = panelOperationRefSchema.extend({
+const panelHumanIntentScope = {
   agentRun: panelAgentRunRefSchema.optional(),
   secretFields: panelOwnerOperationDescriptorSchema.shape.secretFields,
-});
+};
+const registeredPanelHumanIntentScopeSchema = registeredPanelOperationRefSchema.extend(panelHumanIntentScope);
+const candidatePanelHumanIntentScopeSchema = panelCandidateOperationRefSchema.extend(panelHumanIntentScope);
 
 /** Node supplies the intent ID and the initiator from the authenticated reader. */
 export const createPanelHumanOperationIntentRequestSchema = z.union([
-  panelHumanIntentScopeSchema.merge(panelHumanSingleInvocationSchema),
-  panelHumanIntentScopeSchema.merge(panelBatchInvocationSchema),
+  registeredPanelHumanIntentScopeSchema.merge(panelHumanSingleInvocationSchema),
+  registeredPanelHumanIntentScopeSchema.merge(panelBatchInvocationSchema),
+  candidatePanelHumanIntentScopeSchema.merge(panelHumanSingleInvocationSchema),
+  candidatePanelHumanIntentScopeSchema.merge(panelBatchInvocationSchema),
 ]);
 export type CreatePanelHumanOperationIntentRequest = z.infer<typeof createPanelHumanOperationIntentRequestSchema>;
 
@@ -134,8 +152,10 @@ export type PanelHumanOperationPreparation = z.infer<typeof panelHumanOperationP
 /** GET /panel-operation-intents/:intentId and POST /panel-operations/intents/:intentId/dispatch. */
 export const panelHumanOperationIntentParamsSchema = z.object({ intentId: runtimeIdSchema }).strict();
 
-/** The host dispatches the stored call by intent ID. */
-export const dispatchPanelHumanOperationIntentRequestSchema = z.object({}).strict();
+/** The host dispatches the stored call by intent ID from its current candidate when applicable. */
+export const dispatchPanelHumanOperationIntentRequestSchema = z.object({
+  source: panelCandidateOperationSourceSchema.optional(),
+}).strict();
 
 const rejectedFormFields = {
   errors: z.array(formFieldErrorSchema).optional(),
@@ -229,7 +249,7 @@ export const panelWriteOperationSnapshotSchema = panelOwnerOperationDescriptorSc
   id: panelOperationIdSchema,
   kind: z.enum(["form.save", "action"]),
   slot: key,
-  memberPath: panelOperationRefSchema.shape.memberPath,
+  memberPath: registeredPanelOperationRefSchema.shape.memberPath,
   publisherPanelId: key.optional(),
   effect: z.literal("write"),
   action: panelObjectActionSnapshotSchema.optional(),
@@ -241,7 +261,7 @@ export const panelWriteOperationSnapshotSchema = panelOwnerOperationDescriptorSc
 const commonIntentFactsSchema = z.object({
   intentId: runtimeIdSchema,
   use: panelUseRefSchema,
-  root: panelOperationRefSchema.shape.root,
+  root: registeredPanelOperationRefSchema.shape.root,
   panelId: key,
   projectionId: key.nullable(),
   binding: ontologyElementRefSchema.nullable(),
@@ -275,7 +295,11 @@ const humanIntentFactsSchema = commonIntentFactsSchema.extend({
   ...currentOperationFields,
   redactedSecretFields: panelOwnerOperationDescriptorSchema.shape.secretFields,
   source: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("human") }).strict(),
+    z.object({
+      kind: z.literal("human"),
+      /** Present when a person prepared it in a preview: whoever dispatches it, its business-data write is refused. */
+      executionKind: z.literal("preview").optional(),
+    }).strict(),
     z.object({
       kind: z.literal("agent-page"),
       sessionId: runtimeIdSchema,
@@ -285,6 +309,8 @@ const humanIntentFactsSchema = commonIntentFactsSchema.extend({
       autoMode: z.boolean(),
       questionId: runtimeIdSchema.nullable(),
       confirmedBy: runtimeKeySchema.nullable().optional(),
+      /** Present when a preview run prepared it: whoever dispatches it, its business-data write is refused. */
+      executionKind: z.literal("preview").optional(),
     }).strict(),
   ]),
   /** The host reads the frozen decision and names from Node for the same request. */
@@ -292,9 +318,19 @@ const humanIntentFactsSchema = commonIntentFactsSchema.extend({
   /** Set when an unexecuted confirmation is cancelled or invalidated because page/form state changed. */
   invalidated: z.object({ code: key, message: z.string() }).strict().optional(),
 });
+const candidateHumanIntentFactsSchema = humanIntentFactsSchema.omit({ use: true, root: true }).extend({
+  panelId: key.nullable(),
+  candidate: z.object({
+    ref: panelCandidateOperationRefSchema,
+    workspaceId: runtimeKeySchema.nullable(),
+    bindingDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+  }).strict(),
+});
 export const panelHumanOperationIntentSchema = z.union([
   humanIntentFactsSchema.merge(panelHumanSingleInvocationSchema),
   humanIntentFactsSchema.merge(panelBatchInvocationSchema),
+  candidateHumanIntentFactsSchema.merge(panelHumanSingleInvocationSchema),
+  candidateHumanIntentFactsSchema.merge(panelBatchInvocationSchema),
 ]);
 export type PanelHumanOperationIntent = z.infer<typeof panelHumanOperationIntentSchema>;
 
@@ -339,6 +375,13 @@ export const panelHumanOperationDispatchResponseSchema = z.discriminatedUnion("k
   dispatchedResponseSchema, notDispatchedResponseSchema,
 ]);
 export type PanelHumanOperationDispatchResponse = z.infer<typeof panelHumanOperationDispatchResponseSchema>;
+
+/** A person's decision about a prepared write, with the dispatch receipt when it proceeds. */
+export const panelOperationConfirmationResultSchema = z.discriminatedUnion("decision", [
+  z.object({ decision: z.literal("cancel") }).strict(),
+  z.object({ decision: z.literal("confirm"), response: panelHumanOperationDispatchResponseSchema }).strict(),
+]);
+export type PanelOperationConfirmationResult = z.infer<typeof panelOperationConfirmationResultSchema>;
 
 export type SinglePanelOperationOutcome = z.infer<typeof singleOutcomeSchema>;
 export type BatchItemOperationOutcome = z.infer<typeof batchItemOutcomeSchema>;

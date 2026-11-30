@@ -95,13 +95,13 @@ test("action parameters preserve arrays and runtime dates; application form UTF-
   assert.equal(contract.platformScheduleContentSchema.safeParse(Object.fromEntries(Array.from({ length: 101 }, (_, i) => [String(i), ""]))).success, false);
 });
 
-test("frequency boundaries remain shared while Spring owns cron interpretation", () => {
+test("frequency transport preserves bounds violations for the Java owner", () => {
   for (const value of examples.frequencies) roundTrip(contract.platformTaskFrequencySchema, value);
   for (const value of [
-    { kind: "interval", every: 0, unit: "hour" }, { kind: "interval", every: 1.5, unit: "day" },
-    { kind: "daily", time: "24:00" }, { kind: "weekly", weekday: 0, time: "12:00" },
-    { kind: "monthly", day: 32, time: "12:00" }, { kind: "cron", expression: " " },
+    { kind: "interval", every: 1.5, unit: "day" }, { kind: "daily", time: "24:00" }, { kind: "cron", expression: " " },
   ]) assert.equal(contract.platformTaskFrequencySchema.safeParse(value).success, false);
+  for (const every of [0, 1001])
+    roundTrip(contract.platformTaskFrequencySchema, { kind: "interval", every, unit: "hour" });
   contract.platformScheduleTimeZoneSchema.parse("Asia/Shanghai");
   contract.platformScheduleTimeZoneSchema.parse("UTC");
   assert.equal(contract.platformScheduleTimeZoneSchema.safeParse("invalid/timezone").success, false);

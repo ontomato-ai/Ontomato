@@ -21,7 +21,8 @@ vi.mock("../../../infrastructure/postgres-transaction", () => ({
 }));
 vi.mock("../../../infrastructure/product-write-lock", () => ({ lockProducts: async () => {} }));
 vi.mock("../../product-panels/component-users", () => ({ findComponentUsers: vi.fn(), declarationChanges: vi.fn() }));
-vi.mock("../../product-governance/authorization", () => ({
+vi.mock("../../product-governance/authorization", async original => ({
+  ...await original<typeof import("../../product-governance/authorization")>(),
   requireObject: mocks.requireObject,
   writeFirstPublication: mocks.writeFirstPublication,
   decideObjects: mocks.decideObjects,
@@ -110,6 +111,65 @@ describe("checkDomainComponentSource", () => {
     ].join("\n");
 
     await expect(checkDomainComponentSource(componentInput(source))).resolves.toBeUndefined();
+  });
+});
+
+
+describe("domain component result references", () => {
+  const owner = { domainId: "d", userId: "author" };
+  const credentials = { token: "viewer-token" };
+  const base = componentInput("export default {}");
+
+  function withResults(results: unknown) {
+    return {
+      ...base,
+      declaration: {
+        ...base.declaration,
+        data: { output: { results, required: true } },
+      },
+    };
+  }
+
+  function createRequest(results: unknown) {
+    return registerDomainComponentRequestSchema.parse({
+      ...withResults(results), publicationAccess: { kind: "domain" },
+    });
+  }
+
+  it("rejects a retired owner short name with the exact path and owner replacement on POST and PUT", async () => {
+    const create = createRequest(["metricOutput"]);
+    await expect(registerDomainComponent(owner, credentials, create)).rejects.toMatchObject({
+      status: 400, code: "PANEL_READ_RESULT_UNDECLARED",
+    });
+    await expect(registerDomainComponent(owner, credentials, create)).rejects.toThrow(
+      /data\.output\.results entry 'metricOutput'.*platform:MetricView\/Output/u,
+    );
+
+    const update = updateDomainComponentRequestSchema.parse({ ...withResults(["metricOutput"]), revision: 1 });
+    await expect(updateDomainComponent(owner, credentials, base.declaration.componentId, update)).rejects.toThrow(
+      /data\.output\.results entry 'metricOutput'.*platform:MetricView\/Output/u,
+    );
+  });
+
+  it("rejects unknown qualified names and retired catalogue names with their rewrite direction", async () => {
+    await expect(registerDomainComponent(owner, credentials, createRequest(["platform:MetricView/Missing"]))).rejects.toThrow(
+      /data\.output\.results references undeclared result 'platform:MetricView\/Missing'/u,
+    );
+    await expect(registerDomainComponent(owner, credentials, createRequest(["productPanelRecord"]))).rejects.toThrow(
+      /data\.output\.results entry 'productPanelRecord'.*panel record read.*panelRecord/u,
+    );
+  });
+
+  it("accepts the transparent string alone and rejects it as an array member before registration", () => {
+    expect(() => createRequest("fromBinding")).not.toThrow();
+    for (const results of [["fromBinding"], ["panelRecord", "fromBinding"]]) {
+      const parsed = registerDomainComponentRequestSchema.safeParse({
+        ...withResults(results), publicationAccess: { kind: "domain" },
+      });
+      expect(parsed.success).toBe(false);
+      expect(parsed.success ? undefined : parsed.error.issues.map(issue => issue.message).join("\n"))
+        .toContain('Use results: "fromBinding" alone');
+    }
   });
 });
 

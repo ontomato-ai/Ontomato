@@ -2,10 +2,9 @@ import express from 'express';
 import type {Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {afterAll,afterEach,beforeAll,beforeEach,expect,it,vi} from 'vitest';
-const mocks=vi.hoisted(()=>({restore:vi.fn(),run:vi.fn(),ownedRun:vi.fn(),authoring:vi.fn(),adopt:vi.fn(),workspace:vi.fn(),buildTest:vi.fn()}));
-vi.mock('../../../services/app-builder/build-tests',()=>({
- sessionBuildTestWorkspace:mocks.workspace,
- WorkspaceBuildTests:class { current=mocks.buildTest; },
+const mocks=vi.hoisted(()=>({restore:vi.fn(),run:vi.fn(),ownedRun:vi.fn(),authoring:vi.fn(),adopt:vi.fn(),session:vi.fn(),agent:vi.fn()}));
+vi.mock('../../../services/assistant/store',()=>({
+ assistantStore:{session:mocks.session,agent:mocks.agent},
 }));
 vi.mock('../../../services/assistant/authoring',()=>({executeAuthoring:mocks.authoring,adoptAppBuilderDefinition:mocks.adopt}));
 vi.mock('../../../core/skills/registry/manager',()=>({skillRegistryManager:{}}));
@@ -36,40 +35,120 @@ function credential(path: string) {return callbackCredential({scope:{purpose:"ex
 async function call(path:string,extra:Record<string,string>={},method='POST',token=credential(path)) {
  return nativeFetch(base+`/api/assistant/executions/${run}/`+path,{method,headers:{'content-type':'application/json','X-Ontomato-Callback-Credential':token,'X-Ontomato-Run-Id':run,...extra},...(method==='GET'||method==='HEAD'?{}:{body:'{}'})});
 }
+it("forwards a knowledge submission as the run's execution user with its conversation source", async () => {
+ const upstream=vi.fn(async(_url:string,_init?:Parameters<typeof fetch>[1])=>Response.json({id:"knowledge_1",status:0,created:true}));
+ vi.stubGlobal("fetch",upstream);
+ mocks.restore.mockResolvedValue({run:{sessionId:other},executionUserId:"V",retrievalScopeId:null,credentials:{token:"execution-token",locale:"en"}});
+ const response=await nativeFetch(base+`/api/assistant/executions/${run}/knowledge-submit`,{method:"POST",headers:{"content-type":"application/json","X-Ontomato-Callback-Credential":credential("knowledge-submit"),"X-Ontomato-Run-Id":run},body:JSON.stringify({title:"Title",text:"Text",quote:"原话"})});
+ expect(response.status).toBe(200);
+ expect(upstream.mock.calls[0]?.[0]).toBe("http://ontology.test/ontology/knowledge-submissions");
+ expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toEqual({title:"Title",text:"Text",quote:"原话",source:{sessionId:other,runId:run}});
+ expect(new Headers(upstream.mock.calls[0]?.[1]?.headers).get("tk")).toBe("execution-token");
+});
+
 it("resolves the workspace only for the active App Builder session", async () => {
  const path = "workbench/api/app-builder/workspace";
+ mocks.run.mockResolvedValue({status:"running",sessionId:other});
+ mocks.session.mockResolvedValue({workspace_id:run,agent_id:"regular-agent"});
+ mocks.agent.mockResolvedValue({kind:"regular"});
  expect((await call(path, {}, "GET")).status).toBe(403);
- expect(mocks.workspace).not.toHaveBeenCalled();
- mocks.run.mockResolvedValue({status:"running",sessionId:other,channel:{authority:{executionKind:"build-test"}}});
- mocks.workspace.mockResolvedValue(run);
+ expect(mocks.agent).toHaveBeenCalledWith("regular-agent",{userId:"U",domainId:"domain"});
+ vi.clearAllMocks();
+ mocks.run.mockResolvedValue({status:"running",sessionId:other,channel:{authority:{executionKind:"live"}}});
+ mocks.session.mockResolvedValue({workspace_id:run,agent_id:"builder"});
+ mocks.agent.mockResolvedValue({kind:"app-builder"});
  const response = await call(path, {}, "GET");
  expect(await response.json()).toEqual({workspaceId:run});
- expect(mocks.workspace).toHaveBeenCalledWith({userId:"U",domainId:"domain"},other);
+ expect(mocks.session).toHaveBeenCalledWith(other,{userId:"U",domainId:"domain"});
+ expect(mocks.agent).toHaveBeenCalledWith("builder",{userId:"U",domainId:"domain"});
+ // A preview run of an ordinary agent is not an App Builder run.
+ mocks.run.mockResolvedValue({status:"running",sessionId:other,channel:{authority:{executionKind:"preview"}}});
+ mocks.agent.mockResolvedValue({kind:"regular"});
+ expect((await call(path, {}, "GET")).status).toBe(403);
 });
-it.each([{contextId:other},null])("binds action execution to the run workspace even if the sandbox leaves out the header: %j", async current => {
+it("injects the exact preview execution header from the run authority", async () => {
  const upstream=vi.fn(async(_url: string,_init?:Parameters<typeof fetch>[1])=>Response.json({result:"test"}));
  vi.stubGlobal("fetch",upstream);
- mocks.restore.mockResolvedValue({run:{sessionId:other,channel:{authority:{executionKind:"build-test"}}},credentials:{locale:"en"}});
- mocks.workspace.mockResolvedValue(run);
- mocks.buildTest.mockResolvedValue(current);
+ mocks.restore.mockResolvedValue({run:{sessionId:other,channel:{authority:{executionKind:"preview"}}},credentials:{locale:"en"}});
  expect((await call("ontology/action/execute")).status).toBe(200);
- expect(mocks.workspace).toHaveBeenCalledWith({userId:"U",domainId:"domain"},other);
  expect(new Headers(upstream.mock.calls[0]?.[1]?.headers).get("X-Ontomato-Execution-Context"))
-   .toBe(JSON.stringify({kind:"build-test",contextId:current?.contextId??null}));
+   .toBe('preview');
 });
-it("does not let a build-test run select a different context or omit the marker for other data paths", async () => {
+it("forwards no execution context for a live run", async () => {
+ const upstream=vi.fn(async(_url: string,_init?:Parameters<typeof fetch>[1])=>Response.json({result:"test"}));
+ vi.stubGlobal("fetch",upstream);
+ expect((await call("ontology/action/execute")).status).toBe(200);
+ expect(new Headers(upstream.mock.calls[0]?.[1]?.headers).get("X-Ontomato-Execution-Context")).toBeNull();
+});
+it("ignores a caller-supplied execution context and forwards only the run authority", async () => {
  const upstream = vi.fn(async (_url: string, _request: NonNullable<Parameters<typeof fetch>[1]>) => Response.json({}));
  vi.stubGlobal("fetch", upstream);
  mocks.restore.mockResolvedValue({
-   run: { channel: { authority: { executionKind: "build-test", executionContextId: other } } },
+   run: { channel: { authority: { executionKind: "preview" } } },
    credentials: { token: "initiator-token", locale: "en" },
  });
- const override = JSON.stringify({ kind: "build-test", contextId: run });
- expect((await call("ontology/action/execute", { "X-Ontomato-Execution-Context": override })).status).toBe(403);
- expect(upstream).not.toHaveBeenCalled();
- expect((await call("ontology/dsl/executeV1")).status).toBe(200);
- expect(new Headers(upstream.mock.calls[0]?.[1]?.headers).get("X-Ontomato-Execution-Context"))
-   .toBe(JSON.stringify({ kind: "build-test", contextId: other }));
+ for (const stated of ['preview', '{"kind":"live"}']) {
+   upstream.mockClear();
+   expect((await call("ontology/action/execute", { "X-Ontomato-Execution-Context": stated })).status).toBe(200);
+   expect(new Headers(upstream.mock.calls[0]?.[1]?.headers).get("X-Ontomato-Execution-Context")).toBe('preview');
+   upstream.mockClear();
+   expect((await call("ontology/dsl/executeV1", { "X-Ontomato-Execution-Context": stated })).status).toBe(200);
+   expect(new Headers(upstream.mock.calls[0]?.[1]?.headers).get("X-Ontomato-Execution-Context")).toBe('preview');
+ }
+});
+
+it("marks every callback request of a preview run", async () => {
+ const upstream = vi.fn(async (_url: string, _request?: Parameters<typeof fetch>[1]) => Response.json({ success: true }));
+ vi.stubGlobal("fetch", upstream);
+ mocks.restore.mockResolvedValue({
+   run: { channel: { authority: { executionKind: "preview" } } },
+   credentials: { token: "initiator-token", locale: "en" },
+ });
+ const marked = async (path: string, method = "POST") => {
+   upstream.mockClear();
+   expect((await call(path, {}, method)).status).toBe(200);
+   return new Headers(upstream.mock.calls[0]?.[1]?.headers).get("X-Ontomato-Execution-Context");
+ };
+ expect(await marked("ontology/action/execute")).toBe('preview');
+ expect(await marked("ontology/writeFunctionOperation/insert")).toBe('preview');
+ expect(await marked("ontology/writeFunctionOperation/deleteVector")).toBe('preview');
+ expect(await marked("ontology/vectorResource/upload")).toBe('preview');
+ expect(await marked("ontology/vectorResource/delete")).toBe('preview');
+ expect(await marked("ontology/platform/triggers/trigger-1/runs")).toBe('preview');
+ // The workbench dispatch carries a prepared operation out as this run, so the Action it executes is refused too.
+ expect(await marked("workbench/api/panel-operations/intents/8f5df4a4-e30b-48cb-831a-33b759144f76/dispatch")).toBe('preview');
+ // Starting a workflow run, and a conversation with its runs, which then run as the preview.
+ expect(await marked("workbench/api/praxis/runs")).toBe('preview');
+ expect(await marked("workbench/api/assistant/sessions")).toBe('preview');
+ expect(await marked("workbench/api/assistant/sessions/8f5df4a4-e30b-48cb-831a-33b759144f76/runs")).toBe('preview');
+ // The legacy diagnosis conversations and their runs, which then run as the preview.
+ for (const entry of [
+   "workbench/api/observe/agent/sessions", "workbench/api/observe/agent/sessions/8f5df4a4-e30b-48cb-831a-33b759144f76/runs",
+   "workbench/api/observe/diagnoses",
+ ]) expect(await marked(entry), entry).toBe('preview');
+ // Platform work carries the same identity; its owners do not treat it as a business-write refusal.
+ for (const entry of [
+   "workbench/api/assistant/sessions/8f5df4a4-e30b-48cb-831a-33b759144f76/runs/8f5df4a4-e30b-48cb-831a-33b759144f76/cancel",
+   "workbench/api/observe/agent/sessions/8f5df4a4-e30b-48cb-831a-33b759144f76/runs/8f5df4a4-e30b-48cb-831a-33b759144f76/cancel",
+   "ontology/ontology/ai/sessions/8f5df4a4-e30b-48cb-831a-33b759144f76/runs/8f5df4a4-e30b-48cb-831a-33b759144f76/cancel",
+   "workbench/api/observe/autotest/runs", "workbench/api/observe/autotest/runs/run-1/stop", "workbench/api/observe/autotest/case-sets",
+ ]) expect(await marked(entry), entry).toBe('preview');
+ for (const entry of ["workbench/api/observe/autotest/runs/run-1", "workbench/api/assistant/sessions/8f5df4a4-e30b-48cb-831a-33b759144f76",
+   "workbench/api/workspaces/8f5df4a4-e30b-48cb-831a-33b759144f76", "ontology/ontology/ai/sessions/8f5df4a4-e30b-48cb-831a-33b759144f76"])
+   expect(await marked(entry, "DELETE"), entry).toBe('preview');
+ // Reads, definition writes and platform writes carry it too; their owners judge permission as they do live.
+ expect(await marked("ontology/writeFunctionOperation/query")).toBe('preview');
+ expect(await marked("ontology/ontology/query/execute-dsl")).toBe('preview');
+ expect(await marked("ontology/function/save")).toBe('preview');
+ expect(await marked("ontology/action/setStatus")).toBe('preview');
+ expect(await marked("ontology/metricView/save")).toBe('preview');
+ expect(await marked("ontology/function/delete")).toBe('preview');
+ expect(await marked("ontology/platform/triggers")).toBe('preview');
+ expect(await marked("ontology/action/trial")).toBe('preview');
+ expect(await marked("workbench/api/assistant/agent-definitions")).toBe('preview');
+ expect(await marked("workbench/api/product-panels/read")).toBe('preview');
+ // Preparing a page operation carries the identity so the operation is recorded as the preview's.
+ expect(await marked("workbench/api/panel-operations/intents")).toBe('preview');
 });
 
 it('restores the initiator before resolving the executor and forwards only ordinary business authentication',async()=>{
@@ -263,9 +342,6 @@ it.each([
   ["GET", `workbench/api/workspaces/${other}/tree`, `http://workbench.test/api/workspaces/${other}/tree`],
   ["GET", `workbench/api/workspaces/${other}/files/content?path=panel.json`, `http://workbench.test/api/workspaces/${other}/files/content?path=panel.json`],
   ["GET", `workbench/api/workspaces/${other}/panel-candidate?ref=working`, `http://workbench.test/api/workspaces/${other}/panel-candidate?ref=working`],
-  ["GET", `workbench/api/workspaces/${other}/build-tests`, `http://workbench.test/api/workspaces/${other}/build-tests`],
-  ["POST", `workbench/api/workspaces/${other}/build-tests`, `http://workbench.test/api/workspaces/${other}/build-tests`],
-  ["DELETE", `workbench/api/workspaces/${other}/build-tests`, `http://workbench.test/api/workspaces/${other}/build-tests`],
   ["POST", `workbench/api/workspaces/${other}/import`, `http://workbench.test/api/workspaces/${other}/import`],
   ["POST", `workbench/api/workspaces/${other}/publish`, `http://workbench.test/api/workspaces/${other}/publish`],
   ["GET", "workbench/api/product-panels/panel-1", "http://workbench.test/api/product-panels/panel-1"],
@@ -273,7 +349,6 @@ it.each([
   ["DELETE", "workbench/api/product-panels/panel-1", "http://workbench.test/api/product-panels/panel-1"],
   ["GET", "workbench/api/product-projections/proj-1", "http://workbench.test/api/product-projections/proj-1"],
   ["PUT", "workbench/api/product-projections/proj-1", "http://workbench.test/api/product-projections/proj-1"],
-  ["GET", "workbench/api/product-projections/proj-1/used-by", "http://workbench.test/api/product-projections/proj-1/used-by"],
   ["PUT", "workbench/api/business-definitions/members", "http://workbench.test/api/business-definitions/members"],
   ["PUT", "workbench/api/business-definition-triggers/change", "http://workbench.test/api/business-definition-triggers/change"],
   ["POST", "workbench/api/dashboards/create", "http://workbench.test/api/dashboards/create"],
@@ -329,21 +404,28 @@ it("forwards projection catalog list queries with componentId and objectType fil
   );
 });
 
-it("forwards the bound execution context and reuse-panel header", async () => {
+it("forwards the reuse-panel header", async () => {
   const upstream = vi.fn(async (_url: string, _request?: Parameters<typeof fetch>[1]) => Response.json({ ok: true }));
   vi.stubGlobal("fetch", upstream);
-  mocks.restore.mockResolvedValue({
-    run: { channel: { authority: { executionKind: "build-test", executionContextId: "ctx-1" } } },
-    credentials: { token: "initiator-token", locale: "en" },
-  });
   const response = await call("workbench/api/product-projections/proj-1", {
-    "X-Ontomato-Execution-Context": JSON.stringify({ kind: "build-test", contextId: "ctx-1" }),
     "X-Ontomato-Projection-Reuse-Panel": "panel-1",
   }, "PUT");
   expect(response.status).toBe(200);
   expect(upstream.mock.calls[0]?.[1]?.headers).toMatchObject({
-    "X-Ontomato-Execution-Context": JSON.stringify({ kind: "build-test", contextId: "ctx-1" }),
     "X-Ontomato-Projection-Reuse-Panel": "panel-1",
+  });
+});
+
+it("carries a preview into the panel operation dispatch, which executes the Action at its owner", async () => {
+  const upstream = vi.fn(async (_url: string, _request?: Parameters<typeof fetch>[1]) => Response.json({ ok: true }));
+  vi.stubGlobal("fetch", upstream);
+  mocks.restore.mockResolvedValue({
+    run: { channel: { authority: { executionKind: "preview" } } },
+    credentials: { token: "initiator-token", locale: "en" },
+  });
+  expect((await call("workbench/api/panel-operations/intents/8f5df4a4-e30b-48cb-831a-33b759144f76/dispatch")).status).toBe(200);
+  expect(upstream.mock.calls[0]?.[1]?.headers).toMatchObject({
+    "X-Ontomato-Execution-Context": 'preview',
   });
 });
 

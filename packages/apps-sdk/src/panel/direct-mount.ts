@@ -10,6 +10,7 @@ import {
 } from "./direct";
 import { runPanel } from "./lifecycle";
 import { type PanelMessages, type ProductProjectionRenderResponse } from "@ontomato/contracts/product-panels";
+import type { PanelCandidateOperationSource } from "@ontomato/contracts/panel-host";
 import { panelHumanOperations, type PanelOperationUse } from "./human-operations";
 import type { PlatformRequests } from "./platform-objects";
 import { readComponentPackage, readProjectionForRender } from "./platform-requests";
@@ -26,7 +27,7 @@ import PanelMember from "./PanelMember.vue";
  * member's data through the host's one read port.
  */
 
-export interface DirectPanelMountOptions extends Pick<DirectPanelInstanceOptions, "read" | "confirmOperation" | "translate" | "expandPageComposer" | "navigate" | "currentUser" | "localDrafts"> {
+export interface DirectPanelMountOptions extends Pick<DirectPanelInstanceOptions, "read" | "observe" | "confirmOperation" | "translate" | "expandPageComposer" | "navigate" | "currentUser" | "localDrafts"> {
   manifest: PanelManifest;
   run: DirectPanelRun;
   /** The platform's request path, as the reader: projection records and the coordinator's operations. */
@@ -41,8 +42,9 @@ export interface DirectPanelMountOptions extends Pick<DirectPanelInstanceOptions
   panelDomainComponents?: Readonly<Record<string, DomainComponentRuntime>>;
   /** Built-in SDK projection component IDs already known from bundled/cached definitions to preload before mount. */
   preloadComponentIds?: readonly string[];
-  /** The application use the panel runs as (with `root: "frame"` for the frame); a preview runs as none and runs no operation. */
+  /** Registered placement, including the application frame root when applicable. */
   use: PanelOperationUse | null;
+  operationSource?: PanelCandidateOperationSource;
   /** The panel's own words (its content's messages), in the platform's language with the deployment's default behind. */
   messages: PanelMessages;
   locale: Readonly<Ref<string>>;
@@ -96,6 +98,7 @@ export function mountDirectPanel(options: DirectPanelMountOptions): DirectPanelM
       windowOverlayRoot: run.windowOverlayRoot,
       shown: run.shown,
       read: options.read,
+      observe: options.observe,
       confirmOperation: options.confirmOperation,
       expandPageComposer: options.expandPageComposer,
       navigate: options.navigate,
@@ -110,7 +113,7 @@ export function mountDirectPanel(options: DirectPanelMountOptions): DirectPanelM
       ...(options.memberPath ? { memberPath: options.memberPath } : {}),
       translate: options.translate,
       text: createPanelText(options.messages, options.locale, options.defaultLocale),
-      operations: panelHumanOperations(options.use, requests),
+      operations: panelHumanOperations(options.use, requests, options.operationSource),
       readProjection: async (id, readOptions) => {
         const read = options.readProjection
           ? (readOptions ? options.readProjection(id, readOptions) : options.readProjection(id))

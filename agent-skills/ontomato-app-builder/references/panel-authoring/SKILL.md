@@ -19,12 +19,19 @@ description: Build an Ontomato application panel from declared read functions, o
 2. **Respect the four boundaries:**
    - **Hierarchy**: platform sidebar → application menu / frame (use the platform's default application menu unless
      authoring an explicit frame panel) → current entry panel → nested panels, projections, and data-free SDK UI primitives.
-   - **Display belongs to universal components**: follow the
-     [four-step component lookup](recipes/component-vs-panel-responsibility.md#choose-an-official-component-before-writing-one) — check official component
-     defaults first (`sdk read docs/components.md` → `sdk read docs/components/<Name>.md`), then `config` (columns, `valueMap`, `rowActions`, `ObjectForm`
-     `presentation`/`groups`), then standard Vue slots (`#cell-<key>`, `#actions`, `#row-detail`, `#field-<dotPath>`)
-     with a slot-only domain component in `manifest.components` or nested `<projection :inputs="{ target: ref }">`, and
-     author a dedicated component only as a last resort.
+   - **Display belongs to universal components; appearance overrides belong to panel CSS**: follow the
+     [component lookup order](recipes/component-vs-panel-responsibility.md#choose-an-official-component-before-writing-one)
+     — check official component defaults first (`sdk read docs/components.md` → `sdk read docs/components/<Name>.md`),
+     then override appearance (size, spacing, colors, arrangement, showing or hiding a built-in part) directly with
+     panel CSS and `--sdk-*` theme tokens (never ask the platform for an appearance config option; prefer the part class
+     names published for this release in the component doc and `components.json`, while unlisted internal classes may
+     also be styled as implementation details), then use `config` for behavior and data only (columns, `valueMap`,
+     `rowActions`, `ObjectForm` `presentation`/`groups` — hiding a button is appearance; enabling a disallowed action is
+     not), then standard Vue slots (`#cell-<key>`, `#actions`, `#row-detail`, `#field-<dotPath>`) with a slot-only
+     domain component in `manifest.components` or nested `<projection :inputs="{ target: ref }">`, and author a
+     dedicated component only as a last resort. See
+     [Override official component appearance with panel CSS](recipes/controls-and-guardrails.md#override-official-component-appearance-with-panel-css)
+     for examples (hiding a built-in button, adjusting card height, changing the primary color).
    - **Write a member's values in their one place**: its fixed configuration in the member's `config`, and the values
      that follow the page as `:values` where the member is placed. `:inputs` carries only the ports the catalogue lists
      as inputs, and a placement that carries it is drawn as an instance of its own (a row's detail, an array item) —

@@ -2,10 +2,10 @@
 import { computed, inject, markRaw, onBeforeUnmount, provide, reactive, ref, shallowRef, toRaw, watch, type Ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { ElButton, ElSkeleton } from "element-plus";
+import { ElButton } from "element-plus";
 import { DataState } from "@ontomato/foundation-ui/data-state";
 import { onDocumentVisibility } from "@ontomato/foundation-ui/visibility";
-import { PanelHost, PlatformPageHeader, panelOverlayContainerKey, panelUnavailable, useApplicationFrame, useApplicationTheme, useAppTheme, useUnsavedChanges, type PanelHostLabels, type PanelHostPort, type PanelInstanceView } from "@ontomato/platform-shell";
+import { PageLoadingPlaceholder, PanelHost, PlatformPageHeader, panelOverlayContainerKey, panelUnavailable, useApplicationFrame, useApplicationTheme, useAppTheme, useUnsavedChanges, type PanelHostLabels, type PanelHostPort, type PanelInstanceView } from "@ontomato/platform-shell";
 import {
   applicationPanelAddress,
   panelAddressState,
@@ -14,7 +14,6 @@ import {
 } from "@ontomato/contracts/panel-host";
 import { applicationRootPath } from "@ontomato/contracts/platform-identity";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
-import type { PanelDeepLinkStateValue } from "@ontomato/contracts/panel-manifest";
 import { localizedApplicationText } from "@ontomato/contracts/application-metadata";
 import { applicationFrameContextOf, isApplicationPanelUse, isFrameConversationEntry, isNativeApplicationEntry, type ApplicationOpenResponse, type ApplicationPanelUse, type BundledPanelProjection, type ProductPanel } from "@ontomato/contracts/product-panels";
 import type { DisplayLoad, DisplayPageAddressInput } from "@ontomato/contracts/agent-presentation";
@@ -25,7 +24,7 @@ import type { PageSkillContext } from "@ontomato/contracts/page-context";
 import { APPLICATION, FAVORITE, PRODUCT_PANEL } from "@ontomato/contracts/platform-object-types";
 import { HOME_PREFERENCES_CHANGED, readHomePanel, saveHomePanel } from "../features/home/api";
 import { panelHasInlineConversationEntry, platformPanelHost, resolveApplicationEntry, type PanelObjectChange } from "../panel-host";
-import { routeOpenedEntry } from "../panel-entries";
+import { panelEntryInputs, routeOpenedEntry } from "../panel-entries";
 import {
   applicationFrameHostKey,
   frameAddressState,
@@ -70,7 +69,6 @@ const props = defineProps<{
    * full, the router's address is the page's.
    */
   address?: string;
-  legacyDashboardLayout?: boolean;
   takeOpenedEntry?: () => ApplicationOpenResponse | undefined;
   objectRefresh?: DisplayObjectRefresh | null;
   liveState?: DisplayStateUpdate | null;
@@ -100,13 +98,12 @@ type ShownInstance = Pick<PanelInstanceView, "refresh" | "validateState" | "appl
 const host = shallowRef<ShownInstance | null>(null);
 /** Enclosing single outer frame host at full page; null beside a conversation (`props.navigate`). */
 const outerFrame = props.navigate ? null : inject(applicationFrameHostKey, null);
-let pendingControllerState: Record<string, RuntimeJsonValue> | null = null;
+let pendingControllerState: Record<string, RuntimeJsonValue>[] = [];
 watch(host, (nextHost) => {
-  if (!nextHost || !pendingControllerState) return;
-  const patch = pendingControllerState;
-  pendingControllerState = null;
+  if (!nextHost || !pendingControllerState.length) return;
+  const patches = pendingControllerState.splice(0);
   try {
-    nextHost.applyState(patch);
+    for (const patch of patches) nextHost.applyState(patch);
   } catch (error) {
     emit("display-loaded", panelUnavailable(error));
   }
@@ -127,12 +124,12 @@ const pageController: DisplayPageController = {
   presentationAddress(address, patch) {
     return host.value?.presentationAddress(address, patch) ?? address;
   },
-  validateState(patch) {
-    host.value?.validateState(patch);
+  validateState(patch, address) {
+    return host.value?.validateState(patch, address) ?? { ...patch };
   },
   applyState(patch) {
     if (!host.value) {
-      pendingControllerState = { ...(pendingControllerState ?? {}), ...patch };
+      pendingControllerState.push({ ...patch });
       return;
     }
     host.value.applyState(patch);
@@ -172,7 +169,7 @@ const pageController: DisplayPageController = {
 if (props.registerPageController) {
   const unregister = props.registerPageController(pageController);
   onBeforeUnmount(() => {
-    pendingControllerState = null;
+    pendingControllerState = [];
     unregister();
   });
 }
@@ -355,9 +352,11 @@ async function requestEntryResolution(
   } catch (error) {
     if (unmounted || epoch !== resolveEpoch || props.applicationId !== applicationId || entryPath.value !== path) return;
     revokeEntry(path);
-    if (!(error instanceof ApiRequestError) || (error.status !== 403 && error.status !== 404)) {
+    if (!(error instanceof ApiRequestError) || error.status !== 404) {
       failure.value = error instanceof Error ? error.message : String(error);
       emit("display-loaded", panelUnavailable(error));
+    } else {
+      failure.value = "";
     }
   }
 }
@@ -393,7 +392,7 @@ watch(() => props.applicationId, (_next, previous) => {
   deniedPath.value = null;
   clearTransition();
   if (previous !== undefined) {
-    pendingControllerState = null;
+    pendingControllerState = [];
   }
   emit("display-loaded", { status: "loading" });
 }, { immediate: true, flush: "sync" });
@@ -544,6 +543,7 @@ if (props.navigate) {
 /** An address that names no use relation the reader may open is a page that cannot load, and its receipt says so. */
 const missing = computed(() =>
   !verifying.value
+  && !failure.value
   && !(isHomeMainEntry.value && (homePanelStatus.value === "loading" || homePanelStatus.value === "unavailable"))
   && !use.value
   && !frameConversation.value
@@ -567,7 +567,6 @@ const activeBesideFrameManifest = computed(() => {
   return answer.frame.panel.manifest;
 });
 const frameState = computed((): FrameState => {
-  if (props.applicationId === "dashboards" && props.legacyDashboardLayout) return { legacyDashboardLayout: true };
   if (outerFrame) return outerFrame.frameState.value;
   const parsed = frameAddressState(opened.value, activeBesideFrameManifest.value);
   const named = parsed.named;
@@ -674,12 +673,6 @@ function reportAddress(input: DisplayPageAddressInput) {
  * entry's, so the panel takes the passed value whatever the address or the reader's saved state says, and the address
  * does not carry it. Only fixed values (\`literal\`) are passed for now: a value from a frame's state comes with frames.
  */
-function entryInputs(use: ApplicationPanelUse): Record<string, PanelDeepLinkStateValue> {
-  return Object.fromEntries(Object.entries(use.inputs ?? {}).flatMap(([field, input]) =>
-    "literal" in input ? [[field, input.literal as PanelDeepLinkStateValue]]
-      // A value the frame shares: its state as the address's \`frame\` segment carries it, framed or beside a conversation.
-      : Object.hasOwn(frameState.value, input.frameState) ? [[field, frameState.value[input.frameState]!]] : []));
-}
 /** An address without the state fields the entry wires: those are the entry's to give, not the address's. */
 function withoutEntryInputs(address: string, use: ApplicationPanelUse) {
   const wired = Object.keys(use.inputs ?? {});
@@ -936,10 +929,10 @@ function stateOf(page: KeptPage) {
 
 const frameLiveStatePatch = computed(() => {
   const update = outerFrame?.liveState?.value;
-  return update && update.instance === entryPath.value ? update.patch : null;
+  return update && update.instance === entryPath.value ? update.patches : null;
 });
 const liveStatePatch = computed(() =>
-  props.liveState && props.liveState.instance === openedPath.value ? props.liveState.patch : null,
+  props.liveState && props.liveState.instance === openedPath.value ? props.liveState.patches : null,
 );
 
 function setPageHost(page: KeptPage, controller: ShownInstance | null) {
@@ -997,7 +990,7 @@ function reportDirty(page: KeptPage, dirty: boolean) {
         :wired="Object.keys(page.use.inputs ?? {})"
         :address="addressOf(page)"
         :initial="stateOf(page)"
-        :entry-inputs="entryInputs(page.use)"
+        :entry-inputs="panelEntryInputs(page.use, frameState)"
         :live-state="page === shownPage ? (liveStatePatch ?? frameLiveStatePatch) : null"
         :frame-state="frameState"
         :history-back="!props.navigate"
@@ -1018,19 +1011,10 @@ function reportDirty(page: KeptPage, dirty: boolean) {
           </section>
         </template>
       </PanelHost>
-      <div
+      <PageLoadingPlaceholder
         v-if="showContentLoading"
-        class="panel-application-loading"
-        role="status"
-        aria-busy="true"
-        :aria-label="t('common.loading')"
-        data-panel-loading-placeholder
-      >
-        <div class="panel-application-loading-inner">
-          <ElSkeleton :rows="4" animated />
-          <span class="panel-application-loading-text">{{ t("common.loading") }}</span>
-        </div>
-      </div>
+        :label="t('common.loading')"
+      />
       <!-- Offered once the panel's read named the page's skill: the agents are the ones that skill reaches. -->
       <template v-if="!props.navigate && (use?.pageComposer ?? shownPage?.use.pageComposer) !== 'none' && !frameConversation && !outerFrame?.ownsComposer?.value && !(shownPage && embeddedChatCounts[shownPage.use.id]) && ((shownPage && shownSkill) || composerProblem)" #foot>
         <PageComposer
@@ -1084,33 +1068,6 @@ function reportDirty(page: KeptPage, dirty: boolean) {
   margin: 0;
   color: var(--el-text-color-primary);
   font-size: var(--text-sm, 14px);
-}
-.panel-application-loading {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  min-width: 0;
-  padding: var(--page-content-gap, 16px) var(--page-gutter, 20px);
-  background: var(--el-bg-color);
-  box-sizing: border-box;
-}
-.panel-application-loading-inner {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-md, 12px);
-  width: 100%;
-  max-width: 960px;
-}
-.panel-application-loading-text {
-  color: var(--el-text-color-secondary);
-  font-size: var(--text-sm, 13px);
-}
-@media (prefers-reduced-motion: reduce) {
-  .panel-application-loading :deep(.el-skeleton__item) {
-    animation: none;
-  }
 }
 /* The page's own configuration error, where its composer would be: the reader is told, not left guessing. */
 .page-composer-error {

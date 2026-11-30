@@ -1,0 +1,167 @@
+[
+  {
+    "id": "builtin-product-agents-conversation-chat",
+    "input": {
+      "componentId": "@ontomato/sdk:AgentChat",
+      "inputs": {
+        "agentTarget": {
+          "kind": "object",
+          "objectType": "platform:AgentDefinition"
+        },
+        "sessionTarget": {
+          "kind": "object",
+          "objectType": "platform:AgentSession"
+        },
+        "sessionId": { "kind": "scalar", "type": "string" },
+        "agentId": { "kind": "scalar", "type": "string" },
+        "agentKind": { "kind": "scalar", "type": "string" },
+        "artifact": { "kind": "json" },
+        "draft": {
+          "kind": "scalar",
+          "type": "string"
+        }
+      },
+      "outputs": {
+        "agentTarget": {
+          "kind": "object",
+          "objectType": "platform:AgentDefinition"
+        },
+        "sessionTarget": {
+          "kind": "object",
+          "objectType": "platform:AgentSession"
+        },
+        "agentId": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "sessionId": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "artifact": {
+          "kind": "json"
+        },
+        "draft": {
+          "kind": "scalar",
+          "type": "string"
+        }
+      },
+      "data": {
+        "candidates": {
+          "source": {
+            "type": {
+              "kind": "PlatformObjectType",
+              "id": "platform:AgentDefinition"
+            }
+          },
+          "read": "conversationCandidates",
+          "params": {}
+        },
+        "history": {
+          "source": {
+            "object": {
+              "input": "sessionTarget"
+            }
+          },
+          "read": "history",
+          "params": {}
+        },
+        "reply": {
+          "source": {
+            "object": {
+              "input": "sessionTarget"
+            }
+          },
+          "read": "reply",
+          "params": {}
+        },
+        "taskSnapshot": {
+          "source": {
+            "object": {
+              "input": "sessionTarget"
+            }
+          },
+          "read": "taskSnapshot",
+          "params": {}
+        },
+        "taskProcess": {
+          "source": {
+            "object": {
+              "input": "sessionTarget"
+            }
+          },
+          "read": "taskProcess",
+          "params": {}
+        },
+        "runArtifacts": {
+          "source": {
+            "object": {
+              "input": "sessionTarget"
+            }
+          },
+          "read": "runArtifacts",
+          "params": {}
+        }
+      },
+      "operations": {
+        "createSession": {
+          "operation": {
+            "kind": "PlatformOperation",
+            "id": "agents.createSession"
+          },
+          "target": {
+            "input": "agentTarget"
+          }
+        },
+        "send": {
+          "operation": {
+            "kind": "PlatformOperation",
+            "id": "agentSessions.send"
+          },
+          "target": {
+            "input": "sessionTarget"
+          }
+        },
+        "cancel": {
+          "operation": {
+            "kind": "PlatformOperation",
+            "id": "agentSessions.cancel"
+          },
+          "target": {
+            "input": "sessionTarget"
+          }
+        },
+        "answer": {
+          "operation": {
+            "kind": "PlatformOperation",
+            "id": "agentSessions.answer"
+          },
+          "target": {
+            "input": "sessionTarget"
+          }
+        },
+        "diagnoseTurn": {
+          "operation": {
+            "kind": "PlatformOperation",
+            "id": "agentSessions.diagnoseTurn"
+          },
+          "target": {
+            "input": "sessionTarget"
+          }
+        }
+      },
+      "config": {
+        "showHeader": false,
+        "sessionApplicationId": "agents"
+      },
+      "conversationEntry": {
+        "target": {
+          "kind": "page-default"
+        }
+      },
+      "name": "Agent conversation",
+      "description": "Read and continue the selected conversation in the agent platform.",
+      "visibility": "platform"
+    }
+  }
+]

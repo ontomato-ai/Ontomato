@@ -5,6 +5,7 @@ import { ATTRIBUTE, OBJECT_TYPE, RELATIONSHIP } from "@ontomato/contracts/platfo
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import type { PanelOperationHost } from "../../product-panels/server-operations";
+import { ready, refusalsOf } from "../../product-panels/__tests__/availability-fixture";
 import { ontologyModelServerOperations } from "../model-operations";
 
 configureI18n({
@@ -17,6 +18,7 @@ configureI18n({
 const objectTypeView = {
   className: "Pump",
   showName: "Pump display",
+  displayLabel: "Pump display",
   classDesc: "",
   attributeCount: 1,
   businessKeyCount: 0,
@@ -25,7 +27,7 @@ const objectTypeView = {
 };
 
 const deviceView = {
-  ...objectTypeView, className: "Device", showName: "Device display", attributeCount: 2, relationshipCount: 1,
+  ...objectTypeView, className: "Device", showName: "Device display", displayLabel: "Device display", attributeCount: 2, relationshipCount: 1,
   primaryKey: { status: "ok", count: 1, name: "id", showName: "ID" },
 };
 
@@ -660,49 +662,28 @@ describe("ontology model server operations", () => {
     });
   });
 
-  it("evaluates attribute delete availability in a single batch for row operations", async () => {
-    const pk = { ...attributeView, name: "id", type: "varchar", primaryKey: true };
-    const joined = { ...attributeView, name: "site_id", type: "varchar", primaryKey: false };
-    const free = { ...attributeView, name: "note", type: "varchar", primaryKey: false };
-    const { host, requests } = owner(path => ({
-      status: 200,
-      body: path.includes("/relationships") ? [relationshipView] : [pk, joined, free],
-    }));
-
-    const reasons = await deleteAttribute.unavailableBatch!(host, [
-      { rowKey: "r-pk", target: { kind: "object", objectType: ATTRIBUTE, primaryKey: '["Device","id"]' } },
-      { rowKey: "r-joined", target: { kind: "object", objectType: ATTRIBUTE, primaryKey: '["Device","site_id"]' } },
-      { rowKey: "r-free", target: { kind: "object", objectType: ATTRIBUTE, primaryKey: '["Device","note"]' } },
-    ]);
-
-    expect(reasons.get("r-pk")?.reason).toMatch(/primary key/i);
-    expect(reasons.get("r-joined")?.reason).toContain("owns");
-    expect(reasons.has("r-free")).toBe(false);
-    // Single attributes read + single relationships read regardless of row count.
-    expect(requests).toHaveLength(2);
-  });
-
-  it("blocks setting existing, disabled or non-text keys and deleting referenced or primary-key attributes", async () => {
-    const eligible = { ...attributeView, type: "varchar" };
-    const choices = [eligible, { ...eligible, primaryKey: true }, { ...eligible, enable: false }, attributeView];
-    for (const [index, attribute] of choices.entries()) {
-      const { host } = owner(() => ({ status: 200, body: [attribute] }));
-      expect(Boolean(await setPrimaryKey.unavailable!(host, attributeTarget))).toBe(index !== 0);
-      if (attribute.primaryKey) expect(await deleteAttribute.unavailable!(host, attributeTarget)).toBeDefined();
+  it("asks the attribute owner for final operation conclusions and passes them through", async () => {
+    for (const operation of [deleteAttribute, setPrimaryKey]) {
+      const answer = () => ready([null]);
+      const result = await refusalsOf(operation, [attributeTarget], answer);
+      expect(result.reads).toEqual([{ call: { type: ATTRIBUTE, name: "operationRefusals", parameters: {
+        operation: operation.handlerRef,
+        primaryKeys: [attributeTarget.primaryKey],
+      } } }]);
+      expect(result.refusals).toEqual([undefined]);
     }
-    const { host } = owner(path => ({
-      status: 200,
-      body: path.includes("/attributes?") ? [eligible] : [
-        { ...relationshipView, fromField: "size" },
-        { ...relationshipView, relationship: "reverse", fromclass: "Site", toclass: "Device", toField: "size" },
-        { ...relationshipView, relationship: "unrelated", toField: "size" },
-      ],
-    }));
-    const unavailable = await deleteAttribute.unavailable!(host, attributeTarget);
-    expect(unavailable?.reason).toContain("owns, reverse");
-    expect(unavailable?.reason).not.toContain("unrelated");
-    const failed = owner(() => ({ status: 500, body: { error: { code: "OWNER_FAILURE", message: "Failed" } } }));
-    await expect(deleteAttribute.unavailable!(failed.host, attributeTarget)).rejects.toMatchObject({ status: 500, code: "OWNER_FAILURE" });
+    const { refusals: [refused] } = await refusalsOf(deleteAttribute, [attributeTarget], () => ready(["The owner refusal"]));
+    expect(refused).toEqual({ reason: "The owner refusal" });
+    const otherClassTarget = { ...attributeTarget, primaryKey: '["Site","name"]' };
+    const { reads } = await refusalsOf(setPrimaryKey, [attributeTarget, otherClassTarget], () => ready([null, null]));
+    expect(reads[0]!.call!.parameters!).toEqual({
+      operation: "attributes.setPrimaryKey",
+      primaryKeys: [attributeTarget.primaryKey, otherClassTarget.primaryKey],
+    });
+    await expect(refusalsOf(deleteAttribute, [{ ...attributeTarget, primaryKey: "not-a-composite-key" }], () => ready([])))
+      .rejects.toThrow();
+    await expect(refusalsOf(deleteAttribute, [attributeTarget], () => ({ status: "error", code: "OWNER_FAILURE", error: "Failed" })))
+      .rejects.toMatchObject({ response: { status: "error", code: "OWNER_FAILURE" } });
   });
 
   it("inspects object type deletion impact and propagates 404 errors", async () => {

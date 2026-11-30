@@ -3,9 +3,10 @@ import { diagnosisEvidenceSchema, type DiagnosisEvidence, type DiagnosisTarget }
 import { agentHostRunSnapshotSchema, agentHostSessionSnapshotSchema } from "@ontomato/contracts/agent-host";
 import { runtimeArtifactSchema } from "@ontomato/contracts/agent-runtime-artifacts";
 import { retrievalCallerSchema, retrievalEvidenceSchema } from "@ontomato/contracts/data-retrieval";
+import { assistantSessionSnapshot } from "../assistant/service";
 import { assistantStore } from "../assistant/store";
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
-import { publicMessages, publicSnapshot, runStatusView } from "../../platform/agent-runtime/projection";
+import { publicMessages, publicSnapshot } from "../../platform/agent-runtime/projection";
 import { parseTurnKey } from "../../logging/log-context";
 import { backendGet, backendPost, BackendResponseError, AuthFailedError } from "../../utils/backend-client";
 import { getApiConfig } from "../../config/data-query-api";
@@ -14,6 +15,7 @@ import { loadRunMeta, loadCaseResults } from "../../platform/diagnosis/autotest/
 import type { AgentHostOwner } from "../agent-host/types";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { diagnosisSession, diagnosisService } from "./service";
+import { tForLocale } from "../../i18n";
 
 export interface EvidenceCaller extends AgentHostOwner, AssistantCredentials {}
 /** Only fixed owner routes call this helper. No service credential or caller-supplied URL. */
@@ -62,7 +64,7 @@ export async function resolveDiagnosisEvidence(target: DiagnosisTarget, caller: 
     const to = new Date(Date.parse(snapshot.run.finishedAt ?? result.resolvedAt) + 5000).toISOString();
     for (const service of ["workbench", "ontology", "agent-runtime"] as const)
       result.logQueries.push({ service, query: { from, to, ...(correlationId ? { correlationId } : { runId: snapshot.run.id }), limit: 200 } });
-    if (!correlationId) result.gaps.push({ source: snapshot.run.id, code: "CORRELATION_UNAVAILABLE", message: "Correlation is unavailable; the supplied log queries cover this run ID only." });
+    if (!correlationId) result.gaps.push({ source: snapshot.run.id, code: "CORRELATION_UNAVAILABLE", message: tForLocale(caller.locale, "panels.ops.evidence.correlationUnavailable") });
   };
   add("workbench", publicSnapshot(root), root.run.correlationId);
   if (turn.retrieval_scope_id) try {
@@ -91,10 +93,7 @@ export async function readEvidenceSession(provider: "workbench" | "ontology", id
   try { row = await assistantStore.domainSession(id, caller.domainId); }
   catch (e) { if (!(e instanceof HttpError && e.status === 404)) throw e; await diagnosisSession(id, caller); return diagnosisService.snapshot(id, caller); }
   const snapshot = await new RuntimeClient(caller.domainId).session(id);
-  return agentHostSessionSnapshotSchema.parse({
-    session: { id, agentId: row.agent_id, title: row.title, createdAt: new Date(row.created_at).toISOString(), updatedAt: new Date(row.updated_at).toISOString(), latestRun: snapshot.latestRun ? runStatusView(snapshot.latestRun.run) : null },
-    messages: publicMessages(snapshot.messages), latestRun: snapshot.latestRun ? publicSnapshot(snapshot.latestRun) : null,
-  });
+  return agentHostSessionSnapshotSchema.parse(assistantSessionSnapshot(row, snapshot));
 }
 export async function readEvidenceRun(provider: "workbench" | "ontology", session: string, run: string, caller: EvidenceCaller) {
   if (provider === "ontology") return publicSnapshot(agentHostRunSnapshotSchema.parse(await ontologyRead(`/ontology/ai/sessions/${session}/runs/${run}`, caller)));

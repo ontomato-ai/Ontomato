@@ -6,7 +6,8 @@
           "kind": "scalar",
           "type": "string"
         },
-        "deepLink": true
+        "deepLink": true,
+        "external": true
       },
       "status": {
         "type": {
@@ -20,7 +21,8 @@
           "kind": "object",
           "objectType": "platform:Trigger"
         },
-        "deepLink": true
+        "deepLink": true,
+        "external": true
       },
       "runId": {
         "type": {
@@ -37,15 +39,35 @@
       },
       "workspaceCompose": {
         "type": { "kind": "scalar", "type": "string" },
-        "deepLink": true
+        "deepLink": true,
+        "external": true
       },
       "workspace": {
         "type": { "kind": "scalar", "type": "string" },
-        "deepLink": true
+        "deepLink": true,
+        "external": true
       },
       "workspaceAgent": {
         "type": { "kind": "scalar", "type": "string" },
-        "deepLink": true
+        "deepLink": true,
+        "external": true
+      },
+      "chatPath": {
+        "type": { "kind": "scalar", "type": "string" },
+        "default": "",
+        "external": true
+      },
+      "initialValues": {
+        "type": { "kind": "json" },
+        "external": true
+      },
+      "createdTask": {
+        "type": { "kind": "object", "objectType": "platform:Trigger" },
+        "external": true
+      },
+      "createCancelled": {
+        "type": { "kind": "scalar", "type": "boolean" },
+        "external": true
       },
       "newTask": {
         "type": {
@@ -62,13 +84,6 @@
         "external": true
       },
       "search": {
-        "type": {
-          "kind": "scalar",
-          "type": "string"
-        },
-        "default": ""
-      },
-      "focusResultPath": {
         "type": {
           "kind": "scalar",
           "type": "string"
@@ -398,7 +413,7 @@
               "key": "error"
             },
             {
-              "key": "resultPath"
+              "key": "resultLink"
             }
           ],
           "rowActions": {
@@ -450,12 +465,12 @@
           },
           "runId": {
             "state": "runId"
+          },
+          "chatPath": {
+            "state": "chatPath"
           }
         },
         "outputs": {
-          "resultPath": {
-            "state": "focusResultPath"
-          },
           "isRunning": {
             "state": "focusRunning"
           },
@@ -561,6 +576,7 @@
     "messages": {
       "zh-CN": {
         "panel.name": "任务触发",
+        "workspace.title": "定时任务",
         "intro": "按计划运行动作、流程与应用任务，并查看每次运行记录",
         "newTask": "新建任务触发",
         "retry": "重试",
@@ -662,6 +678,7 @@
       },
       "en": {
         "panel.name": "Task triggers",
+        "workspace.title": "Scheduled tasks",
         "intro": "Schedule actions, workflows, and application tasks and review their execution history",
         "newTask": "New trigger",
         "retry": "Retry",
@@ -762,22 +779,40 @@
         "notice.credentialRefused": "Your background credential was not renewed ({reason}), so triggers paused on it stay paused. Open this page again after signing in with your account."
       },
       "zh-TW": {
-        "panel.name": "任務觸發"
+        "panel.name": "任務觸發",
+        "workspace.title": "排程任務",
+        "form.newScheduleTitle": "新增排程任務",
+        "form.editScheduleTitle": "編輯排程任務"
       },
       "ja": {
-        "panel.name": "タスクトリガー"
+        "panel.name": "タスクトリガー",
+        "workspace.title": "スケジュール済みタスク",
+        "form.newScheduleTitle": "スケジュール済みタスクを作成",
+        "form.editScheduleTitle": "スケジュール済みタスクを編集"
       },
       "ar": {
-        "panel.name": "مشغّلات المهام"
+        "panel.name": "مشغّلات المهام",
+        "workspace.title": "المهام المجدولة",
+        "form.newScheduleTitle": "مهمة مجدولة جديدة",
+        "form.editScheduleTitle": "تعديل المهمة المجدولة"
       },
       "fr": {
-        "panel.name": "Déclencheurs de tâches"
+        "panel.name": "Déclencheurs de tâches",
+        "workspace.title": "Tâches planifiées",
+        "form.newScheduleTitle": "Nouvelle tâche planifiée",
+        "form.editScheduleTitle": "Modifier la tâche planifiée"
       },
       "de": {
-        "panel.name": "Aufgabenauslöser"
+        "panel.name": "Aufgabenauslöser",
+        "workspace.title": "Geplante Aufgaben",
+        "form.newScheduleTitle": "Neue geplante Aufgabe",
+        "form.editScheduleTitle": "Geplante Aufgabe bearbeiten"
       },
       "it": {
-        "panel.name": "Trigger delle attività"
+        "panel.name": "Trigger delle attività",
+        "workspace.title": "Attività pianificate",
+        "form.newScheduleTitle": "Nuova attività pianificata",
+        "form.editScheduleTitle": "Modifica attività pianificata"
       }
     }
   }

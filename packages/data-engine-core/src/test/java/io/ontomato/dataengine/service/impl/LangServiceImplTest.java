@@ -29,6 +29,7 @@ import com.alibaba.fastjson2.JSONObject;
 class LangServiceImplTest {
 
     private static final Path LANG = Path.of("conf-defaults/lang");
+    private static final Path SCHEDULE_RUN_LANG = Path.of("../platform-schedules/resources/schedule-run-lang");
 
     @TempDir
     Path temp;
@@ -47,6 +48,19 @@ class LangServiceImplTest {
             english.forEach((key, value) -> assertEquals(value, lang.apply(requested, key), requested + " " + key));
             assertEquals("No.such.key", lang.apply(requested, "No.such.key"));
         }
+    }
+
+    @Test
+    void sharedTriggerRunTextUsesOnlyTheLanguagePacksInstalledForAnEdition() throws Exception {
+        Files.createDirectories(temp.resolve("lang"));
+        Files.copy(LANG.resolve("en.json"), temp.resolve("lang/en.json"));
+        var shared = Files.createDirectories(temp.resolve("schedule-run-lang"));
+        for (var locale : List.of("en.json", "zh-CN.json"))
+            Files.copy(SCHEDULE_RUN_LANG.resolve(locale), shared.resolve(locale));
+        var lang = langService(temp);
+        assertEquals("Workflow started", lang.apply("en", "platformSchedules.runStatus.workflowStarted"));
+        assertEquals("Workflow started", lang.apply("zh-CN", "platformSchedules.runStatus.workflowStarted"));
+        assertEquals("Workflow run ID", lang.apply("en", "platformSchedules.runFields.workflowRunId"));
     }
 
     @Test

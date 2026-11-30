@@ -260,7 +260,7 @@ const labels = useDataStateLabels(props.emptyText ? () => panel.t(props.emptyTex
     >
       {{ coverageNotice }}
     </p>
-    <data-state :result="sourceData as DataStateResult" :labels="labels">
+    <data-state :result="sourceData as DataStateResult" :labels="labels" fill>
       <PathTree
         :items="treeItems"
         :mode="isHierarchyMode ? 'hierarchy' : 'path'"

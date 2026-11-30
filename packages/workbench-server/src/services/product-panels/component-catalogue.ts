@@ -19,14 +19,17 @@ import {
 import type { DirectPanelPortType } from "@ontomato/contracts/panel-manifest";
 import { directReadDeclaration, type PanelRecord } from "@ontomato/contracts/panel-projection";
 import { panelReadResultIdSchema } from "@ontomato/contracts/panel-operations";
+import { PANEL_RESULT_FROM_BINDING, panelComponentAcceptsResult } from "@ontomato/contracts/panel-read-results";
 import { SDK_COMPONENT } from "@ontomato/contracts/platform-object-types";
-import type { BuiltinProductProjectionInput, ProductProjectionInput } from "@ontomato/contracts/product-panels";
+import { retiredProductReadResultGuidance, type BuiltinProductProjectionInput, type ProductProjectionInput } from "@ontomato/contracts/product-panels";
 import { tForLocale } from "../../i18n";
 import { HttpError } from "../../utils/errors";
 import { readCurrentAppSdkComponents } from "../app-builder/sdk";
 import { listComponentPackages, readComponentPackage } from "../component-packages/store";
 import { requireAllowed } from "../product-governance/authorization";
 import { currentDefinitionAccess, definitionVisibleInRange, requireCurrentDefinitionUse, type DefinitionVisibilityRange } from "./access";
+import { contributedPanelReadResultShapes } from "./read-result-shape-catalogue";
+import { localReadRegistration, type RegisteredDataReadRegistration, type RegisteredLocalDataRead } from "./registered-data-read";
 
 export type ComponentScope = {
   domainId: string | null;
@@ -35,7 +38,7 @@ export type ComponentScope = {
   componentUsable?: (row: CurrentProductRow) => boolean | undefined;
 };
 
-type AuthorComponentDeclaration = ComponentDeclaration & Partial<Pick<AppsSdkComponentCatalogEntry, "module" | "exportName" | "group" | "panelUsable">>;
+type AuthorComponentDeclaration = ComponentDeclaration & Partial<Pick<AppsSdkComponentCatalogEntry, "module" | "exportName" | "group">>;
 type AuthorComponentEntry = { declaration: AuthorComponentDeclaration; label: string; packageName?: string };
 
 const SDK_COMPONENT_GROUP_ORDER = new Map<AppsSdkComponentGroup, number>(
@@ -52,10 +55,6 @@ function sdkComponentRoleLabel(role: ComponentDeclaration["role"], locale: strin
     : role === "control"
       ? tForLocale(locale, "panels.sdkComponent.roleControl")
       : role;
-}
-
-function sdkComponentPanelUsableLabel(panelUsable: boolean, locale: string | undefined): string {
-  return tForLocale(locale, panelUsable ? "panels.sdkComponent.panelUsableYes" : "panels.sdkComponent.panelUsableShellOnly");
 }
 
 function sdkComponentGroupRank(group: AppsSdkComponentGroup | undefined): number {
@@ -222,13 +221,12 @@ export async function listSdkComponents(
     group: word("group"),
     bindsElement: word("bindsElement"),
   };
+  const panelUsableLabel = word("panelUsableYes");
   const matched: Array<{ rank: number; record: PanelRecord }> = [];
   for (const [primaryKey, { label, declaration, packageName }] of components) {
     const { role, group, bindsElement, meaning, effects } = declaration;
-    const panelUsable = declaration.panelUsable !== false;
     const packageLabel = packageName ?? word("domain");
     const roleLabel = sdkComponentRoleLabel(role, locale);
-    const panelUsableLabel = sdkComponentPanelUsableLabel(panelUsable, locale);
     const groupLabel = sdkComponentGroupLabel(group, locale);
     if (
       term
@@ -263,7 +261,7 @@ export async function listSdkComponents(
         ...(summarizedBindsElement ? { tags: { bindsElement: summarizedBindsElement } } : {}),
         tones: {
           role: role === "control" ? "info" : "default",
-          panelUsable: panelUsable ? "success" : "default",
+          panelUsable: "success",
         },
         fieldLabels,
       },
@@ -289,8 +287,7 @@ export async function readSdkComponentRecord(
   const word = (key: string) => tForLocale(locale, `panels.sdkComponent.${key}`);
   const packageLabel = entry.packageName ?? word("domain");
   const roleLabel = sdkComponentRoleLabel(declaration.role, locale);
-  const panelUsable = declaration.panelUsable !== false;
-  const panelUsableLabel = sdkComponentPanelUsableLabel(panelUsable, locale);
+  const panelUsableLabel = word("panelUsableYes");
   const groupLabel = sdkComponentGroupLabel(declaration.group, locale);
   const fields: PanelRecord["fields"] = {
     componentId: declaration.componentId,
@@ -312,7 +309,7 @@ export async function readSdkComponentRecord(
     ...(declaration.bindsElement?.length ? { tags: { bindsElement: [...declaration.bindsElement] } } : {}),
     tones: {
       role: declaration.role === "control" ? "info" : "default",
-      panelUsable: panelUsable ? "success" : "default",
+      panelUsable: "success",
     },
     fieldLabels: {
       componentId: word("componentId"),
@@ -350,7 +347,7 @@ export async function readSdkComponentDataRows(
       required: datum.required ? word("yes") : word("no"),
     },
     tags: {
-      results: [...datum.results],
+      results: datum.results === PANEL_RESULT_FROM_BINDING ? [PANEL_RESULT_FROM_BINDING] : [...datum.results],
       ...(datum.runtimeParams?.length ? { runtimeParams: [...datum.runtimeParams] } : {}),
     },
     tones: {
@@ -504,6 +501,40 @@ export async function readSdkComponentOperationRows(
   }));
 }
 
+const sdkComponentUseVisibility = [{ kind: "COMPONENT", verbs: ["USE"] }] as const;
+
+function sdkComponentUseRegisteredRead(
+  read: (owner: ProductOwner, primaryKey: string, credentials: AssistantCredentials, range: DefinitionVisibilityRange,
+    params: Record<string, unknown>) => Promise<unknown>,
+): RegisteredLocalDataRead {
+  return {
+    visibility: sdkComponentUseVisibility,
+    read(owner, ranges, _facts, credentials, primaryKey, params) {
+      const range = ranges?.COMPONENT?.USE;
+      if (!range) throw new HttpError(502, "The panel read owner did not provide COMPONENT/USE visibility", "PANEL_READ_OWNER_RESPONSE_INVALID");
+      return read(owner, primaryKey!, credentials, range, params);
+    },
+  };
+}
+
+export const sdkComponentDataReadRegistrations: RegisteredDataReadRegistration[] = [
+  localReadRegistration(SDK_COMPONENT, "count",
+    {
+      visibility: sdkComponentUseVisibility,
+      read: (owner, ranges) => countSdkComponentsInRange(owner.domainId, ranges!.COMPONENT.USE),
+    }),
+  localReadRegistration(SDK_COMPONENT, "catalogue",
+    sdkComponentUseRegisteredRead((owner, _key, credentials, range, params) =>
+      listSdkComponents(owner, credentials, params.search as string | undefined, range))),
+  localReadRegistration(SDK_COMPONENT, "definition", sdkComponentUseRegisteredRead(readSdkComponent)),
+  localReadRegistration(SDK_COMPONENT, "record", sdkComponentUseRegisteredRead(readSdkComponentRecord)),
+  localReadRegistration(SDK_COMPONENT, "dataRows", sdkComponentUseRegisteredRead(readSdkComponentDataRows)),
+  localReadRegistration(SDK_COMPONENT, "configRows", sdkComponentUseRegisteredRead(readSdkComponentConfigRows)),
+  localReadRegistration(SDK_COMPONENT, "inputRows", sdkComponentUseRegisteredRead(readSdkComponentInputRows)),
+  localReadRegistration(SDK_COMPONENT, "outputRows", sdkComponentUseRegisteredRead(readSdkComponentOutputRows)),
+  localReadRegistration(SDK_COMPONENT, "operationRows", sdkComponentUseRegisteredRead(readSdkComponentOperationRows)),
+];
+
 /** Resolve a projection's component from the SDK or the package's enabled release. */
 export async function readProjectionComponent(
   componentId: string, readCatalogue = readPanelComponentCatalogue,
@@ -573,6 +604,37 @@ export async function readPanelDomainComponents(
 type RenderDependency = string | ComponentDeclaration;
 const renderValidation = new WeakMap<object, { dependency: RenderDependency; runtime: DomainComponentRuntime | undefined }>();
 
+
+function resultReferenceDiagnostics() {
+  const known = new Set<string>(contributedPanelReadResultShapes.map(shape => shape.id));
+  const corrections = new Map<string, string>();
+  for (const shape of contributedPanelReadResultShapes) {
+    for (const retired of shape.replaces ?? []) {
+      corrections.set(retired, `'${retired}' has been retired; use '${shape.id}' and register the component again`);
+    }
+  }
+  for (const [retired, guidance] of Object.entries(retiredProductReadResultGuidance)) corrections.set(retired, guidance);
+  return { known, corrections };
+}
+
+export function validateComponentResultReferences(
+  componentId: string, data: NonNullable<ComponentDeclaration["data"]>,
+  { known, corrections }: ReturnType<typeof resultReferenceDiagnostics> = resultReferenceDiagnostics(),
+) {
+  for (const [datum, declaration] of Object.entries(data)) {
+    if (declaration.results === PANEL_RESULT_FROM_BINDING) continue;
+    for (const result of declaration.results) {
+      const correction = corrections.get(result);
+      if (correction) {
+        throw new HttpError(400, `Component '${componentId}', data.${datum}.results entry '${result}' is invalid: ${correction}`, "PANEL_READ_RESULT_UNDECLARED");
+      }
+      if (!known.has(result)) {
+        throw new HttpError(400, `Component '${componentId}', data.${datum}.results references undeclared result '${result}'`, "PANEL_READ_RESULT_UNDECLARED");
+      }
+    }
+  }
+}
+
 export async function validateProjectionComponent(
   id: string, projection: ProductProjectionInput | BuiltinProductProjectionInput, readCatalogue = readPanelComponentCatalogue,
   scope?: ComponentScope,
@@ -614,6 +676,7 @@ export async function validateProjectionComponent(
     if (declaration.required && !Object.hasOwn(projection.data, name))
       throw new HttpError(400, `Projection '${id}', field 'data.${name}' is required by component '${projection.componentId}'`, "PANEL_COMPONENT_DATA_REQUIRED");
   }
+  validateComponentResultReferences(projection.componentId, data);
   const reads = Object.entries(projection.data);
   for (const [name, read] of reads) {
     const declaration = appsSdkComponentDatum(data, name);
@@ -623,8 +686,8 @@ export async function validateProjectionComponent(
     if (!panelReadResultIdSchema.safeParse(result).success)
       throw new HttpError(400, `Projection '${id}', field 'data.${name}' has no declared result schema`, "PANEL_READ_RESULT_UNDECLARED");
     const { results } = declaration;
-    if (!results.includes(result))
-      throw new HttpError(400, `Projection '${id}', field 'data.${name}' returns '${result}'; component '${projection.componentId}' accepts ${results.join(", ")}`, "PANEL_COMPONENT_DATA_RESULT_MISMATCH");
+    if (!panelComponentAcceptsResult(results, result))
+      throw new HttpError(400, `Projection '${id}', field 'data.${name}' returns '${result}'; component '${projection.componentId}' accepts ${results === PANEL_RESULT_FROM_BINDING ? "the actual binding result" : results.join(", ")}`, "PANEL_COMPONENT_DATA_RESULT_MISMATCH");
   }
   if (rendering && dependency !== undefined) renderValidation.set(projection.data, { dependency, runtime });
   return runtime;

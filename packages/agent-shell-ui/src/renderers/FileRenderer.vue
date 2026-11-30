@@ -1,23 +1,20 @@
 <script setup lang="ts">
-import { inject, ref } from "vue";
+import { computed, inject } from "vue";
 import { Download, FileText } from "lucide-vue-next";
-import { fileKind, fileName, formatSize, saveBlob } from "../artifacts";
-import { shellContextKey } from "../context";
+import { fileKind, fileName, formatSize } from "../artifacts";
+import { panelArtifactContentKey, shellContextKey } from "../context";
 import type { ArtifactRendererProps } from "../types";
+import { useArtifactDownload } from "../useArtifactDownload";
 
-/** Fallback for extensions without a registered renderer: name, size and download. */
+/** Fallback for extensions without a registered renderer: name, size and creation time; inline use outside a panel carries its own download. */
 const props = defineProps<ArtifactRendererProps>();
 const shell = inject(shellContextKey)!;
-const saving = ref(false);
-
-async function download() {
-  saving.value = true;
-  try {
-    saveBlob(await props.read(), fileName(props.artifact.path));
-  } finally {
-    saving.value = false;
-  }
-}
+const panelArtifactContent = inject(panelArtifactContentKey, null);
+const selfDownload = computed(() => props.presentation === "inline" && panelArtifactContent?.value !== true);
+const created = computed(() => new Date(props.artifact.createdAt).toLocaleString(undefined, {
+  year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+}));
+const { saving, failed, download } = useArtifactDownload(() => props.read());
 </script>
 
 <template>
@@ -25,13 +22,17 @@ async function download() {
     <span class="file-icon"><FileText :size="18" /></span>
     <span class="file-text">
       <span class="file-title">{{ title || fileName(artifact.path) }}</span>
-      <span class="file-meta">{{ fileKind(artifact.path).toUpperCase() }} · {{ formatSize(artifact.size) }}</span>
+      <span class="file-meta">
+        {{ fileKind(artifact.path).toUpperCase() }} · {{ formatSize(artifact.size) }} ·
+        <time :datetime="artifact.createdAt">{{ created }}</time>
+      </span>
     </span>
-    <button type="button" class="file-download" :disabled="saving" @click="download">
+    <button v-if="selfDownload" type="button" class="file-download" :disabled="saving" :aria-busy="saving" @click="download(artifact)">
       <Download :size="15" />
-      <span>{{ shell.labels.value.download }}</span>
+      <span>{{ saving ? shell.labels.value.loading : shell.labels.value.download }}</span>
     </button>
   </div>
+  <p v-if="selfDownload && failed" class="file-error" role="alert">{{ shell.labels.value.downloadFailed ?? shell.labels.value.loadFailed }}</p>
 </template>
 
 <style scoped>
@@ -87,6 +88,7 @@ async function download() {
 .file-download:hover {
   background: var(--el-fill-color);
 }
+.file-error { color: var(--el-color-danger); font-size: var(--text-sm, 13px); }
 .file-download:focus-visible {
   outline: 2px solid var(--el-color-primary);
   outline-offset: 2px;

@@ -1,0 +1,18 @@
+{
+  "manifest": {
+    "state": {
+      "agentTarget": {
+        "type": { "kind": "object", "objectType": "platform:AgentDefinition" },
+        "external": true
+      },
+      "selectedAgentDisplay": { "type": { "kind": "json" }, "external": true }
+    },
+    "members": {
+      "picker": {
+        "target": { "projectionId": "builtin-product-agents-conversation-picker" },
+        "inputs": { "selected": { "state": "agentTarget" } },
+        "outputs": { "selected": { "state": "agentTarget" } }
+      }
+    }
+  }
+}

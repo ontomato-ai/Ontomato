@@ -11,7 +11,7 @@ import { usePanelContext, useProjectionSlot } from "../panel/context";
 import { classifyDispatchResponseForAction } from "../panel/instance";
 import { useMember, useMemberOperations } from "../panel/member";
 import { missingOperationDescriptorResult } from "../panel/member-operations";
-import { matchesExpectedCheckedKeys, matchesExpectedTarget } from "../panel/operation-binding";
+import { matchesExpectedCheckedKeys, matchesExpectedTarget, sameSubmissionValue } from "../panel/operation-binding";
 import { useDataStateLabels } from "./data-state-labels";
 import { readConfigString } from "./localized-text";
 import {
@@ -21,6 +21,8 @@ import {
   listBatchReceiptKey,
   resolveOperationInputFields,
   resolveOperationTarget,
+  resolveMemberOperationTarget,
+  resolveBoundOperationParams,
   useOperationRunner,
   type OperationOutcome,
   agentOperationSecretRefusal,
@@ -73,6 +75,8 @@ const props = withDefaults(
     showBatchCount?: boolean;
     /** Optional leading icon on the button (`"trash"`, `"check"`, or any curated platform icon name such as `"plug"` or `"refresh-cw"`). */
     icon?: string;
+    /** Display only the icon, using the surface label for the tooltip and accessible name. */
+    iconOnly?: boolean;
     /** Optional pre-supplied operation parameters (for example a row-scoped `{ sourceId }` for a read-only probe); skips the input dialog when all required inputs are provided. */
     parameters?: Readonly<Record<string, RuntimeJsonValue>>;
     /** Optional custom surface label for the button; defaults to the owner's formal operation label (confirmation dialogs and agent catalogs always keep the owner's formal label). */
@@ -251,6 +255,10 @@ const resolvedPlatformIcon = computed(() => {
   return hasAppIcon(kebab) ? appIcon(kebab) : null;
 });
 
+const showIconOnly = computed(() => props.iconOnly && Boolean(
+  resolvedPlatformIcon.value || props.icon === "trash" || props.icon === "check",
+));
+
 function onTriggerClick() {
   if (!descriptor.value || !ready.value) return;
   if (targetInfo.value.batch) publishBatchReceipt?.(null);
@@ -276,12 +284,13 @@ const entryBindingSignature = computed(() => {
     target: targetInfo.value.target,
     checked: targetInfo.value.checkedTargets,
     inputs: member.inputs.value,
+    parameters: props.parameters,
     draftFormId,
   });
 });
 watch(entryBindingSignature, (next, prev) => {
   if (next !== prev) entryInstanceId.value = randomId();
-});
+}, { flush: "sync" });
 
 const unregisterAction = panel.instance.registerActionHandler(
   panel.instance.operationIdOf(slot.slot, props.operation),
@@ -356,7 +365,28 @@ const unregisterAction = panel.instance.registerActionHandler(
     }
     return { ok: true, outcome: outcome.value ?? undefined };
   },
-  { entryInstanceId: () => entryInstanceId.value },
+  {
+    entryInstanceId: () => entryInstanceId.value,
+    matches({ input, expectedTarget, expectedCheckedKeys }) {
+      const placed = targetInfo.value;
+      const target = draftSlot.value ? panel.instance.forms.snapshot(draftSlot.value)?.target : placed.target;
+      if (expectedTarget && !matchesExpectedTarget(target, expectedTarget)) return false;
+      if (expectedCheckedKeys && !matchesExpectedCheckedKeys(placed.checkedTargets, expectedCheckedKeys)) return false;
+      if (!expectedTarget && descriptor.value?.target.source === "input") {
+        const declared = resolveMemberOperationTarget(panel.manifest, slot.slot, descriptor.value, values.value);
+        if (!sameSubmissionValue(placed.target, declared.target)) return false;
+      }
+      const bound = resolveBoundOperationParams(slot, member, props.operation);
+      if (Object.entries(bound).some(([key, value]) => input && Object.hasOwn(input, key) && !sameSubmissionValue(input[key], value)))
+        return false;
+      if (!props.parameters || !Object.keys(props.parameters).length) return true;
+      const preset = filterAllowedOperationInput(props.parameters, inputFields.value);
+      const supplied = filterAllowedOperationInput(input, inputFields.value);
+      return inputFields.value.some(field => field.required && !(field.name in preset))
+        ? Object.entries(preset).every(([key, value]) => sameSubmissionValue(supplied[key], value))
+        : sameSubmissionValue(preset, supplied);
+    },
+  },
 );
 onBeforeUnmount(unregisterAction);
 </script>
@@ -371,6 +401,8 @@ onBeforeUnmount(unregisterAction);
           :size="size"
           :plain="plain"
           :text="text || (type === 'danger' && !plain)"
+          :title="showIconOnly ? label : undefined"
+          :aria-label="showIconOnly ? label : undefined"
           :loading="dispatching"
           :disabled="!ready"
           @click="onTriggerClick"
@@ -416,7 +448,7 @@ onBeforeUnmount(unregisterAction);
             :size="14"
             aria-hidden="true"
           />
-          <span>{{ label }}</span>
+          <span v-if="!showIconOnly">{{ label }}</span>
         </el-button>
       </UnavailableTooltip>
       <operation-input-dialog

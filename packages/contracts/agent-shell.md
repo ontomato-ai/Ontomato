@@ -34,23 +34,22 @@ calls the shell's exposed `send` lets the change take effect first (after
 
 ## Host proxy interface
 
-The shell talks to every host through one interface shape, the agent-host
-contract: agents, session list/creation/deletion, session and run snapshots,
-starting a run (also the continuation after a clarifying answer), the event
-stream, cancellation, artifact resolution and content, with paths relative to
-the host's prefix. `createAgentHostClient({request})` implements it once;
-a host supplies an authenticated `request` for paths under its prefix, which alone
-scopes the host. The wire types are those of [agent-host.md](agent-host.md),
-imported from `@ontomato/contracts/agent-host`.
+The native shell uses the agent-host client for available agents, recent sessions, page
+entry sends, artifact resolution and content, and page-level run notices. A host supplies an
+authenticated `request` for paths under its own prefix. The wire types are those of
+[agent-host.md](agent-host.md), imported from `@ontomato/contracts/agent-host`.
 
-Messages, events and artifacts keep the runtime's PI shapes. Run state is
+The conversation body uses the registered AgentChat member. Messages and process are read from
+`AgentSession.history` and `reply`, with `taskSnapshot`, `taskProcess` and `runArtifacts`
+for their respective views. Creating, sending, cancelling and answering use the member's
+registered operations. Run state is
 `status` + `stopReason` + `errorMessage`; the shell never derives
 completed/failed/needs-input states. A session's title is the first user message
 verbatim; there is no model-generated title and no follow-up suggestion.
 
 ## List run state
 
-When another entry point starts a new run in the currently open conversation, the shell attaches to its snapshot and event stream through the page's existing feed.
+When another entry point starts a run, the page feed reports it and the registered conversation refreshes its own history and reply.
 
 A row's `latestRun` follows the runtime, not the conversation that happens to be
 open. The host's own notice routes ([agent-host.md](agent-host.md)) are the source:
@@ -82,12 +81,10 @@ watch no longer do. `useAgentNav` therefore has no `markRun` or exported `runSta
 and `promoteSession(session, title)` only places or moves a row and fills an empty
 title, keeping the `latestRun` an existing row already has.
 
-Snapshots and frames merge by message ID, `toolCallId` and artifact ID, never by
-array position. Events at or below a run's applied `seq` are ignored;
-`snapshot_required` or a transport error makes the shell re-read the run
-snapshot and subscribe after its cursor. Detaching never cancels execution;
-cancel is an explicit user action. Frames apply in batches once per animation
-frame from a bounded queue.
+The SDK merges reply messages and process entries by identity and resumes from the
+registered read's consumed position. The shell renders the ordered display values.
+Detaching an observation leaves execution running. Cancellation uses the registered
+operation when the reader asks to stop.
 
 Host-specific endpoints stay outside the shell. Feedback storage is one: the
 shell shows rating buttons and calls the host's `feedback` port.
@@ -148,25 +145,25 @@ Lookup is always host override → shell default → generic file card or step.
   HTML is escaped. The shell adds only its link and image nodes for `outputs/`
   files and host page links.
 - **Process, answer and reviews**: a response has three regions. The process holds the main
-  agent's own text, thinking and tool steps, and the cards of the retrievals it delegated
+  agent's own text, thinking and tool steps, and the cards of the tasks it delegated
   (each after the work that started it), in order; it is
   open and grows while the run works, and folds to one "worked for" line with the
   main run's duration once the run stops, which the user can open again. The answer
   holds only the text of the message the runtime named as `answerMessageId`; its
   thinking stays in the process. A run stopped without an answer (length, error,
   aborted) keeps all its text in the process, with the stop shown beside it.
-  Copy, feedback and the `message-actions` slot target that answer message. After the
+  Copy, feedback and the `message-actions` slot target that answer message and sit in the
+  reply footer alongside the run's completion timestamp and expandable token usage (stopped
+  runs without an answer still show the footer metadata). After the
   answer and its actions come the quality reviews of the data the answer cited, one per
   retrieval, signed as another party's and folded to one line (score and first sentence);
   they appear once the reply has its answer and update as checks settle. The process stays
-  open while a retrieval it delegated still runs after the run stopped to wait for it.
+  open while a delegated task still runs and the run has no answer.
 - **Tasks**: a host that serves the [task routes](agent-tasks.md) sets `tasks` on its client
-  and supplies `labels.tasks`. Each delegated task renders in a light bounded card with a
-  role badge (retriever or generic delegated agent), title, status pill, delivered datasets
-  when applicable, and—while an inline task runs—its live thinking, notes and steps followed
-  in their own state with the same reducer; its files show as names only. Folded handoff
-  turns label themselves as delegated work rather than a specific executor. The
-  conversation's corner opens the reply's task list, which leads to a card or a review.
+  and supplies `labels.tasks`. Each delegated task renders in a light bounded card with the
+  delegated agent's display name, title, status pill, delivered datasets when applicable,
+  and—while an inline task runs—its live thinking, notes and steps followed in their own
+  state with the same reducer; its files show as names only.
 - **Artifacts**: `outputs/` image syntax renders inline, link syntax renders a
   card that opens the right panel; an unclosed reference shows a placeholder.
   Defaults by extension: `.chart.json` ECharts, `.csv`/`.json` in the foundation's

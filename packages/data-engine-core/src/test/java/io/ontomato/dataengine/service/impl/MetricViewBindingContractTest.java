@@ -196,9 +196,6 @@ class MetricViewBindingContractTest {
     ReflectionTestUtils.setField(controller, "identityService", identity);
     ReflectionTestUtils.setField(controller, "businessConfigService", configs);
     ReflectionTestUtils.setField(controller, "metricViewService", service);
-    var buildTests=mock(io.ontomato.dataengine.service.DataSandboxService.class);
-    when(buildTests.resolve(any())).thenReturn(io.ontomato.dataengine.service.ExecutionTarget.LIVE);
-    ReflectionTestUtils.setField(controller,"buildTests",buildTests);
     var mvc = MockMvcBuilders.standaloneSetup(controller).build();
     String request = JSONObject.of("id", metric.getId(), "param", JSONObject.of("topN", 5),
         "parameterTexts", JSONObject.of("topN", "5", "at", "2026-11-10T12:00:00Z",
@@ -321,7 +318,7 @@ class MetricViewBindingContractTest {
   @Test
   void aSystemMetricCannotBeSavedOrDeleted() {
     var saved = service.save(metric("domain-a"), "en");
-    assertNull(service.systemDeletionRefusal(saved.getId(), "domain-a", "en"));
+    assertNull(service.systemDeletionRefusal(saved.getId(), "en", io.ontomato.dataengine.service.authorization.CapabilityDefinitionTestSupport.subject("domain-a", "user-1")));
     metrics.get(saved.getId()).setOrigin(MetricView.ORIGIN_SYSTEM);
     var languages = mock(io.ontomato.dataengine.service.LangService.class);
     when(languages.get("en", "MetricView.cannotDeleteSystem")).thenReturn("This is a system metric.");
@@ -331,7 +328,7 @@ class MetricViewBindingContractTest {
     var refused = assertThrows(OwnerRefusal.class, () -> service.delete(saved.getId(), "domain-a", "en"));
     assertEquals("METRIC_VIEW_SYSTEM", refused.code());
     assertEquals("This is a system metric.", refused.getMessage());
-    assertEquals(refused.getMessage(), service.systemDeletionRefusal(saved.getId(), "domain-a", "en"));
+    assertEquals(refused.getMessage(), service.systemDeletionRefusal(saved.getId(), "en", io.ontomato.dataengine.service.authorization.CapabilityDefinitionTestSupport.subject("domain-a", "user-1")));
   }
 
   @Test

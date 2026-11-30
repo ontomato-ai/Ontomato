@@ -3,7 +3,7 @@ import { runtimeJsonObjectSchema } from "./agent-runtime-values";
 import { dashboardMetricDescriptionSchema } from "./dashboard";
 import {
   DELETE_AGENT, ACTION, AGENT_DEFINITION, ATTRIBUTE, CHECK_EXTERNAL_MCP_SERVICE, EXTERNAL_MCP_SERVICE, FUNCTION,
-  METRIC_VIEW, MODEL_OPTION, OBJECT_TYPE, RELATIONSHIP, SKILL,
+  METRIC_VIEW, OBJECT_TYPE, RELATIONSHIP, SKILL,
   WORKFLOW, USER, BUSINESS_KNOWLEDGE, FEEDBACK_RECORD, ONTOLOGY_RELATION_KIND, ONTOLOGY_TYPE,
   SET_ACTION_STATUS, TRIAL_ACTION, DELETE_ACTION, DELETE_TRIGGER, ACTIVATE_WORKFLOW, DEACTIVATE_WORKFLOW, DELETE_WORKFLOW, APPROVE_KNOWLEDGE, DELETE_KNOWLEDGE, DELETE_SKILL,
   IMPORT_SKILL, EXPORT_SKILL, EXPORT_FEEDBACK, DELETE_METRIC_VIEW, SET_METRIC_VIEW_STATUS, TEST_METRIC_VIEW,
@@ -13,7 +13,7 @@ import {
 
 export {
   DELETE_AGENT, ACTION, AGENT_DEFINITION, ATTRIBUTE, CHECK_EXTERNAL_MCP_SERVICE, EXTERNAL_MCP_SERVICE, FUNCTION,
-  METRIC_VIEW, MODEL_OPTION, OBJECT_TYPE, RELATIONSHIP, SKILL,
+  METRIC_VIEW, OBJECT_TYPE, RELATIONSHIP, SKILL,
   TRIGGER, WORKFLOW, USER, BUSINESS_KNOWLEDGE, FEEDBACK_RECORD, ONTOLOGY_RELATION_KIND, ONTOLOGY_TYPE,
   RUN_NOW, CREATE_TRIGGER, SET_TRIGGER_ENABLED, SET_TRIGGER_STATUS, DELETE_TRIGGER, RENEW_TRIGGER_CREDENTIAL,
   SET_ACTION_STATUS, TRIAL_ACTION, DELETE_ACTION, ACTIVATE_WORKFLOW, DEACTIVATE_WORKFLOW, DELETE_WORKFLOW, APPROVE_KNOWLEDGE, DELETE_KNOWLEDGE, DELETE_SKILL,
@@ -25,11 +25,10 @@ export {
 /*
  * The requests the SDK's platform clients send, by the binding that reaches each client (overall design 3.2, 5.1). A
  * projection binds a platform object type or a platform operation. This is the one place that says which requests
- * the SDK's clients make: the clients send nothing else, and the platform admits a panel frame's request
- * only when a binding of one of the panel's own projections declares it (`platform-web/src/app-host.ts`).
+ * the SDK's clients make: the clients send nothing else. In a directly rendered panel these requests go through the
+ * host's panel read/operation paths rather than a sandboxed panel frame.
  *
- * It is the wire agreement between the two ends of the bridge — the SDK in the frame and the platform's host — so it is
- * a contract, which both import.
+ * It is the wire agreement between the SDK and the platform, so it is a contract, which both import.
  */
 
 
@@ -230,9 +229,6 @@ const readRequests: Readonly<Record<string, readonly PanelClientRead[]>> = {
   [objectBinding(SKILL)]: skillReads,
   [objectBinding(BUSINESS_KNOWLEDGE)]: knowledgeReads,
   [objectBinding(FEEDBACK_RECORD)]: feedbackReads,
-  [objectBinding(MODEL_OPTION)]: [
-    { method: "GET", service: "/data-query", path: /^\/model-options$/, template: "/model-options" },
-  ],
   [objectBinding(EXTERNAL_MCP_SERVICE)]: [
     { method: "GET", service: "", path: /^\/mcp\/services\/names$/, template: "/mcp/services/names" },
   ],

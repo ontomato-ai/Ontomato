@@ -5,6 +5,11 @@ name: Checks
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      arangodb:
+        description: Run the ArangoDB adapter contract against a real database
+        type: boolean
+        default: false
   pull_request:
     branches: ["develop", "stable", "main", "feature/agent-session-engine"]
 
@@ -103,6 +108,9 @@ jobs:
       - name: Install the runtime's Python dependencies
         run: python3 -m pip install -r packages/agent-runtime/requirements-py310.txt
 
+      - name: Test model gateway egress
+        run: LITELLM_LOCAL_MODEL_COST_MAP=true python3 -B -m unittest discover -s packages/agent-runtime/gateway
+
       - name: Test runtime session engine integration
         run: pnpm --filter @ontomato/agent-runtime exec vitest run --maxWorkers=2 --minWorkers=1 src/__tests__/session-engine.integration.test.ts src/__tests__/http.integration.test.ts
 
@@ -121,14 +129,15 @@ jobs:
       - name: Install Python HTTP helper dependency
         run: python3 -m pip install requests==2.32.5
 
-      - name: Test the Java contract and boundary group and verify the ontology wire response
+      - name: Test the Java contract and boundary group and verify wire responses
         env:
           ONTOLOGY_HOST_CONTRACT_OUTPUT: ${{ runner.temp }}/ontology-host-contract.json
+          AUDIT_LOG_CONTRACT_OUTPUT: ${{ runner.temp }}/audit-log-contract.json
         run: |
           maven_repo_url=$(cat .github/maven-wrapper-repo-url)
           MVNW_REPOURL="$maven_repo_url" ./mvnw -B -ntp -s .github/maven-settings.xml -Pcontract test
 
-          pnpm --filter @ontomato/workbench-server exec vitest run src/services/assistant/__tests__/ontology-wire.integration.test.ts
+          pnpm --filter @ontomato/workbench-server exec vitest run src/services/assistant/__tests__/ontology-wire.integration.test.ts src/services/admin/__tests__/audit-log-wire.integration.test.ts
 
       # Match docker/workbench/Dockerfile and the public branch image build facts.
       - name: Build the apps SDK
@@ -136,3 +145,37 @@ jobs:
         env:
           APPS_SDK_BUILD: '{"release":false,"product":"ontomato"}'
         run: pnpm build:sdk
+
+  arangodb:
+    if: inputs.arangodb
+    runs-on: ubuntu-24.04
+    services:
+      arangodb:
+        image: arangodb:3.12.4
+        env:
+          ARANGO_ROOT_PASSWORD: ontomato
+        ports: ["18529:8529"]
+        options: >-
+          --health-cmd "arangosh --server.password ontomato --javascript.execute-string 'db._version()'"
+          --health-interval 3s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      - name: Run the ArangoDB adapter contract
+        env:
+          ONTOMATO_TEST_ARANGO_URL: http://127.0.0.1:18529
+          ONTOMATO_TEST_ARANGO_USER: root
+          ONTOMATO_TEST_ARANGO_PASSWORD: ontomato
+        run: |
+          maven_repo_url=$(cat .github/maven-wrapper-repo-url)
+          MVNW_REPOURL="$maven_repo_url" ./mvnw -B -ntp -s .github/maven-settings.xml \
+            -pl packages/data-adapters/arangodb -am \
+            -Dtest=ArangoAdapterTest,ArangoJsonRuntimeTest -Dsurefire.failIfNoSpecifiedTests=false test

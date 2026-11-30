@@ -59,6 +59,7 @@ const parsed = computed<Parsed>(() => {
 });
 const table = computed(() => parsed.value.table);
 const rowGalleries = computed(() => table.value?.rows.map(row => row.flatMap(cellAttachments).filter(item => item.kind === "image")) ?? []);
+const hasImageCells = computed(() => rowGalleries.value.some(gallery => gallery.length > 0));
 function displayDate(text: string | undefined): string | null {
   if (!parsed.value.dataset || !text) return null;
   const match = /^(\d{4}-\d{2}-\d{2})T((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)(\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/.exec(text);
@@ -72,10 +73,10 @@ const lineage = computed(() => {
   const graph = parsed.value.graph;
   return graph?.queries.map((query) => ({ ...query, filters: graph.filters.filter((filter) => filter.queryId === query.id) })) ?? [];
 });
-/** The graph opens in place; the side panel has room for it, so it starts open there. */
-const lineageOpen = ref(props.presentation === "panel");
+/** The graph starts expanded in place so the lineage is visible by default; readers can collapse it. */
+const lineageOpen = ref(true);
 watch(() => props.artifact.id, () => {
-  lineageOpen.value = props.presentation === "panel";
+  lineageOpen.value = true;
 });
 </script>
 
@@ -88,8 +89,9 @@ watch(() => props.artifact.id, () => {
       <TablePreview
         :table="table"
         :page-size="pageSize"
-        :max-height="presentation === 'inline' ? 360 : undefined"
+        :max-height="presentation === 'inline' ? 380 : undefined"
         :arrange="arrange"
+        :fit-content="hasImageCells"
       >
         <template #cell="{ text: cellText, rowIndex }">
           <span v-if="displayDate(cellText)" :title="cellText">{{ displayDate(cellText) }}</span>
@@ -112,7 +114,9 @@ watch(() => props.artifact.id, () => {
             <component :is="lineageOpen ? ChevronUp : ChevronDown" :size="14" aria-hidden="true" />
           </button>
         </div>
-        <SubgraphView v-if="lineageOpen" :graph="parsed.graph" />
+        <div v-if="lineageOpen" class="lineage-graph">
+          <SubgraphView :graph="parsed.graph" />
+        </div>
       </section>
     </template>
     <div v-else-if="parsed.raw !== null && parsed.raw.trim() === ''" class="state">{{ labels.emptyFile }}</div>
@@ -135,14 +139,23 @@ watch(() => props.artifact.id, () => {
 }
 .lineage {
   border-top: 1px solid var(--el-border-color-lighter);
+  background: var(--el-bg-color);
 }
 .lineage-bar {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--spacing-sm);
-  padding: 6px var(--spacing-md);
-  background: var(--el-fill-color-lighter);
+  padding: 8px var(--spacing-lg, 16px);
+  background: transparent;
+}
+.inline .lineage-graph {
+  max-height: 260px;
+  overflow-y: auto;
+}
+.panel .lineage-graph {
+  max-height: 440px;
+  overflow-y: auto;
 }
 .lineage-summary {
   display: flex;
@@ -201,10 +214,10 @@ watch(() => props.artifact.id, () => {
   color: var(--el-text-color-primary);
 }
 .lineage-filter {
-  padding: 0 6px;
-  border: 1px solid var(--el-border-color-lighter);
+  padding: 1px 6px;
+  border: 0;
   border-radius: var(--radius-xs, 4px);
-  background: var(--el-bg-color);
+  background: var(--el-fill-color-light);
   color: var(--el-text-color-secondary);
 }
 .state {

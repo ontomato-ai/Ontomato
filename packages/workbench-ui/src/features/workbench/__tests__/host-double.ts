@@ -26,7 +26,7 @@ export function assistantHostDouble(
     sessionRuns?: SessionRunPort;
   } = {},
 ) {
-  const session = (agentId: string) => ({ id: SESSION, agentId, title: "", origin: "user", createdAt: new Date(0).toISOString(), latestRun: null });
+  const session = (agentId: string) => ({ id: SESSION, agentId, applicationId: "agents", title: "", origin: "user", createdAt: new Date(0).toISOString(), latestRun: null });
   return {
     listAgents: async () => options.agents ?? [],
     listPageAgents: async () => ({ agents: options.agents ?? [], defaultAgentId: options.agents?.[0]?.id ?? null }),

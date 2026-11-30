@@ -5,14 +5,13 @@ import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import type { WorkbenchIdentity } from "../../../identity/types";
 import { installWorkbenchIdentity } from "../../../identity/installed";
-import { BUILD_TEST_HEADER } from "@ontomato/contracts/build-tests";
+import { EXECUTION_CONTEXT_HEADER } from "@ontomato/contracts/execution-context";
 import { AGENT_DEFINITION } from "@ontomato/contracts/platform-object-types";
-import { buildTestAccess } from "../../build-test-access";
 import { errorHandler } from "../../middleware/error-handler";
 import { HttpError } from "../../../utils/errors";
 
 const mocks = vi.hoisted(() => ({ model: vi.fn(), skills: vi.fn(), references: vi.fn(),
-  grant: vi.fn(), canEdit: vi.fn(), setting: vi.fn(), options: vi.fn(), skillView: vi.fn(), hiddenSkills: vi.fn(), visibleSkills: vi.fn(), prepare: vi.fn(), agent: vi.fn(), pool: vi.fn() }));
+  grant: vi.fn(), canEdit: vi.fn(), setting: vi.fn(), options: vi.fn(), skillView: vi.fn(), hiddenSkills: vi.fn(), visibleSkills: vi.fn(), prepare: vi.fn(), agent: vi.fn(), pool: vi.fn(), choices: vi.fn() }));
 vi.mock("../../../platform/agent-runtime/model-selection", () => ({ validateModelSelection: mocks.model }));
 vi.mock("../../../services/assistant/skills", () => ({
   readAssistantSkillView: mocks.skillView,
@@ -23,6 +22,9 @@ vi.mock("../../../services/assistant/skills", () => ({
 vi.mock("../../../services/assistant/skill-references", () => ({ resolveAssistantSkillReferences: mocks.references }));
 vi.mock("../../../services/assistant/execution-setting", () => ({ validateExecutionSetting: mocks.setting, prepareExecutionSetting: mocks.prepare, readExecutionOptions: mocks.options }));
 vi.mock("../../../services/assistant/store", () => ({ assistantStore: { agent: mocks.agent } }));
+vi.mock("../../../services/assistant/model-panel-form", async original => ({
+  ...await original<typeof import("../../../services/assistant/model-panel-form")>(), readModelChoices: mocks.choices,
+}));
 vi.mock("../../../infrastructure/postgres", () => ({ getPostgresPool: mocks.pool }));
 vi.mock("../../../services/skills/operations", () => ({ withDomainSkills: async (_domain: string, work: () => Promise<unknown>) => work() }));
 vi.mock("../../../services/assistant/authorization", () => ({
@@ -35,7 +37,9 @@ vi.mock("../../../services/assistant/authorization", () => ({
 import assistantRouter from "../assistant";
 
 configureI18n({ defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false, packs: { en: { messages: en, ...enLocaleMeta } } });
+const followChoice = { value: { modelId: null }, label: "Follow domain default", description: null, disabled: false, disabledReason: null };
 beforeEach(() => {
+  mocks.choices.mockResolvedValue({ options: [followChoice] });
   mocks.skillView.mockResolvedValue({});
   mocks.canEdit.mockResolvedValue(true);
   mocks.hiddenSkills.mockReturnValue(false);
@@ -68,8 +72,7 @@ async function app() {
     Object.assign(req, { userId: req.header("x-user") ?? "alice", domainId: "domain", token: req.header("x-user") === "bob" ? "bob" : "original", apiKey: "", locale: "en" });
     next();
   });
-  router.use("/api", buildTestAccess);
-  router.use("/api/assistant", assistantRouter);
+    router.use("/api/assistant", assistantRouter);
   router.use(errorHandler);
   const server = createServer(router);
   servers.push(server);
@@ -92,14 +95,14 @@ it("validates the full creation form without preparing a Key or touching storage
   expect(mocks.prepare).not.toHaveBeenCalled();
 });
 it("loads the actual stored reference and preserves it when the update omits the field", async () => {
-  mocks.agent.mockResolvedValue({ kind: "custom", execution_user_id: "selected", skills: [] });
+  mocks.agent.mockResolvedValue({ kind: "custom", application_id: "agents", execution_user_id: "selected", skills: [] });
   const request = await app();
   expect((await request({ target: { ...createDraftTarget, id: "8f5df4a4-e30b-48cb-831a-33b759144f76" }, form })).status).toBe(204);
   expect(mocks.setting).toHaveBeenCalledWith(expect.anything(), "selected", "selected", expect.anything());
   expect(mocks.prepare).not.toHaveBeenCalled();
 });
 it("cannot forge the old reference or bypass a setting rejection", async () => {
-  mocks.agent.mockResolvedValue({ kind: "custom", execution_user_id: "selected", skills: [] });
+  mocks.agent.mockResolvedValue({ kind: "custom", application_id: "agents", execution_user_id: "selected", skills: [] });
   mocks.setting.mockRejectedValue(new HttpError(403, "Denied", "FORBIDDEN"));
   const request = await app();
   expect((await request({ target: { ...createDraftTarget, id: "8f5df4a4-e30b-48cb-831a-33b759144f76" }, form: { ...form, executionUserId: "other" } })).status).toBe(403);
@@ -117,10 +120,10 @@ it("requires the same create-agent permission as a save", async () => {
 
 const target = { kind: "draft" };
 const id = "8f5df4a4-e30b-48cb-831a-33b759144f76";
-it("opens a create form in build-test without validating empty values or admitting a write", async () => {
+it("opens a create form in preview without validating empty values", async () => {
   mocks.options.mockResolvedValue({ canSetExecutionUser: false, users: [] });
   const request = await app();
-  const headers = { [BUILD_TEST_HEADER]: "preview" };
+  const headers = { [EXECUTION_CONTEXT_HEADER]: 'preview' };
   const response = await request({ target, changedField: null }, "alice", "/form", headers);
   expect(response.status).toBe(200);
   const opened = await response.json();
@@ -134,10 +137,12 @@ it("opens a create form in build-test without validating empty values or admitti
     path: "/enabledMcpServiceIds", control: { kind: "reference", objectType: "platform:ExternalMcpService", multiple: true },
   }));
   expect(opened.fields).toContainEqual(expect.objectContaining({ path: "/icon", control: { kind: "avatar" } }));
+  expect(opened.fields).toContainEqual(expect.objectContaining({
+    path: "/modelSelection", control: { kind: "select", presentation: "cascade", options: [followChoice] },
+  }));
+  expect(mocks.choices).toHaveBeenCalledWith({ domainId: "domain", userId: "alice" }, expect.objectContaining({ token: "original" }), { modelId: null });
   expect(opened.fields).toContainEqual(expect.objectContaining({ path: "/executionUserId", readOnly: true }));
   expect(mocks.setting).not.toHaveBeenCalled();
-  expect((await request(form, "alice", "", headers)).status).toBe(422);
-  expect((await request(form, "alice", `/${id}`, headers, "PUT")).status).toBe(422);
   expect(mocks.pool).not.toHaveBeenCalled();
 });
 it("checks and normalizes a complete typed draft without writing", async () => {
@@ -181,7 +186,7 @@ it("opens a stored definition and checks execution permissions concurrently", as
   }
   mocks.options.mockImplementation(() => read({ canSetExecutionUser: false, users: [] }));
   mocks.agent.mockImplementation(() => read({
-    id, kind: "custom", name: "Stored assistant", description: "Stored", icon: "old icon", enabled: false,
+    id, kind: "custom", application_id: "agents", name: "Stored assistant", description: "Stored", icon: "old icon", enabled: false,
     class_names: ["Customer"], enabled_mcp_service_ids: [id], sort_order: 13, system_prompt: "Explore",
     skills: [{ name: "report", namespace: { kind: "domain", domainId: "domain" } }],
     model_selection: { modelId: "test/chat" }, execution_user_id: "operator",
@@ -213,7 +218,7 @@ it("opens a stored definition and checks execution permissions concurrently", as
 it("fills a partial edit draft from the stored definition without treating omitted fields as submitted", async () => {
   const skill = { name: "stored-page-skill", namespace: { kind: "domain", domainId: "domain" } };
   mocks.agent.mockResolvedValue({
-    id, kind: "custom", name: "Stored assistant", description: "Keep this", icon: "kept icon", enabled: false,
+    id, kind: "custom", application_id: "agents", name: "Stored assistant", description: "Keep this", icon: "kept icon", enabled: false,
     class_names: ["Customer"], enabled_mcp_service_ids: [id], sort_order: 13, system_prompt: "Before",
     skills: [skill], model_selection: { modelId: "test/chat" }, execution_user_id: "operator",
   });
@@ -250,7 +255,7 @@ it("projects stored form skills through the current caller's skill view without 
   mocks.visibleSkills.mockReturnValue([]);
   mocks.options.mockResolvedValue({ canSetExecutionUser: false, users: [] });
   mocks.agent.mockResolvedValue({
-    id, kind: "custom", name: "Stored assistant", description: "", icon: null, enabled: true,
+    id, kind: "custom", application_id: "agents", name: "Stored assistant", description: "", icon: null, enabled: true,
     class_names: [], enabled_mcp_service_ids: [], sort_order: 0, system_prompt: "Before",
     skills: [skill], model_selection: { modelId: null }, execution_user_id: null,
   });
@@ -270,7 +275,7 @@ it("opens a view-only object form without menu permission and refuses edit valid
   mocks.canEdit.mockResolvedValue(false);
   mocks.options.mockResolvedValue({ canSetExecutionUser: true, users: [] });
   mocks.agent.mockResolvedValue({
-    id, kind: "custom", name: "Read-only assistant", description: "", icon: null, enabled: true,
+    id, kind: "custom", application_id: "agents", name: "Read-only assistant", description: "", icon: null, enabled: true,
     class_names: [], enabled_mcp_service_ids: [], sort_order: 0, system_prompt: "",
     skills: [], model_selection: { modelId: null }, execution_user_id: null,
   });

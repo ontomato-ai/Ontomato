@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { runtimeJsonValueSchema, type RuntimeJsonObject, type RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
-import { entryDependencySchema, entryRootsSchema } from "@ontomato/contracts/entry-dependencies";
+import { entryDependencySchema, entryRootsSchema, initialEntryCandidatesSchema, type InitialEntryRoot } from "@ontomato/contracts/entry-dependencies";
 import { panelRecordSchema, type PanelRecord, type PanelRecordFieldValue } from "@ontomato/contracts/panel-projection";
 import { isDomainComponentId } from "@ontomato/contracts/product-record-id";
 import { config } from "../../config/application";
@@ -82,6 +82,7 @@ const entryRootsResultSchema = z.object({
   })),
   existingGrants: z.array(policyGrantSchema),
   targetPolicyRoleIds: z.array(id),
+  grantRestrictions: z.record(id, z.string()),
   publishedActions: z.array(publishedActionSchema),
   workflowStepActions: z.array(workflowStepSchema),
 });
@@ -160,9 +161,41 @@ type InspectionInput = z.infer<typeof inspectPolicyAccessInputSchema>;
 const objectDetailPrefix = "object-detail:";
 const itemKey = ({ kind, id, verb }: ItemKey) => JSON.stringify([kind, id, verb]);
 const executeAction = ({ kind, verb }: ItemKey) => kind === "ACTION" && verb === "EXECUTE";
+const defaultActionGrantScope = { kind: "all" } as const;
 
-async function entryContext(viewer: AssistantCredentials, domainId: string, policyId: string | undefined, entryIds: string[]) {
+async function entryDependencyItems(
+  domainId: string, entries: Array<{ entryId: string; panelIds: string[]; agentIds: string[] }>, entryPanels: Map<string, Set<string>>,
+) {
+  const panelIds = [...new Set(entries.flatMap(entry => entry.panelIds))];
+  const dependencies = await readPanelDependencies(getPostgresPool(), domainId, panelIds);
+  const direct = new Map<string, ItemKey>();
+  const entryObjects = new Map<string, Map<string, ItemKey>>();
+  const add = (item: ItemKey, owners: string[] = []) => {
+    direct.set(itemKey(item), item);
+    for (const entryId of owners) entryObjects.get(entryId)?.set(itemKey(item), item);
+  };
+  for (const entry of entries) {
+    entryObjects.set(entry.entryId, new Map());
+    for (const id of entry.agentIds) add({ kind: "AGENT", id, verb: "USE" }, [entry.entryId]);
+  }
+  for (const panelId of panelIds) {
+    const owners = entries.filter(entry => entryPanels.get(entry.entryId)?.has(panelId)).map(entry => entry.entryId);
+    add({ kind: "PANEL", id: panelId, verb: "USE" }, owners);
+    for (const { objectType, objectKey, verb } of dependencies.get(panelId) ?? []) {
+      if (objectType === "COMPONENT" && !isDomainComponentId(objectKey)) continue;
+      add({ kind: objectType, id: objectKey, verb }, owners);
+    }
+  }
+
+  return { direct, entryObjects };
+}
+
+async function loadEntryContext(viewer: AssistantCredentials, domainId: string, policyId: string | undefined, entryIds: string[]) {
   const roots = await policyPost(viewer, "entry-roots", { policyId, entryIds }, entryRootsResultSchema);
+  return entryContext(domainId, roots, entryIds);
+}
+
+async function entryContext(domainId: string, roots: EntryRootsResult, entryIds: string[]) {
   const client = getPostgresPool();
   const includeAll = entryIds.length === 0;
   const selected = new Set(entryIds);
@@ -186,26 +219,7 @@ async function entryContext(viewer: AssistantCredentials, domainId: string, poli
     });
   }
 
-  const panelIds = [...new Set([...entries.flatMap(entry => entry.panelIds), ...detailPanels.values()])];
-  const dependencies = await readPanelDependencies(client, domainId, panelIds);
-  const direct = new Map<string, ItemKey>();
-  const entryObjects = new Map<string, Map<string, ItemKey>>();
-  const add = (item: ItemKey, owners: string[] = []) => {
-    direct.set(itemKey(item), item);
-    for (const entryId of owners) entryObjects.get(entryId)?.set(itemKey(item), item);
-  };
-  for (const entry of entries) {
-    entryObjects.set(entry.entryId, new Map());
-    for (const id of entry.agentIds) add({ kind: "AGENT", id, verb: "USE" }, [entry.entryId]);
-  }
-  for (const panelId of panelIds) {
-    const owners = entries.filter(entry => entryPanels.get(entry.entryId)?.has(panelId)).map(entry => entry.entryId);
-    add({ kind: "PANEL", id: panelId, verb: "USE" }, owners);
-    for (const { objectType, objectKey, verb } of dependencies.get(panelId) ?? []) {
-      if (objectType === "COMPONENT" && !isDomainComponentId(objectKey)) continue;
-      add({ kind: objectType, id: objectKey, verb }, owners);
-    }
-  }
+  const { direct, entryObjects } = await entryDependencyItems(domainId, entries, entryPanels);
 
   const workflows = new Set([...direct.values()].filter(item => item.kind === "WORKFLOW").map(item => item.id));
   const steps = new Map<string, WorkflowStep[]>();
@@ -238,6 +252,25 @@ function fixedByDistribution(item: ItemKey, objects: WorkbenchObjects) {
   return fixedProduct(item, objects)
     || (item.kind === "COMPONENT" && !isDomainComponentId(item.id))
     || (item.kind === "AGENT" && (item.id.startsWith("preset:") || objects.presetAgentIds.has(item.id)));
+}
+
+export async function readInitialEntryCandidates(domainId: string, entries: InitialEntryRoot[], locale?: string) {
+  const { entryObjects } = await entryDependencyItems(
+    domainId, entries.map(({ entryId, roots }) => ({ entryId, panelIds: roots.panelIds, agentIds: roots.agentIds })),
+    new Map(entries.map(({ entryId, roots }) => [entryId, new Set(roots.panelIds)])),
+  );
+  const objects = await readPolicyWorkbenchObjects(domainId, locale, true);
+  const label = labelFor(objects.catalog);
+  return initialEntryCandidatesSchema.parse([...entryObjects].map(([entryId, candidates]) => ({
+    entryId,
+    objects: [...candidates.values()].map(item => ({
+      ...item,
+      fixed: fixedByDistribution(item, objects),
+      scope: executeAction(item) ? defaultActionGrantScope : null,
+      ownerId: objects.ownerIds[item.kind as keyof WorkbenchObjects["ownerIds"]]?.get(item.id) ?? null,
+      label: label(item.kind, item.id),
+    })),
+  })));
 }
 
 function policyRecord(id: string, fields: Record<string, RuntimeJsonValue | undefined>): PanelRecord {
@@ -276,10 +309,8 @@ function entryUsageByObject(context: Awaited<ReturnType<typeof entryContext>>) {
 }
 
 /** For every object this policy grants, which currently granted entries use it through the same dependency roots as the entry grant preview. */
-export async function policyObjectEntryUsagePayload(
-  viewer: AssistantCredentials, domainId: string, policyId: string,
-): Promise<RuntimeJsonObject> {
-  const context = await entryContext(viewer, domainId, policyId, []);
+export async function policyObjectEntryUsage(domainId: string, roots: unknown) {
+  const context = await entryContext(domainId, entryRootsResultSchema.parse(roots), []);
   const usage = entryUsageByObject(context);
   const seen = new Set<string>();
   const items = [];
@@ -290,14 +321,14 @@ export async function policyObjectEntryUsagePayload(
     seen.add(key);
     items.push({ kind: grant.kind, id: grant.id, entries: usage.get(key) ?? [] });
   }
-  return { policyId, items };
+  return items;
 }
 
 /** Exact grants that only this entry uses among the policy's granted entries, plus the policy's current role impact. */
 export async function policyEntryRevokePreviewPayload(
   viewer: AssistantCredentials, domainId: string, policyId: string, entryId: string,
 ): Promise<RuntimeJsonObject> {
-  const context = await entryContext(viewer, domainId, policyId, []);
+  const context = await loadEntryContext(viewer, domainId, policyId, []);
   const usage = entryUsageByObject(context);
   const objects = [];
   for (const item of context.entryObjects.get(entryId)?.values() ?? []) {
@@ -320,7 +351,7 @@ export async function policyEntryRevokePreviewPayload(
 export async function previewEntryGrantPayload(
   viewer: AssistantCredentials, domainId: string, policyId: string, entryIds: string[],
 ): Promise<RuntimeJsonObject> {
-  const context = await entryContext(viewer, domainId, policyId, entryIds);
+  const context = await loadEntryContext(viewer, domainId, policyId, entryIds);
   const objects = await readPolicyWorkbenchObjects(domainId, viewer.locale, true);
   const label = labelFor(objects.catalog, context.publishedActions);
   const actions = new Map(context.publishedActions.map(action => [action.id, action]));
@@ -336,16 +367,19 @@ export async function previewEntryGrantPayload(
     const alreadyGranted = existing.length > 0;
     const fixed = fixedByDistribution(item, objects);
     const workflowSteps = context.steps.get(key);
-    const grantable = !fixed && context.direct.has(key);
+    const restriction = context.grantRestrictions[item.verb];
+    const grantable = !restriction && !fixed && context.direct.has(key);
     const action = executeAction(item) ? actions.get(item.id) : undefined;
     return {
       ...item, label: label(item.kind, item.id), grantable, alreadyGranted,
       defaultSelected: grantable && !alreadyGranted,
+      ...(restriction && { restriction }),
       ...(fixed ? { fixedByDistribution: true, distributionRule: "builtin_asset" } : {}),
       ...(workflowSteps ? { workflowAuthorized: true, workflowSteps } : {}),
       ...(executeAction(item) ? { existingScopes: existing.flatMap(grant => grant.scope ? [grant.scope] : []) } : {}),
       ...(grantable && executeAction(item) ? {
-        requiresScope: true, targetClass: action?.targetClass ?? null, targetKeyField: action?.targetKeyField ?? null,
+        requiresScope: true, defaultScope: defaultActionGrantScope,
+        targetClass: action?.targetClass ?? null, targetKeyField: action?.targetKeyField ?? null,
       } : {}),
     };
   });
@@ -409,7 +443,7 @@ export async function inspectPolicyAccessPayload(
   viewer: AssistantCredentials, domainId: string, targetPolicyId: string | null | undefined,
   { subjectId, entryId, actionTargets }: InspectionInput,
 ): Promise<RuntimeJsonObject> {
-  const context = await entryContext(viewer, domainId, targetPolicyId ?? undefined, [entryId]);
+  const context = await loadEntryContext(viewer, domainId, targetPolicyId ?? undefined, [entryId]);
   const objects = await readPolicyWorkbenchObjects(domainId, viewer.locale, true);
   const result = await policyPost(viewer, "access:inspect", {
     subjectId, entryId, targetPolicyId, optionalActionTargets: actionTargets,

@@ -12,6 +12,7 @@ export function createOpsDiagnosisDefinition(owner: AssistantOwner, viewer: Assi
     if (!agent) throw new HttpError(404, "Operations diagnosis unavailable", "NOT_FOUND");
     return {
       id: agent.id,
+      applicationId: agent.application_id,
       name: tForLocale(viewer.locale, "panels.simplePages.diagnosisAgent"),
       description: tForLocale(viewer.locale, "panels.simplePages.diagnosisDescription"),
       modelSelection: agent.model_selection,

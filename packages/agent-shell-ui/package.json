@@ -14,11 +14,16 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@meshesha/pptxjs": "2.0.0",
     "@ontomato/contracts": "workspace:*",
     "@ontomato/foundation-ui": "workspace:*",
+    "docx-preview": "0.4.1",
+    "dompurify": "3.5.0",
     "echarts": "6.0.0",
     "element-plus": "2.13.6",
-    "lucide-vue-next": "1.0.0"
+    "jszip": "3.10.2",
+    "lucide-vue-next": "1.0.0",
+    "pdfjs-dist": "6.5.438"
   },
   "peerDependencies": {
     "vue": "^3.5.30"
@@ -28,6 +33,7 @@
     "happy-dom": "20.14.3",
     "typescript": "5.9.3",
     "vite": "5.4.21",
+    "vite-plugin-static-copy": "3.4.0",
     "vitest": "1.6.0",
     "vue": "3.5.30",
     "vue-tsc": "3.2.6"

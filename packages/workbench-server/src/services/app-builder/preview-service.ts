@@ -1,6 +1,10 @@
 import { z } from "zod";
+import {
+  validateApplicationAssetBytes,
+  validateApplicationAssetPath,
+  type ApplicationAssetMime,
+} from "@ontomato/contracts/application-assets";
 import { localizedApplicationText } from "@ontomato/contracts/application-metadata";
-import type { BuildTestContext } from "@ontomato/contracts/build-tests";
 import type { AppCandidatePanelSource, ProductPanelNestedReadRequest } from "@ontomato/contracts/panel-host";
 import {
   isApplicationPanelUse,
@@ -14,12 +18,12 @@ import { resolveLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 import type { AssistantOwner } from "../assistant/store";
+import { applicationAssetsStore } from "../application-assets/store";
+import { manifestFromApplicationAssets } from "../application-assets/validate";
 import { readPanelDomainComponents } from "../product-panels/component-catalogue";
 import { readCurrentPanelRecord, readCurrentProjectionRecord } from "../product-panels/current";
 import { resolvePanelMemberPath } from "../product-panels/member-path";
-import { WorkspaceBuildTests } from "./build-tests";
 import { authorizeBuilderProject, type BuilderPreviewEntry } from "./project-service";
-import { appWorkspaceSlot } from "./project-store";
 import {
   parseApplicationSource,
   serializeApplicationSource,
@@ -39,7 +43,7 @@ export type AppPreviewDescriptor =
       workspaceId: string | null;
       entries: BuilderPreviewEntry[];
       activeEntryId: null;
-      previewContext: { kind: "build-test"; test: BuildTestContext | null };
+      previewContext: { kind: "preview" };
     }
   | {
       kind: "panel";
@@ -57,7 +61,6 @@ interface LoadedPreviewSource {
   workspaceId: string | null;
   ref: "working" | string;
   parsed: ParsedApplicationSource;
-  test: BuildTestContext | null;
 }
 
 async function readAllWorkingFiles(
@@ -76,9 +79,8 @@ async function readAllWorkingFiles(
   );
   const files: WorkspaceFile[] = [];
   for (const entry of tree.files) {
-    if (entry.path.startsWith("test-data/")) continue;
     const bytes = await runtime.bytes(`/v1/workspaces/${workspaceId}/files/content?${new URLSearchParams({ path: entry.path })}`);
-    files.push({ path: entry.path, encoding: "utf8", content: bytes.toString("utf8") });
+    files.push({ path: entry.path, encoding: "base64", content: bytes.toString("base64") });
   }
   return files;
 }
@@ -92,31 +94,26 @@ async function loadPreviewSource(
   const ctx = await authorizeBuilderProject(owner, credentials, appId);
   if (ctx.project) {
     const workspaceId = ctx.project.workspaceId;
-    const tests = new WorkspaceBuildTests(owner, credentials, workspaceId, appWorkspaceSlot(appId));
-    const [files, test] = await Promise.all([
-      readAllWorkingFiles(ctx.runtime, workspaceId, ref),
-      tests.current(),
-    ]);
+    const files = await readAllWorkingFiles(ctx.runtime, workspaceId, ref);
     return {
       appId,
       materialized: true,
       workspaceId,
       ref,
       parsed: parseApplicationSource(files),
-      test,
     };
   }
 
   // Unmaterialized published application: derive source in memory with zero writes (Standard §4.3).
   if (ctx.live) {
-    const files = serializeApplicationSource(ctx.live.snapshot);
+    const assets = await applicationAssetsStore.listAll(owner.domainId, appId);
+    const files = serializeApplicationSource({ ...ctx.live.snapshot, assets });
     return {
       appId,
       materialized: false,
       workspaceId: null,
       ref: "working",
       parsed: parseApplicationSource(files),
-      test: null,
     };
   }
 
@@ -126,7 +123,6 @@ async function loadPreviewSource(
     workspaceId: null,
     ref: "working",
     parsed: { kind: "empty" },
-    test: null,
   };
 }
 
@@ -165,9 +161,7 @@ function selectPanelFromSource(
     }));
 
   if (!entries.length) return null;
-  const home = source.parsed.application.entry.home;
   const chosen = (requestedEntryId ? entries.find(e => e.id === requestedEntryId) : undefined)
-    ?? entries.find(e => e.path === home)
     ?? entries[0]!;
 
   const localPanel = sourcePanels.get(chosen.panelId);
@@ -209,10 +203,11 @@ export async function readApplicationPreviewDescriptor(
       workspaceId: source.workspaceId,
       entries: [],
       activeEntryId: null,
-      previewContext: { kind: "build-test", test: source.test },
+      previewContext: { kind: "preview" },
     };
   }
 
+  const applicationAssets = manifestFromApplicationAssets(source.parsed.assets);
   const selected = selectPanelFromSource(source, credentials.locale, query.entryId);
   if (!selected) {
     // Entry references a live panel (e.g. builtin or foreign-owned panel) not in local panels/.
@@ -249,7 +244,8 @@ export async function readApplicationPreviewDescriptor(
             app: { id: appId, ref: source.ref, entryId: chosen.id },
             panel,
             ...(domainComponents && { domainComponents }),
-            previewContext: { kind: "build-test", test: source.test },
+            ...(Object.keys(applicationAssets).length > 0 && { applicationAssets }),
+            previewContext: { kind: "preview" },
           },
         };
       }
@@ -261,7 +257,7 @@ export async function readApplicationPreviewDescriptor(
       workspaceId: source.workspaceId,
       entries: [],
       activeEntryId: null,
-      previewContext: { kind: "build-test", test: source.test },
+      previewContext: { kind: "preview" },
     };
   }
 
@@ -298,9 +294,42 @@ export async function readApplicationPreviewDescriptor(
       app: { id: appId, ref: source.ref, entryId: selected.activeEntryId },
       panel: selected.panel,
       ...(domainComponents && { domainComponents }),
-      previewContext: { kind: "build-test", test: source.test },
+      ...(Object.keys(applicationAssets).length > 0 && { applicationAssets }),
+      previewContext: { kind: "preview" },
     },
   };
+}
+
+/**
+ * Reads validated binary bytes for an application preview's `assets/<path>` file under App Builder authorization.
+ * Never opens formal application assets to unprivileged callers.
+ */
+export async function readApplicationPreviewAsset(
+  owner: AssistantOwner,
+  credentials: AssistantCredentials,
+  appId: string,
+  ref: "working" | string,
+  assetPath: string,
+): Promise<{ bytes: Buffer; mime: ApplicationAssetMime; size: number }> {
+  const checkedPath = validateApplicationAssetPath(assetPath);
+  if (!checkedPath.ok) throw new HttpError(400, checkedPath.message, checkedPath.code, { path: assetPath });
+  const ctx = await authorizeBuilderProject(owner, credentials, appId);
+  let bytes: Buffer;
+  if (ctx.project) {
+    const params = new URLSearchParams({ path: checkedPath.path, ...(ref !== "working" && { commit: ref }) });
+    bytes = await ctx.runtime.bytes(`/v1/workspaces/${ctx.project.workspaceId}/files/content?${params}`);
+  } else if (ctx.live) {
+    if (ref !== "working") throw new HttpError(404, "The application preview ref does not exist", "NOT_FOUND");
+    const liveAssets = await applicationAssetsStore.listAll(owner.domainId, appId);
+    const match = liveAssets.find(item => item.path === checkedPath.path);
+    if (!match) throw new HttpError(404, `Application asset '${checkedPath.path}' not found`, "NOT_FOUND");
+    bytes = match.bytes;
+  } else {
+    throw new HttpError(404, `Application asset '${checkedPath.path}' not found`, "NOT_FOUND");
+  }
+  const checked = validateApplicationAssetBytes(checkedPath.path, bytes);
+  if (!checked.ok) throw new HttpError(400, checked.message, checked.code, { path: checkedPath.path });
+  return { bytes, mime: checked.mime, size: checked.size };
 }
 
 /** Resolve candidate and live references through the same placement rules as a registered panel. */
@@ -310,18 +339,31 @@ export async function resolveApplicationPreviewPath(
   appId: string,
   query: { ref?: "working" | string; entryId?: string },
   memberPath: ProductPanelNestedReadRequest["memberPath"],
+  options: { exactSource?: boolean } = {},
 ) {
   const source = await loadPreviewSource(owner, credentials, appId, query.ref ?? "working");
+  if (options.exactSource && query.ref !== undefined && source.ref !== query.ref)
+    throw new HttpError(404, "The application preview ref does not exist", "NOT_FOUND");
   const selected = selectPanelFromSource(source, credentials.locale, query.entryId);
+  let activeEntryId = selected?.activeEntryId;
+  let rootPanelId = source.parsed.kind === "panel-app"
+    ? selected?.entries.find(entry => entry.id === activeEntryId)?.panelId ?? null
+    : null;
   let rootPanel = selected?.panel;
   if (!rootPanel && source.parsed.kind === "panel-app") {
-    const { panelUses: uses, entry } = source.parsed.application;
+    const { panelUses: uses } = source.parsed.application;
     const panelEntries = uses.filter(isApplicationPanelUse);
     const chosen = panelEntries.find(use => use.id === query.entryId)
-      ?? panelEntries.find(use => use.path === entry.home)
       ?? panelEntries[0];
-    if (chosen) rootPanel = await readCurrentPanelRecord(owner, credentials, chosen.panelId);
+    if (chosen) {
+      activeEntryId = chosen.id;
+      rootPanelId = chosen.panelId;
+      if (!options.exactSource || query.entryId === undefined || query.entryId === activeEntryId)
+        rootPanel = await readCurrentPanelRecord(owner, credentials, chosen.panelId);
+    }
   }
+  if (options.exactSource && query.entryId !== undefined && query.entryId !== activeEntryId)
+    throw new HttpError(404, "The application preview entry does not exist", "NOT_FOUND");
   if (!rootPanel) throw new HttpError(404, "No previewable panel found for this application", "NOT_FOUND");
 
   const panels = source.parsed.kind === "panel-app" ? new Map(source.parsed.panels.map(p => [p.id, p.input])) : new Map<string, ProductPanelInput>();
@@ -330,9 +372,18 @@ export async function resolveApplicationPreviewPath(
   const placement = await resolvePanelMemberPath(owner, credentials, rootPanel, memberPath, undefined, undefined, undefined, ({ kind, id }) => {
     const input = (kind === "panel" ? panels : projections).get(id);
     return input && { ...input, id, domainId: owner.domainId, ownerId: owner.userId,
-      revision: 0, createdAt: now, updatedAt: now, editable: true };
+      revision: 1, createdAt: now, updatedAt: now, editable: true };
   });
-  return { ...placement, previewContext: { kind: "build-test" as const, test: source.test } };
+  const entryApplication = {
+    applicationId: source.appId,
+    includePlatformAgentsInChat: source.parsed.kind === "panel-app"
+      ? source.parsed.application.declaration.includePlatformAgentsInChat
+      : undefined,
+  };
+  return {
+    ...placement, entryApplication, previewContext: { kind: "preview" as const },
+    appPreview: { id: source.appId, ref: source.ref, entryId: activeEntryId, workspaceId: source.workspaceId, rootPanelId },
+  };
 }
 
 export async function resolveApplicationPreviewMember(...args: Parameters<typeof resolveApplicationPreviewPath>) {

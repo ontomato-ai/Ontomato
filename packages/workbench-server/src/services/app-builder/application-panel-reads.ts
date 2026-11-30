@@ -21,31 +21,25 @@ import { tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { cachedZodToRuntimeJsonSchema as jsonSchema } from "../../utils/zod-json-schema";
 import type { AssistantOwner } from "../assistant/store";
-import { requireFormFieldNames } from "../../utils/form-field-names";
 import { APPLICATION_NAVIGATION_READ } from "../product-panels/application-catalogue";
-import type { PreparedOwnerReadFacts } from "../product-panels/java-panel-reads";
-import type { PanelReadSelection } from "../product-panels/panel-owner-reads";
-import { assertAppBuilderAccess, requireAppBuilderNavigation } from "./access";
+import { localReadRegistration, ownerFactsRegistration, ownerReadRegistration, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
+import { withReadDirective } from "../product-panels/read-directive";
+import { requireAppBuilderNavigation } from "./access";
 import {
-  authorizeBuilderProject,
   builderProjectRowsSchema,
   builderPublishBlock,
-  canRestartBuilderTest,
   fileLanguageForPath,
-  getBuilderProject,
-  getBuilderProjectStatus,
   listApplicationBuilderReleases,
-  listBuilderProjects,
   mergeBuilderProjects,
   prepareBuilderProjectFacts,
   prepareBuilderProjectMetadataRead,
   readBuilderCommitPage,
   readBuilderProjectDetail,
   readBuilderProjectStatus,
-  readApplicationSourceCommits,
-  readApplicationSourceDiff,
-  readApplicationSourceFile,
-  readApplicationSourceFiles,
+  readBuilderSourceCommits,
+  readBuilderSourceDiff,
+  readBuilderSourceFile,
+  readBuilderSourceFiles,
   type AuthorizedProjectContext,
   type BuilderProjectDetail,
   type BuilderProjectSummary,
@@ -89,15 +83,6 @@ export class ApplicationBuilderReadAdapter {
     return Object.fromEntries(keys.map(key => [key, this.text(`field.${key}`)]));
   }
 
-  /**
-   * Left-rail application list (`platform:Application.builderProjects`).
-   * Intentionally omits per-application drift computation (drift is only computed when opening an app or publishing).
-   */
-  async builderProjects(params: Record<string, unknown>): Promise<PanelRecord[]> {
-    const search = paramsSchema.keyword.optional().parse(params.search);
-    return this.presentBuilderProjects(await listBuilderProjects(this.owner, this.credentials, search));
-  }
-
   presentBuilderProjects(items: BuilderProjectSummary[]): PanelRecord[] {
     return items.map(item => ({
       className: APPLICATION,
@@ -124,20 +109,7 @@ export class ApplicationBuilderReadAdapter {
     }));
   }
 
-  /**
-   * Full builder detail for a single application (`platform:Application.builderProject`).
-   * Computes live drift, conflict markers, build-test status, and previewable entries on demand.
-   */
-  async builderProject(appId: string): Promise<PanelRecord> {
-    return this.presentBuilderProject(await getBuilderProject(this.owner, this.credentials, appId));
-  }
-
   presentBuilderProject(detail: BuilderProjectDetail): PanelRecord {
-    const buildTestStatus = detail.test?.status ?? "NONE";
-    const buildTestSampleName = detail.test?.sampleSummary?.name ?? "";
-    const buildTestExpiresAt = detail.test?.expiresAt ?? "";
-    const buildTestCanRestart = canRestartBuilderTest(detail.test);
-
     const outputs = {
       appId: detail.appId,
       name: detail.name,
@@ -155,11 +127,7 @@ export class ApplicationBuilderReadAdapter {
       driftCount: detail.drift.items.length,
       hasConflicts: detail.hasConflicts,
       conflictCount: detail.conflictFiles.length,
-      buildTestStatus,
-      buildTestSampleName,
-      buildTestExpiresAt,
-      buildTestCanRestart,
-      canEditEntries: detail.canEditEntries,
+                      canEditEntries: detail.canEditEntries,
       currentReleaseId: detail.currentReleaseId ?? "",
       activeRunId: detail.activeRunId ?? "",
       driftItemsJson: JSON.stringify(detail.drift.items),
@@ -175,14 +143,11 @@ export class ApplicationBuilderReadAdapter {
       fieldLabels: this.fieldLabels([
         "shortHeadCommit",
         "busyLabel",
-        "buildTestStatusLabel",
-        "buildTestSampleName",
         "updatedAt",
       ]),
       fields: {
         ...outputs,
         busyLabel: this.text(detail.busy ? "statusBusy" : "idle"),
-        buildTestStatusLabel: this.text(`test.${buildTestStatus}`),
         updatedAt: detail.updatedAt,
         driftItems: { kind: "json", value: detail.drift.items.map(item => ({ ...item })) },
         conflictFiles: detail.conflictFiles,
@@ -192,21 +157,8 @@ export class ApplicationBuilderReadAdapter {
       },
       tones: {
         busyLabel: detail.busy ? "warning" : "default",
-        buildTestStatusLabel:
-          buildTestStatus === "READY" ? "success"
-            : buildTestStatus === "PREPARE_FAILED" ? "danger"
-              : buildTestStatus === "NONE" ? "default" : "warning",
       },
     };
-  }
-
-  /**
-   * Caller-private paginated sessions for this application (`platform:Application.builderSessions`).
-   * Row type is `platform:AgentSession` so single-SSE session_run updates refresh running dots automatically.
-   */
-  async builderSessions(appId: string, params: Record<string, unknown>) {
-    const ctx = await authorizeBuilderProject(this.owner, this.credentials, appId, { skipLiveRead: true });
-    return this.presentBuilderSessions(ctx.project, params);
   }
 
   async presentBuilderSessions(project: AuthorizedProjectContext["project"], params: Record<string, unknown>) {
@@ -250,12 +202,7 @@ export class ApplicationBuilderReadAdapter {
     };
   }
 
-  async sourceFiles(appId: string, params: Record<string, unknown>): Promise<PanelRecord[]> {
-    const commit = paramsSchema.workspaceCommit.optional().parse(params.commit);
-    return this.presentSourceFiles(await readApplicationSourceFiles(this.owner, this.credentials, appId, commit));
-  }
-
-  presentSourceFiles(files: Awaited<ReturnType<typeof readApplicationSourceFiles>>): PanelRecord[] {
+  presentSourceFiles(files: Awaited<ReturnType<typeof readBuilderSourceFiles>>): PanelRecord[] {
     return files.map(file => {
       const language = fileLanguageForPath(file.path);
       const basename = file.path.split("/").pop() || file.path;
@@ -272,13 +219,7 @@ export class ApplicationBuilderReadAdapter {
     });
   }
 
-  async sourceFile(appId: string, params: Record<string, unknown>): Promise<PanelRecord> {
-    const filePath = paramsSchema.workspacePath.parse(params.path);
-    const commit = paramsSchema.workspaceCommit.optional().parse(params.commit);
-    return this.presentSourceFile(await readApplicationSourceFile(this.owner, this.credentials, appId, filePath, commit));
-  }
-
-  presentSourceFile(file: Awaited<ReturnType<typeof readApplicationSourceFile>>): PanelRecord {
+  presentSourceFile(file: Awaited<ReturnType<typeof readBuilderSourceFile>>): PanelRecord {
     const language = fileLanguageForPath(file.path);
     const isText = Boolean(language) && isUtf8(file.bytes);
     return {
@@ -294,13 +235,7 @@ export class ApplicationBuilderReadAdapter {
     };
   }
 
-  async sourceCommits(appId: string, params: Record<string, unknown>) {
-    const { offset, limit } = sourceCommitPage(params);
-    const page = await readApplicationSourceCommits(this.owner, this.credentials, appId, offset, limit);
-    return this.presentSourceCommits(page, offset);
-  }
-
-  presentSourceCommits(page: Awaited<ReturnType<typeof readApplicationSourceCommits>>, offset: number) {
+  presentSourceCommits(page: Awaited<ReturnType<typeof readBuilderSourceCommits>>, offset: number) {
     const nextOffset = offset + page.items.length;
     return {
       rows: page.items.map(commit => ({
@@ -321,12 +256,7 @@ export class ApplicationBuilderReadAdapter {
     };
   }
 
-  async sourceDiff(appId: string, params: Record<string, unknown>): Promise<PanelRecord> {
-    const target = paramsSchema.workspaceDiffTarget.optional().parse(params.target) ?? "latest";
-    return this.presentSourceDiff(appId, await readApplicationSourceDiff(this.owner, this.credentials, appId, target));
-  }
-
-  presentSourceDiff(appId: string, result: Awaited<ReturnType<typeof readApplicationSourceDiff>>): PanelRecord {
+  presentSourceDiff(appId: string, result: Awaited<ReturnType<typeof readBuilderSourceDiff>>): PanelRecord {
     if (!result.materialized) {
       return {
         primaryKey: appId,
@@ -361,10 +291,6 @@ export class ApplicationBuilderReadAdapter {
     };
   }
 
-  async sourceReleases(appId: string): Promise<PanelRecord[]> {
-    return this.presentSourceReleases(await listApplicationBuilderReleases(this.owner, this.credentials, appId));
-  }
-
   presentSourceReleases(releases: Awaited<ReturnType<typeof listApplicationBuilderReleases>>): PanelRecord[] {
     return releases.map(release => {
       const short = shortCommit(release.commitId);
@@ -382,11 +308,6 @@ export class ApplicationBuilderReadAdapter {
         },
       };
     });
-  }
-
-  async builderCreateForm(values?: PanelFormValues): Promise<PanelFormDescription> {
-    await assertAppBuilderAccess(this.credentials);
-    return this.presentBuilderCreateForm(values);
   }
 
   presentBuilderCreateForm(values?: PanelFormValues): PanelFormDescription {
@@ -423,11 +344,6 @@ export class ApplicationBuilderReadAdapter {
       "/api/app-builder/projects",
       jsonSchema(builderDraftFieldsSchema),
     );
-  }
-
-  async builderMetaForm(appId: string, values?: PanelFormValues): Promise<PanelFormDescription> {
-    const detail = await getBuilderProjectStatus(this.owner, this.credentials, appId);
-    return this.presentBuilderMetaForm(appId, detail, values);
   }
 
   presentBuilderMetaForm(appId: string, detail: Awaited<ReturnType<typeof readBuilderProjectStatus>>, values?: PanelFormValues) {
@@ -467,15 +383,6 @@ export class ApplicationBuilderReadAdapter {
       `/api/app-builder/projects/${encodeURIComponent(appId)}/meta`,
       jsonSchema(builderDraftFieldsSchema),
     );
-  }
-
-  async builderPublishForm(appId: string, values?: PanelFormValues, defaultCommit?: string): Promise<PanelFormDescription> {
-    const detail = await getBuilderProject(this.owner, this.credentials, appId);
-    const commitsPage = detail.materialized
-      ? await readApplicationSourceCommits(this.owner, this.credentials, appId, 0, 50)
-      : { items: [], hasMore: false, headCommit: null };
-
-    return this.presentBuilderPublishForm(detail, commitsPage.items, values, defaultCommit);
   }
 
   presentBuilderPublishForm(
@@ -541,86 +448,9 @@ export class ApplicationBuilderReadAdapter {
   }
 }
 
-export function createApplicationBuilderReadAdapter(
-  owner: AssistantOwner,
-  credentials: AssistantCredentials,
-): ApplicationBuilderReadAdapter {
-  return new ApplicationBuilderReadAdapter(owner, credentials);
-}
-
 function builderFormValues(params: Record<string, unknown>) {
-  const values = paramsSchema.panelFormValues.optional().parse(params.values);
-  requireFormFieldNames(values, "values");
-  return values;
+  return paramsSchema.panelFormValues.optional().parse(params.values);
 }
-
-export async function prepareBuilderPanelRead(
-  owner: AssistantOwner, credentials: AssistantCredentials, selection: PanelReadSelection, params: Record<string, unknown>,
-) {
-  if (selection.typeId !== APPLICATION) return;
-  const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
-  if (selection.method === "builderCreateForm") {
-    const values = builderFormValues(params);
-    return {
-      call: APPLICATION_NAVIGATION_READ,
-      present(payload: unknown) {
-        requireAppBuilderNavigation(applicationCatalogSchema.parse(payload));
-        return adapter.presentBuilderCreateForm(values);
-      },
-    };
-  }
-  if (selection.method === "builderProjects") {
-    const search = paramsSchema.keyword.optional().parse(params.search);
-    return {
-      call: { type: APPLICATION, name: selection.method, parameters: search === undefined ? {} : { search } },
-      async present(payload: unknown) {
-        const projects = await mergeBuilderProjects(owner, credentials.locale, builderProjectRowsSchema.parse(payload), search);
-        return adapter.presentBuilderProjects(projects);
-      },
-    };
-  }
-  if (selection.method === "builderSessions" || selection.method === "builderMetaForm") {
-    const project = await prepareBuilderProjectMetadataRead(owner, selection.primaryKey!);
-    if (selection.method === "builderSessions") {
-      return {
-        call: project.call,
-        present: (payload: unknown) => adapter.presentBuilderSessions(project.present(payload).project, params),
-      };
-    }
-    const values = builderFormValues(params);
-    return {
-      call: project.call,
-      async present(payload: unknown) {
-        const ctx = project.present(payload);
-        const detail = await readBuilderProjectStatus(ctx, credentials.locale);
-        return adapter.presentBuilderMetaForm(ctx.appId, detail, values);
-      },
-    };
-  }
-}
-
-export async function prepareBuilderPanelFacts(
-  owner: AssistantOwner, credentials: AssistantCredentials, selection: PanelReadSelection, params: Record<string, unknown>,
-): Promise<PreparedOwnerReadFacts | undefined> {
-  const { typeId, method, primaryKey } = selection;
-  if (typeId !== APPLICATION || (method !== "builderProject" && method !== "builderPublishForm")) return;
-  const project = await prepareBuilderProjectFacts(owner, primaryKey!, { live: true, status: true });
-  const values = method === "builderPublishForm" ? builderFormValues(params) : undefined;
-  const defaultCommit = method === "builderPublishForm" ? paramsSchema.workspaceCommit.optional().parse(params.defaultCommit) : undefined;
-  const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
-  return {
-    facts: project.facts,
-    async present(_viewer, results) {
-      const ctx = await project.context(results);
-      const test = project.test(results);
-      const detail = await readBuilderProjectDetail(owner.domainId, ctx, credentials.locale, () => test);
-      if (method === "builderProject") return adapter.presentBuilderProject(detail);
-      const { items } = await readBuilderCommitPage(ctx, 0, 50);
-      return adapter.presentBuilderPublishForm(detail, items, values, defaultCommit);
-    },
-  };
-}
-
 
 export function sourceCommitPage(params: Record<string, unknown>) {
   const cursor = paramsSchema.cursor.optional().parse(params.cursor);
@@ -631,3 +461,78 @@ export function sourceCommitPage(params: Record<string, unknown>) {
     limit: requestedSize ?? params.limit,
   });
 }
+
+const builderCreateFormRead = localReadRegistration(APPLICATION, "builderCreateForm", {
+  read(owner, _ranges, facts, credentials, _key, params) {
+    requireAppBuilderNavigation(applicationCatalogSchema.parse(facts));
+    return new ApplicationBuilderReadAdapter(owner, credentials).presentBuilderCreateForm(params.values as PanelFormValues | undefined);
+  },
+}, () => APPLICATION_NAVIGATION_READ);
+
+export const applicationBuilderPanelDataReadRegistrations: RegisteredDataReadRegistration[] = [
+  {
+    ...builderCreateFormRead,
+    plan: context => builderCreateFormRead.plan({ ...context, params: { values: builderFormValues(context.params) } }),
+  },
+  ownerReadRegistration(APPLICATION, "builderProjects", ({ owner, credentials, params }) => {
+    const search = paramsSchema.keyword.optional().parse(params.search);
+    const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
+    return {
+      call: { type: APPLICATION, name: "builderProjects", parameters: search === undefined ? {} : { search } },
+      async present(payload: unknown) {
+        const projects = await mergeBuilderProjects(owner, credentials.locale, builderProjectRowsSchema.parse(payload), search);
+        return adapter.presentBuilderProjects(projects);
+      },
+    };
+  }),
+  ownerReadRegistration(APPLICATION, "builderSessions", async ({ owner, credentials, selection, params }) => {
+    const project = await prepareBuilderProjectMetadataRead(owner, selection.primaryKey!);
+    const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
+    return {
+      call: project.call,
+      async present(payload: unknown) {
+        const page = await adapter.presentBuilderSessions(project.present(payload).project, params);
+        return withReadDirective(page, { sourceObjectTypes: [AGENT_SESSION] });
+      },
+    };
+  }),
+  ownerReadRegistration(APPLICATION, "builderMetaForm", async ({ owner, credentials, selection, params }) => {
+    const project = await prepareBuilderProjectMetadataRead(owner, selection.primaryKey!);
+    const values = builderFormValues(params);
+    const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
+    return {
+      call: project.call,
+      async present(payload: unknown) {
+        const context = project.present(payload);
+        const detail = await readBuilderProjectStatus(context, credentials.locale);
+        return adapter.presentBuilderMetaForm(context.appId, detail, values);
+      },
+    };
+  }),
+  ownerFactsRegistration(APPLICATION, "builderProject", async ({ owner, credentials, selection }) => {
+    const project = await prepareBuilderProjectFacts(owner, selection.primaryKey!, { live: true });
+    const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
+    return {
+      facts: project.facts,
+      async present(_viewer, results) {
+        const context = await project.context(results);
+        return adapter.presentBuilderProject(await readBuilderProjectDetail(owner.domainId, context, credentials.locale));
+      },
+    };
+  }),
+  ownerFactsRegistration(APPLICATION, "builderPublishForm", async ({ owner, credentials, selection, params }) => {
+    const project = await prepareBuilderProjectFacts(owner, selection.primaryKey!, { live: true });
+    const values = builderFormValues(params);
+    const defaultCommit = paramsSchema.workspaceCommit.optional().parse(params.defaultCommit);
+    const adapter = new ApplicationBuilderReadAdapter(owner, credentials);
+    return {
+      facts: project.facts,
+      async present(_viewer, results) {
+        const context = await project.context(results);
+        const detail = await readBuilderProjectDetail(owner.domainId, context, credentials.locale);
+        const { items } = await readBuilderCommitPage(context, 0, 50);
+        return adapter.presentBuilderPublishForm(detail, items, values, defaultCommit);
+      },
+    };
+  }),
+];

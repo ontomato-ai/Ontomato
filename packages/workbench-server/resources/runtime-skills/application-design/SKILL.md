@@ -19,6 +19,8 @@ The personal home contains the reader's shortcuts and continued work. The applic
 
 Use the SDK's Vue, Element Plus and platform components; follow the host theme and locale. Use semantic CSS variables for text, surfaces, borders and interaction. Do not hard-code a light theme or load external fonts, styles or scripts.
 
+Adjust an official component's visual appearance (size, spacing, colors, arrangement, or showing/hiding a built-in part) directly with scoped panel CSS and theme variables rather than asking the platform for an appearance config option; reserve component `config` for behavior and data (hiding a button is appearance, whereas enabling a disallowed action is not). Prefer the style part class names published for the current SDK release in `docs/components/<Name>.md` and `components.json` (unlisted internal classes may also be styled as implementation details).
+
 Prefer continuous work surfaces, compact toolbars and clear section headings. Use 8px for related controls, 12–16px within content groups and 20px between independent modules. Match existing platform controls and overlays before inventing local ones. Avoid redundant titles, nested cards, decorative badges and repeated icons. Choose distinct, meaningful icons where they help identify resource types.
 
 Use subtle borders and supported small radii for content panels; reserve shadows for floating menus, dialogs and composers. Do not add gradients, colored shadows or excessive rounded cards to make a demo look sophisticated. Visual polish should clarify hierarchy, not obscure the task.

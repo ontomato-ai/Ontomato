@@ -35,6 +35,7 @@ import io.ontomato.dataengine.service.QueryGrantService;
 import io.ontomato.dataengine.service.WorkbenchServiceAuthentication;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Decision;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,17 +67,20 @@ class AuthorizationPolicyGovernanceControllerTest {
     private final AdminService admin = mock(AdminService.class);
     private final User user = mock(User.class);
     private MockMvc http;
+    private AuthorizationService authorization;
+    private PolicyEntryRoots entryRoots;
     private AuthorizationPolicyGovernanceController controller;
 
     @BeforeEach
     void setUp() {
         var operations = new ManagementOperations(List.of(new AuthorizationPolicies.Operations()));
         var grants = mock(CapabilityGrantLookup.class);
-        var authorization = new AuthorizationService(subjects, store, operations, grants, mock(DataPermissionLookup.class));
-        var policies = new AuthorizationPolicies(store, operations, authorization, actions, admin);
+        authorization = new AuthorizationService(subjects, store, operations, grants, mock(DataPermissionLookup.class));
+        var policies = new AuthorizationPolicies(store, operations, authorization, actions, admin, null, null, null);
         var inspector = new AuthorizationAccessInspector(authorization, store, subjects, policies, workflows, grants, actions);
+        entryRoots = new PolicyEntryRoots(authorization, policies, inspector, catalog, subjects, store, actions);
         controller = new AuthorizationPolicyGovernanceController(new WorkbenchServiceAuthentication("workbench"),
-                identity, authorization, policies, inspector, catalog, subjects, store, actions, workflows, triggers);
+                identity, authorization, policies, inspector, catalog, store, entryRoots, workflows, triggers);
         var beans = new DefaultListableBeanFactory();
         beans.registerSingleton("access", new ManagementRequestAccess(identity, authorization, operations));
         var registry = new InterceptorRegistry() {
@@ -209,12 +213,27 @@ class AuthorizationPolicyGovernanceControllerTest {
                 .andExpect(jsonPath("$.workflowStepActions[0].version").value(4))
                 .andExpect(jsonPath("$.workflowStepActions[0].stepNo").value(2))
                 .andExpect(jsonPath("$.workflowStepActions[0].actionId").value("approve"));
-        http.perform(rpc("entry-roots", "{\"entryIds\":[]}"))
+        http.perform(rpc("entry-roots", "{\"entryIds\":[]}").locale(Locale.SIMPLIFIED_CHINESE))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.entries[*].entryId", containsInAnyOrder("app/main", "shared/main", "agents/settings", "agents/agents")))
+                .andExpect(jsonPath("$.entries[?(@.entryId == 'app/main')].label", containsInAnyOrder("工作台")))
+                .andExpect(jsonPath("$.entries[?(@.entryId == 'agents/settings')].label", containsInAnyOrder("Settings")))
                 .andExpect(jsonPath("$.entries[1].panelIds", containsInAnyOrder("same")))
                 .andExpect(jsonPath("$.existingGrants").isEmpty())
                 .andExpect(jsonPath("$.targetPolicyRoleIds").isEmpty());
+    }
+
+    @Test
+    void blankPolicyIdDoesNotSelectAPolicyInTheSharedEntryRead() {
+        permissions(true, false);
+        var identity = new AuthorizationService.VerifiedIdentity(
+                "domain", "operator", AuthorizationService.CredentialLimit.UNRESTRICTED);
+        var subject = authorization.resolveSubject(identity);
+        var withoutPolicy = entryRoots.read(subject, null, Set.of(), Locale.ENGLISH);
+        assertEquals(withoutPolicy, entryRoots.read(subject, "", Set.of(), Locale.ENGLISH));
+        assertEquals(withoutPolicy, entryRoots.read(subject, " ", Set.of(), Locale.ENGLISH));
+        verify(store, never()).policyObjectGrants(eq("domain"), anyString());
+        verify(store, never()).policyRoleIds(eq("domain"), anyString());
     }
 
     @Test
@@ -527,7 +546,7 @@ class AuthorizationPolicyGovernanceControllerTest {
 
     private static JSONObject application(String id, String domain, String panel, String frame, String agentId) {
         var agent = agentId == null ? null : new DefaultAgentTarget("id", agentId, null);
-        var use = new ApplicationPanelUse("main", panel, panel, "/applications/" + id, agent, Map.of("en", "Dashboard"));
+        var use = new ApplicationPanelUse("main", panel, panel, "/applications/" + id, agent, Map.of("en", "Dashboard", "zh-CN", "工作台"));
         return JSONObject.of("id", id, "domainId", domain, "kind", "panel-app", "entry", JSONObject.of("renderer", "panels", "path", "/applications/" + id),
                 "panelSettings", JSONObject.of("framePanelId", frame), "panelUses", List.of(use));
     }

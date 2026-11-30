@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /** The shared resource owns the grammar and budgets; this class only applies them. */
 public final class ServiceLogFormat {
@@ -15,6 +16,7 @@ public final class ServiceLogFormat {
   public static final JSONObject DEFAULTS = DEFINITION.getJSONObject("defaults");
   private static final JSONObject LIMITS = DEFINITION.getJSONObject("limits");
   private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
+  private static final Pattern LINE_PREFIX = Pattern.compile("^(\\S+) (\\S+) ");
   private ServiceLogFormat() {}
   private static JSONObject load() {
     try (InputStream in = ServiceLogFormat.class.getResourceAsStream("/service-logging-format.json")) {
@@ -96,5 +98,54 @@ public final class ServiceLogFormat {
         : fields("tokenFields").contains(key) || fields("integerFields").contains(key) ? value : quote(String.valueOf(value))));
     }
     return String.join(DEFINITION.getString("separator"), parts);
+  }
+  /** Restore one line written by {@link #line(Map)}; the shared definition owns fields, tokens and integer values. */
+  public static Map<String, Object> parseLine(String line) {
+    var prefix = LINE_PREFIX.matcher(line);
+    if (!prefix.lookingAt() || !fields("levels").contains(prefix.group(2))) return null;
+    Map<String, Object> values = new LinkedHashMap<>();
+    values.put("time", prefix.group(1)); values.put("level", prefix.group(2));
+    int end = prefix.end(), index = end;
+    try {
+      while (index < line.length()) {
+        int keyStart = index;
+        while (index < line.length() && (line.charAt(index) >= 'A' && line.charAt(index) <= 'Z'
+            || line.charAt(index) >= 'a' && line.charAt(index) <= 'z')) index++;
+        if (index == keyStart || index >= line.length() || line.charAt(index) != '=') break;
+        String key = line.substring(keyStart, index++);
+        int valueStart = index;
+        if (index < line.length() && line.charAt(index) == '"') {
+          index++;
+          boolean closed = false;
+          while (index < line.length()) {
+            char current = line.charAt(index);
+            if (current == '\\') {
+              if (index + 1 >= line.length()) break;
+              index += 2;
+            } else if (current == '"') {
+              index++;
+              closed = true;
+              break;
+            } else index++;
+          }
+          if (!closed) break;
+        } else {
+          while (index < line.length() && line.charAt(index) != ' ') index++;
+          if (index == valueStart) break;
+        }
+        String value = line.substring(valueStart, index);
+        if (index < line.length()) {
+          if (line.charAt(index) != ' ') break;
+          index++;
+        }
+        values.put(key, value.equals(DEFINITION.getString("missingValue")) ? null
+          : value.startsWith("\"") ? JSON.parse(value)
+          : fields("integerFields").contains(key) ? Long.parseLong(value) : value);
+        end = index;
+      }
+    } catch (RuntimeException invalid) { return null; }
+    if (end != line.length() || !fields("services").contains(String.valueOf(values.get("service")))
+        || !fields("kinds").contains(String.valueOf(values.get("kind"))) || !(values.get("message") instanceof String)) return null;
+    return values;
   }
 }

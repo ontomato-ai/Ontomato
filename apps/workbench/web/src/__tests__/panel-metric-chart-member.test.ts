@@ -61,6 +61,7 @@ function mounted() {
         if (name === "result") return computed(() => result.value);
         throw new Error(`MetricChart reads no datum '${name}'`);
       },
+      observe: (name) => { throw new Error(`Unexpected member observation: ${name}`); },
       read: () => { throw new Error("MetricChart asks for no read of its own"); },
     },
   };
@@ -98,7 +99,7 @@ it("draws the card's chart file with the output the platform supplies, once both
   expect(element.querySelector(".drawn")).toBeNull();
 
   result.value = { status: "ready", value: output };
-  await vi.waitFor(() => expect(drawnRows(element)).toEqual(output.rows), { timeout: 5000 });
+  await vi.waitFor(() => expect(drawnRows(element)).toEqual(output.rows));
 
   // A new output on its way: the earlier one is not drawn meanwhile.
   result.value = { status: "loading" };
@@ -127,6 +128,6 @@ it("draws a cut output with the owner's note", async () => {
   const { element, template, result } = mounted();
   template.value = { status: "ready", value: { chartFile, parameters: {} } };
   result.value = { status: "ready", value: { ...output, truncation: { truncated: true, rowLimit: 2, truncationHint: "Only the first 2 rows are shown" } } };
-  await vi.waitFor(() => expect(element.querySelector('[role="note"]')?.textContent).toBe("Only the first 2 rows are shown"), { timeout: 5000 });
+  await vi.waitFor(() => expect(element.querySelector('[role="note"]')?.textContent).toBe("Only the first 2 rows are shown"));
   expect(drawnRows(element)).toEqual(output.rows);
 });

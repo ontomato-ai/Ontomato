@@ -12,7 +12,7 @@ import { type CreatePanelHumanOperationIntentRequest, type PanelOperationIntent 
 import { agentHostObjectChangedFrameSchema } from "@ontomato/contracts/agent-host";
 import type { PanelOperationCall } from "@ontomato/contracts/panel-manifest";
 import { AGENT_DEFINITION, APPROVE_KNOWLEDGE, BUSINESS_KNOWLEDGE } from "@ontomato/contracts/panel-client-requests";
-import { BUILD_TEST_HEADER } from "@ontomato/contracts/build-tests";
+import { EXECUTION_CONTEXT_HEADER } from "@ontomato/contracts/execution-context";
 import { panelReadOperationInputSchema, panelReadOperationResultSchema } from "@ontomato/contracts/panel-operations";
 import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
 import type { RuntimeRun } from "@ontomato/contracts/agent-runtime";
@@ -23,6 +23,9 @@ vi.mock("../../../config/environment",()=>({environment:{agentRuntime:()=>({call
 vi.mock("../../../config/application",()=>({config:{dataQuery:{baseUrl:"http://owner.test"}}}));
 vi.mock("../../../infrastructure/agent-runtime/client",()=>({RuntimeClient:class{run=mocks.run;session=mocks.session;request=mocks.request;}}));
 vi.mock("../../assistant/store",()=>({assistantStore:{turn:async()=>({}),findAgent:async()=>undefined}}));
+vi.mock("../../assistant/service",()=>({assistantService:{}}));
+vi.mock("../../skills/skill-manager",()=>({skillManager:{}}));
+vi.mock("../../skills/view",()=>({readSkillView:vi.fn()}));
 vi.mock("../../assistant/execution-setting",()=>({resolveAgentExecution:mocks.resolve}));
 vi.mock("../../../identity/installed", () => ({ assertPermission: mocks.assertPermission }));
 vi.mock("../../assistant/definitions", () => ({
@@ -63,7 +66,7 @@ import {
 } from "../operations";
 import { productCatalogServerOperations } from "../catalog-operations";
 import { panelOperationStore } from "../operation-store";
-import { readAdmittedProjectionOperations } from "../direct-operations";
+import { readRegisteredProjectionOperations } from "./registered-operations-fixture";
 import { requireDirectPanelMember } from "../current";
 configureI18n({
   defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: true,
@@ -89,6 +92,15 @@ async function executeLiveAction(request: Parameters<typeof prepareLiveAction>[0
   const { intentId } = await prepareLiveAction(request);
   return dispatchHumanPanelOperation(owner, credentials, intentId);
 }
+/** Availability from Node alone: each target's fact is the reason it is refused, if any. */
+function localAvailability(reasonOf: (target: serverOperations.PanelOperationAvailabilityTarget) => string | undefined) {
+  const local = vi.fn(async (targets: readonly serverOperations.PanelOperationAvailabilityTarget[]) => targets.map(reasonOf));
+  const availability: serverOperations.PanelOperationAvailability<undefined, string | undefined> = {
+    local, refuse: ({ facts }) => facts === undefined ? undefined : { reason: facts },
+  };
+  return { local, availability };
+}
+
 function mockRegisteredOperation(handler: serverOperations.PanelServerOperation) {
  return vi.spyOn(serverOperations, "registeredPanelOperation").mockReturnValue({
    handler, declaration: serverOperations.operationDeclaration(handler),
@@ -100,7 +112,8 @@ beforeEach(()=>{
  current={id:uuid(3),sessionId:session.sessionId,status:"running",executionUserId:null,channel:{agent:{providerId:"workbench",agentId:"agent"},actor:{id:uuid(4),domainId:"d"},authority:{classNames:[],executionKind:"live"},root:{session:root,runId:uuid(10)},requestedBy:null,userRecipient:{session:root,actor:{id:uuid(4),domainId:"d"}}},resolvedSkills:[{skill,digest:"sha256:" + "a".repeat(64)}]} as unknown as RuntimeRun;
  mocks.run.mockImplementation(async()=>({run:current}));
  mocks.resolve.mockImplementation(async()=>({credentials:{apiKey:"V-key"}}));
- mocks.backend.mockImplementation(async(_name:string,url:string,options:{headers:object})=>{
+ mocks.backend.mockImplementation(async(_name:string,url:string,bodyOrOptions:unknown,maybeOptions?:{headers:object})=>{
+   const options=(maybeOptions??bodyOrOptions) as {headers:object};
    expect(options.headers).toMatchObject({tk:"U-token"});
    if (url.includes("/platform/agent-execution/options")) {
      const id=new URL(url).searchParams.get("selected");
@@ -265,15 +278,88 @@ it("session settings compare the authenticated owner even when a session is read
  await expect(ownPanelSettings(owner,root)).rejects.toMatchObject({code:"FORBIDDEN"});
  expect((await panelOperationStore.settings(owner,root)).confirmBeforeExecute).toBe(true);
 });
-it("requires the human root and confirmation for build-test page operations",async()=>{
- current.channel!.authority.executionKind="build-test";
- await expect(prepareLiveAction(action())).rejects.toMatchObject({code:"BUILD_TEST_UNSUPPORTED"});
+it("requires the human root and confirmation for preview page operations",async()=>{
+ current.channel!.authority.executionKind="preview";
+ await expect(prepareLiveAction(action())).rejects.toMatchObject({code:"PREVIEW_WRITE_FORBIDDEN"});
  current.channel!.root = { session, runId: current.id };
  current.channel!.userRecipient = { session, actor: current.channel!.actor };
  automatic = true;
  const preparation = await prepareLiveAction(action());
  expect(preparation).toMatchObject({ autoMode: false, questionId: expect.any(String) });
  expect(ownerWrites()).toHaveLength(0);
+});
+
+it("carries a preview run's identity into the business write its page operation dispatches, whoever confirms it",async()=>{
+ current.channel!.authority.executionKind="preview";
+ current.channel!.root = { session, runId: current.id };
+ current.channel!.userRecipient = { session, actor: current.channel!.actor };
+ const { intentId } = await prepareLiveAction(action());
+ expect(intents.get(intentId)).toMatchObject({ source: { kind: "agent-page", executionKind: "preview" } });
+ const owner422 = vi.fn(async(url:string,init:NonNullable<Parameters<typeof fetch>[1]>)=>{
+   const marked = new Headers(init.headers).get(EXECUTION_CONTEXT_HEADER);
+   if ((init.method ?? "GET") === "GET") {
+     expect(marked).toBeNull();
+     return Response.json({...task,title:"Inventory summary"});
+   }
+   expect(url).toMatch(/\/platform\/triggers\/[^/]+\/runs$/u);
+   expect(marked).toBe('preview');
+   return Response.json({error:{code:"PREVIEW_WRITE_FORBIDDEN",message:"预览里不执行写操作，动作的对错用动作试跑验"},correlationId:"test"},{status:422});
+ });
+ vi.stubGlobal("fetch",owner422);
+ // The person confirming in the page dispatches with their own credentials, which carry no preview of their own.
+ expect(await dispatchHumanPanelOperation(owner, credentials, intentId)).toMatchObject({ kind: "dispatched", outcome: {
+   kind: "refusal", code: "PREVIEW_WRITE_FORBIDDEN", message: "预览里不执行写操作，动作的对错用动作试跑验",
+ } });
+ expect(ownerWrites()).toHaveLength(1);
+});
+
+it.each([
+ { request: "preview", run: "live" },
+ { request: "live", run: "preview" },
+] as const)("records a $request request's page operation for a $run run as the preview's, so a live page's confirmation still reaches the write as the preview",async({ request, run })=>{
+ current.channel!.authority.executionKind=run;
+ current.channel!.root = { session, runId: current.id };
+ current.channel!.userRecipient = { session, actor: current.channel!.actor };
+ mocks.projection.mockImplementation(async(_o:unknown,_c:unknown,id:string)=>({id,name:"Run now",componentId:id,binding:id==="run"?{kind:"PlatformOperation",id:"triggers.runNow"}:{kind:"PlatformObjectType",id:"platform:Trigger"},inputs:{task:{kind:"object",objectType:"platform:Trigger"}}}));
+ const { intentId: toolCallId, ...operation } = action();
+ const caller = request === "preview" ? { ...credentials, executionKind: "preview" as const } : credentials;
+ const { intentId } = await prepareHumanPanelOperation(owner, caller,
+   { ...operation, agentRun: { runId: current.id, sessionId: current.sessionId, toolCallId } }, "Alice");
+ expect(intents.get(intentId)).toMatchObject({ source: { kind: "agent-page", executionKind: "preview" } });
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init:NonNullable<Parameters<typeof fetch>[1]>)=>{
+   const marked = new Headers(init.headers).get(EXECUTION_CONTEXT_HEADER);
+   if ((init.method ?? "GET") === "GET") return Response.json({...task,title:"Inventory summary"});
+   expect(url).toMatch(/\/platform\/triggers\/[^/]+\/runs$/u);
+   expect(marked).toBe('preview');
+   return Response.json({error:{code:"PREVIEW_WRITE_FORBIDDEN",message:"预览里不执行写操作，动作的对错用动作试跑验"},correlationId:"test"},{status:422});
+ }));
+ // The person on the live page confirms with their own, unmarked credentials.
+ expect(await dispatchHumanPanelOperation(owner, credentials, intentId)).toMatchObject({ kind: "dispatched", outcome: {
+   kind: "refusal", code: "PREVIEW_WRITE_FORBIDDEN",
+ } });
+ expect(ownerWrites()).toHaveLength(1);
+});
+
+it("carries a preview's identity into the business write when it confirms a live run's page operation",async()=>{
+ const { intentId } = await prepareLiveAction(action());
+ expect(intents.get(intentId)!.source).not.toHaveProperty("executionKind");
+ mocks.projection.mockImplementation(async(_o:unknown,_c:unknown,id:string)=>({id,name:"Run now",componentId:id,binding:{kind:"PlatformOperation",id:"triggers.runNow"},inputs:{task:{kind:"object",objectType:"platform:Trigger"}}}));
+ const owner422 = vi.fn(async(url:string,init:NonNullable<Parameters<typeof fetch>[1]>)=>{
+   const marked = new Headers(init.headers).get(EXECUTION_CONTEXT_HEADER);
+   if ((init.method ?? "GET") === "GET") {
+     expect(marked).toBeNull();
+     return Response.json({...task,title:"Inventory summary"});
+   }
+   expect(url).toMatch(/\/platform\/triggers\/[^/]+\/runs$/u);
+   expect(marked).toBe('preview');
+   return Response.json({error:{code:"PREVIEW_WRITE_FORBIDDEN",message:"预览里不执行写操作，动作的对错用动作试跑验"},correlationId:"test"},{status:422});
+ });
+ vi.stubGlobal("fetch",owner422);
+ // Confirming a pending operation is platform state; the write it executes is refused at its entry, never let through live.
+ expect(await dispatchHumanPanelOperation(owner, { ...credentials, executionKind: "preview" }, intentId)).toMatchObject({ kind: "dispatched", outcome: {
+   kind: "refusal", code: "PREVIEW_WRITE_FORBIDDEN", message: "预览里不执行写操作，动作的对错用动作试跑验",
+ } });
+ expect(ownerWrites()).toHaveLength(1);
 });
 
 it("rejects a declaration whose target type does not match its platform operation",async()=>{
@@ -361,7 +447,8 @@ it.each([
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init: NonNullable<Parameters<typeof fetch>[1]>) => init.method === "GET"
     ? Response.json({
       id: uuid(9), name: "Inventory analyst", description: "", icon: null, enabled: true,
-      executionUserId: null, modelSelection: { modelId: null }, skills: [], systemPrompt: "",
+      executionUserId: null, applicationId: "agents", modelSelection: { modelId: null }, skills: [], systemPrompt: "",
+      delegationTargets: null,
     })
     : Response.json({ error: { code, message: "Owner response" }, correlationId: "test" }, { status })));
   expect(await executeLiveAction(input)).toMatchObject({
@@ -370,7 +457,7 @@ it.each([
 });
 
 function installBatchOwner(
-  availability: Pick<serverOperations.PanelWriteServerOperation, "unavailable" | "unavailableBatch" | "secretFields"> = {},
+  availability: Pick<serverOperations.PanelWriteServerOperation, "availability" | "secretFields"> = {},
 ) {
   const objectType = "platform:Trigger";
   const binding = { kind: "PlatformOperation" as const, id: "test.batch" };
@@ -467,7 +554,7 @@ it("uses the same owner impact for the human read and agent confirmation of the 
 
 it("previews only executable calls in the agent's confirmation and owner impact", async () => {
   const { handler, request, impact } = installBatchOwner({
-    unavailable: async (_host, target) => target!.primaryKey === uuid(9) ? { reason: "Already processed" } : undefined,
+    availability: localAvailability(target => target!.primaryKey === uuid(9) ? "Already processed" : undefined).availability,
   });
   const [skipped, executable] = request.calls;
   handler.targetLabel.mockImplementation(async (_host, target) => target.primaryKey === skipped.target.primaryKey
@@ -497,26 +584,30 @@ it("reads the registered owner descriptor for an admitted human panel use", asyn
   expect(intents.size).toBe(0);
 });
 
+it("rejects an owner declaring a staged file on a batch operation", () => {
+  const { handler } = serverOperations.registeredPanelOperation("agentSessions.stageFile")!;
+  const invalidBatch = { ...handler, batch: true } as serverOperations.PanelServerOperation;
+  expect(() => serverOperations.operationDeclaration(invalidBatch)).toThrow(/cannot declare an upload for a batch/);
+});
+
 it("adds owner availability only to a live descriptor for the selected record", async () => {
   const registration = serverOperations.registeredPanelOperation("triggers.runNow");
   if (registration?.handler.effect !== "write") throw new Error("Expected the runtime task write handler");
   const reason = { reason: "The task is not available to run." };
-  const unavailable = vi.fn(async () => reason);
-  mockRegisteredOperation({ ...registration.handler, unavailable });
+  const { local: unavailable, availability } = localAvailability(() => reason.reason);
+  mockRegisteredOperation({ ...registration.handler, availability });
   const panel = await mocks.panel();
   const placement = { ...await requireDirectPanelMember(owner, credentials, panel, "run"), panel, slot: "run" };
   const actor = { owner, credentials };
-  expect((await readAdmittedProjectionOperations(actor, placement, {})).runNow).not.toHaveProperty("unavailable");
+  expect((await readRegisteredProjectionOperations(actor, placement, {})).runNow).not.toHaveProperty("unavailable");
   expect(unavailable).not.toHaveBeenCalled();
 
   const { call, intentId: _intentId, ...operation } = action();
   const target = call.target;
-  const read = await readAdmittedProjectionOperations(actor, placement,
+  const read = await readRegisteredProjectionOperations(actor, placement,
     { task: { className: target.objectType, primaryKey: target.primaryKey } });
   expect(read.runNow).toMatchObject({ unavailable: reason });
-  expect(unavailable).toHaveBeenCalledWith(expect.objectContaining({
-    locale: "en", executor: actor,
-  }), target);
+  expect(unavailable).toHaveBeenCalledWith([target], { ...actor, locale: "en" }, undefined);
   expect(intents.size).toBe(0);
 
   const prepared = await prepareHumanPanelOperation(owner, credentials, { ...operation, call });
@@ -579,19 +670,15 @@ it("keeps a definitive atomic batch receipt without inventing per-item receipts"
   expect(handler.executeBatch).toHaveBeenCalledTimes(1);
 });
 
-it("uses the owner's bulk availability at dispatch and restores skipped targets in the frozen order", async () => {
+it("reads availability for all targets at once at dispatch and restores skipped targets in the frozen order", async () => {
   const reason = "Already approved";
-  const unavailable = vi.fn();
-  type UnavailableBatch = NonNullable<serverOperations.PanelWriteServerOperation["unavailableBatch"]>;
-  const unavailableBatch = vi.fn<Parameters<UnavailableBatch>, ReturnType<UnavailableBatch>>();
-  unavailableBatch.mockResolvedValue(new Map());
-  const { handler, request, impact } = installBatchOwner({ unavailable, unavailableBatch });
+  const refused = new Set<string>();
+  const { local, availability } = localAvailability(target => refused.has(target!.primaryKey) ? reason : undefined);
+  const { handler, request, impact } = installBatchOwner({ availability });
   automatic = true;
   const { intentId } = await prepareLiveAction(request);
-  unavailableBatch.mockImplementation(async (_host, targets) => new Map([
-    [targets[1]!.rowKey, { reason }],
-    [targets[4]!.rowKey, { reason }],
-  ]));
+  refused.add(request.calls[1].target.primaryKey);
+  refused.add(request.calls[4]!.target.primaryKey);
   const executable = [request.calls[0], request.calls[2], request.calls[3]];
   const targets = impact.objects.map(({ target }) => target);
   const affected = { objects: [targets[0]!], objectTypes: [targets[0]!.objectType] };
@@ -614,17 +701,16 @@ it("uses the owner's bulk availability at dispatch and restores skipped targets 
     },
   });
   expect(handler.executeBatch).toHaveBeenCalledWith(expect.anything(), executable, intentId);
-  expect(unavailable).not.toHaveBeenCalled();
+  expect(local).toHaveBeenLastCalledWith(request.calls.map(({ target }) => target), expect.anything(), undefined);
 });
 
-it("uses single-target availability and maps an atomic result only to the executable items", async () => {
+it("maps an atomic result only to the executable items", async () => {
   const reason = { reason: "Already approved" };
-  type Unavailable = NonNullable<serverOperations.PanelWriteServerOperation["unavailable"]>;
-  const unavailable = vi.fn<Parameters<Unavailable>, ReturnType<Unavailable>>();
-  const { handler, request, impact } = installBatchOwner({ unavailable });
+  const { handler, request, impact } = installBatchOwner({ availability: localAvailability(target =>
+    [request.calls[1].target.primaryKey, request.calls[3].target.primaryKey].includes(target!.primaryKey) ? reason.reason : undefined,
+  ).availability });
   automatic = true;
   const ids = [request.calls[1].target.primaryKey, request.calls[3].target.primaryKey];
-  unavailable.mockImplementation(async (_host, target) => ids.includes(target!.primaryKey) ? reason : undefined);
   const success = { kind: "success", data: { updated: 3 }, affected: {
     objects: impact.objects.filter(({ target }) => !ids.includes(target.primaryKey)).map(({ target }) => target),
     objectTypes: [request.calls[0].target.objectType],
@@ -647,7 +733,7 @@ it("uses single-target availability and maps an atomic result only to the execut
 
 it("records an all-skipped batch without calling the owner write or invalidating pending writes", async () => {
   const reason = { reason: "Already approved" };
-  const { handler, request, impact } = installBatchOwner({ unavailable: async () => reason });
+  const { handler, request, impact } = installBatchOwner({ availability: localAvailability(() => reason.reason).availability });
   automatic = true;
   const pending = await prepareLiveAction({ ...request, intentId: uuid(57), calls: [request.calls[0]] });
   const { intentId } = await prepareLiveAction(request);
@@ -776,13 +862,23 @@ it("requires confirmation for a batch without an impact inspector", async () => 
   expect(handler.executeBatch).not.toHaveBeenCalled();
 });
 
-it("freezes a localized input schema and dispatches the batch in the same locale", async () => {
+it("freezes a localized input schema read from its owner facts and dispatches the batch in the same locale", async () => {
   const { handler, request } = installBatchOwner();
-  const describeInputSchema: NonNullable<serverOperations.PanelServerOperation["describeInputSchema"]> = async (_host, locale) => ({
-    type: "object",
-    properties: { status: { type: "number", title: locale === "fr" ? "Statut" : "Status" } },
+  const inputForm: serverOperations.PanelOperationInputForm = {
+    reads: [{ call: { type: "platform:Trigger", name: "statusForm", parameters: {} } }],
+    schema: (_results, locale) => ({
+      type: "object",
+      properties: { status: { type: "number", title: locale === "fr" ? "Statut" : "Status" } },
+    }),
+  };
+  mockRegisteredOperation({ ...handler, inputForm });
+  const backend = mocks.backend.getMockImplementation()!;
+  const formReads: unknown[] = [];
+  mocks.backend.mockImplementation(async (name: string, url: string, ...rest: unknown[]) => {
+    if (!url.endsWith("/internal/workbench-panel-reads")) return backend(name, url, ...rest);
+    formReads.push(...(rest[0] as { reads: unknown[] }).reads);
+    return { text: JSON.stringify({ viewer: owner, results: [{ status: "ready", payload: {} }] }) };
   });
-  mockRegisteredOperation({ ...handler, describeInputSchema });
   handler.executeBatch.mockResolvedValue({
     kind: "batch",
     items: request.calls.map(({ target: { objectType, primaryKey } }) => ({
@@ -800,15 +896,16 @@ it("freezes a localized input schema and dispatches the batch in the same locale
     kind: "dispatched", outcome: { kind: "batch" },
   });
   expect(handler.executeBatch).toHaveBeenCalledWith(expect.objectContaining({ locale: "fr" }), input.calls, intentId);
+  expect(formReads[0]).toEqual({ source: { kind: "direct" }, ...inputForm.reads[0] });
 });
 
-it("runs a registered read using the reader and preview context without creating an intent", async () => {
+it("runs a registered read for a preview reader with the preview identity, without creating an intent", async () => {
   const binding = { kind: "PlatformOperation" as const, id: "metricViews.testExecute" };
   const input = { applicationId: "A", useId: "tasks", operationId: "run.testExecute", call: {
     target: { kind: "draft" as const },
     input: { draft: { name: "Unsaved metric" }, parameters: { amount: 3 }, bindingId: "sample" },
   } };
-  const preview = { ...credentials, headers: { [BUILD_TEST_HEADER]: "build-preview" } };
+  const preview = { ...credentials, executionKind: "preview" as const };
   const execute = vi.fn(async (host: serverOperations.PanelOperationHost, call: typeof input.call) => {
     await host.request("/api/data-query/metricView/testExecute", { method: "POST", body: JSON.stringify(call.input) });
     return { kind: "json" as const, value: [{ amount: 3 }] };
@@ -831,7 +928,8 @@ it("runs a registered read using the reader and preview context without creating
   const ownerRead = vi.fn(async (url, init) => {
     expect(url).toBe("http://owner.test/metricView/testExecute");
     expect(new Headers(init.headers).get("tk")).toBe("U-token");
-    expect(new Headers(init.headers).get(BUILD_TEST_HEADER)).toBe("build-preview");
+    // A read carries the caller's preview identity; its owner does not treat the identity as a write refusal.
+    expect(new Headers(init.headers).get(EXECUTION_CONTEXT_HEADER)).toBe('preview');
     expect(JSON.parse(init.body)).toEqual(input.call.input);
     return Response.json({});
   });
@@ -869,17 +967,14 @@ it.each([false, true])("handles an Action-backed form with another tab saving fi
  const originalBackend = mocks.backend.getMockImplementation()!;
  mocks.backend.mockImplementation(async (...args) => {
    const url = new URL(args[1]);
-   if (url.pathname === "/ontology/model/attributes") {
-     expect(args[2].headers.tk).toBe("U-token");
-     return { text: JSON.stringify([
-       { className: "Order", name: "id", showName: "ID", type: "varchar", attrDesc: "", enable: true, primaryKey: true, businessKey: false },
-       { className: "Order", name: "name", showName: "Name", type: "varchar", attrDesc: "", enable: true, primaryKey: false, businessKey: true },
-     ]) };
-   }
-   if (url.pathname === "/data/queryInfoByNode") {
+   if (url.pathname === "/internal/workbench-panel-reads") {
      expect(args[3].headers.tk).toBe("U-token");
-     expect(args[2]).toEqual({ class: "Order", id: "Order:o1" });
-     return { text: JSON.stringify({ success: true, data: { data: { name: "Purchase order" } } }) };
+     expect(args[2]).toMatchObject({ kind: "read", viewer: owner, reads: [{
+       source: { kind: "direct" }, call: { type: "customer:ObjectType", name: "record", parameters: { className: "Order", primaryKey: "o1" } },
+     }] });
+     return { text: JSON.stringify({ viewer: owner, results: [{ status: "ready", payload: {
+       className: "Order", primaryKey: "o1", label: "Purchase order", fields: { name: "Purchase order" },
+     } }] }) };
    }
    return originalBackend(...args);
  });
@@ -972,9 +1067,12 @@ it("uses the owner form's display labels in the confirmation input summary", asy
   });
   mocks.backend.mockImplementation(async (...args) => {
     const url = new URL(args[1]);
-    if (url.pathname === "/ontology/model/object-type/form") {
-      expect(args[2]).toMatchObject({ target: { kind: "draft" }, changedField: null });
-      return { text: JSON.stringify({
+    if (url.pathname === "/ontology/model/object-type/form")
+      throw new Error("The confirmation form must join the registered panel-read batch");
+    if (url.pathname === "/internal/workbench-panel-reads") {
+      const [read] = (args[2] as { reads: { call: { type: string; name: string } }[] }).reads;
+      expect(read.call).toMatchObject({ type: "platform:ObjectType", name: "createForm" });
+      return { text: JSON.stringify({ viewer: owner, results: [{ status: "ready", payload: {
         fields: [
           textField("/className", "API name", true),
           textField("/primaryKeyName", "Primary key name", true),
@@ -982,8 +1080,9 @@ it("uses the owner form's display labels in the confirmation input summary", asy
           textField("/classDesc", "Description", false),
         ],
         values: { className: "", primaryKeyName: "", showName: "", classDesc: "" },
+        errors: [],
         save: { method: "POST", path: "/ontology/model/object-type/create", bodySchema: { type: "object" } },
-      }) };
+      } }] }) };
     }
     return originalBackend(...args);
   });
@@ -1000,7 +1099,6 @@ it("uses the owner form's display labels in the confirmation input summary", asy
 });
 
 it("admits a cross-member form.save write operation bound to another form member via operationDrafts", async () => {
-  const { readAdmittedProjectionOperations } = await import("../direct-operations");
   const saveId = "test.cross.save";
   mockRegisteredOperation({
     handlerRef: saveId,
@@ -1055,7 +1153,7 @@ it("admits a cross-member form.save write operation bound to another form member
     use: { kind: "registered" as const, applicationId: "A", useId: "relations" },
   };
 
-  const admitted = await readAdmittedProjectionOperations(actor as never, {
+  const admitted = await readRegisteredProjectionOperations(actor as never, {
     panel: panel as never,
     projection: headerProjection as never,
     member: panel.manifest.members.headerSave,
@@ -1069,23 +1167,10 @@ it("admits a cross-member form.save write operation bound to another form member
 });
 
 it("marks a batch operation unavailable only when every item in a non-empty array target is unavailable", async () => {
-  const unavailableBatch = vi.fn(async (_host, targets: readonly { target: { primaryKey: string }; rowKey: string }[]) => {
-    const reasons = new Map<string, { reason: string }>();
-    for (const entry of targets) {
-      if (entry.target.primaryKey !== "k-draft") {
-        reasons.set(entry.rowKey, { reason: `Already approved: ${entry.target.primaryKey}` });
-      }
-    }
-    return reasons;
-  });
-  const unavailableFallback = vi.fn(async (_host, target: { primaryKey: string } | null) => {
-    const { primaryKey } = target!;
-    return primaryKey === "k-draft" ? undefined : { reason: `Single unavailable: ${primaryKey}` };
-  });
+  const { local, availability } = localAvailability(target =>
+    target!.primaryKey === "k-draft" ? undefined : `Already approved: ${target!.primaryKey}`);
 
-  const makeBatchHandler = (
-    overrides: Pick<serverOperations.PanelWriteServerOperation, "unavailable" | "unavailableBatch">,
-  ): serverOperations.PanelWriteServerOperation => ({
+  const batchHandler: serverOperations.PanelWriteServerOperation = {
     handlerRef: APPROVE_KNOWLEDGE,
     labelKey: "test.batch",
     kind: "action",
@@ -1100,8 +1185,8 @@ it("marks a batch operation unavailable only when every item in a non-empty arra
     targetLabel: async (_host, target) => target.primaryKey,
     execute: async () => ({ kind: "success", data: { approved: true } }),
     executeBatch: async () => ({ kind: "success", data: { approved: true } }),
-    ...overrides,
-  });
+    availability,
+  };
 
   const panel = {
     id: "panel-batch-availability",
@@ -1147,31 +1232,26 @@ it("marks a batch operation unavailable only when every item in a non-empty arra
   const approved2 = { className: BUSINESS_KNOWLEDGE, primaryKey: "k-approved-2" };
   const draft = { className: BUSINESS_KNOWLEDGE, primaryKey: "k-draft" };
 
-  // 1. Handler with unavailableBatch (and unavailable, verifying unavailableBatch takes precedence)
-  const spy = mockRegisteredOperation(makeBatchHandler({ unavailableBatch, unavailable: unavailableFallback }));
+  mockRegisteredOperation(batchHandler);
 
-  // All selected items unavailable -> returns first target's unavailable reason
-  const allUnavailable = await readAdmittedProjectionOperations(actor, placement, { checked: [approved1, approved2] });
+  // All selected items unavailable -> returns first target's unavailable reason, from one read of every target
+  const allUnavailable = await readRegisteredProjectionOperations(actor, placement, { checked: [approved1, approved2] });
   expect(allUnavailable.approveAll).toMatchObject({ unavailable: { reason: "Already approved: k-approved-1" } });
-  expect(unavailableBatch).toHaveBeenCalledTimes(1);
-  expect(unavailableBatch).toHaveBeenCalledWith(
-    expect.objectContaining({ locale: "en", executor: actor }),
-    [
-      { target: { kind: "object", objectType: BUSINESS_KNOWLEDGE, primaryKey: "k-approved-1" }, rowKey: "0" },
-      { target: { kind: "object", objectType: BUSINESS_KNOWLEDGE, primaryKey: "k-approved-2" }, rowKey: "1" },
-    ],
-  );
-  expect(unavailableFallback).not.toHaveBeenCalled();
+  expect(local).toHaveBeenCalledTimes(1);
+  expect(local).toHaveBeenCalledWith([
+    { kind: "object", objectType: BUSINESS_KNOWLEDGE, primaryKey: "k-approved-1" },
+    { kind: "object", objectType: BUSINESS_KNOWLEDGE, primaryKey: "k-approved-2" },
+  ], { ...actor, locale: "en" }, undefined);
 
   // Mixed selection (at least one available) -> remains available
-  const mixed = await readAdmittedProjectionOperations(actor, placement, { checked: [approved1, draft] });
+  const mixed = await readRegisteredProjectionOperations(actor, placement, { checked: [approved1, draft] });
   expect(mixed.approveAll).not.toHaveProperty("unavailable");
-  expect(unavailableBatch).toHaveBeenCalledTimes(2);
+  expect(local).toHaveBeenCalledTimes(2);
 
-  // Empty array -> remains available without invoking handler checks
-  const empty = await readAdmittedProjectionOperations(actor, placement, { checked: [] });
+  // Empty array -> remains available without reading facts
+  const empty = await readRegisteredProjectionOperations(actor, placement, { checked: [] });
   expect(empty.approveAll).not.toHaveProperty("unavailable");
-  expect(unavailableBatch).toHaveBeenCalledTimes(2);
+  expect(local).toHaveBeenCalledTimes(2);
 
   // Pinned literal array input on member -> also checked
   const pinnedPlacement = {
@@ -1181,20 +1261,9 @@ it("marks a batch operation unavailable only when every item in a non-empty arra
       inputs: { checked: { literal: [approved2, approved1] } },
     },
   };
-  const pinnedResult = await readAdmittedProjectionOperations(actor, pinnedPlacement as never, {});
+  const pinnedResult = await readRegisteredProjectionOperations(actor, pinnedPlacement as never, {});
   expect(pinnedResult.approveAll).toMatchObject({ unavailable: { reason: "Already approved: k-approved-2" } });
 
-  // 2. Handler implementing only unavailable (no unavailableBatch) -> falls back to concurrent per-item checks
-  spy.mockRestore();
-  mockRegisteredOperation(makeBatchHandler({ unavailable: unavailableFallback }));
-
-  const fallbackAllUnavailable = await readAdmittedProjectionOperations(actor, placement, { checked: [approved1, approved2] });
-  expect(fallbackAllUnavailable.approveAll).toMatchObject({ unavailable: { reason: "Single unavailable: k-approved-1" } });
-  expect(unavailableFallback).toHaveBeenCalledTimes(2);
-
-  const fallbackMixed = await readAdmittedProjectionOperations(actor, placement, { checked: [approved1, draft] });
-  expect(fallbackMixed.approveAll).not.toHaveProperty("unavailable");
-  expect(unavailableFallback).toHaveBeenCalledTimes(4);
 });
 
 it.each([
@@ -1390,7 +1459,7 @@ it.each(["none", "draft"] as const)("restricts agent reads with target source %s
     kind: "action", effect: "read", batch: false, target: { source },
     targetSchema: z.undefined().optional().or(z.object({ kind: z.literal("draft") })),
     inputSchema: runtimeJsonObjectSchema,
-    describeInputSchema: () => ({
+    describeLocalInputSchema: () => ({
       properties: {
         draft: { properties: { password: { format: "password" } } },
         parameters: { properties: { pin: { "x-secret": true } } },
@@ -1435,10 +1504,10 @@ it.each(["none", "draft"] as const)("restricts agent reads with target source %s
 it("asks the owner for availability of a targetless write operation", async () => {
   const handlerRef = "test.create";
   const reason = { reason: "Creation is closed" };
-  const unavailable = vi.fn(async () => reason);
+  const { local: unavailable, availability } = localAvailability(() => reason.reason);
   mockRegisteredOperation({
     handlerRef, labelKey: "test.perform", binding: { kind: "PlatformOperation", id: handlerRef },
-    kind: "action", effect: "write", batch: false, unavailable,
+    kind: "action", effect: "write", batch: false, availability,
     targetSchema: z.null(), inputSchema: z.object({}), resultSchema: z.object({}),
     execute: async () => ({ kind: "success" as const, data: {} }),
   });
@@ -1447,19 +1516,19 @@ it("asks the owner for availability of a targetless write operation", async () =
   mocks.projection.mockResolvedValue({ id: "create", binding: { kind: "PlatformOperation", id: handlerRef }, inputs: {} });
   panel.manifest.members.create = member;
   const { projection } = await requireDirectPanelMember(owner, credentials, panel, "create");
-  const descriptors = await readAdmittedProjectionOperations({ owner, credentials }, {
+  const descriptors = await readRegisteredProjectionOperations({ owner, credentials }, {
     panel, member, projection, slot: "create",
   }, {});
-  expect(unavailable).toHaveBeenCalledWith(expect.anything(), null);
+  expect(unavailable).toHaveBeenCalledWith([null], expect.anything(), undefined);
   expect(descriptors.create?.unavailable).toEqual(reason);
 });
 
 it("describes mixed scoped Action buttons in one owner item and displays caller scope refusals", async () => {
   const handlerRef = "test.create";
-  const unavailable = vi.fn(async () => ({ reason: "Creation is closed" }));
+  const { local: unavailable, availability } = localAvailability(() => "Creation is closed");
   mockRegisteredOperation({
     handlerRef, labelKey: "test.perform", binding: { kind: "PlatformOperation", id: handlerRef },
-    kind: "action", effect: "write", batch: false, unavailable,
+    kind: "action", effect: "write", batch: false, availability,
     targetSchema: z.null(), inputSchema: z.object({}), resultSchema: z.object({}),
     execute: async () => ({ kind: "success" as const, data: {} }),
   });
@@ -1480,18 +1549,16 @@ it("describes mixed scoped Action buttons in one owner item and displays caller 
     },
   });
   const { projection } = await requireDirectPanelMember(owner, credentials, panel, "buttons");
-  const actor = { owner, credentials: { apiKey: "executor-key", locale: "en" } };
   const retrievalScopeId = uuid(39);
-  const path = {
-    source: { kind: "registered" as const, applicationId: "A", useId: "tasks" },
-    registration: { panelId: "P", framePanelId: "F", inputs: undefined }, uses: [],
-  };
+  const actor = { owner, credentials: {
+    apiKey: "executor-key", locale: "en", headers: { "X-Ontomato-Retrieval-Caller-Id": retrievalScopeId },
+  } };
   mocks.backend.mockImplementationOnce(async (_method, url, body, options) => {
     expect(new URL(url).pathname).toBe("/internal/workbench-panel-reads");
     expect(options.headers).toMatchObject({
       "X-API-Key": "executor-key", "X-Ontomato-Retrieval-Caller-Id": retrievalScopeId,
     });
-    expect(body.reads).toEqual([{ ...path, call: {
+    expect(body.reads).toEqual([{ source: { kind: "direct" }, call: {
       type: "platform:Action", name: "executionDefinitions", parameters: {
         actions: [
           { primaryKey: "primary", object: first }, { primaryKey: "secondary", object: second }, { primaryKey: "hidden", object: second },
@@ -1512,7 +1579,7 @@ it("describes mixed scoped Action buttons in one owner item and displays caller 
     ] }] }) };
   });
 
-  const result = await readAdmittedProjectionOperations(actor, { panel, member, projection, slot: "buttons" }, {}, { path, retrievalScopeId });
+  const result = await readRegisteredProjectionOperations(actor, { panel, member, projection, slot: "buttons" }, {});
   expect(result).toMatchObject({
     approve: { label: "Approve", handlerRef: "actions.execute" },
     create: { unavailable: { reason: "Creation is closed" } },
@@ -1520,6 +1587,6 @@ it("describes mixed scoped Action buttons in one owner item and displays caller 
   });
   expect(result.approve).not.toHaveProperty("unavailable");
   expect(Object.keys(result)).toEqual(["approve", "create", "denied"]);
-  expect(unavailable).toHaveBeenCalledWith(expect.objectContaining({ executor: actor }), null);
+  expect(unavailable).toHaveBeenCalledWith([null], { ...actor, locale: "en" }, undefined);
   expect(mocks.backend).toHaveBeenCalledTimes(1);
 });

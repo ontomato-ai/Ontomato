@@ -13,18 +13,21 @@ const withPageOperator = (skills: readonly RuntimeSkillRef[]): RuntimeSkillRef[]
 export const presetAgentDefinitions = {
   regular: {
     kind: "regular",
+    applicationId: "agents",
     name: "Assistant",
     description: "Ask questions about your data",
     skills: defaultAssistantSkills,
   },
   analysis: {
     kind: "analysis",
+    applicationId: "agents",
     name: "Analyst",
     description: "Investigate questions and produce reports",
     skills: defaultAssistantSkills.filter(skill => skill.name !== PAGE_OPERATOR_SKILL.name),
   },
   [GOVERNANCE_KIND]: {
     kind: GOVERNANCE_KIND,
+    applicationId: "agents",
     name: "Knowledge governance",
     description: "Review business knowledge with traceable evidence",
     skills: withPageOperator(GOVERNANCE_SKILLS),
@@ -38,7 +41,7 @@ export function isPresetAgentKind(kind: string): kind is PresetAgentKind {
 }
 
 export type PresetAgent = {
-  kind: string; name: string; description: string; skills: readonly RuntimeSkillRef[]; icon?: string;
+  kind: string; applicationId: string; name: string; description: string; skills: readonly RuntimeSkillRef[]; icon?: string;
 };
 
 /**

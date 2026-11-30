@@ -274,6 +274,8 @@ describe("entry-table admission, refresh, and transition experience", () => {
     expect(wrapper.find("[data-panel-loading-placeholder]").exists()).toBe(true);
     expect(wrapper.get("[data-panel-loading-placeholder]").attributes("role")).toBe("status");
     expect(wrapper.get("[data-panel-loading-placeholder]").attributes("aria-busy")).toBe("true");
+    expect(wrapper.get("[data-panel-loading-placeholder]").find(".el-skeleton").exists()).toBe(true);
+    expect(wrapper.get("[data-panel-loading-placeholder]").text()).toBe("");
     expect(wrapper.find('[data-content-use="use-hidden"]').exists()).toBe(false);
     expect(mountedHosts).toHaveLength(0);
     expect(onContext).not.toHaveBeenCalled();
@@ -398,7 +400,7 @@ describe("entry-table admission, refresh, and transition experience", () => {
     resolveApplicationEntryMock
       .mockResolvedValueOnce(resolutionOf(appA, tasksUse, [tasksUse, summaryUse]))
       .mockResolvedValueOnce(resolutionOf(appA, tasksUse, [tasksUse, summaryUse]))
-      .mockRejectedValueOnce(new ApiRequestError("Forbidden", 403, { code: "FORBIDDEN" }));
+      .mockRejectedValueOnce(new ApiRequestError(publicEn.platform.pageAccessDenied, 403, { code: "OBJECT_FORBIDDEN" }));
 
     const { wrapper } = await mountRoute(tasksUse.path);
     await flushPromises();
@@ -428,7 +430,7 @@ describe("entry-table admission, refresh, and transition experience", () => {
     await flushPromises();
     expect(resolveApplicationEntryMock).toHaveBeenCalledTimes(3);
     expect(wrapper.find('[data-content-use="use-tasks"]').exists()).toBe(false);
-    expect(wrapper.get("[role=alert]").text()).toBe(`${tasksUse.path} is not a panel of this application`);
+    expect(wrapper.get("[role=alert]").text()).toBe(publicEn.platform.pageAccessDenied);
     wrapper.unmount();
   });
 });

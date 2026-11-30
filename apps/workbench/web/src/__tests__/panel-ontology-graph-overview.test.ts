@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { createApp, defineComponent, h, nextTick, ref } from "vue";
 import { createI18n } from "vue-i18n";
 import ElementPlus from "element-plus";
@@ -22,7 +22,9 @@ import { encodeGraphNodeId } from "../../../../../packages/apps-sdk/src/base/ont
 import { isOverviewGroupAnchorId } from "../../../../../packages/apps-sdk/src/base/ontology-graph-overview";
 import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.vue";
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
-import { noOperations } from "./panel-frame";
+import { noOperations, warmPanelComponents } from "./panel-frame";
+
+beforeAll(() => warmPanelComponents("InstanceGraph"));
 
 /*
  * Component tests for InstanceGraph sampled overview, grouped headings, aggregated edges, deferred connections,
@@ -1023,4 +1025,27 @@ it("syncs applied neighborFilter bidirectionally without revision and keeps unap
     direction: "both",
     offset: 0,
   });
+});
+
+
+it.each(["forbidden", "error"] as const)("shows the initial %s state in place of the graph canvas", async (status) => {
+  const projection = overviewProjection();
+  let readable = false;
+  const { instance, element } = mountDirect(overviewManifest(), { [projection.id]: projection }, (request) => {
+    if (request.dataName !== "overview") return { status: "empty" };
+    if (readable) return { status: "ready", value: readyOverviewPayload() };
+    return status === "forbidden" ? { status } : { status, message: "Unavailable" };
+  });
+  const state = `[data-graph-state="${status}"]`;
+  await vi.waitFor(() => expect(element.querySelector(state)).not.toBeNull());
+  expect(element.querySelector(".mock-g6-canvas")).toBeNull();
+
+  readable = true;
+  if (status === "error") {
+    element.querySelector<HTMLButtonElement>(`${state} button`)!.click();
+  } else {
+    await instance.refreshObjects();
+  }
+  await vi.waitFor(() => expect(element.querySelector(".mock-g6-canvas")).not.toBeNull());
+  expect(element.querySelector(state)).toBeNull();
 });

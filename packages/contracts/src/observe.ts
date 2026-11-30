@@ -1,38 +1,42 @@
+import { z } from "zod";
 import type { DiagnosisEvidence } from "./ops-diagnosis";
 import type { BranchKey } from "./query-thinking";
 
-export type ParsedLogSource = "data-agent" | "ontomato" | "agent-runtime" | "backend";
+export const parsedLogSourceSchema = z.enum(["data-agent", "ontomato", "agent-runtime", "backend"]);
+export type ParsedLogSource = z.infer<typeof parsedLogSourceSchema>;
 
-export type LogLevel = "debug" | "info" | "warn" | "error";
+export const logLevelSchema = z.enum(["debug", "info", "warn", "error"]);
+export type LogLevel = z.infer<typeof logLevelSchema>;
 
-export interface ParsedLogRecord {
-  correlationId?: string;
-  runId?: string;
-  domainId?: string;
-  source: ParsedLogSource;
-  time?: string;
-  level?: LogLevel;
-  turnKey?: string;
-  threadId?: string;
-  requestSeq?: number;
-  taskId?: string;
-  sessionId?: string;
-  backendNodeId?: string;
-  agentName?: string;
-  agentRunId?: string;
-  context?: string;
-  status?: string;
-  durationMs?: number;
-  startedAt?: string;
-  endedAt?: string;
-  input?: string;
-  output?: string;
-  error?: string;
-  logger?: string;
-  thread?: string;
-  logId?: string;
-  message: string;
-}
+export const parsedLogRecordSchema = z.object({
+  correlationId: z.string().optional(),
+  runId: z.string().optional(),
+  domainId: z.string().optional(),
+  source: parsedLogSourceSchema,
+  time: z.string().optional(),
+  level: logLevelSchema.optional(),
+  turnKey: z.string().optional(),
+  threadId: z.string().optional(),
+  requestSeq: z.number().optional(),
+  taskId: z.string().optional(),
+  sessionId: z.string().optional(),
+  backendNodeId: z.string().optional(),
+  agentName: z.string().optional(),
+  agentRunId: z.string().optional(),
+  context: z.string().optional(),
+  status: z.string().optional(),
+  durationMs: z.number().optional(),
+  startedAt: z.string().optional(),
+  endedAt: z.string().optional(),
+  input: z.string().optional(),
+  output: z.string().optional(),
+  error: z.string().optional(),
+  logger: z.string().optional(),
+  thread: z.string().optional(),
+  logId: z.string().optional(),
+  message: z.string(),
+}).strict();
+export type ParsedLogRecord = z.infer<typeof parsedLogRecordSchema>;
 
 export interface TimelineEvent {
   time: string;

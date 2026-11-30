@@ -39,7 +39,7 @@ function expand() {
   <span v-if="node.loading" class="inline-artifact pending" aria-busy="true" />
   <figure v-else-if="path" class="inline-artifact">
     <figcaption class="inline-caption">
-      <Table2 v-if="isDataset" :size="16" class="inline-kind" aria-hidden="true" />
+      <Table2 v-if="isDataset" :size="14" class="inline-kind" aria-hidden="true" />
       <span class="inline-title" :title="title">{{ title }}</span>
       <div class="inline-actions">
       <SlotOutlet v-if="artifact" :content="shell.slots.artifactActions" :scope="{ artifact, title, caption }" />
@@ -51,7 +51,7 @@ function expand() {
         :disabled="!artifact"
         @click="expand"
       >
-        <Maximize2 :size="14" />
+        <Maximize2 :size="13" />
       </button>
       </div>
     </figcaption>
@@ -85,35 +85,33 @@ function expand() {
 }
 .inline-caption {
   display: flex;
-   align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 12px 12px 12px 16px;
-  border-bottom: 1px solid var(--el-border-color-light);
+  gap: 6px;
+  padding: 6px 10px 6px 16px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .inline-title {
   flex: 1;
   min-width: 0;
-  font-size: var(--text-sm, 13px);
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  font-size: var(--text-xs, 12px);
+  font-weight: var(--font-medium, 500);
+  color: var(--el-text-color-secondary);
+  line-height: 1.5;
   overflow: hidden;
-  overflow-wrap: anywhere;
-  padding-block: 5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.inline-kind { flex-shrink: 0; margin-top: 7px; color: var(--el-text-color-secondary); }
-.inline-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px; flex-shrink: 0; max-width: 50%; }
+.inline-kind { flex-shrink: 0; color: var(--el-text-color-placeholder); }
+.inline-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px; flex-shrink: 0; max-width: 50%; }
 .inline-expand {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   flex-shrink: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 6px;
   background: transparent;
   color: var(--el-text-color-secondary);
   cursor: pointer;
@@ -128,7 +126,7 @@ function expand() {
 .inline-expand:disabled { opacity: .4; cursor: default; }
 @media (max-width: 480px) {
   .inline-caption { flex-wrap: wrap; gap: 6px; }
-  .inline-title { flex-basis: calc(100% - 30px); }
+  .inline-title { flex-basis: calc(100% - 26px); }
   .inline-actions { max-width: 100%; margin-left: auto; }
 }
 .inline-artifact :deep(.artifact-pending),

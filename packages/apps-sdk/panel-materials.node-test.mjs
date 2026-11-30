@@ -34,7 +34,7 @@ test("every shipped panel material registers against this version's component ca
 
   const version = readdirSync(out).find((name) => name !== "current.json");
   const sdk = join(out, version);
-  const { directReadDeclaration, appsSdkComponentCatalogSchema } = await import(pathToFileURL(join(sdk, "node/panel-check.mjs")).href);
+  const { directReadDeclaration, appsSdkComponentCatalogSchema, panelComponentAcceptsResult } = await import(pathToFileURL(join(sdk, "node/panel-check.mjs")).href);
   const catalogue = appsSdkComponentCatalogSchema.parse(JSON.parse(readFileSync(join(sdk, "components.json"), "utf8")));
   const components = new Map(catalogue.components.map((component) => {
     const packageName = component.module.split("/", component.module.startsWith("@") ? 2 : 1).join("/");
@@ -54,8 +54,8 @@ test("every shipped panel material registers against this version's component ca
         // The owner's own declaration says what the read returns; the component says which results its datum holds.
         const { result } = directReadDeclaration(input, read) ?? {};
         assert.ok(result, `${name}: ${id}.${datum} reads '${read.read}' from an owner that registers it`);
-        assert.ok(component.data[datum].results.includes(result),
-          `${name}: ${id}.${datum} returns '${result}'; ${component.componentId} accepts ${component.data[datum].results.join(", ")}`);
+        assert.ok(panelComponentAcceptsResult(component.data[datum].results, result),
+          `${name}: ${id}.${datum} returns '${result}'; ${component.componentId} accepts ${component.data[datum].results === "fromBinding" ? "the actual binding result" : component.data[datum].results.join(", ")}`);
       }
     }
   }

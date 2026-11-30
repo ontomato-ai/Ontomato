@@ -14,9 +14,11 @@ import {
   SET_PRIMARY_KEY,
 } from "@ontomato/contracts/platform-object-types";
 import { tForLocale } from "../../i18n";
+import { readyPayload } from "../product-panels/registered-data-read";
 import { HttpError } from "../../utils/errors";
 import type {
   PanelImpactInspector,
+  PanelOperationAvailability,
   PanelOperationHost,
   PanelOperationTarget,
   PanelRecordTarget,
@@ -41,7 +43,6 @@ const classDeletionSchema = z.object({ relationships: z.array(z.string()) }).str
 const deletionImpactSchema = z.object({ relationships: z.array(relationshipViewSchema) }).strict();
 const setPrimaryKeyResultSchema = z.object({ attributes: z.array(attributeViewSchema) }).strict();
 const attributeListSchema = z.array(attributeViewSchema);
-const relationshipListSchema = z.array(relationshipViewSchema);
 
 const objectTypePath = (className: string) => `/object-type?className=${encodeURIComponent(className)}`;
 const attributesPath = (className: string) => `/attributes?className=${encodeURIComponent(className)}`;
@@ -148,7 +149,7 @@ async function ownerName(
 const objectTypeLabel = (host: PanelOperationHost, className: string) =>
   ownerName(host, className, objectTypePath(className), body => {
     const view = objectTypeViewSchema.parse(body);
-    return view.showName || view.className;
+    return view.displayLabel;
   });
 
 const objectTypeTargetLabel = (host: PanelOperationHost, target: PanelRecordTarget) => objectTypeLabel(host, target.primaryKey);
@@ -171,40 +172,22 @@ const relationshipTargetLabel = (host: PanelOperationHost, target: PanelRecordTa
     return view.desc || view.relationship;
   });
 
-async function attributeForAvailability(host: PanelOperationHost, className: string, name: string) {
-  const response = await host.request(`${modelPath}${attributesPath(className)}`, {});
-  if (response.status === 403 || response.status === 404) return undefined;
-  if (!response.ok) throw await modelReadError(response);
-  return attributeListSchema.parse(await response.json()).find(view => view.name === name);
-}
+const attributeOperationRefusalsSchema = z.array(z.string().nullable());
 
-export function attributeOperationRefusal(
-  operation: typeof DELETE_ATTRIBUTE | typeof SET_PRIMARY_KEY, view: AttributeView | undefined, locale?: string,
-) {
-  const reason = (key: string) => ({ reason: tForLocale(locale, `panels.ontologyModel.unavailable.${key}`) });
-  if (!view) return reason("attributeUnavailable");
-  if (view.primaryKey) return reason(operation === DELETE_ATTRIBUTE ? "cannotDeletePrimaryKey" : "alreadyPrimaryKey");
-  if (operation === SET_PRIMARY_KEY && (view.type !== "varchar" || !view.enable)) return reason("primaryKeyInvalid");
-}
-
-export function attributeRelationshipUses(relationships: readonly RelationshipView[]) {
-  const uses = new Map<string, Set<string>>();
-  for (const rel of relationships) {
-    for (const [className, field] of [[rel.fromclass, rel.fromField], [rel.toclass, rel.toField]]) {
-      if (!className || !field) continue;
-      const key = attributeIdentity({ className, name: field }).primaryKey;
-      const names = uses.get(key) ?? new Set<string>();
-      names.add(rel.relationship);
-      uses.set(key, names);
-    }
-  }
-  return uses;
-}
-
-export function attributeReferenceRefusal(relationships: ReadonlySet<string> | undefined, locale?: string) {
-  if (relationships?.size) return { reason: tForLocale(locale, "panels.ontologyModel.unavailable.attributeInUse", {
-    relationships: [...relationships].join(", "),
-  }) };
+function attributeAvailability(operation: typeof DELETE_ATTRIBUTE | typeof SET_PRIMARY_KEY): PanelOperationAvailability<undefined, string | null> {
+  return {
+    read: targets => ({
+      reads: [{ call: { type: ATTRIBUTE, name: "operationRefusals", parameters: {
+        operation,
+        primaryKeys: targets.map(target => {
+          parseAttributePrimaryKey(target!.primaryKey);
+          return target!.primaryKey;
+        }),
+      } } }],
+      facts: ([result]) => attributeOperationRefusalsSchema.length(targets.length).parse(readyPayload(result!).payload),
+    }),
+    refuse: ({ facts }) => facts === null ? undefined : { reason: facts },
+  };
 }
 
 const deleteObjectTypeImpact: PanelImpactInspector = {
@@ -216,7 +199,7 @@ const deleteObjectTypeImpact: PanelImpactInspector = {
       readModelView(host, objectTypePath(target.primaryKey), objectTypeViewSchema),
     ]);
     const objects = [
-      { target: objectTypeIdentity(view.className), label: view.showName || view.className },
+      { target: objectTypeIdentity(view.className), label: view.displayLabel },
       ...impact.relationships.map(view => ({
         target: { objectType: RELATIONSHIP, primaryKey: view.relationship },
         label: view.desc || view.relationship,
@@ -265,7 +248,7 @@ const setPrimaryKeyImpact: PanelImpactInspector = {
     ]);
     const next = attributes.find(view => view.name === name);
     if (!next) throw new HttpError(404, "Attribute not found", "ATTRIBUTE_NOT_FOUND");
-    return primaryKeyImpact(host, classView.showName || classView.className, next,
+    return primaryKeyImpact(host, classView.displayLabel, next,
       attributes.filter(view => view.primaryKey && view.name !== name), "panels.confirmation.setPrimaryKeyImpact");
   },
 };
@@ -303,7 +286,7 @@ const saveAttributePrimaryKeyImpact: PanelImpactInspector = {
       const replaced = attributes.filter(view => view.primaryKey);
       if (!replaced.length) return null;
       const showName = typeof values.showName === "string" ? values.showName.trim() : "";
-      return primaryKeyImpact(host, classView.showName || classView.className, { className, name, showName },
+      return primaryKeyImpact(host, classView.displayLabel, { className, name, showName },
         replaced, "panels.confirmation.createPrimaryKeyImpact");
     }
     if (call!.target?.kind !== "object" || !editSubmitsPrimaryKey(save) || values.primaryKey !== true) {
@@ -321,7 +304,7 @@ const saveAttributePrimaryKeyImpact: PanelImpactInspector = {
     const showName = typeof values.showName === "string" && values.showName.trim()
       ? values.showName.trim()
       : current.showName;
-    return primaryKeyImpact(host, classView.showName || classView.className, { className, name, showName },
+    return primaryKeyImpact(host, classView.displayLabel, { className, name, showName },
       replaced, "panels.confirmation.setPrimaryKeyImpact");
   },
 };
@@ -624,52 +607,7 @@ export const ontologyModelServerOperations = [
     targetLabel: attributeTargetLabel,
     done: (host, name) => tForLocale(host.locale, "panels.ontologyModel.attributeDeleted", { name }),
     inspectImpact: deleteImpact(DELETE_ATTRIBUTE, "panels.confirmation.deleteAttributeImpact", ATTRIBUTE, attributeTargetLabel),
-    async unavailable(host: PanelOperationHost, target: PanelRecordTarget) {
-      const { className, name } = parseAttributePrimaryKey(target.primaryKey);
-      const view = await attributeForAvailability(host, className, name);
-      const refusal = attributeOperationRefusal(DELETE_ATTRIBUTE, view, host.locale);
-      if (refusal) return refusal;
-      const relationships = await readModelView(host,
-        `/relationships?className=${encodeURIComponent(className)}`, relationshipListSchema);
-      return attributeReferenceRefusal(attributeRelationshipUses(relationships).get(attributeIdentity({ className, name }).primaryKey), host.locale);
-    },
-    async unavailableBatch(
-      host: PanelOperationHost,
-      targets: readonly { rowKey: string; target: PanelRecordTarget }[],
-    ) {
-      const reasons = new Map<string, { reason: string }>();
-      if (!targets.length) return reasons;
-      const parsed = targets.map(entry => ({
-        rowKey: entry.rowKey,
-        ...parseAttributePrimaryKey(entry.target.primaryKey),
-      }));
-      const classes = [...new Set(parsed.map(entry => entry.className))];
-      const attrPath = classes.length === 1 ? attributesPath(classes[0]!) : "/attributes";
-      const relPath = classes.length === 1
-        ? `/relationships?className=${encodeURIComponent(classes[0]!)}`
-        : "/relationships";
-      const [attrResp, relResp] = await Promise.all([
-        host.request(`${modelPath}${attrPath}`, {}),
-        host.request(`${modelPath}${relPath}`, {}),
-      ]);
-      if (!attrResp.ok && attrResp.status !== 403 && attrResp.status !== 404) {
-        throw await modelReadError(attrResp);
-      }
-      if (!relResp.ok && relResp.status !== 403 && relResp.status !== 404) {
-        throw await modelReadError(relResp);
-      }
-      const attributes = attrResp.ok ? attributeListSchema.parse(await attrResp.json()) : [];
-      const relationships = relResp.ok ? relationshipListSchema.parse(await relResp.json()) : [];
-      const attrByKey = new Map(attributes.map(view => [attributeIdentity(view).primaryKey, view]));
-      const usedBy = attributeRelationshipUses(relationships);
-      for (const { rowKey, className, name } of parsed) {
-        const key = attributeIdentity({ className, name }).primaryKey;
-        const refusal = attributeOperationRefusal(DELETE_ATTRIBUTE, attrByKey.get(key), host.locale)
-          ?? attributeReferenceRefusal(usedBy.get(key), host.locale);
-        if (refusal) reasons.set(rowKey, refusal);
-      }
-      return reasons;
-    },
+    availability: attributeAvailability(DELETE_ATTRIBUTE),
     async execute(host: PanelOperationHost, target: PanelRecordTarget): Promise<SinglePanelOperationOutcome> {
       const key = parseAttributePrimaryKey(target.primaryKey);
       const result = await postModelWrite(host, "/attribute/delete", key, emptyResultSchema);
@@ -739,11 +677,7 @@ export const ontologyModelServerOperations = [
     inspectImpact: setPrimaryKeyImpact,
     targetLabel: attributeTargetLabel,
     done: (host, name) => tForLocale(host.locale, "panels.ontologyModel.primaryKeySet", { name }),
-    async unavailable(host: PanelOperationHost, target: PanelRecordTarget) {
-      const { className, name } = parseAttributePrimaryKey(target.primaryKey);
-      const view = await attributeForAvailability(host, className, name);
-      return attributeOperationRefusal(SET_PRIMARY_KEY, view, host.locale);
-    },
+    availability: attributeAvailability(SET_PRIMARY_KEY),
     async execute(host: PanelOperationHost, target: PanelRecordTarget): Promise<SinglePanelOperationOutcome> {
       const key = parseAttributePrimaryKey(target.primaryKey);
       const result = await postModelWrite(

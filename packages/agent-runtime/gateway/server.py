@@ -30,17 +30,21 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from egress import Call, PreviewCaptured, install
 from leases import LeaseStore, Model
+from litellm.responses.main import _will_bridge_to_chat_completions
+from litellm.types.utils import is_litellm_owned_kwarg
 
 litellm.drop_params = True
 litellm.suppress_debug_info = True
 litellm.telemetry = False
+install()
 
 log = logging.getLogger("gateway")
 
-# Upstream fields a request may not set: the connection owns them.
-PROTECTED = frozenset({
-    "model", "api_base", "api_key", "api_version", "api_type", "base_url", "custom_llm_provider",
+REASONING_FIELDS = frozenset({"reasoning_effort", "reasoning", "thinking"})
+LEASE_FIELDS = frozenset({
+    "model", "api_key", "api_base", "base_url", "api_version", "api_type", "custom_llm_provider",
     "headers", "extra_headers", "timeout", "request_timeout", "max_retries", "num_retries", "dimensions",
 })
 
@@ -104,10 +108,22 @@ RESPONSES_OUTPUT_LIMITS = ("max_output_tokens",)
 
 
 def call_params(model: Model, body: dict, stream: bool, output_limits: tuple[str, ...]) -> dict:
+    has_plan = "reasoning_plan" in model.model_info
+    protected = LEASE_FIELDS | REASONING_FIELDS if has_plan else LEASE_FIELDS
+
+    def forward_fields(fields: dict) -> dict:
+        return {key: value for key, value in fields.items()
+                if key not in protected and not is_litellm_owned_kwarg(key)}
+
+    forwarded = forward_fields(body)
+    extra = forwarded.get("extra_body")
+    if extra is not None:
+        if not isinstance(extra, dict):
+            raise GatewayError(400, "extra_body must be a JSON object")
+        forwarded["extra_body"] = forward_fields(extra)
+
     params = {key: value for key, value in model.litellm_params.items() if value is not None}
-    for key, value in body.items():
-        if key not in PROTECTED:
-            params[key] = value
+    params.update(forwarded)
     params["stream"] = stream
     limit = model.model_info.get("max_output_tokens")
     if isinstance(limit, int):
@@ -129,7 +145,7 @@ def embedding_params(model: Model, body: dict) -> dict:
         if prefix == "bigmodel":
             params.setdefault("api_base", "https://open.bigmodel.cn/api/paas/v4")
     params["input"] = body.get("input")
-    if model.model_info.get("dimensions") is not None:
+    if model.model_info.get("dimensions") is not None and model.model_info.get("send_dimensions", True):
         params["dimensions"] = model.model_info["dimensions"]
         # LiteLLM's OpenAI path drops dimensions for arbitrary model IDs unless explicitly allowed.
         if prefix in ("openai", "custom_openai", "bigmodel"):
@@ -155,77 +171,192 @@ async def close(iterator: object) -> None:
         await closer()
 
 
-async def chat(request: Request) -> Response:
+def prepare(model: Model, body: dict, api: str) -> tuple[dict, Call]:
+    is_chat = api == "chat"
+    downstream_stream = bool(body.get("stream"))
+    info = model.model_info
+    upstream_stream = downstream_stream and info.get("response_mode", "stream") != "complete"
+    params = call_params(
+        model, body, upstream_stream,
+        CHAT_OUTPUT_LIMITS if is_chat else RESPONSES_OUTPUT_LIMITS,
+    )
+    plan = None
+    if "reasoning_plan" in info:
+        _, provider, _, api_base = litellm.get_llm_provider(model=params["model"], api_base=params.get("api_base"))
+        endpoint = (
+            {"anthropic": "anthropic-messages", "gemini": "google-generate-content"}
+            .get(provider, "openai-chat-completions")
+        )
+        if not is_chat and not _will_bridge_to_chat_completions(
+            params["model"], provider, False, info, api_base,
+        ):
+            endpoint = "openai-responses"
+        plan = info["reasoning_plan"][endpoint]
+        if "error" in plan:
+            log.info("%s: selected %s, sending no request", endpoint, plan["selected"])
+            raise GatewayError(400, plan["error"])
+        if plan["kind"] != "omit" and plan["selected"] != plan["actual"]:
+            log.info("%s: selected %s, sending %s", endpoint, plan["selected"], plan["actual"])
+        if plan["kind"] == "standard":
+            if is_chat:
+                params["reasoning_effort"] = plan["actual"]
+            else:
+                params["reasoning"] = {"effort": plan["actual"]}
+            if "levels" in plan:
+                params["model_info"] = {"reasoning_effort_levels": plan["levels"]}
+    wire = plan if plan and plan["kind"] == "wire" else None
+    call = Call(
+        wire, info.get("additional_request_parameters"),
+        selected=plan.get("selected", "default") if plan else None,
+        actual=plan.get("actual") if plan else None,
+    )
+    call.tag_headers(params)
+    return params, call
+
+
+def chat_terminal_chunks(response: dict):
+    base = {key: value for key, value in response.items() if key not in {"object", "choices", "usage"}}
+    first, ending = [], []
+    for choice in response.get("choices", []):
+        delta = {key: value for key, value in choice.items() if key not in {"message", "finish_reason"}}
+        delta["delta"] = choice.get("message") or {}
+        delta["finish_reason"] = None
+        first.append(delta)
+        ending.append({"index": choice.get("index", 0), "delta": {}, "finish_reason": choice.get("finish_reason")})
+    yield {**base, "object": "chat.completion.chunk", "choices": first}
+    yield {**base, "object": "chat.completion.chunk", "choices": ending}
+    if response.get("usage") is not None:
+        yield {**base, "object": "chat.completion.chunk", "choices": [], "usage": response["usage"]}
+
+
+def responses_terminal_events(response: dict):
+    created = {**response, "status": "in_progress", "output": []}
+    yield {"type": "response.created", "response": created}
+    for output_index, item in enumerate(response.get("output", [])):
+        added = dict(item)
+        if "status" in added:
+            added["status"] = "in_progress"
+        yield {"type": "response.output_item.added", "output_index": output_index, "item": added}
+        if item.get("type") == "message":
+            for content_index, part in enumerate(item.get("content", [])):
+                if part.get("type") == "output_text":
+                    yield {
+                        "type": "response.output_text.delta", "output_index": output_index,
+                        "content_index": content_index, "item_id": item.get("id"), "delta": part.get("text", ""),
+                    }
+        yield {"type": "response.output_item.done", "output_index": output_index, "item": item}
+    yield {"type": "response.completed", "response": response}
+
+
+def terminal_stream(result: object, is_chat: bool) -> StreamingResponse:
+    response = result.model_dump()
+
+    async def frames() -> AsyncIterator[bytes]:
+        if is_chat:
+            for chunk in chat_terminal_chunks(response):
+                yield sse(json.dumps(chunk))
+            yield sse("[DONE]")
+        else:
+            for event in responses_terminal_events(response):
+                yield event_frame(event)
+
+    return StreamingResponse(frames(), media_type="text/event-stream")
+
+
+async def complete(request: Request, api: str) -> Response:
     body = await request.json()
     model = leased_model(authorized(request), body)
-    stream = bool(body.get("stream"))
-    params = call_params(model, body, stream, CHAT_OUTPUT_LIMITS)
-    if not stream:
-        try:
-            return JSONResponse((await litellm.acompletion(**params)).model_dump())
-        except Exception as error:  # noqa: BLE001 - the upstream's own failure is the answer
-            return failure(error)
+    params, call = prepare(model, body, api)
+    is_chat = api == "chat"
+    invoke = litellm.acompletion if is_chat else litellm.aresponses
+    downstream_stream = bool(body.get("stream"))
     try:
-        iterator = await litellm.acompletion(**params)
-        first = await first_chunk(iterator)
+        with call.active():
+            result = await invoke(**params)
+            if not downstream_stream:
+                call.check()
+                return JSONResponse(result.model_dump())
+            if not params["stream"]:
+                call.check()
+                return terminal_stream(result, is_chat)
+            try:  # Close lazy provider streams that fail before opening the response.
+                first = await first_chunk(result)
+                call.check()
+            except BaseException:
+                await close(result)
+                raise
     except Exception as error:  # noqa: BLE001 - before the first frame a status is still possible
         return failure(error)
 
+    frame = (lambda chunk: sse(payload(chunk))) if is_chat else (lambda chunk: event_frame(chunk.model_dump()))
+
     async def frames() -> AsyncIterator[bytes]:
+        chunk = first
         try:
-            if first is not None:
-                yield sse(payload(first))
-            async for chunk in iterator:
-                yield sse(payload(chunk))
+            while chunk is not None:
+                yield frame(chunk)
+                with call.active():
+                    chunk = await first_chunk(result)
         except Exception as error:  # noqa: BLE001 - the stream has started; report inside it
-            log.warning("chat stream broke: %s", error)
-            yield sse(payload(error_body(error)))
+            log.warning("%s stream broke: %s", api, error)
+            yield sse(payload(error_body(error))) if is_chat else event_frame({"type": "error", **error_body(error)})
         finally:
-            await close(iterator)
-        yield b"data: [DONE]\n\n"
+            with call.active():
+                await close(result)
+        if is_chat:
+            yield sse("[DONE]")
 
     return StreamingResponse(frames(), media_type="text/event-stream")
+
+
+async def chat(request: Request) -> Response:
+    return await complete(request, "chat")
 
 
 async def responses(request: Request) -> Response:
-    body = await request.json()
-    model = leased_model(authorized(request), body)
-    stream = bool(body.get("stream"))
-    params = call_params(model, body, stream, RESPONSES_OUTPUT_LIMITS)
-    if not stream:
-        try:
-            return JSONResponse((await litellm.aresponses(**params)).model_dump())
-        except Exception as error:  # noqa: BLE001
-            return failure(error)
-    try:
-        iterator = await litellm.aresponses(**params)
-        first = await first_chunk(iterator)
-    except Exception as error:  # noqa: BLE001
-        return failure(error)
-
-    async def frames() -> AsyncIterator[bytes]:
-        try:
-            if first is not None:
-                yield event_frame(first.model_dump())
-            async for chunk in iterator:
-                yield event_frame(chunk.model_dump())
-        except Exception as error:  # noqa: BLE001
-            log.warning("responses stream broke: %s", error)
-            yield event_frame({"type": "error", **error_body(error)})
-        finally:
-            await close(iterator)
-
-    return StreamingResponse(frames(), media_type="text/event-stream")
+    return await complete(request, "responses")
 
 
 async def embeddings(request: Request) -> Response:
     body = await request.json()
     model = leased_model(authorized(request), body)
+    call = Call(None, model.model_info.get("additional_request_parameters"))
+    params = embedding_params(model, body)
+    call.tag_headers(params)
     try:
-        response = await litellm.aembedding(**embedding_params(model, body))
+        with call.active():
+            response = await litellm.aembedding(**params)
+            call.check()
     except Exception as error:  # noqa: BLE001
         return failure(error)
     return JSONResponse(response.model_dump())
+
+
+async def preview(request: Request) -> Response:
+    body = await request.json()
+    model = Model(**body["entry"])
+    api = body["api"]
+    example = "Preview"
+    if api == "embeddings":
+        params = embedding_params(model, {"input": [example]})
+        call = Call(None, model.model_info.get("additional_request_parameters"))
+        invoke = litellm.aembedding
+    else:
+        sample = {"messages": [{"role": "user", "content": example}]} if api == "chat" else {"input": example}
+        params, call = prepare(model, sample, api)
+        invoke = litellm.acompletion if api == "chat" else litellm.aresponses
+    params.pop("extra_headers", None)
+    params.update(api_key="preview-key", max_retries=0)
+    call.preview = True
+    call.tag_headers(params)
+    try:
+        with call.active():
+            await invoke(**params)
+            call.check()
+    except PreviewCaptured:
+        return JSONResponse(call.projection)
+    except Exception as error:
+        raise GatewayError(502, "The model request could not be encoded for preview") from error
 
 
 async def issue_lease(request: Request) -> Response:
@@ -233,6 +364,16 @@ async def issue_lease(request: Request) -> Response:
     models = {name: Model(**entry) for name, entry in body["models"].items()}
     lease = request.app.state.leases.issue(models)
     return JSONResponse({"id": lease.id, "token": lease.token})
+
+
+async def replace_lease(request: Request) -> Response:
+    body = await request.json()
+    models = {name: Model(**entry) for name, entry in body["models"].items()}
+    try:
+        request.app.state.leases.replace(request.path_params["id"], models)
+    except KeyError:
+        raise GatewayError(404, "Unknown or revoked model lease")
+    return Response(status_code=204)
 
 
 async def revoke_lease(request: Request) -> Response:
@@ -244,6 +385,7 @@ async def discover(request: Request) -> Response:
     body = await request.json()
     connection = body["connection"]
     provider = connection["provider"]
+    # All model calls are async; listing models is the only sync call and runs in to_thread without patches.
     names = await asyncio.to_thread(
         litellm.get_valid_models,
         custom_llm_provider="openai" if provider == "custom_openai" else provider,
@@ -273,8 +415,10 @@ DATA = [
 ]
 CONTROL = [
     Route("/leases", issue_lease, methods=["POST"]),
+    Route("/leases/{id}", replace_lease, methods=["PUT"]),
     Route("/leases/{id}", revoke_lease, methods=["DELETE"]),
     Route("/discover", discover, methods=["POST"]),
+    Route("/preview", preview, methods=["POST"]),
 ]
 
 

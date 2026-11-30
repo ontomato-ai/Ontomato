@@ -136,10 +136,15 @@ export function referenceMarkdown({ root, tsconfig, entries }) {
         component(meta.getComponentMeta(file, "default"), file, lines);
       } else if (ts.isFunctionDeclaration(declaration)) {
         // An inferred return type can expand into a wall of text; the declaration as written names its parts instead.
-        const signatures = checker.getTypeOfSymbolAtLocation(symbol, declaration).getCallSignatures()
-          .map((signature) => `function ${name}${checker.signatureToString(signature, undefined, FULL)}`);
-        const written = declaration.getText().slice(0, declaration.body.getStart() - declaration.getStart()).trim();
-        code(lines, signatures.some((text) => text.length > 4 * PRINTED_LIMIT) ? written.replace(/^export\s+/, "") : signatures.join("\n"));
+        const signatures = checker.getTypeOfSymbolAtLocation(symbol, declaration).getCallSignatures().map(signature => {
+          const printed = `function ${name}${checker.signatureToString(signature, undefined, FULL)}`;
+          if (printed.length <= 4 * PRINTED_LIMIT) return printed;
+          const declared = signature.getDeclaration();
+          const text = declared.getText();
+          const written = declared.body ? text.slice(0, declared.body.getStart() - declared.getStart()).trimEnd() : text;
+          return written.replace(/^export\s+/, "");
+        });
+        code(lines, signatures.join("\n"));
       } else if (ts.isTypeAliasDeclaration(declaration)) {
         // Aliases of utility or `typeof` types say more expanded, unless the expansion is a wall of text or self-referential.
         const expanded = checker.typeToString(checker.getDeclaredTypeOfSymbol(symbol), undefined, FULL);
@@ -247,6 +252,13 @@ export function checkCatalogue(entries, declared, root, tsconfig) {
     }
   }
   const described = new Set(declared.map((component) => `${component.metadata.module}#${component.metadata.exportName}`));
+  for (const component of declared) {
+    if (component.metadata.panelUsable === false) {
+      throw new Error(
+        `Catalogue component '${component.metadata.componentId}' cannot declare panelUsable: false; remove host-only shell components from the public SDK instead`,
+      );
+    }
+  }
   for (const key of described) if (!exported.has(key)) throw new Error(`The catalogue declares ${key}, which this SDK version does not export`);
   for (const [key, component] of exported) {
     if (component && !described.has(key)) throw new Error(`${key} is a public component of this SDK version with no catalogue declaration`);
@@ -334,29 +346,6 @@ function firstSentence(text) {
 }
 
 /**
- * Component IDs registered as panel template/base components in `src/base-components.ts`.
- * Combined with declared projection `data`, this lets the SDK build derive `panelUsable` from runtime facts
- * instead of hand-maintaining a second list.
- */
-export function baseComponentIds(source) {
-  const parsed = ts.createSourceFile(source, readFileSync(source, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const ids = new Set();
-  const visit = (node) => {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "baseComponents" &&
-      node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
-      for (const prop of node.initializer.properties) {
-        if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop) || ts.isMethodDeclaration(prop)) {
-          ids.add(prop.name.getText(parsed).replace(/^["']|["']$/g, ""));
-        }
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(parsed);
-  return ids;
-}
-
-/**
  * Resolves a component's author-facing `config` prop entries strictly from its declared `metadata.configProps` list.
  * Each declared name must match the Vue prop's source name and appear at most once;
  * undeclared props (host-only inputs, platform-fixed styles, single-page knobs) are never emitted to author-facing docs.
@@ -399,11 +388,9 @@ export function resolveDeclaredConfig(metadata, declaredProps, { requireDeclarat
 
 /** Single component detail page (`docs/components/<ComponentId>.md`), keeping all data, config, slots and events. */
 export function componentPageMarkdown(version, component, typeDefinitions = new Map()) {
-  const placement = component.panelUsable === false
-    ? "Platform/host component (not placed directly in registered panels)."
-    : component.data !== undefined
-      ? "Panel placement: `<projection>` member in `manifest.members`."
-      : `Panel placement: template tag \`<${kebab(component.componentId)}>\` in \`panel.html\` (not a \`manifest.members\` projection).`;
+  const placement = component.data !== undefined
+    ? "Panel placement: `<projection>` member in `manifest.members`."
+    : `Panel placement: template tag \`<${kebab(component.componentId)}>\` in \`panel.html\` (not a \`manifest.members\` projection).`;
   const lines = [
     `# ${component.componentId}`,
     "",
@@ -420,7 +407,8 @@ export function componentPageMarkdown(version, component, typeDefinitions = new 
     lines.push("Data it reads (the projection's `data.<name>`, each an owner's read; its parameters are the read's signature):", "");
     for (const [name, datum] of Object.entries(component.data)) {
       const given = datum.runtimeParams?.length ? `; the component gives \`${datum.runtimeParams.join("`, `")}\` itself unless the placement binds them` : "";
-      lines.push(`- ${name === "*" ? "any name you choose" : `\`${name}\``}: ${datum.results.join(" or ")}${datum.required ? ", required" : ""}${given}`);
+      const accepted = datum.results === "fromBinding" ? "the actual binding result" : datum.results.join(" or ");
+      lines.push(`- ${name === "*" ? "any name you choose" : `\`${name}\``}: ${accepted}${datum.required ? ", required" : ""}${given}`);
     }
     lines.push("");
   }
@@ -455,6 +443,15 @@ export function componentPageMarkdown(version, component, typeDefinitions = new 
   const events = component.ports?.events?.filter(({ name }) => !name.startsWith("update:")) ?? [];
   if (events.length)
     lines.push("Events the page can listen to on `<projection>`:", "", ...events.map(({ name, description }) => `- \`${name}\`: ${description || "—"}`), "");
+  const parts = component.parts ?? [];
+  if (parts.length) {
+    lines.push(
+      "Style parts (published in this release for panel CSS overrides; scope rules under a panel container or `[data-member=\"<slot>\"]` — unlisted internal classes may also be styled as implementation details):",
+      "",
+      ...parts.map(({ selector, description }) => `- \`${selector}\`: ${description || "—"}`),
+      "",
+    );
+  }
   return lines.join("\n");
 }
 
@@ -505,14 +502,13 @@ export function themeTokensMarkdown(version, catalogue) {
 }
 
 /**
- * Layer-1 component overview (`docs/components.md`): lists only panel-usable components, grouped by purpose, one line
+ * Layer-1 component overview (`docs/components.md`): lists every official SDK component, grouped by purpose, one line
  * each (component name, placement mode, and the opening sentence of its declared `meaning`), pointing to per-component
  * single pages under `docs/components/<ComponentId>.md`.
  */
 export function catalogueMarkdown(version, catalogueOrComponents) {
   const isFull = !Array.isArray(catalogueOrComponents);
-  const components = (isFull ? catalogueOrComponents.components : catalogueOrComponents)
-    .filter((component) => component.panelUsable !== false);
+  const components = isFull ? catalogueOrComponents.components : catalogueOrComponents;
   const grouped = new Map();
   for (const component of components) {
     const key = component.group ?? "other";

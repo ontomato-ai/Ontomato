@@ -35,7 +35,7 @@ class ModelConfigurationMigrationTest {
         doAnswer(call -> { ((java.util.function.Consumer<org.springframework.transaction.TransactionStatus>) call.getArgument(0)).accept(null); return null; })
             .when(tx).executeWithoutResult(any());
         var migration = new ModelConfigurationMigration(jdbc,runtime,vectors,tx,mock(VectorRebuildStateDao.class));
-        var old = JSONObject.parseObject("{\"baseUrl\":\"https://gateway/v1\",\"apiKey\":\"old-key\",\"modelName\":\"embed\",\"dimensions\":2,\"timeout\":\"PT45S\"}");
+        var old = JSONObject.parseObject("{\"baseUrl\":\"https://gateway/v1\",\"apiKey\":\"old-key\",\"modelName\":\"embed\",\"dimensions\":2,\"sendDimensions\":false,\"timeout\":\"PT45S\"}");
         var config = JSONObject.of("embeddingModelProperties",old,"embeddingVectorSource",JSONObject.of("baseUrl","https://gateway/v1","modelName","embed","dimensions",2));
         when(jdbc.queryForList(startsWith("SELECT content"),eq("d"))).thenReturn(List.of(Map.of("content",config.toJSONString())));
         when(runtime.json(eq("d"),anyString(),eq("/v1/models/import-embedding"),eq("POST"),any(),isNull()))
@@ -47,10 +47,17 @@ class ModelConfigurationMigrationTest {
             .thenReturn(JSONObject.parseObject("{\"references\":{\"main\":\"gateway/chat\"},\"unavailablePrefix\":\"legacy\"}"));
         when(runtime.json(eq("d"),anyString(),eq("/v1/models/options"),eq("GET"),isNull(),isNull()))
             .thenReturn(JSONObject.of("embeddingModel","embed"));
+        String original = "{\"modelId\":\"main\",\"reasoningLevel\":\"low\"}";
+        when(jdbc.queryForList(startsWith("SELECT agent_id,model_selection"), eq("d")))
+            .thenReturn(List.of(Map.of("agent_id", OntologyAgentStore.RETRIEVER, "model_selection", original)));
         migration.migrateDomain("d");
+        var updated = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(jdbc).update(startsWith("UPDATE ontology_agent_settings"), updated.capture(), eq("d"), eq(OntologyAgentStore.RETRIEVER), eq(original));
+        assertEquals(JSONObject.of("modelId", "gateway/chat", "reasoningLevel", "low"), JSONObject.parseObject(updated.getValue()));
         var input = org.mockito.ArgumentCaptor.forClass(Object.class);
         verify(runtime,atLeastOnce()).json(eq("d"),anyString(),eq("/v1/models/import-embedding"),eq("POST"),input.capture(),isNull());
         assertEquals(45000,((JSONObject)input.getValue()).getLongValue("timeoutMs"));
+        assertEquals(Boolean.FALSE, ((JSONObject)input.getValue()).getBoolean("sendDimensions"));
         verify(jdbc).update(startsWith("UPDATE vector_rebuild_state SET model_ref"),eq("https://gateway/v1"),eq("embed"),eq("embed"),eq("d"));
         verify(jdbc).update(startsWith("UPDATE business_config SET content="),eq("d"),eq(old.toJSONString()));
         verify(vectors).modelSettingsChanged("d");
@@ -112,12 +119,14 @@ class ModelConfigurationMigrationTest {
             db.migration.migrateDomain("d");
             assertFalse(db.config().containsKey("embeddingModelProperties"));
             db.assertSelectionMigrated();
-            verify(db.runtime, times(2)).json(eq("d"), anyString(), eq("/v1/models/import-embedding"), eq("POST"), any(), isNull());
+            var input = org.mockito.ArgumentCaptor.forClass(Object.class);
+            verify(db.runtime, times(2)).json(eq("d"), anyString(), eq("/v1/models/import-embedding"), eq("POST"), input.capture(), isNull());
+            assertEquals(Boolean.FALSE, ((JSONObject)input.getValue()).getBoolean("sendDimensions"));
         }
     }
 
     private static JSONObject oldEmbedding() {
-        return JSONObject.parseObject("{\"baseUrl\":\"https://gateway/v1\",\"apiKey\":\"old-key\",\"modelName\":\"embed\",\"dimensions\":2048,\"timeout\":\"PT5M\",\"customHeaders\":null}");
+        return JSONObject.parseObject("{\"baseUrl\":\"https://gateway/v1\",\"apiKey\":\"old-key\",\"modelName\":\"embed\",\"dimensions\":2048,\"sendDimensions\":false,\"timeout\":\"PT5M\",\"customHeaders\":null}");
     }
 
     /** Each case owns an isolated schema in the controller-provided disposable PostgreSQL database. */

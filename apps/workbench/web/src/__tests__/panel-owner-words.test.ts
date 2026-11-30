@@ -9,13 +9,10 @@ import { productProjectionResponseSchema, type DirectProjection } from "@ontomat
 import { createDirectPanelInstance } from "../../../../../packages/apps-sdk/src/panel/direct";
 import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.vue";
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
-import { mountPanel } from "../../../../../packages/apps-sdk/src/panel/mount";
-import { platformPanelHost } from "../../../../../packages/platform-web/src/panel-host";
 import projectionsAnswered from "./fixtures/direct-panel-host-http.json";
 import ownerAnswered from "./fixtures/scheduled-task-panel-http.json";
 import {
-  ignoreChanges, isPanelDatum, triggerRecord, inside, installPlatform, leaveFrame, noOperations, nothingAt, panelFrame, panelOf, panelRecord,
-  panelUse, registered, task, writePanelDocument, type Sent,
+  leaveFrame, noOperations,
 } from "./panel-frame";
 
 /*
@@ -27,8 +24,7 @@ import {
  *
  * What this rules out (128, 2026-11-20): field keys shown where the owner gave names; a button named by the projection's
  * own English name rather than the owner's; the run record a write returns laid out as JSON instead of the owner's words;
- * and a code panel's frame that shows a task's field keys where its owner names them. This edition reads in English only,
- * so the frame is checked in English; the words are the owner's one set, which Node answers from too.
+ * This edition reads in English only; the words are the owner's one set, which Node answers from too.
  */
 
 const projection = (id: keyof typeof projectionsAnswered.projections) =>
@@ -84,27 +80,6 @@ it("draws the owner's field names, button name and run message in a directly ren
   expect(element.querySelector(".sdk-operation-result")).toBeNull();
   expect(element.textContent).not.toContain(ownerAnswered.runNowReceipt.outcome.data.id);
   app.unmount();
-});
-
-it("names a task's fields in a code panel's frame by the owner's words, in the reader's language", async () => {
-  const application = "app-panels-trial-b";
-  const q = panelRecord("panel-schedules-summary", "Task summary (trial)", definePanel({
-    state: { selectedTask: { type: { kind: "object", objectType: TRIGGER }, deepLink: true } },
-    members: { summary: { target: { projectionId: summary.id }, inputs: { task: { state: "selectedTask" } } } },
-  }));
-  const use = panelUse("use-trial-b-summary", "panels-trial-b-summary", q.id, `/applications/${application}/summary`);
-  installPlatform((request: Sent) => {
-    if (request.path === `/api/product-projections/${summary.id}`) return Response.json(projectionsAnswered.projections["projection-schedules-summary"]);
-    if (isPanelDatum(request, "record")) return Response.json({ status: "ready", value: triggerRecord });
-    return nothingAt(request);
-  });
-  const frame = panelFrame();
-  platformPanelHost(application, use, ignoreChanges).frame(frame, registered(application, use, q), true);
-  writePanelDocument(registered(application, use, q), use.path, { selectedTask: { className: TRIGGER, primaryKey: task.id } });
-  inside(frame);
-  await mountPanel(panelOf("summary"));
-  await vi.waitFor(() => expect(document.querySelector(".sdk-object-summary-title")?.textContent).toBe(task.title));
-  expect(shownNames(document)).toEqual(["Application", "Settings", "Status", "Next run"]);
 });
 
 it("reads a panel's own words without changing its messages, which the host still reads by their flat keys", () => {

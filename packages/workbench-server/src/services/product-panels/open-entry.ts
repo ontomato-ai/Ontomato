@@ -1,3 +1,4 @@
+import { scanPanelContentAssetReferences } from "@ontomato/contracts/application-assets";
 import {
   isApplicationPanelUse, type ApplicationEntryResolutionQuery, type ApplicationOpenResponse, type ApplicationPanelUse,
 } from "@ontomato/contracts/product-panels";
@@ -5,6 +6,7 @@ import { findCurrentProducts, type CurrentProductRow } from "../../infrastructur
 import type { AssistantCredentials } from "../../utils/assistant-credentials";
 import { HttpError } from "../../utils/errors";
 import { type DefinitionKind, definitionKinds, definitionVisibleInRange } from "./access";
+import { applicationAssetsStore } from "../application-assets/store";
 import { personalEntry } from "./application-use";
 import type { CurrentProjectionBatchItem } from "./current";
 import { openViaJava, type PanelReadRanges, type PanelReadVisibility } from "./java-panel-reads";
@@ -45,8 +47,15 @@ export async function openApplicationDefinitions(query: ApplicationEntryResoluti
   };
   const frame = readPanel(framePanelId);
   const content = readPanel(contentId, use?.inputs);
+  const needsAssets = [frame?.panel, content?.panel].some(
+    panel => panel !== undefined && scanPanelContentAssetReferences(panel.content).all.length > 0,
+  );
   const projectionIds = [...new Set([...(frame?.projectionIds ?? []), ...(content?.projectionIds ?? [])])];
-  const rows = await findCurrentProducts(domainId, "projection", projectionIds);
+  const [rows, rawAssets] = await Promise.all([
+    findCurrentProducts(domainId, "projection", projectionIds),
+    needsAssets ? applicationAssetsStore.listManifest(domainId, entry.applicationId) : Promise.resolve(undefined),
+  ]);
+  const applicationAssets = rawAssets && Object.keys(rawAssets).length > 0 ? rawAssets : undefined;
   const projections = new Map<string, CurrentProjectionBatchItem>(projectionIds.map(id => {
     const row = rows.get(id);
     if (!row) return [id, { ok: false, error: new HttpError(404, "Current product definition not found", "PRODUCT_UNAVAILABLE") }];
@@ -66,5 +75,6 @@ export async function openApplicationDefinitions(query: ApplicationEntryResoluti
     owner,
     entry: { ...entry, pageSkillContext, menu: { ...entry.menu, panelUses } },
     frame, content, projections, componentUsable,
+    ...(applicationAssets && { applicationAssets }),
   };
 }

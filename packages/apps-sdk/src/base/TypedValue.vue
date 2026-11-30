@@ -41,7 +41,7 @@ import {
 /**
  * Displays a single typed field value according to its owner-declared type — text, tabular number, localized date/time,
  * localized boolean, status/enum tag, tag list, clickable object reference, multi-language name, list, or code/JSON —
- * without computing business logic. Reads from its projection's `record` (`panelRecord`) or `result` (`metricOutput`,
+ * without computing business logic. Reads from its projection's `record` (`panelRecord`) or `result` (`platform:MetricView/Output`,
  * scalar/first-row cell) datum, or renders a direct `value` prop standalone or inside a slot.
  *
  * One display reads once: a `value` handed by a parent is drawn alone and no datum is read, so its tone is the parent's
@@ -53,7 +53,7 @@ const props = withDefaults(
     value?: PanelRecordFieldValue | RuntimeJsonValue | null;
     /** Field key on the bound `record` (`"label"`, `"subtitle"`, `fields[key]`, or `tags[key]`) or column key on `result`. */
     field?: string;
-    /** Zero-based row index when reading from a bound metric `result` (`metricOutput`) table. Defaults to `0`. */
+    /** Zero-based row index when reading from a bound metric `result` (`platform:MetricView/Output`) table. Defaults to `0`. */
     rowIndex?: number;
     /** Display kind: `"auto"` infers from runtime value shape, record tones/tags, or metric column type. */
     kind?: TypedValueKind;

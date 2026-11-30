@@ -15,8 +15,8 @@ export type {
 } from "@ontomato/contracts/panel-manifest";
 export type { PageContext, PageSelection } from "@ontomato/contracts/page-context";
 export type { PanelDefinitionContent } from "@ontomato/contracts/product-panels";
-export { mountPanel, type PanelComponent, type PanelMount } from "../panel/mount";
-export { default as Projection } from "../panel/Projection.vue";
+export type { PanelComponent, PanelMount } from "../panel/panel-api";
+export { mountPanel, Projection } from "../panel/panel-api";
 export { useProjectionSlot, useProjectionForm } from "../panel/context";
 export { registerHandler, handlerFor, registeredHandlers, type RegisteredHandler } from "../panel/handlers";
 export {
@@ -46,9 +46,11 @@ export type { PanelFormAdapter, PanelFormHandle } from "../panel/forms";
 export type { PanelOperationBinding } from "../panel/types";
 export type { PanelProjectionRegistration, ProjectionPorts } from "../panel/ports";
 export type { MemberOperations, MemberOperationsState } from "../panel/member-operations";
-export { useMember, useMemberOperations, useMemberOutput, useMemberParam } from "../panel/member";
-export { usePanelOutput, usePanelOutputs } from "../panel/panel-output";
-export { useFormFieldSlot, useListRowSlot, type FormFieldSlotContext, type ListRowSlotContext, type ListRowSlotOperation } from "../panel/slot-context";
+export {
+  useMember, observeMemberData, useMemberOperations, useMemberOutput, useMemberParam,
+  usePanelOutput, usePanelOutputs, useFormFieldSlot, useListRowSlot,
+  type FormFieldSlotContext, type ListRowSlotContext, type ListRowSlotOperation,
+} from "../panel/member-api";
 export {
   usePanelOperation,
   type PanelOperationAvailability,

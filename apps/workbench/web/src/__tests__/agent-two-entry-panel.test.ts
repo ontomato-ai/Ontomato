@@ -210,6 +210,9 @@ function agentRecord(agent: MockAgent) {
       icon: "",
       agentTitle: [agent.name, ""],
       enabled: agent.enabled ? "Enabled" : "Disabled",
+      enabledValue: agent.enabled,
+      delegationProviderId: "workbench",
+      delegationAgentId: agent.id,
       category: categoryLabel[agent.category],
       ...(domainShared !== undefined && { domainShared }),
     },
@@ -251,12 +254,22 @@ function toGrantPanelRecord(grant: MockGrantRow) {
 const field = (path: string, label: string, control: PanelFormDescription["fields"][number]["control"], more = {}) =>
   ({ path, label, control, valueSchema: {}, required: false, readOnly: false, ...more });
 
+const modelChoice = (value: { modelId: string | null; reasoningLevel?: string }, label: string, group?: string) =>
+  ({ value, label, description: null, disabled: false, disabledReason: null, ...(group && { groupPath: [group] }) });
+const modelControl: PanelFormDescription["fields"][number]["control"] = {
+  kind: "select", presentation: "cascade", options: [
+    modelChoice({ modelId: null }, "Follow domain default"),
+    modelChoice({ modelId: "openai/gpt-4o" }, "Default (omit)", "openai/gpt-4o"),
+    modelChoice({ modelId: "openai/gpt-4o", reasoningLevel: "low" }, "Low", "openai/gpt-4o"),
+  ],
+};
+
 const fullFields: PanelFormDescription["fields"] = [
   field("/name", "Name", { kind: "text" }, { required: true, section: "basics" }),
   field("/description", "Description", { kind: "text", multiline: true }, { section: "basics" }),
   field("/icon", "Icon", { kind: "avatar" }, { section: "basics" }),
   field("/enabled", "Enabled", { kind: "switch" }, { section: "basics" }),
-  field("/modelSelection/modelId", "Model", { kind: "reference", objectType: "platform:ModelOption", multiple: false }, { section: "model" }),
+  field("/modelSelection", "Model", modelControl, { section: "model" }),
   field("/systemPrompt", "Instructions", { kind: "text", presentation: "markdown" }, { section: "prompt" }),
   field("/skills", "Skills", { kind: "reference", objectType: "platform:Skill", multiple: true }, { section: "capabilities" }),
   field("/enabledMcpServiceIds", "MCP services", { kind: "reference", objectType: "platform:ExternalMcpService", multiple: true }, { section: "capabilities" }),
@@ -276,7 +289,7 @@ const fullSections: PanelFormDescription["sections"] = [
 const systemFields: PanelFormDescription["fields"] = [
   field("/name", "Name", { kind: "text" }, { readOnly: true, section: "basics" }),
   field("/description", "Description", { kind: "text", multiline: true }, { readOnly: true, section: "basics" }),
-  field("/modelSelection/modelId", "Model", { kind: "reference", objectType: "platform:ModelOption", multiple: false }, { section: "model" }),
+  field("/modelSelection", "Model", modelControl, { section: "model" }),
 ];
 
 const systemSections: PanelFormDescription["sections"] = [
@@ -370,6 +383,7 @@ function appUses(appId: "ontology" | "agents"): {
 function mountTwoEntryApp(options: {
   appId?: "ontology" | "agents";
   initialPath?: string;
+  chatPath?: string;
   agents?: MockAgent[];
   grantsByAgent?: Record<string, MockGrantRow[]>;
   listForbidden?: boolean;
@@ -383,7 +397,16 @@ function mountTwoEntryApp(options: {
   onShare?: (targetId: string, shared: boolean) => void;
 } = {}) {
   const appId = options.appId ?? "ontology";
-  const { catalogUse, detailUse, extraUses } = appUses(appId);
+  const { catalogUse, detailUse: baseDetailUse, extraUses } = appUses(appId);
+  const detailUse: ApplicationPanelUse = options.chatPath
+    ? {
+        ...baseDetailUse,
+        inputs: {
+          ...baseDetailUse.inputs,
+          chatPath: { literal: options.chatPath },
+        },
+      }
+    : baseDetailUse;
   const uses = [catalogUse, detailUse, ...extraUses];
   const agentList = (options.agents ?? DEFAULT_AGENTS).map((item) => ({ ...item }));
   const initialGrants: Record<string, MockGrantRow[]> = options.grantsByAgent ?? {
@@ -398,11 +421,16 @@ function mountTwoEntryApp(options: {
     { primaryKey: "analyst-policy", value: "analyst-policy", label: "Analyst" },
   ];
 
+  const extraChatRoutePath = options.chatPath?.split("?", 1)[0];
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: catalogUse.path, component: PanelApplicationRoute, props: { applicationId: appId } },
       { path: detailUse.path, component: PanelApplicationRoute, props: { applicationId: appId } },
+      { path: "/agents/chat", component: { render: () => h("div", { class: "default-chat-target" }, "Default Chat") } },
+      ...(extraChatRoutePath && extraChatRoutePath !== "/agents/chat"
+        ? [{ path: extraChatRoutePath, component: { render: () => h("div", { class: "configured-chat-target" }, "Configured Chat") } }]
+        : []),
       { path: CAPABILITY_MAP_PATH, component: { render: () => h("div", { class: "capability-map-target" }, "Capability Map") } },
     ],
   });
@@ -553,7 +581,7 @@ function mountTwoEntryApp(options: {
         }
         return Response.json({ status: "ready", value: {} });
       }
-      if (member === "list") {
+      if (member === "list" || member === "delegationPicker" || member === "delegationTargets") {
         if (options.listForbidden) return Response.json({ status: "forbidden" });
         return Response.json({ status: "ready", value: agentList.map(agentRecord) });
       }
@@ -602,12 +630,6 @@ function mountTwoEntryApp(options: {
           value: body.dataName === "nodes"
             ? [{ primaryKey: "Order", label: "Orders", fields: {} }]
             : [],
-        });
-      }
-      if (member === "model") {
-        return Response.json({
-          status: "ready",
-          value: { options: [{ primaryKey: "openai/gpt-4o", value: "openai/gpt-4o", label: "GPT-4o" }] },
         });
       }
       return Response.json({ status: "ready", value: { options: [] } });
@@ -811,7 +833,7 @@ const answerLeaveConfirm = async (choice: "keep" | "discard") => {
       .find((candidateBox) => candidateBox.closest<HTMLElement>(".el-overlay")?.style.display !== "none");
     if (!found) throw new Error(`Expected unsaved leave confirm dialog for '${choice}'`);
     return found;
-  }, { timeout: 5000 });
+  });
   const selector = choice === "keep"
     ? ".el-message-box__btns button.ontomato-danger-confirm-cancel"
     : ".el-message-box__btns button.el-button--danger";
@@ -822,7 +844,7 @@ const answerLeaveConfirm = async (choice: "keep" | "discard") => {
     const open = [...document.querySelectorAll<HTMLElement>(".el-message-box")]
       .find((candidateBox) => candidateBox.closest<HTMLElement>(".el-overlay")?.style.display !== "none");
     expect(open).toBeUndefined();
-  }, { timeout: 5000 });
+  });
 };
 
 function detailSectionButton(page: { element: HTMLElement }, label: string): HTMLButtonElement {
@@ -851,7 +873,7 @@ async function clickHeaderDelete(page: { element: HTMLElement }) {
       .find((candidate) => candidate.textContent?.trim() === "Delete");
     if (!found) throw new Error("Expected Delete item in header overflow menu");
     return found;
-  }, { timeout: 5000 });
+  });
   item.click();
 }
 
@@ -881,7 +903,10 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     expect(catalogSource.manifest.state.detailPath.external).toBe(true);
     expect(Object.keys(detailSource.manifest.state).sort()).toEqual([
       "catalogPath",
+      "chatPath",
       "classChecked",
+      "delegationPickerOpen",
+      "delegationPickerSelected",
       "grantDialog",
       "grantPolicy",
       "grantPolicyId",
@@ -896,8 +921,16 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     expect(detailSource.manifest.state.selected.deepLink).toBe(true);
     expect(detailSource.manifest.state.tab.deepLink).toBe(true);
     expect(detailSource.manifest.state.catalogPath.external).toBe(true);
+    expect(detailSource.manifest.state.chatPath).toEqual({
+      type: { kind: "scalar", type: "string" },
+      external: true,
+      default: "/agents/chat",
+    });
+    expect(detailSource.manifest.state.chatPath).not.toHaveProperty("deepLink", true);
     for (const key of [
       "classChecked",
+      "delegationPickerOpen",
+      "delegationPickerSelected",
       "grantDialog",
       "grantPolicy",
       "grantPolicyId",
@@ -920,13 +953,13 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     }
   });
 
-  it("renders full-width searchable catalog with no default selection and navigates to ontology detail on row click", { timeout: 20000 }, async () => {
+  it("renders full-width searchable catalog with no default selection and navigates to ontology detail on row click", async () => {
     const app = mountTwoEntryApp({ appId: "ontology" });
     const page = await app.open();
     try {
       await vi.waitFor(() => {
         expect(page.element.querySelectorAll(".sdk-object-list-table tbody tr")).toHaveLength(3);
-      }, { timeout: 5000 });
+      });
 
       expect(app.router.currentRoute.value.path).toBe("/ontology/agents");
       expect(app.router.currentRoute.value.query.selected).toBeUndefined();
@@ -940,7 +973,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       searchInput!.dispatchEvent(new Event("input"));
       await vi.waitFor(() => {
         expect(page.element.querySelectorAll(".sdk-object-list-table tbody tr")).toHaveLength(1);
-      }, { timeout: 5000 });
+      });
       expect(page.element.querySelector(".sdk-object-list-table tbody tr")?.textContent).toContain("Operations Diagnosis");
 
       // Unmatched search shows noMatch text cleanly.
@@ -948,14 +981,14 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       searchInput!.dispatchEvent(new Event("input"));
       await vi.waitFor(() => {
         expect(page.element.textContent).toContain("No matching agents.");
-      }, { timeout: 5000 });
+      });
 
       // Clear search and click row -> navigates to /ontology/agents/detail?selected=<id>.
       searchInput!.value = "";
       searchInput!.dispatchEvent(new Event("input"));
       await vi.waitFor(() => {
         expect(page.element.querySelectorAll(".sdk-object-list-table tbody tr")).toHaveLength(3);
-      }, { timeout: 5000 });
+      });
 
       const salesRow = [...page.element.querySelectorAll<HTMLElement>(".sdk-object-list-table tbody tr")]
         .find((row) => row.textContent?.includes("Sales Analyst"))!;
@@ -965,13 +998,13 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
         expect(app.router.currentRoute.value.path).toBe("/ontology/agents/detail");
         expect(app.router.currentRoute.value.query.selected).toBe(CUSTOM_ID);
         expect(page.element.querySelector('[data-field="/name"] input')).toBeTruthy();
-      }, { timeout: 5000 });
+      });
     } finally {
       page.app.unmount();
     }
   });
 
-  it("opens centered create dialog with /name and /description, guards unsaved close, and jumps to detail on create", { timeout: 25000 }, async () => {
+  it("opens centered create dialog with /name and /description, guards unsaved close, and jumps to detail on create", async () => {
     let submitted: Record<string, unknown> | null = null;
     const app = mountTwoEntryApp({
       appId: "agents",
@@ -981,7 +1014,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     try {
       await vi.waitFor(() => {
         expect(page.element.querySelectorAll(".sdk-object-list-table tbody tr")).toHaveLength(3);
-      }, { timeout: 5000 });
+      });
 
       const newBtn = [...page.element.querySelectorAll<HTMLButtonElement>(".sdk-page-header button")]
         .find((btn) => btn.textContent?.includes("New agent"))!;
@@ -991,7 +1024,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       await vi.waitFor(() => {
         expect(document.querySelector('.agents-create-body [data-field="/name"] input')).toBeTruthy();
         expect(document.querySelector('.agents-create-body [data-field="/description"] textarea')).toBeTruthy();
-      }, { timeout: 5000 });
+      });
       // Only /name and /description are shown in the minimal creation dialog.
       expect(document.querySelector('.agents-create-body [data-field="/systemPrompt"]')).toBeNull();
       expect(document.querySelector('.agents-create-body [data-field="/classNames"]')).toBeNull();
@@ -1017,7 +1050,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       await vi.waitFor(() => {
         expect(app.router.currentRoute.value.path).toBe("/agents/settings/detail");
         expect(app.router.currentRoute.value.query.selected).toBe(CREATED_ID);
-      }, { timeout: 5000 });
+      });
       expect(submitted).toMatchObject({ name: "Forecast Helper" });
     } finally {
       page.app.unmount();
@@ -1030,7 +1063,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     try {
       await vi.waitFor(() => {
         expect(page.element.querySelector('[role="alert"]')?.textContent).toMatch(/permission/i);
-      }, { timeout: 5000 });
+      });
       expect(page.element.textContent).not.toContain("New agent");
     } finally {
       page.app.unmount();
@@ -1053,7 +1086,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     }
   });
 
-  it("renders system built-in detail with model-only form, info banner, category badge, and no Delete button", { timeout: 20000 }, async () => {
+  it("renders system built-in detail with model-only form, info banner, category badge, and no Delete button", async () => {
     const app = mountTwoEntryApp({
       appId: "ontology",
       initialPath: panelAddress("/ontology/agents/detail", { selected: SYSTEM_ID }),
@@ -1062,7 +1095,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     try {
       await vi.waitFor(() => {
         expect(page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.value).toBe("Operations Diagnosis");
-      }, { timeout: 5000 });
+      });
       expect([...page.element.querySelectorAll<HTMLElement>(".agent-detail-nav-item")]
         .map((item) => item.textContent?.trim())).toEqual([
         "Basic information",
@@ -1076,8 +1109,9 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
 
       await openDetailSection(page, "Model");
       await vi.waitFor(() => {
-        expect(page.element.querySelector('[data-field="/modelSelection/modelId"]')).toBeTruthy();
-      }, { timeout: 5000 });
+        expect(page.element.querySelector('[data-field="/modelSelection"] .sdk-form-cascade-value')?.textContent?.trim())
+          .toBe("openai/gpt-4o · Default (omit)");
+      });
       expect(page.element.textContent).toContain("Operations Diagnosis");
       expect(page.element.textContent).toContain("System");
       expect(page.element.textContent).toContain("only support changing their model configuration");
@@ -1089,7 +1123,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     }
   });
 
-  it("renders preset agent detail with full form and hides Delete button", { timeout: 20000 }, async () => {
+  it("renders preset agent detail with full form and hides Delete button", async () => {
     const app = mountTwoEntryApp({
       appId: "agents",
       initialPath: panelAddress("/agents/settings/detail", { selected: PRESET_ID }),
@@ -1098,7 +1132,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     try {
       await vi.waitFor(() => {
         expect(page.element.querySelector('[data-field="/name"] input')).toBeTruthy();
-      }, { timeout: 5000 });
+      });
       const iconField = page.element.querySelector<HTMLElement>('[data-field="/icon"]');
       expect(iconField?.querySelector(".agent-detail-avatar-control")).toBeTruthy();
       expect(iconField?.textContent).toContain("Icon");
@@ -1107,7 +1141,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       await openDetailSection(page, "Prompt");
       await vi.waitFor(() => {
         expect(page.element.querySelector('[data-field="/systemPrompt"]')).toBeTruthy();
-      }, { timeout: 5000 });
+      });
       expect(page.element.textContent).toContain("Preset");
       // View class is only shown in ontology manager context, not under /agents/settings/detail.
       expect(page.element.textContent).not.toContain("View class");
@@ -1119,13 +1153,13 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       backBtn!.click();
       await vi.waitFor(() => {
         expect(app.router.currentRoute.value.path).toBe("/agents/settings");
-      }, { timeout: 5000 });
+      });
     } finally {
       page.app.unmount();
     }
   });
 
-  it("supports View class, dirty-back confirmation, and Delete returning to catalog on custom agent detail", { timeout: 25000 }, async () => {
+  it("supports View class, dirty-back confirmation, and Delete returning to catalog on custom agent detail", async () => {
     let deletedId: string | null = null;
     let leaveAsked = 0;
     const app = mountTwoEntryApp({
@@ -1141,7 +1175,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     try {
       await vi.waitFor(() => {
         expect(page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.value).toBe("Sales Analyst");
-      }, { timeout: 5000 });
+      });
       expect(page.element.querySelector(".agent-detail-savebar")).toBeNull();
 
       // Dirty edit appears in the sticky save bar and guards Back navigation.
@@ -1152,7 +1186,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
         const found = page.element.querySelector<HTMLElement>(".agent-detail-savebar");
         if (!found) throw new Error("Expected sticky save bar for the dirty form");
         return found;
-      }, { timeout: 5000 });
+      });
       expect(savebar.textContent).toContain("1 unsaved change");
       expect(savebar.textContent).toContain("Name");
       expect([...savebar.querySelectorAll<HTMLButtonElement>("button")].map((button) => button.textContent?.trim()))
@@ -1162,7 +1196,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       backBtn.click();
       await vi.waitFor(() => {
         expect(leaveAsked).toBe(1);
-      }, { timeout: 5000 });
+      });
       expect(app.router.currentRoute.value.path).toBe("/ontology/agents/detail");
       expect(page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.value).toBe("Sales Analyst v2");
 
@@ -1180,7 +1214,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       await vi.waitFor(() => {
         expect(page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.value).toBe("Sales Analyst");
         expect(page.element.querySelector(".agent-detail-savebar")).toBeNull();
-      }, { timeout: 5000 });
+      });
 
       // View class button is omitted from the editor header in both entries (AG-13).
       const viewClassBtn = [...page.element.querySelectorAll<HTMLButtonElement>(".sdk-page-header button")]
@@ -1192,7 +1226,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       await vi.waitFor(() => {
         expect(deletedId).toBe(CUSTOM_ID);
         expect(app.router.currentRoute.value.path).toBe("/ontology/agents");
-      }, { timeout: 5000 });
+      });
     } finally {
       page.app.unmount();
     }
@@ -1206,7 +1240,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     try {
       await vi.waitFor(() => {
         expect(missingPage.element.querySelector('[role="alert"]')?.textContent).toContain("Agent definition not found");
-      }, { timeout: 5000 });
+      });
       expect(missingPage.element.querySelector('[data-field="/name"]')).toBeNull();
     } finally {
       missingPage.app.unmount();
@@ -1220,14 +1254,14 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     try {
       await vi.waitFor(() => {
         expect(forbiddenPage.element.querySelector('[role="alert"]')?.textContent).toContain("permission");
-      }, { timeout: 5000 });
+      });
       expect(forbiddenPage.element.querySelector('[data-field="/name"]')).toBeNull();
     } finally {
       forbiddenPage.app.unmount();
     }
   });
 
-  it("manages domain-wide sharing and single-select 3-level grants (use/view/edit) and revocations for editors", { timeout: 25000 }, async () => {
+  it("manages domain-wide sharing and single-select 3-level grants (use/view/edit) and revocations for editors", async () => {
     const shareCalls: Array<{ targetId: string; shared: boolean }> = [];
     const grantCalls: Array<{ targetId: string; input: Record<string, unknown> }> = [];
     const revokeCalls: Array<{ targetId: string; input: Record<string, unknown> }> = [];
@@ -1243,7 +1277,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     try {
       await vi.waitFor(() => {
         expect(page.element.querySelector('[data-field="/name"] input')).toBeTruthy();
-      }, { timeout: 5000 });
+      });
       // The default Basic information screen does not eagerly read grantRows before switching sections.
       expect(app.reads.some((r) => "dataName" in r && r.memberPath[0]?.member === "grantsList")).toBe(false);
 
@@ -1256,7 +1290,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
         expect(page.element.textContent).toContain("This adds the object to an object policy.");
         expect(page.element.textContent).toContain("Remove from policy");
         expect(page.element.querySelector('[data-field="/executionUserId"]')).toBeTruthy();
-      }, { timeout: 5000 });
+      });
       expect(page.element.querySelector('[data-tab="grants"]')).toBeNull();
 
       // Choosing the domain-wide audience segment invokes agents.share({ shared: true }) and updates the description.
@@ -1268,7 +1302,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       await vi.waitFor(() => {
         expect(shareCalls).toEqual([{ targetId: CUSTOM_ID, shared: true }]);
         expect(page.element.textContent).toContain("All members in this domain can use this agent.");
-      }, { timeout: 5000 });
+      });
 
       // Open the add-to-policy dialog, pick the Analyst policy, choose View level, and submit.
       const addGrantBtn = [...page.element.querySelectorAll<HTMLButtonElement>("button")]
@@ -1278,11 +1312,11 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
 
       await vi.waitFor(() => {
         expect(document.querySelector(".el-dialog")?.textContent).toContain("Add to a policy");
-      }, { timeout: 5000 });
+      });
 
       await vi.waitFor(() => {
         expect(app.reads.some((r) => r.memberPath[0]?.member === "policyPicker")).toBe(true);
-      }, { timeout: 5000 });
+      });
       const pickerTrigger = document.querySelector<HTMLElement>(".el-dialog .sdk-inline-reference-picker-select .el-select__wrapper, .el-dialog .sdk-inline-reference-picker-select input, .el-dialog .sdk-inline-reference-picker-select");
       expect(pickerTrigger).toBeTruthy();
       pickerTrigger!.click();
@@ -1291,7 +1325,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
           .find((el) => el.textContent?.includes("Analyst"));
         if (!analystOption) throw new Error("Expected Analyst option in policyPicker dropdown");
         analystOption.click();
-      }, { timeout: 5000 });
+      });
 
       // Choose single-select level "View" from the inline switcher and verify its description updates.
       expect([...document.querySelectorAll<HTMLElement>(".el-dialog .el-segmented__item")]
@@ -1302,7 +1336,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       viewLevelBtn.click();
       await vi.waitFor(() => {
         expect(document.querySelector(".el-dialog")?.textContent).toContain("read-only mode");
-      }, { timeout: 5000 });
+      });
 
       // Submit the level -> dispatches agents.grant with { policyId: "analyst-policy", verb: "view" }.
       const submitBtn = [...document.querySelectorAll<HTMLButtonElement>(".el-dialog__footer button")]
@@ -1310,7 +1344,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       expect(submitBtn).toBeTruthy();
       await vi.waitFor(() => {
         expect(submitBtn.disabled).toBe(false);
-      }, { timeout: 5000 });
+      });
       submitBtn.click();
 
       await vi.waitFor(() => {
@@ -1319,7 +1353,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
           input: { policyId: "analyst-policy", verb: "view" },
         }]);
         expect(page.element.textContent).toContain("Analyst");
-      }, { timeout: 5000 });
+      });
 
       // Remove the newly granted Analyst policy row -> dispatches agents.revoke with { policyId: "analyst-policy" }.
       const analystRow = [...page.element.querySelectorAll<HTMLElement>(".sdk-object-list-table tbody tr")]
@@ -1336,13 +1370,13 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
           input: { policyId: "analyst-policy" },
         }]);
         expect(page.element.querySelector(".sdk-object-list-table")?.textContent).not.toContain("Analyst");
-      }, { timeout: 5000 });
+      });
     } finally {
       page.app.unmount();
     }
   });
 
-  it("opens legacy ?tab=grants as sharing but skips grantRows for view-only readers", { timeout: 20000 }, async () => {
+  it("opens legacy ?tab=grants as sharing but skips grantRows for view-only readers", async () => {
     const app = mountTwoEntryApp({
       appId: "agents",
       agents: DEFAULT_AGENTS.map((agent) => ({ ...agent, canEdit: false, canGrant: false })),
@@ -1352,7 +1386,7 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
     try {
       await vi.waitFor(() => {
         expect(page.element.querySelector('[data-field="/executionUserId"]')).toBeTruthy();
-      }, { timeout: 5000 });
+      });
       expect(page.element.textContent).toContain("read-only access");
       expect(page.element.querySelector('[data-field="/name"]')).toBeNull();
       expect([...page.element.querySelectorAll<HTMLElement>(".agent-detail-nav-item")]
@@ -1371,13 +1405,13 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       await openDetailSection(page, "Basic information");
       await vi.waitFor(() => {
         expect(page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.disabled).toBe(true);
-      }, { timeout: 5000 });
+      });
     } finally {
       page.app.unmount();
     }
   });
 
-  it("shows system business-gate notice inside the sharing screen for system built-in agents", { timeout: 20000 }, async () => {
+  it("shows system business-gate notice inside the sharing screen for system built-in agents", async () => {
     const app = mountTwoEntryApp({
       appId: "ontology",
       initialPath: panelAddress("/ontology/agents/detail", { selected: SYSTEM_ID, tab: "grants" }),
@@ -1387,11 +1421,84 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
       await vi.waitFor(() => {
         expect(page.element.textContent).toContain("feature access gate");
         expect(page.element.textContent).toContain("Domain Admin");
-      }, { timeout: 5000 });
+      });
       expect(detailSectionButton(page, "Permissions & sharing").getAttribute("aria-current")).toBe("page");
       expect(page.element.querySelector('[data-tab="grants"]')).toBeNull();
     } finally {
       page.app.unmount();
     }
+  });
+
+  it("opens default or configured chatPath with encoded agentId and guards dirty drafts", async () => {
+    const encodedAgentId = "agent/team&x#1";
+    const encodedAgent: MockAgent = {
+      id: encodedAgentId,
+      name: "Encoded Agent",
+      description: "Verifies chatPath routing and agentId encoding",
+      enabled: true,
+      category: "custom",
+    };
+
+    const runChatScenario = async (configuredChatPath?: string) => {
+      const expectedPath = configuredChatPath ?? "/agents/chat";
+      const app = mountTwoEntryApp({
+        appId: "ontology",
+        ...(configuredChatPath ? { chatPath: configuredChatPath } : {}),
+        agents: [encodedAgent, ...DEFAULT_AGENTS],
+        initialPath: panelAddress("/ontology/agents/detail", { selected: encodedAgentId }),
+      });
+      const page = await app.open();
+      try {
+        await vi.waitFor(() => {
+          expect(page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')?.value).toBe("Encoded Agent");
+        });
+
+        const chatBtn = [...page.element.querySelectorAll<HTMLButtonElement>(".sdk-page-header button")]
+          .find((btn) => btn.textContent?.trim() === "Chat with this agent")!;
+        expect(chatBtn).toBeTruthy();
+
+        // Dirty draft blocks navigation to chat.
+        const nameInput = page.element.querySelector<HTMLInputElement>('[data-field="/name"] input')!;
+        nameInput.value = "Encoded Agent v2";
+        nameInput.dispatchEvent(new Event("input"));
+        const savebar = await vi.waitFor(() => {
+          const found = page.element.querySelector<HTMLElement>(".agent-detail-savebar");
+          if (!found) throw new Error("Expected sticky save bar for dirty form");
+          return found;
+        });
+
+        chatBtn.click();
+        await vi.waitFor(() => {
+          expect(document.body.textContent).toContain("Save your changes before starting a chat with this agent.");
+        });
+        expect(app.router.currentRoute.value.path).toBe("/ontology/agents/detail");
+
+        // Discard changes, then navigate to chat.
+        const discardBtn = [...savebar.querySelectorAll<HTMLButtonElement>("button")]
+          .find((btn) => btn.textContent?.trim() === "Discard")!;
+        discardBtn.click();
+        const discardBox = await vi.waitFor(() => {
+          const found = document.querySelector<HTMLElement>(".el-message-box");
+          if (!found) throw new Error("Expected discard confirm dialog");
+          return found;
+        });
+        [...discardBox.querySelectorAll<HTMLButtonElement>("button")].find((btn) => btn.textContent?.trim() === "Discard")!.click();
+        await vi.waitFor(() => {
+          expect(page.element.querySelector(".agent-detail-savebar")).toBeNull();
+        });
+
+        chatBtn.click();
+        await vi.waitFor(() => {
+          expect(app.router.currentRoute.value.path).toBe(expectedPath);
+        });
+        expect(app.router.currentRoute.value.query.agentId).toBe(encodedAgentId);
+        expect(app.router.currentRoute.value.fullPath).toBe(panelAddress(expectedPath, { agentId: encodedAgentId }));
+      } finally {
+        page.app.unmount();
+      }
+    };
+
+    await runChatScenario();
+    await runChatScenario("/applications/custom-app/workbench");
   });
 });

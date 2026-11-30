@@ -44,7 +44,7 @@ async function readJson<T>(
 }
 
 /**
- * Builds the read-only platform ontology client over the panel frame's request path.
+ * Builds the read-only platform ontology client through the panel host's request port.
  * Sends only the five `/platform-ontology/*` requests declared in `@ontomato/contracts/panel-client-requests`
  * for `ONTOLOGY_TYPE` and `ONTOLOGY_RELATION_KIND`.
  */

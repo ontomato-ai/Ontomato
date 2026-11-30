@@ -1,14 +1,45 @@
+import { localReadRegistration, type RegisteredDataReadRegistration } from "./registered-data-read";
 import { z } from "zod";
-import type { PanelRecord } from "@ontomato/contracts/panel-projection";
-import { AGENT_SESSION, DELETE_AGENT_SESSION, FAVORITE, RENAME_AGENT_SESSION } from "@ontomato/contracts/platform-object-types";
+import {
+  agentHostCancelResponseSchema, agentHostErrorSchema, agentHostSendRequestSchema, agentHostSendResultSchema,
+  type AgentHostRunStatus,
+} from "@ontomato/contracts/agent-host";
+import { runtimeIdSchema } from "@ontomato/contracts/agent-runtime-values";
+import { panelDownloadReceiptSchema } from "@ontomato/contracts/panel-download";
+import { panelFileInputSchema } from "@ontomato/contracts/panel-upload";
+import { SESSION_FILE_MAX_BYTES, stagedSessionFileSchema } from "@ontomato/contracts/session-file";
+import { PREVIEW_WRITE_FORBIDDEN, PREVIEW_WRITE_MESSAGE } from "@ontomato/contracts/execution-context";
+import type { PanelRecord, PanelRecordQuery } from "@ontomato/contracts/panel-projection";
+import {
+  AGENT_SESSION, ANSWER_AGENT_SESSION, CANCEL_AGENT_SESSION, CREATE_REPORT_DASHBOARD, DASHBOARD, DELETE_AGENT_SESSION,
+  DOWNLOAD_REPORT_PDF, FAVORITE, RENAME_AGENT_SESSION, SEND_AGENT_SESSION, STAGE_SESSION_FILE,
+} from "@ontomato/contracts/platform-object-types";
 import { resolveLocale, tForLocale } from "../../i18n";
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
+import { runOutcome } from "../../platform/agent-runtime/projection";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
+import { assistantName } from "../assistant/labels";
+import { reportDashboardInputSchema } from "../assistant/report-input";
+import {
+  admitAgentSessionReply,
+  openAgentSessionReply,
+  readAgentSessionHistory,
+  readAgentSessionRunArtifacts,
+} from "../assistant/session-panel-reads";
+import {
+  admitAgentSessionTaskSnapshot,
+  openAgentSessionTaskSnapshot,
+  readAgentSessionTaskSnapshot,
+} from "../assistant/session-panel-tasks";
+import { admitAgentSessionTaskProcess, openAgentSessionTaskProcess } from "../assistant/session-panel-task-process";
+import { readOwnedSessionDirectoryPage, readOwnedSessionDirectoryRecord, type SessionListOptions } from "../assistant/session-directory";
 import { assistantStore } from "../assistant/store";
 import { favoriteTargetKey, isFavoriteTarget, readFavoriteKeySet } from "../platform-home/service";
 import type { ProductOwner } from "../product-governance/service-authentication";
-import type { PanelOperationHost, PanelWriteServerOperation, SinglePanelOperationOutcome } from "./server-operations";
+import { panelOperationStore } from "./operation-store";
+import type { PanelOperationHost, PanelOperationTarget, PanelReadServerOperation, PanelRecordTarget, PanelServerOperation, SinglePanelOperationOutcome } from "./server-operations";
+import type { PanelUploadedFile } from "./upload-store";
 
 const sessionTargetSchema = z.object({
   kind: z.literal("object"),
@@ -67,6 +98,33 @@ export function formatShortDateTime(iso: string | undefined, locale: string): st
   }).format(new Date(ms));
 }
 
+const cursorSchema = z.object({ updatedAt: z.string().datetime(), id: z.string().uuid() }).strict();
+type SessionTaskParams = Omit<SessionListOptions, "after" | "hasRun" | "workspaceId"> & {
+  cursor?: string;
+  workspaceId?: string;
+};
+
+function decodeSessionCursor(cursor: string) {
+  try {
+    return cursorSchema.parse(JSON.parse(Buffer.from(cursor, "base64url").toString()));
+  } catch {
+    throw new HttpError(400, "Invalid session cursor", "INVALID_REQUEST");
+  }
+}
+
+function sessionRunFields(latestRun: AgentHostRunStatus | null, locale: string | undefined) {
+  const status = latestRun
+    ? runOutcome({ ...latestRun, status: latestRun.delegatedRunning ? "running" : latestRun.status })
+    : "pending";
+  const running = status === "running";
+  return {
+    status,
+    running,
+    runningStatus: running ? sessionText(locale, "running") : "",
+    latestRun: { kind: "json" as const, value: latestRun },
+  };
+}
+
 export function createAgentSessionReadAdapter(owner: ProductOwner, viewer: AssistantCredentials) {
   const language = resolveLocale(viewer.locale);
   const untitled = sessionText(viewer.locale, "untitled");
@@ -76,58 +134,75 @@ export function createAgentSessionReadAdapter(owner: ProductOwner, viewer: Assis
     updatedAt: sessionText(viewer.locale, "updatedAt"),
   };
 
+  async function readSessions(options: SessionListOptions, paginate: boolean): Promise<PanelRecordQuery> {
+    const limit = Math.max(1, Math.min(50, options.limit ?? 20));
+    const [{ items, next }, favoriteKeys] = await Promise.all([
+      readOwnedSessionDirectoryPage(owner, { ...options, limit, paginate }),
+      readFavoriteKeySet(owner),
+    ]);
+    const rows = items.map(({ session: item, latestRun }): PanelRecord => {
+      const displayTitle = cleanSessionDisplayTitle(item.title, untitled);
+      const favorited = favoriteKeys.has(favoriteTargetKey(AGENT_SESSION, item.id));
+      const updatedAt = item.updated_at.toISOString();
+      const agentName = assistantName({ kind: item.agentKind ?? "", name: item.agentName ?? "" }, viewer.locale);
+      const subtitle = [agentName, formatShortDateTime(updatedAt, language)].filter(Boolean).join(" · ");
+      const run = sessionRunFields(latestRun, viewer.locale);
+      return {
+        className: AGENT_SESSION,
+        primaryKey: item.id,
+        label: displayTitle,
+        ...(subtitle ? { subtitle } : {}),
+        fields: {
+          title: displayTitle,
+          agentId: item.agent_id,
+          agentName,
+          ...(item.agentKind === null ? {} : { agentKind: item.agentKind }),
+          origin: item.origin,
+          ...(item.workspace_id === null ? {} : { workspaceId: item.workspace_id }),
+          createdAt: item.created_at.toISOString(),
+          updatedAt,
+          favorite: favorited,
+          ...run,
+        },
+        ...(run.running ? { tones: { runningStatus: "info" } } : {}),
+        fieldLabels,
+        outputs: {
+          openPath: sessionOpenPath(item.agent_id, item.id),
+          favorited,
+        },
+      };
+    });
+    return {
+      rows,
+      hasMore: next !== null,
+      ...(next && { nextCursor: Buffer.from(JSON.stringify(next)).toString("base64url") }),
+    };
+  }
+
   return {
-    async list(params: { search?: string; limit?: number; agentKind?: string; agentId?: string } = {}): Promise<PanelRecord[]> {
-      const [sessions, favoriteKeys] = await Promise.all([
-        assistantStore.listUserSessions(owner, params),
-        readFavoriteKeySet(owner),
-      ]);
-      const statuses = sessions.length
-        ? await new RuntimeClient(owner.domainId, undefined, owner.userId).sessionStatuses(sessions.map(item => item.sessionId))
-        : [];
-      const runningIds = new Set(statuses.filter(item => item.latestRun?.status === "running").map(item => item.session.id));
-      return sessions.map(item => {
-        const displayTitle = cleanSessionDisplayTitle(item.title, untitled);
-        const favorited = favoriteKeys.has(favoriteTargetKey(AGENT_SESSION, item.sessionId));
-        const openPath = sessionOpenPath(item.agentId, item.sessionId);
-        const formattedUpdatedAt = formatShortDateTime(item.updatedAt, language);
-        const subtitle = [item.agentName, formattedUpdatedAt].filter(Boolean).join(" · ");
-        const running = runningIds.has(item.sessionId);
-        const runningStatus = running ? sessionText(viewer.locale, "running") : "";
-        return {
-          className: AGENT_SESSION,
-          primaryKey: item.sessionId,
-          label: displayTitle,
-          ...(subtitle ? { subtitle } : {}),
-          fields: {
-            title: displayTitle,
-            agentId: item.agentId,
-            agentName: item.agentName,
-            updatedAt: item.updatedAt,
-            favorite: favorited,
-            running,
-            runningStatus,
-          },
-          ...(running ? { tones: { runningStatus: "info" as const } } : {}),
-          fieldLabels,
-          outputs: {
-            openPath,
-            favorited,
-          },
-        };
-      });
+    async list({ agentKind, ...params }: { search?: string; limit?: number; agentKind?: string; agentId?: string } = {}): Promise<PanelRecord[]> {
+      return (await readSessions({
+        ...params,
+        ...(agentKind !== undefined && { agentKinds: [agentKind] }),
+        origins: ["user"],
+        hasRun: true,
+      }, false)).rows;
+    },
+
+    tasks({ cursor, workspaceId, ...params }: SessionTaskParams): Promise<PanelRecordQuery> {
+      return readSessions({
+        ...params,
+        workspaceId: workspaceId === "none" ? null : workspaceId,
+        after: cursor === undefined ? undefined : decodeSessionCursor(cursor),
+      }, true);
     },
 
     async record(sessionId: string): Promise<PanelRecord> {
-      const [session, favorited, statuses] = await Promise.all([
-        assistantStore.session(sessionId, owner),
-        isFavoriteTarget(owner, AGENT_SESSION, sessionId),
-        new RuntimeClient(owner.domainId, undefined, owner.userId).sessionStatuses([sessionId]),
-      ]);
+      const { session, latestRun } = await readOwnedSessionDirectoryRecord(owner, sessionId);
+      const favorited = await isFavoriteTarget(owner, AGENT_SESSION, sessionId);
       const displayTitle = cleanSessionDisplayTitle(session.title, untitled);
       const openPath = sessionOpenPath(session.agent_id, session.id);
-      const running = statuses[0]?.latestRun?.status === "running";
-      const runningStatus = running ? sessionText(viewer.locale, "running") : "";
+      const run = sessionRunFields(latestRun, viewer.locale);
       return {
         className: AGENT_SESSION,
         primaryKey: session.id,
@@ -137,10 +212,9 @@ export function createAgentSessionReadAdapter(owner: ProductOwner, viewer: Assis
           agentId: session.agent_id,
           updatedAt: session.updated_at.toISOString(),
           favorite: favorited,
-          running,
-          runningStatus,
+          ...run,
         },
-        ...(running ? { tones: { runningStatus: "info" as const } } : {}),
+        ...(run.running ? { tones: { runningStatus: "info" as const } } : {}),
         fieldLabels,
         outputs: {
           openPath,
@@ -156,7 +230,159 @@ async function ownedSessionLabel(host: PanelOperationHost, primaryKey: string): 
   return cleanSessionDisplayTitle(session.title, sessionText(host.locale, "untitled"));
 }
 
-export const agentSessionServerOperations: readonly PanelWriteServerOperation[] = [
+const messageInput = agentHostSendRequestSchema.innerType();
+const cancelRunInput = z.object({ runId: runtimeIdSchema }).strict();
+const messageReceipt = z.object({
+  sessionId: runtimeIdSchema,
+  delivery: agentHostSendResultSchema.shape.delivery.pick({ messageId: true, runId: true, delivery: true, status: true }),
+  replayed: agentHostSendResultSchema.shape.replayed,
+}).strict();
+const cancelRunReceipt = cancelRunInput.extend({ sessionId: runtimeIdSchema, accepted: z.literal(true) });
+export const sessionAction = {
+  kind: "action", effect: "write", batch: false,
+  targetType: AGENT_SESSION, targetInput: "session", targetSchema: sessionTargetSchema,
+  targetLabel: (host: PanelOperationHost, target: PanelRecordTarget) => ownedSessionLabel(host, target.primaryKey),
+} as const;
+
+async function refusedSessionOperation(response: Response): Promise<SinglePanelOperationOutcome> {
+  const { error } = agentHostErrorSchema.pick({ error: true }).strip().parse(await response.json());
+  return { kind: response.status >= 500 ? "failure" : "refusal", ...error };
+}
+
+export async function sendSessionMessage(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>,
+  intentId: string): Promise<SinglePanelOperationOutcome> {
+  const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
+  // The browser dispatches automatic page intents with its own credentials; the frozen intent still identifies the agent.
+  const record = await panelOperationStore.get(host.initiator.owner, intentId);
+  if (record.kind === "current" && record.intent.source.kind === "agent-page" && record.intent.source.autoMode) {
+    return { kind: "refusal", code: "FORBIDDEN", message: sessionText(host.locale, "humanSendRequired") };
+  }
+  // Use the existing human entry so the executor's agent marker and the runtime's idempotency both stay in force.
+  const response = await host.requestWorkbench(`/assistant/sessions/${sessionId}/runs`, {
+    method: "POST", headers: { "Idempotency-Key": intentId }, body: JSON.stringify(input),
+  });
+  if (!response.ok) return refusedSessionOperation(response);
+  const { delivery: { messageId, runId, delivery, status }, replayed } = agentHostSendResultSchema.parse(await response.json());
+  // A started run has passed the owner's prepare callback; a queued run publishes run_started when it gets there.
+  const affected = !replayed && input.replyTo === undefined && delivery === "run" && status !== "starting"
+    ? { objectTypes: [AGENT_SESSION], objects: [{ objectType: AGENT_SESSION, primaryKey: sessionId }] }
+    : undefined;
+  return { kind: "success", data: { sessionId, delivery: { messageId, runId, delivery, status }, replayed }, ...(affected && { affected }) };
+}
+
+const reportInputSchema = z.object({ artifactId: runtimeIdSchema }).strict();
+const createReportDashboardInputSchema = reportDashboardInputSchema.extend(reportInputSchema.shape);
+
+function refusedSessionWrite(error: unknown, code: string): SinglePanelOperationOutcome {
+  if (!(error instanceof HttpError) || error.status < 400 || error.status >= 500) throw error;
+  return { kind: "refusal", code: error.code ?? code, message: error.message };
+}
+
+export const agentSessionServerOperations: readonly PanelServerOperation[] = [
+  {
+    handlerRef: DOWNLOAD_REPORT_PDF,
+    labelKey: "panels.agentSession.downloadReportPdf",
+    binding: { kind: "PlatformOperation", id: DOWNLOAD_REPORT_PDF },
+    kind: "action",
+    effect: "read",
+    batch: false,
+    targetType: AGENT_SESSION,
+    target: { source: "input", input: "session" },
+    targetSchema: sessionTargetSchema,
+    inputSchema: reportInputSchema,
+    resultSchema: panelDownloadReceiptSchema,
+    async execute({ executor: { owner }, locale }, { target, input }) {
+      const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
+      const { artifactId } = input as z.infer<typeof reportInputSchema>;
+      const { downloadAssistantReport } = await import("../assistant/report-actions");
+      const { bytes, fileName } = await downloadAssistantReport(sessionId, artifactId, owner, locale);
+      return { kind: "file", bytes: new Uint8Array(bytes), suggestedName: fileName, mime: "application/pdf" };
+    },
+  } satisfies PanelReadServerOperation,
+  {
+    ...sessionAction,
+    handlerRef: STAGE_SESSION_FILE,
+    labelKey: "panels.agentSession.stageFile",
+    binding: { kind: "PlatformOperation", id: STAGE_SESSION_FILE },
+    inputSchema: z.object({ file: panelFileInputSchema }).strict(),
+    upload: { input: "file", accept: "any", maxBytes: SESSION_FILE_MAX_BYTES },
+    resultSchema: stagedSessionFileSchema,
+    async execute({ executor: { owner, credentials } }: PanelOperationHost, target: PanelOperationTarget,
+      input: Record<string, unknown>): Promise<SinglePanelOperationOutcome> {
+      if (credentials.executionKind === "preview")
+        return { kind: "refusal", code: PREVIEW_WRITE_FORBIDDEN, message: PREVIEW_WRITE_MESSAGE };
+      const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
+      const { file } = input as { file: PanelUploadedFile };
+      try {
+        await assistantStore.session(sessionId, owner);
+        const result = await new RuntimeClient(owner.domainId, undefined, owner.userId)
+          .request(`/v1/sessions/${sessionId}/files`, "POST", { bytes: file.bytes.toString("base64") });
+        return { kind: "success", data: stagedSessionFileSchema.parse(result) };
+      } catch (error) {
+        return refusedSessionWrite(error, "SESSION_FILE_REFUSED");
+      }
+    },
+  },
+  {
+    ...sessionAction,
+    handlerRef: CREATE_REPORT_DASHBOARD,
+    labelKey: "panels.agentSession.createReportDashboard",
+    binding: { kind: "PlatformOperation", id: CREATE_REPORT_DASHBOARD },
+    inputSchema: createReportDashboardInputSchema,
+    resultSchema: z.object({ id: runtimeIdSchema, name: z.string().min(1) }).strict(),
+    async execute({ executor: { owner, credentials } }: PanelOperationHost, target: PanelOperationTarget,
+      input: Record<string, unknown>): Promise<SinglePanelOperationOutcome> {
+      const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
+      const { artifactId, name } = createReportDashboardInputSchema.parse(input);
+      const { createDashboardFromReport } = await import("../assistant/report-actions");
+      try {
+        const data = await createDashboardFromReport(sessionId, artifactId, name, owner, credentials);
+        const created = { objectType: DASHBOARD, primaryKey: data.id };
+        return { kind: "success", data, created, affected: { objectTypes: [DASHBOARD], objects: [created] } };
+      } catch (error) {
+        return refusedSessionWrite(error, "REPORT_DASHBOARD_REFUSED");
+      }
+    },
+  },
+  {
+    ...sessionAction,
+    handlerRef: SEND_AGENT_SESSION,
+    candidatePreview: true,
+    labelKey: "panels.agentSession.send",
+    binding: { kind: "PlatformOperation", id: SEND_AGENT_SESSION },
+    inputSchema: messageInput.omit({ replyTo: true, selectedOption: true }),
+    resultSchema: messageReceipt,
+    execute: sendSessionMessage,
+  },
+  {
+    ...sessionAction,
+    handlerRef: CANCEL_AGENT_SESSION,
+    candidatePreview: true,
+    labelKey: "panels.agentSession.cancel",
+    binding: { kind: "PlatformOperation", id: CANCEL_AGENT_SESSION },
+    inputSchema: cancelRunInput,
+    resultSchema: cancelRunReceipt,
+    async execute(host: PanelOperationHost, target: PanelOperationTarget, input: Record<string, unknown>): Promise<SinglePanelOperationOutcome> {
+      const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
+      const { runId } = cancelRunInput.parse(input);
+      const response = await host.requestWorkbench(`/assistant/sessions/${sessionId}/runs/${runId}/cancel`, {
+        method: "POST", body: "{}",
+      });
+      if (!response.ok) return refusedSessionOperation(response);
+      agentHostCancelResponseSchema.parse(await response.json());
+      return { kind: "success", data: { sessionId, runId, accepted: true } };
+    },
+  },
+  {
+    ...sessionAction,
+    handlerRef: ANSWER_AGENT_SESSION,
+    candidatePreview: true,
+    labelKey: "panels.agentSession.answer",
+    binding: { kind: "PlatformOperation", id: ANSWER_AGENT_SESSION },
+    inputSchema: messageInput.required({ replyTo: true }),
+    resultSchema: messageReceipt,
+    execute: sendSessionMessage,
+  },
   {
     handlerRef: RENAME_AGENT_SESSION,
     labelKey: "panels.agentSession.rename",
@@ -247,4 +473,60 @@ export const agentSessionServerOperations: readonly PanelWriteServerOperation[] 
       }
     },
   },
+];
+
+export const agentSessionDataReadRegistrations: RegisteredDataReadRegistration[] = [
+  localReadRegistration(AGENT_SESSION, "runArtifacts", {
+    read: (owner, _ranges, _facts, _credentials, sessionId, params) =>
+      readAgentSessionRunArtifacts(owner, sessionId!, runtimeIdSchema.parse(params.runId)),
+  }),
+  localReadRegistration(AGENT_SESSION, "history", {
+    read: (owner, _ranges, _facts, _credentials, primaryKey, params) =>
+      readAgentSessionHistory(owner, primaryKey!, params),
+  }),
+  {
+    ...localReadRegistration(AGENT_SESSION, "reply", {
+      read: () => {
+        throw new Error("Agent session replies are delivered only as an append read");
+      },
+    }),
+    continuous: {
+      delivery: "append",
+      admit: admitAgentSessionReply,
+      open: openAgentSessionReply,
+    },
+  },
+  localReadRegistration(AGENT_SESSION, "tasks", {
+    read: (owner, _ranges, _facts, credentials, _key, params) =>
+      createAgentSessionReadAdapter(owner, credentials).tasks(params as SessionTaskParams),
+  }),
+  {
+    ...localReadRegistration(AGENT_SESSION, "taskSnapshot", {
+      read: (owner, _ranges, _facts, _credentials, primaryKey) => readAgentSessionTaskSnapshot(owner, primaryKey!),
+    }),
+    continuous: {
+      delivery: "value",
+      admit: admitAgentSessionTaskSnapshot,
+      open: openAgentSessionTaskSnapshot,
+    },
+  },
+  {
+    ...localReadRegistration(AGENT_SESSION, "taskProcess", {
+      read: () => {
+        throw new Error("Agent session task processes are delivered only as an append read");
+      },
+    }),
+    continuous: {
+      delivery: "append",
+      admit: admitAgentSessionTaskProcess,
+      open: openAgentSessionTaskProcess,
+    },
+  },
+  localReadRegistration(AGENT_SESSION, "list", {
+    read: (owner, _ranges, _facts, credentials, _key, params) => createAgentSessionReadAdapter(owner, credentials)
+      .list(params as Parameters<ReturnType<typeof createAgentSessionReadAdapter>["list"]>[0]),
+  }),
+  localReadRegistration(AGENT_SESSION, "record", {
+    read: (owner, _ranges, _facts, credentials, primaryKey) => createAgentSessionReadAdapter(owner, credentials).record(primaryKey!),
+  }),
 ];

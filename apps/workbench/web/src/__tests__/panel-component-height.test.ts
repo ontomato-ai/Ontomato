@@ -21,11 +21,8 @@ import {
 import { dashboardCardPrimaryKey } from "@ontomato/contracts/dashboard";
 import { panelModuleFor, type DirectPanelMount } from "../../../../../packages/apps-sdk/src/direct";
 import { createDirectPanelInstance, type PanelMemberReadRequest } from "../../../../../packages/apps-sdk/src/panel/direct";
-import { createPanelInstance } from "../../../../../packages/apps-sdk/src/panel/instance";
-import { panelContextKey, type PanelContext } from "../../../../../packages/apps-sdk/src/panel/context";
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
 import PanelMember from "../../../../../packages/apps-sdk/src/panel/PanelMember.vue";
-import FrameProjection from "../../../../../packages/apps-sdk/src/panel/Projection.vue";
 import { components as sdkCatalogue } from "../../../../../packages/apps-sdk/src/catalogue";
 import { directRun, noOperations } from "./panel-frame";
 
@@ -259,7 +256,7 @@ it("forwards reactive class and style on <Projection> and <CurrentEntry> onto [d
     },
   );
 
-  await vi.waitFor(() => expect(element.querySelector('[data-member="list"] .sdk-object-list')).not.toBeNull(), { timeout: 4000 });
+  await vi.waitFor(() => expect(element.querySelector('[data-member="list"] .sdk-object-list')).not.toBeNull());
   const listWrap = element.querySelector<HTMLElement>('[data-member="list"]')!;
   expect(listWrap.classList.contains("sdk-panel-member")).toBe(true);
   expect(listWrap.classList.contains("pane-list")).toBe(true);
@@ -274,70 +271,11 @@ it("forwards reactive class and style on <Projection> and <CurrentEntry> onto [d
   expect(listWrap.classList.contains("is-tall")).toBe(true);
   expect(listWrap.style.height).toBe("480px");
 
-  await vi.waitFor(() => expect(element.querySelector('[data-member="content"] .sdk-panel-member-nested .sdk-current-entry .nested-root')).not.toBeNull(), { timeout: 4000 });
+  await vi.waitFor(() => expect(element.querySelector('[data-member="content"] .sdk-panel-member-nested .sdk-current-entry .nested-root')).not.toBeNull());
   const entryWrap = element.querySelector<HTMLElement>('[data-member="content"]')!;
   expect(entryWrap.classList.contains("sdk-panel-member")).toBe(true);
   expect(entryWrap.classList.contains("pane-entry")).toBe(true);
   expect(["0", "0px"]).toContain(entryWrap.style.minHeight);
-});
-
-it("wraps frame <Projection> in .sdk-panel-member and forwards class and style", async () => {
-  const summaryProj: DirectProjection = {
-    ...meta,
-    id: "task-summary",
-    name: "Task",
-    componentId: "@ontomato/sdk:ObjectSummary",
-    inputs: { task: { kind: "object", objectType: TRIGGER } },
-    outputs: {},
-    config: {},
-    data: { record: { source: { object: { input: "task" } }, read: "record", params: {} } },
-  };
-  const panel = definePanel({
-    state: { selected: { type: { kind: "object", objectType: TRIGGER } } },
-    members: { summary: { target: { projectionId: summaryProj.id }, inputs: { task: { state: "selected" } } } },
-  });
-  const instance = createPanelInstance(panel, {
-    text: (key) => key,
-    pageKey: "frame-height",
-    url: () => "/frame-height",
-    label: () => "Frame Height",
-    initial: { selected: { className: TRIGGER, primaryKey: "t-1" } },
-    operations: noOperations.operations,
-    confirmOperation: noOperations.confirmOperation,
-    readProjection: async () => summaryProj as never,
-  });
-  const host = document.createElement("div");
-  document.body.append(host);
-  const app = createApp(defineComponent({
-    setup: () => {
-      provide(panelContextKey, {
-        panel: { content: { html: "", module: "" }, manifest: panel },
-        manifest: panel,
-        instance,
-        projection: async () => summaryProj,
-        resources: async () => {},
-        projectionsChanged: () => () => {},
-        t: (key: string) => key,
-        expandPageComposer: noOperations.expandPageComposer,
-        navigate: noOperations.navigate,
-        readPanelData: async (req: PanelMemberReadRequest) =>
-          req.operations
-            ? { status: "ready", value: {} as never }
-            : { status: "ready", value: { primaryKey: "t-1", label: "Nightly", fields: { schedule: "0 2 * * *" } } as never },
-      } as unknown as PanelContext);
-      return () => h(FrameProjection, { slot: "summary", class: "frame-slot", style: { height: "300px" } });
-    },
-  }));
-  app.use(ElementPlus);
-  app.use(createI18n({ legacy: false, locale: "en", messages: { en: publicEn } }));
-  app.mount(host);
-  disposers.push(() => app.unmount());
-
-  await vi.waitFor(() => expect(host.querySelector(".sdk-object-summary")).not.toBeNull(), { timeout: 4000 });
-  const wrap = host.querySelector<HTMLElement>('[data-member="summary"]')!;
-  expect(wrap.classList.contains("sdk-panel-member")).toBe(true);
-  expect(wrap.classList.contains("frame-slot")).toBe(true);
-  expect(wrap.style.height).toBe("300px");
 });
 
 it("re-measures and re-fits RecordGraph and InstanceGraph when their container size settles (including from 0x0)", async () => {
@@ -411,8 +349,8 @@ it("re-measures and re-fits RecordGraph and InstanceGraph when their container s
   );
 
   // Flush microtasks for async projection + data loading.
-  await vi.waitFor(() => expect(element.querySelector('[data-member="obj"] .g6-graph-canvas-stub')).not.toBeNull(), { timeout: 4000 });
-  await vi.waitFor(() => expect(element.querySelector('[data-member="onto"] .g6-graph-canvas-stub')).not.toBeNull(), { timeout: 4000 });
+  await vi.waitFor(() => expect(element.querySelector('[data-member="obj"] .g6-graph-canvas-stub')).not.toBeNull());
+  await vi.waitFor(() => expect(element.querySelector('[data-member="onto"] .g6-graph-canvas-stub')).not.toBeNull());
 
   const initialFits = graphRecorder.fitCalls;
   expect(initialFits).toBeGreaterThanOrEqual(2);
@@ -474,7 +412,7 @@ it("passes height='100%' from SDK MetricChart to the inner chart view instead of
     `<Projection slot="chart" style="height: 480px" />`,
   );
 
-  await vi.waitFor(() => expect(element.querySelector(".metric-chart-stub")).not.toBeNull(), { timeout: 4000 });
+  await vi.waitFor(() => expect(element.querySelector(".metric-chart-stub")).not.toBeNull());
   expect(chartRecorder.receivedHeight).toBe("100%");
   expect(element.querySelector(".metric-chart-stub")?.getAttribute("data-chart-height")).toBe("100%");
 });
@@ -550,7 +488,7 @@ it("renders ObjectForm with a scrollable body and sibling pinned actions bar", a
   app.mount(host);
   disposers.push(() => app.unmount());
 
-  await vi.waitFor(() => expect(host.querySelector(".sdk-owner-form-body")).not.toBeNull(), { timeout: 4000 });
+  await vi.waitFor(() => expect(host.querySelector(".sdk-owner-form-body")).not.toBeNull());
   const inner = host.querySelector(".sdk-owner-form-inner")!;
   const body = inner.querySelector(".sdk-owner-form-body")!;
   expect(body.querySelector('[data-field="/name"]')).not.toBeNull();

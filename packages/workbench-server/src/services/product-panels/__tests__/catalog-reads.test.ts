@@ -1,14 +1,18 @@
 import { panelOperationImpactSchema } from "@ontomato/contracts/panel-operations";
 import { PRODUCT_PANEL } from "@ontomato/contracts/platform-object-types";
 import { panelRecordListSchema, panelRecordSchema } from "@ontomato/contracts/panel-projection";
-import { beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
+import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import type { ObjectDecisionRequest } from "../../product-governance/authorization";
 import { installContentLayout } from "../../../content/layout";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import { HttpError } from "../../../utils/errors";
 import type { CurrentProductRow } from "../../../infrastructure/product-current";
+import type { PanelReadBatchCache } from "../member-path";
+import type { RegisteredDataReadContext } from "../registered-data-read";
 import type { PanelOperationHost } from "../server-operations";
+import { ready, refusalsOf } from "./availability-fixture";
 
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
@@ -48,7 +52,8 @@ vi.mock("../../platform-home/service", () => ({
 }));
 
 import { listCurrentProducts, listProjectionFilterFacets } from "../catalog";
-import { createProductPanelReadAdapter, createProductProjectionReadAdapter } from "../catalog-reads";
+import { createProductPanelReadAdapter, createProductProjectionReadAdapter, productCatalogueDataReadRegistrations } from "../catalog-reads";
+import { readHomePanelRecord } from "../../platform-home/panel-reads";
 
 const owner = { domainId: "domain", userId: "author" };
 const credentials = { token: "reader-token", locale: "en" };
@@ -77,13 +82,13 @@ const stored = [
   { ...storedPanel("nameless-panel", owner.userId), definition: {} },
 ];
 
-beforeAll(() => {
-  installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], runtimeResources: [] });
-  configureI18n({
-    defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false,
-    packs: { en: { ...enLocaleMeta, messages: en } },
-  });
+installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
+configureI18n({
+  defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false,
+  packs: { en: { ...enLocaleMeta, messages: en } },
 });
+
+const { productCatalogServerOperations } = await import("../catalog-operations");
 
 beforeEach(() => {
   const rows = new Map(stored.map(panel => [panel.id, panel]));
@@ -98,17 +103,19 @@ beforeEach(() => {
   });
   mocks.ranges.mockReset().mockResolvedValue({
     USE: { fixed: true, authorId: null, objectIds: grantedIds.use, all: false },
+    VIEW: { fixed: true, authorId: owner.userId, objectIds: [...grantedIds.use, ...grantedIds.edit], all: false },
     EDIT: { fixed: false, authorId: owner.userId, objectIds: grantedIds.edit, all: false },
   });
   mocks.decide.mockReset().mockImplementation(async (requests: ObjectDecisionRequest[], caller) => {
     expect(caller).toEqual(credentials);
     return requests.map(request => {
-      if (!("target" in request) || request.verb === "VIEW") throw new Error("Unexpected panel decision");
+      if (!("target" in request)) throw new Error("Unexpected panel decision");
       const { target, ownerFacts, verb } = request;
       expect(target).toMatchObject({ domainId: owner.domainId, kind: "PANEL" });
       expect(ownerFacts).toEqual({ ownerId: rows.get(target.id)?.ownerId, state: "PUBLISHED" });
-      const allowed = (verb === "EDIT" && ownerFacts.ownerId === owner.userId) ||
-        grantedIds[verb === "USE" ? "use" : "edit"].includes(target.id);
+      const canEdit = ownerFacts.ownerId === owner.userId || grantedIds.edit.includes(target.id);
+      const canUse = grantedIds.use.includes(target.id);
+      const allowed = verb === "VIEW" ? canUse || canEdit : verb === "USE" ? canUse : canEdit;
       return allowed ? { allowed: true } : { allowed: false, code: "OBJECT_FORBIDDEN", reason: "Denied" };
     });
   });
@@ -125,7 +132,7 @@ it("lists visible broken panels without search or pagination and exposes a revis
     ...row, editable: row.ownerId === owner.userId || row.id === "editor-panel",
   })) });
   const rows = panelRecordListSchema.parse(await adapter.unavailable());
-  expect(mocks.ranges).toHaveBeenCalledWith("PANEL", ["USE", "EDIT"], credentials);
+  expect(mocks.ranges).toHaveBeenCalledWith("PANEL", ["VIEW", "EDIT"], credentials);
   expect(mocks.decide).not.toHaveBeenCalled();
   expect(rows.map(row => row.primaryKey).sort()).toEqual(["author-panel", "editor-panel", "nameless-panel", "reader-panel"]);
   expect(rows.find(row => row.primaryKey === "author-panel")).toMatchObject({
@@ -150,7 +157,7 @@ it("continues an updated catalogue page from the raw unreadable row's exact data
   expect(page).toMatchObject({ items: [], total: 2, unavailableItems: [{ id: unavailable.id, revision: 4 }] });
   expect(page.nextCursor).not.toBeNull();
   expect(mocks.ranges).toHaveBeenCalledTimes(1);
-  expect(mocks.ranges).toHaveBeenCalledWith("PANEL", ["USE", "EDIT"], credentials);
+  expect(mocks.ranges).toHaveBeenCalledWith("PANEL", ["VIEW", "EDIT"], credentials);
   expect(mocks.decide).not.toHaveBeenCalled();
   // A list requires only the page and its exact total, not a candidate read before either one.
   expect(mocks.query).toHaveBeenCalledTimes(2);
@@ -215,14 +222,21 @@ it("requests only USE for panel picker options and projection facets", async () 
 });
 
 it("preserves picker options and uses the admitted range without another authorization round", async () => {
-  const { registeredLocalReads } = await import("../registered-local-reads");
-  const options = registeredLocalReads[PRODUCT_PANEL]!.options!;
+  const registration = productCatalogueDataReadRegistrations.find(item =>
+    item.typeId === PRODUCT_PANEL && item.method === "options")!;
+  const keyword = "Orders";
+  const page = { number: 2, size: 3 };
+  const readContext: RegisteredDataReadContext = {
+    owner, credentials,
+    selection: { kind: "platform", typeId: PRODUCT_PANEL, method: "options" },
+    params: { keyword, page }, inputs: {}, projection: {} as ProductProjection,
+    cache: { read: (_key: string, read: () => Promise<unknown>) => read() } as PanelReadBatchCache,
+  };
+  const options = await registration.plan(readContext);
   const panel = {
     ...storedPanel("reader-panel", "another-user"), ...healthyDefinition, definition: healthyDefinition,
     sortKey: "orders", editable: false,
   };
-  const keyword = "Orders";
-  const page = { number: 2, size: 3 };
   const seed = () => mocks.query.mockResolvedValueOnce({ rows: [panel] }).mockResolvedValueOnce({ rows: [{ total: 4 }] });
   seed();
   const legacy = await adapter.options(keyword, page);
@@ -231,12 +245,13 @@ it("preserves picker options and uses the admitted range without another authori
   seed();
   const ranges = {
     USE: { fixed: true, authorId: null, objectIds: grantedIds.use, all: false },
+    VIEW: { fixed: true, authorId: owner.userId, objectIds: [...grantedIds.use, ...grantedIds.edit], all: false },
     EDIT: { fixed: false, authorId: owner.userId, objectIds: grantedIds.edit, all: false },
   };
-  await expect(options.read(owner, { PANEL: ranges }, undefined, credentials, undefined, { keyword, page }))
+  await expect(options.present([{ status: "ready", visibility: { PANEL: ranges } }], readContext))
     .resolves.toEqual(legacy);
   expect(legacy).toEqual({ options: [{ primaryKey: panel.id, value: panel.id, label: "Orders" }], total: 4 });
-  expect(options.visibility).toEqual([{ kind: "PANEL", verbs: ["USE"] }]);
+  expect(options.reads[0].visibleKinds).toEqual([{ kind: "PANEL", verbs: ["USE"] }]);
   expect(mocks.ranges).not.toHaveBeenCalled();
   expect(mocks.decide).not.toHaveBeenCalled();
 });
@@ -269,12 +284,21 @@ it("preserves missing and forbidden errors for diagnostic detail reads", async (
 });
 
 it("allows the author to confirm and delete a broken panel after its Grants are gone", async () => {
-  const { productCatalogServerOperations } = await import("../catalog-operations");
   const operation = productCatalogServerOperations.find(op => op.handlerRef === "productPanels.delete");
   if (operation?.kind !== "action" || operation.targetInput === undefined) throw new Error("Missing targeted panel delete");
   const target = { kind: "object", objectType: PRODUCT_PANEL, primaryKey: "author-panel" } as const;
-  await expect(operation.unavailable!(host, target)).resolves.toBeUndefined();
-  await expect(operation.unavailable!(host, { ...target, primaryKey: "reader-panel" })).resolves.toBeDefined();
+  // The reader's panel ranges come with the page's read; the stored panels are judged within them.
+  const ranges = {
+    USE: { fixed: true, authorId: null, objectIds: grantedIds.use, all: false },
+    VIEW: { fixed: true, authorId: owner.userId, objectIds: [...grantedIds.use, ...grantedIds.edit], all: false },
+    EDIT: { fixed: false, authorId: owner.userId, objectIds: grantedIds.edit, all: false },
+  };
+  const { refusals, reads } = await refusalsOf(operation, [target, { ...target, primaryKey: "reader-panel" }],
+    () => ready(undefined, { PANEL: ranges }), { context: { ...actor, locale: "en" } });
+  expect(reads).toEqual([{ visibleKinds: [{ kind: "PANEL", verbs: ["VIEW", "EDIT"] }] }]);
+  expect(refusals[0]).toBeUndefined();
+  expect(refusals[1]).toBeDefined();
+  expect(mocks.ranges).not.toHaveBeenCalled();
   const impact = panelOperationImpactSchema.parse(await operation.inspectImpact!.inspect(host, [{ target, input: { revision: 4 } }]));
   expect(impact).toMatchObject({
     total: 1, objects: [{ target: { objectType: PRODUCT_PANEL, primaryKey: "author-panel" }, label: "Orders" }],
@@ -291,7 +315,7 @@ it("allows the author to confirm and delete a broken panel after its Grants are 
 });
 
 it("resolves ProductPanel.homePanel across default, usable custom, and unavailable custom states, and updates via setAsHome/resetHome", async () => {
-  const defaultHome = panelRecordSchema.parse(await adapter.homePanel());
+  const defaultHome = panelRecordSchema.parse(await readHomePanelRecord(owner, credentials));
   expect(defaultHome).toMatchObject({
     primaryKey: "default",
     className: PRODUCT_PANEL,
@@ -309,7 +333,7 @@ it("resolves ProductPanel.homePanel across default, usable custom, and unavailab
     content: healthyDefinition.content,
     manifest: healthyDefinition.manifest,
   });
-  const customHome = panelRecordSchema.parse(await adapter.homePanel());
+  const customHome = panelRecordSchema.parse(await readHomePanelRecord(owner, credentials));
   expect(customHome).toMatchObject({
     primaryKey: "healthy-panel",
     label: "Orders",
@@ -318,14 +342,13 @@ it("resolves ProductPanel.homePanel across default, usable custom, and unavailab
 
   mocks.homePanelId.mockResolvedValueOnce("hidden-panel");
   mocks.readHomePanel.mockRejectedValueOnce(new HttpError(403, "Use Grant required", "PRODUCT_FORBIDDEN"));
-  const forbiddenHome = panelRecordSchema.parse(await adapter.homePanel());
+  const forbiddenHome = panelRecordSchema.parse(await readHomePanelRecord(owner, credentials));
   expect(forbiddenHome).toMatchObject({
     primaryKey: "hidden-panel",
     outputs: { isCustomHome: true, panelId: "hidden-panel", unavailable: true },
   });
   expect(forbiddenHome.fields.unavailableReason).toBeTruthy();
 
-  const { productCatalogServerOperations } = await import("../catalog-operations");
   const setAsHome = productCatalogServerOperations.find(op => op.handlerRef === "productPanels.setAsHome");
   const resetHome = productCatalogServerOperations.find(op => op.handlerRef === "productPanels.resetHome");
   if (setAsHome?.kind !== "action" || setAsHome.targetInput === undefined) throw new Error("Missing productPanels.setAsHome");

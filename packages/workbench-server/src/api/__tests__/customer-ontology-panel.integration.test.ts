@@ -105,13 +105,12 @@ const readCustomerFacts: typeof customerOwnerRead = (call, owner, viewer) => {
   expect(owner.credential).toBe("fact-reader");
   expect(node).toEqual(org);
   ownerCalls.push(`neighbors ${relationshipId} limit ${limit} offset ${offset}`);
-  const people = [{ id: "p1", name: "Alice", team: "Ops" }, { id: "p3", name: "Bob", team: "" }];
+  const people = [{ primaryKey: "p1", label: "Alice / Ops" }, { primaryKey: "p3", label: "Bob / " }];
   const directions = relationshipId === "org_to_audit"
     ? [{ targetClass: "audit", direction: "outgoing", status: "refused", reason: "Class audit is outside the authorized scope" }]
     : [{ targetClass: "person", direction: "incoming", status: "ok", rows: people.slice(offset, offset + limit + 1) }];
   return {
-    anchor: { attributes: attributes.org, answer: { success: true, data: { data: objects["org:o1"] } } },
-    label: relationshipId, typeLabels: {}, targetAttributes: { person: attributes.person, audit: attributes.audit }, directions,
+    anchorLabel: "Acme", label: relationshipId, typeLabels: {}, directions,
   };
 };
 const recordOf = (literal: object) => ({
@@ -148,7 +147,7 @@ beforeAll(async () => {
   await ensureProductPanelsSchema(state.pool);
   contentRoot = await mkdtemp(path.join(os.tmpdir(), "customer-ontology-panel-"));
   await writeBundledAppSdkFixture(contentRoot);
-  installContentLayout({ runtimeRoot: contentRoot, publicSkillsRoot: contentRoot, prompts: [], runtimeResources: [] });
+  installContentLayout({ runtimeRoot: contentRoot, publicSkillsRoot: contentRoot, prompts: [], knowledgeRoot: contentRoot, runtimeResources: [] });
 
   const { productPanelsRouter, productProjectionsRouter } = await import("../routes/product-panels");
   const app = express();

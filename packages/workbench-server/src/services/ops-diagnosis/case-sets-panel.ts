@@ -1,3 +1,4 @@
+import { localReadRegistration, managedRegisteredOpsRead, type RegisteredDataReadRegistration } from "../product-panels/registered-data-read";
 import { workbenchManagement, type WorkbenchManagementOperation } from "@ontomato/contracts/workbench-management";
 import { assertManagement } from "../../identity/management";
 import { z } from "zod";
@@ -438,10 +439,6 @@ function autotestCaseSetReads(owner: ProductOwner, locale: string | undefined, r
   };
 }
 
-export function createAutotestCaseSetReadAdapter(owner: ProductOwner, viewer: AssistantCredentials) {
-  return autotestCaseSetReads(owner, viewer.locale, () => assertManagement(workbenchManagement.opsCaseSetsRead, owner, viewer));
-}
-
 export function createRegisteredAutotestCaseSetReadAdapter(owner: ProductOwner, locale: string | undefined, javaFacts: unknown) {
   return autotestCaseSetReads(owner, locale, () => {
     z.literal(workbenchManagement.opsCaseSetsRead.id).parse(javaFacts);
@@ -762,3 +759,14 @@ export const autotestCaseSetServerOperations = [
     },
   },
 ] as const satisfies readonly PanelServerOperation[];
+
+export const autotestCaseSetDataReadRegistrations: RegisteredDataReadRegistration[] = [
+  localReadRegistration(AUTOTEST_CASE_SET, "list",
+    managedRegisteredOpsRead(createRegisteredAutotestCaseSetReadAdapter, (reads, _key, params) =>
+      reads.list({ search: params.search as string | undefined }))),
+  localReadRegistration(AUTOTEST_CASE_SET, "record",
+    managedRegisteredOpsRead(createRegisteredAutotestCaseSetReadAdapter, (reads, key) => reads.record(key))),
+  localReadRegistration(AUTOTEST_CASE_SET, "form",
+    managedRegisteredOpsRead(createRegisteredAutotestCaseSetReadAdapter, (reads, key, params) =>
+      reads.form(key, params as NonNullable<Parameters<typeof reads.form>[1]>))),
+];

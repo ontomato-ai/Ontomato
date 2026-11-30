@@ -9,6 +9,17 @@ For a domain application, choose `declaration.icon` from `node "$SKILL/scripts/o
 To show an application by its icon key, draw `<component :is="appIcon(key)" :size="16" />` with `appIcon` from
 `@ontomato/sdk/panel`: it is the platform's own icon for the key, and an unknown key draws the platform's fallback.
 
+## Application static assets
+
+An application source owns static images and video clips under `assets/`. Panels reference them only as literal
+`app-asset:assets/<path>` values in static HTML `src`, `poster` and `srcset` attributes, or in `url(...)` in an
+inline `style`, a `<style>` element, or `panel.css`. Script-built URLs are not resolved in this version.
+
+Before mounting a coded panel, the host scans those positions with the same scanner used by local and publish checks,
+reads the current published bytes through the owning application's entry admission, rewrites the literals to in-memory
+object URLs, and releases those URLs when the panel unmounts. Asset responses are not cached across reads. A shared panel
+uses the consuming application's asset at the same path, so that application must publish it too.
+
 ## Vue setup
 
 ### usePanelContext
@@ -347,7 +358,7 @@ interface PanelBackHandle {
 Saves one file for the reader, under its own name, and says what was saved.
 
 ```ts
-function savePanelFile(file: { mime: "image/png" | "text/csv" | "application/zip"; bytes: ArrayBuffer | Uint8Array<ArrayBuffer> | Blob; suggestedName: string; }): { kind: "file"; name: string; mime: "image/png" | "text/csv" | "application/zip"; }
+function savePanelFile(file: { mime: "image/png" | "text/csv" | "application/zip" | "application/pdf"; bytes: ArrayBuffer | Uint8Array<ArrayBuffer> | Blob; suggestedName: string; }): { kind: "file"; name: string; mime: "image/png" | "text/csv" | "application/zip" | "application/pdf"; }
 ```
 
 ## Projection outputs and operations
@@ -382,6 +393,37 @@ data, and it is not a way to pass a value — a value that follows the page goes
 A value that follows the page therefore stays in `:values`. When the offline check reports a key written in both
 places, delete the fixed copy from the member's `config` and keep the page's `:values`; dropping the placement's
 `:values` to silence the check leaves a fixed value that no longer follows the page.
+
+### Domain component member SDK
+
+A registered domain component's `component.mjs` imports the member SDK from `@ontomato/sdk/panel`. A
+template-only component renders its supplied props and slots and can place existing components. Use a
+module with synchronous `setup()` for the component's own read, append consumption, and write logic.
+
+- `useMemberData(name)` keeps a value read current. `useMemberRead(name)` returns a one-shot
+  function taking the parameter object, including `{}` for a read with no parameters. For example,
+  capture `const readHistory = useMemberRead("history")` in `setup()`, then call
+  `await readHistory({})` or `await readHistory({ before })`. Its underlying call is
+  `member.data.read(name, params)`.
+- `observeMemberData(name, consume, { fixedParams, onEnd })` observes an append datum. Apply all
+  items in the synchronous `consume(items, { position, gap })` callback. The host records the
+  successful batch position and uses it on reconnect. Call the returned stop function to end
+  this observation. For a new conversation, start a new observation from that conversation's history.
+  To start after an asynchronous initial read, capture `const observe = observeMemberData(name)`
+  in `setup()`, then call `observe(consume, options)` in the selected session's effect scope.
+- `useMemberOperations()` gives the current member's admission descriptors by local name.
+  `useMemberOperation(name)` gives the reactive `state` of one descriptor and
+  `run(input): Promise<PanelWriteResult>` for a declared single-object write. Call it in
+  `setup()` and invoke `run` in the reader's interaction. The projection binds the target,
+  the host handles confirmation, and the result carries the cancellation or dispatch receipt.
+  Treat a ready descriptor with `value.unavailable` as unavailable. That field retains the owner's
+  reason when present and also reports operations outside this handle's scope, such as batch,
+  targetless, and form-draft writes. For those controls use the corresponding panel operation or
+  official control. Handle preparation rejections and check the returned dispatch outcome before
+  reporting a successful write or clearing input.
+
+Panel composition and cross-member operations belong to `panel.mjs`. See [custom conversation
+presentation](recipes/conversation-workbench.md#custom-conversation-presentation) for the history and reply sequence.
 
 ### usePanelOperation
 
@@ -526,11 +568,11 @@ in panel templates / slots) instead of formatting business fields in panel HTML:
 
 - `<typed-value>` (`TypedValue`): formats one typed field value (text, number, date/datetime/relative-time, boolean,
   status tag, tags, clickable object reference, localized map, list, code/JSON) from `data.record`, `data.result`
-  (`metricOutput` scalar/first-row or named column), or a direct `value` prop. Supports exact-match `valueMap`
+  (`platform:MetricView/Output` scalar/first-row or named column), or a direct `value` prop. Supports exact-match `valueMap`
   (`{ [rawValue]: { label?, labelKey?, labels?, icon? } }`) for mapping raw codes/booleans/enums to localized
   text and platform icons (pure exact match; semantic tone comes from the value or `record.tones`).
 - `<record-template>` (`RecordTemplate`): fills already-provided values from `data.record` or one row of
-  `data.result` (`metricOutput`) into a fixed `{fieldKey}` sentence template (`template` or `templateKey`,
+  `data.result` (`platform:MetricView/Output`) into a fixed `{fieldKey}` sentence template (`template` or `templateKey`,
   with per-field `fieldFormats` including `valueMap`). Strictly presentation-only: no
   expressions, calculation, or conditional sentence branching.
 - `<info-banner>` (`InfoBanner`): standardized `info`/`success`/`warning`/`danger` callout banner supporting static/
@@ -544,7 +586,7 @@ in panel templates / slots) instead of formatting business fields in panel HTML:
   (bindable via `state: { navigate: "..." }`, typed by `config.targetClassName`, the bound record type, or an
   ontology `object-union`) in addition to emitting `@navigate`.
 - `<metric-card>` (`MetricCard`): single or multi-KPI statistic cards (`card`, `compact`, or `inline` variants) bound
-  directly to `data.result` (`metricOutput`), `data.record`, `data.rows`, or standalone `value`/`items`.
+  directly to `data.result` (`platform:MetricView/Output`), `data.record`, `data.rows`, or standalone `value`/`items`.
 - `<grouped-grid>` (`GroupedGrid`): responsive CSS grid arranging `data.rows` (`panelRecordList`) into collapsible
   groups (optionally ordered/preserving empty groups from a parent `data.record` via `groupsField`) with stacked
   sections (`sectionField`, ordered `sections` descriptors), drag-and-drop reordering, pointer cell resizing,
@@ -568,7 +610,8 @@ in panel templates / slots) instead of formatting business fields in panel HTML:
   also supports `presentation="inline"` (embeds the platform's inline composer and serves sibling `ConversationEntry`
   buttons; pair with `pageComposer: "none"` on the application entry to suppress the bottom floating composer).
 - Calling `.refresh()` on a `<projection ref="...">` template ref refreshes that single mounted member in place
-  without reloading the rest of the panel.
+  without reloading the rest of the panel. The ref's `component` property is the mounted component's own exposed API
+  when its SDK page documents one (for example `AgentChat.requestArtifactAction`).
 
 Every entry (full page or beside a conversation) receives a content box with no host page header, host padding, or
 outer card frame. Style panels with normal HTML, CSS, and Vue (prefer container-relative sizing and CSS `@container`

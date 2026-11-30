@@ -1,0 +1,86 @@
+<style>
+  [v-cloak] { display: none; }
+  .ops-live-logs-layout {
+    container: page / inline-size;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+  }
+  .ops-live-logs-page {
+    display: flex;
+    flex: 1 1 auto;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    padding: var(--page-section-padding, var(--spacing-md));
+    overflow: hidden;
+    background: var(--sdk-bg-color);
+  }
+  .ops-live-logs-page.is-dragging,
+  .ops-live-logs-page.is-dragging * {
+    cursor: col-resize;
+    user-select: none;
+  }
+  .ops-live-logs-column {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+  }
+  .ops-live-logs-left {
+    flex: 0 0 auto;
+    width: var(--ops-live-logs-left-width, 50%);
+  }
+  .ops-live-logs-right {
+    flex: 1 1 auto;
+  }
+  .ops-live-logs-column > * {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  .ops-live-logs-drag-handle {
+    width: 5px;
+    margin: 4px 0;
+    flex-shrink: 0;
+    cursor: col-resize;
+    border-radius: 2px;
+    background: var(--sdk-border-color-lighter, var(--ui-divider));
+    transition: background-color 0.15s ease;
+  }
+  .ops-live-logs-drag-handle:hover,
+  .ops-live-logs-page.is-dragging .ops-live-logs-drag-handle {
+    background: var(--sdk-color-primary);
+  }
+  @container page (max-width: 720px) {
+    .ops-live-logs-page {
+      flex-direction: column;
+      gap: 8px;
+      overflow: auto;
+    }
+    .ops-live-logs-column {
+      flex: 1 0 320px;
+      width: 100%;
+      height: auto;
+    }
+    .ops-live-logs-left { --pane-dock-space: 0px; }
+    .ops-live-logs-drag-handle { display: none; }
+  }
+</style>
+
+<div class="ops-live-logs-layout" v-cloak>
+  <div class="ops-live-logs-page" ref="splitContainer" :class="{ 'is-dragging': isDragging }">
+    <div class="ops-live-logs-column ops-live-logs-left" :style="{ '--ops-live-logs-left-width': leftPercent + '%' }">
+      <projection slot="workbenchLogs"></projection>
+    </div>
+    <div class="ops-live-logs-drag-handle" @mousedown="onDragStart"></div>
+    <div class="ops-live-logs-column ops-live-logs-right">
+      <projection slot="backendLogs"></projection>
+    </div>
+  </div>
+</div>

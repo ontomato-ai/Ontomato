@@ -1,13 +1,14 @@
 import { loadDomainComponent } from "./domain-component";
+import { fetchRegisteredAssetManifest, resolvePanelAssets, type PanelAssetLocator } from "./application-assets";
+import { scanPanelContentAssetReferences } from "@ontomato/contracts/application-assets";
 import { ApiRequestError, nodeApiRequest } from "@ontomato/workbench-ui";
 import {
-  applicationEntryResolutionQuerySchema, applicationOpenResponseSchema, productPanelResponseSchema, productPanelSchema,
+  applicationEntryResolutionQuerySchema, applicationOpenResponseSchema, productPanelResponseSchema,
   isApplicationPanelUse,
   type FrameConversationEntry,
   type ApplicationEntryResolutionQuery, type ApplicationOpenResponse, type ApplicationPanelUse,
   type BundledPanelProjection, type ProductPanel, type ProductPanelResponse,
 } from "@ontomato/contracts/product-panels";
-import { appsSdkCurrentSchema, appsSdkReleaseManifestSchema } from "@ontomato/contracts/apps-sdk";
 import {
   panelDefinitionSnapshotSchema, productDefinitionStreamFrameSchema,
   type ProductDefinitionRevision, type ProductDefinitionTarget,
@@ -17,18 +18,20 @@ import {
   PANEL_READ_BATCH_MAX, PANEL_READ_BATCH_PATH,
   panelPersonalStateResponseSchema, productPanelNestedReadResponseSchema, productPanelReadBatchResponseSchema, productPanelReadResponseSchema,
   type AppCandidatePanelSource, type PanelCurrentUser, type ProductPanelNestedReadRequest,
-  type CandidatePanelSource, type DirectPanelHostSource, type PanelHostSource, type PanelAuthorDefinitions, type PanelDefinitionMode,
+  type CandidatePanelSource, type PanelCandidateOperationSource, type DirectPanelHostSource, type PanelHostSource, type PanelAuthorDefinitions, type PanelDefinitionMode,
   type ProductPanelReadRequest, type ProductPanelReadResponse,
 } from "@ontomato/contracts/panel-host";
-import { buildExecutionContext } from "@ontomato/contracts/build-tests";
 import { panelModuleSpecifiers } from "@ontomato/contracts/panel-module";
+import {
+  EXECUTION_CONTEXT_HEADER, previewExecutionContextHeader,
+} from "@ontomato/contracts/execution-context";
 import { documentVisible, onDocumentVisibility } from "@ontomato/foundation-ui/visibility";
 import { readSseData, sseReconnectDelay } from "@ontomato/contracts/sse";
-import { confirmPanelIntent, expandDeclaredComposer, hostThemeMode, platformRouter, registerCandidateFrame, registerPanelFrame, servePageComposer } from "./app-host";
+import { confirmPanelIntent, expandDeclaredComposer, hostThemeMode, platformRouter, servePageComposer } from "./app-host";
 import { panelNavigator } from "./panel-navigate";
 import {
   adoptPanelStyle, applyTheme, codedPanelTarget, composeThemes, createPanelOverlayRoot, newPanelInstanceName, PanelPersonalStateReadError, scopedPanelStyle,
-  type CodedPanelTarget, type DirectPanelRun, type PanelHostPort, type PanelHostState, type PanelSdkRelease,
+  type CodedPanelTarget, type DirectPanelRun, type PanelHostPort, type PanelHostState,
 } from "@ontomato/platform-shell";
 import { candidateProjectionIds, type PanelManifest, type PanelMemberPath } from "@ontomato/contracts/panel-manifest";
 import {
@@ -43,6 +46,7 @@ import {
 import { workbenchI18n, workbenchLanguage } from "@ontomato/workbench-ui/i18n";
 import { authHost } from "@ontomato/workbench-ui/utils/auth";
 import { platformLocalDraftStore } from "./local-draft-store";
+import { observePlatformPanelLiveRead } from "./panel-live-reads";
 import type { Router } from "vue-router";
 import * as Vue from "vue";
 import { provideGlobalConfig } from "element-plus";
@@ -50,10 +54,10 @@ import { runPanelModule, useTemplateCompiler } from "./panel-module";
 import type { PanelUseRef } from "@ontomato/contracts/panel-agent";
 import {
   pageCounterKey, panelChatHostKey, pageSessionStream, servePageComposerKey, sessionRunNotices,
-  type DisplayObjectChange, type PageCounter, type PanelChatHost,
+  type DisplayObjectChange, type PageCounter, type PanelChatHost, type ServePageComposer,
 } from "@ontomato/agent-shell-ui";
 import type { PanelSessionFeed } from "./panel-session-runs";
-import { createAssistantClient } from "@ontomato/workbench-ui/features/workbench/assistant-host";
+import { createAssistantClient, createAssistantFeedback, createPreviewAssistantClient } from "@ontomato/workbench-ui/features/workbench/assistant-host";
 import { createPanelPreviewHost } from "./panel-preview";
 
 /*
@@ -65,7 +69,7 @@ import { createPanelPreviewHost } from "./panel-preview";
  *   credential; a projection's record is read inside the frame by the projection itself.
  * - An author's workspace candidate is Node's too (`GET /api/workspaces/:id/panel-candidate?ref=`), under the author's
  *   workspace access. It is the same host with another source: no use relation, panel ID or revision of its own, and a
- *   build-test execution context instead of a live one.
+ *   preview execution identity instead of a live one.
  * - Viewers reconcile revisions using short requests. Author hosts share the document's definition stream.
  */
 
@@ -76,7 +80,6 @@ import { createPanelPreviewHost } from "./panel-preview";
  * looks like a permission problem.
  */
 export const panelHostPaths = {
-  appsSdkCurrent: "/api/apps-sdk/current",
   applicationPanelUses: (applicationId: string) =>
     `/api/data-query/platform/applications/${encodeURIComponent(applicationId)}/panel-uses`,
   panel: (panelId: string) => `/api/product-panels/${encodeURIComponent(panelId)}`,
@@ -96,20 +99,22 @@ async function json(path: string, init: RequestInit = {}) {
   return body;
 }
 
-/**
- * The deployment's one current SDK release, which a panel written with code runs on in its frame: Node names it and
- * where its files are, and its manifest names the modules and the stylesheet the frame loads.
- */
-async function release(): Promise<PanelSdkRelease> {
-  const current = appsSdkCurrentSchema.parse(await json(panelHostPaths.appsSdkCurrent));
-  const manifest = await fetch(current.manifestPath);
-  if (!manifest.ok) throw new Error(`The SDK release manifest could not be read: ${current.manifestPath}`);
-  return { base: current.sdkBasePath, manifest: appsSdkReleaseManifestSchema.parse(await manifest.json()) };
-}
-
 /** A panel's current record (unbundled, uncached — used for author previews and auxiliary reads). */
 async function panel(panelId: string) {
-  return productPanelSchema.parse((await json(panelHostPaths.panel(panelId))).panel);
+  const answer = productPanelResponseSchema.parse(await json(panelHostPaths.panel(panelId)));
+  return {
+    panel: answer.panel,
+    ...(answer.applicationAssets && { applicationAssets: answer.applicationAssets }),
+  };
+}
+
+function hasPanelAssetReferences(panel: Pick<ProductPanel, "content">): boolean {
+  return scanPanelContentAssetReferences(panel.content).all.length > 0;
+}
+
+async function currentApplicationAssets(applicationId: string, useId: string) {
+  const manifest = await fetchRegisteredAssetManifest(applicationId, useId);
+  return Object.keys(manifest).length > 0 ? manifest : undefined;
 }
 
 interface PendingPanelRead {
@@ -278,17 +283,21 @@ export function platformPanelHost(
   feed?: PanelSessionFeed,
   /** Bundled content panel definition returned with the opening response, consumed once on initial mount. */
   initialPanel?: ProductPanelResponse | null,
+  chat?: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers">,
+  /** Registers the conversation composer serving this direct placement. */
+  serveComposer?: ServePageComposer,
 ): PanelHostPort<Extract<PanelHostSource | DirectPanelHostSource, { kind: "registered" }>> {
-  const panelChatHost = createPanelChatHost(use.defaultAgent, { claimComposer, display });
+  const panelChatHost = createPanelChatHost(applicationId, use.defaultAgent, {
+    claimComposer, display, panelOperations: chat?.panelOperations,
+    pageLinks: chat?.pageLinks, artifactRenderers: chat?.artifactRenderers,
+  }, undefined, chat?.feedback);
   const shown: PanelUseRef = { applicationId, useId: use.id };
   const personalSource = { kind: "registered", ...shown } as const;
   const query = new URLSearchParams({ includeProjections: "1" });
   if (mode.kind === "view") query.set("view", "1");
-  if (Object.values(use.inputs ?? {}).some(input => "frameState" in input || typeof input.literal === "object")) {
-    query.set("source", "registered");
-    query.set("applicationId", applicationId);
-    query.set("useId", use.id);
-  }
+  query.set("source", "registered");
+  query.set("applicationId", applicationId);
+  query.set("useId", use.id);
   const bundleQuery = `?${query}`;
   const controlled = new Set(Object.keys(use.inputs ?? {}));
   let pendingPersonalState: PersonalStateRead | undefined;
@@ -315,7 +324,13 @@ export function platformPanelHost(
         lastPanel = answer.panel;
         sourceReconciled = true;
         onPanelLoaded?.(answer.panel, answer.projections);
-        return { kind: "registered", applicationId, use, panel: answer.panel };
+        return {
+          kind: "registered",
+          applicationId,
+          use,
+          panel: answer.panel,
+          ...(answer.applicationAssets && { applicationAssets: answer.applicationAssets }),
+        };
       }
       {
         const cached = getCachedPanel(use.panelId);
@@ -339,6 +354,9 @@ export function platformPanelHost(
           }
           const forbidden = reconcileDefinitionCacheWithSnapshot(use.panelId, cached, verified, scope);
           if (verified.panel.revision === cached.revision) {
+            const applicationAssets = hasPanelAssetReferences(cached)
+              ? await currentApplicationAssets(applicationId, use.id)
+              : undefined;
             lastPanel = cached;
             mountBundle = forbidden;
             sourceReconciled = true;
@@ -350,7 +368,13 @@ export function platformPanelHost(
               }
             }
             onPanelLoaded?.(cached, cachedProjections);
-            return { kind: "registered", applicationId, use, panel: cached };
+            return {
+              kind: "registered",
+              applicationId,
+              use,
+              panel: cached,
+              ...(applicationAssets && { applicationAssets }),
+            };
           }
           invalidateCachedPanel(use.panelId);
           sourceReconciled = true;
@@ -364,39 +388,53 @@ export function platformPanelHost(
         lastPanel = answer.panel;
         sourceReconciled = true;
         onPanelLoaded?.(answer.panel, answer.projections);
-        return { kind: "registered", applicationId, use, panel: answer.panel };
+        return {
+          kind: "registered",
+          applicationId,
+          use,
+          panel: answer.panel,
+          ...(answer.applicationAssets && { applicationAssets: answer.applicationAssets }),
+        };
       }
     },
     sourceReconciled: () => sourceReconciled,
     pageKey: use.pageKey,
     use: shown,
+    prepareAssets: (source) => resolvePanelAssets(source.panel.content, {
+      kind: "registered",
+      applicationId: source.applicationId,
+      useId: source.use.id,
+      ...(source.applicationAssets && { manifest: source.applicationAssets }),
+    }),
+    applicationAssets: () => currentApplicationAssets(applicationId, use.id),
     async panel(panelId) {
       if (panelId === use.panelId) {
         const scope = currentDefinitionCacheScope();
         const answer = productPanelResponseSchema.parse(await json(`${panelHostPaths.panel(panelId)}${bundleQuery}`));
         setCachedPanel(panelId, answer.panel, scope);
         mountBundle = ingestBundledPanelProjections(answer.projections, scope);
+        panelDomainComponents = answer.domainComponents;
         lastPanel = answer.panel;
-        return answer.panel;
+        return {
+          panel: answer.panel,
+          ...(answer.applicationAssets && { applicationAssets: answer.applicationAssets }),
+        };
       }
       return panel(panelId);
     },
-    release,
-    // The frame is this application's: the address the reader is on names it, and a panel shown beside a conversation is
-    // the same application's page. Registering it under that ID is what lets the bridge recognise the frame and answer
-    // its `connect`, and what keeps a frame of another application from being mistaken for this one. What it may ask for
-    // is what the panel's record declares, for this use relation's page.
-    frame: (frame, source, open) => registerPanelFrame(frame, shown, { pageKey: use.pageKey, manifest: source.panel.manifest }, open, changed),
     // The panel runs in this document, as the same application's page: its members read through the platform as the
     // reader, within this use, and a person's write is confirmed and dispatched here.
     coded: (source, run, target) => {
       const entryPanel = source.panel.id === use.panelId;
       const pending = pendingPersonalState;
       pendingPersonalState = undefined;
-      const mount = (opened: DirectPanelRun) => mountCoded(withNested({
-        ...directOptions(source, opened, shown, changed, beside, undefined, undefined, mountBundle),
-        ...(panelDomainComponents ? { panelDomainComponents } : {}),
-      }, personalSource, pageCounter, panelChatHost, feed, nestedSnapshots), target, source.panel.content.module, pageCounter, panelChatHost, feed);
+      const mount = (opened: DirectPanelRun) => mountCoded(
+        withNested({
+          ...directOptions(source, opened, shown, changed, beside, undefined, undefined, mountBundle),
+          ...(panelDomainComponents ? { panelDomainComponents } : {}),
+        }, personalSource, pageCounter, panelChatHost, feed, nestedSnapshots),
+        target, source.panel.content.module, pageCounter, panelChatHost, feed, serveComposer,
+      );
       return withPersonalState(personalSource, [], source.panel.manifest, run, mount,
         entryPanel ? controlled : new Set(), entryPanel ? pending : undefined);
     },
@@ -468,7 +506,7 @@ export function framePanelHost(
   const frameSource: PanelReadSource = { kind: "frame", applicationId, useId: use.id } as PanelReadSource;
   const query = new URLSearchParams({ applicationId, useId: use.id, source: "frame" });
   const sourceQuery = new URLSearchParams({ applicationId, useId: use.id, source: "frame", includeProjections: "1" });
-  const panelChatHost = createPanelChatHost(isApplicationPanelUse(use) ? use.defaultAgent : undefined, chat);
+  const panelChatHost = createPanelChatHost(applicationId, isApplicationPanelUse(use) ? use.defaultAgent : undefined, chat);
   const cacheKey = framePanelCacheKey(applicationId, framePanelId);
   let readInitialFrame = initialFrame;
   let lastPanel: ProductPanel | undefined;
@@ -493,17 +531,32 @@ export function framePanelHost(
           lastPanel = answer.panel;
           reportFrameComposer(chat, answer.panel, answer.projections);
           sourceReconciled = true;
-          return { kind: "registered", applicationId, use, panel: answer.panel };
+          return {
+            kind: "registered",
+            applicationId,
+            use,
+            panel: answer.panel,
+            ...(answer.applicationAssets && { applicationAssets: answer.applicationAssets }),
+          };
         }
       }
       const reconciled = await reconcileCachedApplicationFrame(cacheKey, framePanelId, query);
       if (reconciled) {
         sourceReconciled = true;
         if (reconciled.panel) {
+          const applicationAssets = hasPanelAssetReferences(reconciled.panel)
+            ? await currentApplicationAssets(applicationId, use.id)
+            : undefined;
           lastPanel = reconciled.panel;
           mountBundle = reconciled.forbidden;
           reportFrameComposer(chat, reconciled.panel);
-          return { kind: "registered", applicationId, use, panel: reconciled.panel };
+          return {
+            kind: "registered",
+            applicationId,
+            use,
+            panel: reconciled.panel,
+            ...(applicationAssets && { applicationAssets }),
+          };
         }
       }
       // Node answers the frame's record (bundled with its fixed projections) alone, with no page placement: the frame is no page of its own.
@@ -516,11 +569,24 @@ export function framePanelHost(
       lastPanel = answer.panel;
       reportFrameComposer(chat, answer.panel, answer.projections);
       sourceReconciled = true;
-      return { kind: "registered", applicationId, use, panel: answer.panel };
+      return {
+        kind: "registered",
+        applicationId,
+        use,
+        panel: answer.panel,
+        ...(answer.applicationAssets && { applicationAssets: answer.applicationAssets }),
+      };
     },
     sourceReconciled: () => sourceReconciled,
     pageKey: use.pageKey,
     use: shown,
+    prepareAssets: (source) => resolvePanelAssets(source.panel.content, {
+      kind: "registered",
+      applicationId: source.applicationId,
+      useId: source.use.id,
+      ...(source.applicationAssets && { manifest: source.applicationAssets }),
+    }),
+    applicationAssets: () => currentApplicationAssets(applicationId, use.id),
     async panel(panelId) {
       if (panelId === framePanelId) {
         const scope = currentDefinitionCacheScope();
@@ -530,12 +596,13 @@ export function framePanelHost(
         frameDomainComponents = answer.domainComponents;
         lastPanel = answer.panel;
         reportFrameComposer(chat, answer.panel, answer.projections);
-        return answer.panel;
+        return {
+          panel: answer.panel,
+          ...(answer.applicationAssets && { applicationAssets: answer.applicationAssets }),
+        };
       }
       return panel(panelId);
     },
-    release,
-    frame: () => { throw new Error("An application's frame runs in the platform's document, not in a frame"); },
     coded: (source, run, target) => mountCoded(
       withNested({
         ...directOptions(source, run, shown, changed, undefined, frameSource, "frame", mountBundle, router),
@@ -583,7 +650,7 @@ export function builtinFramePanelHost(
     path: `/${applicationId}`,
     names: { en: frameTitle },
   };
-  const panelChatHost = createPanelChatHost(undefined, chat);
+  const panelChatHost = createPanelChatHost(applicationId, undefined, chat);
   const shown: PanelUseRef = { applicationId, useId: placeholderUse.id };
   const sourceQuery = new URLSearchParams({ includeProjections: "1" });
   const cacheKey = framePanelCacheKey(applicationId, framePanelId);
@@ -654,12 +721,13 @@ export function builtinFramePanelHost(
         mountBundle = ingestBundledPanelProjections(answer.projections, scope);
         lastPanel = answer.panel;
         reportFrameComposer(chat, answer.panel, answer.projections);
-        return answer.panel;
+        return {
+          panel: answer.panel,
+          ...(answer.applicationAssets && { applicationAssets: answer.applicationAssets }),
+        };
       }
       return panel(panelId);
     },
-    release,
-    frame: () => { throw new Error("An application's frame runs in the platform's document, not in a frame"); },
     coded: (source, run, target) => {
       const { global } = workbenchI18n();
       const navRouter = router ?? platformRouter();
@@ -719,10 +787,20 @@ export function builtinFramePanelHost(
   };
 }
 
+function confirmCandidateOperation(source: PanelCandidateOperationSource, run: DirectPanelRun): DirectPanelMountOptions["confirmOperation"] {
+  return (preparation, hooks) => confirmPanelIntent(source, preparation.intentId, undefined, undefined, {
+    ...hooks, appendTo: run.overlayRoot,
+    async beforeDispatch() {
+      await hooks?.beforeDispatch?.();
+      if (run.shown?.() === false) throw new Error("This candidate is no longer shown");
+    },
+  });
+}
+
 /**
  * The author's preview of a workspace candidate (design 6.2): the same host, reading the candidate instead of a use
  * relation. The preview is an author's host, so it declares author mode: the registered projections the candidate names
- * follow the document's definition stream. Its frame runs on the workspace's build-test context — NONE when the
+ * follow the document's definition stream. Its frame runs on the workspace's preview context — NONE when the
  * workspace has none — and each owner decides what such a request may do.
  */
 export function candidatePanelHost(candidate: CandidatePanelSource["workspace"] & { pageKey: string }): PanelHostPort<CandidatePanelSource> {
@@ -734,31 +812,33 @@ export function candidatePanelHost(candidate: CandidatePanelSource["workspace"] 
     pageKey: candidate.pageKey,
     use: null,
     panel,
-    release,
-    frame: (frame, source, open) => registerCandidateFrame(frame, buildExecutionContext(source.workspace.id, source.previewContext.test), source.workspace, {
-      pageKey: candidate.pageKey,
-      manifest: source.panel.manifest,
-    }, open),
-    // A candidate runs in this document as a registered one does. It runs as no application use, so it
-    // runs no operation, and its members read as the candidate's workspace.
+    prepareAssets: (source) => resolvePanelAssets(source.panel.content, {
+      kind: "candidate",
+      workspaceId: source.workspace.id,
+      ref: source.workspace.ref,
+    }),
     coded: (source, run, target) => {
       const { global } = workbenchI18n();
+      const locator = { kind: "candidate" as const, workspace: source.workspace };
       return mountCoded(withNested({
         manifest: source.panel.manifest,
         run,
-        requests: platformRequests,
+        requests: previewRequests,
         readProjection: readPlatformProjection,
         ...(source.domainComponents ? { panelDomainComponents: source.domainComponents } : {}),
         use: null,
-        read: request => readPanelData({ source: { kind: "candidate", workspace: source.workspace }, ...request }),
-        confirmOperation: () => Promise.reject(new Error("A panel preview runs no operations; they run in the panel's application")),
-        expandPageComposer: expandDeclaredComposer,
+        operationSource: locator,
+        read: request => readPanelData({ source: locator, ...request }),
+        observe: (request, handlers) => observePlatformPanelLiveRead({ source: locator, ...request }, { ...handlers, reportError: run.failed }, "preview"),
+        confirmOperation: confirmCandidateOperation(locator, run),
+        // Its conversation entries open the preview's own conversation, whichever composer on the page takes them.
+        expandPageComposer: entry => expandDeclaredComposer({ ...entry, preview: true }),
         navigate: panelNavigator(platformRouter()),
         messages: source.panel.content.messages ?? {},
         locale: global.locale,
         defaultLocale: String(global.fallbackLocale.value),
         translate: (key, params) => global.t(key, params ?? {}),
-      }, { kind: "candidate", workspace: source.workspace }), target, source.panel.content.module);
+      }, locator), target, source.panel.content.module, undefined, previewPanelChatHost());
     },
     snapshot,
     mode: { kind: "author", definitions: panelAuthorDefinitions() },
@@ -767,7 +847,7 @@ export function candidatePanelHost(candidate: CandidatePanelSource["workspace"] 
 
 /**
  * Application-scoped candidate preview host: runs a panel from an application's source (or unmaterialized live definition)
- * in author mode under build-test context, reading nested members through `source.kind === "app-candidate"`.
+ * in author mode under preview context, reading nested members through `source.kind === "app-candidate"`.
  */
 export function appCandidatePanelHost(
   initial: AppCandidatePanelSource,
@@ -794,32 +874,33 @@ export function appCandidatePanelHost(
     pageKey,
     use: null,
     panel,
-    release,
-    frame: (frame, source, open) => registerCandidateFrame(
-      frame,
-      buildExecutionContext(source.app.id, source.previewContext.test),
-      { id: source.app.id, ref: source.app.ref },
-      { pageKey, manifest: source.panel.manifest },
-      open,
-    ),
+    prepareAssets: (source) => resolvePanelAssets(source.panel.content, {
+      kind: "app-candidate",
+      appId: source.app.id,
+      ref: source.app.ref,
+    }),
     coded: (source, run, target) => {
       const { global } = workbenchI18n();
+      const locator = { kind: "app-candidate" as const, app: source.app };
       return mountCoded(withNested({
         manifest: source.panel.manifest,
         run,
-        requests: platformRequests,
+        requests: previewRequests,
         readProjection: readPlatformProjection,
         ...(source.domainComponents ? { panelDomainComponents: source.domainComponents } : {}),
         use: null,
-        read: request => readPanelData({ source: { kind: "app-candidate", app: source.app }, ...request }),
-        confirmOperation: () => Promise.reject(new Error("A panel preview runs no operations; they run in the panel's application")),
-        expandPageComposer: expandDeclaredComposer,
+        operationSource: locator,
+        read: request => readPanelData({ source: locator, ...request }),
+        observe: (request, handlers) => observePlatformPanelLiveRead({ source: locator, ...request }, { ...handlers, reportError: run.failed }, "preview"),
+        confirmOperation: confirmCandidateOperation(locator, run),
+        // Its conversation entries open the preview's own conversation, whichever composer on the page takes them.
+        expandPageComposer: entry => expandDeclaredComposer({ ...entry, preview: true }),
         navigate: panelNavigator(platformRouter()),
         messages: source.panel.content.messages ?? {},
         locale: global.locale,
         defaultLocale: String(global.fallbackLocale.value),
         translate: (key, params) => global.t(key, params ?? {}),
-      }, { kind: "app-candidate", app: source.app }), target, source.panel.content.module);
+      }, locator), target, source.panel.content.module, undefined, previewPanelChatHost());
     },
     snapshot,
     mode: { kind: "author", definitions: panelAuthorDefinitions() },
@@ -832,6 +913,15 @@ export function appCandidatePanelHost(
  */
 const platformRequests: PlatformRequests = {
   request: (path, init, service) => nodeApiRequest(`/api${service}${path}`, init),
+};
+
+/**
+ * The same requests for a candidate preview: every one carries the preview's identity, and each write entry refuses
+ * that identity itself. Reads and building travel as the reader's, as they do live.
+ */
+const previewRequests: PlatformRequests = {
+  request: (path, init, service) => nodeApiRequest(`/api${service}${path}`,
+    { ...init, headers: { ...Object.fromEntries(new Headers(init.headers)), [EXECUTION_CONTEXT_HEADER]: previewExecutionContextHeader } }),
 };
 
 /**
@@ -872,6 +962,7 @@ function directOptions(
     preloadComponentIds: panelProjectionComponentIds(source.panel.manifest),
     use: root ? { ...use, root } : use,
     read: (request, independent) => queuePanelRead({ source: readSource, ...request }, independent),
+    observe: (request, handlers) => observePlatformPanelLiveRead({ source: readSource, ...request }, { ...handlers, reportError: run.failed }),
     confirmOperation: (preparation, hooks) => confirmPanelIntent(
       use,
       preparation.intentId,
@@ -905,6 +996,16 @@ function readPlatformCurrentUser(): PanelCurrentUser | null {
 
 /** Where a panel's reads come from: its application use, or an author's candidate. */
 type PanelReadSource = ProductPanelReadRequest["source"];
+
+function assetLocatorForReadSource(source: PanelReadSource): PanelAssetLocator {
+  if (source.kind === "candidate") {
+    return { kind: "candidate", workspaceId: source.workspace.id, ref: source.workspace.ref };
+  }
+  if (source.kind === "app-candidate") {
+    return { kind: "app-candidate", appId: source.app.id, ref: source.app.ref };
+  }
+  return { kind: "registered", applicationId: source.applicationId, useId: source.useId };
+}
 
 /** A panel's options in this document before the panels its state places inside it can be mounted. */
 type OwnPanelOptions = Omit<DirectPanelMountOptions, "nested">;
@@ -951,17 +1052,30 @@ async function mountNested(
   // with completes it, so the placed panel's own reads and operations name the panel they were admitted for.
   const placedAt: PanelMemberPath = [...path.slice(0, -1) as PanelMemberPath, resolvedSegment(path.at(-1)!, panel.id)];
   const instance = newPanelInstanceName();
-  const { element, template, css } = codedPanelTarget(panel.content.html);
-  element.dataset.panelInstance = instance;
-  const dropStyle = css ? adoptPanelStyle(scopedPanelStyle(css, instance)) : undefined;
-  // The placed panel's own theme with this placement's laid over it (default → … → the panel → this placement).
-  const dropTheme = applyTheme(element, () => composeThemes(panel.theme, run.theme), hostThemeMode);
-  const shown = () => outer.run.shown?.() ?? true;
-  const nestedContainer = outer.run.overlayContainer ?? (outer.run.overlayRoot && outer.run.overlayRoot.parentElement && outer.run.overlayRoot.parentElement !== document.body
-    ? () => outer.run.overlayRoot?.parentElement ?? null
-    : undefined);
-  const overlay = createPanelOverlayRoot(instance, shown, nestedContainer);
+  const preparedAssets = await resolvePanelAssets(panel.content, assetLocatorForReadSource(source));
+  let dropStyle: (() => void) | undefined;
+  let dropTheme: (() => void) | undefined;
+  let overlay: ReturnType<typeof createPanelOverlayRoot> | undefined;
   try {
+    const { element, template, css } = codedPanelTarget(preparedAssets.html);
+    const combinedCss = [css, preparedAssets.style].filter(Boolean).join("\n");
+    // The nested panel gets the same content box as a panel opened at an entry: the instance boundary and its scoped
+    // styles start at the host box, so the panel's own root is inside its scope exactly as it is when opened directly.
+    const hostElement = document.createElement("div");
+    hostElement.className = "panel-host-direct";
+    hostElement.dataset.panelInstance = instance;
+    const codedElement = document.createElement("div");
+    codedElement.className = "panel-host-coded";
+    codedElement.append(element);
+    hostElement.append(codedElement);
+    dropStyle = combinedCss ? adoptPanelStyle(scopedPanelStyle(combinedCss, instance)) : undefined;
+    // The placed panel's own theme with this placement's laid over it (default → … → the panel → this placement).
+    dropTheme = applyTheme(hostElement, () => composeThemes(panel.theme, run.theme), hostThemeMode);
+    const shown = () => outer.run.shown?.() ?? true;
+    const nestedContainer = outer.run.overlayContainer ?? (outer.run.overlayRoot && outer.run.overlayRoot.parentElement && outer.run.overlayRoot.parentElement !== document.body
+      ? () => outer.run.overlayRoot?.parentElement ?? null
+      : undefined);
+    overlay = createPanelOverlayRoot(instance, shown, nestedContainer);
     const nestedReadProjection = source.kind === "candidate" || source.kind === "app-candidate"
       ? (id: string) => readPlatformProjection(id)
       : (id: string) => readCachedProjection(id, () => readPlatformProjection(id), { mountBundle, verifyAccess: true });
@@ -974,8 +1088,8 @@ async function mountNested(
         messages: panel.content.messages ?? {},
         run: {
           ...opened,
-          overlayRoot: overlay.element,
-          windowOverlayRoot: overlay.windowElement,
+          overlayRoot: overlay!.element,
+          windowOverlayRoot: overlay!.windowElement,
           ...(nestedContainer ? { overlayContainer: nestedContainer } : {}),
           shown,
         },
@@ -994,22 +1108,24 @@ async function mountNested(
     };
     if (projections) nestedSnapshots?.add(reconcile);
     return {
-      element,
+      element: hostElement,
       mount: {
         ...mount,
         dispose() {
           nestedSnapshots?.delete(reconcile);
           mount.dispose();
-          overlay.dispose();
+          overlay?.dispose();
           dropStyle?.();
-          dropTheme();
+          dropTheme?.();
+          preparedAssets.dispose();
         },
       },
     };
   } catch (failure) {
-    overlay.dispose();
+    overlay?.dispose();
     dropStyle?.();
-    dropTheme();
+    dropTheme?.();
+    preparedAssets.dispose();
     throw failure;
   }
 }
@@ -1114,17 +1230,29 @@ function warmTemplateCompiler() {
   void useTemplateCompiler().catch(() => undefined);
 }
 
-function createPanelChatHost(
+export function createPanelChatHost(
+  applicationId: string | undefined,
   defaultAgent?: ApplicationPanelUse["defaultAgent"],
-  options?: Pick<PanelChatHost, "claimComposer" | "display">,
+  options?: Pick<PanelChatHost, "claimComposer" | "display" | "panelOperations" | "pageLinks" | "artifactRenderers">,
+  newClient: (applicationId?: string) => ReturnType<typeof createAssistantClient> = (applicationId) => createAssistantClient(undefined, { applicationId }),
+  feedback: PanelChatHost["feedback"] | null = createAssistantFeedback(),
 ): PanelChatHost {
-  let client: ReturnType<typeof createAssistantClient> | null = null;
+  const { resolveArtifact, readArtifact } = newClient(applicationId);
   return {
-    client: () => (client ??= createAssistantClient()),
+    artifacts: { resolveArtifact, readArtifact },
+    ...(feedback && { feedback }),
     ...(defaultAgent ? { defaultAgent } : {}),
     claimComposer: options?.claimComposer,
     display: options?.display,
+    panelOperations: options?.panelOperations,
+    pageLinks: options?.pageLinks,
+    artifactRenderers: options?.artifactRenderers,
   };
+}
+
+/** The conversations a candidate preview opens are the preview's: every run in them runs as the preview. */
+export function previewPanelChatHost(): PanelChatHost {
+  return createPanelChatHost(undefined, undefined, undefined, () => createPreviewAssistantClient(), null);
 }
 
 /**
@@ -1139,12 +1267,13 @@ async function mountCoded(
   pageCounter?: PageCounter | null,
   panelChatHost?: PanelChatHost,
   feed?: PanelSessionFeed,
+  serveComposer = servePageComposer,
 ): Promise<PanelRunMount> {
   const { global } = workbenchI18n();
   const language = workbenchLanguage();
   await useTemplateCompiler();
   let mounted: PanelRunMount | undefined;
-  const chatHost = { ...(panelChatHost ?? createPanelChatHost()), shown: options.run.shown };
+  const chatHost = { ...(panelChatHost ?? createPanelChatHost(undefined)), shown: options.run.shown };
   const panelSdk = panelModuleFor({
     ...options,
     loadDomainComponent,
@@ -1153,7 +1282,7 @@ async function mountCoded(
     install(app) {
       app.use(workbenchI18n());
       provideGlobalConfig(Vue.computed(() => ({ locale: language.elementLocale(global.locale.value) })), app, true);
-      app.provide(servePageComposerKey, servePageComposer);
+      app.provide(servePageComposerKey, serveComposer);
       app.provide(panelChatHostKey, chatHost);
       if (feed?.stream) app.provide(pageSessionStream, feed.stream);
       if (feed) app.provide(sessionRunNotices, feed.notices);
@@ -1183,8 +1312,15 @@ async function mountCoded(
  */
 export async function resolveApplicationEntry(query: ApplicationEntryResolutionQuery): Promise<ApplicationOpenResponse> {
   const search = new URLSearchParams(applicationEntryResolutionQuerySchema.parse(query) as Record<string, string>);
-  const answer = await json(`/api/product-panels/application-entry?${search}`);
-  return applicationOpenResponseSchema.parse(answer);
+  try {
+    const answer = await json(`/api/product-panels/application-entry?${search}`);
+    return applicationOpenResponseSchema.parse(answer);
+  } catch (error) {
+    if (error instanceof ApiRequestError && error.status === 403) {
+      throw new ApiRequestError(workbenchI18n().global.t("platform.pageAccessDenied"), error.status, error.payload);
+    }
+    throw error;
+  }
 }
 
 /**

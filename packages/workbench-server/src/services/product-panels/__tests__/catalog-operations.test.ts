@@ -2,13 +2,25 @@ import { APPLICATION, APPLICATION_PANEL_USE, OBJECT_TYPE, PRODUCT_PANEL, PRODUCT
 import { panelOperationImpactSchema } from "@ontomato/contracts/panel-operations";
 import type { PanelFormField } from "@ontomato/contracts/panel-projection";
 import { productProjectionSchema } from "@ontomato/contracts/product-panels";
-import { beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { HttpError } from "../../../utils/errors";
+import { beforeEach, expect, it, vi } from "vitest";
+import type { applicationCatalogueClient } from "../application-catalogue";
+
+type CreateApplication = ReturnType<typeof applicationCatalogueClient>["create"];
 
 const applicationRecord = vi.hoisted(() => vi.fn());
-const applicationCreate = vi.hoisted(() => vi.fn());
+const applicationCreate = vi.hoisted(() => vi.fn<Parameters<CreateApplication>, ReturnType<CreateApplication>>(
+  async () => ({ granted: ["Orders panel"], pending: ["Borrowed metric"] }),
+));
 const applicationForm = vi.hoisted(() => vi.fn());
 const applicationSaveEntries = vi.hoisted(() => vi.fn());
+const javaReads = vi.hoisted(() => ({ answer: (() => ({})) as () => object, items: [] as unknown[] }));
+vi.mock("../java-panel-reads", async importOriginal => ({
+  ...await importOriginal<typeof import("../java-panel-reads")>(),
+  readViaJava: async (viewer: unknown, reads: unknown[]) => {
+    javaReads.items.push(reads);
+    return { viewer, results: reads.map(() => javaReads.answer()) };
+  },
+}));
 vi.mock("../application-catalogue", async importOriginal => {
   const actual = await importOriginal<typeof import("../application-catalogue")>();
   return {
@@ -43,19 +55,20 @@ import { installContentLayout } from "../../../content/layout";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
 
-beforeAll(() => {
-  installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], runtimeResources: [] });
-  configureI18n({
-    defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: true,
-    packs: {
-      en: { ...enLocaleMeta, messages: en },
-      fr: { ...enLocaleMeta, messages: { "panels.productCatalog.save": "Enregistrer" } },
-    },
-  });
+installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
+configureI18n({
+  defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: true,
+  packs: {
+    en: { ...enLocaleMeta, messages: en },
+    fr: { ...enLocaleMeta, messages: { "panels.productCatalog.save": "Enregistrer" } },
+  },
 });
+
+const { readRegisteredProjectionOperations } = await import("./registered-operations-fixture");
 
 beforeEach(() => {
   applicationRecord.mockReset();
+  applicationCreate.mockClear();
   applicationForm.mockReset();
   applicationSaveEntries.mockReset();
 });
@@ -136,10 +149,13 @@ it.each([
   const outcome = await save.execute(impactHost, { kind: "draft", id: primaryKey }, { values }, "intent-1");
 
   expect(outcome).toMatchObject({ kind: "success", created: { objectType, primaryKey } });
+  if (objectType === APPLICATION) {
+    expect(outcome).toMatchObject({ message: expect.stringContaining("Orders panel") });
+    expect(outcome).toMatchObject({ message: expect.stringContaining("Borrowed metric") });
+  }
 });
 
 it.each([PRODUCT_PROJECTION, PRODUCT_PANEL, APPLICATION])("describes %s save in the reader's language", async type => {
-  const { readAdmittedProjectionOperations } = await import("../direct-operations");
   const owner = { domainId: "domain", userId: "reader" };
   const projection = productProjectionSchema.parse({
     id: "editor", domainId: owner.domainId, ownerId: owner.userId, editable: true,
@@ -152,7 +168,7 @@ it.each([PRODUCT_PROJECTION, PRODUCT_PANEL, APPLICATION])("describes %s save in 
   const member = { target: { projectionId: projection.id } };
   const placement = { projection, member, slot: "form", panel: { manifest: { members: { form: member }, state: {} } } };
 
-  const describe = (locale: string) => readAdmittedProjectionOperations({ owner, credentials: { locale } }, placement, {});
+  const describe = (locale: string) => readRegisteredProjectionOperations({ owner, credentials: { locale } }, placement, {});
   expect(await describe("en")).toMatchObject({ save: { label: "Save" } });
   expect(await describe("fr")).toMatchObject({ save: { label: "Enregistrer" } });
 });
@@ -209,12 +225,12 @@ it("includes object-variant fields and nested array-row variant fields in fieldP
 });
 
 it.each([
-  ["forbidden", new HttpError(403, "Forbidden", "FORBIDDEN")],
-  ["not found", new HttpError(404, "Not found", "NOT_FOUND")],
-  ["network error", new Error("ECONNREFUSED")],
-])("marks applications.delete unavailable when reading the application fails (%s) without breaking sibling operations", async (_kind, error) => {
-  applicationRecord.mockRejectedValue(error);
-  const { readAdmittedProjectionOperations } = await import("../direct-operations");
+  ["not found", { status: "error", code: "APPLICATION_NOT_FOUND", error: "Not found" }, undefined],
+  ["forbidden", { status: "forbidden", error: "Forbidden" }, { status: "forbidden", reason: "Forbidden" }],
+  ["owner error", { status: "error", code: "PANEL_READ_FAILED", error: "ECONNREFUSED" },
+    { status: "error", code: "PANEL_READ_FAILED", message: "ECONNREFUSED" }],
+] as const)("refuses applications.delete for a missing application and fails on an owner refusal (%s)", async (_kind, result, failure) => {
+  javaReads.answer = () => result;
   const owner = { domainId: "domain", userId: "reader" };
   const projection = productProjectionSchema.parse({
     id: "app-actions", domainId: owner.domainId, ownerId: owner.userId, editable: true,
@@ -247,18 +263,22 @@ it.each([
     },
   };
 
-  const admitted = await readAdmittedProjectionOperations(
+  const admitted = readRegisteredProjectionOperations(
     { owner, credentials: { locale: "en" } },
     placement,
     { app: { className: APPLICATION, primaryKey: "app-1" } },
   );
-  expect(admitted.delete?.unavailable).toEqual({ reason: en["panels.productCatalog.application.availabilityUnavailable"] });
-  expect(admitted.addEntry).toBeDefined();
-  expect(admitted.addEntry?.unavailable).toBeUndefined();
+  if (failure) {
+    await expect(admitted).rejects.toMatchObject({ response: failure });
+    return;
+  }
+  const described = await admitted;
+  expect(described.delete?.unavailable).toEqual({ reason: en["panels.productCatalog.application.availabilityUnavailable"] });
+  expect(described.addEntry).toBeDefined();
+  expect(described.addEntry?.unavailable).toBeUndefined();
 });
 
 it("marks applications.delete unavailable for read-only applications and available when maintainable", async () => {
-  const { readAdmittedProjectionOperations } = await import("../direct-operations");
   const owner = { domainId: "domain", userId: "reader" };
   const projection = productProjectionSchema.parse({
     id: "app-delete", domainId: owner.domainId, ownerId: owner.userId, editable: true,
@@ -289,17 +309,20 @@ it("marks applications.delete unavailable for read-only applications and availab
       },
     },
   };
-  const readOps = () => readAdmittedProjectionOperations(
+  const readOps = () => readRegisteredProjectionOperations(
     { owner, credentials: { locale: "en" } },
     placement,
     { app: { className: APPLICATION, primaryKey: "app-1" } },
   );
 
-  applicationRecord.mockResolvedValueOnce({ id: "app-1", canMaintain: false });
+  javaReads.answer = () => ({ status: "ready", payload: { canMaintain: false } });
   expect((await readOps()).delete?.unavailable).toEqual({ reason: en["panels.productCatalog.application.readOnly"] });
 
-  applicationRecord.mockResolvedValueOnce({ id: "app-1", canMaintain: true });
+  javaReads.answer = () => ({ status: "ready", payload: { canMaintain: true } });
   expect((await readOps()).delete?.unavailable).toBeUndefined();
+  // The facts are read as the person, without a placement.
+  expect(javaReads.items.at(-1)).toEqual([{ source: { kind: "direct" },
+    call: { type: APPLICATION, name: "deleteAvailability", parameters: { primaryKey: "app-1" } } }]);
 });
 
 it("preserves existing entry icons when saving entries from a form that does not submit icon", async () => {

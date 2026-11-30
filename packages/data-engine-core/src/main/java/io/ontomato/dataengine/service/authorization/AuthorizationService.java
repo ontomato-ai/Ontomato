@@ -67,6 +67,16 @@ public final class AuthorizationService {
             return javaUserId.equals(userId) ? this
                     : new SubjectContext(identity, roles, policyRefsByRole, objectPolicyIds, managementPolicyIds, liveDataPermission, userId);
         }
+
+        /**
+         * The same person identified by the Java user ID, for owners whose records name Java users as authors. A
+         * Workbench placement's identity is its own principal, so in OSS the two differ ({@code system}, {@code admin}).
+         */
+        public SubjectContext asJavaUser() {
+            return identity.userId().equals(javaUserId) ? this
+                    : new SubjectContext(new VerifiedIdentity(identity.domainId(), javaUserId, identity.limit()), roles,
+                            policyRefsByRole, objectPolicyIds, managementPolicyIds, liveDataPermission, javaUserId);
+        }
     }
 
     public record Decision(boolean allowed, String code, String reason) {
@@ -74,6 +84,21 @@ public final class AuthorizationService {
         static Decision denied(String code, String reason) { return new Decision(false, code, reason); }
     }
     public record ActionDecision(Decision decision, Admission admission) {}
+
+    private record DerivedReadVerb(List<Verb> alternatives, Decision refusal) {}
+
+    // PANEL/VIEW is a read verb derived from USE or EDIT. It is not grantable in object policies.
+    private static final Map<Kind, Map<Verb, DerivedReadVerb>> DERIVED_READ_VERBS = Map.of(
+            Kind.PANEL, Map.of(Verb.VIEW, new DerivedReadVerb(List.of(Verb.USE, Verb.EDIT),
+                    Decision.denied("PRODUCT_FORBIDDEN", "Product use Grant required"))));
+
+    static boolean isDerivedReadVerb(Kind kind, Verb verb) {
+        return kind != null && verb != null && derivedReadVerbs(kind).containsKey(verb);
+    }
+
+    private static Map<Verb, DerivedReadVerb> derivedReadVerbs(Kind kind) {
+        return DERIVED_READ_VERBS.getOrDefault(kind, Map.of());
+    }
 
     private final AuthorizationSubjects subjects;
     private final AuthorizationStore policies;
@@ -106,6 +131,15 @@ public final class AuthorizationService {
 
     public Decision decide(SubjectContext ctx, Request request) {
         if (request instanceof Action action) return decideAction(ctx, action).decision();
+        if (request instanceof ObjectAccess access && isDerivedReadVerb(access.target().kind(), access.verb())) {
+            var derived = derivedReadVerbs(access.target().kind()).get(access.verb());
+            if (!sameDomain(ctx, access.target())) return differentDomain();
+            for (var alternative : derived.alternatives()) {
+                if (decide(ctx, new ObjectAccess(access.target(), alternative, access.ownerFacts())).allowed())
+                    return Decision.ALLOWED;
+            }
+            return derived.refusal();
+        }
         if (!ctx.identity().limit().permits(request)) return limited();
         return switch (request) {
             case Entry(var target) -> decideEntry(ctx, target);
@@ -126,8 +160,17 @@ public final class AuthorizationService {
 
     public Map<Verb, ObjectVisibilityRange> readObjectRanges(SubjectContext ctx, Kind kind, Set<Verb> verbs) {
         var ranges = new EnumMap<Verb, ObjectVisibilityRange>(Verb.class);
-        var policyVerbs = new LinkedHashSet<Verb>();
+        var derivedVerbs = derivedReadVerbs(kind);
+        var baseVerbs = new LinkedHashSet<>(verbs);
         for (var verb : verbs) {
+            var derived = derivedVerbs.get(verb);
+            if (derived != null) {
+                baseVerbs.remove(verb);
+                baseVerbs.addAll(derived.alternatives());
+            }
+        }
+        var policyVerbs = new LinkedHashSet<Verb>();
+        for (var verb : baseVerbs) {
             if (!decide(ctx, new PublishedObjectRead(kind, verb)).allowed()) {
                 ranges.put(verb, ObjectVisibilityRange.EMPTY);
                 continue;
@@ -144,7 +187,27 @@ public final class AuthorizationService {
                 ranges.put(verb, new ObjectVisibilityRange(range.fixed(), range.authorId(), ids, range.all()));
             });
         }
-        return ranges;
+        var result = new EnumMap<Verb, ObjectVisibilityRange>(Verb.class);
+        for (var verb : verbs) {
+            var derived = derivedVerbs.get(verb);
+            result.put(verb, derived == null ? ranges.get(verb) : unionRanges(derived.alternatives(), ranges));
+        }
+        return result;
+    }
+
+    private static ObjectVisibilityRange unionRanges(List<Verb> alternatives, Map<Verb, ObjectVisibilityRange> ranges) {
+        boolean fixed = false;
+        boolean all = false;
+        String author = null;
+        var ids = new LinkedHashSet<String>();
+        for (var alternative : alternatives) {
+            var range = ranges.get(alternative);
+            fixed |= range.fixed();
+            all |= range.all();
+            if (range.authorId() != null) author = range.authorId();
+            ids.addAll(range.objectIds());
+        }
+        return new ObjectVisibilityRange(fixed, author, ids, all);
     }
 
     private Decision decideEntry(SubjectContext ctx, ObjectTarget target) {

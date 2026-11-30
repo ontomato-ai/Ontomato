@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { codeLimitsSchema } from "@ontomato/contracts/agent-runtime-code";
 import type { RuntimeMessage } from "@ontomato/contracts/agent-runtime-messages";
+import { NativeSessionMissing } from "../adapters/contract";
 import type {
   HarnessEvent, HarnessOpenRequest, HarnessProcess, HarnessSession, HarnessTurnHost, HarnessTurnInput,
 } from "../adapters/contract";
@@ -177,20 +178,30 @@ describe("PI 1.4.0 RPC plugin", () => {
     }, new AbortController().signal);
   }
 
-  it("rebuilds uncommitted PI state, preserves workspace files and resumes the committed reference after idle", async () => {
-    const requests = await configure(() => ({ status: "answer", text: "From the model" }));
-    const gatewayBaseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  function createSessionOwner(gatewayBaseUrl: string, initialRefs: readonly string[] = []) {
     const id = randomUUID();
     const scope = { hostId: "host", domainId: "domain" };
-    const refs: string[] = [];
+    const agent = { providerId: "fixture", agentId: "assistant" };
+    const actor = { domainId: scope.domainId, id: "user" };
+    const session = { providerId: agent.providerId, sessionId: id };
+    const human = {
+      sessionId: id,
+      channel: {
+        agent, actor, authority: { classNames: [], executionKind: "live" as const },
+        requestedBy: null, root: { session, runId: "run" }, userRecipient: { session, actor },
+      },
+    };
+    const refs = [...initialRefs];
     const store = {
-      session: async () => ({ workspaceId: null }),
+      session: async () => ({ workspaceId: null, latestRunId: "run", activeRunId: null }),
       sessionEngine: async () => ({ engineRef: refs.at(-1) ?? null }),
       saveEngineRef: async (_scope: unknown, _id: string, ref: string) => { refs.push(ref); },
     } as unknown as RuntimeStore;
-    const released = deferred<void>();
+    let released = deferred<void>();
+    let leasesIssued = 0;
     const gateway = {
-      lease: async () => ({ id: "lease", token: "test-lease", url: gatewayBaseUrl }),
+      lease: async () => ({ id: `lease-${++leasesIssued}`, token: "test-lease", url: gatewayBaseUrl }),
+      replace: async () => {},
       release: async () => { released.resolve(); },
     } as unknown as ModelGatewayClient;
     const owner = new SessionEngines(store, root, gateway, new HarnessRegistry([piPlugin]),
@@ -203,7 +214,7 @@ describe("PI 1.4.0 RPC plugin", () => {
         async withBusinessCallback() {},
       }, error => { throw error; });
     const options = {
-      config: async () => resolvedModel("public-model", "fixture",
+      config: resolvedModel("public-model", "fixture",
         { apiBase: gatewayBaseUrl, apiKey: "host-only-key", provider: "custom_openai" },
         { type: "chat", connection: "fixture", model: "native-model" }),
       plugin: owner.plugin("pi"),
@@ -212,6 +223,19 @@ describe("PI 1.4.0 RPC plugin", () => {
       limits: codeLimitsSchema.parse({}), language: "en", engineTools: false,
       signal: new AbortController().signal,
     };
+    return {
+      id, scope, human, refs, owner, options,
+      resetReleased() {
+        released = deferred<void>();
+        return released;
+      },
+    };
+  }
+
+  it("rebuilds uncommitted PI state and preserves workspace files", async () => {
+    await configure(() => ({ status: "answer", text: "From the model" }));
+    const gatewayBaseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const { id, scope, refs, owner, options } = createSessionOwner(gatewayBaseUrl);
 
     try {
       const uncommitted = await open();
@@ -230,14 +254,28 @@ describe("PI 1.4.0 RPC plugin", () => {
       const first = host();
       expect(await turn(opened.handle, first, input("first", "Keep this context"))).toMatchObject({ stopReason: "stop" });
       expect(first.consumed).toEqual(["first"]);
+    } finally {
+      await owner.close();
+    }
+  });
 
+  it("resumes a rebuilt committed PI reference after idle release", async () => {
+    const requests = await configure(() => ({ status: "answer", text: "From the model" }));
+    const gatewayBaseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const { id, scope, human, refs, owner, options, resetReleased } = createSessionOwner(gatewayBaseUrl);
+
+    try {
+      const staleRef = randomUUID();
+      await writeFile(join(directories.state, "pi.jsonl"), JSON.stringify({ type: "session", id: staleRef }) + "\n");
+      const opened = await owner.open(scope, id, options);
+      expect(refs).toEqual([opened.handle.engineRef]);
+      expect(opened.handle.engineRef).not.toBe(staleRef);
+      expect(await turn(opened.handle, host(), input("first", "Keep this context"))).toMatchObject({ stopReason: "stop" });
+
+      const released = resetReleased();
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      owner.idle(scope, id);
-      owner.admitted(scope, id);
-      await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
-      expect(owner.needsOpen(scope, id)).toBe(false);
-      owner.idle(scope, id);
-      await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+      await owner.settled(scope, human, false);
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
       vi.useRealTimers();
       await released.promise;
 
@@ -251,7 +289,28 @@ describe("PI 1.4.0 RPC plugin", () => {
     }
   });
 
-  it("opens persisted native state, resumes the same ref and declarations, and rejects missing state", async () => {
+  it("rebuilds a missing committed PI session from recorded history", async () => {
+    const requests = await configure(() => ({ status: "answer", text: "From the model" }));
+    const gatewayBaseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const missingRef = randomUUID();
+    const { id, scope, refs, owner, options } = createSessionOwner(gatewayBaseUrl, [missingRef]);
+
+    try {
+      const rebuilt = await owner.open(scope, id, {
+        ...options, previousContext: async () => [user("Recovered database context")],
+      });
+      expect(refs).toEqual([missingRef, rebuilt.handle.engineRef]);
+      expect(rebuilt.handle.engineRef).not.toBe(missingRef);
+      expect(owner.needsOpen(scope, id)).toBe(false);
+      expect(await readFile(join(directories.state, "pi.jsonl"), "utf8")).toContain(rebuilt.handle.engineRef);
+      expect(await turn(rebuilt.handle, host(), input("third", "Continue after rebuild"))).toMatchObject({ stopReason: "stop" });
+      expect(JSON.stringify(requests.at(-1)?.messages)).toContain("Recovered database context");
+    } finally {
+      await owner.close();
+    }
+  });
+
+  it("opens persisted native state, resumes the same ref and declarations, and signals missing state", async () => {
     const requests = await configure(() => ({ status: "answer", text: "Done" }));
     const session = await open();
     expect(await readFile(join(directories.state, "pi.jsonl"), "utf8")).toContain(session.engineRef);
@@ -266,8 +325,8 @@ describe("PI 1.4.0 RPC plugin", () => {
     await resumed.close();
 
     await rm(join(directories.state, "pi.jsonl"));
-    await expect(open({ engineRef: session.engineRef })).rejects.toThrow(/ENOENT/);
-  }, 15000);
+    await expect(open({ engineRef: session.engineRef })).rejects.toBeInstanceOf(NativeSessionMissing);
+  });
 
   it("keeps product sessions on platform tools after reopening", async () => {
     const requests = await configure(() => ({ status: "answer", text: "Done" }));
@@ -281,7 +340,7 @@ describe("PI 1.4.0 RPC plugin", () => {
 
     expect(requests.map(request => request.tools.map(tool => tool.function.name)))
       .toEqual([[declaration.name], [declaration.name]]);
-  }, 15000);
+  });
 
   it("awaits platform tool start and result, streams messages and usage, and consumes steer only at the next step", async () => {
     const requests = await configure((_request, index) => index === 0
@@ -371,7 +430,7 @@ describe("PI 1.4.0 RPC plugin", () => {
       result: { content: [text("platform result")], details: { data: { finished: true } } },
     }));
     await session.close();
-  }, 15000);
+  });
 
   it("gates native file effects on the same awaited tool hook", async () => {
     await configure((_request, index) => index === 0
@@ -395,7 +454,7 @@ describe("PI 1.4.0 RPC plugin", () => {
     expect((await completion).stopReason).toBe("stop");
     expect(await readFile(marker, "utf8")).toBe("native write");
     await session.close();
-  }, 15000);
+  });
 
   it("interrupts a platform call, leaves it unsettled, and resumes without replay", async () => {
     const requests = await configure((_request, index) => index === 0
@@ -430,7 +489,7 @@ describe("PI 1.4.0 RPC plugin", () => {
       role: "tool", tool_call_id: "call_abort", content: expect.stringContaining("outcome is unknown"),
     }));
     await resumed.close();
-  }, 15000);
+  });
 
   it("reports an invocation rejected without a result as unsettled and makes no further model request", async () => {
     const requests = await configure(() => ({
@@ -444,7 +503,7 @@ describe("PI 1.4.0 RPC plugin", () => {
     expect(target.events.some(event => event.type === "tool_execution_end")).toBe(false);
     expect(requests).toHaveLength(1);
     await session.close();
-  }, 15000);
+  });
 
   it("stops native bash during execution and reports its missing result", async () => {
     await configure(() => ({
@@ -472,7 +531,7 @@ describe("PI 1.4.0 RPC plugin", () => {
     const [exit] = await once(ps, "close");
     expect(exit === 1 || status.trim().startsWith("Z")).toBe(true);
     await session.close();
-  }, 15000);
+  });
 
   it("returns an explicit model failure without retrying it", async () => {
     const requests = await configure(() => ({ status: "error", text: "Gateway rejected this model request" }));
@@ -483,7 +542,7 @@ describe("PI 1.4.0 RPC plugin", () => {
     });
     expect(requests).toHaveLength(1);
     await session.close();
-  }, 15000);
+  });
 
   it("imports older context once before open returns and sends it with a resumed prompt", async () => {
     const requests = await configure(() => ({ status: "length", text: "Cut short" }));
@@ -494,7 +553,19 @@ describe("PI 1.4.0 RPC plugin", () => {
     expect(await turn(resumed, host(), input("new", "Continue the old turn"))).toMatchObject({ stopReason: "length" });
     expect(JSON.stringify(requests[0]!.messages)).toContain("Old context lifted from storage");
     await resumed.close();
-  }, 15000);
+  });
+
+  it("keeps PI tool guidance with the custom role and excludes PI documentation", async () => {
+    const requests = await configure(() => ({ status: "answer", text: "Done" }));
+    const session = await open();
+    expect((await turn(session, host(), input("start", "Use your tools"))).stopReason).toBe("stop");
+    const system = requests[0]!.messages[0]!.content;
+    expect(system).toMatch(/^Only use platform resources\./);
+    expect(system).toMatch(/<tools>\n- read:/);
+    expect(system).toMatch(/<rules>[\s\S]*Use read to examine files[\s\S]*<\/rules>/);
+    expect(system).not.toMatch(/<docs>|Pi documentation/);
+    await session.close();
+  });
 
   it("discovers only the mounted skills and passes the explicit system prompt", async () => {
     const requests = await configure(() => ({ status: "answer", text: "Done" }));
@@ -513,7 +584,7 @@ describe("PI 1.4.0 RPC plugin", () => {
     expect(system).toContain("selected-probe");
     expect(system).not.toContain("unselected-probe");
     await session.close();
-  }, 15000);
+  });
 });
 
 it("maps native compaction and extension diagnostics with stable keys", async () => {

@@ -16,7 +16,7 @@ import { displayOf } from "./shell";
  * here; what the board draws is the dashboard's own tests.
  */
 const i18n = workbenchI18n();
-const agents = vi.hoisted(() => [{ id: "11111111-1111-4111-8111-111111111111", name: "Sales", description: "", icon: null, enabled: true }]);
+const agents = vi.hoisted(() => [{ id: "11111111-1111-4111-8111-111111111111", name: "Sales", description: "", icon: null, enabled: true, applicationId: "agents" }]);
 
 // The shell is the real one; only the list notice stream, which needs a live host, stays out.
 vi.mock("@ontomato/agent-shell-ui", async (importOriginal) => ({
@@ -34,7 +34,6 @@ vi.mock("../assistant-host", async () => {
 });
 vi.mock("../components/DatasetActions.vue", () => ({ default: { template: "<div />" } }));
 vi.mock("../components/WorkbenchAppearanceDialog.vue", () => ({ default: { template: "<div />" } }));
-vi.mock("../../diagnosis/components/TurnDiagnoseButton.vue", () => ({ default: { template: "<div />" } }));
 // The board's own drawing is now the builtin dashboards panel; this test verifies panel-application context forwarding.
 vi.mock("../../dashboard", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../dashboard")>()),

@@ -4806,7 +4806,7 @@ defineExpose({
         <slot name="tabs-extra"></slot>
       </div>
     </div>
-    <data-state v-else :result="tableDataResult" :labels="dataStateLabels">
+    <data-state v-else :result="tableDataResult" :labels="dataStateLabels" :fill="!isTabs">
       <div
         v-if="isTable"
         ref="scrollContainerRef"

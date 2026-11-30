@@ -30,7 +30,7 @@ class AssetLookupPostgresBoundaryTest extends PostgresTestDatabase {
         var gate = mock(VectorRetrievalGate.class);
         when(gate.write(eq("d1"), any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(1)).get());
         ReflectionTestUtils.setField(views, "retrievalGate", gate);
-        views.initIndex();
+        new MetricViewSchema(jdbc).initialize();
         var function = new Function();
         function.setId("f1"); function.setDomainId("d1"); function.setParameters(List.of());
         var metric = new MetricView();
@@ -41,7 +41,7 @@ class AssetLookupPostgresBoundaryTest extends PostgresTestDatabase {
         metric.setBindings(new ArrayList<>(List.of(existing)));
         views.save(metric);
         jdbc.execute("ALTER TABLE metric_view_binding ALTER COLUMN name TYPE VARCHAR(255)");
-        views.initIndex();
+        new MetricViewSchema(jdbc).initialize();
         String question = "Execute the published metric exactly as defined. ".repeat(8);
         var added = new MetricViewBinding();
         added.setName(question); added.setParameters(new JSONObject()); added.setMatchQuestions(Set.of(question));
@@ -61,7 +61,7 @@ class AssetLookupPostgresBoundaryTest extends PostgresTestDatabase {
         AssetLookupPolicy allow = (connection, table) -> true;
         ReflectionTestUtils.setField(actions, "assetLookupPolicy", allow);
         ReflectionTestUtils.setField(views, "assetLookupPolicy", allow);
-        actions.initIndex(); views.initIndex();
+        actions.initIndex(); new MetricViewSchema(jdbc).initialize();
         for (String table : List.of("action", "metric_view")) {
             jdbc.update("INSERT INTO " + table + " (id,name,function_id,domain_id) VALUES ('a','First','f1','d1'),('b','Other','f2','d2')");
         }

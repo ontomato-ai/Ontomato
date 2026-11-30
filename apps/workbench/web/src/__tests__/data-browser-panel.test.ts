@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { panelAuthoringManifestSchema } from "@ontomato/contracts/panel-authoring";
@@ -35,8 +35,11 @@ import {
   panelAnswer,
   panelSnapshot,
   panelUse,
+  warmPanelComponents,
   type Sent,
 } from "./panel-frame";
+
+beforeAll(() => warmPanelComponents("InstanceGraph"));
 
 const canvasRecorder = {
   nodes: [] as readonly GraphCanvasNode[],
@@ -136,6 +139,7 @@ function expandDataBrowserPanel() {
 const { panel: browserPanel, projections } = expandDataBrowserPanel();
 
 interface HarnessOptions {
+  emptyBusinessCatalogue?: boolean;
   canConfigure?: boolean;
   savedPositions?: Record<string, { x: number; y: number }>;
   overviewNodeCount?: number;
@@ -371,12 +375,15 @@ function mountBrowserRoute(options: HarnessOptions = {}) {
         ],
       };
     }
+    if (options.emptyBusinessCatalogue && (member === "classPicker" || member === "classCatalogProbe")) {
+      return { status: "empty" };
+    }
     if (member === "classPicker" || member === "classCatalogProbe" || member === "classNamesProbe") {
       return {
         status: "ready",
         value: [
-          { className: OBJECT_TYPE, primaryKey: "Order", label: "Order Display", fields: { className: "Order", showName: "Order Display" } },
-          { className: OBJECT_TYPE, primaryKey: "Customer", label: "Customer Display", fields: { className: "Customer", showName: "Customer Display" } },
+          { primaryKey: "Order", label: "Order Display", fields: {} },
+          { primaryKey: "Customer", label: "Customer Display", fields: {} },
         ],
       };
     }
@@ -384,9 +391,9 @@ function mountBrowserRoute(options: HarnessOptions = {}) {
       return {
         status: "ready",
         value: [
-          { className: "platform:Attribute", primaryKey: JSON.stringify(["Order", "orderNo"]), label: "Order No", fields: { name: "orderNo" } },
-          { className: "platform:Attribute", primaryKey: JSON.stringify(["Order", "amount"]), label: "Amount", fields: { name: "amount" } },
-          { className: "platform:Attribute", primaryKey: JSON.stringify(["Order", "note"]), label: "Note", fields: { name: "note" } },
+          { primaryKey: JSON.stringify(["Order", "orderNo"]), label: "Order No", fields: {} },
+          { primaryKey: JSON.stringify(["Order", "amount"]), label: "Amount", fields: {} },
+          { primaryKey: JSON.stringify(["Order", "note"]), label: "Note", fields: {} },
         ],
       };
     }
@@ -575,7 +582,7 @@ describe("builtin-product-data-browser panel", () => {
         expect(element.querySelector(".sdk-page-header h1")?.textContent).toContain("Object browser");
         expect(route.readLog.some((r) => r.member === "instanceGraph" && r.dataName === "overview")).toBe(true);
         expect(route.readLog.some((r) => r.member === "instanceGraph" && r.dataName === "connections")).toBe(true);
-      }, { timeout: 5000 });
+      });
 
       // Permanent right inspector renders empty guidance before selection, without duplicate overlay chips, top legend, or header refresh.
       await vi.waitFor(() => {
@@ -654,7 +661,7 @@ describe("builtin-product-data-browser panel", () => {
     try {
       await vi.waitFor(() => {
         expect(element.querySelector(".sdk-page-header")).not.toBeNull();
-      }, { timeout: 5000 });
+      });
 
       // Switch to Table mode via official SegmentedControl in PageHeader.
       const tableTab = Array.from(element.querySelectorAll<HTMLButtonElement>("button")).find(
@@ -668,7 +675,7 @@ describe("builtin-product-data-browser panel", () => {
         expect(element.textContent).toContain("Order No");
         expect(element.textContent).toContain("ORD-001");
         expect(element.textContent).toContain("ORD-002");
-      }, { timeout: 5000 });
+      });
       expect(element.querySelector(".db-table-toolbar")).toBeNull();
       expect(element.querySelector(".sdk-object-list-row-chevron")).toBeNull();
       const instanceTableProjection = projections.get("builtin-product-9f3c1e20-4b7d-4e92-a814-000000000009");
@@ -853,6 +860,22 @@ describe("builtin-product-data-browser panel", () => {
     }
   });
 
+  it("leaves the business table unselected when the reader has no browsable types", async () => {
+    const route = mountBrowserRoute({ emptyBusinessCatalogue: true });
+    const { app, element } = await route.open(panelAddress(dataBrowserUse.path, { viewMode: "table" }));
+    try {
+      await vi.waitFor(() => {
+        expect(route.readLog.map(read => read.member)).toEqual(expect.arrayContaining(["classPicker", "classCatalogProbe"]));
+        expect(element.querySelector('.sdk-inline-reference-picker[data-state="empty"]')).not.toBeNull();
+        expect(element.querySelector(".db-table-empty")).not.toBeNull();
+      });
+      expect(route.router.currentRoute.value.query.selectedClass).toBeUndefined();
+      expect(route.readLog.some(read => read.member === "instanceTable")).toBe(false);
+    } finally {
+      app.unmount();
+    }
+  });
+
   it("opens in-page presentation configuration dialog in table mode and invokes detailPanelForm, clearDetailPanel, and /ontology/panels navigation", async () => {
     const route = mountBrowserRoute({ canConfigure: true });
     const { app, element } = await route.open(
@@ -868,7 +891,7 @@ describe("builtin-product-data-browser panel", () => {
         );
         expect(found).toBeTruthy();
         return found!;
-      }, { timeout: 5000 });
+      });
 
       const urlBefore = route.router.currentRoute.value.fullPath;
       configBtn.click();
@@ -877,7 +900,7 @@ describe("builtin-product-data-browser panel", () => {
         expect(document.body.textContent).toContain("Configure object presentation");
         expect(document.body.textContent).toContain("Custom Order Detail");
         expect(route.readLog.some((r) => r.member === "detailPanelForm")).toBe(true);
-      }, { timeout: 5000 });
+      });
       // Dialog toggle stays purely local and never enters the URL.
       expect(route.router.currentRoute.value.fullPath).toBe(urlBefore);
 
@@ -941,7 +964,7 @@ describe("builtin-product-data-browser panel", () => {
     try {
       await vi.waitFor(() => {
         expect(route.readLog.some((r) => r.member === "instanceGraph" && r.dataName === "overview")).toBe(true);
-      }, { timeout: 5000 });
+      });
 
       const searchInput = element.querySelector<HTMLInputElement>('[data-graph-inspector] .db-graph-search-input input')!;
       expect(searchInput).toBeTruthy();
@@ -1017,7 +1040,7 @@ describe("builtin-product-data-browser panel", () => {
     try {
       await vi.waitFor(() => {
         expect(element.querySelector("[data-graph-stats-summary]")?.textContent).toContain("Showing 2 / 17 instances");
-      }, { timeout: 5000 });
+      });
 
       const infoBtn = element.querySelector<HTMLButtonElement>("[data-graph-info-trigger]")!;
       expect(infoBtn).toBeTruthy();
@@ -1038,6 +1061,12 @@ describe("builtin-product-data-browser panel", () => {
         );
         expect(metas).toContain("12");
         expect(metas).toContain("5");
+      });
+      const orderOption = Array.from(document.querySelectorAll<HTMLElement>(".el-select-dropdown__item"))
+        .find(item => item.textContent?.includes("Order Display"))!;
+      orderOption.click();
+      await vi.waitFor(() => {
+        expect(element.querySelector("[data-graph-search-scope]")?.textContent).toContain("Order Display");
       });
     } finally {
       app.unmount();

@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { runtimeSessionRunFrameSchema } from "@ontomato/contracts/agent-runtime-events";
-import { agentHostSessionRunFrameSchema } from "@ontomato/contracts/agent-host";
+import { agentHostSessionHistorySchema, agentHostSessionRunFrameSchema } from "@ontomato/contracts/agent-host";
 import { presentationFrameSchema, type PresentationResult } from "@ontomato/contracts/agent-presentation";
 import type {
   AgentHostService,
@@ -15,6 +15,8 @@ import { installWorkbenchIdentity } from "../../../identity/installed";
 import type { AuthenticatedRequest } from "../../../utils/request-identity";
 import { HttpError } from "../../../utils/errors";
 import { createAgentHostRouter } from "../agent-host";
+import { installContentLayout } from "../../../content/layout";
+import { assistantStore } from "../../../services/assistant/store";
 import { browserEventsRouter } from "../browser-events";
 import { openBrowserEventConnection } from "../../../__tests__/fixtures/browser-events";
 import { callbackCredential, unwrapCallbackCredential } from "../../../services/agent-runtime/callback-credential";
@@ -94,15 +96,26 @@ let statusCalls: Array<{ sessionIds: string[] }> = [];
 let readableCalls: string[][] = [];
 let liveRunStreams = false;
 const upstreamStreams = new Set<ServerResponse>();
+let taskReadError = false;
+const missingTaskName = { code: "DELEGATED_TASK_NAME_MISSING", message: "Stored delegated task has no display name" };
+const taskRequests: string[] = [];
 const writeRuntimeFrame = (response: ServerResponse, frame: unknown) =>
   response.write(`data: ${JSON.stringify(frame)}\n\n`);
 
 beforeAll(async () => {
   installWorkbenchIdentity(identity);
+  installContentLayout({ runtimeRoot: process.cwd(), publicSkillsRoot: process.cwd(), prompts: [], knowledgeRoot: process.cwd(), runtimeResources: [] });
+  const { default: assistantRouter } = await import("../assistant");
   fake = fakeService();
   runtimeServer = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
+    if (taskReadError && req.url === `/v1/channel/sessions/${sessionId}/tasks`) {
+      taskRequests.push(req.url);
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: missingTaskName }));
+      return;
+    }
     if (req.url === "/v1/sessions/status") {
       const body = JSON.parse(raw) as { sessionIds: string[] };
       statusCalls.push(body);
@@ -164,6 +177,9 @@ beforeAll(async () => {
   });
   app.use("/api/browser-events", browserEventsRouter);
   app.use("/api/assistant", createAgentHostRouter(fake.service));
+  app.use("/api/assistant-tasks-fixture", assistantRouter);
+  const { default: observeRouter } = await import("../ops-diagnosis");
+  app.use("/api/observe", observeRouter);
   server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -202,6 +218,27 @@ it("creates a session with the verified owner and replays the same id", async ()
   expect(await (await create()).json()).toEqual({ session: view, replayed: false });
   expect(await (await create()).json()).toEqual({ session: view, replayed: true });
   expect(fake.seen()).toEqual([owner, owner]);
+});
+
+it("refuses to open a new conversation for a run's callback, and opens one for a person in a preview", async () => {
+  const create = (headers: Record<string, string>) => fetch(url + "/sessions", {
+    method: "POST", headers: { ...auth, "Idempotency-Key": secondSessionId, ...headers }, body: JSON.stringify({ agentId }),
+  });
+  const seen = fake.seen().length;
+  const refused = await create({ "X-Ontomato-Agent-Execution": runId });
+  expect(refused.status).toBe(403);
+  expect(await refused.json()).toMatchObject({ error: { code: "FORBIDDEN" } });
+  expect(fake.seen()).toHaveLength(seen);
+  expect((await create({ "X-Ontomato-Execution-Context": 'preview' })).status).toBe(201);
+});
+
+it("refuses a run's callback messaging an existing conversation as its user", async () => {
+  const response = await fetch(url + `/sessions/${sessionId}/runs`, {
+    method: "POST", headers: { ...auth, "Idempotency-Key": runId, "X-Ontomato-Agent-Execution": runId },
+    body: JSON.stringify({ message: "Count the orders" }),
+  });
+  expect(response.status).toBe(403);
+  expect(await response.json()).toMatchObject({ error: { code: "FORBIDDEN", message: "A run starts agents through its own agent channel" } });
 });
 
 it("renames only the caller's conversation and rejects blank or oversized titles", async () => {
@@ -279,6 +316,79 @@ async function openConnection(headers: Record<string, string> = auth) {
 
 afterEach(() => {
   for (const connection of browserConnections.splice(0)) connection.close();
+});
+
+it("registers paged history and per-run events only at the released observe endpoint", async () => {
+  const { diagnosisService } = await import("../../../services/ops-diagnosis/service");
+  const { RuntimeClient } = await import("../../../infrastructure/agent-runtime/client");
+  const data = agentHostSessionHistorySchema.parse({
+    session: { ...view, applicationId: null }, messages: [], pendingQuestions: [], runs: [], latestRun: null,
+    page: { olderCursor: null, nextCursor: null, throughCursor: sessionId + ":0", messageSeq: 0 },
+  });
+  const history = vi.spyOn(diagnosisService, "history").mockResolvedValue(data);
+  const ownRun = vi.spyOn(diagnosisService, "ownRun").mockImplementation(fake.service.ownRun);
+  const frame = { type: "snapshot_required", runId, reason: "buffer_lost" } as const;
+  const stream = vi.spyOn(RuntimeClient.prototype, "stream").mockImplementation(async (_cursor, publish) => { await publish(frame); });
+  try {
+    const assistant = base + "/api/assistant-tasks-fixture";
+    const observe = base + "/api/observe/agent";
+    const historyPath = `/sessions/${sessionId}/history?before=previous-page`;
+    const streamId = randomUUID();
+    const eventPath = `/sessions/${sessionId}/runs/${runId}/events?afterSeq=7&streamId=${streamId}`;
+    const connection = await openConnection();
+    expect((await fetch(assistant + historyPath, { headers: auth })).status).toBe(404);
+    expect((await connection.subscribe(assistant + eventPath)).registration.status).toBe(404);
+    expect(history).not.toHaveBeenCalled();
+    expect(stream).not.toHaveBeenCalled();
+
+    const response = await fetch(observe + historyPath, { headers: auth });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(data);
+    expect(history).toHaveBeenCalledWith(sessionId, owner, { before: "previous-page" });
+    const outsider = { ...auth, "fixture-auth": "bob" };
+    const denied = await (await openConnection(outsider)).subscribe(observe + eventPath);
+    expect(denied.registration.status).toBe(404);
+    expect(stream).not.toHaveBeenCalled();
+    const subscription = await connection.subscribe(observe + eventPath);
+    expect(subscription.registration.status).toBe(204);
+    expect(await subscription.reader.read()).toEqual({ done: false, value: frame });
+    expect(ownRun).toHaveBeenLastCalledWith(sessionId, runId, owner);
+    expect(stream).toHaveBeenCalledWith({ runId, streamId, seq: 7 }, expect.any(Function), expect.any(AbortSignal));
+  } finally {
+    history.mockRestore();
+    ownRun.mockRestore();
+    stream.mockRestore();
+  }
+});
+
+it("preserves the Runtime stored-task error through Workbench GET only for the session owner", async () => {
+  const session = vi.spyOn(assistantStore, "session").mockImplementation(async (id, viewer) => {
+    if (id !== sessionId || viewer.domainId !== owner.domainId || viewer.userId !== owner.userId)
+      throw new HttpError(404, "Session not found", "NOT_FOUND");
+    return {
+      id, domain_id: owner.domainId, owner_id: owner.userId, agent_id: agentId, title: view.title,
+      application_id: null, workspace_id: null, latest_run_id: null, origin: "user",
+      created_at: new Date(view.createdAt), updated_at: new Date(view.updatedAt),
+    };
+  });
+  const tasks = `${base}/api/assistant-tasks-fixture/sessions/${sessionId}/tasks`;
+  taskRequests.length = 0;
+  taskReadError = true;
+  try {
+    const outsider = { ...auth, "fixture-auth": "bob" };
+    const denied = await fetch(tasks, { headers: outsider });
+    expect(denied.status).toBe(404);
+    expect(await denied.json()).toMatchObject({ error: { code: "NOT_FOUND" } });
+    expect(taskRequests).toHaveLength(0);
+
+    const get = await fetch(tasks, { headers: auth });
+    expect(get.status).toBe(500);
+    expect(await get.json()).toMatchObject({ error: missingTaskName });
+    expect(taskRequests).toEqual([`/v1/channel/sessions/${sessionId}/tasks`]);
+  } finally {
+    taskReadError = false;
+    session.mockRestore();
+  }
 });
 
 it("forwards ready and only the caller's readable run notices", async () => {

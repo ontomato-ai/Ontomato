@@ -26,7 +26,7 @@ import {
 defineOptions({ name: "ProductAssetGraph" });
 
 /**
- * Platform-dedicated layered product asset reference graph (`panelUsable: false`).
+ * Layered product asset reference graph.
  *
  * Shared across Product Overview, Projection Detail, Panel Detail, and Application Detail. Accepts either a bound
  * `graph` datum (`panelRecord` or raw `{ nodes, edges }`) or a direct `graph` prop, lays out asset cards in fixed
@@ -332,6 +332,7 @@ defineExpose({ fit, zoomIn, zoomOut, actualSize, scale });
       :result="graphState"
       :labels="dataStateLabels"
       :empty-hint="emptyDescription"
+      fill
     >
     <template #default>
       <div
@@ -528,6 +529,10 @@ defineExpose({ fit, zoomIn, zoomOut, actualSize, scale });
 
 <style scoped>
 .sdk-product-asset-graph-host {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   min-width: 0;
   max-width: 100%;
 }

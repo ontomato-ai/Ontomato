@@ -3,7 +3,10 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { RuntimeStore } from "../store";
 import { RuntimeModelSettings } from "../model-settings";
+import { litellmEntry } from "../model";
 import { emptyModelSettings } from "../model-migration";
+import { ModelGatewayClient } from "../gateway-client";
+import { describeModelReasoning } from "../model-reasoning";
 import { sealModelKey } from "@ontomato/contracts/model-key-seal";
 const database = process.env.RUNTIME_TEST_DATABASE_URL;
 if (!database) throw new Error("Set RUNTIME_TEST_DATABASE_URL to a disposable PostgreSQL database");
@@ -28,13 +31,75 @@ describe("persisted domain model settings and upgrade", () => {
     const raw = (await store.pool.query(`SELECT settings FROM ${store.table("model_settings")} WHERE domain_id='d1'`)).rows[0].settings;
     expect(raw.connections.gateway.apiKey).toMatch(/^enc:v1:/);
     expect(JSON.stringify(raw)).not.toContain("sk-first");
-    await models.save("d1", saved);
-    await expect(models.save("d2", saved)).rejects.toMatchObject({ code: "INVALID_REQUEST" });
-    await expect(models.save("d1", { ...saved, connections: { gateway: { ...saved.connections.gateway, apiKey: "******9999" } } })).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    const { descriptions: _descriptions, ...write } = saved;
+    await models.save("d1", write);
+    await expect(models.save("d2", write)).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    await expect(models.save("d1", { ...write, connections: { gateway: { ...saved.connections.gateway, apiKey: "******9999" } } })).rejects.toMatchObject({ code: "INVALID_REQUEST" });
     expect(await models.get("d1")).toEqual(saved);
     expect((await models.resolve("d1", null)).name).toBe("vendor/chat");
     await expect(models.resolve("d1", "missing/chat")).rejects.toMatchObject({ code: "MODEL_NOT_CONFIGURED" });
     expect(JSON.stringify(await models.options("d1"))).not.toContain("apiKey");
+  });
+  it("keeps overrides and private model parameters out of model options", async () => {
+    const model = { type: "chat" as const, model: "deepseek-flash", connection: "official", responseMode: "complete" as const,
+      extraHeaders: { "X-Model": "private-header" }, additionalRequestParameters: { stop: ["private", null] } };
+    const config = { ...emptyModelSettings(),
+      connections: { official: { provider: "deepseek" as const, apiKey: "private-key" } },
+      models: { main: model, hidden: { ...model, overrides: { capabilities: [] } },
+        stale: { ...model, overrides: { reasoningWire: "removed/wire" } } },
+      defaultModel: "main", defaultReasoningLevel: "none" as const };
+    await models.save("directory", config);
+    const read = await models.get("directory");
+    expect(read.descriptions?.stale?.wireError).toContain("removed/wire");
+    expect(read.descriptions?.hidden?.capabilities).toEqual([]);
+    const options = await models.options("directory");
+    expect(options.models).toContainEqual({ name: "main", type: "chat", levels: ["default", "none", "low", "high", "max"] });
+    expect(JSON.stringify(options)).not.toContain("private");
+    expect(read.models.main).toMatchObject({ responseMode: "complete" });
+    const lease = litellmEntry(await models.resolve("directory"));
+    expect(lease.model_info).toMatchObject({
+      response_mode: "complete",
+      reasoning_plan: { "openai-chat-completions": { kind: "standard", actual: "none" } },
+      additional_request_parameters: model.additionalRequestParameters,
+    });
+    expect(lease.litellm_params.extra_headers).toEqual(model.extraHeaders);
+    await expect(models.resolve("directory", "stale")).rejects.toMatchObject({ code: "MODEL_REASONING_WIRE_UNAVAILABLE" });
+  });
+  it("shows the saved DeepSeek capability override and keeps incompatible Kimi levels visible in preview", async () => {
+    const moonshot = describeModelReasoning("moonshot", undefined, "kimi-k3");
+    const wire = moonshot.wireOptions.find(option => option.provider === "moonshot" && option.fields.includes("reasoning_effort"))!;
+    const flash = { type: "chat" as const, model: "deepseek-v4-flash", connection: "deepseek" };
+    const config = { ...emptyModelSettings(),
+      connections: {
+        deepseek: { provider: "deepseek" as const, apiKey: "model-key" },
+        azure: { provider: "azure" as const, apiKey: "model-key", apiBase: "https://deployment.test" },
+      },
+      models: { flash, kimi: { type: "chat" as const, model: "kimi-k3", connection: "azure",
+        overrides: { reasoningWire: wire.ref } } },
+    };
+    await models.save("catalog-disagreement", config);
+    expect((await models.resolve("catalog-disagreement", "flash")).supportsVision).toBe(false);
+    await models.save("catalog-disagreement", { ...config, models: {
+      ...config.models, flash: { ...flash, overrides: { capabilities: ["reasoning", "vision"] } },
+    } });
+    const read = await models.get("catalog-disagreement");
+    expect(read.descriptions?.flash?.directoryCapabilities).not.toContain("vision");
+    expect(read.descriptions?.flash?.capabilities).toContain("vision");
+    expect(read.models.flash).toMatchObject({ overrides: { capabilities: ["reasoning", "vision"] } });
+    expect((await models.resolve("catalog-disagreement", "flash")).supportsVision).toBe(true);
+
+    const gateway = new ModelGatewayClient("http://unused.test", "http://unused.test");
+    gateway.preview = async (entry) => {
+      const plan = entry.model_info.reasoning_plan!["openai-chat-completions"]!;
+      if ("error" in plan || plan.kind === "omit") throw new Error("Expected an encodable Chat level");
+      return { selected: plan.selected, actual: plan.actual };
+    };
+    const { preview } = await models.describeDraft("catalog-disagreement",
+      { target: { kind: "model", name: "kimi" }, preview: true }, gateway, new AbortController().signal);
+    expect(preview).toContainEqual({
+      endpoint: "openai-responses", selected: "none", actual: null,
+      error: "openai-responses cannot express reasoning level none",
+    });
   });
   it("upgrades once, exposes the mapping, and acknowledges repeated Java imports without overwriting edits", async () => {
     const legacy = { models: [{ name: "main", modelName: "chat", baseUrl: "https://gateway/v1",
@@ -42,11 +107,14 @@ describe("persisted domain model settings and upgrade", () => {
     await store.pool.query(`INSERT INTO ${store.table("model_settings")} VALUES($1,$2)`, ["upgrade", legacy]);
     await models.initialize();
     expect((await models.migrationMap("upgrade")).references).toEqual({ main: "chat" });
-    const input = { baseUrl: "https://gateway/v1", apiKey: "key", modelName: "embed", dimensions: 2 };
+    const input = { baseUrl: "https://gateway/v1", apiKey: "key", modelName: "embed", dimensions: 2, sendDimensions: false };
     const first = await models.importEmbedding("upgrade", input);
     expect(first).toEqual({ importedModelId: "embed", embeddingModelId: "embed" });
-    const saved = await models.get("upgrade"); saved.embeddingModel = null;
-    await models.save("upgrade", saved);
+    expect((await models.get("upgrade")).models.embed).toMatchObject({ dimensions: 2, sendDimensions: false });
+    expect(litellmEntry(await models.resolve("upgrade", "embed", "embedding")).model_info)
+      .toMatchObject({ dimensions: 2, send_dimensions: false });
+    const { descriptions: _descriptions, providers: _providers, defaultContextWindow: _defaultContextWindow, ...saved } = await models.get("upgrade");
+    await models.save("upgrade", { ...saved, embeddingModel: null });
     await models.initialize();
     expect(await models.importEmbedding("upgrade", input)).toEqual({ importedModelId: "embed", embeddingModelId: null });
     expect(Object.keys((await models.get("upgrade")).models)).toEqual(["chat", "embed"]);

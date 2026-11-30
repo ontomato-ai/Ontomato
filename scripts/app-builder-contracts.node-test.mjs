@@ -16,7 +16,7 @@ for (const [command, option] of [
         env: { ...process.env, ONTOMATO_URL: "http://127.0.0.1:1", ONTOMATO_API_KEY: "test-only" },
       });
       assert.notEqual(result.status, 0);
-      assert.ok(result.stderr.includes(command[0].startsWith("prod-") ? "BUILD_TEST_UNSUPPORTED" : `${option}: expected a finite number`), result.stderr);
+      assert.ok(result.stderr.includes(command[0].startsWith("prod-") ? `Unknown command: ${command[0]}` : `${option}: expected a finite number`), result.stderr);
       assert.ok(!result.stderr.includes("fetch failed"), result.stderr);
     });
   }
@@ -28,7 +28,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { analystCommand } from "../agent-skills/ontomato-analyst/client.mjs";
+import { ontologyQueryCommand } from "../agent-skills/ontomato-analyst/client.mjs";
 import { panelRegistrationClient } from "../agent-skills/ontomato-app-builder/scripts/panel-registration.mjs";
 
 test("deletes a panel by ID without loading its obsolete definition", async () => {
@@ -52,7 +52,7 @@ test("deletes a panel by ID without loading its obsolete definition", async () =
 
 test("shared analyst numeric options reject invalid values before HTTP", async () => {
   for (const command of [["distinct-values", "person", "id"], ["metrics", "question"], ["knowledge", "question"]])
-    await assert.rejects(analystCommand({ envUrl: "http://127.0.0.1:1" }, [...command, "--limit", "NaN"]), /--limit: expected a finite number/);
+    await assert.rejects(ontologyQueryCommand({ envUrl: "http://127.0.0.1:1" }, [...command, "--limit", "NaN"]), /--limit: expected a finite number/);
 });
 
 test("skill Action execution preserves complete explicit parameters and owner errors", async () => {
@@ -63,10 +63,7 @@ test("skill Action execution preserves complete explicit parameters and owner er
       response.end(JSON.stringify({workspaceId:"11111111-1111-4111-8111-111111111111"}));
       return;
     }
-    if(request.url.endsWith("/build-tests")) {
-      response.setHeader("content-type","application/json");response.end(JSON.stringify({contextId:"22222222-2222-4222-8222-222222222222"}));return;
-    }
-    assert.deepEqual(JSON.parse(request.headers["x-ontomato-execution-context"]),{kind:"build-test",contextId:"22222222-2222-4222-8222-222222222222"});
+    assert.equal(request.headers["x-ontomato-execution-context"], undefined);
     let text = "";
     for await (const chunk of request) text += chunk;
     const match = text.match(/name="param"\r\n\r\n([^\r]+)/);
@@ -88,37 +85,20 @@ test("skill Action execution preserves complete explicit parameters and owner er
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
 
-for(const command of ["status","stop"]) {
-  test(`test ${command} reports NONE for an absent workspace context`,async()=>{
-    const methods=[];
-    const server=createServer((request,response)=>{
-      methods.push(request.method);response.setHeader("content-type","application/json");response.end("null");
-    });
-    await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
-    try {
-      const result=await promisify(execFile)(process.execPath,["agent-skills/ontomato-app-builder/scripts/ontomato.mjs","test",command,"--workspace","11111111-1111-4111-8111-111111111111"],{
-        env:{...process.env,ONTOMATO_URL:`http://127.0.0.1:${server.address().port}`,ONTOMATO_API_KEY:"test-only"},
-      });
-      assert.deepEqual(JSON.parse(result.stdout),{workspaceId:"11111111-1111-4111-8111-111111111111",contextId:null,status:"NONE"});
-      assert.deepEqual(methods,[command==="status"?"GET":"DELETE"]);
-    } finally {await new Promise(resolve=>server.close(resolve));}
-  });
-}
 
-test("agent dispatch carries build-test context and preserves the entry-point refusal",async()=>{
+test("agent dispatch preserves the entry-point refusal",async()=>{
   const paths=[];
   const server=createServer((request,response)=>{
     paths.push(request.url);response.setHeader("content-type","application/json");
-    if(request.url.endsWith("/build-tests")) {response.end(JSON.stringify({contextId:"22222222-2222-4222-8222-222222222222"}));return;}
-    assert.deepEqual(JSON.parse(request.headers["x-ontomato-execution-context"]),{kind:"build-test",contextId:"22222222-2222-4222-8222-222222222222"});
-    response.writeHead(422);response.end(JSON.stringify({success:false,code:"BUILD_TEST_UNSUPPORTED",message:"Agent commands are unavailable in build tests"}));
+    assert.equal(request.headers["x-ontomato-execution-context"], undefined);
+    response.writeHead(422);response.end(JSON.stringify({success:false,code:"PREVIEW_WRITE_FORBIDDEN",message:"Agent commands are unavailable in previews"}));
   });
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   try {
     await assert.rejects(promisify(execFile)(process.execPath,["agent-skills/ontomato-app-builder/scripts/ontomato.mjs","agent","list","--workspace","11111111-1111-4111-8111-111111111111"],{
       env:{...process.env,ONTOMATO_URL:`http://127.0.0.1:${server.address().port}`,ONTOMATO_API_KEY:"test-only"},
-    }),error=>error.stderr.includes("Agent commands are unavailable in build tests"));
-    assert.equal(paths.length,2);assert.ok(paths[1].endsWith("/platform/agent-channel/commands"));
+    }),error=>error.stderr.includes("Agent commands are unavailable in previews"));
+    assert.equal(paths.length,1);assert.ok(paths[0].endsWith("/platform/agent-channel/commands"));
   } finally {await new Promise(resolve=>server.close(resolve));}
 });
 
@@ -136,7 +116,7 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
   };
   const source = {
     kind: "candidate", workspace: { id: workspaceId, ref }, panel,
-    previewContext: { kind: "build-test", test: null },
+    previewContext: { kind: "preview" },
   };
   const requests = [];
   const sdkPath = "/apps-sdk/current";
@@ -193,7 +173,12 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
     { componentId: "MetricChart", data: {} },
     { componentId: "AgentChat", data: {}, inputs: { sessionId: { kind: "scalar", type: "string" } }, outputs: { sessionId: { kind: "scalar", type: "string" } } },
   ] };
+  const checksUrl = new URL("../packages/contracts/src/panel-check.ts", import.meta.url);
+  const assetChecksUrl = new URL("../packages/contracts/src/application-assets.ts", import.meta.url);
+  const loader = new URL("../packages/contracts/node_modules/tsx/dist/loader.mjs", import.meta.url);
   const checkModule = `
+    export { panelComponentResultsSchema, panelComponentAcceptsResult, sdkGenericPanelReadResultIds } from ${JSON.stringify(checksUrl.href)};
+    export { APPLICATION_ASSET_ROOT, isApplicationAssetSourcePath, scanPanelContentAssetReferences, validateApplicationAssetBytes, validateApplicationSourceTotalSize } from ${JSON.stringify(assetChecksUrl.href)};
     const ok = data => ({ success: true, data });
     const invalid = issues => ({ success: false, error: { issues } });
     const parse = value => value;
@@ -230,6 +215,22 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
     export const domainApplicationIconKeys = ["app-window", "folder", "calendar"];
     export const applicationCatalogueRecordSchema = { parse };
     export const applicationSourceManifestSchema = { safeParse: ok };
+    export const applicationCatalogueCreateSchema = { safeParse: ok };
+    export const applicationEntriesUpdateSchema = { safeParse: ok };
+    export const applicationPanelReferencesRequestSchema = {
+      safeParse: body => {
+        if (body.icon !== undefined && !domainApplicationIconKeys.includes(body.icon)) {
+          return invalid([{ path: ["icon"], message: "Invalid icon" }]);
+        }
+        for (let i = 0; i < (body.uses ?? []).length; i++) {
+          const icon = body.uses[i]?.icon;
+          if (icon !== undefined && !domainApplicationIconKeys.includes(icon)) {
+            return invalid([{ path: ["uses", i, "icon"], message: "Invalid icon" }]);
+          }
+        }
+        return ok(body);
+      },
+    };
     export const applicationIdentityUpdateSchema = { parse, partial: () => ({ strict: () => ({ parse }) }) };
     export async function panelModuleImports(source) {
       if (source.includes("element-plus")) throw new Error("A panel's module imports element-plus, which the platform does not give it");
@@ -372,8 +373,30 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
         inlineRecords.delete(inlinePanelPath);
         response.end(JSON.stringify(deletedPanel));
       }
-    } else if (request.url.startsWith("/api/product-projections/") && request.url.endsWith("/used-by")) {
-      response.end(JSON.stringify(projectionUsage));
+    } else if (request.method === "POST" && request.url === "/api/product-panels/read-batch") {
+      response.end(JSON.stringify({
+        results: body.reads.map(({ memberPath, dataName }) => {
+          const member = memberPath[0]?.member;
+          if (member === "summary" && dataName === "record") {
+            return { status: "ready", value: { outputs: { hiddenUsedByCount: projectionUsage.hiddenCount } } };
+          }
+          if (member === "usedByList" && dataName === "rows") {
+            return {
+              status: "ready",
+              value: projectionUsage.panels.map(panel => ({
+                primaryKey: panel.id,
+                className: "platform:ProductPanel",
+                label: panel.name,
+                fields: {
+                  id: panel.id,
+                  panel: { kind: "reference", className: "platform:ProductPanel", primaryKey: panel.id, label: panel.name },
+                },
+              })),
+            };
+          }
+          return { status: "error", message: `Unexpected projection usage read ${member}.${dataName}` };
+        }),
+      }));
     } else if (request.url === inlinePanelPath || request.url.startsWith("/api/product-projections/")) {
       const kind = request.url === inlinePanelPath ? "panel" : "projection";
       const existing = inlineRecords.get(request.url);
@@ -407,7 +430,7 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   const directory = await mkdtemp(join(tmpdir(), "ontomato-panel-check-"));
-  const run = (...args) => promisify(execFile)(process.execPath, ["agent-skills/ontomato-app-builder/scripts/ontomato.mjs", ...args, "--workspace", workspaceId], {
+  const run = (...args) => promisify(execFile)(process.execPath, ["--import", loader.href, "agent-skills/ontomato-app-builder/scripts/ontomato.mjs", ...args, "--workspace", workspaceId], {
     env: { ...process.env, ONTOMATO_WORKBENCH_URL: base, ONTOMATO_ONTOLOGY_URL: base + "/owner",
       ONTOMATO_API_KEY: "author-key" },
   });
@@ -1116,7 +1139,6 @@ test("process-admin and workflow-maker clients call single POST /action/trial an
 
 test("standalone MetricView authoring closes its window when a bound query package fails", async () => {
   const runId = "11111111-1111-4111-8111-111111111111";
-  const contextId = "22222222-2222-4222-8222-222222222222";
   const definition = {
     function: { queryPackage: { manifest: { parameterDefs: [{ name: "count", value: 1 }] } } },
     bindings: [{ parameters: { count: 2 } }],
@@ -1129,8 +1151,7 @@ test("standalone MetricView authoring closes its window when a bound query packa
     const context = request.headers["x-ontomato-execution-context"];
     requests.push({ path: request.url, method: request.method, context, body });
     response.setHeader("content-type", "application/json");
-    if (request.url.endsWith("/build-tests")) response.end(JSON.stringify({ contextId }));
-    else if (request.url.endsWith("/gates")) response.end(JSON.stringify({ runId }));
+    if (request.url.endsWith("/gates")) response.end(JSON.stringify({ runId }));
     else if (request.url.endsWith("/close")) response.end(JSON.stringify({ closed: true }));
     else if (request.url.endsWith("/test")) {
       const count = body.queryPackage.manifest.parameterDefs[0].value;
@@ -1147,14 +1168,116 @@ test("standalone MetricView authoring closes its window when a bound query packa
       ONTOMATO_AUTHORING_URL: "", ONTOMATO_EXECUTION_CALLBACK: "", ONTOMATO_WORKBENCH_URL: base,
       ONTOMATO_ONTOLOGY_URL: base + "/ontology", ONTOMATO_API_KEY: "external-key" } }), /Sample query failed/);
     const root = "/ontology/ontology/ai/generation";
-    const context = JSON.stringify({ kind: "build-test", contextId });
     const trial = `${root}/${runId}/authoring/metric-view/test`;
     assert.deepEqual(requests, [
-      { path: "/api/workspaces/workspace/build-tests", method: "GET", context: undefined, body: undefined },
-      { path: root + "/gates", method: "POST", context, body: { kind: "metric" } },
-      { path: trial, method: "POST", context, body: { queryPackage: definition.function.queryPackage } },
-      { path: trial, method: "POST", context, body: { queryPackage: { manifest: { parameterDefs: [{ name: "count", value: 2 }] } } } },
+      { path: root + "/gates", method: "POST", context: undefined, body: { kind: "metric" } },
+      { path: trial, method: "POST", context: undefined, body: { queryPackage: definition.function.queryPackage } },
+      { path: trial, method: "POST", context: undefined, body: { queryPackage: { manifest: { parameterDefs: [{ name: "count", value: 2 }] } } } },
       { path: `${root}/${runId}/close`, method: "POST", context: undefined, body: {} },
     ]);
   } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+test("panel check validates application.json entry.home, declaration/entry icons, and panel.json publicationAccess against real contracts", async () => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join, resolve } = await import("node:path");
+  const { pathToFileURL } = await import("node:url");
+
+  const dir = await mkdtemp(join(tmpdir(), "app-check-real-"));
+  const checksHref = pathToFileURL(resolve("packages/contracts/src/panel-check.ts")).href;
+  const panelCheckHref = pathToFileURL(resolve("agent-skills/ontomato-app-builder/scripts/panel-check.mjs")).href;
+  const panelRegHref = pathToFileURL(resolve("agent-skills/ontomato-app-builder/scripts/panel-registration.mjs")).href;
+  const loaderHref = pathToFileURL(resolve("packages/contracts/node_modules/tsx/dist/loader.mjs")).href;
+  const runRealCheck = source => promisify(execFile)(
+    process.execPath,
+    ["--import", loaderHref, "--input-type=module", "-e", `
+      import assert from "node:assert/strict";
+      import * as checks from ${JSON.stringify(checksHref)};
+      import { checkPanelWorkspace } from ${JSON.stringify(panelCheckHref)};
+      import { panelRegistrationRecords } from ${JSON.stringify(panelRegHref)};
+      ${source}
+    `],
+  );
+  try {
+    await runRealCheck(`
+      import { mkdir, writeFile } from "node:fs/promises";
+      import { join } from "node:path";
+      const dir = ${JSON.stringify(dir)};
+      const sdkVersion = "9.9.9-test";
+      const catalogue = { version: sdkVersion, components: [] };
+      const validPanel = {
+        name: "Orders",
+        description: "",
+        visibility: "domain",
+        manifest: { state: {}, members: {} },
+      };
+      const validApp = {
+        declaration: { names: { en: "Orders" }, descriptions: {}, icon: checks.domainApplicationIconKeys[0], groups: [] },
+        entry: { path: "/applications/app-orders", renderer: "panels" },
+        initialOpenEntryIds: ["main"],
+        panelUses: [{
+          id: "main",
+          pageKey: "orders-main",
+          panelId: "panel-orders",
+          path: "/applications/app-orders/main",
+          icon: checks.domainApplicationIconKeys[0],
+          names: { en: "Main" },
+        }],
+      };
+      await mkdir(join(dir, "panels", "panel-orders"), { recursive: true });
+      await writeFile(join(dir, "panels", "panel-orders", "panel.html"), "<div>orders</div>\\n");
+      await writeFile(join(dir, "panels", "panel-orders", "panel.json"), JSON.stringify(validPanel));
+      await writeFile(join(dir, "application.json"), JSON.stringify(validApp));
+
+      const valid = await checkPanelWorkspace(dir, { checks, catalogue, version: sdkVersion });
+      assert.equal(valid.status, "valid");
+
+      await writeFile(join(dir, "application.json"), JSON.stringify({
+        ...validApp,
+        entry: { ...validApp.entry, home: "/applications/app-orders/main" },
+      }));
+      await assert.rejects(
+        checkPanelWorkspace(dir, { checks, catalogue, version: sdkVersion }),
+        error => /derived by the platform/i.test(error.message),
+      );
+
+      await writeFile(join(dir, "application.json"), JSON.stringify({
+        ...validApp,
+        declaration: { ...validApp.declaration, icon: "chat" },
+      }));
+      await assert.rejects(
+        checkPanelWorkspace(dir, { checks, catalogue, version: sdkVersion }),
+        error => /declaration\\.icon 'chat' is not available/i.test(error.message),
+      );
+
+      await writeFile(join(dir, "application.json"), JSON.stringify({
+        ...validApp,
+        panelUses: [{ ...validApp.panelUses[0], icon: "chat" }],
+      }));
+      await assert.rejects(
+        checkPanelWorkspace(dir, { checks, catalogue, version: sdkVersion }),
+        error => /panelUses\\[0\\]\\.icon 'chat' is not available/i.test(error.message),
+      );
+
+      await writeFile(join(dir, "application.json"), JSON.stringify(validApp));
+      await writeFile(join(dir, "panels", "panel-orders", "panel.json"), JSON.stringify({
+        ...validPanel,
+        publicationAccess: { kind: "domain" },
+      }));
+      await assert.rejects(
+        checkPanelWorkspace(dir, { checks, catalogue, version: sdkVersion }),
+        error => /publicationAccess/i.test(error.message),
+      );
+
+      assert.throws(
+        () => panelRegistrationRecords({
+          applications: [{ id: "app-orders", mode: "create", input: { ...validApp, entry: { ...validApp.entry, home: "/applications/app-orders/main" } } }],
+        }, checks),
+        error => /entry\\.home: unexpected field/i.test(error.message),
+      );
+    `);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

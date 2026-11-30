@@ -43,6 +43,6 @@ it("registers no default agent for withdrawn presets and keeps the remaining pag
   }
   expect(problems).toEqual([]);
   expect(registrations.get("business-knowledge")).toBe("knowledge-governance");
-  expect([...registrations.values()]).toContain("ops-diagnosis");
-  expect([...registrations.values()]).toContain("app-builder");
+  expect([...registrations.values()]).not.toContain("ops-diagnosis");
+  expect([...registrations.values()]).not.toContain("app-builder");
 });

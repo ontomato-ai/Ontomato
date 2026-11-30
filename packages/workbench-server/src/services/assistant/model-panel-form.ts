@@ -1,51 +1,50 @@
 import { z } from "zod";
-import { modelOptionsSchema, modelNameSchema } from "@ontomato/contracts/model-settings";
-import { MODEL_OPTION } from "@ontomato/contracts/platform-object-types";
-import type { PanelFormField, PanelOption } from "@ontomato/contracts/panel-projection";
-import { config } from "../../config/application";
+import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
+import { AGENT_DEFINITION } from "@ontomato/contracts/platform-object-types";
+import { modelSelectionSchema } from "@ontomato/contracts/model-settings";
+import { panelFormOptionSchema } from "@ontomato/contracts/form-fields";
+import type { PanelFormField } from "@ontomato/contracts/panel-projection";
 import { tForLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
-import { backendGet, buildBackendHeaders } from "../../utils/backend-client";
+import { HttpError } from "../../utils/errors";
 import { cachedZodToRuntimeJsonSchema } from "../../utils/zod-json-schema";
+import { readViaJava } from "../product-panels/java-panel-reads";
+import type { AssistantOwner } from "./store";
 
-export const DOMAIN_DEFAULT_MODEL_OPTION = "@default";
-
-export const modelPanelValues = z.object({ modelId: modelNameSchema.nullable() }).strict();
-export const modelSelectionWrite = z.object({ modelSelection: modelPanelValues }).strict();
-const modelOptionsResponse = z.object({ success: z.literal(true), data: z.unknown() });
+export const modelSelectionWrite = z.object({ modelSelection: modelSelectionSchema }).strict();
+export const systemFormValues = modelSelectionWrite.extend({ name: z.string().optional(), description: z.string().optional() });
 
 /**
- * The domain's chat models, headed by the empty choice, which follows the domain default and names its current model.
- * A model is offered by its public name, which is what every caller stores.
+ * The model and reasoning level choices the model settings owner offers an agent form for the selection it holds, each
+ * option's value a selection; the warning reports a held selection no longer offered.
  */
-export async function readDomainModelOptions(viewer: AssistantCredentials): Promise<PanelOption[]> {
-  const response = await backendGet("agent-model-options", `${config.dataQuery.baseUrl}/model-options`, {
-    headers: buildBackendHeaders(viewer.token, undefined, viewer.locale, viewer.apiKey, viewer.headers), retries: 1,
-  });
-  return presentDomainModelOptions(modelOptionsResponse.parse(JSON.parse(response.text)).data, viewer.locale);
-}
-
-export function presentDomainModelOptions(payload: unknown, locale?: string): PanelOption[] {
-  const { models, defaultModel } = modelOptionsSchema.parse(payload);
-  const chat = models.filter(model => model.type === "chat");
-  const current = chat.find(model => model.name === defaultModel);
-  const following: PanelOption = {
-    primaryKey: DOMAIN_DEFAULT_MODEL_OPTION,
-    value: null,
-    label: current
-      ? tForLocale(locale, "panels.agentOptions.domainDefaultModel", { model: current.name })
-      : tForLocale(locale, "panels.agentOptions.domainDefault"),
-  };
-  return [following, ...chat.map((model): PanelOption => ({ primaryKey: model.name, value: model.name, label: model.name }))];
-}
+export const modelChoicesSchema = z.object({
+  options: z.array(panelFormOptionSchema),
+  warning: z.string().min(1).optional(),
+}).strict();
+export type ModelChoices = z.infer<typeof modelChoicesSchema>;
 
 export const formJsonSchema = (schema: z.ZodTypeAny) => cachedZodToRuntimeJsonSchema(schema, { effectStrategy: "input" });
-export const modelPanelField = (locale?: string, meta?: { label?: string; help?: string; warning?: string }): PanelFormField => ({
-  path: "/modelSelection/modelId",
-  label: meta?.label ?? tForLocale(locale, "panels.agentForm.modelSelection"),
-  ...(meta?.help ? { help: meta.help } : {}),
-  ...(meta?.warning ? { warning: meta.warning } : {}),
-  valueSchema: formJsonSchema(modelPanelValues.shape.modelId),
-  required: false, readOnly: false, defaultValue: null,
-  control: { kind: "reference", objectType: MODEL_OPTION, multiple: false },
+
+/** The agent's chat model and reasoning level, chosen as one value: a model first, then one of its levels. */
+export const modelSelectionField = (choices: ModelChoices, locale?: string): PanelFormField => ({
+  path: "/modelSelection",
+  label: tForLocale(locale, "panels.agentForm.modelSelection"),
+  ...(choices.warning && { warning: choices.warning }),
+  valueSchema: formJsonSchema(modelSelectionSchema),
+  required: false, readOnly: false, defaultValue: { modelId: null },
+  control: { kind: "select", presentation: "cascade", options: choices.options },
 });
+
+/** The model settings owner's choices for the selection an agent definition form holds. */
+export async function readModelChoices(
+  { userId, domainId }: AssistantOwner, credentials: AssistantCredentials, modelSelection: unknown,
+): Promise<ModelChoices> {
+  const { results: [result] } = await readViaJava({ userId, domainId }, [{
+    source: { kind: "direct" },
+    call: { type: AGENT_DEFINITION, name: "modelChoices", parameters: { modelSelection: modelSelection as RuntimeJsonValue } },
+  }], credentials);
+  if (result?.status !== "ready")
+    throw new HttpError(502, "The model settings owner did not return the model choices", "DEPENDENCY_UNAVAILABLE");
+  return modelChoicesSchema.parse(result.payload);
+}

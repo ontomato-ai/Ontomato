@@ -18,7 +18,7 @@ import { backendPost } from "../../../utils/backend-client";
 import { registeredPanelOperation, type PanelOperationHost } from "../../product-panels/server-operations";
 import { assistantStore, type AgentRow } from "../../assistant/store";
 import {
-  grantPolicyEntries, inspectPolicyAccess, listPendingPolicyGrants, policyEntryRevokePreviewPayload, policyObjectEntryUsagePayload,
+  grantPolicyEntries, inspectPolicyAccess, listPendingPolicyGrants, policyEntryRevokePreviewPayload, policyObjectEntryUsage,
   previewEntryGrant, resolvePendingPolicyGrants,
 } from "../policy-access";
 
@@ -47,7 +47,7 @@ const entries = [
   { entryId: detailId, appId: "Shop", useId: "detail", label: "Order details", panelIds: [], agentIds: [], entryEntitlement: false },
 ];
 const rootFacts = {
-  policyId, entries, targetPolicyRoleIds: ["role-1", "role-2"],
+  policyId, entries, targetPolicyRoleIds: ["role-1", "role-2"], grantRestrictions: {},
   existingGrants: [
     { policyId, kind: "ENTRY", id: entryId, verb: "ENTER", scope: null },
     { policyId, kind: "PANEL", id: "orders-panel", verb: "USE", scope: null },
@@ -128,6 +128,16 @@ afterEach(() => {
 });
 
 describe("policy access", () => {
+  it("keeps a candidate visible but unselectable when Java says the policy cannot accept it", async () => {
+    const reason = "The default domain policy cannot grant VIEW or EDIT.";
+    post.mockResolvedValueOnce(json({ ...rootFacts, grantRestrictions: { VIEW: reason } }));
+    const record = await previewEntryGrant(viewer, domainId, policyId, [entryId]);
+    expect(structuredField(record, "candidates")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "approval", verb: "VIEW", restriction: reason, grantable: false, defaultSelected: false }),
+      expect.objectContaining({ id: "order-list", verb: "USE", grantable: true, defaultSelected: true }),
+    ]));
+  });
+
   it("combines registered roots, scoped detail mappings and the saved closure in a grant preview", async () => {
     const record = panelRecordSchema.parse(await previewEntryGrant(viewer, domainId, policyId, [entryId, detailId]));
     expect(record.primaryKey).toBe(policyId);
@@ -169,8 +179,8 @@ describe("policy access", () => {
   });
 
   it("derives object entry usage and exact revocation candidates from the same dependency context", async () => {
-    const usage = await policyObjectEntryUsagePayload(viewer, domainId, policyId);
-    expect(usage.items).toEqual(expect.arrayContaining([
+    const usage = await policyObjectEntryUsage(domainId, rootFacts);
+    expect(usage).toEqual(expect.arrayContaining([
       { kind: "PANEL", id: "orders-panel", entries: [{ id: entryId, label: "Orders" }] },
       { kind: "ACTION", id: "standalone", entries: [{ id: entryId, label: "Orders" }] },
       { kind: "ACTION", id: "step-only", entries: [] },

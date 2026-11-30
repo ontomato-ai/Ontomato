@@ -10,8 +10,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import io.ontomato.dataengine.bean.workflow.GrantScope;
 import io.ontomato.dataengine.bean.workflow.Workflow;
 import io.ontomato.dataengine.bean.workflow.WorkflowDirectoryEntry;
+import io.ontomato.dataengine.bean.workflow.WorkflowStep;
+import com.alibaba.fastjson2.JSONArray;
+import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.dao.WorkflowDao;
+import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import io.ontomato.dataengine.service.ActionService;
+import io.ontomato.dataengine.service.LangService;
+import io.ontomato.dataengine.service.OwnerRefusal;
+import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.CapabilityGrantQuery;
 import io.ontomato.dataengine.service.PlatformAccessQuery;
 import io.ontomato.dataengine.service.QueryAccessService;
@@ -199,6 +206,117 @@ class WorkflowCountBoundaryTest {
         assertThrows(ResponseStatusException.class,
                 () -> controller.roleInstanceGrantRoles().handler().read(subject, Map.of()));
         verifyNoInteractions(access, grants);
+    }
+
+    @Test
+    void workflowGrantReadsReturnOnlySelectedRowsWithTheirLocalizedLabelsAndTones() {
+        var subject = new SubjectContext(new VerifiedIdentity("domain", "member", CredentialLimit.UNRESTRICTED),
+                null, Map.of(), Set.of(), Set.of());
+        var workflow = new Workflow();
+        workflow.setId("wf");
+        var step = new WorkflowStep();
+        step.setName("Review");
+        step.setRoleCode("buyer");
+        step.setActionId("purchase");
+        step.setCaseScoped(true);
+        workflow.setSteps(List.of(step));
+        when(workflows.queryById("wf", "domain")).thenReturn(workflow);
+        when(grants.grantsInDomain("domain")).thenReturn(List.of(
+                new CapabilityGrantQuery.Grant("r", "buyer", "ACTION", "purchase", null, "wf", "1", 1, GrantScope.ALL, true),
+                new CapabilityGrantQuery.Grant("r", "buyer", "ACTION", "archive", null, "wf", "0", 2, GrantScope.ALL, false),
+                new CapabilityGrantQuery.Grant("r2", "direct", "ACTION", "purchase", null, null, null, null, GrantScope.ALL, true),
+                new CapabilityGrantQuery.Grant("r3", "other", "ACTION", "archive", null, "other", "0", 2, GrantScope.ALL, true)));
+
+        var controller = controller();
+        LangService labels = (locale, key) -> key.substring("panels.workflow.".length());
+        ReflectionTestUtils.setField(controller, "langService", labels);
+        var params = Map.<String, Object>of("primaryKey", "wf");
+        var caseRows = (JSONArray) controller.workflowPanelGrantCaseScopedSteps().handler().read(subject, params);
+        assertEquals(List.of(JSONObject.of("primaryKey", "1", "label", "Review",
+                "fieldLabels", JSONObject.of("roleCode", "fields.roleCode", "stepName", "fields.stepName", "actionName", "fields.actionName"),
+                "fields", JSONObject.of("roleCode", "buyer", "stepName", "Review", "actionName", "purchase"))), caseRows);
+
+        var current = (JSONArray) controller.workflowPanelGrantInForce().handler().read(subject, params);
+        assertEquals(1, current.size());
+        var currentRow = current.getJSONObject(0);
+        assertEquals(List.of("purchase · 1 · scope.all"), currentRow.getJSONObject("fields").get("capabilities"));
+        assertEquals(currentRow.getJSONObject("fields").get("capabilities"), currentRow.getJSONObject("tags").get("capabilities"));
+
+        var previous = (JSONArray) controller.workflowPanelGrantSuperseded().handler().read(subject, params);
+        assertEquals(1, previous.size());
+        assertEquals(List.of("archive · 2 · scope.all"), previous.getJSONObject(0).getJSONObject("fields").get("capabilities"));
+        assertEquals("info", previous.getJSONObject(0).getJSONObject("tones").getString("capabilities"));
+
+        var direct = (JSONArray) controller.workflowPanelGrantDirect().handler().read(subject, params);
+        assertEquals(1, direct.size());
+        assertEquals(List.of("purchase · scope.all"), direct.getJSONObject(0).getJSONObject("fields").get("capabilities"));
+        assertEquals("success", direct.getJSONObject(0).getJSONObject("tones").getString("capabilities"));
+        verify(management, times(4)).require(subject, WorkflowController.READ);
+    }
+
+    @Test
+    void workflowListQueryAndRecordShareOwnerRowsAndCarryOnlyRequestedConclusions() {
+        var controller = controller();
+        var authorization = mock(AuthorizationService.class);
+        var subject = new SubjectContext(new VerifiedIdentity("domain", "member", CredentialLimit.UNRESTRICTED),
+                null, Map.of(), Set.of(), Set.of());
+        ReflectionTestUtils.setField(controller, "authorization", authorization);
+        LangService messages = (locale, key) -> key.substring("panels.workflow.".length());
+        ReflectionTestUtils.setField(controller, "langService", messages);
+        when(authorization.decide(eq(subject), any(AuthorizationService.Management.class)))
+                .thenReturn(new AuthorizationService.Decision(false, "FORBIDDEN", "Unavailable"));
+        var active = workflow("active", "ACTIVE", false);
+        var revisable = workflow("revisable", "ACTIVE", true);
+        var draft = workflow("draft", "DRAFT", false);
+        var inactive = workflow("inactive", "INACTIVE", false);
+        when(workflows.queryList(null, "domain")).thenReturn(List.of(active, revisable, draft, inactive));
+        when(workflows.queryById("revisable", "domain")).thenReturn(revisable);
+        var list = (List<?>) controller.workflowPanelList().handler().read(subject, Map.of());
+        assertEquals(4, list.size());
+        var row = (JSONObject) controller.workflowPanelRecord().handler().read(subject, Map.of("primaryKey", "revisable"));
+        assertEquals(list.get(1), row);
+        var fields = row.getJSONObject("fields");
+        assertEquals(List.of("status.ACTIVE", "status.DRAFT"), fields.get("statusBadges"));
+        assertEquals("grantsUnavailable", fields.get("grantsSummary"));
+
+        var handler = (WorkbenchPanelRead.RowOperationsHandler) controller.workflowPanelQuery().handler();
+        var page = (WorkbenchPanelRead.RowOperationsResult) handler.read(subject, Map.of("search", "ACTIVE", "cursor", "1", "size", 1),
+                List.of("workflows.activate", "workflows.delete"));
+        assertEquals(JSONObject.of("rows", List.of(row), "total", 3, "nextCursor", "2"), page.payload());
+        var outcome = page.rowOperations().get("platform:Workflow");
+        assertEquals(Set.of("revisable"), outcome.keySet());
+        assertEquals(Map.of(
+                "workflows.activate", new WorkbenchPanelRead.RowOperationAvailability(null),
+                "workflows.delete", new WorkbenchPanelRead.RowOperationAvailability("unavailable.activeCannotDelete")),
+                outcome.get("revisable"));
+        var known = (JSONObject) controller.workflowPanelLifecycleState().handler()
+                .read(subject, Map.of("primaryKey", "revisable"));
+        var knownOutcomes = (Map<?, ?>) known.get("operations");
+        assertEquals(outcome.get("revisable").get("workflows.activate"), knownOutcomes.get("workflows.activate"));
+        assertEquals(outcome.get("revisable").get("workflows.delete"), knownOutcomes.get("workflows.delete"));
+        assertThrows(OwnerRefusal.class, () -> handler.read(subject, Map.of("cursor", "invalid")));
+        assertThrows(OwnerRefusal.class, () -> controller.workflowPanelRecord().handler().read(subject, Map.of("primaryKey", "missing")));
+
+        var requested = List.of("workflows.activate", "workflows.deactivate", "workflows.delete");
+        var withConclusions = (WorkbenchPanelRead.RowOperationsResult) ((WorkbenchPanelRead.RowOperationsHandler)
+                controller.workflowPanelList().handler()).read(subject, Map.of(), requested);
+        var outcomes = withConclusions.rowOperations().get("platform:Workflow");
+        assertEquals("unavailable.alreadyActive", outcomes.get("active").get("workflows.activate").unavailable().reason());
+        for (var id : List.of("draft", "inactive")) {
+            assertEquals("unavailable.notActive", outcomes.get(id).get("workflows.deactivate").unavailable().reason());
+            assertEquals(new WorkbenchPanelRead.RowOperationAvailability(null), outcomes.get(id).get("workflows.activate"));
+            assertEquals(new WorkbenchPanelRead.RowOperationAvailability(null), outcomes.get(id).get("workflows.delete"));
+        }
+        verifyNoInteractions(grants, subjects);
+    }
+
+    private static Workflow workflow(String id, String status, boolean hasDraft) {
+        var workflow = new Workflow();
+        workflow.setId(id);
+        workflow.setName(id);
+        workflow.setStatus(status);
+        workflow.setHasDraft(hasDraft);
+        return workflow;
     }
 
     private ResultActions count(String path, String request, int total) throws Exception {

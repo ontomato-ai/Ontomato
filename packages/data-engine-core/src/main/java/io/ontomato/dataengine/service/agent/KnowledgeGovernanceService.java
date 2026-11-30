@@ -16,6 +16,7 @@ import io.ontomato.dataengine.service.authorization.AuthorizationService.Credent
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Management;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.VerifiedIdentity;
 import io.ontomato.dataengine.service.authorization.ManagementOperations;
+import io.ontomato.dataengine.util.JsonSchemaError;
 import io.ontomato.dataengine.service.authorization.ManagementOperations.Operation;
 import jakarta.annotation.PostConstruct;
 import java.net.URLEncoder;
@@ -37,12 +38,14 @@ public class KnowledgeGovernanceService {
   private final OntologyAgentDefinitions definitions;
   private final QueryGrantService grants;
   private final KnowledgeService knowledge;
+  private final PendingKnowledgeService pendingKnowledge;
   private final AdminService admin;
   private final AgentExecutionAccess executions;
   private final ScheduleIdentity identities;
   private final LangService language;
   private final AuthorizationService authorization;
   private final Map<String,JSONSchema> schemas = new HashMap<>();
+  private final Map<String,JSONObject> rawSchemas = new HashMap<>();
 
   private static final Operation OPEN_WINDOW = new Operation("knowledge-governance.window.open", "Open governance window", CHANGE);
   private static final Operation CLOSE_WINDOW = new Operation("knowledge-governance.window.close", "Close governance window", CHANGE);
@@ -91,10 +94,10 @@ public class KnowledgeGovernanceService {
 
   public KnowledgeGovernanceService(OntologyAgentStore store, AgentRuntimeClient runtime,
       GovernanceRuntimeClient platform, OntologyAgentDefinitions definitions, QueryGrantService grants,
-      KnowledgeService knowledge, AdminService admin, AgentExecutionAccess executions, ScheduleIdentity identities,
+      KnowledgeService knowledge, PendingKnowledgeService pendingKnowledge, AdminService admin, AgentExecutionAccess executions, ScheduleIdentity identities,
       LangService language, AuthorizationService authorization) {
     this.store=store; this.runtime=runtime; this.platform=platform; this.definitions=definitions;
-    this.grants=grants; this.knowledge=knowledge; this.admin=admin;this.executions=executions;this.identities=identities;
+    this.grants=grants; this.knowledge=knowledge; this.pendingKnowledge=pendingKnowledge; this.admin=admin;this.executions=executions;this.identities=identities;
     this.language=language; this.authorization=authorization;
   }
 
@@ -115,15 +118,10 @@ public class KnowledgeGovernanceService {
       ALTER TABLE ontology_governance_work DROP CONSTRAINT IF EXISTS ontology_governance_work_run_id_fkey;
       """);
     var input = JSON.parseObject(definitions.resource("ontology-skills/knowledge-governance/references/inputs.json"));
-    for (String key : input.keySet()) schemas.put(key,JSONSchema.of(input.getJSONObject(key)));
-  }
-
-  public AgentRuntimeClient.SkillVersion publishSkill() throws Exception {
-    var files=new ArrayList<Map<String,String>>();
-    for (String path:List.of("SKILL.md","scripts/governance.mjs","references/commands.md","references/extraction.md"))
-      files.add(Map.of("path",path,"content",definitions.resource("ontology-skills/knowledge-governance/"+path)));
-    return runtime.publishSkill("governance-skill",Map.of(
-      "namespace",Map.of("kind","provider","provider","ontology"),"name","knowledge-governance"),files);
+    for (String key : input.keySet()) {
+      schemas.put(key,JSONSchema.of(input.getJSONObject(key)));
+      rawSchemas.put(key,input.getJSONObject(key));
+    }
   }
 
   private static JSONObject emptyWork() {
@@ -255,7 +253,7 @@ public class KnowledgeGovernanceService {
     var schema=schemas.get(action);
     if (schema==null) throw AgentHttpException.invalid("Unknown governance action");
     var result=schema.validate(input);
-    if (!result.isSuccess()) throw AgentHttpException.invalid(result.getMessage());
+    if (!result.isSuccess()) throw AgentHttpException.invalid(JsonSchemaError.explain(rawSchemas.get(action), input, result.getMessage()));
   }
   private record Material(String id,String title,String text) {}
   private static Material material(String id,String title,Object value) {
@@ -466,14 +464,10 @@ public class KnowledgeGovernanceService {
     var imported = new ArrayList<String>();
     var skipped = new ArrayList<String>();
     for (var item : records) {
-      var itemId = item.getString("id");
-      if (existing.containsKey(itemId)) {
-        skipped.add(itemId);
-      } else {
-        knowledge.addBussinessKnowledge(itemId, item.getString("title"), item.getString("text"), 0,
-            item.containsKey("tags") ? item.getList("tags", String.class) : List.of(), identity);
-        imported.add(itemId);
-      }
+      var result = pendingKnowledge.save(item.getString("id"), item.getString("title"), item.getString("text"),
+          item.containsKey("tags") ? item.getList("tags", String.class) : List.of(), identity);
+      if (result.created()) imported.add(result.knowledgeId());
+      else skipped.add(result.knowledgeId());
     }
     var receipt = JSONObject.of("imported", imported, "skipped", skipped);
     if (!imported.isEmpty()) receipt.put("status", "pending");

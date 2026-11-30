@@ -1,3 +1,4 @@
+import { agentChainStatusSchema } from "@ontomato/contracts/agent-channel";
 import { panelFormRequestSchema } from "@ontomato/contracts/panel-projection";
 import { validateBody } from "../middleware/validate";
 import { asyncHandler } from "../utils/http";
@@ -18,7 +19,6 @@ import {
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { platformService } from "../middleware/platform-service";
 import { initializeDomainPresetAgents } from "../../services/assistant/preset-initialization";
-import { agentHostSessionPageQuerySchema } from "@ontomato/contracts/agent-host";
 import { z } from "zod";
 import { agentSkillTargetSchema } from "@ontomato/contracts/skills";
 import {
@@ -29,18 +29,15 @@ import {
   assistantFeedbackWriteSchema,
 } from "@ontomato/contracts/assistant-chat";
 import { assistantService } from "../../services/assistant/service";
-import { agentTasksFrameSchema } from "@ontomato/contracts/agent-tasks";
 import { authoringKindSchema, authoringTestRecordSchema } from "@ontomato/contracts/authoring";
 import { executeAuthoring } from "../../services/assistant/authoring";
-import { publicFrame, publicSnapshot } from "../../platform/agent-runtime/projection";
-import { RuntimeClient, readSseFrames, readRuntimeFrames } from "../../infrastructure/agent-runtime/client";
+import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
 const router: ReturnType<typeof Router> = Router(),
   uuid = z.string().uuid();
 
 import { context, id, wrap } from "../utils/agent-host";
 import { getRequestId } from "../../logging/log-context";
 import { createAgentHostRouter } from "./agent-host";
-import { publishBrowserEvents } from "./browser-events";
 
 function wrapDefinitionWrite(write: (req: Request, res: Response) => Promise<void>): RequestHandler {
   return wrap(async (req, res) => {
@@ -58,15 +55,21 @@ function wrapDefinitionWrite(write: (req: Request, res: Response) => Promise<voi
 }
 router.get("/agents", wrap(async (req, res) => {
   const c = context(req);
-  const { excludePreset, ...query } = req.query;
-  const excluded = z.literal("knowledge-governance").optional().parse(excludePreset);
-  res.json(await assistantService.agents(c.owner, c.credentials, assistantAgentsQuerySchema.parse(query), excluded));
-}));
-router.get("/analysis-sessions", wrap(async (req, res) => {
-  const query = agentHostSessionPageQuerySchema.parse(req.query);
-  res.json(await assistantService.list(context(req).owner, { ...query, analysisOnly: true }));
+  res.json(await assistantService.agents(c.owner, c.credentials, assistantAgentsQuerySchema.parse(req.query)));
 }));
 router.use(createAgentHostRouter(assistantService, true));
+router.get("/sessions/:sessionId/runs/:runId/chain", wrap(async (req, res) => {
+  const { owner } = context(req), sessionId = id(req, "sessionId"), runId = id(req, "runId");
+  await assistantService.ownRun(sessionId, runId, owner);
+  const client = new RuntimeClient(owner.domainId, undefined, owner.userId);
+  res.json(agentChainStatusSchema.parse(await client.request(`/v1/channel/sessions/${sessionId}/runs/${runId}/chain`)));
+}));
+router.post("/sessions/:sessionId/runs/:runId/chain/cancel", wrap(async (req, res) => {
+  const { owner } = context(req), sessionId = id(req, "sessionId"), runId = id(req, "runId");
+  await assistantService.ownRun(sessionId, runId, owner);
+  const client = new RuntimeClient(owner.domainId, undefined, owner.userId);
+  res.json(await client.request(`/v1/channel/sessions/${sessionId}/runs/${runId}/chain/cancel`, "POST", {}));
+}));
 router.get("/sessions/:sessionId/runs/:runId/authoring/:kind/tests/:executionId", wrap(async (req, res) => {
   const { owner, credentials } = context(req);
   const kind = authoringKindSchema.parse(req.params.kind);
@@ -98,43 +101,6 @@ assistantQualityRouter.post("/runs/:runId/quality-changed", platformService, wra
 /** The conversation's work, read whole: delegated rounds under the reply that delegated them, checks under the reply that cited the checked outputs. */
 router.get("/sessions/:sessionId/tasks", wrap(async (req, res) => {
   res.json((await assistantService.tasks(id(req, "sessionId"), context(req).owner)).snapshot);
-}));
-/** Subscribe before reading the snapshot; runtime changes trigger projections without a polling loop. */
-router.post("/sessions/:sessionId/tasks/events", wrap(async (req, res) => {
-  const sessionId = id(req, "sessionId"), { owner } = context(req);
-  await publishBrowserEvents(req, res, async ({ signal, open, send }) => {
-    await assistantService.snapshot(sessionId, owner);
-    const upstream = await new RuntimeClient(owner.domainId, undefined, owner.userId)
-      .channelStream(`/v1/channel/sessions/${sessionId}/events`, signal);
-    open();
-    const frameSchema = z.union([z.object({ type: z.literal("ready") }).strict(), agentTasksFrameSchema]);
-    await readSseFrames(upstream, value => frameSchema.parse(value), async frame => {
-      if (frame.type === "ready") return;
-      const current = await assistantService.tasks(sessionId, owner, frame);
-      send({ type: "tasks_snapshot", ...current.snapshot, settled: false });
-    }, signal);
-  });
-}));
-router.get("/sessions/:sessionId/tasks/:taskId/process", wrap(async (req, res) => {
-  const { client, process } = await assistantService.taskProcess(id(req, "sessionId"), id(req, "taskId"), context(req).owner);
-  res.json(publicSnapshot(await client.run(process.runtimeSessionId, process.runtimeRunId)));
-}));
-/** The retrieval task's own run events under the same public projection as the conversation's, on its own cursor. */
-router.post("/sessions/:sessionId/tasks/:taskId/process/events", wrap(async (req, res) => {
-  const sessionId = id(req, "sessionId"), taskId = id(req, "taskId"), { owner } = context(req);
-  const after = {
-    seq: z.coerce.number().int().nonnegative().parse(req.query.afterSeq),
-    streamId: uuid.parse(req.query.streamId),
-  };
-  await publishBrowserEvents(req, res, async ({ signal, open, send }) => {
-    const { client, process } = await assistantService.taskProcess(sessionId, taskId, owner);
-    const upstream = await client.events(process.runtimeSessionId, process.runtimeRunId, after, signal);
-    open();
-    await readRuntimeFrames(upstream, async raw => {
-      const frame = publicFrame(raw);
-      if (frame) send(frame);
-    }, signal);
-  });
 }));
 router.get(
   "/agent-definitions",

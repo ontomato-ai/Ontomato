@@ -1,3 +1,4 @@
+import type { AgentHostSession } from "@ontomato/contracts/agent-host";
 import type { AssistantAgentDefinition } from "@ontomato/contracts/assistant-chat";
 import { APP_BUILDER_KIND, isAppBuilderKind } from "../app-builder/definition";
 import { OPS_DIAGNOSIS_KIND } from "../ops-diagnosis/definition";
@@ -25,11 +26,26 @@ export interface SessionRow {
   agent_id: string;
   workspace_id: string | null;
   title: string;
-  origin: "user" | "scheduled" | "delegated";
+  origin: NonNullable<AgentHostSession["origin"]>;
   latest_run_id: string | null;
+  application_id: string | null;
   created_at: Date;
   updated_at: Date;
 }
+interface SessionListOptions {
+  search?: string;
+  limit?: number;
+  agentId?: string;
+  agentIds?: string[];
+  agentKinds?: string[];
+  applicationId?: string;
+  excludeAgentKinds?: string[];
+  origins?: SessionRow["origin"][];
+  workspaceId?: string | null;
+  after?: { updatedAt: string; id: string };
+  hasRun?: boolean;
+}
+
 export interface TurnRow {
   id: string;
   session_id: string;
@@ -59,19 +75,20 @@ export interface AgentRow {
   skills: RuntimeSkillRef[];
   class_names: string[];
   enabled_mcp_service_ids: string[];
+  delegation_targets?: AssistantAgentDefinition["delegationTargets"] | null;
   sort_order: number;
+  application_id: string;
 }
 const db = () => getPostgresPool();
-const agentDefinitionScope = "domain_id=$1 AND kind NOT IN ('app-builder','ops-diagnosis')";
 const agentDefinitionColumns = { ownerId: "a.owner_id", id: "a.id::text" };
 
 function agentDefinitionVisibility(domainId: string, view: ObjectVisibilityRange, includeSystem: boolean) {
   const values: unknown[] = [domainId];
-  const kinds = includeSystem ? "domain_id=$1" : agentDefinitionScope;
-  return { where: `${kinds} AND ${objectVisibilitySql(view, agentDefinitionColumns, values)}`, values };
+  const ownership = includeSystem ? "domain_id=$1" : "domain_id=$1 AND a.application_id='agents'";
+  return { where: `${ownership} AND ${objectVisibilitySql(view, agentDefinitionColumns, values)}`, values };
 }
 
-export type AgentDefinitionSummaryRow = Pick<AgentRow, "id" | "name" | "description" | "icon" | "enabled" | "kind" | "sort_order"> & {
+export type AgentDefinitionSummaryRow = Pick<AgentRow, "id" | "name" | "description" | "icon" | "enabled" | "kind" | "sort_order" | "application_id"> & {
   editable: boolean;
 };
 
@@ -92,7 +109,7 @@ export const assistantStore = {
       `AND (a.sort_order,a.name,a.id) > ($${values.push(after.sortOrder)},$${values.push(after.name)},$${values.push(after.id)})`;
     const pageSize = limit === undefined ? "" : `LIMIT $${values.push(limit)}`;
     const { rows } = await db().query<AgentDefinitionSummaryRow>(
-      `SELECT a.id,a.kind,a.name,a.description,a.icon,a.enabled,a.sort_order,${editable} AS editable
+      `SELECT a.id,a.kind,a.name,a.description,a.icon,a.enabled,a.sort_order,a.application_id,${editable} AS editable
        FROM ${table("assistant_agents")} AS a WHERE ${where} ${selected} ${continuation}
        ORDER BY a.sort_order,a.name,a.id ${pageSize}`, values,
     );
@@ -100,7 +117,7 @@ export const assistantStore = {
   },
   async agentDefinitionExecutionUserId(domainId: string, agentId: string): Promise<string | null> {
     const { rows: [agent] } = await db().query<Pick<AgentRow, "execution_user_id">>(
-      `SELECT execution_user_id FROM ${table("assistant_agents")} WHERE ${agentDefinitionScope} AND id::text=$2`,
+      `SELECT execution_user_id FROM ${table("assistant_agents")} WHERE domain_id=$1 AND id::text=$2`,
       [domainId, agentId],
     );
     return agent?.execution_user_id ?? null;
@@ -108,7 +125,8 @@ export const assistantStore = {
   async agentDefinitionRelationRows<F extends "skills" | "execution_user_id" | "enabled_mcp_service_ids">(
     domainId: string, view: ObjectVisibilityRange, field: F, agentId?: string, executionUserIds?: readonly string[],
   ) {
-    const { where, values } = agentDefinitionVisibility(domainId, view, false);
+    const values: unknown[] = [domainId];
+    const where = `domain_id=$1 AND ${objectVisibilitySql(view, agentDefinitionColumns, values)}`;
     const agent = agentId === undefined ? "" : `AND a.id::text = $${values.push(agentId)}`;
     const executionUsers = executionUserIds === undefined ? "" : `AND a.execution_user_id = ANY($${values.push(executionUserIds)}::text[])`;
     const { rows } = await db().query<Pick<AgentRow, "id" | "kind" | "name" | F>>(
@@ -127,7 +145,7 @@ export const assistantStore = {
   async agents(domainId: string): Promise<AgentRow[]> {
     return (
       await db().query(
-        `SELECT * FROM ${table("assistant_agents")} WHERE ${agentDefinitionScope} ORDER BY sort_order,name,id`,
+        `SELECT * FROM ${table("assistant_agents")} WHERE domain_id=$1 AND application_id='agents' ORDER BY sort_order,name,id`,
         [domainId],
       )
     ).rows;
@@ -176,7 +194,7 @@ export const assistantStore = {
     c: pg.Pool | pg.PoolClient = db(),
   ): Promise<SessionRow> {
     const r = await c.query(
-      `SELECT * FROM ${table("assistant_sessions")} WHERE id=$1 AND domain_id=$2 AND owner_id=$3`,
+      `SELECT s.*, a.application_id FROM ${table("assistant_sessions")} s LEFT JOIN ${table("assistant_agents")} a ON a.id=s.agent_id AND a.domain_id=s.domain_id WHERE s.id=$1 AND s.domain_id=$2 AND s.owner_id=$3`,
       [id, owner.domainId, owner.userId],
     );
     if (!r.rowCount)
@@ -194,7 +212,7 @@ export const assistantStore = {
   },
   async domainSession(id: string, domainId: string): Promise<SessionRow> {
     const r = await db().query(
-      `SELECT * FROM ${table("assistant_sessions")} WHERE id=$1 AND domain_id=$2`,
+      `SELECT s.*, a.application_id FROM ${table("assistant_sessions")} s LEFT JOIN ${table("assistant_agents")} a ON a.id=s.agent_id AND a.domain_id=s.domain_id WHERE s.id=$1 AND s.domain_id=$2`,
       [id, domainId],
     );
     if (!r.rowCount)
@@ -220,55 +238,47 @@ export const assistantStore = {
       updatedAt: row.updatedAt.toISOString(),
     }));
   },
-  /** Lists user-origin sessions for the current user in the current domain, newest first. */
-  async listUserSessions(
-    owner: AssistantOwner,
-    options: { search?: string; limit?: number; agentKind?: string; agentId?: string } = {},
-  ): Promise<Array<{ sessionId: string; agentId: string; agentName: string; title: string; updatedAt: string }>> {
-    const limit = Math.max(1, Math.min(50, options.limit ?? 20));
+  /** Lists sessions private to the current user and domain, ordered for keyset pagination. */
+  async listSessions(owner: AssistantOwner, options: SessionListOptions) {
     const search = options.search?.trim();
     const params: unknown[] = [owner.domainId, owner.userId];
-    const where = [
-      "s.domain_id=$1",
-      "s.owner_id=$2",
-      "s.latest_run_id IS NOT NULL",
-      "s.origin='user'",
-    ];
+    const where = ["s.domain_id=$1", "s.owner_id=$2"];
+    const bind = (value: unknown) => {
+      params.push(value);
+      return `$${params.length}`;
+    };
+    if (options.origins !== undefined) where.push(`s.origin=ANY(${bind(options.origins)}::text[])`);
+    if (options.hasRun) where.push("s.latest_run_id IS NOT NULL");
     if (search) {
-      params.push(`%${search.replace(/[\\%_]/g, "\\$&")}%`);
-      where.push(`(s.title ILIKE $${params.length} ESCAPE '\\' OR COALESCE(a.name, '') ILIKE $${params.length} ESCAPE '\\')`);
+      const pattern = bind(`%${search.replace(/[\\%_]/g, "\\$&")}%`);
+      where.push(`(s.title ILIKE ${pattern} ESCAPE '\\' OR COALESCE(a.name, '') ILIKE ${pattern} ESCAPE '\\')`);
     }
-    if (options.agentKind !== undefined) {
-      params.push(options.agentKind);
-      where.push(`a.kind=$${params.length}`);
+    if (options.agentId !== undefined) where.push(`s.agent_id=${bind(options.agentId)}`);
+    if (options.agentIds !== undefined) where.push(`s.agent_id=ANY(${bind(options.agentIds)}::uuid[])`);
+    if (options.agentKinds !== undefined) where.push(`a.kind=ANY(${bind(options.agentKinds)}::text[])`);
+    if (options.applicationId !== undefined) where.push(`a.application_id=${bind(options.applicationId)}`);
+    if (options.excludeAgentKinds !== undefined) where.push(`a.kind <> ALL(${bind(options.excludeAgentKinds)}::text[])`);
+    if (options.workspaceId === null) where.push("s.workspace_id IS NULL");
+    else if (options.workspaceId !== undefined) where.push(`s.workspace_id=${bind(options.workspaceId)}`);
+    if (options.after) {
+      where.push(`(s.updated_at,s.id)<(${bind(options.after.updatedAt)}::timestamptz,${bind(options.after.id)}::uuid)`);
     }
-    if (options.agentId !== undefined) {
-      params.push(options.agentId);
-      where.push(`s.agent_id=$${params.length}`);
-    }
-    params.push(limit);
-    const result = await db().query<{
-      sessionId: string;
-      agentId: string;
+    // Keep PostgreSQL's microseconds in the cursor; the displayed Date has millisecond precision.
+    const result = await db().query<SessionRow & {
       agentName: string | null;
-      title: string;
-      updatedAt: Date;
+      agentKind: string | null;
+      cursorUpdatedAt: string;
     }>(
-      `SELECT s.id AS "sessionId", s.agent_id AS "agentId", a.name AS "agentName", s.title, s.updated_at AS "updatedAt"
+      `SELECT s.*, a.application_id, a.name AS "agentName", a.kind AS "agentKind",
+              to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "cursorUpdatedAt"
        FROM ${table("assistant_sessions")} s
        LEFT JOIN ${table("assistant_agents")} a ON a.id = s.agent_id AND a.domain_id = s.domain_id
        WHERE ${where.join(" AND ")}
        ORDER BY s.updated_at DESC, s.id DESC
-       LIMIT $${params.length}`,
+       LIMIT ${bind(options.limit ?? 20)}`,
       params,
     );
-    return result.rows.map(row => ({
-      sessionId: row.sessionId,
-      agentId: row.agentId,
-      agentName: row.agentName ?? "",
-      title: row.title,
-      updatedAt: row.updatedAt.toISOString(),
-    }));
+    return result.rows;
   },
   /** Batch reads session metadata owned by the current user in the current domain. */
   async ownedSessionsByIds(
@@ -324,6 +334,8 @@ export const assistantStore = {
     };
   },
   async create(id: string, owner: AssistantOwner, agentId: string, origin: SessionRow["origin"] = "user", workspaceId?: string, fromChannel = false) {
+    const same = (row: SessionRow, workspace: string | null) =>
+      row.agent_id === agentId && row.workspace_id === workspace;
     return transaction(async (tx) => {
     await lockSessionClaim(tx, id);
     const existing = await tx.query(
@@ -332,7 +344,7 @@ export const assistantStore = {
     );
     if (existing.rowCount) {
       const row = await this.session(id, owner, tx);
-      if (row.agent_id !== agentId || row.workspace_id !== (workspaceId ?? null))
+      if (!same(row, workspaceId ?? null))
         throw new HttpError(
           409,
           "Idempotency key reused",
@@ -352,7 +364,7 @@ export const assistantStore = {
       [id, owner.domainId, owner.userId, agentId, origin, boundWorkspace],
     );
     const row = await this.session(id, owner, tx);
-    if (row.agent_id !== agentId || row.workspace_id !== boundWorkspace)
+    if (!same(row, boundWorkspace))
       throw new HttpError(
         409,
         "Idempotency key reused",

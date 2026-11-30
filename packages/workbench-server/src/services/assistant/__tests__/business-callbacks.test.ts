@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => ({
   open: vi.fn(),
   overview: vi.fn(),
   hasGovernance: vi.fn(),
-  authorize: vi.fn(),
 }));
 
 
@@ -36,6 +35,7 @@ vi.mock("../../../config/environment", () => ({
 vi.mock("../../../config/query-settings", () => ({ getQueryTimeoutMs: () => 900_000 }));
 vi.mock("../skills", () => ({
   needsRetrievalScope: (skills: unknown[]) => skills.length > 0,
+  needsKnowledgeSubmit: () => false,
   hasGovernanceSkill: mocks.hasGovernance,
   prepareAssistantSkills: mocks.skills,
 }));
@@ -43,11 +43,11 @@ vi.mock("../context", () => ({ assistantOntologyContext: mocks.overview }));
 vi.mock("../store", () => ({ assistantStore: { turns: async () => [], recordRetrievalScope: mocks.record } }));
 vi.mock("../../../infrastructure/agent-runtime/client", () => ({
   RuntimeClient: class {
-    session = async () => ({ messages: [{ id: "input", messageSeq: 1, message: { role: "user", content: "Question", timestamp: 1 } }] });
+    session = async () => ({ messages: [{ id: "input", runId: null, messageSeq: 1, message: { role: "user", content: "Question", timestamp: 1 } }] });
+    request = async () => ({ runs: [] });
   },
 }));
 vi.mock("../ontology-retrieval", () => ({ OntologyRetrievalClient: class { open = mocks.open; } }));
-vi.mock("../../app-builder/build-tests", () => ({ WorkspaceBuildTests: class { authorize = mocks.authorize; } }));
 vi.mock("../../app-builder/sdk", () => ({ currentAppSdk: async () => ({ version: "sdk" }) }));
 vi.mock("../../agent-runtime/skills", () => ({
   workbenchBuiltinSkillRoot: () => "/skills",
@@ -119,6 +119,7 @@ function basePreparation(executionUserId: string | null = null): AssistantPrepar
       ? { token: "human-secret", locale: "en" }
       : { apiKey: "executor-key", locale: "en", executionUserId },
     externalVariables: { step: "1" },
+    lane: "live",
   } as unknown as AssistantPreparation;
 }
 
@@ -144,6 +145,7 @@ async function assertNarrowedCallbacks(callbacks: RuntimeBusinessCallbacks) {
     generation: "/runtime-context",
     retrieval: "",
     governance: "",
+    knowledgeSubmit: "",
   };
   for (const [key, entry] of Object.entries(callbacks) as [keyof RuntimeBusinessCallbacks, NonNullable<RuntimeBusinessCallbacks[keyof RuntimeBusinessCallbacks]>][]) {
     const declaredPrefix = new URL(entry.baseUrl).pathname;
@@ -233,6 +235,17 @@ it("supports authoringOnly callback scoping narrowed strictly to authoring/", as
   await assertNarrowedCallbacks(callbacks);
   const workbenchDenied = await callWithCredential(`/api/assistant/executions/${runId}/workbench/api/dashboards`, callbacks.authoring!.credential);
   expect(workbenchDenied.status).toBe(401);
+});
+
+
+it("declares the retrieval callback only when a selected skill uses it", async () => {
+  const owner = { domainId: "domain", userId: "human" };
+  const credentials = { token: "human-secret" };
+  const without = executionBusinessCallbacks(owner, credentials, runId);
+  expect(without).not.toHaveProperty("retrieval");
+  const withRetrieval = executionBusinessCallbacks(owner, credentials, runId, { retrieval: true });
+  expect(withRetrieval.retrieval?.baseUrl).toBe(`http://workbench.test/api/assistant/executions/${runId}/retrieval`);
+  await assertNarrowedCallbacks(withRetrieval);
 });
 
 it("keeps platform-mode URLs from page.mjs, dashboard-skill and app-builder inside declared prefixes", async () => {

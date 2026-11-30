@@ -111,6 +111,7 @@ function mounted(save: (input: PanelFormSaveInput) => Promise<PanelOperationOutc
     key: "form", projection, inputs, operations,
     data: {
       use() { throw new Error("The form reads its description on demand"); },
+      observe: (name) => { throw new Error(`Unexpected member observation: ${name}`); },
       async read(_name, { values, changedField }, { task } = {}) {
         const primaryKey = (task as { primaryKey: string }).primaryKey;
         if (values === undefined) return { status: "ready", value: await form(primaryKey) };
@@ -144,7 +145,7 @@ function mounted(save: (input: PanelFormSaveInput) => Promise<PanelOperationOutc
     }),
   );
   const element = document.createElement("div");
-  // The frame installs Element Plus (apps-sdk panel/mount), so the form draws the same buttons it does there.
+  // The panel host installs Element Plus, so the form draws the same buttons it does there.
   app.use(createI18n({ legacy: false, locale: "en", messages: { en: publicEn } })).use(ElementPlus);
   app.mount(element);
   return { app, element, form, unregister, instance };
@@ -194,8 +195,8 @@ describe("the form a panel shows", () => {
     expect(written).toEqual([]);
     expect(M.operations.value).toEqual([expect.objectContaining({ id: "form.save", handlerRef: `${TRIGGER}.save` })]);
 
-    // The reader saves with the form's own button: one write, at the revision the form was read at. The panel frame is
-    // sandboxed without allow-forms, where the browser drops a native form submission, so the button is not a submit.
+    // The reader saves with the form's own button: one write, at the revision the form was read at. The component
+    // controls the write itself, so the button is not a native form submit.
     const saveButton = [...element.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Save")!;
     expect(saveButton.type).toBe("button");
     saveButton.click();

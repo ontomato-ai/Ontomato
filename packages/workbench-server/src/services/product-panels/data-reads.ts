@@ -1,39 +1,27 @@
 import { isDomainComponentId } from "@ontomato/contracts/product-record-id";
 import { appsSdkComponentDatum } from "@ontomato/contracts/apps-sdk";
 import { z } from "zod";
-import { AGENT_EXECUTION_HEADER } from "@ontomato/contracts/agent-runtime-business-callbacks";
-import { BUILD_TEST_HEADER, BUILD_TEST_UNSUPPORTED } from "@ontomato/contracts/build-tests";
-import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
 import type { ProductPanelReadRequest, ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import { matchesDirectPanelValue, panelObjectRefSchema } from "@ontomato/contracts/panel-manifest";
-import { panelReadResultSchemas } from "@ontomato/contracts/panel-operations";
-import { authoredReadParameterSource, directReadDeclaration, panelReadParameterId, panelReadParameterSchemas, readParameterUsesStateField, type DirectProjectionData } from "@ontomato/contracts/panel-projection";
-import { DASHBOARD_CARD, type PlatformReadDeclaration } from "@ontomato/contracts/platform-object-types";
+import type { PanelReadResultShape } from "@ontomato/contracts/panel-read-results";
+import {
+  authoredReadParameterSource, directReadDeclaration, panelReadParameterId, panelReadParameterSchemas, readParameterUsesStateField,
+  type DirectProjectionData,
+} from "@ontomato/contracts/panel-projection";
+import type { PlatformReadDeclaration } from "@ontomato/contracts/platform-object-types";
 import type { ProductPanel, ProductProjection } from "@ontomato/contracts/product-panels";
 import { tApp } from "../../i18n";
-import { createLogger } from "../../logging/logger";
-import { isQueryRuntimeGrant } from "../../utils/assistant-credentials";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { BackendUnavailableError } from "../../utils/backend-client";
 import { HttpError } from "../../utils/errors";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import type { ObjectDefinition } from "../product-governance/authorization";
-import { isProductAssetGraphRead, prepareProductAssetGraphRead } from "./asset-graph-read";
-import { preparePanelMetricQuery } from "../dashboard/panel-chart-read-plan";
-import type { McpRequestLocation } from "../mcp/catalog";
 import { readProjectionComponent } from "./component-catalogue";
 import { resolvePinnedInputs } from "./input-wiring";
-import type { ScopedActionDescriptions } from "./direct-operations";
-import { PanelReadBatchCache, registeredPanelRootId, requireRegisteredPanelRoot, resolvePanelMemberPath, type PanelUseCollector } from "./member-path";
+import { PanelReadBatchCache, requireRegisteredPanelRoot, resolvePanelMemberPath, type PanelUseCollector } from "./member-path";
 import { unwrapReadDirective } from "./read-directive";
-import type { PanelOperationActor } from "./server-operations";
-import { readSelectedPanelOwner, type PanelReadSelection } from "./panel-owner-reads";
+import { RegisteredDataReadFailure, type PanelReadSelection } from "./registered-data-read";
 import { currentDefinition } from "./access";
-import { prepareCustomerDataRead } from "./customer-data-read-plan";
-import { isFavoriteObjectRead, prepareScopedFavoriteObjectRead } from "./favorite-panel";
-import { readViaJava, type JavaPanelRead } from "./java-panel-reads";
-
-const logger = createLogger("panel-data-reads");
 
 type ReadInputs = ProductPanelReadRequest["inputs"];
 type ReadMember = ProductPanel["manifest"]["members"][string];
@@ -58,26 +46,20 @@ export async function resolveReadMember(
   const { source, memberPath } = request;
   if (source.kind === "candidate") {
     const { resolvePanelCandidateMember } = await import("../workspaces/panel-candidate");
-    const { panel, member, projection, previewContext } = await resolvePanelCandidateMember(owner, viewer, source.workspace, memberPath);
-    const headers = { ...viewer.headers, [BUILD_TEST_HEADER]: JSON.stringify({
-      kind: "build-test", contextId: previewContext.test?.contextId ?? null,
-    }) };
-    return { member, projection, panel, inputs: request.inputs, viewer: { ...viewer, headers }, javaPath: undefined };
+    const { panel, member, projection } = await resolvePanelCandidateMember(owner, viewer, source.workspace, memberPath);
+    return { member, projection, panel, inputs: request.inputs, viewer };
   }
   if (source.kind === "app-candidate") {
     const { resolveApplicationPreviewMember } = await import("../app-builder/preview-service");
-    const { panel, member, projection, previewContext } = await resolveApplicationPreviewMember(
+    const { panel, member, projection, entryApplication } = await resolveApplicationPreviewMember(
       owner, viewer, source.app.id, { ref: source.app.ref, entryId: source.app.entryId }, memberPath,
     );
-    const headers = { ...viewer.headers, [BUILD_TEST_HEADER]: JSON.stringify({
-      kind: "build-test", contextId: previewContext.test?.contextId ?? null,
-    }) };
-    return { member, projection, panel, inputs: request.inputs, viewer: { ...viewer, headers }, javaPath: undefined };
+    return { member, projection, panel, inputs: request.inputs, viewer, entryApplication };
   }
 
   const { uses, collect } = panelReadUseCollector(owner.domainId);
   const useCollector = collectUse ?? collect;
-  const { panel, entry, registration } = await requireRegisteredPanelRoot(owner, viewer, source, { batchCache, collectUse: useCollector });
+  const { panel, entry } = await requireRegisteredPanelRoot(owner, viewer, source, { batchCache, collectUse: useCollector });
   const placement = await resolvePanelMemberPath(owner, viewer, panel, memberPath, entry, undefined, batchCache, undefined, useCollector);
   if (placement.kind !== "projection")
     throw new HttpError(403, "The member path does not select a projection", "PANEL_MEMBER_FORBIDDEN");
@@ -87,8 +69,7 @@ export async function resolveReadMember(
     if (value === undefined) delete inputs[name];
     else inputs[name] = value as ReadInputs[string];
   }
-  const javaPath = { source, registration, uses: [...uses.values()] } satisfies JavaPanelRead;
-  return { ...placement, inputs, viewer, javaPath };
+  return { ...placement, inputs, viewer };
 }
 
 export function effectiveInputs(
@@ -176,17 +157,6 @@ function readSelection({ source, read }: DirectProjectionData, inputs: ReadInput
   return { kind: className.startsWith("platform:") ? "platform" : "customer", typeId: className, method: read, primaryKey };
 }
 
-export type ProjectionDataReadOutcome =
-  | (Extract<ProductPanelReadResponse, { status: "ready" }> & { declaration: PlatformReadDeclaration })
-  | { status: "empty"; declaration: PlatformReadDeclaration };
-
-export function stableJson(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(",")}}`;
-}
-
 type ReadPlacement = { member: ReadMember; projection: ProductProjection; slot: string };
 
 export async function prepareProjectionDataRead(
@@ -218,171 +188,27 @@ export async function prepareProjectionDataRead(
   return { declaration, inputs, params, selection: readSelection(data, inputs) };
 }
 
-async function executeProjectionDataRead(
-  owner: ProductOwner,
-  viewer: AssistantCredentials,
-  placement: ReadPlacement,
-  dataName: string,
-  submittedInputs: ReadInputs,
-  runtimeParams?: ProductPanelReadRequest["runtimeParams"],
-  callerUserName?: string,
-  location?: McpRequestLocation,
-  batchCache?: PanelReadBatchCache,
-  readScopeKey?: string,
-  javaPath?: JavaPanelRead,
-): Promise<{ outcome: ProjectionDataReadOutcome; inputs: ReadInputs }> {
-  const { projection } = placement;
-  const { declaration, params, selection, inputs } = await prepareProjectionDataRead(viewer, placement, dataName, submittedInputs, runtimeParams);
-  const invoke = () => readResolvedPanelOwner({ owner, viewer, callerUserName, location, batchCache }, selection, params, projection, javaPath);
-  // These Java reads include admission of this placement.
-  const needsOwnerAdmission = isProductAssetGraphRead(selection) || selection.kind === "customer" && selection.method === "neighbors";
-  const result = await (batchCache && readScopeKey !== undefined && !needsOwnerAdmission
-    ? batchCache.read(
-        JSON.stringify([
-          readScopeKey,
-          selection.kind,
-          selection.typeId,
-          selection.method,
-          selection.primaryKey ?? null,
-          selection.typeId === DASHBOARD_CARD ? projection.id : null,
-          stableJson(params),
-        ]),
-        invoke,
-      )
-    : invoke());
-  return { outcome: projectionDataReadOutcome(declaration, result), inputs };
-}
-
-export async function readResolvedPanelOwner(
-  reader: Parameters<typeof readSelectedPanelOwner>[0], selection: PanelReadSelection, params: Record<string, unknown>,
-  projection: ProductProjection, path?: JavaPanelRead, retrievalScopeId?: string,
-) {
-  const { owner, viewer } = reader;
-  const isRelationship = selection.kind === "customer" && selection.method === "neighbors";
-  const isGraph = isProductAssetGraphRead(selection);
-  if (!isGraph && !isRelationship && retrievalScopeId === undefined)
-    return readSelectedPanelOwner(reader, selection, params, projection);
-
-  const modelRead = !isGraph && retrievalScopeId !== undefined
-    ? (await import("./scoped-model-reads")).prepareScopedModelRead(selection, params, projection, viewer.locale)
-    : undefined;
-  const ownerRead = isGraph ? undefined : modelRead ?? prepareCustomerDataRead(selection, params, viewer.locale);
-  const scopedFavorites = retrievalScopeId !== undefined && isFavoriteObjectRead(selection, params);
-  const metric = !isGraph && !ownerRead && !scopedFavorites
-    ? await preparePanelMetricQuery(owner, projection, { selection, params }, viewer.locale) : undefined;
-  if (!isGraph && !ownerRead && !scopedFavorites && !metric) return readSelectedPanelOwner(reader, selection, params, projection);
-  const headers = new Headers(viewer.headers);
-  if (headers.has(BUILD_TEST_HEADER))
-    throw new HttpError(422, (isGraph || metric) ? "Page skill reads do not support test data" : "这个接口不支持测试数据", BUILD_TEST_UNSUPPORTED);
-  const readLabel = isGraph ? "The product graph read" : metric ? "The metric read"
-    : modelRead ? "The model read" : "The customer read";
-  // Only the callback's stored caller reference may carry scope to the owner.
-  if (isQueryRuntimeGrant(viewer.token) || (retrievalScopeId === undefined
-      && (headers.has(AGENT_EXECUTION_HEADER) || headers.has("X-Ontomato-Retrieval-Caller-Id"))))
-    throw new HttpError(403, readLabel + " requires the caller's execution scope");
-  if (!path) throw new HttpError(422, readLabel + " requires a registered panel placement");
-  const { call, present } = ownerRead ?? metric ?? (isGraph
-    ? await prepareProductAssetGraphRead(owner, viewer.locale) : await prepareScopedFavoriteObjectRead(owner, viewer.locale));
-  const { results: [result] } = await readViaJava(owner, [{ ...path, call }], viewer, retrievalScopeId);
-  if (result.status === "empty") return null;
-  if (result.status === "forbidden") throw new HttpError(403, result.error);
-  if (result.status === "error")
-    throw new HttpError(metric && result.code === "UNAUTHENTICATED" ? 401 : 422,
-      result.error, metric ? result.code ?? undefined : undefined);
-  return present(result.payload);
-}
-
-export function projectionDataReadOutcome(
-  declaration: PlatformReadDeclaration, result: unknown, render: (value: unknown) => unknown = value => value,
-): ProjectionDataReadOutcome {
+/** Validate the data owner's answer once, using the shape resolved from the requested read. */
+export function projectionDataReadOutcome(resultShape: PanelReadResultShape, result: unknown): ProductPanelReadResponse {
   const { value, directive } = unwrapReadDirective(result);
-  const payload = render(value);
-  const rereadAfterMs = directive?.rereadAfterMs;
-  if (declaration.result === "panelRecordList") {
-    const value = panelReadResultSchemas.panelRecordList.parse(payload);
-    return value.length || rereadAfterMs !== undefined
-      ? { status: "ready", value, declaration, ...directive }
-      : { status: "empty", declaration };
-  }
-  if (declaration.result === "metricOutput") {
-    const value = panelReadResultSchemas.metricOutput.parse(payload);
-    if (!value.rows.length && !value.truncation && rereadAfterMs === undefined) return { status: "empty", declaration };
-    return { status: "ready", value, declaration, ...directive };
-  }
-  return {
-    status: "ready",
-    value: panelReadResultSchemas[declaration.result].parse(payload) as Extract<ProductPanelReadResponse, { status: "ready" }>["value"],
-    declaration,
-    ...directive,
-  };
+  const readyValue = resultShape.schema.parse(value) as Extract<ProductPanelReadResponse, { status: "ready" }>["value"];
+  if (resultShape.empty?.(readyValue) && directive?.rereadAfterMs === undefined) return { status: "empty" };
+  return { status: "ready", value: readyValue, ...directive };
 }
 
-type PanelReadPlacement = ReadPlacement & { panel: Pick<ProductPanel, "manifest"> & { id?: string } };
-
-export async function readPanelMemberOperationDescriptions(
-  actor: PanelOperationActor, placement: PanelReadPlacement, submittedInputs: ReadInputs, actionScope?: ScopedActionDescriptions,
-): Promise<ProductPanelReadResponse> {
-  const inputs = effectiveInputs(placement.projection, placement.member, submittedInputs);
-  const { readAdmittedProjectionOperations } = await import("./direct-operations");
-  const headers = new Headers(actor.credentials.headers);
-  const scoped = headers.has(BUILD_TEST_HEADER) || headers.has(AGENT_EXECUTION_HEADER) || isQueryRuntimeGrant(actor.credentials.token)
-    ? undefined : actionScope;
-  const value = await readAdmittedProjectionOperations(actor, placement, inputs, scoped);
-  return { status: "ready", value: runtimeJsonObjectSchema.parse(value) };
-}
-
-export async function presentPanelMemberRead(
-  actor: PanelOperationActor, placement: PanelReadPlacement, dataName: string, inputs: ReadInputs,
-  outcome: ProjectionDataReadOutcome,
-): Promise<ProductPanelReadResponse> {
-  const { projection } = placement;
-  if (outcome.status === "empty") return { status: "empty" };
-  let rowOperations = outcome.rowOperations;
-  if (
-    projection.operations && Object.keys(projection.operations).length > 0
-    && (outcome.declaration.result === "panelRecordList"
-      || outcome.declaration.result === "panelRecordQuery")
-  ) {
-    const datum = projection.data[dataName];
-    // Prefer the read declaration's explicit cross-type `rowType` so server rowOperations keys and
-    // row targets align with ObjectList's `directReadRowType` fallback for records without `row.className`.
-    const fallbackClassName = outcome.declaration.rowType
-      ?? (datum
-        ? ("type" in datum.source
-            ? datum.source.type.id
-            : ("literal" in datum.source.object
-                ? datum.source.object.literal.className
-                : (projection.inputs[datum.source.object.input]?.kind === "object"
-                    ? (projection.inputs[datum.source.object.input] as { kind: "object"; objectType: string }).objectType
-                    : undefined)))
-        : undefined);
-    const rows = outcome.declaration.result === "panelRecordList"
-      ? (outcome.value as import("@ontomato/contracts/panel-projection").PanelRecord[])
-      : (outcome.value as import("@ontomato/contracts/panel-projection").PanelRecordQuery).rows;
-    const { describeRowOperationsForRows } = await import("./direct-operations");
-    const described = new Set(Object.values(rowOperations ?? {}).flatMap(row => Object.keys(row)));
-    const operations = Object.fromEntries(Object.entries(projection.operations).filter(([name]) => !described.has(name)));
-    if (Object.keys(operations).length) {
-      const additional = await describeRowOperationsForRows(actor, { ...placement, projection: { ...projection, operations } },
-        inputs, rows, fallbackClassName);
-      if (additional) {
-        rowOperations = { ...rowOperations };
-        for (const [key, operations] of Object.entries(additional)) {
-          rowOperations[key] = { ...rowOperations[key], ...operations };
-        }
-      }
-    }
-  }
-  const { rereadAfterMs } = outcome;
-  return {
-    status: "ready",
-    value: outcome.value,
-    ...(rereadAfterMs !== undefined && { rereadAfterMs }),
-    ...(rowOperations && { rowOperations }),
-  };
+/** The record type a list's rows fall back to when a row names none: the read's declared row type, else its source's. */
+export function rowFallbackClassName(projection: ProductProjection, dataName: string, declaration: PlatformReadDeclaration) {
+  if (declaration.rowType) return declaration.rowType;
+  const datum = projection.data[dataName];
+  if (!datum) return undefined;
+  if ("type" in datum.source) return datum.source.type.id;
+  if ("literal" in datum.source.object) return datum.source.object.literal.className;
+  const input = projection.inputs[datum.source.object.input];
+  return input?.kind === "object" ? input.objectType : undefined;
 }
 
 export function panelMemberReadRefusal(error: unknown): ProductPanelReadResponse | undefined {
+  if (error instanceof RegisteredDataReadFailure) return error.response;
   if (error instanceof HttpError && error.status === 403) {
     return { status: "forbidden", reason: error.message || tApp("foundation.error.unauthorized") };
   }
@@ -395,70 +221,4 @@ export function panelMemberReadRefusal(error: unknown): ProductPanelReadResponse
   }
   if (error instanceof HttpError || error instanceof BackendUnavailableError || error instanceof z.ZodError || error instanceof SyntaxError)
     return { status: "error", message: error.message };
-}
-
-export async function readScopedPanelData(
-  owner: ProductOwner, viewer: AssistantCredentials, request: ProductPanelReadRequest, callerUserName?: string, location?: McpRequestLocation,
-  batchCache?: PanelReadBatchCache,
-): Promise<ProductPanelReadResponse> {
-  try {
-    const { member, projection, panel, inputs: submittedInputs, viewer: readViewer, javaPath } = await resolveReadMember(owner, viewer, request, batchCache);
-    const placement = { panel, projection, member, slot: request.memberPath.at(-1)!.member };
-    const actor = { owner, credentials: readViewer };
-    if ("operations" in request)
-      return await readPanelMemberOperationDescriptions(actor, placement, submittedInputs);
-    const readScopeKey = request.source.kind === "candidate"
-      ? JSON.stringify(["candidate", request.source.workspace.id, request.source.workspace.ref, readViewer.headers?.[BUILD_TEST_HEADER] ?? null])
-      : request.source.kind === "app-candidate"
-        ? JSON.stringify(["app-candidate", request.source.app.id, request.source.app.ref, request.source.app.entryId ?? null, readViewer.headers?.[BUILD_TEST_HEADER] ?? null])
-        : "registered";
-    const { outcome, inputs } = await executeProjectionDataRead(
-      owner, readViewer, placement, request.dataName, submittedInputs, request.runtimeParams, callerUserName, location,
-      batchCache, readScopeKey, javaPath,
-    );
-    return await presentPanelMemberRead(actor, placement, request.dataName, inputs, outcome);
-  } catch (error) {
-    const refusal = panelMemberReadRefusal(error);
-    if (refusal) return refusal;
-    if (batchCache) {
-      logger.error("Panel batch item failed", error instanceof Error ? error : undefined);
-      return { status: "error", message: "Service unavailable" };
-    }
-    throw error;
-  }
-}
-
-export async function readScopedPanelDataBatch(
-  owner: ProductOwner, credentials: AssistantCredentials, requests: readonly ProductPanelReadRequest[],
-  { previewHeader, callerUserName, location }: { previewHeader?: string; callerUserName?: string; location?: McpRequestLocation } = {},
-): Promise<ProductPanelReadResponse[]> {
-  const registeredViewer = previewHeader === undefined ? credentials
-    : { ...credentials, headers: { ...credentials.headers, [BUILD_TEST_HEADER]: previewHeader } };
-  const batchCache = new PanelReadBatchCache(owner, registeredViewer);
-  const registered = requests.flatMap(({ source, memberPath }) =>
-    source.kind === "candidate" || source.kind === "app-candidate" ? [] : [{ source, memberPath }],
-  );
-
-  const entries = await Promise.allSettled(registered.map(async request =>
-    registeredPanelRootId(request.source, await batchCache.entry(request.source))));
-  await batchCache.prefetch(entries.flatMap(entry =>
-    entry.status === "fulfilled" && entry.value !== undefined ? [{ kind: "panel", id: entry.value }] : []));
-
-  const members = await Promise.allSettled(registered.map(async ({ source, memberPath }) => {
-    const { panel } = await requireRegisteredPanelRoot(owner, registeredViewer, source, { batchCache });
-    const first = memberPath[0];
-    if (first.selection || first.member.startsWith("$state.")) return;
-    const target = panel.manifest.members[first.member]?.target;
-    if (!target) return;
-    if ("projectionId" in target) return { kind: "projection" as const, id: target.projectionId };
-    if ("panelId" in target) return { kind: "panel" as const, id: target.panelId };
-  }));
-  await batchCache.prefetch(members.flatMap(member =>
-    member.status === "fulfilled" && member.value ? [member.value] : []));
-
-  return Promise.all(requests.map(request => readScopedPanelData(
-    owner,
-    request.source.kind === "candidate" || request.source.kind === "app-candidate" ? credentials : registeredViewer,
-    request, callerUserName, location, batchCache,
-  )));
 }

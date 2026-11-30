@@ -187,6 +187,31 @@ test("platform projections take a domain run identity from state, never as a sto
   assert(pinned.error.issues.some(issue => issue.path.join(".") === "data.run.params.runId.literal"));
 });
 
+for (const [read, param, label] of [
+  ["taskProcess", "taskId", "task"],
+  ["runArtifacts", "runId", "run"],
+] as const) {
+  test(`a built-in session projection takes the ${label} ID from the card at runtime`, () => {
+    const projection = (binding: { input: string } | { literal: string }) => ({
+      name: "Session data", description: "", visibility: "platform", componentId: "@ontomato/sdk:PanelData",
+      inputs: {
+        session: { kind: "object", objectType: "platform:AgentSession" },
+        [param]: { kind: "scalar", type: "string" },
+      },
+      outputs: {}, config: {},
+      data: { [read]: { source: { object: { input: "session" } }, read, params: { [param]: binding } } },
+    });
+    assert.equal(builtinProductProjectionInputSchema.safeParse(projection({ input: param })).success, true);
+    const pinned = builtinProductProjectionInputSchema.safeParse(projection({
+      literal: "1a111111-1111-4111-8111-111111111111",
+    }));
+    assert(!pinned.success);
+    assert(pinned.error.issues.some(issue =>
+      issue.path.join(".") === `data.${read}.params.${param}.literal`
+      && issue.message.includes("cannot bind a domain object")));
+  });
+}
+
 test("platform panels place only packaged products and do not pin domain object inputs", () => {
   const base = { name: "Example", description: "", visibility: "platform", content: { html: "", module: "" } };
   const projectionId = `${BUILTIN_PRODUCT_ID_PREFIX}related-tasks`;
@@ -243,7 +268,7 @@ test("declares typed catalogue reads that reuse the current product records and 
   const { APPLICATION, PRODUCT_PANEL, PRODUCT_PROJECTION, platformObjectTypes } = await import("./platform-object-types");
   const { panelReadResultSchemas } = await import("./panel-operations");
   const { panelReadParameterSchemas } = await import("./panel-projection");
-  const { currentPanelRecordSchema, currentProjectionRecordSchema } = await import("./product-panels");
+  const { currentProjectionRecordSchema } = await import("./product-panels");
 
   assert.equal(platformObjectTypes[PRODUCT_PROJECTION].reads?.query.result, "panelRecordQuery");
   assert.equal(platformObjectTypes[PRODUCT_PROJECTION].reads?.record.result, "panelRecord");
@@ -257,7 +282,7 @@ test("declares typed catalogue reads that reuse the current product records and 
   assert.equal(platformObjectTypes[PRODUCT_PROJECTION].reads?.operationRows.result, "panelRecordList");
   assert.equal(platformObjectTypes[PRODUCT_PANEL].reads?.query.result, "panelRecordQuery");
   assert.equal(platformObjectTypes[PRODUCT_PANEL].reads?.record.result, "panelRecord");
-  assert.equal(platformObjectTypes[PRODUCT_PANEL].reads?.usedBy.result, "productPanelUsedBy");
+  assert.equal(platformObjectTypes[PRODUCT_PANEL].reads?.usedBy.result, "platform:ProductPanel/UsedBy");
   assert.equal(platformObjectTypes[PRODUCT_PANEL].reads?.usedByRows.result, "panelRecordList");
   assert.equal(platformObjectTypes[PRODUCT_PANEL].reads?.grantRows.result, "panelRecordList");
   assert.equal(platformObjectTypes[PRODUCT_PANEL].reads?.memberRows.result, "panelRecordList");
@@ -266,11 +291,9 @@ test("declares typed catalogue reads that reuse the current product records and 
   assert.equal(platformObjectTypes[APPLICATION].reads?.form.result, "panelFormDescription");
   assert.equal(platformObjectTypes[APPLICATION].reads?.query.result, "panelRecordQuery");
   assert.equal(platformObjectTypes[APPLICATION].reads?.record.result, "panelRecord");
-  assert.equal(platformObjectTypes[APPLICATION].reads?.entries.result, "applicationEntries");
+  assert.equal(platformObjectTypes[APPLICATION].reads?.entries.result, "platform:ApplicationCatalogue/Entries");
   assert.equal(Object.hasOwn(panelReadResultSchemas, "applicationCatalogue"), false);
   assert.equal(Object.hasOwn(panelReadResultSchemas, "applicationRecord"), false);
-  assert.equal(panelReadResultSchemas.productProjectionRecord, currentProjectionRecordSchema);
-  assert.equal(panelReadResultSchemas.productPanelRecord, currentPanelRecordSchema);
   assert.equal(panelReadParameterSchemas.productScope.safeParse("mine").success, true);
   assert.equal(panelReadParameterSchemas.productScope.safeParse("maintainable").success, false);
   assert.equal(panelReadParameterSchemas.applicationScope.safeParse("maintainable").success, true);
@@ -378,7 +401,7 @@ test("accepts a legacy hosted application entry without widening the panel regis
   const entry = { path: "/applications/hosted-example" };
   const record = {
     id: "hosted-example", names: { en: "Existing hosted application" }, descriptions: {}, icon: "pages",
-    source: "domain", canMaintain: true, canEditEntries: false, entryCount: 0,
+    source: "domain", canMaintain: true, canEditEntries: false, entryCount: 0, allowStandalone: true,
     entry, panelUses: [], groups: [],
   };
   assert.deepEqual(applicationCatalogueRecordSchema.parse(record).entry, entry);
@@ -430,10 +453,11 @@ test("declares grant reads for both resource classes and a panel-only template f
 
   for (const type of [PRODUCT_PANEL, PRODUCT_PROJECTION]) {
     assert.deepEqual(platformObjectTypes[type].reads?.grants,
-      { source: "object", parameterMode: "fixed", params: {}, result: "productObjectAccess" });
+      { source: "object", parameterMode: "fixed", params: {}, result: "platform:ProductAuthorization/ObjectAccess" });
   }
   const access = { grants: [{ policyId: "edit-policy", name: "Editors", verb: "EDIT" }], shared: false };
-  assert.deepEqual(panelReadResultSchemas.productObjectAccess.parse(access), access);
+  const { productObjectAccessSchema } = await import("./object-policy-access");
+  assert.deepEqual(productObjectAccessSchema.parse(access), access);
   const panelQuery = platformObjectTypes[PRODUCT_PANEL].reads?.query;
   assert.equal(panelQuery?.parameterMode === "fixed" && panelQuery.params.template, "productTemplate");
   assert.equal(panelReadParameterSchemas.productTemplate.safeParse(true).success, true);
@@ -651,4 +675,26 @@ test("applicationPanelUseSchema accepts pageComposer bottom/none and rejects inv
     names: { en: "Native page" },
     pageComposer: "none",
   }).success, false);
+});
+
+test("applicationSourceManifestSchema rejects author-supplied entry.home and matches panel entry contract", async () => {
+  const { applicationSourceManifestSchema } = await import("./application-catalogue");
+  const validManifest = {
+    declaration: { names: { en: "Inventory" }, descriptions: {}, icon: "builder", groups: [] },
+    entry: { path: "/applications/inventory", renderer: "panels" as const },
+    panelUses: [],
+  };
+  assert.deepEqual(applicationSourceManifestSchema.parse(validManifest).entry, {
+    path: "/applications/inventory",
+    renderer: "panels",
+  });
+
+  const withHome = applicationSourceManifestSchema.safeParse({
+    ...validManifest,
+    entry: { ...validManifest.entry, home: "/applications/inventory/main" },
+  });
+  assert.equal(withHome.success, false);
+  if (!withHome.success) {
+    assert.match(withHome.error.issues[0]?.message ?? "", /derived by the platform/i);
+  }
 });

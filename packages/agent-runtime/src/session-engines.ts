@@ -2,13 +2,15 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
-import type { RuntimeAgentDefinition } from "@ontomato/contracts/agent-runtime";
+import type { RuntimeAgentDefinition, RuntimeRun } from "@ontomato/contracts/agent-runtime";
 import type { RuntimeMessage } from "@ontomato/contracts/agent-runtime-messages";
-import type { HarnessOpenRequest, HarnessPlugin, HarnessSession } from "./adapters/contract";
+import { isDirectUserRun } from "@ontomato/contracts/agent-visibility";
+import { NativeSessionMissing, type HarnessOpenRequest, type HarnessPlugin, type HarnessSession } from "./adapters/contract";
 import { HarnessRegistry } from "./adapters/registry";
 import { RuntimeError } from "./errors";
+import { runtimeLogger } from "./logging";
 import type { ModelGatewayClient } from "./gateway-client";
-import { litellmEntry, type ModelLease, type ResolvedChatModel } from "./model";
+import { litellmEntry, type LitellmEntry, type ModelLease, type ResolvedChatModel } from "./model";
 import { canonical, type RuntimeStore, type Scope } from "./store";
 import { sessionSandboxDirectory, type OpenSessionSandbox } from "./sandbox";
 import { businessCallbackEnvironment } from "./business-callback";
@@ -32,7 +34,7 @@ type SessionLock = <T>(scope: Scope, id: string, operation: () => Promise<T>) =>
 
 type EngineOpen = Pick<HarnessOpenRequest, "language" | "limits" | "signal" | "tools" | "engineTools"> & {
   plugin: HarnessPlugin;
-  config(): Promise<ResolvedChatModel>;
+  config: ResolvedChatModel;
   skills: SessionEngineSandboxRequest["skills"];
   previousContext(): Promise<RuntimeMessage[] | null>;
   prompt(directories: HarnessOpenRequest["directories"]): HarnessOpenRequest["prompt"];
@@ -44,13 +46,15 @@ interface LiveSession {
   handle: HarnessSession;
   sandbox: OpenSessionSandbox;
   lease: ModelLease;
+  launchModel: Pick<ResolvedChatModel, "name" | "contextWindow" | "maxOutputTokens">;
+  leaseEntry: LitellmEntry;
   exited(): boolean;
   credential: Buffer;
   runId?: string;
   idle?: ReturnType<typeof setTimeout>;
 }
 
-const idleMs = 60 * 60 * 1000;
+const idleMs = 10 * 60 * 1000;
 const key = (scope: Scope, id: string) => canonical([scope.hostId, scope.domainId, id]);
 const bashEnvironmentFile = "ontomato-bash-env";
 const activeRunFile = "ontomato-run-id";
@@ -99,85 +103,113 @@ export class SessionEngines {
   async open(scope: Scope, id: string, request: EngineOpen) {
     const sessionKey = key(scope, id);
     const existing = this.live.get(sessionKey);
-    if (existing && !existing.exited()) return existing;
+    const config = request.config;
+    const launchModel = { name: config.name, contextWindow: config.contextWindow, maxOutputTokens: config.maxOutputTokens };
+    const leaseEntry = litellmEntry(config);
+    const models = { [config.name]: leaseEntry };
+    if (existing && !this.needsOpen(scope, id) && canonical(existing.launchModel) === canonical(launchModel)) {
+      if (canonical(existing.leaseEntry) !== canonical(leaseEntry)) {
+        await this.gateway.replace(existing.lease, models);
+        existing.leaseEntry = leaseEntry;
+      }
+      return existing;
+    }
     if (existing) await this.release(scope, id);
 
-    const config = await request.config();
     const { workspaceId } = await this.store.session(scope, id);
-    const lease = await this.gateway.lease({ [config.name]: litellmEntry(config) });
+    const lease = await this.gateway.lease(models);
     let sandbox: OpenSessionSandbox | undefined;
     let handle: HarnessSession | undefined;
     try {
       request.signal.throwIfAborted();
       this.callback ??= openSkillCallback(this.callbackDispatcher);
       const { endpoint: callback } = await this.callback;
-      sandbox = await this.sandboxFactory({
-        scope, sessionId: id, sessionDirectory: sessionSandboxDirectory(this.root, scope, id), workspaceId: workspaceId ?? null,
-        skills: request.skills, limits: request.limits, gatewayUrl: lease.url, callback,
-      });
-      const processSpace = sandbox;
-      const engineRef = await this.locked(scope, id, async () => {
-        const { engineRef } = await this.store.sessionEngine(scope, id);
-        if (engineRef === null) {
-          for (const name of await readdir(processSpace.hostState))
-            await removeWorkerFiles(path.join(processSpace.hostState, name));
-        }
-        return engineRef;
-      });
-      let exited = false;
+      const { engineRef } = await this.locked(scope, id, () => this.store.sessionEngine(scope, id));
       const token = randomBytes(32).toString("base64url");
       const credential = Buffer.from(token);
-      const { directories } = processSpace;
-      writeFileSync(path.join(processSpace.hostState, bashEnvironmentFile), bashEnvironment, { mode: 0o644 });
-      rmSync(path.join(processSpace.hostState, activeRunFile), { force: true });
-      const callbackUrl = new URL(
-        `/v1/channel/hosts/${encodeURIComponent(scope.hostId)}/domains/${encodeURIComponent(scope.domainId)}/sessions/${encodeURIComponent(id)}`,
-        processSpace.callbackBaseUrl,
-      ).href;
-      handle = await request.plugin.open({
-        sessionId: id,
-        domainId: scope.domainId,
-        engineRef,
-        previousContext: engineRef === null ? await request.previousContext() : null,
-        sandbox: {
-          spawn(command, args, env) {
-            const child = processSpace.spawn(command, args, {
-              ...env,
-              BASH_ENV: path.posix.join(directories.state, bashEnvironmentFile),
-              ONTOMATO_SKILL_SCENARIO: "platform",
-              ONTOMATO_SESSION_ID: id,
-              ONTOMATO_LANGUAGE: request.language,
-              ONTOMATO_WORKSPACE: directories.workspace,
-              ONTOMATO_SOURCE_DIR: path.posix.join(directories.workspace, "work"),
-              ONTOMATO_OUTPUT_DIR: path.posix.join(directories.workspace, "outputs"),
-              PYTHONPATH: directories.skills.map(skill => path.posix.join(skill.directory, "python")).join(":"),
-              ONTOMATO_ASSISTANT_SESSION_ID: id,
-              ONTOMATO_AGENT_COMMAND_URL: callbackUrl + "/commands",
-              ...businessCallbackEnvironment(callbackUrl, token),
-              ONTOMATO_AGENT_CALLBACK: token,
-            });
-            const markExited = () => { exited = true; };
-            void child.exited.then(markExited, markExited);
-            return child;
+      const openNative = async (engineRef: string | null) => {
+        request.signal.throwIfAborted();
+        sandbox = await this.sandboxFactory({
+          scope, sessionId: id, sessionDirectory: sessionSandboxDirectory(this.root, scope, id), workspaceId: workspaceId ?? null,
+          skills: request.skills, limits: request.limits, gatewayUrl: lease.url, callback,
+        });
+        const processSpace = sandbox;
+        if (engineRef === null) {
+          await this.locked(scope, id, async () => {
+            for (const name of await readdir(processSpace.hostState))
+              await removeWorkerFiles(path.join(processSpace.hostState, name));
+          });
+        }
+        let exited = false;
+        const { directories } = processSpace;
+        writeFileSync(path.join(processSpace.hostState, bashEnvironmentFile), bashEnvironment, { mode: 0o644 });
+        rmSync(path.join(processSpace.hostState, activeRunFile), { force: true });
+        const callbackUrl = new URL(
+          `/v1/channel/hosts/${encodeURIComponent(scope.hostId)}/domains/${encodeURIComponent(scope.domainId)}/sessions/${encodeURIComponent(id)}`,
+          processSpace.callbackBaseUrl,
+        ).href;
+        const handle = await request.plugin.open({
+          sessionId: id,
+          domainId: scope.domainId,
+          engineRef,
+          previousContext: engineRef === null ? await request.previousContext() : null,
+          sandbox: {
+            spawn(command, args, env) {
+              const child = processSpace.spawn(command, args, {
+                ...env,
+                BASH_ENV: path.posix.join(directories.state, bashEnvironmentFile),
+                ONTOMATO_SKILL_SCENARIO: "platform",
+                ONTOMATO_SESSION_ID: id,
+                ONTOMATO_LANGUAGE: request.language,
+                ONTOMATO_WORKSPACE: directories.workspace,
+                ONTOMATO_SOURCE_DIR: path.posix.join(directories.workspace, "work"),
+                ONTOMATO_OUTPUT_DIR: path.posix.join(directories.workspace, "outputs"),
+                PYTHONPATH: directories.skills.map(skill => path.posix.join(skill.directory, "python")).join(":"),
+                ONTOMATO_ASSISTANT_SESSION_ID: id,
+                ONTOMATO_AGENT_COMMAND_URL: callbackUrl + "/commands",
+                ...businessCallbackEnvironment(callbackUrl, token),
+                ONTOMATO_AGENT_CALLBACK: token,
+              });
+              const markExited = () => { exited = true; };
+              void child.exited.then(markExited, markExited);
+              return child;
+            },
           },
-        },
-        directories: sandbox.directories,
-        model: {
-          baseUrl: sandbox.gatewayBaseUrl, token: lease.token,
-          model: config.name, contextWindow: config.contextWindow,
-          maxOutputTokens: config.maxOutputTokens ?? null,
-        },
-        prompt: request.prompt(sandbox.directories),
-        tools: request.tools,
-        engineTools: request.engineTools,
-        limits: request.limits,
-        language: request.language,
-        signal: request.signal,
-      });
-      // The caller can submit the first prompt only after its native reference is committed.
-      // Without that reference, no prompt used the native files and the next open can rebuild them.
-      if (engineRef === null) await this.store.saveEngineRef(scope, id, handle.engineRef);
-      const entry = { scope, id, handle, sandbox, lease, credential, exited: () => exited };
+          directories,
+          model: {
+            baseUrl: processSpace.gatewayBaseUrl, token: lease.token,
+            model: config.name, contextWindow: config.contextWindow,
+            maxOutputTokens: config.maxOutputTokens ?? null,
+          },
+          prompt: request.prompt(directories),
+          tools: request.tools,
+          engineTools: request.engineTools,
+          limits: request.limits,
+          language: request.language,
+          signal: request.signal,
+        });
+        return { handle, sandbox: processSpace, exited: () => exited };
+      };
+
+      let opened;
+      let rebuilt = false;
+      try {
+        opened = await openNative(engineRef);
+      } catch (error) {
+        if (!(error instanceof NativeSessionMissing) || engineRef === null) throw error;
+        await sandbox!.stop();
+        sandbox = undefined;
+        opened = await openNative(null);
+        rebuilt = true;
+      }
+      handle = opened.handle;
+      if (engineRef === null || rebuilt) {
+        // A turn can use the new session only after its native reference is committed.
+        await this.store.saveEngineRef(scope, id, handle.engineRef);
+        if (rebuilt)
+          runtimeLogger.warn(`NATIVE_SESSION_REBUILT ${request.plugin.id} ${engineRef} -> ${handle.engineRef}`);
+      }
+      const entry = { scope, id, lease, launchModel, leaseEntry, credential, ...opened };
       this.live.set(sessionKey, entry);
       return entry;
     } catch (error) {
@@ -212,15 +244,29 @@ export class SessionEngines {
     return entry.runId;
   }
 
-  idle(scope: Scope, id: string) {
+  async settled(scope: Scope, run: Pick<RuntimeRun, "sessionId" | "channel">, hasQueuedRun: boolean) {
+    const { sessionId: id, channel } = run;
     const entry = this.live.get(key(scope, id));
     if (!entry) return;
+    if (!channel || !isDirectUserRun(channel, id)) {
+      // Delegated results release through the delivery notification, after the parent can read the result.
+      if (!channel?.requestedBy && !hasQueuedRun) await this.release(scope, id).catch(this.onCloseError);
+      return;
+    }
     const timer = setTimeout(() => {
       void this.locked(scope, id, async () => {
         if (entry.idle === timer) await this.release(scope, id);
       }).catch(this.onCloseError);
     }, idleMs);
     entry.idle = timer.unref();
+  }
+
+  delivered(scope: Scope, id: string, runId: string, hasQueuedRun: () => Promise<boolean>) {
+    return this.locked(scope, id, async () => {
+      if (!this.live.has(key(scope, id))) return;
+      const { activeRunId, latestRunId } = await this.store.session(scope, id);
+      if (!activeRunId && latestRunId === runId && !(await hasQueuedRun())) await this.release(scope, id);
+    }).catch(this.onCloseError);
   }
 
   async release(scope: Scope, id: string) {

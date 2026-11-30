@@ -5,7 +5,6 @@ import { pipeline } from "node:stream/promises";
 import { AGENT_EXECUTION_HEADER, callbackResponseHeaders, runtimeBusinessCallbacksSchema, unsafeCallbackPath, type RuntimeBusinessCallback } from "@ontomato/contracts/agent-runtime-business-callbacks";
 import { runtimeIdSchema, runtimeKeySchema } from "@ontomato/contracts/agent-runtime-values";
 import { RuntimeError } from "./errors";
-import { BUILD_TEST_HEADER } from "@ontomato/contracts/build-tests";
 import type { Scope } from "./store";
 
 const callbackName = runtimeBusinessCallbacksSchema.keyof();
@@ -31,6 +30,7 @@ export function businessCallbackEnvironment(sessionUrl: string, token: string) {
     ONTOMATO_GENERATION_URL: base + "/generation",
     ONTOMATO_RETRIEVAL_CALLBACK_URL: base + "/retrieval",
     ONTOMATO_GOVERNANCE_WINDOW_URL: base + "/governance",
+    ONTOMATO_KNOWLEDGE_SUBMIT_URL: base + "/knowledgeSubmit",
     // Published skills use this name for their callback header. It carries the session credential.
     ONTOMATO_TK: token,
     ONTOMATO_EXECUTION_CALLBACK: token,
@@ -70,7 +70,6 @@ export async function forwardBusinessCallback(dispatcher: BusinessCallbackDispat
       "X-Ontomato-Session-Id": sessionId,
     });
     const permitted = ["Accept", "Accept-Language", "Content-Type", "Idempotency-Key"];
-    if (declaration.owner === "workbench") permitted.push(BUILD_TEST_HEADER);
     for (const name of permitted) {
       const value = req.header(name);
       if (value) headers.set(name, value);

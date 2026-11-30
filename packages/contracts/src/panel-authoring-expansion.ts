@@ -1,3 +1,4 @@
+import { panelComponentAcceptsResult } from "./panel-read-results";
 import { appsSdkComponentDatum, type AppsSdkComponentCatalogEntry } from "./apps-sdk";
 import type { ComponentDeclaration } from "./component-declaration";
 import { dashboardCardPrimaryKey } from "./dashboard";
@@ -62,9 +63,8 @@ export function expandPanelAuthoringMember(
   const componentId = qualifiedId(component);
   const isObjectRelations = componentId === "@ontomato/sdk:ObjectRelations";
   const isOntologyGraph = componentId === "@ontomato/sdk:InstanceGraph";
-  const allowsAgentTarget = componentId === "@ontomato/sdk:ConversationEntry" || componentId === "@ontomato/sdk:AgentChat";
-  if (member.agent !== undefined && !allowsAgentTarget)
-    return fail("agent", "The agent target belongs to the official ConversationEntry or AgentChat component");
+  if (member.agent !== undefined && componentId !== "@ontomato/sdk:ConversationEntry")
+    return fail("agent", "The agent target belongs to the official ConversationEntry component");
   if ((member.prefill !== undefined || member.prefillKey !== undefined) && componentId !== "@ontomato/sdk:ConversationEntry")
     return fail(member.prefill !== undefined ? "prefill" : "prefillKey", "The opening sentence belongs to the official ConversationEntry component");
   if ((member.submit !== undefined || member.newSession !== undefined) && componentId !== "@ontomato/sdk:ConversationEntry")
@@ -213,7 +213,7 @@ export function expandPanelAuthoringMember(
     const readType = declaredType ?? typeId ?? fail(`${path}.type`, "Declare the datum's owner type");
     // Relationship identities are resolved by the domain owner at registration.
     const datumDecl = appsSdkComponentDatum(componentData, name);
-    const relationship = datumDecl?.results.includes("panelRelationNeighbors") === true && declaredType !== undefined
+    const relationship = declaredType !== undefined
       && !declaredType.startsWith("platform:") && Object.hasOwn(customerRelationReads, read);
     if (!relationship && !Object.hasOwn(objectTypes, readType))
       fail(`${path}.type`, `Type '${readType}' is absent from the author type table`);
@@ -223,8 +223,12 @@ export function expandPanelAuthoringMember(
     dataTypes.set(name, readType);
     dataRowTypes.set(name, declaration.rowType ?? readType);
     const datum = datumDecl ?? fail(path, "The component does not declare this datum");
-    if (!datum.results.includes(declaration.result))
+    if (!panelComponentAcceptsResult(datum.results, declaration.result))
       fail(path, `The component does not accept result '${declaration.result}' for this datum`);
+    const componentDelivery = datum.delivery ?? "value";
+    const readDelivery = declaration.delivery ?? "value";
+    if (componentDelivery !== readDelivery)
+      fail(path, `The component consumes '${componentDelivery}' delivery but this read provides '${readDelivery}'`);
     let source: DirectProjectionData["source"];
     if (declaration.source === "type") {
       const kind = relationship ? "Relationship" : readType.startsWith("platform:") ? "PlatformObjectType" : "ObjectType";
@@ -294,8 +298,10 @@ export function expandPanelAuthoringMember(
     if (missing !== undefined) fail(`${path}.params.${missing}`, "Required parameter has no binding or component runtime source");
     return [name, { source, read, params }] as const;
   }));
-  for (const [name, datum] of Object.entries(componentData))
-    if (datum.required && !Object.hasOwn(data, name)) fail(`data.${name}`, "The component requires this datum");
+  const missingData = Object.keys(componentData).filter(name => componentData[name].required && !Object.hasOwn(data, name));
+  if (missingData.length) {
+    fail(`data.${missingData[0]}`, `Bind the required component data in the member or an explicit projection: ${missingData.join(", ")}`);
+  }
   if (
     componentId === "@ontomato/sdk:GroupedGrid"
     && !Object.hasOwn(data, "rows")

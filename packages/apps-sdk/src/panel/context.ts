@@ -1,5 +1,5 @@
 import { computed, inject, onBeforeUnmount, type ComputedRef, type InjectionKey, type Ref } from "vue";
-import type { AppBridgeExpandPageComposer } from "@ontomato/contracts/app-bridge";
+import type { PageComposerRequest } from "@ontomato/agent-shell-ui";
 import type { PanelCurrentUser } from "@ontomato/contracts/panel-host";
 import { panelChildCollectionQuerySchema, type PanelManifest, type PanelOperationCall } from "@ontomato/contracts/panel-manifest";
 import type { ApplicationEntryMenu, CurrentApplicationEntry, PanelDefinitionContent, ProductProjection } from "@ontomato/contracts/product-panels";
@@ -21,7 +21,7 @@ import { valueAt } from "./form-values";
 import { resolveActiveField } from "../base/form-placement";
 import { formFieldSlotKey, useListRowSlot } from "./slot-context";
 import { projectionElement } from "./projection-element";
-import type { PanelReadPort } from "./direct";
+import type { PanelObservePort, PanelReadPort } from "./direct";
 import type { PanelText } from "./text";
 import type { AppMenuGroup, PanelBackHandlerRegistration } from "@ontomato/platform-shell";
 
@@ -119,7 +119,7 @@ export interface PanelContext {
    * Asks the host to expand the page's composer with the slot's declared agent target and optional prefill text.
    * The official entry control supplies the reader's click for declared submit and new-session actions.
    */
-  expandPageComposer(request: AppBridgeExpandPageComposer, click?: MouseEvent): Promise<void>;
+  expandPageComposer(request: PageComposerRequest, click?: MouseEvent): Promise<void>;
   /**
    * Opens one of the platform's addresses, such as `/agents/chat?agentId=…`. When it cannot — not the platform's own
    * address, a page the reader may not open — the platform says why on the page, and this rejects with that reason.
@@ -142,6 +142,8 @@ export interface PanelContext {
    * owner's answer out. In a frame it goes over the frame's request path; the host fills in which panel it is.
    */
   readPanelData: PanelReadPort;
+  /** The host's continuous-read entry for append-delivered member data. */
+  observePanelData?: PanelObservePort;
   /**
    * Registers a panel-local back/close step (LIFO) with the host so browser Back (when `pushHistory: true`) and Escape
    * (when no dialog/drawer/dropdown is open) run `onBack` after the host's unified unsaved-changes guard passes.

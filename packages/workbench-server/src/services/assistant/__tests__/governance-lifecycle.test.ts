@@ -2,10 +2,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { HttpError } from "../../../utils/errors";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
-const mocks=vi.hoisted(()=>({grant:vi.fn(),resolveExecution:vi.fn(),query:vi.fn(),agent:vi.fn(),session:vi.fn(),turn:vi.fn(),turns:vi.fn(),create:vi.fn(),reserve:vi.fn(),admitted:vi.fn(),settled:vi.fn(),close:vi.fn(),closeAuthoring:vi.fn(),callback:vi.fn(),skills:vi.fn(),request:vi.fn(),run:vi.fn(),open:vi.fn(),links:vi.fn(),scope:vi.fn(),scopeClose:vi.fn(),status:vi.fn(),overview:vi.fn(),record:vi.fn(),recordWindow:vi.fn()}));
-vi.mock("../authorization", () => ({ requireAgent: mocks.grant }));
+const mocks=vi.hoisted(()=>({grant:vi.fn(),resolveExecution:vi.fn(),query:vi.fn(),agent:vi.fn(),session:vi.fn(),turn:vi.fn(),turns:vi.fn(),create:vi.fn(),reserve:vi.fn(),admitted:vi.fn(),settled:vi.fn(),close:vi.fn(),closeAuthoring:vi.fn(),callback:vi.fn(),skills:vi.fn(),request:vi.fn(),run:vi.fn(),open:vi.fn(),links:vi.fn(),scope:vi.fn(),scopeClose:vi.fn(),status:vi.fn(),overview:vi.fn(),record:vi.fn(),recordWindow:vi.fn(),agents:vi.fn(),createSession:vi.fn()}));
+vi.mock("../authorization", () => ({ requireAgent: mocks.grant, allowedAgents: async (agents: unknown[]) => agents, agentInVisibilityRange: () => true }));
 vi.mock("../execution-setting",()=>({resolveAgentExecution:mocks.resolveExecution}));
-vi.mock("../store",()=>({assistantStore:{agent:mocks.agent,session:mocks.session,turn:mocks.turn,turns:mocks.turns,create:mocks.create,reserve:mocks.reserve,admitted:mocks.admitted,settled:mocks.settled,recordRetrievalScope:mocks.scope,governanceWindow:mocks.record,recordGovernanceWindow:mocks.recordWindow,isBuilderRun:async()=>false}}));
+vi.mock("../store",()=>({assistantStore:{agent:mocks.agent,agents:mocks.agents,session:mocks.session,turn:mocks.turn,turns:mocks.turns,create:mocks.create,reserve:mocks.reserve,admitted:mocks.admitted,settled:mocks.settled,recordRetrievalScope:mocks.scope,governanceWindow:mocks.record,recordGovernanceWindow:mocks.recordWindow,isBuilderRun:async()=>false}}));
 vi.mock("../governance",()=>({closeGovernanceWindow:mocks.close}));
 vi.mock("../authoring",()=>({closeAuthoringRun:mocks.closeAuthoring}));
 vi.mock("../../../core/skills/registry/manager",()=>({skillRegistryManager:{}}));
@@ -16,15 +16,17 @@ vi.mock("../ontology-retrieval",()=>({OntologyRetrievalClient:class {open=mocks.
 vi.mock("../prompts",()=>({effectiveSystemPrompt:()=>"Instructions"}));
 vi.mock("../../skills/operations",()=>({withDomainSkills:async(_domain:string,fn:()=>Promise<unknown>)=>fn()}));
 vi.mock("../../agent-runtime/callback-credential",()=>({callbackCredential:mocks.callback}));
-vi.mock("../../agent-host/caller",()=>({openAgentCaller:async()=>({id:runId,domainId:owner.domainId}),restoreAgentCaller:async()=>({owner:{domainId:"domain",userId:"user"},credentials:{}})}));
+vi.mock("../../agent-host/caller",()=>({openAgentCaller:async()=>({id:runId,domainId:owner.domainId}),restoreAgentCaller:async(_actor:unknown,_domain:string,_allowExpired:boolean,credentials:unknown)=>({owner:{domainId:"domain",userId:"user"},credentials:credentials??{},expiresAt:Date.now()+900_000})}));
 vi.mock("../../../config/application",()=>({config:{dataQuery:{baseUrl:"http://ontology"}}}));
 vi.mock("../../../config/query-settings",()=>({getQueryTimeoutMs:()=>900_000}));
 vi.mock("../../../config/environment",()=>({environment:{agentRuntime:()=>({callbackUrl:"http://workbench"})}}));
 vi.mock("../../../infrastructure/postgres",()=>({getPostgresPool:()=>({query:mocks.query}),qualifiedTable:(name:string)=>name}));
-vi.mock("../../../infrastructure/agent-runtime/client",()=>({RuntimeClient:class {request=mocks.request;run=mocks.run;status=mocks.status;finalReply=async()=>null;session=async()=>({messages:[{id:"22222222-2222-4222-8222-222222222222",messageSeq:1,message:{role:"user",content:"Review knowledge",timestamp:1}}]});}}));
-vi.mock("../../../platform/agent-runtime/runtime",()=>({messageText:(message:{content:string})=>message.content,answerText:()=>"",runDefinition:(systemPrompt:string,modelId:string,skills:unknown[])=>({systemPrompt,modelId,skills})}));
+vi.mock("../../../infrastructure/postgres-transaction",()=>({transaction:(work:(client:{query:typeof mocks.query})=>unknown)=>work({query:mocks.query})}));
+vi.mock("../../../infrastructure/agent-runtime/client",()=>({RuntimeClient:class {request=(path:string,...rest:unknown[])=>mocks.request(path,...rest);run=mocks.run;status=mocks.status;createSession=mocks.createSession;finalReply=async()=>null;session=async()=>({messages:[{id:"22222222-2222-4222-8222-222222222222",runId:null,messageSeq:1,message:{role:"user",content:"Review knowledge",timestamp:1}}]});}}));
+vi.mock("../../../platform/agent-runtime/runtime",()=>({messageText:(message:{content:string})=>message.content,answerText:()=>"",runDefinition:(systemPrompt:string,{modelId}:{modelId:string},skills:unknown[])=>({systemPrompt,modelId,skills,sandbox:{limits:{wallTimeMs:900_000}}})}));
 import { assistantService } from "../service";
 import { assistantScheduleApplication } from "../scheduling";
+import { scheduledSessionId } from "../../scheduling/application";
 import { agentChannelService } from "../../agent-host/channel";
 import { agentHostSendRequestSchema } from "@ontomato/contracts/agent-host";
 import type { AgentPrepareRequest } from "@ontomato/contracts/agent-channel";
@@ -40,6 +42,8 @@ beforeEach(()=>{
   const turn={id:runId,session_id:sessionId,created_at:new Date(),retrieval_scope_id:null,governance_record_id:null,class_names:[]};
   mocks.session.mockResolvedValue(session);mocks.turn.mockResolvedValue(turn);mocks.turns.mockResolvedValue([]);
   mocks.create.mockResolvedValue({row:session});mocks.reserve.mockResolvedValue({row:turn});
+  mocks.agents.mockResolvedValue([{id:agentId,kind:"custom",name:"Agent",enabled:true,description:""}]);
+  mocks.createSession.mockResolvedValue(undefined);
   mocks.query.mockResolvedValue({rows:[{session_id:sessionId}]});mocks.skills.mockResolvedValue({skills:[{skill,digest}],pageControl:false});mocks.overview.mockResolvedValue("overview");
   mocks.status.mockResolvedValue({resolvedSkills:[{skill}]});mocks.open.mockResolvedValue({id:runId});mocks.links.mockResolvedValue([]);mocks.record.mockResolvedValue(null);
   mocks.callback.mockReturnValue({value:"wbc2.callback"});
@@ -80,8 +84,14 @@ it("carries the displayed page placement into human preparation and prompts with
   expect(request.context).toEqual({ pageSkillContext });
   const prepare = { ...preparation(), ...request.channel, input: request.input, context: request.context };
   mocks.skills.mockResolvedValueOnce({ skills: [{ skill, digest }], pageControl: true, currentPage });
-  const result = await assistantService.prepare(prepare, owner, credentials);
-  expect(mocks.skills).toHaveBeenCalledWith(owner.domainId, expect.anything(), credentials, pageSkillContext, owner.userId);
+  const { assistantStore: actualStore } = await vi.importActual<typeof import("../store")>("../store");
+  mocks.admitted.mockImplementationOnce(actualStore.admitted);
+  mocks.query.mockImplementation(async (sql: string) => sql.includes("UPDATE assistant_turns SET admitted=true")
+    ? { rowCount: 1, rows: [{ session_id: sessionId }] } : { rows: [{ session_id: sessionId }] });
+  const result = await agentChannelService.prepare(prepare, owner.domainId, credentials);
+  if (!("definition" in result)) throw new Error("Expected the run preparation receipt");
+  expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining("UPDATE assistant_sessions SET title=CASE"), [sessionId, message, runId]);
+  expect(mocks.skills).toHaveBeenCalledWith(owner.domainId, expect.anything(), { ...credentials, locale: "en" }, pageSkillContext, owner.userId);
   expect(result.definition.systemPrompt).toContain(JSON.stringify(currentPage));
   const resumed = await assistantService.prepare({ ...prepare, runId: agentId }, owner, credentials);
   expect(mocks.skills).toHaveBeenLastCalledWith(owner.domainId, expect.anything(), credentials, undefined, owner.userId);
@@ -105,15 +115,37 @@ it.each(["interactive", "automation", "older automation"] as const)("uses the ex
   else expect(mocks.resolveExecution).toHaveBeenCalledWith({ id: agent.id, execution_user_id: defaultUser }, owner, credentials);
 });
 
+it.each([
+  { kind: "live" as const, offered: "parent-account", userRecipient: false, runsAs: "agent-account" },
+  { kind: "live" as const, offered: "parent-account", userRecipient: true, runsAs: null },
+  { kind: "preview" as const, offered: "parent-account", userRecipient: false, runsAs: "parent-account" },
+  { kind: "preview" as const, offered: "parent-account", userRecipient: true, runsAs: "parent-account" },
+  { kind: "preview" as const, offered: null, userRecipient: false, runsAs: null },
+])("runs a $kind delegated or continued run offered $offered as $runsAs", async ({ kind, offered, userRecipient, runsAs }) => {
+  const agent = await mocks.agent();
+  mocks.agent.mockResolvedValue({ ...agent, execution_user_id: "agent-account" });
+  mocks.resolveExecution.mockResolvedValue({ credentials: { apiKey: "resolved-key" } });
+  // A live run, delegated or continuing a conversation that ran as another account before the agent's configuration
+  // changed, runs as this agent's current configuration; a preview's keeps the account the runtime binds.
+  const request = { ...preparation(), authority: { classNames: [], executionKind: kind },
+    executionActor: offered === null ? null : { userId: offered, domainId: owner.domainId } };
+  if (userRecipient) request.userRecipient = { session: request.root.session, actor: request.actor };
+  const credentials = { token: "logged-in-user" };
+  const prepared = await assistantService.prepare(request, owner, credentials);
+  expect(prepared.executionActor).toEqual(runsAs === null ? null : { userId: runsAs, domainId: owner.domainId });
+  expect(mocks.open).toHaveBeenCalledWith(expect.objectContaining({ executionUserId: runsAs }), credentials);
+  if (runsAs === null) expect(mocks.resolveExecution).not.toHaveBeenCalled();
+  else expect(mocks.resolveExecution).toHaveBeenCalledWith({ id: agent.id, execution_user_id: runsAs }, owner, credentials);
+});
 it("the selected query skill opens and records its actual scope regardless of preset kind",async()=>{
-  const querySkill={namespace:{kind:"provider",provider:"ontology"},name:"ontomato-analyst-assistant"};
+  const querySkill={namespace:{kind:"provider",provider:"ontology"},name:"ontology-query"};
   const agent=await mocks.agent();mocks.agent.mockResolvedValue({...agent,kind:"knowledge-governance",skills:[querySkill]});mocks.skills.mockResolvedValue({skills:[{skill:querySkill,digest}],pageControl:false});
   const prepared=await assistantService.prepare(preparation(),owner,{token:"user"});
   expect(prepared).not.toHaveProperty("environment");
   expect(mocks.overview).toHaveBeenCalled();expect(mocks.scope).toHaveBeenCalledWith(runId,owner,runId);
 });
 it("a failed scope opening never records an opened scope",async()=>{
-  const querySkill={namespace:{kind:"provider",provider:"ontology"},name:"ontomato-analyst-assistant"};
+  const querySkill={namespace:{kind:"provider",provider:"ontology"},name:"ontology-query"};
   mocks.skills.mockResolvedValue({skills:[{skill:querySkill,digest}],pageControl:false});mocks.open.mockRejectedValue(new Error("admission failed"));
   await expect(assistantService.prepare(preparation(),owner,{token:"user"})).rejects.toThrow("admission failed");
   expect(mocks.scope).not.toHaveBeenCalled();
@@ -141,7 +173,34 @@ it("provider and scheduled results link to the conversation instead of a governa
   expect(result).toMatchObject({process:{mode:"inline",runtimeSessionId:sessionId,runtimeRunId:runId},results:[]});
   mocks.status.mockResolvedValue({id:runId,sessionId,status:"stopped",stopReason:"stop"});
   const input={taskId:agentId,runId,owner,handle:{sessionId}};
-  expect((await assistantScheduleApplication.status(input)).resultLink).toEqual({appId:"agents",path:`/agents/chat?sessionId=${sessionId}`});
+  const object = {className:"platform:AgentSession",primaryKey:sessionId};
+  expect((await assistantScheduleApplication.status(input)).resultLink).toEqual({appId:"agents",path:`/agents/chat?sessionId=${sessionId}`,object});
+
+  const recoveredSessionId = scheduledSessionId(runId);
+  mocks.turn.mockResolvedValueOnce({id:runId,session_id:recoveredSessionId,created_at:new Date(),retrieval_scope_id:null,governance_record_id:null,class_names:[]});
+  mocks.status.mockResolvedValueOnce({id:runId,sessionId:recoveredSessionId,status:"stopped",stopReason:"stop"});
+  expect((await assistantScheduleApplication.status({...input,handle:null})).resultLink).toEqual({
+    appId:"agents",path:`/agents/chat?sessionId=${recoveredSessionId}`,object:{...object,primaryKey:recoveredSessionId},
+  });
+});
+
+it("a scheduled start links the structured conversation object it admitted",async()=>{
+  const scheduled=scheduledSessionId(runId),at=new Date(),session={id:scheduled,agent_id:agentId,owner_id:"user",domain_id:"domain",workspace_id:null,application_id:"agents",title:"Scheduled review",origin:"scheduled",created_at:at,updated_at:at};
+  mocks.session.mockResolvedValue(session);
+  mocks.create.mockResolvedValue({row:session,replayed:false});
+  mocks.request.mockResolvedValueOnce(undefined).mockResolvedValueOnce({
+    delivery:{messageId:runId,sessionRef:{providerId:"workbench",sessionId:scheduled},runId,delivery:"run",status:"starting"},
+    input:{id:runId,runId,messageSeq:1,contextSeq:null,message:{role:"user",content:"Review knowledge",timestamp:1}},
+    pendingQuestions:[],replayed:false,
+  });
+  const result=await assistantScheduleApplication.start({
+    title:"Scheduled review",appId:"agents",content:{agentId,instruction:"Review knowledge"},formRevision:"agents-v1",
+    timeZone:"UTC",taskId:"task",runId,locale:"en",trigger:"manual",scheduledAt:null,admittedAt:new Date().toISOString(),
+  },{owner,credentials:{token:"user",locale:"en"}});
+  expect(mocks.createSession).toHaveBeenCalledWith(scheduled,undefined);
+  expect(result.resultLink).toEqual({
+    appId:"agents",path:`/agents/chat?sessionId=${scheduled}`,object:{className:"platform:AgentSession",primaryKey:scheduled},
+  });
 });
 
 it("steering a governance-only run does not turn its registered caller scope into query preparation",async()=>{

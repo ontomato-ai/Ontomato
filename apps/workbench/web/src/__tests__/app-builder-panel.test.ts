@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h } from "vue";
+import { defineComponent, h, ref } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
+import { agentSessionHistoryValueSchema } from "@ontomato/contracts/agent-session-read-values";
 import { appsSdkComponentCatalogEntrySchema } from "@ontomato/contracts/apps-sdk";
 import { expandPanelAuthoringMember } from "@ontomato/contracts/panel-authoring-expansion";
 import { panelAuthoringManifestSchema } from "@ontomato/contracts/panel-authoring";
@@ -13,7 +14,6 @@ import {
   APPLICATION_CREATE_DRAFT,
   APPLICATION_DELETE_DRAFT,
   APPLICATION_PUBLISH_BUILDER_SOURCE,
-  APPLICATION_RESTART_BUILD_TEST,
   APPLICATION_RESTORE_SOURCE_COMMIT,
   APPLICATION_ROLLBACK_BUILDER_RELEASE,
   APPLICATION_SYNC_BUILDER_SOURCE,
@@ -21,14 +21,16 @@ import {
   platformObjectTypes,
 } from "@ontomato/contracts/platform-object-types";
 import { platformTypeTableEntrySchema } from "@ontomato/contracts/platform-type-table";
-import type { ProductProjection } from "@ontomato/contracts/product-panels";
+import { builtinProductProjectionInputSchema, type ProductProjection } from "@ontomato/contracts/product-panels";
 import { components } from "../../../../../packages/apps-sdk/src/catalogue";
 import { useApplicationCatalog } from "../../../../../packages/platform-web/src/catalog";
 import PanelApplicationRoute from "../../../../../packages/platform-web/src/pages/PanelApplicationRoute.vue";
 import source from "../../../../../packages/workbench-ui/resources/builtin-panels/app-builder/panel.json";
 import html from "../../../../../packages/workbench-ui/resources/builtin-panels/app-builder/panel.html?raw";
 import module from "../../../../../packages/workbench-ui/resources/builtin-panels/app-builder/panel.mjs?raw";
+import projectionSources from "../../../../../packages/workbench-ui/resources/builtin-panels/app-builder/projections.json";
 import {
+  frameDatum,
   installPlatform,
   leaveFrame,
   mountPlatformPage,
@@ -42,6 +44,10 @@ import {
 
 const APP_ID = "app-builder";
 const ENTRY_PATH = "/app-builder";
+const AGENT_ID = "11111111-1111-4111-8111-111111111111";
+const SESSION_ID = "22222222-2222-4222-8222-222222222222";
+const WORKSPACE_COMMIT = "a".repeat(40);
+const TIMESTAMP = "2026-11-25T00:00:00Z";
 
 const use = panelUse(
   "app-builder-main",
@@ -56,7 +62,6 @@ const applicationTypeEntry = platformTypeTableEntrySchema.parse({
     { id: APPLICATION_DELETE_DRAFT, kind: "action", effect: "write", batch: false, inputSchema: { type: "object" }, target: { source: "input", input: "target" } },
     { id: "applications.delete", kind: "action", effect: "write", batch: false, inputSchema: { type: "object" }, target: { source: "input", input: "target" } },
     { id: APPLICATION_SYNC_BUILDER_SOURCE, kind: "action", effect: "write", batch: false, inputSchema: { type: "object" }, target: { source: "input", input: "target" } },
-    { id: APPLICATION_RESTART_BUILD_TEST, kind: "action", effect: "write", batch: false, inputSchema: { type: "object" }, target: { source: "input", input: "target" } },
     { id: APPLICATION_RESTORE_SOURCE_COMMIT, kind: "action", effect: "write", batch: false, inputSchema: { type: "object", properties: { commit: { type: "string" } } }, target: { source: "input", input: "target" } },
     { id: APPLICATION_CREATE_DRAFT, kind: "action", effect: "write", batch: false, inputSchema: { type: "object" }, target: { source: "none" } },
     { id: APPLICATION_UPDATE_BUILDER_META, kind: "action", effect: "write", batch: false, inputSchema: { type: "object" }, target: { source: "input", input: "target" } },
@@ -72,10 +77,28 @@ const catalogue = components.map((component) =>
     ports: { props: [], events: [], slots: [] },
   }),
 );
-const projections = new Map<string, ProductProjection>();
+function platformProjection(
+  id: string,
+  input: ReturnType<typeof builtinProductProjectionInputSchema.parse>,
+): ProductProjection {
+  return {
+    ...input,
+    id,
+    domainId: null,
+    ownerId: null,
+    editable: false,
+    revision: 1,
+    createdAt: TIMESTAMP,
+    updatedAt: TIMESTAMP,
+  };
+}
+
+const projections = new Map(projectionSources.map(({ id, input }) =>
+  [id, platformProjection(id, builtinProductProjectionInputSchema.parse(input))] as const,
+));
 const members = Object.fromEntries(
   Object.entries(authoring).map(([name, definition]) => {
-    if (!("component" in definition)) throw new Error(`Expected an authored projection for ${name}`);
+    if (!("component" in definition)) return [name, definition];
     const { projection, placement } = expandPanelAuthoringMember(name, definition, {
       state: manifest.state,
       typeTable: {
@@ -87,22 +110,70 @@ const members = Object.fromEntries(
       },
       components: catalogue,
     });
-    projections.set(definition.id!, {
+    projections.set(definition.id!, platformProjection(definition.id!, {
       ...projection,
-      id: definition.id!,
       name,
       description: name,
       visibility: "platform",
-      domainId: null,
-      ownerId: null,
-      editable: false,
-      revision: 1,
-      createdAt: "2026-11-25T00:00:00Z",
-      updatedAt: "2026-11-25T00:00:00Z",
-    });
+    }));
     return [name, { ...placement, target: { projectionId: definition.id! } }];
   }),
 );
+
+const chatProjection = projections.get("builtin-product-app-builder-chat")!;
+
+function readBuilderChat(request: Sent) {
+  const read = frameDatum(request, "chat", chatProjection);
+  if (!read) return;
+  if (read.dataName === "candidates") {
+    return read.ready([{
+      className: AGENT_DEFINITION,
+      primaryKey: AGENT_ID,
+      label: "App Builder",
+      subtitle: "Builds applications",
+      fields: { icon: "" },
+      outputs: { applicationId: APP_ID, kind: "app-builder" },
+    }]);
+  }
+  expect(read.inputs.sessionTarget).toEqual({ className: AGENT_SESSION, primaryKey: SESSION_ID });
+  if (read.dataName === "taskSnapshot") {
+    return read.ready({ sessionId: SESSION_ID, tasks: [], queuedRuns: [], preparationFailures: [] });
+  }
+  if (read.dataName === "runArtifacts") return read.ready([]);
+  if (read.dataName !== "history") return;
+
+  const run = {
+    id: "33333333-3333-4333-8333-333333333333", status: "stopped", stopReason: "stop", errorMessage: null,
+    answerMessageId: "44444444-4444-4444-8444-444444444444", workspaceCommit: WORKSPACE_COMMIT,
+    createdAt: TIMESTAMP, finishedAt: TIMESTAMP, process: [],
+  };
+  const messages = [
+    {
+      id: "55555555-5555-4555-8555-555555555555", runId: run.id, messageSeq: 1, contextSeq: 1,
+      message: { role: "user", content: "Build an orders list", timestamp: 1 },
+    },
+    {
+      id: run.answerMessageId, runId: run.id, messageSeq: 2, contextSeq: 2,
+      message: { role: "assistant", content: [{ type: "text", text: "Built the orders list" }], stopReason: "stop", timestamp: 2 },
+    },
+  ];
+  return read.ready(agentSessionHistoryValueSchema.parse({
+    session: {
+      id: SESSION_ID, agentId: AGENT_ID, applicationId: APP_ID, title: "Build orders list",
+      createdAt: TIMESTAMP, updatedAt: TIMESTAMP,
+      latestRun: { id: run.id, status: run.status, stopReason: run.stopReason },
+    },
+    messages,
+    pendingQuestions: [],
+    runs: [run],
+    latestRun: {
+      run, cursor: { runId: run.id, streamId: "66666666-6666-4666-8666-666666666666", seq: 2 }, messages,
+      pendingQuestions: [], pendingMessages: [], artifacts: [],
+    },
+    replyPosition: null,
+    page: { messageSeq: 2, olderCursor: null, nextCursor: null, throughCursor: "orders-cursor" },
+  }));
+}
 
 const appBuilderPanel = {
   ...panelRecord(use.panelId, "App builder", definePanel({ ...manifest, members })),
@@ -137,13 +208,17 @@ describe("builtin-product-app-builder three-column panel", () => {
     });
 
     const previewRequests: string[] = [];
+    const objectRefresh = ref<InstanceType<typeof PanelApplicationRoute>["$props"]["objectRefresh"]>(null);
+    let sessionRunning = false;
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [{ path: use.path, component: { template: "<div />" } }],
     });
 
-    installPlatform((request: Sent) => {
+    const feedbackPath = `/api/assistant/sessions/${SESSION_ID}/feedback`;
+    const sent = installPlatform((request: Sent) => {
       const { path } = request;
+      if (path === feedbackPath && request.method === "GET") return Response.json({ feedback: [] });
       if (path === `/api/data-query/platform/applications/${APP_ID}/panel-uses`) {
         return Response.json({
           data: { applicationId: APP_ID, entry: { path: ENTRY_PATH, renderer: "panels" }, panelUses: [use] },
@@ -160,30 +235,13 @@ describe("builtin-product-app-builder three-column panel", () => {
         previewRequests.push(path);
         return Response.json({ kind: "empty", appId: "app-orders" });
       }
-      if (path === "/api/assistant/agents") {
-        return Response.json({
-          agents: [
-            {
-              id: "agent-app-builder",
-              name: "App Builder",
-              description: "Builds applications",
-              icon: null,
-              kind: "app-builder",
-              enabled: true,
-              workspaceBound: true,
-            },
-          ],
-        });
-      }
-      if (path === "/api/assistant/sessions") {
-        return Response.json({ sessions: [], hasMore: false, nextCursor: null });
-      }
       if (path === "/api/product-panels/read") {
         const body = request.body as ProductPanelReadRequest;
         const member = body.memberPath[0]?.member;
         if ("operations" in body) {
           return Response.json({ status: "ready", value: {} });
         }
+        if (member === "chat") return readBuilderChat(request) ?? nothingAt(request);
         if (member === "projects") {
           return Response.json({
             status: "ready",
@@ -208,13 +266,14 @@ describe("builtin-product-app-builder three-column panel", () => {
           if (targetKey === "app-orders") {
             return Response.json({
               status: "ready",
+              sourceObjectTypes: [AGENT_SESSION],
               value: {
                 rows: [
                   {
                     className: AGENT_SESSION,
-                    primaryKey: "session-orders-1",
+                    primaryKey: SESSION_ID,
                     label: "Build orders list",
-                    fields: { runningDot: "" },
+                    fields: { runningDot: sessionRunning ? "Session is running" : "" },
                   },
                 ],
                 hasMore: true,
@@ -222,7 +281,7 @@ describe("builtin-product-app-builder three-column panel", () => {
               },
             });
           }
-          return Response.json({ status: "ready", value: { rows: [], hasMore: false } });
+          return Response.json({ status: "ready", value: { rows: [], hasMore: false }, sourceObjectTypes: [AGENT_SESSION] });
         }
         if (member === "project") {
           return Response.json({
@@ -234,8 +293,6 @@ describe("builtin-product-app-builder three-column panel", () => {
               fields: {
                 shortHeadCommit: "abc1234",
                 busyLabel: "Idle",
-                buildTestStatusLabel: "Ready",
-                buildTestSampleName: "sample-orders.json",
               },
               outputs: {
                 name: "Orders Portal",
@@ -252,9 +309,6 @@ describe("builtin-product-app-builder three-column panel", () => {
                 conflictCount: 0,
                 conflictFilesJson: "[]",
                 previewEntriesJson: JSON.stringify([{ id: "main", label: "Main" }]),
-                buildTestStatus: "READY",
-                buildTestSampleName: "sample-orders.json",
-                buildTestCanRestart: true,
               },
             },
           });
@@ -352,7 +406,7 @@ describe("builtin-product-app-builder three-column panel", () => {
     await router.push(panelAddress(use.path, {}, appBuilderPanel.manifest));
     const Host = defineComponent({
       setup() {
-        return () => h(PanelApplicationRoute, { applicationId: APP_ID });
+        return () => h(PanelApplicationRoute, { applicationId: APP_ID, objectRefresh: objectRefresh.value });
       },
     });
 
@@ -385,6 +439,17 @@ describe("builtin-product-app-builder three-column panel", () => {
       "active app auto-expanded and rendered nested session",
     );
     expect(mounted.element.querySelector(".ab-rail-sessions .sdk-object-list-load-more")).not.toBeNull();
+
+    const runningDot = () => mounted.element.querySelector('.ab-rail-sessions [title="Session is running"]');
+    const changedSession = { objectType: AGENT_SESSION, primaryKey: SESSION_ID };
+    expect(runningDot()).toBeNull();
+    sessionRunning = true;
+    objectRefresh.value = {
+      seq: 1,
+      target: changedSession,
+      affected: { objectTypes: [AGENT_SESSION], objects: [changedSession] },
+    };
+    await waitFor(() => runningDot() !== null, "session run change rereads the mounted project list");
 
     // Expanding a second app keeps the first expanded (multiple expand) and selects the newly expanded app.
     const projectButtons = Array.from(
@@ -419,6 +484,15 @@ describe("builtin-product-app-builder three-column panel", () => {
       () => (mounted.element.querySelector(".ab-composer-context")?.textContent ?? "").includes("Orders Portal"),
       "carried page chip shows Orders Portal once pane is open",
     );
+
+    await waitFor(
+      () => mounted.element.querySelector(".ab-commit-hash") !== null,
+      "the reply footer shows its public workspace commit",
+    );
+    mounted.element.querySelector<HTMLButtonElement>(".ab-commit-hash")!.click();
+    await waitFor(() => router.currentRoute.value.query.commit === WORKSPACE_COMMIT, "reply footer opens the matching commit");
+    const chatRequests = sent.filter(({ path }) => path === "/api/assistant/agents" || path.startsWith("/api/assistant/sessions"));
+    expect(chatRequests.map(({ method, path }) => ({ method, path }))).toEqual([{ method: "GET", path: feedbackPath }]);
 
     // Switch right pane tabs to Files, Changes, and History, waiting for each tab's data read to settle.
     const tabs = Array.from(mounted.element.querySelectorAll<HTMLButtonElement>(".ab-tab"));
@@ -498,28 +572,11 @@ describe("builtin-product-app-builder three-column panel", () => {
         previewRequests.push(path);
         return Response.json({ kind: "empty", appId: path.split("/").at(-1) });
       }
-      if (path === "/api/assistant/agents") {
-        return Response.json({
-          agents: [
-            {
-              id: "agent-app-builder",
-              name: "App Builder",
-              description: "Builds applications",
-              icon: null,
-              kind: "app-builder",
-              enabled: true,
-              workspaceBound: true,
-            },
-          ],
-        });
-      }
-      if (path === "/api/assistant/sessions") {
-        return Response.json({ sessions: [], hasMore: false, nextCursor: null });
-      }
       if (path === "/api/product-panels/read") {
         const body = request.body as ProductPanelReadRequest;
         const member = body.memberPath[0]?.member;
         if ("operations" in body) return Response.json({ status: "ready", value: {} });
+        if (member === "chat") return readBuilderChat(request) ?? nothingAt(request);
         if (member === "projects") {
           return Response.json({
             status: "ready",
@@ -544,7 +601,7 @@ describe("builtin-product-app-builder three-column panel", () => {
               className: APPLICATION,
               primaryKey: "app-orders",
               label: "Orders Portal",
-              fields: { shortHeadCommit: "abc1234", busyLabel: "Idle", buildTestStatusLabel: "Ready", buildTestSampleName: "" },
+              fields: { shortHeadCommit: "abc1234", busyLabel: "Idle" },
               outputs: {
                 name: "Orders Portal",
                 icon: "package",
@@ -560,9 +617,6 @@ describe("builtin-product-app-builder three-column panel", () => {
                 conflictCount: 0,
                 conflictFilesJson: "[]",
                 previewEntriesJson: "[]",
-                buildTestStatus: "NONE",
-                buildTestSampleName: "",
-                buildTestCanRestart: false,
               },
             },
           });

@@ -17,16 +17,17 @@ public interface FunctionService {
     }
 
     Function save(Function function, String lang, Selection publication) throws Exception;
+
+    /** Insert a domain package definition inside the caller's authorized replacement transaction. */
+    Function insertDomainConfig(Function function, String lang);
 	
 	/** Deletes a Function of this domain; one that is not in it is left alone, as a missing one is. */
 	public void delete(String id, String domainId, String lang) throws Exception;
 
 	/**
-	 * Why the owner would refuse to delete this domain's Function, in the reader's language, or null when it may be deleted.
-	 * The same rule the delete applies; a Function not in this domain does not exist.
+	 * Why the owner would refuse this subject deleting its domain's Function, in the reader's language, or null when it
+	 * may be deleted. The same rule the delete applies; a Function not in this domain does not exist.
 	 */
-	public String deleteRefusal(String id, String domainId, String lang);
-
 	String deleteRefusal(String id, String lang, SubjectContext subject);
 	
 	public Function queryById(String id);

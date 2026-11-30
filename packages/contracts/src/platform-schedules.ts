@@ -35,14 +35,14 @@ export const platformTaskFrequencySchema = z.discriminatedUnion("kind", [
   /** Fixed cadence from the previous planned slot. A missed interval is admitted at most once. */
   z.object({
     kind: z.literal("interval"),
-    every: z.number().int().min(1).max(1000),
+    every: z.number().int(),
     unit: z.enum(["minute", "hour", "day"]),
   }).strict(),
   z.object({ kind: z.literal("daily"), time: formTimeValueSchema }).strict(),
   /** 1 = Monday, 7 = Sunday. */
-  z.object({ kind: z.literal("weekly"), weekday: z.number().int().min(1).max(7), time: formTimeValueSchema }).strict(),
+  z.object({ kind: z.literal("weekly"), weekday: z.number().int(), time: formTimeValueSchema }).strict(),
   /** A day past the end of the month uses that month's last day. */
-  z.object({ kind: z.literal("monthly"), day: z.number().int().min(1).max(31), time: formTimeValueSchema }).strict(),
+  z.object({ kind: z.literal("monthly"), day: z.number().int(), time: formTimeValueSchema }).strict(),
   /** Spring's seconds-precision expression is validated by DataRAG, not a second browser parser. */
   z.object({ kind: z.literal("cron"), expression: z.string().trim().min(1) }).strict(),
 ]);
@@ -164,6 +164,11 @@ export const platformScheduleResultLinkSchema = z.object({
       return false;
     }
   }, "Expected an unprefixed same-origin result path"),
+  /** Structured result object when the provider result is a platform object, such as a conversation session. */
+  object: z.object({
+    className: nonempty,
+    primaryKey: nonempty,
+  }).strict().optional(),
 }).strict();
 
 export const platformTaskStatusSchema = z.enum(["PENDING_REVIEW", "PUBLISHED", "UNUSED"]);
@@ -334,7 +339,7 @@ export const platformTaskRunPageSchema = z.object({ runs: z.array(platformTaskRu
 export const platformScheduleHttpErrorCodeSchema = z.enum([
   "INVALID_REQUEST", "UNAUTHENTICATED", "PERMISSION_DENIED", "INTERACTIVE_LOGIN_REQUIRED", "TASK_NOT_FOUND", "APPLICATION_NOT_FOUND",
   "IDEMPOTENCY_CONFLICT", "REVISION_CONFLICT", "TASK_RUNNING", "TASK_LIMIT_REACHED", "FORM_CHANGED",
-  "FIELD_VALIDATION_FAILED", "TARGET_UNAVAILABLE", "DEPENDENCY_UNAVAILABLE",
+  "FIELD_VALIDATION_FAILED", "TARGET_UNAVAILABLE", "DEPENDENCY_UNAVAILABLE", "PREVIEW_WRITE_FORBIDDEN",
 ]);
 export const platformScheduleErrorSchema = z.object({
   error: z.object({

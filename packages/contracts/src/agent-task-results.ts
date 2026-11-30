@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { truncationSchema } from "./data-retrieval";
 import { runtimeIdSchema as id,runtimeTimestampSchema } from "./agent-runtime-values";
 
 export const agentTaskStatusSchema = z.enum(["starting", "running", "completed", "failed", "cancelled"]);
@@ -13,12 +12,35 @@ export const qualityResultSchema = z.object({
   conclusion: z.string(), fittedQuestion: z.string(),
 }).strict();
 
-/** Current round facts and the datasets the retriever delivered; this revision is not a per-delivery revision claim. */
-export const retrievalExtensionSchema=z.object({ question: z.string(),decisionRevision: z.number().int().nonnegative(),datasets: z.array(z.object({
-  id, title: z.string(), rowCount: z.number().int().nonnegative(), truncation: truncationSchema.nullable(),
-}).strict()) }).strict();
 /** The formal outputs one check covers: those its reply cited from one retrieval. */
 export const qualityChecksSchema=z.object({ datasets: z.array(z.object({ id, title: z.string().nullable() }).strict()) }).strict();
+
+/** The session and reply under which the task is displayed. */
+export const agentTaskRootSchema = z.object({ sessionId: id, runId: id }).strict();
+const taskCardBaseSchema = z.object({
+  id,
+  root: agentTaskRootSchema,
+  status: agentTaskStatusSchema,
+  error: agentTaskErrorSchema.nullable(),
+  parentTaskId: id.nullable(),
+  /** Absent for jobs admitted before their start times were kept. */
+  createdAt: runtimeTimestampSchema.nullable(),
+}).strict();
+
+export const agentTaskCardFieldsSchema = taskCardBaseSchema.extend({
+  kind: z.literal("agent"),
+  title: z.string(),
+  agentName: z.string().min(1),
+});
+
+export const qualityTaskFieldsSchema = taskCardBaseSchema.extend({
+  kind: z.literal("quality"),
+  checks: qualityChecksSchema,
+});
+
+export const sessionQueuedRunSchema = z.object({ runId: id, inputIds: z.array(id) }).strict();
+export const sessionPreparationFailureSchema = z.object({ runId: id, inputId: id, error: z.string() }).strict();
+
 /**
  * The checks one reply scheduled, as the ontology service projects them. `parentTaskId` names the retriever task
  * that delivered the outputs, null for a metric the assistant ran itself. The reply is settled once no check or

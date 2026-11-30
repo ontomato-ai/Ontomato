@@ -69,6 +69,7 @@ function mountObjectTree({
         }
         return computed(() => dataState.value);
       },
+      observe: (name) => { throw new Error(`Unexpected member observation: ${name}`); },
       async read() {
         return dataState.value;
       },

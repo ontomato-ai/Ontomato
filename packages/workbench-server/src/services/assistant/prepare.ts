@@ -4,7 +4,7 @@ import type { AgentInput } from "@ontomato/contracts/agent-channel";
 import type { RuntimeStartRunRequest } from "@ontomato/contracts/agent-runtime";
 import { ARTIFACT_MARKDOWN_PROMPT } from "@ontomato/contracts/agent-artifact-markdown";
 import { ASSISTANT_INTERACTION_CONTEXT } from "./interaction-context";
-import { prepareAssistantSkills, needsRetrievalScope, hasGovernanceSkill } from "./skills";
+import { prepareAssistantSkills, needsRetrievalScope, needsKnowledgeSubmit, hasGovernanceSkill } from "./skills";
 import { assistantStore, type AgentRow, type AssistantOwner, type SessionRow, type TurnRow } from "./store";
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
 import { runDefinition, type AssistantCredentials } from "../../platform/agent-runtime/runtime";
@@ -47,6 +47,7 @@ export async function prepareAnalystRun({ a, session, turn, input, inputId, onto
   const { skills, currentPage, pageControl } = prepared;
   const skillRefs=skills.map(({skill})=>skill);
   const retrieval=needsRetrievalScope(skillRefs);
+  const knowledgeSubmit=needsKnowledgeSubmit(skillRefs);
   const continuationIds=new Set<string>();
   if(retrieval)for(const previous of await assistantStore.turns(sessionId)) {
     if(previous.id===id || !previous.retrieval_scope_id)continue;
@@ -81,12 +82,9 @@ export async function prepareAnalystRun({ a, session, turn, input, inputId, onto
   const artifactInstructions = [
     ARTIFACT_MARKDOWN_PROMPT,
     reader ? agentVisibilityPrompt(reader) : "",
-    retrieval && input.role === "notification" && input.kind === "agent-result"
-      ? "Read the delegated result with agent read and files:true. When downloaded[].dataset supplies the needed rows and scope, reuse it without another file read. Follow the host's delivery mode: for reports, cite downloaded[].path inside the report and link the report in chat; otherwise answer directly and cite downloaded[].path. Read the file separately only when evidence is missing."
-      : "",
   ].filter(Boolean).join("\n\n");
   const businessCallbacks = {
-    ...executionBusinessCallbacks(owner, credentials, id, { pageControl }),
+    ...executionBusinessCallbacks(owner, credentials, id, { pageControl, retrieval, knowledgeSubmit }),
     ...(governance && {
       governance: governanceBusinessCallback(
         session.id,
@@ -103,12 +101,13 @@ export async function prepareAnalystRun({ a, session, turn, input, inputId, onto
       engine: assistantAgentDefinitionSchema.shape.engine.parse(a.engine),
       ...runDefinition(
         instructions + "\n\n" + artifactInstructions + "\n" + ASSISTANT_INTERACTION_CONTEXT,
-        a.model_selection.modelId,
+        a.model_selection,
         skills,
         credentials.locale,
         a.enabled_mcp_service_ids.map(id => ({ id })),
         pageControl,
       ),
+      delegationTargets: a.delegation_targets ?? null,
     },
     businessCallbacks,
   };

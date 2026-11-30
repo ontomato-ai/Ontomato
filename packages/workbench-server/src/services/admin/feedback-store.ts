@@ -5,6 +5,7 @@ import type {
   FeedbackRating,
   FeedbackPage,
 } from "@ontomato/contracts/feedback";
+import type { RuntimeRunMessages } from "@ontomato/contracts/agent-runtime";
 import {
   getPostgresPool,
   qualifiedTable as table,
@@ -12,6 +13,9 @@ import {
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
 import { messageText } from "../../platform/agent-runtime/runtime";
 import { tForLocale } from "../../i18n";
+import type { AssistantCredentials } from "../../utils/assistant-credentials";
+import { readPrincipalDirectory } from "../identity/principal-directory";
+
 export interface ListFeedbackOptions {
   domainId?: string;
   userId?: string;
@@ -28,7 +32,36 @@ export interface ListFeedbackOptions {
   all?: boolean;
   /** The request's language for the record labels and the filter choices. */
   locale?: string;
+  viewer: AssistantCredentials;
 }
+
+export type FeedbackSelectionOptions = Omit<ListFeedbackOptions, "viewer">;
+
+/** The feedback owner's own row facts before the runtime messages and member names are joined. */
+export interface FeedbackRow {
+  id: string;
+  domainId: string;
+  sourceType: FeedbackSourceType;
+  targetId: string;
+  threadId?: string;
+  runId: string;
+  rating: FeedbackRating;
+  userId: string;
+  feedbackText?: string;
+  turnKey: string;
+  updatedAt: number;
+}
+
+export interface FeedbackRowPage {
+  rows: FeedbackRow[];
+  total: number;
+  limit: number;
+  offset: number;
+  filters: FeedbackFilters;
+}
+
+type RuntimeMessages = RuntimeRunMessages[number]["messages"];
+export type FeedbackRunMessageMap = ReadonlyMap<string, RuntimeMessages>;
 
 /**
  * The turn the feedback belongs to: the target when it is a turn, or one built from the conversation and its turn
@@ -52,7 +85,7 @@ const FEEDBACK_WHERE =
 
 function filterParams(
   o: Pick<
-    ListFeedbackOptions,
+    FeedbackSelectionOptions,
     "domainId" | "userId" | "rating" | "threadId" | "keyword" | "sourceType" | "targetIds" | "taskId" | "feedbackId"
   >,
 ): (string | number | string[] | null)[] {
@@ -69,10 +102,10 @@ function filterParams(
   ];
 }
 
-/** Administration is a projection of assistant feedback, never a second write owner. */
-export async function listFeedback(
-  o: ListFeedbackOptions,
-): Promise<FeedbackPage> {
+/** Select the owner's feedback rows without asking any other service for facts. */
+export async function selectFeedbackRows(
+  o: FeedbackSelectionOptions,
+): Promise<FeedbackRowPage> {
   const limit = Math.min(500, Math.max(1, o.limit ?? 20)),
     offset = Math.max(0, o.offset ?? 0);
   const params = filterParams(o);
@@ -85,29 +118,17 @@ export async function listFeedback(
     `SELECT f.*,s.owner_id,s.domain_id,a.kind,t.request_seq,count(*) OVER() AS total ${FEEDBACK_FROM()} ${FEEDBACK_WHERE} ORDER BY f.updated_at DESC,f.id DESC${paging}`,
     params,
   );
-  const records: FeedbackRecord[] = [];
-  for (const row of result.rows) {
-    const s = await new RuntimeClient(row.domain_id).run(row.run_id),
-      target = s.messages.find((m) => m.id === row.target_id);
-    const sourceType =
-      row.kind === "regular" ? ("qa" as const) : ("analysis_task" as const);
-    const rating = row.rating as FeedbackRating;
-    records.push({
+  const rows = result.rows.map((row): FeedbackRow => {
+    const sourceType = row.kind === "regular" ? "qa" : "analysis_task";
+    return {
       id: row.id,
+      domainId: row.domain_id,
       sourceType,
-      sourceTypeLabel: tForLocale(o.locale, `api.feedback.sources.${sourceType}`),
       targetId: row.target_id,
       threadId: row.session_id,
-      taskId: row.run_id,
-      rating,
-      ratingLabel: tForLocale(o.locale, `api.feedback.ratings.${rating}`),
+      runId: row.run_id,
+      rating: row.rating as FeedbackRating,
       userId: row.owner_id,
-      userInput: messageText(
-        s.messages.find((m) => m.message.role === "user")?.message ?? {
-          content: "",
-        },
-      ),
-      assistantOutput: target ? messageText(target.message) : undefined,
       feedbackText: row.text,
       turnKey: feedbackTurnKey({
         targetId: row.target_id,
@@ -115,14 +136,113 @@ export async function listFeedback(
         requestSeq: row.request_seq,
       }),
       updatedAt: new Date(row.updated_at).getTime(),
-    });
-  }
+    };
+  });
   return {
-    records,
+    rows,
     total: Number(result.rows[0]?.total ?? 0),
     limit,
     offset,
     filters: feedbackFilters(o.locale),
+  };
+}
+
+const runKey = (domainId: string, runId: string) => `${domainId}/${runId}`;
+
+/** Read every distinct run's settled messages once per domain; an empty selection makes no runtime call. */
+export async function readFeedbackRunMessages(rows: readonly FeedbackRow[]): Promise<FeedbackRunMessageMap> {
+  const runIdsByDomain = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const ids = runIdsByDomain.get(row.domainId) ?? new Set<string>();
+    ids.add(row.runId);
+    runIdsByDomain.set(row.domainId, ids);
+  }
+  const messages = new Map<string, RuntimeMessages>();
+  for (const [domainId, runIds] of runIdsByDomain) {
+    const runs = await new RuntimeClient(domainId).runMessages([...runIds]);
+    for (const run of runs) messages.set(runKey(domainId, run.runId), run.messages);
+  }
+  return messages;
+}
+
+export function feedbackUserIds(rows: readonly FeedbackRow[]): string[] {
+  return [...new Set(rows.map(row => row.userId))];
+}
+
+function completeFeedbackRecordRows(
+  rows: readonly FeedbackRow[],
+  facts: { runMessages: FeedbackRunMessageMap; userNames: ReadonlyMap<string, string> },
+  locale?: string,
+): FeedbackRecord[] {
+  return rows.map((row): FeedbackRecord => {
+    const messages = facts.runMessages.get(runKey(row.domainId, row.runId))!;
+    const target = messages.find((m) => m.id === row.targetId);
+    const userName = facts.userNames.get(row.userId);
+    return {
+      id: row.id,
+      sourceType: row.sourceType,
+      sourceTypeLabel: tForLocale(locale, `api.feedback.sources.${row.sourceType}`),
+      targetId: row.targetId,
+      threadId: row.threadId,
+      taskId: row.runId,
+      rating: row.rating,
+      ratingLabel: tForLocale(locale, `api.feedback.ratings.${row.rating}`),
+      userId: row.userId,
+      ...(userName ? { userName } : {}),
+      userInput: messageText(
+        messages.find((m) => m.message.role === "user")?.message ?? {
+          content: "",
+        },
+      ),
+      assistantOutput: target ? messageText(target.message) : undefined,
+      feedbackText: row.feedbackText,
+      turnKey: row.turnKey,
+      updatedAt: row.updatedAt,
+    };
+  });
+}
+
+/** Join the owner's rows with runtime message facts and member names, preserving the owner's row order. */
+export function completeFeedbackRows(
+  page: FeedbackRowPage,
+  facts: { runMessages: FeedbackRunMessageMap; userNames: ReadonlyMap<string, string> },
+  locale?: string,
+): FeedbackPage {
+  return {
+    records: completeFeedbackRecordRows(page.rows, facts, locale),
+    total: page.total,
+    limit: page.limit,
+    offset: page.offset,
+    filters: page.filters,
+  };
+}
+
+/** Administration is a projection of assistant feedback, never a second write owner. */
+export async function listFeedback(
+  o: ListFeedbackOptions,
+): Promise<FeedbackPage> {
+  const selected = await selectFeedbackRows(o);
+  const userNames = new Map<string, string>();
+  if (selected.rows.length > 0) {
+    const names = await readPrincipalDirectory(o.viewer, { kind: "member", ids: feedbackUserIds(selected.rows) });
+    for (const { id, name } of names.options) userNames.set(id, name);
+  }
+  if (!o.all) {
+    const runMessages = await readFeedbackRunMessages(selected.rows);
+    return completeFeedbackRows(selected, { runMessages, userNames }, o.locale);
+  }
+  const records: FeedbackRecord[] = [];
+  for (let offset = 0; offset < selected.rows.length; offset += 500) {
+    const rows = selected.rows.slice(offset, offset + 500);
+    const runMessages = await readFeedbackRunMessages(rows);
+    records.push(...completeFeedbackRecordRows(rows, { runMessages, userNames }, o.locale));
+  }
+  return {
+    records,
+    total: selected.total,
+    limit: selected.limit,
+    offset: selected.offset,
+    filters: selected.filters,
   };
 }
 

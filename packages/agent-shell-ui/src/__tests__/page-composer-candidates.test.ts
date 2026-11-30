@@ -35,7 +35,7 @@ const labels = {
   pageAgentUnavailable: "This page's agent is unavailable", collapseComposer: "Hide", expandComposer: "Ask about this page",
 } as Pick<ShellLabels, "placeholder" | "send" | "stop" | "agent" | "pageAgentUnavailable" | "collapseComposer" | "expandComposer">;
 
-const agent = (id: string, name: string): AgentHostAgent => ({ id, name, description: "", icon: null, enabled: true });
+const agent = (id: string, name: string): AgentHostAgent => ({ id, name, description: "", icon: null, enabled: true, applicationId: "agents" });
 const pageContext = (applicationId: string, entryKey: string, pageKey: string, memberPath: PageSkillContext["memberPath"] = []): PageSkillContext => ({
   applicationId, entryKey, pageKey, useId: entryKey, panelId: `panel-${entryKey}`,
   path: `/applications/${applicationId}/${entryKey}`, memberPath,
@@ -412,5 +412,14 @@ it("hands a declared submission and its fresh-session choice to the counter on c
   await drawn.served.at(-1)!({ target: { kind: "page-default" }, prefill: "Check the current selection", submit: true, newSession: true });
   expect(drawn.ask).toHaveBeenCalledWith("assistant", "Check the current selection", "/dashboards?dashboardId=board-a", {
     submit: true, newSession: true, pageSkill: dashboardSkill,
+  });
+});
+
+it("hands a preview's entry to the counter as a new conversation of the preview's own", async () => {
+  const drawn = draw({ pageAgents: async () => ({ agents: [agent("assistant", "Assistant")], defaultAgentId: "assistant" }) });
+  await new Promise((resolve) => setTimeout(resolve));
+  await drawn.served.at(-1)!({ target: { kind: "page-default" }, prefill: "Check the current selection", submit: true, preview: true });
+  expect(drawn.ask).toHaveBeenCalledWith("assistant", "Check the current selection", "/dashboards?dashboardId=board-a", {
+    submit: true, newSession: true, pageSkill: dashboardSkill, preview: true,
   });
 });

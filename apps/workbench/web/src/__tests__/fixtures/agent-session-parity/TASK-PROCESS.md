@@ -1,0 +1,19 @@
+# Inline child process parity
+
+Run this service-free comparison with the reviewed 3010 child recording. The entry is separate from the default Web suite and the 06a/06b recording suite. Missing or incomplete child evidence fails this entry.
+
+```sh
+ONTOMATO_TASK_PROCESS_PARITY_RECORDING='/path/to/rollout/analysis/live-reads-2026-11-29/会话包切前/06c-内联子过程实录' \
+pnpm --dir apps/workbench exec vitest run --root web \
+  --config src/__tests__/fixtures/agent-session-parity/vitest.task-process-parity.config.ts --reporter=verbose
+```
+
+The loader checks the parent task record, the old Workbench child GET receipts and the child run and stream on every retained frame. The uninterrupted lane checks that the captured consumption prefix and independently recorded suffixes match. It also ties a real partial-result frame to the running tool output observed on the original card. All capture files remain in rollout. The dedicated Vitest configuration runs the original host client and hook from the same
+pinned cutover revision as the [session parity suite](README.md), with their original subscriptions and cursor handling.
+
+- **Same consumed position.** Load the same initial child snapshot through the old host port and the registered `AgentSession.taskProcess` read. Mount the real original `useTaskProcess` and apply registered items with `createAgentSessionReadState`. Compare the running partial output, close each observation after the recorded consumption position, assert that both follow the same child cursor without fetching a new snapshot, and compare the recorded continuation through completion and the final answer.
+- **Authoritative replacement.** Replay the child up to each real running cut, including the cut before partial output and the cut after it. Exercise snapshot recovery and compare the replaced state before following that cut's separately recorded suffix. A recovery control supplied by the test exercises the boundary using original snapshots and events. It is not an observed 3010 `snapshot_required` response. A partial output present on the wire may be absent in the actual snapshot. The test never fills that omission.
+- **Author value boundary.** Parse each registered item using the task-process contract before applying it. The author snapshot is the display projection. The sanitized recording does not retain original opening-input records or execution identities, so it cannot establish that the owner removed them. A separate controlled probe supplies test-only markers at the owner boundary and checks that neither the snapshot nor the opening replay exposes them. This probe is excluded from the real recording count. No real account, private input text or raw capture is checked into the repository.
+- **Terminal consumption and per-card binding.** The real replay synchronously folds the last batch, then releases that observation in a microtask. An owner status is never the evidence for consuming the last batch. Separate direct panel-member mounts call `observeMemberData` from two cards sharing the same projection. The formal shared POST contains each card's separate `runtimeParams.taskId`. Controlled transport messages exercise routing to each card. The terminal card keeps its answer and releases after consumption, while its peer is the sole reopened item and continues from the peer's acknowledged position. Those mounts are transport probes, with one recorded task identifier and a separate controlled peer, outside the real 3010 replay count.
+
+The compared values are the inline card's ordered notes, thinking and tools, tool status and formatted expansion input/output, inline reader input and detail, and the final Markdown. The test does not model card layout, translations, folds, the outer task status badge, or dedicated page routes. It never uses the parent reply's frames or generates child content for a missing recording.

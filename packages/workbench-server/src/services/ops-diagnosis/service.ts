@@ -1,7 +1,7 @@
 import { agentHostSendResultSchema, type AgentHostAgentList } from "@ontomato/contracts/agent-host";
 import { resolveLocale } from "../../i18n";
 import { openAgentCaller } from "../agent-host/caller";
-import type { AgentInput, AgentRunContext } from "@ontomato/contracts/agent-channel";
+import type { AgentExecutionActorRef, AgentInput, AgentRunContext } from "@ontomato/contracts/agent-channel";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { readDiagnosisModel } from "./model-settings";
 import { lockSessionClaim, assertUnclaimedSession } from "../agent-host/session-claim";
@@ -27,6 +27,7 @@ import { HttpError } from "../../utils/errors";
 import type { AgentHostOwner, AgentHostService } from "../agent-host/types";
 import { agentAllowed, requireAgent } from "../assistant/authorization";
 import { assistantStore } from "../assistant/store";
+import { agentExecutionCredentials, executionActor } from "../assistant/execution";
 import { agentVisibilityPrompt, type AgentVisibilityReader } from "../agent-host/visibility";
 
 export async function requireDiagnosisAgent(owner: AgentHostOwner, credentials: AssistantCredentials) {
@@ -52,7 +53,7 @@ export async function readableDiagnosisSessions(owner: AgentHostOwner, ids: stri
 }
 type LatestRun = Parameters<typeof runStatusView>[0];
 const view = (s: Session, latest: LatestRun | null) => ({
-  id: s.id, agentId: DIAGNOSIS_AGENT_ID, title: s.title,
+  id: s.id, agentId: DIAGNOSIS_AGENT_ID, applicationId: "operations", title: s.title,
   createdAt: new Date(s.created_at).toISOString(), updatedAt: new Date(s.updated_at).toISOString(),
   latestRun: latest ? runStatusView(latest) : null,
 });
@@ -84,7 +85,7 @@ export const diagnosisService: AgentHostService<[AssistantCredentials]> & { agen
     const agent = await assistantStore.opsDiagnosis(owner.domainId);
     if (!agent || !await agentAllowed(agent, "USE", credentials)) return { agents: [] };
     const zh = credentials.locale?.startsWith("zh");
-    return { agents: [{ id: DIAGNOSIS_AGENT_ID, name: zh ? "运维诊断" : "Operations diagnosis", description: zh ? "只读取证与故障诊断" : "Read evidence and diagnose faults", icon: "wrench", enabled: true }] };
+    return { agents: [{ id: DIAGNOSIS_AGENT_ID, name: zh ? "运维诊断" : "Operations diagnosis", description: zh ? "只读取证与故障诊断" : "Read evidence and diagnose faults", icon: "wrench", enabled: true, applicationId: "operations" }] };
   },
   async create(id, owner, input, credentials) {
     if (input.agentId !== DIAGNOSIS_AGENT_ID) throw missing();
@@ -135,10 +136,11 @@ export const diagnosisService: AgentHostService<[AssistantCredentials]> & { agen
   },
   async send(session, run, input, owner, credentials, entry) {
     await requireDiagnosisAgent(owner, credentials);
+    const preview = credentials.executionKind === "preview";
     const actor = await openAgentCaller(owner, credentials), agent = { providerId: "observe", agentId: DIAGNOSIS_AGENT_ID };
     const client = new RuntimeClient(owner.domainId, undefined, owner.userId);
     await client.request(`/v1/channel/sessions/${session}/bind`, "POST", { agent, actor });
-    const channel: AgentRunContext = { agent, actor, authority: { classNames: [], executionKind: "live" }, requestedBy: null, root: { session: { providerId: "observe", sessionId: session }, runId: run }, userRecipient: entry === "human" ? {session: {providerId: "observe",sessionId: session},actor} : null };
+    const channel: AgentRunContext = { agent, actor, authority: { classNames: [], executionKind: preview ? "preview" : "live" }, requestedBy: null, root: { session: { providerId: "observe", sessionId: session }, runId: run }, userRecipient: entry === "human" ? {session: {providerId: "observe",sessionId: session},actor} : null };
     const accepted = agentHostSendResultSchema.omit({snapshot:true}).parse(await client.request(`/v1/channel/sessions/${session}/runs`, "POST", { channel, credential: {token:credentials.token ?? null,apiKey:credentials.apiKey ?? null}, language: resolveLocale(credentials.locale), input: { role: "user", content: input.message, timestamp: Date.now() }, replyTo: input.replyTo, selectedOption: input.selectedOption, presentationBinding: entry === "human" ? input.presentationBinding : undefined }, run));
     return agentHostSendResultSchema.parse({ ...accepted, snapshot: accepted.delivery.delivery === "run" && accepted.delivery.status === "running" ? publicSnapshot(await client.run(accepted.delivery.runId)) : null });
   },
@@ -183,7 +185,14 @@ export const diagnosisService: AgentHostService<[AssistantCredentials]> & { agen
   },
 };
 
-export async function prepareDiagnosis(session: string, run: string, input: AgentInput, owner: AgentHostOwner, credentials: AssistantCredentials, reader?: AgentVisibilityReader): Promise<RuntimeStartRunRequest> {
+/**
+ * `authority` is the run's as delegated or sent; a conversation opened as the preview's keeps every run in it the
+ * preview's. `bound` is the execution account the runtime binds a preview's run to (null being its initiator's own): the
+ * run executes, and its evidence callback reads, as that account. Any other diagnosis (`bound` absent) runs as its
+ * initiator, as it always has.
+ */
+export async function prepareDiagnosis(session: string, run: string, input: AgentInput, owner: AgentHostOwner, credentials: AssistantCredentials, reader?: AgentVisibilityReader,
+  authority?: AgentRunContext["authority"], bound?: AgentExecutionActorRef | null): Promise<RuntimeStartRunRequest> {
   await requireDiagnosisAgent(owner, credentials);
   const message = input.content;
   const row = await diagnosisSession(session, owner);
@@ -211,7 +220,7 @@ export async function prepareDiagnosis(session: string, run: string, input: Agen
       ...chartSources.map(({ root, ref }) => publishSkill(root, ref)),
     ]);
     const skills = published.map(({ skill, digest }) => ({ skill, digest }));
-    const definition = runDefinition(instructions, (await readDiagnosisModel(owner.domainId)).modelSelection.modelId, skills, language);
+    const definition = runDefinition(instructions, (await readDiagnosisModel(owner.domainId)).modelSelection, skills, language);
     definition.agentId = DIAGNOSIS_AGENT_ID;
     const inserted = await db().query(
       `INSERT INTO ${table("ops_run_intents")} (id,session_id,fingerprint,definition,language) VALUES($1,$2,$3,$4,$5)
@@ -227,9 +236,13 @@ export async function prepareDiagnosis(session: string, run: string, input: Agen
   if (intent.fingerprint !== fingerprint(definition.data.skills))
     throw new HttpError(409, "Idempotency key reused", "IDEMPOTENCY_CONFLICT");
   await db().query(`UPDATE ${table("ops_sessions")} SET title=CASE WHEN title='' THEN $2 ELSE title END,updated_at=now() WHERE id=$1`, [session, message]);
+  const executionUserId = bound?.userId ?? null;
+  const execution = await agentExecutionCredentials(DIAGNOSIS_AGENT_ID, executionUserId, owner, credentials);
   const evidencePath = "/api/observe/evidence";
   const baseUrl = environment.agentRuntime().callbackUrl.replace(/\/$/, "") + evidencePath;
   return {
+    ...(authority && { authority }),
+    executionActor: executionActor(executionUserId, owner.domainId),
     language: intent.language,
     input,
     definition: definition.data,
@@ -241,8 +254,8 @@ export async function prepareDiagnosis(session: string, run: string, input: Agen
           scope: { purpose: "diagnosis-evidence" },
           runId: run,
           expiresAt: Date.now() + definition.data.sandbox.limits.wallTimeMs,
-          token: credentials.token ?? "",
-          apiKey: credentials.apiKey ?? "",
+          token: execution.token ?? "",
+          apiKey: execution.apiKey ?? "",
         }).value,
       },
     },

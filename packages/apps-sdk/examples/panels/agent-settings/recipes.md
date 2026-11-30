@@ -19,7 +19,8 @@ a new agent, and saving creates it and selects it.
 ## One form, several groups
 
 The model, the skills, who the agent runs as and the data scope are fields of the same form, drawn in their own groups:
-choosing one changes the form, marks it unsaved and is saved or discarded with it. The service decides which
+choosing one changes the form, marks it unsaved and is saved or discarded with it. The model is the owner's cascade
+choice: a model first, then one of its reasoning levels, closed on `model · level`. The service decides which
 fields may change; who an agent runs as is read-only unless the identity service lets this reader change it, and the
 field says why.
 

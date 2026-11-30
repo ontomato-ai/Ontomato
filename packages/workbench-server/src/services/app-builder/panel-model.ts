@@ -7,9 +7,10 @@ import { APP_BUILDER_KIND } from "./definition";
 
 export function createAppBuilderDefinition(owner: AssistantOwner, viewer: AssistantCredentials) {
   const read = async () => {
-    const { id, model_selection } = await assistantStore.appBuilder(owner.domainId);
+    const { id, application_id, model_selection } = await assistantStore.appBuilder(owner.domainId);
     return {
       id,
+      applicationId: application_id,
       name: tForLocale(viewer.locale, "panels.simplePages.defaultBuilderAgentName"),
       description: tForLocale(viewer.locale, "panels.simplePages.builderDescription"),
       modelSelection: model_selection,

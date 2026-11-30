@@ -24,14 +24,18 @@ export async function initializeDomainPresetAgents(domainId: string): Promise<vo
         ? JSON.stringify(legacyDiagnosisModel)
         : '{"modelId":null}';
       const { rows } = await client.query<{ id: string }>(
-        `INSERT INTO ${table("assistant_agents")} (id,domain_id,kind,name,description,icon,system_prompt,model_selection,skills,sort_order)
-         VALUES($1,$2,$3,$4,$5,$6,NULL,$7::jsonb,$8,$9) ON CONFLICT(domain_id,kind) DO NOTHING RETURNING id`,
-        [randomUUID(), domainId, preset.kind, preset.name, preset.description, icon, modelSelection, JSON.stringify(preset.skills), index],
+        `INSERT INTO ${table("assistant_agents")} (id,domain_id,kind,name,description,icon,system_prompt,model_selection,skills,sort_order,application_id)
+         VALUES($1,$2,$3,$4,$5,$6,NULL,$7::jsonb,$8,$9,$10) ON CONFLICT(domain_id,kind) DO NOTHING RETURNING id`,
+        [randomUUID(), domainId, preset.kind, preset.name, preset.description, icon, modelSelection, JSON.stringify(preset.skills), index, preset.applicationId],
       );
       for (const { id } of rows) ids.push(id);
       await client.query(
         `UPDATE ${table("assistant_agents")} SET sort_order=$3 WHERE domain_id=$1 AND kind=$2 AND sort_order<>$3`,
         [domainId, preset.kind, index],
+      );
+      await client.query(
+        `UPDATE ${table("assistant_agents")} SET application_id=$3 WHERE domain_id=$1 AND kind=$2 AND application_id<>$3`,
+        [domainId, preset.kind, preset.applicationId],
       );
     }
 

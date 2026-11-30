@@ -304,7 +304,7 @@ function navigateToChild(reference: PlatformChildFieldReference, fieldName: stri
       </svg>
       <p>{{ showArticleMissing ? resolvedMissingText : resolvedEmptyText }}</p>
     </div>
-    <data-state v-else :result="result" :labels="labels">
+    <data-state v-else :result="result" :labels="labels" :fill="!isArticle && !isPre">
       <template #default="{ value: current }">
         <pre
           v-if="isPre"

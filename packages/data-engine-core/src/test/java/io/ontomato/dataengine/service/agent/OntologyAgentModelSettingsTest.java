@@ -24,8 +24,8 @@ class OntologyAgentModelSettingsTest {
   }
 
   @Test void aMissingModelIsRejectedBeforeWriting() throws Exception {
-    when(runtime.json(eq("d"),anyString(),eq("/v1/models/options"),eq("GET"),isNull(),isNull()))
-        .thenReturn(JSONObject.of("models",new com.alibaba.fastjson2.JSONArray()));
+    when(runtime.checkChatModelSelection("d", "legacy/missing", null))
+        .thenReturn(new AgentRuntimeClient.ChatModelSelectionCheck(false, true));
     var failure=assertThrows(AgentHttpException.class,()->models.save("d",OntologyAgentStore.RETRIEVER,
         JSONObject.of("modelSelection",JSONObject.of("modelId","legacy/missing"))));
     assertEquals(400,failure.status()); verifyNoInteractions(jdbc);
@@ -34,7 +34,7 @@ class OntologyAgentModelSettingsTest {
   @Test void defaultNeedsNoModelReadAndStoredMissingIdsStayVisible() throws Exception {
     when(jdbc.queryForList(anyString(),eq("d"),eq(OntologyAgentStore.RETRIEVER)))
         .thenReturn(List.of(java.util.Map.of("model_selection","{\"modelId\":\"legacy/deleted\"}")));
-    assertEquals("legacy/deleted",models.modelId("d",OntologyAgentStore.RETRIEVER));
+    assertEquals("legacy/deleted",models.selection("d",OntologyAgentStore.RETRIEVER).getString("modelId"));
     models.save("d",OntologyAgentStore.RETRIEVER,JSONObject.of("modelSelection",new JSONObject()));
     var saved=org.mockito.ArgumentCaptor.forClass(String.class);
     verify(jdbc).update(anyString(),eq("d"),eq(OntologyAgentStore.RETRIEVER),saved.capture());
@@ -44,15 +44,21 @@ class OntologyAgentModelSettingsTest {
   }
   @Test void definitionsUseTheirOwnSelectionInTheSameDomain() {
     var selections=mock(OntologyAgentModelSettings.class);
-    when(selections.modelId(eq("d"),anyString())).thenAnswer(call -> call.getArgument(1));
+    when(selections.selection(eq("d"),anyString()))
+        .thenAnswer(call -> JSONObject.of("modelId", call.getArgument(1), "reasoningLevel", "low"));
     var definitions=new OntologyAgentDefinitions(runtime, mock(io.ontomato.dataengine.service.RuntimeCodeClient.class), selections) {
       @Override public String resource(String path) { return path.endsWith(".json") ? "\"contract\"" : "prompt"; }
     };
-    assertEquals(OntologyAgentStore.RETRIEVER,definitions.definition("d","en",1000,List.of()).getString("modelId"));
-    assertEquals(ActionCreationService.AGENT,definitions.actionCreation("d","prompt","en",1000,List.of()).getString("modelId"));
-    assertEquals(OntologyAgentDefinitions.METRICVIEW_AGENT,definitions.metricView("d","prompt","en",1000,List.of()).getString("modelId"));
-    for(String kind:OntologyGenerationService.KINDS)
-      assertEquals(OntologyGenerationService.agentId(kind),definitions.generation("d",kind,"prompt","en",1000,List.of()).getString("modelId"));
+    assertSelection(OntologyAgentStore.RETRIEVER, definitions.definition("d","en",1000,List.of()));
+    assertSelection(ActionCreationService.AGENT, definitions.actionCreation("d","prompt","en",1000,List.of()));
+    assertSelection(OntologyAgentDefinitions.METRICVIEW_AGENT, definitions.metricView("d","prompt","en",1000,List.of()));
+    for (String kind : OntologyGenerationService.KINDS)
+      assertSelection(OntologyGenerationService.agentId(kind), definitions.generation("d",kind,"prompt","en",1000,List.of()));
+  }
+
+  private static void assertSelection(String modelId, JSONObject definition) {
+    assertEquals(modelId, definition.getString("modelId"));
+    assertEquals("low", definition.getString("reasoningLevel"));
   }
 
   @Test void systemModelManagementListDoesNotReadAnUnauthorizedRetrieverSelection() {

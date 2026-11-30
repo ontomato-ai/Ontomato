@@ -232,6 +232,7 @@ function mountObjectList(options: MountListOptions = {}) {
     operations: computed(() => operations.value),
     inputs: computed(() => ({})),
     data: {
+      observe: () => () => {},
       read: async () => datumState.value,
       use: () => computed(() => datumState.value),
       refresh,
@@ -791,6 +792,7 @@ describe("ObjectList / ObjectSummary / ObjectTitle / SdkOverlay parity pack", ()
       operations: computed(() => ({ status: "ready", value: {} })),
       inputs: computed(() => ({})),
       data: {
+        observe: () => () => {},
         read: async () => ({ status: "ready", value: record as never }),
         use: () => computed<MemberDataState>(() => ({ status: "ready", value: record as never })),
       },
@@ -1175,6 +1177,7 @@ describe("ObjectList / ObjectSummary / ObjectTitle / SdkOverlay parity pack", ()
       operations: computed(() => ({ status: "ready", value: { dryRun: dryRunOp } })),
       inputs: computed(() => ({})),
       data: {
+        observe: () => () => {},
         read: async () => ({ status: "empty" }),
         use: () => computed<MemberDataState>(() => ({ status: "empty" })),
       },

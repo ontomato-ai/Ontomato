@@ -16,18 +16,18 @@ import {
   REBUILD_VECTORS,
   TEST_MODEL_CONNECTION,
 } from "@ontomato/contracts/platform-object-types";
-import type { ModelSettingsData } from "@ontomato/contracts/model-settings";
+import type { ModelDescription, ModelSettingsData, OntologyAgentModel } from "@ontomato/contracts/model-settings";
 import { panelFormDescriptionSchema, type PanelFormValues } from "@ontomato/contracts/panel-projection";
 import { configureI18n } from "../../../i18n";
 import { en } from "../../../i18n/locales/en";
 import {
-  createModelConnectionReads,
-  createModelUsageReads,
+  modelSettingsDataReadRegistrations,
   modelSettingsServerOperations,
   PROVIDER_SPECS,
 } from "../model-settings-panel";
 import { platformTypeEntries } from "../../product-panels/type-table";
 import { validateBuiltinProductReferences } from "../../product-panels/references";
+import type { RegisteredDataReadContext } from "../../product-panels/registered-data-read";
 import { validateProjectionComponent } from "../../product-panels/component-catalogue";
 import type {
   PanelImpactInspector,
@@ -38,6 +38,30 @@ import type {
 } from "../../product-panels/server-operations";
 
 vi.mock("../../assistant/skills", () => ({}));
+const checkChatModelSelections = vi.hoisted(() => vi.fn());
+vi.mock("../../../infrastructure/agent-runtime/client", () => ({
+  RuntimeClient: class {
+    checkChatModelSelections = checkChatModelSelections;
+  },
+}));
+
+const readModelDescription = vi.hoisted(() => vi.fn());
+vi.mock("../../product-panels/java-panel-reads", async importOriginal => ({
+  ...await importOriginal<typeof import("../../product-panels/java-panel-reads")>(),
+  readViaJava: readModelDescription,
+}));
+
+const directory: ModelDescription = {
+  match: "exact",
+  providerId: "deepseek",
+  directoryCapabilities: ["reasoning", "toolUse"],
+  capabilities: ["reasoning", "toolUse"],
+  directoryReasoningLevels: ["none", "low"],
+  directoryWire: { ref: "provider/deepseek/openai-chat-completions", fields: ["thinking.type"] },
+  levels: ["none", "low"],
+  endpoints: [],
+  wireOptions: [],
+};
 
 type FetchInit = NonNullable<Parameters<typeof fetch>[1]>;
 
@@ -54,7 +78,7 @@ const actor = {
 };
 
 let storedSettings: ModelSettingsData;
-let storedAgents: { id: string; kind: string; name: string; modelSelection: { modelId: string | null } }[];
+let storedAgents: OntologyAgentModel[];
 let storedRebuild: Record<string, unknown>;
 let savedBodies: unknown[];
 let savedAgentModels: Array<{ id: string; body: unknown }>;
@@ -107,13 +131,17 @@ beforeAll(() => {
 beforeEach(() => {
   savedBodies = [];
   savedAgentModels = [];
+  checkChatModelSelections.mockReset().mockImplementation(async (selections: { modelId: string }[]) =>
+    selections.map(({ modelId }) => ({ modelAllowed: storedSettings.models[modelId]?.type === "chat", reasoningAllowed: true })));
+  readModelDescription.mockReset().mockResolvedValue({ results: [{ status: "ready", payload: { description: directory, preview: [] } }] });
   storedSettings = {
+    providers: { openai: { requiresApiBase: false, supportsEmbeddings: true } },
+    defaultContextWindow: 262144,
     connections: {
       "openai-main": {
         provider: "openai",
         apiBase: "https://api.openai.com/v1",
         apiKey: "******1234",
-        extraHeaders: { "X-Org": "demo" },
       },
       "claude-main": {
         provider: "anthropic",
@@ -126,7 +154,8 @@ beforeEach(() => {
         model: "gpt-4o",
         type: "chat",
         contextWindow: 128000,
-        supportsVision: true,
+        overrides: { capabilities: ["vision"] },
+        extraHeaders: { "X-Org": "demo" },
       },
       "embed-3": {
         connection: "openai-main",
@@ -138,20 +167,20 @@ beforeEach(() => {
         connection: "claude-main",
         model: "claude-3-7-sonnet",
         type: "chat",
-        supportsReasoning: true,
+        overrides: { capabilities: ["reasoning"] },
       },
     },
     defaultModel: "gpt-4o",
     embeddingModel: "embed-3",
   };
   storedAgents = [
-    { id: "11111111-1111-4111-8111-111111111111", kind: "quality", name: "Question quality check", modelSelection: { modelId: "gpt-4o" } },
-    { id: "22222222-2222-4222-8222-222222222222", kind: "describe", name: "Program description", modelSelection: { modelId: null } },
-    { id: "33333333-3333-4333-8333-333333333333", kind: "explain", name: "Action explanation", modelSelection: { modelId: null } },
-    { id: "44444444-4444-4444-8444-444444444444", kind: "metric", name: "Metric crystallization", modelSelection: { modelId: null } },
-    { id: "dd3b91b9-9214-4aa6-9937-fb07fd37b232", kind: "retrieval", name: "Data retrieval", modelSelection: { modelId: "gpt-4o" } },
+    { id: "11111111-1111-4111-8111-111111111111", kind: "quality", applicationId: null, name: "Question quality check", modelSelection: { modelId: "gpt-4o" } },
+    { id: "22222222-2222-4222-8222-222222222222", kind: "describe", applicationId: null, name: "Program description", modelSelection: { modelId: null } },
+    { id: "33333333-3333-4333-8333-333333333333", kind: "explain", applicationId: null, name: "Action explanation", modelSelection: { modelId: null } },
+    { id: "44444444-4444-4444-8444-444444444444", kind: "metric", applicationId: null, name: "Metric crystallization", modelSelection: { modelId: null } },
+    { id: "dd3b91b9-9214-4aa6-9937-fb07fd37b232", kind: "retrieval", applicationId: null, name: "Data retrieval", modelSelection: { modelId: "gpt-4o" } },
   ];
-  storedRebuild = { configured: true, state: "PENDING", total: 10, done: 0, error: null };
+  storedRebuild = { configured: true, state: "PENDING", total: 10, done: 0, error: null, canRebuild: true };
 
   mockFetch.mockImplementation(async (path: string, init?: FetchInit) => {
     if (path === "/api/data-query/model-settings" && init?.method === "GET") {
@@ -160,7 +189,8 @@ beforeEach(() => {
     if (path === "/api/data-query/model-settings/save" && init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       savedBodies.push(body);
-      storedSettings = structuredClone(body) as ModelSettingsData;
+      storedSettings = { ...structuredClone(body), descriptions: storedSettings.descriptions,
+        providers: storedSettings.providers, defaultContextWindow: storedSettings.defaultContextWindow };
       for (const connection of Object.values(storedSettings.connections)) {
         if (connection.apiKey) connection.apiKey = `******${connection.apiKey.slice(-4)}`;
       }
@@ -192,275 +222,14 @@ beforeEach(() => {
       return Response.json({ success: true, data: storedRebuild });
     }
     if (path === "/api/data-query/businessConfig/rebuildVectors") {
-      storedRebuild = { configured: true, state: "RUNNING", total: 10, done: 0, error: null };
+      storedRebuild = { configured: true, state: "RUNNING", total: 10, done: 0, error: null, canRebuild: false };
       return Response.json({ success: true, data: {} });
     }
     if (path === "/api/data-query/businessConfig/pauseVectorRebuild") {
-      storedRebuild = { configured: true, state: "PAUSING", total: 10, done: 4, error: null };
+      storedRebuild = { configured: true, state: "PAUSING", total: 10, done: 4, error: null, canRebuild: false };
       return Response.json({ success: true, data: {} });
     }
     throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${path}`);
-  });
-});
-
-describe("model settings owner reads & forms", () => {
-  it("preserves Java authorization refusals for model and vector management", async () => {
-    mockFetch.mockResolvedValueOnce(Response.json({
-      success: false, code: "FORBIDDEN", message: "Model read denied",
-    }, { status: 403 }));
-    await expect(createModelConnectionReads(actor).list()).rejects.toMatchObject({
-      status: 403, code: "FORBIDDEN", message: "Model read denied",
-    });
-
-    mockFetch.mockResolvedValueOnce(Response.json({
-      success: false, code: 403, message: "Vector change denied",
-    }, { status: 403 }));
-    await expect(writeOp(REBUILD_VECTORS).execute(
-      makeHost(), { kind: "object", objectType: MODEL_USAGE, primaryKey: "domain" }, {}, "intent-refused",
-    )).rejects.toMatchObject({ status: 403, code: "FORBIDDEN", message: "Vector change denied" });
-  });
-
-  it("applies provider_create_fields rules (azure/custom_openai require apiBase; others optional) and secret apiKey", async () => {
-    const reads = createModelConnectionReads(actor);
-
-    const azureForm = await reads.createForm({ values: { provider: "azure" } });
-    const azureBase = azureForm.fields.find((f) => f.path === "/apiBase")!;
-    const azureKey = azureForm.fields.find((f) => f.path === "/apiKey")!;
-    expect(azureBase.required).toBe(true);
-    expect(azureBase.control).toMatchObject({ kind: "text", placeholder: PROVIDER_SPECS.azure.apiBasePlaceholder });
-    expect(azureKey.required).toBe(true);
-    expect(azureKey.control).toMatchObject({ kind: "text", secret: true });
-    expect(azureForm.errors).toContainEqual(expect.objectContaining({ field: "/apiKey" }));
-    expect(azureForm.errors.some((e) => e.field === "/apiBase" && e.code === "required")).toBe(true);
-
-    const customForm = await reads.createForm({ values: { provider: "custom_openai" } });
-    expect(customForm.fields.find((f) => f.path === "/apiBase")!.required).toBe(true);
-    expect(customForm.errors.some((e) => e.field === "/apiBase" && e.code === "required")).toBe(true);
-
-    const invalidProviderForm = await reads.createForm({ values: { name: "bad", provider: "bogus", apiKey: "sk-1" } });
-    expect(invalidProviderForm.values.provider).toBe("bogus");
-    expect(invalidProviderForm.errors.some((e) => e.field === "/provider" && e.code === "invalid_option")).toBe(true);
-
-    const deepseekForm = await reads.createForm({ values: { provider: "deepseek" } });
-    expect(deepseekForm.fields.find((f) => f.path === "/apiBase")!.required).toBe(false);
-    expect(deepseekForm.fields.find((f) => f.path === "/apiBase")!.control).toMatchObject({
-      placeholder: PROVIDER_SPECS.deepseek.apiBasePlaceholder,
-    });
-  });
-
-  it("keeps the saved key out of connection list, detail, and edit form responses", async () => {
-    const reads = createModelConnectionReads(actor);
-    const editForm = await reads.form("openai-main", {});
-    expect(editForm.values.apiKey).toBe("");
-    const editKey = editForm.fields.find((f) => f.path === "/apiKey")!;
-    expect(editKey).toMatchObject({
-      required: false,
-      valueSchema: { type: "string" },
-      control: { kind: "text", secret: true },
-    });
-    expect(editKey.valueSchema).not.toHaveProperty("minLength");
-    expect(editForm.fields.find((f) => f.path === "/name")!.readOnly).toBe(true);
-    const refreshed = await reads.form("openai-main", { values: { provider: "deepseek" } });
-    expect(refreshed.values.apiKey).toBe("");
-    expect(refreshed.fields.find((f) => f.path === "/provider")?.warning).toBe(
-      "This provider type does not support embedding models.",
-    );
-    expect(refreshed.errors).toEqual([{
-      field: "/provider", code: "invalid_option", message: "This provider type does not support embedding models.",
-    }]);
-    expect(JSON.stringify([await reads.list(), await reads.record("openai-main"), editForm, refreshed]))
-      .not.toContain(storedSettings.connections["openai-main"]!.apiKey);
-  });
-
-  it("exposes connection status/subtitle/existingModelIds, inline extraHeaders, stepper model inputs, and usages", async () => {
-    const reads = createModelConnectionReads(actor);
-
-    const list = await reads.list();
-    const openai = list.find((row) => row.primaryKey === "openai-main")!;
-    expect(openai.fields).toMatchObject({
-      status: "ready",
-      statusLabel: "Ready",
-      summary: "OpenAI / OpenAI Compatible (Responses) · 2 models",
-    });
-    expect(openai.tones).toEqual({ statusLabel: "success" });
-    expect(JSON.parse(String(openai.outputs?.existingModelIds))).toEqual(
-      expect.arrayContaining(["gpt-4o", "embed-3", "text-embedding-3-small"]),
-    );
-
-    storedSettings.connections["empty-azure"] = { provider: "azure", apiKey: "******0000" };
-    const incomplete = (await reads.list()).find((row) => row.primaryKey === "empty-azure")!;
-    expect(incomplete.fields.status).toBe("incomplete");
-    expect(incomplete.tones).toEqual({ statusLabel: "warning" });
-
-    const editOpenAi = await reads.form("openai-main", {});
-    const openAiHeaders = editOpenAi.fields.find((f) => f.path === "/extraHeaders")!;
-    expect(openAiHeaders.control).toMatchObject({ kind: "object-array", presentation: "inline" });
-    expect(openAiHeaders.advanced).toBeUndefined();
-
-    const editClaude = await reads.form("claude-main", {});
-    const claudeHeaders = editClaude.fields.find((f) => f.path === "/extraHeaders")!;
-    expect(claudeHeaders.control).toMatchObject({ kind: "object-array", presentation: "inline" });
-    expect(claudeHeaders.advanced).toBe(true);
-
-    const chatForm = await reads.createModelForm("openai-main", {});
-    expect(chatForm.fields.find((f) => f.path === "/contextWindow")?.control).toMatchObject({
-      kind: "number",
-      presentation: "stepper",
-      min: 1,
-    });
-    expect(chatForm.fields.find((f) => f.path === "/timeoutSeconds")?.control).toMatchObject({
-      kind: "number",
-      presentation: "stepper",
-      min: 1,
-    });
-    expect(chatForm.fields.find((f) => f.path === "/maxRetries")?.control).toMatchObject({
-      kind: "number",
-      presentation: "stepper",
-      min: 0,
-    });
-
-    const embedForm = await reads.createModelForm("openai-main", { values: { type: "embedding" } });
-    expect(embedForm.fields.find((f) => f.path === "/dimensions")?.control).toMatchObject({
-      kind: "number",
-      presentation: "stepper",
-      min: 1,
-    });
-
-    const models = await reads.models("openai-main");
-    expect(models.find((m) => m.primaryKey === "gpt-4o")?.fields.nameParts).toEqual([
-      "gpt-4o",
-      "gpt-4o",
-      "Default chat",
-    ]);
-
-    const usages = await reads.usages("openai-main");
-    expect(usages.map((row) => ({ where: row.fields.where, model: row.fields.model }))).toEqual([
-      { where: "Domain default chat model", model: "gpt-4o" },
-      { where: "Domain embedding model", model: "embed-3" },
-      { where: "Question quality check", model: "gpt-4o" },
-      { where: "Data retrieval", model: "gpt-4o" },
-    ]);
-    expect(await reads.usages("claude-main")).toEqual([]);
-  });
-
-  it("shows chat fields vs embedding dimensions by model type and disables embedding for anthropic", async () => {
-    const reads = createModelConnectionReads(actor);
-
-    const anthropicModelForm = await reads.createModelForm("claude-main", {});
-    const typeField = anthropicModelForm.fields.find((f) => f.path === "/type")!;
-    expect(typeField.control.kind).toBe("select");
-    if (typeField.control.kind === "select") {
-      const embOpt = typeField.control.options.find((o) => o.value === "embedding")!;
-      expect(embOpt.disabled).toBe(true);
-    }
-    expect(anthropicModelForm.fields.some((f) => f.path === "/contextWindow")).toBe(true);
-    expect(anthropicModelForm.fields.some((f) => f.path === "/dimensions")).toBe(false);
-
-    const embedForm = await reads.createModelForm("openai-main", { values: { type: "embedding" } });
-    expect(embedForm.fields.some((f) => f.path === "/dimensions")).toBe(true);
-    expect(embedForm.fields.some((f) => f.path === "/contextWindow")).toBe(false);
-    expect(embedForm.fields.some((f) => f.path === "/supportsVision")).toBe(false);
-  });
-
-  it("opens model usage with unset defaults and preserves omissions when checking a draft", async () => {
-    const usage = createModelUsageReads(actor);
-    const draft = panelFormDescriptionSchema.parse(await usage.form("domain", { values: {} }));
-    expect(draft.values).toEqual({
-      taskModels: {
-        quality: "gpt-4o",
-        describe: "@default",
-        explain: "@default",
-        metric: "@default",
-      },
-    });
-    expect(draft.errors).toEqual([]);
-
-    storedSettings.defaultModel = null;
-    storedSettings.embeddingModel = null;
-    const opened = panelFormDescriptionSchema.parse(await usage.form("domain", {}));
-    expect(opened.values).toEqual({
-      defaultModel: "@none",
-      embeddingModel: "@none",
-      taskModels: {
-        quality: "gpt-4o",
-        describe: "@default",
-        explain: "@default",
-        metric: "@default",
-      },
-    });
-    const defaultField = opened.fields.find((f) => f.path === "/defaultModel")!;
-    const embeddingField = opened.fields.find((f) => f.path === "/embeddingModel")!;
-    expect(defaultField.control).toMatchObject({
-      kind: "select",
-      options: expect.arrayContaining([expect.objectContaining({ value: "@none", label: "No default chat model" })]),
-    });
-    expect(embeddingField.control).toMatchObject({
-      kind: "select",
-      options: expect.arrayContaining([expect.objectContaining({ value: "@none", label: "No embedding model" })]),
-    });
-    expect(embeddingField.help).toBe("Used for semantic search and vector indexing.");
-  });
-
-  it("includes embeddingRebuildHint when an embedding model is selected", async () => {
-    const usage = createModelUsageReads(actor);
-    const form = panelFormDescriptionSchema.parse(await usage.form("domain", {}));
-    const embeddingField = form.fields.find((f) => f.path === "/embeddingModel")!;
-    expect(embeddingField.help).toContain("Changing the embedding model or its dimensions requires rebuilding domain vectors.");
-  });
-
-  it("exposes vector rebuild outputs and the four background task models with domain default labels", async () => {
-    const usage = createModelUsageReads(actor);
-    const rebuild = await usage.vectorRebuild("domain");
-    expect(rebuild.tones).toEqual({ stateLabel: "warning", tone: "warning" });
-    expect(rebuild.outputs).toMatchObject({
-      configured: true,
-      state: "PENDING",
-      tone: "warning",
-      alive: false,
-      canRebuild: true,
-      canResume: false,
-      canPause: false,
-    });
-
-    const form = panelFormDescriptionSchema.parse(await usage.form("domain", {}));
-    expect(form.sections?.map((section) => section.key)).toEqual(["defaults", "backgroundTasks"]);
-    const taskFields = form.fields.filter((field) => field.section === "backgroundTasks");
-    expect(taskFields.map((field) => field.path)).toEqual([
-      "/taskModels/quality",
-      "/taskModels/describe",
-      "/taskModels/explain",
-      "/taskModels/metric",
-    ]);
-    expect(taskFields[0]!.control).toMatchObject({
-      kind: "select",
-      options: expect.arrayContaining([
-        expect.objectContaining({ value: "@default", label: "Follow domain default (current: gpt-4o)" }),
-      ]),
-    });
-
-    const save = writeOp(`${MODEL_USAGE}.save`);
-    expect(await save.inspectImpact!.inspect(makeHost(), [{
-      target: { kind: "object", objectType: MODEL_USAGE, primaryKey: "domain" },
-      input: { values: { taskModels: { quality: "@default", describe: "claude-sonnet" } }, submittedFields: ["/taskModels/quality", "/taskModels/describe"] },
-    }])).toBeNull();
-
-    const outcome = await save.execute(makeHost(), { kind: "object", objectType: MODEL_USAGE, primaryKey: "domain" }, {
-      values: { taskModels: { quality: "@default", describe: "claude-sonnet" } },
-      submittedFields: ["/taskModels/quality", "/taskModels/describe"],
-    }, "intent-tasks");
-    expect(outcome).toMatchObject({
-      kind: "success",
-      data: {
-        defaultModel: "gpt-4o",
-        embeddingModel: "embed-3",
-        taskModels: { quality: "@default", describe: "claude-sonnet", explain: "@default", metric: "@default" },
-      },
-    });
-    expect(savedBodies).toHaveLength(0);
-    expect(savedAgentModels).toEqual([
-      { id: "11111111-1111-4111-8111-111111111111", body: { modelSelection: { modelId: null } } },
-      { id: "22222222-2222-4222-8222-222222222222", body: { modelSelection: { modelId: "claude-sonnet" } } },
-    ]);
   });
 });
 
@@ -568,41 +337,206 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
     expect(storedSettings.defaultModel).toBeNull();
   });
 
+  it("displays directory values and lets a restored field follow the next directory match", async () => {
+    const model = storedSettings.models["gpt-4o"]!;
+    if (model.type !== "chat") throw new Error("Expected a chat fixture");
+    delete model.overrides;
+    const registration = modelSettingsDataReadRegistrations.find(read => read.typeId === MODEL_ENTRY && read.method === "form")!;
+    const render = async (params: Record<string, unknown>, description = directory) => {
+      const context = {
+        ...actor, params, selection: { kind: "platform", typeId: MODEL_ENTRY, method: "form", primaryKey: "gpt-4o" },
+        inputs: {},
+        projection: {} as RegisteredDataReadContext["projection"],
+        cache: {} as RegisteredDataReadContext["cache"],
+      } satisfies RegisteredDataReadContext;
+      const plan = await registration.plan(context);
+      const result = await plan.present([
+        { status: "ready" },
+        { status: "ready", payload: storedSettings },
+        { status: "ready", payload: { description, preview: [] } },
+      ], context);
+      return { form: panelFormDescriptionSchema.parse(result), reads: plan.reads };
+    };
+    const opened = (await render({})).form;
+    expect(opened.values).toMatchObject({
+      capabilities: ["reasoning", "toolUse"], reasoningLevels: ["none", "low"],
+      reasoningWire: directory.directoryWire!.ref, directoryOverrides: [],
+    });
+    expect(opened.fields.find(field => field.path === "/reasoningWire")).toMatchObject({
+      help: "Follow directory",
+      control: { options: expect.arrayContaining([expect.objectContaining({
+        value: directory.directoryWire!.ref, label: expect.stringContaining("thinking.type"),
+      })]) },
+    });
+    const edited = (await render({
+      changedField: "/capabilities",
+      values: { ...opened.values, capabilities: ["reasoning"] },
+    }, { ...directory, capabilities: ["reasoning"] })).form;
+    expect(edited.values.directoryOverrides).toEqual(["capabilities"]);
+    expect(edited.fields.find(field => field.path === "/capabilities")?.help).toContain("Directory values");
+
+    const restored = await render({
+      changedField: "/capabilities", values: { ...edited.values, capabilities: null },
+    });
+    expect(restored.form.values.capabilities).toEqual(directory.directoryCapabilities);
+    expect(restored.form.values.directoryOverrides).toEqual([]);
+
+    const changedModel = await render({ changedField: "/model", values: { ...restored.form.values, model: "another-model" } });
+    expect(changedModel.reads.at(-1)?.call?.parameters.model).not.toHaveProperty("overrides");
+  });
+
+  it("shows sendDimensions only for embedding models and defaults it on", async () => {
+    const registration = modelSettingsDataReadRegistrations.find(read => read.typeId === MODEL_ENTRY && read.method === "form")!;
+    const render = async (primaryKey: string) => {
+      const context = {
+        ...actor, params: {}, selection: { kind: "platform", typeId: MODEL_ENTRY, method: "form", primaryKey },
+        inputs: {},
+        projection: {} as RegisteredDataReadContext["projection"],
+        cache: {} as RegisteredDataReadContext["cache"],
+      } satisfies RegisteredDataReadContext;
+      const plan = await registration.plan(context);
+      return panelFormDescriptionSchema.parse(await plan.present([
+        { status: "ready" },
+        { status: "ready", payload: storedSettings },
+        { status: "ready", payload: { description: directory, preview: [] } },
+      ], context));
+    };
+
+    const embedding = await render("embed-3");
+    expect(embedding.values).toMatchObject({ dimensions: 1536, sendDimensions: true, responseMode: null });
+    expect(embedding.fields.find(field => field.path === "/sendDimensions"))
+      .toMatchObject({ section: "parameters", control: { kind: "switch" } });
+    expect(embedding.fields.some(field => field.path === "/responseMode")).toBe(false);
+
+    const chat = await render("gpt-4o");
+    expect(chat.values).toMatchObject({ responseMode: "stream" });
+    expect(chat.fields.find(field => field.path === "/responseMode"))
+      .toMatchObject({ section: "parameters", control: { kind: "select" } });
+    expect(chat.fields.some(field => field.path === "/sendDimensions")).toBe(false);
+  });
+
+  it("saves an embedding model's sendDimensions switch while keeping its dimensions", async () => {
+    const editModel = writeOp(`${MODEL_ENTRY}.save`);
+    const result = await editModel.execute(
+      makeHost(),
+      { kind: "object", objectType: MODEL_ENTRY, primaryKey: "embed-3" },
+      { values: { sendDimensions: false } },
+      "embedding-dimensions-switch",
+    );
+    expect(result.kind).toBe("success");
+    expect(storedSettings.models["embed-3"]).toMatchObject({ dimensions: 1536, sendDimensions: false });
+  });
+
+  it("saves a chat model's complete response mode", async () => {
+    const editModel = writeOp(`${MODEL_ENTRY}.save`);
+    const result = await editModel.execute(
+      makeHost(),
+      { kind: "object", objectType: MODEL_ENTRY, primaryKey: "gpt-4o" },
+      { values: { responseMode: "complete" } },
+      "chat-response-mode",
+    );
+    expect(result.kind).toBe("success");
+    expect(storedSettings.models["gpt-4o"]).toMatchObject({ type: "chat", responseMode: "complete" });
+  });
+
+  it("compares submitted values with the owner's current directory before saving", async () => {
+    const editModel = writeOp(`${MODEL_ENTRY}.save`);
+    const target = { kind: "object" as const, objectType: MODEL_ENTRY, primaryKey: "gpt-4o" };
+    const saved = await editModel.execute(makeHost(), target, { values: {
+      model: "deepseek-v4-flash",
+      capabilities: ["toolUse", "reasoning"], reasoningLevels: ["low", "none"],
+      reasoningWire: directory.directoryWire!.ref,
+      directoryValues: { capabilities: [], reasoningLevels: [], reasoningWire: "stale" },
+    } }, "directory-values");
+    expect(saved.kind).toBe("success");
+    expect(storedSettings.models["gpt-4o"]).not.toHaveProperty("overrides");
+    expect(readModelDescription).toHaveBeenCalledWith(actor.owner, expect.arrayContaining([
+      expect.objectContaining({ call: expect.objectContaining({ parameters: expect.objectContaining({
+        target: { kind: "model", name: "gpt-4o" }, model: expect.objectContaining({ model: "deepseek-v4-flash" }),
+      }) }) }),
+    ]), actor.credentials);
+  });
+
+  it("writes only explicit overrides and rejects non-object request patches", async () => {
+    const editModel = writeOp(`${MODEL_ENTRY}.save`);
+    const target = { kind: "object" as const, objectType: MODEL_ENTRY, primaryKey: "gpt-4o" };
+    const malformed = await editModel.execute(makeHost(), target,
+      { values: { additionalRequestParameters: "[]" } }, "invalid-patch");
+    expect(malformed).toMatchObject({ kind: "refusal", errors: [{ field: "/additionalRequestParameters" }] });
+    const edited = await editModel.execute(makeHost(), target, {
+      values: { capabilities: [], reasoningLevels: [], additionalRequestParameters: '{"stop":[null],"stream_options":null}' },
+    }, "explicit-overrides");
+    expect(edited.kind).toBe("success");
+    expect(storedSettings.models["gpt-4o"]).toMatchObject({
+      overrides: { capabilities: [], reasoningLevels: [] },
+      additionalRequestParameters: { stop: [null], stream_options: null },
+      extraHeaders: { "X-Org": "demo" },
+    });
+    const restored = await editModel.execute(makeHost(), target,
+      { values: { capabilities: null, reasoningLevels: null } }, "restore-overrides");
+    expect(restored.kind).toBe("success");
+    expect(storedSettings.models["gpt-4o"]).not.toHaveProperty("overrides");
+  });
+
   it.each<{ description: string; values: PanelFormValues }>([
     { description: "omitted defaults", values: {} },
-    { description: "null defaults", values: { defaultModel: null, embeddingModel: null } },
-    { description: "explicit @none defaults", values: { defaultModel: "@none", embeddingModel: "@none" } },
+    { description: "null defaults", values: { defaultSelection: { modelId: null }, embeddingModel: null } },
+    { description: "explicit @none defaults", values: { defaultSelection: { modelId: null }, embeddingModel: "@none" } },
   ])("clears stored model selections when saving $description", async ({ values }) => {
     const saveUsage = writeOp(`${MODEL_USAGE}.save`);
     const result = await saveUsage.execute(
       makeHost(),
       { kind: "object", objectType: MODEL_USAGE, primaryKey: "domain" },
-      { values, submittedFields: ["/defaultModel", "/embeddingModel"] },
+      { values, submittedFields: ["/defaultSelection", "/embeddingModel"] },
       "intent-clear",
     );
     expect(result).toMatchObject({ kind: "success" });
-    expect(result.kind === "success" && result.data).toEqual({
-      defaultModel: "@none",
+    expect(result.kind === "success" && result.data).toMatchObject({
+      defaultSelection: { modelId: null },
       embeddingModel: "@none",
-      taskModels: {
-        quality: "gpt-4o",
-        describe: "@default",
-        explain: "@default",
-        metric: "@default",
-      },
+      taskSelections: expect.objectContaining({ quality: { modelId: "gpt-4o" } }),
     });
     expect(savedBodies).toEqual([expect.objectContaining({ defaultModel: null, embeddingModel: null })]);
+  });
+
+  it("writes reasoning-only changes, preserves a supported level on model changes, and clears the override", async () => {
+    storedSettings.descriptions = { "gpt-4o": directory, "claude-sonnet": directory };
+    const saveUsage = writeOp(`${MODEL_USAGE}.save`);
+    const target = { kind: "object", objectType: MODEL_USAGE, primaryKey: "domain" } as const;
+    const save = (values: PanelFormValues, submittedFields: string[]) =>
+      saveUsage.execute(makeHost(), target, { values, submittedFields }, "selection");
+
+    expect((await save({
+      defaultSelection: { modelId: "gpt-4o", reasoningLevel: "low" },
+      taskSelections: { retrieval: { modelId: "gpt-4o", reasoningLevel: "none" } },
+    }, ["/defaultSelection", "/taskSelections/retrieval"])).kind).toBe("success");
+    expect(savedBodies).toEqual([expect.objectContaining({ defaultModel: "gpt-4o", defaultReasoningLevel: "low" })]);
+    expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: "gpt-4o", reasoningLevel: "none" } });
+
+    expect((await save({ taskSelections: { retrieval: { modelId: null, reasoningLevel: "none" } } }, ["/taskSelections/retrieval"]))
+      .kind).toBe("success");
+    expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: null, reasoningLevel: "none" } });
+
+    expect((await save({ taskSelections: { retrieval: { modelId: null, reasoningLevel: "default" } } }, ["/taskSelections/retrieval"]))
+      .kind).toBe("success");
+    expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: null, reasoningLevel: "default" } });
+
+    expect((await save({}, ["/taskSelections/retrieval"])).kind).toBe("success");
+    expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: null } });
+
+    const refused = await save({ taskSelections: { retrieval: { modelId: "gpt-4o", reasoningLevel: "max" } } }, ["/taskSelections/retrieval"]);
+    expect(refused).toMatchObject({ kind: "refusal", errors: [{ field: "/taskSelections/retrieval", code: "invalid_option" }] });
   });
 
   it("preserves an unsubmitted embedding selection in the impact preview and save", async () => {
     const saveUsage = writeOp(`${MODEL_USAGE}.save`);
     const host = makeHost();
     const target = { kind: "object", objectType: MODEL_USAGE, primaryKey: "domain" } as const;
-    const input = { values: { defaultModel: "claude-sonnet" }, submittedFields: ["/defaultModel"] };
+    const input = { values: { defaultSelection: { modelId: "claude-sonnet" } }, submittedFields: ["/defaultSelection"] };
 
     const fullImpact = await saveUsage.inspectImpact!.inspect(host, [{
       target,
-      input: { values: { defaultModel: "claude-sonnet", embeddingModel: "embed-3" } },
+      input: { values: { defaultSelection: { modelId: "claude-sonnet" }, embeddingModel: "embed-3" } },
     }]);
     expect(fullImpact).not.toBeNull();
     expect(await saveUsage.inspectImpact!.inspect(host, [{ target, input }])).toEqual(fullImpact);
@@ -616,7 +550,7 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
     const impact = await saveUsage.inspectImpact!.inspect(makeHost(), [
       {
         target: { kind: "object", objectType: MODEL_USAGE, primaryKey: "domain" },
-        input: { values: { defaultModel: "claude-sonnet", embeddingModel: null } },
+        input: { values: { defaultSelection: { modelId: "claude-sonnet" }, embeddingModel: null } },
       },
     ]);
     expect(impact?.summary).toContain("claude-sonnet");
@@ -625,7 +559,7 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
     const saved = await saveUsage.execute(
       makeHost(),
       { kind: "object", objectType: MODEL_USAGE, primaryKey: "domain" },
-      { values: { defaultModel: "claude-sonnet", embeddingModel: null } },
+      { values: { defaultSelection: { modelId: "claude-sonnet" }, embeddingModel: null } },
       "intent-6",
     );
     expect(saved.kind).toBe("success");

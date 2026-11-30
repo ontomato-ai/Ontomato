@@ -126,16 +126,18 @@ class OntologyGenerationContractTest {
     var admission=new org.springframework.beans.factory.support.DefaultListableBeanFactory();
     admission.registerSingleton("callers",callers);
     admission.registerSingleton("channel",channel);
+    var models = mock(OntologyAgentModelSettings.class);
+    when(models.selection(anyString(), anyString())).thenReturn(JSONObject.of("modelId", null));
     generation =
         new OntologyGenerationService(
             store,
             runtime,
-            new OntologyAgentDefinitions(runtime, code, org.mockito.Mockito.mock(OntologyAgentModelSettings.class)),
+            new OntologyAgentDefinitions(runtime, code, models),
             grants,
             sessions,
             operations,
             code, permissionLookup,admission.getBeanProvider(AgentCaller.class),admission.getBeanProvider(AgentChannelRuns.class));
-    when(channel.send(anyString(),anyString(),anyString(),any(),any(),any(),nullable(String.class),eq(false))).thenAnswer(call->{
+    when(channel.send(anyString(),anyString(),anyString(),any(),any(),any(),nullable(String.class),eq(false),eq(false))).thenAnswer(call->{
       String agent=call.getArgument(0),sid=call.getArgument(1),rid=call.getArgument(2);
       var prepared=generation.prepare(sid,rid,OntologyGenerationService.kindForAgent(agent),call.getArgument(3),call.getArgument(4),call.getArgument(5));
       return runtime.json(owner.domainId(),rid,"/v1/sessions/"+sid+"/runs","POST",prepared,rid);

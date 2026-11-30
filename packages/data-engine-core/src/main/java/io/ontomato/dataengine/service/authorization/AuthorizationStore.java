@@ -37,6 +37,8 @@ public interface AuthorizationStore {
     default boolean requiresFirstPublicationAudience() { return true; }
     default List<ObjectGrantView> objectGrantViews(ObjectTarget target) { throw unsupportedObjectPolicies(); }
 
+    default Map<Verb, String> objectGrantRestrictions(String domainId, String policyId) { return Map.of(); }
+
     default PolicyRef domainPolicy(String domainId) { throw unsupportedObjectPolicies(); }
     default List<AgentPolicyGrant> agentPolicyGrants(ObjectTarget target) { throw unsupportedObjectPolicies(); }
     default void replaceAgentLevel(String policyId, ObjectTarget target, Verb level) { throw unsupportedObjectPolicies(); }

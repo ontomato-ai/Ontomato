@@ -2,16 +2,20 @@
 import { computed, inject, provide, ref } from "vue";
 import type { DisplayLoad } from "@ontomato/contracts/agent-presentation";
 import { ArrowLeft, Download, X } from "lucide-vue-next";
-import { fileName, saveBlob } from "../artifacts";
+import { fileName } from "../artifacts";
 import { shellContextKey, useDisplayPlacement } from "../context";
 import { artifactIcon } from "../icons";
 import type { OpenArtifact } from "../types";
+import { useArtifactDownload } from "../useArtifactDownload";
 import { usePanelWidth } from "../usePanelWidth";
 import ArtifactView from "./ArtifactView.vue";
 import SlotOutlet from "./SlotOutlet.vue";
 
 /** Right-side outlet. Absent when nothing is open, so it never reserves width. */
-const props = defineProps<{ open: OpenArtifact; inline?: boolean; back?: boolean }>();
+const props = withDefaults(
+  defineProps<{ open: OpenArtifact; inline?: boolean; back?: boolean; showHeader?: boolean }>(),
+  { showHeader: true },
+);
 /** `loaded` passes on what the artifact's loader knows. */
 const emit = defineEmits<{ close: []; loaded: [load: DisplayLoad] }>();
 const root = ref<HTMLElement | null>(null);
@@ -20,23 +24,20 @@ const shell = inject(shellContextKey)!;
 provide(shellContextKey, {
   ...shell,
   get workspaceId() { return shell.workspaceId; },
-  get readVectorResource() { return shell.readVectorResource; },
   openArtifact: (next) => shell.openArtifact(next, props.open.key),
 });
 const { width, resizing, startResize } = usePanelWidth();
 const icon = computed(() => artifactIcon(props.open.artifact.path));
 const title = computed(() => props.open.title || fileName(props.open.artifact.path));
 
-async function download() {
-  saveBlob(await shell.readArtifact(props.open.artifact), fileName(props.open.artifact.path));
-}
+const { saving, failed, download } = useArtifactDownload(shell.readArtifact);
 </script>
 
 <template>
   <aside ref="root" class="side-panel" :class="{ resizing, inline }" :style="{ '--panel-width': `${width}px` }" @keydown.escape.stop="emit('close')">
     <div v-if="!inline" class="panel-resize" role="separator" aria-orientation="vertical" @pointerdown.prevent="startResize" />
-    <header class="panel-header">
-      <button v-if="back" type="button" class="panel-button" :title="shell.labels.value.backToFile ?? shell.labels.value.close" :aria-label="shell.labels.value.backToFile ?? shell.labels.value.close" @click="emit('close')">
+    <header v-if="showHeader" class="panel-header">
+      <button v-if="back" type="button" class="panel-button" :title="shell.labels.value.backToFile" :aria-label="shell.labels.value.backToFile" @click="emit('close')">
         <ArrowLeft :size="17" />
       </button>
       <span class="panel-icon"><component :is="icon" :size="17" /></span>
@@ -44,14 +45,38 @@ async function download() {
         <span class="panel-title" :title="title">{{ title }}</span>
       </span>
       <SlotOutlet :content="shell.slots.artifactActions" :scope="{ artifact: open.artifact, title, caption: open.caption }" />
-      <button type="button" class="panel-button" :title="shell.labels.value.download" :aria-label="shell.labels.value.download" @click="download">
+      <button
+        type="button"
+        class="panel-button panel-download-button"
+        :title="shell.labels.value.download"
+        :aria-label="shell.labels.value.download"
+        :disabled="saving"
+        :aria-busy="saving"
+        @click="download(open.artifact)"
+      >
         <Download :size="16" />
+        <span class="panel-download-label">{{ shell.labels.value.download }}</span>
       </button>
       <button type="button" class="panel-button" :title="shell.labels.value.close" :aria-label="shell.labels.value.close" @click="emit('close')">
         <X :size="17" />
       </button>
     </header>
+    <div v-if="!showHeader" class="panel-download-strip">
+      <button
+        type="button"
+        class="panel-download-button panel-strip-download"
+        :title="shell.labels.value.download"
+        :aria-label="shell.labels.value.download"
+        :disabled="saving"
+        :aria-busy="saving"
+        @click="download(open.artifact)"
+      >
+        <Download :size="16" />
+        <span>{{ shell.labels.value.download }}</span>
+      </button>
+    </div>
     <div class="panel-body">
+      <p v-if="failed" class="panel-download-error" role="alert">{{ shell.labels.value.downloadFailed ?? shell.labels.value.loadFailed }}</p>
       <ArtifactView
         :key="open.key"
         :run-id="open.artifact.runId"
@@ -93,6 +118,7 @@ async function download() {
   background: var(--el-color-primary-light-7);
 }
 .panel-header {
+  container: artifact-header / inline-size;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -139,11 +165,46 @@ async function download() {
   color: var(--el-text-color-secondary);
   cursor: pointer;
 }
+.panel-download-label { display: none; }
+.panel-download-strip {
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--el-border-color);
+}
+.panel-strip-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control-height);
+  padding: 0 10px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  font: inherit;
+  font-size: var(--text-sm, 13px);
+  cursor: pointer;
+}
+.panel-strip-download:hover {
+  color: var(--el-text-color-primary);
+  background: var(--el-fill-color-light);
+}
+.panel-download-button:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+.panel-download-error {
+  margin: 0 0 10px;
+  color: var(--el-color-danger);
+  font-size: var(--text-sm, 13px);
+}
 .panel-button:hover {
   background: var(--el-fill-color);
   color: var(--el-text-color-primary);
 }
-.panel-button:focus-visible {
+.panel-button:focus-visible,
+.panel-strip-download:focus-visible {
   outline: 2px solid var(--el-color-primary);
 }
 .panel-body {

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { installedPackageClosure } from "./package-components-release.mjs";
-import { resolveDeclaredConfig } from "./reference.mjs";
+import { checkCatalogue, referenceMarkdown, resolveDeclaredConfig } from "./reference.mjs";
 
 /*
  * The component catalogue an SDK release ships (design 6, "需要的数据"): `components.json` declares, beside each public
@@ -22,13 +22,26 @@ import { resolveDeclaredConfig } from "./reference.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
+test("the reference describes each public overload without publishing its implementation signature", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "sdk-reference-overloads-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const tsconfig = join(root, "tsconfig.json");
+  writeFileSync(tsconfig, JSON.stringify({ files: ["sample.ts"], compilerOptions: { strict: true } }));
+  // Keep one signature long enough to exercise the source-text rendering path.
+  const columns = Array.from({ length: 48 }, (_, i) => `column${i}: string;`).join(" ");
+  writeFileSync(join(root, "sample.ts"), [
+    'export function lookup(key: "count"): number;',
+    `export function lookup(key: "row"): { ${columns} };`,
+    'export function lookup(key: "count" | "row"): unknown { throw new Error("implementation only"); }',
+  ].join("\n"));
+  const doc = referenceMarkdown({ root, tsconfig, entries: [{ specifier: "example", file: "sample.js", source: "sample.ts" }] });
+  assert.equal(doc.match(/function lookup\(/gu)?.length, 2);
+  assert.match(doc, /lookup\(key: "count"\): number/u);
+  assert.match(doc, /lookup\(key: "row"\): \{[^}]*column47: string;/u);
+  assert.doesNotMatch(doc, /"count" \| "row"|implementation only/u);
+});
+
 /** The read results the contracts register, as the platform reads them. */
-function registeredResults() {
-  const loader = join(HERE, "../contracts/node_modules/tsx/dist/loader.mjs");
-  const source = `import { panelReadResultSchemas } from ${JSON.stringify(join(HERE, "../contracts/src/panel-operations.ts"))};`
-    + "console.log(JSON.stringify(Object.keys(panelReadResultSchemas)));";
-  return JSON.parse(execFileSync(process.execPath, ["--import", loader, "--input-type=module", "-e", source], { encoding: "utf8" }));
-}
 /** Every parameter name an owner's read declares, platform or customer ontology. */
 function declaredReadParameters() {
   const loader = join(HERE, "../contracts/node_modules/tsx/dist/loader.mjs");
@@ -47,12 +60,12 @@ const DECLARED_DATA = {
   ObjectSummary: { record: ["panelRecord"] },
   ObjectTitle: { record: ["panelRecord"] },
   ObjectHeader: { record: ["panelRecord"] },
-  TypedValue: { record: ["panelRecord"], result: ["metricOutput"] },
-  RecordTemplate: { record: ["panelRecord"], result: ["metricOutput"] },
-  InfoBanner: { record: ["panelRecord"], result: ["metricOutput"] },
-  ObjectRefCard: { record: ["panelRecord"], result: ["metricOutput"] },
+  TypedValue: { record: ["panelRecord"], result: ["platform:MetricView/Output"] },
+  RecordTemplate: { record: ["panelRecord"], result: ["platform:MetricView/Output"] },
+  InfoBanner: { record: ["panelRecord"], result: ["platform:MetricView/Output"] },
+  ObjectRefCard: { record: ["panelRecord"], result: ["platform:MetricView/Output"] },
   MetricCard: {
-    result: ["metricOutput"],
+    result: ["platform:MetricView/Output"],
     record: ["panelRecord"],
     rows: ["panelRecordList", "panelRecordQuery"],
   },
@@ -70,22 +83,30 @@ const DECLARED_DATA = {
   },
   RecordGraph: { nodes: ["panelRecordList", "panelRecordQuery"], edges: ["panelRecordList", "panelRecordQuery"] },
   InstanceGraph: {
-    counts: ["panelGraphCounts"],
-    start: ["panelGraphStart"],
-    overview: ["panelGraphOverview"],
-    connections: ["panelGraphConnections"],
-    neighbors: ["panelGraphNeighbors", "panelRelationNeighbors"],
+    counts: ["platform:OntologyGraph/Counts"],
+    start: ["platform:OntologyGraph/Start"],
+    overview: ["platform:OntologyGraph/Overview"],
+    connections: ["platform:OntologyGraph/Connections"],
+    neighbors: ["platform:OntologyGraph/Neighbors", "platform:Relationship/Neighbors"],
   },
-  ObjectRelations: { neighbors: ["panelGraphNeighbors", "panelRelationNeighbors"] },
-  MetricChart: { template: ["chartTemplate"], result: ["metricOutput"] },
+  ObjectRelations: { neighbors: ["platform:OntologyGraph/Neighbors", "platform:Relationship/Neighbors"] },
+  MetricChart: { template: ["platform:DashboardCard/ChartTemplate"], result: ["platform:MetricView/Output"] },
   SegmentedControl: { counts: ["panelGroupCounts"] },
   // Readable as a member it reads nothing; an empty table says so, and Node registers it on that declaration.
   ConversationEntry: {},
-  AgentChat: {},
+  AgentChat: {
+    candidates: ["panelRecordList"],
+    history: ["platform:AgentSession/History"],
+    reply: ["platform:AgentSession/ReplyItem"],
+    taskSnapshot: ["platform:AgentSession/TaskSnapshot"],
+    taskProcess: ["platform:AgentSession/TaskProcessItem"],
+    runArtifacts: ["platform:AgentSession/RunArtifacts"],
+  },
+  AgentArtifactPreview: {},
   AppPreview: {},
   ObjectTree: { files: ["panelRecordList", "panelRecordQuery"], rows: ["panelRecordList", "panelRecordQuery"] },
   ObjectTextReader: { sources: ["panelRecordList"], page: ["panelRecordQuery"], record: ["panelRecord"] },
-  AnnotatedCode: { content: ["annotatedCode"] },
+  AnnotatedCode: { content: ["platform:Action/AnnotatedCode"] },
 };
 
 test("the built SDK's components.json is the catalogue its contract declares", (t) => {
@@ -102,6 +123,7 @@ test("the built SDK's components.json is the catalogue its contract declares", (
   // The release's own Node modules are where the platform reads this shape from; the check module carries the schema.
   return import(pathToFileURL(join(out, version, "node/panel-check.mjs")).href).then(async ({
     applicationIconKeys, appsSdkComponentCatalogSchema, appsSdkReleaseManifestSchema, panelModuleImports,
+    panelComponentAcceptsResult, panelComponentResultsSchema,
   }) => {
     await t.test("the release uses runtime prop names for configuration", (configTest) => {
       for (const component of written.components) {
@@ -232,7 +254,7 @@ test("the built SDK's components.json is the catalogue its contract declares", (
         export const components = [defineComponentMeta({
           componentId: "Badge", module: ${JSON.stringify(pkg)}, exportName: "Badge",
           role: "presentation", meaning: "Shows one caption.",
-          data: { rows: { results: ["panelRecordList"], required: true } },
+          data: { rows: { results: ["metricOutput"], required: true } },
         })];
       `);
       write("dist/entry.mjs", "export const Badge = {};");
@@ -243,20 +265,38 @@ test("the built SDK's components.json is the catalogue its contract declares", (
       assert.equal(badge.componentId, pkg + ":Badge");
       assert.ok(badge.ports.props.some(prop => prop.name === "caption" && prop.required && prop.type === "string"));
 
-      json("panel/registration.json", { panels: [{ id: "example", mode: "create",
-        input: { name: "Badge", description: "", visibility: "domain" } }] });
-      const objectType = "platform:Trigger";
+      json("panel/registration.json", {
+        panels: [{ id: "example", mode: "create",
+          input: { name: "Badge", description: "", visibility: "domain" } }],
+        projections: [{ id: "badge-projection", mode: "create", input: {
+          name: "Badge", description: "", visibility: "domain", componentId: badge.componentId,
+          inputs: { metric: { kind: "object", objectType: "platform:MetricView" } }, outputs: {}, config: { caption: "Ready" },
+          data: { rows: { source: { object: { input: "metric" } }, read: "result", params: {} } },
+        } }],
+      });
       json("panel/panel.json", { manifest: { state: {},
-        members: { badge: { component: badge.componentId, type: objectType,
-          data: { rows: "list" }, config: { caption: "Ready" } } } } });
+        members: { badge: { target: { projectionId: "badge-projection" } } } } });
       write("panel/panel.html", '<div id="app"><projection slot="badge"></projection></div>');
       write("panel/panel.mjs", 'import { mountPanel } from "@ontomato/sdk/panel";\nawait mountPanel({});\n');
-      json("types.json", { objectTypes: {
-        [objectType]: { reads: { list: { source: "type", parameterMode: "fixed", params: {}, result: "panelRecordList" } },
-          operations: [] },
-      }, resultSchemas: { panelRecordList: { type: "array" } } });
+      json("types.json", { objectTypes: {}, resultSchemas: {
+        "platform:MetricView/Output": { type: "object", "x-ontomato-replaces": ["metricOutput"] },
+      } });
       const cli = join(HERE, "../../agent-skills/ontomato-app-builder/scripts/ontomato.mjs");
-      const checked = exec([cli, "panel", "check", "panel", "--sdk-dir", sdk, "--component-package", author, "--type-table", "types.json"]);
+      const checkArgs = [cli, "panel", "check", "panel", "--sdk-dir", sdk, "--component-package", author, "--type-table", "types.json"];
+      assert.throws(() => exec(checkArgs), (error) => {
+        assert.match(error.stderr, /data\.rows\.results entry 'metricOutput'.*platform:MetricView\/Output/u);
+        return true;
+      });
+      write("src/catalogue.ts", `
+        import { defineComponentMeta } from "@ontomato/sdk/panel";
+        export const components = [defineComponentMeta({
+          componentId: "Badge", module: ${JSON.stringify(pkg)}, exportName: "Badge",
+          role: "presentation", meaning: "Shows one caption.",
+          data: { rows: { results: ["platform:MetricView/Output"], required: true } },
+        })];
+      `);
+      exec([generator, ".", "--catalogue", "src/catalogue.ts", "--tsconfig", "tsconfig.json", "--source", pkg + "=src/entry.ts"]);
+      const checked = exec(checkArgs);
       assert.deepEqual(JSON.parse(checked), { status: "valid", version, typeTableChecked: true, unchecked: [] });
     });
 
@@ -304,9 +344,16 @@ test("the built SDK's components.json is the catalogue its contract declares", (
     const panelData = declared.get("PanelData");
     assert.deepEqual(Object.keys(panelData.data), ["*"]);
     assert.equal(panelData.data["*"].required, false);
-    // Every read result an owner can register, and every run-time value another component gives itself.
-    // A page's own code may give an owner's declared parameter no component gives.
-    assert.deepEqual([...panelData.data["*"].results].sort(), [...registeredResults()].sort());
+    // The transparent member adopts whatever result its actual binding declares; the release's one parser makes it
+    // an exclusive string and the release's one pairing helper performs the nominal match.
+    assert.equal(panelData.data["*"].results, "fromBinding");
+    assert.equal(panelComponentResultsSchema.safeParse("fromBinding").success, true);
+    assert.equal(panelComponentResultsSchema.safeParse(["fromBinding"]).success, false);
+    assert.equal(panelComponentResultsSchema.safeParse(["panelRecord", "fromBinding"]).success, false);
+    assert.equal(panelComponentResultsSchema.safeParse(["panelRecord"]).success, true);
+    assert.equal(panelComponentAcceptsResult("fromBinding", "platform:MetricView/Output"), true);
+    assert.equal(panelComponentAcceptsResult(["panelRecord"], "panelRecord"), true);
+    assert.equal(panelComponentAcceptsResult(["panelRecord"], "panelRecordList"), false);
     const given = new Set(catalogue.components.filter(({ componentId }) => componentId !== panelData.componentId)
       .flatMap((component) => Object.values(component.data ?? {}).flatMap((datum) => datum.runtimeParams ?? [])));
     for (const param of given) assert.ok(panelData.data["*"].runtimeParams.includes(param), `PanelData takes ${param}`);
@@ -589,32 +636,67 @@ test("the built SDK's components.json is the catalogue its contract declares", (
     const componentsDoc = readFileSync(join(out, version, "docs/components.md"), "utf8");
     const componentsDocBytes = Buffer.byteLength(componentsDoc, "utf8");
     assert.ok(
-      componentsDocBytes < 12_000,
-      `docs/components.md overview must stay within a few KB (got ${componentsDocBytes} bytes)`,
+      componentsDocBytes < 16_000,
+      `docs/components.md overview must stay compact (got ${componentsDocBytes} bytes)`,
     );
     assert.doesNotMatch(componentsDoc, /^Binds:/mu, "docs/components.md must not emit misleading bare 'Binds:' lines");
-    // Every component carries a purpose group and derived panelUsable flag; only panel-usable components appear in the overview.
+    // Every official SDK component carries a purpose group, is panel-usable, and appears in the overview.
     for (const component of catalogue.components) {
       assert.equal(typeof component.group, "string", `${component.componentId} must declare a group`);
-      assert.equal(typeof component.panelUsable, "boolean", `${component.componentId} must derive panelUsable`);
+      assert.equal(component.panelUsable, true, `${component.componentId} must be panelUsable === true`);
       const singlePage = readFileSync(join(out, version, "docs/components", `${component.componentId}.md`), "utf8");
       assert.match(singlePage, new RegExp(`^# ${component.componentId}\\b`, "mu"));
       assert.doesNotMatch(singlePage, /^Binds:/mu, `${component.componentId}.md must not emit misleading bare 'Binds:' lines`);
       const overviewLink = `[**${component.componentId}**](components/${component.componentId}.md)`;
-      if (component.panelUsable) {
-        assert.ok(componentsDoc.includes(overviewLink), `panel-usable ${component.componentId} must appear in docs/components.md`);
-      } else {
-        assert.ok(!componentsDoc.includes(overviewLink), `non-panel ${component.componentId} must be excluded from docs/components.md`);
-      }
+      assert.ok(componentsDoc.includes(overviewLink), `${component.componentId} must appear in docs/components.md`);
     }
-for (const excluded of ["AgentShell", "AgentPicker", "ShellComposer", "PageComposer", "ShellColumn", "MetricViewData", "Projection", "ScheduledTaskSummaryList", "EffectivePermissionsView", "TestcaseWorkbench", "ProductAssetGraph", "OntologyTypeGraph", "ModelingGraphEditor"]) {
-      const entry = catalogue.components.find((c) => c.componentId === excluded);
-      assert.equal(entry?.panelUsable, false, `${excluded} must derive panelUsable === false`);
-      assert.equal(entry?.config, undefined, `non-panel ${excluded} must not emit author-facing config`);
+    for (const removedShell of ["AgentShell", "ShellComposer", "PageComposer", "ShellColumn", "ShellNavBody", "ShellDockRoom", "ToolStep"]) {
+      assert.equal(
+        catalogue.components.find((c) => c.componentId === removedShell),
+        undefined,
+        `host shell component ${removedShell} must not be published in the official SDK catalogue`,
+      );
+    }
+    const chatEntrySource = readFileSync(join(HERE, "src/entries/chat.ts"), "utf8");
+    assert.doesNotMatch(chatEntrySource, /export\s+\*\s+from\s+"@ontomato\/agent-shell-ui"/u, "entries/chat.ts must not wildcard re-export agent-shell-ui");
+    for (const removedShell of ["AgentShell", "ShellComposer", "PageComposer", "ShellColumn", "ShellNavBody", "ShellDockRoom", "ToolStep"]) {
+      assert.doesNotMatch(chatEntrySource, new RegExp(`\\b${removedShell}\\b`, "u"), `entries/chat.ts must not export host shell ${removedShell}`);
     }
     for (const removed of ["DashboardMetricPreview", "ScheduledTaskAppFilterBar", "ScheduledTaskRunDetail", "DataAdapterTestReport"]) {
       assert.equal(catalogue.components.find((c) => c.componentId === removed), undefined, `${removed} must be removed from the SDK catalogue`);
     }
+    const chat = declared.get("AgentChat");
+    assert.equal(chat.data.reply.delivery, "append");
+    assert.equal(chat.data.taskSnapshot.delivery, "value");
+    assert.equal(chat.data.taskProcess.delivery, "append");
+    for (const [slot, parameter] of [["history", "before"], ["reply", "position"], ["taskProcess", "taskId"], ["runArtifacts", "runId"]]) {
+      assert.deepEqual(chat.data[slot].runtimeParams, [parameter]);
+    }
+    assert.deepEqual(chat.readOnlyOutputs.cancelRunId, { kind: "scalar", type: "string" });
+    assert.deepEqual(chat.inputs, {
+      agentTarget: { kind: "object", objectType: "platform:AgentDefinition" },
+      sessionTarget: { kind: "object", objectType: "platform:AgentSession" },
+      sessionId: { kind: "scalar", type: "string" },
+      agentId: { kind: "scalar", type: "string" },
+      agentKind: { kind: "scalar", type: "string" },
+      artifact: { kind: "json" },
+      draft: { kind: "scalar", type: "string" },
+    });
+    assert.deepEqual(chat.outputs, {
+      agentTarget: { kind: "object", objectType: "platform:AgentDefinition" },
+      sessionTarget: { kind: "object", objectType: "platform:AgentSession" },
+      sessionId: { kind: "scalar", type: "string" },
+      agentId: { kind: "scalar", type: "string" },
+      artifact: { kind: "json" },
+      draft: { kind: "scalar", type: "string" },
+    });
+    assert.deepEqual(declared.get("AgentArtifactPreview").inputs, {
+      artifact: { kind: "json" },
+    });
+    assert.deepEqual(declared.get("AgentArtifactPreview").outputs, {
+      artifact: { kind: "json" },
+    });
+    assert.deepEqual((declared.get("AgentArtifactPreview").config ?? []).map((prop) => prop.name), ["showHeader", "inline", "artifactRenderers", "continueConversation"]);
     const recordGraph = declared.get("RecordGraph");
     const recordGraphConfigNames = (recordGraph.config ?? []).map((prop) => prop.name);
     for (const reclaimedGraphProp of ["nodeSize", "labelSize", "highlightBanner", "showFocusButton", "exportBackground", "exportFilename"]) {
@@ -633,7 +715,8 @@ for (const excluded of ["AgentShell", "AgentPicker", "ShellComposer", "PageCompo
     // platform-fixed styles, deleted props, and duplicate wiring/locale-map props stay out of `components.json`
     // and `docs/components/<ComponentId>.md`.
     const excludedAuthorConfigs = [
-      ["AgentChat", ["client", "agentId", "agent", "labels", "sessionId"]],
+      ["AgentChat", ["client", "agentId", "agent", "labels", "sessionId", "artifact"]],
+      ["AgentArtifactPreview", ["client", "labels", "artifact"]],
       ["ObjectList", ["leadingIconKind", "leadingIconSize", "skeletonCount", "tabsVariant", "inlineRename", "expandedKeys", "searchSubmit", "rowToneMap", "rowActionIconVariant"]],
       ["GroupedGrid", ["sectionColumns", "sectionRowHeights", "sectionOrder", "sectionMinColSpans", "sectionResizeAxes"]],
       ["ObjectCount", ["labels"]],
@@ -743,9 +826,13 @@ for (const excluded of ["AgentShell", "AgentPicker", "ShellComposer", "PageCompo
       ["PlatformObjectType:platform:AutotestCaseSet"],
       "TestcaseWorkbench must bind PlatformObjectType:platform:AutotestCaseSet",
     );
-    for (const included of ["ObjectList", "ObjectForm", "ConversationEntry", "AgentChat", "AppPreview", "PageHeader", "MarkdownView"]) {
+    for (const included of [
+      "ObjectList", "ObjectForm", "ConversationEntry", "AgentChat", "AgentArtifactPreview", "AgentPicker",
+      "AppPreview", "PageHeader", "MarkdownView", "TestcaseWorkbench", "ScheduledTaskSummaryList",
+      "EffectivePermissionsView", "ProductAssetGraph", "OntologyTypeGraph", "ModelingGraphEditor",
+    ]) {
       const entry = catalogue.components.find((c) => c.componentId === included);
-      assert.equal(entry?.panelUsable, true, `${included} must derive panelUsable === true`);
+      assert.equal(entry?.panelUsable, true, `${included} must publish panelUsable === true`);
     }
     assert.deepEqual(Object.keys(declared.get("AppPreview").readOnlyOutputs ?? {}).sort(), [
       "activePage",
@@ -790,8 +877,68 @@ for (const excluded of ["AgentShell", "AgentPicker", "ShellComposer", "PageCompo
     assert.match(relationsDoc, /`selected`: any ontology object/u);
     assert.match(relationsDoc, /`visibleRelationKinds`: a list of relation kind IDs or object references/u);
     assert.doesNotMatch(relationsDoc, /@any/u);
+
+    // First batch of official components publish this release's style parts in both components.json and per-component docs.
+    const expectedStyleParts = {
+      AgentChat: [
+        ".sdk-agent-chat",
+        ".sdk-agent-chat-header-actions > button.sdk-agent-chat-btn",
+        ".empty-inner",
+        ".user-turn .user-bubble",
+        ".response > .response-text",
+        "form.composer",
+        ".composer-actions button.composer-button.stop",
+      ],
+      ObjectList: [
+        ".sdk-object-list",
+        ".sdk-object-list-items",
+        ".sdk-object-list-row",
+        ".sdk-object-list-cards",
+        ".sdk-object-list-card",
+        ".sdk-object-list-footer",
+      ],
+      OperationButton: [
+        ".sdk-operation-button",
+        ".sdk-operation-button button",
+        ".sdk-operation-icon",
+      ],
+      AgentPicker: [
+        ".agent-switch",
+        ".switch-trigger",
+        ".agent-menu",
+        ".agent-option",
+      ],
+      PageHeader: [
+        ".sdk-page-header",
+        ".sdk-page-header-text",
+        ".sdk-page-header-back",
+        ".sdk-page-header-actions",
+      ],
+    };
+    for (const [componentId, requiredSelectors] of Object.entries(expectedStyleParts)) {
+      const entry = written.components.find((item) => item.componentId === componentId);
+      assert.ok(entry?.parts?.length, `components.json must publish style parts for ${componentId}`);
+      const publishedSelectors = new Set(entry.parts.map((part) => part.selector));
+      const doc = readFileSync(join(out, version, `docs/components/${componentId}.md`), "utf8");
+      assert.match(doc, /Style parts \(published in this release for panel CSS overrides/u);
+      for (const selector of requiredSelectors) {
+        assert.ok(publishedSelectors.has(selector), `components.json ${componentId}.parts must include ${selector}`);
+        assert.ok(doc.includes(`\`${selector}\``), `docs/components/${componentId}.md must list style part ${selector}`);
+      }
+      assert.equal(
+        JSON.stringify(entry.parts).match(/Element[\s-]?Plus|element-plus|--el-[a-z0-9-]+|\bel-[a-z][a-z0-9-]*\b|\bEl[A-Z][A-Za-z0-9]*\b/g),
+        null,
+        `${componentId}.parts must not leak third-party identifiers`,
+      );
+    }
     const referenceDoc = readFileSync(join(out, version, "docs/reference.md"), "utf8");
     assert.doesNotMatch(referenceDoc, /type PanelComponent = PanelComponent;/u);
+    const readerSection = referenceDoc.split("### createAgentSessionReadState\n")[1]?.split("\n### ")[0];
+    assert.ok(readerSection, "the release documents the session reader");
+    assert.equal(readerSection.match(/function createAgentSessionReadState\(/gu)?.length, 2);
+    assert.match(readerSection, /AgentSessionTaskProcessSnapshot/u);
+    assert.match(readerSection, /historyMessages\?\s*:/u);
+    assert.doesNotMatch(readerSection, /initial:\s*AgentSessionRunSnapshotValue\s*\|/u);
     assert.equal(
       readdirSync(join(out, version, "docs")).includes("element-plus.web-types.json"),
       false,
@@ -869,4 +1016,16 @@ test("resolveDeclaredConfig emits strictly declared author-facing props and reje
 test("resolveDeclaredConfig keeps the runtime name of a multiword prop", () => {
   const pageSize = { name: "pageSize", type: "number", description: "", required: false };
   assert.equal(resolveDeclaredConfig({ componentId: "Demo", configProps: ["pageSize"] }, [pageSize])[0].name, "pageSize");
+});
+
+test("checkCatalogue rejects official SDK components declaring panelUsable: false", () => {
+  assert.throws(
+    () => checkCatalogue(
+      [],
+      [{ metadata: { componentId: "ForbiddenShell", module: "@ontomato/sdk/chat", exportName: "ForbiddenShell", panelUsable: false } }],
+      HERE,
+      join(HERE, "tsconfig.json"),
+    ),
+    /cannot declare panelUsable: false/,
+  );
 });

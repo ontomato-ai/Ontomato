@@ -1,8 +1,15 @@
+import { liveReadCompletion, type BridgeLiveReadResponse } from "../bridge";
 import { productProjectionRenderResponseSchema } from "@ontomato/contracts/product-panels";
 import { COMPONENT_PACKAGES_PATH, componentPackageResponseSchema, type ComponentPackageResponse } from "@ontomato/contracts/component-packages";
 import { PanelMemberUnavailable } from "./direct";
 import type { PlatformRequests } from "./platform-objects";
-import { PANEL_MEMBER_RENDER_HEADER, productPanelReadResponseSchema, type ProductPanelReadRequest, type ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
+import {
+  PANEL_LIVE_READS_PATH, PANEL_MEMBER_RENDER_HEADER, productPanelLiveReadFrameSchema, productPanelReadResponseSchema,
+  type ProductPanelReadRequest, type ProductPanelReadResponse,
+} from "@ontomato/contracts/panel-host";
+import { invokePanelLiveCallback } from "@ontomato/contracts/panel-live-callbacks";
+import { readSseData } from "@ontomato/contracts/sse";
+import type { PanelMemberLiveReadRequest, PanelObserveHandlers } from "./direct";
 
 /*
  * The platform requests a panel instance makes for itself, as the reader, whether it runs in a frame (over the bridge)
@@ -30,6 +37,71 @@ export async function readPanelData(requests: PlatformRequests, request: Omit<Pr
     throw error;
   }
   return productPanelReadResponseSchema.parse(body);
+}
+
+
+/** Observes one append-delivered member datum through the host's continuous-read entry. */
+export function observePanelData(
+  requests: PlatformRequests,
+  request: PanelMemberLiveReadRequest,
+  handlers: PanelObserveHandlers,
+  reportError?: (reason: unknown) => void,
+): () => void {
+  const controller = new AbortController();
+  let closed = false;
+  let finished = false;
+  const report = (reason: unknown) => {
+    if (reportError) reportError(reason);
+    else queueMicrotask(() => { throw reason; });
+  };
+  const end = (response: ProductPanelReadResponse) => {
+    if (finished) return;
+    finished = true;
+    closed = true;
+    controller.abort();
+    invokePanelLiveCallback(() => handlers.end(response), report);
+  };
+  void (async () => {
+    const response = await requests.request(PANEL_LIVE_READS_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify({ reads: [request] }),
+      signal: controller.signal,
+    }, "");
+    if (!response.ok) {
+      const body = await response.json().catch(() => undefined);
+      throw new Error(body?.error?.message ?? body?.message ?? "The panel's continuous read could not be opened");
+    }
+    const complete = (response as BridgeLiveReadResponse)[liveReadCompletion];
+    if (!complete) throw new Error("The frame bridge does not support reporting live read consumption");
+    await readSseData(response, async (data) => {
+      if (data && typeof data === "object" && (data as { ok?: unknown }).ok === true) return false;
+      const frame = productPanelLiveReadFrameSchema.parse(data);
+      if (frame.kind === "heartbeat") return false;
+      if (frame.index !== 0) throw new Error("Continuous read frame does not belong to this observation");
+      if (frame.kind === "status") {
+        end(frame.response);
+        return true;
+      }
+      const result = invokePanelLiveCallback(() => frame.kind === "append"
+        ? handlers.append(frame.items, frame.position, frame.gap)
+        : handlers.value?.(frame.response, frame.position));
+      await complete({
+        memberPath: request.memberPath, index: frame.index,
+        ...(frame.position !== undefined && { position: frame.position }),
+        ...(!result.ok && { error: result.error instanceof Error ? result.error.message : String(result.error) }),
+      });
+      return false;
+    }, () => !closed);
+  })().catch((reason: unknown) => {
+    if (!closed && !controller.signal.aborted) {
+      end({ status: "error", message: reason instanceof Error ? reason.message : String(reason) });
+    }
+  });
+  return () => {
+    closed = true;
+    controller.abort();
+  };
 }
 
 /** Reads a projection's current record by ID; the caller checks it as the record it expects. */

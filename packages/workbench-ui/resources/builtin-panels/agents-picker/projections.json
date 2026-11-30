@@ -1,0 +1,19 @@
+[
+  {
+    "id": "builtin-product-agents-conversation-picker",
+    "input": {
+      "componentId": "@ontomato/sdk:AgentPicker",
+      "name": "Conversation agent",
+      "description": "Choose an agent available for this conversation entrance.",
+      "visibility": "platform",
+      "inputs": { "selected": { "kind": "object", "objectType": "platform:AgentDefinition" } },
+      "outputs": { "selected": { "kind": "object", "objectType": "platform:AgentDefinition" } },
+      "data": { "rows": {
+        "source": { "type": { "kind": "PlatformObjectType", "id": "platform:AgentDefinition" } },
+        "read": "conversationCandidates",
+        "params": {}
+      } },
+      "config": { "variant": "head" }
+    }
+  }
+]

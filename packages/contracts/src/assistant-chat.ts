@@ -2,6 +2,7 @@ import { objectPublicationAccessSchema } from "./object-publication";
 import { modelSelectionSchema } from "./model-settings";
 import { z } from "zod";
 import { agentHostAgentSchema } from "./agent-host";
+import { agentRefSchema } from "./agent-channel";
 import {
   runtimeSkillNamespaceSchema,
   runtimeSkillRefSchema,
@@ -23,11 +24,12 @@ export const assistantAgentDefinitionSchema = agentHostAgentSchema.omit({ worksp
   skills: z.array(runtimeSkillSelectionSchema),
   classNames: z.array(z.string().trim().min(1)).default([]),
   enabledMcpServiceIds: z.array(runtimeIdSchema).default([]),
+  delegationTargets: z.array(agentRefSchema).nullable(),
   sortOrder: z.number().int().default(0),
   systemPrompt: z.string(),
 });
 export const assistantAgentDefinitionSummarySchema = agentHostAgentSchema.pick({
-  id: true, name: true, description: true, icon: true, enabled: true,
+  id: true, name: true, description: true, icon: true, enabled: true, applicationId: true,
 });
 export type AssistantAgentDefinitionSummary = z.infer<typeof assistantAgentDefinitionSummarySchema>;
 export const assistantAgentDefinitionPageQuerySchema = z.object({
@@ -72,6 +74,7 @@ export type AgentPublicationAccess = z.infer<typeof agentPublicationAccessSchema
 export const assistantAgentInputSchema = assistantAgentDefinitionSchema
   .omit({
     id: true,
+    applicationId: true,
   })
   .extend({
     name: assistantAgentDefinitionSchema.shape.name.trim().min(1),
@@ -79,6 +82,7 @@ export const assistantAgentInputSchema = assistantAgentDefinitionSchema
     sortOrder: assistantAgentDefinitionSchema.shape.sortOrder.removeDefault().optional(),
     modelSelection: modelSelectionSchema.default({ modelId: null }),
     skills: z.array(assistantSkillInputSchema),
+    delegationTargets: assistantAgentDefinitionSchema.shape.delegationTargets.optional(),
     publicationAccess: agentPublicationAccessSchema.optional(),
   });
 /** An omitted skills field preserves the definition's existing selection. */

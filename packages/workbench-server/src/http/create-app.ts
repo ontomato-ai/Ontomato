@@ -1,3 +1,5 @@
+import { APPLICATION_ASSETS_API_PATH } from "@ontomato/contracts/application-assets";
+import { applicationAssetsRouter } from "../api/routes/application-assets";
 import { DOMAIN_COMPONENTS_PATH } from "@ontomato/contracts/domain-components";
 import { domainComponentsRouter } from "../api/routes/domain-components";
 import { governanceStatusRouter, governanceWindowsRouter } from "../api/routes/governance";
@@ -81,7 +83,6 @@ import {
 import { startArtifactCleanupScheduler } from "../platform/diagnosis/artifact-retention-cleanup";
 import { initializeConnection } from "../infrastructure/connection";
 import { requestLogger as accessLogger, errorHandler } from "../api/middleware";
-import { buildTestAccess } from "../api/build-test-access";
 import { getDefaultLocale, tApp } from "../i18n/index";
 import { echartDir } from "../content/layout";
 import { mountWebDist } from "./web-dist";
@@ -221,7 +222,6 @@ export function createWorkbenchApp(): Express {
       next,
     );
   });
-  app.use("/api", buildTestAccess);
   app.use("/api/praxis", createPraxisRouter());
   app.use(`/api${browserEventsPath}`, browserEventsRouter);
 
@@ -244,6 +244,7 @@ export function createWorkbenchApp(): Express {
   app.use("/api/object-details", objectDetailsRouter);
   app.use("/api", panelOperationsRouter);
   app.use(DOMAIN_COMPONENTS_PATH, domainComponentsRouter);
+  app.use(APPLICATION_ASSETS_API_PATH, applicationAssetsRouter);
   app.use("/api/product-panels", productPanelsRouter);
   app.use("/api/product-projections", createChartProjectionsRouter(createChartProjectionService(dashboardChartSources)));
   app.use("/api/product-projections", productProjectionsRouter);

@@ -3,35 +3,38 @@ import type { ShellPanelOperationsPort } from "./types";
 import { inject, onBeforeUnmount, onMounted, reactive, type InjectionKey, type Ref, type Slot } from "vue";
 import type { AgentPendingQuestion } from "@ontomato/contracts/agent-channel";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
-import type { ShellTaskPort } from "./host";
-import type { useAgentConversation } from "./useAgentConversation";
 import type {
   ArtifactRendererOverride,
+  ObserveTaskProcess,
   OpenArtifact,
   ShellLabels,
   ToolRendererOverride,
 } from "./types";
 
 export interface ShellContext {
-  readVectorResource?: import("./vector-resource").ReadVectorResource;
   labels: Ref<ShellLabels>;
   workspaceId?: string | null;
-  /** The host's task routes, when its conversations delegate work. */
-  tasks?: ShellTaskPort;
-  /** The task the reader asked to see (from the task list); its card or review opens and scrolls into view. */
-  taskFocus?: Ref<{ taskId: string; at: number } | null>;
-  /** Opens the task list at one reply's delegated work. */
-  openTasks?: (runId: string) => void;
+  /** Registered AgentChat observes each card through its own member data read. */
+  observeTaskProcess?: ObserveTaskProcess;
   artifactRenderers: Ref<readonly ArtifactRendererOverride[]>;
   toolRenderers: Ref<readonly ToolRendererOverride[]>;
-  /** Host slots for business actions: `artifact-actions` ({artifact, title, caption?}) and `message-actions`. */
-  slots: { artifactActions?: Slot; messageActions?: Slot };
+  /** Host slots for business actions and artifact customization. */
+  slots: {
+    artifactActions?: Slot;
+    artifactLink?: Slot;
+    artifact?: Slot;
+    messageActions?: Slot;
+  };
   resolveArtifact(runId: string, path: string): Promise<RuntimeArtifact | null>;
+  /** A file already shown by the host next to its input can leave only its label in the reply. */
+  inlineArtifactAlreadyShown?: (runId: string, path: string) => boolean;
   /** Changes whenever a run registers new artifacts, so unresolved references retry. */
   artifactRevision: Ref<number>;
   readArtifact(artifact: RuntimeArtifact): Promise<Blob>;
   openArtifact(open: OpenArtifact, parentKey?: string): void;
   openArtifactKey: Ref<string | null>;
+  /** Names the shown file by a reply link's title when it is still titled by its file name. */
+  nameOpenArtifact(key: string, title: string): void;
   /** Opens an in-app page link beside the conversation, or null when the host does not recognise the address. */
   pageLink(href: string): (() => void) | null;
   /** Continue the current conversation from an explicit artifact action. */
@@ -42,7 +45,7 @@ export interface ShellContext {
 
 export interface ShellQuestions {
   /** Every question asked of the reader that has no answer yet, as the conversation's host reports it. */
-  pending: Readonly<Ref<AgentPendingQuestion[]>>;
+  pending: Readonly<Ref<readonly AgentPendingQuestion[]>>;
   /** A message of the conversation is on its way; an answer waits until it has arrived. */
   sending: Readonly<Ref<boolean>>;
   /**
@@ -72,15 +75,15 @@ export interface QuestionView {
   skipped: string[];
 }
 
-/** A conversation's questions for the shell context, with a view of its own for the page that holds the conversation. */
-export function conversationQuestions(
-  conversation: Pick<ReturnType<typeof useAgentConversation>, "pendingQuestions" | "sending" | "answerQuestion">,
+export function shellQuestions(
+  pending: ShellQuestions["pending"],
+  sending: ShellQuestions["sending"],
+  answer: ShellQuestions["answer"],
 ): ShellQuestions {
   return {
-    pending: conversation.pendingQuestions,
-    sending: conversation.sending,
-    answer: async (requestId, answer, selectedOption) =>
-      Boolean((await conversation.answerQuestion(requestId, answer, selectedOption))?.delivery),
+    pending,
+    sending,
+    answer,
     view: reactive<QuestionView>({ open: true, current: null, drafts: {}, skipped: [] }),
   };
 }
@@ -92,6 +95,8 @@ export interface MessageContext {
 
 export const shellContextKey: InjectionKey<ShellContext> = Symbol("agent-shell");
 export const messageContextKey: InjectionKey<Ref<MessageContext>> = Symbol("agent-shell-message");
+/** Markdown drawn as the artifact in a panel: nested attachment cards are not the panel chrome's download target. */
+export const panelArtifactContentKey: InjectionKey<Readonly<Ref<boolean>>> = Symbol("agent-shell-panel-artifact-content");
 
 /**
  * How much of a full page's foot the shell's floating composer covers, in pixels; 0 beside the conversation. The pane
@@ -127,7 +132,7 @@ export const displayPlacementKey: InjectionKey<(probe: () => "side" | "overlay")
 
 /** Reports the outlet's own form while `element` is mounted: fixed over the conversation is the overlay. */
 export function useDisplayPlacement(element: Ref<HTMLElement | null>) {
-  const place = inject(displayPlacementKey);
+  const place = inject(displayPlacementKey, null);
   let release: (() => void) | undefined;
   onMounted(() => {
     release = place?.(() => (getComputedStyle(element.value!).position === "fixed" ? "overlay" : "side"));

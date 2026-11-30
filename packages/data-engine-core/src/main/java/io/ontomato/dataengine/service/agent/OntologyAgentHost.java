@@ -81,14 +81,14 @@ public class OntologyAgentHost {
     var agents = new JSONArray();
     if (retrieval.canUse(caller)) {
       agents.add(labels.localize(RETRIEVER, JSONObject.of("id", RETRIEVER, "name", "Data retrieval",
-          "description", "Answer a data question using the ontology", "icon", null, "enabled", true), language));
+          "description", "Answer a data question using the ontology", "icon", null, "enabled", true, "applicationId", null), language));
     }
     var subject = authorization.resolveSubject(
         new VerifiedIdentity(caller.domainId(), caller.userId(), CredentialLimit.UNRESTRICTED));
     if (authorization.decide(subject, new Create(Kind.ACTION)).allowed()) {
       agents.add(labels.localize(ActionCreationService.AGENT, JSONObject.of("id", ActionCreationService.AGENT,
           "name", "Action creation", "description", "Describe a write action in conversation; the agent drafts and tests it",
-          "icon", null, "enabled", true), language));
+          "icon", null, "enabled", true, "applicationId", null), language));
     }
     return JSONObject.of("agents", agents);
   }
@@ -132,6 +132,8 @@ public class OntologyAgentHost {
         row.getString("id"),
         "agentId",
         row.getString("agent_id"),
+        "applicationId",
+        null,
         "title",
         row.getString("title"),
         "createdAt",
@@ -186,14 +188,16 @@ public class OntologyAgentHost {
     return publicSnapshot(runtime.run(owner.domainId(), run));
   }
 
+  /** `preview` makes the run the preview's: what it executes is refused where it would run. */
   public JSONObject send(
-      String session, String key, String message, String replyTo, Integer selectedOption, OntologyAgentAccess.Context context)
+      String session, String key, String message, String replyTo, Integer selectedOption, OntologyAgentAccess.Context context,
+      boolean preview)
       throws Exception {
     if (message == null || message.isBlank())
       throw AgentHttpException.invalid("Message is required");
     var accepted = isRetrieval(session, context.owner())
-      ? retrieval.send(session,key,message,replyTo,selectedOption,context)
-      : actionCreation.send(session,key,message,replyTo,selectedOption,context);
+      ? retrieval.send(session,key,message,replyTo,selectedOption,context,preview)
+      : actionCreation.send(session,key,message,replyTo,selectedOption,context,preview);
     var delivery=accepted.getJSONObject("delivery");
     accepted.put("snapshot","run".equals(delivery.getString("delivery")) && "running".equals(delivery.getString("status")) ? run(session,delivery.getString("runId"),context.owner()) : null);
     return accepted;

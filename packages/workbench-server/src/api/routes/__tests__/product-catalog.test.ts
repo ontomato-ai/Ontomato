@@ -92,7 +92,7 @@ beforeAll(async () => {
   });
   root = await mkdtemp(join(tmpdir(), "catalog-owners-"));
   await writeBundledAppSdkFixture(root);
-  installContentLayout({ runtimeRoot: root, publicSkillsRoot: root, prompts: [], runtimeResources: [] });
+  installContentLayout({ runtimeRoot: root, publicSkillsRoot: root, prompts: [], knowledgeRoot: root, runtimeResources: [] });
   const { productPanelsRouter, productProjectionsRouter } = await import("../product-panels");
   const app = express();
   app.use(express.json());
@@ -105,24 +105,27 @@ beforeAll(async () => {
     expect(row).toBeDefined();
     expect(ownerFacts).toEqual({ ownerId: row!.ownerId, state });
   }
+  const fixtureAccess = (id: string, verb: "USE" | "VIEW" | "EDIT", caller: string) =>
+    verb === "VIEW" ? allowed(id, "use", caller) || allowed(id, "edit", caller)
+      : allowed(id, verb === "USE" ? "use" : "edit", caller);
   app.post(objectRoute + "/decide-batch", (req, res) => {
     res.json(objectDecisions(req.body, decision => {
       if ("create" in decision) return ["PANEL", "PROJECTION"].includes(decision.create);
       checkDefinition(req, decision);
       const caller = req.get("tk")!;
-      return decision.verb !== "VIEW" && (decision.ownerFacts.ownerId === caller ||
-        allowed(decision.target.id, decision.verb === "USE" ? "use" : "edit", caller));
+      return (decision.verb !== "VIEW" || decision.target.kind === "PANEL") &&
+        (decision.ownerFacts.ownerId === caller || fixtureAccess(decision.target.id, decision.verb, caller));
     }));
   });
   app.post(objectRoute + "/read-ranges", (req, res) => {
     expect(req.get("X-Ontomato-Query-Service-Token")).toBe("governance");
-    const { kind, verbs } = req.body as { kind: "PANEL" | "PROJECTION"; verbs: ("USE" | "EDIT")[] };
+    const { kind, verbs } = req.body as { kind: "PANEL" | "PROJECTION"; verbs: ("USE" | "VIEW" | "EDIT")[] };
     const caller = req.get("tk")!;
     const collection = kind === "PANEL" ? records.product_panels : records.product_projections;
     res.json({ ranges: Object.fromEntries(verbs.map(verb => [verb, {
-      fixed: verb === "USE", authorId: caller, all: false,
+      fixed: verb !== "EDIT", authorId: caller, all: false,
       objectIds: [...collection.values()].filter(row => row.ownerId !== caller
-        && allowed(row.id, verb === "USE" ? "use" : "edit", caller)).map(row => row.id),
+        && fixtureAccess(row.id, verb, caller)).map(row => row.id),
     }])) });
   });
   app.post(objectRoute + "/first-publication", (req, res) => {
@@ -418,11 +421,12 @@ it("rejects delete and lists only the projection's readable using panels, counti
   seed("product_panels", "visible", "alice", panelDefinition("metric"));
   seed("product_panels", "hidden", "bob", { ...panelDefinition("metric"), name: "Private panel" });
   const path = "product-projections/metric";
-  const used = await (await request(path + "/used-by")).json();
-  expect(used).toEqual({ panels: [{ id: "visible", name: "Overview" }], hiddenCount: 1 });
+  expect((await request(path + "/used-by")).status).toBe(404);
   const denied = await request(path + "?revision=2", "DELETE");
   expect(denied.status).toBe(409);
-  expect(productProjectionInUseErrorSchema.parse(await denied.json()).details).toEqual(used);
+  expect(productProjectionInUseErrorSchema.parse(await denied.json()).details).toEqual({
+    panels: [{ id: "visible", name: "Overview" }], hiddenCount: 1,
+  });
   expect(deregistered).toEqual([]);
 });
 

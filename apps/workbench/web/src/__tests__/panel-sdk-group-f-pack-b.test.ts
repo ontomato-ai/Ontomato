@@ -8,23 +8,7 @@ import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import { definePanel, type DirectPanelManifest } from "@ontomato/contracts/panel-manifest";
 import { panelObjectListColumnSchema } from "@ontomato/contracts/panel-projection";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
-import { BUSINESS_KNOWLEDGE, FUNCTION, TRIGGER } from "@ontomato/contracts/platform-object-types";
-
-vi.mock("@ontomato/contracts/panel-projection", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@ontomato/contracts/panel-projection")>();
-  return {
-    ...actual,
-    directReadDeclaration(
-      projection: Parameters<typeof actual.directReadDeclaration>[0],
-      data: Parameters<typeof actual.directReadDeclaration>[1],
-    ) {
-      if (data.read === "annotatedContent") {
-        return { source: "object", parameterMode: "fixed", params: {}, result: "annotatedCode" } as const;
-      }
-      return actual.directReadDeclaration(projection, data);
-    },
-  };
-});
+import { ACTION, FUNCTION, TRIGGER } from "@ontomato/contracts/platform-object-types";
 
 import {
   createDirectPanelInstance,
@@ -665,13 +649,13 @@ describe("Task 3 (G5): AnnotatedCode automatic token-based syntax highlighting",
     name: "Code",
     componentId: "@ontomato/sdk:AnnotatedCode",
     inputs: {
-      object: { kind: "object", objectType: FUNCTION },
+      object: { kind: "object", objectType: ACTION },
       language: { kind: "scalar", type: "string" },
     },
     outputs: {},
     config: {},
     data: {
-      content: { source: { object: { input: "object" } }, read: "annotatedContent", params: {} },
+      content: { source: { object: { input: "object" } }, read: "annotatedExplanation", params: {} },
     },
     operations: {},
   };
@@ -710,7 +694,7 @@ describe("Task 3 (G5): AnnotatedCode automatic token-based syntax highlighting",
 
     const manifest = definePanel({
       state: {
-        target: { type: { kind: "object", objectType: FUNCTION }, personal: false, deepLink: false, external: false },
+        target: { type: { kind: "object", objectType: ACTION }, personal: false, deepLink: false, external: false },
       },
       members: {
         code: { target: { projectionId: "annotated-code-view" }, inputs: { object: { state: "target" } } },
@@ -722,7 +706,7 @@ describe("Task 3 (G5): AnnotatedCode automatic token-based syntax highlighting",
       { "annotated-code-view": codeProjection },
       () => ready(pythonPayload),
       {
-        initial: { target: { className: FUNCTION, primaryKey: "fn-py" } },
+        initial: { target: { className: ACTION, primaryKey: "action-py" } },
         render: (inst) => h(PanelMember, { instance: inst, member: "code", values: { language: "python" } }),
       },
     );
@@ -765,7 +749,7 @@ describe("Task 3 (G5): AnnotatedCode automatic token-based syntax highlighting",
 
     const manifest = definePanel({
       state: {
-        target: { type: { kind: "object", objectType: FUNCTION }, personal: false, deepLink: false, external: false },
+        target: { type: { kind: "object", objectType: ACTION }, personal: false, deepLink: false, external: false },
         lang: { type: { kind: "scalar", type: "string" }, personal: false, deepLink: false, external: false },
       },
       members: {
@@ -781,7 +765,7 @@ describe("Task 3 (G5): AnnotatedCode automatic token-based syntax highlighting",
       { "annotated-code-view": codeProjection },
       () => ready(currentPayload.value),
       {
-        initial: { target: { className: FUNCTION, primaryKey: "fn-1" }, lang: "" },
+        initial: { target: { className: ACTION, primaryKey: "action-1" }, lang: "" },
         render: (inst) => h(PanelMember, { instance: inst, member: "code", values: { language: langProp.value ?? undefined } }),
       },
     );
@@ -795,7 +779,7 @@ describe("Task 3 (G5): AnnotatedCode automatic token-based syntax highlighting",
     langProp.value = null;
     currentPayload.value = jsonPayload;
     instance.state.set("lang", "json");
-    instance.state.set("target", { className: FUNCTION, primaryKey: "fn-2" });
+    instance.state.set("target", { className: ACTION, primaryKey: "action-2" });
     await vi.waitFor(() => expect(element.querySelector('.sdk-code-tok[data-tok="property"]')?.textContent).toBe('"retries"'));
     expect(element.querySelector('.sdk-code-tok[data-tok="number"]')?.textContent).toBe("3");
     expect(element.querySelector('.sdk-code-tok[data-tok="builtin"]')?.textContent).toBe("true");

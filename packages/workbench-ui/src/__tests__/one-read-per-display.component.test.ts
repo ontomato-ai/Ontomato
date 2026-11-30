@@ -40,8 +40,9 @@ function fakeMember(options: FakeMemberOptions) {
         reads.push(name);
         return computed<MemberDataState>(() => (options.data[name] ?? { status: "empty" }) as MemberDataState);
       },
-      read: async () => ({ status: "empty" }) as MemberDataState,
-    } as MemberData,
+      observe: (name) => { throw new Error(`Unexpected member observation: ${name}`); },
+      read: async (): Promise<MemberDataState> => ({ status: "empty" }),
+    } satisfies MemberData,
     operations: computed(() => ({ status: "ready" as const, value: {} })),
   };
   return { member, reads };

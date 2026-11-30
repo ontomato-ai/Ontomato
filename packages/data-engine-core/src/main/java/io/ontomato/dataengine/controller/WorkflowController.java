@@ -4,12 +4,17 @@ import io.ontomato.dataengine.service.authorization.ManagementEndpoint;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owned;
 
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.function.Predicate;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,6 +36,7 @@ import io.ontomato.dataengine.panelreads.WorkbenchPanelRead;
 import io.ontomato.dataengine.service.AssignmentAuthority;
 import io.ontomato.dataengine.service.CapabilityGrantQuery;
 import io.ontomato.dataengine.service.OwnerRefusal;
+import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.PlatformAccessQuery;
 import io.ontomato.dataengine.service.SubjectDirectory;
 import io.ontomato.dataengine.service.WorkflowService;
@@ -77,6 +83,9 @@ public class WorkflowController {
 
     @Autowired
     private AuthorizationService authorization;
+
+    @Autowired
+    private LangService langService;
 
     @Autowired
     private WorkflowService workflowService;
@@ -480,22 +489,32 @@ public class WorkflowController {
     }
 
     private WorkbenchPanelRead workflowPanelCatalogue(String name) {
-        return new WorkbenchPanelRead("platform:Workflow", name, (subject, parameters) -> {
+        return new WorkbenchPanelRead(WORKFLOW, name, (WorkbenchPanelRead.RowOperationsHandler)
+                (subject, parameters, rowOperations) -> {
+            var paging = name.equals("query") ? WorkflowPanelRecords.Paging.from(parameters) : null;
             var workflows = workflowService.queryList(null, subject.identity().domainId());
-            var ids = workflows.stream().map(Workflow::getId).collect(java.util.stream.Collectors.toSet());
-            var facts = workflowRecordFacts(subject, ids);
-            facts.put("workflows", renderWorkflows(workflows));
-            return facts;
+            var presenter = workflowPanelRecords(subject, workflows);
+            var allRows = workflows.stream().map(workflow -> presenter.describe(workflow, workflowReviewer(workflow))).toList();
+            var filtered = paging == null ? allRows : paging.filter(allRows);
+            var rows = paging == null ? filtered : paging.rows(filtered);
+            var payload = paging == null ? rows : paging.result(filtered, rows);
+            if (rowOperations.isEmpty() || rows.isEmpty()) return payload;
+
+            var byId = workflows.stream().collect(Collectors.toMap(Workflow::getId, Function.identity()));
+            var conclusions = new LinkedHashMap<String, Map<String, WorkbenchPanelRead.RowOperationAvailability>>();
+            for (var row : rows) {
+                var id = row.getString("primaryKey");
+                conclusions.put(id, presenter.lifecycle(byId.get(id), rowOperations));
+            }
+            return new WorkbenchPanelRead.RowOperationsResult(payload, Map.of(WORKFLOW, conclusions));
         });
     }
 
     @Bean
     WorkbenchPanelRead workflowPanelRecord() {
-        return new WorkbenchPanelRead("platform:Workflow", "record", (subject, parameters) -> {
+        return new WorkbenchPanelRead(WORKFLOW, "record", (subject, parameters) -> {
             var workflow = requirePanelWorkflow(subject, (String) parameters.get("primaryKey"));
-            var facts = workflowRecordFacts(subject, Set.of(workflow.getId()));
-            facts.put("workflow", render(workflow));
-            return facts;
+            return workflowPanelRecords(subject, List.of(workflow)).describe(workflow, workflowReviewer(workflow));
         });
     }
 
@@ -503,32 +522,39 @@ public class WorkflowController {
     WorkbenchPanelRead workflowPanelForm() {
         return new WorkbenchPanelRead("platform:Workflow", "form", (subject, parameters) -> {
             var workflow = requirePanelWorkflow(subject, (String) parameters.get("primaryKey"));
-            var facts = workflowFormFacts(subject);
-            facts.put("workflow", render(workflow));
-            return facts;
+            return WorkflowPanelForm.describe(langService, panelLocale(), workflowFormFacts(subject), workflow, null);
         });
     }
 
     @Bean
     WorkbenchPanelRead workflowPanelCreateForm() {
-        return new WorkbenchPanelRead("platform:Workflow", "createForm", (subject, parameters) -> workflowFormFacts(subject));
+        return new WorkbenchPanelRead(WORKFLOW, "createForm", (subject, parameters) ->
+                WorkflowPanelForm.describe(langService, panelLocale(), workflowFormFacts(subject), null,
+                        (Map<String, Object>) parameters.get("values")));
     }
 
     private JSONObject workflowFormFacts(SubjectContext subject) {
-        // A denied directory contributes no names or options to the workflow display.
-        var directory = authorization.decide(subject, new Management(GovernanceDirectoryController.MEMBERS_READ)).allowed()
-                ? subjectRows(subject.identity().domainId(), false) : new JSONArray();
-        return JSONObject.of("subjects", directory, "actions", actionNames(subject));
+        return JSONObject.of("subjects", workflowPanelSubjects(subject), "actions", actionNames(subject));
     }
 
-    private JSONObject workflowRecordFacts(SubjectContext subject, Set<String> workflowIds) {
-        var facts = workflowFormFacts(subject);
-        // Null is the existing unavailable-grants state, distinct from an empty authorized list.
+    private JSONArray workflowPanelSubjects(SubjectContext subject) {
+        // A denied directory contributes no names or options to the workflow display.
+        return authorization.decide(subject, new Management(GovernanceDirectoryController.MEMBERS_READ)).allowed()
+                ? subjectRows(subject.identity().domainId(), false) : new JSONArray();
+    }
+
+    private WorkflowPanelRecords workflowPanelRecords(SubjectContext subject, List<Workflow> workflows) {
+        var directory = workflowPanelSubjects(subject);
+        var actions = actionNames(subject);
+        var ids = workflows.stream().map(Workflow::getId).collect(Collectors.toSet());
+        // Null is the unavailable-grants state, distinct from an authorized empty list.
         var visibleGrants = authorization.decide(subject, new Management(READ)).allowed()
-                ? grantRows(subject.identity().domainId(), grant -> grant.inForce()
-                        && grant.workflowId() != null && workflowIds.contains(grant.workflowId())) : null;
-        facts.put("grants", visibleGrants);
-        return facts;
+                ? grants.grantsInDomain(subject.identity().domainId()).stream()
+                        .filter(grant -> grant.inForce() && grant.workflowId() != null && ids.contains(grant.workflowId()))
+                        .toList()
+                : null;
+        String locale = panelLocale();
+        return new WorkflowPanelRecords(key -> panelText(locale, key), directory, actions, visibleGrants);
     }
 
     private JSONArray renderWorkflows(List<Workflow> workflows) {
@@ -547,49 +573,124 @@ public class WorkflowController {
     WorkbenchPanelRead workflowPanelLifecycleState() {
         return new WorkbenchPanelRead("platform:Workflow", "lifecycleState", (subject, parameters) -> {
             var workflow = requirePanelWorkflow(subject, (String) parameters.get("primaryKey"));
-            return JSONObject.of("id", workflow.getId(), "status", workflow.getStatus(), "hasDraft", workflow.getHasDraft());
+            String locale = panelLocale();
+            return JSONObject.of("id", workflow.getId(), "operations",
+                    WorkflowPanelRecords.lifecycle(workflow, WorkflowPanelRecords.LIFECYCLE_OPERATIONS,
+                            key -> panelText(locale, key)));
         });
     }
 
     @Bean
     WorkbenchPanelRead workflowPanelGrantCaseScopedSteps() {
-        return new WorkbenchPanelRead("platform:Workflow", "grantCaseScopedSteps", (subject, parameters) -> {
+        return new WorkbenchPanelRead(WORKFLOW, "grantCaseScopedSteps", (subject, parameters) -> {
             management.require(subject, READ);
-            return workflowGrantFacts(subject, (String) parameters.get("primaryKey"), false);
+            var workflow = requirePanelWorkflow(subject, (String) parameters.get("primaryKey"));
+            var catalogue = actionNames(subject);
+            var labels = panelFieldLabels(panelLocale(), "roleCode", "stepName", "actionName");
+            var rows = new JSONArray();
+            for (var step : caseScopedSteps(workflow)) {
+                int stepNo = step.getStepNo() == null ? rows.size() + 1 : step.getStepNo();
+                String name = orElse(step.getName(), "s" + stepNo);
+                rows.add(JSONObject.of("primaryKey", Integer.toString(stepNo), "label", name, "fieldLabels", labels,
+                        "fields", JSONObject.of("roleCode", orElse(step.getRoleCode(), "-"),
+                                "stepName", name, "actionName", actionName(catalogue, step.getActionId()))));
+            }
+            return rows;
         });
     }
 
     @Bean
     WorkbenchPanelRead workflowPanelGrantInForce() {
-        return workflowGrantRows("grantInForce");
+        return workflowPanelGrantHistory("grantInForce", true);
     }
 
     @Bean
     WorkbenchPanelRead workflowPanelGrantSuperseded() {
-        return workflowGrantRows("grantSuperseded");
+        return workflowPanelGrantHistory("grantSuperseded", false);
     }
 
     @Bean
     WorkbenchPanelRead workflowPanelGrantDirect() {
-        return new WorkbenchPanelRead("platform:Workflow", "grantDirect", (subject, parameters) -> {
+        return new WorkbenchPanelRead(WORKFLOW, "grantDirect", (subject, parameters) -> {
             management.require(subject, READ);
-            return workflowGrantFacts(subject, (String) parameters.get("primaryKey"), true);
+            var workflow = requirePanelWorkflow(subject, (String) parameters.get("primaryKey"));
+            var stepActions = workflowSteps(workflow).stream().map(WorkflowStep::getActionId).toList();
+            return panelGrantRows(subject, grant -> orElse(grant.workflowId(), "").isEmpty()
+                    && grant.capabilityId() != null && stepActions.contains(grant.capabilityId()), "success");
         });
     }
 
-    private WorkbenchPanelRead workflowGrantRows(String name) {
-        return new WorkbenchPanelRead("platform:Workflow", name, (subject, parameters) -> {
+    private WorkbenchPanelRead workflowPanelGrantHistory(String name, boolean inForce) {
+        return new WorkbenchPanelRead(WORKFLOW, name, (subject, parameters) -> {
             management.require(subject, READ);
-            return JSONObject.of("grants", grantRows(subject.identity().domainId()), "actions", actionNames(subject));
+            var id = (String) parameters.get("primaryKey");
+            return panelGrantRows(subject, grant -> id.equals(grant.workflowId()) && grant.inForce() == inForce,
+                    inForce ? null : "info");
         });
     }
 
-    private JSONObject workflowGrantFacts(SubjectContext subject, String id, boolean includeGrants) {
-        String domain = subject.identity().domainId();
-        Workflow workflow = requirePanelWorkflow(subject, id);
-        var facts = JSONObject.of("workflow", render(workflow), "actions", actionNames(subject));
-        if (includeGrants) facts.put("grants", grantRows(domain));
-        return facts;
+    private JSONArray panelGrantRows(SubjectContext subject, Predicate<CapabilityGrantQuery.Grant> includes, String tone) {
+        var locale = panelLocale();
+        var catalogue = actionNames(subject);
+        var grouped = new LinkedHashMap<String, LinkedHashSet<String>>();
+        for (var grant : grants.grantsInDomain(subject.identity().domainId())) {
+            if (!includes.test(grant)) continue;
+            var capability = new java.util.ArrayList<String>();
+            capability.add(actionName(catalogue, grant.capabilityId()));
+            if (grant.stepNo() != null && grant.stepNo() != 0) capability.add(grant.stepNo().toString());
+            capability.add(panelText(locale, "scope." + grant.scope().kind()));
+            if (grant.scope().field() != null) capability.add(grant.scope().field());
+            grouped.computeIfAbsent(panelGrantRole(grant), role -> new LinkedHashSet<>())
+                    .add(String.join(" · ", capability));
+        }
+        var labels = panelFieldLabels(locale, "roleCode", "capabilities");
+        var rows = new JSONArray();
+        grouped.forEach((role, capabilities) -> {
+            var row = JSONObject.of("primaryKey", role, "label", role, "fieldLabels", labels,
+                    "fields", JSONObject.of("roleCode", role, "capabilities", List.copyOf(capabilities)),
+                    "tags", JSONObject.of("capabilities", List.copyOf(capabilities)));
+            if (tone != null) row.put("tones", JSONObject.of("capabilities", tone));
+            rows.add(row);
+        });
+        return rows;
+    }
+
+    static List<WorkflowStep> workflowSteps(Workflow workflow) {
+        return workflow.getSteps() == null ? List.of() : workflow.getSteps();
+    }
+
+    static List<WorkflowStep> caseScopedSteps(Workflow workflow) {
+        return workflowSteps(workflow).stream().filter(step -> Boolean.TRUE.equals(step.getCaseScoped())).toList();
+    }
+
+    static String panelGrantRole(CapabilityGrantQuery.Grant grant) {
+        return orElse(grant.roleCode(), orElse(grant.roleId(), "-"));
+    }
+
+    static String actionName(List<JSONObject> catalogue, String id) {
+        var key = orElse(id, "");
+        for (var action : catalogue) {
+            if (key.equals(action.getString("id"))) return orElse(action.getString("name"), orElse(id, "-"));
+        }
+        return orElse(id, "-");
+    }
+
+    static String orElse(String value, String fallback) {
+        return value == null || value.isEmpty() ? fallback : value;
+    }
+
+    private static String panelLocale() {
+        return LocaleContextHolder.getLocale().toLanguageTag();
+    }
+
+    private String panelText(String locale, String key) {
+        return langService.get(locale, "panels.workflow." + key);
+    }
+
+    private JSONObject panelFieldLabels(String locale, String... fields) {
+        var labels = new JSONObject();
+        for (var field : fields) labels.put(field, panelText(locale, "fields." + field));
+        return labels;
     }
 
     private List<JSONObject> actionNames(SubjectContext subject) {
@@ -604,13 +705,8 @@ public class WorkflowController {
     }
 
     private JSONArray grantRows(String domain) {
-        return grantRows(domain, grant -> true);
-    }
-
-    private JSONArray grantRows(String domain, Predicate<CapabilityGrantQuery.Grant> includes) {
         JSONArray data = new JSONArray();
         for (CapabilityGrantQuery.Grant grant : grants.grantsInDomain(domain)) {
-            if (!includes.test(grant)) continue;
             JSONObject item = new JSONObject();
             item.put("roleId", grant.roleId());
             item.put("roleCode", grant.roleCode());

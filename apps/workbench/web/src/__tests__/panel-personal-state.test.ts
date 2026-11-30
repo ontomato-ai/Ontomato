@@ -80,7 +80,7 @@ it("opens with the reader's saved values, saves a change, and reads it back on c
     await vi.waitFor(() => expect(text(".layout")).toBe("saved"));
     expect(text(".view")).toBe("list");
     document.querySelector<HTMLButtonElement>(".move")!.click();
-    await vi.waitFor(() => expect(writes).toHaveLength(1), { timeout: 3000 });
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toMatchObject({ source: { kind: "registered", applicationId: app, useId: "use-personal" }, memberPath: [], values: { layout: "moved" } });
   } finally {
     first.app.unmount();

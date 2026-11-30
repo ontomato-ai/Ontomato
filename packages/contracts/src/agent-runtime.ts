@@ -1,4 +1,4 @@
-import { agentRunContextSchema, agentAuthoritySchema, agentPendingQuestionSchema, agentExecutionActorRefSchema } from "./agent-channel";
+import { agentRunContextSchema, agentAuthoritySchema, agentPendingQuestionSchema, agentExecutionActorRefSchema, agentRefSchema } from "./agent-channel";
 import { workspaceCommitSchema } from "./workspaces";
 import { serviceLogCorrelationSchema } from "./service-logging";
 import { z } from "zod";
@@ -9,7 +9,6 @@ import { runtimeArtifactSchema } from "./agent-runtime-artifacts";
 import { runtimeBusinessCallbacksSchema } from "./agent-runtime-business-callbacks";
 import { runtimePresentationCallbackSchema } from "./agent-presentation";
 import {
-  runtimeCursorSchema,
   runtimeToolExecutionSchema,
   runtimeUsageUpdateSchema,
 } from "./agent-runtime-events";
@@ -24,6 +23,7 @@ import {
   runtimeSkillVersionSchema,
 } from "./agent-runtime-skills";
 import {
+  runtimeCursorSchema,
   runtimeIdSchema,
   runtimeJsonValueSchema,
   runtimeKeySchema,
@@ -56,6 +56,7 @@ export const runtimeAgentDefinitionSchema = z
     systemPrompt: z.string(),
     context: z.string().optional(),
     modelId: modelSelectionSchema.shape.modelId,
+    reasoningLevel: modelSelectionSchema.shape.reasoningLevel,
     skills: z.array(runtimeSkillVersionSchema),
     sandbox: z.object({ limits: codeLimitsSchema }).strict(),
     // Optional loop protection, counted per run: the run stops as aborted with the reason once the
@@ -68,6 +69,7 @@ export const runtimeAgentDefinitionSchema = z
       .strict()
       .optional(),
     externalMcp: z.array(runtimeMcpRefSchema),
+    delegationTargets: z.array(agentRefSchema).nullable().optional(),
   })
   .strict();
 
@@ -239,6 +241,21 @@ export const runtimeSessionStatusesResponseSchema = z
     sessions: z.array(runtimeSessionStatusSchema),
   })
   .strict();
+export const runtimeRunMessagesRequestSchema = z
+  .object({
+    runIds: z.array(runtimeIdSchema),
+  })
+  .strict();
+export const runtimeRunMessagesResponseSchema = z
+  .object({
+    // Same order as runIds; any missing/inaccessible run rejects the entire request.
+    runs: z.array(z.object({
+      runId: runtimeIdSchema,
+      messages: z.array(runtimeMessageRecordSchema),
+    }).strict()),
+  })
+  .strict();
+export type RuntimeRunMessages = z.infer<typeof runtimeRunMessagesResponseSchema>["runs"];
 /** Without waitFor the current state is returned at once; with it, at stop or after timeoutMs. */
 export const runtimeRunStatusQuerySchema = z
   .object({

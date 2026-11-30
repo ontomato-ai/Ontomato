@@ -6,12 +6,12 @@ import publicEn from "@ontomato/workbench-ui/locales/en";
 import type { DirectPanelManifest } from "@ontomato/contracts/panel-manifest";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
-import { AGENT_DEFINITION, MODEL_OPTION } from "@ontomato/contracts/panel-client-requests";
+import { AGENT_DEFINITION, USER } from "@ontomato/contracts/panel-client-requests";
 import { mountDirectPanel } from "../../../../../packages/apps-sdk/src/panel/direct-mount";
 import { directRun, noOperations } from "./panel-frame";
 
 /*
- * A reference whose owner names its empty choice (an agent's model following the domain default, original agent
+ * A reference whose owner names its empty choice (an agent running with the reader's own permissions, original agent
  * settings page, 2026-11-22): held empty, the field shows that choice by its name — not an empty box a reader cannot read
  * — and choosing it again writes the owner's empty value.
  */
@@ -25,11 +25,11 @@ const form: DirectProjection = {
   operations: { save: { operation: { kind: "PlatformOperation", id: `${AGENT_DEFINITION}.save` }, target: { input: "agent" } } },
 };
 const picker: DirectProjection = {
-  ...record, id: "model-choice", name: "Model", componentId: "@ontomato/sdk:ReferencePicker",
+  ...record, id: "executor-choice", name: "Runs as", componentId: "@ontomato/sdk:ReferencePicker",
   inputs: {}, outputs: {}, config: {},
   data: {
-    options: { source: { type: { kind: "PlatformObjectType", id: MODEL_OPTION } }, read: "options", params: {} },
-    selected: { source: { type: { kind: "PlatformObjectType", id: MODEL_OPTION } }, read: "resolve", params: {} },
+    options: { source: { type: { kind: "PlatformObjectType", id: USER } }, read: "options", params: {} },
+    selected: { source: { type: { kind: "PlatformObjectType", id: USER } }, read: "resolve", params: {} },
   },
   operations: {},
 };
@@ -37,12 +37,12 @@ const manifest: DirectPanelManifest = {
   state: { agent: { type: { kind: "object", objectType: AGENT_DEFINITION }, personal: false, deepLink: true, external: false } },
   members: {
     form: { target: { projectionId: form.id }, inputs: { agent: { state: "agent" } } },
-    model: { target: { projectionId: picker.id }, inputs: {} },
+    executor: { target: { projectionId: picker.id }, inputs: {} },
   },
 };
-const following = { primaryKey: "@default", value: null, label: "Domain default (GPT)" };
-const gpt = { primaryKey: "openai/gpt", value: "openai/gpt", label: "GPT" };
-const fields = [{ path: "/model", label: "Model", required: false, readOnly: false, valueSchema: {}, control: { kind: "reference", objectType: MODEL_OPTION, multiple: false } }];
+const following = { primaryKey: "@default", value: null, label: "The reader's own permissions" };
+const gpt = { primaryKey: "ada", value: "ada", label: "Ada" };
+const fields = [{ path: "/executor", label: "Runs as", required: false, readOnly: false, valueSchema: {}, control: { kind: "reference", objectType: USER, multiple: false } }];
 const save = { kind: "form.save", handlerRef: `${AGENT_DEFINITION}.save`, label: "Save", effect: "write", target: { source: "input", input: "agent" }, inputSchema: {}, resultSchema: {}, batch: false };
 
 afterEach(() => {
@@ -62,19 +62,19 @@ function open(options: unknown[], held: unknown[]) {
       if ("operations" in request) return { status: "ready", value: { save } as never };
       if (request.dataName === "options") return { status: "ready", value: { options } as never };
       if (request.dataName === "selected") return { status: "ready", value: { options: held } as never };
-      return { status: "ready", value: { fields, values: { model: null }, errors: [], revision: 1, save: { method: "PUT", path: "/agents/:id", bodySchema: {} } } as never };
+      return { status: "ready", value: { fields, values: { executor: null }, errors: [], revision: 1, save: { method: "PUT", path: "/agents/:id", bodySchema: {} } } as never };
     },
   });
   const element = document.createElement("div");
   document.body.append(element);
-  const app = createApp({ render: () => [mount.member("form", { "field-model": () => [mount.member("model")] })] });
+  const app = createApp({ render: () => [mount.member("form", { "field-executor": () => [mount.member("executor")] })] });
   app.use(createI18n({ legacy: false, locale: "en", messages: { en: publicEn } })).use(ElementPlus).mount(element);
   return { mount, app, element };
 }
 
 it("shows a held empty reference as the owner's named empty choice", async () => {
   const { mount, app, element } = open([following, gpt], [following]);
-  await vi.waitFor(() => expect(element.querySelector('[data-field="/model"] .el-select__selected-item:not(.is-hidden)')?.textContent?.trim()).toBe(following.label));
+  await vi.waitFor(() => expect(element.querySelector('[data-field="/executor"] .el-select__selected-item:not(.is-hidden)')?.textContent?.trim()).toBe(following.label));
   app.unmount();
   mount.dispose();
 });
@@ -84,8 +84,8 @@ it("shows a held empty reference as the owner's named empty choice", async () =>
 it("offers each choice with the description its owner gives", async () => {
   const sql = { primaryKey: "sql", value: "sql", label: "SQL", description: "Queries the ontology's tables" };
   const { mount, app, element } = open([following, sql], [following]);
-  await vi.waitFor(() => expect(element.querySelector('[data-field="/model"] .el-select__wrapper')).not.toBeNull());
-  element.querySelector<HTMLElement>('[data-field="/model"] .el-select__wrapper')!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await vi.waitFor(() => expect(element.querySelector('[data-field="/executor"] .el-select__wrapper')).not.toBeNull());
+  element.querySelector<HTMLElement>('[data-field="/executor"] .el-select__wrapper')!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   const item = await vi.waitFor(() => {
     const found = [...document.querySelectorAll<HTMLElement>(".el-select-dropdown__item")].find((option) => option.textContent?.includes("SQL"));
     if (!found) throw new Error("SQL is not offered");

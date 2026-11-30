@@ -13,7 +13,7 @@ import { useOptionalLeaveConfirmation } from "./unsaved-changes";
  * One panel instance, shown full screen, beside a conversation or inside another application, or as an author's candidate
  * preview: the same component in all of them, because each only needs a source — a use relation with its current record,
  * or a workspace candidate — and a place to show it. The panel's component is mounted here, in the platform's document;
- * the frame below is kept but no panel runs in it (user's ruling, 2026-11-20). What the panel reports —
+ * What the panel reports —
  * what the reader looks at and its deep-linkable state — goes up through `context` and `display-address`, so the
  * enclosing page can reflect the view.
  */
@@ -35,8 +35,8 @@ const props = withDefaults(defineProps<{
   initial?: Record<string, unknown>;
   /** State values supplied by the application entry. */
   entryInputs?: Readonly<Record<string, RuntimeJsonValue>>;
-  /** Pending live state patch (including non-deepLink declared public state) for a newly mounted panel. */
-  liveState?: Readonly<Record<string, RuntimeJsonValue>> | null;
+  /** Ordered pending live state patches (including non-deepLink declared public state) for a newly mounted panel. */
+  liveState?: readonly Readonly<Record<string, RuntimeJsonValue>>[] | null;
   /** The title drawn above the frame; absent when the frame is the whole surface. */
   title?: string;
   /** What the host says to the reader, in the platform's language. */
@@ -178,25 +178,19 @@ const view = usePanelInstance(props.port, {
   ...(hasCurrentUserSource ? { currentUser: readCurrentUser } : {}),
 });
 watch(() => [props.address, props.initial, view.address.value], () => backController.syncHistorySnapshot(), { flush: "post" });
-const frame = ref<HTMLIFrameElement | null>(null);
 /** Where the panel goes in the page: the element its own component is mounted in, placed once. */
 function placeCoded(place: unknown) {
   const shown = view.direct.value;
   if (place instanceof HTMLElement && shown && shown.element.parentElement !== place)
     place.replaceChildren(shown.element);
 }
-watch(
-  () => frame.value,
-  (element) => view.frame(element?.contentWindow ?? null),
-  { flush: "post" },
-);
 watch(view.pageContext, (context) => context && emit("context", context));
 // The instance's address exists once its record is read; before that there is none to report.
 watch(view.address, (address) => emit("display-address", { kind: "state", address }));
 watch(view.state, (state) => emit("display-state", state), { immediate: true });
 watch(view.displayLoad, (load) => emit("display-loaded", load));
 watch(view.dirty, (dirty) => emit("display-dirty", dirty), { flush: "sync", immediate: true });
-const surfaceReady = computed(() => Boolean(view.direct.value || view.document.value || view.error.value));
+const surfaceReady = computed(() => Boolean(view.direct.value || view.error.value));
 watch(surfaceReady, (ready) => emit("surface-ready", ready), { immediate: true });
 
 const operations = computed(() =>
@@ -234,14 +228,6 @@ defineExpose({ ...view, operations });
     >
       <div :ref="placeCoded" class="panel-host-coded" />
     </div>
-    <iframe
-      v-else-if="!view.error.value && view.document.value"
-      ref="frame"
-      class="panel-host-frame"
-      :title="title ?? label"
-      sandbox="allow-scripts"
-      :srcdoc="view.document.value"
-    />
   </section>
 </template>
 
@@ -272,12 +258,14 @@ defineExpose({ ...view, operations });
   color: var(--el-color-warning);
   font-size: 12px;
 }
-.panel-host-frame {
-  border: 0;
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-}
+</style>
+
+<style>
+/*
+ * The one panel content box, at a top-level entry and inside a nested panel alike: a definite-height scrolling
+ * flex column. `.panel-host-coded` is transparent to layout so the mounted `#app` element sits directly inside it.
+ * These rules are unscoped because nested panel hosts are created by the panel runtime rather than this component's template.
+ */
 .panel-host-direct {
   display: flex;
   flex-direction: column;
@@ -287,13 +275,9 @@ defineExpose({ ...view, operations });
   overflow: auto;
   box-sizing: border-box;
 }
-/* Transparent to layout so the mounted `#app` element sits directly inside the definite-height content box. */
 .panel-host-coded {
   display: contents;
 }
-</style>
-
-<style>
 .panel-host-overlay-root {
   position: absolute;
   top: 0;

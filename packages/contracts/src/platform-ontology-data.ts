@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { panelObjectRefSchema } from "./panel-manifest";
-import { platformOntologyLayers } from "./platform-object-types";
+import { panelObjectRefSchema } from "./panel-object-ref";
+import { platformOntologyLayers } from "./platform-object-identifiers";
 
 // Graph data and query shapes do not depend on the read result registry.
 const typeId = z.string().min(1).max(120);

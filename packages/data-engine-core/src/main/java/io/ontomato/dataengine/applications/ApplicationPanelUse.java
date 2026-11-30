@@ -31,6 +31,11 @@ public record ApplicationPanelUse(String id, String pageKey, String panelId, Str
     @JSONCreator
     public ApplicationPanelUse {}
 
+    /** The entry's declared name in the reader's language, resolved like every other localized catalogue text. */
+    public String displayName(Locale locale) {
+        return ApplicationCatalog.localizedText(names, locale);
+    }
+
     public ApplicationPanelUse(String id, String pageKey, String panelId, String path,
                                DefaultAgentTarget defaultAgent, Map<String, String> names) {
         this(id, pageKey, panelId, path, defaultAgent, names, null, null, null, null, null, null);

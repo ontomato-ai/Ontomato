@@ -27,11 +27,18 @@ Advance to the next step only when the previous step cannot meet the need:
 
 1. **Default appearance.** Run `panel type <type-id> --read <name>` and compare `result` / `resultSchema` with the
    official component's Data section in `sdk read docs/components/<ComponentId>.md` (find candidates in `sdk read docs/components.md`).
-2. **Component `config`.** Configure columns (`width`, `minWidth`, `kind`, `valueMap`, `timeFormat`), `rowActions`,
-   visible/copyable fields, `ObjectForm` `presentation` (`"cards" | "tabs" | "steps"`) & `groups`, `OperationButton`
-   labels/tones/`hideWhenUnavailable`, or `pageSize`.
-3. **Official component Vue slots.** Place a focused slot-only domain component (declared in `manifest.components`) or a
+2. **Appearance overrides with panel CSS and theme tokens.** For visual differences — size, spacing, colors, borders,
+   arrangement, or showing/hiding a built-in part — write scoped panel CSS or override `--sdk-*` theme tokens directly.
+   Do not ask the platform to add a `config` option for appearance, and do not write a custom component just to restyle
+   an official one. Prefer the part class names published for this release in `docs/components/<ComponentId>.md` and
+   `components.json` (unlisted internal classes may also be styled as implementation details). See
+   [Override official component appearance with panel CSS](controls-and-guardrails.md#override-official-component-appearance-with-panel-css).
+3. **Component `config` (behavior and data only).** Configure what the component reads, presents, or invokes: columns
+   (`width`, `minWidth`, `kind`, `valueMap`, `timeFormat`), `rowActions`, visible/copyable fields, `ObjectForm`
+   `presentation` (`"cards" | "tabs" | "steps"`) & `groups`, `OperationButton` labels/tones/`hideWhenUnavailable`, or
+   `pageSize`. Hiding a button is appearance; enabling an unavailable or unauthorized action is behavior/authorization
+   and never belongs in CSS.
+4. **Official component Vue slots.** Place a focused slot-only domain component (declared in `manifest.components`) or a
    nested `<projection :inputs="{ target: ref }">` inside `#cell-<key>`, `#actions`, `#row-detail`, or `#field-<dotPath>`.
-4. **Author a dedicated domain component (last resort).** Only when steps 1–3 cannot cover the whole block, register a
-   domain component with `component register <directory>` and declare its `meaning`, data, config, inputs, outputs, and
-   operations. Never wrap an entire page in a custom component.
+5. **Author a dedicated domain component (last resort).** Only when steps 1–4 cannot cover the whole block, register a
+   domain component with `component register <directory>` and declare its `meaning`, `data` (`{}` when registered as a projection with empty reads, or named reads with `results` matching IDs from `panel type` such as `"panelRecord"`; omit `data` if slot-only under `manifest.components`), array `config` & `operations`, object `inputs`/`outputs`/`readOnlyOutputs` (`{}` allowed), and `ports` (`{ props, events, slots }`). Never include top-level `description` or `declaration.visibility`, and never wrap an entire page in a custom component.

@@ -47,6 +47,7 @@ const agent: AgentRow = {
   class_names: [],
   enabled_mcp_service_ids: [],
   sort_order: 3,
+  application_id: "operations",
 };
 const session: SessionRow = {
   id: sessionId,
@@ -54,9 +55,11 @@ const session: SessionRow = {
   owner_id: "user-1",
   agent_id: agentId,
   workspace_id: null,
+
   title: "",
   origin: "user",
   latest_run_id: null,
+  application_id: "operations",
   created_at: new Date(),
   updated_at: new Date(),
 };
@@ -100,6 +103,7 @@ it("prepares a diagnosis run on assistant_sessions using the agent row model and
     credentials: { token: "secret-token", locale: "en" },
     executionUserId: null,
     executionCredentials: { token: "secret-token", locale: "en" },
+
   }));
 
   expect(prepared.definition.agentId).toBe(agentId);
@@ -129,6 +133,7 @@ it("validates and narrates the current placement when invoked from an operations
     credentials: { token: "secret-token", locale: "en" },
     executionUserId: null,
     executionCredentials: { token: "secret-token", locale: "en" },
+
     pageSkillContext: {
       applicationId: "operations", entryKey: "ops-turn-evidence", pageKey: "ops-turn-evidence",
       useId: "ops-turn-evidence", panelId: "builtin-product-ops-turn-evidence", path: "/operations/turn-evidence", memberPath: [],

@@ -84,25 +84,29 @@ public record ApplicationEntryEvents(JdbcTemplate db) implements DataEngineMigra
         return roots(app, app.getList("panelUses", ApplicationPanelUse.class));
     }
 
-    static void append(JdbcTemplate db, String domainId, String actorId, Map<String, Roots> before, Map<String, Roots> after) {
+    static Map<String, String> append(JdbcTemplate db, String domainId, String actorId,
+                                      Map<String, Roots> before, Map<String, Roots> after) {
         var changed = new LinkedHashSet<>(before.keySet());
         changed.addAll(after.keySet());
-        var statements = new ArrayList<Object[]>();
+        var changes = new ArrayList<Event>();
         for (var entry : changed) {
             var previous = before.getOrDefault(entry, Roots.EMPTY);
             var next = after.getOrDefault(entry, Roots.EMPTY);
             if (!previous.equals(next)) {
-                statements.add(new Object[] { JSON.toJSONString(
-                        new Event(TYPE, null, null, domainId, actorId, entry, previous, next),
-                        JSONWriter.Feature.WriteMapNullValue) });
+                changes.add(new Event(TYPE, null, null, domainId, actorId, entry, previous, next));
             }
         }
-        if (statements.isEmpty()) return;
+        if (changes.isEmpty()) return Map.of();
         lockStream(db);
-        db.batchUpdate("""
-            INSERT INTO sys_account_deletion_event(event_type,application_change)
-            VALUES ('application.entry-roots.changed',?::jsonb)
-            """, statements);
+        return db.query("""
+                INSERT INTO sys_account_deletion_event(event_type,application_change)
+                SELECT ?, change FROM jsonb_array_elements(?::jsonb) AS changes(change)
+                RETURNING sequence, application_change ->> 'entryId' AS entry_id
+                """, rs -> {
+            var sequences = new LinkedHashMap<String, String>();
+            while (rs.next()) sequences.put(rs.getString("entry_id"), rs.getString("sequence"));
+            return sequences;
+        }, TYPE, JSON.toJSONString(changes, JSONWriter.Feature.WriteMapNullValue));
     }
 
     public static void lockStream(JdbcTemplate db) {

@@ -1,17 +1,14 @@
 import { readSseData } from "@ontomato/contracts/sse";
-import { agentHostSessionHistorySchema } from "@ontomato/contracts/agent-host";
-import type { SessionHistoryQuery } from "@ontomato/contracts/session-history";
 import { randomId } from "@ontomato/contracts/random-id";
+import { EXECUTION_CONTEXT_HEADER, previewExecutionContextHeader } from "@ontomato/contracts/execution-context";
 import type {
   AgentHostAgent,
   AgentHostAgentList,
   AgentHostSendResult, AgentHostSendRequest,
   AgentHostArtifactResolution,
   AgentHostCreateSession, AgentHostCreateSessionResponse,
-  AgentHostRunSnapshot,
   AgentHostSession,
   AgentHostSessionPage,
-  AgentHostSessionHistory,
   AgentHostSessionLiveFrame,
   AgentHostSessionRunFrame,
   AgentHostSessionRunSnapshot,
@@ -21,31 +18,16 @@ import {
   agentHostSessionLiveFrameSchema,
   agentHostSessionRunFrameSchema,
   agentHostSessionRunSnapshotSchema,
-  agentHostStreamFrameSchema,
 } from "@ontomato/contracts/agent-host";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
 import type { PresentationReceipt } from "@ontomato/contracts/agent-presentation";
 import { assistantAgentListSchema } from "@ontomato/contracts/assistant-chat";
 import type { PageSkillContext } from "@ontomato/contracts/page-context";
-import type { RuntimeCursor, RuntimeEventEnvelope, RuntimeStreamFrame } from "@ontomato/contracts/agent-runtime-events";
-import { agentTasksFrameSchema, type AgentTasksFrame } from "@ontomato/contracts/agent-tasks";
 
 /*
  * The one client of the agent-host proxy interface: every host that serves this shell exposes the
  * same routes under its own prefix, scoped by that prefix alone.
  */
-
-export interface HostStreamHandlers {
-  frame(frame: RuntimeStreamFrame): void;
-  /** The transport ended without the run stopping; the shell re-reads the snapshot. */
-  error(error: unknown): void;
-}
-
-export interface TaskStreamHandlers {
-  frame(frame: AgentTasksFrame): void;
-  /** The stream ended before a settled snapshot; the shell opens it again and reads the whole snapshot. */
-  error(error: unknown): void;
-}
 
 export interface SessionRunHandlers {
   /** Awaited, so frames are handled in the stream's order and a read finishes before the next frame. */
@@ -83,26 +65,12 @@ export class SessionRunStreamError extends Error {
 }
 
 /**
- * Work a reply delegated, for a host whose conversations delegate any: the conversation's task stream and each
- * retrieval task's own run. Other hosts leave it out and the shell shows no tasks.
- */
-export interface ShellTaskPort {
-  /** Complete snapshots of the conversation's tasks; the stream ends after one that is settled. */
-  subscribe(sessionId: string, handlers: TaskStreamHandlers): () => void;
-  readProcess(sessionId: string, taskId: string): Promise<AgentHostRunSnapshot>;
-  subscribeProcess(
-    sessionId: string, taskId: string, after: Pick<RuntimeCursor, "seq" | "streamId">, handlers: HostStreamHandlers,
-  ): () => void;
-}
-
-/**
  * The agents that may take a message on a page: the candidates, the page's registered default among them, and which of
  * them is which preset in this domain (what a panel's conversation entry may name).
  */
 export type PageAgents = { agents: AgentHostAgent[]; defaultAgentId?: string; presetAgentIds?: Record<string, string> };
 
 export interface AgentHostClient {
-  readVectorResource?: import("./vector-resource").ReadVectorResource;
   listAgents(): Promise<AgentHostAgent[]>;
   /**
    * The agents that may take a message on this page, with the page's default agent when it registered one. A page the
@@ -113,25 +81,18 @@ export interface AgentHostClient {
   listPageAgents(page: PageSkillContext): Promise<PageAgents>;
   /** The agent's conversations, or those of the client's workspace when it has one. */
   listSessions(agentId: string, cursor: string | null): Promise<AgentHostSessionPage>;
-  /** A new conversation with the agent, inside the client's workspace when it has one. */
-  createSession(input: string | AgentHostCreateSession): Promise<AgentHostSession>;
-  readHistory(sessionId: string, query?: SessionHistoryQuery): Promise<AgentHostSessionHistory>;
+  /**
+   * A new conversation with the agent, inside the client's workspace when it has one. `preview` opens it as a preview's:
+   * every run in it then runs as the preview, wherever it is sent from.
+   */
+  createSession(input: string | AgentHostCreateSession, options?: { preview?: true }): Promise<AgentHostSession>;
   deleteSession(sessionId: string): Promise<void>;
   renameSession(sessionId: string, title: string): Promise<void>;
   /** The host decides whether input steers the current execution or starts its next run. */
   send(sessionId: string, input: AgentHostSendRequest): Promise<AgentHostSendResult>;
-  readRun(sessionId: string, runId: string): Promise<AgentHostRunSnapshot>;
-  subscribe(
-    sessionId: string,
-    runId: string,
-    after: Pick<RuntimeCursor, "seq" | "streamId">,
-    handlers: HostStreamHandlers,
-  ): () => void;
-  cancel(sessionId: string, runId: string): Promise<void>;
   /** The run's version of a path: at the run's end once stopped, the current one while running. */
   resolveArtifact(sessionId: string, runId: string, path: string): Promise<RuntimeArtifact | null>;
   readArtifact(artifact: RuntimeArtifact): Promise<Blob>;
-  tasks?: ShellTaskPort;
   /** The list's own state source: notices plus a light read, never the conversation being open. */
   readonly sessionRuns: SessionRunPort;
 }
@@ -151,17 +112,14 @@ export interface AgentHostClientOptions {
    * throws the host's own error otherwise, so error display stays with the host.
    */
   request(path: string, init: RequestInit): Promise<Response>;
-  readVectorResource?: AgentHostClient["readVectorResource"];
   /** Filters or renames the agents this host serves; the shell shows the result verbatim. */
   agents?(agents: AgentHostAgent[]): AgentHostAgent[];
-  /** Called for every applied run frame, so a host page can refresh its own view of the run. */
-  onEvent?(sessionId: string, envelope: RuntimeEventEnvelope): void;
   /** Binds every conversation of this client to one workspace. */
   workspace?: AgentHostWorkspaceScope;
   /** The host may select a workspace for the next conversation without scoping its history list. */
   workspaceIdForAgent?(agentId: string): string | undefined;
-  /** The host serves the task routes under each conversation (`/sessions/:id/tasks...`). */
-  tasks?: boolean;
+  /** The host application whose own agents join the agents platform's in the plain list. */
+  applicationId?: string;
 }
 
 const enc = encodeURIComponent;
@@ -181,38 +139,6 @@ export function createAgentHostClient(options: AgentHostClientOptions): AgentHos
   const query = (values: Record<string, string>) => new URLSearchParams(values).toString();
   const session = (id: string) => `/sessions/${enc(id)}`;
   const run = (sessionId: string, runId: string) => `${session(sessionId)}/runs/${enc(runId)}`;
-  const task = (sessionId: string, taskId: string) => `${session(sessionId)}/tasks/${enc(taskId)}`;
-
-  function subscribe(
-    path: string,
-    sessionId: string,
-    after: Pick<RuntimeCursor, "seq" | "streamId">,
-    handlers: HostStreamHandlers,
-  ) {
-    const controller = new AbortController();
-    const params = new URLSearchParams({ afterSeq: String(after.seq), streamId: after.streamId });
-    const frame = (value: RuntimeStreamFrame) => {
-      if (options.onEvent && value.type === "event") options.onEvent(sessionId, value.envelope);
-      handlers.frame(value);
-    };
-    void (async () => {
-      try {
-        const response = await call(`${path}/events?${params}`, {
-          headers: { Accept: "text/event-stream" },
-          signal: controller.signal,
-        });
-        const ended = await readSseData(response, (data) => {
-          const parsed = agentHostStreamFrameSchema.parse(data);
-          frame(parsed);
-          return parsed.type === "snapshot_required" || parsed.envelope.event.type === "agent_end";
-        }, () => !controller.signal.aborted);
-        if (!ended && !controller.signal.aborted) handlers.error(new Error("stream closed"));
-      } catch (error) {
-        if (!controller.signal.aborted) handlers.error(error);
-      }
-    })();
-    return () => controller.abort();
-  }
 
   const sessionRuns: SessionRunPort = {
     async read(sessionIds) {
@@ -253,40 +179,11 @@ export function createAgentHostClient(options: AgentHostClientOptions): AgentHos
     },
   };
 
-  const tasks: ShellTaskPort = {
-    subscribe(sessionId, handlers) {
-      const controller = new AbortController();
-      void (async () => {
-        try {
-          const response = await call(`${session(sessionId)}/tasks/events`, {
-            headers: { Accept: "text/event-stream" },
-            signal: controller.signal,
-          });
-          const settled = await readSseData(response, (data) => {
-            const parsed = agentTasksFrameSchema.parse(data);
-            handlers.frame(parsed);
-            return parsed.settled;
-          }, () => !controller.signal.aborted);
-          if (!settled && !controller.signal.aborted) handlers.error(new Error("stream closed"));
-        } catch (error) {
-          if (!controller.signal.aborted) handlers.error(error);
-        }
-      })();
-      return () => controller.abort();
-    },
-    readProcess(sessionId, taskId) {
-      return json<AgentHostRunSnapshot>(`${task(sessionId, taskId)}/process`);
-    },
-    subscribeProcess(sessionId, taskId, after, handlers) {
-      return subscribe(`${task(sessionId, taskId)}/process`, sessionId, after, handlers);
-    },
-  };
-
   return {
-    ...(options.tasks ? { tasks } : {}),
     sessionRuns,
     async listAgents() {
-      const agents = (await json<AgentHostAgentList>("/agents")).agents;
+      const path = options.applicationId ? `/agents?${query({ applicationId: options.applicationId })}` : "/agents";
+      const agents = (await json<AgentHostAgentList>(path)).agents;
       return options.agents ? options.agents(agents) : agents;
     },
     async listPageAgents(page) {
@@ -297,13 +194,12 @@ export function createAgentHostClient(options: AgentHostClientOptions): AgentHos
       if (options.workspace) return options.workspace.listSessions(cursor);
       return json<AgentHostSessionPage>(`/sessions?${query({ agentId, ...(cursor ? { cursor } : {}) })}`);
     },
-    async createSession(input) {
+    async createSession(input, opening) {
       const body = typeof input === "string" ? { agentId: input } : input;
       const workspaceId = body.workspaceId ?? options.workspace?.id ?? options.workspaceIdForAgent?.(body.agentId);
-      return (await json<AgentHostCreateSessionResponse>("/sessions", send("POST", { ...body, ...(workspaceId ? { workspaceId } : {}) }, true))).session;
-    },
-    async readHistory(sessionId, input = {}) {
-      return agentHostSessionHistorySchema.parse(await json(`${session(sessionId)}/history?${new URLSearchParams(input)}`));
+      const init = send("POST", { ...body, ...(workspaceId ? { workspaceId } : {}) }, true);
+      if (opening?.preview) init.headers = { ...init.headers as Record<string, string>, [EXECUTION_CONTEXT_HEADER]: previewExecutionContextHeader };
+      return (await json<AgentHostCreateSessionResponse>("/sessions", init)).session;
     },
     async deleteSession(sessionId) {
       await call(session(sessionId), { method: "DELETE" });
@@ -314,22 +210,12 @@ export function createAgentHostClient(options: AgentHostClientOptions): AgentHos
     async send(sessionId, input) {
       return agentHostSendResultSchema.parse(await json(`${session(sessionId)}/runs`, send("POST", input, true)));
     },
-    readRun(sessionId, runId) {
-      return json<AgentHostRunSnapshot>(run(sessionId, runId));
-    },
-    subscribe(sessionId, runId, after, handlers) {
-      return subscribe(run(sessionId, runId), sessionId, after, handlers);
-    },
-    async cancel(sessionId, runId) {
-      await call(`${run(sessionId, runId)}/cancel`, send("POST", {}));
-    },
     async resolveArtifact(sessionId, runId, path) {
       const params = new URLSearchParams({ path });
       return (
         await json<AgentHostArtifactResolution>(`${run(sessionId, runId)}/artifacts/resolve?${params}`)
       ).artifact;
     },
-    readVectorResource: options.readVectorResource,
     async readArtifact(artifact) {
       return (await call(`${session(artifact.sessionId)}/artifacts/${enc(artifact.id)}/content`)).blob();
     },

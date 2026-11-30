@@ -16,7 +16,7 @@ import { AGENT_DEFINITION, DELETE_AGENT, PRODUCT_PANEL, PRODUCT_PROJECTION, TRIG
 import {
   PROJECTION_REUSE_PANEL_HEADER, productPanelInUseErrorSchema, productPanelResponseSchema, productPanelUsedBySchema,
   productProjectionInUseErrorSchema, productProjectionResponseSchema,
-  productProjectionUsedBySchema, registerProductPanelRequestSchema, registerProductProjectionRequestSchema,
+  registerProductPanelRequestSchema, registerProductProjectionRequestSchema,
 } from "@ontomato/contracts/product-panels";
 import {
   panelPersonalStateReadRequestSchema, panelPersonalStateResponseSchema, panelPersonalStateWriteRequestSchema,
@@ -96,7 +96,7 @@ beforeAll(async () => {
 
   contentRoot = await mkdtemp(join(tmpdir(), "product-panel-references-"));
   await writeBundledAppSdkFixture(contentRoot);
-  installContentLayout({ runtimeRoot: contentRoot, publicSkillsRoot: contentRoot, prompts: [], runtimeResources: [] });
+  installContentLayout({ runtimeRoot: contentRoot, publicSkillsRoot: contentRoot, prompts: [], knowledgeRoot: contentRoot, runtimeResources: [] });
   const { panelOperationsRouter, productPanelsRouter, productProjectionsRouter } = await import("../routes/product-panels");
   const app = express();
   app.use(express.json());
@@ -123,12 +123,14 @@ beforeAll(async () => {
     expect(req.header("X-Ontomato-Query-Service-Token")).toBe("fixture-service");
     expect(["PANEL", "PROJECTION", "COMPONENT"]).toContain(req.body.kind);
     const caller = req.get("tk");
-    const { verbs } = req.body as { verbs: ("USE" | "EDIT")[] };
+    const { verbs } = req.body as { verbs: ("USE" | "VIEW" | "EDIT")[] };
     res.json({ ranges: Object.fromEntries(verbs.map(verb => [verb, {
-      fixed: verb === "USE" && caller === "author",
-      authorId: verb === "EDIT" ? caller ?? null : null,
-      objectIds: [...grants.keys()].filter(id => granted(caller, id, verb === "USE" ? "use" : "edit")),
-      all: verb === "USE" && caller === "author",
+      fixed: verb !== "EDIT" && caller === "author",
+      authorId: verb === "USE" ? null : caller ?? null,
+      objectIds: [...grants.keys()].filter(id => verb === "VIEW"
+        ? granted(caller, id, "use") || granted(caller, id, "edit")
+        : granted(caller, id, verb === "USE" ? "use" : "edit")),
+      all: verb !== "EDIT" && caller === "author",
     }])) });
   });
   app.post("/authorization/objects/retire", (req, res) => {
@@ -231,7 +233,7 @@ beforeAll(async () => {
     expect(req.get("tk")).toBe("author");
     expect(req.params.id).toBe(nestedAgentId);
     res.json({ id: nestedAgentId, name: "Nested analyst", description: "", icon: null, enabled: true,
-      executionUserId: null, modelSelection: { modelId: null }, skills: [], systemPrompt: "" });
+      applicationId: "agents", executionUserId: null, modelSelection: { modelId: null }, skills: [], systemPrompt: "", delegationTargets: null });
   });
   app.delete("/api/assistant/agent-definitions/:id", (req, res) => {
     expect(req.get("tk")).toBe("author");
@@ -425,18 +427,6 @@ it("reads a selected nested panel or projection and freezes its actual publisher
   expect(nestedDeletes).toEqual([nestedAgentId]);
 });
 
-it("counts a direct member in projection used-by and keeps the hidden panel's identity private", async () => {
-  const resource = `product-projections/${projectionId}/used-by`;
-  const visible = await request("GET", resource, "author");
-  const hidden = await request("GET", resource, "projection-owner");
-  expect(visible.status).toBe(200);
-  expect(hidden.status).toBe(200);
-  expect(productProjectionUsedBySchema.parse(await visible.json())).toEqual({
-    panels: [{ id: panelId, name: "Referencing panel" }], hiddenCount: 0,
-  });
-  expect(productProjectionUsedBySchema.parse(await hidden.json())).toEqual({ panels: [], hiddenCount: 1 });
-});
-
 it("rejects deletion when a direct member references the projection, even for a hidden panel", async () => {
   const resource = `product-projections/${projectionId}`;
   const deletion = await request("DELETE", `${resource}?revision=${revision}`, "projection-owner");
@@ -577,10 +567,6 @@ it("only accepts a recovered projection update while the original panel is its s
   await saveProjection(id);
   const manifest = { state: {}, members: projectionMembers(id) };
   expect((await savePanel(originalPanel, manifest)).status).toBe(200);
-  const usage = await request("GET", `${resource}/used-by`, "author");
-  expect(productProjectionUsedBySchema.parse(await usage.json())).toEqual({
-    panels: [{ id: originalPanel, name: originalPanel }], hiddenCount: 0,
-  });
   const guarded = { [PROJECTION_REUSE_PANEL_HEADER]: originalPanel };
   const change = { ...projectionInput, name: "Updated", visibility: "private", revision: 1 };
   const soleUpdate = await request("PUT", resource, "author", change, guarded);

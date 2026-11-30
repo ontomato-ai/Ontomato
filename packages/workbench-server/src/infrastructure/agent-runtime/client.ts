@@ -1,7 +1,8 @@
+import { z } from "zod";
 import { agentRunIntentSchema } from "@ontomato/contracts/agent-channel";
 import { runtimeMessageSchema } from "@ontomato/contracts/agent-runtime-messages";
 import { runtimeSessionHistorySchema, type SessionHistoryQuery } from "@ontomato/contracts/session-history";
-import { modelOptionsSchema } from "@ontomato/contracts/model-settings";
+import { chatModelSelectionCheckResponseSchema, type ChatModelSelectionInput } from "@ontomato/contracts/model-settings";
 import { correlationId as normalizeCorrelationId, getServiceLogContext, logHeaders, withServiceLogContext } from "@ontomato/service-logging";
 import { createLogger } from "../../logging/logger";
 const logger = createLogger("runtime-client");
@@ -13,6 +14,7 @@ import {
   runtimeCreateSessionResponseSchema,
   runtimeCancelResponseSchema,
   runtimeSessionStatusesResponseSchema,
+  runtimeRunMessagesResponseSchema,
   type RuntimeStartRunRequest,
 } from "@ontomato/contracts/agent-runtime";
 import {
@@ -28,6 +30,8 @@ import {
   mcpServiceOptionsSchema, mcpServiceListSchema, mcpServiceResponseSchema, mcpServiceToolsSchema,
   type McpServiceWrite,
 } from "@ontomato/contracts/agent-runtime-mcp";
+
+const channelStreamFailureSchema = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 
 /** The workbench has only this HTTP boundary; it never imports the runtime implementation. */
 export class RuntimeClient {
@@ -107,8 +111,12 @@ export class RuntimeClient {
       }
     }
   }
-  async modelOptions() {
-    return modelOptionsSchema.parse(await this.request("/v1/models/options"));
+  async checkChatModelSelections(selections: readonly ChatModelSelectionInput[]) {
+    const result = await this.request("/v1/models/chat-selection/check", "POST", { selections });
+    const { results } = chatModelSelectionCheckResponseSchema.parse(result);
+    if (results.length !== selections.length)
+      throw new HttpError(502, "Runtime returned an invalid model selection check", "DEPENDENCY_UNAVAILABLE");
+    return results;
   }
   async mcpOptions() {
     return mcpServiceOptionsSchema.parse(await this.request("/v1/mcp/services/names"));
@@ -172,6 +180,11 @@ export class RuntimeClient {
       await this.request(`/v1/runs/${encodeURIComponent(id)}`),
     );
   }
+  async runMessages(ids: string[]) {
+    return runtimeRunMessagesResponseSchema.parse(
+      await this.request("/v1/runs/messages", "POST", { runIds: ids }),
+    ).runs;
+  }
   async channelIntent(id: string) {
     return agentRunIntentSchema.parse(
       await this.request(`/v1/channel/intents/${encodeURIComponent(id)}`),
@@ -222,7 +235,11 @@ export class RuntimeClient {
   }
   async channelStream(path: string, signal: AbortSignal) {
     const response = await fetch(environment.agentRuntime().url.replace(/\/$/, "") + path, { headers: this.headers(), signal });
-    if (!response.ok) throw new HttpError(response.status, "Agent channel stream failed");
+    if (!response.ok) {
+      const failure = channelStreamFailureSchema.safeParse(await response.json().catch(() => undefined));
+      throw new HttpError(response.status, failure.success ? failure.data.error.message : "Agent channel stream failed",
+        failure.success ? failure.data.error.code : undefined);
+    }
     return response;
   }
   async stream(

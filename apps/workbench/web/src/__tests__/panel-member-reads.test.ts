@@ -1,31 +1,20 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { computed, effectScope, nextTick, type ComputedRef } from "vue";
+import { effectScope, nextTick, type ComputedRef } from "vue";
 import type { DirectPanelManifest } from "@ontomato/contracts/panel-manifest";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
-import { ACTION, AGENT_DEFINITION, BUSINESS_KNOWLEDGE, MODEL_OPTION, ONTOLOGY_TYPE, USER } from "@ontomato/contracts/platform-object-types";
+import { ACTION, BUSINESS_KNOWLEDGE, ONTOLOGY_TYPE, USER } from "@ontomato/contracts/platform-object-types";
 import { createDirectPanelInstance, type MemberDataState, type MemberInputs } from "../../../../../packages/apps-sdk/src/panel/direct";
-import { frameMemberData } from "../../../../../packages/apps-sdk/src/panel/frame-member";
-import { memberFormSource } from "../../../../../packages/apps-sdk/src/panel/member-forms";
-import { createPanelInstance } from "../../../../../packages/apps-sdk/src/panel/instance";
-import { platformOntologyAdapters } from "../../../../../packages/apps-sdk/src/panel/platform-ontology";
-import { registerPlatformObjectAdapter, type PlatformRequests } from "../../../../../packages/apps-sdk/src/panel/platform-objects";
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
 import { noOperations } from "./panel-frame";
 import type { PanelMemberReadRequest } from "../../../../../packages/apps-sdk/src/panel/direct";
 
-/** A frame here reads through its resource modules; any read through the platform fails the test. */
-const noPlatformRead = async (): Promise<never> => { throw new Error("This test reads through the frame's modules"); };
-
 /*
- * The member data the reads A registered for the first stage's other panels give components, in the platform's document
- * and in a code panel's frame: the ontology's objects of a chosen type, its graph, a reference's choices and held values,
+ * The member data the reads A registered for the first stage's other panels give components, in the platform's document: the ontology's objects of a chosen type, its graph, a reference's choices and held values,
  * and a type's create form. A datum whose owner requires a parameter (a type to list, a node to expand) waits, unread,
  * until the parameter has a value.
  *
  * What these rule out: a read sent for no type or no node (the owner refuses it, and the reader sees an error instead of
- * "choose first"); graph answers in a frame that are not the shape the platform's read answers; a create form that cannot
- * be read or saved by a member.
  */
 
 const record = { domainId: "d", ownerId: "o", revision: 1, createdAt: "", updatedAt: "", editable: false, visibility: "domain" as const, description: "" };
@@ -36,14 +25,14 @@ const typeObjects = ontology(
   { rows: { source: { type: { kind: "PlatformObjectType", id: ONTOLOGY_TYPE } }, read: "instances", params: { className: { input: "type" } } } },
   { type: { kind: "scalar", type: "string" } },
 );
-const graph = ontology(
+const graph: DirectProjection = { ...ontology(
   {
     counts: { source: { type: { kind: "PlatformObjectType", id: ONTOLOGY_TYPE } }, read: "counts", params: {} },
     start: { source: { type: { kind: "PlatformObjectType", id: ONTOLOGY_TYPE } }, read: "start", params: {} },
     neighbors: { source: { type: { kind: "PlatformObjectType", id: ONTOLOGY_TYPE } }, read: "neighbors", params: { node: { input: "node" } } },
   },
-  { node: { kind: "json" } },
-);
+  { node: { kind: "object", objectType: USER } },
+), componentId: "@ontomato/sdk:InstanceGraph" };
 const rowsAnswer = () => ({ rows: [], total: 0 });
 const user = { className: USER, primaryKey: "u-1", label: "Alice", layer: "governance" };
 
@@ -110,80 +99,6 @@ it("reads nothing for a required parameter the projection leaves unmapped or the
     expect(reads).toEqual([]);
     scope.stop();
   }
-});
-
-it("answers the ontology's reads in a code panel's frame as the platform's reads answer them", async () => {
-  const sent: { path: string; body: unknown }[] = [];
-  const requests: PlatformRequests = {
-    async request(path, init) {
-      sent.push({ path, body: typeof init.body === "string" ? JSON.parse(init.body) : undefined });
-      if (path === "/platform-ontology/counts") return Response.json({ counts: [{ type: USER, layer: "governance", status: "ok", count: 4 }] });
-      if (path === "/platform-ontology/start") return Response.json({ node: user });
-      if (path === "/platform-ontology/neighbors")
-        return Response.json({ node: user, neighbors: [], edges: [], relations: [] });
-      throw new Error(`Nothing at ${path}`);
-    },
-  };
-  platformOntologyAdapters(requests).forEach(registerPlatformObjectAdapter);
-  const instance = createPanelInstance(definePanel({ state: {}, members: {} }), {
-    text: (key) => key, pageKey: "map", url: () => "/map", label: () => "Map", initial: {}, ...noOperations, readProjection: async () => { throw new Error("unused"); },
-  });
-
-  const graphData = frameMemberData(graph, "graph", instance, () => ({ node: null }), noPlatformRead);
-  expect(await graphData.read("neighbors", {})).toEqual({ status: "awaiting" });
-  expect(sent).toEqual([]);
-  expect(await graphData.read("counts", {})).toEqual({ status: "ready", value: { counts: [{ type: USER, layer: "governance", status: "ok", count: 4 }] } });
-  expect(await graphData.read("start", {})).toEqual({ status: "ready", value: { node: user } });
-  expect(await graphData.read("neighbors", { node: { className: USER, primaryKey: "u-1" } }))
-    .toEqual({ status: "ready", value: { node: user, neighbors: [], edges: [], relations: [] } });
-
-  expect(sent.map(({ path, body }) => [path, body])).toEqual([
-    ["/platform-ontology/counts", undefined],
-    ["/platform-ontology/start", undefined],
-    ["/platform-ontology/neighbors", { node: { className: USER, primaryKey: "u-1" } }],
-  ]);
-});
-
-it("reads a reference's choices and held values, and a type's create form, as a member's data in a frame", async () => {
-  const choice = { primaryKey: "gpt", value: "gpt", label: "GPT" };
-  const list = vi.fn(async () => ({ options: [choice] }));
-  const resolve = vi.fn(async () => [{ ...choice, unavailable: { reason: "Retired" } }]);
-  registerPlatformObjectAdapter({ objectType: MODEL_OPTION, options: { list, resolve } });
-  const description = {
-    fields: [], values: { name: "" }, errors: [], revision: 1,
-    save: { method: "POST" as const, path: "/agents", bodySchema: {} },
-  };
-  const describe = vi.fn(async () => description);
-  registerPlatformObjectAdapter({ objectType: AGENT_DEFINITION, forms: { describe, save: vi.fn() } });
-  const instance = createPanelInstance(definePanel({ state: {}, members: {} }), {
-    text: (key) => key, pageKey: "agents", url: () => "/agents", label: () => "Agents", initial: {}, ...noOperations, readProjection: async () => { throw new Error("unused"); },
-  });
-  const picker: DirectProjection = {
-    ...record, id: "model", name: "Model", componentId: "@ontomato/sdk:ReferencePicker",
-    inputs: { values: { kind: "json" } }, outputs: {}, config: {},
-    data: {
-      options: { source: { type: { kind: "PlatformObjectType", id: MODEL_OPTION } }, read: "options", params: {} },
-      selected: { source: { type: { kind: "PlatformObjectType", id: MODEL_OPTION } }, read: "resolve", params: { values: { input: "values" } } },
-    },
-  };
-  const pickerData = frameMemberData(picker, "model", instance, () => ({}), noPlatformRead);
-  expect(await pickerData.read("options", {})).toEqual({ status: "ready", value: { options: [choice] } });
-  expect(await pickerData.read("selected", { values: ["gpt"] }))
-    .toEqual({ status: "ready", value: { options: [{ ...choice, unavailable: { reason: "Retired" } }] } });
-  expect(resolve).toHaveBeenCalledWith(["gpt"]);
-
-  const form: DirectProjection = {
-    ...record, id: "definition", name: "Agent", componentId: "@ontomato/sdk:ObjectForm",
-    inputs: { values: { kind: "json" }, changedField: { kind: "scalar", type: "string" } }, outputs: {}, config: {},
-    data: { createForm: { source: { type: { kind: "PlatformObjectType", id: AGENT_DEFINITION } }, read: "createForm", params: { values: { input: "values" }, changedField: { input: "changedField" } } } },
-  };
-  const formData = frameMemberData(form, "definition", instance, () => ({}), noPlatformRead);
-  // The member's form source reads the type's create form for a new object, with the values the form holds.
-  const source = memberFormSource({
-    key: "definition", projection: form, inputs: { value: {} } as never, operations: computed(() => ({ status: "ready" as const, value: {} })), data: formData,
-  }, instance);
-  expect(await source.describe({ target: { kind: "draft" }, values: { name: "Analyst" }, changedField: "/name" })).toEqual(description);
-  expect(describe).toHaveBeenCalledWith({ target: { kind: "draft" }, values: { name: "Analyst" }, changedField: "/name" });
 });
 
 it("clears stale ready data and declared read outputs immediately on target switch while keeping same-target refreshes ready", async () => {

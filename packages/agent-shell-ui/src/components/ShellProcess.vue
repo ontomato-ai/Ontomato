@@ -35,7 +35,7 @@ const summary = computed(() => {
 });
 
 function stepComponent(step: ProcessStepView) {
-  return resolveToolRenderer(step, shell.toolRenderers.value);
+  return step.toolName ? resolveToolRenderer(step, shell.toolRenderers.value) : null;
 }
 </script>
 

@@ -9,8 +9,11 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 
 /**
@@ -30,6 +33,21 @@ class DslGrammarValidatorTest {
 				  "conditions":{"timeseries":{"properties":{"and":[{"field":"%s",
 				    "conditions":[{"metric":"name","value":"load"}]}]}}}}]}]},
 				  "output":{"fields":[{"variable":"s","field":"id","as":"id"}]}}]}}""".formatted(className, field));
+	}
+
+	@Test
+	void duplicateObjectIndexIsRejectedAtTheRepeatedObject() {
+		JSONObject dsl = JSON.parseObject("""
+				{"answer":{"steps":[{"graph":{"patterns":[{"objects":[
+				  {"idx":0,"variable":"s","class":"/Sensor"},
+				  {"idx":0,"variable":"t","class":"/Sensor"}
+				]}]},"output":{"fields":[{"variable":"s","field":"id","as":"id"}]}}]}}
+				""");
+		DslContractViolationException failure = assertThrows(DslContractViolationException.class,
+				() -> DslGrammarValidator.validate(dsl, CLASS_DEFS));
+		var violation = failure.getViolations().get(0);
+		assertEquals(DslContractViolationException.Code.INVALID_GRAMMAR, violation.getCode());
+		assertEquals("steps[0].patterns[0].objects[1].idx", violation.getDslPath());
 	}
 
 	@Test
@@ -119,4 +137,66 @@ class DslGrammarValidatorTest {
 				() -> DslGrammarValidator.validate(dsl, java.util.List.of()));
 		org.junit.jupiter.api.Assertions.assertTrue(error.getMessage().contains("conditions.properties"), error.getMessage());
 	}
+
+	/** The 2026-11-28 regression's question 5: a party filter written on the temporary table was silently dropped. */
+	private static JSONObject twoStepDsl(String secondStepConditions) {
+		return JSON.parseObject("""
+				{"answer":{"steps":[
+				  {"graph":{"patterns":[{"objects":[{"variable":"p","class":"/Person",
+				    "conditions":{"properties":{"field":"status","operator":"=","value":"active"}}}]}]},
+				   "output":{"to_user":false,"save_table":"/t1","fields":[{"variable":"p","field":"id","as":"id"},
+				     {"variable":"p","field":"polity","as":"polity"}]}},
+				  {"graph":{"patterns":[{"objects":[{"variable":"t","class":"/t1"%s}]}]},
+				   "output":{"to_user":true,"fields":[{"variable":"t","field":"id","as":"headcount","function":"count"}]}}]}}"""
+				.formatted(secondStepConditions));
+	}
+
+	@Test
+	void aConditionOnATemporaryTableIsRejectedAtItsStep() {
+		DslContractViolationException e = assertThrows(DslContractViolationException.class, () -> DslGrammarValidator
+				.validate(twoStepDsl(",\"conditions\":{\"properties\":{\"field\":\"polity\",\"operator\":\"=\",\"value\":\"party member\"}}"),
+						List.of()));
+		assertEquals(DslContractViolationException.Code.INVALID_GRAMMAR, e.getViolations().get(0).getCode());
+		assertEquals("steps[1].patterns[0].objects[0].conditions", e.getViolations().get(0).getDslPath());
+		assertTrue(e.getMessage().contains("Filter the objects in steps[0]"), e.getMessage());
+	}
+
+	@Test
+	void aTemporaryTableWithoutConditionsPassesTheGate() {
+		assertDoesNotThrow(() -> DslGrammarValidator.validate(twoStepDsl(""), List.of()));
+		assertDoesNotThrow(() -> DslGrammarValidator.validate(twoStepDsl(",\"conditions\":{\"properties\":{}}"), List.of()));
+	}
+
+	@ParameterizedTest
+	@CsvSource({"function, .fields[0].function", "distinct, .fields[0].distinct", "group_by, .group_by"})
+	void calculationIsRejectedInAnyStepWithMultipleObjects(String calculation, String path) {
+		var object = JSONObject.of("class", "/Person", "variable", "p", "idx", 0);
+		var pattern = JSONObject.of("objects", JSONArray.of(object));
+		var graph = JSONObject.of("patterns", JSONArray.of(pattern));
+		var field = JSONObject.of("as", "result", "variable", "p", "field", "id");
+		var output = JSONObject.of("fields", JSONArray.of(field));
+		switch (calculation) {
+			case "function" -> field.put("function", "count");
+			case "distinct" -> field.put("distinct", true);
+			case "group_by" -> output.put("group_by", JSONObject.of("fields",
+					JSONArray.of(JSONObject.of("variable", "p", "field", "id"))));
+		}
+		var query = JSONObject.of("answer", JSONObject.of("steps",
+				JSONArray.of(JSONObject.of("graph", graph, "output", output))));
+		assertDoesNotThrow(() -> DslGrammarValidator.validate(query, List.of()));
+
+		pattern.getJSONArray("objects").add(JSONObject.of("class", "/Department", "variable", "d", "idx", 1));
+		var failure = assertThrows(DslContractViolationException.class, () -> DslGrammarValidator.validate(query, List.of()));
+		var violation = failure.getViolations().getFirst();
+		assertEquals(DslContractViolationException.Code.INVALID_GRAMMAR, violation.getCode());
+		assertEquals("steps[0].output" + path, violation.getDslPath());
+		assertTrue(failure.getMessage().contains("temporary table"), failure.getMessage());
+
+		query.getJSONObject("answer").getJSONArray("steps")
+				.add(twoStepDsl("").getJSONObject("answer").getJSONArray("steps").getJSONObject(1));
+		var twoStepFailure = assertThrows(DslContractViolationException.class,
+				() -> DslGrammarValidator.validate(query, List.of()));
+		assertEquals(violation.getDslPath(), twoStepFailure.getViolations().getFirst().getDslPath());
+	}
+
 }

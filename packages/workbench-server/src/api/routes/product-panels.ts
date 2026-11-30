@@ -9,7 +9,7 @@ import {
 import { PANEL_UPLOAD_MAX_BYTES, PANEL_UPLOADS_PATH, panelUploadReceiptSchema } from "@ontomato/contracts/panel-upload";
 import { panelDownloadFileSchema } from "@ontomato/contracts/panel-download";
 import { agentSessionRefSchema } from "@ontomato/contracts/agent-channel";
-import { BUILD_TEST_HEADER } from "@ontomato/contracts/build-tests";
+import { PREVIEW_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN } from "@ontomato/contracts/execution-context";
 import {
   PANEL_MEMBER_RENDER_HEADER, PANEL_NESTED_READ_PATH, productPanelNestedReadRequestSchema, productPanelNestedReadResponseSchema,
 } from "@ontomato/contracts/panel-host";
@@ -39,6 +39,7 @@ import { domainProductIdParamsSchema, domainProductIdSchema } from "@ontomato/co
 import { mountProductCatalog } from "./product-catalog";
 import { mountPanelPersonalState } from "./panel-personal-state";
 import { context, wrap } from "../utils/agent-host";
+import { parseRegistration } from "../utils/registration";
 import { getApiKeyFromRequest, getLocaleFromRequest, getTokenFromRequest } from "../utils/request";
 import { buildAttachmentContentDisposition } from "../utils/http";
 import { platformService } from "../middleware/platform-service";
@@ -47,6 +48,7 @@ import {
   readCurrentPanelRecord, readCurrentProjectionRecord, saveCurrentPanel, saveCurrentProjection,
   validateApplicationPanelReferences,
 } from "../../services/product-panels/current";
+import { readInitialEntryCandidates } from "../../services/governance/policy-access";
 import { HttpError } from "../../utils/errors";
 import { readBundledPanelProjections } from "../../services/product-panels/bundled-projections";
 import { bundledPanelProjectionIds, renderDefinitionJson } from "../../services/product-panels/render-definitions";
@@ -59,6 +61,8 @@ import { authorizeDefinitionStream, requirePanelDefinitions, snapshotPanelDefini
 import type { createChartProjectionService } from "../../services/product-panels/chart-sources";
 import { readRegisteredPanelEntry } from "../../services/product-panels/application-use";
 import { openApplicationDefinitions } from "../../services/product-panels/open-entry";
+import { applicationAssetsStore } from "../../services/application-assets/store";
+import { scanPanelContentAssetReferences, type ApplicationAssetManifest } from "@ontomato/contracts/application-assets";
 import { panelConfirmation } from "../../services/product-panels/confirmation";
 import { runForOwner } from "../../services/assistant/execution";
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
@@ -82,6 +86,7 @@ function renderProjectionFields(
 function renderPanelJson(
   panel: ProductPanel, projections: ProductPanelResponse["projections"],
   domainComponents: ProductPanelResponse["domainComponents"],
+  applicationAssets?: ApplicationAssetManifest,
 ) {
   const fields = [`"panel":${renderDefinitionJson(panel)}`];
   if (projections !== undefined) {
@@ -94,30 +99,10 @@ function renderPanelJson(
     fields.push(`"projections":{${entries.join(",")}}`);
   }
   if (domainComponents !== undefined) fields.push(`"domainComponents":${JSON.stringify(domainComponents)}`);
-  return `{${fields.join(",")}}`;
-}
-
-function registrationIssue(issue: z.ZodIssue, branch?: number): string {
-  if (issue.code === z.ZodIssueCode.invalid_union) {
-    const choices = issue.unionErrors;
-    const closest = branch === undefined
-      ? choices.reduce((best, choice) => choice.issues.length < best.issues.length ? choice : best)
-      : choices[branch];
-    return registrationIssue(closest.issues[0]!);
+  if (applicationAssets !== undefined && Object.keys(applicationAssets).length > 0) {
+    fields.push(`"applicationAssets":${JSON.stringify(applicationAssets)}`);
   }
-  const field = (path: (string | number)[]) => path.length ? `field '${path.join(".")}'` : "request body";
-  if (issue.code === z.ZodIssueCode.unrecognized_keys)
-    return issue.keys.map(key => `${field([...issue.path, key])} is not allowed`).join(", ");
-  if (issue.code === z.ZodIssueCode.invalid_type && issue.received === "undefined")
-    return `${field(issue.path)} is required`;
-  return `${field(issue.path)} – ${issue.message}`;
-}
-
-function parseRegistration<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknown, record: string, branch?: number): T {
-  const request = schema.safeParse(body);
-  if (!request.success)
-    throw new HttpError(400, `${record}, ${registrationIssue(request.error.issues[0]!, branch)}`, "INVALID_REQUEST");
-  return request.data;
+  return `{${fields.join(",")}}`;
 }
 
 export const productPanelsRouter = Router();
@@ -140,7 +125,7 @@ export const productPanelOpeningRouter = Router();
 productPanelOpeningRouter.get(APPLICATION_OPEN_PATH.slice("/product-panels".length), wrap(async (req, res) => {
   const ref = applicationEntryResolutionQuerySchema.parse(req.query);
   const credentials = { token: getTokenFromRequest(req), apiKey: getApiKeyFromRequest(req), locale: resolveLocale(getLocaleFromRequest(req)) };
-  const { owner, entry, frame, content, projections, componentUsable } = await openApplicationDefinitions(ref, credentials);
+  const { owner, entry, frame, content, projections, componentUsable, applicationAssets } = await openApplicationDefinitions(ref, credentials);
   await runWithLogContext(owner, async () => {
     const render = async (root: typeof content) => {
       if (!root) return "null";
@@ -149,7 +134,7 @@ productPanelOpeningRouter.get(APPLICATION_OPEN_PATH.slice("/product-panels".leng
         readBundledPanelProjections(owner, credentials, projectionIds, { records: projections, componentUsable }),
         readPanelDomainComponents({ domainId: panel.domainId, credentials, componentUsable }, panel.manifest.components),
       ]);
-      return renderPanelJson(panel, bundled, components);
+      return renderPanelJson(panel, bundled, components, applicationAssets);
     };
     const [frameJson, contentJson] = await Promise.all([render(frame), render(content)]);
     res.set("Cache-Control", "no-store").type("json")
@@ -194,12 +179,14 @@ productPanelsRouter.get("/:id", wrap(async (req, res) => {
   const use = placement?.use;
   if (use && (!isApplicationPanelUse(use) || use.panelId !== id))
     throw new HttpError(404, "This entry does not use the requested panel", "PANEL_ENTRY_UNAVAILABLE");
-  const [projections, domainComponents] = await Promise.all([
+  const needsAssets = "source" in query && scanPanelContentAssetReferences(panel.content).all.length > 0;
+  const [projections, domainComponents, applicationAssets] = await Promise.all([
     query.includeProjections === "1"
       ? readBundledPanelProjections(owner, credentials, bundledPanelProjectionIds(panel, use?.inputs)) : undefined,
     panel.manifest?.components ? readPanelDomainComponents({ domainId: panel.domainId, credentials }, panel.manifest.components) : undefined,
+    needsAssets ? applicationAssetsStore.listManifest(owner.domainId, query.applicationId) : undefined,
   ]);
-  res.type("json").send(renderPanelJson(panel, projections, domainComponents));
+  res.type("json").send(renderPanelJson(panel, projections, domainComponents, applicationAssets));
 }));
 productPanelsRouter.put("/:id", wrap(async (req, res) => {
   const c = context(req), { id } = domainProductIdParamsSchema.parse(req.params);
@@ -271,31 +258,38 @@ productPanelsInternalRouter.post("/validate-references",
       const { owner, credentials } = context(req);
       if (!owner.userId || owner.userId !== req.header(APPLICATION_REGISTRANT_HEADER) || owner.domainId !== request.domainId)
         throw new HttpError(403, "Registration credentials must match the authenticated registrant and domain", "APPLICATION_REGISTRANT_MISMATCH");
-      await validateApplicationPanelReferences({ ...request, registrant: credentials }, getLocaleFromRequest(req));
+      const locale = getLocaleFromRequest(req);
+      await validateApplicationPanelReferences({ ...request, registrant: credentials }, locale);
+      if (request.initialOpenEntries) {
+        res.json(await readInitialEntryCandidates(request.domainId, request.initialOpenEntries, locale));
+        return;
+      }
     }
     res.sendStatus(204);
   }),
 );
 
 export const panelOperationsRouter = Router();
+function parseOperationQueryJson(value: unknown, label: string): unknown {
+  if (typeof value !== "string") return value;
+  try { return JSON.parse(value); }
+  catch { throw new HttpError(400, `Invalid ${label} JSON`, "INVALID_REQUEST"); }
+}
+
 panelOperationsRouter.get("/panel-operations/descriptor", wrap(async (req, res) => {
   const { owner, credentials } = context(req);
-  const { memberPath, ...scope } = req.query;
-  let path: unknown = memberPath;
-  if (typeof memberPath === "string") {
-    try { path = JSON.parse(memberPath); }
-    catch { throw new HttpError(400, "Invalid member path JSON", "INVALID_REQUEST"); }
-  }
-  const query = panelOperationRefSchema.parse({ ...scope, memberPath: path });
+  const { memberPath, source, ...scope } = req.query;
+  const query = panelOperationRefSchema.parse({
+    ...scope,
+    ...(source !== undefined && { source: parseOperationQueryJson(source, "candidate source") }),
+    memberPath: parseOperationQueryJson(memberPath, "member path"),
+  });
   res.json(panelOperationDescriptorResponseSchema.parse(await readPanelOperationDescriptor(owner, credentials, query)));
 }));
 panelOperationsRouter.post("/panel-operations/read", wrap(async (req, res) => {
   const { owner, credentials } = context(req);
   const input = readPanelOperationRequestSchema.parse(req.body);
-  const preview = req.header(BUILD_TEST_HEADER);
-  const reader = preview === undefined
-    ? credentials : { ...credentials, headers: { ...credentials.headers, [BUILD_TEST_HEADER]: preview } };
-  const result = await readPanelOperation(owner, reader, input);
+  const result = await readPanelOperation(owner, credentials, input);
   if (result.kind !== "file") {
     res.json(readPanelOperationResponseSchema.parse(result));
     return;
@@ -348,14 +342,20 @@ panelOperationsRouter.post("/panel-operations/intents", wrap(async (req, res) =>
 panelOperationsRouter.get("/panel-operation-intents/:intentId", wrap(async (req, res) => {
   const { owner, credentials } = context(req);
   const { intentId } = panelHumanOperationIntentParamsSchema.parse(req.params);
-  const use = Object.keys(req.query).length ? panelUseRefSchema.parse(req.query) : undefined;
-  res.json(await projectPanelOperationIntent(owner, intentId, use, credentials));
+  const scope = "source" in req.query
+    ? dispatchPanelHumanOperationIntentRequestSchema.required().parse({
+      ...req.query, source: parseOperationQueryJson(req.query.source, "candidate source"),
+    }).source
+    : Object.keys(req.query).length ? panelUseRefSchema.parse(req.query) : undefined;
+  res.json(await projectPanelOperationIntent(owner, intentId, scope, credentials));
 }));
 panelOperationsRouter.post("/panel-operations/intents/:intentId/dispatch", wrap(async (req, res) => {
   const { owner, credentials } = context(req);
   const { intentId } = panelHumanOperationIntentParamsSchema.parse(req.params);
-  dispatchPanelHumanOperationIntentRequestSchema.parse(req.body);
-  res.set("Cache-Control", "no-store").json(panelHumanOperationDispatchResponseSchema.parse(await dispatchHumanPanelOperation(owner, credentials, intentId)));
+  const { source } = dispatchPanelHumanOperationIntentRequestSchema.parse(req.body);
+  res.set("Cache-Control", "no-store").json(panelHumanOperationDispatchResponseSchema.parse(
+    await dispatchHumanPanelOperation(owner, credentials, intentId, source),
+  ));
 }));
 panelOperationsRouter.post("/panel-operations/intents/:intentId/cancel", wrap(async (req, res) => {
   const { owner } = context(req);
@@ -379,14 +379,14 @@ panelOperationsRouter.post("/panel-operations/local-confirmations", wrap(async (
   if (!root) {
     throw new HttpError(409, "Execution has no authenticated human session", "USER_SESSION_UNAVAILABLE");
   }
-  const buildTest = run.channel.authority.executionKind === "build-test";
-  if (buildTest && (!isLivePresentationEligibleRun({
+  const preview = run.channel.authority.executionKind === "preview";
+  if (preview && (!isLivePresentationEligibleRun({
     host: "workbench", owner, runId: input.agentRun.runId, sessionId: run.sessionId, channel: run.channel,
   }) || !hasActivePresentationForRun("workbench", owner, input.agentRun.runId))) {
-    throw new HttpError(422, "Management operations do not support test data", "BUILD_TEST_UNSUPPORTED");
+    throw new HttpError(422, PREVIEW_WRITE_MESSAGE, PREVIEW_WRITE_FORBIDDEN);
   }
   const settings = await panelOperationStore.settings(owner, root);
-  const autoMode = !buildTest && !input.requireConfirmation && !settings.confirmBeforeExecute;
+  const autoMode = !preview && !input.requireConfirmation && !settings.confirmBeforeExecute;
   const intentId = randomUUID();
   const questionId = autoMode ? null : randomUUID();
   if (!autoMode && questionId) {

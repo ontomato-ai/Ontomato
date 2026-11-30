@@ -359,7 +359,7 @@ describe("built-in model panels", () => {
                   handlerRef: ADD_MODEL_ENTRY,
                   label: "Add model",
                   effect: "write",
-                  target: { source: "draft" },
+                  target: { source: "input", input: "target" },
                   inputSchema: {},
                   resultSchema: {},
                   batch: false,
@@ -396,7 +396,7 @@ describe("built-in model panels", () => {
           return Response.json({
             status: "ready",
             value: {
-              values: { name: "openai-main", provider: "openai", apiBase: "https://api.openai.com/v1", apiKey: "", extraHeaders: [] },
+              values: { name: "openai-main", provider: "openai", apiBase: "https://api.openai.com/v1", apiKey: "" },
               fields: [
                 { path: "/name", label: "Connection name", required: true, readOnly: true, valueSchema: { type: "string" }, control: { kind: "text" } },
                 { path: "/apiKey", label: "API key", required: false, readOnly: false, valueSchema: { type: "string" }, control: { kind: "text", secret: true } },
@@ -418,7 +418,7 @@ describe("built-in model panels", () => {
                 upstreamModel: "gpt-4o",
                 type: "chat",
                 typeLabel: "Chat",
-                specs: "262,144 ctx",
+                specs: { kind: "json", value: { text: "256K", capabilities: [{ icon: "◉", label: "Image input" }] } },
                 defaultTag: "Default chat",
               },
             }],
@@ -434,13 +434,27 @@ describe("built-in model panels", () => {
           return Response.json({ status: "empty" });
         }
         if (slot === "createModelForm") {
+          const restored = request.runtimeParams?.changedField === "/capabilities";
           return Response.json({
             status: "ready",
             value: {
-              values: { name: "", model: "" },
+              values: {
+                name: "", model: "", contextWindow: null, capabilities: restored ? ["reasoning"] : ["vision"],
+                directoryOverrides: restored ? [] : ["capabilities"],
+              },
+              sections: [{ key: "capabilities", title: "Capabilities" }, { key: "parameters", title: "Parameters" },
+                { key: "request", title: "Headers and request body" }],
               fields: [
                 { path: "/name", label: "Public name", required: true, readOnly: false, valueSchema: { type: "string" }, control: { kind: "text" } },
                 { path: "/model", label: "Upstream model ID", required: true, readOnly: false, valueSchema: { type: "string" }, control: { kind: "text" } },
+                { path: "/capabilities", label: "Capabilities", section: "capabilities", required: false, readOnly: false,
+                  valueSchema: { type: ["array", "null"] }, refreshOnChange: true,
+                  control: { kind: "select", multiple: true, options: [
+                    { value: "vision", label: "Image input", description: null, disabled: false, disabledReason: null },
+                    { value: "reasoning", label: "Reasoning", description: null, disabled: false, disabledReason: null },
+                  ] } },
+                { path: "/contextWindow", label: "Context window", section: "parameters", required: false, readOnly: false,
+                  valueSchema: { type: ["number", "null"] }, control: { kind: "number", presentation: "stepper", placeholder: "262144" } },
               ],
               errors: [],
               save: { method: "POST", path: "/api/data-query/model-settings/add-model", bodySchema: {} },
@@ -462,7 +476,7 @@ describe("built-in model panels", () => {
       const apiKeyInput = document.querySelector<HTMLInputElement>('[data-field="/apiKey"] input');
       expect(apiKeyInput?.type).toBe("password");
       expect(apiKeyInput?.value).toBe("");
-    }, { timeout: 3000 });
+    });
 
     const testBtn = await vi.waitFor(() => {
       const btn = document.querySelector<HTMLButtonElement>('[data-operation="testModel"]');
@@ -496,11 +510,48 @@ describe("built-in model panels", () => {
       const buttons = [...actions!.querySelectorAll<HTMLButtonElement>("button")];
       expect(buttons.map((button) => button.textContent?.trim())).toEqual(["Cancel", "Add model"]);
       return buttons[0]!;
-    }, { timeout: 3000 });
+    });
     cancelBtn.click();
 
     await vi.waitFor(() => {
       expect(document.querySelector(".sdk-owner-form-actions")).toBeNull();
+    });
+    const addModel = [...document.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === "Add model");
+    expect(addModel).toBeDefined();
+    addModel!.click();
+
+    const parameterTab = await vi.waitFor(() => {
+      const tab = [...document.querySelectorAll<HTMLButtonElement>(".mc-model-form-tabs [role=tab]")]
+        .find((item) => item.textContent?.trim() === "Parameters");
+      expect(tab).toBeDefined();
+      return tab!;
+    });
+    parameterTab.click();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-field="/model"] input')).not.toBeNull();
+      expect(document.querySelector('[data-field="/contextWindow"] input')?.getAttribute("placeholder")).toBe("262144");
+    });
+    const preset = [...document.querySelectorAll<HTMLButtonElement>(".mc-model-form-presets button")]
+      .find((item) => item.textContent?.trim() === "128K")!;
+    preset.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector<HTMLInputElement>('[data-field="/contextWindow"] input')?.value).toBe("131072"));
+
+    const capabilityTab = [...document.querySelectorAll<HTMLButtonElement>(".mc-model-form-tabs [role=tab]")]
+      .find(button => button.textContent?.trim() === "Capabilities")!;
+    capabilityTab.click();
+    const restoreDirectory = () => [...document.querySelectorAll<HTMLButtonElement>('[data-field="/capabilities"] button')]
+      .find(button => button.textContent?.trim() === "Follow directory");
+    const restoreButton = await vi.waitFor(() => {
+      expect(document.querySelector('[data-field="/capabilities"]')?.textContent).toContain("Image input");
+      expect(restoreDirectory()).toBeDefined();
+      return restoreDirectory()!;
+    });
+    restoreButton.click();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-field="/capabilities"]')?.textContent).toContain("Reasoning");
+      expect(restoreDirectory()).toBeUndefined();
     });
   });
 
@@ -566,24 +617,29 @@ describe("built-in model panels", () => {
           return Response.json({
             status: "ready",
             value: {
-              values: { defaultModel: "gpt-4o", embeddingModel: "embed-3" },
+              values: { defaultSelection: { modelId: "gpt-4o", reasoningLevel: "low" }, embeddingModel: "embed-3" },
+              sections: [{ key: "defaults", title: "Domain defaults" }],
               fields: [
                 {
-                  path: "/defaultModel",
+                  path: "/defaultSelection",
+                  section: "defaults",
                   label: "Domain default chat model",
                   required: false,
                   readOnly: false,
-                  valueSchema: { type: "string" },
+                  valueSchema: { type: "object" },
                   control: {
                     kind: "select",
+                    presentation: "cascade",
                     options: [
-                      { value: "", label: "No default", description: null, disabled: false, disabledReason: null },
-                      { value: "gpt-4o", label: "gpt-4o", description: null, disabled: false, disabledReason: null },
+                      { value: { modelId: null }, label: "No default", description: null, disabled: false, disabledReason: null },
+                      { value: { modelId: "gpt-4o" }, label: "Default (omit)", groupPath: ["gpt-4o"], description: null, disabled: false, disabledReason: null },
+                      { value: { modelId: "gpt-4o", reasoningLevel: "low" }, label: "Low", groupPath: ["gpt-4o"], description: null, disabled: false, disabledReason: null },
                     ],
                   },
                 },
                 {
                   path: "/embeddingModel",
+                  section: "defaults",
                   label: "Domain embedding model",
                   required: false,
                   readOnly: false,
@@ -591,7 +647,7 @@ describe("built-in model panels", () => {
                   control: {
                     kind: "select",
                     options: [
-                      { value: "", label: "No embedding", description: null, disabled: false, disabledReason: null },
+                      { value: "@none", label: "No embedding", description: null, disabled: false, disabledReason: null },
                       { value: "embed-3", label: "embed-3 · 1536 dim", description: null, disabled: false, disabledReason: null },
                     ],
                   },
@@ -632,7 +688,12 @@ describe("built-in model panels", () => {
 
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain("Embedding configuration changed; rebuild vectors (0/10).");
-    }, { timeout: 3000 });
+      const form = document.querySelector(".mu-form-wrap");
+      // The model and its reasoning level are one field, closed on "model · level".
+      expect(form?.querySelector('[data-field="/defaultSelection"] .sdk-form-cascade-value')?.textContent?.trim(),
+        form?.textContent?.trim()).toBe("gpt-4o · Low");
+      expect(form?.querySelector('[data-field="/defaultReasoningLevel"]')).toBeNull();
+    });
     const rebuildBtn = [...document.querySelectorAll<HTMLButtonElement>("button")]
       .find((button) => button.textContent?.trim() === "Rebuild vectors");
     expect(rebuildBtn).toBeDefined();

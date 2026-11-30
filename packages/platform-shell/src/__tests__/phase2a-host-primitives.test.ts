@@ -6,7 +6,6 @@ import { computed, effectScope, ref } from "vue";
 import { flushPromises } from "@vue/test-utils";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
 import type { ApplicationEntryMenu, ProductPanel } from "@ontomato/contracts/product-panels";
-import type { PanelHostMessage } from "@ontomato/contracts/panel-host";
 import { ElMessageBox } from "element-plus";
 import { confirmUnsavedSwitch } from "../confirm-danger";
 import {
@@ -14,7 +13,6 @@ import {
   type DirectPanelRun,
   type PanelHostLabels,
   type PanelHostPort,
-  type PanelSdkRelease,
 } from "../panel-host";
 
 const labels: PanelHostLabels = {
@@ -38,24 +36,6 @@ const samplePanel: ProductPanel = {
   editable: true,
   createdAt: "2026-11-25T00:00:00.000Z",
   updatedAt: "2026-11-25T00:00:00.000Z",
-};
-
-const sdk: PanelSdkRelease = {
-  base: "/sdk",
-  manifest: {
-    version: "1.0.0",
-    product: "ontomato",
-    components: "components.json",
-    executionContext: 1,
-    hostTransport: 1,
-    messageBridge: 1,
-    stylesheet: "sdk.css",
-    check: "check.mjs",
-    packageComponents: "node/package-components.mjs",
-    libraries: {},
-    docs: "docs.md",
-    entries: { vue: "vue.js" },
-  },
 };
 
 describe("confirmUnsavedSwitch", () => {
@@ -123,7 +103,7 @@ describe("confirmUnsavedSwitch", () => {
 });
 
 describe("usePanelInstance currentUser propagation", () => {
-  it("passes trimmed currentUser to DirectPanelRun and iframe PanelHostMessage", async () => {
+  it("passes trimmed currentUser to DirectPanelRun", async () => {
     const use = {
       id: "use-sample",
       names: { en: "use-sample" },
@@ -138,9 +118,7 @@ describe("usePanelInstance currentUser propagation", () => {
       pageKey: "sample-direct",
       use: useRef,
       source: async () => ({ kind: "registered", applicationId: "app-sample", use, panel: samplePanel }),
-      panel: async () => samplePanel,
-      release: async () => sdk,
-      frame: () => ({ open() {}, dispose() {} }),
+      panel: async () => ({ panel: samplePanel }),
       snapshot: async () => ({ panel: { id: samplePanel.id, revision: 1 }, projections: [] }),
       coded: async (_source, run) => {
         seenRuns.push(run);
@@ -181,38 +159,6 @@ describe("usePanelInstance currentUser propagation", () => {
     expect(seenRuns[0]?.currentUser?.()).toEqual({ displayName: "  Alice Wang  " });
     scope.stop();
 
-    const framePanel: ProductPanel = {
-      ...samplePanel,
-      content: { html: "<div>sample</div>" },
-    };
-    const iframePort: PanelHostPort = {
-      pageKey: "sample-frame",
-      use: useRef,
-      source: async () => ({ kind: "registered", applicationId: "app-sample", use, panel: framePanel }),
-      panel: async () => framePanel,
-      release: async () => sdk,
-      frame: () => ({ open() {}, dispose() {} }),
-      snapshot: async () => ({ panel: { id: framePanel.id, revision: 1 }, projections: [] }),
-      coded: async () => { throw new Error("unused"); },
-      current: async () => true,
-      mode: { kind: "view" },
-    };
-
-    const frameScope = effectScope();
-    let frameView!: ReturnType<typeof usePanelInstance>;
-    frameScope.run(() => {
-      frameView = usePanelInstance(iframePort, {
-        labels,
-        label: () => "Sample",
-        address: () => "/sample",
-        initial: () => ({}),
-        currentUser: () => ({ displayName: "  Alice Wang  " }),
-      });
-    });
-    await frameView.ready;
-    await flushPromises();
-    expect(frameView.document.value).toContain('"currentUser":{"displayName":"Alice Wang"}');
-    frameScope.stop();
   });
 });
 

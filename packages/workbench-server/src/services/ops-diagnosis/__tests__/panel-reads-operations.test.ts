@@ -9,6 +9,7 @@ import { panelReadOperationResultSchema } from "@ontomato/contracts/panel-operat
 import { workbenchManagement } from "@ontomato/contracts/workbench-management";
 import type { DiagnosisEvidence } from "@ontomato/contracts/ops-diagnosis";
 import {
+  AGENT_SESSION,
   AUTOTEST_CASE_ARTIFACT,
   AUTOTEST_RUN,
   BUILD_TURN_EVIDENCE,
@@ -33,17 +34,26 @@ import { HttpError } from "../../../utils/errors";
 import { installWorkbenchIdentity } from "../../../identity/installed";
 import { buildTurnWorkspace } from "../../../platform/diagnosis/observe/workspaces/builder";
 import { loadManifest, saveManifest } from "../../../platform/diagnosis/observe/workspaces/store";
-import { describeServerOperation, panelServerOperation, type PanelOperationHost, type PanelReadServerOperation, type PanelWriteServerOperation } from "../../product-panels/server-operations";
+import {
+  describeServerOperation, panelServerOperation, type PanelOperationAvailabilityTarget, type PanelOperationHost, type PanelReadServerOperation,
+  type PanelServerOperation, type PanelWriteServerOperation,
+} from "../../product-panels/server-operations";
+import { ready, refusalsOf } from "../../product-panels/__tests__/availability-fixture";
 import { unwrapReadDirective } from "../../product-panels/read-directive";
+import type { RegisteredDataReadContext } from "../../product-panels/registered-data-read";
+import type { JavaPanelReadResult } from "../../product-panels/java-panel-reads";
 import { platformTypeEntries } from "../../product-panels/type-table";
 import {
-  createAutotestCaseArtifactReadAdapter,
-  createAutotestRunReadAdapter,
-  createDslQueryReadAdapter,
-  createOpsKnowledgeReadAdapter,
-  createTurnEvidenceReadAdapter,
-  DEFAULT_DSL_QUERY_TEXT,
+  createRegisteredAutotestCaseArtifactReadAdapter,
+  createRegisteredAutotestRunReadAdapter,
   encodeAutotestCaseArtifactKey,
+} from "../autotest-panel-reads";
+import {
+  DEFAULT_DSL_QUERY_TEXT,
+  dslQueryReads,
+  opsDiagnosisDataReadRegistrations,
+  opsKnowledgeFileReads,
+  turnEvidenceReads,
 } from "../panel-reads";
 import { registerDslResultSectionProvider } from "../panel-operations";
 
@@ -146,6 +156,33 @@ vi.mock("../../../config/application", async importOriginal => {
 const jsonHeaders = new Headers({ "content-type": "application/json" });
 const backendJson = (payload: unknown) => ({ headers: jsonHeaders, text: JSON.stringify(payload) });
 
+/** An operation's refusal for one target as the reader in domain-a, its management gate read answering the operation id. */
+async function refusalFor(operation: PanelServerOperation, target: PanelOperationAvailabilityTarget, management: { id: string }) {
+  const context = { owner: { domainId: "domain-a", userId: "user-1" }, credentials: { token: "tok", locale: "en" }, locale: "en" };
+  const { refusals: [refusal], reads } = await refusalsOf(operation, [target], () => ready(management.id), { context });
+  expect(reads).toEqual([{ call: { type: target!.objectType, name: "record", parameters: {} } }]);
+  return refusal;
+}
+
+/** Present one registered ops read from its Java batch item, using the same registered plan the panel batch uses. */
+async function presentRegisteredOpsRead(
+  typeId: string, method: string, result: JavaPanelReadResult, params: Record<string, unknown> = {},
+) {
+  const registration = opsDiagnosisDataReadRegistrations.find(item => item.typeId === typeId && item.method === method);
+  expect(registration, `registered read ${typeId}.${method}`).toBeDefined();
+  const context = {
+    owner: { domainId: "domain-a", userId: "user-1" },
+    credentials: { token: "tok", locale: "en" },
+    selection: { kind: "platform" as const, typeId, method },
+    params,
+    inputs: {},
+    projection: {} as RegisteredDataReadContext["projection"],
+    cache: undefined as unknown as RegisteredDataReadContext["cache"],
+  };
+  const plan = await registration!.plan(context);
+  return plan.present([result], context);
+}
+
 function makeHost(domainId = "domain-a", locale = "en"): PanelOperationHost {
   const actor = { owner: { domainId, userId: "user-1" }, credentials: { token: "tok", locale } };
   return {
@@ -156,6 +193,88 @@ function makeHost(domainId = "domain-a", locale = "en"): PanelOperationHost {
     request: vi.fn(),
   };
 }
+
+it("validates the registered conversation panel and its application-provided diagnosis destination", async () => {
+  const root = path.resolve(__dirname, "../../../../../..");
+  const { checkBuiltinPanelSource } = await import(path.join(root, "agent-skills/ontomato-app-builder/scripts/panel-check.mjs"));
+  await checkBuiltinPanelSource(path.join(root, "packages/workbench-ui/resources/builtin-panels/agents-conversation"),
+    { ...panelCheck, draftReadOperationIds: [] });
+  const { workbenchApplications } = await import("../../applications/builtins");
+  const doctorEntry = workbenchApplications.find(app => app.id === "operations")!.declaration.panelUses!
+    .find(use => use.id === "ops-diagnosis")!;
+  const conversation = workbenchApplications.find(app => app.id === "agents")!.declaration.panelUses!.find(use => use.id === "agents");
+  expect(conversation).toMatchObject({ panelId: "builtin-product-agents-conversation", inputs: { diagnosisPath: { literal: doctorEntry.path } } });
+});
+
+it("registers turn diagnosis on the source session and accepts only the run as input", () => {
+  const operation = objectWrite("agentSessions.diagnoseTurn");
+  const sessionId = "5164cbef-036e-4bb5-a128-d1e7b3eddf04";
+  const runId = "4dc6ed8a-4fa7-4af8-bf60-fb2cf19706fa";
+
+  expect(operation).toMatchObject({
+    binding: { kind: "PlatformOperation", id: "agentSessions.diagnoseTurn" },
+    kind: "action", effect: "write", batch: false, targetType: AGENT_SESSION,
+  });
+  expect(operation.targetSchema.parse({ kind: "object", objectType: AGENT_SESSION, primaryKey: sessionId }))
+    .toMatchObject({ primaryKey: sessionId });
+  expect(operation.inputSchema.parse({ runId })).toEqual({ runId });
+  expect(operation.inputSchema.safeParse({ runId, sessionId }).success).toBe(false);
+  expect(operation.inputSchema.safeParse({}).success).toBe(false);
+});
+
+it("refuses a run belonging to another source session before creating or sending a diagnosis", async () => {
+  const { assistantStore } = await import("../../assistant/store");
+  const sourceSessionId = "86ec92c9-9084-4948-9622-44ea4728a582";
+  const otherSessionId = "01ceba12-57a2-4550-ad5b-e2010978ad56";
+  const runId = "457bc30b-b963-46a4-963d-16dd73d8fa03";
+  const turn = vi.spyOn(assistantStore, "turn").mockResolvedValue({
+    session_id: otherSessionId,
+  } as Awaited<ReturnType<typeof assistantStore.turn>>);
+  try {
+    const operation = objectWrite("agentSessions.diagnoseTurn");
+    const host = makeHost();
+    const target = { kind: "object" as const, objectType: AGENT_SESSION, primaryKey: sourceSessionId };
+    const answer = await operation.execute(host, target, { runId }, "0e7a3897-d241-46ba-b130-cb6eddd3aa64");
+    expect(answer).toMatchObject({ kind: "refusal", message: "Run not found" });
+    expect(turn).toHaveBeenCalledWith(runId, host.executor.owner);
+    expect(host.requestWorkbench).not.toHaveBeenCalled();
+  } finally {
+    turn.mockRestore();
+  }
+});
+
+it.each([
+  { name: "admitted", doctor: true, enabled: true, use: true, entry: true, readable: true, available: true },
+  { name: "missing doctor", doctor: false, enabled: true, use: true, entry: true, readable: true, available: false },
+  { name: "disabled doctor", doctor: true, enabled: false, use: true, entry: true, readable: true, available: false },
+  { name: "doctor USE denied", doctor: true, enabled: true, use: false, entry: true, readable: true, available: false },
+  { name: "diagnosis entry denied", doctor: true, enabled: true, use: true, entry: false, readable: true, available: false },
+  { name: "unreadable source", doctor: true, enabled: true, use: true, entry: true, readable: false, available: false },
+])("admits the registered diagnosis action for $name", async scenario => {
+  const { assistantStore } = await import("../../assistant/store");
+  const { workbenchApplications, opsDiagnosisPath } = await import("../../applications/builtins");
+  const ops = workbenchApplications.find(app => app.id === "operations")!;
+  const host = makeHost();
+  const { owner, credentials } = host.executor;
+  const target = { kind: "object" as const, objectType: AGENT_SESSION, primaryKey: "source" };
+  const doctor = vi.spyOn(assistantStore, "opsDiagnosis").mockResolvedValue(scenario.doctor ? {
+    id: "doctor", domain_id: owner.domainId, owner_id: null, enabled: scenario.enabled,
+  } as NonNullable<Awaited<ReturnType<typeof assistantStore.opsDiagnosis>>> : undefined);
+  const readable = vi.spyOn(assistantStore, "readableSessions").mockResolvedValue(new Set(scenario.readable ? ["source"] : []));
+  try {
+    const visibility = { AGENT: { USE: { all: false, authorId: null, fixed: false, objectIds: scenario.use ? ["doctor"] : [] } } };
+    const { refusals, reads } = await refusalsOf(objectWrite("agentSessions.diagnoseTurn"), [target], () =>
+      ready([{ ...ops, ...ops.declaration, releaseId: null, entryPaths: scenario.entry ? [opsDiagnosisPath] : [] }], visibility),
+      { context: { owner, credentials, locale: "en" } });
+    expect(reads).toEqual([{ call: { type: "platform:Application", name: "navigation", parameters: {} },
+      visibleKinds: [{ kind: "AGENT", verbs: ["USE"] }] }]);
+    expect(refusals).toEqual([scenario.available ? undefined : { reason: "Turn diagnosis is unavailable." }]);
+    expect(readable).toHaveBeenCalledWith(owner, ["source"]);
+  } finally {
+    doctor.mockRestore();
+    readable.mockRestore();
+  }
+});
 
 function turnEvidence(turnKey: string): DiagnosisEvidence {
   return {
@@ -225,7 +344,7 @@ afterEach(() => {
 describe("Observe and Autotest panel owner reads and operations", () => {
   it("lists and reads OpsKnowledge documents including directory index.md and enforces management access", async () => {
     fs.writeFileSync(path.join(mocks.knowledgeDir, "guides/index.md"), "# Guides Index\n\nOverview.", "utf8");
-    const adapter = createOpsKnowledgeReadAdapter({ domainId: "domain-a", userId: "user-1" }, { token: "tok", locale: "en" });
+    const adapter = opsKnowledgeFileReads("en");
     const files = await adapter.files();
     expect(files.map((item) => item.primaryKey)).toEqual(["guides/index.md", "guides/logs.md", "index.md"]);
     expect(files[0]!.className).toBe(OPS_KNOWLEDGE);
@@ -238,9 +357,20 @@ describe("Observe and Autotest panel owner reads and operations", () => {
     expect(doc.label).toBe("Log Guide");
     expect(doc.fields.path).toBe("guides/logs.md");
     expect(doc.fields.content).toContain("Check logs.");
+    expect(mocks.assertManagement).not.toHaveBeenCalled();
 
-    mocks.assertManagement.mockRejectedValueOnce(new HttpError(403, "Operation forbidden"));
-    await expect(adapter.files()).rejects.toMatchObject({ status: 403 });
+    await expect(presentRegisteredOpsRead(OPS_KNOWLEDGE, "files", {
+      status: "forbidden", error: "Operation forbidden",
+    })).rejects.toMatchObject({ response: { status: "forbidden", reason: "Operation forbidden" } });
+    await expect(presentRegisteredOpsRead(OPS_KNOWLEDGE, "files", {
+      status: "error", error: "Management owner unavailable", code: "DEPENDENCY_UNAVAILABLE",
+    })).rejects.toMatchObject({ response: {
+      status: "error", message: "Management owner unavailable", code: "DEPENDENCY_UNAVAILABLE",
+    } });
+    expect(mocks.assertManagement).not.toHaveBeenCalled();
+    await expect(presentRegisteredOpsRead(OPS_KNOWLEDGE, "files", {
+      status: "ready", payload: "wrong-approval",
+    })).rejects.toThrow(/invalid_literal/u);
   });
 
   it("isolates TurnEvidence by domain and supports retention, build, delete, and ZIP download", async () => {
@@ -275,7 +405,7 @@ describe("Observe and Autotest panel owner reads and operations", () => {
       "utf8",
     );
 
-    const adapter = createTurnEvidenceReadAdapter({ domainId: "domain-a", userId: "user-1" }, { token: "tok", locale: "en" });
+    const adapter = turnEvidenceReads({ domainId: "domain-a", userId: "user-1" }, "en");
     const listed = await adapter.list();
     expect(listed.map((r) => r.primaryKey)).toEqual([turnA]);
 
@@ -293,14 +423,17 @@ describe("Observe and Autotest panel owner reads and operations", () => {
     const unkeepOp = objectWrite(UNKEEP_TURN_EVIDENCE);
     const target = { kind: "object" as const, objectType: TURN_EVIDENCE, primaryKey: turnA };
 
-    expect(await keepOp.unavailable?.(host, target)).toBeUndefined();
-    expect(await unkeepOp.unavailable?.(host, target)).toBeDefined();
+    const turnRead = workbenchManagement.opsTurnEvidenceRead;
+    expect(await refusalFor(keepOp, target, turnRead)).toBeUndefined();
+    expect(await refusalFor(unkeepOp, target, turnRead)).toBeDefined();
     expect(await keepOp.execute(host, target, {}, "i1")).toMatchObject({ kind: "success" });
-    expect(await keepOp.unavailable?.(host, target)).toBeDefined();
-    expect(await unkeepOp.unavailable?.(host, target)).toBeUndefined();
+    expect(await refusalFor(keepOp, target, turnRead)).toBeDefined();
+    expect(await refusalFor(unkeepOp, target, turnRead)).toBeUndefined();
+    // A turn of another domain is not found rather than judged.
+    expect(await refusalFor(keepOp, { ...target, primaryKey: turnOther }, turnRead)).toEqual({ reason: "Turn workspace not found" });
 
     const downloadOp = objectRead(DOWNLOAD_TURN_EVIDENCE);
-    expect(await downloadOp.unavailable?.(host, target)).toBeUndefined();
+    expect(await refusalFor(downloadOp, target, turnRead)).toBeUndefined();
     const downloaded = await downloadOp.execute(host, { target, input: {} });
     expect(downloaded.kind).toBe("file");
     if (downloaded.kind === "file") {
@@ -328,9 +461,9 @@ describe("Observe and Autotest panel owner reads and operations", () => {
     const keptKey = "turn.threadA.4";
     const host = makeHost();
     const { domainId } = host.executor.owner;
-    const adapter = createTurnEvidenceReadAdapter(host.executor.owner, host.executor.credentials);
+    const adapter = turnEvidenceReads(host.executor.owner, host.locale);
     const other = makeHost("domain-b");
-    const otherAdapter = createTurnEvidenceReadAdapter(other.executor.owner, other.executor.credentials);
+    const otherAdapter = turnEvidenceReads(other.executor.owner, other.locale);
     saveManifest(keptKey, { workspaceId: keptKey, domainId, status: "completed", createdAt: "2026-11-25T01:00:00.000Z" });
     mocks.keptArtifacts.add(`turn-workspace:${keptKey}`);
     if (mode === "rebuild") {
@@ -384,7 +517,7 @@ describe("Observe and Autotest panel owner reads and operations", () => {
   it("propagates a failed first collection and removes the in-progress Turn", async () => {
     const turnKey = "turn.threadA.3";
     const host = makeHost();
-    const adapter = createTurnEvidenceReadAdapter(host.executor.owner, host.executor.credentials);
+    const adapter = turnEvidenceReads(host.executor.owner, host.locale);
     const collection = holdTurnCollection();
     const build = globalWrite(BUILD_TURN_EVIDENCE).execute(host, null, { turnKey }, "i1");
     await collection.started;
@@ -446,7 +579,7 @@ describe("Observe and Autotest panel owner reads and operations", () => {
     );
     fs.writeFileSync(path.join(caseDir, "trace.json"), '{"ok":true}', "utf8");
 
-    const runAdapter = createAutotestRunReadAdapter({ domainId: "domain-a", userId: "user-1" }, { token: "tok", locale: "en" });
+    const runAdapter = createRegisteredAutotestRunReadAdapter({ domainId: "domain-a", userId: "user-1" }, "en", workbenchManagement.opsRunsRead.id);
     expect(await runAdapter.list()).toMatchObject([{ primaryKey: runId }]);
     const runRecord = await runAdapter.record(runId);
     expect(runRecord).toHaveProperty("fields");
@@ -468,7 +601,7 @@ describe("Observe and Autotest panel owner reads and operations", () => {
     expect(correctOnly[0]!.tones?.verdictLabel).toBe("success");
 
     const caseKey = encodeAutotestCaseArtifactKey(runId, "c1");
-    const caseAdapter = createAutotestCaseArtifactReadAdapter({ domainId: "domain-a", userId: "user-1" }, { token: "tok", locale: "en" });
+    const caseAdapter = createRegisteredAutotestCaseArtifactReadAdapter({ domainId: "domain-a", userId: "user-1" }, "en", workbenchManagement.opsRunsRead.id);
     const caseRecord = await caseAdapter.record(caseKey);
     expect(caseRecord.outputs).toEqual({ runId, caseId: "c1", hasEvidence: true });
     expect(caseRecord.tones).toMatchObject({ hasEvidence: "info", verdictLabel: "success" });
@@ -481,7 +614,8 @@ describe("Observe and Autotest panel owner reads and operations", () => {
     const keepRun = objectWrite(KEEP_AUTOTEST_RUN);
     const unkeepRun = objectWrite(UNKEEP_AUTOTEST_RUN);
     expect(await keepRun.execute(host, runTarget, {}, "r1")).toMatchObject({ kind: "success" });
-    expect(await unkeepRun.unavailable?.(host, runTarget)).toBeUndefined();
+    expect(await refusalFor(unkeepRun, runTarget, workbenchManagement.opsRunsRead)).toBeUndefined();
+    expect(await refusalFor(objectRead(DOWNLOAD_AUTOTEST_CASE_ARTIFACT), caseTarget, workbenchManagement.opsRunsRead)).toBeUndefined();
 
     const downloadRun = objectRead(DOWNLOAD_AUTOTEST_RUN);
     expect((await downloadRun.execute(host, { target: runTarget, input: {} })).kind).toBe("file");
@@ -508,22 +642,32 @@ describe("Observe and Autotest panel owner reads and operations", () => {
       expect(unwrapReadDirective(settled).directive).toBeUndefined();
     }
     const deleteRunOp = objectWrite(DELETE_AUTOTEST_RUN);
-    expect(await deleteRunOp.unavailable?.(host, runTarget)).toBeDefined();
+    expect(await refusalFor(deleteRunOp, runTarget, workbenchManagement.opsRunsRead)).toBeDefined();
     expect(await deleteRunOp.execute(host, runTarget, {}, "r2")).toMatchObject({ kind: "refusal", code: "RUN_BUSY" });
 
     mocks.activeRun = null;
-    expect(await deleteRunOp.unavailable?.(host, runTarget)).toBeUndefined();
+    expect(await refusalFor(deleteRunOp, runTarget, workbenchManagement.opsRunsRead)).toBeUndefined();
     expect(await deleteRunOp.execute(host, runTarget, {}, "r3")).toMatchObject({ kind: "success" });
     expect(await runAdapter.list()).toEqual([]);
   });
 
   it("reads the DSL draft form and executes dslQuery.execute with default 2 sections and provider-inserted middle sections", async () => {
-    const owner = { domainId: "domain-a", userId: "user-1" };
-    const viewer = { token: "tok", locale: "en" };
-    const adapter = createDslQueryReadAdapter(owner, viewer);
+    const adapter = dslQueryReads("en");
     const form = panelFormDescriptionSchema.parse(await adapter.form());
-    expect(mocks.assertManagement).toHaveBeenLastCalledWith(workbenchManagement.opsDslRead, owner, viewer);
     expect(form.values).toEqual({ dsl: DEFAULT_DSL_QUERY_TEXT });
+    expect(mocks.assertManagement).not.toHaveBeenCalled();
+    await expect(presentRegisteredOpsRead(DSL_QUERY, "form", {
+      status: "forbidden", error: "Operation forbidden",
+    })).rejects.toMatchObject({ response: { status: "forbidden", reason: "Operation forbidden" } });
+    await expect(presentRegisteredOpsRead(DSL_QUERY, "form", {
+      status: "error", error: "Management owner unavailable", code: "DEPENDENCY_UNAVAILABLE",
+    })).rejects.toMatchObject({ response: {
+      status: "error", message: "Management owner unavailable", code: "DEPENDENCY_UNAVAILABLE",
+    } });
+    await expect(presentRegisteredOpsRead(DSL_QUERY, "form", {
+      status: "ready", payload: "wrong-approval",
+    })).rejects.toThrow(/invalid_literal/u);
+    expect(mocks.assertManagement).not.toHaveBeenCalled();
     expect(form.fields).toHaveLength(1);
     expect(form.fields[0]).toMatchObject({
       path: "/dsl",
@@ -546,7 +690,7 @@ describe("Observe and Autotest panel owner reads and operations", () => {
     );
 
     const call = { target: { kind: "draft" as const }, input: { draft: { dsl: DEFAULT_DSL_QUERY_TEXT }, parameters: {} } };
-    const descriptor = await describeServerOperation(executeOp, host, "executeDsl");
+    const descriptor = await describeServerOperation(executeOp, host.locale, "executeDsl");
     expect(descriptor.resultSections?.map(({ id }) => id)).toEqual(["table", "raw"]);
 
     mocks.backendPost.mockRejectedValueOnce(new BackendUnavailableError("dsl/executeV1"));
@@ -655,12 +799,10 @@ describe("Observe and Autotest panel owner reads and operations", () => {
       unregister();
     }
 
-    for (const callDsl of [() => adapter.form(), () => executeOp.execute(host, call)]) {
-      mocks.assertManagement.mockRejectedValueOnce(new HttpError(403, "Forbidden", "PERMISSION_DENIED"));
-      await expect(callDsl()).rejects.toMatchObject({ status: 403, code: "PERMISSION_DENIED" });
-      mocks.assertManagement.mockRejectedValueOnce(new HttpError(502, "Unavailable", "DEPENDENCY_UNAVAILABLE"));
-      await expect(callDsl()).rejects.toMatchObject({ status: 503, code: "DEPENDENCY_UNAVAILABLE" });
-    }
+    mocks.assertManagement.mockRejectedValueOnce(new HttpError(403, "Forbidden", "PERMISSION_DENIED"));
+    await expect(executeOp.execute(host, call)).rejects.toMatchObject({ status: 403, code: "PERMISSION_DENIED" });
+    mocks.assertManagement.mockRejectedValueOnce(new HttpError(502, "Unavailable", "DEPENDENCY_UNAVAILABLE"));
+    await expect(executeOp.execute(host, call)).rejects.toMatchObject({ status: 503, code: "DEPENDENCY_UNAVAILABLE" });
   });
 
   it("validates ops-dsl-console builtin panel source with real draftReadOperationIds and 8-locale parity", async () => {

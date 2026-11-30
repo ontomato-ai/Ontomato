@@ -1,73 +1,46 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { tmpdir } from "node:os";
+import { describe, expect, it, vi } from "vitest";
+import { panelHumanOperationDispatchResponseSchema } from "@ontomato/contracts/panel-agent";
+import { GENERAL_SETTINGS } from "@ontomato/contracts/platform-object-types";
+import { generalSettingsOperations, saveGeneralSettings } from "../general-settings-panel";
 
-vi.mock("../../../config/application", () => ({ config: { dataQuery: { baseUrl: "http://java" }, apiBase: "/api" } }));
+const operation = generalSettingsOperations[0];
+const target = { kind: "object", objectType: GENERAL_SETTINGS, primaryKey: "general" } as const;
+const actor = { owner: { userId: "reader", domainId: "settings-domain" }, credentials: { token: "test-token", locale: "en" } };
+const message = "Enter a valid setting value.";
 
-import { installContentLayout } from "../../../content/layout";
-import { configureI18n } from "../../../i18n";
-import { appTextEn } from "../../../i18n/app-text-en";
-import { en, enLocaleMeta } from "../../../i18n/locales/en";
+describe("GeneralSettings.save", () => {
+  it.each([
+    [{ unknown: 1 }, "/unknown", "invalid_format"],
+    [{ knowledgeMaxResult: "10" }, "/knowledgeMaxResult", "invalid_number"],
+    [{ knowledgeMaxResult: 0 }, "/knowledgeMaxResult", "invalid_number"],
+    [{ lang: "" }, "/lang", "invalid_option"],
+  ] as const)("forwards %j and keeps the owner's field refusal", async (values, field, code) => {
+    const errors = [{ field, code, message }];
+    const receipt = { success: false, status: 400, code: "INVALID_GENERAL_SETTING", message, errors };
+    const request = vi.fn().mockImplementation(async () => Response.json(receipt));
+    const host = { initiator: actor, executor: actor, request, requestWorkbench: vi.fn() };
+    const input = { values, submittedFields: [field] };
+    expect(operation.inputSchema.parse(input)).toEqual(input);
 
-installContentLayout({ runtimeRoot: tmpdir(), prompts: [], publicSkillsRoot: tmpdir(), runtimeResources: [] });
-configureI18n({
-  defaultLocale: "en",
-  languageSwitchEnabled: true,
-  appTextLocale: "en",
-  packs: {
-    en: { messages: { ...en, ...appTextEn }, ...enLocaleMeta },
-  },
-});
-
-const { createGeneralSettingsReads } = await import("../general-settings-panel");
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
-describe("general settings panel owner reads", () => {
-  it("emits stepper controls with min=1 and step 1 / 10 for numeric settings", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        Response.json({
-          knowledgeMaxResult: 10,
-          dslCookerTimeout: 300000,
-          lang: "en",
-          languages: ["en", "zh-CN"],
-          fields: {
-            knowledgeMaxResult: { label: "Knowledge Max Results", help: "Max entries recalled" },
-            dslCookerTimeoutSeconds: { label: "DSL Timeout (s)", help: "Timeout in seconds" },
-            lang: { label: "Backend Language", help: "Data engine language" },
-          },
-        }),
-      ),
-    );
-
-    const reads = createGeneralSettingsReads({
-      owner: { userId: "u-1", domainId: "d-1" },
-      credentials: { token: "t", locale: "en" } as never,
+    const outcome = await operation.execute(host, target, input);
+    expect(request).toHaveBeenCalledWith("/api/data-query/businessConfig/saveGeneral", expect.objectContaining({
+      method: "POST", body: JSON.stringify(input),
+    }));
+    expect(panelHumanOperationDispatchResponseSchema.parse({
+      kind: "dispatched", intentId: "00000000-0000-4000-8000-000000000001", outcome,
+    })).toMatchObject({
+      outcome: { kind: "refusal", code: "INVALID_GENERAL_SETTING", message, errors },
     });
-    const form = await reads.form("general", { values: {} });
+    await expect(saveGeneralSettings(host, { values }, true)).rejects.toMatchObject({
+      status: 400, code: "INVALID_REQUEST", details: errors,
+    });
+  });
 
-    expect(form.values).toEqual({
-      knowledgeMaxResult: 10,
-      dslCookerTimeoutSeconds: 300,
-      lang: "en",
-    });
-    expect(form.fields.find((field) => field.path === "/knowledgeMaxResult")?.control).toEqual({
-      kind: "number",
-      min: 1,
-      step: 1,
-      presentation: "stepper",
-    });
-    expect(form.fields.find((field) => field.path === "/dslCookerTimeoutSeconds")?.control).toEqual({
-      kind: "number",
-      min: 1,
-      step: 10,
-      presentation: "stepper",
-    });
-    expect(form.fields.find((field) => field.path === "/lang")?.control).toMatchObject({
-      kind: "select",
-    });
+  it("uses the owner form's body schema for the operation description", () => {
+    const bodySchema = { type: "object", properties: { ownerField: { type: "integer", minimum: 2 } } };
+    expect(operation.inputForm.schema([{
+      status: "ready",
+      payload: { values: {}, errors: [], fields: [], save: { method: "POST", path: "/api/system-config/general", bodySchema } },
+    }])).toMatchObject({ properties: { values: bodySchema, submittedFields: { type: "array" } } });
   });
 });

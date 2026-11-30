@@ -74,7 +74,7 @@ function objectTypeView(className: string) {
   const keys = attrs.filter(attr => attr.primaryKey);
   const searchableAttributes = [...new Set(attrs.flatMap(attr => [attr.showName, attr.name].filter(Boolean)))];
   return {
-    className, showName, classDesc, attributeCount: attrs.length,
+    className, showName, displayLabel: classLabel(className), classDesc, attributeCount: attrs.length,
     businessKeyCount: attrs.filter(attr => attr.businessKey).length, relationshipCount: touching(className).length,
     primaryKey: keys.length === 1
       ? { status: "ok", count: 1, name: keys[0]!.name, showName: keys[0]!.showName }
@@ -218,7 +218,7 @@ beforeAll(async () => {
   await ensureProductPanelsSchema(state.pool);
   contentRoot = await mkdtemp(path.join(os.tmpdir(), "ontology-model-panel-"));
   await writeBundledAppSdkFixture(contentRoot);
-  installContentLayout({ runtimeRoot: contentRoot, publicSkillsRoot: contentRoot, prompts: [], runtimeResources: [] });
+  installContentLayout({ runtimeRoot: contentRoot, publicSkillsRoot: contentRoot, prompts: [], knowledgeRoot: contentRoot, runtimeResources: [] });
 
   const { panelOperationsRouter, productPanelsRouter, productProjectionsRouter } = await import("../routes/product-panels");
   const { ensurePanelOperationsSchema } = await import("../../infrastructure/postgres-migrations/20261118-panel-operations/schema");

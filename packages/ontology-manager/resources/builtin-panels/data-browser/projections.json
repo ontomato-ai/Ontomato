@@ -297,7 +297,7 @@
               "id": "platform:ObjectType"
             }
           },
-          "read": "list",
+          "read": "browsable",
           "params": {}
         }
       },
@@ -330,7 +330,7 @@
               "id": "platform:ObjectType"
             }
           },
-          "read": "list",
+          "read": "browsable",
           "params": {}
         }
       },
@@ -364,7 +364,7 @@
               "id": "platform:Attribute"
             }
           },
-          "read": "list",
+          "read": "browsable",
           "params": {
             "className": {
               "input": "className"
@@ -637,7 +637,7 @@
               "id": "platform:ObjectType"
             }
           },
-          "read": "list",
+          "read": "browsable",
           "params": {}
         }
       },

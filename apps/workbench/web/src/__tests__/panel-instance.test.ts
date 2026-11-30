@@ -1,14 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { computed, createApp, defineComponent, h, nextTick, ref } from "vue";
+import { ref } from "vue";
 import { definePanel } from "@ontomato/contracts/panel-manifest";
-import type { PanelDefinitionContent, ProductProjection } from "@ontomato/contracts/product-panels";
+import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import { createPanelInstance, applyPanelRequest } from "../../../../../packages/apps-sdk/src/panel/instance";
 import { portsOf } from "../../../../../packages/apps-sdk/src/panel/ports-of";
-import type { PanelOperationCall } from "@ontomato/contracts/panel-manifest";
 import { registeredHandlers } from "../../../../../packages/apps-sdk/src/panel/handlers";
 import { componentFor } from "../../../../../packages/apps-sdk/src/catalogue-components";
-import Projection from "../../../../../packages/apps-sdk/src/panel/Projection.vue";
-import { panelContextKey } from "../../../../../packages/apps-sdk/src/panel/context";
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
 
 import { noOperations, projections, TRIGGER } from "./panel-frame";
@@ -34,20 +31,14 @@ const panel = definePanel({
   },
 });
 
-/** What the host handed the frame: the panel's content and declaration, without the record's identity. */
-const registered: PanelDefinitionContent = {
-  content: { html: '<div id="app"></div>', module: 'import {mountPanel} from "@ontomato/sdk/panel";' },
-  manifest: panel,
-};
-
-/** The records the platform holds, as the frame reads them by ID. */
+/** The records the platform holds, as the instance reads them by ID. */
 const records: Record<string, ProductProjection> = {
   "projection-x": { ...projections["projection-schedules-summary"]!, id: "projection-x" },
   "projection-task-form": { ...projections["projection-schedules-form"]!, id: "projection-task-form" },
   "projection-run-task": { ...projections["projection-schedules-run"]!, id: "projection-run-task" },
 };
 
-/** The panel's own words, in the language the platform hands the frame. */
+/** The panel's own words, in the platform language. */
 const locale = ref("en");
 const text = createPanelText({ en: { "tasks.clear": "Clear" }, "zh-CN": { "tasks.clear": "清除" } }, locale, "en");
 
@@ -153,49 +144,5 @@ describe("a panel's instance", () => {
       },
     });
     expect(panelInstance.deepLink()).toEqual({ selectedTask: { className: TRIGGER, primaryKey: "task-4" } });
-  });
-});
-
-describe("a panel's module", () => {
-  it("mounts a component that only places <Projection>, with no ports of its own", async () => {
-    const panelInstance = instance();
-    // The author's whole module: a declaration above, and this component. It names slots; it never names a component, a
-    // binding, an input or a handler.
-    const Panel = defineComponent({
-      components: { Projection },
-      setup: () => () =>
-        h("div", [
-          h(Projection, { slot: "tasks" }),
-          h(Projection, { slot: "taskForm" }),
-          h(Projection, { slot: "runTask" }),
-        ]),
-    });
-    const reads: string[] = [];
-    panelInstance.projection = async (id) => {
-      reads.push(id);
-      return records[id]!;
-    };
-    const element = document.createElement("div");
-    const app = createApp({ setup: () => () => h(Panel) });
-    // The panel's context is what a real mount provides; the instance is handed to each projection through it.
-    app.provide(panelContextKey, {
-      panel: registered,
-      manifest: panel,
-      instance: panelInstance,
-      projection: (id: string) => panelInstance.projection(id),
-      invoke: (handlerRef: string, call: PanelOperationCall) => panelInstance.runHandler(handlerRef, call),
-      projectionsChanged: () => () => {},
-      holdUnsaved: () => () => {},
-      t: (key: string) => key,
-      resources: async () => {},
-      expandPageComposer: async () => {},
-      notify: () => { throw new Error("This test tells the reader nothing"); }, readPanelData: async () => { throw new Error("This test reads no member data through the platform"); }, navigate: async () => { throw new Error("This test opens no address"); }, navigateBack: async () => { throw new Error("This test opens no address"); }, currentEntry: computed(() => null), entryMenu: computed(() => null), currentUser: computed(() => null), hasLocalDraft: () => false,
-    });
-    app.mount(element);
-    await nextTick();
-    await vi.waitFor(() => expect(reads).toHaveLength(3));
-    // Every slot's projection was read by its own ID: the panel named them, and the SDK is what read them.
-    expect(reads).toEqual(["projection-x", "projection-task-form", "projection-run-task"]);
-    app.unmount();
   });
 });

@@ -112,6 +112,15 @@
     font-size: var(--text-sm);
     color: var(--sdk-text-color-secondary);
   }
+  .mc-model-specs, .mc-model-form-tabs, .mc-model-form-presets {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .mc-model-form-tabs {
+    margin-block: 16px;
+  }
   .mc-form-wrap {
     width: 100%;
     min-width: 0;
@@ -308,6 +317,13 @@
                     <span v-if="Array.isArray(value) && value[1]" class="mc-model-id">{{ value[1] }}</span>
                   </div>
                 </template>
+                <template #cell-specs="{ value }">
+                  <div class="mc-model-specs">
+                    <span v-for="capability in value.value.capabilities" :key="capability.label"
+                      role="img" :aria-label="capability.label" :title="capability.label">{{ capability.icon }}</span>
+                    <span>{{ value.value.text }}</span>
+                  </div>
+                </template>
                 <template #row-detail="{ ref: rowRef, operationResults }">
                   <p
                     v-if="formatModelTestResult(rowRef, operationResults?.testModel)"
@@ -363,22 +379,48 @@
     >
       <div class="mc-form-wrap">
         <projection
-          v-if="modelDialogOpen && modelDialogMode === 'edit' && editingModelKey"
-          slot="editModelForm"
-          @saved="onModelSaved"
-          @discarded="closeModelDialog"
-          @cancel="closeModelDialog"
-        ></projection>
-        <projection
-          v-else-if="modelDialogOpen && modelDialogMode === 'create' && selectedKey"
-          slot="createModelForm"
+          v-if="modelDialogOpen && (modelDialogMode === 'edit' ? editingModelKey : selectedKey)"
+          :key="modelFormSlot"
+          :slot="modelFormSlot"
           @saved="onModelSaved"
           @discarded="closeModelDialog"
           @cancel="closeModelDialog"
         >
+          <template #default="{ groups }">
+            <object-form-fields :fields="['/type', '/name', '/model', '/modelMatch']" :columns="2" />
+            <div class="mc-model-form-tabs" role="tablist" :aria-label="t('models.colSpecs')">
+              <sdk-button v-for="group in groups.filter(group => group.title)" :key="group.key"
+                role="tab" :aria-selected="visibleModelGroup(groups) === group.key"
+                :type="visibleModelGroup(groups) === group.key ? 'primary' : 'default'"
+                @click="setModelTab(group.key)">
+                {{ group.title }}<span v-if="group.errorCount"> ({{ group.errorCount }})</span>
+              </sdk-button>
+            </div>
+            <div role="tabpanel">
+              <object-form-fields :group="visibleModelGroup(groups)" :columns="2" />
+            </div>
+          </template>
+          <template #field-after-contextWindow="{ disabled, set }">
+            <div class="mc-model-form-presets">
+              <sdk-button text :disabled="disabled" @click="set(131072)">128K</sdk-button>
+              <sdk-button text :disabled="disabled" @click="set(262144)">256K</sdk-button>
+              <sdk-button text :disabled="disabled" @click="set(1048576)">1M</sdk-button>
+            </div>
+          </template>
+          <template #field-after-capabilities="{ disabled, set }">
+            <sdk-button v-if="canRestoreDirectory('capabilities')" text :disabled="disabled" @click="set(null)">{{ t('models.followDirectory') }}</sdk-button>
+          </template>
+          <template #field-after-reasoningWire="{ disabled, set }">
+            <sdk-button v-if="canRestoreDirectory('reasoningWire')" text :disabled="disabled" @click="set(null)">{{ t('models.followDirectory') }}</sdk-button>
+          </template>
+          <template #field-after-reasoningLevels="{ disabled, set }">
+            <sdk-button v-if="canRestoreDirectory('reasoningLevels')" text :disabled="disabled" @click="set(null)">{{ t('models.followDirectory') }}</sdk-button>
+          </template>
           <template #actions="{ saving, asking, save, cancel }">
             <sdk-button text :disabled="saving" @click="cancel()">{{ $t('platform.cancel') }}</sdk-button>
-            <sdk-button type="primary" :disabled="asking" :loading="saving" @click="save()">{{ t('models.add') }}</sdk-button>
+            <sdk-button type="primary" :disabled="asking" :loading="saving" @click="save()">
+              {{ modelDialogMode === 'create' ? t('models.add') : $t('platform.save') }}
+            </sdk-button>
           </template>
         </projection>
       </div>

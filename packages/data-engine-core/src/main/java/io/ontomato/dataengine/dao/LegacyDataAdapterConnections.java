@@ -1,6 +1,11 @@
 package io.ontomato.dataengine.dao;
 
 import com.alibaba.fastjson2.JSONObject;
+import io.ontomato.dataengine.dataAdapter.ConnectionSecretCodec;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.TreeSet;
 
 /**
  * One-time migration of a saved business config from the per-database property objects
@@ -25,9 +30,16 @@ final class LegacyDataAdapterConnections {
 	private LegacyDataAdapterConnections() {
 	}
 
-	/** Moves every legacy property object into dataAdapterConnections; returns whether the record changed. */
-	static boolean migrate(JSONObject stored) {
+	/** Moves legacy properties into dataAdapterConnections and reports differences without overwriting them. */
+	static Result migrate(JSONObject stored, ConnectionSecretCodec secrets) {
 		boolean changed = false;
+		List<String> converted = new ArrayList<>();
+		List<BusinessConfigConnectionUpgrade.Conflict> conflicts = new ArrayList<>();
+		JSONObject connections = stored.getJSONObject("dataAdapterConnections");
+		var preserved = new TreeSet<String>();
+		if (connections != null) {
+			preserved.addAll(connections.keySet());
+		}
 		for (String[] legacy : LEGACY) {
 			if (!stored.containsKey(legacy[0])) {
 				continue;
@@ -38,7 +50,6 @@ final class LegacyDataAdapterConnections {
 			if (properties == null) {
 				continue;
 			}
-			JSONObject connections = stored.getJSONObject("dataAdapterConnections");
 			if (connections == null) {
 				connections = new JSONObject();
 				stored.put("dataAdapterConnections", connections);
@@ -48,8 +59,26 @@ final class LegacyDataAdapterConnections {
 			connection.put("url", properties.getString(prefix + "Url"));
 			connection.put("user", properties.getString(prefix + "User"));
 			connection.put("password", properties.getString(prefix + "Password"));
-			connections.put(legacy[1], connection);
+			String adapter = legacy[1];
+			JSONObject current = connections.getJSONObject(adapter);
+			if (current == null) {
+				connections.put(adapter, connection);
+				preserved.remove(adapter);
+				converted.add(adapter);
+			} else {
+				var keys = new TreeSet<>(current.keySet());
+				keys.addAll(connection.keySet());
+				var differences = keys.stream().filter(key -> !Objects.equals(
+						secrets.migrationValue(connection.getString(key)),
+						secrets.migrationValue(current.getString(key)))).toList();
+				if (!differences.isEmpty()) {
+					conflicts.add(new BusinessConfigConnectionUpgrade.Conflict(adapter, differences));
+				}
+			}
 		}
-		return changed;
+		return new Result(changed, List.copyOf(converted), List.copyOf(preserved), List.copyOf(conflicts));
 	}
+
+	record Result(boolean changed, List<String> converted, List<String> preserved,
+	              List<BusinessConfigConnectionUpgrade.Conflict> conflicts) {}
 }

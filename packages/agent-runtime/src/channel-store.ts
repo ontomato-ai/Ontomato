@@ -26,9 +26,9 @@ export class ChannelStore {
       return record;
     });
   }
-  async pending(scope: Scope, sessionId: string, mode?: "steer", runId?: string): Promise<MessageRow[]> {
-    const { rows } = await this.store.pool.query(`SELECT m.id,m.run_id,m.seq,m.context_seq,m.message FROM ${this.store.table("messages")} m LEFT JOIN ${this.store.table("admissions")} a ON a.host_id=m.host_id AND a.domain_id=m.domain_id AND a.key=m.intent_id WHERE m.host_id=$1 AND m.domain_id=$2 AND m.session_id=$3 AND m.run_id IS NULL AND ($4::text IS NULL OR m.input_mode=$4) AND ($5::uuid IS NULL OR m.intent_id IS NULL OR m.intent_id=$5) AND (a.intent IS NULL OR a.intent->>'status' NOT IN ('failed','cancelled')) ORDER BY m.seq`, [...this.key(scope),sessionId,mode ?? null,runId ?? null]);
-    return rows.map(row => ({ id: row.id,runId: null,messageSeq: Number(row.seq),contextSeq: null,message: row.message }));
+  async pending(scope: Scope, sessionId: string, mode?: "steer", runId?: string): Promise<Array<MessageRow & { intentId: string | null }>> {
+    const { rows } = await this.store.pool.query(`SELECT m.id,m.run_id,m.intent_id,m.seq,m.context_seq,m.message FROM ${this.store.table("messages")} m LEFT JOIN ${this.store.table("admissions")} a ON a.host_id=m.host_id AND a.domain_id=m.domain_id AND a.key=m.intent_id WHERE m.host_id=$1 AND m.domain_id=$2 AND m.session_id=$3 AND m.run_id IS NULL AND ($4::text IS NULL OR m.input_mode=$4) AND ($5::uuid IS NULL OR m.intent_id IS NULL OR m.intent_id=$5) AND (a.intent IS NULL OR a.intent->>'status' NOT IN ('failed','cancelled')) ORDER BY m.seq`, [...this.key(scope),sessionId,mode ?? null,runId ?? null]);
+    return rows.map(row => ({ id: row.id,runId: null,intentId: row.intent_id,messageSeq: Number(row.seq),contextSeq: null,message: row.message }));
   }
   async receipt(scope: Scope, id: string): Promise<(MessageRow & { sessionId: string; intentId: string | null }) | null> {
     const { rows } = await this.store.pool.query(`SELECT id,session_id,run_id,intent_id,seq,context_seq,message FROM ${this.store.table("messages")} WHERE host_id=$1 AND domain_id=$2 AND id=$3`,[...this.key(scope),id]);
@@ -86,8 +86,8 @@ export class ChannelStore {
       AND q.message->>'kind'='agent-question' AND q.message->'source'=$2::jsonb ORDER BY q.seq`,[scope.domainId,JSON.stringify(execution),scope.hostId,execution.session.sessionId]);
     return rows.map(row=>({id:row.id,message:row.message.content as string,defaultAssumption:row.message.defaultAssumption as string,answered:row.answered as boolean,...(row.message.options ? {options:row.message.options} : {})}));
   }
-  async reserve(scope: Scope, sessionId: string, runId: string, inputId: string, channel: AgentRunContext, options: { language: string; context?: AgentRunIntent["context"]; title?: string; executionUserId?:string|null; queued?: boolean; create?: { binding: ChannelBinding; input: AgentNotification } }) {
-    const intent: AgentRunIntent = { id: runId, session: { providerId: channel.agent.providerId, sessionId }, channel, language: options.language, inputId, context: options.context, title: options.title, status: "starting", createdAt: new Date().toISOString(), error: null, cancelled: false,executionUserId:options.executionUserId };
+  async reserve(scope: Scope, sessionId: string, runId: string, inputId: string, channel: AgentRunContext, options: { language: string; context?: AgentRunIntent["context"]; title?: string; executionUserId?:string|null; queued?: boolean; agentName?: string; create?: { binding: ChannelBinding; input: AgentNotification } }) {
+    const intent: AgentRunIntent = { id: runId, session: { providerId: channel.agent.providerId, sessionId }, channel, language: options.language, inputId, context: options.context, title: options.title, status: "starting", createdAt: new Date().toISOString(), error: null, cancelled: false,executionUserId:options.executionUserId,agentName:options.agentName };
     await this.store.transaction(async c => {
       if (channel.requestedBy) {
         const parent = (await c.query(`SELECT intent FROM ${this.store.table("admissions")} WHERE domain_id=$1 AND key=$2 AND intent IS NOT NULL AND intent->'session'=$3::jsonb FOR UPDATE`, [scope.domainId,channel.requestedBy.runId,JSON.stringify(channel.requestedBy.session)])).rows[0];
@@ -126,10 +126,14 @@ export class ChannelStore {
       RETURNING preparing_run_id`, [...this.key(scope), sessionId]);
     if (rows[0]?.preparing_run_id) return this.intent(scope, rows[0].preparing_run_id);
   }
-  async intent(scope: Scope, id: string): Promise<AgentRunIntent> {
+  async findIntent(scope: Scope, id: string): Promise<AgentRunIntent | null> {
     const row = (await this.store.pool.query(`SELECT intent FROM ${this.store.table("admissions")} WHERE host_id=$1 AND domain_id=$2 AND key=$3 AND NOT deleted AND intent IS NOT NULL`, [...this.key(scope), id])).rows[0];
-    if (!row) throw new RuntimeError(404, "NOT_FOUND", "Agent execution not found");
-    return agentRunIntentSchema.parse(row.intent);
+    return row ? agentRunIntentSchema.parse(row.intent) : null;
+  }
+  async intent(scope: Scope, id: string): Promise<AgentRunIntent> {
+    const intent = await this.findIntent(scope, id);
+    if (!intent) throw new RuntimeError(404, "NOT_FOUND", "Agent execution not found");
+    return intent;
   }
   async update(scope: Scope, intent: AgentRunIntent) {
     await this.store.transaction(async c => {
@@ -137,9 +141,24 @@ export class ChannelStore {
       if (intent.status !== "starting") await c.query(`UPDATE ${this.store.table("sessions")} SET preparing_run_id=NULL WHERE host_id=$1 AND domain_id=$2 AND id=$3 AND preparing_run_id=$4`, [...this.key(scope), intent.session.sessionId, intent.id]);
     });
   }
+  async latestOrNull(scope: Scope, sessionId: string, exceptRunId?: string): Promise<AgentRunIntent | null> {
+    const row = (await this.store.pool.query(`SELECT intent FROM ${this.store.table("admissions")} WHERE host_id=$1 AND domain_id=$2 AND session_id=$3 AND NOT deleted AND intent IS NOT NULL AND ($4::uuid IS NULL OR key<>$4) ORDER BY intent->>'createdAt' DESC,key DESC LIMIT 1`, [...this.key(scope),sessionId,exceptRunId ?? null])).rows[0];
+    return row ? agentRunIntentSchema.parse(row.intent) : null;
+  }
   async latest(scope: Scope, sessionId: string): Promise<AgentRunIntent> {
-    const row = (await this.store.pool.query(`SELECT intent FROM ${this.store.table("admissions")} WHERE host_id=$1 AND domain_id=$2 AND session_id=$3 AND NOT deleted AND intent IS NOT NULL ORDER BY intent->>'createdAt' DESC,key DESC LIMIT 1`, [...this.key(scope),sessionId])).rows[0];
-    return agentRunIntentSchema.parse(row.intent);
+    const intent = await this.latestOrNull(scope, sessionId);
+    if (!intent) throw new RuntimeError(404, "NOT_FOUND", "Agent execution not found");
+    return intent;
+  }
+  async latestInChain(scope: Scope, root: AgentExecutionRef): Promise<string> {
+    const { rows } = await this.store.pool.query<{ key: string }>(`SELECT a.key
+      FROM ${this.store.table("admissions")} a
+      JOIN ${this.store.table("messages")} m
+        ON m.host_id=a.host_id AND m.domain_id=a.domain_id AND m.id=(a.intent->>'inputId')::uuid
+      WHERE a.host_id=$1 AND a.domain_id=$2 AND a.session_id=$3 AND NOT a.deleted
+        AND a.intent->'channel'->'root'=$4::jsonb
+      ORDER BY m.seq DESC LIMIT 1`, [...this.key(scope), root.session.sessionId, JSON.stringify(root)]);
+    return rows[0].key;
   }
   async task(domainId: string, taskId: string): Promise<{ scope: Scope; intent: AgentRunIntent } | null> {
     const row = (await this.store.pool.query(`SELECT host_id,intent FROM ${this.store.table("admissions")} WHERE domain_id=$1 AND key=$2 AND NOT deleted AND intent IS NOT NULL`,[domainId,taskId])).rows[0];

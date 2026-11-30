@@ -15,6 +15,7 @@ import { platformHomeStore } from "../platform-home/store";
 import { requirePanelEntry } from "./application-use";
 import { generatePanelPageDescription } from "./skill-package";
 import { readCurrentPanelRecord } from "./current";
+import { localizedText } from "./localized-text";
 
 const localized = z.record(z.string(), z.string());
 const applicationSummarySchema = z.object({
@@ -47,16 +48,11 @@ async function navigationApplications(credentials: AssistantCredentials) {
   return data;
 }
 
-async function applicationDetail(applicationId: string, credentials: AssistantCredentials) {
+export async function applicationDetail(applicationId: string, credentials: AssistantCredentials) {
   const { data } = await javaGet("page-catalog-application", `/platform/applications/${encodeURIComponent(applicationId)}`, credentials, detailResponseSchema);
   return data;
 }
 
-function localizedText(values: Record<string, string> | undefined, locale?: string) {
-  if (!values) return undefined;
-  const language = locale?.split("-")[0];
-  return (locale && values[locale]) || (language && values[language]) || values.en || Object.values(values)[0];
-}
 
 function localizedFields(values: Record<string, string> | undefined, locale: string | undefined, field: "name" | "description") {
   const text = localizedText(values, locale);

@@ -444,6 +444,7 @@ export type PageSkillContext = CurrentPageContext;
 
 export const assistantAgentsQuerySchema = z.union([
   z.object({}).strict(),
+  z.object({ applicationId: entranceApplicationIdSchema }).strict(),
   pageEntranceSchema,
 ]);
 export type AssistantAgentsQuery = z.infer<typeof assistantAgentsQuerySchema>;

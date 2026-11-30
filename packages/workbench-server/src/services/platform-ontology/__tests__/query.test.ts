@@ -66,10 +66,11 @@ import { assistantSkillCatalog, countAssistantSkills } from "../../assistant/ski
 import { countPublishedDefinitions, listPublishedDefinitions } from "../../business-definitions/definitions";
 import type { ObjectDecisionRequest } from "../../product-governance/authorization";
 import { readPanelComponentCatalogue } from "../../product-panels/component-catalogue";
-import type { JavaPanelReadResult } from "../../product-panels/java-panel-reads";
+import type { JavaPanelReadResult, JavaPanelViewer } from "../../product-panels/java-panel-reads";
 import { listObjectDetailPanelMappings } from "../../product-panels/object-detail";
+import type { PanelReadSelection, RegisteredDataReadContext } from "../../product-panels/registered-data-read";
 import { PlatformOntologyOwnerReaders } from "../owners";
-import { prepareRegisteredOntologyRead } from "../registered-reads";
+import { ontologyDataReadRegistrations } from "../registered-reads";
 import {
   readPlatformOntologyCounts,
   readPlatformOntologyNeighbors,
@@ -106,6 +107,7 @@ vi.mock("../../product-governance/authorization", async original => ({
 vi.mock("../../product-governance/service-authentication", async original => ({
   ...await original<typeof import("../../product-governance/service-authentication")>(),
   productDefinitionOwnerHeaders: vi.fn(() => ({})),
+  productGovernanceServiceHeaders: vi.fn(() => ({})),
 }));
 vi.mock("../../product-panels/component-catalogue", () => ({
   readPanelComponentCatalogue: vi.fn(),
@@ -135,7 +137,7 @@ const owner = { domainId: "domain-1", userId: "user-1" };
 const credentials = { token: "tok-1", locale: "zh-CN" };
 
 const skillFixtureRoot = await mkdtemp(join(tmpdir(), "ontology-query-skills-"));
-installContentLayout({ runtimeRoot: skillFixtureRoot, publicSkillsRoot: skillFixtureRoot, prompts: [], runtimeResources: [] });
+installContentLayout({ runtimeRoot: skillFixtureRoot, publicSkillsRoot: skillFixtureRoot, prompts: [], knowledgeRoot: skillFixtureRoot, runtimeResources: [] });
 afterAll(() => rm(skillFixtureRoot, { recursive: true, force: true }));
 configureI18n({
   defaultLocale: "en",
@@ -159,6 +161,23 @@ configureI18n({
 afterEach(() => {
   vi.restoreAllMocks();
 });
+
+async function prepareRegisteredOntologyRead(
+  selection: PanelReadSelection, owner: JavaPanelViewer, credentials: AssistantCredentials, params: Record<string, unknown> = {},
+) {
+  const context: RegisteredDataReadContext = {
+    selection, owner, credentials, params, inputs: {},
+    projection: {} as RegisteredDataReadContext["projection"],
+    cache: { read: vi.fn() },
+  };
+  const registration = ontologyDataReadRegistrations.find(read => read.typeId === selection.typeId && read.method === selection.method)!;
+  const plan = await registration.plan(context);
+  return {
+    facts: plan.reads.slice(1),
+    present: (javaViewer: JavaPanelViewer, facts: readonly JavaPanelReadResult[]) =>
+      plan.present([{ status: "ready" }, ...facts], { ...context, javaViewer }),
+  };
+}
 
 function okJson(data: unknown) {
   return {
@@ -286,17 +305,32 @@ beforeEach(() => {
   }]);
   vi.mocked(listAgentExecutionUserRelations).mockResolvedValue([{ ...agent, executionUserId: "user-1" }]);
 
-  vi.mocked(backendPost).mockImplementation(async (_endpoint, url) => {
-    if (url.endsWith("/admin/getMetas")) {
-      return okJson({
-        classDef: [
-          { className: "Order", showName: "Order", attrs: [{ name: "id", showName: "Order ID" }, { name: "amount", showName: "Amount" }] },
-          { className: "Customer", showName: "Customer", attrs: [{ name: "id", showName: "Customer ID" }] },
-        ],
-        relationship_rule: {
-          PLACED_BY: { fromclass: "Order", toclass: "Customer", showName: "Placed By" },
-        },
+  vi.mocked(backendPost).mockImplementation(async (_endpoint, url, body) => {
+    if (url.endsWith("/internal/workbench-panel-reads")) {
+      const { reads } = body as { reads: { call: { name: string; parameters: { relations: string[] } } }[] };
+      const order = { className: OBJECT_TYPE, primaryKey: "Order" };
+      const classDef = [
+        { className: "Order", displayLabel: "Order", attrs: [{ name: "id", primaryKey: '["Order","id"]', showName: "Order ID" }, { name: "amount", primaryKey: '["Order","amount"]', showName: "Amount" }] },
+        { className: "Customer", displayLabel: "Customer", attrs: [{ name: "id", primaryKey: '["Customer","id"]', showName: "Customer ID" }] },
+      ];
+      const relationDef = [{ relationship: "PLACED_BY", fromclass: "Order", toclass: "Customer", showName: "Placed By" }];
+      const results = reads.map(({ call }) => {
+        if (call.name === "modelInstanceDirectory") return { status: "ready", payload: { classDef, relationDef } };
+        expect(call.name).toBe("modelNeighbors");
+        const sections = {
+          "object-type.has-attribute": { classDef: [classDef[0]], relationDef: [], edges: classDef[0].attrs.map(attr => ({
+            from: order, to: { className: ATTRIBUTE, primaryKey: JSON.stringify(["Order", attr.name]) },
+          })) },
+          "relationship.from-object-type": { classDef: [], relationDef, edges: [{
+            from: { className: RELATIONSHIP, primaryKey: "PLACED_BY" }, to: order,
+          }] },
+          "relationship.to-object-type": { classDef: [], relationDef: [], edges: [] },
+        };
+        return { status: "ready", payload: { center: { classDef: [classDef[0]], relationDef: [] },
+          relations: Object.fromEntries(call.parameters.relations.map(kind => [kind, sections[kind as keyof typeof sections]])),
+        } };
       });
+      return { ...okJson(null), text: JSON.stringify({ viewer: owner, results }) };
     }
     if (url.endsWith("/metricView/queryList")) {
       return okJson([
@@ -560,7 +594,10 @@ describe("platform-ontology composite query", () => {
   });
 
   it("presents registered graph counts from independent same-batch facts and Node-owned scopes", async () => {
-    const plan = (await prepareRegisteredOntologyRead({ kind: "platform", typeId: ONTOLOGY_TYPE, method: "counts" }, owner, credentials, {}))!;
+    const planRead = (typeId: string, method: string) =>
+      prepareRegisteredOntologyRead({ kind: "platform", typeId, method }, owner, credentials);
+
+    const plan = await planRead(ONTOLOGY_TYPE, "counts");
     const range = { fixed: true, all: false, authorId: null, objectIds: ["permitted-panel"] };
     pgQueryMock.mockImplementation(async (sql: string, params: unknown[]) => {
       expect(sql).toContain("COUNT(*)");
@@ -600,8 +637,7 @@ describe("platform-ontology composite query", () => {
     expect(backendGet).not.toHaveBeenCalled();
     expect(backendPost).not.toHaveBeenCalled();
     expect(decideProductObjects).not.toHaveBeenCalled();
-    const denied = (await prepareRegisteredOntologyRead({ kind: "platform", typeId: ONTOLOGY_TYPE, method: "counts" },
-      owner, credentials, {}))!;
+    const denied = await planRead(ONTOLOGY_TYPE, "counts");
     const deniedFacts = facts.map((fact, index): JavaPanelReadResult =>
       denied.facts[index].call?.type === SKILL ? { status: "forbidden", error: "Skill library refused" } : fact);
     const deniedCounts = platformOntologyCountsResponseSchema.parse(await denied.present(owner, deniedFacts));
@@ -614,7 +650,7 @@ describe("platform-ontology composite query", () => {
     for (const method of ["countRows", "graphNodes"]) {
       const declaration = reads.find(({ read }) => read === method)!;
       const typeId = declaration.source.type!.id;
-      const alias = (await prepareRegisteredOntologyRead({ kind: "platform", typeId, method: declaration.read }, owner, credentials, {}))!;
+      const alias = await planRead(typeId, declaration.read);
       expect(alias.facts).toEqual(plan.facts);
       const rows = panelReadResultSchemas.panelRecordList.parse(await alias.present(owner, facts));
       const objectType = rows.find(row => row.primaryKey === OBJECT_TYPE)!;
@@ -723,7 +759,7 @@ describe("platform-ontology composite query", () => {
     const selection = { kind: "platform", typeId: ONTOLOGY_TYPE, method: "neighbors" } as const;
     const functionKind = "function.reads-object-type";
     const actionKind = "action.targets-object-type";
-    const order = { className: "Order", showName: "Orders" };
+    const order = { className: "Order", displayLabel: "Orders" };
     const ready = (payload: unknown): JavaPanelReadResult => ({ status: "ready", payload });
     const refused = { status: "forbidden", error: "Model refused" } as const;
     const edges = (id: string, name: string) => ready({
@@ -801,21 +837,21 @@ describe("platform-ontology composite query", () => {
   it("maps both directions of each model edge and uses the original labels and tuple key", async () => {
     const selection = { kind: "platform", typeId: ONTOLOGY_TYPE, method: "neighbors" } as const;
     const attributeId = JSON.stringify(["Order", 'line"code']);
-    const order = { className: "Order", classDesc: "Orders" };
-    const customer = { className: "Customer", showName: "Customers" };
-    const attributes = { ...order, attrs: [{ name: 'line"code', showName: "Line code" }, { name: "amount" }] };
-    const relationship = { relationship: "SHIPS", relationShowName: "Ships to", fromclass: "Order", toclass: "Customer" };
+    const order = { className: "Order", displayLabel: "Order", classDesc: "Orders" };
+    const customer = { className: "Customer", displayLabel: "Customers" };
+    const attributes = { ...order, attrs: [{ name: 'line"code', primaryKey: attributeId, showName: "Line code" }, { name: "amount", primaryKey: '["Order","amount"]' }] };
+    const relationship = { relationship: "SHIPS", showName: "Ships to", fromclass: "Order", toclass: "Customer" };
     const model = (classDef: unknown[], relationDef: object = []) => ({ classDef, relationDef });
     const links = [
-      ["object-type.has-attribute", OBJECT_TYPE, ATTRIBUTE, "Order", attributeId, model([attributes]), model([attributes]), "Orders", "Line code"],
-      ["relationship.from-object-type", RELATIONSHIP, OBJECT_TYPE, "SHIPS", "Order", model([], { persisted: relationship }),
-        model([order], { persisted: relationship }), "Ships to", "Orders"],
-      ["relationship.to-object-type", RELATIONSHIP, OBJECT_TYPE, "SHIPS", "Customer", model([], { persisted: relationship }),
-        model([customer], { persisted: relationship }), "Ships to", "Customers"],
+      ["object-type.has-attribute", OBJECT_TYPE, ATTRIBUTE, "Order", attributeId, model([attributes]), model([attributes]), "Order", "Line code"],
+      ["relationship.from-object-type", RELATIONSHIP, OBJECT_TYPE, "SHIPS", "Order", model([], [relationship]),
+        model([order], [relationship]), "Ships to", "Order"],
+      ["relationship.to-object-type", RELATIONSHIP, OBJECT_TYPE, "SHIPS", "Customer", model([], [relationship]),
+        model([customer], [relationship]), "Ships to", "Customers"],
     ] as const;
     for (const [kind, from, to, fromId, toId, fromCenter, edge, fromLabel, toLabel] of links) {
       const toCenter = to === ATTRIBUTE ? model([{
-        className: "Order", attrs: [attributes.attrs[0]],
+        className: "Order", displayLabel: "Order", attrs: [attributes.attrs[0]],
       }]) : model([toId === "Order" ? order : customer]);
       for (const direction of ["outgoing", "incoming"] as const) {
         const outgoing = direction === "outgoing";
@@ -823,12 +859,19 @@ describe("platform-ontology composite query", () => {
         const plan = (await prepareRegisteredOntologyRead(selection, owner, credentials, {
           node, direction, relationKinds: [kind], targetClass: outgoing ? to : from, limit: 1,
         }))!;
-        const center = node.className === ATTRIBUTE ? { ...node, attributeKey: ["Order", 'line"code'] } : node;
         expect(plan.facts).toEqual([{ call: { type: ONTOLOGY_TYPE, name: "modelNeighbors", parameters: {
-          ...center, relations: [{ kind, direction }],
+          ...node, relations: [kind],
         } } }]);
+        const fromRef = { className: from, primaryKey: fromId };
+        const toRef = { className: to, primaryKey: toId };
+        const edges = [
+          { from: fromRef, to: toRef },
+          ...(kind === "object-type.has-attribute" && outgoing ? [
+            { from: fromRef, to: { className: ATTRIBUTE, primaryKey: '["Order","amount"]' } },
+          ] : []),
+        ];
         const page = platformOntologyNeighborsResponseSchema.parse(await plan.present(owner, [{
-          status: "ready", payload: { center: outgoing ? fromCenter : toCenter, relations: { [kind]: edge } },
+          status: "ready", payload: { center: outgoing ? fromCenter : toCenter, relations: { [kind]: { ...edge, edges } } },
         }]));
         expect(page.node.label).toBe(outgoing ? fromLabel : toLabel);
         expect(page.neighbors).toMatchObject([{ label: outgoing ? toLabel : fromLabel }]);
@@ -850,26 +893,27 @@ describe("platform-ontology composite query", () => {
       node, relationKinds: kinds, targetClass: OBJECT_TYPE,
     }))!;
     expect(plan.facts).toEqual([{ call: { type: ONTOLOGY_TYPE, name: "modelNeighbors", parameters: {
-      ...node, relations: kinds.map(kind => ({ kind, direction: "outgoing" })),
+      ...node, relations: kinds,
     } } }]);
     const center = { classDef: [], relationDef: [
       { relationship: "LINK", desc: "Related to", fromclass: "Order", toclass: "Missing" },
     ] };
     const model = (relations: unknown, centerFact: unknown = center): JavaPanelReadResult =>
       ({ status: "ready", payload: { center: centerFact, relations } });
-    const graph = await plan.present(owner, [model({ [kinds[1]]: center })]);
+    const section = { ...center, edges: [{ from: node, to: { className: OBJECT_TYPE, primaryKey: "Missing" } }] };
+    const graph = await plan.present(owner, [model({ [kinds[1]]: section })]);
     expect(graph).toMatchObject({
       node: { label: "Related to", detail: "Order → Missing" },
       neighbors: [{ primaryKey: "Missing", label: "Missing" }],
       relations: [{ status: "failed", edgeCount: 0 }, { status: "ok", edgeCount: 1 }],
     });
-    await expect(plan.present(owner, [model({ [kinds[0]]: null, [kinds[1]]: center })])).resolves.toMatchObject({
+    await expect(plan.present(owner, [model({ [kinds[0]]: null, [kinds[1]]: section })])).resolves.toMatchObject({
       relations: [{ status: "failed", edgeCount: 0 }, { status: "ok", edgeCount: 1 }],
     });
     await expect(plan.present(owner, [model(null)])).resolves.toMatchObject({
       node: { label: "Related to" }, relations: [{ status: "failed", edgeCount: 0 }, { status: "failed", edgeCount: 0 }],
     });
-    await expect(plan.present(owner, [model({ [kinds[1]]: center }, null)])).rejects.toMatchObject({ status: 502 });
+    await expect(plan.present(owner, [model({ [kinds[1]]: section }, null)])).rejects.toMatchObject({ status: 502 });
     await expect(plan.present(owner, [{ status: "forbidden", error: "Model read refused" }]))
       .rejects.toMatchObject({ status: 403 });
     await expect(plan.present(owner, [model({}, { classDef: [], relationDef: [] })]))
@@ -949,7 +993,7 @@ describe("platform-ontology composite query", () => {
     const model = (classDef: unknown[]): JavaPanelReadResult => ({
       status: "ready", payload: { center: { classDef, relationDef: [] }, relations: {} },
     });
-    const type = model([{ className: "Order", showName: "Orders" }]);
+    const type = model([{ className: "Order", displayLabel: "Orders" }]);
     const refused = { status: "forbidden", error: "Model read refused" } as const;
 
     const outgoing = await plan(DEFINITION, "first", { direction: "outgoing", targetClass: OBJECT_TYPE });
@@ -1009,16 +1053,16 @@ describe("platform-ontology composite query", () => {
     const range = { fixed: false, all: false, authorId: null, objectIds: ["admitted", "legacy", "direct", "builder", "unset"] };
     pgQueryMock.mockImplementation(async (sql: string, [domain, allowed, selected]: [string, string | string[], string[]?]) => {
       expect(domain).toBe(owner.domainId);
-      expect(sql).toContain("domain_id=$1 AND kind NOT IN ('app-builder','ops-diagnosis')");
+      expect(sql).toContain("domain_id=$1");
       expect(sql).not.toMatch(/a\.skills|system_prompt/);
       if (sql.startsWith("SELECT execution_user_id ")) {
         expect(sql).toContain(" AND id::text=$2");
-        return { rows: rows.filter(row => row.kind === "custom" && row.id === allowed)
+        return { rows: rows.filter(row => row.id === allowed)
           .map(({ execution_user_id }) => ({ execution_user_id })) };
       }
       expect(allowed).toEqual(range.objectIds);
       expect(sql).toContain("a.id::text = ANY($2::text[])");
-      const matching = rows.filter(row => range.objectIds.includes(row.id) && row.kind === "custom");
+      const matching = rows.filter(row => range.objectIds.includes(row.id));
       if (sql.includes("AND a.execution_user_id = ANY($3::text[])")) {
         return { rows: matching.filter(row => row.execution_user_id !== null && selected!.includes(row.execution_user_id)) };
       }
@@ -1064,8 +1108,15 @@ describe("platform-ontology composite query", () => {
       ...outgoing.facts.slice(0, 2),
     ]);
     expect(await graph(incoming, [alice, scope, shared])).toMatchObject({
-      node: { label: "Alice" }, neighbors: [{ className: AGENT_DEFINITION, primaryKey: "admitted", label: "admitted name" }],
-      edges: [{ relationKind, direction: "incoming", from: { primaryKey: "admitted" }, to: { primaryKey: "user-1" } }],
+      node: { label: "Alice" },
+      neighbors: [
+        { className: AGENT_DEFINITION, primaryKey: "admitted", label: "admitted name" },
+        { className: AGENT_DEFINITION, primaryKey: "builder", label: "builder name" },
+      ],
+      edges: [
+        { relationKind, direction: "incoming", from: { primaryKey: "admitted" }, to: { primaryKey: "user-1" } },
+        { relationKind, direction: "incoming", from: { primaryKey: "builder" }, to: { primaryKey: "user-1" } },
+      ],
     });
     expect(await graph(incoming, [alice, { status: "forbidden", error: "Agent VIEW refused" }, shared])).toMatchObject({
       relations: [{ relationKind, status: "refused", edgeCount: 0 }],
@@ -1153,7 +1204,11 @@ describe("platform-ontology composite query", () => {
         panel: { source: { object: { literal: { className: PRODUCT_PANEL, primaryKey: "summary" } } }, read: "record", params: {} },
       },
     });
-    const all = [configured, alternative, chart, mixed, sharedProducts];
+    const knowledgeNode = { className: BUSINESS_KNOWLEDGE, primaryKey: "knowledge-1" };
+    const knowledgeProjection = projection("knowledge-binding", {
+      data: { entry: { source: { object: { literal: knowledgeNode } }, read: "record", params: {} } },
+    });
+    const all = [configured, alternative, chart, mixed, sharedProducts, knowledgeProjection];
     const range = { fixed: false, all: false, authorId: null, objectIds: all.map(row => row.id) };
     pgQueryMock.mockImplementation(async (sql: string, values: unknown[]) => {
       expect(values[0]).toBe(owner.domainId);
@@ -1164,6 +1219,7 @@ describe("platform-ontology composite query", () => {
       if (values[3] === ACTION) return { rows: [configured, alternative] };
       if (values[3] === WORKFLOW) return { rows: [mixed] };
       if (values[3] === METRIC_VIEW) return { rows: [chart] };
+      if (values[3] === BUSINESS_KNOWLEDGE) return { rows: [knowledgeProjection] };
       return { rows: [configured] };
     });
     const selection = { kind: "platform", typeId: ONTOLOGY_TYPE, method: "neighbors" } as const;
@@ -1183,7 +1239,7 @@ describe("platform-ontology composite query", () => {
     } });
     const workflowCall = { call: { type: ONTOLOGY_TYPE, name: "workflowCenter", parameters: { primaryKey: "workflow-1" } } };
     const model = { status: "ready", payload: {
-      center: { classDef: [{ className: "Order", showName: "Orders" }], relationDef: [] }, relations: {},
+      center: { classDef: [{ className: "Order", displayLabel: "Orders" }], relationDef: [] }, relations: {},
     } } as const;
     const missingScope = { status: "forbidden", code: "OBJECT_FORBIDDEN", error: "Owner refused" } as const;
     const graph = async (plan: Awaited<ReturnType<typeof prepare>>, facts: readonly JavaPanelReadResult[]) =>
@@ -1276,6 +1332,24 @@ describe("platform-ontology composite query", () => {
       .toEqual([relationKind, stepKind].sort());
     const functionBoth = await prepare(FUNCTION, "fn-1", { relationKinds: [relationKind, "action.uses-function"] });
     expect(functionBoth.facts.map(fact => fact.call?.name)).toEqual(["action.uses-function", "functionCenter", undefined]);
+
+    const knowledgeCall = { call: {
+      type: BUSINESS_KNOWLEDGE, name: "instanceRecord", parameters: { primaryKey: knowledgeNode.primaryKey },
+    } };
+    const knowledge = { status: "ready", payload: {
+      entry: { knowledgeID: knowledgeNode.primaryKey, knowledgeTitle: "Approval guide" },
+    } } as const;
+    const fromProjection = await prepare(PRODUCT_PROJECTION, knowledgeProjection.id);
+    const fromKnowledge = await prepare(BUSINESS_KNOWLEDGE, knowledgeNode.primaryKey, { direction: "incoming" });
+    expect(fromProjection.facts).toEqual([knowledgeCall, out.facts[2]]);
+    expect(fromKnowledge.facts).toEqual([knowledgeCall, out.facts[2]]);
+    expect(await graph(fromProjection, [knowledge, admitted])).toMatchObject({
+      neighbors: [{ ...knowledgeNode, label: "Approval guide" }],
+    });
+    expect(await graph(fromKnowledge, [knowledge, admitted])).toMatchObject({
+      node: { ...knowledgeNode, label: "Approval guide" },
+      edges: [{ direction: "incoming", from: { primaryKey: knowledgeProjection.id } }],
+    });
 
     const sharedPlan = await prepare(PRODUCT_PROJECTION, "shared-products");
     expect(sharedPlan.facts.filter(({ call }) => call?.name === "ontologyDomainShared" || call?.name === "domainSharedUse"))
@@ -1800,7 +1874,8 @@ describe("platform-ontology composite query", () => {
     ]));
     expect(plan.facts.some(fact => fact.call?.name === "domainSharedUse" || fact.call?.name === "ontologyDomainShared")).toBe(false);
     for (const type of [ACTION, METRIC_VIEW]) {
-      expect(plan.facts.filter(({ call }) => call?.type === type && call.name === "list")).toHaveLength(1);
+      expect(plan.facts.flatMap(({ call }) => call?.type === type ? [call.name] : []).sort())
+        .toEqual(["instanceDirectory", "instanceProvenance"]);
     }
     const range = { fixed: false, all: false, authorId: null, objectIds: [] };
     const results = plan.facts.map(({ call, visibleKinds }): JavaPanelReadResult => {
@@ -1816,8 +1891,10 @@ describe("platform-ontology composite query", () => {
             category: "business", sort: 1, entry: { path: "/app" }, releaseId: null, scheduleAdapter: null },
         ] };
       if (call?.type === USER) return { status: "ready", payload: [{ id: "editor", displayName: "Editor" }] };
-      if (call?.type === ACTION) return { status: "ready", payload: [{ id: "publish", name: "Apps publish", createdBy: "editor" }] };
-      if (call?.type === TRIGGER) return { status: "ready", payload: { tasks: [], timeZone: "UTC" } };
+      if (call?.type === ACTION) return { status: "ready", payload: call.name === "instanceProvenance"
+        ? [{ name: "Apps publish", createdBy: "editor" }]
+        : [{ id: "publish", name: "Apps publish" }] };
+      if (call?.type === TRIGGER) return { status: "ready", payload: [] };
       if (call?.type === BUSINESS_KNOWLEDGE) return { status: "ready", payload: { entries: {} } };
       return { status: "ready", payload: [] };
     });
@@ -1839,12 +1916,12 @@ describe("platform-ontology composite query", () => {
   });
 
   it.each([
-    [OBJECT_TYPE, "orders", { classDef: [{ className: "Order", classDesc: "Orders" }] }, "Order", "Orders", "Order"],
-    ["platform:Attribute", "amount", { classDef: [{ className: "Order", attrs: [{ name: "amount", showName: "Amount" }] }] },
+    [OBJECT_TYPE, "orders", { classDef: [{ className: "Order", displayLabel: "Order", classDesc: "Orders" }] }, "Order", "Order", "Order"],
+    ["platform:Attribute", "amount", { classDef: [{ className: "Order", displayLabel: "Order", attrs: [{ name: "amount", primaryKey: '["Order","amount"]', showName: "Amount" }] }] },
       '["Order","amount"]', "Amount", "Order"],
-    ["platform:Relationship", "contains", { relationDef: { contains: {
-      relationShowName: "Contains", fromclass: "Order", toclass: "Item",
-    } } }, "contains", "Contains", "Order → Item"],
+    ["platform:Relationship", "contains", { relationDef: [{
+      relationship: "contains", showName: "Contains", fromclass: "Order", toclass: "Item",
+    }] }, "contains", "Contains", "Order → Item"],
   ])("searches the original model display fields from the selected %s directory", async (
     className, search, payload, primaryKey, label, detail,
   ) => {
@@ -1858,17 +1935,19 @@ describe("platform-ontology composite query", () => {
     expect(backendPost).not.toHaveBeenCalled();
   });
   it.each([
-    [METRIC_VIEW, "list", "published", [{ id: "m1", name: "Sales total", status: "PUBLISHED" }],
+    [METRIC_VIEW, "instanceDirectory", "published", [{ id: "m1", name: "Sales total", status: "PUBLISHED" }],
       "m1", "Sales total", "PUBLISHED"],
-    [FUNCTION, "list", "read", [{ id: "f1", name: "Find order", operation: "READ" }],
+    [FUNCTION, "instanceDirectory", "read", [{ id: "f1", name: "Find order", operation: "READ" }],
       "f1", "Find order", "READ"],
-    [ACTION, "list", "draft", [{ id: "a1", name: "Approve order", status: "DRAFT" }],
+    [ACTION, "instanceDirectory", "draft", [{ id: "a1", name: "Approve order", status: "DRAFT" }],
       "a1", "Approve order", "DRAFT"],
     [WORKFLOW, "instanceDirectory", "v7", [{ id: "wf-7", name: "Approval", status: "ACTIVE", version: 7 }],
       "wf-7", "Approval", "v7"],
-    [TRIGGER, "list", "workflow", { tasks: [triggerFixture], timeZone: "UTC" },
-      triggerFixture.id, triggerFixture.title, triggerFixture.targetKind],
-    [BUSINESS_KNOWLEDGE, "query", "approval guide", {
+    [TRIGGER, "instanceDirectory", "workflow", [{
+      id: triggerFixture.id, title: triggerFixture.title, targetKind: triggerFixture.targetKind,
+      enabled: triggerFixture.enabled, status: triggerFixture.status, version: triggerFixture.version,
+    }], triggerFixture.id, triggerFixture.title, triggerFixture.targetKind],
+    [BUSINESS_KNOWLEDGE, "instanceDirectory", "approval guide", {
       entries: { k1: { knowledgeID: "k1", knowledgeTitle: "Approval guide", status: 1 } },
     }, "k1", "Approval guide", undefined],
   ] as const)("searches %s with its registered owner directory", async (
@@ -1894,15 +1973,15 @@ describe("platform-ontology composite query", () => {
     }))!;
     expect(plan.facts).toEqual([
       { call: { type: USER, name: "instanceDirectory", parameters: {} } },
-      { call: { type: ACTION, name: "list", parameters: {} } },
+      { call: { type: ACTION, name: "instanceProvenance", parameters: {} } },
       { call: { type: WORKFLOW, name: "instanceProvenance", parameters: {} } },
-      { call: { type: METRIC_VIEW, name: "list", parameters: {} } },
+      { call: { type: METRIC_VIEW, name: "instanceProvenance", parameters: {} } },
     ]);
     const page = panelReadResultSchemas.panelRecordQuery.parse(await plan.present(owner, [
       { status: "ready", payload: [{ id: "user-1", loginCode: "alice", displayName: "Alice" }] },
-      { status: "ready", payload: [{ id: "a", name: "Approve Order", createdBy: "user-1" }] },
+      { status: "ready", payload: [{ name: "Approve Order", createdBy: "user-1" }] },
       { status: "ready", payload: [{ name: "Order Approval", reviewedBy: "user-1" }] },
-      { status: "ready", payload: [{ id: "m", name: "Order Total", createdBy: "user-1", reviewedBy: "user-1" }] },
+      { status: "ready", payload: [{ name: "Order Total", createdBy: "user-1", reviewedBy: "user-1" }] },
     ]));
     expect(page).toMatchObject({ total: 1, hasMore: false, rows: [{
       className: USER, primaryKey: "user-1", label: "Alice",
@@ -2213,6 +2292,12 @@ describe("platform-ontology composite query", () => {
       node: { className: "platform:ObjectType", primaryKey: "Order" },
     });
 
+    const modelCalls = vi.mocked(backendPost).mock.calls.filter(([, url]) => url.endsWith("/internal/workbench-panel-reads"));
+    expect(modelCalls).toHaveLength(1);
+    expect(modelCalls[0][2]).toMatchObject({
+      reads: [{ source: { kind: "direct" }, call: { name: "modelNeighbors" } }],
+    });
+    expect((modelCalls[0][2] as { reads: unknown[] }).reads).toHaveLength(1);
     const kinds = res.edges.map((e) => e.relationKind).sort();
     expect(kinds).toEqual([
       "action.targets-object-type",
@@ -3413,7 +3498,7 @@ describe("platform-ontology composite query", () => {
     const outgoingEdge = { status: "ready", payload: {
       links: [link, link, { ...link, toId: "Refund" }], fromNames: [], toNames: [],
     } } as const;
-    const model = { classDef: [{ className: "Order", showName: "Orders" }], relationDef: [] };
+    const model = { classDef: [{ className: "Order", displayLabel: "Orders" }], relationDef: [] };
     await expect(outgoing.present(owner, [outgoingEdge, policyCenter, { status: "ready", payload: model }]))
       .resolves.toMatchObject({
         node: { label: policyName.name }, total: 2, nextOffset: 1,

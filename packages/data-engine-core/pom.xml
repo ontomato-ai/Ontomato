@@ -83,9 +83,8 @@
     <build><resources>
         <resource><directory>src/main/resources</directory></resource>
         <resource><directory>../contracts/src</directory><includes><include>service-logging-format.json</include><include>service-logging-fixtures.json</include></includes></resource>
-        <resource><directory>../../agent-skills/ontomato-analyst</directory><targetPath>ontology-skills/ontomato-analyst</targetPath>
-            <includes><include>SKILL.md</include><include>ontomato.mjs</include><include>assistant.mjs</include><include>client.mjs</include><include>application.yml</include><include>references/dsl.md</include></includes>
-        </resource>
+        <resource><directory>../../agent-skills/ontology-query</directory><targetPath>ontology-skills/ontology-query</targetPath></resource>
+        <resource><directory>../../agent-skills/knowledge-submit</directory><targetPath>ontology-skills/knowledge-submit</targetPath></resource>
         <resource><directory>../../agent-skills/ontomato-analyst-assistant</directory><targetPath>ontology-skills/ontomato-analyst-assistant</targetPath></resource>
         <resource><directory>../../agent-skills/ontology-generation</directory><targetPath>ontology-skills/ontology-generation</targetPath></resource>
         <resource><directory>../../agent-skills/metricview-generation</directory><targetPath>ontology-skills/metricview-generation</targetPath></resource>
@@ -93,6 +92,7 @@
         <resource><directory>../../agent-skills/data-retrieval</directory><targetPath>ontology-skills/data-retrieval</targetPath></resource>
         <resource><directory>../contracts/src</directory><targetPath>ontology-contracts</targetPath><includes><include>agent-artifact-markdown-prompt.json</include><include>agent-visibility-prompt.json</include><include>query-subgraph.schema.json</include><include>query-package.schema.json</include><include>authoring.java.schema.json</include></includes></resource>
         <resource><directory>../contracts/src</directory><targetPath>ontology-contracts</targetPath><includes><include>workbench-management-operations.json</include><include>fixed-product-access.json</include></includes></resource>
+        <resource><directory>../contracts/src</directory><targetPath>ontology-contracts</targetPath><includes><include>model-reasoning-levels.json</include></includes></resource>
         <resource><directory>../contracts</directory><targetPath>ontology-contracts</targetPath><includes><include>query-subgraph.md</include><include>query-package.md</include><include>examples/query-subgraphs.json</include><include>examples/query-packages.json</include></includes></resource>
     </resources><plugins><plugin>
         <groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId>

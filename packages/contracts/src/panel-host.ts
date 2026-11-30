@@ -1,33 +1,27 @@
 import { z } from "zod";
+import { applicationAssetManifestSchema } from "./application-assets";
 import { runtimeJsonObjectSchema, runtimeJsonValueSchema } from "./agent-runtime-values";
-import { buildTestContextSchema } from "./build-tests";
-import { pageContextSchema } from "./page-context";
-import { panelUseRefSchema } from "./panel-agent";
 import {
-  normalizePanelDeepLinkState, normalizeExternalPanelValue, panelChildObjectIdentitySchema,
+  normalizePanelDeepLinkState, normalizeExternalPanelStatePatch, panelChildObjectIdentitySchema,
   panelMemberPathSchema, panelMemberPathSegmentSchema,
-  panelObjectIdentitySchema, panelObjectRefSchema, panelOpenRequestSchema, panelOperationSchema,
-  panelOperationUnavailableSchema, parentScopedObjectType, resolveSiblingParentKey,
+  panelObjectIdentitySchema, panelObjectRefSchema, panelOpenRequestSchema,
+  panelOperationUnavailableSchema, resolveSiblingParentKey,
   type DirectPanelPortType, type PanelDeepLinkStateValue,
   type PanelManifest, type PanelObjectIdentity, type PanelStateField,
 } from "./panel-manifest";
 import { platformObjectTypes } from "./platform-object-types";
 import { domainComponentIdSchema, domainComponentRuntimeSchema } from "./domain-component-runtime";
-import { panelCompletedOperationSchema, panelOperationAffectedSchema, panelOwnerOperationDescriptorSchema } from "./panel-operations";
+import { panelOwnerOperationDescriptorSchema } from "./panel-operations";
 import { panelLocalOperationNameSchema } from "./panel-projection";
-import { applicationFrameSourceSchema, applicationPanelUsePathSchema, panelApplicationEntryUseSchema, panelDefinitionContentSchema, productPanelResponseSchema, productPanelSchema } from "./product-panels";
+import { applicationFrameSourceSchema, applicationPanelUsePathSchema, panelApplicationEntryUseSchema, panelDefinitionContentSchema, panelUseRefSchema, productPanelResponseSchema, productPanelSchema } from "./product-panels";
 import { productCurrentIdParamsSchema } from "./product-record-id";
 import { definitionRevisionSchema, type ProductDefinitionRevision, type ProductDefinitionTarget } from "./product-subscriptions";
 import { workspaceDiffSchema, workspaceIdSchema } from "./workspaces";
 
 /*
- * The port between a panel host and the frame a panel runs in (overall design 3.3, 3.4). A panel's content is text —
- * HTML and a module — so it runs in its own frame, where the SDK it names is the one the platform serves. The host owns
- * the address and the current record; the frame owns the instance. The state that may travel in an address is the
- * panel's declared deep-linkable state, and the host is what writes it there: a credential never appears in a message.
+ * The panel host contracts: host sources, member reads, definition reconciliation and address state. Panels run in the
+ * platform's own document; no panel frame channel exists.
  */
-
-export const PANEL_HOST_CHANNEL = "ontomato-panel-v1";
 
 /** The formal host source, after application use and current record have been read under the reader's permissions. */
 export const registeredPanelSourceSchema = z.object({
@@ -35,6 +29,7 @@ export const registeredPanelSourceSchema = z.object({
   applicationId: z.string().min(1),
   use: panelApplicationEntryUseSchema,
   panel: productPanelSchema,
+  applicationAssets: applicationAssetManifestSchema.optional(),
 }).strict();
 
 /** The author-only source. Only the host installs this workspace's execution context into the request bridge. */
@@ -44,11 +39,8 @@ export const candidatePanelSourceSchema = z.object({
   panel: panelDefinitionContentSchema,
   /** Author-registered components declared in `panel.manifest.components`, bundled for preview rendering. */
   domainComponents: z.record(domainComponentIdSchema, domainComponentRuntimeSchema).optional(),
-  previewContext: z.object({
-    kind: z.literal("build-test"),
-    /** Null is the existing build-test NONE state; it never denotes live execution. */
-    test: buildTestContextSchema.nullable(),
-  }).strict(),
+  applicationAssets: applicationAssetManifestSchema.optional(),
+  previewContext: z.object({ kind: z.literal("preview") }).strict(),
 }).strict();
 
 /** Application-scoped preview source (materialized workspace or unmaterialized live definition). */
@@ -61,10 +53,8 @@ export const appCandidatePanelSourceSchema = z.object({
   }).strict(),
   panel: panelDefinitionContentSchema,
   domainComponents: z.record(domainComponentIdSchema, domainComponentRuntimeSchema).optional(),
-  previewContext: z.object({
-    kind: z.literal("build-test"),
-    test: buildTestContextSchema.nullable(),
-  }).strict(),
+  applicationAssets: applicationAssetManifestSchema.optional(),
+  previewContext: z.object({ kind: z.literal("preview") }).strict(),
 }).strict();
 
 export const panelHostSourceSchema = z.discriminatedUnion("kind", [
@@ -80,11 +70,19 @@ export const directPanelHostSourceSchema = panelHostSourceSchema;
 export type DirectPanelHostSource = PanelHostSource;
 
 const registeredPanelReadSourceSchema = panelUseRefSchema.extend({ kind: z.literal("registered") });
+const workspaceCandidateLocatorSchema = candidatePanelSourceSchema.pick({ kind: true, workspace: true });
+const appCandidateLocatorSchema = appCandidatePanelSourceSchema.pick({ kind: true, app: true });
+export const panelCandidateOperationSourceSchema = z.discriminatedUnion("kind", [
+  workspaceCandidateLocatorSchema,
+  appCandidateLocatorSchema,
+]);
+export type PanelCandidateOperationSource = z.infer<typeof panelCandidateOperationSourceSchema>;
+
 export const productPanelReadSourceSchema = z.discriminatedUnion("kind", [
   registeredPanelReadSourceSchema,
   applicationFrameSourceSchema,
-  candidatePanelSourceSchema.pick({ kind: true, workspace: true }),
-  appCandidatePanelSourceSchema.pick({ kind: true, app: true }),
+  workspaceCandidateLocatorSchema,
+  appCandidateLocatorSchema,
 ]);
 export type ProductPanelReadSource = z.infer<typeof productPanelReadSourceSchema>;
 
@@ -182,11 +180,16 @@ export const panelRowOperationsMapSchema = z.record(
 );
 export type PanelRowOperationsMap = z.infer<typeof panelRowOperationsMapSchema>;
 
+export const panelReadRereadAfterMsSchema = z.number().int().min(1000).max(300_000);
+export const panelReadSourceObjectTypesSchema = z.array(z.string());
+
 const panelReadResults = [
   z.object({
     status: z.literal("ready"),
     value: runtimeJsonValueSchema,
-    rereadAfterMs: z.number().int().min(1000).max(300_000).optional(),
+    rereadAfterMs: panelReadRereadAfterMsSchema.optional(),
+    /** Owner-declared object types this value depends on; omitted means any object type may affect it. */
+    sourceObjectTypes: panelReadSourceObjectTypesSchema.optional(),
     /** Batch per-row operation availability returned together with list query data to eliminate N+1 requests. */
     rowOperations: panelRowOperationsMapSchema.optional(),
   }).strict(),
@@ -205,6 +208,37 @@ export const productPanelReadBatchRequestSchema = z.object({
 export const productPanelReadBatchResponseSchema = z.object({
   results: z.array(productPanelReadResponseSchema),
 }).strict();
+
+const liveReadPositionSchema = z.union([z.string().min(1).max(1000), z.number().int().nonnegative()]);
+/** One continuous member observation. The position is owner-opaque and belongs to this exact binding. */
+export const productPanelLiveReadItemSchema = panelMemberReadRequestSchema.extend({
+  dataName: z.string().min(1).max(200),
+  position: liveReadPositionSchema.optional(),
+}).strict();
+export type ProductPanelLiveReadItem = z.infer<typeof productPanelLiveReadItemSchema>;
+export const PANEL_LIVE_READS_PATH = "/product-panels/live-reads";
+export const productPanelLiveReadsRequestSchema = z.object({
+  reads: z.array(productPanelLiveReadItemSchema).nonempty().max(PANEL_READ_BATCH_MAX),
+}).strict();
+export type ProductPanelLiveReadsRequest = z.infer<typeof productPanelLiveReadsRequestSchema>;
+/** Frames of the page's one continuous-read stream, keyed by the request's item position. */
+export const productPanelLiveReadFrameSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("append"), index: z.number().int().nonnegative(),
+    items: z.array(runtimeJsonValueSchema).nonempty(), position: liveReadPositionSchema,
+    gap: z.boolean().optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal("value"), index: z.number().int().nonnegative(),
+    response: productPanelReadResponseSchema, position: liveReadPositionSchema.optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal("status"), index: z.number().int().nonnegative(),
+    response: productPanelReadResponseSchema,
+  }).strict(),
+  z.object({ kind: z.literal("heartbeat"), at: z.number() }).strict(),
+]);
+export type ProductPanelLiveReadFrame = z.infer<typeof productPanelLiveReadFrameSchema>;
 export type ProductPanelReadBatchRequest = z.infer<typeof productPanelReadBatchRequestSchema>;
 export type ProductPanelReadBatchResponse = z.infer<typeof productPanelReadBatchResponseSchema>;
 export const productPanelOperationsReadResponseSchema = z.discriminatedUnion("status", [
@@ -219,74 +253,6 @@ export type PanelDataState = z.infer<typeof panelDataStateSchema>;
 
 export const panelCurrentUserSchema = z.object({ displayName: z.string().min(1) }).strict();
 export type PanelCurrentUser = z.infer<typeof panelCurrentUserSchema>;
-
-/** What the host writes into a panel frame's document before its module runs: the run's facts, as one JSON value. */
-export const panelHostMessageSchema = z
-  .object({
-    kind: z.literal("panel-host-message"),
-    /** Only the renderable portion of the host source crosses into the frame. */
-    panel: panelDefinitionContentSchema,
-    /** This instance's registration key: the application use's pageKey. */
-    pageKey: z.string().min(1).max(200),
-    /** The effective application use shared with the skill. Candidates have no use and cannot write an operation. */
-    use: panelUseRefSchema.nullable(),
-    currentUser: panelCurrentUserSchema.nullable().optional(),
-    /** The instance's address, as the reader and a message see it. */
-    url: z.string().min(1).max(4000),
-    label: z.string().min(1).max(500),
-    /** The declared deep-linkable state to restore, as the host read it from the address. */
-    state: runtimeJsonObjectSchema,
-  })
-  .strict();
-export type PanelHostMessage = z.infer<typeof panelHostMessageSchema>;
-
-/** What a running panel frame tells its host. */
-export const panelFrameMessageSchema = z.discriminatedUnion("kind", [
-  /** What a message from this instance carries now: the one page context line. */
-  z.object({ kind: z.literal("context"), context: pageContextSchema }).strict(),
-  /** The instance's deep-linkable state, which the host keeps in the address. */
-  z.object({ kind: z.literal("state"), fromAddress: z.string().min(1).max(4000), state: runtimeJsonObjectSchema }).strict(),
-  /**
-   * The operations this instance offers, as the header and an agent list them. They are the panel's projections' and its
-   * own declaration's; the frame runs one when the host asks it to.
-   */
-  z.object({ kind: z.literal("operations"), operations: z.array(panelOperationSchema).max(100) }).strict(),
-  /** The answer to one invocation, or the failure that stopped it: paired with the call by the request ID the host sent. */
-  z.object({ kind: z.literal("invoked"), requestId: z.string().min(1).max(100), result: z.unknown().optional(), error: z.string().optional() }).strict(),
-  /**
-   * Whether the instance holds unsaved changes. The host asks before it replaces the panel's definition, and never
-   * reloads over an answer of `true`: the form on screen is the reader's.
-   */
-  z.object({ kind: z.literal("dirty"), dirty: z.boolean() }).strict(),
-  /**
-   * The frame could not run its panel: a module the import map does not serve, a syntax error, or a component that threw
-   * while mounting. The host shows it where the panel would have been — a frame that draws nothing and says nothing is
-   * the one failure a reader cannot act on.
-   */
-  z.object({ kind: z.literal("failed"), message: z.string().min(1).max(2000) }).strict(),
-]);
-export type PanelFrameMessage = z.infer<typeof panelFrameMessageSchema>;
-
-/** What the host tells a running panel frame. */
-export const panelHostFrameMessageSchema = z.discriminatedUnion("kind", [
-  /** A link changed the address of this same instance. */
-  z.object({ kind: z.literal("address"), address: z.string().min(1).max(4000) }).strict(),
-  /** Active only while the tab is visible, this instance is current, and its placement and parent are expanded. */
-  z.object({ kind: z.literal("activity"), active: z.boolean() }).strict(),
-  z.object({
-    kind: z.literal("object-changed"),
-    target: panelObjectIdentitySchema.nullable(),
-    operation: panelCompletedOperationSchema.optional(),
-    affected: panelOperationAffectedSchema.optional(),
-  }).strict(),
-  z.object({ kind: z.literal("projections-changed"), projections: z.array(definitionRevisionSchema) }).strict(),
-  /**
-   * A person clicked one of the instance's operations in the platform's header. The frame runs it with that person's
-   * own credential; an agent's call never comes this way. `requestId` pairs the answer with this call alone.
-   */
-  z.object({ kind: z.literal("invoke"), requestId: z.string().min(1).max(100), id: z.string().min(1).max(300), input: z.record(z.string(), z.unknown()).optional() }).strict(),
-]);
-export type PanelHostFrameMessage = z.infer<typeof panelHostFrameMessageSchema>;
 
 /** The author hosts in one document contribute targets to a single definition stream. */
 export interface PanelAuthorDefinitions {
@@ -304,15 +270,6 @@ export type PanelDefinitionMode = { kind: "view" } | { kind: "author"; definitio
 
 export interface PanelRefreshPort {
   refresh(target: PanelObjectIdentity | null): void;
-}
-
-/** One message on the panel channel as it arrives: the channel's own key, and the message it carries. */
-export function panelMessageOf<T>(schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } }, event: { data?: unknown }): T | null {
-  const data = event.data as { channel?: unknown } | null;
-  if (!data || data.channel !== PANEL_HOST_CHANNEL) return null;
-  const { channel: _channel, ...message } = data as Record<string, unknown>;
-  const parsed = schema.safeParse(message);
-  return parsed.success ? parsed.data : null;
 }
 
 type PanelAddressState = Record<string, PanelDeepLinkStateValue>;
@@ -582,32 +539,19 @@ export function validateApplicationPanelAddressState(
   manifest: Pick<PanelManifest, "state"> | undefined,
   controlled: readonly string[] = [],
 ): PanelAddressState {
-  const result: PanelAddressState = {};
-  const deferred: [string, PanelDeepLinkStateValue, PanelStateField][] = [];
+  const input: PanelAddressState = {};
   for (const [name, value] of Object.entries(values)) {
     if (controlled.includes(name)) continue;
     const fields = manifest?.state;
     const field = fields && Object.hasOwn(fields, name) ? fields[name] : undefined;
     if (!field?.deepLink) throw new Error(`Panel address field '${section}.${name}' is not declared for deep linking`);
-    if (parentScopedObjectType(field.type) !== undefined) {
-      deferred.push([name, value, field]);
-      continue;
-    }
-    const normalized = normalizeExternalPanelValue(field.type, value);
-    if (!normalized.ok) {
-      throw new Error(`Panel address field '${section}.${name}' does not match its declared type`);
-    }
-    result[name] = normalized.value;
+    input[name] = value;
   }
-  for (const [name, value, field] of deferred) {
-    const siblingParentKey = resolveSiblingParentKey(manifest, field.type, result);
-    const normalized = normalizeExternalPanelValue(field.type, value, siblingParentKey);
-    if (!normalized.ok) {
-      throw new Error(`Panel address field '${section}.${name}' does not match its declared type`);
-    }
-    result[name] = normalized.value;
+  const normalized = normalizeExternalPanelStatePatch(manifest ?? { state: {} }, input);
+  if (!normalized.ok) {
+    throw new Error(`Panel address field '${section}.${normalized.name}' does not match its declared type`);
   }
-  return result;
+  return normalized.value;
 }
 
 /** The route owned by the application use. */

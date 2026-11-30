@@ -1,26 +1,12 @@
 import { expect, it, vi } from "vitest";
 import { ATTRIBUTE, OBJECT_TYPE, RELATIONSHIP } from "@ontomato/contracts/platform-object-types";
 import { externalMcpServiceAdapters } from "../../../../../packages/apps-sdk/src/panel/external-mcp-service";
-import { modelOptionAdapters } from "../../../../../packages/apps-sdk/src/panel/model-option";
 import { ontologyMetadataAdapters } from "../../../../../packages/apps-sdk/src/panel/ontology-metadata";
 import { userAdapters } from "../../../../../packages/apps-sdk/src/panel/user";
 import type { PlatformRequests } from "../../../../../packages/apps-sdk/src/panel/platform-objects";
 import { platformResources } from "../../../../../packages/apps-sdk/src/resources";
 
 const json = (body: unknown): PlatformRequests => ({ request: async () => Response.json(body) });
-
-it("resolves nullable model choices in input order, including missing and repeated values", async () => {
-  const [adapter] = modelOptionAdapters(json({ data: {
-    models: [{ name: "chat", type: "chat" }],
-    defaultModel: "chat", embeddingModel: null,
-  } }));
-  const values = [null, "retired", "chat", null, "chat"];
-  const resolved = await adapter!.options!.resolve(values);
-  expect(resolved.map(option => option.value)).toEqual(values);
-  expect(resolved[0]).toMatchObject({ label: "agents.useDomainDefault" });
-  expect(resolved[1]).toMatchObject({ unavailable: { reason: "assistant.unavailable" } });
-  expect(resolved[2]).toMatchObject({ label: "chat" });
-});
 
 it("resolves each user choice and keeps the owner's reason for an unavailable member", async () => {
   const request = vi.fn(async (path: string) => {
@@ -46,7 +32,7 @@ it("keeps held MCP services and object types in order when their catalogues omit
   const service = "ad4c9a59-bab6-4373-bfcf-198d3230e851";
   const missingService = "ad4c9a59-bab6-4373-bfcf-198d3230e852";
   const [services] = externalMcpServiceAdapters(json([{ id: service, name: "Active service" }]));
-  const [classes] = ontologyMetadataAdapters(json({ success: true, data: { classDef: [{ className: "Order" }] } }));
+  const [classes] = ontologyMetadataAdapters(json({ success: true, data: { classDef: [{ className: "Order", classDesc: "Orders", displayLabel: "Order" }] } }));
   for (const [adapter, values] of [
     [services, [missingService, service, missingService]],
     [classes, ["Legacy", "Order", "Legacy"]],
@@ -61,7 +47,7 @@ it("keeps held MCP services and object types in order when their catalogues omit
 it("reads all three metadata bindings through one owner request and preserves relationship endpoints as fields", async () => {
   const request = vi.fn(async () => Response.json({
     success: true, data: {
-      classDef: [{ className: "Order", attrs: [{ name: "number" }] }, { className: "Customer" }],
+      classDef: [{ className: "Order", displayLabel: "Order", attrs: [{ name: "number" }] }, { className: "Customer", displayLabel: "Customer" }],
       relationship_rule: { placedBy: { fromclass: "Order", toclass: "Customer" } },
     },
   }));

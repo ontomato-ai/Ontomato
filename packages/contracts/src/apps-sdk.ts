@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { directPanelPortTypeSchema } from "./panel-manifest";
+import { directPanelPortTypeSchema } from "./panel-member-values";
+import { panelComponentResultsSchema, PANEL_RESULT_FROM_BINDING } from "./panel-read-results";
 import { panelReadResultIdSchema } from "./panel-operations";
-import { directProjectionInputTypeSchema, panelLocalOperationNameSchema } from "./panel-projection";
+import { directProjectionInputTypeSchema, panelLocalOperationNameSchema } from "./panel-read-values";
 import {
   APPS_SDK_COMPONENT_GROUPS,
   appsSdkComponentGroupSchema,
@@ -54,7 +55,7 @@ export const appsSdkCurrentSchema = appsSdkBuildSchema.extend({
 }).strict();
 export type AppsSdkCurrent = z.infer<typeof appsSdkCurrentSchema>;
 
-export const appsSdkComponentDataSchema = componentDataSchema(z.lazy(() => panelReadResultIdSchema));
+export const appsSdkComponentDataSchema = componentDataSchema(z.lazy(() => panelComponentResultsSchema));
 export type AppsSdkComponentData = z.infer<typeof appsSdkComponentDataSchema>;
 
 export function appsSdkComponentDatum(data: AppsSdkComponentData | undefined, datum: string) {
@@ -81,8 +82,8 @@ export const appsSdkComponentCatalogEntrySchema = componentDeclarationBaseSchema
   exportName: z.string().min(1),
   /** Purpose group used to organize the component catalogue overview. */
   group: appsSdkComponentGroupSchema.optional(),
-  /** Whether a registered panel may use this component (derived at build time from runtime facts unless explicitly set). */
-  panelUsable: z.boolean().optional(),
+  /** Every official SDK catalogue entry is usable in panels; platform-only internals stay out of the catalogue. */
+  panelUsable: z.literal(true).optional(),
 });
 export type AppsSdkComponentCatalogEntry = z.infer<typeof appsSdkComponentCatalogEntrySchema>;
 
@@ -126,5 +127,17 @@ export const appsSdkComponentCatalogSchema = z.object({
   uiPrimitives: z.array(appsSdkUiPrimitiveEntrySchema).optional(),
   uiDirectives: z.array(appsSdkUiDirectiveEntrySchema).optional(),
   themeTokens: z.array(appsSdkThemeTokenEntrySchema).optional(),
-}).strict();
+}).strict().superRefine(({ components }, ctx) => {
+  for (const [i, component] of components.entries()) {
+    for (const [name, { results }] of Object.entries(component.data ?? {})) {
+      if (results === PANEL_RESULT_FROM_BINDING) continue;
+      for (const [j, ref] of results.entries()) {
+        if (!panelReadResultIdSchema.safeParse(ref).success) ctx.addIssue({
+          code: z.ZodIssueCode.custom, path: ["components", i, "data", name, "results", j],
+          message: `Unknown SDK result reference '${ref}' in component '${component.componentId}'`,
+        });
+      }
+    }
+  }
+});
 export type AppsSdkComponentCatalog = z.infer<typeof appsSdkComponentCatalogSchema>;

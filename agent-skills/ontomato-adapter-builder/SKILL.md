@@ -22,7 +22,7 @@ Classes and attributes must map to real structures in the selected data source. 
 
 Use one consistent ontology context: deployment, domain where applicable, object identities and resource references. Reuse the business intent, access and scope already established in the session. Resolve technical facts, such as JOIN columns and existing grant sources, through commands, authorized data tools and bundled references. Ask only for missing business decisions or access that those tools cannot supply; do not ask a nontechnical user to guess technical facts. If a required capability is unavailable, explain the missing prerequisite and affected business task while preserving the requested outcome.
 
-The skills cover different tasks on this same platform: `ontomato-ontomap-builder` maintains definitions and mappings; `ontomato-analyst` queries and analyzes them; `ontomato-app-builder` builds applications on their capabilities. Adapter development and enterprise permission management support this platform at their own boundaries. These names explain the roles, not dependencies on other installed skills. Keep this package's files together; its local references travel with it.
+The skills cover different tasks on this same platform: `ontomato-ontomap-builder` maintains definitions and mappings; `ontology-query` queries them and `data-retrieval` delivers datasets; `ontomato-analyst` connects to the platform from outside the product; `ontomato-app-builder` builds applications on their capabilities. Adapter development and enterprise permission management support this platform at their own boundaries. These names explain the roles, not dependencies on other installed skills. Keep this package's files together; its local references travel with it.
 
 ## This skill’s role
 
@@ -109,16 +109,12 @@ the table.
 
 ### Build assembly
 
-Both poms are necessary but not sufficient for the container image. The image build stages only the
-paths listed in `apps/data-engine/build.mjs`, not the whole repository:
-`scripts/data-engine/build-images.mjs` `stageContext()` copies `contextTrees` one path at a time. Add
-the engine in all four places:
-
-- `PUBLIC_ADAPTERS` — the list that feeds the staged adapter paths;
-- `appLibModules` — the modules Maven installs into the image;
-- `excludeArtifactIds` — must stay consistent with `appLibModules`;
-- `contextTrees` — `packages/data-adapters/<engine>/pom.xml` and `.../src/main` (`adapterTrees(...)`
-  expands this from `PUBLIC_ADAPTERS`; verify the new entry appears).
+The root POM declares the Maven reactor modules. The application POM selects the adapters
+installed in the open-source image. In `apps/data-engine/build.mjs`, add an installed adapter to
+`INSTALLED_ADAPTERS`. That list supplies `appLibModules` and `excludeArtifactIds`, and is included
+in the exported `PUBLIC_ADAPTER_MODULES` list for staging. List public modules excluded from the
+open-source image, such as GaussDB, only in `PUBLIC_ADAPTER_MODULES`. The enterprise build imports
+that public module list.
 
 If the root pom references a module whose directory is not in the staged context, the reactor fails
 with "Child module ... does not exist" before any adapter code compiles. The application pom only
@@ -212,8 +208,9 @@ every write method; it must not leave an empty method that reports success.
 | `String querySampleDataByClassName(...)` | Sample-data support, or throw unsupported. |
 | `void validateClassNameFormat(String)` | Reject names the engine cannot quote/case-fold. |
 | `void validatePrimaryKeyName(String)` | Reject an attribute the engine cannot key on. The admin layer already enforces exactly one `varchar` primary key; most adapters no-op this. |
-| `String sandboxClassName(String sandboxId, String className)` | The physical class/table name under a sandbox. Relational: `sandboxId + className`; M3: `/sandbox/Class`. |
+| `String sandboxClassName(String sandboxId, String className)` | Resolve the physical class through the bound `SandboxTarget`. The namespace argument serves environment import. |
 | `String sandboxObjectId(String sandboxId, String objectId)` | M3 prefixes ids; relational returns the id unchanged. |
+| `boolean requiresSandboxEdgeResource(OntologyRelation relation)` | Declare whether the relationship needs an independent physical carrier. The sandbox planner assigns and records the name. |
 | `List<ConfigurationProblem> validateOntoMap(Map<String,Object> jsonRule)` | Default empty. Only a composite adapter imposes ontomap constraints. |
 
 ### Query
@@ -238,108 +235,16 @@ every write method; it must not leave an empty method that reports success.
 
 ## 5. Read path: the exact DSL and response
 
-### Request envelope
+### Request envelope and translation
 
-`queryJson` is a JSON **array** of DSL documents. Take element 0. The DSL is under `answer`:
+The DSL section of the ontology-query skill defines the query object. The adapter
+receives that same object as element 0 of the `queryJson` array.
 
-```json
-[
-  {
-    "answer": {
-      "steps": [
-        {
-          "graph": {
-            "patterns": [
-              {
-                "objects": [
-                  {
-                    "class": "person",
-                    "variable": "p",
-                    "idx": 0,
-                    "conditions": {
-                      "properties": {
-                        "field": "age",
-                        "operator": ">",
-                        "value": 18
-                      }
-                    }
-                  },
-                  {
-                    "class": "org",
-                    "variable": "o",
-                    "idx": 1
-                  }
-                ],
-                "relationship": [
-                  { "from": 0, "to": 1, "type": ["works_at"] }
-                ]
-              }
-            ]
-          },
-          "output": {
-            "fields": [
-              { "variable": "p", "field": "name", "as": "name" },
-              { "variable": "o", "field": "id", "function": "count", "as": "orgs" }
-            ],
-            "group_by": {
-              "fields": [{ "variable": "p", "field": "name" }],
-              "having": [
-                { "variable": "o", "field": "id", "function": "count", "operator": ">", "value": 1 }
-              ]
-            },
-            "sort": { "fields": [{ "field": "orgs", "order": "desc" }] },
-            "limit": { "count": 100, "offset": 0 }
-          }
-        }
-      ]
-    }
-  }
-]
-```
-
-Rules that follow from this shape:
-
-- `objects[].class` is the table/collection name the read path resolves. `variable` is the alias.
-  `idx` identifies the object for relationship endpoints.
-- `relationship[].from` and `to` are `idx` values, not class names. `type` is an array; the first
-  entry is the relation name. `type:["*"]` means any type in the graph engines.
-- An omitted `relationship` means a single-object query.
-- A two-step DSL has `steps[1]`. Step 0 projects; step 1 aggregates over those projected columns.
-  SQL wraps step 0 as a subquery; Neo4j chains `WITH` then `RETURN`; ES materializes.
-
-### Conditions
-
-The condition tree lives at `conditions.properties`:
-
-```json
-{ "and": [ {"field":"age","operator":">","value":18},
-           {"or": [ {"field":"name","operator":"like","value":"Ada"},
-                    {"field":"name","operator":"is","value":null} ]} ] }
-```
-
-- `and` / `or` / `not` are arrays of condition objects.
-- A leaf is `{field, operator, value}`. `field` is mandatory; a condition keyed by field name is
-  invalid DSL and must throw `INVALID_GRAMMAR`.
-- Operators are exactly: `=`, `!=`, `like`, `not like`, `>`, `>=`, `<=`, `<`, `between`, `in`,
-  `is`, `is not`.
-- `conditions.timeseries` is a construct this adapter does not implement (unless the engine does,
-  as M3 does). Throw `UNSUPPORTED_CONSTRUCT` before walking the property tree.
-- `conditions.text.query` is a full-text shortcut over every enabled string attribute. Implement
-  it or reject it; never ignore it.
-- Type-directed rendering: string operators need quoting; numeric operators need no quotes;
-  date/timestamp operators go through the engine's time literal helper. A (operator, type) pair the
-  adapter cannot render is `UNSUPPORTED_OPERATOR_FOR_TYPE` naming the operator, field and type.
-
-### Output
-
-- `output.fields[]` entries: `variable`, `field`, `function` (optional), `distinct` (optional),
-  `as` (the result alias). A field without `variable` is an expression in step 1.
-- `output.group_by.fields[]` uses `{variable, field}`; `having[]` uses `{variable, field,
-  function, operator, value}`.
-- `output.sort.fields[]` uses `{field, order}`; `order` is `desc` or omitted/ascending.
-- `output.limit` is `{count, offset}`. It is not an integer.
-- `distinct` applies to the field it is set on; only the first distinct field in a projection is
-  rendered as `distinct`.
+Translate according to the field type and the source's capabilities. SQL wraps
+the first step as a subquery, Neo4j chains `WITH` and `RETURN`, and Elasticsearch
+materializes intermediate rows when needed. Reject unsupported constructs with a
+located contract violation. For an unsupported operator and field type, use
+`UNSUPPORTED_OPERATOR_FOR_TYPE` with the operator, field and type.
 
 ### Sample data
 
@@ -488,17 +393,13 @@ is not a schema, keyspace or database that the adapter creates.
   `SELECT SCHEMA_NAME()`), lists `information_schema.tables` where `table_type = 'BASE TABLE'`, and
   deletes rows from every table whose lower-cased name starts with the lower-cased namespace.
 - `dropNamespace` does the same enumeration and drops those tables.
-- Use one helper everywhere:
-  `physicalName(namespace, className) = (namespace == null ? "" : namespace) + className`.
-  `createClass` concatenates unconditionally; `insertObjects` checks `namespace != null &&
-  !namespace.isBlank()` first. With an empty namespace both produce `className`, so they are
-  equivalent; with a non-empty namespace both produce the prefix. Do not implement two different
-  rules. `executeDsl` has no namespace parameter: its `objects[].class` is already the physical
-  name. Only `query()` applies the sandbox prefix to the DSL.
-- `sandboxClassName`/`sandboxObjectId` are the single source of truth for those names. Do not
-  duplicate the prefix rule in `createClass`, `insertObjects` and the read path.
-- For M3 the namespace is a path segment and the parent must exist; for ES it is an index prefix;
-  for Neo4j it is applied through the label/naming helper.
+- The sandbox planner assigns physical names. Read a bound class name through `sandboxClassName`
+  and an independent edge carrier through `SandboxTarget.edgeTable(name)`. The environment-import
+  namespace follows the adapter's own naming rules.
+- Override `requiresSandboxEdgeResource` when the store needs an independent carrier beyond the
+  default `n:n` junction. ArangoDB declares this for native graph edge collections. Return the
+  carrier from `sandboxEdgeArtifact` and drop it through `dropRecordedResource`.
+- `executeDsl` consumes physical class names. `query()` rewrites logical names with the bound target.
 
 Type maps differ by dialect and are part of the contract, not an implementation detail:
 
@@ -1047,7 +948,7 @@ Checklist for the UI:
 ## 11. Review gate
 
 - [ ] Module in root pom, application pom, and `apps/data-engine/build.mjs`
-      (`PUBLIC_ADAPTERS`/`appLibModules`/`excludeArtifactIds`/`contextTrees`).
+      (`INSTALLED_ADAPTERS` for the open-source image, `PUBLIC_ADAPTER_MODULES` for staging).
 - [ ] `type()` stable; provider test asserts type/label/join-fields/fields/examples.
 - [ ] Provider `create` forwards the real `jsonRule`.
 - [ ] Every `DataAdapter` method implemented or throws a typed unsupported error.

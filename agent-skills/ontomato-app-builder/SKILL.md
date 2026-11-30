@@ -19,7 +19,7 @@ Build an application in three stages:
    for writes, roles/grants, and Agents where needed.
 3. **Assemble and check application source (this skill)** — inspect available reads and operations (`panel type`), pick
    components from the two-layer SDK catalogue (`sdk read docs/components.md` → `sdk read docs/components/<Name>.md`),
-   write the [application source tree](GUIDE.md#application-source), run `panel check`, and commit the changes.
+   write the [application source tree](GUIDE.md#application-source) and run `panel check`.
 
 **What other skills handle:**
 
@@ -33,9 +33,10 @@ Build an application in three stages:
 
 ## Publishing and synchronization
 
-Edit and commit application source files. Publish and synchronize through the registered Application Builder
-page operations. Under section 2.4.2 an agent may request either operation, and the page submits it after
-the user confirms. Use this flow for changes to a published application.
+Follow the [Application Builder recipe](references/panel-authoring/recipes/register-and-open.md) for the
+runtime's automatic source commit and the user's selection of that commit in the publish form. Publish and
+synchronize through the registered Application Builder page operations. Under section 2.4.2 an agent may request
+either operation, and the page submits it after the user confirms. Use this flow for changes to a published application.
 
 ## Essential commands
 
@@ -67,9 +68,9 @@ Start here: pick the row for your task and read only that recipe or component pa
 | Pick a starter page layout (catalog + detail, split editor, modal edit, app frame) | [Page templates](references/templates/README.md) · [Panel authoring guide](references/panel-authoring/SKILL.md) |
 | Move an existing page into the product layer | [Migrate an existing page](references/migrate-existing-page.md) · [App decomposition](references/app-standard/SKILL.md) |
 | Lay out a page, `<page-header>`, split panes, button roles, and container responsiveness | [Layout & page header](references/panel-authoring/recipes/layout-and-page-header.md) · `sdk read docs/components/PageHeader.md` · `TwoPaneLayout.md` |
-| Use `<sdk-*>` dialogs, drawers, notifications, and scoped CSS rules | [Controls & guardrails](references/panel-authoring/recipes/controls-and-guardrails.md) · `sdk read docs/components/ui-primitives.md` |
+| Use `<sdk-*>` dialogs, drawers, notifications, theme tokens, and CSS appearance overrides | [Controls & guardrails](references/panel-authoring/recipes/controls-and-guardrails.md) · `sdk read docs/components/ui-primitives.md` · `sdk read docs/components/theme-tokens.md` |
 | Navigate between entries with flat named URL parameters (`deepLink`, `panelAddress`) | [Flat URL parameters](references/panel-authoring/recipes/url-parameters.md) |
-| Decide between official defaults, `config`, Vue slots, or a custom component | [Component vs. panel responsibility](references/panel-authoring/recipes/component-vs-panel-responsibility.md) |
+| Decide between official defaults, CSS style overrides, `config`, Vue slots, or a custom component | [Component vs. panel responsibility](references/panel-authoring/recipes/component-vs-panel-responsibility.md) |
 | Read projection outputs (`usePanelOutput`) or wire one member's output to another | [Projection outputs](references/panel-authoring/recipes/projection-outputs.md) |
 | Show a list, table, card grid, tabs, or grouped grid | `sdk read docs/components/ObjectList.md` · `sdk read docs/components/GroupedGrid.md` |
 | Filter or sort a list by field/status, or bind read parameters & component events | [Bind read parameters & events](references/panel-authoring/recipes/bind-read-parameters-and-events.md) · `sdk read docs/components/ObjectList.md` |
@@ -82,6 +83,7 @@ Start here: pick the row for your task and read only that recipe or component pa
 | Display an ontology or custom graph and link it to one-hop relations | [Graph & relations](references/panel-authoring/recipes/graph-and-relations.md) · `sdk read docs/components/InstanceGraph.md` · `RecordGraph.md` · `ObjectRelations.md` |
 | Select a child record or browse files, text, and annotated code | [Child records](references/panel-authoring/recipes/child-records.md) · `sdk read docs/components/ObjectTree.md` · `ObjectTextReader.md` · `AnnotatedCode.md` |
 | Put a conversation entry or embedded agent chat pointing to an agent on a page | [Conversation entries](references/panel-authoring/recipes/conversation-entries.md) · `sdk read docs/components/ConversationEntry.md` · `sdk read docs/components/AgentChat.md` |
+| Compose a conversation workbench with agent/task navigation, an `AgentPicker` bound to candidate rows and the selected target, or artifact preview | [Conversation workbench](references/panel-authoring/recipes/conversation-workbench.md) · [Read-only selected agent display](GUIDE.md#panels-and-application-uses) · `sdk read docs/components/AgentArtifactPreview.md` |
 | Handle narrow containers, availability gating, and compact slot projections | [Availability & narrow containers](references/panel-authoring/recipes/availability-and-narrow-containers.md) |
 | Run `panel check` offline against an installed SDK release | [Offline check & SDK docs](references/panel-authoring/recipes/offline-check-and-sdk-docs.md) |
 | Check, preview, and publish application source | [Check & open](references/panel-authoring/recipes/register-and-open.md) · [Application source](GUIDE.md#application-source) |
@@ -95,7 +97,9 @@ Start here: pick the row for your task and read only that recipe or component pa
 machine checks cannot enforce:
 
 1. **Container-driven layout.** Size by container width and height (`@container`, flex, grid), never by window width or
-   hardcoded viewport subtractions; the same panel must work full-page, embedded, and beside a conversation.
+   hardcoded viewport subtractions; the same panel must work full-page, embedded, and beside a conversation. Every
+   `<projection>` sits inside the platform's `.sdk-panel-member` wrapper: when a member must fill a definite-height
+   grid or flex cell, constrain that wrapper explicitly in the panel CSS.
 2. **Reads through projections, writes through declared operations.** Never render raw ontology records in panel HTML
    or call business APIs. Use `<sdk-button>` for local UI actions only; every business write invokes a declared member
    operation, and post-action updates/navigation rely on the operation outcome (never inferred from list changes).
@@ -103,9 +107,19 @@ machine checks cannot enforce:
    Actions, or owner reads. Use `usePanelOutput` only for wiring, visibility/equality/zero checks, or text-only slots;
    never present loaded row counts as a paged `total`.
 4. **No automatic writes on display.** Writes happen only on explicit user action or an explicit agent `page_action`.
-5. **Reuse first, follow lookup order.** Check existing components/panels first, advancing only when needed: official
-   defaults → `config` → official Vue slots → custom domain component as last resort. Escalate missing business reads
-   or Actions to the owner. Give each `ObjectList` column an explicit `labelKey` in `content.messages`.
+5. **Reuse first, style overrides for appearance, `config` for behavior and data.** Check existing components/panels
+   first, advancing only when needed: (1) official defaults → (2) panel CSS overrides and `--sdk-*` theme tokens for
+   appearance (size, spacing, colors, arrangement, showing or hiding a built-in part — never request a platform config
+   knob for appearance) → (3) `config` for behavior and data only (what clicking does, which data/fields/operations to
+   read or invoke, who can act; hiding a button is appearance, whereas making a disallowed action clickable is not) →
+   (4) official Vue slots → (5) custom domain component as last resort. When styling inside an official component,
+   prefer the part class names published for this SDK release in `docs/components/<Name>.md` and `components.json`
+   (unlisted internal classes may also be styled as implementation details); see
+   [Controls & guardrails](references/panel-authoring/recipes/controls-and-guardrails.md) for concrete CSS examples
+   (hiding a built-in button, adjusting card height, changing the primary color). Official components are not split
+   into platform-only and application-usable tiers: when a generic page-building block is missing, report the gap for
+   the platform to fill rather than changing product code. Escalate missing business reads or Actions to the owner.
+   Give each `ObjectList` column an explicit `labelKey` in `content.messages`.
 6. **Public state, `deepLink`, and secrets.** Declare business view state and form/dialog switches in `manifest.state`.
    Set `deepLink: true` **only** on state needed to restore the same view (`selected`, `tab`, `search`, `filter`,
    `sort`) — **never** on dialog toggles or active-edit trackers. Only the human picks local files and enters/receives

@@ -1,8 +1,12 @@
 package io.ontomato.dataengine.dataAdapter;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -12,9 +16,8 @@ import com.alibaba.fastjson2.JSONObject;
 /**
  * The DSL-layer grammar gate: checks only what can be judged without a data source.
  *
- * <p>Today that is one rule — a {@code timeseries} condition must reference an attribute of type
- * {@code bucket}, which is the construct's own precondition. A contradiction like that is a property
- * of the DSL itself, not of any deployment, so it is rejected here with
+ * <p>A contradiction such as a duplicate object index or a {@code timeseries} condition on a
+ * non-bucket attribute is rejected here with
  * {@link DslContractViolationException.Code#INVALID_GRAMMAR} before any adapter is asked to render it.</p>
  *
  * <p>Anything a deployment <em>cannot</em> render stays an adapter-level concern
@@ -23,6 +26,10 @@ import com.alibaba.fastjson2.JSONObject;
  * Both codes share one failure channel, so ABC, the legacy pipeline and MCP all pass the same door.</p>
  */
 public final class DslGrammarValidator {
+
+	private static final String MULTIPLE_OBJECT_CALCULATION =
+			"A step with two or more objects must not aggregate, group or deduplicate. "
+			+ "Join the objects and save the detail rows to a temporary table in the first step, then read that table and calculate in the second step.";
 
 	/** Resources a vector query returns when it names no {@code topK}. */
 	public static final int VECTOR_TOP_K_DEFAULT = 20;
@@ -71,44 +78,152 @@ public final class DslGrammarValidator {
 		if (steps == null) {
 			return;
 		}
+		Map<String, Integer> temporaryTables = new HashMap<>();
 		for (int s = 0; s < steps.size(); s++) {
 			JSONObject step = steps.getJSONObject(s);
 			checkOutputFields(step, s);
 			checkOutputTopK(step, "steps[" + s + "].output.fields");
-			JSONArray patterns = step == null || step.getJSONObject("graph") == null
-					? null
-					: step.getJSONObject("graph").getJSONArray("patterns");
-			if (patterns == null) {
+			checkStepObjects(step, s, classDefs, temporaryTables);
+			rememberTemporaryTable(step, s, temporaryTables);
+		}
+	}
+
+	private static void checkStepObjects(JSONObject step, int s, List<Map<String, Object>> classDefs,
+			Map<String, Integer> temporaryTables) {
+		JSONObject graph = stepGraph(step);
+		if (graph == null) {
+			return;
+		}
+		if (graph.containsKey("relationship")) {
+			throw invalid("steps[" + s + "].graph.relationship",
+					"Move relationship to graph.patterns[i].relationship in the same pattern as the objects it connects");
+		}
+		JSONArray patterns = graph.getJSONArray("patterns");
+		if (patterns == null) {
+			return;
+		}
+		for (int p = 0; p < patterns.size(); p++) {
+			JSONObject pattern = patterns.getJSONObject(p);
+			JSONArray objects = pattern == null ? null : pattern.getJSONArray("objects");
+			if (objects == null) {
 				continue;
 			}
-			for (int p = 0; p < patterns.size(); p++) {
-				JSONObject pattern = patterns.getJSONObject(p);
-				JSONArray objects = pattern == null ? null : pattern.getJSONArray("objects");
-				if (objects == null) {
+			Set<Integer> indices = new HashSet<>();
+			for (int o = 0; o < objects.size(); o++) {
+				JSONObject object = objects.getJSONObject(o);
+				if (object == null) {
 					continue;
 				}
-				for (int o = 0; o < objects.size(); o++) {
-					JSONObject object = objects.getJSONObject(o);
-					JSONObject conditions = object == null ? null : object.getJSONObject("conditions");
-					checkConditionKeys(conditions,
-							"steps[" + s + "].patterns[" + p + "].objects[" + o + "].conditions");
-					checkVectorTopK(conditions == null ? null : conditions.getJSONObject("vector"),
-							"steps[" + s + "].patterns[" + p + "].objects[" + o + "].conditions.vector");
-					JSONObject timeseries = conditions == null ? null : conditions.getJSONObject("timeseries");
-					if (timeseries == null) {
-						continue;
-					}
-					// An unresolvable class is a different failure; do not disguise it as a grammar error.
-					Map<String, Object> classDef = findClassDef(classDefs, object.getString("class"));
-					if (classDef == null) {
-						continue;
-					}
-					String path = "steps[" + s + "].patterns[" + p + "].objects[" + o + "].conditions.timeseries";
-					checkTimeseriesFields(timeseries.getJSONObject("properties"), path, object.getString("class"),
-							classDef);
+				String objectPath = "steps[" + s + "].patterns[" + p + "].objects[" + o + "]";
+				Integer idx = object.getInteger("idx");
+				if (idx != null && !indices.add(idx)) {
+					throw invalid(objectPath + ".idx", "Object index " + idx + " is already used in this pattern");
+				}
+				JSONObject conditions = object.getJSONObject("conditions");
+				checkTemporaryTableConditions(object, conditions, temporaryTables, objectPath + ".conditions");
+				checkConditionKeys(conditions, objectPath + ".conditions");
+				checkVectorTopK(conditions == null ? null : conditions.getJSONObject("vector"),
+						objectPath + ".conditions.vector");
+				JSONObject timeseries = conditions == null ? null : conditions.getJSONObject("timeseries");
+				if (timeseries == null) {
+					continue;
+				}
+				// An unresolvable class is a different failure; do not disguise it as a grammar error.
+				Map<String, Object> classDef = findClassDef(classDefs, object.getString("class"));
+				if (classDef == null) {
+					continue;
+				}
+				checkTimeseriesFields(timeseries.getJSONObject("properties"), objectPath + ".conditions.timeseries",
+						object.getString("class"), classDef);
+			}
+			checkPatternConnectivity(objects.size(), indices, pattern.getJSONArray("relationship"),
+					"steps[" + s + "].graph.patterns[" + p + "].relationship");
+		}
+	}
+
+	private static void checkPatternConnectivity(int objectCount, Set<Integer> indices, JSONArray relationships,
+			String path) {
+		if (objectCount < 2) {
+			return;
+		}
+
+		Map<Integer, List<Integer>> neighbors = new HashMap<>();
+		if (relationships != null) {
+			for (int i = 0; i < relationships.size(); i++) {
+				JSONObject relationship = relationships.getJSONObject(i);
+				Integer from = relationship.getInteger("from");
+				Integer to = relationship.getInteger("to");
+				if (indices.contains(from) && indices.contains(to)) {
+					neighbors.computeIfAbsent(from, ignored -> new ArrayList<>()).add(to);
+					neighbors.computeIfAbsent(to, ignored -> new ArrayList<>()).add(from);
 				}
 			}
 		}
+
+		var pending = new ArrayDeque<Integer>();
+		var reached = new HashSet<Integer>();
+		indices.stream().findFirst().ifPresent(pending::add);
+		while (!pending.isEmpty()) {
+			Integer current = pending.removeFirst();
+			if (reached.add(current)) {
+				pending.addAll(neighbors.getOrDefault(current, List.of()));
+			}
+		}
+		if (reached.size() != objectCount) {
+			throw invalid(path, "The relationship list must connect all objects in this pattern into one whole. "
+					+ "Connect them using declared relationships or query them in separate DSL queries");
+		}
+	}
+
+	private static JSONObject stepGraph(JSONObject step) {
+		return step == null ? null : step.getJSONObject("graph");
+	}
+
+	static boolean hasMultipleObjects(JSONObject step) {
+		JSONObject graph = stepGraph(step);
+		JSONArray patterns = graph == null ? null : graph.getJSONArray("patterns");
+		if (patterns == null) {
+			return false;
+		}
+		int objects = 0;
+		for (int i = 0; i < patterns.size(); i++) {
+			JSONObject pattern = patterns.getJSONObject(i);
+			JSONArray entries = pattern == null ? null : pattern.getJSONArray("objects");
+			if (entries != null) {
+				objects += entries.size();
+				if (objects >= 2) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/** Remember the temporary table a step saves, so later steps can recognize objects that read it. */
+	private static void rememberTemporaryTable(JSONObject step, int s, Map<String, Integer> temporaryTables) {
+		JSONObject output = step == null ? null : step.getJSONObject("output");
+		String table = output == null ? null : output.getString("save_table");
+		if (table != null) temporaryTables.put(table, s);
+	}
+
+	/**
+	 * An object that reads a temporary table takes no conditions: the DSL rules put object filters in the step
+	 * that saves the table (product owner, 2026-10-10). Adapters do not translate them, so accepting one would
+	 * silently drop the filter.
+	 */
+	private static void checkTemporaryTableConditions(JSONObject object, JSONObject conditions,
+			Map<String, Integer> temporaryTables, String path) {
+		Integer saved = object == null ? null : temporaryTables.get(object.getString("class"));
+		if (saved == null || conditions == null || conditions.values().stream().allMatch(DslGrammarValidator::emptyCondition)) {
+			return;
+		}
+		throw invalid(path, "`" + object.getString("class") + "` is the temporary table saved by steps[" + saved
+				+ "]; an object that reads a temporary table takes no conditions. Filter the objects in steps[" + saved
+				+ "] before it saves the table");
+	}
+
+	private static boolean emptyCondition(Object value) {
+		return value == null || value instanceof Map<?, ?> map && map.isEmpty() || value instanceof List<?> list && list.isEmpty();
 	}
 
 	/** Each {@code and}/{@code or} entry of a {@code vector} condition may carry a valid {@code topK}. */
@@ -152,19 +267,33 @@ public final class DslGrammarValidator {
 	 */
 	private static void checkOutputFields(JSONObject step, int stepIndex) {
 		JSONObject output = step == null ? null : step.getJSONObject("output");
-		JSONArray fields = output == null ? null : output.getJSONArray("fields");
+		if (output == null) {
+			return;
+		}
+		String outputPath = "steps[" + stepIndex + "].output";
+		boolean multipleObjects = hasMultipleObjects(step);
+		if (multipleObjects && output.get("group_by") != null) {
+			throw invalid(outputPath + ".group_by", MULTIPLE_OBJECT_CALCULATION);
+		}
+		JSONArray fields = output.getJSONArray("fields");
 		if (fields == null) {
 			return;
 		}
 		for (int i = 0; i < fields.size(); i++) {
 			JSONObject field = fields.getJSONObject(i);
-			String path = "steps[" + stepIndex + "].output.fields[" + i + "]";
+			String path = outputPath + ".fields[" + i + "]";
 			if (field == null) {
 				throw invalid(path, "output field must be an object");
 			}
 			String alias = field.getString("as");
 			if (alias == null || alias.isBlank()) {
 				throw invalid(path + ".as", "output field requires a nonblank `as` alias");
+			}
+			if (multipleObjects && hasText(field.getString("function"))) {
+				throw invalid(path + ".function", MULTIPLE_OBJECT_CALCULATION);
+			}
+			if (multipleObjects && Boolean.TRUE.equals(field.getBoolean("distinct"))) {
+				throw invalid(path + ".distinct", MULTIPLE_OBJECT_CALCULATION);
 			}
 			String expr = field.getString("expr");
 			boolean variable = hasText(field.getString("variable"));

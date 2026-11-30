@@ -1,9 +1,72 @@
 import type { Component } from "vue";
 import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifacts";
-import type { RuntimeRunStatus } from "@ontomato/contracts/agent-runtime-values";
+import type { RuntimeRunStatus, RuntimeStopReason } from "@ontomato/contracts/agent-runtime-values";
+import type {
+  AgentSessionHistoryValue,
+  AgentSessionMessageRecord,
+  AgentSessionPendingQuestion,
+  AgentSessionProcessEntry,
+  AgentSessionRunSnapshotValue,
+  AgentSessionRunValue,
+  AgentSessionTaskProcessSnapshot,
+  AgentSessionUsage,
+} from "@ontomato/contracts/agent-session-read-values";
+import type { AgentSessionTaskSnapshot } from "@ontomato/contracts/agent-session-task-snapshot";
 import type { PageSkillContext } from "@ontomato/contracts/page-context";
+import type { InlineMarkdownNode } from "./artifacts";
 
 export type ArtifactPresentation = "inline" | "panel";
+
+export interface ConversationInputRun {
+  id: string;
+  status: RuntimeRunStatus;
+  stopReason: RuntimeStopReason | null;
+  errorMessage: string | null;
+  artifacts: readonly RuntimeArtifact[];
+}
+
+export type RegisteredConversationRun = AgentSessionRunValue & { usage?: AgentSessionUsage };
+
+export interface RegisteredConversation {
+  sessionId: string | null;
+  session: AgentSessionHistoryValue["session"] | null;
+  messages: readonly AgentSessionMessageRecord[];
+  runs: readonly RegisteredConversationRun[];
+  pendingMessages: readonly AgentSessionRunSnapshotValue["pendingMessages"][number][];
+  pendingQuestions: readonly AgentSessionPendingQuestion[];
+  tasks: AgentSessionTaskSnapshot | null;
+  artifacts: readonly RuntimeArtifact[];
+  busy: boolean;
+  sending: boolean;
+  loading: boolean;
+  loadingOlder: boolean;
+  hasOlder: boolean;
+  loadError: string | null;
+  olderError: string | null;
+  sendError: string | null;
+  pendingInput: string | null;
+  historyRevision: number;
+}
+
+export type ObserveTaskProcess = (
+  target: { sessionId: string; taskId: string },
+  consume: (snapshot: AgentSessionTaskProcessSnapshot) => void,
+  fail: (error: string) => void,
+) => () => void;
+
+export interface RegisteredConversationActions {
+  send(text: string): Promise<string | null>;
+  cancel(): void | Promise<void>;
+  retry(): void | Promise<void>;
+  loadOlder(): void | Promise<void>;
+  answerQuestion(requestId: string, text: string, selectedOption?: number): Promise<boolean>;
+  observeTaskProcess: ObserveTaskProcess;
+}
+
+export interface ConversationArtifacts {
+  resolveArtifact(sessionId: string, runId: string, path: string): Promise<RuntimeArtifact | null>;
+  readArtifact(artifact: RuntimeArtifact): Promise<Blob>;
+}
 
 /** Props of every artifact renderer; the same renderer serves inline and panel views. */
 export interface ArtifactRendererProps {
@@ -17,6 +80,43 @@ export interface ArtifactRendererProps {
   fallback?: Component | null;
 }
 
+/** Scope passed to the `artifact-link` slot when customizing Markdown artifact cards. */
+export interface ArtifactLinkSlotScope {
+  node: {
+    href: string;
+    title: string | null;
+    text: string;
+    children: readonly InlineMarkdownNode[];
+    loading?: boolean;
+  };
+  runId: string;
+  path: string;
+  title: string;
+  artifact: RuntimeArtifact | null;
+  open: () => void;
+  fallback: {
+    component: Component;
+    props: { runId: string; path: string; title: string };
+  };
+}
+
+/** Scope passed to the `artifact` slot when customizing artifact preview body rendering. */
+export interface ArtifactSlotScope {
+  artifact: RuntimeArtifact;
+  title: string;
+  caption?: string;
+  presentation: ArtifactPresentation;
+  read: () => Promise<Blob>;
+  openDetails: () => void;
+  continueConversation?: (message: string) => Promise<void>;
+  component: Component;
+  props: ArtifactRendererProps;
+  fallback: {
+    component: Component;
+    props: ArtifactRendererProps;
+  };
+}
+
 /**
  * A host override for artifact rendering. A path pattern wins over extensions; among extensions the
  * longest match wins. Unmatched files use the shell default for their extension, then a file card.
@@ -27,7 +127,9 @@ export interface ArtifactRendererOverride {
   component: Component;
 }
 
-/** One thinking or tool step as the process view shows it. */
+export type StepActivity = Extract<AgentSessionProcessEntry, { kind: "tool" }>["activity"];
+
+/** A visible process step, including the owner’s display text for tool calls. */
 export interface ProcessStepView {
   key: string;
   kind: "thinking" | "tool";
@@ -36,7 +138,8 @@ export interface ProcessStepView {
   toolName: string;
   /** Skill whose script a bash command runs (skills/<name>/...), if any. */
   skill: string | null;
-  args: Record<string, unknown>;
+  activity: StepActivity;
+  input?: string;
   status: "running" | "completed" | "failed" | "unknown" | "streaming" | "done";
   output: string;
 }
@@ -161,11 +264,12 @@ export interface ShellRunChange {
 
 /** Context passed to the host's message action slot. */
 export interface MessageActionContext {
-  workspaceCommit: string | null;
-  sessionId: string;
+  sessionId: string | null;
   runId: string;
   messageId: string;
   text: string;
+  workspaceCommit: string | null;
+  workspaceId?: string | null;
 }
 
 /** Fixed shell text supplied by the host's i18n. */
@@ -173,7 +277,7 @@ export interface ShellLabels {
   conversationTab?: string;
   fileTab?: string;
   reportTab?: string;
-  backToFile?: string;
+  backToFile: string;
   newConversation: string;
   agent: string;
   sessions: string;
@@ -203,8 +307,6 @@ export interface ShellLabels {
   working: string;
   /** Shown on a received message waiting in the session queue for the previous turn to finish. */
   queuedWaiting: string;
-  /** The composer's agent choice while a reply runs: the running conversation keeps the agent it started with. */
-  switchWhileRunning: string;
   /**
    * A page that declares its own skill cannot offer an agent: the reader holds no mapping for the page, or its registered
    * default agent is gone. The page shows this rather than choosing another agent.
@@ -247,6 +349,7 @@ export interface ShellLabels {
     model: string;
     moderation: string;
     review: string;
+    other?: string;
     patch: string;
   };
   /** Token usage labels shown on a reply when the run reports token counts. */
@@ -274,6 +377,7 @@ export interface ShellLabels {
   close: string;
   preparing: string;
   artifactMissing: string;
+  downloadFailed?: string;
   menu: string;
   /** Accessible name of the mark on links that open in a new tab; without it the mark is decorative. */
   opensInNewTab?: string;
@@ -325,7 +429,6 @@ export interface ShellLabels {
   elapsed: (time: string) => string;
   /** A finished response's folded process line; `time` is the run's duration, formatted as m:ss. */
   worked: (time: string) => string;
-  retrievalProgress?: { retrieving: string; datasetReady: string; answering: string };
   /** The head of the panel over the composer, its toggle: how many of the agents' questions wait for the reader. */
   questionsWaiting: (count: number) => string;
   /** Marks the option that is the agent's default. */
@@ -343,14 +446,8 @@ export interface ShellLabels {
   tasks?: ShellTaskLabels;
 }
 
-/** Text of the delegated work a reply shows: its task cards, its quality reviews and the reply's task list. */
+/** Text of the delegated work a reply shows: its task cards and quality reviews. */
 export interface ShellTaskLabels {
-  /** The retrieval task's executor, the retriever agent. */
-  retriever: string;
-  /** Generic role label for non-retrieval delegated/sub-agent tasks. */
-  delegatedAgent?: string;
-  /** Folded header label for a reply that handed off work to delegated tasks before the final answer turn. */
-  delegated?: string;
   status: Record<"starting" | "running" | "completed" | "failed" | "cancelled", string>;
   rows: (count: number) => string;
   /** The quality review's own name, beside the reply. */
@@ -364,13 +461,6 @@ export interface ShellTaskLabels {
   fittedQuestion: string;
   /** What the check examined: the datasets the reply cited. */
   checked: string;
-  /** A reply's entry to its delegated work, beside its process line; and the task list's own title. */
-  count: (count: number) => string;
-  listTitle: string;
-  round: (index: number, count: number) => string;
-  previousRound: string;
-  nextRound: string;
-  quality: string;
   /** Reasons a task did not complete, by the code its owner gave; other codes show their own message. */
   errors: Record<string, string>;
 }

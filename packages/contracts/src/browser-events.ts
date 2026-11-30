@@ -14,5 +14,5 @@ export type BrowserEventFrame = z.infer<typeof browserEventFrameSchema>;
 
 export function isAgentEventRequest(path: string, method: string): boolean {
   return method === "GET" &&
-    /^\/(?:assistant|observe\/agent)\/sessions\/(?:run-events|[^/]+\/(?:runs\/[^/]+\/events|tasks\/(?:events|[^/]+\/process\/events)))$/.test(path.split("?", 1)[0]!);
+    /^\/(?:assistant|observe\/agent)\/sessions\/(?:run-events|[^/]+\/runs\/[^/]+\/events)$/.test(path.split("?", 1)[0]!);
 }

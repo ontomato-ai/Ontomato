@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { panelAuthoringManifestSchema, panelAuthoringMemberSchema } from "../src/panel-authoring.ts";
-import { panelDefinitionContentSchema } from "../src/product-panels.ts";
+import { panelDefinitionContentSchema, registerProductPanelRequestSchema } from "../src/product-panels.ts";
 
 const guide = new URL("../../../agent-skills/ontomato-app-builder/references/panel-authoring/FIELDS.md", import.meta.url);
 const descriptorKeys = new Set(Object.keys(panelDefinitionContentSchema.shape));
+const appPanelKeys = new Set(Object.keys(registerProductPanelRequestSchema.shape));
 const manifestKeys = new Set(Object.keys(panelAuthoringManifestSchema.shape));
+for (const key of ["name", "description", "visibility"]) {
+  assert.ok(appPanelKeys.has(key), `App panel descriptor contract is missing '${key}'`);
+}
 for (const key of ["manifest", "content", "theme", "template"]) {
   assert.ok(descriptorKeys.has(key), `Panel descriptor contract is missing '${key}'`);
 }
@@ -15,6 +19,9 @@ for (const key of ["state", "members"]) {
 }
 
 const descriptorRows = [
+  ["`name`", "App tree: Yes; Legacy single-panel: No", "Display name of the panel. Required in `panels/<panelId>/panel.json`; omitted in legacy single-panel `panel.json` (supplied in `registration.json`)."],
+  ["`description`", "App tree: Yes; Legacy single-panel: No", "Panel description (may be `\"\"`). Required in `panels/<panelId>/panel.json`; omitted in legacy `panel.json` (supplied in `registration.json`)."],
+  ["`visibility`", "App tree: Yes; Legacy single-panel: No", "Panel visibility (`\"private\"` or `\"domain\"`). Required in `panels/<panelId>/panel.json`; omitted in legacy `panel.json` (`publicationAccess` is not accepted in `panels/<panelId>/panel.json`)."],
   ["`manifest`", "Yes", "Panel declaration object (`{ state, members }`). Both keys inside `manifest` are required."],
   ["`manifest.state`", "Yes", "Declared typed public state fields. Write `{}` when the panel has no public state (for example, a read-only stateless page)."],
   ["`manifest.members`", "Yes", "Map of member keys to short inline member declarations (table below) or formal placements (`{ target: { projectionId } }`). Write `{}` when the panel has no members."],
@@ -72,9 +79,12 @@ const contents = [
   "",
   "## Panel member fields",
   "",
-  "Use these fields for a new inline member inside `manifest.members` in `panel.json`. Map writable ports via",
-  "`state`, which expands to inputs and outputs according to the component declaration. Use `inputs` for explicit",
-  "input sources such as another member's read-only output. The inline shorthand accepts no `outputs` key.",
+  "Use these fields for a new inline member inside `manifest.members` in `panel.json` when authoring a platform",
+  "built-in panel or legacy single-panel registration material. A new application tree does not expand this shorthand:",
+  "put the owned projection in `projections/<projectionId>.json` and place it with `target: { projectionId }` instead.",
+  "Map writable ports via `state`, which expands to inputs and outputs according to the component declaration. Use",
+  "`inputs` for explicit input sources such as another member's read-only output. The inline shorthand accepts no",
+  "`outputs` key.",
   "",
   "| Field | Required on every member | Value |",
   "| --- | --- | --- |",
@@ -100,7 +110,7 @@ const contents = [
   "",
   '- `choice-matrix` locks individual rows with `disabled: boolean` and `disabledReason: string | null`. Supply a reason for a disabled row and `null` for an enabled row. Field-level `readOnly` applies to the whole field.',
   '- Owner forms (`panelFormDescription`) and individual fields (`panelFormField`) may declare `submitOn?: "manual" | "blur" | "change"` (default `"manual"`; field overrides form). Fields with `"blur"` or `"change"` submit single-field saves automatically on blur or change; agent `fill_form` routes auto-submitting fields through the registered save confirmation flow.',
-  '- `select` supports `presentation: "dropdown" | "radio" | "checklist" | "tree"` and `presets`. The `text` control supports `variables` and marks secret input with `secret: true`. Its `presentation: "markdown"` draws the same string as a Markdown editor of at least six rows that counts its characters; the value stays the owner\'s plain string. Operation input schema properties can also declare `secret: true`.',
+  '- `select` supports `presentation: "dropdown" | "radio" | "checklist" | "tree" | "cascade"` and `presets`. Use `cascade` for a single choice whose options fall into one level of groups: each option names its group with a one-entry `groupPath`, the first column lists the groups and the ungrouped options, and the second the options of the group pointed at; the value is still the chosen option\'s own `value`. The `text` control supports `variables` and marks secret input with `secret: true`. Its `presentation: "markdown"` draws the same string as a Markdown editor of at least six rows that counts its characters; the value stays the owner\'s plain string. Operation input schema properties can also declare `secret: true`.',
   '- In `OperationButton`, bind each top-level `inputSchema` property that the button should supply, including optional properties. `OperationInputDialog` prompts for any unbound properties. To omit an optional value, bind a scalar state whose default is `null`.',
   '- For an `operationParams` state binding, use a scalar state directly. To pass a reference\'s primary key, use `watch` in `panel.mjs` to extract `primaryKey` into that state. The `{ state, field: "primaryKey" }` read-parameter shorthand is unavailable in `operationParams`.',
   '- Use `ObjectList.config.rowActions` for per-row operations. It supports `hideWhenUnavailable` and the host\'s one-time secret delivery. `OperationButton` targets cannot come from `{ fromSlot: true }`.',

@@ -26,6 +26,9 @@
         <module>packages/data-adapters/duckdb</module>
         <module>packages/data-adapters/neo4j</module>
         <module>packages/data-adapters/elasticsearch</module>
+        <module>packages/data-adapters/mongodb</module>
+        <module>packages/data-adapters/clickhouse</module>
+        <module>packages/data-adapters/arangodb</module>
         <module>apps/data-engine</module>
     </modules>
 
@@ -103,6 +106,17 @@
                 <artifactId>hutool-crypto</artifactId>
                 <version>5.8.36</version>
             </dependency>
+            <dependency>
+                <groupId>com.clickhouse</groupId>
+                <artifactId>clickhouse-jdbc</artifactId>
+                <version>0.7.2</version>
+                <classifier>all</classifier>
+            </dependency>
+            <dependency>
+                <groupId>com.arangodb</groupId>
+                <artifactId>arangodb-java-driver</artifactId>
+                <version>7.20.0</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
@@ -169,9 +183,12 @@
                                 <include>**/SandboxSampleInputTest.java</include>
                                 <include>**/SandboxConnectionBindingTest.java</include>
                                 <include>**/JacksonAgentBoundaryTest.java</include>
+                                <include>**/HttpRequestUtilGrammarTest.java</include>
+                                <include>**/DslNodeIdsBoundaryTest.java</include>
                                 <include>**/LiveInstanceGraphPermissionsTest.java</include>
                                 <include>**/WriteWhereBoundaryTest.java</include>
                                 <include>**/ActionFunctionAdmissionTest.java</include>
+                                <include>**/ActionFormTest.java</include>
                                 <include>**/FunctionProtocolSaveTest.java</include>
                                 <include>**/ActionParameterDefaultsTest.java</include>
                                 <include>**/MetricViewBindingContractTest.java</include>
@@ -181,10 +198,8 @@
                                 <include>**/DBSchemaUtilParameterTypeTest.java</include>
                                 <include>**/RuntimePythonClientTest.java</include>
                                 <include>**/AgentWritePostgresContractTest.java</include>
-                                <include>**/BuildTestPostgresIntegrationTest.java</include>
-                                <include>**/BuildTestEndpointBoundaryTest.java</include>
+                                <include>**/ActionTrialPostgresIntegrationTest.java</include>
                                 <include>**/InternalDomainControllerTest.java</include>
-                                <include>**/BuildTestAccessEnterpriseTest.java</include>
                                 <include>**/PostgreWriteWhereTest.java</include>
                                 <include>**/MysqlWriteWhereTest.java</include>
                                 <include>**/SqlServerWriteWhereTest.java</include>
@@ -193,11 +208,13 @@
                                 <include>**/EsWriteWhereTest.java</include>
 
                                 <include>**/ServiceLogContractTest.java</include>
+                                <include>**/AuditLogPanelContractTest.java</include>
+                                <include>**/GeneralSettingsPanelContractTest.java</include>
+                                <include>**/DataAdapterRecordPanelContractTest.java</include>
                                 <include>**/ServiceLogJdbcTest.java</include>
                                 <include>**/OntologyRetrievalContractTest.java</include>
                                 <include>**/OntologyGenerationContractTest.java</include>
                                 <include>**/OntologyAgentDefinitionsTest.java</include>
-                                <include>**/DslRuleUtilExampleTest.java</include>
                                 <include>**/QueryRuntimeBoundaryTest.java</include>
                                 <include>**/BusinessConfigControllerModelKeyWriteOnlyTest.java</include>
                                 <include>**/BusinessConfigDaoTest.java</include>

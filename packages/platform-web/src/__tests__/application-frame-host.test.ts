@@ -49,7 +49,8 @@ const conversationUse: ApplicationOpenResponse["use"] = {
   kind: "frame-conversation", id: "chat", names: { en: "chat" }, pageKey: "chat", path: "/applications/app-b/chat",
 };
 const runFeed = vi.hoisted(() => ({ subscribe: vi.fn(), detach: vi.fn() }));
-vi.mock("@ontomato/workbench-ui/features/workbench/assistant-host", () => ({
+vi.mock("@ontomato/workbench-ui/features/workbench/assistant-host", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@ontomato/workbench-ui/features/workbench/assistant-host")>(),
   createAssistantClient: () => ({ sessionRuns: { subscribe: runFeed.subscribe } }),
 }));
 
@@ -340,7 +341,7 @@ async function mountPlatformShell(initialPath: string) {
       const framed = provideApplicationFrame();
       provide(pageCounterKey, {
         agents: async () => [],
-        pageAgents: async () => ({ agents: [{ id: "agent", name: "Agent", description: "", enabled: true, icon: null }] }),
+        pageAgents: async () => ({ agents: [{ id: "agent", name: "Agent", description: "", enabled: true, icon: null, applicationId: "agents" }] }),
         preferredAgentId: ref(null), ask: vi.fn(),
       });
       return () => h(PlatformLayout, {
@@ -533,6 +534,8 @@ describe("ApplicationFrameHost single persistent outer frame", () => {
     expect(placeholder.exists()).toBe(true);
     expect(placeholder.attributes("role")).toBe("status");
     expect(placeholder.attributes("aria-busy")).toBe("true");
+    expect(placeholder.find(".el-skeleton").exists()).toBe(true);
+    expect(placeholder.text()).toBe("");
     expect((wrapper.get(`[data-frame-panel="${ontologyFrameId}"]`).element as HTMLElement).style.display).toBe("none");
 
     // The shell can be visible while its entry still waits for the opening decision.

@@ -15,7 +15,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { runtimeRunSnapshotSchema } from "@ontomato/contracts/agent-runtime";
+import { runtimeRunSnapshotSchema, runtimeSessionSnapshotSchema } from "@ontomato/contracts/agent-runtime";
 import { runtimeSessionRunFrameSchema, type RuntimeSessionRunFrame } from "@ontomato/contracts/agent-runtime-events";
 import { codeExecutionSchema, codeLimitsSchema, codeExecutionVirtualAddressSpaceBytes } from "@ontomato/contracts/agent-runtime-code";
 const database = process.env.RUNTIME_TEST_DATABASE_URL;
@@ -158,6 +158,7 @@ describe("standard runtime real HTTP/PG/processes", () => {
   }
   async function settle(id: string) {
     const waited = await api(`/v1/runs/${id}/status?waitFor=stopped&timeoutMs=20000`);
+    if (waited.status !== 200) throw new Error(`Run status ${id} answered ${waited.status}: ${JSON.stringify(waited.body)}`);
     if (waited.body.run?.status !== "stopped") throw new Error("Did not stop: " + logs);
     return runtimeRunSnapshotSchema.parse((await api(`/v1/runs/${id}`)).body);
   }
@@ -284,7 +285,7 @@ describe("standard runtime real HTTP/PG/processes", () => {
       }
       if (req.url === "/read") {
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ settled: true, status: "completed", summary: "Done", process: { mode: "none" }, results: [], files: [] }));
+        res.end(JSON.stringify({ settled: true, status: "completed", process: { mode: "none" }, results: [], files: [] }));
         return;
       }
       if (req.url === "/settle" || req.url === "/cancel") {
@@ -481,6 +482,11 @@ describe("standard runtime real HTTP/PG/processes", () => {
       skills: [{ skill: skillVersion.skill, digest: replacement.body.digest }],
     }};
     expect((await api(`/v1/sessions/${s}/runs`, changed, { "idempotency-key": first.id })).status).toBe(409);
+    const batch = await api("/v1/runs/messages", { runIds: [first.id.toUpperCase(), first.id] });
+    expect(batch.status).toBe(200);
+    expect(batch.body.runs.map((run: { runId: string }) => run.runId)).toEqual([first.id, first.id]);
+    expect(batch.body.runs[0].messages).toEqual(done.messages);
+    expect((await api("/v1/runs/messages", { runIds: [randomUUID()] })).status).toBe(404);
     const reply = await api(`/v1/runs/${first.id}/final-reply`);
     expect(reply.status).toBe(200);
     // The answer is the run's last assistant message, named by the run and its agent_end.
@@ -709,7 +715,7 @@ describe("standard runtime real HTTP/PG/processes", () => {
     } finally {
       reconnected.close();
     }
-  }, 20000);
+  });
   it("stops a run that repeats the same tool call shape, naming the limit", async () => {
     const s = await session(),
       r = await run(s, "loop", [], { maxCalls: 100, maxSameShape: 3 });
@@ -769,7 +775,7 @@ ${logs}`);
     expect(modelCalls).toBe(calls);
     const next = await run(s, "overwrite");
     expect((await settle(next.id)).run.stopReason).toBe("stop");
-  }, 20000);
+  });
   async function stoppedCodeExecution(id: string) {
     for (let i = 0; i < 200; i++) {
       const result = codeExecutionSchema.parse((await api(`/v1/code-executions/${id}`)).body);
@@ -866,6 +872,7 @@ ${logs}`);
         authority: { classNames: [], executionKind: "live" },
         requestedBy: null,
         root: { session: sessionRef, runId },
+        userRecipient: { session: sessionRef, actor },
       },
       language: "en",
       input: { role: "user", content: "channel-script", timestamp: Date.now() },
@@ -882,6 +889,24 @@ ${logs}`);
     const childPrepare = prepareCalls.find((call) => call.requestedBy?.runId === runId);
     expect(childPrepare?.root).toEqual({ session: sessionRef, runId });
     await settle(captured.body.taskId);
+    const userText = (message: any) => typeof message.content === "string" ? message.content : message.content.map((part: any) => part.text ?? "").join("");
+    const childRequest = inputs.find((request) => request.messages.some((message: any) => message.role === "user" && userText(message).includes("Child question")));
+    const parentRequest = inputs.find((request) => request.messages.some((message: any) => message.role === "user" && userText(message) === "channel-script"));
+    expect(childRequest.messages[0].content).toContain("Delegated task");
+    expect(parentRequest.messages[0].content).not.toContain("Delegated task");
+    // The child's status notice reaches the parent mid-run or wakes another parent run that keeps the
+    // session credential, so the call is late only once the run that received the notice has stopped.
+    await waitFor("the parent to receive the child's result", () =>
+      inputs.some((request) => JSON.stringify(request.messages).includes(`Task ${captured.body.taskId}`)));
+    const { session: parent } = runtimeSessionSnapshotSchema.parse((await api(`/v1/sessions/${sessionId}`)).body);
+    await settle(parent.latestRunId!);
+    await waitFor("the delegated chain to settle", async () => {
+      const chain = await api(`/v1/channel/sessions/${sessionId}/runs/${runId}/chain`);
+      expect(chain.status).toBe(200);
+      if (!chain.body.settled) return false;
+      expect(chain.body.latestRunId).toBe(parent.latestRunId);
+      return true;
+    });
     const late = await fetch(captured.url, {
       method: "POST",
       headers: {

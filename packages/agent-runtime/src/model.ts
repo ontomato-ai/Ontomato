@@ -2,6 +2,8 @@ import {
   DEFAULT_CHAT_CONTEXT_WINDOW, DEFAULT_MODEL_MAX_RETRIES, DEFAULT_MODEL_TIMEOUT_SECONDS,
   type ModelConnection, type ModelEntry, type ModelEntryEmbedding, type ModelProvider,
 } from "@ontomato/contracts/model-settings";
+import type { RuntimeJsonObject } from "@ontomato/contracts/agent-runtime-values";
+import { resolveModelReasoning, type ReasoningPlan, type ReasoningSelection } from "./model-reasoning";
 
 /** One model as the gateway calls it: LiteLLM's own entry, with everything the runtime resolved. */
 export interface LitellmEntry {
@@ -23,7 +25,11 @@ export interface LitellmEntry {
     max_output_tokens?: number;
     supports_vision?: boolean;
     supports_reasoning?: boolean;
+    response_mode?: "stream" | "complete";
     dimensions?: number;
+    send_dimensions?: boolean;
+    reasoning_plan?: ReasoningPlan;
+    additional_request_parameters?: RuntimeJsonObject;
   };
 }
 
@@ -37,6 +43,7 @@ interface ResolvedBase {
   apiBase?: string;
   apiKey: string;
   extraHeaders?: Record<string, string>;
+  additionalRequestParameters?: RuntimeJsonObject;
   timeoutSeconds: number;
   maxRetries: number;
   temperature?: number;
@@ -51,11 +58,14 @@ export interface ResolvedChatModel extends ResolvedBase {
   maxOutputTokens?: number;
   supportsVision: boolean;
   supportsReasoning: boolean;
+  reasoningPlan: ReasoningPlan;
+  responseMode: "stream" | "complete";
 }
 
 export interface ResolvedEmbeddingModel extends ResolvedBase {
   type: "embedding";
   dimensions: number;
+  sendDimensions?: boolean;
 }
 
 export type ResolvedModel = ResolvedChatModel | ResolvedEmbeddingModel;
@@ -72,25 +82,34 @@ export type ResolvedOf<M extends ModelEntry> = M extends ModelEntryEmbedding ? R
 
 /** A stored model and the connection it calls through, flattened into what the gateway is given. */
 export function resolvedModel<M extends ModelEntry>(name: string, connectionName: string,
-  connection: ModelConnection, model: M): ResolvedOf<M> {
+  connection: Pick<ModelConnection, "provider" | "apiBase" | "apiKey">, model: M, selection: ReasoningSelection = "default"): ResolvedOf<M> {
   const base: ResolvedBase = {
     name, connection: connectionName, provider: connection.provider, upstream: model.model,
     ...(connection.apiBase ? { apiBase: connection.apiBase } : {}),
     apiKey: connection.apiKey,
-    ...(connection.extraHeaders ? { extraHeaders: connection.extraHeaders } : {}),
+    ...(model.extraHeaders && { extraHeaders: model.extraHeaders }),
+    ...(model.additionalRequestParameters && { additionalRequestParameters: model.additionalRequestParameters }),
     timeoutSeconds: model.timeoutSeconds ?? DEFAULT_MODEL_TIMEOUT_SECONDS,
     maxRetries: model.maxRetries ?? DEFAULT_MODEL_MAX_RETRIES,
     ...(model.temperature === undefined ? {} : { temperature: model.temperature }),
     ...(model.topP === undefined ? {} : { topP: model.topP }),
   };
   if (model.type === "embedding")
-    return { ...base, type: "embedding", dimensions: model.dimensions } as ResolvedOf<M>;
+    return {
+      ...base,
+      type: "embedding",
+      dimensions: model.dimensions,
+      ...(model.sendDimensions === undefined ? {} : { sendDimensions: model.sendDimensions }),
+    } as ResolvedOf<M>;
+  const reasoning = resolveModelReasoning(connection.provider, connection.apiBase, model.model, model.overrides ?? {}, selection);
   return {
     ...base, type: "chat",
     contextWindow: model.contextWindow ?? DEFAULT_CHAT_CONTEXT_WINDOW,
     ...(model.maxOutputTokens === undefined ? {} : { maxOutputTokens: model.maxOutputTokens }),
-    supportsVision: model.supportsVision === true,
-    supportsReasoning: model.supportsReasoning === true,
+    supportsVision: reasoning.capabilities.includes("vision"),
+    supportsReasoning: reasoning.capabilities.includes("reasoning"),
+    reasoningPlan: reasoning.reasoning_plan,
+    responseMode: model.responseMode ?? "stream",
   } as ResolvedOf<M>;
 }
 
@@ -106,14 +125,23 @@ export function litellmEntry(model: ResolvedModel): LitellmEntry {
       ...(model.temperature === undefined ? {} : { temperature: model.temperature }),
       ...(model.topP === undefined ? {} : { top_p: model.topP }),
     },
-    model_info: model.type === "embedding"
-      ? { mode: "embedding", dimensions: model.dimensions }
+    model_info: {
+      ...(model.additionalRequestParameters && { additional_request_parameters: model.additionalRequestParameters }),
+      ...(model.type === "embedding"
+      ? {
+        mode: "embedding",
+        dimensions: model.dimensions,
+        ...(model.sendDimensions === false ? { send_dimensions: false } : {}),
+      }
       : {
         mode: "chat",
         max_input_tokens: model.contextWindow,
         ...(model.maxOutputTokens === undefined ? {} : { max_output_tokens: model.maxOutputTokens }),
         ...(model.supportsVision ? { supports_vision: true } : {}),
         ...(model.supportsReasoning ? { supports_reasoning: true } : {}),
-      },
+        reasoning_plan: model.reasoningPlan,
+        ...(model.responseMode === "complete" ? { response_mode: "complete" } : {}),
+      }),
+    },
   };
 }

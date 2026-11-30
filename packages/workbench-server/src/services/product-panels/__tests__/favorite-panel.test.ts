@@ -1,5 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import type { PanelRecord } from "@ontomato/contracts/panel-projection";
 import type { HomeDashboardCards, HomeItemRef, HomePinnedObject } from "@ontomato/contracts/platform-home";
+import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import {
   ADD_FAVORITE,
   AGENT_SESSION,
@@ -45,16 +47,7 @@ vi.mock("../../platform-home/store", () => ({
   },
 }));
 
-vi.mock("../../ontology-model/customer-reads", () => ({
-  createCustomerOntologyReadAdapter: () => ({
-    record: vi.fn(async (className: string, primaryKey: string) => ({
-      className,
-      primaryKey,
-      label: `${className} #${primaryKey}`,
-      fields: {},
-    })),
-  }),
-}));
+vi.mock("../java-panel-reads", () => ({ readViaJava: vi.fn() }));
 
 vi.mock("../../dashboard/access", () => ({
   getOwnedDashboard: vi.fn(async (_u, _d, id: string) => {
@@ -102,7 +95,10 @@ vi.mock("../../assistant/store", () => ({
   },
 }));
 
-import { createFavoriteReadAdapter, favoriteServerOperations } from "../favorite-panel";
+import { favoriteDataReadRegistrations, readFavoriteStatus } from "../../platform-home/panel-reads";
+import { readViaJava, type JavaPanelReadResult } from "../java-panel-reads";
+import { favoriteServerOperations } from "../favorite-panel";
+import { PanelReadBatchCache } from "../member-path";
 
 configureI18n({
   defaultLocale: "en",
@@ -115,13 +111,35 @@ const owner = { domainId: "domain-1", userId: "user-1" };
 const credentials = { token: "tok", locale: "en" };
 const actor = { owner, credentials };
 const host: PanelOperationHost = {
-  initiator: actor,
+  initiator: { owner: { domainId: "domain-1", userId: "initiator" }, credentials: { token: "other-token" } },
   executor: actor,
   request: vi.fn(),
   requestWorkbench: vi.fn(),
   locale: "en",
 };
-const adapter = createFavoriteReadAdapter(owner, credentials);
+async function presentFavoriteRead(method: string, params: Record<string, unknown>, facts: JavaPanelReadResult[] = []) {
+  const registration = favoriteDataReadRegistrations.find(read => read.method === method)!;
+  const context = {
+    owner, credentials, params, inputs: {}, projection: {} as ProductProjection,
+    selection: { kind: "platform" as const, typeId: FAVORITE, method },
+    cache: new PanelReadBatchCache(owner, credentials),
+  };
+  const plan = await registration.plan(context);
+  return plan.present([{ status: "ready", payload: null }, ...facts], context);
+}
+
+async function listFavorites(targetGroup: "objects" | "sessions" | "dashboardCards"): Promise<PanelRecord[]> {
+  const facts: JavaPanelReadResult[] = targetGroup === "objects"
+    ? state.pinnedObjects.map(({ className, primaryKey }) => ({
+      status: "ready",
+      payload: {
+        className, primaryKey, label: `${className} #${primaryKey}`,
+        fields: { id: primaryKey, name: `${className} #${primaryKey}` },
+      },
+    }))
+    : [];
+  return await presentFavoriteRead("list", { targetGroup }, facts) as PanelRecord[];
+}
 const [addOp, removeOp, moveOp] = favoriteServerOperations;
 
 beforeEach(() => {
@@ -144,14 +162,22 @@ it("lists real object identities, checks status, and adds/removes/reorders acros
   const sessionA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const sessionB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
-  expect(await adapter.list({ targetGroup: "objects" })).toEqual([]);
-  expect((await adapter.status({ object: { className: "Order", primaryKey: "ord-1" } })).outputs).toMatchObject({
+  expect(await listFavorites("objects")).toEqual([]);
+  expect((await readFavoriteStatus(owner, credentials.locale, { object: { className: "Order", primaryKey: "ord-1" } })).outputs).toMatchObject({
     favorited: false,
     className: "Order",
     primaryKey: "ord-1",
   });
 
+  vi.mocked(readViaJava).mockResolvedValueOnce({ viewer: owner, results: [{
+    status: "ready", payload: {
+      className: "Order", primaryKey: "ord-1", label: "ord-1", fields: { id: "ord-1" },
+    },
+  }] });
   const added = await addOp.execute(host, orderTarget as never, { title: "Order #1" }, "intent-1");
+  expect(readViaJava).toHaveBeenCalledWith(host.executor.owner, [{
+    source: { kind: "direct" }, call: { type: "customer:ObjectType", name: "record", parameters: { className: "Order", primaryKey: "ord-1" } },
+  }], host.executor.credentials);
   expect(added).toMatchObject({
     kind: "success",
     data: { favorited: true },
@@ -161,14 +187,14 @@ it("lists real object identities, checks status, and adds/removes/reorders acros
     },
   });
 
-  expect((await adapter.status({ objectType: "Order", primaryKey: "ord-1" })).outputs).toMatchObject({
+  expect((await readFavoriteStatus(owner, credentials.locale, { objectType: "Order", primaryKey: "ord-1" })).outputs).toMatchObject({
     favorited: true,
     className: "Order",
     primaryKey: "ord-1",
     title: "Order #1",
   });
 
-  const objectRows = await adapter.list({ targetGroup: "objects" });
+  const objectRows = await listFavorites("objects");
   expect(objectRows).toMatchObject([
     {
       className: "Order",
@@ -188,7 +214,7 @@ it("lists real object identities, checks status, and adds/removes/reorders acros
   await addOp.execute(host, { kind: "object", objectType: AGENT_SESSION, primaryKey: sessionA } as never, {}, "intent-2");
   await addOp.execute(host, { kind: "object", objectType: AGENT_SESSION, primaryKey: sessionB } as never, {}, "intent-3");
   await moveOp.execute(host, { kind: "object", objectType: AGENT_SESSION, primaryKey: sessionB } as never, { direction: "up" }, "intent-4");
-  const sessionRows = await adapter.list({ targetGroup: "sessions" });
+  const sessionRows = await listFavorites("sessions");
   expect(sessionRows.map(row => row.primaryKey)).toEqual([sessionB, sessionA]);
   expect(sessionRows[0]?.className).toBe(AGENT_SESSION);
   expect(sessionRows[0]?.outputs).toMatchObject({ canMoveUp: false, canMoveDown: true });
@@ -207,10 +233,10 @@ it("lists real object identities, checks status, and adds/removes/reorders acros
     data: { favorited: false },
     affected: { objectTypes: [FAVORITE, "Order"] },
   });
-  expect((await adapter.status({ object: { className: "Order", primaryKey: "ord-1" } })).outputs).toMatchObject({
+  expect((await readFavoriteStatus(owner, credentials.locale, { object: { className: "Order", primaryKey: "ord-1" } })).outputs).toMatchObject({
     favorited: false,
   });
-  expect(await adapter.list({ targetGroup: "objects" })).toEqual([]);
+  expect(await listFavorites("objects")).toEqual([]);
 });
 
 it("lists dashboard card placements without querying metrics, preserving order, caps and missing selections", async () => {
@@ -250,7 +276,7 @@ it("lists dashboard card placements without querying metrics, preserving order, 
     ],
   };
 
-  const rows = await adapter.list({ targetGroup: "dashboardCards" });
+  const rows = await listFavorites("dashboardCards");
   expect(rows.map(row => row.fields.cardId)).toEqual(["m1", "m2", "m3", "c1", "c2"]);
   expect(rows[0]).toMatchObject({
     label: "Metric m1", subtitle: "Revenue Board",
@@ -270,9 +296,17 @@ it("lists dashboard card placements without querying metrics, preserving order, 
     "dash-live": ["c3", "m7", "m6", "deleted-1", "c2", "m5", "m4", "c1", "m3", "m2", "m1", "c4", "c5", "deleted-2"],
     inaccessible: ["private-card"],
   };
-  const selectedRows = await adapter.list({ targetGroup: "dashboardCards" });
+  const selectedRows = await listFavorites("dashboardCards");
   expect(selectedRows.map(row => row.fields.cardId)).toEqual(["m7", "m6", "m5", "m4", "m3", "m2", "c3", "c2", "c1", "c4"]);
-  expect((await adapter.dashboardCardsStatus()).outputs).toEqual({ missingCount: 3, metricCount: 6, chartCount: 4 });
+  expect((await presentFavoriteRead("dashboardCardsStatus", {}) as PanelRecord).outputs)
+    .toEqual({ missingCount: 3, metricCount: 6, chartCount: 4 });
   expect(state.metricDescribe).not.toHaveBeenCalled();
   expect(state.metricExecute).not.toHaveBeenCalled();
+});
+
+it("stops a favorite write when the record owner fails", async () => {
+  const target = { kind: "object", objectType: "Order", primaryKey: "ord-1" } as const;
+  vi.mocked(readViaJava).mockResolvedValueOnce({ viewer: owner, results: [{ status: "error", error: "Record owner failed" }] });
+  await expect(addOp.execute(host, target as never, {}, "intent")).rejects.toMatchObject({ status: 502 });
+  expect(state.pinnedObjects).toEqual([]);
 });

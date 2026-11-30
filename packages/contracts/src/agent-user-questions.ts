@@ -3,11 +3,10 @@ import {
   agentActorRefSchema,
   agentExecutionRefSchema,
   agentMessageSourceSchema,
-  agentQuestionOptionsSchema,
   agentSessionRefSchema,
   agentUserRecipientSchema,
 } from "./agent-channel";
-import { runtimeIdSchema } from "./agent-runtime-values";
+import { agentQuestionOptionsSchema, runtimeIdSchema } from "./agent-runtime-values";
 
 /** Service-only channel transport. The channel does not interpret business approval. */
 export const agentUserQuestionRequestSchema = z.object({

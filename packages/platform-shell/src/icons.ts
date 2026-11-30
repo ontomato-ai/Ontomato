@@ -1,4 +1,4 @@
-import type { Component } from "vue";
+import { defineComponent, h, type Component } from "vue";
 import {
   Activity,
   AlarmClock,
@@ -59,6 +59,7 @@ import {
   Microscope,
   Minus,
   MinusCircle,
+  Monitor,
   MousePointerClick,
   Network,
   Package,
@@ -104,9 +105,17 @@ import {
   Wallet,
   Waypoints,
   Workflow,
+  Wrench,
   X,
   XCircle,
 } from "lucide-vue-next";
+
+const StarFilled = defineComponent({
+  name: "StarFilled",
+  setup(_props, { attrs }) {
+    return () => h(Star, { ...attrs, fill: "currentColor" });
+  },
+});
 
 /** Applications name icons; the shell resolves a curated set so the rail does not pull in whole icon packs. */
 const appIcons: Record<string, Component> = {
@@ -156,6 +165,7 @@ const appIcons: Record<string, Component> = {
   table: Table2,
   cpu: Cpu,
   server: Server,
+  monitor: Monitor,
   "key-round": KeyRound,
   activity: Activity,
   "sliders-horizontal": SlidersHorizontal,
@@ -210,6 +220,7 @@ const appIcons: Record<string, Component> = {
   ban: Ban,
   "minus-circle": MinusCircle,
   star: Star,
+  "star-filled": StarFilled,
   flag: Flag,
   lock: Lock,
   unlock: Unlock,
@@ -228,6 +239,7 @@ const appIcons: Record<string, Component> = {
   "refresh-cw": RefreshCw,
   "rotate-cw": RotateCw,
   pencil: Pencil,
+  wrench: Wrench,
   "trash-2": Trash2,
   trash: Trash2,
   plus: Plus,

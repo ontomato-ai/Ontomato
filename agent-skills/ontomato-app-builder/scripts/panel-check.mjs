@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, readdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { installedPanelSdk } from "./current-sdk.mjs";
-import { panelRegistrationRecords, requireDomainProductId } from "./panel-registration.mjs";
+import { checkApplicationReferences, panelRegistrationRecords, requireDomainProductId } from "./panel-registration.mjs";
 
 function parseJson(file, source) {
   try {
@@ -249,6 +249,12 @@ async function workspaceDefinition(
     throw new Error(`${descriptorFile}: expected an object with a manifest`);
   }
   const { content = {}, manifest, ...descriptor } = document;
+  if (appSource) {
+    const inline = Object.entries(manifest?.members ?? {}).find(([, member]) => member?.component !== undefined);
+    if (inline) {
+      throw new Error(`Member ${inline[0]}: application source trees place owned projections in projections/<projectionId>.json and reference them with target.projectionId; inline member shorthand is only for built-in platform panels and legacy single-panel registration material`);
+    }
+  }
   const expanded = await expandInlineProjections(descriptorFile, manifest, panel, checks, loadAuthoring, loadPackage, loadDomainComponent);
   if (content === null || typeof content !== "object" || Array.isArray(content) ||
       Object.keys(content).some(key => key !== "messages")) {
@@ -268,7 +274,7 @@ async function workspaceDefinition(
     : [];
   if (themeViolations.length) throw new Error(formatAuthoringViolations(themeViolations));
 
-  const schema = appSource ? checks.registerProductPanelRequestSchema.omit({ revision: true }) : checks.panelDefinitionContentSchema;
+  const schema = appSource ? checks.registerProductPanelRequestSchema.omit({ revision: true, publicationAccess: true }) : checks.panelDefinitionContentSchema;
   const result = schema.safeParse({
     ...descriptor, manifest: expanded.manifest, content: { ...content, ...Object.fromEntries(contents) },
   });
@@ -290,7 +296,7 @@ async function workspaceDefinition(
       checks,
     });
 
-    return { definition: result.data, inline: expanded.inline, charts: expanded.charts, descriptorFile, document, source };
+    return { definition: result.data, directory, inline: expanded.inline, charts: expanded.charts, descriptorFile, document, source };
   }
 
   const diagnostics = result.error.issues.map(issue => {
@@ -344,7 +350,37 @@ function checkOperations(id, projection, typeTable, placements, state, checks) {
   }
 }
 
-function checkProjectionData(id, projection, component, checks) {
+
+function resultReferenceDiagnostics(typeTable, genericIds) {
+  const corrections = new Map(Object.entries(typeTable?.retiredResultGuidance ?? {}));
+  const known = new Set(Object.keys(typeTable?.resultSchemas ?? {}));
+  for (const id of genericIds) known.add(id);
+  for (const [reference, schema] of Object.entries(typeTable?.resultSchemas ?? {})) {
+    for (const retired of schema?.["x-ontomato-replaces"] ?? []) {
+      corrections.set(retired, `'${retired}' has been retired; use '${reference}' and register the component again`);
+    }
+  }
+  return { known, corrections };
+}
+
+function checkComponentResultReferences(projectionId, component, checks, typeTable, genericIds) {
+  if (!typeTable || !component.data) return;
+  const { known, corrections } = resultReferenceDiagnostics(typeTable, genericIds);
+  for (const [datum, declaration] of Object.entries(component.data)) {
+    const parsed = checks.panelComponentResultsSchema.safeParse(declaration.results);
+    if (!parsed.success) {
+      throw new Error(`projection ${projectionId}: component ${component.componentId} data.${datum}.results: ${parsed.error.issues[0].message}`);
+    }
+    if (parsed.data === "fromBinding") continue;
+    for (const result of parsed.data) {
+      const correction = corrections.get(result);
+      if (correction) throw new Error(`projection ${projectionId}: component ${component.componentId} data.${datum}.results entry '${result}' is invalid: ${correction}`);
+      if (!known.has(result)) throw new Error(`projection ${projectionId}: component ${component.componentId} data.${datum}.results references undeclared result '${result}'`);
+    }
+  }
+}
+
+function checkProjectionData(id, projection, component, checks, typeTable, genericIds) {
   const projectionData = projection.data ?? {};
   const { data } = component;
   if (data === undefined) {
@@ -356,12 +392,14 @@ function checkProjectionData(id, projection, component, checks) {
       throw new Error(`projection ${id}: data.${name} is required by ${projection.componentId}`);
     }
   }
+  checkComponentResultReferences(id, component, checks, typeTable, genericIds);
   for (const [name, read] of Object.entries(projectionData)) {
     const datum = checks.appsSdkComponentDatum(data, name);
     if (!datum) throw new Error(`projection ${id}: data.${name} is not declared by ${projection.componentId}`);
     const { result } = checks.directReadDeclaration(projection, read);
-    if (!datum.results.includes(result)) {
-      throw new Error(`projection ${id}: data.${name} returns '${result}'. ${projection.componentId} accepts ${datum.results.join(", ")}`);
+    if (!checks.panelComponentAcceptsResult(datum.results, result)) {
+      const accepted = datum.results === "fromBinding" ? "the actual binding result" : datum.results.join(", ");
+      throw new Error(`projection ${id}: data.${name} returns '${result}'. ${projection.componentId} accepts ${accepted}`);
     }
   }
 }
@@ -500,6 +538,11 @@ async function readApplicationWorkspace(directory, checks) {
   const result = checks.applicationSourceManifestSchema.safeParse(await readJson(file));
   if (!result.success) throw new Error(`${file}: ${result.error.message}`);
   const application = result.data;
+  try {
+    checkApplicationReferences(application, checks);
+  } catch (error) {
+    throw new Error(`${file}: ${error.message}`, { cause: error });
+  }
 
   const panelsDir = resolve(directory, "panels");
   const workspaces = [];
@@ -532,6 +575,65 @@ async function readApplicationWorkspace(directory, checks) {
   return { application, workspaces, records: new Map([["panel", panels], ["projection", projections]]) };
 }
 
+async function collectWorkspaceAssets(rootDirectory, checks) {
+  const assetPaths = new Set();
+  const allFileSizes = [];
+
+  async function walk(currentDir, prefix) {
+    const entries = await readdir(currentDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name === ".git") continue;
+      const relPath = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const fullPath = resolve(currentDir, entry.name);
+      const stat = await lstat(fullPath);
+      if (stat.isSymbolicLink()) {
+        if (relPath === checks.APPLICATION_ASSET_ROOT || checks.isApplicationAssetSourcePath(relPath)) {
+          throw new Error(`${fullPath}: symbolic links are not allowed in application assets`);
+        }
+        continue;
+      }
+      if (stat.isDirectory()) {
+        await walk(fullPath, relPath);
+        continue;
+      }
+      if (!stat.isFile()) continue;
+      allFileSizes.push({ path: relPath, size: stat.size });
+      if (checks.isApplicationAssetSourcePath(relPath)) {
+        const bytes = await readFile(fullPath);
+        const checked = checks.validateApplicationAssetBytes(relPath, bytes);
+        if (!checked.ok) {
+          throw new Error(`${fullPath}: ${checked.message}`);
+        }
+        assetPaths.add(checked.path);
+      }
+    }
+  }
+
+  await walk(rootDirectory, "");
+  const totalCheck = checks.validateApplicationSourceTotalSize(allFileSizes);
+  if (!totalCheck.ok) {
+    throw new Error(`${rootDirectory}: ${totalCheck.message}`);
+  }
+  return assetPaths;
+}
+
+function checkPanelAssetReferences(workspace, rootDirectory, assetPaths, checks) {
+  const panelDir = workspace.directory ?? rootDirectory;
+  const content = workspace.definition.content;
+  const { all } = checks.scanPanelContentAssetReferences(
+    { html: content.html, ...(content.style !== undefined && { style: content.style }) },
+    { html: resolve(panelDir, "panel.html"), style: resolve(panelDir, "panel.css") },
+  );
+  for (const ref of all) {
+    if (!ref.valid) {
+      throw new Error(`${ref.file}:${ref.line}:${ref.column}: invalid asset reference '${ref.raw}': ${ref.reason}`);
+    }
+    if (!assetPaths.has(ref.assetPath)) {
+      throw new Error(`${ref.file}:${ref.line}:${ref.column}: referenced asset '${ref.assetPath}' was not found in ${resolve(rootDirectory, checks.APPLICATION_ASSET_ROOT)}`);
+    }
+  }
+}
+
 export async function checkPanelWorkspace(directory, options) {
   const { checks, catalogue, version, digest, typeTable, lookup, materialPath, loadPackage, loadDomainComponent } = options;
   if (catalogue.version !== version) {
@@ -541,10 +643,12 @@ export async function checkPanelWorkspace(directory, options) {
   if ((await readdir(directory)).includes("application.json")) {
     if (materialPath !== undefined) throw new Error("--material is only for legacy panel directories");
     const { application, workspaces, records } = await readApplicationWorkspace(directory, checks);
+    const assetPaths = await collectWorkspaceAssets(directory, checks);
     const applications = [{ id: directory, input: application }];
     await checkFrameBindings(applications, records, lookup, unchecked);
     for (const workspace of workspaces) {
       await checkWorkspacePanel(workspace, applications, records, options, unchecked);
+      checkPanelAssetReferences(workspace, directory, assetPaths, checks);
     }
     const references = [
       ["panel", new Set([application.framePanelId, ...application.panelUses.map(use => use.panelId), ...application.delivery?.panels ?? []])],
@@ -564,6 +668,7 @@ export async function checkPanelWorkspace(directory, options) {
   const workspace = await readPanelWorkspace(
     directory, checks, materialPath, loadAuthoring, loadPackage, loadDomainComponent,
   );
+  const assetPaths = await collectWorkspaceAssets(directory, checks);
   const material = workspace.panel ? await workspaceRegistration(workspace) : workspace.material;
   const records = new Map(
     panelRegistrationRecords(material, checks).map(([kind, items]) => [
@@ -573,6 +678,7 @@ export async function checkPanelWorkspace(directory, options) {
   const applications = material.applications ?? [];
   await checkFrameBindings(applications, records, lookup, unchecked);
   await checkWorkspacePanel(workspace, applications, records, options, unchecked);
+  checkPanelAssetReferences(workspace, directory, assetPaths, checks);
   return { status: "valid", version, ...(digest && { digest }), typeTableChecked: Boolean(typeTable), unchecked };
 }
 
@@ -650,7 +756,7 @@ async function checkWorkspacePanel(workspace, applications, records, {
       if (!component) {
         throw new Error(`${descriptorFile}: projection ${id} uses unavailable component ${record.componentId}`);
       }
-      checkProjectionData(id, record, component, checks);
+      checkProjectionData(id, record, component, checks, typeTable, checks.sdkGenericPanelReadResultIds ?? []);
       // A domain component is the author's own; only a component the SDK publishes has a documentation list to hold to.
       if (!domainComponentId(record.componentId)) checkProjectionConfig(id, record, component);
       if (typeTable) checkOperations(id, record, typeTable, placements.get(id), manifest.state, checks);

@@ -3,6 +3,7 @@ import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values"
 import { useAppTheme } from "@ontomato/platform-shell";
 import { useDarkMode } from "@ontomato/foundation-ui/theme";
 import type { DirectPanelMount } from "./direct-mount";
+import type PanelMember from "./PanelMember.vue";
 import { panelMemberHostHiddenKey } from "./member";
 import { placementListeners } from "./projection-attrs";
 
@@ -32,7 +33,7 @@ export default defineComponent({
     // A theme given where the panel places a projection is the last word inside the placement, in the reader's mode. A
     // placed panel takes its placement's theme from the host, over that panel's own (see the nested run's `theme`).
     const place = ref<HTMLElement | null>(null);
-    const memberRef = ref<{ refresh?: () => void } | null>(null);
+    const memberRef = ref<InstanceType<typeof PanelMember> | null>(null);
     const hostHidden = ref(false);
     provide(panelMemberHostHiddenKey, (hidden: boolean) => {
       hostHidden.value = hidden;
@@ -40,6 +41,10 @@ export default defineComponent({
     expose({
       refresh() {
         memberRef.value?.refresh?.();
+      },
+      /** The mounted component's own exposed API (for example AgentChat.requestArtifactAction). */
+      get component() {
+        return memberRef.value?.component ?? null;
       },
     });
     const declaration = mount.instance.direct.members[props.slot];

@@ -1,6 +1,5 @@
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import {
-  displayLoadSchema,
   PANEL_LOAD_ERROR_CODES,
   type BlockedUnsavedForm,
   type DisplayLoad,
@@ -10,28 +9,23 @@ import {
   type PageActionRequestInput,
 } from "@ontomato/contracts/agent-presentation";
 import type { PanelDefinitionSnapshot, ProductDefinitionRevision, ProductDefinitionTarget } from "@ontomato/contracts/product-subscriptions";
-import { inject, onScopeDispose, shallowRef, watch, type ComputedRef, type InjectionKey, type Ref, type ShallowRef } from "vue";
+import { inject, nextTick, onScopeDispose, shallowRef, watch, type ComputedRef, type InjectionKey, type Ref, type ShallowRef } from "vue";
 import { onDocumentVisibility } from "@ontomato/foundation-ui/visibility";
 import type { PageContext } from "@ontomato/contracts/page-context";
 import type { ApplicationEntryMenu, CurrentApplicationEntry } from "@ontomato/contracts/product-panels";
 import {
-  PANEL_HOST_CHANNEL,
   panelAddress,
   panelAddressState,
-  panelFrameMessageSchema,
-  panelMessageOf,
   presentationAppliesAddress,
   restoredPanelAddressState,
   type PanelCurrentUser,
   type PanelDefinitionMode,
-  type PanelHostFrameMessage,
   type PanelHostSource,
-  type PanelHostMessage,
   type PanelRefreshPort,
 } from "@ontomato/contracts/panel-host";
 import {
   candidateProjectionIds,
-  matchesDirectPanelValue,
+  normalizeExternalPanelStatePatch,
   normalizePanelDeepLinkState,
   panelStateValueSchema,
   type PanelObjectIdentity,
@@ -40,14 +34,14 @@ import {
 } from "@ontomato/contracts/panel-manifest";
 import type { PanelCompletedOperation, PanelOperationAffected } from "@ontomato/contracts/panel-operations";
 import { adoptPanelStyle, PanelStyleOutsideError, scopedPanelStyle, splitCodedPanelHtml } from "./panel-content";
+import { scanPanelContentAssetReferences, type ApplicationAssetManifest } from "@ontomato/contracts/application-assets";
 import type { PanelUseRef } from "@ontomato/contracts/panel-agent";
 import type { PanelDefinitionContent, ProductPanel } from "@ontomato/contracts/product-panels";
 import type { PanelBackHandlerRegistration } from "./panel-back";
 
-/** An instance's deep-linkable state as the host carries it: what the host message hands the frame. */
-export type PanelHostState = PanelHostMessage["state"];
+/** An instance's deep-linkable state as the host carries it. */
+export type PanelHostState = Record<string, RuntimeJsonValue>;
 import { randomId } from "@ontomato/contracts/random-id";
-import type { AppsSdkReleaseManifest } from "@ontomato/contracts/apps-sdk";
 
 /*
  * A panel instance in the platform (overall design 3.4, "generic PanelHost"): the same component shows the panel full
@@ -56,12 +50,12 @@ import type { AppsSdkReleaseManifest } from "@ontomato/contracts/apps-sdk";
  *
  * Every panel is a Vue component — its `panel.html` template and its module — run in the platform's own document (user's
  * ruling, 2026-11-20: Vue is the only way a panel is written). Its instance has one lifecycle here: the address state,
- * page context, operations, refresh and definition changes it reports. The frame a panel once ran in is kept but
- * no longer one way a panel runs (user's ruling, 2026-11-20): it has no entry, and nothing below falls back to it.
+ * page context, operations, refresh and definition changes it reports. No panel runs in a sandbox frame: coded and
+ * template-only panels use this same direct host path.
  *
  * What the host does, and a panel's author therefore does not: read the use relation and the record, keep the declared
  * deep-linkable state in the address, hand the reader's page context to whoever writes the message, pass a changed
- * projection or panel definition to the frame, and never replace a form the reader has unsaved.
+ * projection or panel definition to the running instance, and never replace a form the reader has unsaved.
  */
 
 /**
@@ -70,25 +64,28 @@ import type { AppsSdkReleaseManifest } from "@ontomato/contracts/apps-sdk";
  * reader's use themselves — or an author's workspace candidate, which Node reads under the author's workspace access and
  * which has no panel ID, revision or use of its own.
  */
+/** A registered panel record paired with its owning application's current static asset manifest (if any). */
+export interface PanelHostPanelRead {
+  panel: ProductPanel;
+  applicationAssets?: ApplicationAssetManifest;
+}
+
 export interface PanelHostPort<Source extends HostedPanelSource = HostedPanelSource> {
   /** What this instance shows. A candidate is read again when the reader comes back to the page. */
   source(): Promise<Source>;
   /** The page key for this instance: the use relation's, or the one the candidate is previewed as. */
   readonly pageKey: string;
-  /** The application use this instance shows, as the message names it to the frame; a candidate preview has none. */
+  /** The application use this instance shows; a candidate preview has none. */
   readonly use: PanelUseRef | null;
-  /** A registered panel's current record, read again when its revision moves. */
-  panel(panelId: string): Promise<ProductPanel>;
+  /** A registered panel's current record and application asset manifest, read again when its revision moves. */
+  panel(panelId: string): Promise<PanelHostPanelRead>;
+  /** Current static asset manifest for the active registered application entry, checked on reopen/resume. */
+  applicationAssets?(): Promise<ApplicationAssetManifest | undefined>;
   /**
-   * The SDK release the deployment serves now — its files' base and its manifest — which a panel written with code runs
-   * on in its frame. There is one; a definition names none.
+   * Resolves static `app-asset:assets/<path>` literals in the panel's HTML/CSS into in-memory `blob:` URLs
+   * before template compilation and stylesheet adoption, returning a `dispose()` callback called on unmount.
    */
-  release(): Promise<PanelSdkRelease>;
-  /**
-   * Registers the frame the panel runs in: the execution context and identity for the page it shows, what the frame
-   * may ask the platform for, which the source's manifest declares, and whether it may ask for anything now.
-   */
-  frame(frame: Window, source: Source, open: boolean): PanelFrameRegistration;
+  prepareAssets?(source: Source): Promise<{ html: string; style?: string; dispose(): void }>;
   /**
    * Starts a panel in the platform's own document: its module, run once for this instance, mounts its component into
    * `target.element` from `target.template`. Its instance reads what its members show through the platform as the reader;
@@ -108,13 +105,6 @@ export interface PanelHostPort<Source extends HostedPanelSource = HostedPanelSou
    */
   current?(): Promise<boolean>;
   mode: PanelDefinitionMode;
-}
-
-/** The deployment's current SDK release: where its files are served, and its manifest's modules and stylesheet. */
-export interface PanelSdkRelease {
-  /** Browser path of the release's root, the deployment prefix included. */
-  base: string;
-  manifest: AppsSdkReleaseManifest;
 }
 
 /** What a host shows: a registered use relation with its record, or an author's candidate. */
@@ -233,13 +223,6 @@ export interface DirectPanelMount {
   dispose(): void;
 }
 
-/** A registered frame: ended with the instance, and closed to new requests while its page is not the reader's. */
-export interface PanelFrameRegistration {
-  dispose(): void;
-  /** Whether the frame may ask for anything; closing it also closes its streams. */
-  open(open: boolean): void;
-}
-
 export type { ProductDefinitionChangedEvent as DefinitionChanged } from "@ontomato/contracts/product-panels";
 
 export const panelHostKey: InjectionKey<PanelHostPort> = Symbol("panel-host");
@@ -258,8 +241,6 @@ export interface PanelInstanceView {
   readonly source: Ref<HostedPanelSource | null>;
   /** What a message from this instance carries now; null until the panel's module reports. */
   readonly pageContext: Readonly<ShallowRef<PageContext | null>>;
-  /** The message written into the frame's document; empty while the record is being read or when no frame runs it. */
-  readonly document: Readonly<Ref<string>>;
   /** The running panel: the element its component is mounted in, and its instance; null until it runs. */
   readonly direct: Readonly<ShallowRef<DirectInstance | null>>;
   /** What names this instance's element, where its panel's CSS applies. */
@@ -287,9 +268,15 @@ export interface PanelInstanceView {
   refresh(target: PanelObjectIdentity | null, affected?: PanelOperationAffected, operation?: PanelCompletedOperation): void;
   /** A person clicked one of those operations: the instance runs it, and the promise settles with its answer. */
   invoke(id: string, input?: Readonly<Record<string, unknown>>): Promise<unknown>;
-  /** Validates a public state patch against the currently loaded panel manifest without mutating state. */
-  validateState(patch: Readonly<Record<string, RuntimeJsonValue>>): void;
-  /** Applies a live patch to any declared public state fields in place (no reload, no business writes). */
+  /**
+   * Validates a public state patch against the currently loaded panel manifest without mutating state and returns its
+   * canonical runtime values. `address` is the target address whose restored state scopes parent-scoped shorthand.
+   */
+  validateState(
+    patch: Readonly<Record<string, RuntimeJsonValue>>,
+    address?: string,
+  ): Readonly<Record<string, RuntimeJsonValue>>;
+  /** Applies a valid live patch to declared public state in place; an invalid patch is dropped as a whole. */
   applyState(patch: Readonly<Record<string, RuntimeJsonValue>>): void;
   /** Returns the dirty forms whose bound inputs would be changed by the proposed address and/or state patch. */
   blockedForms(next: { address: string; state?: Readonly<Record<string, RuntimeJsonValue>> }): readonly BlockedUnsavedForm[];
@@ -317,8 +304,6 @@ export interface PanelInstanceView {
   };
   /** True while the panel definition, direct mount, or declared members are still loading. */
   isLoading(): boolean;
-  /** The frame's content window, once it exists. */
-  frame(window: Window | null): void;
 }
 
 /**
@@ -426,8 +411,8 @@ export interface PanelInstanceOptions {
   initial: () => Record<string, unknown>;
   /** State values supplied by the application entry. */
   entryInputs?: () => Readonly<Record<string, RuntimeJsonValue>> | undefined;
-  /** Optional initial live state patch (covering all declared public state, not only deepLink) for a newly opened panel. */
-  liveState?: () => Readonly<Record<string, RuntimeJsonValue>> | null;
+  /** Ordered initial live state patches (covering all declared public state, not only deepLink) for a newly opened panel. */
+  liveState?: () => readonly Readonly<Record<string, RuntimeJsonValue>>[] | null;
   /** Entry-wired state field names that cannot be overridden by live state patches. */
   wired?: () => readonly string[];
   /**
@@ -480,7 +465,6 @@ export function panelUnavailable(failure: unknown): DisplayLoad {
 }
 
 // The bootstrap script can distinguish browser load failures before the SDK starts and sends its own reports.
-const frameLoadFailureSchema = displayLoadSchema.pick({ error: true }).required();
 const loading: DisplayLoad = { status: "loading" };
 
 /**
@@ -495,9 +479,9 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   const notice = shallowRef("");
   /** Takes the drawn panel's CSS away again. */
   let dropStyle: (() => void) | undefined;
+  let dropAssets: (() => void) | undefined;
   let dropOverlay: (() => void) | undefined;
   const pageContext = shallowRef<PageContext | null>(null);
-  const document = shallowRef("");
   const error = shallowRef("");
   const personalStateFailure = shallowRef<{ message: string; retry: () => void } | null>(null);
   const displayLoad = shallowRef(loading);
@@ -505,16 +489,14 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   const state = shallowRef<PanelHostState>({});
   const address = shallowRef("");
   const operations = shallowRef<readonly PanelOperation[]>([]);
-  let frame: Window | null = null;
-  /** Whether the instance runs: its frame reported its first state, or its direct instance started. */
-  let frameReady = false;
-  let frameAddress = "";
+  /** Whether the direct instance reported its first state. */
+  let instanceReady = false;
+  let instanceAddress = "";
   let adoptedExternalAddress = "";
   let pendingDirectAddress: string | null = null;
-  let pendingLiveState: Readonly<Record<string, RuntimeJsonValue>> | null = null;
+  let pendingLiveState: Readonly<Record<string, RuntimeJsonValue>>[] = [];
   let appliedExternalEntry: PanelHostState = {};
-  let registration: PanelFrameRegistration | undefined;
-  /** Whether the frame may ask the platform for anything: not while its page is kept out of view, nor until it is checked. */
+  /** Whether the instance's reads may run: not while its page is out of view. */
   let bridgeOpen = true;
   let active = true;
   let author: ReturnType<Extract<PanelDefinitionMode, { kind: "author" }>["definitions"]["observe"]> | undefined;
@@ -523,10 +505,11 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   const pendingForbiddenProjections = new Set<string>();
   /** A candidate read again whose definition differs from the one shown; it waits like a changed record does. */
   let pendingCandidate: HostedPanelSource | null = null;
+  /** Latest application asset manifest observed while panel revision stayed unchanged; waits for unsaved forms. */
+  let pendingAssets: { manifest: ApplicationAssetManifest | undefined } | null = null;
   let pendingObjectRefresh = false;
   const shownToReader = options.shown ?? (() => true);
   let applying = Promise.resolve();
-  const answering = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   let settle: () => void = () => {};
   const ready = new Promise<void>((resolve) => (settle = resolve));
 
@@ -557,7 +540,7 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
       await adopt(read);
       if (!active) return;
       if (port.mode.kind === "author") follow(read);
-      // A viewer's panel is reconciled with a short read; the frame does not wait for it.
+      // A viewer's panel is reconciled with a short read; the instance does not wait for it.
       else if (read.kind === "registered" && !port.sourceReconciled?.())
         void port.snapshot(read.panel.id).then(snapshot => { if (active) return reconcileSnapshot(snapshot); })
           .catch(failure => { if (active) reportPanelUnavailable(failure); });
@@ -568,76 +551,44 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     }
   }
 
-  /** The current SDK release: read once, and only for a panel that runs in a frame. */
-  let release: Promise<PanelSdkRelease> | undefined;
-
-  /** Shows a source: its component, run in this document. */
+  /** Shows a source: its component, run in this document, whether or not its definition carries a module. */
   async function adopt(next: HostedPanelSource) {
     personalStateFailure.value = null;
     error.value = "";
     const requested = requestedState(next.panel) as PanelHostState;
     const requestedAddress = panelAddress(options.address(), requested, next.panel.manifest);
-    // A panel runs in the platform's document (user's ruling, 2026-11-20): the frame below is kept but no
-    // longer a way a panel runs.
-    if (next.panel.content.module !== undefined) {
-      await adoptCoded(next, requested, requestedAddress);
-      return;
-    }
-    const current = await (release ??= port.release());
-    if (!active) return;
-    const { content, manifest } = next.panel;
-    // Only the renderable definition crosses into the frame; the record's identity and a candidate's preview context stay
-    // with the host.
-    const currentUserRaw = options.currentUser?.() ?? null;
-    const currentUserName = currentUserRaw?.displayName?.trim();
-    const message: PanelHostMessage = {
-      kind: "panel-host-message",
-      panel: { content, manifest },
-      pageKey: port.pageKey,
-      use: port.use,
-      ...(options.currentUser ? { currentUser: currentUserName ? { displayName: currentUserName } : null } : {}),
-      url: requestedAddress,
-      // What a message calls the page: the panel's own registered name, which its author wrote, with the application's
-      // when the page passes one.
-      label: options.label(next),
-      state: requested,
-    };
-    const written = panelFrameDocument(message.panel, current, message, options.labels.failures);
-    source.value = next;
-    // A new revision with the same definition is the document the frame already runs: it keeps its instance.
-    if (written === document.value) return;
-    endDirect();
-    state.value = requested;
-    address.value = requestedAddress;
-    frameAddress = address.value;
-    frameReady = false;
-    displayLoad.value = loading;
-    document.value = written;
-    if (frame) {
-      registration?.dispose();
-      registration = port.frame(frame, next, bridgeOpen);
-    }
+    await adoptCoded(next, requested, requestedAddress);
   }
 
   function validatePublicStatePatch(
     panel: HostedPanelSource["panel"],
     patch: Readonly<Record<string, RuntimeJsonValue>>,
-  ): Record<string, RuntimeJsonValue> {
+    baseState: Readonly<Record<string, unknown>> = {},
+  ): { ok: true; value: Record<string, RuntimeJsonValue> } | { ok: false; message: string } {
     const wired = new Set(options.wired?.() ?? []);
-    const validated: Record<string, RuntimeJsonValue> = {};
-    for (const [name, value] of Object.entries(patch)) {
+    for (const name of Object.keys(patch)) {
       if (wired.has(name)) {
-        throw new Error(`Panel state '${name}' is fixed by the entry and cannot be changed`);
+        return { ok: false, message: `Panel state '${name}' is fixed by the entry and cannot be changed` };
       }
-      const field = panel.manifest.state[name];
-      if (!field) throw new Error(`Panel state has no declared public field '${name}'`);
-      const parsed = panelStateValueSchema.parse(value);
-      if (!matchesDirectPanelValue(field.type, parsed)) {
-        throw new TypeError(`Panel state '${name}' holds no ${JSON.stringify(field.type)} value`);
-      }
-      validated[name] = parsed as RuntimeJsonValue;
     }
-    return validated;
+    const normalized = normalizeExternalPanelStatePatch(panel.manifest, patch, baseState, { unavailableFields: [...wired] });
+    return normalized.ok ? { ok: true, value: normalized.value } : { ok: false, message: normalized.message };
+  }
+
+  function mergeValidPublicStatePatches(
+    panel: HostedPanelSource["panel"],
+    baseState: Readonly<Record<string, unknown>>,
+    patches: readonly Readonly<Record<string, RuntimeJsonValue>>[],
+  ): { state: PanelHostState; applied: boolean } {
+    const merged: Record<string, unknown> = { ...baseState };
+    let applied = false;
+    for (const patch of patches) {
+      const validated = validatePublicStatePatch(panel, patch, merged);
+      if (!validated.ok) continue;
+      Object.assign(merged, validated.value);
+      applied = true;
+    }
+    return { state: merged as PanelHostState, applied };
   }
 
   /**
@@ -646,10 +597,12 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
    * A source adopted while the module ran replaces it: the mount that comes back late is let go.
    */
   async function adoptCoded(next: HostedPanelSource, requested: PanelHostState, requestedAddress: string) {
-    const initialLive = pendingLiveState ?? options.liveState?.() ?? null;
-    pendingLiveState = null;
-    const livePatch = initialLive ? validatePublicStatePatch(next.panel, initialLive) : null;
-    const mergedInitial: PanelHostState = livePatch ? { ...requested, ...livePatch } : requested;
+    const initialLive = pendingLiveState.length
+      ? pendingLiveState.splice(0)
+      : [...(options.liveState?.() ?? [])];
+    const mergedLive = mergeValidPublicStatePatches(next.panel, requested, initialLive);
+    const livePatch = mergedLive.applied;
+    const mergedInitial: PanelHostState = mergedLive.state;
     const deepLinkInitial: PanelHostState = Object.fromEntries(
       Object.entries(mergedInitial).filter(([name]) => next.panel.manifest.state[name]?.deepLink),
     );
@@ -662,20 +615,49 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     const effectiveAddress = livePatch ? panelAddress(options.address(), deepLinkInitial, next.panel.manifest) : requestedAddress;
     adoptedExternalAddress = requestedAddress;
     if (!replaceDirect(next, deepLinkInitial, effectiveAddress)) return;
-    const { element, template, css } = codedPanelTarget(next.panel.content.html);
-    adoptStyle(css);
-    const overlay = createPanelOverlayRoot(instance, shownToReader, options.overlayContainer);
-    dropOverlay = overlay.dispose;
+    let preparedAssets: { html: string; style?: string; dispose(): void } | undefined;
+    if (port.prepareAssets) {
+      preparedAssets = await port.prepareAssets(next);
+      if (!active || source.value !== next) {
+        preparedAssets.dispose();
+        return;
+      }
+      dropAssets = preparedAssets.dispose;
+    }
+    const disposePreparedAssets = () => {
+      if (!preparedAssets) return;
+      preparedAssets.dispose();
+      if (dropAssets === preparedAssets.dispose) dropAssets = undefined;
+    };
+    let element: HTMLElement;
+    let overlay: ReturnType<typeof createPanelOverlayRoot> | undefined;
     let mount: DirectPanelMount;
     try {
-      mount = await port.coded(next, directRun(next, mergedInitial, overlay), { element, template });
+      const effectiveHtml = preparedAssets?.html ?? next.panel.content.html;
+      const effectiveStyle = preparedAssets !== undefined ? preparedAssets.style : next.panel.content.style;
+      const target = codedPanelTarget(effectiveHtml);
+      element = target.element;
+      const combinedCss = [target.css, effectiveStyle].filter(Boolean).join("\n");
+      adoptStyle(combinedCss || undefined);
+      overlay = createPanelOverlayRoot(instance, shownToReader, options.overlayContainer);
+      dropOverlay = overlay.dispose;
+      mount = await port.coded(next, directRun(next, mergedInitial, overlay), { element, template: target.template });
     } catch (failure) {
-      overlay.dispose();
+      overlay?.dispose();
+      if (overlay && dropOverlay === overlay.dispose) dropOverlay = undefined;
+      dropStyle?.();
+      dropStyle = undefined;
+      disposePreparedAssets();
       if (!active || source.value !== next) return;
       throw failure;
     }
     if (!active || source.value !== next) {
       mount.dispose();
+      overlay.dispose();
+      if (dropOverlay === overlay.dispose) dropOverlay = undefined;
+      dropStyle?.();
+      dropStyle = undefined;
+      disposePreparedAssets();
       return;
     }
     mount.activate(bridgeOpen);
@@ -686,11 +668,15 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
       pendingDirectAddress = null;
       mount.address(nextAddress);
     }
-    if (pendingLiveState !== null) {
-      const lateLive = pendingLiveState;
-      pendingLiveState = null;
-      const lateValidated = validatePublicStatePatch(next.panel, lateLive);
-      mount.setState?.(lateValidated);
+    if (pendingLiveState.length) {
+      const lateLive = pendingLiveState.splice(0);
+      let base = mount.publicState();
+      for (const patch of lateLive) {
+        const validated = validatePublicStatePatch(next.panel, patch, base);
+        if (!validated.ok) continue;
+        mount.setState?.(validated.value);
+        base = { ...base, ...validated.value };
+      }
     }
     syncExternalEntryState();
   }
@@ -702,17 +688,14 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   function replaceDirect(next: HostedPanelSource, requested: PanelHostState, requestedAddress: string) {
     const shown = source.value;
     source.value = next;
-    if (direct.value && shown && JSON.stringify(definitionOf(shown)) === JSON.stringify(definitionOf(next))) return false;
+    if (direct.value && shown && candidateKey(shown) === candidateKey(next) && JSON.stringify(definitionOf(shown)) === JSON.stringify(definitionOf(next))) return false;
     if (shown) mountId.value = randomId();
     endDirect();
-    document.value = "";
-    registration?.dispose();
-    registration = undefined;
     state.value = requested;
     address.value = requestedAddress;
-    frameAddress = requestedAddress;
+    instanceAddress = requestedAddress;
     pendingDirectAddress = null;
-    frameReady = false;
+    instanceReady = false;
     displayLoad.value = loading;
     return true;
   }
@@ -728,16 +711,17 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     }
   }
 
-  /** What an instance in this document reports to its host, as a frame would in its messages. */
+  /** What an instance in this document reports to its host. */
   function directRun(
     next: HostedPanelSource,
     requested: PanelHostState,
     overlay: Pick<ReturnType<typeof createPanelOverlayRoot>, "element" | "windowElement">,
   ): DirectPanelRun {
+    const openedMount = mountId.value;
     return {
       overlayRoot: overlay.element,
       windowOverlayRoot: overlay.windowElement,
-      shown: shownToReader,
+      shown: next.kind === "registered" ? shownToReader : () => active && openedMount === mountId.value && shownToReader(),
       pageKey: port.pageKey,
       url: () => address.value,
       label: () => options.label(next),
@@ -765,12 +749,23 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     appliedExternalEntry = {};
     dropStyle?.();
     dropStyle = undefined;
+    dropAssets?.();
+    dropAssets = undefined;
     notice.value = "";
+  }
+
+  function candidateKey(shown: HostedPanelSource | null) {
+    if (shown?.kind === "candidate") return JSON.stringify([shown.kind, shown.workspace.id, shown.workspace.ref]);
+    if (shown?.kind === "app-candidate") return JSON.stringify([shown.kind, shown.app.id, shown.app.ref, shown.app.entryId]);
   }
 
   /** What decides how a source is drawn: its content and declaration, not its revision or identity. */
   function definitionOf(shown: HostedPanelSource) {
-    return { content: shown.panel.content, manifest: shown.panel.manifest };
+    return {
+      content: shown.panel.content,
+      manifest: shown.panel.manifest,
+      ...(shown.applicationAssets && { applicationAssets: shown.applicationAssets }),
+    };
   }
 
   /**
@@ -778,9 +773,9 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
    * instance runs — what waited for that (a definition change, a refresh, an address the page moved to) happens now.
    */
   function stateReported(next: PanelHostState, fromAddress: string) {
-    if (fromAddress !== frameAddress) return;
-    if (!frameReady) {
-      frameReady = true;
+    if (fromAddress !== instanceAddress) return;
+    if (!instanceReady) {
+      instanceReady = true;
       displayLoad.value = { status: "ready" };
       void applyPending();
       if (pendingObjectRefresh) {
@@ -801,10 +796,43 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     address.value = panelAddress(options.address(), next, source.value?.panel.manifest);
   }
 
+  function normalizedAssets(manifest: ApplicationAssetManifest | undefined): ApplicationAssetManifest | undefined {
+    return manifest && Object.keys(manifest).length > 0 ? manifest : undefined;
+  }
+
+  function panelUsesApplicationAssets(shown: HostedPanelSource): boolean {
+    return shown.applicationAssets !== undefined || scanPanelContentAssetReferences(shown.panel.content).all.length > 0;
+  }
+
+  function withReplacedAssets(
+    shown: Extract<HostedPanelSource, { kind: "registered" }>,
+    panel: ProductPanel,
+    assets: ApplicationAssetManifest | undefined,
+  ): HostedPanelSource {
+    const { applicationAssets: _previousAssets, ...base } = shown;
+    const nextAssets = normalizedAssets(assets);
+    return {
+      ...base,
+      panel,
+      ...(nextAssets ? { applicationAssets: nextAssets } : {}),
+    } as HostedPanelSource;
+  }
+
+  function queueChangedAssets(
+    shown: Extract<HostedPanelSource, { kind: "registered" }>,
+    manifest: ApplicationAssetManifest | undefined,
+  ): boolean {
+    const nextAssets = normalizedAssets(manifest);
+    const currentAssets = normalizedAssets(shown.applicationAssets);
+    if (JSON.stringify(nextAssets ?? null) === JSON.stringify(currentAssets ?? null)) return false;
+    pendingAssets = { manifest: nextAssets };
+    return true;
+  }
+
   /** The instance holds unsaved changes, or no longer does: a definition change waits for them. */
   function reportDirty(now: boolean) {
     dirty.value = now;
-    if (!now && (pending.size || pendingForbiddenProjections.size || pendingCandidate)) void applyPending();
+    if (!now && (pending.size || pendingForbiddenProjections.size || pendingCandidate || pendingAssets)) void applyPending();
   }
 
   function snapshotRevisions(snapshot: PanelDefinitionSnapshot): ProductDefinitionRevision[] {
@@ -849,7 +877,7 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   function applyPending() {
     applying = applying.then(async () => {
       const shown = source.value;
-      if (!active || !frameReady || dirty.value || !shown) return;
+      if (!active || !instanceReady || dirty.value || !shown) return;
       if (pendingCandidate) {
         const next = pendingCandidate;
         pendingCandidate = null;
@@ -860,14 +888,21 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
       if (shown.kind === "registered") {
         const key = `panel:${shown.panel.id}`;
         if ((pending.get(key)?.revision ?? 0) > shown.panel.revision) {
-          const record = await port.panel(shown.panel.id);
+          const loaded = await port.panel(shown.panel.id);
           if (!active || source.value !== shown || dirty.value) return;
-          if (record.revision < pending.get(key)!.revision) return;
+          if (loaded.panel.revision < pending.get(key)!.revision) return;
           pending.delete(key);
-          const next = { ...shown, panel: record } as HostedPanelSource;
+          pendingAssets = null;
+          const next = withReplacedAssets(shown, loaded.panel, loaded.applicationAssets);
           await adopt(next);
           author?.replace(targetsOf(next));
-          if (!active || !frameReady || dirty.value || source.value !== next) return;
+          if (!active || !instanceReady || dirty.value || source.value !== next) return;
+        } else if (pendingAssets !== null) {
+          const nextAssets = pendingAssets.manifest;
+          pendingAssets = null;
+          const next = withReplacedAssets(shown, shown.panel, nextAssets);
+          await adopt(next);
+          if (!active || !instanceReady || dirty.value || source.value !== next) return;
         }
       }
       const current = source.value;
@@ -886,20 +921,22 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
       pendingForbiddenProjections.clear();
       const projections = [...directProjections.values()];
       if (!projections.length) return;
-      if (direct.value) direct.value.mount.projectionsChanged(projections);
-      else {
-        const frameProjections = projections.filter((p): p is { id: string; revision: number } => p.revision !== undefined);
-        if (frameProjections.length) post({ kind: "projections-changed", projections: frameProjections });
-      }
+      direct.value?.mount.projectionsChanged(projections);
     }).catch(failure => { if (active) reportPanelUnavailable(failure); });
     return applying;
   }
 
-  /** A viewer coming back reconciles the registered panel's revisions with a short read. */
+  /** A viewer coming back reconciles the registered panel's revisions and current asset manifest with a short read. */
   async function restore(shown: Extract<HostedPanelSource, { kind: "registered" }>) {
     try {
-      const snapshot = await port.snapshot(shown.panel.id);
-      if (active) await reconcileSnapshot(snapshot);
+      const checkAssets = Boolean(port.applicationAssets && panelUsesApplicationAssets(shown));
+      const [snapshot, nextAssets] = await Promise.all([
+        port.snapshot(shown.panel.id),
+        checkAssets ? port.applicationAssets!() : Promise.resolve(undefined),
+      ]);
+      if (!active) return;
+      if (checkAssets) queueChangedAssets(shown, nextAssets);
+      await reconcileSnapshot(snapshot);
     } catch (failure) {
       if (active) reportPanelUnavailable(failure);
     }
@@ -907,14 +944,14 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
 
   /**
    * An author coming back to a candidate preview reads the workspace again: its files may have changed meanwhile. A
-   * changed definition waits for an unsaved form like a changed record does. The frame's execution context is fixed when
-   * it is registered, so a test context started since takes reopening the preview.
+   * changed definition waits for an unsaved form like a changed record does. The run's execution context is fixed when
+   * it starts, so a test context started since takes reopening the preview.
    */
   async function rereadCandidate(shown: HostedPanelSource) {
     try {
       const next = await port.source();
       if (!active) return;
-      if (JSON.stringify(next.panel) !== JSON.stringify(shown.panel)) {
+      if (candidateKey(next) !== candidateKey(shown) || JSON.stringify(definitionOf(next)) !== JSON.stringify(definitionOf(shown))) {
         pendingCandidate = next;
         await applyPending();
       }
@@ -943,15 +980,14 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     if (port.mode.kind === "view") void restore(shown);
   }
 
-  /** Whether the instance may ask the platform for anything: its frame's bridge, or its direct instance's reads. */
+  /** Whether the instance may ask the platform for anything while its page is shown. */
   function openBridge(open: boolean) {
     bridgeOpen = open;
-    registration?.open(open);
     direct.value?.mount.activate(open);
   }
 
   /**
-   * A kept page shown again. Its frame is in view at once, but asks for nothing until the host has checked the page is
+   * A kept page shown again. It is in view at once, but reads nothing until the host has checked the page is
    * still the reader's — its use relation, and the current definitions the reader may use, read side by side. Then the
    * objects it shows are read again, whether or not anything changed, and a changed definition is adopted as any is. A
    * relation withdrawn or bound elsewhere ends the instance; a refused check is shown where the panel is.
@@ -964,18 +1000,23 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
       return;
     }
     try {
-      const [current, snapshot] = await Promise.all([
+      const checkAssets = Boolean(port.applicationAssets && panelUsesApplicationAssets(shown));
+      const [current, snapshot, nextAssets] = await Promise.all([
         port.current ? port.current() : true,
         port.mode.kind === "view" ? port.snapshot(shown.panel.id) : undefined,
+        checkAssets ? port.applicationAssets!() : Promise.resolve(undefined),
       ]);
       if (!active || !shownToReader()) return;
       if (!current) {
         options.withdrawn?.();
         return;
       }
+      const assetsChanged = checkAssets && queueChangedAssets(shown, nextAssets);
       // Recover a kept instance whose previous mount failed instead of leaving it permanently poisoned.
-      if ((error.value !== "" || displayLoad.value.status === "error") && !direct.value && !document.value) {
-        await adopt(shown);
+      if ((error.value !== "" || displayLoad.value.status === "error") && !direct.value) {
+        const recovered = checkAssets ? withReplacedAssets(shown, shown.panel, nextAssets) : shown;
+        pendingAssets = null;
+        await adopt(recovered);
         if (!active || !shownToReader()) return;
       }
       openBridge(true);
@@ -983,6 +1024,7 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
       follow(shown);
       refresh(null);
       if (snapshot) await reconcileSnapshot(snapshot);
+      else if (assetsChanged) await applyPending();
     } catch (failure) {
       if (active) reportPanelUnavailable(failure);
     }
@@ -1013,20 +1055,11 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     author?.close();
   });
 
-  function post(message: PanelHostFrameMessage) {
-    frame?.postMessage({ channel: PANEL_HOST_CHANNEL, ...message }, "*");
-  }
-
   function refresh(target: PanelObjectIdentity | null, affected?: PanelOperationAffected, operation?: PanelCompletedOperation) {
     const scopedOperation = source.value?.kind === "registered" && operation?.panelId === source.value.panel.id
       ? operation : undefined;
-    if (!frameReady) pendingObjectRefresh = true;
-    else if (direct.value) direct.value.mount.refresh(target, affected, scopedOperation);
-    else post({
-      kind: "object-changed",
-      target,
-      ...(scopedOperation ? { operation: scopedOperation, affected } : {}),
-    });
+    if (!instanceReady) pendingObjectRefresh = true;
+    else direct.value?.mount.refresh(target, affected, scopedOperation);
   }
 
   function requestedState(panel: HostedPanelSource["panel"]) {
@@ -1068,7 +1101,7 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     const requested = panelAddress(options.address(), requestedState(shown.panel), shown.panel.manifest);
     if (error.value !== "" || displayLoad.value.status === "error") {
       if (requested === address.value) return false;
-      if (!direct.value && !document.value) {
+      if (!direct.value) {
         void adopt(shown).catch(failure => {
           if (active) reportPanelUnavailable(failure);
         });
@@ -1076,11 +1109,11 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
       }
       error.value = "";
       displayLoad.value = { status: "ready" };
-      frameReady = true;
+      instanceReady = true;
       tellAddress(requested);
       return true;
     }
-    if (!frameReady) return false;
+    if (!instanceReady) return false;
     if (requested === address.value) return false;
     tellAddress(requested);
     return true;
@@ -1094,20 +1127,38 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   );
   watch(() => JSON.stringify(options.entryInputs?.()), syncExternalEntryState);
 
-  /** The instance's address changed outside it: the frame hears it as a message, a direct instance as a call. */
+  /** The instance's address changed outside it: the direct instance hears it as a call. */
   function tellAddress(next: string) {
-    frameAddress = next;
+    instanceAddress = next;
     address.value = next;
     if (direct.value) direct.value.mount.address(next);
-    else if (document.value) post({ kind: "address", address: next });
     else pendingDirectAddress = next;
   }
 
-  function validateState(patch: Readonly<Record<string, RuntimeJsonValue>>) {
-    if (!Object.keys(patch).length) return;
+  function presentationBaseState(
+    manifest: HostedPanelSource["panel"]["manifest"],
+    current: Readonly<Record<string, RuntimeJsonValue>>,
+    targetAddress: string,
+  ): Record<string, RuntimeJsonValue> {
+    const wired = new Set(options.wired?.() ?? []);
+    const restored = restoredPanelAddressState(targetAddress, manifest);
+    for (const name of wired) delete restored[name];
+    return { ...current, ...restored };
+  }
+
+  function validateState(
+    patch: Readonly<Record<string, RuntimeJsonValue>>,
+    targetAddress?: string,
+  ): Readonly<Record<string, RuntimeJsonValue>> {
+    if (!Object.keys(patch).length) return {};
     if (source.value) {
-      validatePublicStatePatch(source.value.panel, patch);
-      return;
+      const current = direct.value?.mount.publicState() ?? state.value;
+      const base = targetAddress === undefined
+        ? current
+        : presentationBaseState(source.value.panel.manifest, current, targetAddress);
+      const normalized = validatePublicStatePatch(source.value.panel, patch, base);
+      if (!normalized.ok) throw new TypeError(normalized.message);
+      return normalized.value;
     }
     for (const [name, value] of Object.entries(patch)) {
       const parsed = panelStateValueSchema.safeParse(value);
@@ -1115,6 +1166,7 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
         throw new TypeError(`Invalid value for state '${name}': ${parsed.error.issues[0]?.message ?? "invalid type"}`);
       }
     }
+    return { ...patch };
   }
 
   function presentationPatch(
@@ -1123,10 +1175,15 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     current: Readonly<Record<string, RuntimeJsonValue>>,
   ) {
     const wired = new Set(options.wired?.() ?? []);
-    const addressed = next.address !== address.value && presentationAppliesAddress(
+    const restored = next.address !== address.value && presentationAppliesAddress(
       address.value, next.address, next.state !== undefined && Object.keys(next.state).length > 0,
     ) ? restoredPanelAddressState(next.address, manifest) : {};
-    return Object.fromEntries(Object.entries({ ...addressed, ...next.state }).filter(([name, value]) =>
+    const addressed = Object.fromEntries(Object.entries(restored).filter(([name]) => !wired.has(name)));
+    const base = { ...current, ...addressed };
+    const normalized = next.state ? normalizeExternalPanelStatePatch(manifest, next.state, base) : null;
+    if (normalized && !normalized.ok) throw new TypeError(normalized.message);
+    const live = normalized?.ok ? normalized.value : {};
+    return Object.fromEntries(Object.entries({ ...addressed, ...live }).filter(([name, value]) =>
       Object.hasOwn(manifest.state, name) && !wired.has(name)
       && JSON.stringify(current[name]) !== JSON.stringify(value)));
   }
@@ -1174,7 +1231,10 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   function presentationAddress(next: string, patch: Readonly<Record<string, RuntimeJsonValue>>): string {
     if (!dirty.value || !source.value) return next;
     const { manifest } = source.value.panel;
-    const overrides = Object.entries(patch).filter(([name]) => manifest.state[name]?.deepLink);
+    const current = direct.value?.mount.publicState() ?? state.value;
+    const normalized = normalizeExternalPanelStatePatch(manifest, patch, presentationBaseState(manifest, current, next));
+    if (!normalized.ok) throw new TypeError(normalized.message);
+    const overrides = Object.entries(normalized.value).filter(([name]) => manifest.state[name]?.deepLink);
     if (overrides.length === 0) return next;
     const hashAt = next.indexOf("#");
     const path = hashAt === -1 ? next : next.slice(0, hashAt);
@@ -1185,14 +1245,15 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   function applyState(patch: Readonly<Record<string, RuntimeJsonValue>>) {
     if (!Object.keys(patch).length) return;
     if (!source.value || !direct.value) {
-      pendingLiveState = { ...(pendingLiveState ?? {}), ...patch };
+      pendingLiveState.push({ ...patch });
       return;
     }
-    const validated = validatePublicStatePatch(source.value.panel, patch);
+    const validated = validatePublicStatePatch(source.value.panel, patch, direct.value.mount.publicState());
+    if (!validated.ok) return;
     if (!direct.value.mount.setState) {
       throw new Error("This panel mount does not support live state updates");
     }
-    direct.value.mount.setState(validated);
+    direct.value.mount.setState(validated.value);
   }
 
   function reportFrameFailure(failure: NonNullable<DisplayLoad["error"]>) {
@@ -1200,42 +1261,13 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     displayLoad.value = { status: "error", error: failure };
   }
 
-  function message(event: MessageEvent) {
-    if (event.source !== frame) return;
-    const payload = panelMessageOf(panelFrameMessageSchema, event);
-    if (!payload) {
-      const failed = panelMessageOf(frameLoadFailureSchema, event);
-      if (failed) reportFrameFailure(failed.error);
-      return;
-    }
-    if (payload.kind === "context") pageContext.value = payload.context;
-    if (payload.kind === "state") stateReported(payload.state, payload.fromAddress);
-    if (payload.kind === "operations") operations.value = payload.operations;
-    if (payload.kind === "dirty") reportDirty(payload.dirty);
-    if (payload.kind === "failed") {
-      // The frame could not run its panel. The reason goes where the panel would have been, and no frame is drawn over it.
-      reportFrameFailure({ code: PANEL_LOAD_ERROR_CODES.scriptThrew, message: payload.message });
-      return;
-    }
-    if (payload.kind === "invoked") {
-      const waitingCall = answering.get(payload.requestId);
-      answering.delete(payload.requestId);
-      if (!waitingCall) return;
-      if (payload.error === undefined) waitingCall.resolve(payload.result);
-      else waitingCall.reject(new Error(payload.error));
-    }
-  }
-  window.addEventListener("message", message);
   onScopeDispose(() => {
-    window.removeEventListener("message", message);
-    registration?.dispose();
     endDirect();
   });
 
   return {
     source,
     pageContext,
-    document,
     state,
     address,
     operations,
@@ -1291,90 +1323,8 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
       return direct.value.mount.isLoading?.() ?? false;
     },
     invoke(id, input) {
-      if (direct.value) return direct.value.mount.invoke(id, input);
-      if (!frame) return Promise.reject(new Error(options.labels.notStarted));
-      const requestId = randomId();
-      return new Promise((resolve, reject) => {
-        answering.set(requestId, { resolve, reject });
-        frame!.postMessage({ channel: PANEL_HOST_CHANNEL, kind: "invoke", requestId, id, input }, "*");
-      });
-    },
-    frame(window) {
-      frame = window;
-      registration?.dispose();
-      registration = window && source.value ? port.frame(window, source.value, bridgeOpen) : undefined;
+      if (!direct.value) return Promise.reject(new Error(options.labels.notStarted));
+      return direct.value.mount.invoke(id, input);
     },
   };
-}
-
-/** Escapes a text so it is data or code inside its own element and never ends the element it sits in. */
-const escapeForElement = (text: string) => text.replaceAll("</", "<\\/");
-
-
-/**
- * Runs before the panel's module, in a script of its own, and tells the host what the frame cannot otherwise say. A
- * module that cannot be fetched or parsed raises an `error` on its own element; a rejection nothing handled arrives as
- * `unhandledrejection`. Both are reported once — the first failure is the one worth reading. The words are the
- * platform's, in the reader's language; a script's own error message, when it has one, is reported as it is.
- */
-const failureListener = (words: PanelHostLabels["failures"]) => `
-(function () {
-  var words = ${JSON.stringify(words)};
-  var reported = false;
-  function fail(code, what) {
-    if (reported || !what) return;
-    reported = true;
-    window.parent.postMessage({ channel: "${PANEL_HOST_CHANNEL}", error: { code: code, message: String(what) } }, "*");
-  }
-  window.addEventListener("error", function (event) {
-    var target = event.target;
-    if (target && target !== window && target.tagName) fail("${PANEL_LOAD_ERROR_CODES.fileUnavailable}", words.fileUnavailable.replace("{file}", target.src || target.href || target.tagName.toLowerCase()));
-    else fail("${PANEL_LOAD_ERROR_CODES.scriptThrew}", (event.error && event.error.message) || event.message || words.scriptThrew);
-  }, true);
-  window.addEventListener("unhandledrejection", function (event) {
-    var reason = event.reason;
-    fail("${PANEL_LOAD_ERROR_CODES.scriptRejected}", (reason && reason.message) || reason || words.scriptRejected);
-  });
-})();`;
-
-/**
- * The document one panel instance runs in: this SDK version's import map and stylesheet, the panel's HTML, its record as
- * the run's facts, and its module. The panel's text is content, so it is inserted as text.
- *
- * The panel's HTML is a fragment — what goes inside a body — because this document is the body it goes into: a panel
- * writes the markup it composes and its own styles, and the host writes the document around it.
- *
- * Before the module runs, a listener is installed that reports what would otherwise be silent: a module that cannot be
- * fetched, one that throws while it loads, and a rejection nothing handled. Without it a panel whose module failed leaves
- * the frame blank and the reader with no word about it.
- */
-export function panelFrameDocument(
-  record: PanelDefinitionContent,
-  release: PanelSdkRelease,
-  message: PanelHostMessage,
-  failures: PanelHostLabels["failures"],
-): string {
-  // The deployment's one current release names its public modules and stylesheet: the frame imports exactly those.
-  const imports = Object.fromEntries(
-    Object.entries(release.manifest.entries).map(([specifier, file]) => [specifier, `${release.base}/${file}`]),
-  );
-  return [
-    "<!doctype html>",
-    '<html><head><meta charset="utf-8">',
-    `<link rel="stylesheet" href="${release.base}/${release.manifest.stylesheet}">`,
-    '<script type="importmap">',
-    escapeForElement(JSON.stringify({ imports })),
-    "</script>",
-    "<script>",
-    escapeForElement(failureListener(failures)),
-    // A panel's own style is isolated with it in its frame.
-    ...(record.content.style === undefined ? [] : ["<style>", escapeForElement(record.content.style), "</style>"]),
-    "</script></head><body>",
-    record.content.html,
-    '<script type="application/json" data-panel-host-message>',
-    escapeForElement(JSON.stringify(message)),
-    "</script>",
-    ...(record.content.module === undefined ? [] : ['<script type="module">', escapeForElement(record.content.module), "</script>"]),
-    "</body></html>",
-  ].join("\n");
 }

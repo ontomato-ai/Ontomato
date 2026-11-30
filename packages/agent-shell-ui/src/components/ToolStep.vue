@@ -27,7 +27,6 @@ const icon = computed(() => {
 const running = computed(() => props.step.status === "running" || props.step.status === "streaming");
 const unknownLabel = computed(() => shell.labels.value.toolOutcomeUnknown ?? "Outcome unknown");
 const unknownHint = computed(() => shell.labels.value.toolOutcomeUnknownHint ?? "");
-const argsText = computed(() => JSON.stringify(props.step.args, null, 2));
 </script>
 
 <template>
@@ -56,8 +55,10 @@ const argsText = computed(() => JSON.stringify(props.step.args, null, 2));
       <CircleHelp :size="13" />
       <span>{{ unknownHint }}</span>
     </div>
-    <div class="body-label">{{ shell.labels.value.toolInput }}</div>
-    <pre>{{ argsText }}</pre>
+    <template v-if="step.input !== undefined">
+      <div class="body-label">{{ shell.labels.value.toolInput }}</div>
+      <pre>{{ step.input }}</pre>
+    </template>
     <template v-if="step.output">
       <div class="body-label">{{ shell.labels.value.toolOutput }}</div>
       <pre>{{ step.output }}</pre>

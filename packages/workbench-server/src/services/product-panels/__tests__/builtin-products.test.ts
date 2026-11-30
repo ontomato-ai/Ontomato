@@ -1,10 +1,10 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { components } from "../../../../../apps-sdk/src/catalogue";
 import * as panelCheck from "@ontomato/contracts/panel-check";
-import { PERMISSION_POLICY } from "@ontomato/contracts/platform-object-types";
+import { PERMISSION_POLICY, SERVICE_LOG } from "@ontomato/contracts/platform-object-types";
 import { installContentLayout } from "../../../content/layout";
 import { workbenchApplications } from "../../applications/builtins";
 
@@ -31,18 +31,63 @@ vi.mock("../../app-builder/sdk", () => ({
   }),
 }));
 
-beforeAll(() => {
-  installContentLayout({
-    runtimeRoot: process.cwd(),
-    publicSkillsRoot: process.cwd(),
-    prompts: [],
-    runtimeResources: [],
-  });
+installContentLayout({
+  runtimeRoot: process.cwd(),
+  publicSkillsRoot: process.cwd(),
+  prompts: [],
+  knowledgeRoot: process.cwd(),
+  runtimeResources: [],
 });
 
+const { readBuiltinProducts, registerBuiltinProducts } = await import("../builtin-products");
+
 describe("readBuiltinProducts", () => {
+  it("accepts the conversation workbench bindings to the shipped schedules panel", async () => {
+    const schedulesRoot = path.resolve(__dirname, "../../../../../platform-schedules/resources/builtin-panels");
+    const bundle = await mkdtemp(path.join(tmpdir(), "builtin-schedules-"));
+    const parent = path.join(bundle, "conversation-workbench");
+    try {
+      await mkdir(parent);
+      for (const directory of ["schedules", "scheduled-task-run-detail"]) {
+        await symlink(path.join(schedulesRoot, directory), path.join(bundle, directory));
+      }
+      await writeFile(path.join(bundle, "index.json"), JSON.stringify(["conversation-workbench", "schedules", "scheduled-task-run-detail"]));
+      await writeFile(path.join(parent, "registration.json"), JSON.stringify({
+        panels: [{ id: "builtin-product-conversation-workbench", input: { name: "Conversation workbench", description: "" } }],
+      }));
+      await writeFile(path.join(parent, "panel.html"), "<main><panel-part name=\"schedules\"></panel-part></main>");
+      await writeFile(path.join(parent, "panel.json"), JSON.stringify({ manifest: {
+        state: {
+          agent: { type: { kind: "scalar", type: "string" } },
+          scheduleCompose: { type: { kind: "scalar", type: "string" } },
+          scheduleValues: { type: { kind: "json" } },
+          createdTask: { type: { kind: "object", objectType: "platform:Trigger" } },
+          createCancelled: { type: { kind: "scalar", type: "boolean" } },
+        },
+        members: { schedules: {
+          target: { panelId: "builtin-product-scheduled-tasks" },
+          inputs: {
+            workspace: { literal: "agent" },
+            app: { literal: "agents" },
+            workspaceAgent: { state: "agent" },
+            workspaceCompose: { state: "scheduleCompose" },
+            initialValues: { state: "scheduleValues" },
+          },
+          outputs: {
+            workspaceCompose: { state: "scheduleCompose" },
+            createdTask: { state: "createdTask" },
+            createCancelled: { state: "createCancelled" },
+          },
+        } },
+      } }));
+
+      await expect(readBuiltinProducts(bundle)).resolves.toBeDefined();
+    } finally {
+      await rm(bundle, { recursive: true, force: true });
+    }
+  });
+
   it("loads short and formal candidates from their owner directory before checking references", async () => {
-    const { readBuiltinProducts, registerBuiltinProducts } = await import("../builtin-products");
     const bundle = await mkdtemp(path.join(tmpdir(), "builtin-candidates-"));
     const reader = path.join(bundle, "reader");
     const owner = path.join(bundle, "owner");
@@ -94,8 +139,49 @@ describe("readBuiltinProducts", () => {
     }
   });
 
+  it("registers the shipped ops live logs entry and its two expanded projections", async () => {
+    const operationApp = workbenchApplications.find(app => app.id === "operations")!;
+    const entry = operationApp.declaration.panelUses?.find(use => use.id === "ops-live-logs");
+    expect(entry).toMatchObject({
+      pageKey: "ops-live-logs",
+      panelId: "builtin-product-ops-live-logs",
+      path: "/ops/live-logs",
+    });
+    const assets = path.resolve(__dirname, "../../../../../platform-admin/resources/builtin-panels/ops-live-logs");
+    const bundle = await mkdtemp(path.join(tmpdir(), "builtin-live-logs-"));
+    const firstQuery = query.mock.calls.length;
+    try {
+      await symlink(assets, path.join(bundle, "ops-live-logs"));
+      await writeFile(path.join(bundle, "index.json"), JSON.stringify(["ops-live-logs"]));
+      await registerBuiltinProducts(bundle);
+
+      const written = new Map<string, unknown>();
+      for (const [, params] of query.mock.calls.slice(firstQuery)) {
+        const [ids, definitions] = params ?? [];
+        if (!Array.isArray(ids) || !Array.isArray(definitions)) continue;
+        ids.forEach((id: string, index) => written.set(id, JSON.parse(definitions[index])));
+      }
+      const workbench = "builtin-product-ops-live-logs-workbench";
+      const backend = "builtin-product-ops-live-logs-backend";
+      expect(written.get("builtin-product-ops-live-logs")).toMatchObject({
+        manifest: { members: {
+          workbenchLogs: { target: { projectionId: workbench } },
+          backendLogs: { target: { projectionId: backend } },
+        } },
+      });
+      for (const [id, source] of [[workbench, "workbench"], [backend, "backend"]]) {
+        expect(written.get(id!)).toMatchObject({
+          componentId: "@ontomato/sdk:ServiceLogColumn",
+          config: { source },
+          data: { lines: { read: source === "workbench" ? "workbenchLines" : "backendLines", source: { type: { kind: "PlatformObjectType", id: SERVICE_LOG } } } },
+        });
+      }
+    } finally {
+      await rm(bundle, { recursive: true, force: true });
+    }
+  });
+
   it("loads and validates every shipped builtin panel and platform projection against startup schemas", async () => {
-    const { readBuiltinProducts } = await import("../builtin-products");
     const packagesRoot = path.resolve(__dirname, "../../../../..");
     const roots = [
       path.join(packagesRoot, "ontology-manager/resources/builtin-panels"),
@@ -141,6 +227,8 @@ describe("readBuiltinProducts", () => {
 
       const agentDetail = panels.get("builtin-product-agent-detail")!;
       expect(agentDetail.manifest.state).toHaveProperty("selected");
+      expect(agentDetail.manifest.state.selected?.deepLink).toBe(true);
+      expect(agentDetail.manifest.state.selected?.external).toBe(true);
       expect(agentDetail.manifest.state).toHaveProperty("catalogPath");
       expect(agentDetail.manifest.state.tab?.deepLink).toBe(true);
       expect(agentDetail.manifest.state.grantDialog?.deepLink).toBe(false);
@@ -193,6 +281,8 @@ describe("readBuiltinProducts", () => {
       expect(panels.has("builtin-product-ontology-triggers")).toBe(false);
       const triggerPanelId = "builtin-product-scheduled-tasks";
       expect(panels.has(triggerPanelId)).toBe(true);
+      expect(panels.get(triggerPanelId)!.manifest.state.selectedTask?.deepLink).toBe(true);
+      expect(panels.get(triggerPanelId)!.manifest.state.selectedTask?.external).toBe(true);
       const schedules = workbenchApplications.find(app => app.id === "schedules")?.declaration.panelUses;
       expect(schedules).toContainEqual(expect.objectContaining({
         panelId: triggerPanelId, path: "/schedules", names: expect.objectContaining({ "zh-CN": "任务触发" }),
@@ -312,6 +402,7 @@ describe("readBuiltinProducts", () => {
       const dashboardsPanel = panels.get("builtin-product-dashboards");
       expect(dashboardsPanel).toBeDefined();
       expect(dashboardsPanel!.manifest.state.dashboardId?.deepLink).toBe(true);
+      expect(dashboardsPanel!.manifest.state.dashboardId?.external).toBe(true);
       expect(dashboardsPanel!.manifest.state.cardId?.deepLink).toBe(true);
       expect(dashboardsPanel!.manifest.state.cardDialog?.deepLink).toBe(false);
       expect(dashboardsPanel!.manifest.state).not.toHaveProperty("selectedCard");
@@ -453,10 +544,9 @@ describe("readBuiltinProducts", () => {
     } finally {
       await rm(bundle, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 
   it("makes the capability map a shell that names neither half's projection nor its members", async () => {
-    const { readBuiltinProducts } = await import("../builtin-products");
     const packagesRoot = path.resolve(__dirname, "../../../../..");
     const bundle = await mkdtemp(path.join(tmpdir(), "builtin-capability-map-"));
     try {
@@ -515,5 +605,5 @@ describe("readBuiltinProducts", () => {
     } finally {
       await rm(bundle, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 });

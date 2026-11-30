@@ -54,7 +54,6 @@ public class QueryOutputService {
           QueryPackage.labels(selectedMetric.getFunction().getReturnDef().getSourceAnalysis()), scoped(access, classNames), lang, selectedMetric);
     }
     JSONArray rows;
-    JSONArray legacySources = null;
     JSONObject truncation = null;
     if ("dsl".equals(kind)) {
       JSONObject declared = analysis;
@@ -74,12 +73,12 @@ public class QueryOutputService {
         var function = metric.getFunction();
         code = function.getCode();
         if (code == null || !code.contains("# ontomato-python:2")) throw new IllegalArgumentException("Saved program requires Python protocol 2");
+        var returns = function.getReturnDef();
+        if (returns == null || returns.getSourceAnalysis() == null)
+          throw new IllegalArgumentException("Saved program requires sourceAnalysis");
+        analysis = JSON.parseObject(JSON.toJSONString(returns.getSourceAnalysis(), JSONWriter.Feature.WriteMapNullValue));
         parameters = subjectValues.metricParameters(metric, recipe.getString("bindingId"), recipe.getJSONObject("parameters"), access.user());
         recipe.put("parameters", parameters);
-        var returns = function.getReturnDef();
-        analysis = returns.getSourceAnalysis() != null ? returns.getSourceAnalysis() : QuerySourceAnalysis.fromStoredSources(returns.getOutKeyRefs());
-        analysis = JSON.parseObject(JSON.toJSONString(analysis, JSONWriter.Feature.WriteMapNullValue));
-        if (returns.getSourceAnalysis() == null) legacySources = JSONArray.from(returns.getOutKeyRefs());
         recipe.remove("package");
         recipe.put("legacySource", QuerySourceSnapshot.legacy(code, function.getParameters()));
       } else throw new IllegalArgumentException("Unknown output recipe");
@@ -109,12 +108,8 @@ public class QueryOutputService {
     var columns = analysis.getJSONArray("nodes").stream().map(JSONObject::from)
         .filter(node -> "output".equals(node.getString("kind"))).map(node ->
             JSONObject.of("key", node.getString("key"), "label", node.getString("label"), "type", null)).toList();
-    var output = JSONObject.of("receiptId", id, "executedAt", java.time.Instant.now().toString(),
-        "recipe", recipe, "columns", columns, "rows", rows, "truncation", truncation);
-    // A legacy permission conversion is not a complete, declared display subgraph.
-    if (legacySources == null) output.put("sourceAnalysis", analysis);
-    else output.put("outKeyRefs", legacySources);
-    return output;
+    return JSONObject.of("receiptId", id, "executedAt", java.time.Instant.now().toString(),
+        "recipe", recipe, "columns", columns, "rows", rows, "sourceAnalysis", analysis, "truncation", truncation);
   }
 
   private QueryAccessService.Access scoped(QueryAccessService.Access access, List<String> classes) {

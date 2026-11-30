@@ -12,6 +12,7 @@ import express from "express";
 import pg from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { APPROVE_KNOWLEDGE, BUSINESS_KNOWLEDGE, DELETE_KNOWLEDGE } from "@ontomato/contracts/panel-client-requests";
+import type { PanelRecord } from "@ontomato/contracts/panel-projection";
 import { productPanelOperationsReadResponseSchema } from "@ontomato/contracts/panel-host";
 import { productPanelInputSchema, productProjectionInputSchema } from "@ontomato/contracts/product-panels";
 import { writeBundledAppSdkFixture } from "../../__tests__/fixtures/bundled-app-sdk";
@@ -75,25 +76,79 @@ const ownerEntries = {
   },
 };
 
-const knowledgeOwnerRead: PanelFixtureRead = ({ type, name, parameters }, owner) => {
+const entries = ownerEntries as Record<string, (typeof ownerEntries)["k-1"]>;
+
+function ownerRow(id: string, status: "Approved" | "Pending review", highlights?: PanelRecord["highlights"]): PanelRecord {
+  const entry = entries[id];
+  return {
+    primaryKey: id, label: entry.knowledgeTitle, subtitle: entry.knowledgeText,
+    fieldLabels: { knowledgeText: "Knowledge content", knowledgeTags: "Tags", status: "Status" },
+    fields: { knowledgeText: entry.knowledgeText, knowledgeTags: entry.knowledgeTags.join(", "), status },
+    tones: { status: status === "Approved" ? "success" : "warning" },
+    tags: { knowledgeTags: entry.knowledgeTags },
+    ...(highlights && { highlights }),
+  };
+}
+
+const knowledgeOwnerRead = (allLabel: string): PanelFixtureRead => ({ type, name, parameters }, owner) => {
   if (type !== BUSINESS_KNOWLEDGE) return;
   if (owner.credential !== "knowledge-reader") throw new HttpError(403, "Knowledge read denied");
-  const form = ownerFormDescription({ kind: "draft" });
-  const labels = { pendingName: "Pending review", approvedName: "Approved" };
-  const text = { ...labels, fieldLabels: Object.fromEntries(form.fields.map(field => [field.path.slice(1), field.label])) };
-  const entries = ownerEntries as Record<string, (typeof ownerEntries)["k-1"]>;
-  if (name === "query") return { entries, text };
-  if (name === "counts") return { entries: Object.values(entries), labels };
+  if (name === "query") {
+    const { search, status } = parameters;
+    if (search === "ORDERS rule") return {
+      rows: [
+        ownerRow("k-4", "Approved", {
+          label: [{ start: 0, end: 4 }, { start: 8, end: 14 }],
+          knowledgeText: [{ start: 5, end: 9 }], subtitle: [{ start: 5, end: 9 }],
+        }),
+        ownerRow("k-1", "Approved", {
+          label: [{ start: 6, end: 10 }],
+          knowledgeText: [{ start: 0, end: 6 }], subtitle: [{ start: 0, end: 6 }],
+        }),
+      ],
+      total: 2,
+    };
+    if (search === "rule" && status === "pending") return {
+      rows: [ownerRow("k-2", "Pending review", { label: [{ start: 7, end: 11 }] })], total: 1,
+    };
+    if (search == null && status === "approved") return {
+      rows: [ownerRow("k-1", "Approved"), ownerRow("k-4", "Approved")], total: 2,
+    };
+    if (search == null && (status === undefined || status === "all")) return {
+      rows: [ownerRow("k-1", "Approved"), ownerRow("k-2", "Pending review"),
+        ownerRow("k-3", "Pending review"), ownerRow("k-4", "Approved")],
+      total: 4,
+    };
+    throw new Error(`Unexpected query fixture inputs: ${JSON.stringify(parameters)}`);
+  }
+  if (name === "counts") {
+    if (parameters.search != null && parameters.search !== "rule")
+      throw new Error(`Unexpected counts fixture inputs: ${JSON.stringify(parameters)}`);
+    const [all, pending] = parameters.search === "rule" ? [3, 1] : [4, 2];
+    return [
+      { key: "all", label: allLabel, count: all },
+      { key: "pending", label: "Pending review", count: pending },
+      { key: "approved", label: "Approved", count: 2 },
+    ];
+  }
   if (name === "record") {
-    const entry = entries[String(parameters.primaryKey)];
-    if (!entry) throw new HttpError(422, `Business knowledge ${parameters.primaryKey} is not in this domain`, "KNOWLEDGE_UNAVAILABLE");
-    return { entry, text };
+    const key = String(parameters.primaryKey);
+    if (!entries[key]) throw new HttpError(422, `Business knowledge ${key} is not in this domain`, "KNOWLEDGE_UNAVAILABLE");
+    if (key !== "k-3") throw new Error(`Unexpected record fixture key: ${key}`);
+    if (parameters.search === "evening") return ownerRow(key, "Pending review", {
+      knowledgeText: [{ start: 23, end: 30 }], subtitle: [{ start: 23, end: 30 }],
+    });
+    if (parameters.search == null || parameters.search === "evening missing") return ownerRow(key, "Pending review");
+    throw new Error(`Unexpected record fixture inputs: ${JSON.stringify(parameters)}`);
   }
   if (name === "approvalStatuses") return (parameters.ids as string[]).map(id => entries[id]?.status ?? null);
-  if (name === "form" || name === "createForm") return ownerFormDescription(
-    name === "form" ? { kind: "object", primaryKey: String(parameters.primaryKey) } : { kind: "draft" },
-    parameters.values as Record<string, unknown> | undefined,
-  );
+  if (name === "form" || name === "createForm") return {
+    ...ownerFormDescription(
+      name === "form" ? { kind: "object", primaryKey: String(parameters.primaryKey) } : { kind: "draft" },
+      parameters.values as Record<string, unknown> | undefined,
+    ),
+    errors: [],
+  };
 };
 
 const ownerFormDescription = (target: { kind: string; primaryKey?: string }, values?: Record<string, unknown>) => ({
@@ -317,8 +372,8 @@ beforeAll(async () => {
   configureI18n({
     defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: true,
     packs: {
-      en: { ...enLocaleMeta, messages: { ...en, "panels.knowledge.approve": "Approve", "panels.knowledge.delete": "Delete", "panels.knowledge.statusAll": "All" } as typeof en },
-      "zh-CN": { ...enLocaleMeta, messages: { ...en, "panels.knowledge.approve": "通过", "panels.knowledge.delete": "删除", "panels.knowledge.statusAll": "全部" } as typeof en },
+      en: { ...enLocaleMeta, messages: { ...en, "panels.knowledge.approve": "Approve", "panels.knowledge.delete": "Delete" } as typeof en },
+      "zh-CN": { ...enLocaleMeta, messages: { ...en, "panels.knowledge.approve": "通过", "panels.knowledge.delete": "删除" } as typeof en },
     },
   });
   state.schema = `panel_knowledge_${randomUUID().replaceAll("-", "")}`;
@@ -327,7 +382,7 @@ beforeAll(async () => {
   await ensureProductPanelsSchema(state.pool);
   contentRoot = await mkdtemp(path.join(os.tmpdir(), "panel-knowledge-"));
   await writeBundledAppSdkFixture(contentRoot);
-  installContentLayout({ runtimeRoot: contentRoot, publicSkillsRoot: contentRoot, prompts: [], runtimeResources: [] });
+  installContentLayout({ runtimeRoot: contentRoot, publicSkillsRoot: contentRoot, prompts: [], knowledgeRoot: contentRoot, runtimeResources: [] });
 
   const { panelOperationsRouter, productPanelsRouter, productProjectionsRouter } = await import("../routes/product-panels");
   const { ensurePanelOperationsSchema } = await import("../../infrastructure/postgres-migrations/20261118-panel-operations/schema");
@@ -391,7 +446,17 @@ beforeAll(async () => {
     Object.assign(req, { domainId: "knowledge-domain", userId: token, token, locale: req.header("Accept-Language") });
     next();
   };
-  mountWorkbenchPanelReadsOwner(app, { token: "fixture-service", viewer: userId => ({ domainId: "knowledge-domain", userId }), read: knowledgeOwnerRead });
+  const javaOwner = (allLabel: string) => {
+    const owner = express();
+    mountWorkbenchPanelReadsOwner(owner, {
+      token: "fixture-service", viewer: userId => ({ domainId: "knowledge-domain", userId }), read: knowledgeOwnerRead(allLabel),
+    });
+    return owner;
+  };
+  const englishOwner = javaOwner("All");
+  const chineseOwner = javaOwner("全部");
+  app.post("/internal/workbench-panel-reads", (req, res, next) =>
+    (req.header("Accept-Language") === "zh-CN" ? chineseOwner : englishOwner)(req, res, next));
   const { createProductPanelReadRouter } = await import("../routes/product-panel-data");
   app.use("/api", createProductPanelReadRouter(authenticate));
   app.use("/api", authenticate);

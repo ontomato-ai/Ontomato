@@ -8,6 +8,7 @@ export { default as PlatformAccountMenu } from "./PlatformAccountMenu.vue";
 export { default as AppMenu } from "./AppMenu.vue";
 export { default as AppPanelPages } from "./AppPanelPages.vue";
 export { default as PanelHost } from "./PanelHost.vue";
+export { default as PageLoadingPlaceholder } from "./PageLoadingPlaceholder.vue";
 export { default as PlatformPageHeader } from "./PlatformPageHeader.vue";
 export { default as PlatformTabs } from "./PlatformTabs.vue";
 export { default as PlatformBrandMark } from "./PlatformBrandMark.vue";
@@ -44,7 +45,6 @@ export {
   createPanelOverlayRoot,
   newPanelInstanceName,
   panelHostKey,
-  panelFrameDocument,
   panelUnavailable,
   PanelPersonalStateReadError,
   panelOverlayContainerKey,
@@ -57,9 +57,7 @@ export {
   type DirectPanelRun,
   type HostedPanelSource,
   type PanelHostState,
-  type PanelSdkRelease,
   type PanelHostLabels,
-  type PanelFrameRegistration,
   type PanelHostPort,
   type PanelInstanceOptions,
   type PanelInstanceView,
@@ -98,4 +96,5 @@ export type {
   PlatformPreferences,
   PlatformRailSection,
   PlatformShellLabels,
+  PlatformShortcutReadFailure,
 } from "./types";

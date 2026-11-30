@@ -50,9 +50,10 @@ public class GaussDBAdapter implements DataAdapter {
 
 	@Override
 	public String executeDsl(String queryJson, String sessionId, DslExecutionMode mode, List<String> generatedMqls) throws Exception {
-		JSONArray dsls = JSONArray.parseArray(queryJson);
+		JSONObject dsl = JSONArray.parseArray(queryJson).getJSONObject(0);
+		SqlDslChecks.requireSupported(dsl, GaussDBAdapter.class);
 		DslRowLimit.Tracker rowLimit = new DslRowLimit.Tracker();
-		String sql = toSql(dsls.getJSONObject(0), jsonRule, rowLimit);
+		String sql = toSql(dsl, jsonRule, rowLimit);
 		generatedMqls.add(sql);
 		JSONArray data = executeSql(sql);
 		boolean truncated = rowLimit.defaulted() && data.size() > rowLimit.effectiveLimit();
@@ -361,7 +362,7 @@ public class GaussDBAdapter implements DataAdapter {
 
 			if (steps.size() == 1) {
 				subSelectSql = appendGroupByHaving(firstStep, subSelectSql, null);
-				subSelectSql = appendOrderBy(firstStep, subSelectSql, null);
+				subSelectSql = appendOrderBy(firstStep, subSelectSql);
 				subSelectSql = appendLimit(firstStep, subSelectSql, rowLimit);
 				return subSelectSql;
 			} else {
@@ -399,7 +400,7 @@ public class GaussDBAdapter implements DataAdapter {
 						+ ") as \"" + tmpClassAs + "\"";
 
 				sql = appendGroupByHaving(secondStep, sql, tmpClassAs);
-				sql = appendOrderBy(secondStep, sql, tmpClassAs);
+				sql = appendOrderBy(secondStep, sql);
 				sql = appendLimit(secondStep, sql, rowLimit);
 				return sql;
 			}
@@ -449,16 +450,22 @@ public class GaussDBAdapter implements DataAdapter {
 		return sql;
 	}
 
-	private String appendOrderBy(JSONObject step, String sql, String tmpClassAs) {
-		if (step.getJSONObject("output").getJSONObject("sort") == null) {
+	private String appendOrderBy(JSONObject step, String sql) {
+		JSONObject output = step.getJSONObject("output");
+		JSONObject orderBy = output.getJSONObject("sort");
+		if (orderBy == null) {
 			return sql;
 		}
-		JSONObject orderBy = step.getJSONObject("output").getJSONObject("sort");
+		JSONArray fields = output.getJSONArray("fields");
 		if (orderBy.getJSONArray("fields") != null && orderBy.getJSONArray("fields").size() > 0) {
 			sql += "\norder by\n    ";
 			for (int i = 0; i < orderBy.getJSONArray("fields").size(); i++) {
 				JSONObject order = orderBy.getJSONArray("fields").getJSONObject(i);
-				sql += "\"" + order.getString("field") + "\" "
+				String variable = order.getString("variable");
+				String field = order.getString("field");
+				boolean outputAlias = fields.stream().anyMatch(projection -> field.equals(((JSONObject) projection).getString("as")));
+				sql += (variable == null || outputAlias ? "" : "\"" + variable + "\".")
+						+ "\"" + field + "\" "
 						+ ("desc".equals(order.getString("order")) ? "desc" : "")
 						+ (i == orderBy.getJSONArray("fields").size() - 1 ? "" : ",");
 			}

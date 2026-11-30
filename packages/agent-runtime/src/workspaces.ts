@@ -23,6 +23,16 @@ export class Workspaces {
       headCommit: await this.git(scope, row.id).head(), createdAt: row.created_at.toISOString(), updatedAt: row.updated_at.toISOString() };
   }
   async get(scope: Scope, owner: string, id: string) { return this.view(scope, await this.row(scope, owner, id)); }
+  async states(scope: Scope, workspaces: ReadonlyArray<{ id: string; owner: string }>) {
+    const { rows } = await this.store.pool.query<{ id: string; active_run_id: string | null; updated_at: Date }>(`
+      SELECT w.id, w.active_run_id, w.updated_at
+      FROM unnest($3::uuid[], $4::text[]) AS requested(id, owner)
+      JOIN ${this.store.table("workspaces")} w ON w.id=requested.id AND w.owner_id=requested.owner
+      WHERE w.host_id=$1 AND w.domain_id=$2`,
+    [scope.hostId, scope.domainId, workspaces.map(workspace => workspace.id), workspaces.map(workspace => workspace.owner)]);
+    if (rows.length !== workspaces.length) missing();
+    return rows.map(row => ({ id: row.id, activeRunId: row.active_run_id, updatedAt: row.updated_at.toISOString() }));
+  }
   async list(scope: Scope, owner: string, offset: number, limit: number) {
     const rows = (await this.store.pool.query(`SELECT * FROM ${this.store.table("workspaces")} WHERE host_id=$1 AND domain_id=$2 AND owner_id=$3 ORDER BY updated_at DESC,id LIMIT $4 OFFSET $5`, [scope.hostId, scope.domainId, owner, limit, offset])).rows;
     return { items: await Promise.all(rows.map(row => this.view(scope, row))) };

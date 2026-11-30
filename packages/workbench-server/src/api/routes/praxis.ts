@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from "express";
+import { EXECUTION_CONTEXT_HEADER, previewExecutionContextHeader } from "@ontomato/contracts/execution-context";
 import type { AuthenticatedRequest } from "../../utils/request-identity.js";
 import { proxyResponse, buildUpstreamHeaders } from "../utils/proxy.js";
 
@@ -53,11 +54,14 @@ export function createPraxisRouter(
     upstreamUrl.searchParams.delete("domainId");
     const target = `${praxisUpstream}${upstreamUrl.pathname}${upstreamUrl.search}`;
     try {
+      // A preview's request carries its identity unchanged; Praxis write entries refuse it themselves.
+      const preview = request.header(EXECUTION_CONTEXT_HEADER) === previewExecutionContextHeader;
       const upstream = await fetch(target, {
         method: request.method,
         headers: {
           ...buildUpstreamHeaders(request),
           "x-ontomato-domain-id": domainId,
+          ...(preview && { [EXECUTION_CONTEXT_HEADER]: previewExecutionContextHeader }),
         },
         ...(request.method === "GET"
           ? {}

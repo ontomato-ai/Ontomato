@@ -65,6 +65,7 @@ public class ModelConfigurationMigration {
             try {
                 JSONObject input = JSONObject.of("baseUrl", old.getString("baseUrl"), "apiKey", old.getString("apiKey"),
                     "modelName", old.getString("modelName"), "dimensions", old.getInteger("dimensions"));
+                if (old.getBoolean("sendDimensions") != null) input.put("sendDimensions", old.getBoolean("sendDimensions"));
                 if (old.getJSONObject("customHeaders") != null) input.put("headers", old.getJSONObject("customHeaders"));
                 if (old.getString("timeout") != null) input.put("timeoutMs", Duration.parse(old.getString("timeout")).toMillis());
                 String imported = runtime.json(domain, "embedding-upgrade", "/v1/models/import-embedding", "POST", input, null).getString("importedModelId");
@@ -87,10 +88,11 @@ public class ModelConfigurationMigration {
         JSONObject mapping = runtime.json(domain, "model-upgrade", "/v1/models/migration-map", "GET", null, null);
         for (var row : jdbc.queryForList("SELECT agent_id,model_selection FROM ontology_agent_settings WHERE domain_id=? AND NOT model_reference_migrated", domain)) {
             JSONObject selection = JSON.parseObject(row.get("model_selection").toString());
-            String before = selection.getString("modelId"), after = rewrite(before, mapping);
+            String original = selection.toJSONString(com.alibaba.fastjson2.JSONWriter.Feature.WriteMapNullValue);
+            selection.put("modelId", rewrite(selection.getString("modelId"), mapping));
             jdbc.update(
                 "UPDATE ontology_agent_settings SET model_selection=?::jsonb,model_reference_migrated=true WHERE domain_id=? AND agent_id=?::uuid AND model_selection=?::jsonb AND NOT model_reference_migrated",
-                JSONObject.of("modelId", after).toJSONString(com.alibaba.fastjson2.JSONWriter.Feature.WriteMapNullValue), domain, row.get("agent_id").toString(), selection.toJSONString(com.alibaba.fastjson2.JSONWriter.Feature.WriteMapNullValue));
+                selection.toJSONString(com.alibaba.fastjson2.JSONWriter.Feature.WriteMapNullValue), domain, row.get("agent_id").toString(), original);
         }
         var options = runtime.json(domain, "embedding-upgrade", "/v1/models/options", "GET", null, null);
         if (options.getString("embeddingModel") != null) vectors.modelSettingsChanged(domain);

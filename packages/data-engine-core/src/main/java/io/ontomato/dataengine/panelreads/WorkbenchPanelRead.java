@@ -1,16 +1,29 @@
 package io.ontomato.dataengine.panelreads;
 
 import com.alibaba.fastjson2.JSONObject;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.ontomato.dataengine.service.ExecutionTarget;
 import io.ontomato.dataengine.service.QueryAccessService.Access;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.function.Supplier;
 import org.springframework.context.i18n.LocaleContextHolder;
 
 /** An owner's existing read, registered as a Spring bean under the projection's type and read name. */
-public record WorkbenchPanelRead(String type, String name, Handler handler, boolean requiresLiveData) implements WorkbenchReadRegistration {
+public record WorkbenchPanelRead(String type, String name, Handler handler, boolean requiresLiveData,
+                                 AdmissionHandler appendAdmission, AppendHandler appendHandler) implements WorkbenchReadRegistration {
     public WorkbenchPanelRead(String type, String name, Handler handler) {
         this(type, name, handler, false);
+    }
+
+    public WorkbenchPanelRead(String type, String name, Handler handler, boolean requiresLiveData) {
+        this(type, name, handler, requiresLiveData, null, null);
+    }
+
+    public static WorkbenchPanelRead append(String type, String name, AdmissionHandler admission, AppendHandler append) {
+        return new WorkbenchPanelRead(type, name, null, false, admission, append);
     }
 
     public static WorkbenchPanelRead liveData(String type, String name, Handler handler) {
@@ -48,6 +61,24 @@ public record WorkbenchPanelRead(String type, String name, Handler handler, bool
         });
     }
 
+    /** A read value and the row-operation conclusions answered beside it, never inside the owner's payload shape. */
+    public record RowOperationsResult(
+            Object payload,
+            Map<String, Map<String, Map<String, RowOperationAvailability>>> rowOperations) {}
+
+    /** The owner may request another value read by time, by changed object type, or both. */
+    public record ValueResult(Object payload, Integer rereadAfterMs, List<String> sourceObjectTypes) {}
+
+    /** One operation's conclusion for one object primary key, from its final refusal text. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record RowOperationAvailability(boolean available, Unavailable unavailable) {
+        public RowOperationAvailability(String reason) {
+            this(reason == null, reason == null ? null : new Unavailable(reason));
+        }
+
+        public record Unavailable(String reason) {}
+    }
+
     @FunctionalInterface
     public interface FormReader {
         JSONObject read(JSONObject request, String language, SubjectContext subject);
@@ -57,6 +88,31 @@ public record WorkbenchPanelRead(String type, String name, Handler handler, bool
     public interface Handler {
         /** Uses the given subject, not servlet state. Null denotes an empty read. */
         Object read(SubjectContext subject, Map<String, Object> parameters);
+    }
+
+    /** Owner admission shared by admission-only checks and every append batch. */
+    @FunctionalInterface
+    public interface AdmissionHandler {
+        void admit(SubjectContext subject, Map<String, Object> parameters);
+    }
+
+    /** One ordered append batch. `next` is the connection's scan position; `position` is consumable with non-empty items. */
+    public record AppendBatch(List<Object> items, Object next, Object position, Boolean gap, Long readAfterMs) {}
+
+    @FunctionalInterface
+    public interface AppendHandler {
+        AppendBatch append(SubjectContext subject, Map<String, Object> parameters, Object position);
+    }
+
+    /** A handler that also answers the requested row operations when its read returns rows. */
+    @FunctionalInterface
+    public interface RowOperationsHandler extends Handler {
+        Object read(SubjectContext subject, Map<String, Object> parameters, List<String> rowOperations);
+
+        @Override
+        default Object read(SubjectContext subject, Map<String, Object> parameters) {
+            return read(subject, parameters, List.of());
+        }
     }
 
     @FunctionalInterface
@@ -70,6 +126,27 @@ public record WorkbenchPanelRead(String type, String name, Handler handler, bool
         }
     }
 
+    /** A caller-scoped handler that also answers row operations. */
+    @FunctionalInterface
+    public interface CallerScopedRowOperationsHandler extends RowOperationsHandler, CallerScopedHandler {
+        Object read(SubjectContext subject, Map<String, Object> parameters, List<String> rowOperations, ExecutionTarget target);
+
+        @Override
+        default Object read(SubjectContext subject, Map<String, Object> parameters) {
+            return read(subject, parameters, List.of(), ExecutionTarget.LIVE);
+        }
+
+        @Override
+        default Object read(SubjectContext subject, Map<String, Object> parameters, List<String> rowOperations) {
+            return read(subject, parameters, rowOperations, ExecutionTarget.LIVE);
+        }
+
+        @Override
+        default Object read(SubjectContext subject, Map<String, Object> parameters, ExecutionTarget target) {
+            return read(subject, parameters, List.of(), target);
+        }
+    }
+
     @FunctionalInterface
     public interface QueryHandler {
         /** Uses the query access captured on the originating request thread after placement USE. */
@@ -77,7 +154,14 @@ public record WorkbenchPanelRead(String type, String name, Handler handler, bool
     }
 }
 
-sealed interface WorkbenchReadRegistration permits WorkbenchPanelRead, WorkbenchPanelRead.Query, WorkbenchProductGraphRead {
+sealed interface WorkbenchReadRegistration permits WorkbenchPanelRead, WorkbenchPanelRead.Query, PreparedMetadataRead {
     String type();
     String name();
+}
+
+/** Prepares on the admitted request thread; the returned work reads its facts on a worker. */
+non-sealed interface PreparedMetadataRead extends WorkbenchReadRegistration {
+    boolean acceptsCallerScope();
+    Supplier<Object> prepare(SubjectContext subject, Map<String, Object> parameters,
+                             long deadlineNanos, Callable<Access> captureQueryAccess);
 }

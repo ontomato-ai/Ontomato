@@ -15,7 +15,8 @@ import { extractJson, truncateText } from "../../utils/prompt-context";
 import { HttpError } from "../errors";
 configureI18n({ defaultLocale: "en", languageSwitchEnabled: false, appTextLocale: "en", packs: { en: { messages: { ...en, ...appTextEn }, ...enLocaleMeta } } });
 
-vi.mock("../../logging/logger", () => ({ createLogger: () => ({ error() { }, warn() { }, info() { }, debug() { } }) }));
+const loggerMocks = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }));
+vi.mock("../../logging/logger", () => ({ createLogger: () => loggerMocks }));
 
 function fakeResponse(status: number, body: string | null): Response {
   return {
@@ -31,7 +32,9 @@ function fakeResponse(status: number, body: string | null): Response {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
+  vi.clearAllMocks();
 });
 
 describe("backend HTTP failures and recovery", () => {
@@ -171,6 +174,84 @@ describe("backend HTTP failures and recovery", () => {
     } finally {
       now.mockRestore();
     }
+  });
+
+
+  function appendRead(position?: string) {
+    return {
+      source: { kind: "registered" as const, applicationId: "app", useId: "use" },
+      registration: { panelId: "panel", framePanelId: null, inputs: {} }, uses: [],
+      call: {
+        type: "example:BackendAppend", name: "tail", parameters: {}, action: "append" as const,
+        ...(position === undefined ? {} : { position }),
+      },
+    };
+  }
+
+  const appendViewer = { userId: "reader", domainId: "tenant" };
+
+  function panelReadAnswer(results: unknown[]) {
+    return new Response(JSON.stringify({ viewer: appendViewer, results }), { status: 200 });
+  }
+
+  it("omits routine completion logs for successful positioned append continuations across cycles", async () => {
+    vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "reader-fixture");
+    vi.stubGlobal("fetch", vi.fn(async () => panelReadAnswer([
+      { status: "ready", items: [], next: "Q", readAfterMs: 0 },
+    ])));
+    const { readViaJava } = await import("../../services/product-panels/java-panel-reads");
+
+    await readViaJava(appendViewer, [appendRead("P")], { token: "token" }, { validAppendItems: () => true });
+    await readViaJava(appendViewer, [appendRead("Q")], { token: "token" }, { validAppendItems: () => true });
+
+    expect(loggerMocks.info.mock.calls.filter(([message]) => message === "ontology call completed")).toEqual([]);
+  });
+
+  it.each([
+    ["first append without a position", [appendRead()], [{ status: "ready", items: [], next: "Q" }]],
+    ["a mixed batch", [appendRead("P"), {
+      ...appendRead("P"),
+      call: { type: "example:BackendAppend", name: "tail", parameters: {} },
+    }], [
+      { status: "ready", items: [], next: "Q" },
+      { status: "ready", payload: [] },
+    ]],
+    ["an HTTP success with a refused item", [appendRead("P")], [{ status: "forbidden", error: "Append access denied" }]],
+    ["an HTTP success without next", [appendRead("P")], [{ status: "ready", items: [], readAfterMs: 0 }]],
+    ["an HTTP success without a read rhythm", [appendRead("P")], [{ status: "ready", items: [], next: "Q" }]],
+    ["an HTTP success whose empty batch claims a gap", [appendRead("P")], [{ status: "ready", items: [], next: "Q", gap: true, readAfterMs: 0 }]],
+  ])("keeps the completion log for %s", async (_name, reads, results) => {
+    vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "reader-fixture");
+    vi.stubGlobal("fetch", vi.fn(async () => panelReadAnswer(results)));
+    const { readViaJava } = await import("../../services/product-panels/java-panel-reads");
+
+    await readViaJava(appendViewer, reads, { token: "token" });
+
+    expect(loggerMocks.info).toHaveBeenCalledWith("ontology call completed",
+      expect.objectContaining({ outcome: "success" }));
+  });
+
+  it("keeps the completion log when an append item fails its declared result shape", async () => {
+    vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "reader-fixture");
+    vi.stubGlobal("fetch", vi.fn(async () => panelReadAnswer([
+      { status: "ready", items: [{ message: 1 }], next: "Q", position: "P", readAfterMs: 0 },
+    ])));
+    const { readViaJava } = await import("../../services/product-panels/java-panel-reads");
+
+    await readViaJava(appendViewer, [appendRead("P")], { token: "token" }, { validAppendItems: () => false });
+
+    expect(loggerMocks.info).toHaveBeenCalledWith("ontology call completed",
+      expect.objectContaining({ outcome: "success" }));
+  });
+
+  it("keeps the completion log for a controlled HTTP failure", async () => {
+    vi.stubEnv("ONTOMATO_QUERY_SERVICE_TOKEN", "reader-fixture");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("owner unavailable", { status: 503 })));
+    const { readViaJava } = await import("../../services/product-panels/java-panel-reads");
+
+    await expect(readViaJava(appendViewer, [appendRead("P")], { token: "token" })).rejects.toBeInstanceOf(Error);
+    expect(loggerMocks.info).toHaveBeenCalledWith("ontology call completed",
+      expect.objectContaining({ outcome: "failure" }));
   });
 
   it("preserves short content and rejects missing JSON", async () => {

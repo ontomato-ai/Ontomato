@@ -22,6 +22,7 @@ import {
   runtimeRequestHeadersSchema,
   runtimeEventSubscriptionSchema,
   runtimeSessionStatusesRequestSchema,
+  runtimeRunMessagesRequestSchema,
   runtimeRunStatusQuerySchema,
 } from "@ontomato/contracts/agent-runtime";
 import { runtimeIdSchema } from "@ontomato/contracts/agent-runtime-values";
@@ -31,8 +32,13 @@ import type {
 } from "@ontomato/contracts/agent-runtime-events";
 import { AgentRuntime } from "./runtime";
 import { RuntimeError } from "./errors";
+import { chatModelSelectionCheckRequestSchema } from "@ontomato/contracts/model-settings";
 import { runtimeEmbeddingsRequestSchema } from "@ontomato/contracts/runtime-embeddings";
 import { litellmEntry } from "./model";
+import { SESSION_FILE_MAX_BYTES } from "@ontomato/contracts/session-file";
+
+const maxSessionFileBase64Length = Math.ceil(SESSION_FILE_MAX_BYTES / 3) * 4;
+const sessionFileUploadSchema = z.object({ bytes: z.string() }).strict();
 
 function readEventSubscription(query: Request["query"]) {
   const { afterSeq } = query;
@@ -60,7 +66,6 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
       next();
     });
   });
-  app.use(express.json({ limit: "32mb" }));
   const identity = (req: Request) => {
     if (
       typeof req.headers.authorization !== "string" ||
@@ -109,6 +114,22 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     (req: Request, res: Response, next: NextFunction) => {
       void fn(req, res).catch(next);
     };
+  // Allow JSON syntax and formatting in addition to a full-size encoded file.
+  app.post("/v1/sessions/:sessionId/files", express.json({ limit: maxSessionFileBase64Length + 1024 }), route(async (req, res) => {
+    const ctx = scope(req), sessionId = runtimeIdSchema.parse(req.params.sessionId);
+    const { bytes: encoded } = sessionFileUploadSchema.parse(req.body);
+    if (encoded.length > maxSessionFileBase64Length)
+      throw new RuntimeError(413, "SESSION_FILE_TOO_LARGE", "The session file exceeds the size limit");
+    if (encoded.length === 0 || encoded.length % 4 !== 0)
+      throw new RuntimeError(400, "INVALID_SESSION_FILE", "Expected a nonempty canonical base64 file");
+    const bytes = Buffer.from(encoded, "base64");
+    if (bytes.toString("base64") !== encoded)
+      throw new RuntimeError(400, "INVALID_SESSION_FILE", "Expected a nonempty canonical base64 file");
+    if (bytes.length > SESSION_FILE_MAX_BYTES)
+      throw new RuntimeError(413, "SESSION_FILE_TOO_LARGE", "The session file exceeds the size limit");
+    res.status(201).json(await runtime.stageFile(ctx.scope, sessionId, bytes));
+  }));
+  app.use(express.json({ limit: "32mb" }));
   app.use("/v1/workspaces", workspaceRouter(runtime, req => scope(req).scope));
   app.get("/v1/logs", route(async (req, res) => {
     identity(req);
@@ -134,6 +155,12 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
       await runtime.gateway.release(lease);
     }
   }));
+  app.post("/v1/models/describe", route(async (req, res) => {
+    const ctx = scope(req);
+    const controller = new AbortController();
+    res.on("close", () => controller.abort());
+    res.json(await runtime.models.describeDraft(ctx.scope.domainId, req.body, runtime.gateway, controller.signal));
+  }));
   app.get("/v1/models/migration-map", route(async (req, res) => {
     res.json(await runtime.models.migrationMap(scope(req).scope.domainId));
   }));
@@ -158,6 +185,11 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     } finally {
       await runtime.gateway.release(lease);
     }
+  }));
+  app.post("/v1/models/chat-selection/check", route(async (req, res) => {
+    const domain = scope(req).scope.domainId;
+    const { selections } = chatModelSelectionCheckRequestSchema.parse(req.body);
+    res.json({ results: await runtime.models.checkChatSelections(domain, selections) });
   }));
   app.get("/v1/models/options", route(async (req, res) => {
     res.json(await runtime.models.options(scope(req).scope.domainId));
@@ -419,12 +451,18 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     if (!result.rowCount) throw new RuntimeError(409,"WORKSPACE_CHANGED","Session workspace cannot change");
     res.json({ accepted: true });
   }));
+  const taskProcess = (req: Request) => runtime.channel.process(scope(req).scope,
+    runtimeIdSchema.parse(req.params.sessionId), runtimeIdSchema.parse(req.params.taskId));
+  app.get("/v1/channel/sessions/:sessionId/tasks/:taskId/process/admission", route(async (req, res) => {
+    await taskProcess(req);
+    res.status(204).end();
+  }));
   app.get("/v1/channel/sessions/:sessionId/tasks/:taskId/process", route(async (req, res) => {
-    const target = await runtime.channel.process(scope(req).scope, runtimeIdSchema.parse(req.params.sessionId), runtimeIdSchema.parse(req.params.taskId));
+    const target = await taskProcess(req);
     res.json(await runtime.snapshot(target.scope, target.runId));
   }));
   app.get("/v1/channel/sessions/:sessionId/tasks/:taskId/process/events", route(async (req, res) => {
-    const target = await runtime.channel.process(scope(req).scope, runtimeIdSchema.parse(req.params.sessionId), runtimeIdSchema.parse(req.params.taskId));
+    const target = await taskProcess(req);
     const after = readEventSubscription(req.query);
     res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" }); res.flushHeaders();
     const detach = await runtime.subscribe(target.scope, target.runId, after.afterSeq, after.streamId, frame => res.write(`event: runtime\ndata: ${JSON.stringify(frame)}\n\n`));
@@ -459,19 +497,69 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     const credential = body.credential ?? runtime.channel.credential(source!.channel);
     res.status(202).json(await runtime.channel.request(ctx.scope, runtimeIdSchema.parse(req.params.sessionId), headers["idempotency-key"], channel, body.replyTo ? {role:"notification",kind:"agent-answer",source:{kind:"user"},content:body.input.content,timestamp:body.input.timestamp,replyTo:body.replyTo,selectedOption:body.selectedOption,respondent:channel.actor} : body.input, body.language, body.context as import("@ontomato/contracts/agent-channel").AgentRunIntent["context"], credential, source?.executionUserId, source ? undefined : body.presentationBinding));
   }));
+  app.get("/v1/channel/sessions/:sessionId/runs/:runId/chain", route(async (req, res) => {
+    const ctx = scope(req);
+    res.json(await runtime.channel.chainStatus(ctx.scope,
+      runtimeIdSchema.parse(req.params.sessionId), runtimeIdSchema.parse(req.params.runId)));
+  }));
+  app.post("/v1/channel/sessions/:sessionId/runs/:runId/chain/cancel", route(async (req, res) => {
+    const ctx = scope(req);
+    z.object({}).strict().parse(req.body);
+    await runtime.channel.cancelChain(ctx.scope,
+      runtimeIdSchema.parse(req.params.sessionId), runtimeIdSchema.parse(req.params.runId));
+    res.json({ accepted: true });
+  }));
   app.get("/v1/channel/sessions/:sessionId/tasks", route(async (req, res) => {
     res.json(await runtime.channel.tasks(scope(req).scope, runtimeIdSchema.parse(req.params.sessionId)));
   }));
   app.get("/v1/channel/sessions/:sessionId/events", route(async (req, res) => {
     const ctx = scope(req), sessionId = runtimeIdSchema.parse(req.params.sessionId);
     await runtime.store.session(ctx.scope, sessionId);
-    res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" }); res.flushHeaders();
-    let closed = false, queue = Promise.resolve();
-    const send = () => { queue = queue.then(async () => { if (closed) return; const snapshot = await runtime.channel.tasks(ctx.scope, sessionId); if (!closed) res.write(`event: tasks\ndata: ${JSON.stringify({ ...snapshot, type: "tasks_snapshot", settled: false })}\n\n`); }).catch(error => { runtimeLogger.error("Channel projection failed", runtimeDiagnostic(error)); res.destroy(error); }); };
-    const detach = runtime.channel.subscribe(ctx.scope, sessionId, send);
-    res.write('event: ready\ndata: {"type":"ready"}\n\n'); send();
-    const timer = setInterval(() => res.write(": heartbeat\n\n"), 15000); timer.unref();
-    res.on("close", () => { closed = true; clearInterval(timer); detach(); });
+    let closed = false;
+    let changed = false;
+    let send = () => { changed = true; };
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const detach = runtime.channel.subscribe(ctx.scope, sessionId, () => send());
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(timer);
+      detach();
+    };
+    res.once("close", close);
+
+    const writeSnapshot = (snapshot: Awaited<ReturnType<typeof runtime.channel.tasks>>) =>
+      res.write(`event: tasks\ndata: ${JSON.stringify({ ...snapshot, type: "tasks_snapshot", settled: false })}\n\n`);
+    try {
+      const initial = await runtime.channel.tasks(ctx.scope, sessionId);
+      if (closed) return;
+      res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
+      res.write('event: ready\ndata: {"type":"ready"}\n\n');
+      writeSnapshot(initial);
+    } catch (error) {
+      close();
+      throw error;
+    }
+
+    let queue = Promise.resolve();
+    send = () => {
+      queue = queue.then(async () => {
+        if (closed) return;
+        const snapshot = await runtime.channel.tasks(ctx.scope, sessionId);
+        if (!closed) writeSnapshot(snapshot);
+      }).catch(error => {
+        if (closed) return;
+        close();
+        runtimeLogger.error("Channel projection failed", runtimeDiagnostic(error));
+        if (error instanceof RuntimeError && error.code === "DELEGATED_TASK_NAME_MISSING") {
+          const data = { type: "error", error: { code: error.code, message: error.message } };
+          res.end(`event: tasks\ndata: ${JSON.stringify(data)}\n\n`);
+        } else res.destroy(error);
+      });
+    };
+    if (changed) send();
+    timer = setInterval(() => res.write(": heartbeat\n\n"), 15000);
+    timer.unref();
   }));
   app.get("/v1/sessions/:sessionId/history", route(async (req, res) => {
     res.json(await runtime.history(scope(req).scope, runtimeIdSchema.parse(req.params.sessionId), sessionHistoryQuerySchema.parse(req.query)));
@@ -516,6 +604,10 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
         );
     }),
   );
+  app.post("/v1/runs/messages", route(async (req, res) => {
+    const { runIds } = runtimeRunMessagesRequestSchema.parse(req.body);
+    res.json({ runs: await runtime.store.runMessages(scope(req).scope, runIds) });
+  }));
   app.get("/v1/runs/:runId/final-reply", route(async (req, res) => {
     res.json(await runtime.store.finalReply(scope(req).scope, runtimeIdSchema.parse(req.params.runId)));
   }));
@@ -547,11 +639,14 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
   app.post(
     "/v1/sessions/:sessionId/run-intents/:runId/cancel",
     route(async (req, res) => {
-      z.object({}).strict().parse(req.body);
+      const { executionKind } = z.object({
+        executionKind: agentAuthoritySchema.shape.executionKind.optional(),
+      }).strict().parse(req.body);
       await runtime.closeRunIntent(
         scope(req).scope,
         runtimeIdSchema.parse(req.params.sessionId),
         runtimeIdSchema.parse(req.params.runId),
+        executionKind,
       );
       res.status(204).end();
     }),
@@ -582,6 +677,12 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
       res.send(bytes);
     }),
   );
+  app.get("/v1/runs/:runId/produced-artifacts", route(async (req, res) => {
+    const caller = scope(req).scope;
+    const runId = runtimeIdSchema.parse(req.params.runId);
+    await runtime.store.run(caller, runId);
+    res.json(await runtime.store.artifacts(caller, runId));
+  }));
   app.get(
     "/v1/runs/:runId/artifacts",
     route(async (req, res) => {
@@ -693,6 +794,8 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
       }
       if ((error as { code?: string }).code === "55P03")
         error = new RuntimeError(409, "WORKSPACE_BUSY", "Workspace is being modified");
+      if ((error as { type?: string }).type === "entity.too.large")
+        error = new RuntimeError(413, "REQUEST_TOO_LARGE", "The request body exceeds the size limit");
       const status =
         (error instanceof RuntimeError || error instanceof LogQueryError)
           ? error.status

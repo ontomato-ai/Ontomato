@@ -11,6 +11,7 @@ import { readModuleFacts } from "@ontomato/contracts/panel-module";
 import { environment } from "../../config/environment";
 import { HttpError } from "../../utils/errors";
 import { readCurrentAppSdkRelease } from "../app-builder/sdk";
+import { validateComponentResultReferences } from "../product-panels/component-catalogue";
 
 export const componentPackageAssetsPath = "/apps-sdk/component-packages";
 const moduleFile = /\.(?:m?js)$/iu;
@@ -173,6 +174,9 @@ export async function inspectComponentPackage(request: ComponentPackageInstallRe
   const digest = createHash("sha256").update(JSON.stringify(manifest)).digest("hex");
   const artifactRoot = `${environment.publicBasePath()}${componentPackageAssetsPath}/${encodeURIComponent(name)}/${digest}/`;
   const release = parse(componentPackageResponseSchema, { name, version, author, digest, artifactRoot, components, entries, styles }, name);
+  for (const component of release.components) {
+    if (component.data) validateComponentResultReferences(component.componentId, component.data);
+  }
   await validateFiles(files, release);
   return { release, files };
 }

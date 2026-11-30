@@ -7,6 +7,7 @@ await mountPanel({
   setup() {
     const { instance, t, notify, navigate } = usePanelContext();
     const values = instance.state.values;
+    const initialValues = computed(() => values.value.initialValues);
     const selected = computed(() => values.value.selectedTask ?? null);
     const selectedId = computed(() => selected.value?.primaryKey ?? null);
     const inline = computed(() => values.value.workspace === "agent");
@@ -26,9 +27,9 @@ await mountPanel({
     const detailLatestResultPath = usePanelOutput("detailHeader", "latestResultPath");
     const detailRunning = usePanelOutput("detailHeader", "isRunning");
 
+    const chatPath = computed(() => (typeof values.value.chatPath === "string" ? values.value.chatPath.trim() : ""));
     const historyListed = usePanelOutput("history", "listed");
     const focusStatus = computed(() => (typeof values.value.focusLoadStatus === "string" ? values.value.focusLoadStatus : ""));
-    const focusResultPath = computed(() => (typeof values.value.focusResultPath === "string" ? values.value.focusResultPath : ""));
     const focusRunning = computed(() => values.value.focusRunning === true);
 
     const opRenew = usePanelOperation("renew", "renewCredential", { entry: false });
@@ -51,6 +52,12 @@ await mountPanel({
       return compose === "edit" && selected.value ? "edit" : "view";
     });
     const formDialogOpen = computed(() => mode.value === "create" || mode.value === "edit");
+    const pageTitle = computed(() => {
+      if (!inline.value) return t("panel.name");
+      if (mode.value === "create") return t("form.newScheduleTitle");
+      if (mode.value === "edit") return t("form.editScheduleTitle");
+      return t("workspace.title");
+    });
 
     // Independent right-side run records drawer state (SC-11, SC-12).
     const runsDrawerOpen = ref(Boolean(selected.value && mode.value === "view"));
@@ -107,6 +114,8 @@ await mountPanel({
 
     // Keep runs drawer synced with deep-linked runId or mode switches.
     watch(mode, (next) => {
+      // Nested placements bind these state fields to observe each create attempt.
+      if (next === "create") instance.state.setState({ createdTask: null, createCancelled: null });
       if (next === "create" || next === "edit") {
         runsDrawerOpen.value = false;
       }
@@ -147,6 +156,25 @@ await mountPanel({
     }
     function openResult(path) {
       if (path) navigate(path).catch(() => {});
+    }
+    function resultLinkField(value) {
+      const link = value && typeof value === "object" && value.kind === "json" ? value.value : value;
+      if (!link || typeof link !== "object" || typeof link.path !== "string" || !link.path) return null;
+      return link;
+    }
+    function resultOpenPath(link) {
+      const object = link?.object;
+      if (chatPath.value && object?.className === "platform:AgentSession" && typeof object.primaryKey === "string" && object.primaryKey) {
+        return `${chatPath.value}${chatPath.value.includes("?") ? "&" : "?"}sessionId=${encodeURIComponent(object.primaryKey)}`;
+      }
+      return link?.path ?? "";
+    }
+    function openResultLink(link) {
+      openResult(resultOpenPath(link));
+    }
+    function openResultLinkField(value) {
+      const link = resultLinkField(value);
+      if (link) openResultLink(link);
     }
     function showRecords(id) {
       setMode("view");
@@ -401,8 +429,13 @@ await mountPanel({
       });
     }
 
-    async function openTaskLatestResult(taskId) {
+    async function openTaskLatestResult(taskId, task) {
+      const direct = resultLinkField(task?.row?.fields?.latestResultLink);
       selectTask(taskId);
+      if (direct) {
+        openResultLink(direct);
+        return;
+      }
       await nextTick();
       try {
         await waitFor(() => selectedId.value === taskId && detailStatus.value === "ready");
@@ -430,7 +463,7 @@ await mountPanel({
       } else if (id === "records" || id === "recordsQuick") {
         showRecords(taskId);
       } else if (id === "viewResult" || id === "viewEarlierResult") {
-        void openTaskLatestResult(taskId);
+        void openTaskLatestResult(taskId, task);
       }
     }
 
@@ -468,6 +501,10 @@ await mountPanel({
     }
     function closeFormDialog() {
       setMode("view");
+    }
+    function cancelCreate() {
+      instance.state.set("createCancelled", true);
+      closeFormDialog();
     }
     function onFormDialogToggle(next) {
       if (!next) closeFormDialog();
@@ -508,13 +545,11 @@ await mountPanel({
       notify({ kind: "success", text: t("message.saved") });
     }
     function created(object) {
-      const id = object?.primaryKey;
       instance.state.setState({
         [inline.value ? "workspaceCompose" : "compose"]: null,
         newTask: null,
-        ...(id ? { selectedTask: { className: TASK, primaryKey: id }, runId: null } : {}),
+        ...(object.primaryKey ? { selectedTask: object, createdTask: object, runId: null } : {}),
       });
-      instance.refreshObjects();
       notify({ kind: "success", text: t("message.created") });
     }
 
@@ -544,7 +579,6 @@ await mountPanel({
       runsDrawerTitle,
       focusIsOffPage,
       detailPauseCode,
-      focusResultPath,
       isRunning,
       tasksStatus,
       statusModel,
@@ -556,6 +590,8 @@ await mountPanel({
       emptyStateMessage,
       fieldOptions,
       startCreate,
+      initialValues,
+      cancelCreate,
       openEdit,
       closeFormDialog,
       onFormDialogToggle,
@@ -571,8 +607,11 @@ await mountPanel({
       onRunsDrawerToggle,
       closeFocus,
       openResult,
+      resultLinkField,
+      openResultLinkField,
       onChooseRun,
       onRunRowAction,
+      pageTitle,
     };
   },
 });

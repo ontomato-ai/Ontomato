@@ -1,5 +1,16 @@
 import type { Component } from "vue";
+import { artifactPath } from "@ontomato/contracts/agent-artifact-markdown";
+import { markdownLinks } from "@ontomato/foundation-ui/markdown";
 import type { ArtifactRendererOverride } from "./types";
+
+export function linkedArtifacts(markdown: string, matches: (path: string) => boolean) {
+  const links = new Map<string, string>();
+  for (const { href, text } of markdownLinks(markdown)) {
+    const path = artifactPath(href);
+    if (path && matches(path)) links.set(path, text || fileName(path));
+  }
+  return links;
+}
 
 function longestExtension<T extends { extensions?: string[] }>(path: string, entries: readonly T[]): T | null {
   const lower = path.toLowerCase();
@@ -61,10 +72,11 @@ export function plainText(nodes: readonly InlineMarkdownNode[]): string {
     .join("");
 }
 
-/** Display extension for file cards, e.g. "CHART" for x.chart.json or "CSV". */
+/** Display extension for file cards, e.g. "CHART" for x.chart.json, "DATASET" for x.dataset.json, or "CSV". */
 export function fileKind(path: string): string {
   const name = fileName(path).toLowerCase();
   if (name.endsWith(".chart.json")) return "chart";
+  if (name.endsWith(".dataset.json")) return "dataset";
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(dot + 1) : "file";
 }

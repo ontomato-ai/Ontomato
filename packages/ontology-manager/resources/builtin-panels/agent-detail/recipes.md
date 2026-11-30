@@ -12,6 +12,9 @@ via application entry `inputs`.
   `"sharing"` in the panel script.
 - `catalogPath` (`string`, `external: true`, `deepLink: false`): wired by the hosting application entry
   (`/ontology/agents` or `/agents/settings`) for the Back button and post-delete navigation.
+- `chatPath` (`string`, `external: true`, `deepLink: false`, default `"/agents/chat"`): optional chat entry path
+  configurable by any hosting application via entry `inputs`. Clicking `Chat with this agent` navigates via
+  `panelAddress` to `<chatPath>?agentId=<id>`, expecting the target entry to accept `agentId`.
 - `grantDialog`, `grantPolicy`, `grantPolicyId`, `grantVerb` (`deepLink: false`): state for the add-to-policy dialog
   (`grantVerb` is one of `"use"`, `"view"`, or `"edit"`; `grantPolicyId` mirrors the chosen object policy).
 - `classChecked` (`platform:ObjectType[]`, `deepLink: false`): transient checked rows of the by-name data-scope list;
@@ -26,10 +29,14 @@ The left navigation and the right screen correspond one to one, in this order: b
 capabilities, data scope, permissions & sharing. The owner form stays mounted as one `ObjectForm`; its declarative
 groups map the owner's `execution` section into the sharing screen, so `/executionUserId` keeps its owner semantics
 without becoming a separate screen. At containers up to 720px the navigation becomes a horizontal scrollable row;
-the form is not remounted and unsaved edits stay in the same draft. After `/engine` is edited, the model picker is
-remounted for the current engine so its choices are read again rather than left stale.
+the form is not remounted and unsaved edits stay in the same draft. The model screen's `/modelSelection` is one owner
+choice of a chat model and its reasoning level: the closed field shows `model · level`; opening it lists the models
+(and the domain-default choice), and choosing a model keeps the list open on that model's levels. Fill it with the
+whole selection, for example `{"modelId": "deepseek-flash", "reasoningLevel": "low"}`; leave `reasoningLevel` out to
+send no reasoning parameters, or use `{"modelId": null}` to follow the domain default model and level.
 
-The page header has Back, the object title, `Chat with this agent`, and an overflow menu for delete. It has no Save
+The page header has Back, the object title, `Chat with this agent` (opening `<chatPath>?agentId=<id>`), and an
+overflow menu for delete. It has no Save
 button. Save and Discard live in the sticky save bar at the top of the right screen whenever the `form` draft is dirty;
 the bar is still backed by `usePanelFormDraft("form")`, so platform leave confirmation and stashed-draft behavior stay
 with the SDK form registry.

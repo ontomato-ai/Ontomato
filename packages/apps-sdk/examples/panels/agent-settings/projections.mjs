@@ -1,7 +1,7 @@
 /*
  * The projections the agent settings panel composes, under their final IDs (design 2.1). Each is one SDK component and
  * the data it shows, every datum a read its owner registered: the definitions service's agents, record and forms, the
- * model, skill and user catalogues, and the ontology's classes and relationships. What a type holds, how it is read and
+ * skill and user catalogues, and the ontology's classes and relationships. What a type holds, how it is read and
  * saved, and which of its fields may change is its owner's. The same records serve the G1 candidate and the built-in
  * panel.
  */
@@ -58,8 +58,6 @@ export default [
     // The definitions service's own save: the chosen agent's, or a new one's while none is chosen.
     operations: { save: { operation: { kind: "PlatformOperation", id: `${AGENT_DEFINITION}.save` }, target: { input: "agent" } } },
   }),
-  projection("agent-model-choice", "Agent model", "The model an agent runs on, from the domain's model options; none keeps the domain default.",
-    "ReferencePicker", picker("platform:ModelOption")),
   projection("agent-skill-choice", "Agent skills", "The skills an agent may use, from the skill catalogue the reader may choose from.",
     "ReferencePicker", { inputs: { agentTarget }, ...skillPicker({ input: "agentTarget" }) }),
   projection("draft-agent-skill-choice", "Draft agent skills", "The skills available while creating an agent.",

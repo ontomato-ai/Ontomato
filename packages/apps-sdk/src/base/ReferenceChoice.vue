@@ -22,8 +22,9 @@ import FormFieldFrame from "./FormFieldFrame.vue";
  * value the form already holds that the catalogue no longer offers stays listed, unavailable, with the owner's reason.
  * A row's field follows the row: `path` is its current absolute pointer.
  *
- * A member's choices are its `options` datum (searched and paged with the reader's words) and its `selected` datum (the
- * held values, as choices), read by the instance: through the platform, or this release's resource module in a frame.
+ * A member's choices are its `options` datum (searched and paged with the reader's words) and, when declared, its
+ * `selected` datum (the held values, as choices), read by the instance: through the platform, or this release's resource
+ * module in a frame.
  * What the owner says of a partial catalogue (`diagnostics` of the `options` read: a source that did not answer) is shown
  * under the field as the owner wrote it, beside the choices that did come back; a held value the owner no longer offers
  * says so by its own unavailable reason.
@@ -69,6 +70,7 @@ function hasChoiceDraft(primaryKey: string): boolean {
 }
 
 const field = formFieldAt(panel.instance, props.formSlot, () => props.path);
+const hasSelected = "selected" in member.projection.data;
 const options = useParameterizedMemberData("options");
 const selected = useParameterizedMemberData("selected");
 const { t, te } = useI18n();
@@ -101,6 +103,7 @@ function search(keyword = "", allowFallback = true) {
   return options.refresh({ ...(lastKeyword.value && { keyword: lastKeyword.value }), page: { number: 1, size: 50 } });
 }
 function resolveSelected() {
+  if (!hasSelected) return;
   return selected.refresh(heldValues.value.length ? { values: heldValues.value } : null);
 }
 watch(() => JSON.stringify(heldValues.value), () => void resolveSelected(), { immediate: true });
@@ -133,7 +136,7 @@ watch([options.state, selected.state], (states) => {
 const held = computed(() => {
   const state = selected.state.value;
   const list = listAt(state)?.options ?? [];
-  const available = state.status === "loading" || state.status === "error" ? [...list, ...known.value.values()] : list;
+  const available = !hasSelected || state.status === "loading" || state.status === "error" ? [...list, ...known.value.values()] : list;
   return heldValues.value.flatMap((value) => {
     const match = available.find((option) => jsonValuesEqual(option.value, value));
     return match ? [match] : [];
@@ -253,7 +256,7 @@ function choose(keys: string | string[] | undefined) {
       </el-select>
       <el-button
         v-if="refreshable"
-        size="small"
+        class="sdk-reference-picker-refresh"
         :icon="refreshIcon"
         :loading="busy"
         :aria-label="t('common.refresh')"
@@ -276,8 +279,15 @@ function choose(keys: string | string[] | undefined) {
 <style scoped>
 .sdk-reference-picker-controls {
   display: flex;
+  align-items: stretch;
   width: 100%;
   gap: var(--spacing-xs);
+}
+.sdk-reference-picker-refresh {
+  flex: 0 0 var(--control-height);
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
 }
 .sdk-reference-picker-select {
   flex: 1;
