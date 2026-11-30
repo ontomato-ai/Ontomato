@@ -211,7 +211,7 @@ export function createCodexPlugin(program = binary, entrypoint = launcher): Harn
       const process = request.sandbox.spawn("/usr/local/bin/node", [entrypoint], {
         CODEX_GATEWAY_TOKEN: token,
         ONTOMATO_CODEX_BOOT: JSON.stringify({
-          binary: program, directories, model: access, prompt: prompt.system, engineTools, resume: engineRef !== null,
+          binary: program, directories, model: access, engineTools, resume: engineRef !== null,
         }),
       });
       const abort = () => process.kill();
@@ -223,7 +223,7 @@ export function createCodexPlugin(program = binary, entrypoint = launcher): Harn
           clientInfo: { name: "ontomato", version: "1" }, capabilities: { experimentalApi: true },
         });
         transport.send({ method: "initialized" });
-        const thread = { cwd: directories.workspace, model: access.model, baseInstructions: prompt.system };
+        const thread = { cwd: directories.workspace, model: access.model, developerInstructions: prompt.system };
         const response = engineRef === null
           ? await transport.request("thread/start", { ...thread, dynamicTools: tools.map(tool => ({
               type: "function", name: tool.name, description: tool.description, inputSchema: tool.parameters,

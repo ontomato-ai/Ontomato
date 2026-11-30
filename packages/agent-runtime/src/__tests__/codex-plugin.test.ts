@@ -76,6 +76,20 @@ it("persists database context before issuing any Codex turn", async () => {
   }
 });
 
+it("adds product developer instructions when starting and resuming without overriding Codex base instructions", async () => {
+  for (const [engineRef, method] of [[null, "thread/start"], ["thread", "thread/resume"]] as const) {
+    const subject = fixture(() => {});
+    const engine = await subject.open(engineRef);
+    try {
+      const params = subject.frames.find(frame => frame.method === method)?.params;
+      expect(params).toMatchObject({ developerInstructions: "Test prompt" });
+      expect(params).not.toHaveProperty("baseInstructions");
+    } finally {
+      await engine.close();
+    }
+  }
+});
+
 it("signals an absent Codex rollout and propagates other resume errors", async () => {
   await expect(fixture(() => {}).open("missing")).rejects.toBeInstanceOf(NativeSessionMissing);
   await expect(fixture(() => {}).open("unreadable")).rejects.toMatchObject({ code: -32603 });
@@ -174,7 +188,7 @@ it("cleans the native terminals and reports a cancelled dynamic call as unsettle
     expect(events).not.toContainEqual(expect.objectContaining({ type: "tool_execution_end" }));
     expect(subject.frames).toContainEqual(expect.objectContaining({ method: "thread/backgroundTerminals/clean" }));
     expect(subject.frames).toContainEqual(expect.objectContaining({ method: "thread/resume",
-      params: { cwd: "/workspace", model: "test", baseInstructions: "Test prompt", threadId: "thread", excludeTurns: true } }));
+      params: { cwd: "/workspace", model: "test", developerInstructions: "Test prompt", threadId: "thread", excludeTurns: true } }));
     expect(subject.frames.find(frame => frame.id === 0)).toBeUndefined();
   } finally {
     await session.close();
