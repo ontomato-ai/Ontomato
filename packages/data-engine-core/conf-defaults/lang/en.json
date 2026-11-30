@@ -232,8 +232,8 @@
     "value": "Follow domain default · {name}"
   },
   {
-    "key": "panels.modelSettings.usage.followDefaultCurrent",
-    "value": "Current: {level}"
+    "key": "panels.modelSettings.usage.followDefaultLevel",
+    "value": "Domain default level: {level}"
   },
   {
     "key": "panels.modelSettings.usage.reasoningDefault",

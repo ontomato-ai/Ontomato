@@ -116,9 +116,9 @@ class ModelSettingsControllerTest {
         JSONObject.of("modelId", "chat", "reasoningLevel", "default").equals(option.get("value"))));
     // Following the draft default offers its levels, beginning with the domain default level itself.
     var follow = options(task).stream().filter(option -> option.getJSONObject("value").get("modelId") == null).toList();
-    // Following the domain level is named as following, with the level it currently is beside it.
-    assertEquals("panels.modelSettings.usage.followDefault", follow.getFirst().getString("label"));
-    assertEquals("panels.modelSettings.usage.followDefaultCurrent", follow.getFirst().getString("description"));
+    // Keeping the domain's own level names that level, apart from the explicit "Default (omit)" below it.
+    assertEquals("panels.modelSettings.usage.followDefaultLevel", follow.getFirst().getString("label"));
+    assertNull(follow.getFirst().get("description"));
     assertEquals(List.of(JSONObject.of("modelId", null), JSONObject.of("modelId", null, "reasoningLevel", "default"),
         JSONObject.of("modelId", null, "reasoningLevel", "low")), follow.stream().map(option -> option.get("value")).toList());
 
