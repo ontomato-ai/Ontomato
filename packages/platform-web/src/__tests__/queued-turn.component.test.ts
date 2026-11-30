@@ -7,6 +7,7 @@ import type { AgentSessionHistoryValue, AgentSessionMessageRecord, AgentSessionR
 import { encodeAgentSessionRunPosition } from "@ontomato/contracts/agent-session-read-values";
 import type { AgentSessionTaskSnapshot } from "@ontomato/contracts/agent-session-task-snapshot";
 import { AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
+import { randomId } from "@ontomato/contracts/random-id";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { usePanelAgentConversation } from "../../../apps-sdk/src/chat/usePanelAgentConversation";
 import { panelContextKey, type PanelContext } from "../../../apps-sdk/src/panel/context";
@@ -131,7 +132,7 @@ function mountMember(initial: AgentSessionHistoryValue) {
       async writeOperation(name: string, request: { call: { input: { message: string } } }) {
         expect(name).toBe("send");
         return { decision: "confirm", named: [], response: {
-          kind: "dispatched", intentId: crypto.randomUUID(), outcome: { kind: "success", data: await send(request.call.input.message) },
+          kind: "dispatched", intentId: randomId(), outcome: { kind: "success", data: await send(request.call.input.message) },
         } };
       },
     },
