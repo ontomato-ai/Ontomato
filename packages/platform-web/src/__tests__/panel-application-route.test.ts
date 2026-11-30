@@ -35,9 +35,24 @@ const mountedInstances: {
   overlayContainer: Readonly<Ref<HTMLElement | null>> | null;
 }[] = [];
 let framePanelId: string | undefined;
+let resolutionPageSkill: Record<string, unknown> | null = null;
 let frameResponses: Array<{ panel: { id: string; manifest: { state: Record<string, unknown>; members: Record<string, unknown> } } } | null> = [];
 
 import { useApplicationCatalog } from "../catalog";
+
+vi.mock("@ontomato/agent-shell-ui", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@ontomato/agent-shell-ui")>();
+  const { defineComponent, h } = await import("vue");
+  return {
+    ...actual,
+    PageComposer: defineComponent({
+      props: { labels: { type: Object, required: true } },
+      setup(props) {
+        return () => h("div", { "data-page-composer-placeholder": (props.labels as { placeholder?: string }).placeholder });
+      },
+    }),
+  };
+});
 
 vi.mock("../panel-host", () => ({
   // Single opening response, answered from the test's use relations with bundled frame/content fields.
@@ -48,6 +63,7 @@ vi.mock("../panel-host", () => ({
     return {
       applicationId: path.split("/")[2], use, framePanelId,
       allowStandalone: true, frame, content: null,
+      ...(resolutionPageSkill && { pageSkillContext: resolutionPageSkill }),
       menu: { singleEntry: uses.length <= 1, groups: [], panelUses: uses },
     };
   },
@@ -95,6 +111,7 @@ beforeAll(() => {
 beforeEach(() => {
   mountedInstances.length = 0;
   framePanelId = undefined;
+  resolutionPageSkill = null;
   frameResponses = [];
 });
 
@@ -289,4 +306,26 @@ describe("a panel application's page", () => {
     expect(mountedInstances[0]!.overlayContainer?.value).toBe(standaloneSide.element);
     standaloneSide.unmount();
   });
+  it("uses the application's conversation entry description as the page composer placeholder", async () => {
+    const conversationUse = {
+      id: "chat", kind: "frame-conversation", defaultAgent: { kind: "preset", agentKind: "ops-diagnosis" },
+      names: { en: "Chat" }, descriptions: { en: "Describe the operations symptom…" },
+      path: "/applications/app-a/chat", pageKey: "app-a-chat",
+    } as unknown as ApplicationPanelUse;
+    uses.push(conversationUse);
+    resolutionPageSkill = {
+      applicationId: "app-a", entryKey: "use-tasks", pageKey: "panels-trial-a-tasks",
+      useId: "use-tasks", panelId: "panel-tasks", path: "/applications/app-a/tasks", memberPath: [],
+    };
+    try {
+      const { wrapper } = await mountAt("/applications/app-a/tasks");
+      await wrapper.get("[data-select]").trigger("click");
+      await flushPromises();
+      expect(wrapper.get("[data-page-composer-placeholder]").attributes("data-page-composer-placeholder"))
+        .toBe("Describe the operations symptom…");
+    } finally {
+      uses.splice(uses.indexOf(conversationUse), 1);
+    }
+  });
+
 });
