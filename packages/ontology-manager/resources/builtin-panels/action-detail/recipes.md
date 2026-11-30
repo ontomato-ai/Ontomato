@@ -52,7 +52,7 @@ The live `form` exposes these field paths for `fill_form`:
 - `/function/parameters`
 - `/function/returnDef/classNames`
 - `/function/logic`
-- `/function/code`
+- `/function/files`
 
 Do **not** pass a whole `/function` object as one field, and do **not** pass `explanationRef` in `fill_form`.
 
@@ -67,7 +67,7 @@ Do **not** pass a whole `/function` object as one field, and do **not** pass `ex
    sessions ask for confirmation in chat first; full-auto saves directly).
 
 Saving a new action creates a pending draft. Editing an existing action preserves its status. Follow the save, trial and publish workflow above for the saved action.
-The owner refuses changes to a published action's code at `/function/code`.
+The owner refuses changes to a published action's files at `/function/files`.
 
 ## Creating an action via agent
 

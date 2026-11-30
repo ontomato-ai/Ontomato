@@ -304,3 +304,28 @@ describe("owner form number placeholder", () => {
     expect(input.attributes("placeholder")).toBe(placeholder);
   });
 });
+
+describe("owner form code-files control", () => {
+  it("renders FileBundleEditor with entry file pinned first and writes file additions to the form", async () => {
+    const { wrapper, values } = draw({ kind: "code-files" }, [
+      { path: "query.json", content: "{\"answer\":{}}" },
+      { path: "main.py", content: "# ontomato-python:2\nprint(1)" },
+    ]);
+    const tabs = wrapper.findAll("[role=tab]");
+    expect(tabs.map((tab) => tab.text())).toEqual([
+      expect.stringContaining("main.py"),
+      expect.stringContaining("query.json"),
+    ]);
+    expect(wrapper.find('[data-file-path="main.py"] [data-file-action="delete"]').exists()).toBe(false);
+    expect(wrapper.find('[data-file-path="query.json"] [data-file-action="delete"]').exists()).toBe(true);
+
+    await wrapper.get('[data-file-action="add"]').trigger("click");
+    await wrapper.get("[data-file-path-input]").setValue("helpers.py");
+    await wrapper.get("[data-file-path-confirm]").trigger("click");
+    expect(values.value.field).toEqual([
+      { path: "query.json", content: "{\"answer\":{}}" },
+      { path: "main.py", content: "# ontomato-python:2\nprint(1)" },
+      { path: "helpers.py", content: "" },
+    ]);
+  });
+});

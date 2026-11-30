@@ -15,6 +15,20 @@
         },
         "deepLink": true
       },
+      "activeTab": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "deepLink": true,
+        "default": "definition"
+      },
+      "activeSegmentId": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        }
+      },
       "testOpen": {
         "type": {
           "kind": "scalar",
@@ -96,17 +110,57 @@
               "column": "side",
               "fields": [
                 "/function/name",
-                "/function/queryPackage",
+                "/function/files",
+                "/function/parameters",
                 "/function/returnDef/columnLabels",
-                "/function/code",
                 "/function/logic"
               ]
             }
           ]
         },
         "name": "指标定义",
-        "description": "指标的名称、描述、状态、匹配问题、函数逻辑（查询包、列标签、逻辑说明与旧格式只读代码）及参数绑定。",
+        "description": "指标的名称、描述、状态、匹配问题、函数逻辑（多文件代码包、顶层参数、列标签与逻辑说明）及参数绑定。",
         "id": "builtin-product-1d856c95-d8b9-4ade-bed9-88f912283c8c"
+      },
+      "explanation": {
+        "component": "AnnotatedCode",
+        "target": "selected",
+        "data": {
+          "content": "annotatedExplanation"
+        },
+        "inputs": {
+          "currentFiles": {
+            "output": {
+              "member": "definition",
+              "name": "draft",
+              "path": "/function/files"
+            }
+          }
+        },
+        "state": {
+          "activeSegmentId": "activeSegmentId"
+        },
+        "config": {
+          "emptyText": "metricViews.explanationEmpty",
+          "staleLabel": "metricViews.explanationStale",
+          "staleHint": "metricViews.explanationStaleHint",
+          "segmentsTitle": "metricViews.explanationSegments",
+          "summaryTitle": "metricViews.explanationSummary",
+          "emptySummaryText": "metricViews.explanationNoSummary",
+          "legendLabel": "metricViews.explanationKinds"
+        },
+        "name": "指标代码解释",
+        "description": "展示指标关联读函数的多文件代码分段解释、返回表列来源与业务含义，并与表单草稿实时比对提示过期。",
+        "id": "builtin-product-7e2b91c4-3a58-4d6e-9f12-40a8c5b3e719"
+      },
+      "explainDraft": {
+        "component": "PanelData",
+        "type": "platform:Function",
+        "operation": "functions.explainDraft",
+        "draft": "definition",
+        "name": "解释当前草稿",
+        "description": "对表单当前未保存的函数文件草稿调用草稿解释接口并获取 explanationRef，不直接保存。",
+        "id": "builtin-product-8a3c2f19-4d71-4e82-9b14-63c2d8f0e1a5"
       },
       "testMarkdown": {
         "component": "PanelData",
@@ -172,7 +226,20 @@
         "metricViews.testExplicit": "Explicit parameters",
         "metricViews.testBinding": "Binding: {name}",
         "metricViews.testBindingUnnamed": "Binding {index}",
-        "metricViews.testNoParameters": "This query package declares no parameters.",
+        "metricViews.testNoParameters": "This function declares no parameters.",
+        "metricViews.tabDefinition": "Definition",
+        "metricViews.tabCode": "Code explanation",
+        "metricViews.explainDraft": "Explain draft",
+        "metricViews.draftExplainHint": "Function files were edited. Run draft explanation before saving a published metric view.",
+        "metricViews.draftExplainReady": "Draft explanation is ready and will be submitted with Save.",
+        "metricViews.draftExplainDone": "Draft explanation completed.",
+        "metricViews.explanationEmpty": "Explanation not generated",
+        "metricViews.explanationStale": "Explanation may be outdated",
+        "metricViews.explanationStaleHint": "The files in this form differ from the saved version this explanation was written for.",
+        "metricViews.explanationSegments": "Code segments",
+        "metricViews.explanationSummary": "Business meaning",
+        "metricViews.explanationNoSummary": "The owner recorded no business meaning for this metric view.",
+        "metricViews.explanationKinds": "Segment kinds",
         "metricViews.testMarkdown": "Test and generate Markdown",
         "metricViews.testJson": "Test and return JSON",
         "metricViews.testMarkdownTab": "Markdown test",
@@ -208,7 +275,20 @@
         "metricViews.testExplicit": "填写执行参数",
         "metricViews.testBinding": "绑定：{name}",
         "metricViews.testBindingUnnamed": "绑定 {index}",
-        "metricViews.testNoParameters": "当前查询包未声明参数。",
+        "metricViews.testNoParameters": "当前函数未声明参数。",
+        "metricViews.tabDefinition": "定义",
+        "metricViews.tabCode": "代码解释",
+        "metricViews.explainDraft": "解释当前草稿",
+        "metricViews.draftExplainHint": "函数文件包已修改；保存已发布指标前请先点击「解释当前草稿」以附带最新解释凭证。",
+        "metricViews.draftExplainReady": "当前草稿已完成解释，点击「保存」时将自动附带解释凭证。",
+        "metricViews.draftExplainDone": "草稿解释已完成。",
+        "metricViews.explanationEmpty": "解读未生成",
+        "metricViews.explanationStale": "解释可能已过期",
+        "metricViews.explanationStaleHint": "表单里的文件包和写出这份解释时的版本不一致；保存后将更新。",
+        "metricViews.explanationSegments": "代码分段",
+        "metricViews.explanationSummary": "业务含义",
+        "metricViews.explanationNoSummary": "属主没有记录该指标的业务含义。",
+        "metricViews.explanationKinds": "分段种类",
         "metricViews.testMarkdown": "测试并生成 Markdown",
         "metricViews.testJson": "测试并返回 JSON",
         "metricViews.testMarkdownTab": "Markdown 测试",

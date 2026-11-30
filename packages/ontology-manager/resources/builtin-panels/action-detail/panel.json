@@ -139,7 +139,7 @@
               "titleKey": "codeCard",
               "column": "full",
               "fields": [
-                "/function/code"
+                "/function/files"
               ]
             }
           ]
@@ -320,11 +320,11 @@
           "content": "annotatedExplanation"
         },
         "inputs": {
-          "currentCode": {
+          "currentFiles": {
             "output": {
               "member": "form",
               "name": "draft",
-              "path": "/function/code"
+              "path": "/function/files"
             }
           }
         },

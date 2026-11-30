@@ -7,7 +7,7 @@ import {
   WORKFLOW, USER, BUSINESS_KNOWLEDGE, FEEDBACK_RECORD, ONTOLOGY_RELATION_KIND, ONTOLOGY_TYPE,
   SET_ACTION_STATUS, TRIAL_ACTION, DELETE_ACTION, DELETE_TRIGGER, ACTIVATE_WORKFLOW, DEACTIVATE_WORKFLOW, DELETE_WORKFLOW, APPROVE_KNOWLEDGE, DELETE_KNOWLEDGE, DELETE_SKILL,
   IMPORT_SKILL, EXPORT_SKILL, EXPORT_FEEDBACK, DELETE_METRIC_VIEW, SET_METRIC_VIEW_STATUS, TEST_METRIC_VIEW,
-  TEST_EXECUTE_METRIC_VIEW, DELETE_FUNCTION,
+  TEST_EXECUTE_METRIC_VIEW, DELETE_FUNCTION, RE_EXPLAIN_FUNCTION, EXPLAIN_FUNCTION_DRAFT,
   CHECK_DATA_ADAPTER_SANDBOX_PERMISSION, CHECK_ACTION_SANDBOX_PERMISSION,
 } from "./platform-object-types";
 
@@ -18,7 +18,7 @@ export {
   RUN_NOW, CREATE_TRIGGER, SET_TRIGGER_ENABLED, SET_TRIGGER_STATUS, DELETE_TRIGGER, RENEW_TRIGGER_CREDENTIAL,
   SET_ACTION_STATUS, TRIAL_ACTION, DELETE_ACTION, ACTIVATE_WORKFLOW, DEACTIVATE_WORKFLOW, DELETE_WORKFLOW, APPROVE_KNOWLEDGE, DELETE_KNOWLEDGE, DELETE_SKILL,
   IMPORT_SKILL, EXPORT_SKILL, EXPORT_FEEDBACK, DELETE_METRIC_VIEW, SET_METRIC_VIEW_STATUS, TEST_METRIC_VIEW,
-  TEST_EXECUTE_METRIC_VIEW, DELETE_FUNCTION,
+  TEST_EXECUTE_METRIC_VIEW, DELETE_FUNCTION, RE_EXPLAIN_FUNCTION, EXPLAIN_FUNCTION_DRAFT,
   CHECK_DATA_ADAPTER_SANDBOX_PERMISSION, CHECK_ACTION_SANDBOX_PERMISSION,
 } from "./platform-object-types";
 
@@ -302,6 +302,8 @@ export const clientRequests: Readonly<Record<string, readonly ClientRequest[]>> 
   [bindingKey({ kind: "PlatformOperation", id: TEST_METRIC_VIEW })]: [panelReadOperationRequest],
   [bindingKey({ kind: "PlatformOperation", id: TEST_EXECUTE_METRIC_VIEW })]: [panelReadOperationRequest],
   [bindingKey({ kind: "PlatformOperation", id: DELETE_FUNCTION })]: [dataQueryPost("/function/delete"), panelOperationImpactRequest],
+  [bindingKey({ kind: "PlatformOperation", id: RE_EXPLAIN_FUNCTION })]: [dataQueryPost("/function/reExplain")],
+  [bindingKey({ kind: "PlatformOperation", id: EXPLAIN_FUNCTION_DRAFT })]: [panelReadOperationRequest],
   [bindingKey({ kind: "PlatformOperation", id: SET_ACTION_STATUS })]: [dataQueryPost("/action/setStatus")],
   [bindingKey({ kind: "PlatformOperation", id: TRIAL_ACTION })]: [dataQueryPost("/action/trial")],
   [bindingKey({ kind: "PlatformOperation", id: DELETE_ACTION })]: [dataQueryPost("/action/delete"), panelOperationImpactRequest],

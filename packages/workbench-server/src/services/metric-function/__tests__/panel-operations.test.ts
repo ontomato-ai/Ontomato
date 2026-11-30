@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  DELETE_FUNCTION, DELETE_METRIC_VIEW, FUNCTION, METRIC_VIEW, SET_METRIC_VIEW_STATUS, TEST_EXECUTE_METRIC_VIEW, TEST_METRIC_VIEW,
+  DELETE_FUNCTION, DELETE_METRIC_VIEW, EXPLAIN_FUNCTION_DRAFT, FUNCTION, METRIC_VIEW, RE_EXPLAIN_FUNCTION,
+  SET_METRIC_VIEW_STATUS, TEST_EXECUTE_METRIC_VIEW, TEST_METRIC_VIEW,
 } from "@ontomato/contracts/panel-client-requests";
 import { configureI18n } from "../../../i18n";
 import { en, enLocaleMeta } from "../../../i18n/locales/en";
@@ -454,17 +455,17 @@ describe("metric and function panel server operations", () => {
   it("tests a metric draft with the chosen parameter values written into its parameter definitions", async () => {
     const operation = read(TEST_METRIC_VIEW);
     expect(operation.target).toEqual({ source: "draft" });
-    const draft = { name: "Revenue", function: { queryPackage: { manifest: { parameterDefs: [
+    const draft = { name: "Revenue", function: { parameters: [
       { name: "year", type: "TYPE_NUMBER", value: 2025 }, { name: "region", type: "TYPE_STRING", value: "east" },
-    ] } } } };
+    ] } };
     const tested = hostWith(() => Response.json({ success: true, data: { md: "| total |\n| 9 |" } }));
     expect(await operation.execute(tested.host, { target: metricTarget, input: { draft, parameters: { year: 2026 } } }))
       .toEqual({ kind: "markdown", markdown: "| total |\n| 9 |" });
     expect(tested.sent[0]?.path).toBe("/api/data-query/metricView/test");
-    expect(JSON.parse(String(tested.sent[0]?.init.body)).function.queryPackage.manifest.parameterDefs).toEqual([
+    expect(JSON.parse(String(tested.sent[0]?.init.body)).function.parameters).toEqual([
       { name: "year", type: "TYPE_NUMBER", value: 2026 }, { name: "region", type: "TYPE_STRING", value: "east" },
     ]);
-    expect(draft.function.queryPackage.manifest.parameterDefs[0]?.value).toBe(2025);
+    expect(draft.function.parameters[0]?.value).toBe(2025);
 
     const refused = hostWith(() => Response.json({ success: false, message: "DSL error at answer.steps", code: "PREVIEW_WRITE_FORBIDDEN" }));
     await expect(operation.execute(refused.host, { target: { kind: "draft" }, input: { draft, parameters: {} } }))
@@ -475,7 +476,7 @@ describe("metric and function panel server operations", () => {
   });
 
   it("reads a trial's own input from a read call that names no target, and refuses input it cannot read", async () => {
-    const draft = { name: "Revenue", function: { queryPackage: { manifest: { parameterDefs: [] } } } };
+    const draft = { name: "Revenue", function: { parameters: [] } };
     const tested = hostWith(() => Response.json({ success: true, data: { md: "ok" } }));
     expect(await read(TEST_METRIC_VIEW).execute(tested.host, { input: { draft, parameters: {} } }))
       .toEqual({ kind: "markdown", markdown: "ok" });
@@ -491,7 +492,7 @@ describe("metric and function panel server operations", () => {
 
   it("runs a metric draft for JSON with its parameters and binding, and keeps a truncated run marked", async () => {
     const operation = read(TEST_EXECUTE_METRIC_VIEW);
-    const draft = { id: "m1", name: "Revenue", function: { queryPackage: { manifest: { parameterDefs: [] } } } };
+    const draft = { id: "m1", name: "Revenue", function: { parameters: [] } };
     const complete = hostWith(() => Response.json({ success: true, data: [{ total: 9 }] }));
     expect(await operation.execute(complete.host, { target: metricTarget, input: { draft, parameters: { year: 2026 }, bindingId: "b1" } }))
       .toEqual({ kind: "json", value: [{ total: 9 }] });
@@ -511,6 +512,68 @@ describe("metric and function panel server operations", () => {
       .rejects.toMatchObject({ status: 422, code: "METRIC_VIEW_TEST_EXECUTE_REFUSED", message: "Executable read metric not found" });
   });
 
+  it("forwards optional explanationRef when saving a function or metric view", async () => {
+    const fnSave = write(`${FUNCTION}.save`);
+    const fnHost = hostWith(() => Response.json({ success: true, data: { id: "f1", name: "Headcount" } }));
+    await fnSave.execute(fnHost.host, functionTarget, {
+      values: { name: "Headcount", operation: "OPERATION_READ", files: [{ path: "main.py", content: "# ontomato-python:2" }] },
+      explanationRef: "run-123",
+    });
+    expect(JSON.parse(String(fnHost.sent[0]?.init.body))).toMatchObject({ id: "f1", explanationRef: "run-123" });
+
+    const mvSave = write(`${METRIC_VIEW}.save`);
+    const mvHost = hostWith(() => Response.json({ success: true, data: { id: "m1", name: "Revenue" } }));
+    await mvSave.execute(mvHost.host, metricTarget, {
+      values: { name: "Revenue", bindings: [] },
+      explanationRef: "run-456",
+    });
+    expect(JSON.parse(String(mvHost.sent[0]?.init.body))).toMatchObject({ id: "m1", explanationRef: "run-456" });
+  });
+
+  it("triggers reExplain for a selected function and explains an unsaved draft", async () => {
+    const reExplain = action(RE_EXPLAIN_FUNCTION);
+    const reHost = hostWith(() => Response.json({
+      success: true,
+      data: { jobId: "job-1", status: "running", total: 1, processed: 0, succeeded: 0, skipped: 0, failed: 0 },
+    }));
+    const reOutcome = await reExplain.execute(reHost.host, functionTarget, {});
+    expect(reOutcome).toMatchObject({
+      kind: "success",
+      data: { jobId: "job-1", status: "running" },
+      affected: { objects: [{ objectType: FUNCTION, primaryKey: "f1" }], objectTypes: [FUNCTION, METRIC_VIEW] },
+    });
+    expect(reHost.sent[0]?.path).toBe("/api/data-query/function/reExplain");
+    expect(JSON.parse(String(reHost.sent[0]?.init.body))).toEqual({ ids: ["f1"], missingOnly: false });
+
+    const explainDraft = read(EXPLAIN_FUNCTION_DRAFT);
+    const draftHost = hostWith(() => Response.json({
+      success: true,
+      data: { explanationRef: "ref-789", codeHash: "abc", explanationVersion: 2, codeSegments: [] },
+    }));
+    const draftResult = await explainDraft.execute(draftHost.host, {
+      target: functionTarget,
+      input: {
+        draft: {
+          operation: "OPERATION_READ",
+          files: [{ path: "main.py", content: "# ontomato-python:2" }],
+          parameters: [],
+          returnDef: { columnLabels: { total: "Total" } },
+        },
+      },
+    });
+    expect(draftResult).toEqual({
+      kind: "json",
+      value: { explanationRef: "ref-789", codeHash: "abc", explanationVersion: 2, codeSegments: [] },
+    });
+    expect(draftHost.sent[0]?.path).toBe("/api/data-query/function/explainDraft");
+    expect(JSON.parse(String(draftHost.sent[0]?.init.body))).toEqual({
+      operation: "OPERATION_READ",
+      files: [{ path: "main.py", content: "# ontomato-python:2" }],
+      parameters: [],
+      columnLabels: { total: "Total" },
+    });
+  });
+
   it("declares each operation with its effect, result and target", () => {
     expect(m5ServerOperations.map(({ handlerRef, effect, batch, kind, ...rest }) =>
       ({
@@ -523,6 +586,8 @@ describe("metric and function panel server operations", () => {
       { handlerRef: SET_METRIC_VIEW_STATUS, effect: "write", batch: true, kind: "action", targetInput: "metric", inspectImpact: undefined },
       { handlerRef: `${FUNCTION}.save`, effect: "write", batch: false, kind: "form.save", targetInput: undefined, inspectImpact: undefined },
       { handlerRef: DELETE_FUNCTION, effect: "write", batch: false, kind: "action", targetInput: "function", inspectImpact: `${DELETE_FUNCTION}.inspect-impact` },
+      { handlerRef: RE_EXPLAIN_FUNCTION, effect: "write", batch: false, kind: "action", targetInput: "function", inspectImpact: undefined },
+      { handlerRef: EXPLAIN_FUNCTION_DRAFT, effect: "read", batch: false, kind: "action", targetInput: undefined, inspectImpact: undefined },
       { handlerRef: TEST_METRIC_VIEW, effect: "read", batch: false, kind: "action", targetInput: undefined, inspectImpact: undefined },
       { handlerRef: TEST_EXECUTE_METRIC_VIEW, effect: "read", batch: false, kind: "action", targetInput: undefined, inspectImpact: undefined },
     ]);

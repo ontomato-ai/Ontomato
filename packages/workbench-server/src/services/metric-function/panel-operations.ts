@@ -3,7 +3,8 @@ import { objectPublicationAccessSchema } from "@ontomato/contracts/object-public
 import type { PanelOperationOutcome } from "@ontomato/contracts/panel-agent";
 import { runtimeJsonObjectSchema, runtimeJsonValueSchema } from "@ontomato/contracts/agent-runtime-values";
 import {
-  DELETE_FUNCTION, DELETE_METRIC_VIEW, FUNCTION, METRIC_VIEW, SET_METRIC_VIEW_STATUS, TEST_EXECUTE_METRIC_VIEW, TEST_METRIC_VIEW,
+  DELETE_FUNCTION, DELETE_METRIC_VIEW, EXPLAIN_FUNCTION_DRAFT, FUNCTION, METRIC_VIEW, RE_EXPLAIN_FUNCTION,
+  SET_METRIC_VIEW_STATUS, TEST_EXECUTE_METRIC_VIEW, TEST_METRIC_VIEW,
 } from "@ontomato/contracts/panel-client-requests";
 import { panelReadOperationCallSchema, panelReadOperationInputSchema, panelReadOperationJsonResultSchema } from "@ontomato/contracts/panel-operations";
 import { panelFormTargetSchema } from "@ontomato/contracts/panel-manifest";
@@ -58,8 +59,18 @@ const functionObjectTarget = z.object({
 const metricSaveTarget = z.discriminatedUnion("kind", [metricObjectTarget, panelFormTargetSchema.options[1]]);
 const functionSaveTarget = z.discriminatedUnion("kind", [functionObjectTarget, panelFormTargetSchema.options[1]]);
 const saveInputSchema = panelFormSaveInputSchema.omit({ revision: true })
-  .extend({ publicationAccess: objectPublicationAccessSchema.optional() }).strict();
+  .extend({
+    publicationAccess: objectPublicationAccessSchema.optional(),
+    explanationRef: z.string().min(1).optional(),
+  }).strict();
 const deleteInputSchema = z.object({}).strict();
+const reExplainInputSchema = z.object({
+  missingOnly: z.boolean().optional(),
+}).strict();
+const reExplainResultSchema = z.object({
+  jobId: z.string().min(1),
+  status: z.string().min(1),
+}).passthrough();
 
 /**
  * One owner request's answer: the same outcome for every id it named (the owner turned the whole request down, or the
@@ -127,12 +138,10 @@ const deleteFunctionImpact: PanelImpactInspector = {
  * draft, and an optional saved binding, and its owner checks that the metric may run.
  */
 const metricTrialTarget = metricSaveTarget.optional();
+const functionExplainTarget = z.union([functionSaveTarget, metricSaveTarget]).optional();
 const parameterDefinitionsSchema = z.array(z.object({ name: z.string() }).passthrough());
 const trialDraftSchema = z.object({
   function: z.object({
-    queryPackage: z.object({
-      manifest: z.object({ parameterDefs: parameterDefinitionsSchema }).passthrough(),
-    }).passthrough().nullish(),
     parameters: parameterDefinitionsSchema.nullish(),
   }).passthrough(),
 }).passthrough();
@@ -149,10 +158,45 @@ const trialEnvelopeSchema = ownerEnvelopeSchema.extend({
 /** The draft with the chosen values written into the parameter definitions the trial reads them from. */
 function withParameterValues(draft: Record<string, unknown>, parameters: Record<string, unknown>) {
   const copy = trialDraftSchema.parse(structuredClone(draft));
-  const definitions = copy.function.queryPackage ? copy.function.queryPackage.manifest.parameterDefs : copy.function.parameters ?? [];
+  const definitions = copy.function.parameters ?? [];
   for (const definition of definitions)
     if (Object.hasOwn(parameters, definition.name)) definition.value = parameters[definition.name];
   return copy;
+}
+
+const explainDraftInputSchema = z.object({
+  draft: runtimeJsonObjectSchema.optional(),
+  operation: z.enum(["OPERATION_READ", "OPERATION_WRITE"]).optional(),
+  files: z.array(z.object({ path: z.string().min(1), content: z.string() }).strict()).min(1).optional(),
+  parameters: z.array(runtimeJsonObjectSchema).optional(),
+  columnLabels: runtimeJsonObjectSchema.nullish(),
+}).strict();
+
+function explainDraftBody(call: z.infer<typeof panelReadOperationCallSchema>) {
+  const parsed = explainDraftInputSchema.parse(call.input);
+  const rawDraft = parsed.draft;
+  const embedded = rawDraft && typeof rawDraft.function === "object" && rawDraft.function !== null && !Array.isArray(rawDraft.function)
+    ? rawDraft.function as Record<string, unknown>
+    : rawDraft;
+  const operation = parsed.operation
+    ?? (typeof embedded?.operation === "string" ? embedded.operation : "OPERATION_READ");
+  const files = parsed.files ?? (Array.isArray(embedded?.files) ? embedded.files : undefined);
+  if (!Array.isArray(files) || files.length === 0) {
+    throw new HttpError(400, "Function files are required to explain a draft", "FUNCTION_FILES_REQUIRED");
+  }
+  const parameters = parsed.parameters ?? (Array.isArray(embedded?.parameters) ? embedded.parameters : []);
+  const returnDef = embedded?.returnDef && typeof embedded.returnDef === "object" && !Array.isArray(embedded.returnDef)
+    ? embedded.returnDef as Record<string, unknown>
+    : null;
+  const columnLabels = parsed.columnLabels ?? (returnDef?.columnLabels && typeof returnDef.columnLabels === "object" && !Array.isArray(returnDef.columnLabels)
+    ? returnDef.columnLabels
+    : undefined);
+  return {
+    operation,
+    files,
+    parameters,
+    ...(columnLabels !== undefined && columnLabels !== null ? { columnLabels } : {}),
+  };
 }
 
 /** A read call carries its input as a JSON object; a metric trial reads its draft, parameter values and binding from it. */
@@ -172,8 +216,13 @@ async function trial(host: Host, path: string, body: unknown, refusalCode: strin
  * every other saved value; without them the values are the whole definition.
  */
 function ownerSaveBody(target: PanelOperationTarget, input: Record<string, unknown>) {
-  const { values, submittedFields, publicationAccess } = saveInputSchema.parse(input);
-  return { ...valuesForTarget(target, values), ...(submittedFields && { submittedFields }), publicationAccess };
+  const { values, submittedFields, publicationAccess, explanationRef } = saveInputSchema.parse(input);
+  return {
+    ...valuesForTarget(target, values),
+    ...(submittedFields && { submittedFields }),
+    publicationAccess,
+    ...(explanationRef !== undefined && { explanationRef }),
+  };
 }
 
 
@@ -295,6 +344,58 @@ export const m5ServerOperations = [
     async execute(host: Host, target: PanelOperationTarget): Promise<SinglePanelOperationOutcome> {
       if (target.kind !== "object") throw new Error("Delete acts on a selected function");
       return remove(host, "/function/delete", target, "FUNCTION_DELETE_FAILED");
+    },
+  },
+  {
+    handlerRef: RE_EXPLAIN_FUNCTION,
+    labelKey: "panels.function.operations.reExplain",
+    kind: "action",
+    binding: { kind: "PlatformOperation", id: RE_EXPLAIN_FUNCTION },
+    effect: "write",
+    batch: false,
+    targetType: FUNCTION,
+    targetSchema: functionObjectTarget,
+    inputSchema: reExplainInputSchema,
+    resultSchema: reExplainResultSchema,
+    targetInput: "function",
+    targetLabel: (host: Host, target: PanelRecordTarget) => targetLabel(host, target, "/function/queryById", "FUNCTION_UNAVAILABLE"),
+    async execute(host: Host, target: PanelOperationTarget, input: Record<string, unknown> = {}): Promise<SinglePanelOperationOutcome> {
+      if (target.kind !== "object") throw new Error("Re-explain acts on a selected function");
+      const { missingOnly } = reExplainInputSchema.parse(input);
+      const envelope = await ownerPost(
+        host,
+        "/function/reExplain",
+        { ids: [target.primaryKey], missingOnly: missingOnly ?? false },
+        ownerEnvelopeSchema,
+      );
+      if (!envelope.success) return ownerWriteFailure(envelope, "FUNCTION_RE_EXPLAIN_FAILED", "The owner could not re-explain the function");
+      reExplainResultSchema.parse(envelope.data);
+      const data = runtimeJsonObjectSchema.parse(envelope.data);
+      return {
+        kind: "success",
+        data,
+        affected: affected(FUNCTION, target.primaryKey, [FUNCTION, METRIC_VIEW]),
+      };
+    },
+  },
+  {
+    handlerRef: EXPLAIN_FUNCTION_DRAFT,
+    labelKey: "panels.function.operations.explainDraft",
+    binding: { kind: "PlatformOperation", id: EXPLAIN_FUNCTION_DRAFT },
+    kind: "action",
+    effect: "read",
+    batch: false,
+    target: { source: "draft" },
+    targetSchema: functionExplainTarget,
+    inputSchema: panelReadOperationInputSchema,
+    resultSchema: jsonResultSchema,
+    async execute(host: Host, call: z.infer<typeof panelReadOperationCallSchema>) {
+      const body = explainDraftBody(call);
+      const envelope = await trial(host, "/function/explainDraft", body, "FUNCTION_EXPLAIN_DRAFT_REFUSED");
+      return {
+        kind: "json" as const,
+        value: runtimeJsonValueSchema.parse(envelope.data ?? null),
+      };
     },
   },
   {
