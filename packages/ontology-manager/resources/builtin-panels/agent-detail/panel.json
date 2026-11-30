@@ -6,7 +6,8 @@
           "kind": "object",
           "objectType": "platform:AgentDefinition"
         },
-        "deepLink": true
+        "deepLink": true,
+        "external": true
       },
       "catalogPath": {
         "type": {

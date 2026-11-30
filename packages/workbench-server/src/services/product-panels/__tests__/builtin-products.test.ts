@@ -227,6 +227,8 @@ describe("readBuiltinProducts", () => {
 
       const agentDetail = panels.get("builtin-product-agent-detail")!;
       expect(agentDetail.manifest.state).toHaveProperty("selected");
+      expect(agentDetail.manifest.state.selected?.deepLink).toBe(true);
+      expect(agentDetail.manifest.state.selected?.external).toBe(true);
       expect(agentDetail.manifest.state).toHaveProperty("catalogPath");
       expect(agentDetail.manifest.state.tab?.deepLink).toBe(true);
       expect(agentDetail.manifest.state.grantDialog?.deepLink).toBe(false);
@@ -279,6 +281,8 @@ describe("readBuiltinProducts", () => {
       expect(panels.has("builtin-product-ontology-triggers")).toBe(false);
       const triggerPanelId = "builtin-product-scheduled-tasks";
       expect(panels.has(triggerPanelId)).toBe(true);
+      expect(panels.get(triggerPanelId)!.manifest.state.selectedTask?.deepLink).toBe(true);
+      expect(panels.get(triggerPanelId)!.manifest.state.selectedTask?.external).toBe(true);
       const schedules = workbenchApplications.find(app => app.id === "schedules")?.declaration.panelUses;
       expect(schedules).toContainEqual(expect.objectContaining({
         panelId: triggerPanelId, path: "/schedules", names: expect.objectContaining({ "zh-CN": "任务触发" }),
@@ -398,6 +402,7 @@ describe("readBuiltinProducts", () => {
       const dashboardsPanel = panels.get("builtin-product-dashboards");
       expect(dashboardsPanel).toBeDefined();
       expect(dashboardsPanel!.manifest.state.dashboardId?.deepLink).toBe(true);
+      expect(dashboardsPanel!.manifest.state.dashboardId?.external).toBe(true);
       expect(dashboardsPanel!.manifest.state.cardId?.deepLink).toBe(true);
       expect(dashboardsPanel!.manifest.state.cardDialog?.deepLink).toBe(false);
       expect(dashboardsPanel!.manifest.state).not.toHaveProperty("selectedCard");
