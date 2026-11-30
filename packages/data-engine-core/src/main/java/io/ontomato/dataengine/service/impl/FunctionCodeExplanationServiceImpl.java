@@ -21,6 +21,7 @@ import io.ontomato.dataengine.service.QueryPermissions;
 import io.ontomato.dataengine.service.QuerySourceAnalysis;
 import io.ontomato.dataengine.service.agent.AgentJson;
 import io.ontomato.dataengine.service.agent.AgentRuntimeClient;
+import io.ontomato.dataengine.service.agent.OntologyAgentModelSettings;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
 import io.ontomato.dataengine.service.agent.OntologyGenerationPrompts;
 import io.ontomato.dataengine.service.agent.OntologyGenerationService;
@@ -33,6 +34,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -45,13 +47,21 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
   private final AgentRuntimeClient runtime;
   private final JSONRuleDao schemas;
   private final LangService languages;
+  private final OntologyAgentModelSettings agentModels;
 
+  @Autowired
   public FunctionCodeExplanationServiceImpl(OntologyGenerationService generations, AgentRuntimeClient runtime,
-      JSONRuleDao schemas, LangService languages) {
+      JSONRuleDao schemas, LangService languages, OntologyAgentModelSettings agentModels) {
     this.generations = generations;
     this.runtime = runtime;
     this.schemas = schemas;
     this.languages = languages;
+    this.agentModels = agentModels;
+  }
+
+  public FunctionCodeExplanationServiceImpl(OntologyGenerationService generations, AgentRuntimeClient runtime,
+      JSONRuleDao schemas, LangService languages) {
+    this(generations, runtime, schemas, languages, null);
   }
 
   @Override
@@ -128,13 +138,11 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
         accepted.getObject("businessMeaning", BusinessMeaning.class), graph, hash, Function.EXPLANATION_VERSION);
   }
 
-  @Override
-  public JSONObject explainOneShotColumns(List<FunctionFile> files, List<ExecutedQuery> executedQueries,
-      Set<String> returnedKeys, JSONObject columnLabels, String domainId, String correlationId, String lang)
-      throws Exception {
-    Set<String> expected = returnedKeys.isEmpty() && columnLabels != null
-        ? new LinkedHashSet<>(columnLabels.keySet()) : new LinkedHashSet<>(returnedKeys);
-    record Field(String className, String attrName) {}
+  private record Field(String className, String attrName) {}
+
+  private record ExecutedSummary(Set<String> classNames, Set<Field> queriedFields, JSONArray queries) {}
+
+  private static ExecutedSummary summarizeExecutedQueries(List<ExecutedQuery> executedQueries) {
     var classNames = new HashSet<String>();
     var queriedFields = new HashSet<Field>();
     var queries = new JSONArray();
@@ -166,12 +174,126 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
       }
       classNames.addAll(FunctionPackage.sourceClasses(graph));
     }
+    return new ExecutedSummary(classNames, queriedFields, queries);
+  }
+
+  private String chatForExplain(String domainId, String correlationId, String system, String input) throws Exception {
+    String modelId = null;
+    String reasoningLevel = null;
+    if (agentModels != null) {
+      var selection = agentModels.selection(domainId, OntologyGenerationService.agentId("explain"));
+      if (selection != null) {
+        modelId = selection.getString("modelId");
+        reasoningLevel = selection.getString("reasoningLevel");
+      }
+    }
+    boolean preferLowest = reasoningLevel == null || "default".equals(reasoningLevel);
+    return runtime.chat(domainId, correlationId, system, input, modelId, reasoningLevel, preferLowest);
+  }
+
+  @Override
+  public JSONArray explainOneShotFiles(List<FunctionFile> files, JSONObject columnLabels,
+      List<Map<String, Object>> classDefs, String domainId, String correlationId, String lang)
+      throws Exception {
+    List<Map<String, Object>> allDefs = classDefs != null ? classDefs : classDefs(schemas.query(domainId));
+    var referencedClasses = new HashSet<String>();
+    var staticQueries = new JSONArray();
+    if (files != null) {
+      for (var file : files) {
+        if (file == null || file.getPath() == null || file.getContent() == null) continue;
+        if (file.getPath().toLowerCase(Locale.ROOT).endsWith(".json")) {
+          try {
+            JSONObject parsed = JSON.parseObject(file.getContent());
+            if (parsed != null && parsed.getJSONObject("answer") != null
+                && parsed.getJSONObject("answer").getJSONArray("steps") != null) {
+              JSONObject graph = QuerySourceAnalysis.fromDsl(parsed, allDefs);
+              var cols = new JSONArray();
+              QueryPermissions.sources(graph).forEach((key, sources) -> {
+                var lineage = new JSONArray();
+                for (var source : sources) {
+                  lineage.add(JSONObject.of("className", source.className(), "attrName", source.attrName(),
+                      "use", source.use().name().toLowerCase(Locale.ROOT)));
+                }
+                cols.add(JSONObject.of("key", key, "sources", lineage));
+              });
+              staticQueries.add(JSONObject.of("path", file.getPath(), "outputColumns", cols));
+              referencedClasses.addAll(FunctionPackage.sourceClasses(graph));
+            }
+          } catch (RuntimeException ignored) {
+            // Non-DSL or templated JSON files are still passed verbatim in files.
+          }
+        }
+      }
+      if (allDefs != null) {
+        for (var def : allDefs) {
+          Object rawName = def.get("className");
+          if (!(rawName instanceof String name) || name.isBlank()) continue;
+          for (var file : files) {
+            if (file != null && file.getContent() != null && file.getContent().contains(name)) {
+              referencedClasses.add(name);
+              break;
+            }
+          }
+        }
+      }
+    }
+    List<Map<String, Object>> compactDefs = allDefs == null ? List.of()
+        : (referencedClasses.isEmpty() ? allDefs
+            : allDefs.stream().filter(def -> referencedClasses.contains(def.get("className"))).toList());
+    JSONObject payload = JSONObject.of("files", files, "classDef", compactDefs);
+    if (!staticQueries.isEmpty()) payload.put("staticQueries", staticQueries);
+    if (columnLabels != null && !columnLabels.isEmpty()) {
+      payload.put("expectedColumnKeys", new LinkedHashSet<>(columnLabels.keySet()));
+    }
+    String system = OntologyGenerationPrompts.oneShotFilesColumnExplanation(lang);
+    var output = parseModelOutput(chatForExplain(domainId, correlationId, system, AgentJson.json(payload)));
+    if (!output.keySet().equals(Set.of("outputColumns"))
+        || !(output.get("outputColumns") instanceof JSONArray columns))
+      throw new IllegalArgumentException("Expected a JSON object containing only an outputColumns array");
+    return columns;
+  }
+
+  @Override
+  public JSONObject reconcileOneShotColumns(JSONArray outputColumns, List<ExecutedQuery> executedQueries,
+      Set<String> returnedKeys, JSONObject columnLabels, List<Map<String, Object>> classDefs) {
+    if (outputColumns == null) return null;
+    Set<String> expected = returnedKeys.isEmpty() && columnLabels != null
+        ? new LinkedHashSet<>(columnLabels.keySet()) : new LinkedHashSet<>(returnedKeys);
+    var summary = summarizeExecutedQueries(executedQueries);
+    List<Map<String, Object>> definitions = classDefs == null ? List.of()
+        : (summary.classNames().isEmpty() ? classDefs
+            : classDefs.stream().filter(def -> summary.classNames().contains(def.get("className"))).toList());
+    try {
+      var graph = FunctionCodeExplanationValidator.sourceAnalysis(outputColumns, columnLabels, definitions);
+      for (Object item : outputColumns) {
+        var column = JSONObject.from(item);
+        for (Object value : column.getJSONArray("sources")) {
+          var source = JSONObject.from(value);
+          var field = new Field(source.getString("className"), source.getString("attrName"));
+          if (!summary.queriedFields().contains(field)) return null;
+        }
+      }
+      var actual = new LinkedHashSet<>(QuerySourceAnalysis.outputKeys(graph));
+      if (!expected.equals(actual)) return null;
+      return graph;
+    } catch (RuntimeException mismatch) {
+      return null;
+    }
+  }
+
+  @Override
+  public JSONObject explainOneShotColumns(List<FunctionFile> files, List<ExecutedQuery> executedQueries,
+      Set<String> returnedKeys, JSONObject columnLabels, String domainId, String correlationId, String lang)
+      throws Exception {
+    Set<String> expected = returnedKeys.isEmpty() && columnLabels != null
+        ? new LinkedHashSet<>(columnLabels.keySet()) : new LinkedHashSet<>(returnedKeys);
+    var summary = summarizeExecutedQueries(executedQueries);
     var definitions = classDefs(schemas.query(domainId)).stream()
-        .filter(definition -> classNames.contains(definition.get("className"))).toList();
+        .filter(definition -> summary.classNames().contains(definition.get("className"))).toList();
     String system = OntologyGenerationPrompts.oneShotColumnExplanation(lang);
-    String input = AgentJson.json(JSONObject.of("files", files, "executedQueries", queries,
+    String input = AgentJson.json(JSONObject.of("files", files, "executedQueries", summary.queries(),
         "returnedKeys", expected, "classDef", definitions));
-    var output = parseModelOutput(runtime.chat(domainId, correlationId, system, input, null));
+    var output = parseModelOutput(chatForExplain(domainId, correlationId, system, input));
     if (!output.keySet().equals(Set.of("outputColumns"))
         || !(output.get("outputColumns") instanceof JSONArray columns))
       throw new IllegalArgumentException("Expected a JSON object containing only an outputColumns array");
@@ -181,7 +303,7 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
       for (Object value : column.getJSONArray("sources")) {
         var source = JSONObject.from(value);
         var field = new Field(source.getString("className"), source.getString("attrName"));
-        if (!queriedFields.contains(field))
+        if (!summary.queriedFields().contains(field))
           throw new IllegalArgumentException(
               "Output source was not queried: " + field.className() + "." + field.attrName());
       }

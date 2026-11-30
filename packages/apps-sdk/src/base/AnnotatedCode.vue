@@ -1328,11 +1328,13 @@ function selectRef(refKey: string) {
   border: 1px solid var(--ui-divider);
   border-radius: var(--radius-xs);
   background: var(--ui-fill-tertiary);
+  white-space: nowrap;
 }
 
 .sdk-annotated-code-source-field {
   color: var(--sdk-text-color-primary);
   font-family: var(--font-mono);
+  white-space: nowrap;
 }
 
 .sdk-annotated-code-source-use {
@@ -1342,6 +1344,8 @@ function selectRef(refKey: string) {
   font-weight: var(--font-medium);
   color: var(--sdk-text-color-secondary);
   background: var(--sdk-bg-color);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .sdk-annotated-code-source-chip[data-use="group"] .sdk-annotated-code-source-use {

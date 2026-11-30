@@ -19,12 +19,21 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import org.apache.logging.log4j.ThreadContext;
 
 /**
  * Shared execution engine for unified Function file bundles: saved read functions / metrics
  * (enforcing the mandatory explanation readiness gate) and one-shot retrieval file bundles.
  */
 public final class FunctionPackageExecution {
+  private static final Executor EXPLAIN_EXECUTOR =
+      runnable -> Thread.ofVirtual().name("oneshot-explain").start(runnable);
+
   private FunctionPackageExecution() {}
 
   public record Result(
@@ -199,31 +208,91 @@ public final class FunctionPackageExecution {
     }
 
     if (authority == null) authority = readAuthority(runId, access);
+    // Start file-based column explanation concurrently with Python execution; explanation only reads files.
+    CompletableFuture<JSONArray> speculativeExplain = null;
+    if (explainer != null) {
+      Map<String, String> mdc = ThreadContext.getImmutableContext();
+      speculativeExplain =
+          CompletableFuture.supplyAsync(
+              () -> {
+                Map<String, String> prev = ThreadContext.getImmutableContext();
+                ThreadContext.clearMap();
+                if (mdc != null) ThreadContext.putAll(mdc);
+                try {
+                  return explainer.explainOneShotFiles(
+                      files, columnLabels, definitions, access.user().getDomainId(), runId, lang);
+                } catch (Exception error) {
+                  throw new CompletionException(error);
+                } finally {
+                  ThreadContext.clearMap();
+                  if (prev != null) ThreadContext.putAll(prev);
+                }
+              },
+              EXPLAIN_EXECUTOR);
+    }
     List<ExecutedQuery> executedQueries;
     PythonExecuteResult execution;
     if (tracker != null) tracker.begin(runId);
     try {
       execution = python.executeFiles(id, files, minutes, lang, authority, values);
+    } catch (Throwable error) {
+      if (speculativeExplain != null) speculativeExplain.cancel(true);
+      throw error;
     } finally {
       executedQueries = tracker == null ? List.of() : tracker.finish(runId);
     }
     JSONArray rows = PythonRows.parse(execution.getResult(), execution.getError());
-    if (rows.isEmpty()) return new Result(rows, null, values, execution);
+    if (rows.isEmpty()) {
+      if (speculativeExplain != null) speculativeExplain.cancel(true);
+      return new Result(rows, null, values, execution);
+    }
     Set<String> returnedKeys = collectReturnedKeys(rows);
     if (explainer == null) {
       throw new IllegalStateException("FunctionCodeExplanationService is not configured");
     }
-    JSONObject analysis =
-        explainer.explainOneShotColumns(
-            files,
-            executedQueries,
-            returnedKeys,
-            columnLabels,
-            access.user().getDomainId(),
-            runId,
-            lang);
+    JSONObject analysis = null;
+    if (speculativeExplain != null) {
+      JSONArray speculativeColumns = awaitSpeculativeExplain(speculativeExplain);
+      if (speculativeColumns != null) {
+        analysis =
+            explainer.reconcileOneShotColumns(
+                speculativeColumns, executedQueries, returnedKeys, columnLabels, definitions);
+      }
+    }
+    if (analysis == null) {
+      analysis =
+          explainer.explainOneShotColumns(
+              files,
+              executedQueries,
+              returnedKeys,
+              columnLabels,
+              access.user().getDomainId(),
+              runId,
+              lang);
+    }
     QueryPermissions.authorizeInputs(analysis, access.permission(), definitions);
     return new Result(maskReadOutputs(rows, analysis, access.permission(), executedQueries), analysis, values, execution);
+  }
+
+  private static JSONArray awaitSpeculativeExplain(CompletableFuture<JSONArray> future) throws Exception {
+    try {
+      return future.get();
+    } catch (InterruptedException interrupted) {
+      future.cancel(true);
+      Thread.currentThread().interrupt();
+      throw interrupted;
+    } catch (CancellationException cancelled) {
+      return null;
+    } catch (ExecutionException failure) {
+      Throwable cause = failure.getCause();
+      if (cause instanceof CompletionException && cause.getCause() != null) cause = cause.getCause();
+      // Fall back once to explainOneShotColumns (with exact executedQueries & returnedKeys) when
+      // static file explanation returns malformed/mismatched output; propagate transport/auth errors.
+      if (cause instanceof IllegalArgumentException) return null;
+      if (cause instanceof Exception checked) throw checked;
+      if (cause instanceof Error err) throw err;
+      throw new IllegalStateException("Concurrent explanation failed", cause);
+    }
   }
 
   private record Field(String className, String attrName) {}

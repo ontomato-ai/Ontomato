@@ -8,6 +8,7 @@ import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -60,4 +61,33 @@ public interface FunctionCodeExplanationService {
       String domainId,
       String correlationId,
       String lang) throws Exception;
+
+  /**
+   * Concurrent one-shot column lineage analysis derived from package files alone (started in parallel
+   * with Python execution so explanation does not wait for execution to finish). Returns raw
+   * outputColumns entries to be reconciled via {@link #reconcileOneShotColumns}, or null if unsupported.
+   */
+  default JSONArray explainOneShotFiles(
+      List<FunctionFile> files,
+      JSONObject columnLabels,
+      List<Map<String, Object>> classDefs,
+      String domainId,
+      String correlationId,
+      String lang) throws Exception {
+    return null;
+  }
+
+  /**
+   * Validates speculative outputColumns against the actual executedQueries and returnedKeys once
+   * both execution and explanation finish. Returns canonical sourceAnalysis, or null when keys or
+   * queried sources mismatch runtime execution (signaling fallback to {@link #explainOneShotColumns}).
+   */
+  default JSONObject reconcileOneShotColumns(
+      JSONArray outputColumns,
+      List<ExecutedQueryTracker.ExecutedQuery> executedQueries,
+      Set<String> returnedKeys,
+      JSONObject columnLabels,
+      List<Map<String, Object>> classDefs) {
+    return null;
+  }
 }

@@ -32,7 +32,7 @@ import type {
 } from "@ontomato/contracts/agent-runtime-events";
 import { AgentRuntime } from "./runtime";
 import { RuntimeError } from "./errors";
-import { chatModelSelectionCheckRequestSchema } from "@ontomato/contracts/model-settings";
+import { chatModelSelectionCheckRequestSchema, reasoningSelectionSchema } from "@ontomato/contracts/model-settings";
 import { runtimeEmbeddingsRequestSchema } from "@ontomato/contracts/runtime-embeddings";
 import { litellmEntry } from "./model";
 import { SESSION_FILE_MAX_BYTES } from "@ontomato/contracts/session-file";
@@ -198,10 +198,17 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     const ctx = scope(req);
     const body = z.object({
       model: z.string().min(1).nullish(),
+      reasoningLevel: reasoningSelectionSchema.nullish(),
+      preferLowestReasoning: z.boolean().optional(),
       systemPrompt: z.string().nullish(),
       prompt: z.string().min(1),
     }).strict().parse(req.body);
-    const config = await runtime.models.resolve(ctx.scope.domainId, body.model ?? null, "chat");
+    const config = await runtime.models.resolveChat(
+      ctx.scope.domainId,
+      body.model ?? null,
+      body.reasoningLevel ?? null,
+      body.preferLowestReasoning === true,
+    );
     const controller = new AbortController();
     res.on("close", () => controller.abort());
     const lease = await runtime.gateway.lease({ [config.name]: litellmEntry(config) });

@@ -285,7 +285,56 @@ class FunctionUnificationContractTest {
 
     assertTrue(result.rows().isEmpty());
     assertNull(result.analysis());
-    verifyNoInteractions(explainer);
+    verify(explainer, never()).explainOneShotColumns(anyList(), anyList(), anySet(), any(), anyString(), anyString(), anyString());
+  }
+
+  @Test
+  void oneShotRunsFileExplanationConcurrentlyWithPythonExecution() throws Exception {
+    var ontology = mock(OntologyQueryService.class);
+    when(ontology.rule(any())).thenReturn(Map.of("classDef", classDefs()));
+    var python = mock(PythonExecuteService.class);
+    var tracker = new ExecutedQueryTracker();
+    var explainer = mock(FunctionCodeExplanationService.class);
+    var files = List.of(new FunctionFile("main.py", "# ontomato-python:2\nfrom query_runtime import query\nprint('{\"answer\":[{\"avg_salary\":100}]}')"));
+    var dsl = JSONObject.parseObject(PURE_DSL);
+    var bothStarted = new java.util.concurrent.CountDownLatch(2);
+
+    when(python.executeFiles(anyString(), eq(files), eq(1), eq("en"), any(), any())).thenAnswer(call -> {
+      bothStarted.countDown();
+      assertTrue(bothStarted.await(5, java.util.concurrent.TimeUnit.SECONDS),
+          "Python execution and file explanation must run concurrently");
+      PythonAuthority authority = call.getArgument(4);
+      tracker.record(authority.executionId(), dsl, QuerySourceAnalysis.fromDsl(dsl, classDefs()));
+      var execution = new PythonExecuteResult();
+      execution.setResult("{\"answer\":[{\"avg_salary\":100}]}");
+      return execution;
+    });
+
+    var rawColumns = JSONArray.of(JSONObject.of("key", "avg_salary", "transform", "Average salary",
+        "sources", JSONArray.of(JSONObject.of("className", "Employee", "attrName", "salary", "use", "aggregate"))));
+    var graph = FunctionPackage.toSourceAnalysis(rawColumns, null, classDefs());
+    when(explainer.explainOneShotFiles(eq(files), isNull(), anyList(), eq(DOMAIN), anyString(), eq("en")))
+        .thenAnswer(call -> {
+          bothStarted.countDown();
+          assertTrue(bothStarted.await(5, java.util.concurrent.TimeUnit.SECONDS),
+              "File explanation and Python execution must run concurrently");
+          return rawColumns;
+        });
+    when(explainer.reconcileOneShotColumns(eq(rawColumns), argThat(q -> q.size() == 1),
+        eq(Set.of("avg_salary")), isNull(), anyList())).thenReturn(graph);
+
+    var permission = new UserDataPermission();
+    permission.setFullData(true);
+    var access = new QueryAccessService.Access(new QueryAccessService.GrantUser("u1", DOMAIN),
+        permission, null, null, null);
+
+    var result = FunctionPackageExecution.executeOneShot(
+        java.util.UUID.randomUUID().toString(), files, new JSONObject(), null,
+        access, "en", 1, ontology, python, tracker, explainer);
+
+    assertEquals(100, result.rows().getJSONObject(0).getIntValue("avg_salary"));
+    assertEquals(graph, result.analysis());
+    verify(explainer, never()).explainOneShotColumns(anyList(), anyList(), anySet(), any(), anyString(), anyString(), anyString());
   }
 
   @Test
