@@ -9,7 +9,7 @@ import type { DirectProjection } from "@ontomato/contracts/product-panels";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import type { PanelFormDescription, PanelFormField, PanelFormValues } from "@ontomato/contracts/panel-projection";
 import { FUNCTION } from "@ontomato/contracts/platform-object-types";
-import { MODEL_OPTION } from "@ontomato/contracts/panel-client-requests";
+import { USER } from "@ontomato/contracts/panel-client-requests";
 import { randomId } from "@ontomato/contracts/random-id";
 import { mountDirectPanel } from "../../../../../packages/apps-sdk/src/panel/direct-mount";
 import { directRun, noOperations } from "./panel-frame";
@@ -86,8 +86,8 @@ const modelPickerProjection: DirectProjection = {
   outputs: {},
   config: {},
   data: {
-    options: { source: { type: { kind: "PlatformObjectType", id: MODEL_OPTION } }, read: "options", params: {} },
-    selected: { source: { type: { kind: "PlatformObjectType", id: MODEL_OPTION } }, read: "resolve", params: {} },
+    options: { source: { type: { kind: "PlatformObjectType", id: USER } }, read: "options", params: {} },
+    selected: { source: { type: { kind: "PlatformObjectType", id: USER } }, read: "resolve", params: {} },
   },
   operations: {},
 };
@@ -140,7 +140,7 @@ describe("ObjectForm settings parity", () => {
         defaultValue: null,
         section: "models",
         valueSchema: { type: ["string", "null"] },
-        control: { kind: "reference", objectType: MODEL_OPTION, multiple: false },
+        control: { kind: "reference", objectType: USER, multiple: false },
       },
       {
         path: "/timeout",

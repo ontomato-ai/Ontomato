@@ -29,8 +29,11 @@ The left navigation and the right screen correspond one to one, in this order: b
 capabilities, data scope, permissions & sharing. The owner form stays mounted as one `ObjectForm`; its declarative
 groups map the owner's `execution` section into the sharing screen, so `/executionUserId` keeps its owner semantics
 without becoming a separate screen. At containers up to 720px the navigation becomes a horizontal scrollable row;
-the form is not remounted and unsaved edits stay in the same draft. After `/engine` is edited, the model picker is
-remounted for the current engine so its choices are read again rather than left stale.
+the form is not remounted and unsaved edits stay in the same draft. The model screen's `/modelSelection` is one owner
+choice of a chat model and its reasoning level: the closed field shows `model · level`; opening it lists the models
+(and the domain-default choice), and choosing a model keeps the list open on that model's levels. Fill it with the
+whole selection, for example `{"modelId": "deepseek-flash", "reasoningLevel": "low"}`; leave `reasoningLevel` out to
+send no reasoning parameters, or use `{"modelId": null}` to follow the domain default model and level.
 
 The page header has Back, the object title, `Chat with this agent` (opening `<chatPath>?agentId=<id>`), and an
 overflow menu for delete. It has no Save

@@ -9,7 +9,7 @@ import * as panelProjection from "@ontomato/contracts/panel-projection";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import {
   AGENT_DEFINITION,
-  MODEL_OPTION,
+  EXTERNAL_MCP_SERVICE,
   OBJECT_TYPE,
   USER,
 } from "@ontomato/contracts/panel-client-requests";
@@ -136,8 +136,8 @@ it("keeps form field mode intact when formField is declared and renders nothing 
     outputs: {},
     config: {},
     data: {
-      options: { source: { type: { kind: "PlatformObjectType", id: MODEL_OPTION } }, read: "options", params: {} },
-      selected: { source: { type: { kind: "PlatformObjectType", id: MODEL_OPTION } }, read: "resolve", params: {} },
+      options: { source: { type: { kind: "PlatformObjectType", id: EXTERNAL_MCP_SERVICE } }, read: "options", params: {} },
+      selected: { source: { type: { kind: "PlatformObjectType", id: EXTERNAL_MCP_SERVICE } }, read: "resolve", params: {} },
     },
     operations: {},
   };
@@ -158,7 +158,7 @@ it("keeps form field mode intact when formField is declared and renders nothing 
       required: false,
       readOnly: false,
       valueSchema: {},
-      control: { kind: "reference", objectType: MODEL_OPTION, multiple: false },
+      control: { kind: "reference", objectType: EXTERNAL_MCP_SERVICE, multiple: false },
     },
   ];
   const gpt = { primaryKey: "openai/gpt", value: "openai/gpt", label: "GPT" };
@@ -259,7 +259,7 @@ it("keeps a rows picker inline inside a form field slot and writes its selected 
       required: false,
       readOnly: false,
       valueSchema: {},
-      control: { kind: "reference", objectType: MODEL_OPTION, multiple: false },
+      control: { kind: "reference", objectType: EXTERNAL_MCP_SERVICE, multiple: false },
     },
   ];
   const rows = [
@@ -347,7 +347,7 @@ it("does not read an undeclared selected datum in form field mode", async () => 
     outputs: {},
     config: {},
     data: {
-      options: { source: { type: { kind: "PlatformObjectType", id: MODEL_OPTION } }, read: "options", params: {} },
+      options: { source: { type: { kind: "PlatformObjectType", id: EXTERNAL_MCP_SERVICE } }, read: "options", params: {} },
     },
     operations: {},
   };
@@ -367,7 +367,7 @@ it("does not read an undeclared selected datum in form field mode", async () => 
       required: false,
       readOnly: false,
       valueSchema: {},
-      control: { kind: "reference", objectType: MODEL_OPTION, multiple: false },
+      control: { kind: "reference", objectType: EXTERNAL_MCP_SERVICE, multiple: false },
     },
   ];
   const gpt = { primaryKey: "openai/gpt", value: "openai/gpt", label: "GPT" };
@@ -720,15 +720,15 @@ it("disables inline picker with readable tooltip when rows or options data is fo
     name: "Error options picker",
     componentId: "@ontomato/sdk:ReferencePicker",
     inputs: {},
-    outputs: { selected: { kind: "object", objectType: MODEL_OPTION } },
+    outputs: { selected: { kind: "object", objectType: EXTERNAL_MCP_SERVICE } },
     config: { placeholder: "Pick model" },
     data: {
-      options: { source: { type: { kind: "PlatformObjectType", id: MODEL_OPTION } }, read: "options", params: {} },
+      options: { source: { type: { kind: "PlatformObjectType", id: EXTERNAL_MCP_SERVICE } }, read: "options", params: {} },
     },
   };
   const optionsManifest: DirectPanelManifest = {
     state: {
-      picked: { type: { kind: "object", objectType: MODEL_OPTION }, personal: false, deepLink: false, external: false },
+      picked: { type: { kind: "object", objectType: EXTERNAL_MCP_SERVICE }, personal: false, deepLink: false, external: false },
     },
     members: {
       picker: {

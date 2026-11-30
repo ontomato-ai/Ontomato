@@ -480,21 +480,21 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
 
   it.each<{ description: string; values: PanelFormValues }>([
     { description: "omitted defaults", values: {} },
-    { description: "null defaults", values: { defaultModel: null, embeddingModel: null } },
-    { description: "explicit @none defaults", values: { defaultModel: "@none", embeddingModel: "@none" } },
+    { description: "null defaults", values: { defaultSelection: { modelId: null }, embeddingModel: null } },
+    { description: "explicit @none defaults", values: { defaultSelection: { modelId: null }, embeddingModel: "@none" } },
   ])("clears stored model selections when saving $description", async ({ values }) => {
     const saveUsage = writeOp(`${MODEL_USAGE}.save`);
     const result = await saveUsage.execute(
       makeHost(),
       { kind: "object", objectType: MODEL_USAGE, primaryKey: "domain" },
-      { values, submittedFields: ["/defaultModel", "/embeddingModel"] },
+      { values, submittedFields: ["/defaultSelection", "/embeddingModel"] },
       "intent-clear",
     );
     expect(result).toMatchObject({ kind: "success" });
     expect(result.kind === "success" && result.data).toMatchObject({
-      defaultModel: "@none",
+      defaultSelection: { modelId: null },
       embeddingModel: "@none",
-      taskModels: expect.objectContaining({ quality: "gpt-4o" }),
+      taskSelections: expect.objectContaining({ quality: { modelId: "gpt-4o" } }),
     });
     expect(savedBodies).toEqual([expect.objectContaining({ defaultModel: null, embeddingModel: null })]);
   });
@@ -506,30 +506,37 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
     const save = (values: PanelFormValues, submittedFields: string[]) =>
       saveUsage.execute(makeHost(), target, { values, submittedFields }, "selection");
 
-    expect((await save({ defaultReasoningLevel: "low", taskReasoningLevels: { retrieval: "none" } },
-      ["/defaultReasoningLevel", "/taskReasoningLevels/retrieval"])).kind).toBe("success");
+    expect((await save({
+      defaultSelection: { modelId: "gpt-4o", reasoningLevel: "low" },
+      taskSelections: { retrieval: { modelId: "gpt-4o", reasoningLevel: "none" } },
+    }, ["/defaultSelection", "/taskSelections/retrieval"])).kind).toBe("success");
     expect(savedBodies).toEqual([expect.objectContaining({ defaultModel: "gpt-4o", defaultReasoningLevel: "low" })]);
     expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: "gpt-4o", reasoningLevel: "none" } });
 
-    expect((await save({ taskModels: { retrieval: "@default" } }, ["/taskModels/retrieval"])).kind).toBe("success");
+    expect((await save({ taskSelections: { retrieval: { modelId: null, reasoningLevel: "none" } } }, ["/taskSelections/retrieval"]))
+      .kind).toBe("success");
     expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: null, reasoningLevel: "none" } });
 
-    expect((await save({ taskReasoningLevels: { retrieval: "default" } }, ["/taskReasoningLevels/retrieval"])).kind).toBe("success");
+    expect((await save({ taskSelections: { retrieval: { modelId: null, reasoningLevel: "default" } } }, ["/taskSelections/retrieval"]))
+      .kind).toBe("success");
     expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: null, reasoningLevel: "default" } });
 
-    expect((await save({}, ["/taskReasoningLevels/retrieval"])).kind).toBe("success");
+    expect((await save({}, ["/taskSelections/retrieval"])).kind).toBe("success");
     expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: null } });
+
+    const refused = await save({ taskSelections: { retrieval: { modelId: "gpt-4o", reasoningLevel: "max" } } }, ["/taskSelections/retrieval"]);
+    expect(refused).toMatchObject({ kind: "refusal", errors: [{ field: "/taskSelections/retrieval", code: "invalid_option" }] });
   });
 
   it("preserves an unsubmitted embedding selection in the impact preview and save", async () => {
     const saveUsage = writeOp(`${MODEL_USAGE}.save`);
     const host = makeHost();
     const target = { kind: "object", objectType: MODEL_USAGE, primaryKey: "domain" } as const;
-    const input = { values: { defaultModel: "claude-sonnet" }, submittedFields: ["/defaultModel"] };
+    const input = { values: { defaultSelection: { modelId: "claude-sonnet" } }, submittedFields: ["/defaultSelection"] };
 
     const fullImpact = await saveUsage.inspectImpact!.inspect(host, [{
       target,
-      input: { values: { defaultModel: "claude-sonnet", embeddingModel: "embed-3" } },
+      input: { values: { defaultSelection: { modelId: "claude-sonnet" }, embeddingModel: "embed-3" } },
     }]);
     expect(fullImpact).not.toBeNull();
     expect(await saveUsage.inspectImpact!.inspect(host, [{ target, input }])).toEqual(fullImpact);
@@ -543,7 +550,7 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
     const impact = await saveUsage.inspectImpact!.inspect(makeHost(), [
       {
         target: { kind: "object", objectType: MODEL_USAGE, primaryKey: "domain" },
-        input: { values: { defaultModel: "claude-sonnet", embeddingModel: null } },
+        input: { values: { defaultSelection: { modelId: "claude-sonnet" }, embeddingModel: null } },
       },
     ]);
     expect(impact?.summary).toContain("claude-sonnet");
@@ -552,7 +559,7 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
     const saved = await saveUsage.execute(
       makeHost(),
       { kind: "object", objectType: MODEL_USAGE, primaryKey: "domain" },
-      { values: { defaultModel: "claude-sonnet", embeddingModel: null } },
+      { values: { defaultSelection: { modelId: "claude-sonnet" }, embeddingModel: null } },
       "intent-6",
     );
     expect(saved.kind).toBe("success");

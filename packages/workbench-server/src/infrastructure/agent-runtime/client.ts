@@ -111,9 +111,6 @@ export class RuntimeClient {
       }
     }
   }
-  async checkChatModelSelection(modelId: string) {
-    return (await this.checkChatModelSelections([{ modelId }]))[0]!.modelAllowed;
-  }
   async checkChatModelSelections(selections: readonly ChatModelSelectionInput[]) {
     const result = await this.request("/v1/models/chat-selection/check", "POST", { selections });
     const { results } = chatModelSelectionCheckResponseSchema.parse(result);

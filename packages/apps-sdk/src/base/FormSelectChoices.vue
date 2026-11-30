@@ -14,6 +14,7 @@ import { findPanelFormOption, type PanelFormOption } from "@ontomato/contracts/f
 import type { PanelFormField } from "@ontomato/contracts/panel-projection";
 import { jsonValuesEqual } from "../panel/form-values";
 import FormRetainedChoices from "./FormRetainedChoices.vue";
+import FormSelectCascade from "./FormSelectCascade.vue";
 import FormSelectChecklist from "./FormSelectChecklist.vue";
 
 type SelectControl = Extract<PanelFormField["control"], { kind: "select" }>;
@@ -71,7 +72,8 @@ const singleDropdownValue = computed<DropdownValue | undefined>(() => {
   return held.option ? optionKey(held.option, props.control.options.indexOf(held.option)) : RETIRED;
 });
 const hasRetiredSingleOption = computed(() => !props.control.multiple && Boolean(retained.value[0] && !retained.value[0].option));
-const retainedEntries = computed(() => retained.value.map(({ option, value }) => ({
+// A cascade shows the value it holds in its own trigger, available or not.
+const retainedEntries = computed(() => props.control.presentation === "cascade" ? [] : retained.value.map(({ option, value }) => ({
   label: option?.label ?? (typeof value === "string" ? value : JSON.stringify(value)),
   note: option?.disabledReason ?? t("platform.formOptionNoLonger"),
 })));
@@ -229,6 +231,15 @@ const tagEntry = computed(() => {
       </template>
       <span v-else class="sdk-form-select-tag-empty">{{ control.placeholder || "—" }}</span>
     </div>
+    <form-select-cascade
+      v-else-if="control.presentation === 'cascade'"
+      :options="control.options"
+      :value="value"
+      :label="label"
+      :placeholder="control.placeholder ?? undefined"
+      :disabled="disabled"
+      @change="emit('change', $event)"
+    ></form-select-cascade>
     <el-select
       v-else
       :model-value="control.multiple ? dropdownValues : singleDropdownValue"

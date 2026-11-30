@@ -71,7 +71,11 @@ const fields: PanelFormDescription["fields"] = [
   field("/icon", "Avatar", { kind: "hidden" }),
   field("/enabled", "Enabled", { kind: "switch" }),
   field("/systemPrompt", "Instructions", { kind: "text", presentation: "markdown" }),
-  field("/modelSelection/modelId", "Model", reference("platform:ModelOption")),
+  field("/modelSelection", "Model", { kind: "select", presentation: "cascade", options: [
+    { value: { modelId: null }, label: "Follow domain default", description: null, disabled: false, disabledReason: null },
+    { value: { modelId: "openai/gpt-4o" }, label: "Default (omit)", description: null, disabled: false, disabledReason: null, groupPath: ["GPT-4o"] },
+    { value: { modelId: "openai/gpt-4o", reasoningLevel: "low" }, label: "Low", description: null, disabled: false, disabledReason: null, groupPath: ["GPT-4o"] },
+  ] }),
   field("/skills", "Skills", reference("platform:Skill", true)),
   field("/classNames", "Data scope", { kind: "reference", objectType: "platform:ObjectType", multiple: true, relatedObjectTypes: ["platform:Relationship"] }),
   field("/enabledMcpServiceIds", "MCP services", { kind: "hidden" }),
@@ -95,7 +99,6 @@ function admitted({ memberPath: [{ member }], inputs }: Read): unknown {
 const option = (primaryKey: string, value: unknown, label: string) => ({ primaryKey, value, label });
 /** Each picker's catalogue, as its owner lists it through Node's read entry. */
 const catalogues: Record<string, ReturnType<typeof option>[]> = {
-  model: [option("openai/gpt-4o", "openai/gpt-4o", "GPT-4o")],
   skills: [option("sql", sql, "SQL"), option("chart", chart, "Charts")],
   executor: [option("user-1", "user-1", "Alice")],
 };
@@ -163,6 +166,18 @@ function expectRefusedSave(sent: Sent[]) {
     && request.path.startsWith("/api/assistant/"))).toEqual([]);
 }
 
+/** Choose a model, then one of its reasoning levels, in the owner's cascade field. */
+async function pickModel(model: string, level: string) {
+  fieldItem("/modelSelection")!.querySelector<HTMLButtonElement>(".sdk-form-cascade-trigger")!.click();
+  const entry = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".sdk-form-cascade-item")]
+    .find(item => item.querySelector(".sdk-form-cascade-label")?.textContent?.trim() === label);
+  await vi.waitFor(() => expect(entry(model)).toBeTruthy());
+  entry(model)!.click();
+  await vi.waitFor(() => expect(entry(level)).toBeTruthy());
+  entry(level)!.click();
+  await nextTick();
+}
+
 /** Picks one choice of a picker the way a reader does: open its list and click the choice. */
 async function pick(path: string, label: string) {
   fieldItem(path)!.querySelector<HTMLElement>(".el-select__wrapper")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -225,7 +240,7 @@ it("edits one agent's definition as one form: its fields, model, skills and data
     name.value = "e2e-agent-settings v2";
     name.dispatchEvent(new Event("input"));
     fieldItem("/enabled")!.querySelector<HTMLElement>(".el-switch")!.click();
-    await pick("/modelSelection/modelId", "GPT-4o");
+    await pickModel("GPT-4o", "Low");
     await pick("/skills", "Charts");
     // The data scope: a class, then the classes one relationship away from the chosen ones.
     node("Invoice").dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -261,12 +276,12 @@ it("opens a new agent with the owner's defaults, and its create is the owner's t
     name.value = "e2e-new-agent";
     name.dispatchEvent(new Event("input"));
     // A new agent's model, skills and data scope are chosen as an existing one's are, into the form that creates it.
-    await pick("/modelSelection/modelId", "GPT-4o");
+    await pickModel("GPT-4o", "Low");
     await pick("/skills", "SQL");
     await vi.waitFor(() => expect(node("Invoice")).toBeTruthy());
     node("Invoice").dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await vi.waitFor(() => expect(node("Invoice").classList.contains("selected")).toBe(true));
-    expect(fieldItem("/modelSelection/modelId")?.textContent).toContain("GPT-4o");
+    expect(fieldItem("/modelSelection")?.textContent).toContain("GPT-4o · Low");
     expect(fieldItem("/skills")?.textContent).toContain("SQL");
     await nextTick();
     formSave().click();
@@ -305,7 +320,7 @@ it("waits for the new form before showing reference values and puts Save after a
     await vi.waitFor(() => expect(document.querySelector(".panel-host-coded .sdk-owner-form-actions")).toBeNull());
     await router.push(panelAddress(previewPath, { mode: "create" }));
     await vi.waitFor(() => expect(reads(sent).some(read => read.dataName === "createForm")).toBe(true));
-    expect(fieldItem("/modelSelection/modelId")).toBeNull();
+    expect(fieldItem("/modelSelection")).toBeNull();
     expect(fieldItem("/skills")).toBeNull();
     release();
     await vi.waitFor(() => expect(fieldItem("/skills")).not.toBeNull());

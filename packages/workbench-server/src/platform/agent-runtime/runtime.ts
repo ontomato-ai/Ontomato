@@ -5,6 +5,7 @@ import type {
   RuntimeStartRunRequest,
   RuntimeRunSnapshot,
 } from "@ontomato/contracts/agent-runtime";
+import type { ModelSelection } from "@ontomato/contracts/model-settings";
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
 import { getQueryTimeoutMs } from "../../config/query-settings";
 import { getLogContext } from "../../logging/log-context";
@@ -24,9 +25,10 @@ const PAGE_CONTROL_RULE = [
   "Use `fill_form` for edits and let the page supply its current form values when saving. In default confirmation mode, `page_action` prepares the intent and returns `awaiting_confirmation` immediately while the confirmation prompt appears in the conversation; do not wait or poll. When the user confirms in the conversation, the page verifies that the instance, target, and form contents have not changed before dispatching. In full-auto sessions, `page_action` executes immediately.",
   "Everything else — reading, retrieval, charts, reports, and data outside page operations — keeps its own commands.",
 ].join("\n");
+/** A run's definition; the agent's reasoning level travels with its model for the runtime to send through the gateway. */
 export function runDefinition(
   systemPrompt: string,
-  modelId: string | null,
+  { modelId, reasoningLevel }: ModelSelection,
   skills: RuntimeStartRunRequest["definition"]["skills"],
   locale?: string,
   externalMcp: RuntimeStartRunRequest["definition"]["externalMcp"] = [],
@@ -37,6 +39,7 @@ export function runDefinition(
     systemPrompt: [systemPrompt, pageControl ? PAGE_CONTROL_RULE : "", getOutputLanguageInstruction(resolveLocale(locale))]
       .filter(Boolean).join("\n\n"),
     modelId,
+    ...(reasoningLevel !== undefined && { reasoningLevel }),
     skills,
     externalMcp,
     sandbox: {
@@ -132,7 +135,7 @@ export async function startAuxiliary(input: AuxiliaryInput) {
     input: { role: "user", content: input.message, timestamp: Date.now() },
     definition: runDefinition(
       input.systemPrompt,
-      null,
+      { modelId: null },
       [],
       credentials.locale,
     ),

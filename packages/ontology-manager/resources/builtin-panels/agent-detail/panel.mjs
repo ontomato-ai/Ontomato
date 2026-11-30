@@ -377,11 +377,6 @@ await mountPanel({
       return draftName || undefined;
     });
 
-    const modelPickerKey = computed(() => {
-      const engine = liveDraftValues.value?.engine;
-      return `${selectedKey.value}:${typeof engine === "string" ? engine : ""}`;
-    });
-
     // Data scope mode and its ObjectList synchronization. The form remains the only owner of `/classNames`.
     const classScopeMode = ref("graph");
     const classScopeModeOptions = computed(() => [
@@ -950,7 +945,6 @@ await mountPanel({
       resetActiveSectionDefaults,
       liveIcon,
       liveTitle,
-      modelPickerKey,
       promptPreview,
       classScopeMode,
       classScopeModeOptions,

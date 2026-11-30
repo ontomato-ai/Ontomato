@@ -220,7 +220,7 @@ export async function prepareDiagnosis(session: string, run: string, input: Agen
       ...chartSources.map(({ root, ref }) => publishSkill(root, ref)),
     ]);
     const skills = published.map(({ skill, digest }) => ({ skill, digest }));
-    const definition = runDefinition(instructions, (await readDiagnosisModel(owner.domainId)).modelSelection.modelId, skills, language);
+    const definition = runDefinition(instructions, (await readDiagnosisModel(owner.domainId)).modelSelection, skills, language);
     definition.agentId = DIAGNOSIS_AGENT_ID;
     const inserted = await db().query(
       `INSERT INTO ${table("ops_run_intents")} (id,session_id,fingerprint,definition,language) VALUES($1,$2,$3,$4,$5)
