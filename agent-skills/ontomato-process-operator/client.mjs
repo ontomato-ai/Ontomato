@@ -269,8 +269,14 @@ async function myActions() {
   const actions = await post('/action/queryList', { purpose: 'execute' });
   return {
     user: { id: user.id, loginCode: user.loginCode, userName: user.userName },
-    actions: actions.map(({ id, name, status, approvalMode, target }) => ({
-      actionId: id, name, status, approvalMode, target,
+    actions: actions.map(({ id, name, status, approvalMode, target, agentAvailable, agentUnavailableReason }) => ({
+      actionId: id,
+      name,
+      status,
+      approvalMode,
+      target,
+      ...(agentAvailable !== undefined ? { agentAvailable } : {}),
+      ...(agentUnavailableReason ? { agentUnavailableReason } : {}),
     })),
   };
 }
