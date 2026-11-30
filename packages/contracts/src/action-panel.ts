@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { runtimeJsonObjectSchema, runtimeJsonValueSchema, type RuntimeJsonValue } from "./agent-runtime-values";
+import { annotatedCodeFileSchema, annotatedCodeOutputColumnSchema } from "./annotated-code";
 
 /*
  * What an Action panel reads about one saved Action besides its record and form: the definition the data engine derives
@@ -23,6 +24,7 @@ type Details = { [detail: string]: RuntimeJsonValue };
 
 export type ActionCodeSegment = {
   id: string;
+  file?: string;
   kind: ActionSegmentKind;
   /** The owner's name for the kind in the reader's language. */
   kindLabel: string;
@@ -37,6 +39,7 @@ export type ActionCodeSegment = {
 /** One explained part of the saved code, by its line range; nested parts sit at any depth. */
 export const actionCodeSegmentSchema: z.ZodType<ActionCodeSegment> = z.lazy(() => z.object({
   id: z.string().min(1),
+  file: z.string().min(1).optional(),
   kind: actionSegmentKindSchema,
   kindLabel,
   title: z.string().min(1),
@@ -75,9 +78,11 @@ export const actionBusinessMeaningSchema = z.object({
  */
 export const actionExplanationSchema = z.object({
   code: z.string().optional(),
+  files: z.array(annotatedCodeFileSchema).min(1).optional(),
   codeHash: z.string().min(1).optional(),
   explanationVersion: z.number().int().optional(),
   codeSegments: z.array(actionCodeSegmentSchema),
+  outputColumns: z.array(annotatedCodeOutputColumnSchema).optional(),
   businessMeaning: actionBusinessMeaningSchema.optional(),
 }).strict();
 export type ActionExplanation = z.infer<typeof actionExplanationSchema>;

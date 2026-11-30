@@ -34,7 +34,7 @@ Use the platform's data-free interface components directly as template tags in `
 
 - **Page header**: `<page-header>` (pure presentational header with `title`, `description`, `back-label`, `#actions`, and `:draft` wired to `usePanelFormDraft`).
 - **UI primitives & directives**: `<sdk-*>` tags (`<sdk-button>`, `<sdk-input>`, `<sdk-dialog>`, `<sdk-drawer>`, `<sdk-tag>`, `<sdk-tabs>`, …) and `v-sdk-*` directives (`v-sdk-loading`, `v-sdk-infinite-scroll`, `v-sdk-popover`). See `docs/components/ui-primitives.md` for the full list.
-- **Data-free display widgets**: `<markdown-view>`, `<code-editor readonly>`, `<e-chart>`, `<table-preview>`, `<html-preview>`, `<form-fields>`.
+- **Data-free display widgets**: `<markdown-view>`, `<code-editor readonly>`, `<file-bundle-editor>`, `<e-chart>`, `<table-preview>`, `<html-preview>`, `<form-fields>`.
 
 ## Compose a panel
 

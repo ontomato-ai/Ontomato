@@ -289,6 +289,8 @@ const simpleControls = [
     /** JSON source edits the owner's JSON value, with a parse error on this field. */
     language: z.enum(["javascript", "json", "markdown", "html", "python", "text"]),
   }).strict(),
+  /** A multi-file code bundle edited as `Array<{ path: string; content: string }>`. */
+  z.object({ kind: z.literal("code-files") }).strict(),
   /** Each editable row is one string in the owner's JSON array. */
   z.object({ kind: z.literal("string-array") }).strict(),
   z.object({

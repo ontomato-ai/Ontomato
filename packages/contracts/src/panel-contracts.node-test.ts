@@ -3327,6 +3327,9 @@ test("an object control must declare the child fields a reader fills", async () 
   assert.equal(parses({ kind: "object", fields: [child] }).success, true);
   // A whole JSON document a reader takes as source is a code control, not an object.
   assert.equal(parses({ kind: "code", language: "json" }).success, true);
+  // A multi-file bundle uses the dedicated code-files control.
+  assert.equal(parses({ kind: "code-files" }).success, true);
+  assert.equal(parses({ kind: "code-files", extra: true }).success, false);
 });
 
 test("a Markdown string is a text control in its Markdown presentation, with no kind of its own", async () => {

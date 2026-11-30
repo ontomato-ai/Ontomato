@@ -18,8 +18,7 @@ export interface MetricViewRead {
 export function createMetricViewsClient(request: Pick<ManagerRequest, "post" | "text">) {
   async function read(input: MetricViewRead) {
     const definition = await request.post("/metricView/queryById", { id: input.id });
-    const parameters = definition.data?.function?.queryPackage?.manifest?.parameterDefs
-      ?? definition.data?.function?.parameters ?? [];
+    const parameters = definition.data?.function?.parameters ?? [];
     const defaults = Object.fromEntries(parameters
       .filter((parameter: { name: string; value?: unknown }) => Object.hasOwn(parameter, "value") && parameter.value !== null)
       .map((parameter: { name: string; value: unknown }) => [parameter.name, parameter.value]));

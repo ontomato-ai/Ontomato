@@ -109,6 +109,7 @@ export { default as ObjectTree } from "../base/ObjectTree.vue";
 export { default as ServiceLogColumn } from "../base/ServiceLogColumn.vue";
 export { default as ObjectTextReader } from "../base/ObjectTextReader.vue";
 export { default as AnnotatedCode } from "../base/AnnotatedCode.vue";
+export { default as FileBundleEditor } from "../base/FileBundleEditor.vue";
 export { default as ConversationEntry } from "../base/ConversationEntry.vue";
 export { default as PanelData } from "../base/PanelData.vue";
 export { default as CurrentEntry } from "../base/CurrentEntry.vue";

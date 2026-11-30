@@ -17,7 +17,8 @@
 ## 填写表单与保存
 
 - 用 `fill_form` 往 `definition` 填入要改或新建的字段（页面在页头标出未保存改动，离开时由平台拦截确认）；需要保存时用 `page_action` 调用 `definition.save`（`platform:Function.save`）。
-- 读函数（`OPERATION_READ`）保存必须包含完整的 `queryPackage`（含 `manifest` 和 `files`），可选 `returnDef.columnLabels`；写函数（`OPERATION_WRITE`）保存必须包含带 `# ontomato-python:2` 标记的 `code`，可选 `parameters`（`[{name, type, description, sample, classNames}]`，`type` 限于 `TYPE_STRING`、`TYPE_NUMBER`、`TYPE_TIME`、`TYPE_STRING_ARRAY`、`TYPE_NUMBER_ARRAY`、`TYPE_TIME_ARRAY`）与 `returnDef.classNames`。
+- 读函数（`OPERATION_READ`）与写函数（`OPERATION_WRITE`）统一使用文件包 `/files`（`Array<{ path, content }>`，必须含带 `# ontomato-python:2` 标记的 `main.py`）和顶层参数 `/parameters`（`[{name, type, description, sample, classNames}]`，`type` 限于 `TYPE_STRING`、`TYPE_NUMBER`、`TYPE_TIME`、`TYPE_STRING_ARRAY`、`TYPE_NUMBER_ARRAY`、`TYPE_TIME_ARRAY`）；读函数可选 `/returnDef/columnLabels`，写函数可选 `/returnDef/classNames`。
+- 详情态提供「定义」与「代码解释」两个标签页（展示多文件分段解释、返回表列来源与业务含义），页头支持「重新解释」（`reExplain.reExplain`），编辑已发布函数文件包时可先执行「解释当前草稿」（`explainDraft.explainDraft`）获取 `explanationRef` 后再保存。
 - 表单读的 `errors` 是属主对当前值的校验意见，`fields[].readOnlyReason` 说明只读原因。
 
 ## 删除与只读规则

@@ -53,7 +53,7 @@
     "messages": {
       "en": {
         "panel.name": "Functions",
-        "panel.description": "Maintain query packages and column labels for read functions, or parameters and code for write functions",
+        "panel.description": "Maintain unified file bundles, parameters, and column labels for read and write functions",
         "newFunction": "New function",
         "itemCount": "{count} items",
         "search.placeholder": "Search functions by name or description",
@@ -68,7 +68,7 @@
       },
       "zh-CN": {
         "panel.name": "函数",
-        "panel.description": "维护读函数的查询逻辑包与列标签，或写函数的参数与代码",
+        "panel.description": "维护读函数与写函数的多文件代码包、参数定义与列标签",
         "newFunction": "新建函数",
         "itemCount": "{count} 项",
         "search.placeholder": "按名称或说明搜索函数",

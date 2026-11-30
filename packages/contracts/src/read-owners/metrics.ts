@@ -2,13 +2,14 @@ import { chartProjectionTemplateSchema, dashboardMetricOutputSchema, type Dashbo
 import { sdkGenericPanelReadResultShapes as sdkResults } from "../panel-operations";
 import {
   CREATE_DASHBOARD, CREATE_DASHBOARD_GROUP, DASHBOARD, DASHBOARD_CARD, DELETE_DASHBOARD,
-  DELETE_DASHBOARD_CARD, DELETE_DASHBOARD_GROUP, DELETE_FUNCTION, DELETE_METRIC_VIEW, FUNCTION, METRIC_VIEW,
-  RENAME_DASHBOARD, RENAME_DASHBOARD_CARD, RENAME_DASHBOARD_GROUP, SAVE_DASHBOARD_LAYOUT,
-  SET_METRIC_VIEW_STATUS, TEST_EXECUTE_METRIC_VIEW, TEST_METRIC_VIEW,
+  DELETE_DASHBOARD_CARD, DELETE_DASHBOARD_GROUP, DELETE_FUNCTION, DELETE_METRIC_VIEW, EXPLAIN_FUNCTION_DRAFT,
+  FUNCTION, METRIC_VIEW, RE_EXPLAIN_FUNCTION, RENAME_DASHBOARD, RENAME_DASHBOARD_CARD, RENAME_DASHBOARD_GROUP,
+  SAVE_DASHBOARD_LAYOUT, SET_METRIC_VIEW_STATUS, TEST_EXECUTE_METRIC_VIEW, TEST_METRIC_VIEW,
 } from "../platform-object-identifiers";
 import {
   countRead, definitionFormParams, describeType, modelReads, type OwnerObjectDeclaration, type OwnerReadDeclaration,
 } from "../platform-read-declarations";
+import { actionAnnotatedCodeShape } from "./actions";
 
 const metricViewOutputShape = {
   id: "platform:MetricView/Output", schema: dashboardMetricOutputSchema, replaces: ["metricOutput"],
@@ -55,6 +56,7 @@ export const metricAndDashboardTypes: Readonly<Record<string, OwnerObjectDeclara
         result: sdkResults.panelRecordQuery,
       },
       ...modelReads,
+      annotatedExplanation: { source: "object", parameterMode: "fixed", params: {}, result: actionAnnotatedCodeShape },
       result: metricResultRead,
     },
     operations: [`${METRIC_VIEW}.save`, SET_METRIC_VIEW_STATUS, DELETE_METRIC_VIEW, TEST_METRIC_VIEW, TEST_EXECUTE_METRIC_VIEW],
@@ -139,7 +141,8 @@ export const metricAndDashboardTypes: Readonly<Record<string, OwnerObjectDeclara
         result: sdkResults.panelRecordQuery,
       },
       ...modelReads,
+      annotatedExplanation: { source: "object", parameterMode: "fixed", params: {}, result: actionAnnotatedCodeShape },
     },
-    operations: [`${FUNCTION}.save`, DELETE_FUNCTION],
+    operations: [`${FUNCTION}.save`, DELETE_FUNCTION, RE_EXPLAIN_FUNCTION, EXPLAIN_FUNCTION_DRAFT],
   },
 };

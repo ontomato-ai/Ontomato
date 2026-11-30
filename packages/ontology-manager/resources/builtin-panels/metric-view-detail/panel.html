@@ -36,14 +36,71 @@
     min-width: 0;
     padding: var(--spacing-md) var(--page-gutter) calc(var(--page-content-gap) + var(--pane-dock-space, 0px));
   }
-  .mv-detail-body [data-field="/function/queryPackage"] .sdk-form-code {
-    min-height: 360px !important;
+  .mv-detail-body [data-field="/function/files"] .sdk-form-code-files .sdk-form-code {
+    min-height: 300px !important;
   }
   .mv-detail-body [data-field="/function/returnDef/columnLabels"] .sdk-form-code {
     min-height: 88px !important;
   }
-  .mv-detail-body [data-field="/function/code"] .sdk-form-code {
-    min-height: 180px !important;
+  .mv-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-xs);
+    border-bottom: 1px solid var(--ui-divider);
+  }
+  .mv-tab {
+    padding: var(--spacing-xs) var(--spacing-sm);
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: none;
+    cursor: pointer;
+    color: var(--sdk-text-color-regular);
+    font: inherit;
+    font-size: var(--text-sm);
+  }
+  .mv-tab[aria-selected="true"] {
+    border-bottom-color: var(--sdk-color-primary);
+    color: var(--brand-link);
+    font-weight: var(--font-semibold);
+  }
+  .mv-draft-explain-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-xs) var(--spacing-sm);
+    border: 1px solid var(--ui-divider);
+    border-radius: var(--radius-sm);
+    background: var(--ui-fill-tertiary);
+    font-size: var(--text-xs);
+    color: var(--sdk-text-color-regular);
+  }
+  .mv-draft-explain-bar.is-ready {
+    border-color: var(--sdk-color-success-light-7, var(--ui-divider));
+    background: var(--sdk-color-success-light-9, var(--ui-fill-tertiary));
+    color: var(--sdk-color-success-text, var(--sdk-text-color-primary));
+  }
+  .mv-draft-explain-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .mv-draft-explain-error {
+    color: var(--sdk-color-danger-text);
+  }
+  .mv-detail-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    min-width: 0;
+  }
+  .mv-detail-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    min-width: 0;
   }
   .mv-state-box {
     display: flex;
@@ -148,7 +205,47 @@
       </div>
     </div>
     <div v-else-if="formMounted" class="mv-detail-body">
-      <projection slot="definition" @saved="onSaved" @discarded="onDiscarded"></projection>
+      <div v-if="detailReady" class="mv-tabs" role="tablist">
+        <button
+          v-for="tab in tabs"
+          :key="tab.key"
+          type="button"
+          class="mv-tab"
+          role="tab"
+          :aria-selected="activeTab === tab.key"
+          @click="activeTab = tab.key"
+        >
+          {{ t(tab.label) }}
+        </button>
+      </div>
+
+      <div v-show="!detailReady || activeTab === 'definition'" class="mv-detail-form">
+        <div
+          v-if="detailReady && filesDirty"
+          class="mv-draft-explain-bar"
+          :class="{ 'is-ready': draftExplanationReady }"
+          role="status"
+        >
+          <div class="mv-draft-explain-text">
+            <span>{{ draftExplanationReady ? t("metricViews.draftExplainReady") : t("metricViews.draftExplainHint") }}</span>
+            <span v-if="explainDraftError" class="mv-draft-explain-error" role="alert">{{ explainDraftError }}</span>
+          </div>
+          <sdk-button
+            size="small"
+            :loading="explainDraftRunning"
+            :disabled="explainDraftRunning"
+            @click="runExplainDraft"
+          >
+            {{ t("metricViews.explainDraft") }}
+          </sdk-button>
+        </div>
+
+        <projection slot="definition" @saved="onSaved" @discarded="onDiscarded"></projection>
+      </div>
+
+      <section v-if="detailReady && activeTab === 'code'" class="mv-detail-section">
+        <projection slot="explanation"></projection>
+      </section>
     </div>
 
     <sdk-dialog v-model="dialogOpen" :title="t('metricViews.testTitle')" width="min(920px, calc(100% - 24px))">

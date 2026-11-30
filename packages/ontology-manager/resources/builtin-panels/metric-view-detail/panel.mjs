@@ -8,6 +8,20 @@ import {
 } from "@ontomato/sdk/panel";
 
 const CATALOG_PATH = "/ontology/assets/metrics";
+const TABS = [
+  { key: "definition", label: "metricViews.tabDefinition" },
+  { key: "code", label: "metricViews.tabCode" },
+];
+
+function serializeFiles(files) {
+  if (!Array.isArray(files)) return "";
+  return JSON.stringify(
+    files
+      .filter((item) => item && typeof item === "object")
+      .map((item) => ({ path: String(item.path ?? ""), content: String(item.content ?? "") }))
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+  );
+}
 
 /*
  * Metric view detail panel: full-width edit and create entry with a single-row <page-header>, header Save/Discard draft
@@ -25,6 +39,10 @@ await mountPanel({
     const selected = computed(() => state.value.selected ?? null);
     const selectedKey = computed(() => selected.value?.primaryKey ?? "");
     const isCreateMode = computed(() => !selectedKey.value && state.value.mode === "create");
+    const activeTab = computed({
+      get: () => (typeof state.value.activeTab === "string" && state.value.activeTab ? state.value.activeTab : "definition"),
+      set: (value) => instance.state.set("activeTab", value || "definition"),
+    });
 
     const headerStatus = usePanelOutput("header", "status");
     const headerError = usePanelOutput("header", "errorMessage");
@@ -80,10 +98,64 @@ await mountPanel({
     ));
     const functionRecord = computed(() => (hasFunctionDraft.value ? formValues.value.function : {}));
     const parameterDefs = computed(() => {
-      const declared = functionRecord.value.queryPackage?.manifest?.parameterDefs ?? functionRecord.value.parameters ?? [];
+      const declared = functionRecord.value.parameters ?? [];
       return Array.isArray(declared) ? declared.filter((def) => def && def.name && String(def.name).trim() !== "") : [];
     });
     const bindingRows = computed(() => (Array.isArray(formValues.value.bindings) ? formValues.value.bindings : []));
+
+    const currentFilesSignature = computed(() => serializeFiles(functionRecord.value.files));
+    const filesDirty = computed(() => {
+      if (!detailReady.value || detailDraft.value?.dirty !== true) return false;
+      const handle = instance.forms.handle("definition");
+      return Boolean(handle?.dirtyFields.value.has("/function/files"));
+    });
+    const explainedSignature = ref("");
+    const explainDraftError = ref("");
+    const draftExplanationReady = computed(
+      () => Boolean(explainedSignature.value) && explainedSignature.value === currentFilesSignature.value,
+    );
+
+    watch(currentFilesSignature, (next) => {
+      if (explainedSignature.value && explainedSignature.value !== next) {
+        explainedSignature.value = "";
+      }
+      explainDraftError.value = "";
+    });
+
+    const explainDraftOp = usePanelOperation("explainDraft", "explainDraft", {
+      available: () => detailReady.value && filesDirty.value,
+      onSettled: (result) => {
+        explainDraftError.value = "";
+        const refId = result?.kind === "json" && result.value && typeof result.value === "object"
+          ? result.value.explanationRef
+          : null;
+        if (typeof refId === "string" && refId.length > 0) {
+          explainedSignature.value = currentFilesSignature.value;
+          instance.forms.handle("definition")?.set("/explanationRef", refId);
+          panel.notify({ kind: "success", text: t("metricViews.draftExplainDone") });
+        }
+      },
+      onError: (error) => {
+        explainDraftError.value = error.message;
+      },
+    });
+    const explainDraftRunning = explainDraftOp.running;
+
+    function runExplainDraft() {
+      if (explainDraftRunning.value || !filesDirty.value) return;
+      explainDraftError.value = "";
+      void explainDraftOp.run();
+    }
+
+    watch(
+      isCreateMode,
+      (creating) => {
+        if (creating && activeTab.value !== "definition") {
+          activeTab.value = "definition";
+        }
+      },
+      { immediate: true },
+    );
 
     async function onSaved(saved) {
       // ObjectForm.settleSave calls moveTo synchronously before emitting saved, so check mode === "create" as well.
@@ -420,8 +492,15 @@ await mountPanel({
       jsonError.value = "";
     }
 
-    watch(selectedKey, () => {
+    watch(selectedKey, (next, prev) => {
       resetTrialResults();
+      if (next !== prev) {
+        explainedSignature.value = "";
+        explainDraftError.value = "";
+        if (state.value.activeSegmentId != null) {
+          instance.state.set("activeSegmentId", null);
+        }
+      }
     });
 
     function parameterLabel(parameter) {
@@ -457,6 +536,8 @@ await mountPanel({
     }
 
     return {
+      tabs: TABS,
+      activeTab,
       selectedKey,
       isCreateMode,
       recordStatus,
@@ -464,6 +545,11 @@ await mountPanel({
       detailReady,
       formMounted,
       detailDraft,
+      filesDirty,
+      draftExplanationReady,
+      explainDraftRunning,
+      explainDraftError,
+      runExplainDraft,
       createTitle,
       hasFunctionDraft,
       parameterDefs,
