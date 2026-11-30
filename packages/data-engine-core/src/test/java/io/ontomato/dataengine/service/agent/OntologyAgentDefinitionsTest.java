@@ -46,8 +46,7 @@ class OntologyAgentDefinitionsTest {
     assertEquals(
         List.of(
             "SKILL.md",
-            "scripts/dataset.mjs",
-            "references/query-package.md"),
+            "scripts/dataset.mjs"),
         paths);
   }
 
