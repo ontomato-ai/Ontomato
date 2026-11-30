@@ -74,6 +74,13 @@
           "type": "string"
         },
         "external": true
+      },
+      "conversationDescription": {
+        "type": {
+          "kind": "scalar",
+          "type": "string"
+        },
+        "external": true
       }
     },
     "members": {
@@ -100,6 +107,8 @@
           "agentId": { "state": "requestedAgentId" },
           "agentKind": { "state": "requestedAgentKind" },
           "sessionApplicationId": { "state": "sessionApplicationId" },
+          "description": { "state": "conversationDescription" },
+          "placeholder": { "state": "conversationDescription" },
           "artifact": { "state": "artifact" },
           "draft": {
             "state": "draft"

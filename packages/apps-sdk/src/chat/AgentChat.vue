@@ -38,6 +38,8 @@ const props = withDefaults(
     showHeader?: boolean;
     /** Optional panel message key (`content.messages`) overriding the input placeholder. */
     placeholderKey?: string;
+    /** Direct input placeholder; takes precedence over `placeholderKey`. */
+    placeholder?: string;
     /** Active conversation session ID; bind via `state: { sessionId: "..." }` to persist or deep-link a session. */
     sessionId?: string | null;
     /** When supplied, the session address must belong to this application before opening. */
@@ -359,7 +361,7 @@ function translated(key: string | undefined) {
 
 const effectiveLabels = computed<ShellLabels>(() => {
   const base = props.labels ?? defaultLabels.value;
-  return { ...base, placeholder: translated(props.placeholderKey) ?? base.placeholder };
+  return { ...base, placeholder: props.placeholder ?? translated(props.placeholderKey) ?? base.placeholder };
 });
 const greeting = computed(() => translated(props.greetingKey) ?? props.greeting);
 const description = computed(() => translated(props.descriptionKey) ?? props.description);

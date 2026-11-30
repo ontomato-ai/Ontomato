@@ -16,6 +16,8 @@
         "agentId": { "kind": "scalar", "type": "string" },
         "agentKind": { "kind": "scalar", "type": "string" },
         "sessionApplicationId": { "kind": "scalar", "type": "string" },
+        "description": { "kind": "scalar", "type": "string" },
+        "placeholder": { "kind": "scalar", "type": "string" },
         "artifact": { "kind": "json" },
         "draft": {
           "kind": "scalar",

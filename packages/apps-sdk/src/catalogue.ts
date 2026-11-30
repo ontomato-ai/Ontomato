@@ -167,7 +167,7 @@ const components: readonly ComponentMetadata[] = [
       contextSuffix: { kind: "json" },
     },
     configProps: [
-      "showHeader", "placeholderKey", "sessionContext", "sessionApplicationId", "collapsed", "greeting", "greetingKey", "description",
+      "showHeader", "placeholderKey", "placeholder", "sessionContext", "sessionApplicationId", "collapsed", "greeting", "greetingKey", "description",
       "descriptionKey", "feedback", "customInput", "artifactRenderers", "inlineArtifactAlreadyShown",
     ],
     parts: [

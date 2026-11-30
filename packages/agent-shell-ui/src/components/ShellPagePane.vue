@@ -78,7 +78,7 @@ const paneStyle = computed(() => ({
       <button v-if="view === 'full'" type="button" class="pane-button pane-menu" :aria-label="labels.menu" @click="emit('menu')">
         <Menu :size="18" />
       </button>
-      <slot name="header"><span class="pane-spacer" aria-hidden="true" /></slot>
+      <slot name="header"><span class="pane-title">{{ feature?.label }}</span></slot>
       <ActionTooltip :content="layoutLabel">
         <button type="button" class="pane-button pane-layout" :aria-label="layoutLabel" @click="toggleLayout">
           <Columns2 v-if="view === 'full'" :size="16" aria-hidden="true" />
@@ -174,9 +174,14 @@ const paneStyle = computed(() => ({
   padding-block: var(--spacing-xs);
   border-bottom-color: var(--ui-divider);
 }
-.pane-spacer {
+.pane-title {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  color: var(--el-text-color-primary);
+  font-weight: var(--font-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .pane-button {
   display: grid;

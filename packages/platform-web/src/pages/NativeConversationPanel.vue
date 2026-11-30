@@ -126,13 +126,21 @@ const labels = computed<PanelHostLabels>(() => ({
   refresh: t("common.refresh"),
 }));
 const language = computed(() => ({ locale: locale.value, fallback: String(fallbackLocale.value) }));
+const entryInputs = computed(() => {
+  if (!placement.value) return {};
+  const base = panelEntryInputs(placement.value.use, frame?.frameState.value ?? {});
+  const descriptions = props.conversationEntry?.descriptions;
+  if (!descriptions) return base;
+  const description = descriptions[locale.value] ?? descriptions[String(fallbackLocale.value)] ?? descriptions.en;
+  return description ? { ...base, conversationDescription: description } : base;
+});
 </script>
 
 <template>
   <PanelHost
     v-if="placement"
     :key="placement.use.panelId"
-    :entry-inputs="panelEntryInputs(placement.use, frame?.frameState.value ?? {})"
+    :entry-inputs="entryInputs"
     ref="host"
     class="native-conversation-panel"
     :port="placement.port"

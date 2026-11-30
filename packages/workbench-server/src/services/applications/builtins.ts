@@ -311,6 +311,7 @@ export const workbenchApplications: BuiltinApplication[] = [
         "zh-CN": "诊断智能体与服务故障"
       },
       "icon": "diagnosis",
+      "includePlatformAgentsInChat": false,
       "groups": [
         {
           "key": "autotest",
@@ -339,6 +340,16 @@ export const workbenchApplications: BuiltinApplication[] = [
           "fr": "Nouvelle discussion",
           "it": "Nuova chat",
           "ar": "محادثة جديدة"
+        },
+        "descriptions": {
+          "en": "Describe symptoms, or paste a Turn Key…",
+          "zh-CN": "描述现象，或贴上 Turn Key…",
+          "zh-TW": "描述現象，或貼上 Turn Key…",
+          "ja": "事象を入力、または Turn Key を貼り付け…",
+          "de": "Symptome beschreiben oder Turn Key einfügen…",
+          "fr": "Décrivez les symptômes ou collez une clé Turn…",
+          "it": "Descrivi i sintomi o incolla una Turn Key…",
+          "ar": "صف الأعراض أو الصق مفتاح Turn…"
         },
         "kind": "frame-conversation",
         "defaultAgent": { "kind": "preset", "agentKind": "ops-diagnosis" },
