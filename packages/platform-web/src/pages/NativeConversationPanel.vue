@@ -105,9 +105,13 @@ watch(() => props.conversationEntry ? null : routeOpenedEntry(route, platformRou
     placement.value = null;
     return;
   }
+  const use: ApplicationPanelUse = {
+    ...opened.use,
+    inputs: { ...opened.use.inputs, sessionApplicationId: { literal: "agents" } },
+  };
   placement.value = {
-    use: opened.use,
-    port: platformPanelHost(opened.applicationId, opened.use, changed, undefined, undefined, pageCounter,
+    use,
+    port: platformPanelHost(opened.applicationId, use, changed, undefined, undefined, pageCounter,
       undefined, undefined, () => props.display, props.feed, opened.content, props.chat, serveNativeComposer),
   };
 }, { immediate: true });

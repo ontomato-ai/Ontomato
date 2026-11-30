@@ -112,7 +112,7 @@ const pilot = (address: string) => resolvePilot(address);
 /** An in-app address that names a page this assembly mounts beside a conversation; a host elsewhere is never one. */
 function featureForAddress(address: string): ShellFeatureDeclaration | null {
   const path = address.split("?", 1)[0];
-  return workbench.value.features.find((feature) => feature.address && feature.address.split("?", 1)[0] === path) ?? null;
+  return props.features.find((feature) => feature.address && feature.address.split("?", 1)[0] === path) ?? null;
 }
 
 function resolvePage(href: string): DisplayPage | null {
@@ -200,7 +200,11 @@ useUnsavedChanges({
 watch(
   () => {
     const embedded = queryText(route.query.page);
-    if (embedded && pilot(embedded)) return { address: embedded, view: "side" as const };
+    if (embedded && pilot(embedded)) {
+      return props.conversationPath
+        ? { address: embedded, view: "side" as const }
+        : { address: embedded, view: undefined };
+    }
     if (props.conversationPath && route.path !== props.conversationPath) {
       const address = route.fullPath;
       if (pilot(address)) return { address, view: "full" as const };
