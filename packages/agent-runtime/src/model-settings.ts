@@ -190,31 +190,6 @@ export class RuntimeModelSettings {
     return this.resolveConfigured(chosen!, model.connection, data.connections[model.connection]!, model,
       name == null ? data.defaultReasoningLevel : selection);
   }
-  /**
-   * Resolves a chat model for direct completion, optionally selecting the model's lowest supported
-   * reasoning level (e.g. "none", "minimal", "low") when no explicit non-default level is provided.
-   */
-  async resolveChat(
-    domain: string,
-    name?: string | null,
-    selection?: ReasoningSelection | null,
-    preferLowest = false,
-  ): Promise<ResolvedChatModel> {
-    const data = await this.read(domain);
-    const chosen = name ?? data.defaultModel;
-    const model = configuredModel(data, chosen, "chat");
-    if (!model)
-      throw new RuntimeError(422, "MODEL_NOT_CONFIGURED", "The selected chat model is not configured");
-    const connection = data.connections[model.connection]!;
-    const explicit = selection && selection !== "default" ? selection : undefined;
-    let effective: ReasoningSelection | undefined =
-      explicit ?? (name == null ? data.defaultReasoningLevel : selection ?? undefined);
-    if (preferLowest && !explicit) {
-      const levels = describe(connection.provider, connection.apiBase, model).levels;
-      effective = levels[0] ?? "default";
-    }
-    return this.resolveConfigured(chosen!, model.connection, connection, model, effective) as ResolvedChatModel;
-  }
   async testDraft(domain: string, body: unknown): Promise<{ config: ResolvedModel; prompt: string }> {
     const { connectionName, connection, model, prompt } = runtimeModelTestRequestSchema.parse(body);
     const saved = isMaskedSecret(connection.apiKey) ? await this.read(domain) : emptyModelSettings();

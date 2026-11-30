@@ -77,14 +77,14 @@ class FunctionCodeExplanationServiceTest {
         .getJSONObject(0).put("conditions", JSONObject.of("properties",
             JSONObject.of("field", "salary", "operator", "=", "value", "sensitive-filter-fixture")));
     var executed = new ExecutedQuery(query, QuerySourceAnalysis.fromDsl(query, SCHEMA));
-    when(runtime.chat(eq(owner.domainId()), eq("correlation"), anyString(), anyString(), isNull(), isNull(), eq(true)))
+    when(runtime.chat(eq(owner.domainId()), eq("correlation"), anyString(), anyString(), isNull(), isNull()))
         .thenReturn("```json\n" + columns("avg") + "\n```");
     var graph = explanations.explainOneShotColumns(FILES, List.of(executed), Set.of("avg"),
         null, owner.domainId(), "correlation", "en");
     assertEquals(List.of("avg"), QuerySourceAnalysis.outputKeys(graph));
 
     var prompt = ArgumentCaptor.forClass(String.class);
-    verify(runtime).chat(eq(owner.domainId()), eq("correlation"), anyString(), prompt.capture(), isNull(), isNull(), eq(true));
+    verify(runtime).chat(eq(owner.domainId()), eq("correlation"), anyString(), prompt.capture(), isNull(), isNull());
     var input = JSONObject.parseObject(prompt.getValue());
     assertEquals("helpers.py", input.getJSONArray("files").getJSONObject(1).getString("path"));
     assertEquals(JSONArray.of(JSONObject.of("queryIndex", 0, "outputColumns", JSONArray.of(
@@ -98,12 +98,12 @@ class FunctionCodeExplanationServiceTest {
   @Test
   void oneShotFailsClosedOnInvalidOutputWithoutRetry() throws Exception {
     var executed = new ExecutedQuery(dsl(), QuerySourceAnalysis.fromDsl(dsl(), SCHEMA));
-    when(runtime.chat(anyString(), anyString(), anyString(), anyString(), isNull(), isNull(), eq(true)))
+    when(runtime.chat(anyString(), anyString(), anyString(), anyString(), isNull(), isNull()))
         .thenReturn(columns("undeclared"));
     var error = assertThrows(IllegalArgumentException.class, () -> explanations.explainOneShotColumns(
         FILES, List.of(executed), Set.of(), JSONObject.of("avg", "Mean salary"), owner.domainId(), "correlation", "en"));
     assertTrue(error.getMessage().contains("missing [avg], unexpected [undeclared]"));
-    verify(runtime).chat(anyString(), anyString(), anyString(), anyString(), isNull(), isNull(), eq(true));
+    verify(runtime).chat(anyString(), anyString(), anyString(), anyString(), isNull(), isNull());
   }
 
   @Test
@@ -112,30 +112,30 @@ class FunctionCodeExplanationServiceTest {
         Map.of("name", "salary", "enable", true), Map.of("name", "bonus", "enable", true))));
     when(schemas.query(owner.domainId())).thenReturn(Map.of("classDef", schema));
     var executed = new ExecutedQuery(dsl(), QuerySourceAnalysis.fromDsl(dsl(), schema));
-    when(runtime.chat(anyString(), anyString(), anyString(), anyString(), isNull(), isNull(), eq(true)))
+    when(runtime.chat(anyString(), anyString(), anyString(), anyString(), isNull(), isNull()))
         .thenReturn(JSONObject.of("outputColumns", JSONArray.of(column("avg", "bonus"))).toJSONString());
     var error = assertThrows(IllegalArgumentException.class, () -> explanations.explainOneShotColumns(
         FILES, List.of(executed), Set.of("avg"), null, owner.domainId(), "correlation", "en"));
     assertTrue(error.getMessage().contains("Output source was not queried: Employee.bonus"));
-    verify(runtime).chat(anyString(), anyString(), anyString(), anyString(), isNull(), isNull(), eq(true));
+    verify(runtime).chat(anyString(), anyString(), anyString(), anyString(), isNull(), isNull());
   }
 
   @Test
   void oneShotFromFilesUsesConfiguredExplainSelectionAndReconcilesAgainstExecutedQueries() throws Exception {
     when(agentModels.selection(owner.domainId(), OntologyGenerationService.agentId("explain")))
-        .thenReturn(JSONObject.of("modelId", "deepseek-flash", "reasoningLevel", "none"));
+        .thenReturn(JSONObject.of("modelId", "deepseek-flash", "reasoningLevel", "low"));
     var bundle = List.of(
         new FunctionFile("main.py", "# ontomato-python:2\nprint(1)\n"),
         new FunctionFile("queries/staff.json", dsl().toJSONString()));
     when(runtime.chat(eq(owner.domainId()), eq("corr-1"), anyString(), anyString(),
-        eq("deepseek-flash"), eq("none"), eq(false)))
+        eq("deepseek-flash"), eq("low")))
         .thenReturn(columns("avg"));
 
     var rawColumns = explanations.explainOneShotFiles(bundle, JSONObject.of("avg", "Mean salary"),
         SCHEMA, owner.domainId(), "corr-1", "en");
     var prompt = ArgumentCaptor.forClass(String.class);
     verify(runtime).chat(eq(owner.domainId()), eq("corr-1"), anyString(), prompt.capture(),
-        eq("deepseek-flash"), eq("none"), eq(false));
+        eq("deepseek-flash"), eq("low"));
     var payload = JSONObject.parseObject(prompt.getValue());
     assertEquals("queries/staff.json", payload.getJSONArray("staticQueries").getJSONObject(0).getString("path"));
     assertEquals(JSONArray.of("avg"), payload.getJSONArray("expectedColumnKeys"));
