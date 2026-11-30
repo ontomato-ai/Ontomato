@@ -380,6 +380,16 @@ public class FunctionController {
 		return WorkbenchPanelRead.form("platform:Function", true, functionService::form);
 	}
 
+	@Bean
+	WorkbenchPanelRead functionPanelAnnotatedExplanation() {
+		return new WorkbenchPanelRead("platform:Function", "annotatedExplanation", (subject, parameters) -> {
+			String lang = LocaleContextHolder.getLocale().toLanguageTag();
+			Function function = requireFunction((String) parameters.get("primaryKey"), lang, subject, null);
+			return io.ontomato.dataengine.service.ActionDerivedPanelPresentation.forFunction(
+					objectMapper.valueToTree(function), key -> langService.get(lang, key));
+		});
+	}
+
 	private WorkbenchPanelRead functionCatalogueRead(String name, boolean paged) {
 		return new WorkbenchPanelRead("platform:Function", name, (subject, parameters) -> {
 			String lang = LocaleContextHolder.getLocale().toLanguageTag();

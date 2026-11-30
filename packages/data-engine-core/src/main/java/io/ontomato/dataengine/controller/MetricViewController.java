@@ -426,6 +426,17 @@ public class MetricViewController {
 		return WorkbenchPanelRead.form("platform:MetricView", true, metricViewService::form);
 	}
 
+	@Bean
+	WorkbenchPanelRead metricViewPanelAnnotatedExplanation() {
+		return new WorkbenchPanelRead("platform:MetricView", "annotatedExplanation", (subject, parameters) -> {
+			String lang = LocaleContextHolder.getLocale().toLanguageTag();
+			MetricView metric = requireMetric((String) parameters.get("primaryKey"), lang, subject, null);
+			if (metric.getFunction() == null) return null;
+			return io.ontomato.dataengine.service.ActionDerivedPanelPresentation.forFunction(
+					objectMapper.valueToTree(metric.getFunction()), key -> langService.get(lang, key));
+		});
+	}
+
 	private WorkbenchPanelRead metricViewCatalogueRead(String name, boolean paged) {
 		return new WorkbenchPanelRead("platform:MetricView", name, (subject, parameters) -> {
 			String lang = LocaleContextHolder.getLocale().toLanguageTag();

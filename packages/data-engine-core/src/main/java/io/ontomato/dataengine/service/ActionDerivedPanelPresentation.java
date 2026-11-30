@@ -41,8 +41,18 @@ public final class ActionDerivedPanelPresentation {
   public ActionDerivedPanelPresentation(ObjectNode action, Function<String, String> translate) {
     this.action = action;
     this.definition = action.path("definition");
-    this.primaryKey = action.get("id").textValue();
+    this.primaryKey = action.path("id").asText("");
     this.translate = translate;
+  }
+
+  /** Present a standalone Function (or a MetricView's embedded read Function) as AnnotatedCode. */
+  public static ObjectNode forFunction(ObjectNode functionNode, Function<String, String> translate) {
+    var wrapper = JSON.objectNode();
+    wrapper.put("id", functionNode.path("id").asText(""));
+    wrapper.set("function", functionNode);
+    if (functionNode.has("codeSegments")) wrapper.set("codeSegments", functionNode.get("codeSegments"));
+    if (functionNode.has("businessMeaning")) wrapper.set("businessMeaning", functionNode.get("businessMeaning"));
+    return new ActionDerivedPanelPresentation(wrapper, translate).annotatedExplanation();
   }
 
   public ObjectNode derivedSummary() {
@@ -410,8 +420,11 @@ public final class ActionDerivedPanelPresentation {
     var kind = segment.get("kind").textValue();
     var file = segment.path("file").asText(FunctionPackage.ENTRY_PATH);
     if (file.isBlank()) file = FunctionPackage.ENTRY_PATH;
+    var kindLabel = segment.hasNonNull("kindLabel") && !segment.get("kindLabel").asText("").isBlank()
+        ? segment.get("kindLabel").asText()
+        : translate.apply("ActionSegment.kind." + kind);
     var result = JSON.objectNode().put("id", segment.get("id").textValue()).put("file", file).put("kind", kind)
-        .put("kindLabel", segment.get("kindLabel").textValue()).put("title", segment.get("title").textValue())
+        .put("kindLabel", kindLabel).put("title", segment.get("title").textValue())
         .put("tone", segmentTone(kind));
     result.set("lineRange", lineRange(segment));
     var note = segment.path("narrative").asText("");
