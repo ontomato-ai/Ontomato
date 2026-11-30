@@ -2,7 +2,7 @@ import { fixedProductAllows } from "@ontomato/contracts/fixed-product-access";
 import { themeOverrideProblems } from "@ontomato/design-tokens/theme-overrides";
 import { PAGE_OPERATOR_SKILL, runtimeSkillKey } from "@ontomato/contracts/agent-runtime-skills";
 import {
-  AGENT_CHAT_COMPONENT, METRIC_CHART_COMPONENT, builtinProductPanelInputSchema, chartProjectionSchema, productPanelInputSchema, productPanelSchema, productProjectionSchema,
+  AGENT_CHAT_COMPONENT, METRIC_CHART_COMPONENT, PLATFORM_CONVERSATION_PANEL_ID, builtinProductPanelInputSchema, chartProjectionSchema, productPanelInputSchema, productPanelSchema, productProjectionSchema,
   type ApplicationPanelReferencesRequest, type ProductPanel, type ProductProjection,
   type ProductPanelInput, type ProductProjectionInput, type RegisterProductProjectionRequest,
 } from "@ontomato/contracts/product-panels";
@@ -287,8 +287,10 @@ async function validateApplicationReferences(client: PoolClient,
   const { domainId, framePanelId, uses, delivery } = request;
   const panels = new Map<string, Pick<ProductPanel, "manifest" | "content">>();
   const projections = new Set<string>();
+  const frameConversationEntryIds = request.frameConversationEntryIds ?? [];
   const pending = new Set(uses.map(use => use.panelId));
   if (framePanelId !== undefined) pending.add(framePanelId);
+  if (frameConversationEntryIds.length) pending.add(PLATFORM_CONVERSATION_PANEL_ID);
   const roots = await findCurrentProducts(domainId, "panel", [...pending], client);
   const rootRows = [...pending].map(panelId => {
     const row = roots.get(panelId);
@@ -336,8 +338,8 @@ async function validateApplicationReferences(client: PoolClient,
   }
 
   const frameHasAgentChat = framePanelId !== undefined && chatProjectionIds.size > 0 && panelContainsAgentChat(framePanelId);
-  if (request.frameConversationEntryIds?.length && !frameHasAgentChat) {
-    throw new HttpError(400, "Frame conversation entry requires an application frame containing AgentChat", "INVALID_FRAME_CONVERSATION_ENTRY");
+  if (frameConversationEntryIds.length && !panelContainsAgentChat(PLATFORM_CONVERSATION_PANEL_ID)) {
+    throw new HttpError(400, "Frame conversation entry requires the platform conversation panel containing AgentChat", "INVALID_FRAME_CONVERSATION_ENTRY");
   }
   const frame = framePanelId === undefined ? undefined : panels.get(framePanelId)!;
   const compile = entryDependencyCompiler(client, domainId);
