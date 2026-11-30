@@ -81,7 +81,7 @@ class CheckServiceV2ImplTest {
     when(generationService.settleMetricView(anyString(), anyString(), eq("en"), eq(DOMAIN)))
         .thenReturn(settlementGeneration);
     when(settlementGeneration.result()).thenReturn(JSONObject.of("kind", "create", "name", "Employees",
-        "logic", "Count employees", "queryPackage", program().getQueryPackage(), "columnLabels", new JSONObject()));
+        "logic", "Count employees", "files", io.ontomato.dataengine.service.QuerySourceSnapshot.filesJson(program().getFiles()), "columnLabels", new JSONObject()));
     when(settlementGeneration.settle(any())).thenAnswer(invocation -> work(invocation.getArgument(0)));
     when(metricViewService.generateFromFunction(any())).thenAnswer(invocation -> {
       MetricView metric = metric(invocation.getArgument(0));
@@ -193,7 +193,7 @@ class CheckServiceV2ImplTest {
     checks.generateCandidates(check, List.of(program()), JSONArray.of(packageRecipe()), DOMAIN);
     ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
     verify(generationService).settleMetricView(anyString(), prompt.capture(), eq("en"), eq(DOMAIN));
-    assertTrue(prompt.getValue().contains(program().getQueryPackage().toJSONString()));
+    assertTrue(prompt.getValue().contains(io.ontomato.dataengine.service.QuerySourceSnapshot.filesJson(program().getFiles()).toJSONString()));
     ArgumentCaptor<MetricView> saved = ArgumentCaptor.forClass(MetricView.class);
     verify(metricViewService).save(saved.capture(), eq("en"));
     assertEquals("reader", saved.getValue().getCreatedBy());
@@ -202,7 +202,7 @@ class CheckServiceV2ImplTest {
     assertEquals(90.0, saved.getValue().getOriginCheckResult().getScore());
     assertEquals(1, saved.getValue().getBindings().size());
     assertEquals(new JSONObject(), saved.getValue().getBindings().getFirst().getParameters());
-    assertEquals(program().getQueryPackage(), saved.getValue().getFunction().getQueryPackage());
+    assertEquals(program().getFiles(), saved.getValue().getFunction().getFiles());
   }
 
   @Test
@@ -287,7 +287,9 @@ class CheckServiceV2ImplTest {
   }
 
   private static JSONObject packageRecipe() {
-    return JSONObject.of("kind", "package", "package", program().getQueryPackage(), "parameters", new JSONObject());
+    return JSONObject.of("kind", "files",
+        "files", io.ontomato.dataengine.service.QuerySourceSnapshot.filesJson(program().getFiles()),
+        "parameters", new JSONObject());
   }
 
   private static JSONObject metricRecipe() {
@@ -329,8 +331,9 @@ class CheckServiceV2ImplTest {
   private static ABCHarnessProgram program() {
     ABCHarnessProgram program = new ABCHarnessProgram();
     program.setQuestion(QUESTION);
-    program.setQueryPackage(io.ontomato.dataengine.service.QueryPackage.fromDsl(
-        JSONObject.of("problem", QUESTION, "answer", JSONObject.of("steps", new JSONArray())).toJSONString()));
+    program.setFiles(io.ontomato.dataengine.service.FunctionPackage.fromDsl(
+        JSONObject.of("problem", QUESTION, "answer", JSONObject.of("steps",
+            JSONArray.of(JSONObject.of("graph", JSONObject.of("patterns", new JSONArray()))))).toJSONString()));
     program.setParameterValues(new JSONObject());
     return program;
   }

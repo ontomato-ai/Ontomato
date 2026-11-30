@@ -56,7 +56,7 @@ class QueryPermissionPolicyTest {
   void invalidFunctionModeCannotBecomeWriteAuthority() {
     var function = new io.ontomato.dataengine.bean.function.Function();
     function.setDomainId("domain"); function.setOperation("invalid");
-    function.setCode("# ontomato-python:2\nprint('{}')");
+    function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nprint('{}')")));
     var python = mock(PythonExecuteService.class);
     var programs = new io.ontomato.dataengine.service.impl.ABCProgramServiceImpl();
     org.springframework.test.util.ReflectionTestUtils.setField(programs, "pythonExecuteService", python);
@@ -86,7 +86,12 @@ class QueryPermissionPolicyTest {
       graph = JSON.parseObject(input.readAllBytes()).getJSONObject("pythonMerge");
     }
     var definition = new io.ontomato.dataengine.bean.function.Function();
-    definition.setCode("# ontomato-python:2\nprint('{}')");
+    definition.setOperation(io.ontomato.dataengine.bean.function.Function.OPERATION_READ);
+    var files = List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nprint('{}')"));
+    definition.setFiles(files);
+    definition.setCodeSegments(JSONArray.of(JSONObject.of("id", "s1", "file", "main.py", "kind", "QUERY", "title", "Run", "codeRange", JSONObject.of("start", 1, "end", 2))));
+    definition.setCodeHash(FunctionPackage.hash(files));
+    definition.setExplanationVersion(io.ontomato.dataengine.bean.function.Function.EXPLANATION_VERSION);
     definition.setParameters(new ArrayList<>());
     var returns = new io.ontomato.dataengine.bean.function.ReturnDef();
     returns.setSourceAnalysis(graph); definition.setReturnDef(returns);
@@ -100,7 +105,7 @@ class QueryPermissionPolicyTest {
     var python = mock(PythonExecuteService.class);
     var execution = new io.ontomato.dataengine.bean.PythonExecuteResult();
     execution.setResult("{\"answer\":[{\"department\":\"Operations\",\"payrollBudgetPercent\":60}]}");
-    when(python.execute(anyString(), anyString(), anyInt(), anyString(), any(), any(), any())).thenReturn(execution);
+    when(python.executeFiles(anyString(), anyList(), anyInt(), anyString(), any(), any())).thenReturn(execution);
     var config = mock(BusinessConfigService.class);
     var settings = new io.ontomato.dataengine.config.BusinessConfig(); settings.setDslCookerTimeout(60000L);
     when(config.get("domain")).thenReturn(settings);
@@ -227,7 +232,7 @@ class QueryPermissionPolicyTest {
     returns.setOutKeyRefs(List.of(ref));
     var function = new io.ontomato.dataengine.bean.function.Function();
     function.setDomainId("domain"); function.setOperation(io.ontomato.dataengine.bean.function.Function.OPERATION_READ);
-    function.setCode("# ontomato-python:2\nprint('{}')");
+    function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nprint('{}')")));
     function.setParameters(new ArrayList<>()); function.setReturnDef(returns);
     var metric = new io.ontomato.dataengine.bean.metricView.MetricView();
     metric.setId(id); metric.setDomainId("domain");
@@ -256,9 +261,9 @@ class QueryPermissionPolicyTest {
     assertEquals(List.of("valid"), found.stream().map(JSONObject::from).map(item -> item.getString("id")).toList());
     var python = mock(PythonExecuteService.class);
     var output = new QueryOutputService(python, null, ontology, null, new io.ontomato.dataengine.service.SubjectValueResolver(org.mockito.Mockito.mock(io.ontomato.dataengine.service.SubjectAttributeLookup.class)));
-    var error = assertThrows(IllegalArgumentException.class, () -> output.execute("run", JSONObject.of(
+    var error = assertThrows(OwnerRefusal.class, () -> output.execute("run", JSONObject.of(
         "kind", "metric", "metricId", "valid", "revision", OntologyQueryService.revision(valid), "parameters", new JSONObject()), null, access, "en"));
-    assertTrue(error.getMessage().contains("sourceAnalysis"));
+    assertEquals("FUNCTION_EXPLANATION_REQUIRED", error.code());
     verifyNoInteractions(python);
   }
 
@@ -270,8 +275,8 @@ class QueryPermissionPolicyTest {
     var python = mock(PythonExecuteService.class);
     var programs = new io.ontomato.dataengine.service.impl.ABCProgramServiceImpl();
     org.springframework.test.util.ReflectionTestUtils.setField(programs, "pythonExecuteService", python);
-    assertEquals("Incomplete stored source declaration", assertThrows(IllegalArgumentException.class,
-        () -> programs.execute("run", function, "user", permission(), null, "en", 1, "domain")).getMessage());
+    assertEquals("FUNCTION_EXPLANATION_REQUIRED", assertThrows(OwnerRefusal.class,
+        () -> programs.execute("run", function, "user", permission(), null, "en", 1, "domain")).code());
     assertEquals("Incomplete stored source declaration", assertThrows(IllegalArgumentException.class,
         () -> programs.execute("run", program, "user", permission(), "en", 1, "domain")).getMessage());
     verifyNoInteractions(python);
@@ -320,15 +325,18 @@ class QueryPermissionPolicyTest {
   void datasetHeadersComeFromTheOutputNodes() throws Exception {
     var dsl = query("COUNT", "active_staff_total");
     var actual = QuerySourceAnalysis.fromDsl(dsl, definitions());
-    var declared = JSON.parseObject(actual.toJSONString());
-    declared.getJSONArray("nodes").stream().map(JSONObject::from).filter(n -> "output".equals(n.getString("kind")))
-        .forEach(n -> n.put("label", "在职员工总数"));
     var permission = permission();
     var access = new QueryAccessService.Access(new QueryAccessService.GrantUser("user", "domain"), permission, null, null, null);
     var ontology = mock(OntologyQueryService.class);
+    when(ontology.rule(access)).thenReturn(Map.of("classDef", definitions()));
     when(ontology.execute(dsl, access)).thenReturn(JSONObject.of("sourceAnalysis", actual,
         "data", JSONArray.of(JSONObject.of("answer", JSONArray.of(JSONObject.of("active_staff_total", 3))))));
-    var output = new QueryOutputService(null, null, ontology, null, new io.ontomato.dataengine.service.SubjectValueResolver(org.mockito.Mockito.mock(io.ontomato.dataengine.service.SubjectAttributeLookup.class))).execute(UUID.randomUUID().toString(), JSONObject.of("kind", "dsl", "dsl", dsl), declared, access, "zh-CN");
+    var output = new QueryOutputService(null, null, ontology, null, new io.ontomato.dataengine.service.SubjectValueResolver(org.mockito.Mockito.mock(io.ontomato.dataengine.service.SubjectAttributeLookup.class)))
+        .execute(UUID.randomUUID().toString(), JSONObject.of(
+            "kind", "files",
+            "files", QuerySourceSnapshot.filesJson(FunctionPackage.fromDsl(dsl)),
+            "parameters", new JSONObject(),
+            "columnLabels", JSONObject.of("active_staff_total", "在职员工总数")), null, access, "zh-CN");
     assertEquals("在职员工总数", output.getJSONArray("columns").getJSONObject(0).getString("label"));
     assertEquals("active_staff_total", output.getJSONArray("columns").getJSONObject(0).getString("key"));
   }

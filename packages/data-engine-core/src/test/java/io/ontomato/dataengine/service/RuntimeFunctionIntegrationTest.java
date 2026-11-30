@@ -206,7 +206,7 @@ class RuntimeFunctionIntegrationTest {
           }]}}
           """), definitions);
       function.getReturnDef().setSourceAnalysis(source);
-      function.setCode(
+      var files = List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py",
           """
           # ontomato-python:2
           from __future__ import annotations
@@ -216,7 +216,14 @@ class RuntimeFunctionIntegrationTest {
           for row in rows:
               row["count"] *= parameters["multiplier"]
           print(json.dumps({"answer":rows}))
-          """);
+          """));
+      function.setFiles(files);
+      function.setCodeSegments(JSONArray.of(JSONObject.of("id", "s1", "file", "main.py", "kind", "QUERY", "title", "Run", "codeRange", JSONObject.of("start", 1, "end", 8))));
+      function.setCodeHash(FunctionPackage.hash(files));
+      function.setExplanationVersion(Function.EXPLANATION_VERSION);
+      var ontology = mock(OntologyQueryService.class);
+      when(ontology.rule(any())).thenReturn(Map.of("classDef", definitions));
+      ReflectionTestUtils.setField(programs, "ontology", ontology);
       JSONArray rows =
           (JSONArray)
               programs
@@ -230,15 +237,13 @@ class RuntimeFunctionIntegrationTest {
       metric.setId("metric-a");
 
       metric.setFunction(function);
-      var ontology = mock(OntologyQueryService.class);
       when(ontology.metric(eq("metric-a"), eq("revision-a"), any())).thenReturn(metric);
-      when(ontology.rule(any())).thenReturn(Map.of("classDef", definitions));
       var config = mock(BusinessConfigService.class);
       var settings = new BusinessConfig();
       settings.setDslCookerTimeout(60000L);
       when(config.get("domain-a")).thenReturn(settings);
       function.setDomainId("domain-a");
-      String originalFunctionCode = function.getCode();
+      var originalFiles = function.getFiles();
       var output =
           new QueryOutputService(python, programs, ontology, config, new io.ontomato.dataengine.service.SubjectValueResolver(org.mockito.Mockito.mock(io.ontomato.dataengine.service.SubjectAttributeLookup.class)))
               .execute(
@@ -264,7 +269,7 @@ class RuntimeFunctionIntegrationTest {
       assertEquals(source, output.getJSONObject("sourceAnalysis"));
       assertFalse(output.containsKey("outKeyRefs"));
       var saved = new ABCHarnessProgram();
-      saved.setCode(output.getJSONObject("recipe").getJSONObject("legacySource").getJSONArray("files").getJSONObject(0).getString("content"));
+      saved.setFiles(FunctionPackage.parseFilesInput(output.getJSONObject("recipe").get("files")));
       saved.setParameterValues(output.getJSONObject("recipe").getJSONObject("parameters"));
       saved.setSourceAnalysis(output.getJSONObject("sourceAnalysis"));
       rows =
@@ -272,13 +277,13 @@ class RuntimeFunctionIntegrationTest {
               programs.execute("saved", saved, "reader", permission, "en", 1, "domain-a")[0];
       assertEquals(8, rows.getJSONObject(0).getIntValue("count"));
       assertEquals(3, calls.get());
-      assertEquals(originalFunctionCode, metric.getFunction().getCode());
+      assertEquals(originalFiles, metric.getFunction().getFiles());
       permission.setFullData(false);
       rows =
           (JSONArray)
               programs.execute("masked", saved, "reader", permission, "en", 1, "domain-a")[0];
       assertEquals("****", rows.getJSONObject(0).get("count"));
-      function.setCode("print('retired protocol')");
+      function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "print('retired protocol')")));
       assertThrows(
           IllegalArgumentException.class,
           () ->

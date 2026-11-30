@@ -21,6 +21,7 @@ import io.ontomato.dataengine.bean.PythonExecuteResult;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.action.BusinessMeaning;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.config.ServiceConst;
@@ -38,6 +39,9 @@ import io.ontomato.dataengine.service.ActionRuntimeGrant;
 import io.ontomato.dataengine.service.DataPermissionLookup;
 import io.ontomato.dataengine.service.ActionTrialStore;
 import io.ontomato.dataengine.service.CapabilityGrantLookup;
+import io.ontomato.dataengine.service.FunctionCodeExplanationService;
+import io.ontomato.dataengine.service.FunctionPackage;
+import io.ontomato.dataengine.service.FunctionReExplainJobService;
 import io.ontomato.dataengine.service.IdentitySnapshotLookup;
 import io.ontomato.dataengine.service.ActionFunctionAdmission;
 import io.ontomato.dataengine.service.AdminService;
@@ -84,6 +88,10 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
   @Autowired private ActionDao actionDao;
 
   @Autowired private FunctionDao functionDao;
+
+  @Autowired(required = false) private FunctionCodeExplanationService explanationService;
+
+  @Autowired(required = false) private FunctionReExplainJobService reExplainJobService;
 
   @Autowired private KnowledgeDao knowledgeDao;
 
@@ -265,7 +273,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       function.setDomainId(domainId);
       function.setName(name);
       function.setParameters(parameterDefs);
-      function.setCode(code);
+      function.setFiles(FunctionPackage.accept(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, code)), parameterDefs, lang));
       function.setLogic(logic);
 
       ReturnDef returnDef = new ReturnDef();
@@ -282,22 +290,22 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       action.setSubmissionCriteria(envelope.getJSONObject("submissionCriteria"));
       action.setTarget(envelope.getObject("target", io.ontomato.dataengine.bean.action.ActionTarget.class));
       if (!persistence) actionDao.validateDefinition(action);
-      {
+      if (explanationService != null) {
+        var explained = explanationService.explainFunction(function, lang);
+        setExplanation(action, explained.codeHash(), explained.codeSegments(), explained.businessMeaning());
+      } else {
         Object[] explain =
             explainCode(
                 function.getParameters(),
-                function.getCode(),
+                FunctionPackage.entryContent(function.getFiles()),
                 action.getDomainId(),
                 lang,
                 businessId,
                 (explanation, segments, meaning) -> new Object[] {segments, meaning});
         JSONArray codeSegments = (JSONArray) explain[0];
         BusinessMeaning businessMeaning = (BusinessMeaning) explain[1];
-        action.setCodeSegments(codeSegments);
-        action.setBusinessMeaning(businessMeaning);
+        setExplanation(action, FunctionPackage.hash(function.getFiles()), codeSegments, businessMeaning);
       }
-      action.setCodeHash(CodeHashUtil.sha256(function.getCode()));
-      action.setExplanationVersion(Action.EXPLANATION_VERSION);
       action.setDefinition(ActionDefinitionProjector.project(action));
       return generation.settle(
           () -> {
@@ -337,25 +345,43 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       if (function.getId() != null && (previous == null
           || !function.getId().equals(previous.getFunction().getId())))
         throw new OwnerRefusal("ACTION_FUNCTION_INVALID", "The function must belong to this action");
-      boolean sameCode = previous != null && Objects.equals(previous.getFunction().getCode(), function.getCode());
-      if (previous != null && Action.STATUS_PUBLISHED.equals(previous.getStatus()) && !sameCode)
-        throw new OwnerFieldRefusal("ACTION_PUBLISHED_FROZEN", "/function/code", "invalid_object",
+      String newHash = FunctionPackage.hash(function.getFiles());
+      String previousHash = previous == null || previous.getFunction() == null || previous.getFunction().getFiles() == null
+          ? null : FunctionPackage.hash(previous.getFunction().getFiles());
+      boolean sameFiles = previous != null && Objects.equals(previousHash, newHash);
+      if (previous != null && Action.STATUS_PUBLISHED.equals(previous.getStatus()) && !sameFiles)
+        throw new OwnerFieldRefusal("ACTION_PUBLISHED_FROZEN", "/function/files", "invalid_object",
             langService.get(lang, "Action.publishedIsFrozen"));
 
       // Explanations and the reviewer come from the owner, never from the save body.
       clearExplanation(action);
       action.setReviewedBy(previous == null ? null : previous.getReviewedBy());
       if (explanationRef != null) {
-        String codeHash = CodeHashUtil.sha256(function.getCode());
-        JSONObject evidence = generationService.explanationEvidence(explanationRef, owner);
-        if (!codeHash.equals(evidence.getString("sourceDigest"))
-            || evidence.getIntValue("explanationVersion") != Action.EXPLANATION_VERSION)
-          throw new OwnerFieldRefusal("ACTION_EXPLANATION_MISMATCH", "/explanationRef", "invalid_object",
-              "The explanation belongs to other code or an older version. Explain the current code again.");
-        JSONObject accepted = evidence.getJSONObject("acceptedResult");
-        setExplanation(action, codeHash, accepted.getJSONArray("codeSegments"),
-            accepted.getObject("businessMeaning", BusinessMeaning.class));
-      } else if (sameCode && ActionCodeExplanationValidator.ready(previous)) {
+        if (explanationService != null) {
+          try {
+            var explained = explanationService.loadVerifiedExplanation(
+                explanationRef, Function.OPERATION_WRITE, function.getFiles(), null, owner);
+            setExplanation(action, explained.codeHash(), explained.codeSegments(), explained.businessMeaning());
+          } catch (OwnerFieldRefusal refusal) {
+            throw refusal;
+          } catch (OwnerRefusal refusal) {
+            throw new OwnerFieldRefusal("ACTION_EXPLANATION_MISMATCH", "/explanationRef", "invalid_object",
+                refusal.getMessage());
+          } catch (Exception error) {
+            throw new OwnerFieldRefusal("ACTION_EXPLANATION_MISMATCH", "/explanationRef", "invalid_object",
+                error.getMessage());
+          }
+        } else {
+          JSONObject evidence = generationService.explanationEvidence(explanationRef, owner);
+          if (!newHash.equals(evidence.getString("sourceDigest"))
+              || evidence.getIntValue("explanationVersion") != Function.EXPLANATION_VERSION)
+            throw new OwnerFieldRefusal("ACTION_EXPLANATION_MISMATCH", "/explanationRef", "invalid_object",
+                "The explanation belongs to other code or an older version. Explain the current code again.");
+          JSONObject accepted = evidence.getJSONObject("acceptedResult");
+          setExplanation(action, newHash, accepted.getJSONArray("codeSegments"),
+              accepted.getObject("businessMeaning", BusinessMeaning.class));
+        }
+      } else if (sameFiles && FunctionPackage.isExplanationReady(previous.getFunction())) {
         setExplanation(action, previous.getCodeHash(), previous.getCodeSegments(), previous.getBusinessMeaning());
       }
       action.setStatus(previous == null ? Action.STATUS_PENDING_REVIEW : previous.getStatus());
@@ -384,10 +410,10 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         log.warn("Could not index action {}", id, error);
       }
     });
-    if (ActionCodeExplanationValidator.ready(action)) return;
+    if (FunctionPackage.isExplanationReady(action.getFunction())) return;
     Function function = action.getFunction();
-    String code = function.getCode();
-    String codeHash = CodeHashUtil.sha256(code);
+    String codeHash = FunctionPackage.hash(function.getFiles());
+    String code = FunctionPackage.entryContent(function.getFiles());
     List<Parameter> parameters = function.getParameters();
     OntologyAgentAccess.Context capturedContext = generationService.captureContext(owner, lang);
     String sourceRun = capturedContext != null
@@ -395,9 +421,15 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         ? null : OntologyGenerationService.sourceRun();
     Thread.startVirtualThread(() -> {
       try {
-        OntologyGenerationService.Work<Object> explain = () -> explainCode(parameters, code, domain, lang,
-            UUID.randomUUID().toString(),
-            (explanation, segments, meaning) -> writeExplanation(id, domain, codeHash, segments, meaning));
+        OntologyGenerationService.Work<Object> explain = () -> {
+          if (explanationService != null) {
+            var explained = explanationService.explainFunction(function, lang);
+            return writeExplanation(id, domain, codeHash, explained.codeSegments(), explained.businessMeaning());
+          }
+          return explainCode(parameters, code, domain, lang,
+              UUID.randomUUID().toString(),
+              (explanation, segments, meaning) -> writeExplanation(id, domain, codeHash, segments, meaning));
+        };
         OntologyGenerationService.Work<Object> run = sourceRun == null
             ? explain : () -> OntologyGenerationService.asSourceRun(sourceRun, explain);
         if (capturedContext != null) OntologyGenerationService.asContext(capturedContext, run);
@@ -413,7 +445,8 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       actionDao.lock(id, domain);
       Action current = queryById(id);
       if (current == null || !domain.equals(current.getDomainId())
-          || !codeHash.equals(CodeHashUtil.sha256(current.getFunction().getCode()))) return false;
+          || current.getFunction() == null
+          || !codeHash.equals(FunctionPackage.hash(current.getFunction().getFiles()))) return false;
       setExplanation(current, codeHash, segments, meaning);
       actionDao.updateExplanation(current);
       return true;
@@ -431,7 +464,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     action.setCodeSegments(segments);
     action.setBusinessMeaning(meaning);
     action.setCodeHash(codeHash);
-    action.setExplanationVersion(Action.EXPLANATION_VERSION);
+    action.setExplanationVersion(Function.EXPLANATION_VERSION);
   }
 
   private void requireActionFunction(Function function, String lang) {
@@ -591,19 +624,35 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         if (!(json.get("function") instanceof JSONObject rawFunction)) throw new IllegalArgumentException("Action.function: expected an embedded Function object");
         Function parsedFunction = Function.fromInput(rawFunction);
         Action action = json.to(Action.class);
+        // Copy top-level projected explanation fields into the Function if the export carried them on Action.
+        if (parsedFunction.getCodeSegments() == null && json.get("codeSegments") != null)
+          parsedFunction.setCodeSegments(json.getJSONArray("codeSegments"));
+        if (parsedFunction.getBusinessMeaning() == null && json.get("businessMeaning") != null)
+          parsedFunction.setBusinessMeaning(json.getObject("businessMeaning", BusinessMeaning.class));
+        if (parsedFunction.getCodeHash() == null && json.get("codeHash") != null)
+          parsedFunction.setCodeHash(json.getString("codeHash"));
+        if (parsedFunction.getExplanationVersion() == null && json.get("explanationVersion") != null)
+          parsedFunction.setExplanationVersion(json.getInteger("explanationVersion"));
         action.setFunction(parsedFunction);
         Function function = action.getFunction();
         if (function == null || function.getId() == null) {
           throw new Exception("Action " + actionId + " has no embedded function");
         }
+        ActionFunctionAdmission.requireSupported(function, langService, lang);
         if (previous != null && Action.STATUS_PUBLISHED.equals(previous.getStatus())
-            && !Objects.equals(previous.getFunction().getCode(), function.getCode()))
+            && !Objects.equals(FunctionPackage.hash(previous.getFunction().getFiles()),
+                FunctionPackage.hash(function.getFiles())))
           throw new OwnerRefusal("ACTION_PUBLISHED_FROZEN", langService.get(lang, "Action.publishedIsFrozen"));
         function.setId(previous == null ? null : previous.getFunction().getId());
-        ActionFunctionAdmission.requireSupported(function, langService, lang);
         action.setDomainId(domainId);
         function.setDomainId(domainId);
-        ActionCodeExplanationValidator.requireReady(action);
+        boolean hasAnyExplanation = (function.getCodeSegments() != null && !function.getCodeSegments().isEmpty())
+            || function.getBusinessMeaning() != null
+            || (function.getCodeHash() != null && !function.getCodeHash().isBlank())
+            || function.getExplanationVersion() != null;
+        if (hasAnyExplanation) {
+          ActionCodeExplanationValidator.requireReady(action);
+        }
         action.setAdopted(true);
         // A domain transfer preserves the asset's status and records the importer as its reviewer.
         action.setCreatedBy(previous == null ? importer : previous.getCreatedBy());
@@ -653,6 +702,16 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         }
       }
     }
+    if (reExplainJobService != null && failures.isEmpty()) {
+      List<String> functionIds = new ArrayList<>();
+      for (Action action : actions) {
+        authorization.requireEdit(subject, action);
+        if (action.getFunction() != null && action.getFunction().getId() != null) {
+          functionIds.add(action.getFunction().getId());
+        }
+      }
+      return reExplainJobService.start(functionIds, missingOnly, user, lang);
+    }
     int successCount = 0;
     int skippedCount = 0;
     for (Action action : actions) {
@@ -663,19 +722,25 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         if (function == null) {
           throw new Exception("Action has no embedded function");
         }
-        String codeHash = CodeHashUtil.sha256(function.getCode());
-        if (missingOnly && ActionCodeExplanationValidator.ready(action)) {
+        String codeHash = FunctionPackage.hash(function.getFiles());
+        if (missingOnly && FunctionPackage.isExplanationReady(function)) {
           skippedCount++;
           continue;
         }
-        boolean written = explainCode(
-            function.getParameters(),
-            function.getCode(),
-            action.getDomainId(),
-            lang,
-            UUID.randomUUID().toString(),
-            (explanation, segments, meaning) ->
-                writeExplanation(id, action.getDomainId(), codeHash, segments, meaning));
+        boolean written;
+        if (explanationService != null) {
+          var explained = explanationService.explainFunction(function, lang);
+          written = writeExplanation(id, action.getDomainId(), codeHash, explained.codeSegments(), explained.businessMeaning());
+        } else {
+          written = explainCode(
+              function.getParameters(),
+              FunctionPackage.entryContent(function.getFiles()),
+              action.getDomainId(),
+              lang,
+              UUID.randomUUID().toString(),
+              (explanation, segments, meaning) ->
+                  writeExplanation(id, action.getDomainId(), codeHash, segments, meaning));
+        }
         if (written) successCount++;
         else skippedCount++;
       } catch (Exception e) {
@@ -1005,6 +1070,20 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
 
   @Override
   public ExplainedDraft explainDraft(String code, List<Parameter> parameters, Owner owner, String lang) {
+    List<FunctionFile> files = List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, code));
+    if (explanationService != null) {
+      try {
+        var explained = explanationService.explainDraft(
+            Function.OPERATION_WRITE, files, parameters, null, owner, lang);
+        return new ExplainedDraft(
+            explained.codeSegments(), explained.businessMeaning(), explained.explanationRef());
+      } catch (RuntimeException error) {
+        throw error;
+      } catch (Exception error) {
+        throw new IllegalStateException(error.getMessage(), error);
+      }
+    }
+    String digest = FunctionPackage.hash(files);
     return OntologyGenerationService.asOwner(
         new SimpleUser(owner.userId(), null, null, true, owner.domainId()),
         () ->
@@ -1019,8 +1098,8 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
                         segments,
                         meaning,
                         explanation.acceptExplanation(
-                            CodeHashUtil.sha256(code),
-                            Action.EXPLANATION_VERSION,
+                            digest,
+                            Function.EXPLANATION_VERSION,
                             JSONObject.of("codeSegments", segments, "businessMeaning", meaning)))));
   }
 
@@ -1030,9 +1109,17 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
   public void explainForDraft(Action action, String lang) throws Exception {
     Function function = action.getFunction();
     if (function == null) throw new Exception("The draft has no function");
+    if (explanationService != null) {
+      var explained = explanationService.explainFunction(function, lang);
+      action.setCodeSegments(explained.codeSegments());
+      action.setBusinessMeaning(explained.businessMeaning());
+      action.setCodeHash(explained.codeHash());
+      action.setExplanationVersion(explained.explanationVersion());
+      return;
+    }
     explainCode(
         function.getParameters(),
-        function.getCode(),
+        FunctionPackage.entryContent(function.getFiles()),
         action.getDomainId(),
         lang,
         UUID.randomUUID().toString(),

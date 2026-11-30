@@ -132,7 +132,7 @@ class ActionRuntimeGrantBoundaryTest {
     private String start(ActionRuntimeGrant grant, ExecutionTarget target, List<String> classes) throws Exception {
         var tokens = new AtomicReference<String>();
         var python = mock(PythonExecuteService.class);
-        when(python.execute(anyString(), anyString(), anyInt(), anyString(), any(), any(), anyMap()))
+        when(python.executeFiles(anyString(), anyList(), anyInt(), anyString(), any(), any()))
                 .thenAnswer(call -> {
                     PythonAuthority authority = call.getArgument(4);
                     tokens.set(grants.issueExecution(authority, authority.executionId(), deadline));
@@ -143,7 +143,7 @@ class ActionRuntimeGrantBoundaryTest {
         var function = new Function();
         function.setDomainId("domain");
         function.setOperation(Function.OPERATION_WRITE);
-        function.setCode("# ontomato-python:2\nprint('done')");
+        function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nprint('done')")));
         var returns = new ReturnDef();
         returns.setClassNames(classes);
         function.setReturnDef(returns);

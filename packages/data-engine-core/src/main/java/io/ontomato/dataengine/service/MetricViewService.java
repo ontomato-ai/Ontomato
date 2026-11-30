@@ -35,10 +35,14 @@ public interface MetricViewService {
     List<MetricView> pendingForRetrieval(String domainId, String cursor, List<String> classes, int limit);
 
 	default MetricView save(MetricView metricView, String lang) throws Exception {
-        return save(metricView, lang, null);
+        return save(metricView, null, lang, null);
     }
 
-    MetricView save(MetricView metricView, String lang, Selection publication) throws Exception;
+    default MetricView save(MetricView metricView, String lang, Selection publication) throws Exception {
+        return save(metricView, null, lang, publication);
+    }
+
+    MetricView save(MetricView metricView, String explanationRef, String lang, Selection publication) throws Exception;
 
     /** Insert a domain package metric and its stored brief and vector in the replacement transaction. */
     MetricView insertDomainConfig(MetricView metric, String brief, String vector, String lang);

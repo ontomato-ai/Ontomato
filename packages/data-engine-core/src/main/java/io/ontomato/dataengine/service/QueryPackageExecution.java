@@ -5,6 +5,8 @@ import io.ontomato.dataengine.bean.PythonExecuteResult;
 import java.util.*;
 
 /** Shared package execution for retrieval, Functions, generation tests and dashboards. */
+/** Transitional compile stub for parallel W1-C branch only; delete after Wave 1 three-way merge. */
+@Deprecated
 public final class QueryPackageExecution {
   private QueryPackageExecution() {}
   public record Result(JSONArray rows, JSONObject analysis, JSONObject parameters, PythonExecuteResult execution) {}

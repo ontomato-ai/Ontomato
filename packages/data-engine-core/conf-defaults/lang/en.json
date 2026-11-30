@@ -561,7 +561,7 @@
   },
   {
     "key": "Action.unsupportedFunction",
-    "value": "Action requires an OPERATION_WRITE Python Function and does not support queryPackage; use MetricView for read-only queries."
+    "value": "Action requires an OPERATION_WRITE Function with a valid file bundle; use MetricView for read-only queries."
   },
   {
     "key": "platformSchedules.form.memberUnavailable",
@@ -1616,6 +1616,14 @@
     "value": "Function referenced by WriteTask cannot be modified or deleted"
   },
   {
+    "key": "Function.explanationRequired",
+    "value": "This function has not been explained for its current files and cannot be executed."
+  },
+  {
+    "key": "Function.publishedNeedsExplanation",
+    "value": "Published functions and metrics require a verified code explanation before saving."
+  },
+  {
     "key": "MetricView.notGenerated",
     "value": "MetricView not generated"
   },
@@ -1704,8 +1712,8 @@
     "value": "Function name"
   },
   {
-    "key": "PanelForm.queryPackage",
-    "value": "Query package"
+    "key": "PanelForm.files",
+    "value": "Files"
   },
   {
     "key": "PanelForm.columnLabels",

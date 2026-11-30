@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import io.ontomato.dataengine.bean.PythonExecuteResult;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.service.PythonAuthority;
@@ -40,7 +41,7 @@ class WriteClassScopeTest {
   void theGrantCarriesEveryDeclaredWriteClass() throws Exception {
     var authority = new AtomicReference<PythonAuthority>();
     var python = mock(PythonExecuteService.class);
-    when(python.execute(anyString(), anyString(), anyInt(), anyString(), any(), any(), any()))
+    when(python.executeFiles(anyString(), any(), anyInt(), anyString(), any(), any()))
         .thenAnswer(
             call -> {
               authority.set(call.getArgument(4));
@@ -62,7 +63,7 @@ class WriteClassScopeTest {
   void theExecutionContextCarriesTheCallerTokenToTheRuntimeAuthority() throws Exception {
     var authority = new AtomicReference<PythonAuthority>();
     var python = mock(PythonExecuteService.class);
-    when(python.execute(anyString(), anyString(), anyInt(), anyString(), any(), any(), any()))
+    when(python.executeFiles(anyString(), any(), anyInt(), anyString(), any(), any()))
         .thenAnswer(call -> {
           authority.set(call.getArgument(4));
           var result = new PythonExecuteResult();
@@ -91,7 +92,7 @@ class WriteClassScopeTest {
     function.setDomainId("domain");
     function.setParameters(List.of(years));
     function.setReturnDef(returnDef);
-    function.setCode("# ontomato-python:2\nprint('x')");
+    function.setFiles(List.of(new FunctionFile("main.py", "# ontomato-python:2\nprint('x')")));
     return function;
   }
 }

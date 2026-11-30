@@ -173,9 +173,60 @@ public final class ActionDerivedPanelPresentation {
     var pattern = parameterPattern();
     var result = JSON.objectNode().put("language", "python");
     var function = action.path("function");
-    if (function.hasNonNull("code")) result.set("code", function.get("code"));
+    var rawFiles = function.path("files");
+    var filesArray = result.putArray("files");
+    String singleCode = null;
+    if (rawFiles.isArray() && !rawFiles.isEmpty()) {
+      for (JsonNode file : rawFiles) {
+        String path = file.path("path").asText(FunctionPackage.ENTRY_PATH);
+        String content = file.path("content").asText("");
+        filesArray.addObject()
+            .put("path", path)
+            .put("content", content)
+            .put("language", fileLanguage(path));
+        if (rawFiles.size() == 1 || FunctionPackage.ENTRY_PATH.equals(path)) {
+          singleCode = content;
+        }
+      }
+      if (rawFiles.size() == 1 && singleCode != null) {
+        result.put("code", singleCode);
+      }
+    } else if (function.hasNonNull("code")) {
+      String code = function.get("code").textValue();
+      result.put("code", code);
+      filesArray.addObject()
+          .put("path", FunctionPackage.ENTRY_PATH)
+          .put("content", code)
+          .put("language", "python");
+    }
     var segments = result.putArray("segments");
     for (JsonNode segment : action.path("codeSegments")) segments.add(annotatedSegment(segment, pattern));
+    var sourceAnalysis = function.path("returnDef").path("sourceAnalysis");
+    if (sourceAnalysis.isObject()) {
+      var projected = FunctionPackage.projectOutputColumns(
+          com.alibaba.fastjson2.JSON.parseObject(sourceAnalysis.toString()));
+      if (!projected.isEmpty()) {
+        var columns = result.putArray("outputColumns");
+        for (int i = 0; i < projected.size(); i++) {
+          var col = projected.getJSONObject(i);
+          var out = columns.addObject()
+              .put("key", col.getString("key"))
+              .put("label", col.getString("label"))
+              .put("transform", col.getString("transform"));
+          var sources = out.putArray("sources");
+          var rawSources = col.getJSONArray("sources");
+          if (rawSources != null) {
+            for (int j = 0; j < rawSources.size(); j++) {
+              var src = rawSources.getJSONObject(j);
+              sources.addObject()
+                  .put("className", src.getString("className"))
+                  .put("attrName", src.getString("attrName"))
+                  .put("use", src.getString("use"));
+            }
+          }
+        }
+      }
+    }
     var meaning = action.path("businessMeaning");
     var operations = meaning.path("operations");
     var negativeEffect = meaning.path("negativeEffect");
@@ -189,6 +240,14 @@ public final class ActionDerivedPanelPresentation {
     }
     if (!summary.isEmpty()) result.set("summary", summary);
     return result;
+  }
+
+  private static String fileLanguage(String path) {
+    if (path == null) return "python";
+    String lower = path.toLowerCase(Locale.ROOT);
+    if (lower.endsWith(".json")) return "json";
+    if (lower.endsWith(".py")) return "python";
+    return "text";
   }
 
   private static String effectGroup(String kind) {
@@ -349,7 +408,9 @@ public final class ActionDerivedPanelPresentation {
 
   private ObjectNode annotatedSegment(JsonNode segment, Pattern pattern) {
     var kind = segment.get("kind").textValue();
-    var result = JSON.objectNode().put("id", segment.get("id").textValue()).put("kind", kind)
+    var file = segment.path("file").asText(FunctionPackage.ENTRY_PATH);
+    if (file.isBlank()) file = FunctionPackage.ENTRY_PATH;
+    var result = JSON.objectNode().put("id", segment.get("id").textValue()).put("file", file).put("kind", kind)
         .put("kindLabel", segment.get("kindLabel").textValue()).put("title", segment.get("title").textValue())
         .put("tone", segmentTone(kind));
     result.set("lineRange", lineRange(segment));

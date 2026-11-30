@@ -9,16 +9,17 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.service.AdminService;
+import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.IdentityService;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.agent.AgentHttpException;
 import io.ontomato.dataengine.service.agent.AgentRuntimeClient;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
-import io.ontomato.dataengine.util.CodeHashUtil;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -63,7 +64,8 @@ class ActionDraftServiceTest {
     Function function = new Function();
     function.setName("ship order");
     function.setOperation(Function.OPERATION_WRITE);
-    function.setCode(source);
+    List<FunctionFile> files = List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, source));
+    function.setFiles(files);
     Action action = new Action();
     action.setName("ship order");
     action.setOrigin(Action.ORIGIN_USER);
@@ -71,8 +73,8 @@ class ActionDraftServiceTest {
     action.setFunction(function);
     action.setCodeSegments(JSONArray.of(JSONObject.of("id", "compute", "kind", "COMPUTE",
         "title", "Print result", "codeRange", JSONObject.of("start", 1, "end", 2))));
-    action.setCodeHash(CodeHashUtil.sha256(source));
-    action.setExplanationVersion(Action.EXPLANATION_VERSION);
+    action.setCodeHash(FunctionPackage.hash(files));
+    action.setExplanationVersion(Function.EXPLANATION_VERSION);
     return action;
   }
 
@@ -81,7 +83,7 @@ class ActionDraftServiceTest {
         "id", UUID.randomUUID().toString(),
         "action", action,
         "program", program,
-        "code_hash", CodeHashUtil.sha256(program),
+        "code_hash", FunctionPackage.hash(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, program))),
         "expires_at", expiresAt,
         "consumed_at", consumedAt);
   }
@@ -120,16 +122,15 @@ class ActionDraftServiceTest {
   }
 
   @Test
-  void saveRejectsAQueryPackageBeforeWritingTheSnapshot() {
+  void saveRejectsAReadFunctionBeforeWritingTheSnapshot() {
     Action action = actionWith(code);
-    action.getFunction().setQueryPackage(JSONObject.of(
-        "manifest", JSONObject.of("parameterDefs", new JSONArray())));
+    action.getFunction().setOperation(Function.OPERATION_READ);
     when(store.one(anyString(), any(), any(), any())).thenReturn(
         row(action, code, Instant.now().plusSeconds(3600).toString(), null));
-    when(lang.get("en", "Action.unsupportedFunction")).thenReturn("Action requires a write Python Function");
+    when(lang.get("en", "Action.unsupportedFunction")).thenReturn("Action requires a write Function");
     var error = assertThrows(IllegalArgumentException.class,
         () -> service.save(UUID.randomUUID().toString(), "en"));
-    assertEquals("Function.queryPackage: Action requires a write Python Function", error.getMessage());
+    assertEquals("Function.operation=OPERATION_READ: Action requires a write Function", error.getMessage());
     verifyNoInteractions(functions, actionDao);
   }
 

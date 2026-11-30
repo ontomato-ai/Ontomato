@@ -1,6 +1,10 @@
 package io.ontomato.dataengine.service.agent;
 
 import com.alibaba.fastjson2.*;
+import io.ontomato.dataengine.bean.function.FunctionFile;
+import io.ontomato.dataengine.bean.function.Parameter;
+import io.ontomato.dataengine.service.FunctionPackage;
+import io.ontomato.dataengine.service.QuerySourceSnapshot;
 import java.util.*;
 
 /** Java boundary for packages/contracts/src/data-retrieval.ts; business sources stay Java-owned. */
@@ -19,14 +23,22 @@ final class DatasetFileContract {
         "selfCheck");
     nonempty(body, "title");
     nonempty(body, "question");
-    if (body.containsKey("sourceAnalysis")) throw AgentHttpException.invalid("sourceAnalysis is derived from the query package");
+    if (body.containsKey("sourceAnalysis")) throw AgentHttpException.invalid("sourceAnalysis is derived from the query files");
     JSONObject recipe = object(body, "recipe");
     at("recipe", () -> {
-      AgentJson.fields(recipe, "kind", "package", "parameters", "columnLabels");
-      if (!"package".equals(nonempty(recipe, "kind")))
-        throw AgentHttpException.invalid("The retriever submits query packages; metric deliveries take their own entrance");
-      recipe.put("package", io.ontomato.dataengine.service.QueryPackage.accept(object(recipe, "package")));
-      object(recipe, "parameters");
+      AgentJson.fields(recipe, "kind", "files", "parameters", "columnLabels");
+      if (!"files".equals(nonempty(recipe, "kind")))
+        throw AgentHttpException.invalid("The retriever submits file bundles; metric deliveries take their own entrance");
+      JSONObject parameters = object(recipe, "parameters");
+      List<Parameter> syntheticParams = parameters.keySet().stream().map(name -> {
+        Parameter p = new Parameter();
+        p.setName(name);
+        p.setType(Parameter.TYPE_STRING);
+        return p;
+      }).toList();
+      List<FunctionFile> parsed = FunctionPackage.parseFilesInput(recipe.get("files"));
+      List<FunctionFile> accepted = FunctionPackage.accept(parsed, syntheticParams, "en");
+      recipe.put("files", QuerySourceSnapshot.filesJson(accepted));
       var labels = object(recipe, "columnLabels");
       for (String key : labels.keySet()) nonempty(labels, key);
     });

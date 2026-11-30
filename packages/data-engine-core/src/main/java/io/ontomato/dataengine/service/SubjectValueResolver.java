@@ -166,10 +166,8 @@ public class SubjectValueResolver {
         return resolveValues(MetricViewBindings.resolve(metric, bindingId, supplied), user);
     }
 
-    /** A package recipe may omit defaults, but cannot replace a declared organization binding. */
-    public JSONObject packageParameters(JSONObject bundle, JSONObject supplied, User user) {
-        var definition = new Function();
-        definition.setQueryPackage(bundle);
+    /** Resolve declared parameters on a standalone Function or parameter definition list. */
+    public JSONObject functionParameters(Function definition, JSONObject supplied, User user) {
         var values = MetricViewBindings.values(definition);
         if (supplied != null) values.putAll(supplied);
         MetricViewBindings.validateDeclaredValues(definition, values);

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgramOutKeyRef;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.bean.metricView.MetricView;
 import io.ontomato.dataengine.bean.metricView.MetricViewBinding;
@@ -35,7 +36,7 @@ class MetricViewRevisionTest {
     String revision = OntologyQueryService.revision(metric);
 
     MetricView code = metric();
-    code.getFunction().setCode("# ontomato-python:2\nprint('{\"answer\": [1]}')");
+    code.getFunction().setFiles(List.of(new FunctionFile("main.py", "# ontomato-python:2\nprint('{\"answer\": [1]}')")));
     assertNotEquals(revision, OntologyQueryService.revision(code));
 
     MetricView parameter = metric();
@@ -66,7 +67,7 @@ class MetricViewRevisionTest {
     var function = new Function();
     function.setDomainId("domain");
     function.setOperation(Function.OPERATION_READ);
-    function.setCode("# ontomato-python:2\nprint('{\"answer\": []}')");
+    function.setFiles(List.of(new FunctionFile("main.py", "# ontomato-python:2\nprint('{\"answer\": []}')")));
     function.setParameters(new ArrayList<>(List.of(parameter)));
     function.setReturnDef(returns);
     var metric = new MetricView();

@@ -89,7 +89,7 @@ class PlatformScheduleTest extends PostgresTestDatabase {
     var function = new Function();
     function.setDomainId("sales");
     function.setOperation(Function.OPERATION_WRITE);
-    function.setCode("# ontomato-python:2\nprint('done')");
+    function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nprint('done')")));
     function.setParameters(List.of(date));
     action.setFunction(function);
     when(actions.queryById("a")).thenReturn(action);
@@ -553,7 +553,7 @@ class PlatformScheduleTest extends PostgresTestDatabase {
     function.setName("Post balances");
     function.setDomainId("sales");
     function.setOperation(Function.OPERATION_WRITE);
-    function.setCode("# ontomato-python:2\nprint('done')");
+    function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nprint('done')")));
     function.setReturnDef(com.alibaba.fastjson2.JSON.parseObject("{\"isVoid\":true,\"classNames\":[\"Ledger\"]}", ReturnDef.class));
     function.setParameters(com.alibaba.fastjson2.JSON.parseArray("""
         [{"name":"org_id","type":"TYPE_STRING"},{"name":"up","type":"TYPE_NUMBER"},

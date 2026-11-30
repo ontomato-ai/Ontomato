@@ -230,7 +230,7 @@ class ActionPanelEndpointTest {
     function.setName("Write order");
     function.setOperation(Function.OPERATION_WRITE);
     function.setParameters(List.of());
-    function.setCode("# ontomato-python:2\nprint(1)");
+    function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nprint(1)")));
     function.setLogic("Approves the order");
     function.setDomainId("domain");
     Action stored = new Action();
@@ -268,17 +268,17 @@ class ActionPanelEndpointTest {
   void aSaveRefusedAtAFieldCarriesTheFieldError() throws Exception {
     String message = "Action.publishedIsFrozen";
     when(actionService.save(any(), isNull(), any(), eq("en"))).thenThrow(new OwnerFieldRefusal(
-        "ACTION_PUBLISHED_FROZEN", "/function/code", "invalid_object", message));
+        "ACTION_PUBLISHED_FROZEN", "/function/files", "invalid_object", message));
 
     JSONObject body = perform("/action/save", """
-        {"name":"Approve order","function":{"name":"Write order","operation":"OPERATION_WRITE","parameters":[],"returnDef":{"isVoid":true,"classNames":[]},"code":"# ontomato-python:2\\nprint(1)","logic":""}}""");
+        {"name":"Approve order","function":{"name":"Write order","operation":"OPERATION_WRITE","parameters":[],"returnDef":{"isVoid":true,"classNames":[]},"files":[{"path":"main.py","content":"# ontomato-python:2\\nprint(1)"}],"logic":""}}""");
 
     assertFalse(body.getBooleanValue("success"));
     assertEquals("ACTION_PUBLISHED_FROZEN", body.getString("code"));
     assertEquals(message, body.getString("message"));
     JSONArray errors = body.getJSONArray("errors");
     assertEquals(1, errors.size());
-    assertEquals("/function/code", errors.getJSONObject(0).getString("field"));
+    assertEquals("/function/files", errors.getJSONObject(0).getString("field"));
     assertEquals("invalid_object", errors.getJSONObject(0).getString("code"));
     assertEquals(message, errors.getJSONObject(0).getString("message"));
   }
@@ -349,7 +349,7 @@ class ActionPanelEndpointTest {
     action.setName("Approve");
     action.setDomainId("domain");
     var function = new Function();
-    function.setCode("# ontomato-python:2");
+    function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2")));
     action.setFunction(function);
     action.setCodeHash("a".repeat(64));
     action.setExplanationVersion(3);
@@ -390,7 +390,9 @@ class ActionPanelEndpointTest {
     action.setCodeSegments(null);
     action.setBusinessMeaning(null);
     var unexplained = (JsonNode) controller.actionPanelExplanation().handler().read(reader, target);
-    var expected = new ObjectMapper().createObjectNode().put("code", function.getCode());
+    var expected = new ObjectMapper().createObjectNode();
+    expected.putArray("files").addObject().put("path", "main.py").put("content", "# ontomato-python:2");
+    expected.put("code", "# ontomato-python:2");
     expected.putArray("codeSegments");
     assertEquals(expected, unexplained);
   }
@@ -401,7 +403,7 @@ class ActionPanelEndpointTest {
     action.setId("approve-order");
     action.setDomainId("domain");
     var function = new Function();
-    function.setCode("# ontomato-python:2");
+    function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2")));
     action.setFunction(function);
     var meaning = new BusinessMeaning();
     meaning.setOperations(List.of(" Approve the order ", "Notify billing"));
@@ -549,7 +551,7 @@ class ActionPanelEndpointTest {
     action.setCodeSegments(null);
     action.setBusinessMeaning(null);
     action.setFunction(null);
-    assertEquals(mapper.readTree("{\"language\":\"python\",\"segments\":[]}"),
+    assertEquals(mapper.readTree("{\"language\":\"python\",\"files\":[],\"segments\":[]}"),
         controller.actionPanelAnnotatedExplanation().handler().read(reader, target));
   }
 

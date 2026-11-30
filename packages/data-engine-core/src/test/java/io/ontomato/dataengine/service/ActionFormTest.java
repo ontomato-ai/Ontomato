@@ -74,12 +74,12 @@ class ActionFormTest {
     JSONObject form = form(objectTarget("a1"));
 
     assertFalse(form.getJSONObject("values").containsKey("status"));
-    JSONObject code = field(form, "/function/code");
-    assertTrue(code.getBooleanValue("readOnly"));
-    assertEquals("Action.publishedIsFrozen", code.getString("readOnlyReason"));
+    JSONObject files = field(form, "/function/files");
+    assertTrue(files.getBooleanValue("readOnly"));
+    assertEquals("Action.publishedIsFrozen", files.getString("readOnlyReason"));
     for (Object item : form.getJSONArray("fields")) {
       JSONObject field = (JSONObject) item;
-      if ("/function/code".equals(field.getString("path"))) continue;
+      if ("/function/files".equals(field.getString("path"))) continue;
       assertFalse(field.getBooleanValue("readOnly"), field.getString("path"));
     }
   }
@@ -220,7 +220,7 @@ class ActionFormTest {
     returnDef.setClassNames(List.of("/Order"));
     function.setReturnDef(returnDef);
     function.setLogic("Write the order");
-    function.setCode("# ontomato-python:2\nprint(1)");
+    function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nprint(1)")));
     Action action = new Action();
     action.setId(id);
     action.setName("Approve order");

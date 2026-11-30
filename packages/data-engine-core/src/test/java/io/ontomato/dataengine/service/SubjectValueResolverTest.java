@@ -145,13 +145,8 @@ class SubjectValueResolverTest {
     assertEquals(List.of("001","002"), resolver.metricParameters(metric, null, new JSONObject(), user).get("departments"));
     assertThrows(IllegalArgumentException.class, () -> resolver.metricParameters(metric, null,
         JSONObject.of("departments", List.of("outside")), user));
-    var bundle = QueryPackage.fromDsl("{\"answer\":{\"steps\":[]}}");
-    // Query package definitions arrive as JSON, not as Java beans converted to JSONObject.
-    bundle.getJSONObject("manifest").put("parameterDefs", com.alibaba.fastjson2.JSON.parseArray("""
-        [{"name":"departments","type":"TYPE_STRING_ARRAY","value":"{{org.selfAndDescendants}}"}]
-        """));
-    assertEquals(List.of("001","002"), resolver.packageParameters(bundle, null, user).get("departments"));
-    assertThrows(IllegalArgumentException.class, () -> resolver.packageParameters(bundle,
+    assertEquals(List.of("001","002"), resolver.functionParameters(function, null, user).get("departments"));
+    assertThrows(IllegalArgumentException.class, () -> resolver.functionParameters(function,
         JSONObject.of("departments", List.of("outside")), user));
     parameter.setType(io.ontomato.dataengine.bean.function.Parameter.TYPE_STRING);
     assertThrows(IllegalArgumentException.class, () -> MetricViewBindings.validateDeclaredValues(function, MetricViewBindings.values(function)));

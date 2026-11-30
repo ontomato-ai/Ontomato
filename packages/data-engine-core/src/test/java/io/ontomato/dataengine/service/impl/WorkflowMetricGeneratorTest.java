@@ -60,12 +60,15 @@ class WorkflowMetricGeneratorTest {
         .filter(metric -> metric.getWorkflowSource().purpose() == MetricView.WorkflowSource.Purpose.pending)
         .findFirst()
         .orElseThrow();
-    String bundle = pending.getFunction().getQueryPackage().toJSONString();
+    String filesText = com.alibaba.fastjson2.JSON.toJSONString(pending.getFunction().getFiles());
     assertTrue(pending.getBindings().isEmpty());
     assertEquals("w1", pending.getWorkflowSource().workflowId());
     assertEquals(2, pending.getWorkflowSource().version());
     assertEquals(MetricView.WorkflowSource.Purpose.pending, pending.getWorkflowSource().purpose());
-    assertTrue(!bundle.contains("account.id") && !bundle.contains("assignee_id"), bundle);
+    assertTrue(!filesText.contains("account.id") && !filesText.contains("assignee_id"), filesText);
+    assertTrue(io.ontomato.dataengine.service.FunctionPackage.isPureDsl(
+        pending.getFunction().getFiles(), pending.getFunction().getParameters()));
+    assertTrue(io.ontomato.dataengine.service.FunctionPackage.isExplanationReady(pending.getFunction()));
     assertEquals(MetricView.STATUS_PUBLISHED, pending.getStatus());
 
     MetricView detail = saved.getAllValues().stream()
@@ -74,7 +77,10 @@ class WorkflowMetricGeneratorTest {
         .orElseThrow();
     // The by-id query takes the id from the caller and involves no subject value.
     assertTrue(detail.getBindings().isEmpty());
-    assertTrue(detail.getFunction().getQueryPackage().toJSONString().contains("runId"));
+    assertEquals(1, detail.getFunction().getParameters().size());
+    assertEquals("runId", detail.getFunction().getParameters().get(0).getName());
+    assertTrue(com.alibaba.fastjson2.JSON.toJSONString(detail.getFunction().getFiles()).contains("runId"));
+    assertTrue(io.ontomato.dataengine.service.FunctionPackage.isExplanationReady(detail.getFunction()));
   }
 
   @Test

@@ -3,34 +3,29 @@ package io.ontomato.dataengine.service;
 import static org.junit.jupiter.api.Assertions.*;
 import com.alibaba.fastjson2.*;
 import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgram;
+import io.ontomato.dataengine.bean.function.FunctionFile;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** Blind projection changes only the review input; candidates keep the exact frozen sources. */
 class QueryBlindViewTest {
-  private JSONObject bundle() throws Exception {
-    try (var input = getClass().getResourceAsStream("/ontology-contracts/examples/query-packages.json")) {
-      var bundle = JSON.parseObject(input.readAllBytes()).getJSONObject("pythonAggregate");
-      var manifest = bundle.getJSONObject("manifest");
-      manifest.getJSONArray("modules").add("helper.py");
-      manifest.getJSONArray("parameterDefs").getJSONObject(0).put("description", "AUTHOR_HINT");
-      manifest.getJSONObject("computation").getJSONArray("operations").getJSONObject(0).put("expression", "AUTHOR_HINT");
-      var queryFile = bundle.getJSONArray("files").getJSONObject(0);
-      var dsl = JSON.parseObject(queryFile.getString("content"));
-      dsl.put("problem", "AUTHOR_HINT");
-      queryFile.put("content", dsl.toJSONString());
-      bundle.getJSONArray("files").getJSONObject(1).put("content",
-          "# AUTHOR_HINT\nfrom helper import compute\nage_20_30_active_cnt = compute()  # AUTHOR_HINT\nprint(age_20_30_active_cnt)\n");
-      bundle.getJSONArray("files").add(JSONObject.of("path", "helper.py", "content",
-          "def compute():\n    \"\"\"AUTHOR_HINT\"\"\"\n    return {'stable_output': '在职 # literal'} # AUTHOR_HINT\n"));
-      return bundle;
-    }
+  private List<FunctionFile> files() {
+    var dsl = JSONObject.of("problem", "AUTHOR_HINT",
+        "answer", JSONObject.of("steps", JSONArray.of(JSONObject.of("graph", JSONObject.of("patterns", new JSONArray())))));
+    return FunctionPackage.normalize(List.of(
+        new FunctionFile("queries/employees.json", dsl.toJSONString()),
+        new FunctionFile("main.py",
+            "# AUTHOR_HINT\nfrom helper import compute\nage_20_30_active_cnt = compute()  # AUTHOR_HINT\nprint(age_20_30_active_cnt)\n"),
+        new FunctionFile("helper.py",
+            "def compute():\n    \"\"\"AUTHOR_HINT\"\"\"\n    return {'stable_output': '在职 # literal'} # AUTHOR_HINT\n")));
   }
 
   @Test
-  void blindViewContainsEveryDeclaredFileAndKeepsIdentifiersAndBusinessLiterals() throws Exception {
-    var original = bundle();
+  void blindViewContainsEveryDeclaredFileAndKeepsIdentifiersAndBusinessLiterals() {
+    var original = files();
     var program = new ABCHarnessProgram();
-    program.setQuestion("USER_WORDS"); program.setQueryPackage(original);
+    program.setQuestion("USER_WORDS");
+    program.setFiles(original);
     program.setParameterValues(JSONObject.of("threshold", 25));
     program.setSourceAnalysis(JSONObject.of("title", "AUTHOR_HINT"));
     var view = QueryBlindView.of(program);
@@ -40,11 +35,10 @@ class QueryBlindViewTest {
     assertTrue(text.contains("age_20_30_active_cnt"));
     assertTrue(text.contains("stable_output"));
     assertTrue(text.contains("在职 # literal"));
-    assertEquals(3, view.getJSONObject("package").getJSONArray("files").size());
+    assertEquals(3, view.getJSONArray("files").size());
     assertEquals(25, view.getJSONObject("parameters").getIntValue("threshold"));
-    assertEquals("helper.py", view.getJSONObject("package").getJSONObject("manifest").getJSONArray("modules").getString(0));
     assertTrue(QuerySourceSnapshot.input(program).toJSONString().contains("AUTHOR_HINT"));
-    assertEquals(original, program.getQueryPackage());
+    assertEquals(original, program.getFiles());
   }
 
   @Test
@@ -69,19 +63,18 @@ class QueryBlindViewTest {
   }
 
   @Test
-  void historicalSourcesAreAdaptedAtReadTimeWithoutGeneratingPythonForDsl() {
-    var dsl = JSONObject.of("problem", "AUTHOR_HINT", "answer", JSONObject.of("steps", new JSONArray()));
+  void historicalSourcesAreAdaptedAtReadTimeToUnifiedFiles() {
+    var dsl = JSONObject.of("problem", "AUTHOR_HINT",
+        "answer", JSONObject.of("steps", JSONArray.of(JSONObject.of("graph", JSONObject.of("patterns", new JSONArray())))));
     var dataset = JSONObject.of("schema", "workbench.dataset.v1", "question", "USER_WORDS",
         "recipe", JSONObject.of("kind", "dsl", "dsl", dsl));
     var normalized = QuerySourceSnapshot.fromDataset(dataset).to(ABCHarnessProgram.class);
-    assertEquals("dsl", normalized.getQueryPackage().getJSONObject("manifest").getJSONObject("entry").getString("kind"));
-    assertNull(normalized.getCode());
+    assertTrue(FunctionPackage.isPureDsl(normalized.getFiles(), List.of()));
     assertFalse(QueryBlindView.of(normalized).toJSONString().contains("AUTHOR_HINT"));
     var oldRecipe = JSONObject.of("kind", "metric", "executedCode", "# old\nprint('old source')\n", "parameters", JSONObject.of("limit", 4));
     dataset.put("recipe", oldRecipe);
     normalized = QuerySourceSnapshot.fromDataset(dataset).to(ABCHarnessProgram.class);
-    assertEquals("ontomato.query-source.legacy", normalized.getQueryPackage().getJSONObject("manifest").getString("schema"));
-    assertEquals(oldRecipe.getString("executedCode"), normalized.getQueryPackage().getJSONArray("files").getJSONObject(0).getString("content"));
+    assertEquals(oldRecipe.getString("executedCode"), FunctionPackage.entryContent(normalized.getFiles()));
     assertEquals(4, normalized.getParameterValues().getIntValue("limit"));
     dataset.put("schema", "workbench.dataset.v2");
     assertThrows(IllegalArgumentException.class, () -> QuerySourceSnapshot.fromDataset(dataset));
