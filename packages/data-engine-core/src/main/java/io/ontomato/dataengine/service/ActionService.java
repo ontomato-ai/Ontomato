@@ -56,6 +56,12 @@ public interface ActionService {
 	 */
 	public Action save(Action action, String explanationRef, Owner owner, String lang) throws Exception;
 
+	/**
+	 * Inserts an Action with its stored metadata and search vector in the caller's import transaction.
+	 * The caller supplies its final ID and the Function already saved in the same domain.
+	 */
+	Action insertDomainConfig(Action action, String brief, String vector, String lang);
+
 	public void delete(String id, String lang, User user) throws Exception;
 
 	String deleteRefusal(String id, String lang, SubjectContext subject);

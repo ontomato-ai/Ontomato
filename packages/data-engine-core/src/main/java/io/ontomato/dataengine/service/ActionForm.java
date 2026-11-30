@@ -21,6 +21,10 @@ public final class ActionForm {
           "Save accepts only PENDING_REVIEW. Change publication status through /action/setStatus.");
   }
 
+  public static boolean isStoredStatus(String status) {
+    return status != null && STATUSES.contains(status);
+  }
+
   public static JSONObject defaultValues() {
     return JSONObject.of(
         "name", "",
@@ -154,7 +158,7 @@ public final class ActionForm {
     errors.requiredString(values, "name", "/name");
     errors.optionalString(values, "description", "/description");
     Object status = values.get("status");
-    if (status != null && !(status instanceof String text && STATUSES.contains(text)))
+    if (status != null && !(status instanceof String text && isStoredStatus(text)))
       errors.invalidOption("/status", "expected PENDING_REVIEW, PUBLISHED or UNUSED");
     JSONObject target = errors.objectField(values, "target", "/target");
     if (target != null) {

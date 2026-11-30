@@ -12,6 +12,7 @@ import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.action.ActionTarget;
 import io.ontomato.dataengine.bean.action.BusinessMeaning;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.dao.FunctionDao;
@@ -115,6 +116,49 @@ class ActionStatusTest {
 
     seedTrial(action, "PASSED");
     assertEquals(Action.STATUS_PUBLISHED, publish(action).data().getStatus());
+  }
+
+  @Test
+  void domainRestorePersistsHistoricallyPublishedActionAndItsStoredMetadata() {
+    var dao = new ActionDao();
+    ReflectionTestUtils.setField(dao, "jdbcTemplate", jdbc);
+    ReflectionTestUtils.setField(service, "actionDao", dao);
+    when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+
+    Action stored = action("a1");
+    stored.setStatus(Action.STATUS_PUBLISHED);
+    stored.setCreateTimestamp(100L);
+    stored.setModifyTimestamp(200L);
+    stored.setCreatedBy("original-author");
+    stored.setReviewedBy("original-reviewer");
+    stored.setCoauthorIds(List.of("original-coauthor"));
+    stored.setAdopted(true);
+    stored.setCodeSegments(null);
+    var parameter = new Parameter();
+    parameter.setName("values");
+    parameter.setType(Parameter.TYPE_VECTOR);
+    stored.getFunction().setParameters(List.of(parameter));
+    String brief = "Imported search text";
+    String vector = "[0.25,0.75]";
+
+    assertSame(stored, service.insertDomainConfig(stored, brief, vector, "en"));
+
+    var columns = ArgumentCaptor.forClass(Object[].class);
+    verify(jdbc).update(anyString(), columns.capture());
+    Object[] values = columns.getValue();
+    assertEquals("a1", values[0]);
+    assertEquals("f-a1", values[4]);
+    assertEquals(Action.STATUS_PUBLISHED, values[5]);
+    assertEquals(100L, values[10]);
+    assertEquals(200L, values[11]);
+    assertEquals("original-author", values[12]);
+    assertEquals("original-reviewer", values[13]);
+    assertEquals(true, values[15]);
+    assertEquals(List.of("original-coauthor"), JSON.parseArray((String) values[16], String.class));
+    assertEquals(brief, values[17]);
+    assertEquals(vector, values[18]);
+    verifyNoMoreInteractions(jdbc);
+    verifyNoInteractions(functionDao, generationService);
   }
 
   @Test

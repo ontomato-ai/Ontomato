@@ -32,6 +32,7 @@ import io.ontomato.dataengine.service.authorization.AuthorizationService.Subject
 import io.ontomato.dataengine.service.authorization.AuthorizationService.VerifiedIdentity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 /** The action owner names its own business refusals; execution failures keep no code. */
@@ -66,6 +67,77 @@ class ActionRefusalTest {
     var refusal = assertThrows(OwnerFieldRefusal.class, () -> service.save(submitted, null, new io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner("author", "domain-a"), "en"));
     assertEquals("ACTION_STATUS_INVALID", refusal.code());
     verifyNoInteractions(actionDao, functionDao, generationService);
+  }
+
+  @Test
+  void domainRestoreRejectsAnUnknownStatusBeforeWriting() {
+    var submitted = action("a1", Action.ORIGIN_USER, "DELETED");
+
+    var refusal = assertThrows(OwnerFieldRefusal.class,
+        () -> service.insertDomainConfig(submitted, null, null, "en"));
+
+    assertEquals("ACTION_STATUS_INVALID", refusal.code());
+    assertEquals("/status", refusal.errors().getFirst().get("field").asText());
+    verifyNoInteractions(actionDao, functionDao, generationService);
+  }
+
+  @Test
+  void domainRestoreRejectsAReadFunctionBeforeWriting() {
+    var submitted = action("a1", Action.ORIGIN_USER, Action.STATUS_PUBLISHED);
+    submitted.getFunction().setOperation(Function.OPERATION_READ);
+
+    var refusal = assertThrows(OwnerFieldRefusal.class,
+        () -> service.insertDomainConfig(submitted, null, null, "en"));
+
+    assertEquals("ACTION_FUNCTION_INVALID", refusal.code());
+    assertEquals("/function", refusal.errors().getFirst().get("field").asText());
+    verifyNoInteractions(actionDao, functionDao, generationService);
+  }
+
+  @Test
+  void domainRestoreRejectsAFunctionFromAnotherDomainBeforeWriting() {
+    var submitted = action("a1", Action.ORIGIN_USER, Action.STATUS_PUBLISHED);
+    submitted.getFunction().setDomainId("domain-b");
+
+    var refusal = assertThrows(OwnerFieldRefusal.class,
+        () -> service.insertDomainConfig(submitted, null, null, "en"));
+
+    assertEquals("ACTION_FUNCTION_INVALID", refusal.code());
+    assertEquals("/function", refusal.errors().getFirst().get("field").asText());
+    verifyNoInteractions(actionDao, functionDao, generationService);
+  }
+
+  @Test
+  void domainRestoreUsesTheOwnersDefinitionValidation() {
+    var dao = new ActionDao();
+    var jdbc = mock(JdbcTemplate.class);
+    ReflectionTestUtils.setField(dao, "jdbcTemplate", jdbc);
+    ReflectionTestUtils.setField(service, "actionDao", dao);
+    var submitted = action("a1", Action.ORIGIN_USER, Action.STATUS_PUBLISHED);
+    submitted.setApprovalMode("unknown");
+
+    var refusal = assertThrows(OwnerFieldRefusal.class,
+        () -> service.insertDomainConfig(submitted, null, null, "en"));
+
+    assertEquals("ACTION_DEFINITION_INVALID", refusal.code());
+    assertEquals("/approvalMode", refusal.errors().getFirst().get("field").asText());
+    verifyNoInteractions(jdbc);
+  }
+
+  @Test
+  void domainRestoreReportsAnOccupiedActionIdAtTheIdField() {
+    var dao = new ActionDao();
+    var jdbc = mock(JdbcTemplate.class);
+    ReflectionTestUtils.setField(dao, "jdbcTemplate", jdbc);
+    ReflectionTestUtils.setField(service, "actionDao", dao);
+    when(jdbc.update(anyString(), any(Object[].class))).thenReturn(0);
+    var submitted = action("occupied", Action.ORIGIN_USER, Action.STATUS_PENDING_REVIEW);
+
+    var refusal = assertThrows(OwnerFieldRefusal.class,
+        () -> service.insertDomainConfig(submitted, null, null, "en"));
+
+    assertEquals("ACTION_ID_CONFLICT", refusal.code());
+    assertEquals("/id", refusal.errors().getFirst().get("field").asText());
   }
 
   @Test

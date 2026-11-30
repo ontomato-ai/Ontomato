@@ -381,6 +381,21 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     return saved;
   }
 
+  private static final String INVALID_STORED_STATUS = "status: expected PENDING_REVIEW, PUBLISHED or UNUSED";
+
+  @Override
+  public Action insertDomainConfig(Action action, String brief, String vector, String lang) {
+    if (!ActionForm.isStoredStatus(action.getStatus()))
+      throw new OwnerFieldRefusal("ACTION_STATUS_INVALID", "/status", "invalid_option", INVALID_STORED_STATUS);
+    Function function = action.getFunction();
+    requireActionFunction(function, lang);
+    if (!action.getDomainId().equals(function.getDomainId()))
+      throw new OwnerFieldRefusal("ACTION_FUNCTION_INVALID", "/function", "target_unavailable",
+          "The Function must belong to the Action's domain");
+    actionDao.validateDefinition(action);
+    return actionDao.insertDomainConfig(action, brief, vector);
+  }
+
   Action persistDraft(Action action, String lang) {
     action.setAdopted(true);
     action.setOrigin(Action.ORIGIN_USER);
@@ -1012,10 +1027,8 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       String domainId, String userId, List<String> ids, String status, String lang) {
     if (ids == null || ids.isEmpty())
       throw new OwnerRefusal("ACTION_STATUS_INVALID", "ids: expected at least one action id");
-    if (status == null
-        || !Set.of(Action.STATUS_PENDING_REVIEW, Action.STATUS_PUBLISHED, Action.STATUS_UNUSED)
-            .contains(status))
-      throw new OwnerRefusal("ACTION_STATUS_INVALID", "status: expected PENDING_REVIEW, PUBLISHED or UNUSED");
+    if (!ActionForm.isStoredStatus(status))
+      throw new OwnerRefusal("ACTION_STATUS_INVALID", INVALID_STORED_STATUS);
     var subject = authorization.subject(domainId, userId);
     List<StatusResult> results = new ArrayList<>();
     for (String id : new LinkedHashSet<>(ids)) {
