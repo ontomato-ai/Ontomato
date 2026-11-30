@@ -505,6 +505,7 @@ export const en = {
   "panels.modelSettings.usage.unavailableReason": "This model is no longer configured.",
   "panels.modelSettings.usage.missingWarning": "Model \"{name}\" is no longer configured. Select an available model.",
   "panels.modelSettings.usage.reasoningUnavailable": "This reasoning level is unavailable for the selected model. Choose another level.",
+  "panels.modelSettings.usage.followLevelUnavailable": "Following the domain default takes its reasoning level too. Choose a model to set a level.",
   "panels.modelSettings.usage.tasks.quality.label": "Question quality check",
   "panels.modelSettings.usage.tasks.describe.label": "Program description",
   "panels.modelSettings.usage.tasks.explain.label": "Action code explanation",

@@ -13,7 +13,7 @@ The page is the agent platform's agent settings page (the ontology manager shows
 | `name`, `description`, `icon` | Identity in the agent list; `description` is one line. |
 | `enabled` | Whether the agent is available in conversations. |
 | `systemPrompt` | The agent's own prompt: role, which capability to use for which question, answer format. |
-| `modelSelection` | `{"modelId":"<provider>/<model>","reasoningLevel":"low"}` from `models`, the level one of that model's `levels` (left out, none is sent). `{"modelId":null}` follows the domain default model and level. |
+| `modelSelection` | `{"modelId":"<provider>/<model>","reasoningLevel":"low"}` from `models`, the level one of that model's `levels` (left out, none is sent). `{"modelId":null}` follows the domain default model and level, with no level of its own. |
 | `skills` | The agent's skills, each `{namespace, name}` from `skills`. Send the array to replace the whole selection, `[]` to clear it, or leave it out to keep the stored skills. |
 | `classNames` | Ontology classes it may query; empty means unrestricted. |
 | `enabledMcpServiceIds` | External MCP services it may call. |

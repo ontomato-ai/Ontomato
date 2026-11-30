@@ -499,7 +499,7 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
     expect(savedBodies).toEqual([expect.objectContaining({ defaultModel: null, embeddingModel: null })]);
   });
 
-  it("writes reasoning-only changes, preserves a supported level on model changes, and clears the override", async () => {
+  it("writes reasoning-only changes, refuses a level of its own while following, and clears the override", async () => {
     storedSettings.descriptions = { "gpt-4o": directory, "claude-sonnet": directory };
     const saveUsage = writeOp(`${MODEL_USAGE}.save`);
     const target = { kind: "object", objectType: MODEL_USAGE, primaryKey: "domain" } as const;
@@ -513,13 +513,15 @@ describe("model settings owner writes, impact confirmation, and draft reads", ()
     expect(savedBodies).toEqual([expect.objectContaining({ defaultModel: "gpt-4o", defaultReasoningLevel: "low" })]);
     expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: "gpt-4o", reasoningLevel: "none" } });
 
-    expect((await save({ taskSelections: { retrieval: { modelId: null, reasoningLevel: "none" } } }, ["/taskSelections/retrieval"]))
-      .kind).toBe("success");
-    expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: null, reasoningLevel: "none" } });
-
-    expect((await save({ taskSelections: { retrieval: { modelId: null, reasoningLevel: "default" } } }, ["/taskSelections/retrieval"]))
-      .kind).toBe("success");
-    expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: null, reasoningLevel: "default" } });
+    // Following the domain default takes its level too: a level of its own, even "default", is refused on the field.
+    const saved = savedAgentModels.length;
+    for (const reasoningLevel of ["none", "default"]) {
+      const following = await save({ taskSelections: { retrieval: { modelId: null, reasoningLevel } } }, ["/taskSelections/retrieval"]);
+      expect(following).toMatchObject({ kind: "refusal", errors: [{
+        field: "/taskSelections/retrieval", code: "invalid_option", message: en["panels.modelSettings.usage.followLevelUnavailable"],
+      }] });
+    }
+    expect(savedAgentModels).toHaveLength(saved);
 
     expect((await save({}, ["/taskSelections/retrieval"])).kind).toBe("success");
     expect(savedAgentModels.at(-1)?.body).toEqual({ modelSelection: { modelId: null } });

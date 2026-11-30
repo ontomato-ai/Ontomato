@@ -77,13 +77,14 @@ public class OntologyAgentModelSettings {
     Object level = fields.get("reasoningLevel");
     if (fields.containsKey("reasoningLevel") && !(level instanceof String))
       throw AgentHttpException.invalid("reasoningLevel must be a string");
-    boolean needsLevels = level != null && !"default".equals(level);
-    if (model != null || needsLevels) {
+    if (model != null || level != null) {
       var checked = runtime.checkChatModelSelection(domain, model, (String) level);
       if (!checked.modelAllowed())
         throw AgentHttpException.invalid("The selected model does not exist in this domain");
       if (!checked.reasoningAllowed())
-        throw AgentHttpException.invalid("The selected model does not support this reasoning level");
+        throw AgentHttpException.invalid(model == null
+            ? "Following the domain default takes its reasoning level too; choose a model to set a level"
+            : "The selected model does not support this reasoning level");
     }
     selection.put("modelId", model);
     jdbc.update("INSERT INTO ontology_agent_settings(domain_id,agent_id,model_selection) VALUES(?,?::uuid,?::jsonb) ON CONFLICT(domain_id,agent_id) DO UPDATE SET model_selection=EXCLUDED.model_selection,model_reference_migrated=true",

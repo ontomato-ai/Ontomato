@@ -31,6 +31,16 @@ class OntologyAgentModelSettingsTest {
     assertEquals(400,failure.status()); verifyNoInteractions(jdbc);
   }
 
+  @Test void aLevelOfItsOwnWhileFollowingTheDomainDefaultIsRejectedBeforeWriting() throws Exception {
+    when(runtime.checkChatModelSelection("d", null, "default"))
+        .thenReturn(new AgentRuntimeClient.ChatModelSelectionCheck(true, false));
+    var failure=assertThrows(AgentHttpException.class,()->models.save("d",OntologyAgentStore.RETRIEVER,
+        JSONObject.of("modelSelection",JSONObject.of("modelId",null,"reasoningLevel","default"))));
+    assertEquals(400,failure.status());
+    assertTrue(failure.getMessage().startsWith("Following the domain default"),failure.getMessage());
+    verifyNoInteractions(jdbc);
+  }
+
   @Test void defaultNeedsNoModelReadAndStoredMissingIdsStayVisible() throws Exception {
     when(jdbc.queryForList(anyString(),eq("d"),eq(OntologyAgentStore.RETRIEVER)))
         .thenReturn(List.of(java.util.Map.of("model_selection","{\"modelId\":\"legacy/deleted\"}")));
