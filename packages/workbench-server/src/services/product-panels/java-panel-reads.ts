@@ -182,7 +182,6 @@ export function admitEntryViaJava(entry: PanelUseRef, credentials: AssistantCred
     { kind: "admit-entry", applicationId: entry.applicationId, useId: entry.useId },
     credentials,
     admitEntryReplySchema,
-    { scoped: false },
   );
 }
 

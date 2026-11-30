@@ -62,7 +62,7 @@ function createPort(): PanelHostPort {
     source: async () => ({ kind: "registered", applicationId: "app-a", use, panel: panelRecord }),
     pageKey: use.pageKey,
     use: { applicationId: "app-a", useId: use.id },
-    panel: async () => panelRecord,
+    panel: async () => ({ panel: panelRecord }),
     snapshot: async (id: string) => ({ panel: { id, revision: panelRecord.revision }, projections: [] }),
     mode: { kind: "view" },
     coded: async (_source, run: DirectPanelRun, target: CodedPanelTarget) => {

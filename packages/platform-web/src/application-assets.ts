@@ -35,7 +35,7 @@ function encodeAssetPathSegments(assetPath: string): string {
   return assetPath.split("/").map(segment => encodeURIComponent(segment)).join("/");
 }
 
-async function fetchRegisteredAssetManifest(applicationId: string, useId: string): Promise<ApplicationAssetManifest> {
+export async function fetchRegisteredAssetManifest(applicationId: string, useId: string): Promise<ApplicationAssetManifest> {
   const url = `${APPLICATION_ASSETS_API_PATH}/${encodeURIComponent(applicationId)}?${new URLSearchParams({ use: useId })}`;
   const response = await nodeApiRequest(url, { headers: { "Cache-Control": "no-store" } });
   const parsed = applicationAssetManifestResponseSchema.parse(await response.json());

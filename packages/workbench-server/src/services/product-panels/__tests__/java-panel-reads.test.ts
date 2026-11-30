@@ -1,13 +1,14 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { AGENT_EXECUTION_HEADER } from "@ontomato/contracts/agent-runtime-business-callbacks";
 
-const mocks = vi.hoisted(() => ({ post: vi.fn() }));
+const mocks = vi.hoisted(() => ({ post: vi.fn(), headers: vi.fn((...args: unknown[]) => args[4] ?? {}) }));
 vi.mock("../../product-governance/service-authentication", async original => ({
   ...await original<typeof import("../../product-governance/service-authentication")>(),
   productGovernanceServiceHeaders: vi.fn(() => ({})),
 }));
 vi.mock("../../../utils/backend-client", () => ({
   backendPost: mocks.post,
-  buildBackendHeaders: vi.fn(() => ({})),
+  buildBackendHeaders: mocks.headers,
 }));
 
 const viewer = { userId: "reader", domainId: "tenant" };
@@ -61,4 +62,29 @@ it("reuses equal row-operation sets and keeps different sets separate", async ()
   mocks.post.mockResolvedValueOnce({ text: JSON.stringify({ viewer, results: [ready, ready] }) });
   await readViaJava(viewer, [operationRead(["roles.delete"]), operationRead(["roles.other"])], { token: "token" });
   expect(mocks.post.mock.calls[1][2].reads).toHaveLength(2);
+});
+
+it("forwards caller-scope and agent-execution narrowing headers on admitEntryViaJava just like readViaJava", async () => {
+  const { admitEntryViaJava, readViaJava } = await import("../java-panel-reads");
+  const credentials = {
+    token: "token",
+    headers: {
+      "X-Ontomato-Retrieval-Caller-Id": "caller-narrow-1",
+      [AGENT_EXECUTION_HEADER]: "exec-narrow-1",
+    },
+  };
+  mocks.post.mockResolvedValueOnce({ text: JSON.stringify({ viewer, status: "ready" }) });
+  mocks.post.mockResolvedValueOnce({ text: JSON.stringify({ viewer, results: [{ status: "ready", payload: [] }] }) });
+
+  await admitEntryViaJava({ applicationId: "app", useId: "use" }, credentials);
+  await readViaJava(viewer, [read], credentials);
+
+  const admitHeaders = mocks.headers.mock.calls[0]?.[4];
+  const readHeaders = mocks.headers.mock.calls[1]?.[4];
+  expect(admitHeaders).toEqual({
+    "X-Ontomato-Retrieval-Caller-Id": "caller-narrow-1",
+    [AGENT_EXECUTION_HEADER]: "exec-narrow-1",
+  });
+  expect(admitHeaders).toEqual(readHeaders);
+  expect(mocks.post.mock.calls[0]?.[3]?.headers).toEqual(admitHeaders);
 });

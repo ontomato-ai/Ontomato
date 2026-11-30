@@ -58,6 +58,7 @@ export {
   type HostedPanelSource,
   type PanelHostState,
   type PanelHostLabels,
+  type PanelHostPanelRead,
   type PanelHostPort,
   type PanelInstanceOptions,
   type PanelInstanceView,

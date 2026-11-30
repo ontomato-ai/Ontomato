@@ -567,6 +567,73 @@ it("publishes, rejects missing/invalid assets, rolls back old assets, and previe
   expect(appAssets.get("app-assets")![0]!.bytes.equals(pngV1)).toBe(true);
 });
 
+it("fails publish before writing any current definitions when an external panel reachable only via placement state misses an asset", async () => {
+  published("app-placement-assets");
+  const project = await ensureMaterializedWorkspace(owner, credentials, "app-placement-assets");
+  const ws = workspaces.get(project.workspaceId)!;
+
+  setResource("panel", "ext-placement-candidate", {
+    ...originalPanel,
+    manifest: { components: {}, state: {}, members: {} },
+    content: { html: `<div id="app"><img src="app-asset:assets/candidate-only.png" /></div>` },
+  });
+  setResource("panel", "ext-placement-default", {
+    ...originalPanel,
+    manifest: { components: {}, state: {}, members: {} },
+    content: { html: `<div id="app"><img src="app-asset:assets/default-only.png" /></div>` },
+  });
+
+  const panelDescriptorPath = `panels/${panelId}/panel.json`;
+  const commitWithPlacement = (state: ProductPanelInput["manifest"]["state"]) => {
+    const nextFiles = ws.working.map(file => {
+      if (file.path === panelPath) {
+        return { ...file, encoding: "utf8" as const, content: "<section>Changed before publish</section>\n" };
+      }
+      if (file.path === panelDescriptorPath) {
+        const descriptor = JSON.parse(decodeFileText(file));
+        descriptor.manifest.state = state;
+        return { ...file, encoding: "utf8" as const, content: JSON.stringify(descriptor, null, 2) };
+      }
+      return file;
+    });
+    const commit = nextCommit();
+    ws.commits.set(commit, nextFiles);
+    return commit;
+  };
+
+  vi.mocked(saveCurrentPanel).mockClear();
+  vi.mocked(saveCurrentProjection).mockClear();
+
+  // Reachable only through placement state candidates.panelIds
+  const candidateCommit = commitWithPlacement({
+    slotView: {
+      type: { kind: "placement", candidates: { panelIds: ["ext-placement-candidate"] } },
+      personal: false,
+      deepLink: false,
+      external: false,
+    },
+  });
+  await expect(publishApplicationBuilderSource(owner, credentials, "app-placement-assets", { commit: candidateCommit }))
+    .rejects.toMatchObject({ status: 400, code: "APPLICATION_ASSET_MISSING" });
+  expect(saveCurrentPanel).not.toHaveBeenCalled();
+  expect(saveCurrentProjection).not.toHaveBeenCalled();
+
+  // Reachable only through placement state default target (with { rule: "usable" } candidates)
+  const defaultCommit = commitWithPlacement({
+    slotView: {
+      type: { kind: "placement", candidates: { rule: "usable" } },
+      default: { id: "default-slot", target: { panelId: "ext-placement-default" } },
+      personal: false,
+      deepLink: false,
+      external: false,
+    },
+  });
+  await expect(publishApplicationBuilderSource(owner, credentials, "app-placement-assets", { commit: defaultCommit }))
+    .rejects.toMatchObject({ status: 400, code: "APPLICATION_ASSET_MISSING" });
+  expect(saveCurrentPanel).not.toHaveBeenCalled();
+  expect(saveCurrentProjection).not.toHaveBeenCalled();
+});
+
 it("registers every builder write on the application type so the action directory can describe it", () => {
   for (const { handlerRef } of applicationBuilderServerOperations) {
     expect(registeredPanelOperation(handlerRef)).toMatchObject({

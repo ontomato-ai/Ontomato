@@ -14,6 +14,7 @@ import type { WorkspaceFile } from "@ontomato/contracts/workspaces";
 import { HttpError } from "../../utils/errors";
 import type { ApplicationAssetRecord } from "../application-assets/store";
 import { decodeWorkspaceFileBytes, extractApplicationAssets } from "../application-assets/validate";
+import { collectReferences } from "../product-panels/references";
 
 export const APPLICATION_SOURCE_FILE = "application.json";
 export const PANELS_SOURCE_DIR = "panels";
@@ -424,13 +425,9 @@ export function applicationDirectPanelIds(application: Pick<ApplicationSourceMan
 export function panelDirectReferences(panel: Pick<ProductPanelInput, "manifest">): { panelIds: string[]; projectionIds: string[] } {
   const panelIds = new Set<string>();
   const projectionIds = new Set<string>();
-  for (const { target } of Object.values(panel.manifest.members)) {
-    if ("panelId" in target) panelIds.add(target.panelId);
-    else if ("projectionId" in target) projectionIds.add(target.projectionId);
-    else if ("candidates" in target) {
-      if ("panelIds" in target.candidates) for (const id of target.candidates.panelIds) panelIds.add(id);
-      if ("projectionIds" in target.candidates) for (const id of target.candidates.projectionIds) projectionIds.add(id);
-    }
+  for (const { target } of collectReferences(panel, new Map())) {
+    if (target.kind === "panel") panelIds.add(target.id);
+    else projectionIds.add(target.id);
   }
   return { panelIds: [...panelIds].sort(), projectionIds: [...projectionIds].sort() };
 }

@@ -584,7 +584,7 @@ describe("panel definition cache & bundled projections", () => {
       expect(getCachedPanel(PANEL_ID)?.revision).toBe(2);
       const panelGets = sent.filter((r) => r.path === `/api/product-panels/${PANEL_ID}`);
       expect(panelGets).toHaveLength(1);
-      expect(panelGets[0]!.search).toBe("?includeProjections=1&view=1");
+      expect(panelGets[0]!.search).toBe(`?includeProjections=1&view=1&source=registered&applicationId=${APP_ID}&useId=${useEntry.id}`);
       expect(sent.filter((r) => r.path === `/api/product-panels/${PANEL_ID}/snapshot`)).toHaveLength(1);
     } finally {
       observer.disconnect();
@@ -693,7 +693,7 @@ describe("panel definition cache & bundled projections", () => {
     });
     const host = candidatePanelHost({ id: "ws-1", ref: "candidate-1", pageKey: "preview" });
     const loaded = await host.panel(PANEL_ID);
-    expect(loaded.id).toBe(PANEL_ID);
+    expect(loaded.panel.id).toBe(PANEL_ID);
     expect(sent.filter((r) => r.path === `/api/product-panels/${PANEL_ID}`)).toHaveLength(1);
     expect(getCachedPanel(PANEL_ID)).toBeUndefined();
   });
