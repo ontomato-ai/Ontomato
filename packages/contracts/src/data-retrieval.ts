@@ -26,7 +26,9 @@ export const truncationSchema = z
   .strict();
 const metricRecipeSchema = functionPackageRecipeSchema.extend({
   kind: z.literal("metric"), metricId: z.string(), bindingId: z.string().optional(), revision: z.string(),
+  files: functionPackageRecipeSchema.shape.files.optional(),
   columnLabels: functionPackageRecipeSchema.shape.columnLabels.optional(),
+  sha256: z.string().optional(),
 }).strict();
 // Only immutable v1 snapshots may carry the former source-text field.
 const historicalRecipeSchema = z.union([
@@ -74,10 +76,11 @@ export const datasetPayloadSchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
-    const hasFiles = "files" in data.recipe;
-    if ((data.schema === "workbench.dataset.v2") !== hasFiles)
+    const { recipe } = data;
+    const legacy = recipe.kind === "dsl" || recipe.kind === "python" || "executedCode" in recipe;
+    if (data.schema === "workbench.dataset.v2" ? legacy : recipe.kind === "files" || "files" in recipe)
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Recipe does not match the dataset version" });
-    if (hasFiles && !data.sourceAnalysis)
+    if (recipe.kind === "files" && !data.sourceAnalysis)
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "File recipes require source analysis" });
     const keys = data.columns.map((c) => c.key).sort(),
       sources = data.sourceAnalysis ? data.sourceAnalysis.nodes.filter((n) => n.kind === "output").map((n) => n.key).sort() : (data.outKeyRefs ?? []).map((c) => c.key).sort();
@@ -165,13 +168,25 @@ export const prepareDatasetSchema = z
     if (data.sourceAnalysis) context.addIssue({ code: z.ZodIssueCode.custom, message: "Sources are derived from the query files" });
   });
 export type DatasetPayload = z.infer<typeof datasetPayloadSchema>;
-/**
- * Decode a dataset file that is already on disk. Two historical fields are dropped before the current read-only view
- * applies: files written before the cutover carry metric uses and comparison lists that nothing reads today.
- */
+function storedV2Recipe(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value;
+  const { kind, package: bundle, legacySource, packageSha256, ...recipe } = value as Record<string, unknown>;
+  if (kind !== "metric" && kind !== "package") return value;
+
+  const source = bundle ?? legacySource;
+  if (recipe.files === undefined && source !== undefined)
+    recipe.files = source && typeof source === "object" && "files" in source ? source.files : null;
+  // The previous digests covered the entire manifest and used a different execution input.
+  if (recipe.filesSha256 === undefined && (source !== undefined || packageSha256 !== undefined))
+    delete recipe.executionInputSha256;
+  return { ...recipe, kind: kind === "package" ? "files" : kind };
+}
+
+/** Decode immutable dataset files into the current read view. */
 export function storedDataset(value: unknown): DatasetPayload {
   const current: Record<string, unknown> = { ...(value as Record<string, unknown>) };
   delete current.metricUses;
+  if (current.schema === "workbench.dataset.v2") current.recipe = storedV2Recipe(current.recipe);
   const check = current.selfCheck;
   if (check && typeof check === "object" && "comparisons" in check) {
     const { comparisons: _comparisons, ...rest } = check as Record<string, unknown>;

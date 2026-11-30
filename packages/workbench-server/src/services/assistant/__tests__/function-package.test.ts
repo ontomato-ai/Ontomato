@@ -56,14 +56,37 @@ describe("function files at the dataset boundary", () => {
     expect(projectDataset("old", old, { retrievalId: "r", runtimeSessionId: "s", runtimeRunId: "u" }).abcProgram?.code).toBe("archived source");
     expect(datasetPayloadSchema.safeParse({ ...historical, schema: "workbench.dataset.v2" }).success).toBe(false);
   });
-  it("requires frozen files for v2 metric results", () => {
-    const recipe = { kind: "metric", metricId: "metric", revision: "revision", parameters: { threshold: 35 } };
+  it("accepts optional files and digest on v2 metric results", () => {
+    const recipe = { kind: "metric", metricId: "metric", revision: "revision", parameters: { threshold: 35 }, sha256: "metric-digest" };
     const dataset = { ...common, schema: "workbench.dataset.v2", sourceAnalysis: graph };
-    expect(datasetPayloadSchema.safeParse({ ...dataset, recipe }).success).toBe(false);
+    expect(datasetPayloadSchema.parse({ ...dataset, recipe }).recipe).toEqual(recipe);
     const payload = datasetPayloadSchema.parse({ ...dataset, recipe: { ...recipe, files } });
     const program = projectDataset("metric", payload, { retrievalId: "r", runtimeSessionId: "s", runtimeRunId: "u" }).abcProgram;
     expect(program?.files).toEqual(files);
     expect(program?.parameterValues).toEqual({ threshold: 35 });
+  });
+  it("exposes historical v2 source files only through the stored dataset reader", () => {
+    const dataset = { ...common, schema: "workbench.dataset.v2", sourceAnalysis: graph };
+    const historicalFiles = [{ path: "legacy.py", content: "print(1)" }];
+    const oldDigests = { packageSha256: "original-package", executionInputSha256: "original-input" };
+    const fileRecipe = {
+      kind: "package", package: { files }, parameters: {}, columnLabels: { total: "Total" }, ...oldDigests,
+    };
+    const metricRecipe = {
+      kind: "metric", metricId: "metric", revision: "revision", parameters: { threshold: 35 },
+      legacySource: { files: historicalFiles }, ...oldDigests,
+    };
+    for (const [recipe, kind, expectedFiles] of [
+      [fileRecipe, "files", files], [metricRecipe, "metric", historicalFiles],
+    ] as const) {
+      const historical = { ...dataset, recipe };
+      expect(datasetPayloadSchema.safeParse(historical).success).toBe(false);
+      const decoded = storedDataset(historical);
+      expect(decoded.recipe).toMatchObject({ kind, files: expectedFiles, parameters: recipe.parameters });
+      expect(decoded.recipe).not.toHaveProperty("filesSha256");
+      expect(decoded.recipe).not.toHaveProperty("executionInputSha256");
+      expect(recipe.executionInputSha256).toBe(oldDigests.executionInputSha256);
+    }
   });
   it("keeps the whole executed file bundle and values through history projection", () => {
     const payload = datasetPayloadSchema.parse({ ...common, schema: "workbench.dataset.v2", sourceAnalysis: graph,

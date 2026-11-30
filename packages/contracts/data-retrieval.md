@@ -122,10 +122,12 @@ list. A reader of an already stored file drops those two fields before applying
 the current view; new submissions must not send them.
 
 `DatasetPayload` remains the sole dataset schema. New outputs use
-`workbench.dataset.v2` and freeze the complete package and actual parameter values;
-metric outputs retain kind:metric plus their host-resolved frozen package.
-Historical v1 files keep their exact original bytes and receipts and are decoded
-only at the read boundary. New dsl/python recipe submissions are rejected. Java
+`workbench.dataset.v2` and freeze the executed files and actual parameter
+values. Metric recipes retain their metric selector and accept optional frozen
+files and digests. At the read boundary, historical v1 recipes retain their
+source text, and older v2 recipes expose their original files without assigning
+the old manifest digest to those files. The original bytes and receipts are
+preserved. New DSL and Python submissions use file arrays. Java
 verifies receipt ownership/digest against immutable registered bytes. A receipt
 without a file publishes nothing; edited files stay generic. Latest accepted
 occurrence per path forms current output; historical IDs remain and inherited
