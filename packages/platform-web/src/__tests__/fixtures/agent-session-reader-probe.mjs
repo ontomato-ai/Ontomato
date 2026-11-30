@@ -101,7 +101,7 @@ function useExpandedTaskProcess(sessionId) {
       }
       if (!child) return;
       taskProcess.value = child.value;
-      if (child.value.run.status === "stopped") queueMicrotask(() => {
+      if (child.value.run.status === "stopped") void Promise.resolve().then(() => {
         if (isCurrent()) collapseTask();
       });
     }, {
