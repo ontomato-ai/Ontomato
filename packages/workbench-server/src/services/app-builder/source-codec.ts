@@ -12,10 +12,13 @@ import {
 import { domainProductIdSchema } from "@ontomato/contracts/product-record-id";
 import type { WorkspaceFile } from "@ontomato/contracts/workspaces";
 import { HttpError } from "../../utils/errors";
+import type { ApplicationAssetRecord } from "../application-assets/store";
+import { decodeWorkspaceFileBytes, extractApplicationAssets } from "../application-assets/validate";
 
 export const APPLICATION_SOURCE_FILE = "application.json";
 export const PANELS_SOURCE_DIR = "panels";
 export const PROJECTIONS_SOURCE_DIR = "projections";
+export const ASSETS_SOURCE_DIR = "assets";
 
 export type { ApplicationSourceManifest } from "@ontomato/contracts/application-catalogue";
 
@@ -83,6 +86,8 @@ export interface LivePanelApplicationSnapshot {
   panels: LivePanelResource[];
   /** Only domain projections owned by this application (excludes builtins and projections owned by other apps). */
   projections: LiveProjectionResource[];
+  /** Current static assets owned by this application (`assets/**`). */
+  assets?: readonly ApplicationAssetRecord[];
 }
 
 export const applicationLiveFingerprintSchema = z.object({
@@ -117,10 +122,12 @@ export type ParsedApplicationSource =
       application: ApplicationSourceManifest;
       panels: Array<{ id: string; input: ProductPanelInput }>;
       projections: Array<{ id: string; input: ProductProjectionInput }>;
+      assets: ApplicationAssetRecord[];
     }
   | {
       kind: "legacy-single-panel";
       panel: PanelDefinitionContent;
+      assets: ApplicationAssetRecord[];
     }
   | {
       kind: "empty";
@@ -186,11 +193,20 @@ export function serializeApplicationSource(snapshot: LivePanelApplicationSnapsho
     files.push(utf8File(`${PROJECTIONS_SOURCE_DIR}/${id}.json`, canonicalJsonString(parsed)));
   }
 
+  const sortedAssets = [...(snapshot.assets ?? [])].sort((a, b) => a.path.localeCompare(b.path));
+  for (const asset of sortedAssets) {
+    files.push({
+      path: asset.path,
+      encoding: "base64",
+      content: asset.bytes.toString("base64"),
+    });
+  }
+
   return files.sort((a, b) => a.path.localeCompare(b.path));
 }
 
 export function decodeFileText(file: WorkspaceFile): string {
-  return file.encoding === "base64" ? Buffer.from(file.content, "base64").toString("utf8") : file.content;
+  return decodeWorkspaceFileBytes(file).toString("utf8");
 }
 
 function parseJsonSource(filePath: string, text: string): unknown {
@@ -215,6 +231,7 @@ export function parseApplicationSource(files: readonly WorkspaceFile[]): ParsedA
 
   const appFile = byPath.get(APPLICATION_SOURCE_FILE);
   if (appFile) {
+    const assets = extractApplicationAssets(files);
     const application = readStoredApplicationSource(
       parseJsonSource(APPLICATION_SOURCE_FILE, decodeFileText(appFile)),
     );
@@ -271,13 +288,14 @@ export function parseApplicationSource(files: readonly WorkspaceFile[]): ParsedA
       projections.push({ id: projectionId, input });
     }
 
-    return { kind: "panel-app", application, panels, projections };
+    return { kind: "panel-app", application, panels, projections, assets };
   }
 
   // Read-only compatibility for legacy single-panel workspace roots.
   const rootPanelJson = byPath.get("panel.json");
   const rootPanelHtml = byPath.get("panel.html");
   if (rootPanelJson && rootPanelHtml) {
+    const assets = extractApplicationAssets(files);
     const descriptor = legacyPanelDescriptorSchema.parse(
       parseJsonSource("panel.json", decodeFileText(rootPanelJson)),
     );
@@ -294,7 +312,7 @@ export function parseApplicationSource(files: readonly WorkspaceFile[]): ParsedA
         ...(descriptor.content?.messages !== undefined && { messages: descriptor.content.messages }),
       },
     });
-    return { kind: "legacy-single-panel", panel };
+    return { kind: "legacy-single-panel", panel, assets };
   }
 
   return { kind: "empty" };

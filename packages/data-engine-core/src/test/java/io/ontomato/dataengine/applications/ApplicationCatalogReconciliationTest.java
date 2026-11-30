@@ -391,7 +391,7 @@ class ApplicationCatalogReconciliationTest extends PostgresTestDatabase {
         actualCatalog.putPanelUses("app-local", registration, second);
         assertEquals("builtin-product-browser",
             actualCatalog.require("app-local").getList("panelUses", ApplicationPanelUse.class).getFirst().panelId());
-        verify(panels).requireUsableRegistration("domain-two", null, List.of(localUse), null, null, "pages", null, List.of());
+        verify(panels).requireUsableRegistration("domain-two", "app-local", null, List.of(localUse), null, null, "pages", null, List.of());
     }
 
     private ApplicationCatalog.Builtin builtInBrowser(String panelId) {
@@ -833,7 +833,7 @@ class ApplicationCatalogReconciliationTest extends PostgresTestDatabase {
             """);
         http.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(registration.toJSONString()))
             .andExpect(status().isOk());
-        verify(panels).requireUsableRegistration(eq("domain"), isNull(), eq(List.of()), isNull(), isNull(), eq("pages"), any(Locale.class), eq(List.of()));
+        verify(panels).requireUsableRegistration(eq("domain"), eq("app-icon-proof"), isNull(), eq(List.of()), isNull(), isNull(), eq("pages"), any(Locale.class), eq(List.of()));
         jdbc.update("UPDATE sys_application SET icon=? WHERE id=?", "ontology", "app-icon-proof");
         var declaration = registration.getJSONObject("declaration");
         declaration.put("icon", "ontology");
@@ -841,7 +841,7 @@ class ApplicationCatalogReconciliationTest extends PostgresTestDatabase {
         clearInvocations(panels);
         http.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(registration.toJSONString()))
             .andExpect(status().isOk());
-        verify(panels).requireUsableRegistration(eq("domain"), isNull(), eq(List.of()), isNull(), isNull(), isNull(), any(Locale.class), eq(List.of()));
+        verify(panels).requireUsableRegistration(eq("domain"), eq("app-icon-proof"), isNull(), eq(List.of()), isNull(), isNull(), isNull(), any(Locale.class), eq(List.of()));
 
         var identityPath = "/platform/applications/app-icon-proof/identity";
         var update = JSONObject.of("names", JSONObject.of("en", "Renamed again"), "descriptions", new JSONObject(), "icon", "ontology");
@@ -994,7 +994,7 @@ class ApplicationCatalogReconciliationTest extends PostgresTestDatabase {
 
             when(identity.getCurrentUser()).thenReturn(new QueryAccessService.GrantUser("registrant", "domain"));
             RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));
-            remote.requireUsableRegistration("domain", null, List.of(
+            remote.requireUsableRegistration("domain", "app-example", null, List.of(
                 new ApplicationPanelUse("report", "report", "panel-report", "/example/report",
                     new DefaultAgentTarget("preset", null, "knowledge-governance"), Map.of("en", "Report"),
                     null, null, null, null, null, null, false),

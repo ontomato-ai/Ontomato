@@ -1652,7 +1652,7 @@ public class ApplicationCatalog {
             var openingRoots = openingIds.stream().sorted()
                 .map(key -> new PanelResources.InitialEntryRoot(key, roots.getOrDefault(key, ApplicationEntryEvents.Roots.EMPTY)))
                 .toList();
-            var candidates = panels.requireUsableRegistration(user.getDomainId(), settings.framePanelId(),
+            var candidates = panels.requireUsableRegistration(user.getDomainId(), id, settings.framePanelId(),
                 withChangedIcons(old, uses), settings.delivery(), settings.theme(),
                 supplied == null ? null : changedIcon(old, supplied.icon()), locale, openingRoots);
             boolean allowStandalone = body.allowStandalone() != null ? body.allowStandalone() : (old == null || allowsStandalone(old));

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { applicationAssetManifestSchema } from "./application-assets";
 import { runtimeJsonObjectSchema, runtimeJsonValueSchema } from "./agent-runtime-values";
 import {
   normalizePanelDeepLinkState, normalizeExternalPanelStatePatch, panelChildObjectIdentitySchema,
@@ -28,6 +29,7 @@ export const registeredPanelSourceSchema = z.object({
   applicationId: z.string().min(1),
   use: panelApplicationEntryUseSchema,
   panel: productPanelSchema,
+  applicationAssets: applicationAssetManifestSchema.optional(),
 }).strict();
 
 /** The author-only source. Only the host installs this workspace's execution context into the request bridge. */
@@ -37,6 +39,7 @@ export const candidatePanelSourceSchema = z.object({
   panel: panelDefinitionContentSchema,
   /** Author-registered components declared in `panel.manifest.components`, bundled for preview rendering. */
   domainComponents: z.record(domainComponentIdSchema, domainComponentRuntimeSchema).optional(),
+  applicationAssets: applicationAssetManifestSchema.optional(),
   previewContext: z.object({ kind: z.literal("preview") }).strict(),
 }).strict();
 
@@ -50,6 +53,7 @@ export const appCandidatePanelSourceSchema = z.object({
   }).strict(),
   panel: panelDefinitionContentSchema,
   domainComponents: z.record(domainComponentIdSchema, domainComponentRuntimeSchema).optional(),
+  applicationAssets: applicationAssetManifestSchema.optional(),
   previewContext: z.object({ kind: z.literal("preview") }).strict(),
 }).strict();
 

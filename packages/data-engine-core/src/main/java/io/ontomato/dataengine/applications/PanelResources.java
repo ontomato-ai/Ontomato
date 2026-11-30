@@ -67,7 +67,7 @@ public class PanelResources {
     private record DeliveryReferences(List<String> panels, List<String> projections) {}
     private record IconReference(String kind, String domainId, String icon) {}
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    private record References(String domainId, String framePanelId, List<UseReference> uses, List<String> frameConversationEntryIds, DeliveryReferences delivery,
+    private record References(String domainId, String applicationId, String framePanelId, List<UseReference> uses, List<String> frameConversationEntryIds, DeliveryReferences delivery,
                               JsonNode theme, String icon, List<InitialEntryRoot> initialOpenEntries) {}
 
     public void requireCurrent(String domain, String framePanelId, List<ApplicationPanelUse> uses,
@@ -78,11 +78,11 @@ public class PanelResources {
     }
 
     /** Requires the current Java registrant to be able to use each declared root and the application frame. */
-    public List<EntryContentCandidates> requireUsableRegistration(String domain, String framePanelId, List<ApplicationPanelUse> uses,
+    public List<EntryContentCandidates> requireUsableRegistration(String domain, String applicationId, String framePanelId, List<ApplicationPanelUse> uses,
             ApplicationCatalog.Delivery delivery, JsonNode theme, String icon, Locale locale,
             List<InitialEntryRoot> initialOpenEntries) {
         var headers = registrationHeaders(domain);
-        var references = new References(domain, framePanelId,
+        var references = new References(domain, applicationId, framePanelId,
             uses.stream().filter(ApplicationPanelUse::panelEntry).map(use -> new UseReference(use.id(), use.panelId(), use.inputs(), use.defaultAgent(), use.icon(), use.pageComposer())).toList(),
             uses.stream().filter(ApplicationPanelUse::frameConversationEntry).map(ApplicationPanelUse::id).toList(),
             delivery == null ? new DeliveryReferences(List.of(), List.of())

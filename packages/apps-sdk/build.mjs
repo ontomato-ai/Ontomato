@@ -100,6 +100,13 @@ const CHECK_EXPORTS = [
   "applicationIconKeys", "domainApplicationIconKeys", "applicationCatalogueRecordSchema", "applicationIdentityUpdateSchema", "draftReadOperationIds",
   "COMPONENT_PACKAGES_PATH", "componentPackageNameSchema",
   "componentPackageDeclarationSchema", "componentPackageResponseSchema",
+  "APPLICATION_ASSET_ALLOWED_EXTENSIONS", "APPLICATION_ASSET_HTML_ATTRIBUTES", "APPLICATION_ASSET_MAX_FILE_BYTES",
+  "APPLICATION_ASSET_MAX_TOTAL_BYTES", "APPLICATION_ASSET_PREFIX", "APPLICATION_ASSET_ROOT", "APPLICATION_ASSET_SCHEME",
+  "APPLICATION_ASSET_TYPES", "APPLICATION_ASSETS_API_PATH", "applicationAssetDigestSchema", "applicationAssetEntrySchema",
+  "applicationAssetManifestResponseSchema", "applicationAssetManifestSchema", "applicationAssetMimeSchema",
+  "applicationAssetPathSchema", "detectApplicationAssetMime", "isApplicationAssetSourcePath", "rewritePanelAssetReferences",
+  "scanPanelContentAssetReferences", "scanPanelCssAssetReferences", "scanPanelHtmlAssetReferences",
+  "validateApplicationAssetBytes", "validateApplicationAssetPath", "validateApplicationSourceTotalSize",
 ];
 
 /** Only the draft requirement of registered platform operations is needed by the offline checker. */

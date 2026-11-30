@@ -1314,6 +1314,43 @@ class WorkbenchPanelReadsTest {
     }
 
     @Test
+    void admitEntrySharesTheSameEntryAdmissionDecisionAsPanelReads() throws Exception {
+        authenticated();
+        registration();
+        var target = ApplicationCatalog.entryTarget("d", "app-a", "use");
+        when(authorization.decide(same(subject), eq(new Entry(target))))
+            .thenReturn(new Decision(true, null, null))
+            .thenReturn(new Decision(false, "ENTRY_FORBIDDEN", "No access to entry"));
+
+        http.perform(request("""
+                {"kind":"admit-entry","applicationId":"app-a","useId":"use"}
+                """))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("ready"))
+            .andExpect(jsonPath("$.viewer.domainId").value("d"));
+
+        http.perform(request("""
+                {"kind":"admit-entry","applicationId":"app-a","useId":"use"}
+                """))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("forbidden"))
+            .andExpect(jsonPath("$.code").value("ENTRY_FORBIDDEN"))
+            .andExpect(jsonPath("$.reason").value("No access to entry"));
+
+        http.perform(request("""
+                {"kind":"admit-entry","applicationId":"other-app","useId":"use"}
+                """))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("empty"))
+            .andExpect(jsonPath("$.code").value("PANEL_ENTRY_NOT_FOUND"));
+
+        http.perform(request("""
+                {"kind":"admit-entry","applicationId":"app-a","useId":"use"}
+                """).header(AgentExecutionScope.CALLER_HEADER, "caller-scope"))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
     void requiresServiceAndOrdinaryUserCredentials() throws Exception {
         var unauthenticated = post(WorkbenchPanelReadsController.PATH).contentType(MediaType.APPLICATION_JSON)
             .content("{\"kind\":\"locate\",\"entries\":[]}");

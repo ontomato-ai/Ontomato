@@ -19,6 +19,7 @@ import {
   type DirectProjectionPorts,
 } from "./panel-projection";
 import { METRIC_VIEW, platformObjectTypes, platformOperationOwners } from "./platform-object-types";
+import { applicationAssetManifestSchema } from "./application-assets";
 import { applicationMetadataSchema } from "./application-metadata";
 import { domainApplicationIconSchema } from "./application-icons";
 import { pageSkillContextSchema } from "./page-context";
@@ -344,6 +345,8 @@ export const applicationIconValidationRequestSchema = z.object({
 /** Registration requires the registrant's USE of the declared roots and frame, and validates the fixed closure. */
 export const applicationPanelReferencesRequestSchema = z.object({
   domainId: id,
+  /** Target application ID when validating a domain application's panel and asset closure. */
+  applicationId: id.optional(),
   /** Submit on creation or when the icon changes. Unchanged stored values are not checked here. */
   icon: domainApplicationIconSchema.optional(),
   framePanelId: id.optional(),
@@ -459,6 +462,8 @@ export const productPanelResponseSchema = z.object({
   projections: z.record(id, bundledPanelProjectionSchema).optional(),
   /** Author-registered components declared in `panel.manifest.components` for direct template/slot rendering. */
   domainComponents: z.record(domainComponentIdSchema, domainComponentRuntimeSchema).optional(),
+  /** Current published asset manifest for the consuming application, when read in an application context. */
+  applicationAssets: applicationAssetManifestSchema.optional(),
 }).strict();
 export type ProductPanelResponse = z.infer<typeof productPanelResponseSchema>;
 

@@ -6,7 +6,8 @@ import { domainApplicationIconSchema, recommendApplicationIcon } from "@ontomato
 import { applicationCatalogueQueryResultSchema } from "@ontomato/contracts/application-catalogue";
 import { localizedApplicationText } from "@ontomato/contracts/application-metadata";
 import {
-  isApplicationPanelUse, isBuiltinProductId, METRIC_CHART_COMPONENT,
+  builtinProductPanelInputSchema, isApplicationPanelUse, isBuiltinProductId, METRIC_CHART_COMPONENT,
+  productPanelInputSchema,
   type ProductPanelInput, type ProductProjectionInput,
 } from "@ontomato/contracts/product-panels";
 import {
@@ -18,11 +19,14 @@ import { APPLICATION } from "@ontomato/contracts/platform-object-types";
 import { supportedLocales, resolveLocale } from "../../i18n";
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
 import { transaction } from "../../infrastructure/postgres-transaction";
-import { findCurrentProduct } from "../../infrastructure/product-current";
+import { findCurrentProduct, findCurrentProducts } from "../../infrastructure/product-current";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 import type { JavaPanelRead, JavaPanelReadResult } from "../product-panels/java-panel-reads";
 import type { AssistantOwner } from "../assistant/store";
+import { applicationAssetsStore, type ApplicationAssetRecord } from "../application-assets/store";
+import { assertPanelAssetReferencesExist, decodeWorkspaceFileBytes, type PanelAssetCheckTarget } from "../application-assets/validate";
+import { storedPanelAuthoringDefinition } from "../product-panels/entry-dependency-compiler";
 import { applicationCatalogueClient } from "../product-panels/application-catalogue";
 import { saveCurrentPanel, saveCurrentProjection } from "../product-panels/current";
 import { assertAppBuilderAccess } from "./access";
@@ -32,8 +36,9 @@ import {
   type AppBuilderProjectRow, type AppBuilderReleaseRow, type DraftApplicationMeta, type OwnedResourceRef,
 } from "./project-store";
 import {
-  APPLICATION_SOURCE_FILE, computeLiveFingerprint, decodeFileText, detectConflictMarkers,
-  diffFingerprints, parseApplicationSource, serializeApplicationSource, sha256Canonical,
+  APPLICATION_SOURCE_FILE, PANELS_SOURCE_DIR, applicationDirectPanelIds, computeLiveFingerprint, decodeFileText,
+  detectConflictMarkers, diffFingerprints, panelDirectReferences, parseApplicationSource, serializeApplicationSource,
+  sha256Canonical,
   type ApplicationLiveFingerprint, type ApplicationSourceManifest, type DriftReport,
 } from "./source-codec";
 import { threeWayMergeFiles } from "./three-way-merge";
@@ -84,6 +89,7 @@ export function builderPublishBlock(detail: BuilderProjectDetail) {
 }
 
 export interface AuthorizedProjectContext {
+  domainId: string;
   appId: string;
   published: boolean;
   project: AppBuilderProjectRow | null;
@@ -129,11 +135,11 @@ export async function authorizeBuilderProject(
   const runtime = appRuntimeClient(owner, appId);
 
   const draft = draftMetadata(owner, project);
-  if (draft) return { appId, published: false, project, live: null, metadata: draft, runtime };
+  if (draft) return { domainId: owner.domainId, appId, published: false, project, live: null, metadata: draft, runtime };
 
   if (options.skipLiveRead) {
     const metadata = await readBuilderApplicationMetadata(appId, credentials);
-    return { appId, published: true, project, live: null, metadata, runtime };
+    return { domainId: owner.domainId, appId, published: true, project, live: null, metadata, runtime };
   }
 
   let live: LiveSnapshotResult;
@@ -146,7 +152,7 @@ export async function authorizeBuilderProject(
     throw error;
   }
   const metadata = live.snapshot.application.declaration;
-  return { appId, published: true, project, live, metadata, runtime };
+  return { domainId: owner.domainId, appId, published: true, project, live, metadata, runtime };
 }
 
 async function locateBuilderProject(owner: AssistantOwner, appId: string) {
@@ -158,7 +164,7 @@ function builderProjectContext(
   owner: AssistantOwner, appId: string, project: AppBuilderProjectRow | null, draft: DraftApplicationMeta | undefined,
   metadata: DraftApplicationMeta, live: LiveSnapshotResult | null = null,
 ): AuthorizedProjectContext {
-  return { appId, project, live, published: draft === undefined, metadata, runtime: appRuntimeClient(owner, appId) };
+  return { domainId: owner.domainId, appId, project, live, published: draft === undefined, metadata, runtime: appRuntimeClient(owner, appId) };
 }
 
 /** The project row locates the owner; published authority comes from the same Java read item. */
@@ -517,12 +523,15 @@ export async function ensureMaterializedWorkspace(
     const existing = await appBuilderProjectStore.findByAppId(owner.domainId, appId, client);
     if (existing) return existing;
 
-    const { snapshot } = await readLiveApplicationSnapshot(owner.domainId, appId, credentials, { claimUnclaimed: true, client });
+    const [{ snapshot }, assets] = await Promise.all([
+      readLiveApplicationSnapshot(owner.domainId, appId, credentials, { claimUnclaimed: true, client }),
+      applicationAssetsStore.listAll(owner.domainId, appId, client),
+    ]);
     const name = localizedNameOf(snapshot.application.declaration.names, credentials.locale, appId);
     const workspace = workspaceSchema.parse(await runtime.request("/v1/workspaces", "POST", { name }));
     const { commit } = z.object({ commit: workspaceCommitSchema }).parse(
       await runtime.request(`/v1/workspaces/${workspace.id}/import`, "POST", {
-        files: serializeApplicationSource(snapshot),
+        files: serializeApplicationSource({ ...snapshot, assets }),
         message: "Initialize source from current application definition",
       }),
     );
@@ -549,8 +558,9 @@ export async function readBuilderSourceFiles(ctx: AuthorizedProjectContext, comm
     });
   }
   if (ctx.live) {
-    const derived = serializeApplicationSource(ctx.live.snapshot);
-    return derived.map(file => ({ path: file.path, size: Buffer.byteLength(file.content, "utf8") }));
+    const assets = await applicationAssetsStore.listAll(ctx.domainId, ctx.appId);
+    const derived = serializeApplicationSource({ ...ctx.live.snapshot, assets });
+    return derived.map(file => ({ path: file.path, size: decodeWorkspaceFileBytes(file).byteLength }));
   }
   return [];
 }
@@ -562,10 +572,11 @@ export async function readBuilderSourceFile(ctx: AuthorizedProjectContext, fileP
     return { path: filePath, bytes };
   }
   if (ctx.live) {
-    const derived = serializeApplicationSource(ctx.live.snapshot);
+    const assets = await applicationAssetsStore.listAll(ctx.domainId, ctx.appId);
+    const derived = serializeApplicationSource({ ...ctx.live.snapshot, assets });
     const match = derived.find(file => file.path === filePath);
     if (!match) throw new HttpError(404, `File '${filePath}' not found`, "NOT_FOUND");
-    return { path: filePath, bytes: Buffer.from(match.content, "utf8") };
+    return { path: filePath, bytes: decodeWorkspaceFileBytes(match) };
   }
   throw new HttpError(404, `File '${filePath}' not found`, "NOT_FOUND");
 }
@@ -703,6 +714,60 @@ function assertNoForeignResourceOwnership(
   }
 }
 
+async function validateCommitPanelAssetReferences(
+  domainId: string,
+  manifest: ApplicationSourceManifest,
+  ownedPanels: readonly { id: string; input: ProductPanelInput }[],
+  assets: readonly ApplicationAssetRecord[],
+): Promise<void> {
+  const ownedMap = new Map(ownedPanels.map(panel => [panel.id, panel.input]));
+  const visited = new Set<string>();
+  const targets: PanelAssetCheckTarget[] = [];
+  let frontier = applicationDirectPanelIds(manifest);
+
+  while (frontier.length > 0) {
+    const batch = frontier.filter(id => !visited.has(id));
+    if (!batch.length) break;
+    for (const id of batch) visited.add(id);
+
+    const externalIds = batch.filter(id => !ownedMap.has(id));
+    const externalRows = externalIds.length ? await findCurrentProducts(domainId, "panel", externalIds) : new Map();
+    const next: string[] = [];
+
+    for (const panelId of batch) {
+      const owned = ownedMap.get(panelId);
+      if (owned) {
+        targets.push({
+          fileLabelHtml: `${PANELS_SOURCE_DIR}/${panelId}/panel.html`,
+          fileLabelStyle: `${PANELS_SOURCE_DIR}/${panelId}/panel.css`,
+          html: owned.content.html,
+          ...(owned.content.style !== undefined && { style: owned.content.style }),
+        });
+        for (const childId of panelDirectReferences(owned).panelIds) {
+          if (!visited.has(childId)) next.push(childId);
+        }
+        continue;
+      }
+      const row = externalRows.get(panelId);
+      if (!row) continue;
+      const parsedPanel = (row.domainId === null ? builtinProductPanelInputSchema : productPanelInputSchema)
+        .parse(storedPanelAuthoringDefinition(row.definition));
+      targets.push({
+        fileLabelHtml: `panel '${panelId}' (panel.html)`,
+        fileLabelStyle: `panel '${panelId}' (panel.css)`,
+        html: parsedPanel.content.html,
+        ...(parsedPanel.content.style !== undefined && { style: parsedPanel.content.style }),
+      });
+      for (const childId of panelDirectReferences(parsedPanel).panelIds) {
+        if (!visited.has(childId)) next.push(childId);
+      }
+    }
+    frontier = next;
+  }
+
+  assertPanelAssetReferencesExist(targets, new Set(assets.map(asset => asset.path)));
+}
+
 type EntryOpeningAccess = z.infer<typeof initialEntryOpeningResultSchema>;
 type BuilderPublication = { appId: string; releaseId: string; commit: string; openingAccess?: EntryOpeningAccess };
 
@@ -714,6 +779,7 @@ async function applyPanelSourceToPlatform(
   manifest: ApplicationSourceManifest,
   panels: Array<{ id: string; input: ProductPanelInput }>,
   projections: Array<{ id: string; input: ProductProjectionInput }>,
+  assets: readonly ApplicationAssetRecord[],
   overrides?: { name?: string; icon?: string },
 ): Promise<EntryOpeningAccess | undefined> {
   const { initialOpenEntryIds: requestedOpenEntries, ...definition } = manifest;
@@ -721,6 +787,7 @@ async function applyPanelSourceToPlatform(
   if (initialOpenEntryIds === undefined) {
     throw new HttpError(400, "Choose the entries to open to the domain in initialOpenEntryIds", "APPLICATION_ENTRY_OPENING_REQUIRED");
   }
+  await validateCommitPanelAssetReferences(owner.domainId, manifest, panels, assets);
   // Claim the source resources before publishing any current definitions.
   const claimed: OwnedResourceRef[] = [
     ...panels.filter(p => !isBuiltinProductId(p.id)).map((p): OwnedResourceRef => ({ kind: "panel", resourceId: p.id })),
@@ -773,6 +840,11 @@ async function applyPanelSourceToPlatform(
     await saveCurrentPanel(owner, credentials, id, input, existing?.revision ?? 0);
   }
 
+  // Replace current application assets before Java validates the application's panel references,
+  // restoring previous assets if Java rejects registration.
+  const previousAssets = isPublished ? await applicationAssetsStore.listAll(owner.domainId, appId) : [];
+  await applicationAssetsStore.replaceAll(owner.domainId, appId, assets);
+
   // Publish the complete application through its catalogue owner.
   const java = applicationCatalogueClient(credentials);
   const effectiveDeclaration = {
@@ -782,11 +854,16 @@ async function applyPanelSourceToPlatform(
   };
 
   const registration = { ...definition, declaration: effectiveDeclaration };
-  if (initialOpenEntryIds === null) {
-    await java.publishSource(appId, registration);
-    return undefined;
+  try {
+    if (initialOpenEntryIds === null) {
+      await java.publishSource(appId, registration);
+      return undefined;
+    }
+    return await java.create(appId, { ...registration, initialOpenEntryIds });
+  } catch (error) {
+    await applicationAssetsStore.replaceAll(owner.domainId, appId, previousAssets);
+    throw error;
   }
-  return java.create(appId, { ...registration, initialOpenEntryIds });
 }
 
 /**
@@ -863,6 +940,7 @@ export async function publishApplicationBuilderSource(
       parsed.application,
       parsed.panels,
       parsed.projections,
+      parsed.assets,
       { name: input.name, icon: input.icon },
     );
   } else if (parsed.kind === "legacy-single-panel") {
@@ -897,7 +975,16 @@ export async function publishApplicationBuilderSource(
       visibility: "private",
       ...parsed.panel,
     };
-    openingAccess = await applyPanelSourceToPlatform(owner, credentials, appId, ctx.published, manifest, [{ id: panelId, input: panelInput }], []);
+    openingAccess = await applyPanelSourceToPlatform(
+      owner,
+      credentials,
+      appId,
+      ctx.published,
+      manifest,
+      [{ id: panelId, input: panelInput }],
+      [],
+      parsed.assets,
+    );
   }
 
   // Re-read authoritative live snapshot and update baseline fingerprint + clear draft_meta.
@@ -994,7 +1081,10 @@ export async function cleanupApplicationBuilderArtifacts(
     const { assistantService } = await import("../assistant/service");
     await assistantService.deleteWorkspaceSessions(owner.domainId, project.workspaceId);
   }
-  await transaction(client => appBuilderProjectStore.deleteProject(owner.domainId, appId, client));
+  await transaction(async client => {
+    await applicationAssetsStore.deleteAll(owner.domainId, appId, client);
+    await appBuilderProjectStore.deleteProject(owner.domainId, appId, client);
+  });
 }
 
 export function fileLanguageForPath(filePath: string): string {

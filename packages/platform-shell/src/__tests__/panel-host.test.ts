@@ -903,4 +903,80 @@ describe("the panel host", () => {
     });
     scope.stop();
   });
+
+  it("prepares assets before template compilation and stylesheet adoption, and disposes blob URLs on unmount or failure", async () => {
+    const mediaPanel = {
+      ...record("panel-media", "Media", panelP),
+      content: {
+        html: `<div id="app"><img src="app-asset:assets/hero.png" /></div><style>.hero { background: url("app-asset:assets/hero.png"); }</style>`,
+        style: `.extra { background: url("app-asset:assets/bg.png"); }`,
+        module: `import {mountPanel} from "@ontomato/sdk/panel";`,
+      },
+    };
+    const panels = new Map([["panel-media", mediaPanel]]);
+    const port = platform({ panels, uses: [useRelation("use-media", "media", "panel-media", "/a/media")] });
+    const basePort = port.port("use-media");
+    const disposed = vi.fn();
+    let seenTemplate = "";
+    const wrappedPort: typeof basePort = {
+      ...basePort,
+      async prepareAssets(source) {
+        return {
+          html: source.panel.content.html.replaceAll("app-asset:assets/hero.png", "blob:https://host/hero"),
+          style: source.panel.content.style?.replaceAll("app-asset:assets/bg.png", "blob:https://host/bg"),
+          dispose: disposed,
+        };
+      },
+      async coded(source, run, target) {
+        seenTemplate = target.template;
+        return basePort.coded(source, run, target);
+      },
+    };
+
+    const scope = effectScope();
+    const instance = scope.run(() =>
+      usePanelInstance(wrappedPort, {
+        labels,
+        label: () => "Media",
+        address: () => "/applications/app-a/a/media",
+        initial: () => ({}),
+      }),
+    )!;
+    await instance.ready;
+
+    expect(seenTemplate).toContain("blob:https://host/hero");
+    expect(seenTemplate).not.toContain("app-asset:");
+    const adoptedCss = document.adoptedStyleSheets
+      .flatMap(sheet => Array.from(sheet.cssRules, rule => rule.cssText))
+      .join("\n");
+    expect(adoptedCss).toContain("blob:https://host/hero");
+    expect(adoptedCss).toContain("blob:https://host/bg");
+    expect(disposed).not.toHaveBeenCalled();
+
+    scope.stop();
+    expect(disposed).toHaveBeenCalledTimes(1);
+
+    // Also verifies disposal when mount fails after prepareAssets.
+    const failedDispose = vi.fn();
+    const failingScope = effectScope();
+    const failingInstance = failingScope.run(() =>
+      usePanelInstance({
+        ...basePort,
+        async prepareAssets(source) {
+          return { html: source.panel.content.html, dispose: failedDispose };
+        },
+        async coded() {
+          throw new Error("module crashed");
+        },
+      }, {
+        labels,
+        label: () => "Media",
+        address: () => "/applications/app-a/a/media",
+        initial: () => ({}),
+      }),
+    )!;
+    await failingInstance.ready;
+    expect(failedDispose).toHaveBeenCalledTimes(1);
+    failingScope.stop();
+  });
 });

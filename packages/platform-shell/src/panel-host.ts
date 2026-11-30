@@ -73,6 +73,11 @@ export interface PanelHostPort<Source extends HostedPanelSource = HostedPanelSou
   /** A registered panel's current record, read again when its revision moves. */
   panel(panelId: string): Promise<ProductPanel>;
   /**
+   * Resolves static `app-asset:assets/<path>` literals in the panel's HTML/CSS into in-memory `blob:` URLs
+   * before template compilation and stylesheet adoption, returning a `dispose()` callback called on unmount.
+   */
+  prepareAssets?(source: Source): Promise<{ html: string; style?: string; dispose(): void }>;
+  /**
    * Starts a panel in the platform's own document: its module, run once for this instance, mounts its component into
    * `target.element` from `target.template`. Its instance reads what its members show through the platform as the reader;
    * the host keeps the instance's lifecycle. It settles once the module has mounted it, and fails with whatever stopped
@@ -465,6 +470,7 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   const notice = shallowRef("");
   /** Takes the drawn panel's CSS away again. */
   let dropStyle: (() => void) | undefined;
+  let dropAssets: (() => void) | undefined;
   let dropOverlay: (() => void) | undefined;
   const pageContext = shallowRef<PageContext | null>(null);
   const error = shallowRef("");
@@ -598,8 +604,25 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     const effectiveAddress = livePatch ? panelAddress(options.address(), deepLinkInitial, next.panel.manifest) : requestedAddress;
     adoptedExternalAddress = requestedAddress;
     if (!replaceDirect(next, deepLinkInitial, effectiveAddress)) return;
-    const { element, template, css } = codedPanelTarget(next.panel.content.html);
-    adoptStyle(css);
+    let preparedAssets: { html: string; style?: string; dispose(): void } | undefined;
+    if (port.prepareAssets) {
+      preparedAssets = await port.prepareAssets(next);
+      if (!active || source.value !== next) {
+        preparedAssets.dispose();
+        return;
+      }
+      dropAssets = preparedAssets.dispose;
+    }
+    const disposePreparedAssets = () => {
+      if (!preparedAssets) return;
+      preparedAssets.dispose();
+      if (dropAssets === preparedAssets.dispose) dropAssets = undefined;
+    };
+    const effectiveHtml = preparedAssets?.html ?? next.panel.content.html;
+    const effectiveStyle = preparedAssets !== undefined ? preparedAssets.style : next.panel.content.style;
+    const { element, template, css } = codedPanelTarget(effectiveHtml);
+    const combinedCss = [css, effectiveStyle].filter(Boolean).join("\n");
+    adoptStyle(combinedCss || undefined);
     const overlay = createPanelOverlayRoot(instance, shownToReader, options.overlayContainer);
     dropOverlay = overlay.dispose;
     let mount: DirectPanelMount;
@@ -607,11 +630,14 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
       mount = await port.coded(next, directRun(next, mergedInitial, overlay), { element, template });
     } catch (failure) {
       overlay.dispose();
+      disposePreparedAssets();
       if (!active || source.value !== next) return;
       throw failure;
     }
     if (!active || source.value !== next) {
       mount.dispose();
+      overlay.dispose();
+      disposePreparedAssets();
       return;
     }
     mount.activate(bridgeOpen);
@@ -703,6 +729,8 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     appliedExternalEntry = {};
     dropStyle?.();
     dropStyle = undefined;
+    dropAssets?.();
+    dropAssets = undefined;
     notice.value = "";
   }
 
@@ -713,7 +741,11 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
 
   /** What decides how a source is drawn: its content and declaration, not its revision or identity. */
   function definitionOf(shown: HostedPanelSource) {
-    return { content: shown.panel.content, manifest: shown.panel.manifest };
+    return {
+      content: shown.panel.content,
+      manifest: shown.panel.manifest,
+      ...(shown.applicationAssets && { applicationAssets: shown.applicationAssets }),
+    };
   }
 
   /**
@@ -853,7 +885,7 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     try {
       const next = await port.source();
       if (!active) return;
-      if (candidateKey(next) !== candidateKey(shown) || JSON.stringify(next.panel) !== JSON.stringify(shown.panel)) {
+      if (candidateKey(next) !== candidateKey(shown) || JSON.stringify(definitionOf(next)) !== JSON.stringify(definitionOf(shown))) {
         pendingCandidate = next;
         await applyPending();
       }

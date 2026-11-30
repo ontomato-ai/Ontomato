@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  validateApplicationAssetBytes,
+  validateApplicationAssetPath,
+  type ApplicationAssetMime,
+} from "@ontomato/contracts/application-assets";
 import { localizedApplicationText } from "@ontomato/contracts/application-metadata";
 import type { AppCandidatePanelSource, ProductPanelNestedReadRequest } from "@ontomato/contracts/panel-host";
 import {
@@ -13,6 +18,8 @@ import { resolveLocale } from "../../i18n";
 import type { AssistantCredentials } from "../../platform/agent-runtime/runtime";
 import { HttpError } from "../../utils/errors";
 import type { AssistantOwner } from "../assistant/store";
+import { applicationAssetsStore } from "../application-assets/store";
+import { manifestFromApplicationAssets } from "../application-assets/validate";
 import { readPanelDomainComponents } from "../product-panels/component-catalogue";
 import { readCurrentPanelRecord, readCurrentProjectionRecord } from "../product-panels/current";
 import { resolvePanelMemberPath } from "../product-panels/member-path";
@@ -73,7 +80,7 @@ async function readAllWorkingFiles(
   const files: WorkspaceFile[] = [];
   for (const entry of tree.files) {
     const bytes = await runtime.bytes(`/v1/workspaces/${workspaceId}/files/content?${new URLSearchParams({ path: entry.path })}`);
-    files.push({ path: entry.path, encoding: "utf8", content: bytes.toString("utf8") });
+    files.push({ path: entry.path, encoding: "base64", content: bytes.toString("base64") });
   }
   return files;
 }
@@ -99,7 +106,8 @@ async function loadPreviewSource(
 
   // Unmaterialized published application: derive source in memory with zero writes (Standard §4.3).
   if (ctx.live) {
-    const files = serializeApplicationSource(ctx.live.snapshot);
+    const assets = await applicationAssetsStore.listAll(owner.domainId, appId);
+    const files = serializeApplicationSource({ ...ctx.live.snapshot, assets });
     return {
       appId,
       materialized: false,
@@ -199,6 +207,7 @@ export async function readApplicationPreviewDescriptor(
     };
   }
 
+  const applicationAssets = manifestFromApplicationAssets(source.parsed.assets);
   const selected = selectPanelFromSource(source, credentials.locale, query.entryId);
   if (!selected) {
     // Entry references a live panel (e.g. builtin or foreign-owned panel) not in local panels/.
@@ -235,6 +244,7 @@ export async function readApplicationPreviewDescriptor(
             app: { id: appId, ref: source.ref, entryId: chosen.id },
             panel,
             ...(domainComponents && { domainComponents }),
+            ...(Object.keys(applicationAssets).length > 0 && { applicationAssets }),
             previewContext: { kind: "preview" },
           },
         };
@@ -284,9 +294,42 @@ export async function readApplicationPreviewDescriptor(
       app: { id: appId, ref: source.ref, entryId: selected.activeEntryId },
       panel: selected.panel,
       ...(domainComponents && { domainComponents }),
+      ...(Object.keys(applicationAssets).length > 0 && { applicationAssets }),
       previewContext: { kind: "preview" },
     },
   };
+}
+
+/**
+ * Reads validated binary bytes for an application preview's `assets/<path>` file under App Builder authorization.
+ * Never opens formal application assets to unprivileged callers.
+ */
+export async function readApplicationPreviewAsset(
+  owner: AssistantOwner,
+  credentials: AssistantCredentials,
+  appId: string,
+  ref: "working" | string,
+  assetPath: string,
+): Promise<{ bytes: Buffer; mime: ApplicationAssetMime; size: number }> {
+  const checkedPath = validateApplicationAssetPath(assetPath);
+  if (!checkedPath.ok) throw new HttpError(400, checkedPath.message, checkedPath.code, { path: assetPath });
+  const ctx = await authorizeBuilderProject(owner, credentials, appId);
+  let bytes: Buffer;
+  if (ctx.project) {
+    const params = new URLSearchParams({ path: checkedPath.path, ...(ref !== "working" && { commit: ref }) });
+    bytes = await ctx.runtime.bytes(`/v1/workspaces/${ctx.project.workspaceId}/files/content?${params}`);
+  } else if (ctx.live) {
+    if (ref !== "working") throw new HttpError(404, "The application preview ref does not exist", "NOT_FOUND");
+    const liveAssets = await applicationAssetsStore.listAll(owner.domainId, appId);
+    const match = liveAssets.find(item => item.path === checkedPath.path);
+    if (!match) throw new HttpError(404, `Application asset '${checkedPath.path}' not found`, "NOT_FOUND");
+    bytes = match.bytes;
+  } else {
+    throw new HttpError(404, `Application asset '${checkedPath.path}' not found`, "NOT_FOUND");
+  }
+  const checked = validateApplicationAssetBytes(checkedPath.path, bytes);
+  if (!checked.ok) throw new HttpError(400, checked.message, checked.code, { path: checkedPath.path });
+  return { bytes, mime: checked.mime, size: checked.size };
 }
 
 /** Resolve candidate and live references through the same placement rules as a registered panel. */
