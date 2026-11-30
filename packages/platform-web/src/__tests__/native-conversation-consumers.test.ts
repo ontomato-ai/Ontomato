@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { componentFor } from "../../../apps-sdk/src/catalogue-components";
 import { flushPromises, mount } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 import { afterEach, expect, it, vi } from "vitest";
@@ -64,8 +65,8 @@ const unlisted = row(unseen, "Unlisted home chat", peerAgentId);
 const otherApp = row(foreign, "Private other app", peerAgentId, "other-app");
 const newSession = row(created, "");
 const agents = [
-  { id: agentId, name: "Council adviser", description: "", icon: null, enabled: true, applicationId: "agents", kind: "regular" },
-  { id: peerAgentId, name: "Budget analyst", description: "", icon: null, enabled: true, applicationId: "agents", kind: "budget-analyst" },
+  { id: agentId, name: "Council adviser", description: "Review council records", icon: JSON.stringify({ key: "Users", color: "#EEF7FF" }), enabled: true, applicationId: "agents", kind: "regular" },
+  { id: peerAgentId, name: "Budget analyst", description: "Review the budget", icon: JSON.stringify({ key: "Wallet", color: "#EFFFF8" }), enabled: true, applicationId: "agents", kind: "budget-analyst" },
 ];
 const outsidePageAgent = { id: randomUUID(), name: "Other authorized agent", description: "", icon: null, enabled: true, applicationId: "agents" };
 const pageSkill = (entryKey: string): PageSkillContext => ({
@@ -97,6 +98,7 @@ function sse(setup: (emit: (frame: unknown) => void) => void) {
 async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, options: {
   report?: boolean;
   conversationPanel?: Component;
+  pickerRowsWait?: Promise<void>;
   pageCandidates?: (entryKey: string) => AssistantAgentList | Promise<AssistantAgentList>;
   activeRun?: boolean;
 } = {}) {
@@ -177,8 +179,9 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, o
       const ready = (value: unknown) => Response.json({ status: "ready", value });
       const sessionId = payload.inputs?.sessionTarget?.primaryKey;
       if (payload.operations) return ready(descriptors);
+      if (payload.dataName === "rows" && options.pickerRowsWait) await options.pickerRowsWait;
       if (payload.dataName === "candidates" || payload.dataName === "rows") return ready(directory.map(agent => ({
-        className: AGENT_DEFINITION, primaryKey: agent.id, label: agent.name, fields: {},
+        className: AGENT_DEFINITION, primaryKey: agent.id, label: agent.name, subtitle: agent.description, fields: { icon: agent.icon ?? "" },
         outputs: { applicationId: agent.applicationId, ...("kind" in agent && { kind: agent.kind }) },
       })));
       if (payload.dataName === "taskSnapshot") return ready({ sessionId, tasks: [], queuedRuns: [], preparationFailures: [] });
@@ -344,8 +347,8 @@ it("keeps unplaced pickers out of an unrelated column shared by two registered m
     expect(reads("rows")).toHaveLength(2);
     expect(app.findAll(".native-conversation-panel textarea")).toHaveLength(2);
   });
-  expect(app.get("[data-agent-picker-placement='unrelated']").findAll(".sdk-inline-reference-picker")).toHaveLength(0);
-  expect(app.findAll(".native-conversation-panel .sdk-inline-reference-picker")).toHaveLength(0);
+  expect(app.get("[data-agent-picker-placement='unrelated']").findAll(".agent-switch.head")).toHaveLength(0);
+  expect(app.findAll(".native-conversation-panel .agent-switch.head")).toHaveLength(0);
 });
 
 it("draws two registered picker boxes in their own columns and keeps the peer in place when one column changes", async () => {
@@ -364,7 +367,7 @@ it("draws two registered picker boxes in their own columns and keeps the peer in
     },
   });
   const { app, reads } = await mountConsumer({}, layout);
-  const picker = (owner: string) => app.get(`[data-owned-picker='${owner}'] .sdk-inline-reference-picker[data-state='ready']`).element;
+  const picker = (owner: string) => app.get(`[data-owned-picker='${owner}'] .agent-switch.head .switch-trigger:not(:disabled)`).element;
   const first = await vi.waitFor(() => picker("first"));
   const second = await vi.waitFor(() => picker("second"));
   expect(first).not.toBe(second);
@@ -381,11 +384,49 @@ it("draws two registered picker boxes in their own columns and keeps the peer in
   expect(reads("rows")).toHaveLength(2);
 });
 
+it("keeps the props-driven AgentPicker label, currentAgent, variant and select event", async () => {
+  const picker = mount(await componentFor("AgentPicker"), {
+    props: { agents: [agents[1]!], agentId, currentAgent: agents[0], label: "Choose assistant", variant: "pill" },
+    global: { plugins: [workbenchI18n()] },
+  });
+  try {
+    const trigger = picker.get(".agent-switch.pill .switch-trigger");
+    expect(trigger.attributes("aria-label")).toBe("Choose assistant: Council adviser");
+    await trigger.trigger("click");
+    await picker.get('[role=option] button').trigger("click");
+    expect(picker.emitted("select")).toEqual([[peerAgentId]]);
+  } finally {
+    picker.unmount();
+  }
+});
+
+it("shows the picker label until the selected agent's authorized row arrives", async () => {
+  let release!: () => void;
+  const pickerRowsWait = new Promise<void>(resolve => { release = resolve; });
+  const suite = await mountConsumer({ agentId: peerAgentId }, undefined, { pickerRowsWait });
+  try {
+    const trigger = await vi.waitFor(() => suite.app.get<HTMLButtonElement>("[data-agent-picker-placement] .switch-trigger"));
+    await vi.waitFor(() => expect(registeredState(suite)).toMatchObject({ agentTarget: { primaryKey: peerAgentId } }));
+    expect(trigger.element.disabled).toBe(true);
+    expect(trigger.text()).toBe(workbenchI18n().global.t("assistant.agent"));
+    release();
+    await vi.waitFor(() => expect(trigger.text()).toBe("Budget analyst"));
+    expect(trigger.element.disabled).toBe(false);
+    expect(trigger.get(".agent-avatar svg").classes()).toContain("lucide-wallet");
+    expect(suite.reads("rows")).toHaveLength(1);
+  } finally {
+    release();
+  }
+});
+
 it("uses the registered left picker and one selected conversation for the embedded entry", async () => {
   const suite = await mountConsumer();
   await vi.waitFor(() => expect(suite.input().element.disabled).toBe(false));
   await vi.waitFor(() => expect(suite.list().map(entry => entry.text())).toEqual(["Earlier chat"]));
-  const picker = await vi.waitFor(() => suite.app.get("[data-agent-picker-placement] .el-select__wrapper"));
+  const picker = await vi.waitFor(() => suite.app.get("[data-agent-picker-placement] .agent-switch.head .switch-trigger"));
+  await vi.waitFor(() => expect(picker.text()).toBe("Council adviser"));
+  expect(picker.get(".agent-avatar svg").classes()).toContain("lucide-users");
+  expect(picker.get<HTMLElement>(".agent-avatar").element.style.width).toBe("24px");
   expect(suite.reads("candidates")).toHaveLength(1);
   expect(suite.reads("rows")).toHaveLength(1);
   expect(suite.reads("rows")[0]).toMatchObject({
@@ -402,12 +443,18 @@ it("uses the registered left picker and one selected conversation for the embedd
   await vi.waitFor(() => expect(suite.input().element.value).toBe("Continue in the central composer"));
   expect(suite.dispatches("chat.send")).toEqual([]);
   await picker.trigger("click");
-  const peer = await vi.waitFor(() => {
-    const option = [...document.querySelectorAll<HTMLLIElement>(".el-select-dropdown__item")].find(row => row.textContent?.includes("Budget analyst"));
-    expect(option).toBeTruthy();
-    return option!;
-  });
-  peer.click();
+  const box = suite.app.get("[data-agent-picker-placement] [role=listbox]");
+  expect(box.find('[role=option][aria-selected=true] .option-check').exists()).toBe(true);
+  const peer = box.findAll('[role=option] button').find(item => item.text().includes("Budget analyst"))!;
+  expect(peer.get(".option-description").text()).toBe("Review the budget");
+  expect(peer.get(".agent-avatar svg").classes()).toContain("lucide-wallet");
+  expect(peer.get<HTMLElement>(".agent-avatar").element.style.height).toBe("28px");
+  await box.trigger("keydown.escape");
+  await vi.waitFor(() => expect(picker.attributes("aria-expanded")).toBe("false"));
+  await picker.trigger("click");
+  await suite.app.get("[data-agent-picker-placement] [role=listbox]").findAll('[role=option] button')
+    .find(item => item.text().includes("Budget analyst"))!.trigger("click");
+  await vi.waitFor(() => expect(picker.text()).toBe("Budget analyst"));
   await vi.waitFor(() => {
     expect(suite.center().text()).toContain("Budget analyst");
     expect(suite.sent.some(request => request.path === "/api/assistant/sessions"

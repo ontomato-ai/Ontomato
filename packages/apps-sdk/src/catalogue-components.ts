@@ -22,7 +22,7 @@ const LAZY: Record<string, () => Promise<Component>> = {
   HtmlPreview: () => import("@ontomato/foundation-ui/preview").then((module) => module.HtmlPreview),
   AppPreview: () => import("./preview/AppPreview.vue").then((module) => module.default),
   AgentChat: () => import("./chat/AgentChat.vue").then((module) => module.default),
-  AgentPicker: () => import("@ontomato/agent-shell-ui").then((module) => module.AgentPicker),
+  AgentPicker: () => import("./chat/AgentPicker.vue").then((module) => module.default),
   AgentAvatar: () => import("@ontomato/agent-shell-ui").then((module) => module.AgentAvatar),
 };
 

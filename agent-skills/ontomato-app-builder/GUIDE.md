@@ -55,6 +55,11 @@ A workspace is the application source tree. Business definitions remain in Java;
 
 ## Panels and application uses
 
+For an agent switcher, bind the official `AgentPicker` projection's `rows` to
+`AgentDefinition.conversationCandidates` and wire both `selected` ports to the chat's `agentTarget`.
+The `head` variant renders the selected agent's avatar and name; choosing a menu item updates the shared reference.
+See the [conversation workbench recipe](references/panel-authoring/recipes/conversation-workbench.md).
+
 For a management page, pick a [page template](references/templates/README.md) (prefer
 [two-entry-catalog-detail](references/templates/two-entry-catalog-detail/README.md) for multi-column catalogs with
 full-width detail), read the [management page wiring recipes](references/management-pages.md), or run `panel scaffold`.

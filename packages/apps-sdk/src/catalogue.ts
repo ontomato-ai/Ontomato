@@ -196,7 +196,11 @@ const components: readonly ComponentMetadata[] = [
     role: "control",
     group: "conversation",
     meaning:
-      "Chooses one of the agents the host serves; it grants nothing because the server decides what the reader may use. Use `<agent-picker>` directly in a panel template or inside a `ConversationEntry` `#agent-picker` slot when a page supplies a custom agent selector.",
+      "Displays the current agent and lets the reader choose another. A projection can bind rows to AgentDefinition.conversationCandidates and bind selected in both directions to the conversation’s agentTarget state. Selecting an option publishes that agent reference. The conversation chooses its default. A template can also supply agents, agentId and label directly, including inside ConversationEntry’s #agent-picker slot.",
+    bindsElement: ["PlatformObjectType:platform:AgentDefinition"],
+    data: { rows: { results: ["panelRecordList"], required: false } },
+    inputs: { selected: { kind: "object", objectType: "platform:AgentDefinition" } },
+    outputs: { selected: { kind: "object", objectType: "platform:AgentDefinition" } },
     configProps: ["agents", "agentId", "currentAgent", "label", "variant"],
   }),
   defineComponentMeta({

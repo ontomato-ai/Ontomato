@@ -2,7 +2,7 @@
   {
     "id": "builtin-product-agents-conversation-picker",
     "input": {
-      "componentId": "@ontomato/sdk:ReferencePicker",
+      "componentId": "@ontomato/sdk:AgentPicker",
       "name": "Conversation agent",
       "description": "Choose an agent available for this conversation entrance.",
       "visibility": "platform",
@@ -13,7 +13,7 @@
         "read": "conversationCandidates",
         "params": {}
       } },
-      "config": { "placeholderKey": "assistant.agent", "clearable": false, "fallbackToFirst": false }
+      "config": { "variant": "head" }
     }
   }
 ]
