@@ -19,11 +19,9 @@ public class OntologyGenerationService {
   public static final Set<String> KINDS =
       Set.of(
           "action",
-          "explain",
           "metric",
           "describe",
           "quality");
-  private static final ThreadLocal<OntologyAgentAccess.Context> CURRENT_CONTEXT = new ThreadLocal<>();
   private static final ThreadLocal<QueryAccessService.Access> CURRENT_ACCESS = new ThreadLocal<>();
   private static final ThreadLocal<Owner> CURRENT = new ThreadLocal<>();
   private static final ThreadLocal<String> SOURCE_RUN = new ThreadLocal<>();
@@ -90,64 +88,6 @@ public class OntologyGenerationService {
     finally { if(previous==null) CURRENT_ACCESS.remove(); else CURRENT_ACCESS.set(previous); }
   }
 
-  /** Runs background host work under an authenticated request context captured on the servlet thread. */
-  public static <T> T asContext(OntologyAgentAccess.Context context, Work<T> work) {
-    if (context == null) throw new IllegalArgumentException("Context is required");
-    var previousContext = CURRENT_CONTEXT.get();
-    var previousAccess = CURRENT_ACCESS.get();
-    var previousOwner = CURRENT.get();
-    CURRENT_CONTEXT.set(context);
-    if (context.access() != null) CURRENT_ACCESS.set(context.access());
-    CURRENT.set(context.owner());
-    try {
-      return work.run();
-    } catch (RuntimeException error) {
-      throw error;
-    } catch (Exception error) {
-      throw new IllegalStateException(error.getMessage(), error);
-    } finally {
-      if (previousContext == null) CURRENT_CONTEXT.remove();
-      else CURRENT_CONTEXT.set(previousContext);
-      if (previousAccess == null) CURRENT_ACCESS.remove();
-      else CURRENT_ACCESS.set(previousAccess);
-      if (previousOwner == null) CURRENT.remove();
-      else CURRENT.set(previousOwner);
-    }
-  }
-
-  /** Captures the initiating request context before handing background generation off the servlet thread. */
-  public OntologyAgentAccess.Context captureContext(Owner owner, String lang) {
-    return captureContext(owner, lang, Instant.now().plusSeconds(deadlineSeconds("explain")).toEpochMilli());
-  }
-
-  public OntologyAgentAccess.Context captureBatchContext(Owner owner, String lang) {
-    return captureContext(owner, lang, Long.MAX_VALUE);
-  }
-
-  private OntologyAgentAccess.Context captureContext(Owner owner, String lang, long deadline) {
-    var existing = CURRENT_CONTEXT.get();
-    if (existing != null) {
-      return lang == null ? existing : new OntologyAgentAccess.Context(
-          existing.owner(), existing.access(), existing.token(), existing.apiKey(),
-          lang, existing.expiresAt(), existing.callerId(), existing.executionUserId());
-    }
-    var request = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
-    if (!(request instanceof org.springframework.web.context.request.ServletRequestAttributes)) {
-      return null;
-    }
-    var captured = asOwner(
-        new QueryAccessService.GrantUser(owner.userId(), owner.domainId()),
-        () -> callers.getObject().ownerContext(
-            owner, executionAccess(owner.domainId()), lang == null ? "en" : lang, deadline));
-    // Background generation outlives the HTTP request (and any calling agent turn), so prefer direct
-    // user credentials when present instead of binding to a transient caller reference.
-    if (captured.token() != null || captured.apiKey() != null) {
-      return new OntologyAgentAccess.Context(
-          captured.owner(), captured.access(), captured.token(), captured.apiKey(),
-          captured.language(), captured.expiresAt(), null, captured.executionUserId());
-    }
-    return captured;
-  }
   public static String sourceRun() { return SOURCE_RUN.get(); }
 
   /** Background host work inherits the initiating chain by reference, never by copying credentials. */
@@ -187,17 +127,24 @@ public class OntologyGenerationService {
   }
 
   public static String agentId(String kind) {
-    if (!KINDS.contains(kind)) throw AgentHttpException.invalid("Unknown generation kind");
+    if (!KINDS.contains(kind) && !"explain".equals(kind))
+      throw AgentHttpException.invalid("Unknown model task kind");
     if (kind.equals("metric")) return OntologyAgentDefinitions.METRICVIEW_AGENT;
     return UUID.nameUUIDFromBytes(("ontology-generation:" + kind).getBytes(StandardCharsets.UTF_8))
         .toString();
   }
 
+  private static void requireRuntimeGeneration(String kind) {
+    if (!KINDS.contains(kind)) throw AgentHttpException.invalid("Unknown runtime generation kind");
+  }
+
   public JSONObject open(String kind,String businessId,String source,Owner owner,boolean external) {
+    requireRuntimeGeneration(kind);
     return openAt(kind,businessId,source,owner,external,UUID.randomUUID().toString(),UUID.randomUUID().toString(),false,List.of(),List.of());
   }
 
   public JSONObject openExternal(String kind, String businessId, String source, Owner owner, List<String> requested, QueryAccessService.Access access) {
+    requireRuntimeGeneration(kind);
     List<String> allowed = kind.equals("action") && !requested.isEmpty()
         ? QueryAccessService.classScope(access.permission(), access.classNames()) : List.of();
     return openAt(kind, businessId, source, owner, true, UUID.randomUUID().toString(),
@@ -279,7 +226,6 @@ public class OntologyGenerationService {
     return generate("metric", businessId, prompt, lang, domain, null, true, true);
   }
 
-  /** Explanation is short-lived; a stuck explain run must not hold the draft request for 10 minutes. */
   private static long deadlineSeconds(String kind) {
     return kind.equals("explain") ? 180 : 600;
   }
@@ -293,22 +239,18 @@ public class OntologyGenerationService {
       String source,
       boolean metricView,
       boolean settlement) {
+    requireRuntimeGeneration(kind);
     Owner owner = owner(domain);
-    var ids = open(kind, businessId, source, owner, false);
+    var ids = openAt(kind, businessId, source, owner, false,
+        UUID.randomUUID().toString(), UUID.randomUUID().toString(), false, List.of(), List.of());
     String session = ids.getString("sessionId"), run = ids.getString("runId");
     var delivery = new Generation(session, run, owner);
     try {
       checkBusiness(businessId);
       runtime.json(domain,run,"/v1/sessions","POST",Map.of(),session);
       long runDeadline = Instant.parse(store.run(session,run,owner).getString("deadline")).toEpochMilli();
-      var captured = CURRENT_CONTEXT.get();
-      var context = captured != null
-          ? new OntologyAgentAccess.Context(
-              captured.owner(), captured.access(), captured.token(), captured.apiKey(),
-              lang == null ? captured.language() : lang,
-              captured.expiresAt() == null ? runDeadline : Math.min(runDeadline, captured.expiresAt()),
-              captured.callerId(), captured.executionUserId())
-          : callers.getObject().ownerContext(owner, executionAccess(domain), lang == null ? "en" : lang, runDeadline);
+      var context = callers.getObject().ownerContext(
+          owner, executionAccess(domain), lang == null ? "en" : lang, runDeadline);
       channel.getObject().send(agentId(kind),session,run,JSONObject.of("role","notification","kind","agent-message","source",JSONObject.of("kind","external"),"content","Complete the ontology "+kind+" task. Read the "+(metricView?"metricview-generation":"ontology-generation")+" skill and write outputs/result.json.","timestamp",System.currentTimeMillis()),
         JSONObject.of("kind",kind,"businessId",businessId,"prompt",prompt,"source",source),context,sourceRun(),false,false);
       while (true) {
@@ -375,6 +317,7 @@ public class OntologyGenerationService {
     return KINDS.stream().filter(kind -> agentId(kind).equals(agent)).findFirst().orElse(null);
   }
   public JSONObject prepare(String session,String run,String kind,JSONObject input,JSONObject parameters,OntologyAgentAccess.Context context) throws Exception {
+    requireRuntimeGeneration(kind);
     AgentJson.fields(parameters,"kind","businessId","prompt","source");
     String businessId=AgentJson.text(parameters,"businessId"),prompt=AgentJson.text(parameters,"prompt");
     checkBusiness(businessId);
@@ -590,10 +533,11 @@ public class OntologyGenerationService {
     }
   }
 
-  /** Records trusted Java output under the same evidence contract as a completed model run. */
-  public String recordDeterministicExplanation(Owner owner, String source, String digest, int version,
+  /** Stores validated output as local save evidence without admitting a runtime generation. */
+  public String recordAcceptedExplanation(Owner owner, String digest, int version,
       JSONObject acceptedResult) {
-    var ids = open("explain", UUID.randomUUID().toString(), source, owner, false);
+    var ids = openAt("explain", UUID.randomUUID().toString(), null, owner, false,
+        UUID.randomUUID().toString(), UUID.randomUUID().toString(), false, List.of(), List.of());
     String run = ids.getString("runId");
     try (var delivery = new Generation(ids.getString("sessionId"), run, owner)) {
       store.update("UPDATE ontology_agent_runs SET open=false,observed_state=?::jsonb WHERE id=?",

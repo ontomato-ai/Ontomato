@@ -135,8 +135,7 @@ public class OntologyAgentDefinitions {
     definition.put("toolCallPolicy", TOOL_LOOP_POLICY);
     definition.put("agentId", OntologyGenerationService.agentId(kind));
     definition.putAll(models.selection(domain, OntologyGenerationService.agentId(kind)));
-    definition.put("systemPrompt", "explain".equals(kind) ? prompt
-        : prompt + "\n\n" + JSON.parseObject(
+    definition.put("systemPrompt", prompt + "\n\n" + JSON.parseObject(
             resource("ontology-contracts/agent-artifact-markdown-prompt.json"), String.class));
     return definition;
   }

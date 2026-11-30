@@ -188,6 +188,7 @@ const explainDraftFileSchema = z.object({ path: z.string().min(1), content: z.st
 
 function explainDraftBody(call: z.infer<typeof panelReadOperationCallSchema>) {
   const { draft } = trialInput(call);
+  const target = functionExplainTarget.parse(call.target);
   const embedded = draft && typeof draft.function === "object" && draft.function !== null && !Array.isArray(draft.function)
     ? draft.function as Record<string, unknown>
     : draft;
@@ -205,7 +206,11 @@ function explainDraftBody(call: z.infer<typeof panelReadOperationCallSchema>) {
   const columnLabels = returnDef?.columnLabels && typeof returnDef.columnLabels === "object" && !Array.isArray(returnDef.columnLabels)
     ? returnDef.columnLabels
     : undefined;
+  const metric = target?.kind === "object" ? target.objectType === METRIC_VIEW : embedded !== draft;
+  const id = target?.kind === "object" ? target.primaryKey
+    : (typeof draft?.id === "string" && draft.id.length > 0 ? draft.id : undefined);
   return {
+    target: { kind: metric ? "metric" : "function", id },
     operation,
     files: validatedFiles.data,
     parameters,

@@ -16,7 +16,6 @@ import io.ontomato.dataengine.service.FunctionCodeExplanationService;
 import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OwnerRefusal;
-import io.ontomato.dataengine.service.QueryAccessService.GrantUser;
 import io.ontomato.dataengine.service.QueryPermissions;
 import io.ontomato.dataengine.service.QuerySourceAnalysis;
 import io.ontomato.dataengine.service.agent.AgentJson;
@@ -27,6 +26,7 @@ import io.ontomato.dataengine.service.agent.OntologyGenerationPrompts;
 import io.ontomato.dataengine.service.agent.OntologyGenerationService;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -64,49 +64,54 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
     this(generations, runtime, schemas, languages, null);
   }
 
-  @Override
-  public ExplainedFunction explainDraft(String operation, List<FunctionFile> files, List<Parameter> parameters,
-      JSONObject columnLabels, Owner owner, String lang) {
-    return OntologyGenerationService.asOwner(new GrantUser(owner.userId(), owner.domainId()),
-        () -> explain(operation, files, parameters, columnLabels, owner, lang, true));
+  private record ExplanationContext(String domainId, Map<String, Object> structure) {
+    List<Map<String, Object>> classes() {
+      return classDefs(structure);
+    }
+  }
+
+  private ExplanationContext context(String domainId) {
+    var rule = schemas.query(domainId);
+    var structure = new LinkedHashMap<String, Object>();
+    structure.put("classDef", rule.get("classDef"));
+    structure.put("relationship_rule", rule.get("relationship_rule"));
+    return new ExplanationContext(domainId, structure);
   }
 
   @Override
-  public ExplainedFunction explainFunction(Function function, String lang) {
+  public ExplainedFunction explainDraft(String operation, List<FunctionFile> files, List<Parameter> parameters,
+      JSONObject columnLabels, Owner owner, String lang) throws Exception {
+    var result = explain(operation, files, parameters, columnLabels, context(owner.domainId()), lang);
+    String reference = generations.recordAcceptedExplanation(owner, result.codeHash(), result.explanationVersion(),
+        payload(operation, result.codeSegments(), result.businessMeaning(), result.sourceAnalysis()));
+    return new ExplainedFunction(reference, result.codeSegments(), result.businessMeaning(),
+        result.sourceAnalysis(), result.codeHash(), result.explanationVersion());
+  }
+
+  @Override
+  public ExplainedFunction explainFunction(Function function, String lang) throws Exception {
     return explain(function.getOperation(), function.getFiles(), function.getParameters(),
-        null, generations.owner(function.getDomainId()), lang, false);
+        null, context(function.getDomainId()), lang);
   }
 
   private ExplainedFunction explain(String operation, List<FunctionFile> files, List<Parameter> parameters,
-      JSONObject labels, Owner owner, String lang, boolean draft) {
+      JSONObject labels, ExplanationContext context, String lang) throws Exception {
     FunctionCodeExplanationValidator.requireOperation(operation);
     var canonical = FunctionPackage.accept(files, parameters, lang);
-    String domain = owner.domainId();
-    var rule = schemas.query(domain);
     if (Function.OPERATION_READ.equals(operation) && FunctionPackage.isPureDsl(canonical, parameters)) {
-      var result = FunctionPackage.buildPureDslExplanation(canonical, labels, classDefs(rule), lang);
-      FunctionPackage.validateSourcesExistInSchema(result.sourceAnalysis(), classDefs(rule));
-      String reference = draft ? generations.recordDeterministicExplanation(owner, AgentJson.json(canonical),
-          result.codeHash(), result.explanationVersion(),
-          payload(operation, result.codeSegments(), result.businessMeaning(), result.sourceAnalysis())) : null;
-      return new ExplainedFunction(reference, result.codeSegments(), result.businessMeaning(), result.sourceAnalysis(),
-          result.codeHash(), result.explanationVersion());
+      var result = FunctionPackage.buildPureDslExplanation(canonical, labels, context.classes(), lang);
+      FunctionPackage.validateSourcesExistInSchema(result.sourceAnalysis(), context.classes());
+      return new ExplainedFunction(null, result.codeSegments(), result.businessMeaning(),
+          result.sourceAnalysis(), result.codeHash(), result.explanationVersion());
     }
 
-    var visibleRule = generations.authorizedRule(rule, domain);
-    String prompt = OntologyGenerationPrompts.functionCodeExplainer(operation, canonical, parameters,
-        visibleRule, lang, languages);
-    String hash = FunctionPackage.hash(canonical);
-    int version = Function.EXPLANATION_VERSION;
-    try (var generation = generations.generate("explain", UUID.randomUUID().toString(), prompt,
-        lang, domain, AgentJson.json(canonical))) {
-      var accepted = FunctionCodeExplanationValidator.validate(operation, canonical, generation.result(),
-          labels, classDefs(visibleRule));
-      String ref = generation.settle(() -> generation.acceptExplanation(hash, version,
-          payload(operation, accepted.codeSegments(), accepted.businessMeaning(), accepted.sourceAnalysis())));
-      return new ExplainedFunction(ref, accepted.codeSegments(), accepted.businessMeaning(), accepted.sourceAnalysis(),
-          hash, version);
-    }
+    String system = OntologyGenerationPrompts.functionCodeExplainer(operation, parameters,
+        context.structure(), lang, languages);
+    var result = parseModelOutput(chatForExplain(context.domainId(), UUID.randomUUID().toString(), system,
+        AgentJson.json(JSONObject.of("files", canonical))));
+    var accepted = FunctionCodeExplanationValidator.validate(operation, canonical, result, labels, context.classes());
+    return new ExplainedFunction(null, accepted.codeSegments(), accepted.businessMeaning(), accepted.sourceAnalysis(),
+        FunctionPackage.hash(canonical), Function.EXPLANATION_VERSION);
   }
 
   private static JSONObject payload(String operation, JSONArray segments, BusinessMeaning meaning, JSONObject graph) {
@@ -131,7 +136,7 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
       if (graph == null)
         throw new OwnerRefusal("FUNCTION_EXPLANATION_REQUIRED", "Read function explanation requires sourceAnalysis");
       graph = JSON.parseObject(AgentJson.json(graph));
-      FunctionPackage.validateSourcesExistInSchema(graph, classDefs(schemas.query(owner.domainId())));
+      FunctionPackage.validateSourcesExistInSchema(graph, context(owner.domainId()).classes());
       FunctionPackage.applyLabels(graph, columnLabels);
     }
     return new ExplainedFunction(reference, accepted.getJSONArray("codeSegments"),
@@ -177,6 +182,16 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
     return new ExecutedSummary(classNames, queriedFields, queries);
   }
 
+  @Override
+  public boolean hasConfiguredModel(String domainId) throws Exception {
+    var selection = agentModels.selection(domainId, OntologyGenerationService.agentId("explain"));
+    var options = runtime.json(domainId, "function-explanation-model", "/v1/models/options", "GET", null, null);
+    String selected = selection.getString("modelId");
+    String model = selected == null ? options.getString("defaultModel") : selected;
+    return options.getJSONArray("models").stream().map(JSONObject::from)
+        .anyMatch(option -> "chat".equals(option.getString("type")) && option.getString("name").equals(model));
+  }
+
   private String chatForExplain(String domainId, String correlationId, String system, String input) throws Exception {
     String modelId = null;
     String reasoningLevel = null;
@@ -192,9 +207,8 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
 
   @Override
   public JSONArray explainOneShotFiles(List<FunctionFile> files, JSONObject columnLabels,
-      List<Map<String, Object>> classDefs, String domainId, String correlationId, String lang)
-      throws Exception {
-    List<Map<String, Object>> allDefs = classDefs != null ? classDefs : classDefs(schemas.query(domainId));
+      String domainId, String correlationId, String lang) throws Exception {
+    var allDefs = context(domainId).classes();
     var referencedClasses = new HashSet<String>();
     var staticQueries = new JSONArray();
     if (files != null) {
@@ -287,7 +301,7 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
     Set<String> expected = returnedKeys.isEmpty() && columnLabels != null
         ? new LinkedHashSet<>(columnLabels.keySet()) : new LinkedHashSet<>(returnedKeys);
     var summary = summarizeExecutedQueries(executedQueries);
-    var definitions = classDefs(schemas.query(domainId)).stream()
+    var definitions = context(domainId).classes().stream()
         .filter(definition -> summary.classNames().contains(definition.get("className"))).toList();
     String system = OntologyGenerationPrompts.oneShotColumnExplanation(lang);
     String input = AgentJson.json(JSONObject.of("files", files, "executedQueries", summary.queries(),

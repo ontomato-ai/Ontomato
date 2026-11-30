@@ -55,7 +55,6 @@ import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.PanelFormFields;
 import io.ontomato.dataengine.service.ParameterForms;
 import io.ontomato.dataengine.service.agent.AgentRuntimeClient;
-import io.ontomato.dataengine.service.agent.OntologyAgentAccess;
 import io.ontomato.dataengine.service.agent.OntologyGenerationPrompts;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
@@ -430,20 +429,10 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     if (explanationService == null || FunctionPackage.isExplanationReady(action.getFunction())) return;
     Function function = action.getFunction();
     String codeHash = FunctionPackage.hash(function.getFiles());
-    OntologyAgentAccess.Context capturedContext = generationService.captureContext(owner, lang);
-    String sourceRun = capturedContext != null
-        && (capturedContext.token() != null || capturedContext.apiKey() != null)
-        ? null : OntologyGenerationService.sourceRun();
     Thread.startVirtualThread(() -> {
       try {
-        OntologyGenerationService.Work<Object> explain = () -> {
-          var explained = explanationService.explainFunction(function, lang);
-          return writeExplanation(id, domain, codeHash, explained.codeSegments(), explained.businessMeaning());
-        };
-        OntologyGenerationService.Work<Object> run = sourceRun == null
-            ? explain : () -> OntologyGenerationService.asSourceRun(sourceRun, explain);
-        if (capturedContext != null) OntologyGenerationService.asContext(capturedContext, run);
-        else OntologyGenerationService.asOwner(new SimpleUser(owner.userId(), null, null, true, domain), run);
+        var explained = explanationService.explainFunction(function, lang);
+        writeExplanation(id, domain, codeHash, explained.codeSegments(), explained.businessMeaning());
       } catch (Exception error) {
         log.warn("Could not explain action {}", id, error);
       }

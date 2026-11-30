@@ -1666,11 +1666,13 @@ it("dispatches EXPLAIN_FUNCTION_DRAFT through readPanelOperation for function an
 
   expect(sentBodies).toEqual([
     {
+      target: { kind: "function", id: "fn-1" },
       operation: "OPERATION_WRITE",
       files: [{ path: "main.py", content: "# ontomato-python:2\ndef run(): return 1" }],
       parameters: [{ name: "x", type: "TYPE_STRING" }],
     },
     {
+      target: { kind: "metric" },
       operation: "OPERATION_READ",
       files: [{ path: "main.py", content: "# ontomato-python:2\nprint(1)" }],
       parameters: [],

@@ -33,7 +33,9 @@ public class OntologyAgentModelSettings {
     var agents = new ArrayList<Agent>();
     agents.add(new Agent(OntologyAgentStore.RETRIEVER, "retrieval", "Data retrieval"));
     agents.add(new Agent(ActionCreationService.AGENT, "actionCreation", "Action creation conversation"));
-    for (String kind : OntologyGenerationService.KINDS.stream().sorted().toList())
+    var modelTasks = new java.util.TreeSet<>(OntologyGenerationService.KINDS);
+    modelTasks.add("explain");
+    for (String kind : modelTasks)
       agents.add(new Agent(OntologyGenerationService.agentId(kind), kind, "Generate " + kind));
     return agents;
   }

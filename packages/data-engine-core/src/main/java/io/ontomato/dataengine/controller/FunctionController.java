@@ -5,6 +5,8 @@ import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owne
 import io.ontomato.dataengine.service.authorization.CapabilityDefinitions;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import io.ontomato.dataengine.service.authorization.DefinitionFirstPublication.Selection;
+import io.ontomato.dataengine.service.authorization.AuthorizationService.Create;
+import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Kind;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.Verb;
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions.access;
 
@@ -43,6 +45,7 @@ import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.FunctionReExplainJobService;
 import io.ontomato.dataengine.service.FunctionService;
 import io.ontomato.dataengine.service.LangService;
+import io.ontomato.dataengine.service.MetricViewService;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.PanelFormFields;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
@@ -57,6 +60,9 @@ public class FunctionController {
 	
 	@Autowired
 	private FunctionService functionService;
+
+	@Autowired
+	private MetricViewService metricViewService;
 
     @Autowired private CapabilityDefinitions definitions;
 
@@ -143,6 +149,7 @@ public class FunctionController {
 			if (!Function.OPERATION_READ.equals(operation) && !Function.OPERATION_WRITE.equals(operation)) {
 				throw new OwnerRefusal("FUNCTION_OPERATION_INVALID", "operation: expected OPERATION_READ or OPERATION_WRITE");
 			}
+			requireDraftExplanation(param.getJSONObject("target"), operation, user);
 			List<FunctionFile> files = FunctionPackage.parseFilesInput(param.get("files"));
 			List<Parameter> parameters = param.get("parameters") == null
 					? List.of() : param.getList("parameters", Parameter.class);
@@ -168,6 +175,40 @@ public class FunctionController {
 			ret.put("message", e.getMessage());
 		}
 		return ret;
+	}
+
+	private void requireDraftExplanation(JSONObject target, String operation, User user) {
+		if (user == null || user.getDomainId() == null) {
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN, "A current domain credential is required");
+		}
+		if (target == null) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An explanation target is required");
+		}
+		String domain = user.getDomainId();
+		String id = target.getString("id");
+		var subject = definitions.current();
+		String kind = target.getString("kind");
+		if ("metric".equals(kind) && Function.OPERATION_READ.equals(operation)) {
+			if (id == null) {
+				definitions.require(subject, new Create(Kind.METRIC));
+			} else {
+				var metric = metricViewService.queryById(id, domain);
+				if (metric == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Metric view not found");
+				definitions.require(subject, access(metric, Verb.EDIT));
+			}
+		} else if ("function".equals(kind)) {
+			if (id == null) {
+				definitions.require(subject, new Create(CapabilityDefinitions.functionKind(operation)));
+			} else {
+				var function = functionService.queryById(id);
+				if (function == null || !domain.equals(function.getDomainId()) || !operation.equals(function.getOperation())) {
+					throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Function not found");
+				}
+				definitions.require(subject, access(function, Verb.EDIT));
+			}
+		} else {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid explanation target");
+		}
 	}
 
 	@PostMapping("/function/reExplain")

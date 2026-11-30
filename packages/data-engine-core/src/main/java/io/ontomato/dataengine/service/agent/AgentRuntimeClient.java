@@ -54,7 +54,10 @@ public class AgentRuntimeClient {
             .header("Content-Type", "application/json");
     ServiceLogContext.outbound(builder);
     String userId = ThreadContext.get("userId");
-    if (userId != null) builder.setHeader(ServiceLogContext.header("hostVerifiedUserId"), userId);
+    if (path.equals("/v1/models/chat"))
+      builder.setHeader("X-Correlation-Id", ServiceLogContext.correlation(correlation));
+    else if (userId != null)
+      builder.setHeader(ServiceLogContext.header("hostVerifiedUserId"), userId);
     if (!stream) {
       Duration timeout = Duration.ofSeconds(30);
       if (path.equals("/v1/models/embeddings") || path.equals("/v1/models/chat")) {

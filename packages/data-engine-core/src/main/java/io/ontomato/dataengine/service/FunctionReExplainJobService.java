@@ -14,4 +14,8 @@ public interface FunctionReExplainJobService {
   JSONObject status(String jobId, User user);
 
   JSONObject latest(User user);
+
+  List<JSONObject> startBackfill(List<String> domains, String actorId, String actorName, String lang);
+
+  JSONObject backfillStatus(String jobId, String actorId);
 }

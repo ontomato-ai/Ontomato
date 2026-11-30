@@ -209,6 +209,7 @@ public final class FunctionPackageExecution {
 
     if (authority == null) authority = readAuthority(runId, access);
     // Start file-based column explanation concurrently with Python execution; explanation only reads files.
+    String domain = access.user().getDomainId();
     CompletableFuture<JSONArray> speculativeExplain = null;
     if (explainer != null) {
       Map<String, String> mdc = ThreadContext.getImmutableContext();
@@ -220,7 +221,7 @@ public final class FunctionPackageExecution {
                 if (mdc != null) ThreadContext.putAll(mdc);
                 try {
                   return explainer.explainOneShotFiles(
-                      files, columnLabels, definitions, access.user().getDomainId(), runId, lang);
+                      files, columnLabels, domain, runId, lang);
                 } catch (Exception error) {
                   throw new CompletionException(error);
                 } finally {
@@ -266,7 +267,7 @@ public final class FunctionPackageExecution {
               executedQueries,
               returnedKeys,
               columnLabels,
-              access.user().getDomainId(),
+              domain,
               runId,
               lang);
     }

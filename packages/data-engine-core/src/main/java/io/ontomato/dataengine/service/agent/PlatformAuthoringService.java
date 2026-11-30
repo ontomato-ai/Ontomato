@@ -106,7 +106,7 @@ public class PlatformAuthoringService {
       }
       case "explain-draft" -> {
         register(run);
-        var explained = explain(kind, input, access, run.owner(), language);
+        var explained = explain(kind, input, run.owner(), language);
         requireActive(run);
         store.transaction(() -> {
           open(run);
@@ -150,7 +150,7 @@ public class PlatformAuthoringService {
         yield operations.storeSamples(window, samples);
       }
       case "explain-draft" -> {
-        var explained = explain(kind, input, window.access(), owner, caller.language());
+        var explained = explain(kind, input, owner, caller.language());
         window.recheck().run();
         store.transaction(window.gate());
         yield explained;
@@ -196,8 +196,7 @@ public class PlatformAuthoringService {
   @org.springframework.beans.factory.annotation.Autowired
   private FunctionCodeExplanationService explanations;
 
-  private JSONObject explain(String kind, JSONObject input, QueryAccessService.Access access,
-      Owner owner, String language) {
+  private JSONObject explain(String kind, JSONObject input, Owner owner, String language) throws Exception {
     List<FunctionFile> files = FunctionPackage.parseFilesInput(input.get("files"));
     if (files == null) throw AgentHttpException.invalid("files are required");
     String requestedOp = input.getString("operation");
@@ -208,8 +207,7 @@ public class PlatformAuthoringService {
     var parameters = defs == null ? List.<io.ontomato.dataengine.bean.function.Parameter>of()
         : operations.actionParameters(owner.domainId(), defs);
     var columnLabels = input.getJSONObject("columnLabels");
-    var explained = OntologyGenerationService.asOwner(access, () ->
-        explanations.explainDraft(operation, files, parameters, columnLabels, owner, language));
+    var explained = explanations.explainDraft(operation, files, parameters, columnLabels, owner, language);
     var response = JSONObject.of("explanationRef", explained.explanationRef(), "codeHash", explained.codeHash(),
         "explanationVersion", explained.explanationVersion(), "codeSegments", explained.codeSegments(),
         "businessMeaning", explained.businessMeaning());

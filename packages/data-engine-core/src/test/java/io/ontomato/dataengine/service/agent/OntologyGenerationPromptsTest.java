@@ -7,7 +7,6 @@ import java.util.Map;
 import com.alibaba.fastjson2.*;
 import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgram;
 import io.ontomato.dataengine.bean.function.Function;
-import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.service.LangService;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -35,16 +34,17 @@ class OntologyGenerationPromptsTest {
   }
 
   @Test
-  void explainerReceivesTheOperationAndActualFileAndSchemaMetadata() {
+  void explainerUsesTheSuppliedFilesAndSchemaWithoutCallbacks() {
     var lang = mock(LangService.class);
     when(lang.get("en", "lang")).thenReturn("English");
     String prompt = OntologyGenerationPrompts.functionCodeExplainer(Function.OPERATION_READ,
-        List.of(new FunctionFile("helpers/rates.py", "x = 1\ny = 2\nz = 3\n")), List.of(),
+        List.of(),
         Map.of("classDef", List.of(Map.of("className", "Invoice", "attrs", List.of(Map.of("name", "total"))))),
         "en", lang);
     assertTrue(prompt.contains(Function.OPERATION_READ));
-    assertTrue(prompt.contains("helpers/rates.py"));
-    assertTrue(prompt.contains("\"lines\":3"));
+    assertTrue(prompt.contains("entire package"));
+    assertFalse(prompt.contains("ontology-generation source"));
+    assertFalse(prompt.contains("outputs/result.json"));
     assertTrue(prompt.contains("Invoice"));
     assertTrue(prompt.contains("total"));
     assertFalse(prompt.contains("{{"));
