@@ -195,7 +195,8 @@ public class HttpRequestUtil {
                             	if (selectAsFilePathsMap != null && selectAsFilePathsMap.get(as) != null) {
                             		List<String> paths = selectAsFilePathsMap.get(as);
                             		try {
-                                        JSONArray array = DslUtil.parseVectorAttr(mapAnswer.get(as));
+                                        JSONArray array = renderableVectorEntries(mapAnswer.get(as));
+										if (array == null) continue;
 										List<JSONObject> matched = new ArrayList<JSONObject>();
                             			for (int i = 0; i < array.size(); i++) {
                                             JSONObject row = array.getJSONObject(i);
@@ -215,7 +216,8 @@ public class HttpRequestUtil {
                             		} catch (Exception e) {}
                             	} else {
                             		try {
-                                        JSONArray array = DslUtil.parseVectorAttr(mapAnswer.get(as));
+                                        JSONArray array = renderableVectorEntries(mapAnswer.get(as));
+										if (array == null) continue;
                             			JSONArray newArray = new JSONArray();
                             			for (int i = 0; i < array.size(); i++) {
                                             JSONObject row = array.getJSONObject(i);
@@ -273,6 +275,39 @@ public class HttpRequestUtil {
 		} finally {
             io.ontomato.dataengine.logging.ServiceLogEvents.downstream("data-query", adapter.getClass().getSimpleName(), started, outcome);
         }
+    }
+
+    /** Parse a vector value only when it is a list of object entries with paths; preserve other values as text. */
+    private static JSONArray renderableVectorEntries(Object value) {
+        JSONArray array;
+        if (value instanceof JSONArray jsonArray) {
+            array = jsonArray;
+        } else if (value instanceof String text) {
+            String trimmed = text.trim();
+            if (trimmed.isEmpty() || !trimmed.startsWith("[")) return null;
+            try {
+                array = JSON.parseArray(trimmed);
+            } catch (Exception malformed) {
+                return null;
+            }
+        } else {
+            return null;
+        }
+        if (array == null) return null;
+        JSONArray normalized = new JSONArray();
+        for (int i = 0; i < array.size(); i++) {
+            JSONObject row;
+            try {
+                row = array.getJSONObject(i);
+            } catch (Exception nonObject) {
+                return null;
+            }
+            if (row == null) return null;
+            String path = row.getString("path");
+            if (path == null || path.isBlank()) return null;
+            normalized.add(row);
+        }
+        return normalized;
     }
 
     private static JSONObject formatVectorEntry(JSONObject row, DataRagConfig dataRagConfig, Map<String, String> vectorPathNames) {
