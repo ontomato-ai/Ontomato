@@ -174,9 +174,11 @@ test("the app-builder CLI checks a workspace and registers with the current SDK"
     { componentId: "AgentChat", data: {}, inputs: { sessionId: { kind: "scalar", type: "string" } }, outputs: { sessionId: { kind: "scalar", type: "string" } } },
   ] };
   const checksUrl = new URL("../packages/contracts/src/panel-check.ts", import.meta.url);
+  const assetChecksUrl = new URL("../packages/contracts/src/application-assets.ts", import.meta.url);
   const loader = new URL("../packages/contracts/node_modules/tsx/dist/loader.mjs", import.meta.url);
   const checkModule = `
     export { panelComponentResultsSchema, panelComponentAcceptsResult, sdkGenericPanelReadResultIds } from ${JSON.stringify(checksUrl.href)};
+    export { APPLICATION_ASSET_ROOT, isApplicationAssetSourcePath, scanPanelContentAssetReferences, validateApplicationAssetBytes, validateApplicationSourceTotalSize } from ${JSON.stringify(assetChecksUrl.href)};
     const ok = data => ({ success: true, data });
     const invalid = issues => ({ success: false, error: { issues } });
     const parse = value => value;
