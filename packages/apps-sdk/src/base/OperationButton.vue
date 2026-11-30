@@ -26,6 +26,7 @@ import {
   useOperationRunner,
   type OperationOutcome,
   agentOperationSecretRefusal,
+  agentOperationUploadRefusal,
 } from "./operation-dispatch";
 import { hasAgentOperationSecretInput } from "./operation-input-schema";
 import OperationBatchReceipt from "./OperationBatchReceipt.vue";
@@ -106,7 +107,7 @@ const emit = defineEmits<{
   error: [error: Error];
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const slot = useProjectionSlot();
 const panel = usePanelContext();
 const member = useMember();
@@ -148,6 +149,7 @@ const {
   slot: () => slot,
   member: () => member,
   t,
+  locale: () => locale.value,
   isEntryAvailable: () => {
     if (hiddenByAvailability.value) {
       return {
@@ -333,6 +335,7 @@ const unregisterAction = panel.instance.registerActionHandler(
         message: descriptor.value.unavailable?.reason ?? `Operation '${props.operation}' is currently disabled.`,
       };
     }
+    if (agentContext && descriptor.value.uploads?.length) return agentOperationUploadRefusal;
     if (agentContext && hasAgentOperationSecretInput(descriptor.value, input)) return agentOperationSecretRefusal;
     const filteredInput = filterAllowedOperationInput(input, inputFields.value);
     const missing = inputFields.value

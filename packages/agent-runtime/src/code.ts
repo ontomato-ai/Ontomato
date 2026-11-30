@@ -35,6 +35,19 @@ export const sourceHash = (text: string) =>
 const scopeKey = (scope: Scope, id: string) =>
   canonical([scope.hostId, scope.domainId, id]);
 
+/** Decodes one execution input file into its exact disk payload, rejecting malformed base64. */
+export function decodeCodeFileContent(
+  file: CodeExecutionRequest["files"][number],
+): string | Buffer {
+  if (file.encoding !== "base64") return file.content;
+  if (file.content.length % 4 !== 0)
+    throw new RuntimeError(400, "INVALID_CODE_FILE", `File '${file.path}' does not contain canonical base64`);
+  const bytes = Buffer.from(file.content, "base64");
+  if (bytes.toString("base64") !== file.content)
+    throw new RuntimeError(400, "INVALID_CODE_FILE", `File '${file.path}' does not contain canonical base64`);
+  return bytes;
+}
+
 export async function workspaceFiles(
   root: string,
   prefix = "",
@@ -109,6 +122,7 @@ export class CodeExecutor {
     body: unknown,
   ) {
     const request = codeExecutionRequestSchema.parse(body);
+    for (const file of request.files) decodeCodeFileContent(file);
     const logContext = { ...getServiceLogContext(), correlationId, runId: id, domainId: scope.domainId };
     const fingerprint = digest({
       ...request,
@@ -202,7 +216,7 @@ export class CodeExecutor {
         await mkdir(path.dirname(path.join(directory, file.path)), {
           recursive: true,
         });
-        await writeFile(path.join(directory, file.path), file.content, {
+        await writeFile(path.join(directory, file.path), decodeCodeFileContent(file), {
           mode: 0o600,
         });
       }

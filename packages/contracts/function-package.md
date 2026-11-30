@@ -6,8 +6,12 @@ with `# ontomato-python:2` on the first line. Supporting Python and JSON files
 are mounted in the same working directory. Paths use relative POSIX syntax.
 Each path must be unique, with no empty, dot or parent segments, backslashes,
 colons or control characters. The platform reserves `query_runtime.py`,
-`parameters.json`, `identity.json` and `query-status.json` at the root. The
-bundle can contain up to 64 files and 1 MiB of UTF-8 content in total.
+`parameters.json`, `identity.json` and `query-status.json` at the root, as well
+as the `_uploads/` directory prefix used for runtime-staged Action file inputs.
+The bundle can contain up to 64 files and 1 MiB of UTF-8 content in total.
+Action write functions may declare `TYPE_FILE` parameters (disallowed on read
+Functions and MetricViews); uploaded files are placed under
+`_uploads/<paramName>/<sanitizedName>` for that execution only.
 
 For a parameterless DSL query, submit a single `.json` file with one DSL object
 and a nonempty `answer.steps` array. Java stores it as `query.json` and adds

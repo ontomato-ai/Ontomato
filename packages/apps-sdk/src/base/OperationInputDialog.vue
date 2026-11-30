@@ -8,7 +8,9 @@ import { ElInput } from "element-plus/es/components/input/index";
 import { ElOption, ElSelect } from "element-plus/es/components/select/index";
 import { ElSwitch } from "element-plus/es/components/switch/index";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
+import { panelUploadExtensions, panelUploadSize } from "@ontomato/contracts/panel-upload";
 import { panelContextKey } from "../panel/context";
+import { isBrowserFile, validatePickedFile } from "../panel/operation-uploads";
 import {
   buildOperationInput,
   initialOperationInputDraft,
@@ -38,19 +40,78 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   "update:modelValue": [open: boolean];
-  confirm: [input: Record<string, RuntimeJsonValue>];
+  confirm: [input: Record<string, unknown>];
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const panel = inject(panelContextKey, null);
 const draft = reactive<Record<string, unknown>>({});
 const fieldErrors = reactive<Record<string, string>>({});
+const fileValidationErrors = reactive<Record<string, string>>({});
+const fileInputElements = new Map<string, HTMLInputElement>();
 
 const dialogTitle = computed(() => props.title.trim() || t("platform.operationInputTitle"));
+
+function setFileInputRef(name: string, el: unknown) {
+  if (el instanceof HTMLInputElement) {
+    fileInputElements.set(name, el);
+  } else {
+    fileInputElements.delete(name);
+  }
+}
+
+function openFilePicker(name: string) {
+  const inputEl = fileInputElements.get(name);
+  if (!inputEl) return;
+  inputEl.value = "";
+  inputEl.click();
+}
+
+function selectedFile(name: string): File | null {
+  const raw = draft[name];
+  return isBrowserFile(raw) ? raw : null;
+}
+
+function fileAccept(field: OperationInputField): string | undefined {
+  return field.upload ? panelUploadExtensions(field.upload).join(",") || undefined : undefined;
+}
+
+function fileConstraintHint(field: OperationInputField): string {
+  if (!field.upload) return "";
+  const extensions = panelUploadExtensions(field.upload);
+  const maxText = `<= ${panelUploadSize(field.upload.maxBytes, locale.value)}`;
+  return extensions.length > 0 ? `${extensions.join(", ")} · ${maxText}` : maxText;
+}
+
+function onFileChange(field: OperationInputField, event: Event) {
+  const inputEl = event.target as HTMLInputElement;
+  const file = inputEl.files?.[0];
+  inputEl.value = "";
+  if (!file) return;
+  if (field.upload) {
+    const problem = validatePickedFile(field.upload, file, locale.value, t);
+    if (problem) {
+      draft[field.name] = null;
+      fileValidationErrors[field.name] = problem;
+      fieldErrors[field.name] = problem;
+      return;
+    }
+  }
+  draft[field.name] = file;
+  delete fileValidationErrors[field.name];
+  clearError(field.name);
+}
+
+function clearPickedFile(field: OperationInputField) {
+  draft[field.name] = null;
+  delete fileValidationErrors[field.name];
+  clearError(field.name);
+}
 
 function resetForm() {
   for (const key of Object.keys(draft)) delete draft[key];
   for (const key of Object.keys(fieldErrors)) delete fieldErrors[key];
+  for (const key of Object.keys(fileValidationErrors)) delete fileValidationErrors[key];
   Object.assign(draft, initialOperationInputDraft(props.fields, props.initialValues));
 }
 
@@ -73,6 +134,11 @@ function close() {
 
 function submit() {
   for (const key of Object.keys(fieldErrors)) delete fieldErrors[key];
+  const activeFileErrors = Object.entries(fileValidationErrors);
+  if (activeFileErrors.length > 0) {
+    for (const [name, message] of activeFileErrors) fieldErrors[name] = message;
+    return;
+  }
   const built = buildOperationInput(props.fields, draft);
   if (!built.ok) {
     for (const issue of built.issues) {
@@ -110,8 +176,43 @@ function submit() {
         :error="fieldErrors[field.name]"
         :data-input-field="field.name"
       >
+        <div v-if="field.kind === 'file'" class="sdk-operation-input-file">
+          <input
+            :ref="(el) => setFileInputRef(field.name, el)"
+            type="file"
+            class="sdk-operation-input-file-native"
+            :data-file-input="field.name"
+            :accept="fileAccept(field)"
+            @change="onFileChange(field, $event)"
+          />
+          <div class="sdk-operation-input-file-row">
+            <el-button size="small" :disabled="busy" @click="openFilePicker(field.name)">
+              {{ t("platform.uploadChooseFile") }}
+            </el-button>
+            <template v-if="selectedFile(field.name)">
+              <span class="sdk-operation-input-file-selected">
+                {{ t("platform.uploadFile", {
+                  name: selectedFile(field.name)!.name,
+                  size: panelUploadSize(selectedFile(field.name)!.size, locale),
+                }) }}
+              </span>
+              <el-button
+                link
+                size="small"
+                :disabled="busy"
+                class="sdk-operation-input-file-clear"
+                @click="clearPickedFile(field)"
+              >
+                {{ t("platform.uploadCancel") }}
+              </el-button>
+            </template>
+            <span v-else-if="fileConstraintHint(field)" class="sdk-operation-input-file-hint">
+              {{ fileConstraintHint(field) }}
+            </span>
+          </div>
+        </div>
         <el-select
-          v-if="field.kind === 'select'"
+          v-else-if="field.kind === 'select'"
           :model-value="(draft[field.name] as RuntimeJsonValue | undefined)"
           :clearable="!field.required"
           class="sdk-operation-input-full"
@@ -167,6 +268,27 @@ function submit() {
 <style scoped>
 .sdk-operation-input-full {
   width: 100%;
+}
+.sdk-operation-input-file {
+  width: 100%;
+}
+.sdk-operation-input-file-native {
+  display: none;
+}
+.sdk-operation-input-file-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm, 8px);
+}
+.sdk-operation-input-file-selected {
+  color: var(--el-text-color-regular);
+  font-size: var(--text-xs, 12px);
+  word-break: break-all;
+}
+.sdk-operation-input-file-hint {
+  color: var(--el-text-color-secondary);
+  font-size: var(--text-xs, 12px);
 }
 .sdk-operation-input-help {
   margin: var(--spacing-xs) 0 0;

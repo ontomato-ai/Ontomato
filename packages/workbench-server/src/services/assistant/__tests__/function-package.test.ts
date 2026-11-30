@@ -24,7 +24,7 @@ describe("function files at the dataset boundary", () => {
   it("rejects duplicate paths, traversal and reserved runtime files", () => {
     expect(functionFilesSchema.parse(files)).toEqual(files);
     expect(functionFilesSchema.safeParse([...files, files[0]]).success).toBe(false);
-    for (const path of ["../outside.json", "nested/./query.json", "query_runtime.py", "work//query.json"])
+    for (const path of ["../outside.json", "nested/./query.json", "query_runtime.py", "_uploads", "_uploads/doc/a.pdf", "work//query.json"])
       expect(functionFilesSchema.safeParse([{ path, content: "{}" }]).success).toBe(false);
   });
   it("reads immutable v1 snapshots but only accepts file submissions", () => {

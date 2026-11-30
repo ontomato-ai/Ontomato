@@ -822,7 +822,7 @@ it("stages a skill ZIP for skills.import and confirms an overwrite naming the fi
     value: {
       import: {
         handlerRef: IMPORT_SKILL, kind: "action", effect: "write", batch: false, target: { source: "none" },
-        upload: { input: "file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024 },
+        uploads: [{ input: "/file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024 }],
       },
     },
   });
@@ -872,7 +872,7 @@ it("stages a skill ZIP for skills.import and confirms an overwrite naming the fi
       objects: [{ target: { objectType: SKILL, primaryKey: "uploaded-skill" }, label: "uploaded-skill" }],
       total: 1,
     },
-    upload: { name: "上传技能-v2.zip", size: second.length, mime: "application/zip" },
+    uploads: [{ name: "上传技能-v2.zip", size: second.length, mime: "application/zip" }],
   });
   expect(await dispatch(overwrite.intentId)).toMatchObject({ kind: "dispatched", outcome: { kind: "success" } });
   expect(await uploads()).toEqual([]);

@@ -17,7 +17,7 @@ or cross-domain access returns 404. The ontology host retains its own principal.
 ```ts
 type ExecuteCode = {
   language: "python"; locale?: string; // defaults to en
-  files: {path:string; content:string}[];
+  files: {path:string; content:string; encoding?:"utf8"|"base64"}[]; // entry must be utf8 text
   entry: string; arguments: string[]; outputPaths: string[];
   libraries: {skill: SkillRef; digest:string; path:string}[];
   environment: {values:Record<string,string>; secrets:Record<string,string>};

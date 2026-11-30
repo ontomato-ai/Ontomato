@@ -129,6 +129,26 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
       throw new RuntimeError(413, "SESSION_FILE_TOO_LARGE", "The session file exceeds the size limit");
     res.status(201).json(await runtime.stageFile(ctx.scope, sessionId, bytes));
   }));
+  // Code execution may carry base64-encoded Action file inputs (up to 40MB raw total); keep 32mb global default for all other routes.
+  app.post(
+    "/v1/code-executions",
+    express.json({ limit: "64mb" }),
+    route(async (req, res) => {
+      const ctx = scope(req),
+        headers = runtimeAdmissionHeadersSchema.parse(req.headers);
+      res
+        .status(202)
+        .json(
+          await runtime.code.start(
+            ctx.host,
+            ctx.scope,
+            headers["idempotency-key"],
+            ctx.correlationId,
+            req.body,
+          ),
+        );
+    }),
+  );
   app.use(express.json({ limit: "32mb" }));
   app.use("/v1/workspaces", workspaceRouter(runtime, req => scope(req).scope));
   app.get("/v1/logs", route(async (req, res) => {
@@ -246,24 +266,6 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     const tools = await runtime.mcp.discover(ctx.scope, id, ctx.correlationId, controller.signal);
     if (!controller.signal.aborted) res.json({ tools });
   }));
-  app.post(
-    "/v1/code-executions",
-    route(async (req, res) => {
-      const ctx = scope(req),
-        headers = runtimeAdmissionHeadersSchema.parse(req.headers);
-      res
-        .status(202)
-        .json(
-          await runtime.code.start(
-            ctx.host,
-            ctx.scope,
-            headers["idempotency-key"],
-            ctx.correlationId,
-            req.body,
-          ),
-        );
-    }),
-  );
   app.get(
     "/v1/code-executions/:id",
     route(async (req, res) => {

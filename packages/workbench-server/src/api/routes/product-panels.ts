@@ -310,7 +310,7 @@ panelOperationsRouter.post("/panel-operations/read", wrap(async (req, res) => {
 
 // The owner's own limit is checked after the operation is known; this only bounds what is read into memory.
 const pickedFile = multer({
-  storage: multer.memoryStorage(), defParamCharset: "utf8", limits: { fileSize: PANEL_UPLOAD_MAX_BYTES, files: 1, fields: 1 },
+  storage: multer.memoryStorage(), defParamCharset: "utf8", limits: { fileSize: PANEL_UPLOAD_MAX_BYTES, files: 1, fields: 3 },
 }).single("file");
 const readPickedFile: RequestHandler = (req, res, next) => pickedFile(req, res, error => {
   if (error instanceof multer.MulterError)
@@ -325,9 +325,24 @@ panelOperationsRouter.post(PANEL_UPLOADS_PATH, readPickedFile, wrap(async (req, 
   let operation: unknown;
   try { operation = JSON.parse(String(req.body?.operation)); }
   catch { throw new HttpError(400, "The operation field must be JSON", "INVALID_REQUEST"); }
-  const request = panelUploadRequestSchema.parse({ operation });
+  let target: unknown;
+  if (req.body?.target !== undefined && String(req.body.target).length > 0) {
+    try { target = JSON.parse(String(req.body.target)); }
+    catch { throw new HttpError(400, "The target field must be JSON", "INVALID_REQUEST"); }
+  }
+  const input = req.body?.input !== undefined && String(req.body.input).length > 0
+    ? String(req.body.input)
+    : undefined;
+  const request = panelUploadRequestSchema.parse({
+    operation,
+    ...(input !== undefined && { input }),
+    ...(target !== undefined && { target }),
+  });
   const picked = req.file && { name: req.file.originalname, bytes: req.file.buffer };
-  res.json(panelUploadReceiptSchema.parse(await stagePanelUpload(owner, credentials, request.operation, picked)));
+  res.json(panelUploadReceiptSchema.parse(await stagePanelUpload(owner, credentials, request.operation, picked, {
+    input: request.input,
+    target: request.target,
+  })));
 }));
 panelOperationsRouter.post("/panel-operations/inspect-impact", wrap(async (req, res) => {
   const { owner, credentials } = context(req);

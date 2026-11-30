@@ -72,7 +72,7 @@ export function resolveRowOperationPrefill(
 
   if (prefill === true) {
     for (const field of fields) {
-      if (field.kind === "password") continue;
+      if (field.kind === "password" || field.kind === "file") continue;
       if (Object.hasOwn(row.fields, field.name)) {
         const value = resolveRowPrefillSource(row, `fields.${field.name}`);
         if (value !== undefined) {
@@ -91,7 +91,7 @@ export function resolveRowOperationPrefill(
 
   for (const [fieldName, source] of Object.entries(prefill)) {
     const field = allowedByName.get(fieldName);
-    if (!field || field.kind === "password") continue;
+    if (!field || field.kind === "password" || field.kind === "file") continue;
     const value = resolveRowPrefillSource(row, source);
     if (value !== undefined) {
       resolved[fieldName] = value;
@@ -113,7 +113,7 @@ export function applyOperationInputInitialValues(
   if (!initialValues) return draft;
 
   for (const field of fields) {
-    if (field.kind === "password") continue;
+    if (field.kind === "password" || field.kind === "file") continue;
     if (!Object.hasOwn(initialValues, field.name)) continue;
     const raw = initialValues[field.name];
     if (raw === undefined || raw === null) continue;
