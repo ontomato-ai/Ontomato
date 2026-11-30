@@ -297,6 +297,66 @@ class OntologyGenerationContractTest {
   }
 
   @Test
+  void readsIndividualPackageFilesAndPreservesSingleTextSource() {
+    var packageSource = JSONArray.of(JSONObject.of("path", "main.py", "content", source),
+        JSONObject.of("path", "helpers.py", "content", "X = 1\n"));
+    String run = generation.open("explain", UUID.randomUUID().toString(), packageSource.toJSONString(), owner, true)
+        .getString("runId");
+    var helper = operations.source(run, owner, "helpers.py");
+    assertEquals("X = 1\n", helper.getString("source"));
+    assertEquals(1, helper.getJSONArray("files").getJSONObject(1).getIntValue("lines"));
+    assertEquals(packageSource, JSON.parseArray(operations.source(run, owner, null).getString("source")));
+    assertEquals(404, assertThrows(AgentHttpException.class, () -> operations.source(run, owner, "no.py")).status());
+
+    String legacy = generation.open("explain", UUID.randomUUID().toString(), source, owner, true).getString("runId");
+    assertEquals(source, operations.source(legacy, owner, null).getString("source"));
+  }
+
+  @Test
+  void deterministicEvidenceUsesTheOwnerBoundSettledGenerationContract() {
+    var payload = JSONObject.of("codeSegments", JSONArray.of(JSONObject.of("file", "main.py")));
+    String reference = generation.recordDeterministicExplanation(owner, "[]", "digest", 2, payload);
+    assertEquals(payload, generation.explanationEvidence(reference, owner).getJSONObject("acceptedResult"));
+    assertEquals(404, assertThrows(AgentHttpException.class,
+        () -> generation.explanationEvidence(reference, new Owner("someone-else", owner.domainId()))).status());
+    verifyNoInteractions(runtime);
+  }
+
+  @Test
+  void acceptsFileTestWithoutAManifestAndBindsReceiptToHelperContent() throws Exception {
+    var tracker = new ExecutedQueryTracker();
+    org.springframework.test.util.ReflectionTestUtils.setField(operations, "executedQueries", tracker);
+    var explanation = mock(FunctionCodeExplanationService.class);
+    org.springframework.test.util.ReflectionTestUtils.setField(operations, "explanations", explanation);
+    when(explanation.explainOneShotColumns(anyList(), anyList(), eq(Set.of("value")), isNull(),
+        eq(owner.domainId()), anyString(), eq("en"))).thenReturn(
+        FunctionPackage.toSourceAnalysis(JSONArray.of(JSONObject.of(
+            "key", "value", "transform", "Return a constant", "sources", new JSONArray())), null, List.of()));
+    when(python.executeFiles(anyString(), anyList(), anyInt(), anyString(), any(), any())).thenAnswer(call -> {
+      var output = new PythonExecuteResult();
+      output.setResult("{\"answer\":[{\"value\":1}]}");
+      return output;
+    });
+    String run = generation.open("metric", UUID.randomUUID().toString(), null, owner, true).getString("runId");
+    var packageFiles = JSONArray.of(JSONObject.of("path", "main.py", "content", source),
+        JSONObject.of("path", "helpers.py", "content", "X = 1\n"));
+    var permission = new io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission();
+    permission.setFullData(true);
+    var window = operations.external(run, owner, "metric",
+        new QueryAccessService.Access(user, permission, null, null, null));
+    operations.test(window, JSONObject.of("files", packageFiles));
+    var testFiles = FunctionPackage.parseFilesInput(packageFiles);
+    var receipt = operations.requireTest(run, "metric",
+        GenerationOperations.readFileDigest(testFiles, List.of(), new JSONObject()), window.evidenceScope());
+    assertNotNull(receipt.executionId());
+
+    packageFiles.getJSONObject(1).put("content", "X = 2\n");
+    var changed = GenerationOperations.readFileDigest(FunctionPackage.parseFilesInput(packageFiles),
+        List.of(), new JSONObject());
+    assertThrows(AgentHttpException.class, () -> operations.requireTest(run, "metric", changed, window.evidenceScope()));
+  }
+
+  @Test
   void numericModelDefaultsPassTestingAndAdoptionWithoutAnotherModelRound() throws Exception {
     var ids = generation.open("metric", UUID.randomUUID().toString(), null, owner, true);
     String run = ids.getString("runId");

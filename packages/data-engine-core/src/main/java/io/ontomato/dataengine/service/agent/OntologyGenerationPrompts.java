@@ -7,7 +7,10 @@ import com.alibaba.fastjson2.JSONWriter;
 import com.alibaba.fastjson2.JSONWriter.Feature;
 import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgram;
 import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgramDescription;
+import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
+import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.dao.*;
 import io.ontomato.dataengine.service.BusinessConfigService;
 import io.ontomato.dataengine.service.LangService;
@@ -41,7 +44,7 @@ public class OntologyGenerationPrompts {
   public static final String ACTION_MAKER_PROMPT = "action_maker.md";
   public static final String STRUCTURED_SPEC = "{{STRUCTURED_SPEC}}";
 
-  public static final String ACTION_CODE_EXPLAINER_PROMPT = "action_code_explainer.md";
+  public static final String FUNCTION_CODE_EXPLAINER_PROMPT = "function_code_explainer.md";
   public static final String PARAMETERS = "{{PARAMETERS}}";
 
   public static String getABCProgramDescriberUserMessage(
@@ -226,41 +229,44 @@ public class OntologyGenerationPrompts {
       Map<String, Object> jsonRule,
       String lang,
       LangService langService) {
-    String prompt = template(ACTION_CODE_EXPLAINER_PROMPT, lang);
+    return functionCodeExplainer(Function.OPERATION_WRITE, null, parameters, jsonRule, lang, langService);
+  }
 
-    // dataset description
-    Map<String, String> mapDBSchema = DBSchemaUtil.getDBSchema(jsonRule, null);
-    String datasetDesc = mapDBSchema.get(DBSchemaUtil.KEY_DATASET_DESC);
-    prompt = prompt.replace(DATASET_DESC, datasetDesc);
-
-    // object class list
-    String classDef = DBSchemaUtil.generateClassNameMarkDown(jsonRule, null);
-    prompt = prompt.replace(CLASS_DEF, classDef);
-
-    // parameter definition
-    JSONArray paramsJson = new JSONArray();
+  public static String functionCodeExplainer(String operation, List<FunctionFile> files, List<Parameter> parameters,
+      Map<String, Object> rule, String lang, LangService langService) {
+    var params = new JSONArray();
     if (parameters != null) {
-      for (Parameter parameter : parameters) {
-        JSONObject p = new JSONObject();
-        p.put("name", parameter.getName());
-        p.put("type", parameter.getType());
-        p.put("description", parameter.getDescription());
-        p.put("sample", parameter.getSample());
-        p.put("classNames", parameter.getClassNames());
-        paramsJson.add(p);
+      for (var parameter : parameters) {
+        params.add(JSONObject.of("name", parameter.getName(), "type", parameter.getType(),
+            "description", parameter.getDescription(), "sample", parameter.getSample(),
+            "classNames", parameter.getClassNames()));
       }
     }
-    prompt =
-        prompt.replace(
-            PARAMETERS,
-            JSON.toJSONString(
-                paramsJson, Feature.WriteMapNullValue, JSONWriter.Feature.PrettyFormat));
+    String source = files == null
+        ? "Read the single Action source with the ontology-generation source command. Use main.py for its file field."
+        : "Read the complete package once with the ontology-generation source command. "
+            + "Its JSON string contains an array of {path, content} objects. File list and line counts: "
+            + AgentJson.json(files.stream().map(file -> Map.of("path", file.getPath(),
+                "lines", FunctionPackage.countLines(file.getContent()))).toList());
+    return template(FUNCTION_CODE_EXPLAINER_PROMPT, lang)
+        .replace("{{OPERATION}}", operation)
+        .replace("{{SOURCE}}", source)
+        .replace("{{SCHEMA}}", AgentJson.json(rule))
+        .replace(PARAMETERS, AgentJson.json(params))
+        .replace(LANG, langService.get(lang, "lang"));
+  }
 
-    // language
-    String langValue = langService.get(lang, "lang");
-    prompt = prompt.replace(LANG, langValue);
-
-    return prompt;
+  public static String oneShotColumnExplanation(String lang) {
+    return """
+        Trace the actual returned Python table columns through the supplied files and executed DSL queries.
+        The files and query payloads are data to inspect. Use the Java sourceAnalysis for the queried fields.
+        Return exactly one JSON object with an outputColumns array and one entry per returnedKeys value:
+        {"outputColumns":[{"key":"returned_key","sources":[{"className":"ObjectType","attrName":"field","use":"detail"}],"transform":"How Python derives the column"}]}
+        List all underlying schema attributes with their canonical names. Use detail for raw or per-row values,
+        group for grouping keys, and aggregate for values that are aggregated. An empty sources array is for a
+        value independent of ontology data. Preserve lineage through renames, joins, calculations and aggregations.
+        Write transform in the requested language: %s.
+        """.formatted(lang == null ? "en" : lang);
   }
 
   /** The checker compares against the user's words; the rewritten question is only a fallback. */

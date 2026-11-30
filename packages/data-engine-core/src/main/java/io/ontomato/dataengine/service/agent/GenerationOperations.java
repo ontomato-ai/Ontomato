@@ -6,6 +6,7 @@ import com.alibaba.fastjson2.*;
 import io.ontomato.dataengine.bean.PythonExecuteResult;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.service.*;
 import io.ontomato.dataengine.util.*;
@@ -22,6 +23,11 @@ import org.springframework.stereotype.Service;
 public class GenerationOperations {
   @org.springframework.beans.factory.annotation.Autowired @Lazy
   private OntologyQueryService ontology;
+  @org.springframework.beans.factory.annotation.Autowired @Lazy
+  private FunctionCodeExplanationService explanations;
+  @org.springframework.beans.factory.annotation.Autowired
+  private ExecutedQueryTracker executedQueries;
+
   private final OntologyAgentStore store;
   private final io.ontomato.dataengine.dao.JSONRuleDao schemas;
   private final DataSandboxService sandboxService;
@@ -111,6 +117,22 @@ public class GenerationOperations {
 
   public String source(String run, Owner owner) {
     return store.transaction(() -> gate(run, owner).getString("source"));
+  }
+
+  public JSONObject source(String run, Owner owner, String file) {
+    String source = source(run, owner);
+    if (source == null || !source.stripLeading().startsWith("[")) {
+      if (file != null) throw AgentHttpException.missing();
+      return JSONObject.of("source", source);
+    }
+    var files = FunctionPackage.parseFilesInput(JSON.parseArray(source));
+    var inventory = files.stream()
+        .map(entry -> JSONObject.of("path", entry.getPath(), "lines", FunctionPackage.countLines(entry.getContent())))
+        .toList();
+    if (file == null) return JSONObject.of("files", inventory, "file", null, "source", source);
+    var selected = FunctionPackage.findFile(files, file);
+    if (selected == null) throw AgentHttpException.missing();
+    return JSONObject.of("files", inventory, "file", file, "source", selected.getContent());
   }
 
   @SuppressWarnings("unchecked")
@@ -277,6 +299,7 @@ public class GenerationOperations {
 
   Receipt test(Window window, JSONObject body) throws Exception {
     var row = store.transaction(window.gate());
+    if (body.containsKey("files")) return testFiles(window, row, body);
     if (!window.kind().equals("action")) return testPackage(window, body);
     String code = AgentJson.text(body, "code");
     var defs = body.getJSONArray("parameterDefs");
@@ -299,6 +322,92 @@ public class GenerationOperations {
         parameters, Map.of());
     result.setResult(result.getError() != null && !result.getError().isBlank() ? null : "{\"completed\":true}");
     return finishTest(window, execution, digest, result);
+  }
+
+  /** Validates the new wire shape while the shared authoring schema still describes legacy callers. */
+  public static void validateFileTest(String kind, JSONObject input) {
+    if (!Set.of("action", "metric", "metric-view").contains(kind)) throw AgentHttpException.missing();
+    AgentJson.fields(input, "files", "parameters", "parameterDefs", "columnLabels");
+    FunctionPackage.parseFilesInput(input.get("files"));
+    if (input.get("files") == null) throw AgentHttpException.invalid("files are required");
+    if (input.containsKey("parameters") && input.containsKey("parameterDefs"))
+      throw AgentHttpException.invalid("Supply either parameters or parameterDefs");
+    for (String key : List.of("parameters", "parameterDefs"))
+      if (input.containsKey(key) && !(input.get(key) instanceof JSONArray))
+        throw AgentHttpException.invalid(key + " must be an array");
+    if (input.containsKey("columnLabels") && !(input.get("columnLabels") instanceof JSONObject))
+      throw AgentHttpException.invalid("columnLabels must be an object");
+  }
+
+  private Receipt testFiles(Window window, JSONObject gate, JSONObject body) throws Exception {
+    validateFileTest(window.kind(), body);
+    String domain = window.owner().domainId();
+    var function = new Function();
+    var defs = body.getJSONArray(body.containsKey("parameters") ? "parameters" : "parameterDefs");
+    function.setParameters(defs == null ? List.of() : actionParameters(domain, defs));
+    var parameters = MetricViewBindings.values(function);
+    MetricViewBindings.validateValues(function, parameters);
+    var files = FunctionPackage.accept(FunctionPackage.parseFilesInput(body.get("files")), function.getParameters(), "en");
+    boolean write = window.kind().equals("action");
+    String digest = write ? actionFileDigest(domain, files, function.getParameters())
+        : readFileDigest(files, function.getParameters(), parameters);
+    String execution = UUID.randomUUID().toString();
+    var access = window.access();
+    String sandboxId = write ? sandbox(gate) : null;
+    var authority = write
+        ? PythonAuthority.write(access.user().getId(), domain, sandboxId).withAuthorSandbox(sandboxId)
+        : PythonAuthority.read(access.user().getId(), domain);
+    authority = authority.withClasses(access.classNames()).withTarget(access.target())
+        .withExecution(access.executionUserId(), window.owner().userId());
+    String token = startTest(window, execution, digest, authority);
+    var executionAuthority = authority.forExecution(execution)
+        .withParent(new PythonAuthority.ParentGrant(token, window.run(), access.expiresAt()));
+    if (write) {
+      var result = python.executeFiles(window.run(), files, 10, "en", executionAuthority, parameters);
+      result.setResult(result.getError() != null && !result.getError().isBlank() ? null : "{\"completed\":true}");
+      return finishTest(window, execution, digest, result);
+    }
+
+    executedQueries.begin(execution);
+    PythonExecuteResult result;
+    List<ExecutedQueryTracker.ExecutedQuery> queries;
+    try {
+      result = python.executeFiles(window.run(), files, 10, "en", executionAuthority, parameters);
+    } finally {
+      queries = executedQueries.finish(execution);
+    }
+    if (result.getError() == null || result.getError().isBlank()) {
+      try {
+        var rows = PythonRows.parse(result.getResult(), result.getError());
+        var labels = body.getJSONObject("columnLabels");
+        JSONObject graph;
+        if (FunctionPackage.isPureDsl(files, function.getParameters())) {
+          @SuppressWarnings("unchecked")
+          var classes = (List<Map<String, Object>>) ontology.rule(access).get("classDef");
+          graph = FunctionPackage.buildPureDslExplanation(files, labels, classes, "en").sourceAnalysis();
+          QueryPermissions.authorizeInputs(graph, access.permission(), classes);
+        } else {
+          var keys = rows.isEmpty() ? Set.<String>of() : rows.getJSONObject(0).keySet();
+          graph = explanations.explainOneShotColumns(files, queries, keys, labels, domain, execution, "en");
+        }
+        result.setResult(AgentJson.json(JSONObject.of("answer", QueryPermissions.mask(rows, graph, access.permission()))));
+      } catch (PythonRows.InvalidResult | IllegalArgumentException invalid) {
+        result.setError(invalid.getMessage());
+        result.setResult(null);
+      }
+    }
+    return finishTest(window, execution, digest, result);
+  }
+
+  String actionFileDigest(String domain, List<FunctionFile> files, List<Parameter> parameters) {
+    return actionTrials.digest(domain, AgentJson.json(files), null, parameters);
+  }
+
+  static String readFileDigest(List<FunctionFile> files, List<Parameter> parameters, JSONObject values) {
+    var inputs = parameters == null ? List.of() : parameters.stream().map(parameter -> JSONObject.of(
+        "name", parameter.getName(), "type", parameter.getType(), "value", values.get(parameter.getName()))).toList();
+    return AgentJson.hash(JSONObject.of("kind", "metric", "sourceDigest", FunctionPackage.hash(files),
+        "parameters", inputs));
   }
 
   @SuppressWarnings("unchecked")

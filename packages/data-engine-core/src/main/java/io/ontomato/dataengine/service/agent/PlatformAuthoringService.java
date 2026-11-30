@@ -226,10 +226,18 @@ public class PlatformAuthoringService {
     return store.transaction(() -> {
       gate.get();
       if (kind.equals("action")) {
-        ActionFunctionAdmission.requireSupported(function, messages, language);
-        String digest = operations.actionDigest(owner.domainId(),
-            AgentJson.text(definition.getJSONObject("function"), "code"),
-            definition.getJSONObject("function").getJSONArray("parameters"));
+        String digest;
+        if (function.getFiles() != null) {
+          if (!Function.OPERATION_WRITE.equals(function.getOperation()))
+            throw AgentHttpException.invalid("Action requires a write Function");
+          var files = FunctionPackage.accept(function.getFiles(), function.getParameters(), language);
+          digest = operations.actionFileDigest(owner.domainId(), files, function.getParameters());
+        } else {
+          ActionFunctionAdmission.requireSupported(function, messages, language);
+          digest = operations.actionDigest(owner.domainId(),
+              AgentJson.text(definition.getJSONObject("function"), "code"),
+              definition.getJSONObject("function").getJSONArray("parameters"));
+        }
         if (id != null) requireCurrentAction(id, owner);
         var test = operations.latestTest(run, kind, digest, evidenceScope);
         return JSONObject.of("definition", definition, "executionId", test == null ? null : test.executionId(),
@@ -242,8 +250,8 @@ public class PlatformAuthoringService {
           ? definition.getList("bindings", MetricViewBinding.class)
           : current == null ? List.of() : current.getBindings();
       if (bindings == null) bindings = current == null ? List.of() : current.getBindings();
-      var requested = metricDigests(function, bindings);
-      var same = current != null && requested.equals(metricDigests(current.getFunction(), current.getBindings()));
+      var requested = metricDigests(function, bindings, language);
+      var same = current != null && requested.equals(metricDigests(current.getFunction(), current.getBindings(), language));
       return accepted(definition, run, kind, requested, evidenceScope, same);
     });
   }
@@ -277,7 +285,19 @@ public class PlatformAuthoringService {
 
   private record DefinitionDigests(String primary, Set<String> cases) {}
 
-  private static DefinitionDigests metricDigests(Function function, List<MetricViewBinding> bindings) {
+  private static DefinitionDigests metricDigests(Function function, List<MetricViewBinding> bindings, String language) {
+    if (function.getFiles() != null) {
+      var files = FunctionPackage.accept(function.getFiles(), function.getParameters(), language);
+      var parameters = function.getParameters();
+      var values = MetricViewBindings.values(function);
+      String primary = GenerationOperations.readFileDigest(files, parameters, values);
+      var digests = new LinkedHashSet<String>();
+      digests.add(primary);
+      MetricViewBindings.validate(function, bindings);
+      for (var binding : bindings)
+        digests.add(GenerationOperations.readFileDigest(files, parameters, binding.getParameters()));
+      return new DefinitionDigests(primary, digests);
+    }
     var bundle = QueryPackage.accept(function.getQueryPackage());
     String primary = GenerationOperations.packageTestDigest("metric", bundle);
     var digests = new LinkedHashSet<String>();

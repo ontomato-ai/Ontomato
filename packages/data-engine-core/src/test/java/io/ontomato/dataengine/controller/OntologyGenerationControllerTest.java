@@ -154,4 +154,24 @@ class OntologyGenerationControllerTest {
     assertTrue(externalManifest.containsKey("computation"));
     assertNull(externalManifest.get("computation"));
   }
+
+  @Test
+  void authoringFilesWorkThroughTheJacksonRequestBoundary() throws Exception {
+    var platform = mock(PlatformAuthoringService.class);
+    var controller = new OntologyGenerationController(mock(OntologyGenerationService.class),
+        mock(GenerationOperations.class), mock(OntologyAgentAccess.class), mock(OntologyAgentStore.class),
+        mock(AgentRuntimeClient.class), mock(ActionDraftService.class));
+    ReflectionTestUtils.setField(controller, "platform", platform);
+    var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+    var input = Map.of("files", List.of(Map.of("path", "main.py", "content", "# ontomato-python:2\npass\n")));
+    mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+        .post("/ontology/ai/generation/platform/metric-view/test")
+        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+        .content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(
+            Map.of("run", hostRun(), "input", input))))
+        .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+    var received = ArgumentCaptor.forClass(JSONObject.class);
+    verify(platform).operate(eq("metric-view"), eq("test"), any(), received.capture(), eq("en"));
+    assertEquals("main.py", received.getValue().getJSONArray("files").getJSONObject(0).getString("path"));
+  }
 }

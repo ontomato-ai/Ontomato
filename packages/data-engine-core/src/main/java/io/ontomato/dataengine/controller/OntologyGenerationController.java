@@ -73,7 +73,7 @@ public class OntologyGenerationController {
         if (!(body.get("run") instanceof Map<?, ?>) || !(body.get("input") instanceof Map<?, ?>))
           throw AgentHttpException.invalid("run and input must be objects");
         AuthoringContract.validate("hostRun", body.getJSONObject("run"));
-        AuthoringContract.validateOperation(kind, operation, body.getJSONObject("input"));
+        validateOperation(kind, operation, body.getJSONObject("input"));
       }
     }
     return platform.operate(kind, operation, PlatformAuthoringService.Run.parse(body.getJSONObject("run")),
@@ -96,8 +96,14 @@ public class OntologyGenerationController {
       HttpServletRequest request) throws Exception {
     access.authenticated(request);
     var body = body(input);
-    AuthoringContract.validateOperation(kind, operation, body);
+    validateOperation(kind, operation, body);
     return platform.operateExternal(AgentJson.id(run), kind, operation, body, access.current(request));
+  }
+
+  private static void validateOperation(String kind, String operation, JSONObject body) {
+    if ("test".equals(operation) && body.containsKey("files") && !"metric".equals(kind))
+      GenerationOperations.validateFileTest(kind, body);
+    else AuthoringContract.validateOperation(kind, operation, body);
   }
 
   @GetMapping("/{run}/helpers")
@@ -154,8 +160,9 @@ public class OntologyGenerationController {
   }
 
   @GetMapping("/{run}/source")
-  public Object source(@PathVariable String run, HttpServletRequest request) throws Exception {
-    return JSONObject.of("source", operations.source(run, owner(run, request)));
+  public Object source(@PathVariable String run, @RequestParam(required = false) String file,
+      HttpServletRequest request) throws Exception {
+    return operations.source(run, owner(run, request), file);
   }
 
   /**
@@ -177,9 +184,10 @@ public class OntologyGenerationController {
 
   @PostMapping("/{run}/test")
   public Object test(
-      @PathVariable String run, @RequestBody JSONObject body, HttpServletRequest request)
+      @PathVariable String run, @RequestBody Map<String, Object> input, HttpServletRequest request)
       throws Exception {
-    AgentJson.fields(body, "code", "sourceAnalysis", "parameterDefs", "queryPackage", "columnLabels");
+    var body = body(input);
+    AgentJson.fields(body, "code", "sourceAnalysis", "parameterDefs", "queryPackage", "columnLabels", "files", "parameters");
     return operations.test(run, owner(run, request), body);
   }
 
