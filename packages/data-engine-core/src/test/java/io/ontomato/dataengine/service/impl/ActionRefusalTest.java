@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -18,11 +19,14 @@ import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OwnerFieldRefusal;
 import io.ontomato.dataengine.service.OwnerRefusal;
+import io.ontomato.dataengine.service.QueryAccessService;
 import io.ontomato.dataengine.service.agent.OntologyGenerationService;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import java.util.function.Supplier;
 import io.ontomato.dataengine.service.scheduling.OntologyScheduleReferences;
 import io.ontomato.dataengine.util.CodeHashUtil;
+import io.ontomato.dataengine.util.SystemUtils;
+import io.ontomato.dataengine.util.ZipBundleUtil;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -67,6 +71,31 @@ class ActionRefusalTest {
     var refusal = assertThrows(OwnerFieldRefusal.class, () -> service.save(submitted, null, new io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner("author", "domain-a"), "en"));
     assertEquals("ACTION_STATUS_INVALID", refusal.code());
     verifyNoInteractions(actionDao, functionDao, generationService);
+  }
+
+  @Test
+  void zipImportReportsTheActionAndInvalidStatusAndSavesTheValidAction() throws Exception {
+    var invalid = action("invalid", Action.ORIGIN_USER, "DELETED");
+    var published = action("published", Action.ORIGIN_USER, Action.STATUS_PUBLISHED);
+    byte[] bundle = ZipBundleUtil.zip("actions.json", JSON.toJSONBytes(List.of(invalid, published)));
+
+    JSONObject result;
+    try (var system = mockStatic(SystemUtils.class)) {
+      system.when(SystemUtils::getCurUser).thenReturn(new QueryAccessService.GrantUser("author", "domain-a"));
+      result = service.importActions(bundle, "en");
+    }
+
+    assertFalse(result.getBooleanValue("success"));
+    assertEquals(1, result.getIntValue("successCount"));
+    assertEquals(1, result.getIntValue("failureCount"));
+    var failed = result.getJSONArray("failures").getJSONObject(0);
+    assertEquals(0, failed.getIntValue("index"));
+    assertEquals("invalid", failed.getString("id"));
+    assertTrue(failed.getString("message").contains("received \"DELETED\""));
+    verify(actionDao).saveWithFunction(
+        argThat(saved -> "published".equals(saved.getId()) && Action.STATUS_PUBLISHED.equals(saved.getStatus())),
+        eq("en"));
+    verify(actionDao, times(1)).saveWithFunction(any(), anyString());
   }
 
   @Test
