@@ -1,5 +1,11 @@
 package io.ontomato.dataengine.migration;
 
+import com.alibaba.fastjson2.JSON;
+import io.ontomato.dataengine.dao.BusinessConfigConnectionUpgrade;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
@@ -9,12 +15,17 @@ import org.springframework.scheduling.config.TaskManagementConfigUtils;
 
 /** Run the target application's migrations without starting its server or scheduled jobs. */
 public final class OfflineDataEngineMigration {
+  private static final int BLOCKED = 2;
+
   private OfflineDataEngineMigration() {}
 
   public static void main(String[] args) {
     int status = 0;
     try {
       System.out.println("Offline assembled beans: " + String.join(",", run(args)));
+    } catch (ConnectionsBlocked conflict) {
+      System.err.println("Connection upgrade is blocked by conflicts. See the domain report.");
+      status = BLOCKED;
     } catch (Exception failure) {
       failure.printStackTrace(System.err);
       status = 1;
@@ -22,10 +33,11 @@ public final class OfflineDataEngineMigration {
     System.exit(status);
   }
 
-  static List<String> run(String[] args) throws ClassNotFoundException {
+  static List<String> run(String[] args) throws ClassNotFoundException, IOException {
     if (args.length < 2) {
       throw new IllegalArgumentException(
-          "Usage: OfflineDataEngineMigration <application-class> <migration-id>=<bean-name>...");
+          "Usage: OfflineDataEngineMigration <application-class> "
+              + "(<migration-id>=<bean-name>... | connections <check|apply> <report.json>)");
     }
     Class<?> application = Class.forName(args[0]);
     try (var context = new AnnotationConfigApplicationContext()) {
@@ -40,18 +52,44 @@ public final class OfflineDataEngineMigration {
         context.removeBeanDefinition(TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME);
       });
       context.refresh();
-      var migrationNames = Set.of(context.getBeanNamesForType(DataEngineMigration.class, true, false));
-      var selection = Arrays.stream(args, 1, args.length).map(argument -> {
-        String[] pair = argument.split("=", 2);
-        if (pair.length != 2 || pair[0].isBlank() || !migrationNames.contains(pair[1])) {
-          throw new IllegalArgumentException("Expected a migration ID and an existing migration bean name");
-        }
-        return new DataEngineMigrationRunner.Selection(pair[0],
-            () -> context.getBean(pair[1], DataEngineMigration.class));
-      }).toList();
-      var runner = context.getBean(DataEngineMigrationRunner.class);
-      runner.runSelected(selection);
+      if (args[1].equals("connections")) {
+        runConnections(context, args);
+      } else {
+        runMigrations(context, args);
+      }
       return Arrays.stream(context.getBeanFactory().getSingletonNames()).sorted().toList();
     }
   }
+
+  private static void runMigrations(AnnotationConfigApplicationContext context, String[] args) {
+    var migrationNames = Set.of(context.getBeanNamesForType(DataEngineMigration.class, true, false));
+    var selection = Arrays.stream(args, 1, args.length).map(argument -> {
+      String[] pair = argument.split("=", 2);
+      if (pair.length != 2 || pair[0].isBlank() || !migrationNames.contains(pair[1])) {
+        throw new IllegalArgumentException("Expected a migration ID and an existing migration bean name");
+      }
+      return new DataEngineMigrationRunner.Selection(pair[0],
+          () -> context.getBean(pair[1], DataEngineMigration.class));
+    }).toList();
+    context.getBean(DataEngineMigrationRunner.class).runSelected(selection);
+  }
+
+  private static void runConnections(AnnotationConfigApplicationContext context, String[] args)
+      throws IOException {
+    if (args.length != 4 || !(args[2].equals("check") || args[2].equals("apply"))) {
+      throw new IllegalArgumentException("Expected connections <check|apply> <report.json>");
+    }
+    try (var report = Files.newBufferedWriter(Path.of(args[3]), StandardOpenOption.CREATE_NEW,
+        StandardOpenOption.WRITE)) {
+      var upgrade = context.getBean(BusinessConfigConnectionUpgrade.class);
+      var result = args[2].equals("apply") ? upgrade.apply() : upgrade.check();
+      report.write(JSON.toJSONString(result));
+      report.newLine();
+      if (result.blocked()) {
+        throw new ConnectionsBlocked();
+      }
+    }
+  }
+
+  static final class ConnectionsBlocked extends RuntimeException {}
 }

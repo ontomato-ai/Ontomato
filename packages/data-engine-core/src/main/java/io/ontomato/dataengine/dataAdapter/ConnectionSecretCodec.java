@@ -2,6 +2,7 @@ package io.ontomato.dataengine.dataAdapter;
 
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.function.BiPredicate;
 
 import org.springframework.stereotype.Component;
 
@@ -151,7 +152,7 @@ public class ConnectionSecretCodec {
 					&& !value.isEmpty()) {
 				throw new IllegalStateException(
 						"Connection secret '" + entry.getKey() + "' of adapter '" + type
-								+ "' is still plaintext; run the connection-secret backfill first");
+								+ "' is still plaintext; run OfflineDataEngineMigration connections apply first");
 			}
 		}
 	}
@@ -176,22 +177,45 @@ public class ConnectionSecretCodec {
 		}
 
 		boolean changed = encryptConnections(stored.getJSONObject("dataAdapterConnections"));
-		JSONObject multi = stored.getJSONObject("multiDataSource");
-		if (multi != null) {
-			JSONArray sources = multi.getJSONArray("dataSources");
-			if (sources != null) {
-				for (int i = 0; i < sources.size(); i++) {
-					JSONObject source = sources.getJSONObject(i);
-					if (source != null) {
-						changed |= encryptConnection(
-								source.getString("adapterType"), source.getJSONObject("connection"));
-					}
-				}
-			}
-		}
+		changed |= visitRouteConnections(stored.getJSONObject("multiDataSource"), this::encryptConnection);
 		return changed
 				? new EncryptResult(JSON.toJSONString(stored, Feature.WriteMapNullValue), true)
 				: new EncryptResult(json, false);
+	}
+
+	/** Compare persisted candidates without treating the old plaintext form as a runtime credential. */
+	public String migrationValue(String value) {
+		return cipher.isEncrypted(value) ? cipher.decrypt(value) : value;
+	}
+
+	/** Copy the full route definition, with randomized ciphertext reduced to its logical value. */
+	public JSONObject migrationRoute(JSONObject stored) {
+		JSONObject route = stored.getJSONObject("multiDataSource");
+		if (route == null) {
+			return null;
+		}
+		JSONObject copy = JSON.parseObject(JSON.toJSONString(route, Feature.WriteMapNullValue));
+		visitRouteConnections(copy, (type, connection) -> {
+			if (connection != null) {
+				connection.replaceAll((key, value) -> value instanceof String text ? migrationValue(text) : value);
+			}
+			return false;
+		});
+		return copy;
+	}
+
+	private boolean visitRouteConnections(JSONObject route, BiPredicate<String, JSONObject> visitor) {
+		JSONArray sources = route == null ? null : route.getJSONArray("dataSources");
+		boolean changed = false;
+		if (sources != null) {
+			for (int i = 0; i < sources.size(); i++) {
+				JSONObject source = sources.getJSONObject(i);
+				if (source != null) {
+					changed |= visitor.test(source.getString("adapterType"), source.getJSONObject("connection"));
+				}
+			}
+		}
+		return changed;
 	}
 
 	private boolean encryptConnections(JSONObject connections) {

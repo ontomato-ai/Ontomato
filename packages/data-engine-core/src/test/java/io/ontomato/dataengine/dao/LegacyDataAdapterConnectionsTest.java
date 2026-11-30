@@ -9,8 +9,13 @@ import org.junit.jupiter.api.Test;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
+import io.ontomato.dataengine.dataAdapter.ConnectionSecretCodec;
+import io.ontomato.dataengine.dataAdapter.SecretCipher;
+import java.util.List;
 
 class LegacyDataAdapterConnectionsTest {
+	private final ConnectionSecretCodec secrets =
+			new ConnectionSecretCodec(null, new SecretCipher(null, SecretCipher.Mode.OFF));
 
 	// legacy key, legacy field prefix, adapter type
 	private static final String[][] LEGACY = {
@@ -35,7 +40,9 @@ class LegacyDataAdapterConnectionsTest {
 			stored.put("dataAdapter", legacy[2]);
 			stored.put(legacy[0], properties);
 
-			assertTrue(LegacyDataAdapterConnections.migrate(stored), legacy[0]);
+			var result = LegacyDataAdapterConnections.migrate(stored, secrets);
+			assertTrue(result.changed(), legacy[0]);
+			assertEquals(List.of(legacy[2]), result.converted());
 
 			assertFalse(stored.containsKey(legacy[0]), legacy[0]);
 			JSONObject connection = stored.getJSONObject("dataAdapterConnections").getJSONObject(legacy[2]);
@@ -56,7 +63,9 @@ class LegacyDataAdapterConnectionsTest {
 		}
 		stored.put("dmDataAdapterProperties", null);
 
-		assertTrue(LegacyDataAdapterConnections.migrate(stored));
+		var result = LegacyDataAdapterConnections.migrate(stored, secrets);
+		assertTrue(result.changed());
+		assertEquals(LEGACY.length - 1, result.converted().size());
 
 		JSONObject connections = stored.getJSONObject("dataAdapterConnections");
 		assertEquals(LEGACY.length - 1, connections.size());
@@ -71,7 +80,9 @@ class LegacyDataAdapterConnectionsTest {
 		String content = "{\"dataAdapter\":\"postgresql\",\"dataAdapterConnections\":{\"postgresql\":{\"url\":\"jdbc:pg\",\"user\":\"u\",\"password\":\"p\"}}}";
 		JSONObject stored = JSON.parseObject(content);
 
-		assertFalse(LegacyDataAdapterConnections.migrate(stored));
+		var result = LegacyDataAdapterConnections.migrate(stored, secrets);
+		assertFalse(result.changed());
+		assertEquals(List.of("postgresql"), result.preserved());
 		assertEquals(JSON.parseObject(content), stored);
 	}
 

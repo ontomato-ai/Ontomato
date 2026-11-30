@@ -3,6 +3,7 @@ package io.ontomato.dataengine.migration;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -10,12 +11,19 @@ import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.alibaba.fastjson2.JSON;
+import io.ontomato.dataengine.dao.BusinessConfigConnectionUpgrade;
+import io.ontomato.dataengine.dao.BusinessConfigDao;
+import io.ontomato.dataengine.dataAdapter.ConnectionSecretCodec;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -88,14 +96,38 @@ class OfflineDataEngineMigrationTest {
     assertEquals(Set.of("first", "third"), applied);
   }
 
+  @Test
+  void connectionCheckWritesAReportWithoutAssemblingTheRuntimeDao(@TempDir Path output) throws Exception {
+    var report = output.resolve("connections.json");
+    var beans = OfflineDataEngineMigration.run(new String[] {
+        Application.class.getName(), "connections", "check", report.toString()});
+    assertFalse(beans.contains("runtimeCleanup"));
+    assertFalse(beans.contains("businessConfigDao"));
+    assertFalse(beans.contains("dataEngineMigrationRunner"));
+    var result = JSON.parseObject(Files.readString(report));
+    assertFalse(result.getBooleanValue("applied"));
+    assertTrue(result.getJSONArray("domains").isEmpty());
+    assertEquals(List.of(), executed);
+  }
+
   @Configuration(proxyBeanMethods = false)
   @EnableScheduling
-  @Import(DataEngineMigrationRunner.class)
+  @Import({DataEngineMigrationRunner.class, BusinessConfigConnectionUpgrade.class})
   static class Application {
     @Bean
     @Lazy(false)
     Object runtimeCleanup() {
       throw new IllegalStateException("Runtime cleanup must not be assembled offline");
+    }
+
+    @Bean
+    BusinessConfigDao businessConfigDao() {
+      throw new IllegalStateException("Runtime DAO must not be assembled during a connection check");
+    }
+
+    @Bean
+    ConnectionSecretCodec connectionSecretCodec() {
+      return mock(ConnectionSecretCodec.class);
     }
 
     @Bean
