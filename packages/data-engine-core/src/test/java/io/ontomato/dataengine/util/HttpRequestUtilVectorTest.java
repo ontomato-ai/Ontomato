@@ -219,6 +219,49 @@ class HttpRequestUtilVectorTest {
 		assertEquals(false, photos.getJSONObject(1).containsKey("name"));
 	}
 
+	@Test
+	void nonstandardVectorTextRemainsUnchangedInsteadOfBecomingEmptyArray() throws Exception {
+		String plainVectorDsl = """
+				[{"problem":"","answer":{"steps":[{
+				  "graph":{"patterns":[{"objects":[{"variable":"p","class":"/Product"}]}]},
+				  "output":{"fields":[{"variable":"p","field":"photos","as":"photos"}]}}]}}]""";
+		for (String stored : List.of("plain vector text", "[{\"path\": bad json", "****")) {
+			DataAdapter adapter = mock(DataAdapter.class);
+			when(adapter.executeDsl(anyString(), anyString(), any(), any()))
+					.thenReturn(JSON.toJSONString(List.of(JSONObject.of("answer", List.of(JSONObject.of("photos", stored))))));
+			DataRagConfig dataRagConfig = new DataRagConfig();
+			dataRagConfig.setCardBaseUrl("http://card");
+			DslExecutionResult[] results = HttpRequestUtil.executeDsl(dataRagConfig, adapter, plainVectorDsl, "s1", true,
+					Map.of("classDef", List.of(PRODUCT)), mock(VectorResourceDao.class),
+					mock(UserDataPermission.class), DslExecutionMode.OPTIMIZED, "d1");
+			Object photos = results[1].data().getJSONArray("data").getJSONObject(0)
+					.getJSONArray("answer").getJSONObject(0).get("photos");
+			assertEquals(stored, photos);
+		}
+	}
+
+	@Test
+	void legacyJsonEncodedEntriesStillBecomeResourceUrls() throws Exception {
+		String plainVectorDsl = """
+				[{"problem":"","answer":{"steps":[{
+				  "graph":{"patterns":[{"objects":[{"variable":"p","class":"/Product"}]}]},
+				  "output":{"fields":[{"variable":"p","field":"photos","as":"photos"}]}}]}}]""";
+		JSONArray encoded = new JSONArray();
+		encoded.add(JSON.toJSONString(JSONObject.of("path", "idx/legacy.pdf", "text", "legacy body")));
+		String stored = encoded.toJSONString();
+		DataAdapter adapter = mock(DataAdapter.class);
+		when(adapter.executeDsl(anyString(), anyString(), any(), any()))
+				.thenReturn(JSON.toJSONString(List.of(JSONObject.of("answer", List.of(JSONObject.of("photos", stored))))));
+		DataRagConfig dataRagConfig = new DataRagConfig();
+		dataRagConfig.setCardBaseUrl("http://card");
+		DslExecutionResult[] results = HttpRequestUtil.executeDsl(dataRagConfig, adapter, plainVectorDsl, "s1", true,
+				Map.of("classDef", List.of(PRODUCT)), mock(VectorResourceDao.class),
+				mock(UserDataPermission.class), DslExecutionMode.OPTIMIZED, "d1");
+		JSONArray photos = results[1].data().getJSONArray("data").getJSONObject(0)
+				.getJSONArray("answer").getJSONObject(0).getJSONArray("photos");
+		assertEquals("http://card/vectorResource/resource/idx/legacy.pdf", photos.getJSONObject(0).getString("path"));
+	}
+
 	/** The attribute value is a URL under the configured card base URL that names the stored file. */
 	private static void assertResourceUrls(List<String> files, List<String> paths) {
 		assertEquals(files, paths.stream().map(path -> path.substring(path.lastIndexOf('/') + 1)).toList(),
