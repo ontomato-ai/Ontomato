@@ -108,7 +108,7 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
     String system = OntologyGenerationPrompts.functionCodeExplainer(operation, parameters,
         context.structure(), lang, languages);
     String content = chatForExplain(context.domainId(), UUID.randomUUID().toString(), system,
-        AgentJson.json(JSONObject.of("files", canonical)));
+        AgentJson.json(JSONObject.of("files", canonical)), false);
     try {
       var accepted = FunctionCodeExplanationValidator.validate(operation, canonical, parseModelOutput(content),
           labels, context.classes());
@@ -199,7 +199,8 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
         .anyMatch(option -> "chat".equals(option.getString("type")) && option.getString("name").equals(model));
   }
 
-  private String chatForExplain(String domainId, String correlationId, String system, String input) throws Exception {
+  private String chatForExplain(String domainId, String correlationId, String system, String input,
+      boolean preferLowestWhenUnset) throws Exception {
     String modelId = null;
     String reasoningLevel = null;
     if (agentModels != null) {
@@ -209,7 +210,12 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
         reasoningLevel = selection.getString("reasoningLevel");
       }
     }
-    return runtime.chat(domainId, correlationId, system, input, modelId, reasoningLevel);
+    boolean preferLowest = preferLowestWhenUnset
+        && (modelId == null || modelId.isBlank())
+        && (reasoningLevel == null || reasoningLevel.isBlank());
+    return preferLowest
+        ? runtime.chat(domainId, correlationId, system, input, modelId, reasoningLevel, true)
+        : runtime.chat(domainId, correlationId, system, input, modelId, reasoningLevel);
   }
 
   @Override
@@ -266,7 +272,7 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
       payload.put("expectedColumnKeys", new LinkedHashSet<>(columnLabels.keySet()));
     }
     String system = OntologyGenerationPrompts.oneShotFilesColumnExplanation(lang);
-    var output = parseModelOutput(chatForExplain(domainId, correlationId, system, AgentJson.json(payload)));
+    var output = parseModelOutput(chatForExplain(domainId, correlationId, system, AgentJson.json(payload), true));
     if (!output.keySet().equals(Set.of("outputColumns"))
         || !(output.get("outputColumns") instanceof JSONArray columns))
       throw new IllegalArgumentException("Expected a JSON object containing only an outputColumns array");
@@ -313,7 +319,7 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
     String system = OntologyGenerationPrompts.oneShotColumnExplanation(lang);
     String input = AgentJson.json(JSONObject.of("files", files, "executedQueries", summary.queries(),
         "returnedKeys", expected, "classDef", definitions));
-    var output = parseModelOutput(chatForExplain(domainId, correlationId, system, input));
+    var output = parseModelOutput(chatForExplain(domainId, correlationId, system, input, true));
     if (!output.keySet().equals(Set.of("outputColumns"))
         || !(output.get("outputColumns") instanceof JSONArray columns))
       throw new IllegalArgumentException("Expected a JSON object containing only an outputColumns array");
