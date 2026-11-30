@@ -1,5 +1,6 @@
 package io.ontomato.dataengine.dataAdapter;
 
+import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -480,6 +481,13 @@ public class MultiDataSourceAdapter extends SandboxDataAdapter {
 			VectorResourceDao vectorResourceDao, DataRagConfig dataRagConfig) throws Exception {
 		return delegate(singleSourceOf(dsl, "query")).query(withPhysicalEdgeNames(dsl), sandboxId, domainId,
 				vectorResourceDao, dataRagConfig);
+	}
+
+	@Override
+	public Map<String, Object> query(JSONObject dsl, String sandboxId, String domainId,
+			VectorResourceDao vectorResourceDao, DataRagConfig dataRagConfig, UserDataPermission permission) throws Exception {
+		return delegate(singleSourceOf(dsl, "query")).query(withPhysicalEdgeNames(dsl), sandboxId, domainId,
+				vectorResourceDao, dataRagConfig, permission);
 	}
 
 	/**

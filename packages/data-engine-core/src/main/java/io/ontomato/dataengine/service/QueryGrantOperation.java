@@ -40,7 +40,6 @@ public enum QueryGrantOperation {
   WRITE_DELETE("/writeFunctionOperation/delete"),
   WRITE_EDGE_CREATE("/writeFunctionOperation/createEdge"),
   WRITE_EDGE_DELETE("/writeFunctionOperation/deleteEdge"),
-  WRITE_QUERY("/writeFunctionOperation/query"),
   WRITE_VECTOR_APPEND("/writeFunctionOperation/appendVector"),
   WRITE_VECTOR_UPDATE("/writeFunctionOperation/updateVector"),
   WRITE_VECTOR_DELETE("/writeFunctionOperation/deleteVector"),
@@ -56,7 +55,7 @@ public enum QueryGrantOperation {
   static final Set<QueryGrantOperation> RETRIEVAL = Set.of(RETRIEVAL_CONTEXT, RETRIEVAL_OUTPUT_CREATE,
       RETRIEVAL_OUTPUT_READ, RETRIEVAL_OUTPUT_CONTENT);
   static final Set<QueryGrantOperation> WRITE = Set.of(WRITE_INSERT, WRITE_UPDATE, WRITE_DELETE,
-      WRITE_EDGE_CREATE, WRITE_EDGE_DELETE, WRITE_QUERY, WRITE_VECTOR_APPEND, WRITE_VECTOR_UPDATE,
+      WRITE_EDGE_CREATE, WRITE_EDGE_DELETE, WRITE_VECTOR_APPEND, WRITE_VECTOR_UPDATE,
       WRITE_VECTOR_DELETE);
 
   static final Set<QueryGrantOperation> SANDBOX = Set.of(
@@ -64,7 +63,7 @@ public enum QueryGrantOperation {
       METRIC_SEARCH, METRIC_DESCRIBE, METRIC_FORM, METRIC_PARSE, KNOWLEDGE_SEARCH,
       RETRIEVAL_CONTEXT, GENERATION_CONTEXT, GENERATION_SOURCE, GENERATION_HELPERS,
       WRITE_INSERT, WRITE_UPDATE, WRITE_DELETE, WRITE_EDGE_CREATE, WRITE_EDGE_DELETE,
-      WRITE_QUERY, WRITE_VECTOR_APPEND, WRITE_VECTOR_UPDATE, WRITE_VECTOR_DELETE);
+      WRITE_VECTOR_APPEND, WRITE_VECTOR_UPDATE, WRITE_VECTOR_DELETE);
 
   private final String method;
   private final PathPattern route;

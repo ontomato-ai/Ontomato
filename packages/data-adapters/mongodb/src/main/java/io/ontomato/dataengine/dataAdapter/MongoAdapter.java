@@ -494,8 +494,7 @@ public class MongoAdapter extends SandboxDataAdapter {
 
 	@Override
 	public Map<String, Object> query(JSONObject dsl, String sandboxId, String domainId, VectorResourceDao vectorResourceDao,
-			DataRagConfig dataRagConfig) throws Exception {
-		UserDataPermission userDataPermission = new UserDataPermission();
+			DataRagConfig dataRagConfig, UserDataPermission permission) throws Exception {
 		JSONArray dsls = new JSONArray();
 		dsls.add(dsl);
 		List<Map<String, Object>> classDefs = classDefs();
@@ -506,10 +505,13 @@ public class MongoAdapter extends SandboxDataAdapter {
 		Map<String, Object> effectiveRule = jsonRule;
 		String effectiveDsl = dslStr;
 		DataAdapter queryAdapter = this;
+		UserDataPermission effectivePermission = permission;
 		if (sandboxTarget != null) {
 			// Do not mutate the caller's ontomap: the sandbox is a per-call view of the class names.
 			List<Map<String, Object>> prefixed = new ArrayList<>();
-			for (Map<String, Object> copy : sandboxClasses(classDefs)) {
+			var sandboxDefinitions = sandboxClasses(classDefs);
+			effectivePermission = sandboxRows(sandboxId, sandboxDefinitions, permission);
+			for (Map<String, Object> copy : sandboxDefinitions) {
 				copy.put("className", sandboxClassName(sandboxId, (String) copy.get("className")));
 				prefixed.add(copy);
 			}
@@ -521,7 +523,7 @@ public class MongoAdapter extends SandboxDataAdapter {
 		}
 
 		DslExecutionResult result = HttpRequestUtil.executeDsl(dataRagConfig, queryAdapter, effectiveDsl, null, true,
-				effectiveRule, vectorResourceDao, userDataPermission, DslExecutionMode.OPTIMIZED, domainId)[1];
+				effectiveRule, vectorResourceDao, effectivePermission, DslExecutionMode.OPTIMIZED, domainId)[1];
 		JSONObject dataMap = new JSONObject();
 		dataMap.putAll(result.data());
 		if (result.failed()) {

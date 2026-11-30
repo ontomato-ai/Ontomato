@@ -5,15 +5,15 @@ import java.util.List;
 
 /** Created by trusted Java callers, never deserialized from a model or HTTP body. */
 public record PythonAuthority(String domainId, String userId, String purpose, String sandboxId,
-    List<String> classNames, String executionId, ParentGrant parentGrant, JSONObject packageInput,
+    List<String> classNames, String executionId, ParentGrant parentGrant,
     JSONObject identity, ExecutionTarget target, String executionUserId, String initiatorUserId, ActionRuntimeGrant action,
     String callerToken) {
   public PythonAuthority(String domainId, String userId, String purpose, String sandboxId, List<String> classNames,
-      String executionId, ParentGrant parentGrant, JSONObject packageInput, JSONObject identity, ExecutionTarget target) {
-    this(domainId,userId,purpose,sandboxId,classNames,executionId,parentGrant,packageInput,identity,target,null,null,null,null);
+      String executionId, ParentGrant parentGrant, JSONObject identity, ExecutionTarget target) {
+    this(domainId,userId,purpose,sandboxId,classNames,executionId,parentGrant,identity,target,null,null,null,null);
   }
   public PythonAuthority withExecution(String executor, String initiator) {
-    return new PythonAuthority(domainId,userId,purpose,sandboxId,classNames,executionId,parentGrant,packageInput,identity,target,executor,initiator,action,callerToken);
+    return new PythonAuthority(domainId,userId,purpose,sandboxId,classNames,executionId,parentGrant,identity,target,executor,initiator,action,callerToken);
   }
   public record ParentGrant(String token, String runId, long expiresAt) {}
 
@@ -30,8 +30,8 @@ public record PythonAuthority(String domainId, String userId, String purpose, St
 
   /** An authority for a run whose identity the server did not establish. */
   public PythonAuthority(String domainId, String userId, String purpose, String sandboxId,
-      List<String> classNames, String executionId, ParentGrant parentGrant, JSONObject packageInput) {
-    this(domainId, userId, purpose, sandboxId, classNames, executionId, parentGrant, packageInput, null, ExecutionTarget.LIVE);
+      List<String> classNames, String executionId, ParentGrant parentGrant) {
+    this(domainId, userId, purpose, sandboxId, classNames, executionId, parentGrant, null, ExecutionTarget.LIVE);
   }
 
   /**
@@ -44,61 +44,56 @@ public record PythonAuthority(String domainId, String userId, String purpose, St
    */
   public PythonAuthority withIdentity(JSONObject snapshot) {
     return new PythonAuthority(domainId, userId, purpose, sandboxId, classNames, executionId,
-        parentGrant, packageInput, snapshot, target, executionUserId, initiatorUserId, action, callerToken);
+        parentGrant, snapshot, target, executionUserId, initiatorUserId, action, callerToken);
   }
 
   public PythonAuthority withTarget(ExecutionTarget value) {
     if(!classNames.isEmpty())value.requireClasses(classNames);
     return new PythonAuthority(domainId, userId, purpose, value.testing() ? value.sandboxId() : sandboxId,
         classNames.isEmpty() ? value.classNames() : classNames, executionId,
-        parentGrant, packageInput, identity, value, value.initiatorUserId()!=null?value.executionUserId():executionUserId,
+        parentGrant, identity, value, value.initiatorUserId()!=null?value.executionUserId():executionUserId,
         value.initiatorUserId()!=null?value.initiatorUserId():initiatorUserId, action, callerToken);
   }
 
   /** The execution target remains active while the author's writes go to the run's own sandbox. */
   public PythonAuthority withAuthorSandbox(String sandbox) {
     return new PythonAuthority(domainId, userId, purpose, sandbox, classNames, executionId,
-        parentGrant, packageInput, identity, target, executionUserId, initiatorUserId, action, callerToken);
+        parentGrant, identity, target, executionUserId, initiatorUserId, action, callerToken);
   }
 
   public PythonAuthority forExecution(String id) {
-    return new PythonAuthority(domainId, userId, purpose, sandboxId, classNames, id, parentGrant, packageInput,
+    return new PythonAuthority(domainId, userId, purpose, sandboxId, classNames, id, parentGrant,
         identity, target, executionUserId, initiatorUserId, action, callerToken);
   }
   public PythonAuthority withParent(ParentGrant grant) {
-    return new PythonAuthority(domainId, userId, purpose, sandboxId, classNames, executionId, grant, packageInput,
+    return new PythonAuthority(domainId, userId, purpose, sandboxId, classNames, executionId, grant,
         identity, target, executionUserId, initiatorUserId, action, callerToken);
   }
   public PythonAuthority withClasses(List<String> classes) {
     return new PythonAuthority(domainId, userId, purpose, sandboxId,
-        classes == null ? List.of() : List.copyOf(classes), executionId, parentGrant, packageInput, identity, target,
+        classes == null ? List.of() : List.copyOf(classes), executionId, parentGrant, identity, target,
         executionUserId, initiatorUserId, action, callerToken);
-  }
-  public PythonAuthority withPackage(JSONObject bundle, JSONObject parameters) {
-    return new PythonAuthority(domainId, userId, "package-read", sandboxId, classNames, executionId,
-        parentGrant, JSONObject.of("package", QueryPackage.copy(bundle), "parameters", QueryPackage.copy(parameters)),
-        identity, target, executionUserId, initiatorUserId, action, callerToken);
   }
   public PythonAuthority withAction(ActionRuntimeGrant grant) {
     return new PythonAuthority(domainId, userId, purpose, sandboxId, classNames, executionId,
-        parentGrant, packageInput, identity, target, executionUserId, initiatorUserId, grant, callerToken);
+        parentGrant, identity, target, executionUserId, initiatorUserId, grant, callerToken);
   }
   public PythonAuthority withCallerToken(String token) {
     return new PythonAuthority(domainId, userId, purpose, sandboxId, classNames, executionId,
-        parentGrant, packageInput, identity, target, executionUserId, initiatorUserId, action,
+        parentGrant, identity, target, executionUserId, initiatorUserId, action,
         token == null || token.isBlank() ? null : token);
   }
 
   public static PythonAuthority read(String user, String domain) {
-    return new PythonAuthority(domain, user, "user-read", null, List.of(), null, null, null);
+    return new PythonAuthority(domain, user, "user-read", null, List.of(), null, null);
   }
   public static PythonAuthority exploration(String user, String domain) {
-    return new PythonAuthority(domain, user, "retrieval-exploration", null, List.of(), null, null, null);
+    return new PythonAuthority(domain, user, "retrieval-exploration", null, List.of(), null, null);
   }
   public static PythonAuthority write(String user, String domain, String sandbox) {
-    return new PythonAuthority(domain, user, "sandbox-write", sandbox, List.of(), null, null, null);
+    return new PythonAuthority(domain, user, "sandbox-write", sandbox, List.of(), null, null);
   }
   public static PythonAuthority calculation(String domain) {
-    return new PythonAuthority(domain, "ontology-service", null, null, List.of(), null, null, null);
+    return new PythonAuthority(domain, "ontology-service", null, null, List.of(), null, null);
   }
 }
