@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.alibaba.fastjson2.JSONObject;
+import io.ontomato.dataengine.core.utils.LoginCipherDecryptException;
 import io.ontomato.dataengine.dao.sys.SysDomain;
 import io.ontomato.dataengine.service.DomainSvc;
 
@@ -32,9 +33,12 @@ public class DomainController {
             String domainName = param.getString("domainName");
             String domainDesc = param.getString("domainDesc");
             String adminLoginCode = param.getString("adminLoginCode");
-            SysDomain domain = domainSvc.create(domainName, domainDesc, adminLoginCode);
+            String adminPassword = param.getString("adminPassword");
+            SysDomain domain = domainSvc.create(domainName, domainDesc, adminLoginCode, adminPassword);
             ret.put("success", true);
             ret.put("data", domain);
+        } catch (LoginCipherDecryptException e) {
+            throw e;
         } catch (Exception e) {
             log.error(e.getMessage(), e);
             ret.put("success", false);

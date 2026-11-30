@@ -23,13 +23,34 @@ let PASS = process.env.WF_PASS || 'admin';
 const TOKEN = process.env.WF_TOKEN || process.env.ONTOMATO_TK || '';
 const API_KEY = process.env.WF_API_KEY || process.env.ONTOMATO_API_KEY || '';
 
-const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCsOA/mrmUxn+DSC3mDclnCTQQXqbbsXJcopSXYjHR4U9BW14/CaKLkezS+AdNLPrtF135Jn4zVhSCzRcVYNruutqzpPZEdgGB4vJw16+LsOjGSG0Np7CLZg1YRP2vfCKYEtyrY5/jfts7DRbPf5FJljhO3w79xxo0dd0Sb1n1fEwIDAQAB
------END PUBLIC KEY-----`;
+function toPublicKeyPem(key) {
+  const trimmed = String(key || '').trim();
+  return trimmed.includes('BEGIN PUBLIC KEY')
+    ? trimmed
+    : `-----BEGIN PUBLIC KEY-----\n${trimmed}\n-----END PUBLIC KEY-----`;
+}
 
-function enc(text) {
+async function fetchPublicKey() {
+  const response = await fetch(`${AUTH}/publicKey`).catch((e) =>
+    die(`连不上登录公钥接口 ${AUTH}/publicKey（${e.cause ? e.cause.code || e.cause.message : e.message}）\n  开发栈没起就跑不了任何步骤；先起栈，不要在这里继续设计流程。`),
+  );
+  const text = await response.text();
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    die(`/publicKey 返回非 JSON（HTTP ${response.status}）`, text.slice(0, 300));
+  }
+  const publicKey = json?.data?.publicKey;
+  if (!response.ok || json?.success === false || !publicKey) {
+    die('获取登录公钥失败', json);
+  }
+  return toPublicKeyPem(publicKey);
+}
+
+function enc(text, publicKeyPem) {
   return crypto
-    .publicEncrypt({ key: PUBLIC_KEY, padding: crypto.constants.RSA_PKCS1_PADDING }, Buffer.from(text, 'utf8'))
+    .publicEncrypt({ key: publicKeyPem, padding: crypto.constants.RSA_PKCS1_PADDING }, Buffer.from(text, 'utf8'))
     .toString('base64');
 }
 
@@ -91,15 +112,20 @@ async function login() {
     return cachedToken;
   }
   if (!DOMAIN) die('缺少域 id：设置 WF_DOMAIN，或改用 `login <code> <password> <domainId>`');
-  const r = await fetch(`${AUTH}/doLogin`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ loginCode: enc(CODE), password: enc(PASS), domainId: DOMAIN }),
-  }).catch((e) => die(`连不上登录接口 ${AUTH}（${e.cause ? e.cause.code || e.cause.message : e.message}）\n  开发栈没起就跑不了任何步骤；先起栈，不要在这里继续设计流程。`));
-  const j = await r.json();
-  if (!j.success || !j.data || !j.data.tk) die('登录失败（检查 WF_CODE/WF_PASS/WF_DOMAIN）', j);
-  cachedToken = j.data.tk;
-  return cachedToken;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const publicKeyPem = await fetchPublicKey();
+    const r = await fetch(`${AUTH}/doLogin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ loginCode: enc(CODE, publicKeyPem), password: enc(PASS, publicKeyPem), domainId: DOMAIN }),
+    }).catch((e) => die(`连不上登录接口 ${AUTH}（${e.cause ? e.cause.code || e.cause.message : e.message}）\n  开发栈没起就跑不了任何步骤；先起栈，不要在这里继续设计流程。`));
+    const j = await r.json();
+    if (j.success === false && j.data === 'AUTH_KEY_EXPIRED' && attempt === 0) continue;
+    if (!j.success || !j.data || !j.data.tk) die('登录失败（检查 WF_CODE/WF_PASS/WF_DOMAIN）', j);
+    cachedToken = j.data.tk;
+    return cachedToken;
+  }
+  die('登录失败：刷新公钥重试后仍失败');
 }
 
 async function post(backendPath, body) {

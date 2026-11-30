@@ -627,7 +627,7 @@ node client.mjs trigger-run <triggerId>
 18. 任务触发支持时间条件。
 19. 已发布、启用且未被系统暂停的定义才会到点执行。
 20. `workflow/query` 不返回步骤级 input/executor/assignee；运行输入在创建 Run 时给。
-21. 域管理员的初始密码由 `DomainSvcImpl.create` 固定为 `admin`（本地/测试用；生产要改）。
+21. 建域时须在 `domain-create` 中显式传入 `adminPassword`（脚本会拉取当前实例公钥加密传输），平台不再设置固定默认密码。
 22. 组织授权的 `self_*` 按 recipient 的基组织解析，不填 targetId/userId。
 23. 跨源不能 JOIN；账本是 Praxis 的独立 schema，业务对象与账本两步查。
 24. 本技能不创建用户；成员必须是域内已有主体（`subjects`）。

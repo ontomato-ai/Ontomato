@@ -23,7 +23,7 @@ map $http_upgrade $connection_upgrade { default upgrade; "" ""; }
 map $request_uri $gateway_target {
   default "";
   ~^${PUBLIC_BASE_PATH}/api/data-query(?:/(?<java_raw>[^?]*))?(?<java_query>\?.*)?$ http://$java/$java_raw$java_query;
-  ~^${PUBLIC_BASE_PATH}/api/auth/(?<auth_raw>doLogin|verify|verifyByApiKey|verifyTicket|logout)(?<auth_query>\?.*)?$ http://$java/sso/$auth_raw$auth_query;
+  ~^${PUBLIC_BASE_PATH}/api/auth/(?<auth_raw>publicKey|doLogin|verify|verifyByApiKey|verifyTicket|logout)(?<auth_query>\?.*)?$ http://$java/sso/$auth_raw$auth_query;
   ~^${PUBLIC_BASE_PATH}/${LEGACY_API_PREFIX}/(?<legacy_raw>.*)$ http://$java/$legacy_raw;
   ~^${PUBLIC_BASE_PATH}/(?<node_raw>(?:api|mcp)(?:/[^?]*)?(?:\?.*)?|config\.js(?:\?.*)?)$ http://$workbench/$node_raw;
   ~^${PUBLIC_BASE_PATH}/(?<sdk_raw>apps-sdk/.*)$ http://$workbench/$sdk_raw;
