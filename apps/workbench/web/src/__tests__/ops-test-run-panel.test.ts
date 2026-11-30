@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { h, nextTick } from "vue";
+import { h, nextTick, ref } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { appsSdkComponentCatalogEntrySchema } from "@ontomato/contracts/apps-sdk";
 import { expandPanelAuthoringMember } from "@ontomato/contracts/panel-authoring-expansion";
@@ -402,9 +402,14 @@ describe("ops-test-run builtin panel, LogTerminal, and ObjectForm.disabled", () 
     createdRunId?: string;
   } = {}) {
     const { panel, projections } = expandTestRunPanel();
+    const objectRefresh = ref<{ seq: number; target: null } | undefined>(undefined);
     const router = createRouter({
       history: createMemoryHistory(),
-      routes: [{ path: testRunUse.path, component: PanelApplicationRoute, props: { applicationId: appId } }],
+      routes: [{
+        path: testRunUse.path,
+        component: PanelApplicationRoute,
+        props: () => ({ applicationId: appId, objectRefresh: objectRefresh.value }),
+      }],
     });
     const application = {
       id: appId,
@@ -423,6 +428,7 @@ describe("ops-test-run builtin panel, LogTerminal, and ObjectForm.disabled", () 
 
     let serverActiveRunId: string | null = options.initialActiveRunId ?? null;
     let createFormCalls = 0;
+    const createFormRequestValues: (Record<string, unknown> | undefined)[] = [];
     let startOperationReads = 0;
     const dispatchedStarts: unknown[] = [];
 
@@ -488,6 +494,7 @@ describe("ops-test-run builtin panel, LogTerminal, and ObjectForm.disabled", () 
         if (memberName === "runForm" && body.dataName === "createForm") {
           createFormCalls += 1;
           const values = body.runtimeParams?.values as Record<string, unknown> | undefined;
+          createFormRequestValues.push(values);
           return { status: "ready", value: makeCreateForm(values) };
         }
         if (memberName === "activeCheck" && body.dataName === "record") {
@@ -563,7 +570,11 @@ describe("ops-test-run builtin panel, LogTerminal, and ObjectForm.disabled", () 
     return {
       live,
       setServerActiveRunId(id: string | null) { serverActiveRunId = id; },
+      triggerRefreshAll() {
+        objectRefresh.value = { seq: (objectRefresh.value?.seq ?? 0) + 1, target: null };
+      },
       getCreateFormCalls: () => createFormCalls,
+      createFormRequestValues,
       getStartOperationReads: () => startOperationReads,
       dispatchedStarts,
     };
@@ -729,5 +740,78 @@ describe("ops-test-run builtin panel, LogTerminal, and ObjectForm.disabled", () 
       expect(document.querySelectorAll(".sdk-log-terminal-line")).toHaveLength(0);
       expect(document.querySelector(".sdk-log-terminal-end")?.textContent).toContain("Access revoked");
     });
+  });
+
+  it("defers untargeted ObjectForm refreshes while disabled and preserves submitted temporary draft values on unlock", async () => {
+    const ctx = await mountTestRunPanel({ createdRunId: "run-temp-1" });
+
+    // Switch to Temporary Test mode and fill question
+    await vi.waitFor(() => {
+      expect(document.querySelector(".ops-test-mode-row")).not.toBeNull();
+    });
+    const tempRadio = [...document.querySelectorAll<HTMLElement>(".ops-test-mode-row label")].find(
+      (label) => label.textContent?.includes("Temporary Test"),
+    )!;
+    tempRadio.click();
+
+    await vi.waitFor(() => {
+      expect(document.querySelector<HTMLTextAreaElement>(".ops-test-fields-scroll textarea")).not.toBeNull();
+    });
+    const textarea = () => document.querySelector<HTMLTextAreaElement>(".ops-test-fields-scroll textarea")!;
+    textarea().value = "Keep my temporary question";
+    textarea().dispatchEvent(new Event("input", { bubbles: true }));
+
+    const startBtn = () => document.querySelector<HTMLButtonElement>(".ops-test-actions .ops-test-action-slot:first-child button")!;
+    await vi.waitFor(() => expect(startBtn().disabled).toBe(false));
+    startBtn().click();
+
+    await vi.waitFor(() => {
+      expect(ctx.dispatchedStarts).toHaveLength(1);
+      expect(ctx.live.findActive("progressCard", "run-temp-1")).toBeDefined();
+    });
+
+    const progressStream = ctx.live.findActive("progressCard", "run-temp-1")!;
+    progressStream.pushValue("progressCard", makeProgressRecord("run-temp-1", {
+      status: "running",
+      completed: 0,
+      total: 1,
+      correct: 0,
+      wrong: 0,
+      abnormal: 0,
+    }));
+
+    await vi.waitFor(() => {
+      expect(textarea().disabled).toBe(true);
+      expect(textarea().value).toBe("Keep my temporary question");
+    });
+
+    // Simulate an untargeted panel refresh (e.g., background tab return after an unseen session notice) while disabled
+    const callsWhileRunning = ctx.getCreateFormCalls();
+    ctx.triggerRefreshAll();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(ctx.getCreateFormCalls()).toBe(callsWhileRunning);
+    expect(textarea().value).toBe("Keep my temporary question");
+
+    // Once the run finishes and ObjectForm unlocks, deferred reread sends preserved draft values instead of resetting
+    ctx.setServerActiveRunId(null);
+    progressStream.endValue("progressCard", makeProgressRecord("run-temp-1", {
+      status: "completed",
+      completed: 1,
+      total: 1,
+      correct: 1,
+      wrong: 0,
+      abnormal: 0,
+    }));
+
+    await vi.waitFor(() => {
+      expect(ctx.getCreateFormCalls()).toBe(callsWhileRunning + 1);
+      expect(textarea().disabled).toBe(false);
+    });
+    expect(ctx.createFormRequestValues.at(-1)).toMatchObject({
+      mode: "temporary",
+      question: "Keep my temporary question",
+    });
+    expect(textarea().value).toBe("Keep my temporary question");
   });
 });

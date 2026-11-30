@@ -1,6 +1,16 @@
 <style>
   [v-cloak] { display: none; }
 
+  .ops-test-layout {
+    container: ops-test-page / inline-size;
+    display: flex;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+  }
+
   .ops-test-page {
     display: flex;
     flex: 1 1 auto;
@@ -10,7 +20,6 @@
     min-height: 0;
     overflow: hidden;
     background: var(--sdk-bg-color);
-    container: ops-test-page / inline-size;
   }
 
   .ops-test-page.is-dragging,
@@ -145,12 +154,27 @@
     padding-inline-end: 2px;
   }
 
-  .ops-test-fields-scroll .sdk-form-field {
-    margin-bottom: 10px;
+  .ops-test-fields-scroll .sdk-form-field,
+  .ops-test-fields-scroll .sdk-form-field-frame {
+    margin-bottom: 12px;
   }
 
-  .ops-test-fields-scroll .sdk-form-field:last-child {
+  .ops-test-fields-scroll .sdk-form-field:last-child,
+  .ops-test-fields-scroll .sdk-form-field-frame:last-child {
     margin-bottom: 0;
+  }
+
+  .ops-test-fields-scroll .el-form-item__label {
+    font-size: var(--text-sm, 13px);
+    font-weight: 500;
+    padding-bottom: 4px;
+    line-height: 1.4;
+    color: var(--sdk-text-color-regular);
+  }
+
+  .ops-test-fields-scroll .el-textarea__inner {
+    font-size: 12px;
+    line-height: 1.5;
   }
 
   .ops-test-caseset-field {
@@ -223,43 +247,51 @@
   }
 
   .ops-test-percent {
+    font-size: 14px;
     color: var(--sdk-text-color-primary);
     font-variant-numeric: tabular-nums;
   }
 
-  /* Style the 5 MetricCard tiles into the compact 3-column pill grid (accuracy spans 2 columns). */
-  .ops-test-progress-metrics .sdk-metric-card-group {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
+  .ops-test-progress-bar .el-progress-bar__outer {
+    background: color-mix(in srgb, var(--sdk-color-primary) 14%, var(--sdk-fill-color-light));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sdk-color-primary) 18%, transparent);
   }
 
-  .ops-test-progress-metrics .sdk-metric-card {
-    padding: 5px 8px;
+  /* Style the 5 MetricCard tiles into the compact 3-column pill grid (accuracy spans 2 columns).
+     Match MetricCard's scoped variant/surface classes so these overrides win specificity cleanly. */
+  .ops-test-progress-section .ops-test-progress-metrics .sdk-metric-card-group.is-compact.is-surface-bare {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .ops-test-progress-section .ops-test-progress-metrics .sdk-metric-card-group.is-compact.is-surface-bare .sdk-metric-card {
+    min-width: 0;
+    padding: 2px 6px;
     border: 1px solid var(--sdk-border-color-lighter, var(--ui-divider));
-    border-radius: var(--radius-sm, 6px);
+    border-radius: 6px;
     background: var(--sdk-bg-color);
     justify-content: center;
   }
 
-  .ops-test-progress-metrics .sdk-metric-card:nth-child(5) {
+  .ops-test-progress-section .ops-test-progress-metrics .sdk-metric-card-group.is-compact.is-surface-bare .sdk-metric-card:nth-child(5) {
     grid-column: span 2;
   }
 
-  .ops-test-progress-metrics .sdk-metric-card-value {
+  .ops-test-progress-section .ops-test-progress-metrics .sdk-metric-card-group.is-compact.is-surface-bare .sdk-metric-card-value {
     font-size: 12px;
-    font-weight: 500;
-    line-height: 1.4;
+    font-weight: 400;
+    line-height: 1.5;
     color: var(--sdk-text-color-secondary);
   }
 
-  .ops-test-progress-metrics .sdk-metric-card[data-tone="success"] .sdk-metric-card-value {
+  .ops-test-progress-section .ops-test-progress-metrics .sdk-metric-card-group.is-compact.is-surface-bare .sdk-metric-card[data-tone="success"] .sdk-metric-card-value {
     color: var(--sdk-color-success);
   }
-  .ops-test-progress-metrics .sdk-metric-card[data-tone="warning"] .sdk-metric-card-value {
+  .ops-test-progress-section .ops-test-progress-metrics .sdk-metric-card-group.is-compact.is-surface-bare .sdk-metric-card[data-tone="warning"] .sdk-metric-card-value {
     color: var(--sdk-color-warning);
   }
-  .ops-test-progress-metrics .sdk-metric-card[data-tone="danger"] .sdk-metric-card-value {
+  .ops-test-progress-section .ops-test-progress-metrics .sdk-metric-card-group.is-compact.is-surface-bare .sdk-metric-card[data-tone="danger"] .sdk-metric-card-value {
     color: var(--sdk-color-danger);
   }
 
@@ -310,6 +342,35 @@
     flex-direction: column;
   }
 
+  .ops-test-right .ops-test-terminal-slot .sdk-log-terminal {
+    border-color: var(--sdk-border-color);
+  }
+
+  .ops-test-right .ops-test-terminal-slot .sdk-log-terminal-bar {
+    padding: 7px 12px;
+    background: var(--sdk-fill-color-light);
+    border-bottom-color: var(--sdk-border-color);
+  }
+
+  .ops-test-right .ops-test-terminal-slot .sdk-log-terminal-title {
+    font-size: var(--text-sm, 13px);
+    font-weight: 600;
+    color: var(--sdk-text-color-secondary);
+  }
+
+  .ops-test-right .ops-test-terminal-slot .sdk-log-terminal-bar-actions button {
+    color: var(--sdk-text-color-secondary);
+  }
+
+  .ops-test-right .ops-test-terminal-slot .sdk-log-terminal-bar-actions button:hover {
+    color: var(--sdk-text-color-primary);
+  }
+
+  .ops-test-right .ops-test-terminal-slot .sdk-log-terminal-empty-icon {
+    font-size: 28px;
+    opacity: 0.2;
+  }
+
   .ops-test-hidden-probe {
     position: absolute;
     width: 0;
@@ -329,7 +390,9 @@
       min-width: 0;
       flex: 0 0 auto;
       overflow: visible;
-      --pane-dock-space: 0px;
+    }
+    .ops-test-progress-dock {
+      display: none;
     }
     .ops-test-form-wrap,
     .ops-test-form-slot,
@@ -351,7 +414,7 @@
   }
 </style>
 
-<div id="app" v-cloak>
+<div id="app" class="ops-test-layout" v-cloak>
   <div
     ref="splitContainer"
     class="ops-test-page"
@@ -504,6 +567,7 @@
           <span class="ops-test-percent">{{ displayPercent }}%</span>
         </div>
         <sdk-progress
+          class="ops-test-progress-bar"
           :percentage="displayPercent"
           :stroke-width="8"
           :show-text="false"

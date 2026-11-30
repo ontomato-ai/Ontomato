@@ -1094,7 +1094,7 @@ watch([requestedTarget, requestedFixedValues, memberInputKey, autoPending], () =
   load(target.value);
 });
 function refreshWhenClean() {
-  if (!pendingRefresh || canSettle.value || submitting.value) return;
+  if (!pendingRefresh || props.disabled || canSettle.value || submitting.value) return;
   pendingRefresh = false;
   reread();
 }
@@ -1103,16 +1103,21 @@ function refreshWhenClean() {
  * Reads the object the form shows again, in place: the fields, the focus and the caret stay where they are while the
  * read is on its way, and its answer replaces the values only if the form is still clean when it comes back. A reader
  * who changed anything meanwhile keeps their edit; the read waits, pending, until the form is saved or discarded.
+ * A draft form has no server-side record of its own, so refreshing it sends its current values to preserve selections
+ * (for example after a draft-only submit adopted them) while refreshing owner choices and metadata.
  */
 function reread() {
   const current = target.value;
   if (current === null || !description.value) return load(current);
   const reading = ++latestRead;
   failure.value = null;
-  void describeBaseline(current, reading).then(
+  const baselineRequest = current.kind === "draft"
+    ? forms.describe({ target: current, values: fixValues(prunedValues.value), changedField: null })
+    : describeBaseline(current, reading);
+  void baselineRequest.then(
     (answer) => {
       if (reading !== latestRead) return;
-      if (canSettle.value || saving.value) {
+      if (props.disabled || canSettle.value || saving.value) {
         pendingRefresh = true;
         return;
       }
@@ -1120,7 +1125,7 @@ function reread() {
     },
     (reason: unknown) => {
       if (reading !== latestRead) return;
-      if (canSettle.value || saving.value) {
+      if (props.disabled || canSettle.value || saving.value) {
         pendingRefresh = true;
         return;
       }
@@ -1166,7 +1171,7 @@ useProjectionObjectRefresh((id) => id === key.value, () => {
   pendingRefresh = true;
   refreshWhenClean();
 });
-watch([canSettle, submitting], refreshWhenClean);
+watch([canSettle, submitting, () => props.disabled], refreshWhenClean);
 
 watch(effectivePersistDraft, (enabled) => {
   if (enabled) syncLocalDraft();
