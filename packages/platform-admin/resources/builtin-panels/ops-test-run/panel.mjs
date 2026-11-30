@@ -130,7 +130,7 @@ await mountPanel({
       if (!activeRunKey.value) return undefined;
       if (progressStatus.value === "completed") return "success";
       if (progressStatus.value === "failed") return "exception";
-      if (progressStatus.value === "stopped" || progressStatus.value === "stopping") return "warning";
+      if (progressStatus.value === "cancelled" || progressStatus.value === "stopping") return "warning";
       return undefined;
     });
 

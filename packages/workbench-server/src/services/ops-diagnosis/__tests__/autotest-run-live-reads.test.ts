@@ -10,7 +10,7 @@ import {
   START_AUTOTEST_RUN,
   STOP_AUTOTEST_RUN,
 } from "@ontomato/contracts/platform-object-types";
-import type { RunMeta } from "../../../platform/diagnosis/autotest/types";
+import type { RunMeta } from "@ontomato/contracts/autotest";
 import type {
   ActiveRunProgressSnapshot,
   RunEventReplay,
@@ -126,18 +126,22 @@ const USER = "user-test";
 function makeContext(
   primaryKey?: string,
   params: Record<string, unknown> = {},
+  method = primaryKey ? "progress" : "createForm",
 ): RegisteredDataReadContext {
   return {
     owner: { domainId: DOMAIN, userId: USER },
-    credentials: { domainId: DOMAIN, userId: USER, token: "tk-test", apiKey: "", locale: "en" },
-    selection: primaryKey ? { primaryKey } : {},
+    credentials: { token: "tk-test", apiKey: "", locale: "en" },
+    selection: { kind: "platform", typeId: AUTOTEST_RUN, method, ...(primaryKey ? { primaryKey } : {}) },
     params,
+    inputs: {},
+    projection: {} as never,
+    cache: { read: async () => ({ status: "empty" }) } as never,
   };
 }
 
 function makeHost(): PanelOperationHost {
   const owner = { domainId: DOMAIN, userId: USER };
-  const credentials = { domainId: DOMAIN, userId: USER, token: "tk-test", apiKey: "", locale: "en" };
+  const credentials = { token: "tk-test", apiKey: "", locale: "en" };
   return {
     owner,
     credentials,
@@ -160,12 +164,10 @@ function makeRunMeta(overrides: Partial<RunMeta> = {}): RunMeta {
     domainId: DOMAIN,
     caseSetId: "set-1",
     caseSetName: "Smoke Set",
-    startedAt: "2026-11-30T10:00:00.000Z",
+    createdAt: "2026-11-30T10:00:00.000Z",
+    updatedAt: "2026-11-30T10:00:00.000Z",
     status: "running",
-    concurrency: 3,
-    caseTimeoutMs: 1_200_000,
-    totalCases: 4,
-    summary: { total: 4, correct: 1, wrong: 0, abnormal: 0, avgDurationMs: 200 },
+    summary: { total: 4, correct: 1, wrong: 0, abnormal: 0 },
     ...overrides,
   };
 }
@@ -222,8 +224,8 @@ describe("AutotestRun live panel reads, operations, and ops-test-run panel", () 
       createdAt: "2026-11-30T09:00:00.000Z",
       updatedAt: "2026-11-30T09:00:00.000Z",
       cases: [
-        { id: "c1", question: "Q1", expectedAnswer: "A1", judgment: "has result" },
-        { id: "c2", question: "Q2", expectedAnswer: "A2", judgment: "has result" },
+        { caseId: "c1", question: "Q1", expectedAnswer: "A1", judgment: "has result" },
+        { caseId: "c2", question: "Q2", expectedAnswer: "A2", judgment: "has result" },
       ],
     });
 
@@ -231,7 +233,7 @@ describe("AutotestRun live panel reads, operations, and ops-test-run panel", () 
     const ctx = makeContext();
     const planned = await reg.plan(ctx);
     const results: JavaPanelReadResult[] = [{ status: "ready", payload: { operation: "ops.autotest.runs.read", canReadCaseSets: true } }];
-    const casesetForm = panelFormDescriptionSchema.parse(await planned.present(results));
+    const casesetForm = panelFormDescriptionSchema.parse(await planned.present(results, ctx));
     expect(planned.reads).toHaveLength(1);
     expect(casesetForm.values.mode).toBe("caseset");
     expect(casesetForm.values.caseSetId).toBe("cs-1");
@@ -245,7 +247,7 @@ describe("AutotestRun live panel reads, operations, and ops-test-run panel", () 
 
     const tempCtx = makeContext(undefined, { values: { mode: "temporary", concurrency: 25 }, changedField: "/concurrency" });
     const tempPlanned = await reg.plan(tempCtx);
-    const tempForm = panelFormDescriptionSchema.parse(await tempPlanned.present(results));
+    const tempForm = panelFormDescriptionSchema.parse(await tempPlanned.present(results, tempCtx));
     expect(tempForm.fields.map((f) => f.path)).toEqual([
       "/concurrency",
       "/rounds",
@@ -260,7 +262,7 @@ describe("AutotestRun live panel reads, operations, and ops-test-run panel", () 
     expect(tempForm.errors.some((e) => e.field === "/concurrency" && e.code === "invalid_number")).toBe(true);
 
     const noSetsResults: JavaPanelReadResult[] = [{ status: "ready", payload: { operation: "ops.autotest.runs.read", canReadCaseSets: false } }];
-    const noSetsForm = panelFormDescriptionSchema.parse(await planned.present(noSetsResults));
+    const noSetsForm = panelFormDescriptionSchema.parse(await planned.present(noSetsResults, ctx));
     const caseSetField = noSetsForm.fields.find((f) => f.path === "/caseSetId");
     expect(caseSetField?.control.kind === "select" ? caseSetField.control.options : []).toEqual([]);
 
@@ -278,19 +280,19 @@ describe("AutotestRun live panel reads, operations, and ops-test-run panel", () 
 
   it("discovers active run or idle state with domain isolation", async () => {
     const reg = getRegistration("active");
-    const ctx = makeContext();
+    const ctx = makeContext(undefined, {}, "active");
     const planned = await reg.plan(ctx);
     const okResult: JavaPanelReadResult[] = [{ status: "ready", payload: "ops.autotest.runs.read" }];
 
-    const idle = panelRecordSchema.parse(await planned.present(okResult));
+    const idle = panelRecordSchema.parse(await planned.present(okResult, ctx));
     expect(idle.outputs).toEqual({ runId: null, active: false });
 
     mocks.activeRun = makeRunMeta({ runId: "run-other-domain", domainId: "other-domain" });
-    const otherDomain = panelRecordSchema.parse(await planned.present(okResult));
+    const otherDomain = panelRecordSchema.parse(await planned.present(okResult, ctx));
     expect(otherDomain.outputs).toEqual({ runId: null, active: false });
 
     mocks.activeRun = makeRunMeta({ runId: "run-active-1", domainId: DOMAIN });
-    const active = panelRecordSchema.parse(await planned.present(okResult));
+    const active = panelRecordSchema.parse(await planned.present(okResult, ctx));
     expect(active.outputs).toEqual({ runId: "run-active-1", active: true });
   });
 
@@ -299,8 +301,7 @@ describe("AutotestRun live panel reads, operations, and ops-test-run panel", () 
     const record = panelRecordSchema.parse(
       buildAutotestRunProgressRecord(
         makeRunMeta({
-          totalCases: 4,
-          summary: { total: 4, correct: 2, wrong: 0, abnormal: 0, avgDurationMs: 100 },
+          summary: { total: 4, correct: 2, wrong: 0, abnormal: 0 },
         }),
         2,
         null,
@@ -343,7 +344,7 @@ describe("AutotestRun live panel reads, operations, and ops-test-run panel", () 
     const finishedMeta = makeRunMeta({
       runId: "run-live-1",
       status: "completed",
-      summary: { total: 4, correct: 3, wrong: 1, abnormal: 0, avgDurationMs: 150 },
+      summary: { total: 4, correct: 3, wrong: 1, abnormal: 0 },
     });
     for (const listener of [...mocks.progressListeners]) {
       listener({ meta: finishedMeta, completedCount: 4, nextRunId: "run-live-2", terminal: true });
@@ -383,7 +384,7 @@ describe("AutotestRun live panel reads, operations, and ops-test-run panel", () 
     // Verify formatted entry has numeric timestamp and no pre-formatted time field
     const sample = panelLogEntrySchema.parse(
       formatAutotestRunEventToLogEntry(
-        { type: "status_change", timestamp: 1_732_900_000_000, data: { status: "stopping" } },
+        { runId: "run-live-1", type: "status_change", timestamp: 1_732_900_000_000, data: { status: "stopping" } },
         "en",
       ),
     );
@@ -396,7 +397,7 @@ describe("AutotestRun live panel reads, operations, and ops-test-run panel", () 
     mocks.replayEvents = [
       {
         seq: 10,
-        event: { type: "case_start", timestamp: 1_732_900_001_000, data: { caseId: "c1", question: "Hello?" } },
+        event: { runId: "run-live-1", type: "case_start", timestamp: 1_732_900_001_000, data: { caseId: "c1", question: "Hello?", index: 0 } },
       },
     ];
 
@@ -414,10 +415,11 @@ describe("AutotestRun live panel reads, operations, and ops-test-run panel", () 
       listener({
         seq: 11,
         event: {
+          runId: "run-live-1",
           type: "run_complete",
           timestamp: 1_732_900_002_000,
           data: {
-            summary: { total: 4, correct: 4, wrong: 0, abnormal: 0, avgDurationMs: 120 },
+            summary: { total: 4, correct: 4, wrong: 0, abnormal: 0 },
             status: "completed",
           },
         },
@@ -430,13 +432,13 @@ describe("AutotestRun live panel reads, operations, and ops-test-run panel", () 
 
     // Settled persisted run synthesizes one terminal summary log entry
     mocks.activeRun = null;
-    saveRunMeta(makeRunMeta({ runId: "run-settled", status: "stopped" }));
+    saveRunMeta(makeRunMeta({ runId: "run-settled", status: "cancelled" }));
     const settled = makeSink();
     await reg.continuous!.open(makeContext("run-settled"), undefined, settled.sink);
     expect(settled.appends).toHaveLength(1);
     const settledEntry = panelLogEntrySchema.parse(settled.appends[0]!.items[0]);
     expect(settledEntry.terminal).toBe(true);
-    expect(settledEntry.level).toBe("info");
+    expect(settledEntry.level).toBe("warn");
   });
 
   it("enforces Start and Stop operation availability and executes through run-controller", async () => {
@@ -446,7 +448,7 @@ describe("AutotestRun live panel reads, operations, and ops-test-run panel", () 
       name: "Run Suite",
       createdAt: "2026-11-30T09:00:00.000Z",
       updatedAt: "2026-11-30T09:00:00.000Z",
-      cases: [{ id: "c1", question: "Q1", expectedAnswer: "A1", judgment: "ok" }],
+      cases: [{ caseId: "c1", question: "Q1", expectedAnswer: "A1", judgment: "ok" }],
     });
 
     const startOp = panelServerOperation(START_AUTOTEST_RUN) as PanelWriteServerOperation;
@@ -481,7 +483,10 @@ describe("AutotestRun live panel reads, operations, and ops-test-run panel", () 
       { values: { mode: "caseset", caseSetId: "cs-run", concurrency: 2, rounds: 1, caseTimeoutSeconds: 600 } },
       "intent-start-1",
     );
-    expect(started.created).toEqual({ objectType: AUTOTEST_RUN, primaryKey: "run-created-1" });
+    expect(started.kind).toBe("success");
+    if (started.kind === "success") {
+      expect(started.created).toEqual({ objectType: AUTOTEST_RUN, primaryKey: "run-created-1" });
+    }
     expect(mocks.startRun).toHaveBeenCalledWith(expect.objectContaining({
       domainId: DOMAIN,
       caseSetId: "cs-run",
