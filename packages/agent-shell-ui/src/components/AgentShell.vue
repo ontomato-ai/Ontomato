@@ -2,6 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, toRef, useId, useSlots, watch } from "vue";
 import { PanelLeft, PanelRightOpen, X } from "lucide-vue-next";
 import { ElDrawer } from "@ontomato/foundation-ui/overlay";
+import type { AgentHostAgent } from "@ontomato/contracts/agent-host";
 import { displayPlacementKey, shellContextKey, shellQuestions, type ShellContext } from "../context";
 import { entryAgent, servePageComposerKey, type ComposerEntry, type PageComposerExpand, type PageComposerRequest } from "../page-composer-entry";
 import { displayLink, type ConversationDisplay, type DisplayPage } from "../conversation-display";
@@ -89,6 +90,8 @@ const props = withDefaults(
      * runs on a single agent heads its column with its name.
      */
     agentPicker?: boolean;
+    /** The registered picker's authorized display value for the active conversation in a page-specific chooser. */
+    currentAgentDisplay?: Pick<AgentHostAgent, "id" | "name" | "icon"> | null;
     /** An editor shown over the conversation, with its own form actions. */
     editorTitle?: string;
   }>(),
@@ -355,7 +358,7 @@ onMounted(() => {
           :title="title"
           :agents="nav.agents.value"
           :agent-id="agentId"
-          :current-agent="currentAgent"
+          :current-agent="currentAgentDisplay === undefined ? currentAgent : currentAgentDisplay"
           :sessions="nav.sessions.value"
           :sessions-state="nav.sessionsState.value"
           :has-more="nav.nextCursor.value !== null"

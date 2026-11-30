@@ -5,7 +5,7 @@ import { AgentPicker as ShellAgentPicker } from "@ontomato/agent-shell-ui";
 import { AGENT_DEFINITION } from "@ontomato/contracts/platform-object-identifiers";
 import type { AgentHostAgent } from "@ontomato/contracts/agent-host";
 import { panelRecordListSchema } from "@ontomato/contracts/panel-read-values";
-import { panelMemberKey, useMemberData, useMemberParam } from "../panel/member";
+import { panelMemberKey, useMemberData, useMemberOutput, useMemberParam } from "../panel/member";
 import { stateObject, type PanelFieldValue, type PanelObjectRef } from "../panel/state";
 
 type Choice = Pick<AgentHostAgent, "id" | "name" | "description" | "icon" | "kind">;
@@ -29,14 +29,26 @@ const selected = rows ? useMemberParam("selected") : null;
 const agentId = computed(() => selected
   ? stateObject(selected.value.value as PanelFieldValue)?.primaryKey ?? null
   : props.agentId ?? null);
-const agents = computed<readonly Choice[]>(() => {
-  if (!rows) return props.agents ?? [];
-  if (rows.value.status !== "ready") return [];
-  return panelRecordListSchema.parse(rows.value.value).map(row => ({
+function choices(value: unknown): Choice[] {
+  return panelRecordListSchema.parse(value).map(row => ({
     id: row.primaryKey, name: row.label, description: row.subtitle ?? "",
     icon: typeof row.fields.icon === "string" ? row.fields.icon : null,
     ...(typeof row.outputs?.kind === "string" && { kind: row.outputs.kind }),
   }));
+}
+const agents = computed<readonly Choice[]>(() => {
+  if (!rows) return props.agents ?? [];
+  return rows.value.status === "ready" ? choices(rows.value.value) : [];
+});
+const selectedAgent = computed(() => {
+  const result = rows?.value;
+  if (!result || !agentId.value) return null;
+  const known = result.status === "loading" && result.previous ? choices(result.previous.value) : agents.value;
+  return known.find(agent => agent.id === agentId.value) ?? null;
+});
+if (rows) useMemberOutput("selectedAgentDisplay", () => {
+  const agent = selectedAgent.value;
+  return agent && { id: agent.id, name: agent.name, icon: agent.icon };
 });
 const readError = computed(() => {
   const result = rows?.value;
@@ -60,7 +72,7 @@ async function choose(id: string) {
     v-bind="$attrs"
     :agents="agents"
     :agent-id="agentId"
-    :current-agent="rows ? null : currentAgent"
+    :current-agent="rows ? selectedAgent : currentAgent"
     :label="label ?? t('assistant.agent')"
     :variant="variant"
     @select="choose"

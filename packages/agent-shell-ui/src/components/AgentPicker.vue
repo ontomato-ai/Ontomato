@@ -14,7 +14,7 @@ const props = withDefaults(
     agents: readonly Pick<AgentHostAgent, "id" | "name" | "description" | "icon">[];
     agentId: string | null;
     /** The current agent when it is outside `agents` (an active conversation whose agent is not a page candidate). */
-    currentAgent?: Pick<AgentHostAgent, "id" | "name" | "description" | "icon"> | null;
+    currentAgent?: Pick<AgentHostAgent, "id" | "name" | "icon"> | null;
     /** What it chooses ("Agent"): its accessible name, and the trigger's text while no agent is shown. */
     label: string;
     variant?: "head" | "pill" | "home";

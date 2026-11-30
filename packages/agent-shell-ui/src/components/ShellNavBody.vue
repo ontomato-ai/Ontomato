@@ -21,7 +21,7 @@ const props = withDefaults(defineProps<{
   agents: AgentHostAgent[];
   agentId: string | null;
   /** The current agent when the open page's candidates do not contain it. */
-  currentAgent?: AgentHostAgent | null;
+  currentAgent?: Pick<AgentHostAgent, "id" | "name" | "icon"> | null;
   sessions: AgentHostSession[];
   sessionsState: "loading" | "ready" | "error";
   hasMore: boolean;

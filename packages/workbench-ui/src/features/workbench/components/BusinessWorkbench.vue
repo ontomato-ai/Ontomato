@@ -198,6 +198,17 @@ const conversationDraft = computed({
 });
 const conversationReady = computed(() => conversationPanelMounted.value && conversationPanelState.value.status === "ready");
 const sendingFromPane = ref(false);
+const selectedPageAgent = computed(() => {
+  if (!conversationPanelMounted.value || !conversationId.value || !display.pageSkill.value) return null;
+  const { agentTarget, sessionId, selectedAgentDisplay, status } = conversationPanelState.value;
+  if (status !== "ready" || sessionId !== conversationId.value) return null;
+  if (!agentTarget || typeof agentTarget !== "object" || !("primaryKey" in agentTarget)) return null;
+  if (!selectedAgentDisplay || typeof selectedAgentDisplay !== "object" || Array.isArray(selectedAgentDisplay)) return null;
+  const { id, name, icon } = selectedAgentDisplay;
+  if (typeof id !== "string" || id !== agentId.value || id !== agentTarget.primaryKey
+      || typeof name !== "string" || (icon !== null && typeof icon !== "string")) return null;
+  return { id, name, icon };
+});
 const cancelRunId = computed(() => {
   const { sessionTarget, cancelRunId } = conversationPanelState.value;
   return sessionTarget && typeof sessionTarget === "object" && "primaryKey" in sessionTarget
@@ -779,6 +790,7 @@ function appearanceSaved(value: WorkbenchAppearance) {
     :workbench="workbench"
     :title="workbench.label"
     :agent-picker="!panelChoosesAgents || display.pageSkill.value !== null"
+    :current-agent-display="panelChoosesAgents ? selectedPageAgent : undefined"
     :bottom="bottomEntry"
     :client="client"
     :conversation-ready="conversationReady"

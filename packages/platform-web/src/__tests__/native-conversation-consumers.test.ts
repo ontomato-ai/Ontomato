@@ -16,7 +16,7 @@ import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values"
 import type { PanelHumanOperationPreparation } from "@ontomato/contracts/panel-agent";
 import { productPanelLiveReadsRequestSchema, productPanelNestedReadRequestSchema, productPanelReadBatchRequestSchema, productPanelReadRequestSchema } from "@ontomato/contracts/panel-host";
 import { productPanelResponseSchema, type ApplicationOpenResponse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
-import { pilotPageKey, platformPageAccessKey } from "@ontomato/platform-shell";
+import { PanelHost, pilotPageKey, platformPageAccessKey } from "@ontomato/platform-shell";
 import { servePageComposerKey, useConversationDisplay, type DisplayPageController, type PageContext } from "@ontomato/agent-shell-ui";
 import type { PageSkillContext } from "@ontomato/contracts/page-context";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
@@ -99,6 +99,8 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, o
   report?: boolean;
   conversationPanel?: Component;
   pickerRowsWait?: Promise<void>;
+  pickerRead?: () => "ready" | "forbidden" | "without-selected" | Promise<"ready" | "forbidden" | "without-selected">;
+  emptyChatCandidates?: () => boolean;
   pageCandidates?: (entryKey: string) => AssistantAgentList | Promise<AssistantAgentList>;
   activeRun?: boolean;
 } = {}) {
@@ -179,11 +181,21 @@ async function mountConsumer(query: LocationQueryRaw = {}, layout?: Component, o
       const ready = (value: unknown) => Response.json({ status: "ready", value });
       const sessionId = payload.inputs?.sessionTarget?.primaryKey;
       if (payload.operations) return ready(descriptors);
-      if (payload.dataName === "rows" && options.pickerRowsWait) await options.pickerRowsWait;
-      if (payload.dataName === "candidates" || payload.dataName === "rows") return ready(directory.map(agent => ({
-        className: AGENT_DEFINITION, primaryKey: agent.id, label: agent.name, subtitle: agent.description, fields: { icon: agent.icon ?? "" },
-        outputs: { applicationId: agent.applicationId, ...("kind" in agent && { kind: agent.kind }) },
-      })));
+      if (payload.dataName === "candidates" || payload.dataName === "rows") {
+        let rows = directory;
+        if (payload.dataName === "rows") {
+          if (options.pickerRowsWait) await options.pickerRowsWait;
+          const result = await options.pickerRead?.();
+          if (result === "forbidden") return Response.json({ status: "forbidden", reason: "Reader cannot see the agent choices" });
+          if (result === "without-selected") rows = directory.filter(agent => agent.id !== agentId);
+        } else if (options.emptyChatCandidates?.()) {
+          rows = [];
+        }
+        return ready(rows.map(agent => ({
+          className: AGENT_DEFINITION, primaryKey: agent.id, label: agent.name, subtitle: agent.description, fields: { icon: agent.icon ?? "" },
+          outputs: { applicationId: agent.applicationId, ...("kind" in agent && { kind: agent.kind }) },
+        })));
+      }
       if (payload.dataName === "taskSnapshot") return ready({ sessionId, tasks: [], queuedRuns: [], preparationFailures: [] });
       if (payload.dataName === "history" && sessionId) {
         await historyRead.get(sessionId);
@@ -486,6 +498,130 @@ async function choosePageAgent(suite: Consumer, labels: string[], select?: strin
   if (select) options().find(option => option.querySelector(".option-name")?.textContent === select)!.click();
   else await trigger.trigger("click");
 }
+
+function pagePickerDisplay(suite: Consumer) {
+  const trigger = suite.app.get(".shell-nav-body .switch-trigger");
+  const avatar = trigger.find(".agent-avatar svg");
+  return { name: trigger.get(".switch-name").text(), icon: avatar.exists() ? avatar.attributes("class") : null };
+}
+
+const councilDisplay = { id: agentId, name: "Council adviser", icon: agents[0]!.icon };
+
+async function mountWithExcludingPage(options: Parameters<typeof mountConsumer>[2] = {}) {
+  const suite = await mountConsumer({ sessionId: known }, undefined, {
+    report: true, pageCandidates: () => ({ agents: [agents[1]!], defaultAgentId: peerAgentId }), ...options,
+  });
+  const ordinary = () => suite.app.get("[data-agent-picker-placement]");
+  await vi.waitFor(() => expect(registeredState(suite)).toMatchObject({ sessionId: known, agentTarget: { primaryKey: agentId } }));
+  await vi.waitFor(() => expect(ordinary().get(".switch-name").text()).toBe(councilDisplay.name));
+  const icon = ordinary().get(".agent-avatar svg").attributes("class");
+  const reply = suite.center().get(".response").element;
+  await pairedPage(suite);
+  const skill = pageSkill("first-page-excludes-current-agent");
+  suite.display().skill(skill);
+  await vi.waitFor(() => {
+    expect(ordinary().isVisible()).toBe(false);
+    expect(suite.sent.some(request => request.path === "/api/assistant/agents"
+      && new URLSearchParams(request.search).get("entryKey") === skill.entryKey)).toBe(true);
+  });
+  await choosePageAgent(suite, ["Budget analyst"]);
+  return { suite, ordinary, icon, reply };
+}
+
+it("preserves the authorized agent name and avatar on the first excluding paired page", async () => {
+  const { suite, ordinary, icon, reply } = await mountWithExcludingPage();
+  expect(ordinary().isVisible()).toBe(false);
+  expect.soft(pagePickerDisplay(suite)).toEqual({ name: councilDisplay.name, icon });
+  expect.soft(registeredState(suite)).toMatchObject({ sessionId: known, selectedAgentDisplay: councilDisplay });
+  expect(suite.center().get(".response").element).toBe(reply);
+  await suite.display().close();
+  await vi.waitFor(() => {
+    expect(ordinary().isVisible()).toBe(true);
+    expect(ordinary().get(".switch-name").text()).toBe(councilDisplay.name);
+    expect(ordinary().get(".agent-avatar svg").attributes("class")).toBe(icon);
+  });
+  expect(suite.center().get(".response").element).toBe(reply);
+  expect(registeredState(suite)).toMatchObject({ sessionId: known, agentTarget: { primaryKey: agentId } });
+  expect(suite.sent.filter(request => request.path === "/api/assistant/agents"
+    && !new URLSearchParams(request.search).get("entryKey"))).toEqual([]);
+});
+
+it.each(["forbidden", "without-selected"] as const)("retains the displayed agent while refreshing and clears on %s", async outcome => {
+  type Answer = "ready" | "forbidden" | "without-selected";
+  let answer = Promise.resolve<Answer>("ready");
+  const { suite, ordinary, icon, reply } = await mountWithExcludingPage({ pickerRead: () => answer });
+  expect.soft(pagePickerDisplay(suite)).toEqual({ name: councilDisplay.name, icon });
+  const host = suite.app.getComponent(NativeConversationPanel).getComponent(PanelHost);
+  const count = suite.reads("rows").length;
+  let release!: (value: Answer) => void;
+  answer = new Promise(resolve => { release = resolve; });
+  try {
+    host.vm.refresh(null);
+    await vi.waitFor(() => expect(suite.reads("rows").length).toBeGreaterThan(count));
+    expect.soft(pagePickerDisplay(suite)).toEqual({ name: councilDisplay.name, icon });
+  } finally {
+    release(outcome);
+  }
+  await vi.waitFor(() => expect(ordinary().get(".switch-name").text()).toBe("Agent"));
+  expect.soft(registeredState(suite)).toMatchObject({ selectedAgentDisplay: null });
+  expect(pagePickerDisplay(suite)).toEqual({ name: "Agent", icon: null });
+  expect(suite.center().get(".response").element).toBe(reply);
+  expect(registeredState(suite)).toMatchObject({ sessionId: known, agentTarget: { primaryKey: agentId } });
+  await choosePageAgent(suite, ["Budget analyst"]);
+  answer = Promise.resolve("ready");
+  host.vm.refresh(null);
+  await vi.waitFor(() => expect(ordinary().get(".switch-name").text()).toBe(councilDisplay.name));
+  expect.soft(pagePickerDisplay(suite)).toEqual({ name: councilDisplay.name, icon });
+});
+
+it("uses the new agent display when another admitted conversation is selected", async () => {
+  let candidate = agents[1]!;
+  const { suite, icon } = await mountWithExcludingPage({
+    pageCandidates: () => ({ agents: [candidate], defaultAgentId: candidate.id }),
+  });
+  expect.soft(pagePickerDisplay(suite)).toEqual({ name: councilDisplay.name, icon });
+  await suite.display().close();
+  candidate = agents[0]!;
+  await suite.router.replace({ path: use.path, query: { sessionId: unseen } });
+  await vi.waitFor(() => expect(registeredState(suite)).toMatchObject({
+    sessionId: unseen, agentTarget: { primaryKey: peerAgentId },
+  }));
+  const ordinary = suite.app.get("[data-agent-picker-placement]");
+  await vi.waitFor(() => expect(ordinary.get(".switch-name").text()).toBe(agents[1]!.name));
+  const newIcon = ordinary.get(".agent-avatar svg").attributes("class");
+  expect(newIcon).not.toBe(icon);
+  await pairedPage(suite);
+  const skill = pageSkill("second-page-excludes-current-agent");
+  suite.display().skill(skill);
+  await vi.waitFor(() => {
+    expect(ordinary.isVisible()).toBe(false);
+    expect(suite.sent.some(request => request.path === "/api/assistant/agents"
+      && new URLSearchParams(request.search).get("entryKey") === skill.entryKey)).toBe(true);
+  });
+  await choosePageAgent(suite, [candidate.name]);
+  expect.soft(pagePickerDisplay(suite)).toEqual({ name: agents[1]!.name, icon: newIcon });
+  expect(registeredState(suite)).toMatchObject({ sessionId: unseen, agentTarget: { primaryKey: peerAgentId } });
+});
+
+it("clears the registered agent display when the selected object is cleared", async () => {
+  let empty = false;
+  const suite = await mountConsumer({ sessionId: known }, undefined, { emptyChatCandidates: () => empty });
+  await vi.waitFor(() => expect(suite.app.get("[data-agent-picker-placement] .switch-name").text()).toBe(councilDisplay.name));
+  expect.soft(registeredState(suite)).toMatchObject({ selectedAgentDisplay: councilDisplay });
+  const conversation = suite.app.getComponent(NativeConversationPanel);
+  const previousReads = suite.reads("candidates").length;
+  empty = true;
+  conversation.getComponent(PanelHost).vm.refresh(null);
+  await vi.waitFor(() => expect(suite.reads("candidates").length).toBeGreaterThan(previousReads));
+  await flushPromises();
+  await suite.app.get(".shell-nav-body .nav-item.primary").trigger("click");
+  await vi.waitFor(() => expect(registeredState(suite)).toMatchObject({ sessionId: null }));
+  conversation.vm.applyState({ agentTarget: null });
+  await vi.waitFor(() => expect(registeredState(suite)).toMatchObject({ agentTarget: null }));
+  expect.soft(registeredState(suite)).toMatchObject({ selectedAgentDisplay: null });
+  expect(suite.app.get("[data-agent-picker-placement] .switch-name").text()).toBe("Agent");
+  expect(suite.app.find("[data-agent-picker-placement] .agent-avatar").exists()).toBe(false);
+});
 
 it("keeps a registered running reply on its agent when page skill excludes it and lets the reader switch", async () => {
   const home = pageSkill("report-home");
