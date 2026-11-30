@@ -63,11 +63,9 @@ public class OntologyQueryController {
     return ontology.distinct(body, access(request));
   }
   @PostMapping("/ontology/query/execute-dsl")
-  public Object execute(@RequestBody JSONObject body, HttpServletRequest request) {
-    if (body.keySet().equals(java.util.Set.of("queryRef")))
-      return ontology.executePackage(body.getJSONObject("queryRef"), access(request));
-    if (!body.keySet().equals(java.util.Set.of("dsl")))
-      throw new IllegalArgumentException("Only dsl is accepted; identity comes from credentials");
+  public Object executeDsl(@RequestBody JSONObject body, HttpServletRequest request) {
+    if (body.size() != 1 || !(body.get("dsl") instanceof Map<?, ?> dsl) || dsl.isEmpty())
+      throw new IllegalArgumentException("Expected a single non-empty DSL object in the dsl property");
     return ontology.execute(body.getJSONObject("dsl"), access(request));
   }
   @PostMapping("/ontology/query/metrics/search")

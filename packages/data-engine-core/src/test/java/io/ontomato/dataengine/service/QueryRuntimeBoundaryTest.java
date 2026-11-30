@@ -98,6 +98,7 @@ class QueryRuntimeBoundaryTest {
         new OntologyQueryService(
             admin, dsl, mock(MetricViewService.class), mock(KnowledgeDao.class));
     org.springframework.test.util.ReflectionTestUtils.setField(ontology, "grants", grants);
+    org.springframework.test.util.ReflectionTestUtils.setField(ontology, "executedQueries", new ExecutedQueryTracker());
     when(dsl.executeV1(any(), any(), any()))
         .thenReturn(Map.of("data", List.of(Map.of("answer", List.of()))));
     var controller =

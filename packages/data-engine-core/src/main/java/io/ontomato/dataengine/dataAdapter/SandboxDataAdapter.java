@@ -1,5 +1,9 @@
 package io.ontomato.dataengine.dataAdapter;
 
+import io.ontomato.dataengine.config.DataRagConfig;
+import io.ontomato.dataengine.dao.VectorResourceDao;
+import io.ontomato.dataengine.service.sys.bean.permission.RowPermission;
+import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONWriter;
@@ -24,6 +28,35 @@ public abstract class SandboxDataAdapter implements DataAdapter {
         return definitions.stream()
             .filter(definition -> sandboxTarget.classTables().containsKey((String) definition.get("className")))
             .<Map<String, Object>>map(java.util.LinkedHashMap::new).toList();
+    }
+
+    @Override
+    public Map<String, Object> query(JSONObject dsl, String sandboxId, String domainId,
+            VectorResourceDao vectors, DataRagConfig config) throws Exception {
+        return query(dsl, sandboxId, domainId, vectors, config, new UserDataPermission());
+    }
+
+    @Override
+    public abstract Map<String, Object> query(JSONObject dsl, String sandboxId, String domainId,
+            VectorResourceDao vectors, DataRagConfig config, UserDataPermission permission) throws Exception;
+
+    /** Rebind logical row rules to the sandbox class names used by the DSL executor. */
+    protected final UserDataPermission sandboxRows(
+            String namespace, List<Map<String, Object>> classes, UserDataPermission permission) {
+        var rows = new UserDataPermission();
+        rows.setFullData(permission.isFullData() || permission.getFullRowPermissions().contains("*"));
+        if (rows.isFullData()) return rows;
+        for (var definition : classes) {
+            String name = (String) definition.get("className");
+            String physical = sandboxClassName(namespace, name);
+            if (permission.getFullRowPermissions().contains(name)) {
+                rows.getFullRowPermissions().add(physical);
+                continue;
+            }
+            for (var rule : permission.getRowPermissionByClassName(name))
+                rows.getRowPermissions().add(new RowPermission(rule.getPostId(), physical, rule.getCustomMqlFragment()));
+        }
+        return rows;
     }
 
     protected final String rewriteSandboxDsl(String source, String namespace) {

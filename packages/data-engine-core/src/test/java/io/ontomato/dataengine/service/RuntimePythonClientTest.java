@@ -185,7 +185,7 @@ class RuntimePythonClientTest {
   void pythonFailureUsesHostQueryEvidenceAndNeverMessageContents() throws Exception {
     // Exercise actual Python traceback formatting without a runtime, database or model.
     var process = new ProcessBuilder("python3", "-c",
-        "exec(compile(\"def fail():\\n    raise ValueError('private-value')\\nfail()\\n\", 'program.py', 'exec'))").start();
+        "exec(compile(\"def fail():\\n    raise ValueError('private-value')\\nfail()\\n\", 'main.py', 'exec'))").start();
     String stderr = new String(process.getErrorStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
     assertEquals(1, process.waitFor());
     var runtime = mock(RuntimeCodeClient.class);
@@ -200,7 +200,7 @@ class RuntimePythonClientTest {
     var executor = new PythonExecuteServiceImpl(runtime, grants);
     var result = executor.execute("session", "# ontomato-python:2", 1, "en",
         PythonAuthority.read("user", "domain").forExecution(execution), new JSONObject(), Map.of());
-    assertTrue(result.getError().contains("program.py line 2")
+    assertTrue(result.getError().contains("main.py line 2")
         && result.getError().contains("column t.hj_dj does not exist"), result.getError());
     // The runtime's own diagnostic is never the evidence.
     assertFalse(result.getError().contains("private runtime diagnostic"), result.getError());
@@ -226,7 +226,7 @@ class RuntimePythonClientTest {
         .thenReturn(JSONObject.parseObject(
             "{\"status\":\"stopped\",\"exitCode\":0,\"errorMessage\":null,\"outputs\":[{\"name\":\"stderr\"}]}"));
     when(runtime.output(anyString(), anyString(), eq("stderr")))
-        .thenReturn("program.py:4: DeprecationWarning: datetime.utcnow() is deprecated");
+        .thenReturn("main.py:4: DeprecationWarning: datetime.utcnow() is deprecated");
     QueryGrantService grants = mock(QueryGrantService.class);
 
     var result =
@@ -293,7 +293,7 @@ class RuntimePythonClientTest {
             new PythonExecuteServiceImpl(runtime, grants)
                 .execute(
                     "s",
-                    "print(1)",
+                    "# ontomato-python:2\nprint(1)",
                     1,
                     "en",
                     PythonAuthority.calculation("d").forExecution(id),

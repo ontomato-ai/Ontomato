@@ -14,6 +14,7 @@ import io.ontomato.dataengine.service.impl.*;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import io.ontomato.dataengine.config.BusinessConfig;
 import io.ontomato.dataengine.dao.*;
+import io.ontomato.dataengine.bean.VectorResource;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.controller.WriteFunctionOperationController;
 import java.net.*;
@@ -35,6 +36,64 @@ import org.springframework.web.context.request.*;
  * embedding service.
  */
 class ActionTrialPostgresIntegrationTest {
+ @Test
+ void sandboxQueryKeepsVectorRankAndAddsRowPermissionAfterTimeConversion() throws Exception {
+   var definitions = JSONArray.of(JSONObject.of("className", "/Employee", "attrs", JSONArray.of(
+       JSONObject.of("name", "id", "type", "string", "primaryKey", true),
+       JSONObject.of("name", "hired", "type", "date"),
+       JSONObject.of("name", "profile", "type", "vector"))));
+   var rule = JSONObject.of("classDef", definitions);
+   var adapter = spy(new PostgreAdapter(new DataAdapterConnection(), rule));
+   doReturn(true).when(adapter).timeConditionsAsEpochMillis();
+   doReturn(TimeZone.getTimeZone("UTC")).when(adapter).timeConditionZone();
+   var sandbox = new SandboxTarget("sample", "dep001", "sample",
+       Map.of("/Employee", "sandbox_employee"), Map.of(),
+       Map.of(SandboxTarget.vectorKey("/Employee", "profile"), "sandbox_profile"));
+   adapter.forSandbox(sandbox);
+
+   var query = JSON.parseObject("""
+       {"answer":{"steps":[{
+         "graph":{"patterns":[{"objects":[{"idx":0,"variable":"e","class":"Employee",
+           "conditions":{"properties":{"operator":"logic","and":[{"field":"hired","operator":">=","value":"2026-01-01"}]}}}]}]},
+         "output":{"to_user":true,"fields":[{"variable":"e","field":"profile","query":"engineer","topK":2,"as":"profile"}]}
+       }]}}
+       """);
+   var permission = new UserDataPermission();
+   permission.addRowPermission("member", "/Employee",
+       "{\"operator\":\"logic\",\"and\":[{\"field\":\"hired\",\"operator\":\"<\",\"value\":\"2027-01-01\"}]}");
+   var vectors = mock(VectorResourceDao.class);
+   var nearest = new VectorResource();
+   nearest.setObjectId("a");
+   nearest.setPath("nearest.txt");
+   var second = new VectorResource();
+   second.setObjectId("b");
+   second.setPath("second.txt");
+   when(vectors.find("engineer", 2, "sandbox_employee", "profile", "contract", "sandbox_profile"))
+       .thenReturn(List.of(nearest, second));
+
+   var executed = org.mockito.ArgumentCaptor.forClass(String.class);
+   doReturn("""
+       [{"answer":[{"profile":[{"path":"second.txt"}]},{"profile":[{"path":"nearest.txt"}]}]}]
+       """).when(adapter).executeDsl(executed.capture(), isNull(), eq(DslExecutionMode.OPTIMIZED), anyList());
+   var config = new io.ontomato.dataengine.config.DataRagConfig();
+   config.setCardBaseUrl("http://fixture");
+   var result = JSONObject.from(adapter.query(query, "sample", "contract", vectors, config, permission));
+   var data = result.getJSONArray("data").getJSONObject(0).getJSONArray("answer");
+   assertTrue(data.getJSONObject(0).getJSONArray("profile").getJSONObject(0).getString("path").endsWith("/nearest.txt"));
+   assertTrue(data.getJSONObject(1).getJSONArray("profile").getJSONObject(0).getString("path").endsWith("/second.txt"));
+
+   var step = JSON.parseArray(executed.getValue()).getJSONObject(0).getJSONObject("answer")
+       .getJSONArray("steps").getJSONObject(0);
+   var object = step.getJSONObject("graph").getJSONArray("patterns").getJSONObject(0)
+       .getJSONArray("objects").getJSONObject(0);
+   assertEquals("sandbox_employee", object.getString("class"));
+   assertNull(step.getJSONObject("output").getJSONArray("fields").getJSONObject(0).get("query"));
+   var predicates = object.getJSONObject("conditions").getJSONObject("properties").toJSONString();
+   assertTrue(predicates.contains("1767225600000"), predicates);
+   assertTrue(predicates.contains("2027-01-01"), predicates);
+   assertTrue(predicates.contains("\"operator\":\"in\""), predicates);
+ }
+
  @Test @Timeout(120)
  void trialWritesReadBackAndNeverTouchLive() throws Exception {
    String database=Objects.requireNonNull(System.getenv("RUNTIME_TEST_DATABASE_URL"));
@@ -85,7 +144,7 @@ class ActionTrialPostgresIntegrationTest {
     ReflectionTestUtils.setField(grants,"contexts",sandboxes);
     ReflectionTestUtils.setField(writes,"dataSandboxes",sandboxes);
     var admin=mock(AdminService.class);when(admin.getJSONRule("contract")).thenAnswer(call->JSON.parseObject(rule.toJSONString()));
-    var ontology=new OntologyQueryService(admin,null,null,null);ReflectionTestUtils.setField(ontology,"writes",writes);ReflectionTestUtils.setField(ontology,"grants",grants);
+    var ontology=new OntologyQueryService(admin,null,null,null);ReflectionTestUtils.setField(ontology,"writes",writes);ReflectionTestUtils.setField(ontology,"grants",grants);ReflectionTestUtils.setField(ontology,"executedQueries",new ExecutedQueryTracker());
     var http=new WriteFunctionOperationController();ReflectionTestUtils.setField(http,"jsonRuleDao",rules);ReflectionTestUtils.setField(http,"writeFunctionOperationService",writes);
     ontologyHttp=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
     ontologyHttp.createContext("/",exchange->{
@@ -98,7 +157,7 @@ class ActionTrialPostgresIntegrationTest {
           case "/writeFunctionOperation/delete"->http.delete(body);
           case "/writeFunctionOperation/createEdge"->http.createEdge(body);
           case "/writeFunctionOperation/deleteEdge"->http.deleteEdge(body);
-          case "/ontology/query/execute-dsl"->body.containsKey("queryRef") ? ontology.executePackage(body.getJSONObject("queryRef"),new QueryAccessService.Access(owner,permission,claims,exchange.getRequestHeaders().getFirst("tk"),claims.getLong("expiresAt"))) : ontology.execute(body.getJSONObject("dsl"),new QueryAccessService.Access(owner,permission,claims,exchange.getRequestHeaders().getFirst("tk"),claims.getLong("expiresAt")));
+          case "/ontology/query/execute-dsl"->ontology.execute(body.getJSONObject("dsl"),new QueryAccessService.Access(owner,permission,claims,exchange.getRequestHeaders().getFirst("tk"),claims.getLong("expiresAt")));
           default->throw new IllegalArgumentException("Unexpected endpoint");
         };
         byte[] bytes=JSON.toJSONBytes(result);exchange.sendResponseHeaders(200,bytes.length);exchange.getResponseBody().write(bytes);
@@ -246,7 +305,7 @@ class ActionTrialPostgresIntegrationTest {
       pkg.getJSONObject("manifest").put("parameterBindings",new JSONArray());
       pkg.getJSONObject("manifest").getJSONObject("computation").getJSONArray("operations").getJSONObject(0).put("expression","SUM(employees.age)");
       pkg.getJSONObject("manifest").getJSONObject("computation").getJSONArray("operations").getJSONObject(0).getJSONArray("inputs").getJSONObject(0).put("key","age");
-      pkg.getJSONArray("files").getJSONObject(1).put("content","# ontomato-python:2\nimport json\nfrom query_runtime import execute_dsl_file\nrows=execute_dsl_file('queries/employees.json')\nprint(json.dumps({'answer':[{'total':sum(row['age'] for row in rows)}]}))\n");
+      pkg.getJSONArray("files").getJSONObject(1).put("content","# ontomato-python:2\nimport json\nfrom pathlib import Path\nfrom query_runtime import query\nrows=query(json.loads(Path('package/queries/employees.json').read_text(encoding='utf-8')))\nprint(json.dumps({'answer':[{'total':sum(row['age'] for row in rows)}]}))\n");
       read=QueryPackageExecution.execute(UUID.randomUUID().toString(),pkg,JSONObject.of("threshold",20),JSONObject.of("total","Total"),access,"en",1,ontology,python);
       assertEquals(144,read.rows().getJSONObject(0).getIntValue("total"));
       for(var readPackage:List.of(dsl,pkg)) {

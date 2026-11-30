@@ -54,7 +54,7 @@ public final class QueryPackageExecution {
     } else {
       var authority = PythonAuthority.read(access.user().getId(), access.user().getDomainId()).withExecution(access.executionUserId(),access.initiatorUserId())
           .withClasses(QueryAccessService.classScope(access.permission(), access.classNames()))
-          .withTarget(access.target()).forExecution(id).withPackage(bundle, values);
+          .withTarget(access.target()).forExecution(id);
       if (access.grant() != null) authority = authority.withParent(new PythonAuthority.ParentGrant(
           access.credential(), access.grant().getString("runId"), access.grant().getLongValue("expiresAt")));
       var inputs = new LinkedHashMap<String, String>();

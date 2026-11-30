@@ -350,13 +350,13 @@ class QueryPermissionPolicyTest {
         .withTarget(new ExecutionTarget("ctx", "sandbox-a", List.of("/Employee"), Long.MAX_VALUE));
     var match = new CapabilityGrantLookup.Match("/Employee", "org_code", List.of("ORG-X"));
     var args = org.mockito.ArgumentCaptor.forClass(JSONObject.class);
-    when(writes.query(args.capture(), eq("sandbox-a"), eq("domain"))).thenReturn(
+    when(writes.query(args.capture(), eq("sandbox-a"), eq("domain"), eq(perm))).thenReturn(
         JSONObject.of("data", JSONArray.of(JSONObject.of("answer", new JSONArray()))));
     assertFalse(ontology.actionTargetExists(new io.ontomato.dataengine.bean.action.ActionTarget("/Employee", "employee"),
         "0001", new CapabilityGrantLookup.Admission(false, List.of(match)), access));
     var graph = args.getValue().getJSONObject("answer").getJSONArray("steps").getJSONObject(0).getJSONObject("graph");
     String filter = graph.toJSONString();
-    for (String value : List.of("staff_code", "0001", "org_code", "ORG-X", "department", "sales")) assertTrue(filter.contains(value));
+    for (String value : List.of("staff_code", "0001", "org_code", "ORG-X")) assertTrue(filter.contains(value));
     verifyNoInteractions(dsl);
   }
 }
