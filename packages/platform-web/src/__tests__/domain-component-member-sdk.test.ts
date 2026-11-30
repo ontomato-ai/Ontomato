@@ -1,7 +1,11 @@
 import { ref } from "vue";
 import { flushPromises } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
-import { expect, it, vi } from "vitest";
+import { expect, expectTypeOf, it, vi } from "vitest";
+import { sessionRunNotices } from "@ontomato/agent-shell-ui";
+import type { AgentHostSessionRunFrame } from "@ontomato/contracts/agent-host";
+import type { AgentSessionReplyValue, useAgentSessionReader } from "@ontomato/apps-sdk/chat";
+import type { PanelWriteResult } from "../../../apps-sdk/src/panel/instance";
 import { agentSessionHistoryValueSchema, agentSessionReplyItemSchema, agentSessionRunSnapshotValueSchema, agentSessionTaskProcessItemSchema, type AgentSessionPublicEvent } from "@ontomato/contracts/agent-session-read-values";
 import { agentSessionTaskSnapshotSchema } from "@ontomato/contracts/agent-session-task-snapshot";
 import { AGENT_SESSION, ANSWER_AGENT_SESSION, CANCEL_AGENT_SESSION, SEND_AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
@@ -30,14 +34,44 @@ it("offers the same member SDK to an authored component without exposing the pan
   expect(names).not.toContain("mountPanel");
 });
 
+it("offers useAgentSessionReader through the domain chat SDK", async () => {
+  type Reader = ReturnType<typeof useAgentSessionReader>;
+  expectTypeOf<Reader["reply"]["value"]>().toEqualTypeOf<AgentSessionReplyValue | null>();
+  expectTypeOf<Parameters<Reader["refreshTail"]>[0]>().toEqualTypeOf<PanelWriteResult | undefined>();
+  const component = await loadDomainComponent({
+    domainId: "author-fixture", componentId: "domain-component:member-session-reader-sdk", revision: 1,
+    source: { template: "<output />", module: `
+      import { useAgentSessionReader } from "@ontomato/sdk/chat";
+      export default { name: typeof useAgentSessionReader };
+    ` },
+  });
+  expect(component).toHaveProperty("name", "function");
+});
+
 it("runs the published conversation example through write receipts and reply and task observation lifecycles", async () => {
   const section = guide.split("## Custom conversation presentation\n")[1]!;
-  const module = section.split("```js\n")[1]!.split("\n```")[0]!;
+  const module = section.split("```js\n")[1]!.split("\n```")[0]!
+    .replace("const reader = useAgentSessionReader();", `const reader = useAgentSessionReader();
+      const otherReader = useAgentSessionReader();
+      const shared = reader.history === otherReader.history && reader.reply === otherReader.reply
+        && reader.historyState === otherReader.historyState && reader.replyState === otherReader.replyState;
+      const held = shallowRef(false);
+      let heldReceipt;
+      async function holdReceipt() {
+        heldReceipt = await send.run({ message: "Held successful write" });
+        held.value = heldReceipt.decision === "confirm" && heldReceipt.response.kind === "dispatched"
+          && heldReceipt.response.outcome?.kind === "success";
+      }
+      function refreshHeld() {
+        if (held.value) return reader.refreshTail(heldReceipt);
+      }`)
+    .replace("...reader, ...tasks, draft,", "...reader, ...tasks, shared, held, holdReceipt, refreshHeld, draft,");
   const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
   const date = "2026-11-30T00:00:00.000Z";
   const sessionId = id(1), runId = id(2), streamId = id(3), taskId = id(4), childId = id(5), childStream = id(6);
+  const peer = id(14), peerRun = id(15), peerStream = id(16);
   const target = { kind: "object", objectType: AGENT_SESSION } as const;
-  const selected = { className: AGENT_SESSION, primaryKey: sessionId };
+  const selected = (primaryKey: string) => ({ className: AGENT_SESSION, primaryKey });
   const datum = (read: string) => ({ source: { object: { input: "sessionTarget" } }, read, params: {} });
   const ids = { send: SEND_AGENT_SESSION, answer: ANSWER_AGENT_SESSION, cancel: CANCEL_AGENT_SESSION };
   const bindings = Object.fromEntries(Object.entries(ids).map(([name, id]) =>
@@ -60,10 +94,11 @@ it("runs the published conversation example through write receipts and reply and
   }));
   const card = { kind: "agent" as const, id: taskId, root: { runId, sessionId }, parentTaskId: null, createdAt: date,
     status: "running" as const, error: null, agentName: "Analyst", title: "Read the source", process: { mode: "inline" as const } };
-  const taskValue = (queued: boolean) => agentSessionTaskSnapshotSchema.parse({ sessionId, tasks: [card],
-    queuedRuns: queued ? [{ runId, inputIds: [id(9)] }] : [], preparationFailures: [] });
+  const taskValue = (id: string) => agentSessionTaskSnapshotSchema.parse({
+    sessionId: id, tasks: id === sessionId ? [card] : [], queuedRuns: [], preparationFailures: [],
+  });
   const record = { id: id(10), runId, messageSeq: 1, contextSeq: 1, message: {
-    role: "assistant" as const, content: [{ type: "text" as const, text: "Settled assistant text" }], stopReason: "stop", timestamp: 1,
+    role: "assistant" as const, content: [{ type: "text" as const, text: "Settled assistant text" }], stopReason: "stop" as const, timestamp: 1,
   } };
   const cut = (seq: number, stopped = false) => ({
     type: "snapshot" as const,
@@ -73,23 +108,32 @@ it("runs the published conversation example through write receipts and reply and
       messages: [], pendingQuestions: [], pendingMessages: [], artifacts: [],
     }),
   });
-  const history = (latestRun: ReturnType<typeof cut>["snapshot"] | null, seed: string | null, messages: unknown[] = []) =>
-    agentSessionHistoryValueSchema.parse({
-      session: { id: sessionId, agentId: id(11), applicationId: "agents", title: "Conversation example", createdAt: date, updatedAt: date,
-        latestRun: latestRun ? { id: runId, status: latestRun.run.status, stopReason: latestRun.run.stopReason } : null },
-      messages, pendingQuestions: [], runs: [], latestRun, replyPosition: seed,
-      page: { olderCursor: null, nextCursor: null, throughCursor: `${sessionId}:0`, messageSeq: messages.length },
-    });
+  const history = (latestRun: ReturnType<typeof cut>["snapshot"] | null, seed: string | null, messages: unknown[] = [],
+    forSession = sessionId) => agentSessionHistoryValueSchema.parse({
+    session: { id: forSession, agentId: id(11), applicationId: "agents", title: forSession === peer ? "Other session" : "Conversation example",
+      createdAt: date, updatedAt: date, latestRun: latestRun ? {
+        id: latestRun.run.id, status: latestRun.run.status, stopReason: latestRun.run.stopReason,
+      } : null },
+    messages, pendingQuestions: [], runs: [], latestRun, replyPosition: seed,
+    page: { olderCursor: null, nextCursor: null, throughCursor: `${forSession}:0`, messageSeq: messages.length },
+  });
   let tail = history(null, null);
-  let historyCalls = 0;
+  const otherCut = cut(1).snapshot;
+  const otherTail = history({ ...otherCut, cursor: { runId: peerRun, streamId: peerStream, seq: 1 },
+    run: { ...otherCut.run, id: peerRun } }, "other-owner-seed", [], peer);
+  const notice = ref<AgentHostSessionRunFrame | null>(null);
+  const historyTargets: string[] = [];
+  let terminalTail: Promise<void> | undefined;
+  const historyCalls = () => historyTargets.length;
   const intentId = id(12);
   let confirmations = 0;
+  let preparations = 0;
   let receipt: PanelOperationConfirmationResult;
   const success = (data: Record<string, RuntimeJsonValue>): PanelOperationConfirmationResult => ({
     decision: "confirm", response: { kind: "dispatched", intentId, outcome: { kind: "success", data } },
   });
   const deliver = (delivery: "run" | "steer" | "receipt", status = "running") =>
-    success({ delivery: { delivery, status, runId, messageId: id(9) } });
+    success({ sessionId, delivery: { delivery, status, runId, messageId: id(9) } });
   const observations: { request: PanelMemberLiveReadRequest; handlers: PanelObserveHandlers; closed: boolean }[] = [];
   const follow = (name: string) => observations.filter(({ request }) => request.dataName === name);
   const element = document.createElement("div");
@@ -100,9 +144,12 @@ it("runs the published conversation example through write receipts and reply and
     manifest: { state: { session: { type: target, personal: false, deepLink: false, external: false } },
       members: { chat: { target: { projectionId: projection.id }, inputs: { sessionTarget: { state: "session" } } } } },
     run: { pageKey: "published-example", url: () => "/published-example", label: () => "Conversation example",
-      initial: { session: selected }, state: () => {}, context: () => {}, operations: () => {}, dirty: () => {}, failed: error => { throw error; } },
+      initial: { session: selected(sessionId) }, state: () => {}, context: () => {}, operations: () => {}, dirty: () => {}, failed: error => { throw error; } },
     mounted: mount => { mounted = mount; },
-    install(app) { app.use(createI18n({ legacy: false, locale: "en", messages: { en } })); },
+    install(app) {
+      app.use(createI18n({ legacy: false, locale: "en", messages: { en } }));
+      app.provide(sessionRunNotices, notice);
+    },
     readProjection: async () => ({ projection, domainComponent: {
       domainId: "author-fixture", componentId: projection.componentId, revision: 1,
       source: { module, template: `<section>
@@ -110,7 +157,10 @@ it("runs the published conversation example through write receipts and reply and
         <button class="answer" @click="answerQuestion('Square', '${id(13)}', 1)">Answer</button>
         <button class="stop" @click="stopRun('${runId}')">Stop</button>
         <button v-if="taskSnapshot.status === 'ready'" class="expand" @click="expandTask(taskSnapshot.value.tasks[0])">Expand</button>
+        <button class="hold" @click="holdReceipt">Hold receipt</button><button class="refresh-held" @click="refreshHeld">Refresh held</button>
+        <span class="shared">{{ shared }}</span><span class="held">{{ held }}</span>
         <span class="send-state">{{ sendState.status }}</span><span class="history">{{ history?.messages }}</span>
+        <span class="reply">{{ reply?.messages }}</span><span class="session-title">{{ history?.session.title }}</span>
         <span class="write-error">{{ writeError }}</span><span class="task">{{ taskProcess?.messages }}</span>
       </section>` },
     } }),
@@ -118,15 +168,20 @@ it("runs the published conversation example through write receipts and reply and
     requests: { request: async (path, init) => {
       expect(path).toBe("/panel-operations/intents");
       const { operationId } = JSON.parse(String(init?.body));
-      return Response.json({ intentId, operationId, label: "Confirm write", confirmation: { kind: "none" } });
+      return Response.json({ intentId: id(30 + preparations++), operationId, label: "Confirm write", confirmation: { kind: "none" } });
     } },
-    confirmOperation: async () => { confirmations++; return receipt; },
+    confirmOperation: async ({ intentId }) => {
+      confirmations++;
+      return receipt.decision === "cancel" ? receipt : { ...receipt, response: { ...receipt.response, intentId } };
+    },
     read: async (request): Promise<ProductPanelReadResponse> => {
       if (request.operations) return { status: "ready", value: descriptors };
-      if (request.dataName === "taskSnapshot") return { status: "ready", value: taskValue(false) };
+      const bound = request.inputs.sessionTarget as { primaryKey: string };
+      if (request.dataName === "taskSnapshot") return { status: "ready", value: taskValue(bound.primaryKey) };
       expect(request.dataName).toBe("history");
-      historyCalls++;
-      return { status: "ready", value: tail };
+      historyTargets.push(bound.primaryKey);
+      if (bound.primaryKey === sessionId) await terminalTail;
+      return { status: "ready", value: bound.primaryKey === peer ? otherTail : tail };
     },
     observe(request, handlers) {
       const observation = { request, handlers, closed: false };
@@ -141,6 +196,8 @@ it("runs the published conversation example through write receipts and reply and
   try {
     await sdk.mountPanel({});
     await vi.waitFor(() => expect(element.querySelector(".send-state")?.textContent).toBe("ready"));
+    expect(element.querySelector(".shared")?.textContent).toBe("true");
+    await vi.waitFor(() => expect(historyTargets).toEqual([sessionId]));
     const input = element.querySelector<HTMLInputElement>("input")!;
     const text = (selector: string) => element.querySelector(selector)?.textContent;
     const click = (name: string) => element.querySelector<HTMLButtonElement>(`button.${name}`)!.click();
@@ -152,15 +209,15 @@ it("runs the published conversation example through write receipts and reply and
     await vi.waitFor(() => expect(input.value).toBe(""));
     expect(follow("reply")).toHaveLength(0);
     tail = history(cut(1).snapshot, "first-owner-seed");
-    follow("taskSnapshot")[0]!.handlers.value!({ status: "ready", value: taskValue(true) });
+    notice.value = { type: "run_started", sessionId, runId };
     await vi.waitFor(() => expect(follow("reply")).toHaveLength(1));
     expect(follow("reply")[0]!.request.runtimeParams).toEqual({ position: "first-owner-seed" });
 
     const live = follow("reply")[0]!;
-    let before = historyCalls;
+    let before = historyCalls();
     receipt = deliver("steer");
     click("answer");
-    await vi.waitFor(() => expect(historyCalls).toBe(before + 1));
+    await vi.waitFor(() => expect(historyCalls()).toBe(before + 1));
     expect(live.closed).toBe(false);
     expect(follow("reply")).toHaveLength(1);
     live.handlers.end({ status: "error", message: "Observation ended" });
@@ -171,42 +228,62 @@ it("runs the published conversation example through write receipts and reply and
     const resumed = follow("reply")[1]!;
     expect(resumed.request.runtimeParams).toEqual({ position: "same-run-new-seed" });
 
-    before = historyCalls;
+    before = historyCalls();
     receipt = deliver("receipt", "completed");
     click("answer");
-    await vi.waitFor(() => expect(historyCalls).toBe(before + 1));
+    await vi.waitFor(() => expect(historyCalls()).toBe(before + 1));
     expect(follow("reply")).toHaveLength(2);
     expect(resumed.closed).toBe(false);
 
     type("Keep this draft");
-    before = historyCalls;
+    before = historyCalls();
     const confirmCount = confirmations;
     receipt = { decision: "cancel" };
     click("send");
     await vi.waitFor(() => expect(confirmations).toBe(confirmCount + 1));
     await flushPromises();
     expect(input.value).toBe("Keep this draft");
-    expect(historyCalls).toBe(before);
+    expect(historyCalls()).toBe(before);
     receipt = { decision: "confirm", response: { kind: "not-dispatched", intentId, code: "TARGET_CHANGED", message: "Target moved" } };
     click("send");
     await vi.waitFor(() => expect(text(".write-error")).toBe("Target moved"));
     expect(input.value).toBe("Keep this draft");
-    expect(historyCalls).toBe(before);
+    expect(historyCalls()).toBe(before);
     expect(resumed.closed).toBe(false);
 
     receipt = success({ runId, sessionId, accepted: true });
     click("stop");
-    await vi.waitFor(() => expect(historyCalls).toBe(before + 1));
+    await vi.waitFor(() => expect(historyCalls()).toBe(before + 1));
     expect(resumed.closed).toBe(false);
-    tail = history(cut(4, true).snapshot, null, [record]);
-    resumed.handlers.append([cut(3, true)], "terminal-owner-position");
+    const stopped = cut(5, true).snapshot;
+    tail = history({ ...stopped, messages: [record], run: { ...stopped.run, answerMessageId: record.id } }, null, [record]);
+    let finishTerminalTail!: () => void;
+    terminalTail = new Promise<void>(resolve => { finishTerminalTail = resolve; });
+    const finalItem = agentSessionReplyItemSchema.parse({ type: "event", envelope: {
+      sessionId, cursor: { runId, streamId, seq: 3 }, timestamp: date,
+      event: { type: "message_end", messageId: record.id, messageSeq: 1, contextSeq: 1, message: record.message },
+    } });
+    const endItem = agentSessionReplyItemSchema.parse({ type: "event", envelope: {
+      sessionId, cursor: { runId, streamId, seq: 4 }, timestamp: date,
+      event: { type: "agent_end", status: "stopped", stopReason: "stop", errorMessage: null,
+        answerMessageId: record.id, workspaceCommit: null },
+    } });
+    resumed.handlers.append([finalItem, endItem, endItem], "terminal-owner-position");
     await vi.waitFor(() => {
       expect(resumed.closed).toBe(true);
-      expect(text(".history")).toContain("Settled assistant text");
+      expect(text(".reply")).toContain("Settled assistant text");
+      expect(historyCalls()).toBe(before + 2);
     });
-    expect(historyCalls).toBe(before + 2);
+    expect(text(".history")).not.toContain("Settled assistant text");
+    finishTerminalTail();
+    await vi.waitFor(() => expect(text(".history")).toContain("Settled assistant text"));
+    notice.value = { type: "run_stopped", sessionId, runId };
+    await flushPromises();
+    expect(historyCalls()).toBe(before + 2);
     expect(follow("reply")).toHaveLength(2);
 
+    follow("taskSnapshot")[0]!.handlers.value!({ status: "ready", value: taskValue(sessionId) });
+    await vi.waitFor(() => expect(element.querySelector(".expand")).not.toBeNull());
     click("expand");
     await vi.waitFor(() => expect(follow("taskProcess")).toHaveLength(1));
     const child = follow("taskProcess")[0]!;
@@ -237,6 +314,78 @@ it("runs the published conversation example through write receipts and reply and
     expect(text(".task")).toContain("Child final");
     expect(text(".task")).not.toContain("Child interim");
     expect(text(".history")).not.toContain("Child final");
+
+    receipt = deliver("run");
+    click("hold");
+    await vi.waitFor(() => expect(text(".held")).toBe("true"));
+    mounted!.instance.state.set("session", selected(peer));
+    await vi.waitFor(() => {
+      expect(text(".session-title")).toBe("Other session");
+      expect(follow("reply")).toHaveLength(3);
+    });
+    expect(follow("reply")[2]!.request).toMatchObject({ inputs: { sessionTarget: selected(peer) },
+      runtimeParams: { position: "other-owner-seed" } });
+    const readsAtPeer = [...historyTargets];
+    click("refresh-held");
+    await flushPromises();
+    expect(historyTargets).toEqual(readsAtPeer);
+    expect(follow("reply")).toHaveLength(3);
+    expect(follow("reply")[2]!.closed).toBe(false);
+    expect(text(".session-title")).toBe("Other session");
+    expect(text(".reply")).not.toContain("Settled assistant text");
+  } finally {
+    mounted?.dispose();
+    element.remove();
+  }
+});
+
+it.each(["sessionTarget", "history", "reply"] as const)("names the missing %s binding during domain component setup", async missing => {
+  const date = "2026-11-30T00:00:00.000Z";
+  const type = { kind: "object", objectType: AGENT_SESSION } as const;
+  const session = { className: AGENT_SESSION, primaryKey: "10000000-0000-4000-8000-000000000001" };
+  const binding = missing === "sessionTarget" ? "anotherTarget" : "sessionTarget";
+  const data = Object.fromEntries(["history", "reply"].filter(name => name !== missing).map(read =>
+    [read, { source: { object: { input: binding } }, read, params: {} }]));
+  const projection: ProductProjection = {
+    id: "10000000-0000-4000-8000-000000000002", domainId: "author-fixture", ownerId: "author",
+    createdAt: date, updatedAt: date, revision: 1, editable: false, visibility: "domain",
+    name: "Missing reader binding", description: "Fixture", componentId: "domain-component:missing-reader-binding",
+    inputs: { [binding]: type }, outputs: {}, config: {}, data,
+  };
+  const element = document.createElement("div");
+  document.body.append(element);
+  const read = vi.fn(async (): Promise<ProductPanelReadResponse> => ({ status: "empty" }));
+  const observe = vi.fn(() => () => {});
+  let mounted: DirectPanelMount | undefined;
+  const sdk = panelModuleFor({
+    element, template: '<projection slot="chat"></projection>',
+    manifest: { state: { session: { type, personal: false, deepLink: false, external: false } },
+      members: { chat: { target: { projectionId: projection.id }, inputs: { [binding]: { state: "session" } } } } },
+    run: { pageKey: "missing-reader-binding", url: () => "/missing-reader-binding", label: () => "Missing reader binding",
+      initial: { session }, state: () => {}, context: () => {}, operations: () => {}, dirty: () => {},
+      failed: error => { throw error; } },
+    mounted: mount => { mounted = mount; },
+    install(app) { app.use(createI18n({ legacy: false, locale: "en", messages: { en } })); },
+    readProjection: async () => ({ projection, domainComponent: {
+      domainId: "author-fixture", componentId: projection.componentId, revision: 1,
+      source: { template: "<output />", module: `
+        import { useAgentSessionReader } from "@ontomato/sdk/chat";
+        export default { setup() { return useAgentSessionReader(); } };
+      ` },
+    } }),
+    loadDomainComponent,
+    requests: { request: async () => { throw new Error("Unexpected write request"); } },
+    confirmOperation: async () => { throw new Error("Unexpected write confirmation"); },
+    read, observe, expandPageComposer: () => false, messages: {}, locale: ref("en"), defaultLocale: "en",
+    nested: () => { throw new Error("Unexpected nested panel"); },
+    navigate: () => { throw new Error("Unexpected navigation"); },
+    use: { applicationId: "fixture", useId: "missing-reader-binding" },
+  });
+  try {
+    await sdk.mountPanel({});
+    await vi.waitFor(() => expect(element.textContent).toMatch(new RegExp(`AgentSessionReader.*missing.*\\b${missing}\\b`, "u")));
+    expect(read).not.toHaveBeenCalled();
+    expect(observe).not.toHaveBeenCalled();
   } finally {
     mounted?.dispose();
     element.remove();

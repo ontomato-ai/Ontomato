@@ -28,7 +28,7 @@ import { CLOSED_TARGET, carriedTargetIn, fileContextLine, pageContextLine, sameP
 import { panelRecordListSchema } from "@ontomato/contracts/panel-read-values";
 import { useShellLabels } from "@ontomato/workbench-ui/composables/useShellLabels";
 import { panelContextKey } from "../panel/context";
-import { observePanelInvocation } from "../panel/instance";
+import { observePanelInvocation, type PanelWriteResult } from "../panel/instance";
 import { panelMemberKey, useMemberData, useMemberOutput, useMemberParam } from "../panel/member";
 import { memberReadError, usePanelAgentConversation } from "./usePanelAgentConversation";
 
@@ -508,7 +508,7 @@ if (hasReads && panel && member && !member.scoped) {
         if (target !== null && delivery && typeof delivery === "object" && "messageId" in delivery && typeof delivery.messageId === "string") {
           acceptedContext.value = { messageId: delivery.messageId, target };
         }
-        void chat?.refresh();
+        if (result.kind === "returned") void chat?.refreshTail(result.value as PanelWriteResult);
       }
     };
   });
@@ -517,7 +517,7 @@ if (hasReads && panel && member && !member.scoped) {
     const sessionId = currentSessionId.value;
     return result => {
       if (scope === draftScopeRevision && sessionId && sessionId === currentSessionId.value && result.kind === "returned"
-        && successfulInvocation(result.value)?.sessionId === sessionId) void chat?.refresh();
+        && successfulInvocation(result.value)?.sessionId === sessionId) void chat?.refreshTail(result.value as PanelWriteResult);
     };
   });
   onBeforeUnmount(() => {

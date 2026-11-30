@@ -2,15 +2,10 @@ import { computed, effectScope, inject, onScopeDispose, ref, shallowRef, watch, 
 import { pageSessionStream, sessionRunNotices, type ConversationDisplay } from "@ontomato/agent-shell-ui";
 import type { AgentHostSendRequest, AgentRunComplete } from "@ontomato/contracts/agent-host";
 import { agentInputDeliverySchema } from "@ontomato/contracts/agent-channel";
-import { orderedSessionRecords } from "@ontomato/contracts/agent-session-message-process";
 import {
   agentSessionHistoryValueSchema,
-  agentSessionReplyItemSchema,
   agentSessionRunArtifactsShape,
   agentSessionTaskProcessItemSchema,
-  type AgentSessionHistoryValue,
-  type AgentSessionMessageRecord,
-  type AgentSessionRunSnapshotValue,
   type AgentSessionRunValue,
   type AgentSessionTaskProcessSnapshot,
 } from "@ontomato/contracts/agent-session-read-values";
@@ -19,18 +14,15 @@ import type { RuntimeArtifact } from "@ontomato/contracts/agent-runtime-artifact
 import { runtimeIdSchema, type RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { panelObjectRefSchema } from "@ontomato/contracts/panel-object-ref";
 import { AGENT_DEFINITION, AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
-import { onDocumentVisibility } from "@ontomato/foundation-ui/visibility";
 import { usePanelContext } from "../panel/context";
 import { useMember, useMemberParam, useMemberRead } from "../panel/member";
 import type { MemberDataAppendConsume, MemberDataObserveOptions } from "../panel/direct";
 import type { MemberDataState } from "../panel/member-data-state";
 import { sameSubmissionValue } from "../panel/operation-binding";
-import { agentSessionRunUsage, createAgentSessionReadState, orderAgentSessionProcess } from "./session-read";
+import { agentSessionRunUsage, createAgentSessionReadState, orderAgentSessionProcess, type AgentSessionReplyValue } from "./session-read";
+import { agentSessionReaderControls, sessionReadDenied, useAgentSessionReader } from "./useAgentSessionReader";
 
-type ReadPage = AgentSessionHistoryValue;
-type PendingQuestion = ReadPage["pendingQuestions"][number];
-type ReplyReader = ReturnType<typeof createAgentSessionReadState>;
-type ReplySnapshot = ReplyReader["value"];
+type Selection = NonNullable<ReturnType<typeof agentSessionReaderControls>["selection"]["value"]>;
 const messageReceipt = agentInputDeliverySchema.pick({ messageId: true, runId: true, delivery: true, status: true });
 type ChatOperation = "createSession" | "send" | "cancel" | "answer";
 
@@ -47,25 +39,6 @@ interface ConversationOptions {
   sessionRevoked: (id: string) => void;
 }
 
-interface Selection {
-  id: string;
-  watermark: number | null;
-  refreshing: boolean;
-  refreshAgain: boolean;
-  revision: number;
-  firstSend: "pending" | "settled" | null;
-  observedRuns: Set<string>;
-}
-
-function mergeHistoryProcess(older: AgentSessionRunValue | undefined, newer: AgentSessionRunValue) {
-  if (!older) return newer;
-  const keys = new Set(newer.process.map(entry => entry.key));
-  const prefix = older.process.filter(entry =>
-    !keys.has(entry.key) && (entry.kind !== "note" || entry.messageId !== newer.answerMessageId));
-  if (!prefix.length) return newer;
-  return { ...newer, process: [...prefix, ...newer.process] };
-}
-
 function targetId(value: RuntimeJsonValue | undefined, type: string) {
   const target = panelObjectRefSchema.safeParse(value);
   return target.success && target.data.className === type ? target.data.primaryKey : null;
@@ -77,11 +50,6 @@ export function memberReadError(state: MemberDataState, fallback: string) {
   return fallback;
 }
 
-function accessLost(state: MemberDataState) {
-  // The session owner deliberately uses NOT_FOUND for an unowned session.
-  return state.status === "forbidden" || (state.status === "error" && state.code === "NOT_FOUND");
-}
-
 export function usePanelAgentConversation(options: ConversationOptions) {
   const member = useMember();
   const { instance } = usePanelContext();
@@ -89,36 +57,42 @@ export function usePanelAgentConversation(options: ConversationOptions) {
   const notices = inject(sessionRunNotices, null);
   const sessionTarget = useMemberParam("sessionTarget");
   const agentTarget = useMemberParam("agentTarget");
-  const sessionId = computed(() => targetId(member.inputs.value.sessionTarget, AGENT_SESSION));
   const agentTargetId = computed(() => targetId(member.inputs.value.agentTarget, AGENT_DEFINITION));
-  const readHistory = useMemberRead("history");
+  const reader = useAgentSessionReader();
+  const reads = agentSessionReaderControls(reader);
+  const { selection: current, messages, historyRuns, pendingQuestions, olderCursor, historyRevision } = reads;
+  const sessionId = computed(() => current.value?.id ?? null);
+  onScopeDispose(reads.setHistoryAdmission(page => {
+    const application = options.sessionApplicationId?.();
+    return application !== undefined && page.session.applicationId !== application
+      ? { status: "forbidden", reason: options.otherApplication?.() ?? options.loadFailed() } : null;
+  }));
   const readArtifacts = useMemberRead("runArtifacts");
-  const session = shallowRef<ReadPage["session"] | null>(null);
-  const messages = shallowRef<AgentSessionMessageRecord[]>([]);
-  const runValues = shallowRef<AgentSessionRunValue[]>([]);
-  const pendingMessages = shallowRef<AgentSessionRunSnapshotValue["pendingMessages"]>([]);
-  const pendingQuestions = shallowRef<PendingQuestion[]>([]);
+  const session = computed(() => reader.history.value?.session ?? null);
+  const liveRun = computed(() => reader.reply.value?.run ?? null);
+  const pendingMessages = computed(() => reader.reply.value?.pendingMessages ?? []);
   const tasks = shallowRef<AgentSessionTaskSnapshot | null>(null);
   const artifacts = shallowRef<RuntimeArtifact[]>([]);
-  const olderCursor = ref<string | null>(null);
-  const loading = ref(false);
-  const loadingOlder = ref(false);
-  const loadError = ref<string | null>(null);
-  const accessDenied = ref(false);
-  const olderError = ref<string | null>(null);
+  const accessDenied = computed(() => reads.denied.value !== null);
+  const loading = computed(() => !current.value?.firstSend && !session.value && reader.historyState.value.status === "loading");
+  const loadingOlder = computed(() => reads.olderState.value.status === "loading");
+  const loadIssue = computed(() => reads.denied.value
+    ?? (reader.historyState.value.status === "error" ? reader.historyState.value : null)
+    ?? (reader.replyState.value.status === "error" ? reader.replyState.value : null));
+  const loadError = computed(() => loadIssue.value ? memberReadError(loadIssue.value, options.loadFailed()) : null);
+  const olderError = computed(() => reads.olderState.value.status === "error"
+    ? memberReadError(reads.olderState.value, options.loadFailed()) : null);
   const sendError = ref<string | null>(null);
   const sending = ref(false);
   const pendingInput = ref<string | null>(null);
-  const historyRevision = ref(0);
-  const liveRun = shallowRef<ReplySnapshot["run"] | null>(null);
   const submittedRun = ref<string | null>(null);
   const reported = new Set<string>();
   const runs = computed(() => {
     const live = liveRun.value;
     const records = messages.value;
-    const visible = runValues.value
+    const visible = historyRuns.value
       .filter(run => run.id !== live?.id)
-      .map<ReplySnapshot["run"]>(run => ({
+      .map<AgentSessionReplyValue["run"]>(run => ({
         ...run,
         process: orderAgentSessionProcess(run.process, records),
         usage: agentSessionRunUsage(run, records),
@@ -134,14 +108,11 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     ?? tasks.value?.queuedRuns[0]?.runId
     ?? submittedRun.value);
   const busy = computed(() => sending.value || cancelRun.value !== null);
-  let stopReply: (() => void) | undefined;
   let taskScope: EffectScope | undefined;
   const processStops = new Set<() => void>();
-  let current: Selection | null = null;
+  const observedRuns = new WeakMap<Selection, Set<string>>();
   let sendSequence = 0;
-  let creatingSessionId: string | null = null;
   let pendingCreationAgentId: string | null = null;
-  let admittedTail: ReadPage | null = null;
 
   function report(reason: unknown) {
     const message = reason instanceof Error ? reason.message : String(reason);
@@ -149,69 +120,26 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     return message;
   }
 
-  function releaseReply() {
-    stopReply?.();
-    stopReply = undefined;
-  }
-
-  function clearData() {
-    releaseReply();
+  function clearPresentation() {
     taskScope?.stop();
     taskScope = undefined;
     for (const stop of processStops) stop();
-    session.value = null;
-    messages.value = [];
-    runValues.value = [];
-    liveRun.value = null;
-    replyReader = undefined;
-    pendingMessages.value = [];
-    pendingQuestions.value = [];
     artifacts.value = [];
     tasks.value = null;
-    olderCursor.value = null;
-    olderError.value = null;
-    loadingOlder.value = false;
     submittedRun.value = null;
-    historyRevision.value = 0;
   }
 
-  function revoke(selection: Selection, result: MemberDataState) {
-    accessDenied.value = true;
-    selection.revision++;
-    selection.watermark = null;
-    selection.observedRuns.clear();
-    selection.refreshAgain = false;
-    clearData();
-    sendSequence++;
-    sending.value = false;
-    pendingInput.value = null;
-    loading.value = false;
-    loadError.value = report(memberReadError(result, options.loadFailed()));
-    options.sessionRevoked(selection.id);
-  }
-
-  function indexMessages(rows: readonly AgentSessionMessageRecord[], keepCurrent = false) {
-    const byId = new Map(messages.value.map(row => [row.id, row]));
-    for (const row of rows) {
-      const known = byId.get(row.id);
-      if (!known || (!keepCurrent && (known.runId === null || row.runId !== null))) byId.set(row.id, row);
+  function observeRun(selection: Selection, runId: string) {
+    let known = observedRuns.get(selection);
+    if (!known) {
+      known = new Set();
+      observedRuns.set(selection, known);
     }
-    messages.value = orderedSessionRecords([...byId.values()]);
-  }
-
-  function indexPage(page: ReadPage, older: boolean) {
-    indexMessages(page.messages, older);
-    const byId = new Map(runValues.value.map(run => [run.id, run]));
-    for (const run of page.runs) {
-      const known = byId.get(run.id);
-      const keepKnown = known && (older || (known.status === "stopped" && run.status !== "stopped"));
-      byId.set(run.id, keepKnown ? mergeHistoryProcess(run, known) : mergeHistoryProcess(known, run));
-    }
-    runValues.value = [...byId.values()];
+    known.add(runId);
   }
 
   async function emitComplete(selection: Selection, run: AgentSessionRunValue) {
-    if (run.status !== "stopped" || !selection.observedRuns.has(run.id)) return;
+    if (run.status !== "stopped" || !observedRuns.get(selection)?.has(run.id)) return;
     const key = `${selection.id}:${run.id}`;
     if (reported.has(key)) return;
     reported.add(key);
@@ -227,7 +155,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
       if (!produced) throw new Error(memberReadError(result, options.loadFailed()));
       if (selection.revision === revision) {
         payload.artifacts = produced;
-        if (current === selection) indexArtifacts(produced);
+        if (current.value === selection) indexArtifacts(produced);
       }
     } catch (reason) {
       report(reason);
@@ -241,222 +169,45 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     artifacts.value = [...byId.values()];
   }
 
-  let replyReader: ReplyReader | undefined;
+  watch(loadIssue, issue => { if (issue) report(memberReadError(issue, options.loadFailed())); });
+  watch(reads.olderState, state => {
+    if (state.status === "error") report(memberReadError(state, options.loadFailed()));
+  });
+  watch(reader.reply, (snapshot, previous) => {
+    const selection = current.value;
+    if (!selection || !snapshot || accessDenied.value) return;
+    if (snapshot.artifacts.length && snapshot.artifacts !== previous?.artifacts) indexArtifacts(snapshot.artifacts);
+    if (submittedRun.value === snapshot.run.id) submittedRun.value = null;
+    if (snapshot.run.status === "running") observeRun(selection, snapshot.run.id);
+  }, { flush: "sync" });
+  watch(runs, values => {
+    const selection = current.value;
+    if (selection && !accessDenied.value) for (const run of values) void emitComplete(selection, run);
+  });
 
-  function mergeReplyHistory(reader: ReplyReader) {
-    const process = runValues.value.find(run => run.id === reader.value.run.id)?.process ?? [];
-    return reader.mergeHistory(messages.value, process);
-  }
-
-  function observe(
-    name: "reply" | "taskProcess",
+  function observeTask(
     consume: MemberDataAppendConsume,
     settings: MemberDataObserveOptions,
   ) {
     const scope = effectScope(true);
-    const release = scope.run(() => member.data.observe(name, consume, settings));
+    const release = scope.run(() => member.data.observe("taskProcess", consume, settings));
     return () => {
       release?.();
       scope.stop();
     };
   }
 
-  function releaseTerminalReply(selection: Selection, reader: ReplyReader, reread: boolean) {
-    const release = stopReply;
-    queueMicrotask(() => {
-      if (current !== selection || replyReader !== reader || stopReply !== release) return;
-      releaseReply();
-      if (reread) void refresh();
-    });
-  }
-
-  function useReplyCut(selection: Selection, cut: AgentSessionRunSnapshotValue, replyPosition: string | null) {
-    const old = replyReader;
-    const sameStream = old?.value.cursor.runId === cut.cursor.runId && old.value.cursor.streamId === cut.cursor.streamId;
-    if (sameStream && (stopReply || old.value.run.status === "stopped")) {
-      const previous = old.value;
-      if (cut.cursor.seq > previous.cursor.seq) old.applyHistoryCut(cut);
-      const next = mergeReplyHistory(old);
-      publishReply(selection, next, false, previous);
-      if (stopReply && next.run.status === "stopped") releaseTerminalReply(selection, old, false);
-      return;
-    }
-    releaseReply();
-    const reader = createAgentSessionReadState(cut, messages.value);
-    replyReader = reader;
-    publishReply(selection, mergeReplyHistory(reader), false);
-    if (reader.value.run.status === "stopped" || replyPosition === null) return;
-    stopReply = observe("reply", items => {
-      if (current !== selection || replyReader !== reader) return;
-      const previous = reader.value;
-      let changedQuestions = false;
-      for (const raw of items) {
-        const item = agentSessionReplyItemSchema.parse(raw);
-        if (item.type === "event" && item.envelope.sessionId !== selection.id) {
-          throw new Error("Reply event belongs to another conversation");
-        }
-        const before = reader.value;
-        const next = reader.apply(item);
-        if (next !== before && (item.type === "snapshot" || item.envelope.event.type === "pending_questions_changed")) {
-          changedQuestions = true;
-        }
-      }
-      const next = reader.value;
-      if (next === previous) return;
-      publishReply(selection, next, changedQuestions, previous);
-      if (next.run.status === "stopped") releaseTerminalReply(selection, reader, true);
-    }, {
-      fixedParams: { position: replyPosition },
-      onEnd(result) {
-        if (current !== selection || replyReader !== reader) return;
-        releaseReply();
-        if (accessLost(result)) revoke(selection, result);
-        else if (result.status === "error") loadError.value = report(memberReadError(result, options.loadFailed()));
-      },
-    });
-  }
-
-  function publishReply(
-    selection: Selection,
-    cut: ReplySnapshot,
-    questionsChanged: boolean,
-    previous?: AgentSessionRunSnapshotValue,
-  ) {
-    const { run } = cut;
-    if (cut.messages !== previous?.messages) indexMessages(cut.messages);
-    liveRun.value = run;
-    pendingMessages.value = cut.pendingMessages;
-    if (questionsChanged) pendingQuestions.value = cut.pendingQuestions;
-    if (cut.artifacts.length && cut.artifacts !== previous?.artifacts) indexArtifacts(cut.artifacts);
-    if (submittedRun.value === run.id) submittedRun.value = null;
-    if (run.status === "running") selection.observedRuns.add(run.id);
-    else void emitComplete(selection, run);
-  }
-
-  async function historyPage(selection: Selection, revision: number, before?: string) {
-    const page = !before && admittedTail?.session.id === selection.id ? admittedTail : null;
-    if (page) {
-      admittedTail = null;
-      return page;
-    }
-    const result = await readHistory(before ? { before } : {});
-    if (current !== selection || selection.revision !== revision) return null;
-    if (accessLost(result)) {
-      revoke(selection, result);
-      return null;
-    }
-    if (result.status !== "ready") throw new Error(memberReadError(result, options.loadFailed()));
-    const loaded = agentSessionHistoryValueSchema.parse(result.value);
-    const application = options.sessionApplicationId?.();
-    if (application !== undefined && loaded.session.applicationId !== application) {
-      revoke(selection, { status: "forbidden", reason: options.otherApplication?.() ?? options.loadFailed() });
-      return null;
-    }
-    return loaded;
-  }
-
-  async function refresh(retry = false) {
-    const selection = current;
-    if (!selection || selection.firstSend === "pending" || (accessDenied.value && !retry)) return;
-    if (selection.refreshing) {
-      selection.refreshAgain = true;
-      return;
-    }
-    selection.refreshing = true;
-    const revision = selection.revision;
-    loading.value = session.value === null && selection.firstSend === null;
-    if (!accessDenied.value) loadError.value = null;
-    try {
-      const page = await historyPage(selection, revision);
-      if (!page) return;
-      const previousWatermark = selection.watermark;
-      const recovered: ReadPage[] = [];
-      let cursor = page.page.olderCursor;
-      let earliest = page.messages[0]?.messageSeq ?? page.page.messageSeq;
-      // A reconnect can cross more than one page. Join the tail to the last loaded cut before publishing it.
-      while (previousWatermark !== null && earliest > previousWatermark + 1 && cursor) {
-        const older = await historyPage(selection, revision, cursor);
-        if (!older) return;
-        recovered.push(older);
-        cursor = older.page.olderCursor;
-        earliest = older.messages[0]?.messageSeq ?? older.page.messageSeq;
-      }
-      const firstLoaded = messages.value.reduce((first, row) => Math.min(first, row.messageSeq), Infinity);
-      if (previousWatermark === null || earliest < firstLoaded) olderCursor.value = cursor;
-      for (const older of recovered.reverse()) indexPage(older, false);
-      indexPage(page, false);
-      selection.watermark = page.page.messageSeq;
-      selection.firstSend = null;
-      const restoreTasks = accessDenied.value;
-      accessDenied.value = false;
-      loadError.value = null;
-      session.value = page.session;
-      const livePosition = replyReader?.value.cursor;
-      const pagePosition = page.latestRun?.cursor;
-      if (!livePosition || !pagePosition || livePosition.runId !== pagePosition.runId ||
-          livePosition.streamId !== pagePosition.streamId || livePosition.seq <= pagePosition.seq) {
-        pendingQuestions.value = page.pendingQuestions;
-      }
-      if (liveRun.value && liveRun.value.id !== page.latestRun?.run.id) {
-        releaseReply();
-        replyReader = undefined;
-        liveRun.value = null;
-        pendingMessages.value = [];
-      }
-      if (page.latestRun) useReplyCut(selection, page.latestRun, page.replyPosition);
-      for (const run of [...page.runs, ...recovered.flatMap(item => item.runs)]) {
-        if (run.id !== page.latestRun?.run.id) void emitComplete(selection, run);
-      }
-      if (restoreTasks || (options.sessionApplicationId?.() !== undefined && !taskScope)) startTaskSnapshot(selection, false);
-    } catch (reason) {
-      if (current === selection && selection.revision === revision) loadError.value = report(reason);
-    } finally {
-      selection.refreshing = false;
-      if (current === selection) {
-        loading.value = false;
-        if (selection.refreshAgain) {
-          selection.refreshAgain = false;
-          void refresh(accessDenied.value);
-        }
-      }
-    }
-  }
-
-  async function loadOlder() {
-    const selection = current;
-    const cursor = olderCursor.value;
-    if (!selection || !cursor || loadingOlder.value) return;
-    const revision = selection.revision;
-    loadingOlder.value = true;
-    olderError.value = null;
-    try {
-      const page = await historyPage(selection, revision, cursor);
-      if (!page) return;
-      indexPage(page, true);
-      if (replyReader) {
-        const previous = replyReader.value;
-        publishReply(selection, mergeReplyHistory(replyReader), false, previous);
-      }
-      olderCursor.value = page.page.olderCursor;
-      historyRevision.value++;
-    } catch (reason) {
-      if (current === selection && selection.revision === revision) olderError.value = report(reason);
-    } finally {
-      if (current === selection && selection.revision === revision) loadingOlder.value = false;
-    }
-  }
-
   async function initialInstruction(written: (text: string) => string) {
-    const selection = current;
+    const selection = current.value;
     if (!selection) return "";
     const revision = selection.revision;
     let rows = messages.value;
     let cursor = olderCursor.value;
     while (cursor) {
-      const page = await historyPage(selection, revision, cursor);
-      if (!page) return "";
-      rows = [...page.messages, ...rows];
-      cursor = page.page.olderCursor;
+      const found = await reads.readBefore(cursor);
+      if (!found?.page || current.value !== selection || selection.revision !== revision) return "";
+      rows = [...found.page.messages, ...rows];
+      cursor = found.page.page.olderCursor;
     }
     const queued = new Set(tasks.value?.queuedRuns.flatMap(run => run.inputIds));
     for (const { id, message } of rows) {
@@ -474,12 +225,12 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     consume: (snapshot: AgentSessionTaskProcessSnapshot) => void,
     fail: (message: string) => void,
   ) {
-    const selection = current;
+    const selection = current.value;
     if (!selection || selection.id !== target.sessionId || accessDenied.value) return () => {};
     let reader: ReturnType<typeof createTaskReader> | undefined;
     let stopped = false;
-    const release = observe("taskProcess", items => {
-      if (current !== selection || stopped) return;
+    const release = observeTask(items => {
+      if (current.value !== selection || stopped) return;
       for (const raw of items) {
         const item = agentSessionTaskProcessItemSchema.parse(raw);
         if (!reader) {
@@ -496,7 +247,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     }, {
       fixedParams: { taskId: target.taskId },
       onEnd(result) {
-        if (current !== selection || stopped) return;
+        if (current.value !== selection || stopped) return;
         fail(memberReadError(result, options.loadFailed()));
         stop();
       },
@@ -542,7 +293,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
   async function openSession(id: string, applicationId: string, stillRequested: () => boolean) {
     const result = await member.data.read("history", {}, { sessionTarget: { className: AGENT_SESSION, primaryKey: id } });
     if (!stillRequested()) return null;
-    if (result.status !== "ready") return { status: accessLost(result) ? "forbidden" as const : "error" as const,
+    if (result.status !== "ready") return { status: sessionReadDenied(result) ? "forbidden" as const : "error" as const,
       message: memberReadError(result, options.loadFailed()) };
     const page = agentSessionHistoryValueSchema.parse(result.value);
     if (page.session.id !== id) return { status: "error" as const, message: options.loadFailed() };
@@ -550,11 +301,11 @@ export function usePanelAgentConversation(options: ConversationOptions) {
       status: "other-application" as const, message: options.otherApplication?.() ?? options.loadFailed(),
     };
     if (sessionId.value !== id) {
-      admittedTail = page;
+      const clear = reads.offerAdmittedTail(page);
       try {
         if (!await bindSession(id, true)) return { status: "error" as const, message: options.loadFailed() };
       } finally {
-        if (admittedTail === page) admittedTail = null;
+        clear();
       }
     }
     return { status: "ready" as const };
@@ -571,7 +322,7 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     const response = receipt.response;
     if (response.kind === "not-dispatched") throw new Error(response.message);
     const outcome = response.outcome;
-    if (outcome?.kind === "success") return outcome.data;
+    if (outcome?.kind === "success") return { receipt, data: outcome.data };
     throw new Error(outcome && "message" in outcome ? outcome.message : options.loadFailed());
   }
 
@@ -620,15 +371,15 @@ export function usePanelAgentConversation(options: ConversationOptions) {
           restoreDraft?.();
           return null;
         }
-        id = runtimeIdSchema.parse(created.sessionId);
-        creatingSessionId = id;
+        id = runtimeIdSchema.parse(created.data.sessionId);
+        const clear = reads.holdInitialTail(id);
         try {
           if (!await bindSession(id)) throw new Error("Bind sessionTarget to the created conversation");
         } finally {
-          if (creatingSessionId === id) creatingSessionId = null;
+          clear();
         }
         if (sequence !== sendSequence || sessionId.value !== id) return null;
-        opened = current;
+        opened = current.value;
         if (!stillInContext()) {
           await bindSession(null);
           return null;
@@ -636,21 +387,21 @@ export function usePanelAgentConversation(options: ConversationOptions) {
         options.sessionChanged(id);
       }
       if (!id) return null;
-      const selection = current;
+      const selection = current.value;
       const result = await write(reply ? "answer" : "send", AGENT_SESSION, id, input);
-      if (!selection || current !== selection || sequence !== sendSequence) return null;
+      if (!selection || current.value !== selection || sequence !== sendSequence) return null;
       if (!result) {
         if (stillInContext()) restoreDraft?.();
         return null;
       }
-      const delivery = messageReceipt.parse(result.delivery);
+      const delivery = messageReceipt.parse(result.data.delivery);
       if (delivery.delivery !== "receipt") {
-        selection.observedRuns.add(delivery.runId);
+        observeRun(selection, delivery.runId);
         const terminal = runs.value.find(run => run.id === delivery.runId && run.status === "stopped");
         if (terminal) void emitComplete(selection, terminal);
         else if (delivery.status !== "completed" && activeRun.value !== delivery.runId) submittedRun.value = delivery.runId;
       }
-      if (!opened) void refresh();
+      void reader.refreshTail(result.receipt);
       return delivery;
     } catch (reason) {
       if (sequence === sendSequence && stillInContext()) {
@@ -663,26 +414,26 @@ export function usePanelAgentConversation(options: ConversationOptions) {
         pendingCreationAgentId = null;
         sending.value = false;
         pendingInput.value = null;
-        if (opened && opened === current) {
-          opened.firstSend = "settled";
-          void refresh();
-          startTaskSnapshot(opened);
+        if (opened && opened === current.value) {
+          void reads.resumeInitialTail(opened);
+          if (!taskScope) startTaskSnapshot(opened);
         }
       }
     }
   }
 
   async function cancel() {
-    const selection = current;
+    const selection = current.value;
     const runId = cancelRun.value;
     if (!selection || !runId) return;
     try {
-      if (await write("cancel", AGENT_SESSION, selection.id, { runId }) && selection === current) {
+      const cancelled = await write("cancel", AGENT_SESSION, selection.id, { runId });
+      if (cancelled && selection === current.value) {
         if (submittedRun.value === runId) submittedRun.value = null;
-        void refresh();
+        void reader.refreshTail(cancelled.receipt);
       }
     } catch (reason) {
-      if (selection === current) sendError.value = report(reason);
+      if (selection === current.value) sendError.value = report(reason);
     }
   }
 
@@ -690,23 +441,25 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     if (pendingCreationAgentId && id !== pendingCreationAgentId && sessionId.value === null) discardPendingSend();
   }, { flush: "sync" });
 
-  watch(sessionId, id => {
-    const isFirstSend = id !== null && id === creatingSessionId;
-    current = id ? {
-      id, watermark: null, refreshing: false, refreshAgain: false, revision: 0,
-      firstSend: isFirstSend ? "pending" : null,
-      observedRuns: new Set(),
-    } : null;
-    if (!isFirstSend) discardPendingSend();
-    loadError.value = null;
-    accessDenied.value = false;
-    loading.value = false;
-    clearData();
-    if (current && !isFirstSend) {
-      void refresh();
-      if (options.sessionApplicationId?.() === undefined) startTaskSnapshot(current);
-    }
+  watch(current, selection => {
+    if (!selection?.firstSend) discardPendingSend();
+    clearPresentation();
+    if (selection && !selection.firstSend && options.sessionApplicationId?.() === undefined) startTaskSnapshot(selection);
   }, { immediate: true, flush: "sync" });
+
+  watch(reads.denied, issue => {
+    const selection = current.value;
+    if (!issue || !selection) return;
+    observedRuns.delete(selection);
+    clearPresentation();
+    discardPendingSend();
+    options.sessionRevoked(selection.id);
+  }, { flush: "sync" });
+
+  watch(reader.history, page => {
+    const selection = current.value;
+    if (page && selection && page.session.id === selection.id && !taskScope) startTaskSnapshot(selection, false);
+  });
 
   function startTaskSnapshot(selection: Selection, refreshOnFirst = true) {
     taskScope?.stop();
@@ -724,9 +477,9 @@ export function usePanelAgentConversation(options: ConversationOptions) {
   }
 
   function handleTaskSnapshot(selection: Selection, result: MemberDataState, refreshHistory: boolean) {
-    if (selection !== current) return;
-    if (accessLost(result)) {
-      revoke(selection, result);
+    if (selection !== current.value) return;
+    if (sessionReadDenied(result)) {
+      reads.revoke(result);
       return;
     }
     if (accessDenied.value || result.status !== "ready" || result.refreshing) {
@@ -738,28 +491,21 @@ export function usePanelAgentConversation(options: ConversationOptions) {
       if (next.sessionId !== selection.id) return;
       tasks.value = next;
       if (next.preparationFailures.some(item => item.runId === submittedRun.value)) submittedRun.value = null;
-      if (refreshHistory && selection.watermark !== null) void refresh();
+      if (refreshHistory && reader.history.value) void reader.refreshTail();
     } catch (reason) {
       report(reason);
     }
   }
 
   if (notices) watch(notices, notice => {
-    if (!notice || !current || ("sessionId" in notice && notice.sessionId !== current.id)) return;
-    if (notice.type === "run_started") {
-      current.observedRuns.add(notice.runId);
-      // A lifecycle notice can prove that the first run exists before the write receipt reaches this page.
-      if (current.firstSend === "pending") current.firstSend = "settled";
+    const selection = current.value;
+    if (notice?.type === "run_started" && selection && !accessDenied.value && notice.sessionId === selection.id) {
+      observeRun(selection, notice.runId);
     }
-    void refresh();
   });
-  if (typeof document !== "undefined") {
-    onScopeDispose(onDocumentVisibility(visible => { if (visible) void refresh(); }));
-  }
   onScopeDispose(() => {
-    current = null;
     sendSequence++;
-    clearData();
+    clearPresentation();
   });
 
   return {
@@ -794,9 +540,9 @@ export function usePanelAgentConversation(options: ConversationOptions) {
     deliver,
     cancel,
     cancelRun,
-    loadOlder,
-    refresh,
-    retry: () => refresh(true),
+    loadOlder: reads.loadOlder,
+    refreshTail: reader.refreshTail,
+    retry: () => reader.refreshTail(),
     observeTaskProcess,
   };
 }
