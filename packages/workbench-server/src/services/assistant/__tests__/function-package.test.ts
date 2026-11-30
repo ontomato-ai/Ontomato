@@ -68,7 +68,7 @@ describe("function files at the dataset boundary", () => {
     expect(program?.files).toEqual(files);
     expect(program?.parameterValues).toEqual({ threshold: 35 });
   });
-  it("exposes historical v2 source files only through the stored dataset reader", () => {
+  it("rejects obsolete 5.0-dev package and legacySource v2 shapes in both direct and stored readers", () => {
     const dataset = { ...common, schema: "workbench.dataset.v2", sourceAnalysis: graph };
     const historicalFiles = [{ path: "legacy.py", content: "print(1)" }];
     const oldDigests = { packageSha256: "original-package", executionInputSha256: "original-input" };
@@ -79,16 +79,10 @@ describe("function files at the dataset boundary", () => {
       kind: "metric", metricId: "metric", revision: "revision", parameters: { threshold: 35 },
       legacySource: { files: historicalFiles }, ...oldDigests,
     };
-    for (const [recipe, kind, expectedFiles] of [
-      [fileRecipe, "files", files], [metricRecipe, "metric", historicalFiles],
-    ] as const) {
-      const historical = { ...dataset, recipe };
-      expect(datasetPayloadSchema.safeParse(historical).success).toBe(false);
-      const decoded = storedDataset(historical);
-      expect(decoded.recipe).toMatchObject({ kind, files: expectedFiles, parameters: recipe.parameters });
-      expect(decoded.recipe).not.toHaveProperty("filesSha256");
-      expect(decoded.recipe).not.toHaveProperty("executionInputSha256");
-      expect(recipe.executionInputSha256).toBe(oldDigests.executionInputSha256);
+    for (const recipe of [fileRecipe, metricRecipe]) {
+      const obsolete = { ...dataset, recipe };
+      expect(datasetPayloadSchema.safeParse(obsolete).success).toBe(false);
+      expect(() => storedDataset(obsolete)).toThrow();
     }
   });
   it("keeps the whole executed file bundle and values through history projection", () => {

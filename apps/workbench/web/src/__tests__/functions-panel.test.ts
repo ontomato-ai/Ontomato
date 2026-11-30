@@ -160,7 +160,7 @@ interface FunctionFixture {
   id: string;
   name: string;
   description: string;
-  operation: "OPERATION_READ" | "OPERATION_WRITE";
+  operation: "OPERATION_READ" | "OPERATION_WRITE" | "OPERATION_PRODUCT";
   operationLabel: string;
   logic: string;
   files?: { path: string; content: string }[];
@@ -296,6 +296,7 @@ interface HarnessOptions {
   initialPath?: string;
   functions?: FunctionFixture[];
   onRecordRead?: (primaryKey: string) => Response | Promise<Response> | undefined;
+  onExplainDraft?: (body: Record<string, unknown>) => Response | Promise<Response>;
   askUnsaved?: () => Promise<boolean>;
 }
 
@@ -401,6 +402,35 @@ async function mountFunctionsApp(options: HarnessOptions = {}) {
         if (member === "definition") {
           return selected?.primaryKey ? { save: SAVE_DESCRIPTOR } : { save: CREATE_SAVE_DESCRIPTOR };
         }
+        if (member === "reExplain") {
+          if (!selected?.primaryKey) return {};
+          return {
+            reExplain: {
+              kind: "action",
+              handlerRef: RE_EXPLAIN_FUNCTION,
+              label: "Re-explain",
+              effect: "write",
+              target: { source: "input", input: "function" },
+              inputSchema: {},
+              resultSchema: {},
+              batch: false,
+            },
+          };
+        }
+        if (member === "explainDraft") {
+          return {
+            explainDraft: {
+              kind: "action",
+              handlerRef: EXPLAIN_FUNCTION_DRAFT,
+              label: "Explain draft",
+              effect: "read",
+              target: { source: "draft", slot: "definition" },
+              inputSchema: {},
+              resultSchema: {},
+              batch: false,
+            },
+          };
+        }
         if (member === "remove") {
           if (!selected?.primaryKey) return {};
           const fn = store.find((item) => item.id === selected.primaryKey);
@@ -477,9 +507,27 @@ async function mountFunctionsApp(options: HarnessOptions = {}) {
       const projection = allProjections.get(projMatch[1]!);
       if (projection) return Response.json({ projection });
     }
+    if (path === "/api/panel-operations/read") {
+      if (options.onExplainDraft) return options.onExplainDraft((request.body ?? {}) as Record<string, unknown>);
+      return Response.json({
+        kind: "json",
+        value: { explanationRef: "ref-default", codeHash: "hash-1", explanationVersion: 2, codeSegments: [] },
+      });
+    }
     if (path === "/api/product-panels/read") {
       const body = request.body as DataReadRequest;
       const member = body.memberPath.at(-1)!.member;
+      if (member === "explanation" && body.dataName === "annotatedExplanation") {
+        const selected = (body.inputs?.target ?? body.inputs?.selected) as { primaryKey?: string } | undefined;
+        const fn = store.find((item) => item.id === selected?.primaryKey);
+        return Response.json({
+          status: "ready",
+          value: {
+            files: (fn?.files ?? []).map((f) => ({ ...f, language: "python" })),
+            segments: [],
+          },
+        });
+      }
       if (member === "list" && body.dataName === "rows") {
         const search = String((body.runtimeParams?.search ?? body.inputs?.search ?? "")).trim().toLowerCase();
         const kept = search
@@ -905,6 +953,135 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
         expect(app.element.textContent).toContain("Function not found or has been deleted.");
       });
       expect(app.element.querySelector(".sdk-owner-form")).toBeNull();
+    } finally {
+      app.app.unmount();
+    }
+  });
+
+  it("hides code explanation tab, re-explain button, and explain-draft bar for OPERATION_PRODUCT and forces activeTab to definition", async () => {
+    const functions: FunctionFixture[] = [
+      ...initialFunctions(),
+      {
+        id: "fn-prod-1",
+        name: "System product op",
+        description: "Built-in product operation",
+        operation: "OPERATION_PRODUCT",
+        operationLabel: "Product",
+        logic: "",
+        files: [],
+      },
+    ];
+    const app = await mountFunctionsApp({
+      initialPath: panelAddress(DETAIL_PATH, { selected: "fn-read-1", activeTab: "code" }),
+      functions,
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(app.element.querySelectorAll(".fn-tab")).toHaveLength(2);
+        expect(app.element.querySelector('[data-member="reExplain"] button')).not.toBeNull();
+      });
+
+      // Switch to an OPERATION_PRODUCT function: tabs, re-explain, and explain-draft disappear and activeTab resets.
+      await app.router.push(panelAddress(DETAIL_PATH, { selected: "fn-prod-1", activeTab: "code" }));
+      await vi.waitFor(() => {
+        expect(app.element.querySelector('[data-field="/name"] input')).not.toBeNull();
+        expect(app.element.querySelectorAll(".fn-tab")).toHaveLength(0);
+      });
+      expect(app.element.querySelector('[data-member="reExplain"]')).toBeNull();
+      expect(app.element.querySelector(".fn-draft-explain-bar")).toBeNull();
+      expect(app.element.querySelector('[data-member="explanation"]')).toBeNull();
+    } finally {
+      app.app.unmount();
+    }
+  });
+
+  it("enables explain draft on create & edit, clears stale explanationRef on file edit, and ignores stale in-flight explain results", async () => {
+    let resolveExplain: ((response: Response) => void) | null = null;
+    let explainCalls = 0;
+    const app = await mountFunctionsApp({
+      initialPath: panelAddress(DETAIL_PATH, { selected: "fn-read-1" }),
+      askUnsaved: async () => true,
+      onExplainDraft: () => {
+        explainCalls += 1;
+        return new Promise<Response>((resolve) => {
+          resolveExplain = resolve;
+        });
+      },
+    });
+    try {
+      // Edit mode with existing unmodified files: Explain draft bar is visible (supports draft-to-published).
+      let explainBtn: HTMLButtonElement | undefined;
+      await vi.waitFor(() => {
+        explainBtn = app.element.querySelector<HTMLButtonElement>(".fn-draft-explain-bar button") ?? undefined;
+        expect(explainBtn).toBeDefined();
+      });
+
+      // Click Explain draft and resolve it -> ready state appears and Save enables with explanationRef attached.
+      explainBtn!.click();
+      await vi.waitFor(() => {
+        expect(explainCalls).toBe(1);
+        expect(resolveExplain).not.toBeNull();
+      });
+      resolveExplain!(Response.json({
+        kind: "json",
+        value: { explanationRef: "ref-fresh-1", codeHash: "h1", explanationVersion: 2, codeSegments: [] },
+      }));
+      resolveExplain = null;
+      await vi.waitFor(() => {
+        expect(app.element.querySelector(".fn-draft-explain-bar.is-ready")).not.toBeNull();
+      });
+
+      // Editing /files (adding helper.py) immediately clears ready state AND clears /explanationRef before Save.
+      app.element.querySelector<HTMLButtonElement>('[data-file-action="add"]')!.click();
+      await nextTick();
+      const pathInput = app.element.querySelector<HTMLInputElement>("[data-file-path-input]")!;
+      pathInput.value = "helper.py";
+      pathInput.dispatchEvent(new Event("input", { bubbles: true }));
+      app.element.querySelector<HTMLButtonElement>("[data-file-path-confirm]")!.click();
+      await vi.waitFor(() => {
+        expect(app.element.querySelector(".fn-draft-explain-bar.is-ready")).toBeNull();
+      });
+
+      // Trigger explain #2, then edit /files again BEFORE it resolves -> stale response is ignored.
+      explainBtn = app.element.querySelector<HTMLButtonElement>(".fn-draft-explain-bar button")!;
+      explainBtn.click();
+      await vi.waitFor(() => {
+        expect(explainCalls).toBe(2);
+        expect(resolveExplain).not.toBeNull();
+      });
+      app.element.querySelector<HTMLButtonElement>('[data-file-path="helper.py"] [data-file-action="delete"]')!.click();
+      await nextTick();
+      resolveExplain!(Response.json({
+        kind: "json",
+        value: { explanationRef: "ref-stale-files", codeHash: "h1", explanationVersion: 2, codeSegments: [] },
+      }));
+      resolveExplain = null;
+      await nextTick();
+      await nextTick();
+      expect(app.element.querySelector(".fn-draft-explain-bar.is-ready")).toBeNull();
+
+      // Trigger explain #3 once explain #2 finishes settling, then switch functions BEFORE it resolves -> stale response is ignored.
+      await vi.waitFor(() => {
+        explainBtn = app.element.querySelector<HTMLButtonElement>(".fn-draft-explain-bar button")!;
+        expect(explainBtn.disabled).toBe(false);
+      });
+      explainBtn!.click();
+      await vi.waitFor(() => {
+        expect(explainCalls).toBe(3);
+        expect(resolveExplain).not.toBeNull();
+      });
+      await app.router.push(panelAddress(DETAIL_PATH, { selected: "fn-write-1" }));
+      await vi.waitFor(() => {
+        expect(app.element.querySelector(".sdk-page-header")?.textContent).toContain("Approve order");
+      });
+      resolveExplain!(Response.json({
+        kind: "json",
+        value: { explanationRef: "ref-stale-wrong-fn", codeHash: "h1", explanationVersion: 2, codeSegments: [] },
+      }));
+      resolveExplain = null;
+      await nextTick();
+      await nextTick();
+      expect(app.element.querySelector(".fn-draft-explain-bar.is-ready")).toBeNull();
     } finally {
       app.app.unmount();
     }

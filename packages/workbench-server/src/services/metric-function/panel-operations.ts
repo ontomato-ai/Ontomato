@@ -16,7 +16,7 @@ import type {
   SinglePanelOperationOutcome,
 } from "../product-panels/server-operations";
 import {
-  affected, ownerEnvelopeSchema, ownerPost, ownerRecord, ownerWriteFailure, refusalRead, remove, save, savedIdSchema, targetLabel,
+  affected, ownerEnvelopeSchema, ownerGet, ownerPost, ownerRecord, ownerWriteFailure, refusalRead, remove, save, savedIdSchema, targetLabel,
   valuesForTarget, type DataQueryOperationHost as Host,
 } from "../product-panels/data-query-operations";
 
@@ -67,10 +67,30 @@ const deleteInputSchema = z.object({}).strict();
 const reExplainInputSchema = z.object({
   missingOnly: z.boolean().optional(),
 }).strict();
+const reExplainFailureSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().optional(),
+  operation: z.string().optional(),
+  message: z.string().optional(),
+}).passthrough();
 const reExplainResultSchema = z.object({
   jobId: z.string().min(1),
   status: z.string().min(1),
+  succeeded: z.number().optional(),
+  failed: z.number().optional(),
+  failures: z.array(reExplainFailureSchema).optional(),
 }).passthrough();
+
+/** Configurable polling cadence for async re-explain jobs (overridable in unit tests). */
+export const reExplainPollOptions = {
+  intervalMs: 500,
+  timeoutMs: 120_000,
+};
+
+function delay(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 /**
  * One owner request's answer: the same outcome for every id it named (the owner turned the whole request down, or the
@@ -164,12 +184,15 @@ function withParameterValues(draft: Record<string, unknown>, parameters: Record<
   return copy;
 }
 
+const explainDraftFileSchema = z.object({ path: z.string().min(1), content: z.string() }).strict();
 const explainDraftInputSchema = z.object({
   draft: runtimeJsonObjectSchema.optional(),
   operation: z.enum(["OPERATION_READ", "OPERATION_WRITE"]).optional(),
-  files: z.array(z.object({ path: z.string().min(1), content: z.string() }).strict()).min(1).optional(),
-  parameters: z.array(runtimeJsonObjectSchema).optional(),
+  files: z.array(explainDraftFileSchema).min(1).optional(),
+  // Accept both the SDK read-operation envelope (`parameters: {}`) and direct function parameter definition arrays.
+  parameters: z.union([z.array(runtimeJsonObjectSchema), runtimeJsonObjectSchema]).optional(),
   columnLabels: runtimeJsonObjectSchema.nullish(),
+  bindingId: z.string().min(1).optional(),
 }).strict();
 
 function explainDraftBody(call: z.infer<typeof panelReadOperationCallSchema>) {
@@ -180,11 +203,14 @@ function explainDraftBody(call: z.infer<typeof panelReadOperationCallSchema>) {
     : rawDraft;
   const operation = parsed.operation
     ?? (typeof embedded?.operation === "string" ? embedded.operation : "OPERATION_READ");
-  const files = parsed.files ?? (Array.isArray(embedded?.files) ? embedded.files : undefined);
-  if (!Array.isArray(files) || files.length === 0) {
+  const candidateFiles = parsed.files ?? (Array.isArray(embedded?.files) ? embedded.files : undefined);
+  const validatedFiles = z.array(explainDraftFileSchema).min(1).safeParse(candidateFiles);
+  if (!validatedFiles.success) {
     throw new HttpError(400, "Function files are required to explain a draft", "FUNCTION_FILES_REQUIRED");
   }
-  const parameters = parsed.parameters ?? (Array.isArray(embedded?.parameters) ? embedded.parameters : []);
+  const parameters = Array.isArray(parsed.parameters)
+    ? parsed.parameters
+    : (Array.isArray(embedded?.parameters) ? embedded.parameters : []);
   const returnDef = embedded?.returnDef && typeof embedded.returnDef === "object" && !Array.isArray(embedded.returnDef)
     ? embedded.returnDef as Record<string, unknown>
     : null;
@@ -193,7 +219,7 @@ function explainDraftBody(call: z.infer<typeof panelReadOperationCallSchema>) {
     : undefined);
   return {
     operation,
-    files,
+    files: validatedFiles.data,
     parameters,
     ...(columnLabels !== undefined && columnLabels !== null ? { columnLabels } : {}),
   };
@@ -217,12 +243,16 @@ async function trial(host: Host, path: string, body: unknown, refusalCode: strin
  */
 function ownerSaveBody(target: PanelOperationTarget, input: Record<string, unknown>) {
   const { values, submittedFields, publicationAccess, explanationRef } = saveInputSchema.parse(input);
-  return {
+  const body: Record<string, unknown> = {
     ...valuesForTarget(target, values),
     ...(submittedFields && { submittedFields }),
     publicationAccess,
     ...(explanationRef !== undefined && { explanationRef }),
   };
+  if (body.explanationRef === null || body.explanationRef === "") {
+    delete body.explanationRef;
+  }
+  return body;
 }
 
 
@@ -369,8 +399,44 @@ export const m5ServerOperations = [
         ownerEnvelopeSchema,
       );
       if (!envelope.success) return ownerWriteFailure(envelope, "FUNCTION_RE_EXPLAIN_FAILED", "The owner could not re-explain the function");
-      reExplainResultSchema.parse(envelope.data);
-      const data = runtimeJsonObjectSchema.parse(envelope.data);
+      let job = reExplainResultSchema.parse(envelope.data);
+      const startedAt = Date.now();
+      while (job.status === "running") {
+        if (Date.now() - startedAt >= reExplainPollOptions.timeoutMs) {
+          throw new HttpError(504, "Function re-explanation timed out", "FUNCTION_REEXPLAIN_TIMEOUT");
+        }
+        await delay(reExplainPollOptions.intervalMs);
+        const statusEnvelope = await ownerGet(
+          host,
+          `/function/reExplain/${encodeURIComponent(job.jobId)}`,
+          ownerEnvelopeSchema,
+        );
+        if (!statusEnvelope.success) {
+          throw new HttpError(
+            502,
+            statusEnvelope.message ?? "Failed to read re-explain job status",
+            "FUNCTION_REEXPLAIN_FAILED",
+          );
+        }
+        job = reExplainResultSchema.parse(statusEnvelope.data);
+      }
+      const failures = job.failures ?? [];
+      const targetFailure = failures.find((entry) => entry.id === target.primaryKey) ?? failures[0];
+      if (targetFailure || (job.failed ?? 0) > 0 || job.status === "failed") {
+        throw new HttpError(
+          422,
+          targetFailure?.message || "The owner failed to re-explain the function",
+          "FUNCTION_REEXPLAIN_FAILED",
+        );
+      }
+      if (job.status === "interrupted" && (job.succeeded ?? 0) === 0) {
+        throw new HttpError(
+          409,
+          "Function re-explanation was interrupted before completion",
+          "FUNCTION_REEXPLAIN_INTERRUPTED",
+        );
+      }
+      const data = runtimeJsonObjectSchema.parse(job);
       return {
         kind: "success",
         data,

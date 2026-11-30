@@ -23,6 +23,18 @@ function serializeFiles(files) {
   );
 }
 
+function hasExplainableFiles(files) {
+  if (!Array.isArray(files)) return false;
+  return files.some(
+    (item) => item
+      && typeof item === "object"
+      && typeof item.path === "string"
+      && item.path.trim().length > 0
+      && typeof item.content === "string"
+      && item.content.trim().length > 0,
+  );
+}
+
 /*
  * Metric view detail panel: full-width edit and create entry with a single-row <page-header>, header Save/Discard draft
  * controls, in-place status handling, owner delete OperationButton, and unsaved-draft test dialog.
@@ -104,52 +116,100 @@ await mountPanel({
     const bindingRows = computed(() => (Array.isArray(formValues.value.bindings) ? formValues.value.bindings : []));
 
     const currentFilesSignature = computed(() => serializeFiles(functionRecord.value.files));
-    const filesDirty = computed(() => {
-      if (!detailReady.value || detailDraft.value?.dirty !== true) return false;
+    const filesEditable = computed(() => {
+      if (!formMounted.value) return false;
       const handle = instance.forms.handle("definition");
-      return Boolean(handle?.dirtyFields.value.has("/function/files"));
+      if (!handle) return false;
+      const filesField = handle.fields.value.find((field) => field.path === "/function/files");
+      return !filesField || !filesField.readOnly;
     });
+    const canExplainDraft = computed(
+      () => formMounted.value && filesEditable.value && hasExplainableFiles(functionRecord.value.files),
+    );
+
+    let formContextToken = 0;
+    let pendingExplainSnapshot = null;
     const explainedSignature = ref("");
     const explainDraftError = ref("");
     const draftExplanationReady = computed(
       () => Boolean(explainedSignature.value) && explainedSignature.value === currentFilesSignature.value,
     );
 
-    watch(currentFilesSignature, (next) => {
+    function clearFormExplanationRef() {
+      const handle = instance.forms.handle("definition");
+      if (handle && handle.values.value?.explanationRef != null && handle.values.value.explanationRef !== "") {
+        handle.set("/explanationRef", null);
+      }
+    }
+
+    function invalidateExplainState() {
+      formContextToken += 1;
+      pendingExplainSnapshot = null;
+      explainedSignature.value = "";
+      explainDraftError.value = "";
+    }
+
+    watch(currentFilesSignature, (next, prev) => {
+      if (prev === undefined || next === prev) return;
       if (explainedSignature.value && explainedSignature.value !== next) {
         explainedSignature.value = "";
       }
+      clearFormExplanationRef();
       explainDraftError.value = "";
     });
 
     const explainDraftOp = usePanelOperation("explainDraft", "explainDraft", {
-      available: () => detailReady.value && filesDirty.value,
+      available: () => canExplainDraft.value,
+      prepareInput: (provided) => {
+        pendingExplainSnapshot = {
+          token: formContextToken,
+          signature: currentFilesSignature.value,
+        };
+        return provided;
+      },
       onSettled: (result) => {
+        const snapshot = pendingExplainSnapshot;
+        pendingExplainSnapshot = null;
+        if (!snapshot || snapshot.token !== formContextToken || snapshot.signature !== currentFilesSignature.value) {
+          return;
+        }
         explainDraftError.value = "";
         const refId = result?.kind === "json" && result.value && typeof result.value === "object"
           ? result.value.explanationRef
           : null;
         if (typeof refId === "string" && refId.length > 0) {
-          explainedSignature.value = currentFilesSignature.value;
+          explainedSignature.value = snapshot.signature;
           instance.forms.handle("definition")?.set("/explanationRef", refId);
           panel.notify({ kind: "success", text: t("metricViews.draftExplainDone") });
         }
       },
       onError: (error) => {
+        const snapshot = pendingExplainSnapshot;
+        pendingExplainSnapshot = null;
+        if (!snapshot || snapshot.token !== formContextToken || snapshot.signature !== currentFilesSignature.value) {
+          return;
+        }
         explainDraftError.value = error.message;
       },
     });
     const explainDraftRunning = explainDraftOp.running;
 
     function runExplainDraft() {
-      if (explainDraftRunning.value || !filesDirty.value) return;
+      if (explainDraftRunning.value || !canExplainDraft.value) return;
       explainDraftError.value = "";
+      pendingExplainSnapshot = {
+        token: formContextToken,
+        signature: currentFilesSignature.value,
+      };
       void explainDraftOp.run();
     }
 
     watch(
       isCreateMode,
-      (creating) => {
+      (creating, prev) => {
+        if (prev !== undefined && creating !== prev) {
+          invalidateExplainState();
+        }
         if (creating && activeTab.value !== "definition") {
           activeTab.value = "definition";
         }
@@ -160,6 +220,7 @@ await mountPanel({
     async function onSaved(saved) {
       // ObjectForm.settleSave calls moveTo synchronously before emitting saved, so check mode === "create" as well.
       const wasCreate = isCreateMode.value || state.value.mode === "create";
+      invalidateExplainState();
       panel.notify({ kind: "success", text: t("metricViews.saved") });
       if (wasCreate) {
         const patch = {};
@@ -175,6 +236,7 @@ await mountPanel({
     }
 
     async function onDiscarded() {
+      invalidateExplainState();
       if (!isCreateMode.value) return;
       instance.state.set("mode", null);
       await nextTick();
@@ -495,8 +557,7 @@ await mountPanel({
     watch(selectedKey, (next, prev) => {
       resetTrialResults();
       if (next !== prev) {
-        explainedSignature.value = "";
-        explainDraftError.value = "";
+        invalidateExplainState();
         if (state.value.activeSegmentId != null) {
           instance.state.set("activeSegmentId", null);
         }
@@ -545,7 +606,7 @@ await mountPanel({
       detailReady,
       formMounted,
       detailDraft,
-      filesDirty,
+      canExplainDraft,
       draftExplanationReady,
       explainDraftRunning,
       explainDraftError,

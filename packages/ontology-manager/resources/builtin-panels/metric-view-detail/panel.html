@@ -221,7 +221,7 @@
 
       <div v-show="!detailReady || activeTab === 'definition'" class="mv-detail-form">
         <div
-          v-if="detailReady && filesDirty"
+          v-if="canExplainDraft"
           class="mv-draft-explain-bar"
           :class="{ 'is-ready': draftExplanationReady }"
           role="status"

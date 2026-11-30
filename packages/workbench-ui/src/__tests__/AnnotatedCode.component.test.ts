@@ -115,6 +115,8 @@ describe("AnnotatedCode", () => {
       },
     });
 
+    expect(wrapper.find(".sdk-annotated-code-code-pane").exists()).toBe(false);
+    expect(wrapper.find(".sdk-annotated-code-body > .sdk-annotated-code-lines").exists()).toBe(true);
     expect(wrapper.find(".sdk-annotated-code-file-tabs").exists()).toBe(false);
     expect(wrapper.find(".sdk-annotated-code-seg-file").exists()).toBe(false);
     expect(wrapper.find("[data-output-columns]").exists()).toBe(false);
@@ -171,7 +173,8 @@ describe("AnnotatedCode", () => {
       },
     });
 
-    // Multi-file tab bar renders with main.py first and segment counts.
+    // Multi-file wraps code + tabs inside .sdk-annotated-code-code-pane with main.py first and segment counts.
+    expect(wrapper.find(".sdk-annotated-code-body > .sdk-annotated-code-code-pane").exists()).toBe(true);
     const fileTabs = wrapper.findAll("[data-file-tab]");
     expect(fileTabs.map((tab) => tab.attributes("data-file-tab"))).toEqual(["main.py", "query.json"]);
     expect(fileTabs[0]!.attributes("aria-selected")).toBe("true");

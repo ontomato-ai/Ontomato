@@ -302,7 +302,10 @@ export const clientRequests: Readonly<Record<string, readonly ClientRequest[]>> 
   [bindingKey({ kind: "PlatformOperation", id: TEST_METRIC_VIEW })]: [panelReadOperationRequest],
   [bindingKey({ kind: "PlatformOperation", id: TEST_EXECUTE_METRIC_VIEW })]: [panelReadOperationRequest],
   [bindingKey({ kind: "PlatformOperation", id: DELETE_FUNCTION })]: [dataQueryPost("/function/delete"), panelOperationImpactRequest],
-  [bindingKey({ kind: "PlatformOperation", id: RE_EXPLAIN_FUNCTION })]: [dataQueryPost("/function/reExplain")],
+  [bindingKey({ kind: "PlatformOperation", id: RE_EXPLAIN_FUNCTION })]: [
+    dataQueryPost("/function/reExplain"),
+    { method: "GET", service: "/data-query", path: /^\/function\/reExplain\/[^/?#]+$/ },
+  ],
   [bindingKey({ kind: "PlatformOperation", id: EXPLAIN_FUNCTION_DRAFT })]: [panelReadOperationRequest],
   [bindingKey({ kind: "PlatformOperation", id: SET_ACTION_STATUS })]: [dataQueryPost("/action/setStatus")],
   [bindingKey({ kind: "PlatformOperation", id: TRIAL_ACTION })]: [dataQueryPost("/action/trial")],

@@ -25,6 +25,18 @@ function serializeFiles(files) {
   );
 }
 
+function hasExplainableFiles(files) {
+  if (!Array.isArray(files)) return false;
+  return files.some(
+    (item) => item
+      && typeof item === "object"
+      && typeof item.path === "string"
+      && item.path.trim().length > 0
+      && typeof item.content === "string"
+      && item.content.trim().length > 0,
+  );
+}
+
 /*
  * Function detail panel: full-width edit and create entry for platform:Function.
  * - Edit mode opens with ?selected=<id>; provides Definition and Code explanation tabs once header record is ready,
@@ -62,48 +74,103 @@ await mountPanel({
 
     const detailDraft = usePanelFormDraft("definition", { when: formMounted });
     const formDraft = usePanelOutput("definition", "draft");
-    const currentFilesSignature = computed(() => serializeFiles(formDraft.value?.files));
-    const filesDirty = computed(() => {
-      if (!detailReady.value || detailDraft.value?.dirty !== true) return false;
+    const currentOperation = computed(() => (
+      typeof formDraft.value?.operation === "string" ? formDraft.value.operation : ""
+    ));
+    const isProductOperation = computed(() => currentOperation.value === "OPERATION_PRODUCT");
+    const canShowCodeExplanation = computed(
+      () => detailReady.value && Boolean(currentOperation.value) && !isProductOperation.value,
+    );
+    const filesEditable = computed(() => {
+      if (!formMounted.value) return false;
       const handle = instance.forms.handle("definition");
-      return Boolean(handle?.dirtyFields.value.has("/files"));
+      if (!handle) return false;
+      const filesField = handle.fields.value.find((field) => field.path === "/files");
+      return !filesField || !filesField.readOnly;
     });
+    const canExplainDraft = computed(
+      () => formMounted.value
+        && filesEditable.value
+        && !isProductOperation.value
+        && hasExplainableFiles(formDraft.value?.files),
+    );
+    const currentFilesSignature = computed(() => serializeFiles(formDraft.value?.files));
+    const explainSnapshotSignature = computed(() => `${currentOperation.value}::${currentFilesSignature.value}`);
 
+    let formContextToken = 0;
+    let pendingExplainSnapshot = null;
     const explainedSignature = ref("");
     const explainDraftError = ref("");
     const draftExplanationReady = computed(
-      () => Boolean(explainedSignature.value) && explainedSignature.value === currentFilesSignature.value,
+      () => Boolean(explainedSignature.value) && explainedSignature.value === explainSnapshotSignature.value,
     );
 
-    watch(currentFilesSignature, (next) => {
+    function clearFormExplanationRef() {
+      const handle = instance.forms.handle("definition");
+      if (handle && handle.values.value?.explanationRef != null && handle.values.value.explanationRef !== "") {
+        handle.set("/explanationRef", null);
+      }
+    }
+
+    function invalidateExplainState() {
+      formContextToken += 1;
+      pendingExplainSnapshot = null;
+      explainedSignature.value = "";
+      explainDraftError.value = "";
+    }
+
+    watch(explainSnapshotSignature, (next, prev) => {
+      if (prev === undefined || next === prev) return;
       if (explainedSignature.value && explainedSignature.value !== next) {
         explainedSignature.value = "";
       }
+      clearFormExplanationRef();
       explainDraftError.value = "";
     });
 
     const explainDraftOp = usePanelOperation("explainDraft", "explainDraft", {
-      available: () => detailReady.value && filesDirty.value,
+      available: () => canExplainDraft.value,
+      prepareInput: (provided) => {
+        pendingExplainSnapshot = {
+          token: formContextToken,
+          signature: explainSnapshotSignature.value,
+        };
+        return provided;
+      },
       onSettled: (result) => {
+        const snapshot = pendingExplainSnapshot;
+        pendingExplainSnapshot = null;
+        if (!snapshot || snapshot.token !== formContextToken || snapshot.signature !== explainSnapshotSignature.value) {
+          return;
+        }
         explainDraftError.value = "";
         const refId = result?.kind === "json" && result.value && typeof result.value === "object"
           ? result.value.explanationRef
           : null;
         if (typeof refId === "string" && refId.length > 0) {
-          explainedSignature.value = currentFilesSignature.value;
+          explainedSignature.value = snapshot.signature;
           instance.forms.handle("definition")?.set("/explanationRef", refId);
           notify({ kind: "success", text: t("draftExplain.done") });
         }
       },
       onError: (error) => {
+        const snapshot = pendingExplainSnapshot;
+        pendingExplainSnapshot = null;
+        if (!snapshot || snapshot.token !== formContextToken || snapshot.signature !== explainSnapshotSignature.value) {
+          return;
+        }
         explainDraftError.value = error.message;
       },
     });
     const explainDraftRunning = explainDraftOp.running;
 
     function runExplainDraft() {
-      if (explainDraftRunning.value || !filesDirty.value) return;
+      if (explainDraftRunning.value || !canExplainDraft.value) return;
       explainDraftError.value = "";
+      pendingExplainSnapshot = {
+        token: formContextToken,
+        signature: explainSnapshotSignature.value,
+      };
       void explainDraftOp.run();
     }
 
@@ -115,8 +182,7 @@ await mountPanel({
           instance.state.set("mode", null);
         }
         if (next !== prev) {
-          explainedSignature.value = "";
-          explainDraftError.value = "";
+          invalidateExplainState();
           if (values.value.activeSegmentId != null) {
             instance.state.set("activeSegmentId", null);
           }
@@ -127,8 +193,21 @@ await mountPanel({
 
     watch(
       isCreate,
-      (creating) => {
+      (creating, prev) => {
+        if (prev !== undefined && creating !== prev) {
+          invalidateExplainState();
+        }
         if (creating && activeTab.value !== "definition") {
+          activeTab.value = "definition";
+        }
+      },
+      { immediate: true },
+    );
+
+    watch(
+      isProductOperation,
+      (isProduct) => {
+        if (isProduct && activeTab.value !== "definition") {
           activeTab.value = "definition";
         }
       },
@@ -145,15 +224,14 @@ await mountPanel({
 
     function onReExplainDone(outcome) {
       if (outcome?.kind !== "success") return;
-      notify({ kind: "success", text: t("reExplainStarted") });
+      notify({ kind: "success", text: t("reExplainDone") });
       instance.refreshObjects();
     }
 
     async function onSaved(saved) {
       // ObjectForm.settleSave calls moveTo synchronously before emitting saved, so check mode === "create" as well.
       const wasCreate = isCreate.value || values.value.mode === "create";
-      explainedSignature.value = "";
-      explainDraftError.value = "";
+      invalidateExplainState();
       notify({ kind: "success", text: t("saved") });
       if (wasCreate) {
         if (!saved?.primaryKey) return;
@@ -170,16 +248,14 @@ await mountPanel({
     }
 
     async function onDiscarded() {
-      explainedSignature.value = "";
-      explainDraftError.value = "";
+      invalidateExplainState();
       if (!isCreate.value) return;
       await nextTick();
       void navigateBack(CATALOG_PATH);
     }
 
     async function onCancel() {
-      explainedSignature.value = "";
-      explainDraftError.value = "";
+      invalidateExplainState();
       if (!isCreate.value) return;
       await nextTick();
       void navigateBack(CATALOG_PATH);
@@ -203,7 +279,8 @@ await mountPanel({
       formMounted,
       recordErrorText,
       detailDraft,
-      filesDirty,
+      canShowCodeExplanation,
+      canExplainDraft,
       draftExplanationReady,
       explainDraftRunning,
       explainDraftError,

@@ -176,25 +176,10 @@ export const prepareDatasetSchema = z
     if (data.sourceAnalysis) context.addIssue({ code: z.ZodIssueCode.custom, message: "Sources are derived from the query files" });
   });
 export type DatasetPayload = z.infer<typeof datasetPayloadSchema>;
-function storedV2Recipe(value: unknown): unknown {
-  if (value === null || typeof value !== "object") return value;
-  const { kind, package: bundle, legacySource, packageSha256, ...recipe } = value as Record<string, unknown>;
-  if (kind !== "metric" && kind !== "package") return value;
-
-  const source = bundle ?? legacySource;
-  if (recipe.files === undefined && source !== undefined)
-    recipe.files = source && typeof source === "object" && "files" in source ? source.files : null;
-  // The previous digests covered the entire manifest and used a different execution input.
-  if (recipe.filesSha256 === undefined && (source !== undefined || packageSha256 !== undefined))
-    delete recipe.executionInputSha256;
-  return { ...recipe, kind: kind === "package" ? "files" : kind };
-}
-
 /** Decode immutable dataset files into the current read view. */
 export function storedDataset(value: unknown): DatasetPayload {
   const current: Record<string, unknown> = { ...(value as Record<string, unknown>) };
   delete current.metricUses;
-  if (current.schema === "workbench.dataset.v2") current.recipe = storedV2Recipe(current.recipe);
   const check = current.selfCheck;
   if (check && typeof check === "object" && "comparisons" in check) {
     const { comparisons: _comparisons, ...rest } = check as Record<string, unknown>;

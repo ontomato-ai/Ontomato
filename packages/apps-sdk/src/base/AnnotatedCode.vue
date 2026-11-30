@@ -548,9 +548,30 @@ function selectRef(refKey: string) {
           class="sdk-annotated-code-body"
           :class="{ 'is-single-pane': resolvedFiles.length === 0 || (flatSegments.length === 0 && !showEmptySegments) }"
         >
-          <div v-if="resolvedFiles.length > 0" class="sdk-annotated-code-code-pane">
+          <div v-if="resolvedFiles.length > 0 && !isMultiFile" ref="codeBox" class="sdk-annotated-code-lines">
             <div
-              v-if="isMultiFile"
+              v-for="line in codeLines"
+              :key="line.number"
+              class="sdk-annotated-code-line"
+              :data-line="line.number"
+              :data-hit="isLineHit(line.number)"
+              @click="pickLine(line.number)"
+            >
+              <span class="sdk-annotated-code-line-no" aria-hidden="true">{{ line.number }}</span>
+              <span class="sdk-annotated-code-line-text" :data-language="normalizedLanguage ?? undefined">
+                <template v-if="line.tokens">
+                  <template v-for="(token, tokenIndex) in line.tokens" :key="tokenIndex">
+                    <span v-if="token.kind" class="sdk-code-tok" :data-tok="token.kind">{{ token.text }}</span>
+                    <template v-else>{{ token.text }}</template>
+                  </template>
+                </template>
+                <template v-else>{{ line.text }}</template>
+              </span>
+            </div>
+          </div>
+
+          <div v-else-if="isMultiFile" class="sdk-annotated-code-code-pane">
+            <div
               class="sdk-annotated-code-file-tabs"
               role="tablist"
               :aria-label="t('platform.annotatedCodeFiles')"
@@ -829,6 +850,12 @@ function selectRef(refKey: string) {
   flex-direction: column;
   gap: var(--spacing-xs);
   min-width: 0;
+  min-height: 0;
+}
+
+.sdk-annotated-code-code-pane .sdk-annotated-code-lines {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .sdk-annotated-code-file-tabs {

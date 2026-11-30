@@ -510,7 +510,7 @@ export default {
     "fileBundleCancel": "Cancel",
     "fileBundlePathPlaceholder": "e.g. query.json or helpers.py",
     "fileBundlePathRequired": "File path is required.",
-    "fileBundlePathInvalid": "Enter a relative POSIX path without spaces, leading '/', or '..'.",
+    "fileBundlePathInvalid": "Enter a relative POSIX path without leading '/', '\\', ':', or '..'.",
     "fileBundlePathReserved": "\"{path}\" is a reserved runtime file path.",
     "fileBundlePathExtension": "Only .py and .json files are supported.",
     "fileBundlePathDuplicate": "A file named \"{path}\" already exists.",

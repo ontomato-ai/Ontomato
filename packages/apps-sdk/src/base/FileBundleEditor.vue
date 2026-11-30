@@ -14,8 +14,6 @@ const RESERVED_PATHS = new Set([
   "query-status.json",
 ]);
 
-const ALLOWED_EXTENSIONS = [".py", ".json"] as const;
-
 /**
  * Multi-file code bundle editor backed by `@ontomato/foundation-ui/code`'s `CodeEditor`.
  *
@@ -106,15 +104,20 @@ const activeFile = computed<CodeBundleFile | null>(
   () => orderedFiles.value.find((file) => file.path === activePath.value) ?? orderedFiles.value[0] ?? null,
 );
 
-function detectLanguage(path: string | undefined): "python" | "json" | "text" {
+function detectLanguage(path: string | undefined): "python" | "json" | "javascript" | "markdown" | "html" | "text" {
   if (!path) return "text";
   const lower = path.toLowerCase();
   if (lower.endsWith(".py")) return "python";
   if (lower.endsWith(".json")) return "json";
+  if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "javascript";
+  if (lower.endsWith(".md")) return "markdown";
+  if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
   return "text";
 }
 
-const activeLanguage = computed<"python" | "json" | "text">(() => detectLanguage(activeFile.value?.path));
+const activeLanguage = computed<"python" | "json" | "javascript" | "markdown" | "html" | "text">(
+  () => detectLanguage(activeFile.value?.path),
+);
 
 function cloneFiles(): CodeBundleFile[] {
   return normalizedFiles.value.map((file) => ({ path: file.path, content: file.content }));
@@ -135,6 +138,22 @@ const pathDraft = ref<string>("");
 const pathError = ref<string>("");
 const pathInputRef = ref<HTMLInputElement | null>(null);
 
+function canRenameFile(file: CodeBundleFile): boolean {
+  if (isReadOnly.value) return false;
+  if (file.path !== props.entryPath) return true;
+  // Allow renaming an empty sole entry file (for example switching a blank main.py to query.json in pure-DSL creation).
+  return file.content.trim().length === 0 && normalizedFiles.value.length === 1;
+}
+
+function canDeleteFile(file: CodeBundleFile): boolean {
+  if (isReadOnly.value || normalizedFiles.value.length <= 1) return false;
+  if (file.path !== props.entryPath) return true;
+  // Allow removing an empty main.py only when doing so leaves a single .json file (pure-DSL convenience submission).
+  if (file.content.trim().length > 0) return false;
+  const remaining = normalizedFiles.value.filter((item) => item.path !== props.entryPath);
+  return remaining.length === 1 && remaining[0]!.path.toLowerCase().endsWith(".json");
+}
+
 function validateFilePath(candidate: string, ignorePath?: string): string | null {
   const trimmed = candidate.trim();
   if (!trimmed) return t("platform.fileBundlePathRequired");
@@ -143,7 +162,7 @@ function validateFilePath(candidate: string, ignorePath?: string): string | null
     || trimmed.endsWith("/")
     || trimmed.includes("\\")
     || trimmed.includes(":")
-    || /[\u0000-\u001F\u007F\s]/u.test(trimmed)
+    || /[\u0000-\u001F\u007F]/u.test(trimmed)
   ) {
     return t("platform.fileBundlePathInvalid");
   }
@@ -153,13 +172,6 @@ function validateFilePath(candidate: string, ignorePath?: string): string | null
   }
   if (RESERVED_PATHS.has(trimmed)) {
     return t("platform.fileBundlePathReserved", { path: trimmed });
-  }
-  const lower = trimmed.toLowerCase();
-  if (!ALLOWED_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-    return t("platform.fileBundlePathExtension");
-  }
-  if (trimmed === props.entryPath && ignorePath !== props.entryPath) {
-    return t("platform.fileBundlePathDuplicate", { path: trimmed });
   }
   if (normalizedFiles.value.some((file) => file.path === trimmed && file.path !== ignorePath)) {
     return t("platform.fileBundlePathDuplicate", { path: trimmed });
@@ -177,11 +189,11 @@ async function openAddFile() {
   pathInputRef.value?.focus();
 }
 
-async function openRenameFile(path: string) {
-  if (isReadOnly.value || path === props.entryPath) return;
+async function openRenameFile(file: CodeBundleFile) {
+  if (!canRenameFile(file)) return;
   pathMode.value = "rename";
-  renameSourcePath.value = path;
-  pathDraft.value = path;
+  renameSourcePath.value = file.path;
+  pathDraft.value = file.path;
   pathError.value = "";
   await nextTick();
   pathInputRef.value?.focus();
@@ -221,11 +233,12 @@ function confirmPathEditor() {
   cancelPathEditor();
 }
 
-function removeFile(path: string) {
-  if (isReadOnly.value || path === props.entryPath) return;
-  const next = cloneFiles().filter((file) => file.path !== path);
+function removeFile(file: CodeBundleFile) {
+  if (!canDeleteFile(file)) return;
+  const path = file.path;
+  const next = cloneFiles().filter((item) => item.path !== path);
   if (activePath.value === path) {
-    const entry = next.find((file) => file.path === props.entryPath);
+    const entry = next.find((item) => item.path === props.entryPath);
     activePath.value = entry?.path ?? next[0]?.path ?? "";
   }
   if (pathMode.value === "rename" && renameSourcePath.value === path) {
@@ -263,26 +276,28 @@ watch(isReadOnly, (readonly) => {
             </span>
           </button>
           <span
-            v-if="!isReadOnly && file.path !== entryPath"
+            v-if="canRenameFile(file) || canDeleteFile(file)"
             class="sdk-file-bundle-tab-actions"
           >
             <button
+              v-if="canRenameFile(file)"
               type="button"
               class="sdk-file-bundle-tab-action"
               :aria-label="t('platform.fileBundleRenameFile', { path: file.path })"
               :title="t('platform.fileBundleRename')"
               data-file-action="rename"
-              @click.stop="openRenameFile(file.path)"
+              @click.stop="openRenameFile(file)"
             >
               {{ t("platform.fileBundleRename") }}
             </button>
             <button
+              v-if="canDeleteFile(file)"
               type="button"
               class="sdk-file-bundle-tab-action is-danger"
               :aria-label="t('platform.fileBundleDeleteFile', { path: file.path })"
               :title="t('platform.fileBundleDelete')"
               data-file-action="delete"
-              @click.stop="removeFile(file.path)"
+              @click.stop="removeFile(file)"
             >
               ×
             </button>
