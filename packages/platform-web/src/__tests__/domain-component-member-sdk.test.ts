@@ -1,7 +1,9 @@
 import { ref } from "vue";
+import { flushPromises } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import { expect, it, vi } from "vitest";
-import { agentSessionHistoryValueSchema, agentSessionReplyItemSchema, type AgentSessionPublicEvent } from "@ontomato/contracts/agent-session-read-values";
+import { agentSessionHistoryValueSchema, agentSessionReplyItemSchema, agentSessionRunSnapshotValueSchema, agentSessionTaskProcessItemSchema, type AgentSessionPublicEvent } from "@ontomato/contracts/agent-session-read-values";
+import { agentSessionTaskSnapshotSchema } from "@ontomato/contracts/agent-session-task-snapshot";
 import { AGENT_SESSION, ANSWER_AGENT_SESSION, CANCEL_AGENT_SESSION, SEND_AGENT_SESSION } from "@ontomato/contracts/platform-object-identifiers";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import type { PanelOperationConfirmationResult } from "@ontomato/contracts/panel-agent";
@@ -28,14 +30,217 @@ it("offers the same member SDK to an authored component without exposing the pan
   expect(names).not.toContain("mountPanel");
 });
 
-it("loads the published custom conversation component example with the domain SDK", async () => {
+it("runs the published conversation example through write receipts and reply and task observation lifecycles", async () => {
   const section = guide.split("## Custom conversation presentation\n")[1]!;
   const module = section.split("```js\n")[1]!.split("\n```")[0]!;
-  const component = await loadDomainComponent({
-    domainId: "author-fixture", componentId: "domain-component:published-conversation-example", revision: 1,
-    source: { template: "<output />", module },
+  const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const date = "2026-11-30T00:00:00.000Z";
+  const sessionId = id(1), runId = id(2), streamId = id(3), taskId = id(4), childId = id(5), childStream = id(6);
+  const target = { kind: "object", objectType: AGENT_SESSION } as const;
+  const selected = { className: AGENT_SESSION, primaryKey: sessionId };
+  const datum = (read: string) => ({ source: { object: { input: "sessionTarget" } }, read, params: {} });
+  const ids = { send: SEND_AGENT_SESSION, answer: ANSWER_AGENT_SESSION, cancel: CANCEL_AGENT_SESSION };
+  const bindings = Object.fromEntries(Object.entries(ids).map(([name, id]) =>
+    [name, { operation: { kind: "PlatformOperation" as const, id }, target: { input: "sessionTarget" } }]));
+  const projection: ProductProjection = {
+    id: id(7), domainId: "author-fixture", ownerId: "author", createdAt: date, updatedAt: date,
+    editable: false, visibility: "domain", revision: 1, name: "Conversation example", description: "Fixture",
+    componentId: `domain-component:${id(8)}`, inputs: { sessionTarget: target }, outputs: {}, config: {},
+    data: Object.fromEntries(["history", "reply", "taskSnapshot", "taskProcess"].map(name => [name, datum(name)])),
+    operations: bindings,
+  };
+  const descriptors = Object.fromEntries(Object.entries(ids).map(([name, handlerRef]): [string, RuntimeJsonValue] => {
+    const properties: Record<string, RuntimeJsonValue> = name === "cancel" ? { runId: { type: "string" } } : {
+      message: { type: "string" }, ...(name === "answer" && { replyTo: { type: "string" }, selectedOption: { type: "integer" } }),
+    };
+    return [name, {
+      kind: "action", effect: "write", batch: false, handlerRef, label: name, target: { source: "input", input: "sessionTarget" },
+      inputSchema: { type: "object", properties }, resultSchema: { type: "object" },
+    }];
+  }));
+  const card = { kind: "agent" as const, id: taskId, root: { runId, sessionId }, parentTaskId: null, createdAt: date,
+    status: "running" as const, error: null, agentName: "Analyst", title: "Read the source", process: { mode: "inline" as const } };
+  const taskValue = (queued: boolean) => agentSessionTaskSnapshotSchema.parse({ sessionId, tasks: [card],
+    queuedRuns: queued ? [{ runId, inputIds: [id(9)] }] : [], preparationFailures: [] });
+  const record = { id: id(10), runId, messageSeq: 1, contextSeq: 1, message: {
+    role: "assistant" as const, content: [{ type: "text" as const, text: "Settled assistant text" }], stopReason: "stop", timestamp: 1,
+  } };
+  const cut = (seq: number, stopped = false) => ({
+    type: "snapshot" as const,
+    snapshot: agentSessionRunSnapshotValueSchema.parse({
+      cursor: { runId, streamId, seq }, run: { id: runId, status: stopped ? "stopped" : "running", stopReason: stopped ? "stop" : null,
+        errorMessage: null, answerMessageId: null, workspaceCommit: null, createdAt: date, finishedAt: stopped ? date : null, process: [] },
+      messages: [], pendingQuestions: [], pendingMessages: [], artifacts: [],
+    }),
   });
-  expect(component).toHaveProperty("setup", expect.any(Function));
+  const history = (latestRun: ReturnType<typeof cut>["snapshot"] | null, seed: string | null, messages: unknown[] = []) =>
+    agentSessionHistoryValueSchema.parse({
+      session: { id: sessionId, agentId: id(11), applicationId: "agents", title: "Conversation example", createdAt: date, updatedAt: date,
+        latestRun: latestRun ? { id: runId, status: latestRun.run.status, stopReason: latestRun.run.stopReason } : null },
+      messages, pendingQuestions: [], runs: [], latestRun, replyPosition: seed,
+      page: { olderCursor: null, nextCursor: null, throughCursor: `${sessionId}:0`, messageSeq: messages.length },
+    });
+  let tail = history(null, null);
+  let historyCalls = 0;
+  const intentId = id(12);
+  let confirmations = 0;
+  let receipt: PanelOperationConfirmationResult;
+  const success = (data: Record<string, RuntimeJsonValue>): PanelOperationConfirmationResult => ({
+    decision: "confirm", response: { kind: "dispatched", intentId, outcome: { kind: "success", data } },
+  });
+  const deliver = (delivery: "run" | "steer" | "receipt", status = "running") =>
+    success({ delivery: { delivery, status, runId, messageId: id(9) } });
+  const observations: { request: PanelMemberLiveReadRequest; handlers: PanelObserveHandlers; closed: boolean }[] = [];
+  const follow = (name: string) => observations.filter(({ request }) => request.dataName === name);
+  const element = document.createElement("div");
+  document.body.append(element);
+  let mounted: DirectPanelMount | undefined;
+  const sdk = panelModuleFor({
+    element, template: '<projection slot="chat"></projection>',
+    manifest: { state: { session: { type: target, personal: false, deepLink: false, external: false } },
+      members: { chat: { target: { projectionId: projection.id }, inputs: { sessionTarget: { state: "session" } } } } },
+    run: { pageKey: "published-example", url: () => "/published-example", label: () => "Conversation example",
+      initial: { session: selected }, state: () => {}, context: () => {}, operations: () => {}, dirty: () => {}, failed: error => { throw error; } },
+    mounted: mount => { mounted = mount; },
+    install(app) { app.use(createI18n({ legacy: false, locale: "en", messages: { en } })); },
+    readProjection: async () => ({ projection, domainComponent: {
+      domainId: "author-fixture", componentId: projection.componentId, revision: 1,
+      source: { module, template: `<section>
+        <input v-model="draft"><button class="send" @click="sendMessage">Send</button>
+        <button class="answer" @click="answerQuestion('Square', '${id(13)}', 1)">Answer</button>
+        <button class="stop" @click="stopRun('${runId}')">Stop</button>
+        <button v-if="taskSnapshot.status === 'ready'" class="expand" @click="expandTask(taskSnapshot.value.tasks[0])">Expand</button>
+        <span class="send-state">{{ sendState.status }}</span><span class="history">{{ history?.messages }}</span>
+        <span class="write-error">{{ writeError }}</span><span class="task">{{ taskProcess?.messages }}</span>
+      </section>` },
+    } }),
+    loadDomainComponent,
+    requests: { request: async (path, init) => {
+      expect(path).toBe("/panel-operations/intents");
+      const { operationId } = JSON.parse(String(init?.body));
+      return Response.json({ intentId, operationId, label: "Confirm write", confirmation: { kind: "none" } });
+    } },
+    confirmOperation: async () => { confirmations++; return receipt; },
+    read: async (request): Promise<ProductPanelReadResponse> => {
+      if (request.operations) return { status: "ready", value: descriptors };
+      if (request.dataName === "taskSnapshot") return { status: "ready", value: taskValue(false) };
+      expect(request.dataName).toBe("history");
+      historyCalls++;
+      return { status: "ready", value: tail };
+    },
+    observe(request, handlers) {
+      const observation = { request, handlers, closed: false };
+      observations.push(observation);
+      return () => { observation.closed = true; };
+    },
+    expandPageComposer: () => false, messages: {}, locale: ref("en"), defaultLocale: "en",
+    nested: () => { throw new Error("Unexpected nested panel"); },
+    navigate: () => { throw new Error("Unexpected navigation"); },
+    use: { applicationId: "fixture", useId: "published-example" },
+  });
+  try {
+    await sdk.mountPanel({});
+    await vi.waitFor(() => expect(element.querySelector(".send-state")?.textContent).toBe("ready"));
+    const input = element.querySelector<HTMLInputElement>("input")!;
+    const text = (selector: string) => element.querySelector(selector)?.textContent;
+    const click = (name: string) => element.querySelector<HTMLButtonElement>(`button.${name}`)!.click();
+    const type = (value: string) => { input.value = value; input.dispatchEvent(new Event("input")); };
+    await vi.waitFor(() => expect(follow("taskSnapshot")).toHaveLength(1));
+    receipt = deliver("run", "starting");
+    type("First ask");
+    click("send");
+    await vi.waitFor(() => expect(input.value).toBe(""));
+    expect(follow("reply")).toHaveLength(0);
+    tail = history(cut(1).snapshot, "first-owner-seed");
+    follow("taskSnapshot")[0]!.handlers.value!({ status: "ready", value: taskValue(true) });
+    await vi.waitFor(() => expect(follow("reply")).toHaveLength(1));
+    expect(follow("reply")[0]!.request.runtimeParams).toEqual({ position: "first-owner-seed" });
+
+    const live = follow("reply")[0]!;
+    let before = historyCalls;
+    receipt = deliver("steer");
+    click("answer");
+    await vi.waitFor(() => expect(historyCalls).toBe(before + 1));
+    expect(live.closed).toBe(false);
+    expect(follow("reply")).toHaveLength(1);
+    live.handlers.end({ status: "error", message: "Observation ended" });
+    await vi.waitFor(() => expect(live.closed).toBe(true));
+    tail = history(cut(2).snapshot, "same-run-new-seed");
+    click("answer");
+    await vi.waitFor(() => expect(follow("reply")).toHaveLength(2));
+    const resumed = follow("reply")[1]!;
+    expect(resumed.request.runtimeParams).toEqual({ position: "same-run-new-seed" });
+
+    before = historyCalls;
+    receipt = deliver("receipt", "completed");
+    click("answer");
+    await vi.waitFor(() => expect(historyCalls).toBe(before + 1));
+    expect(follow("reply")).toHaveLength(2);
+    expect(resumed.closed).toBe(false);
+
+    type("Keep this draft");
+    before = historyCalls;
+    const confirmCount = confirmations;
+    receipt = { decision: "cancel" };
+    click("send");
+    await vi.waitFor(() => expect(confirmations).toBe(confirmCount + 1));
+    await flushPromises();
+    expect(input.value).toBe("Keep this draft");
+    expect(historyCalls).toBe(before);
+    receipt = { decision: "confirm", response: { kind: "not-dispatched", intentId, code: "TARGET_CHANGED", message: "Target moved" } };
+    click("send");
+    await vi.waitFor(() => expect(text(".write-error")).toBe("Target moved"));
+    expect(input.value).toBe("Keep this draft");
+    expect(historyCalls).toBe(before);
+    expect(resumed.closed).toBe(false);
+
+    receipt = success({ runId, sessionId, accepted: true });
+    click("stop");
+    await vi.waitFor(() => expect(historyCalls).toBe(before + 1));
+    expect(resumed.closed).toBe(false);
+    tail = history(cut(4, true).snapshot, null, [record]);
+    resumed.handlers.append([cut(3, true)], "terminal-owner-position");
+    await vi.waitFor(() => {
+      expect(resumed.closed).toBe(true);
+      expect(text(".history")).toContain("Settled assistant text");
+    });
+    expect(historyCalls).toBe(before + 2);
+    expect(follow("reply")).toHaveLength(2);
+
+    click("expand");
+    await vi.waitFor(() => expect(follow("taskProcess")).toHaveLength(1));
+    const child = follow("taskProcess")[0]!;
+    expect(child.request.runtimeParams).toEqual({ taskId });
+    child.handlers.append([
+      agentSessionTaskProcessItemSchema.parse({ type: "snapshot", snapshot: {
+        cursor: { runId: childId, streamId: childStream, seq: 1 },
+        run: { id: childId, status: "running", stopReason: null, answerMessageId: null, process: [] },
+        messages: [], pendingMessages: [],
+      } }),
+      agentSessionTaskProcessItemSchema.parse({ type: "event", envelope: {
+        cursor: { runId: childId, streamId: childStream, seq: 2 }, timestamp: date,
+        event: { type: "message_end", messageId: record.id, messageSeq: 1, contextSeq: 1,
+          message: { ...record.message, content: [{ type: "text", text: "Child interim" }] } },
+      } }),
+    ], "child-active-position");
+    await vi.waitFor(() => expect(text(".task")).toContain("Child interim"));
+    expect(child.closed).toBe(false);
+    child.handlers.append([
+      agentSessionTaskProcessItemSchema.parse({ type: "snapshot", snapshot: {
+        cursor: { runId: childId, streamId: childStream, seq: 3 },
+        run: { id: childId, status: "stopped", stopReason: "stop", answerMessageId: record.id, process: [] },
+        messages: [{ ...record, runId: childId, message: { ...record.message, content: [{ type: "text", text: "Child final" }] } }],
+        pendingMessages: [],
+      } }),
+    ], "child-terminal-position");
+    await vi.waitFor(() => expect(child.closed).toBe(true));
+    expect(text(".task")).toContain("Child final");
+    expect(text(".task")).not.toContain("Child interim");
+    expect(text(".history")).not.toContain("Child final");
+  } finally {
+    mounted?.dispose();
+    element.remove();
+  }
 });
 
 it("reads and writes only the bound member and passes the history seed unchanged", async () => {
