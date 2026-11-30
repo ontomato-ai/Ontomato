@@ -149,22 +149,21 @@ await mountPanel({
       return paneMode.value === "side" ? "side" : "full";
     });
     const isFloating = computed(() => layoutMode.value === "full");
-    const composerFolded = ref(false);
     const chatPaneRef = ref(null);
     const floatingDockSpace = ref(0);
     let floatingDockObserver;
 
     function measureFloatingDock() {
       const element = chatPaneRef.value;
-      floatingDockSpace.value = element && isFloating.value && !composerFolded.value
+      floatingDockSpace.value = element && isFloating.value
         ? Math.ceil(element.offsetHeight)
         : 0;
     }
 
-    watch([chatPaneRef, isFloating, composerFolded], ([element]) => {
+    watch([chatPaneRef, isFloating], ([element]) => {
       floatingDockObserver?.disconnect();
       floatingDockObserver = undefined;
-      if (element && isFloating.value && !composerFolded.value) {
+      if (element && isFloating.value) {
         floatingDockObserver = new ResizeObserver(measureFloatingDock);
         floatingDockObserver.observe(element);
       }
@@ -264,7 +263,6 @@ await mountPanel({
     }
 
     function togglePaneMode() {
-      composerFolded.value = false;
       state.set("pane", paneMode.value === "side" ? "full" : "side");
     }
 
@@ -282,14 +280,12 @@ await mountPanel({
     }
 
     function onChatExpand() {
-      composerFolded.value = false;
       if (!isConversationEntry.value && paneMode.value !== "side") {
         state.set("pane", "side");
       }
     }
 
     function onEntryTriggered(payload) {
-      composerFolded.value = false;
       const triggeredId = typeof payload?.sessionId === "string" && payload.sessionId.trim().length > 0
         ? payload.sessionId.trim()
         : null;
@@ -391,7 +387,6 @@ await mountPanel({
       paneMode,
       layoutMode,
       isFloating,
-      composerFolded,
       chatPaneRef,
       floatingDockStyle,
       canShowMoreSessions,

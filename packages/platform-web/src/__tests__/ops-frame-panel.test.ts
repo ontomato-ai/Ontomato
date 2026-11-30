@@ -252,12 +252,6 @@ describe("builtin-product-ops-frame", () => {
       expect(mounted.chatProps.collapsed).toBe(true);
       expect(mounted.chatMounts).toBe(1);
 
-      // Fold floating composer -> shows circular unfold button without unmounting AgentChat.
-      mounted.host.querySelector<HTMLButtonElement>("[data-ops-fold-composer]")!.click();
-      await nextTick();
-      expect(mounted.host.querySelector("[data-ops-unfold-composer]")).not.toBeNull();
-      expect(mounted.chatMounts).toBe(1);
-
       // Trigger ConversationEntry (submit + newSession) from evidence page -> unfolds, switches to side, syncs sessionId.
       mounted.chatListeners.onEntryTriggered?.({
         slot: "diagnose",
@@ -353,9 +347,6 @@ describe("builtin-product-ops-frame", () => {
       await nextTick();
       expect(body.style.getPropertyValue("--ops-floating-dock")).toBe("137px");
 
-      mounted.host.querySelector<HTMLButtonElement>("[data-ops-fold-composer]")!.click();
-      await nextTick();
-      expect(body.style.getPropertyValue("--ops-floating-dock")).toBe("");
     } finally {
       mounted.unmount();
       vi.unstubAllGlobals();
