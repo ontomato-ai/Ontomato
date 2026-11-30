@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { registeredContent } from "./builtin-panel-fixture";
+import { createI18n } from "vue-i18n";
+import en from "../../../workbench-ui/src/locales/en";
 import { computed, createApp, defineComponent, h, onScopeDispose, shallowRef, type App } from "vue";
 import type { AgentSessionHistoryValue, AgentSessionMessageRecord, AgentSessionReplyItem, AgentSessionRunValue } from "@ontomato/contracts/agent-session-read-values";
 import { encodeAgentSessionRunPosition } from "@ontomato/contracts/agent-session-read-values";
@@ -87,7 +90,7 @@ function page(messages: AgentSessionMessageRecord[], run?: AgentSessionRunValue,
 }
 
 const delivery = (messageId: string, mode: "run" | "steer", status: "starting" | "running") => ({
-  delivery: { messageId, delivery: mode, runId: queuedRunId, status },
+  sessionId, delivery: { messageId, delivery: mode, runId: queuedRunId, status },
 });
 
 function mountMember(initial: AgentSessionHistoryValue) {
@@ -114,8 +117,10 @@ function mountMember(initial: AgentSessionHistoryValue) {
       return () => { if (observed.get(name) === consume) observed.delete(name); };
     },
   };
+  const entry = registeredContent("agents-conversation").projections?.["builtin-product-agents-conversation-chat"];
+  if (entry?.status !== "ready") throw new Error("The registered chat projection is unavailable");
   const member = {
-    key: "chat", projection: { operations: { send: {} } }, data,
+    key: "chat", projection: entry.projection, data,
     inputs: computed(() => ({ sessionTarget: { className: AGENT_SESSION, primaryKey: sessionId } })),
     param: () => ({ value: computed(() => null), set: () => true }),
   } as unknown as PanelMemberContext;
@@ -125,8 +130,8 @@ function mountMember(initial: AgentSessionHistoryValue) {
       memberPathOf: () => [{ member: "chat" }],
       async writeOperation(name: string, request: { call: { input: { message: string } } }) {
         expect(name).toBe("send");
-        return { decision: "confirm", response: {
-          kind: "dispatched", outcome: { kind: "success", data: await send(request.call.input.message) },
+        return { decision: "confirm", named: [], response: {
+          kind: "dispatched", intentId: crypto.randomUUID(), outcome: { kind: "success", data: await send(request.call.input.message) },
         } };
       },
     },
@@ -152,6 +157,7 @@ function mountMember(initial: AgentSessionHistoryValue) {
       });
     },
   }));
+  app.use(createI18n({ legacy: false, locale: "en", messages: { en } }));
   app.provide(panelContextKey, panel);
   app.provide(panelMemberKey, () => member);
   app.mount(root);
