@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { panelFormDescriptionSchema, panelOptionListSchema } from "@ontomato/contracts/panel-projection";
 import { productPanelReadResponseSchema } from "@ontomato/contracts/panel-host";
 import {
-  ACTION, AGENT_DEFINITION, APPLICATION, DELETE_FUNCTION, FUNCTION, METRIC_VIEW, MODEL_OPTION, OBJECT_TYPE, ONTOLOGY_TYPE,
+  ACTION, AGENT_DEFINITION, APPLICATION, DELETE_FUNCTION, FUNCTION, METRIC_VIEW, OBJECT_TYPE, ONTOLOGY_TYPE,
   RELATIONSHIP, SKILL, TEST_EXECUTE_METRIC_VIEW, TEST_METRIC_VIEW, TRIGGER, USER,
 } from "@ontomato/contracts/platform-object-types";
 import { skillEditorAccessRequestSchema } from "@ontomato/contracts/skill-editor-access";
@@ -194,19 +194,14 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
     if (name === "runs") return owner.get(`/platform/triggers/${key}/runs`, { cursor: String(parameters.cursor) });
     if (name === "run") return owner.get(`/platform/triggers/${key}/runs/${parameters.runId}`);
   }
-  if (type === MODEL_OPTION && (name === "options" || name === "resolve")) {
-    const { models, defaultModel } = ownerData(await owner.get("/model-options")) as {
-      models: { name: string; type: string }[]; defaultModel: string | null;
-    };
-    const chat = new Set(models.filter(model => model.type === "chat").map(model => model.name));
-    const defaultOption = { primaryKey: "@default", value: null,
-      label: defaultModel && chat.has(defaultModel) ? `Domain default (${defaultModel})` : "Use the domain default" };
-    const option = (value: string | null) => value === null ? defaultOption : {
-      primaryKey: value, value, label: value,
-      ...(!chat.has(value) && { unavailable: { reason: "This option is no longer available." } }),
-    };
-    return { options: (name === "options" ? [null, ...chat] : parameters.values as (string | null)[]).map(option) };
-  }
+  /** The model settings owner's choices for the selection a form shows: one per chat model, the null choice first. */
+  const modelChoices = async () => {
+    const { models } = ownerData(await owner.get("/model-options")) as { models: { name: string; type: string }[] };
+    const choice = (modelId: string | null, label: string) =>
+      ({ value: { modelId }, label, description: null, disabled: false, disabledReason: null });
+    return { options: [choice(null, "Follow domain default"),
+      ...models.filter(model => model.type === "chat").map(model => choice(model.name, model.name))] };
+  };
   if (type === USER && name === "options") {
     expect(parameters).toEqual({ keyword: "Ada", page: { number: 2, size: 5 } });
     const { keyword, page } = parameters as { keyword: string; page: { number: number; size: number } };
@@ -230,14 +225,17 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
         retriever: ownerData(await owner.get(`/ontology/ai/agent-models/${RETRIEVAL_AGENT_ID}`)),
         applicationNames: { agents: pilotAgentApplicationName },
       };
-    if ((name === "record" || name === "form") && key === RETRIEVAL_AGENT_ID)
+    if (name === "record" && key === RETRIEVAL_AGENT_ID)
       return { retriever: ownerData(await owner.get(`/ontology/ai/agent-models/${RETRIEVAL_AGENT_ID}`)) };
+    if (name === "form" && key === RETRIEVAL_AGENT_ID)
+      return { retriever: ownerData(await owner.get(`/ontology/ai/agent-models/${RETRIEVAL_AGENT_ID}`)), modelChoices: await modelChoices() };
     if (name === "createForm") {
       const { decisions: [create] } = await owner.post("/authorization/objects/decide-batch", { requests: [{ create: "AGENT" }] });
       if (!create.allowed) throw new HttpError(403, create.reason, create.code);
       expect(parameters.validation).toBeUndefined();
+      expect(parameters.modelSelection).toEqual({ modelId: null });
       const { canSetExecutionUser } = await owner.get("/platform/agent-execution/options");
-      return { canSetExecutionUser };
+      return { canSetExecutionUser, modelChoices: await modelChoices() };
     }
     if (name === "record" || name === "deleteAvailability" || name === "form") {
       const requests = ["VIEW", "EDIT"].map(verb => ({
@@ -250,7 +248,7 @@ const pilotOwnerRead: PanelFixtureRead = async (call, owner, viewer) => {
       if (name === "form") {
         expect(parameters.validation).toBeUndefined();
         const { canSetExecutionUser } = await owner.get("/platform/agent-execution/options");
-        return { editable: edit.allowed, canSetExecutionUser };
+        return { editable: edit.allowed, canSetExecutionUser, modelChoices: await modelChoices() };
       }
       expect(parameters.applicationId).toBe("agents");
       return { editable: edit.allowed, ...(edit.allowed && { shared: false }), applicationName: pilotAgentApplicationName };
@@ -1263,7 +1261,6 @@ it("reads agent settings and reference options with the panel viewer", async () 
         remove: { operation: { kind: "PlatformOperation", id: "agents.delete" }, target: { input: "agent" } },
       },
     },
-    models: picker("platform:ModelOption"),
     tools: picker("platform:ExternalMcpService"),
     users: picker("platform:User", { keyword: { kind: "scalar", type: "string" }, page: { kind: "json" } },
       { keyword: { input: "keyword" }, page: { input: "page" } }),
@@ -1358,10 +1355,11 @@ it("reads agent settings and reference options with the panel viewer", async () 
     name: "", enabled: true, modelSelection: { modelId: null }, skills: [], publicationAccess: { kind: "private" },
   });
   // The empty choice, following the domain's default model, comes first (原页面对照《智能体设置》, f3468a825).
-  expect(panelOptionListSchema.parse(await ready("models", "options")).options.map(option => option.value)).toEqual([null, "demo-chat"]);
-  const models = panelOptionListSchema.parse(await ready("models", "selected", { values: ["missing", "demo-chat", null] }));
-  expect(models.options.map(option => option.value)).toEqual(["missing", "demo-chat", null]);
-  expect(models.options[0]?.unavailable?.reason).toEqual(expect.any(String));
+  for (const answer of [form, createForm]) {
+    const model = answer.fields.find(field => field.path === "/modelSelection")?.control;
+    expect(model).toMatchObject({ kind: "select", presentation: "cascade" });
+    expect(model?.kind === "select" && model.options.map(option => option.value)).toEqual([{ modelId: null }, { modelId: "demo-chat" }]);
+  }
   const service = { primaryKey: mcpServiceId, value: mcpServiceId, label: "Inventory tools" };
   expect(panelOptionListSchema.parse(await ready("tools", "options")).options).toEqual([service]);
   const unavailableId = randomUUID();

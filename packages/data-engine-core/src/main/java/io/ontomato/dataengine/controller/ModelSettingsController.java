@@ -184,20 +184,6 @@ public class ModelSettingsController {
     return runtime.json(domain, "model-options", "/v1/models/options", "GET", null, null);
   }
 
-  @Bean
-  WorkbenchPanelRead modelOptionPanelOptions(ModelOptionPanelReads panel) {
-    return new WorkbenchPanelRead("platform:ModelOption", "options", (subject, parameters) ->
-        panel.options(panelRuntimeFacts(() -> readModelOptions(subject.identity().domainId())),
-            LocaleContextHolder.getLocale().toLanguageTag()));
-  }
-
-  @Bean
-  WorkbenchPanelRead modelOptionPanelResolve(ModelOptionPanelReads panel) {
-    return new WorkbenchPanelRead("platform:ModelOption", "resolve", (subject, parameters) ->
-        panel.resolve(panelRuntimeFacts(() -> readModelOptions(subject.identity().domainId())), parameters,
-            LocaleContextHolder.getLocale().toLanguageTag()));
-  }
-
   @PostMapping("/model-settings/test")
   @Owned
   public DeferredResult<Object> test(@RequestBody JSONObject body) {
@@ -247,8 +233,7 @@ public class ModelSettingsController {
       String domain = subject.identity().domainId();
       return panel.form(panelSettings(domain), readAgentModels(subject),
           retrieverAccess.decide(subject, Verb.EDIT).allowed(),
-          parameters.get("values"), LocaleContextHolder.getLocale().toLanguageTag(),
-          selections -> panelRuntimeFacts(() -> runtime.checkChatModelSelections(domain, selections)));
+          parameters.get("values"), LocaleContextHolder.getLocale().toLanguageTag());
     });
   }
 
@@ -303,29 +288,60 @@ public class ModelSettingsController {
   }
 
   @Bean
-  WorkbenchPanelRead agentDefinitionPanelForm(AuthorizationService authorization, AgentExecutionSettings execution) {
+  WorkbenchPanelRead agentDefinitionPanelForm(AuthorizationService authorization, AgentExecutionSettings execution,
+      ChatModelChoices choices) {
     return new WorkbenchPanelRead("platform:AgentDefinition", "form", (subject, parameters) -> {
       var definition = agentDefinitionFacts(subject, parameters);
       if (OntologyAgentStore.RETRIEVER.equals(definition.target().id())) {
         retrieverAccess.require(subject, Verb.VIEW);
-        return JSONObject.of("retriever", readVisibleRetriever(subject));
+        var retriever = readVisibleRetriever(subject);
+        var held = parameters.containsKey("modelSelection") ? formSelection(parameters.get("modelSelection"), "modelSelection")
+            : retriever.getJSONObject("modelSelection");
+        return JSONObject.of("retriever", retriever, "modelChoices", modelChoices(choices, subject, held));
       }
       var facts = JSONObject.of("editable", agentDefinitionEditable(authorization, subject, definition),
-          "canSetExecutionUser", subject.roles().administrator());
+          "canSetExecutionUser", subject.roles().administrator(),
+          "modelChoices", modelChoices(choices, subject, formSelection(parameters.get("modelSelection"), "modelSelection")));
       addAgentFormValidation(facts, subject, parameters, execution);
       return facts;
     });
   }
 
   @Bean
-  WorkbenchPanelRead agentDefinitionPanelCreateForm(AuthorizationService authorization, AgentExecutionSettings execution) {
+  WorkbenchPanelRead agentDefinitionPanelCreateForm(AuthorizationService authorization, AgentExecutionSettings execution,
+      ChatModelChoices choices) {
     return new WorkbenchPanelRead("platform:AgentDefinition", "createForm", (subject, parameters) -> {
       var create = authorization.decide(subject, new Create(Kind.AGENT));
       if (!create.allowed()) throw new AgentHttpException(403, create.code(), create.reason());
-      var facts = JSONObject.of("canSetExecutionUser", subject.roles().administrator());
+      var facts = JSONObject.of("canSetExecutionUser", subject.roles().administrator(),
+          "modelChoices", modelChoices(choices, subject, formSelection(parameters.get("modelSelection"), "modelSelection")));
       addAgentFormValidation(facts, subject, parameters, execution);
       return facts;
     });
+  }
+
+  /** The model choices alone, for the workbench's own agent definition form, which judges the reader by itself. */
+  @Bean
+  WorkbenchPanelRead agentDefinitionModelChoices(ChatModelChoices choices) {
+    return new WorkbenchPanelRead("platform:AgentDefinition", "modelChoices", (subject, parameters) ->
+        modelChoices(choices, subject, formSelection(parameters.get("modelSelection"), "modelSelection")));
+  }
+
+  /** The model and reasoning level choices an agent definition form offers for the selection it holds. */
+  private JSONObject modelChoices(ChatModelChoices choices, SubjectContext subject, JSONObject held) {
+    var library = ChatModelChoices.Library.fromOptions(panelRuntimeFacts(() -> readModelOptions(subject.identity().domainId())));
+    var offered = choices.choices(library, true, held, LocaleContextHolder.getLocale().toLanguageTag());
+    var result = JSONObject.of("options", offered.options());
+    if (offered.warning() != null) result.put("warning", offered.warning());
+    return result;
+  }
+
+  /** A model selection the workbench passes for an agent form: a model name or null, and an optional level. */
+  private static JSONObject formSelection(Object value, String name) {
+    if (!(value instanceof Map<?, ?> fields) || !(fields.get("modelId") == null || fields.get("modelId") instanceof String)
+        || fields.containsKey("reasoningLevel") && !(fields.get("reasoningLevel") instanceof String))
+      throw AgentHttpException.invalid("Invalid agent form " + name);
+    return JSONObject.from(fields);
   }
 
   private void addAgentFormValidation(JSONObject facts, SubjectContext subject, Map<String, Object> parameters, AgentExecutionSettings execution) {
@@ -334,7 +350,9 @@ public class ModelSettingsController {
       throw AgentHttpException.invalid("Invalid agent form validation");
     String previous = nullableFormValue(validation, "oldExecutionUserId");
     String selected = nullableFormValue(validation, "executionUserId");
-    String modelId = nullableFormValue(validation, "modelId");
+    var selection = formSelection(validation.get("modelSelection"), "validation: modelSelection");
+    String modelId = selection.getString("modelId");
+    String level = selection.getString("reasoningLevel");
     try {
       execution.validate(subject, previous, selected);
     } catch (AgentHttpException refusal) {
@@ -342,9 +360,11 @@ public class ModelSettingsController {
       facts.put("executionError", refusal.getMessage());
       return;
     }
-    if (modelId != null)
-      facts.put("modelAllowed", panelRuntimeFacts(() ->
-          runtime.checkChatModelSelection(subject.identity().domainId(), modelId, null).modelAllowed()));
+    if (modelId != null || level != null && !"default".equals(level)) {
+      var checked = panelRuntimeFacts(() -> runtime.checkChatModelSelection(subject.identity().domainId(), modelId, level));
+      facts.put("modelAllowed", checked.modelAllowed());
+      facts.put("reasoningAllowed", checked.reasoningAllowed());
+    }
   }
 
   private static String nullableFormValue(Map<?, ?> validation, String key) {

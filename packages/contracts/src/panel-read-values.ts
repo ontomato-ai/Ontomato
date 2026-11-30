@@ -248,8 +248,12 @@ const simpleControls = [
     /** Collapse selected multiple-choice tags into a summary tag with tooltip. */
     collapseTags: z.boolean().optional(),
     placeholder: z.string().nullish(),
-    /** The kind defines the value and selection rules. Presentation only changes how choices are drawn. */
-    presentation: z.enum(["dropdown", "radio", "checkbox", "checklist", "tree", "tag"]).optional(),
+    /**
+     * The kind defines the value and selection rules. Presentation only changes how choices are drawn. `cascade` is a
+     * single choice drawn in two columns: the first lists each option group (an option's one `groupPath` entry) and
+     * each ungrouped option, the second the options of the group pointed at.
+     */
+    presentation: z.enum(["dropdown", "radio", "checkbox", "checklist", "tree", "tag", "cascade"]).optional(),
     /** Named selections of declared options, for multiple selection only. */
     presets: z.array(z.object({
       label: z.string().min(1),
@@ -433,12 +437,25 @@ export const panelFormFieldSchema = fieldShape.extend({ control: controlSchema }
   }
   if (control.kind === "select") {
     const { multiple, presentation, presets, collapseTags } = control;
-    if ((multiple && (presentation === "radio" || presentation === "tag"))
+    if ((multiple && (presentation === "radio" || presentation === "tag" || presentation === "cascade"))
       || (!multiple && (presentation === "checkbox" || presentation === "checklist" || presentation === "tree")))
       ctx.addIssue({
         code: z.ZodIssueCode.custom, path: ["control", "presentation"],
-        message: "Radio and tag require single selection and checkbox, checklist, or tree requires multiple selection",
+        message: "Radio, tag, and cascade require single selection and checkbox, checklist, or tree requires multiple selection",
       });
+    if (presentation === "cascade") {
+      if (control.allowCreate)
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom, path: ["control", "allowCreate"], message: "A cascade only accepts its declared options",
+        });
+      control.options.forEach((option, index) => {
+        if ((option.groupPath?.length ?? 0) > 1)
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom, path: ["control", "options", index, "groupPath"],
+            message: "A cascade groups its options one level deep",
+          });
+      });
+    }
     if (!multiple && collapseTags)
       ctx.addIssue({
         code: z.ZodIssueCode.custom, path: ["control", "collapseTags"], message: "collapseTags requires multiple selection",

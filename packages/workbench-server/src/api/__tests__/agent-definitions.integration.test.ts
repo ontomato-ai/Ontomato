@@ -25,7 +25,13 @@ vi.mock("../../infrastructure/postgres", () => ({
   getPostgresPool: () => state.pool,
   qualifiedTable: (name: string) => `"${state.schema}"."${name}"`,
 }));
-vi.mock("../../infrastructure/agent-runtime/client", () => ({ RuntimeClient: class { async checkChatModelSelection(modelId: string) { return modelId === "configured"; } } }));
+vi.mock("../../infrastructure/agent-runtime/client", () => ({ RuntimeClient: class {
+  async checkChatModelSelections(selections: { modelId: string | null; reasoningLevel?: string }[]) {
+    return selections.map(({ modelId, reasoningLevel }) => ({
+      modelAllowed: modelId === null || modelId === "configured", reasoningAllowed: reasoningLevel !== "max",
+    }));
+  }
+} }));
 vi.mock("../../services/assistant/execution-setting", () => ({
   validateExecutionSetting: state.setting,
   prepareExecutionSetting: state.prepare,
@@ -351,7 +357,7 @@ describe("agent definitions on PostgreSQL", () => {
       skills: [], classNames: [], enabledMcpServiceIds: [],
     };
     const errors = [{
-      field: "/modelSelection/modelId", code: "target_unavailable", message: "The selected model does not exist in this domain",
+      field: "/modelSelection", code: "target_unavailable", message: "The selected model does not exist in this domain",
     }];
     const describeForm = (draft?: typeof values) => fetch(base + "/form", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -472,6 +478,10 @@ describe("agent definitions on PostgreSQL", () => {
     expect((await createAgentDefinition(id, input, owner, {})).modelSelection).toEqual({ modelId: "configured" });
     await expect(saveAgentDefinition(id, { ...input, modelSelection: { modelId: "test/missing" } }, owner, {})).rejects.toMatchObject({ status: 400 });
     expect((await saveAgentDefinition(id, { ...input, modelSelection: { modelId: null } }, owner, {})).modelSelection).toEqual({ modelId: null });
+    const thinking = { modelId: "configured", reasoningLevel: "low" } as const;
+    expect((await saveAgentDefinition(id, { ...input, modelSelection: thinking }, owner, {})).modelSelection).toEqual(thinking);
+    await expect(saveAgentDefinition(id, { ...input, modelSelection: { modelId: "configured", reasoningLevel: "max" } }, owner, {}))
+      .rejects.toMatchObject({ status: 400 });
   });
   it("checks an agent operation's skill selection as the initiator and its execution settings as the executor", async () => {
     const id = randomUUID();

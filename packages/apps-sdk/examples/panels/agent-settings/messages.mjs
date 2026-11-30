@@ -9,8 +9,6 @@ export default {
     "agents.empty": "Choose an agent, or create a new one.",
     "agents.creating": "New agent",
     "agents.definition": "Definition",
-    "agents.model": "Model",
-    "agents.modelHint": "The model the agent runs on. None keeps the domain's default model.",
     "agents.skills": "Skills",
     "agents.skillsHint": "What the agent may do beyond answering.",
     "agents.executor": "Runs as",

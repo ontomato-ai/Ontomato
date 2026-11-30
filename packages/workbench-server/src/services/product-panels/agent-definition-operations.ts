@@ -198,7 +198,7 @@ export const agentDefinitionOperations = [
           if (source) {
             if (target.primaryKey !== RETRIEVAL_AGENT_ID)
               await requireAgent(await assistantStore.agent(target.primaryKey, caller.owner), "EDIT", caller.credentials);
-            if (submittedFields?.some(path => path !== "/modelSelection" && path !== "/modelSelection/modelId"))
+            if (submittedFields?.some(path => path !== "/modelSelection"))
               throw new HttpError(400, "Only the model selection can be changed", "INVALID_REQUEST");
             const data = submittedFields?.length === 0
               ? { modelSelection: (await source.read()).modelSelection }

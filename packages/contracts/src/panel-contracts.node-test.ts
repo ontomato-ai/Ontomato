@@ -3812,6 +3812,16 @@ test("select presentation follows cardinality and presets reference declared val
   }
 });
 
+test("a cascade is a single choice grouped one level deep", () => {
+  const grouped = { ...choiceOption, value: { model: "a", level: "low" }, groupPath: ["a"] };
+  const ungrouped = { ...choiceOption, value: { model: null } };
+  const cascade = { kind: "select", presentation: "cascade", options: [ungrouped, grouped] };
+  assert.equal(parsesControl(cascade), true);
+  assert.equal(parsesControl({ ...cascade, multiple: true }), false);
+  assert.equal(parsesControl({ ...cascade, options: [{ ...grouped, groupPath: ["a", "b"] }] }), false);
+  assert.equal(parsesControl({ ...cascade, options: [{ ...choiceOption, groupPath: ["a"] }], allowCreate: true }), false);
+});
+
 test("choice matrix requires unique row keys and scalar tiers, and explains disabled rows", () => {
   const row = { key: "reports", label: "Reports", badge: "API", disabled: false, disabledReason: null };
   const disabled = { ...row, key: "users", disabled: true, disabledReason: "Managed by the owner" };

@@ -254,12 +254,22 @@ function toGrantPanelRecord(grant: MockGrantRow) {
 const field = (path: string, label: string, control: PanelFormDescription["fields"][number]["control"], more = {}) =>
   ({ path, label, control, valueSchema: {}, required: false, readOnly: false, ...more });
 
+const modelChoice = (value: { modelId: string | null; reasoningLevel?: string }, label: string, group?: string) =>
+  ({ value, label, description: null, disabled: false, disabledReason: null, ...(group && { groupPath: [group] }) });
+const modelControl: PanelFormDescription["fields"][number]["control"] = {
+  kind: "select", presentation: "cascade", options: [
+    modelChoice({ modelId: null }, "Follow domain default"),
+    modelChoice({ modelId: "openai/gpt-4o" }, "Default (omit)", "openai/gpt-4o"),
+    modelChoice({ modelId: "openai/gpt-4o", reasoningLevel: "low" }, "Low", "openai/gpt-4o"),
+  ],
+};
+
 const fullFields: PanelFormDescription["fields"] = [
   field("/name", "Name", { kind: "text" }, { required: true, section: "basics" }),
   field("/description", "Description", { kind: "text", multiline: true }, { section: "basics" }),
   field("/icon", "Icon", { kind: "avatar" }, { section: "basics" }),
   field("/enabled", "Enabled", { kind: "switch" }, { section: "basics" }),
-  field("/modelSelection/modelId", "Model", { kind: "reference", objectType: "platform:ModelOption", multiple: false }, { section: "model" }),
+  field("/modelSelection", "Model", modelControl, { section: "model" }),
   field("/systemPrompt", "Instructions", { kind: "text", presentation: "markdown" }, { section: "prompt" }),
   field("/skills", "Skills", { kind: "reference", objectType: "platform:Skill", multiple: true }, { section: "capabilities" }),
   field("/enabledMcpServiceIds", "MCP services", { kind: "reference", objectType: "platform:ExternalMcpService", multiple: true }, { section: "capabilities" }),
@@ -279,7 +289,7 @@ const fullSections: PanelFormDescription["sections"] = [
 const systemFields: PanelFormDescription["fields"] = [
   field("/name", "Name", { kind: "text" }, { readOnly: true, section: "basics" }),
   field("/description", "Description", { kind: "text", multiline: true }, { readOnly: true, section: "basics" }),
-  field("/modelSelection/modelId", "Model", { kind: "reference", objectType: "platform:ModelOption", multiple: false }, { section: "model" }),
+  field("/modelSelection", "Model", modelControl, { section: "model" }),
 ];
 
 const systemSections: PanelFormDescription["sections"] = [
@@ -620,12 +630,6 @@ function mountTwoEntryApp(options: {
           value: body.dataName === "nodes"
             ? [{ primaryKey: "Order", label: "Orders", fields: {} }]
             : [],
-        });
-      }
-      if (member === "model") {
-        return Response.json({
-          status: "ready",
-          value: { options: [{ primaryKey: "openai/gpt-4o", value: "openai/gpt-4o", label: "GPT-4o" }] },
         });
       }
       return Response.json({ status: "ready", value: { options: [] } });
@@ -1105,7 +1109,8 @@ describe("agent-settings & agent-detail two-entry builtin panels", () => {
 
       await openDetailSection(page, "Model");
       await vi.waitFor(() => {
-        expect(page.element.querySelector('[data-field="/modelSelection/modelId"]')).toBeTruthy();
+        expect(page.element.querySelector('[data-field="/modelSelection"] .sdk-form-cascade-value')?.textContent?.trim())
+          .toBe("openai/gpt-4o · Default (omit)");
       });
       expect(page.element.textContent).toContain("Operations Diagnosis");
       expect(page.element.textContent).toContain("System");

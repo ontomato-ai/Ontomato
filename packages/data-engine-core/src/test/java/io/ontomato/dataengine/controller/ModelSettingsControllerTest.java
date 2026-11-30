@@ -67,37 +67,78 @@ class ModelSettingsControllerTest {
         new OntologyAgentStore.Owner("user", "verified-domain"), null, null, null, "en", null, null));
   }
 
-  @Test void modelUsageFormKeepsAnUnavailableReasoningLevelWhenTheDraftDefaultChanges() throws Exception {
+  private static List<JSONObject> options(JSONObject field) {
+    assertEquals("cascade", field.getJSONObject("control").getString("presentation"));
+    return field.getJSONObject("control").getJSONArray("options").toJavaList(JSONObject.class);
+  }
+
+  private static JSONObject field(JSONObject form, String path) {
+    return form.getJSONArray("fields").toJavaList(JSONObject.class).stream()
+        .filter(candidate -> path.equals(candidate.getString("path"))).findFirst().orElseThrow();
+  }
+
+  @Test void modelUsageFormOffersEachModelWithItsLevelsAndKeepsAnUnavailableLevelSelected() throws Exception {
     permit(Verb.VIEW, true);
     permit(Verb.EDIT, true);
     when(runtime.json("verified-domain", "model-settings", "/v1/models/settings", "GET", null, null))
         .thenReturn(JSONObject.parseObject("""
             {"models":{"chat":{"connection":"one","model":"chat","type":"chat"},
-              "next":{"connection":"two","model":"next","type":"chat"}},"defaultModel":"chat",
-              "descriptions":{"chat":{"levels":["high"]},"next":{"levels":["low"]}}}
+              "next":{"connection":"two","model":"next","type":"chat"},
+              "plain":{"connection":"two","model":"plain","type":"chat"}},"defaultModel":"chat",
+              "descriptions":{"chat":{"levels":["high"]},"next":{"levels":["low"]},"plain":{"levels":[]}}}
             """));
     when(agents.list("verified-domain", true)).thenReturn(JSONObject.parseObject("""
         {"agents":[{"id":"retriever","kind":"retrieval","modelSelection":{"modelId":"chat"}}]}
         """));
-    when(runtime.checkChatModelSelections("verified-domain", List.of(new AgentRuntimeClient.ChatModelSelection("next", null))))
-        .thenReturn(List.of(new AgentRuntimeClient.ChatModelSelectionCheck(true, true)));
-    var panel = new ModelUsagePanelReads((language, key) -> key);
-    var draft = Map.of("defaultModel", "next", "defaultReasoningLevel", "high",
-        "taskModels", Map.of("retrieval", "@default"), "taskReasoningLevels", Map.of("retrieval", "high"));
+    var panel = new ModelUsagePanelReads((language, key) -> key, new ChatModelChoices((language, key) -> key));
+    var stored = (JSONObject) controller.modelUsagePanelForm(panel).handler().read(subject, Map.of("primaryKey", "domain"));
+    assertEquals(JSONObject.of("modelId", "chat"), stored.getJSONObject("values").getJSONObject("taskSelections").get("retrieval"));
+    var values = options(field(stored, "/defaultSelection")).stream().map(option -> option.get("value")).toList();
+    assertEquals(List.of(JSONObject.of("modelId", null), JSONObject.of("modelId", "chat"),
+        JSONObject.of("modelId", "chat", "reasoningLevel", "high"), JSONObject.of("modelId", "next"),
+        JSONObject.of("modelId", "next", "reasoningLevel", "low"), JSONObject.of("modelId", "plain")), values);
+    assertFalse(stored.toJSONString().contains("$ref"));
+
+    var draft = Map.of("defaultSelection", Map.of("modelId", "next", "reasoningLevel", "high"),
+        "taskSelections", Map.of("retrieval", Map.of("modelId", "chat", "reasoningLevel", "default")));
     var form = (JSONObject) controller.modelUsagePanelForm(panel).handler().read(subject,
         Map.of("primaryKey", "domain", "values", draft));
-    var fields = form.getJSONArray("fields").toJavaList(JSONObject.class);
-    for (var path : List.of("/defaultReasoningLevel", "/taskReasoningLevels/retrieval")) {
-      var field = fields.stream().filter(candidate -> path.equals(candidate.getString("path"))).findFirst().orElseThrow();
-      assertNotNull(field.getString("warning"));
-      var choices = field.getJSONObject("control").getJSONArray("options").toJavaList(JSONObject.class);
-      assertEquals(List.of("default", "low"), choices.stream().map(choice -> choice.getString("value")).toList());
-    }
-    assertEquals("high", form.getJSONObject("values").getJSONObject("taskReasoningLevels").getString("retrieval"));
+    var chat = field(form, "/defaultSelection");
+    assertEquals("panels.modelSettings.usage.reasoningUnavailable", chat.getString("warning"));
+    var held = options(chat).stream().filter(option -> option.getBooleanValue("disabled")).toList();
+    assertEquals(1, held.size());
+    assertEquals(JSONObject.of("modelId", "next", "reasoningLevel", "high"), held.getFirst().get("value"));
+    assertEquals(List.of("next"), held.getFirst().getJSONArray("groupPath"));
+    // The held "default" of a named model is the same choice as leaving the level out, so it is offered as held.
+    var task = field(form, "/taskSelections/retrieval");
+    assertNull(task.getString("warning"));
+    assertTrue(options(task).stream().anyMatch(option ->
+        JSONObject.of("modelId", "chat", "reasoningLevel", "default").equals(option.get("value"))));
+    // Following the draft default offers its levels, beginning with the domain default level itself.
+    var follow = options(task).stream().filter(option -> option.getJSONObject("value").get("modelId") == null).toList();
+    assertEquals(List.of(JSONObject.of("modelId", null), JSONObject.of("modelId", null, "reasoningLevel", "default"),
+        JSONObject.of("modelId", null, "reasoningLevel", "low")), follow.stream().map(option -> option.get("value")).toList());
+
     var invalid = assertThrows(io.ontomato.dataengine.service.OwnerRefusal.class,
         () -> controller.modelUsagePanelForm(panel).handler().read(subject,
-            Map.of("primaryKey", "domain", "values", Map.of("taskModels", Map.of("retrieval", false)))));
+            Map.of("primaryKey", "domain", "values", Map.of("defaultSelection", Map.of("modelId", "chat"),
+                "taskSelections", Map.of("retrieval", false)))));
     assertEquals("PANEL_READ_OWNER_RESPONSE_INVALID", invalid.code());
+  }
+
+  @Test void chatModelChoicesKeepARemovedModelSelectedAsUnavailable() {
+    var choices = new ChatModelChoices((language, key) -> key);
+    var library = new ChatModelChoices.Library(List.of(new ChatModelChoices.Model("chat", List.of())), "chat", null);
+    var offered = choices.choices(library, true, JSONObject.of("modelId", "gone", "reasoningLevel", "low"), "en");
+    assertEquals("panels.modelSettings.usage.missingWarning", offered.warning());
+    var last = offered.options().getLast();
+    assertTrue(last.getBooleanValue("disabled"));
+    assertEquals(JSONObject.of("modelId", "gone", "reasoningLevel", "low"), last.get("value"));
+    assertNull(last.get("groupPath"));
+    // A default model with no levels is followed as one choice, holding the stored "default" as it is.
+    var follow = choices.choices(library, true, JSONObject.of("modelId", null, "reasoningLevel", "default"), "en");
+    assertNull(follow.warning());
+    assertEquals(JSONObject.of("modelId", null, "reasoningLevel", "default"), follow.options().getFirst().get("value"));
   }
 
   @Test void modelLibraryReadsReturnRecordsFromRuntimeFacts() throws Exception {
@@ -125,62 +166,75 @@ class ModelSettingsControllerTest {
     assertFalse(record.toString().contains("******1234"));
   }
 
-  @Test void modelOptionReadsReturnTheDomainDefaultAndResolveRequestedChoicesInOrder() throws Exception {
+  private final ChatModelChoices choices = new ChatModelChoices((language, key) -> key);
+
+  private void modelOptions() throws Exception {
     when(runtime.json("verified-domain", "model-options", "/v1/models/options", "GET", null, null))
         .thenReturn(JSONObject.parseObject("""
-            {"models":[{"name":"embed","type":"embedding"},{"name":"chat","type":"chat"}],"defaultModel":"chat"}
+            {"models":[{"name":"embed","type":"embedding","dimensions":2},{"name":"owner-model","type":"chat","levels":["default","low"]}],
+              "defaultModel":"owner-model","defaultReasoningLevel":"default","embeddingModel":null}
             """));
-    var panel = new ModelOptionPanelReads((language, key) -> key);
-    var items = ((JSONObject) controller.modelOptionPanelOptions(panel).handler().read(subject, Map.of())).getJSONArray("options");
-    assertEquals(List.of("@default", "chat"), items.stream().map(item -> ((JSONObject) item).getString("primaryKey")).toList());
-    assertNull(items.getJSONObject(0).get("value"));
-    var selected = (JSONObject) controller.modelOptionPanelResolve(panel).handler().read(subject,
-        Map.of("values", java.util.Arrays.asList("gone", " chat ", null, "chat")));
-    var options = selected.getJSONArray("options");
-    assertEquals(List.of("gone", "chat", "@default", "chat"),
-        options.stream().map(item -> ((JSONObject) item).getString("primaryKey")).toList());
-    assertTrue(options.getJSONObject(0).containsKey("unavailable"));
   }
 
-  @Test void agentDefinitionFormsUseTheCurrentCreateViewEditAndExecutionIdentityFacts() {
+  private static List<Object> choiceValues(JSONObject facts) {
+    return facts.getJSONObject("modelChoices").getJSONArray("options").stream().map(option -> ((JSONObject) option).get("value")).toList();
+  }
+
+  @Test void agentDefinitionFormsUseTheCurrentCreateViewEditAndExecutionIdentityFacts() throws Exception {
+    modelOptions();
     var roles = new RoleResolution(Set.of(), Set.of(), List.of(), Set.of(), Map.of(), true);
     var admin = new SubjectContext(viewer, roles, Map.of(), Set.of(), Set.of());
     var createGate = new Create(Kind.AGENT);
-    var create = controller.agentDefinitionPanelCreateForm(authorization, mock(AgentExecutionSettings.class));
+    var create = controller.agentDefinitionPanelCreateForm(authorization, mock(AgentExecutionSettings.class), choices);
     when(authorization.decide(admin, createGate)).thenReturn(new Decision(true, null, null))
         .thenReturn(new Decision(false, "OBJECT_FORBIDDEN", "Creation revoked"));
-    assertEquals(JSONObject.of("canSetExecutionUser", true), create.handler().read(admin, Map.of()));
+    var initial = Map.<String, Object>of("modelSelection", JSONObject.of("modelId", null));
+    var created = (JSONObject) create.handler().read(admin, initial);
+    assertTrue(created.getBooleanValue("canSetExecutionUser"));
+    assertEquals(List.of(JSONObject.of("modelId", null), JSONObject.of("modelId", null, "reasoningLevel", "default"),
+        JSONObject.of("modelId", null, "reasoningLevel", "low"), JSONObject.of("modelId", "owner-model"),
+        JSONObject.of("modelId", "owner-model", "reasoningLevel", "low")), choiceValues(created));
     assertEquals("Creation revoked",
-        assertThrows(AgentHttpException.class, () -> create.handler().read(admin, Map.of())).getMessage());
+        assertThrows(AgentHttpException.class, () -> create.handler().read(admin, initial)).getMessage());
 
-    var form = controller.agentDefinitionPanelForm(authorization, mock(AgentExecutionSettings.class));
+    var form = controller.agentDefinitionPanelForm(authorization, mock(AgentExecutionSettings.class), choices);
     var target = new ObjectTarget("verified-domain", Kind.AGENT, "local");
     var owner = new OwnerFacts("author", DefinitionState.PUBLISHED);
-    var params = Map.<String, Object>of("primaryKey", "local", "ownerId", "author");
+    var params = Map.<String, Object>of("primaryKey", "local", "ownerId", "author",
+        "modelSelection", JSONObject.of("modelId", "gone"));
     when(authorization.decide(admin, new ObjectAccess(target, Verb.VIEW, owner)))
         .thenReturn(new Decision(true, null, null), new Decision(false, "OBJECT_FORBIDDEN", "View revoked"));
     when(authorization.decide(admin, new ObjectAccess(target, Verb.EDIT, owner))).thenReturn(new Decision(false, null, null));
-    assertEquals(JSONObject.of("editable", false, "canSetExecutionUser", true), form.handler().read(admin, params));
+    var facts = (JSONObject) form.handler().read(admin, params);
+    assertFalse(facts.getBooleanValue("editable"));
+    assertEquals("panels.modelSettings.usage.missingWarning", facts.getJSONObject("modelChoices").getString("warning"));
+    assertEquals(JSONObject.of("modelId", "gone"), choiceValues(facts).getLast());
     assertEquals("View revoked",
         assertThrows(AgentHttpException.class, () -> form.handler().read(admin, params)).getMessage());
-    verifyNoInteractions(agents, runtime);
+    verifyNoInteractions(agents);
   }
 
-  @Test void agentDefinitionFormReadsRetrieverFactsWithItsOwnViewAndEditPolicy() {
+  @Test void agentDefinitionFormReadsRetrieverFactsWithItsOwnViewAndEditPolicy() throws Exception {
+    modelOptions();
     permit(Verb.VIEW, true);
     permit(Verb.EDIT, false);
     when(agents.read("verified-domain", OntologyAgentStore.RETRIEVER))
         .thenReturn(JSONObject.of("id", OntologyAgentStore.RETRIEVER, "modelSelection", JSONObject.of("modelId", "owner-model")));
-    var form = controller.agentDefinitionPanelForm(authorization, mock(AgentExecutionSettings.class));
+    var form = controller.agentDefinitionPanelForm(authorization, mock(AgentExecutionSettings.class), choices);
     var facts = (JSONObject) form.handler().read(subject, Map.of("primaryKey", OntologyAgentStore.RETRIEVER));
     assertFalse(facts.getJSONObject("retriever").getBooleanValue("editable"));
     assertEquals("owner-model", facts.getJSONObject("retriever").getJSONObject("modelSelection").getString("modelId"));
+    assertNull(facts.getJSONObject("modelChoices").get("warning"));
+    var draft = (JSONObject) form.handler().read(subject, Map.of("primaryKey", OntologyAgentStore.RETRIEVER,
+        "modelSelection", Map.of("modelId", "owner-model", "reasoningLevel", "max")));
+    assertEquals("panels.modelSettings.usage.reasoningUnavailable", draft.getJSONObject("modelChoices").getString("warning"));
     permit(Verb.VIEW, false);
     assertThrows(AgentHttpException.class, () -> form.handler().read(subject, Map.of("primaryKey", OntologyAgentStore.RETRIEVER)));
-    verify(agents).read("verified-domain", OntologyAgentStore.RETRIEVER);
+    verify(agents, times(2)).read("verified-domain", OntologyAgentStore.RETRIEVER);
   }
 
   @Test void agentFormValidationUsesTheSameIdentityAndModelOwnersInOrder() throws Exception {
+    modelOptions();
     var roles = new RoleResolution(Set.of(), Set.of(), List.of(), Set.of(), Map.of(), true);
     var admin = new SubjectContext(viewer, roles, Map.of(), Set.of(), Set.of());
     var executions = mock(AgentExecutionIdentity.class);
@@ -188,22 +242,24 @@ class ModelSettingsControllerTest {
     when(authorization.decide(admin, new Create(Kind.AGENT))).thenReturn(new Decision(true, null, null));
     when(executions.requireTarget("verified-domain", "invalid"))
         .thenThrow(new AgentHttpException(403, "EXECUTION_USER_INVALID", "Member no longer active"));
-    var read = controller.agentDefinitionPanelCreateForm(authorization, settings);
-    Map<String, Object> invalid = Map.of("validation",
-        JSONObject.of("oldExecutionUserId", null, "executionUserId", "invalid", "modelId", "owner-model"));
-    assertEquals(JSONObject.of("canSetExecutionUser", true, "executionError", "Member no longer active"),
-        read.handler().read(admin, invalid));
-    verifyNoInteractions(runtime);
+    var read = controller.agentDefinitionPanelCreateForm(authorization, settings, choices);
+    var selection = JSONObject.of("modelId", "owner-model", "reasoningLevel", "low");
+    Map<String, Object> invalid = Map.of("modelSelection", selection, "validation",
+        JSONObject.of("oldExecutionUserId", null, "executionUserId", "invalid", "modelSelection", selection));
+    assertEquals("Member no longer active", ((JSONObject) read.handler().read(admin, invalid)).getString("executionError"));
+    verify(runtime, never()).checkChatModelSelection(anyString(), any(), any());
 
-    when(runtime.checkChatModelSelection("verified-domain", "owner-model", null)).thenCallRealMethod();
+    when(runtime.checkChatModelSelection("verified-domain", "owner-model", "low")).thenCallRealMethod();
     when(runtime.checkChatModelSelections("verified-domain",
-        List.of(new AgentRuntimeClient.ChatModelSelection("owner-model", null)))).thenCallRealMethod();
-    var modelCheckRequest = Map.of("selections", List.of(JSONObject.of("modelId", "owner-model")));
+        List.of(new AgentRuntimeClient.ChatModelSelection("owner-model", "low")))).thenCallRealMethod();
+    var modelCheckRequest = Map.of("selections", List.of(JSONObject.of("modelId", "owner-model", "reasoningLevel", "low")));
     when(runtime.json("verified-domain", "agent-model-selection", "/v1/models/chat-selection/check", "POST", modelCheckRequest, null))
-        .thenReturn(JSONObject.of("results", List.of(JSONObject.of("modelAllowed", true, "reasoningAllowed", true))));
-    Map<String, Object> valid = Map.of("validation",
-        JSONObject.of("oldExecutionUserId", null, "executionUserId", "member", "modelId", "owner-model"));
-    assertEquals(JSONObject.of("canSetExecutionUser", true, "modelAllowed", true), read.handler().read(admin, valid));
+        .thenReturn(JSONObject.of("results", List.of(JSONObject.of("modelAllowed", true, "reasoningAllowed", false))));
+    Map<String, Object> valid = Map.of("modelSelection", selection, "validation",
+        JSONObject.of("oldExecutionUserId", null, "executionUserId", "member", "modelSelection", selection));
+    var facts = (JSONObject) read.handler().read(admin, valid);
+    assertTrue(facts.getBooleanValue("modelAllowed"));
+    assertFalse(facts.getBooleanValue("reasoningAllowed"));
     verify(executions).requireTarget("verified-domain", "member");
     verify(runtime).json("verified-domain", "agent-model-selection", "/v1/models/chat-selection/check", "POST", modelCheckRequest, null);
   }

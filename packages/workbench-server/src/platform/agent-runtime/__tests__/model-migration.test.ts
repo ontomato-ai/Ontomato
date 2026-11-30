@@ -22,17 +22,3 @@ it("rewrites both owners with CAS and preserves null and unmappable references",
       { after:{modelId:"slashed"}, domain:"d", before:{modelId:"old/name"} },
     ]));
 });
-
-import { modelSelectionView } from "@ontomato/contracts/model-selection";
-it("agent choices exclude embedding models and keep explicit unavailable references", () => {
-  const view = modelSelectionView("embed", [
-    { name: "chat", type: "chat" },
-    { name: "embed", type: "embedding" },
-  ], { nullChoice: "Default", unavailable: name => `Unavailable: ${name}` });
-  expect(view.missingId).toBe("embed");
-  expect(view.options.map(({ value, disabled }) => ({ value, disabled }))).toEqual([
-    { value: "", disabled: false },
-    { value: "chat", disabled: false },
-    { value: "embed", disabled: true },
-  ]);
-});

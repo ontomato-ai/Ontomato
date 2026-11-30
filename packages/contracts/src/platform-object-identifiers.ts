@@ -7,7 +7,6 @@ export const EXECUTE_OBJECT_ACTION = "actions.execute";
 export const AGENT_DEFINITION = "platform:AgentDefinition";
 export type AgentDefinitionCategory = "custom" | "preset" | "system";
 export const SKILL = "platform:Skill";
-export const MODEL_OPTION = "platform:ModelOption";
 export const PUBLISHED_MCP_SERVICE = "platform:PublishedMcpService";
 export const EXTERNAL_MCP_SERVICE = "platform:ExternalMcpService";
 export const CREATE_EXTERNAL_MCP_SERVICE = `${EXTERNAL_MCP_SERVICE}.create`;

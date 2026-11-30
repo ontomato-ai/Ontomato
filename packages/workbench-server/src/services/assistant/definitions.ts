@@ -126,7 +126,7 @@ export async function checkedDefinition(
     await validateModelSelection(owner.domainId, input.modelSelection);
   } catch (error) {
     if (!(error instanceof HttpError) || error.status !== 400 || error.code !== "INVALID_REQUEST") throw error;
-    throw AgentDefinitionFieldError.fromOption(error, "/modelSelection/modelId", "target_unavailable");
+    throw AgentDefinitionFieldError.fromOption(error, "/modelSelection", "target_unavailable");
   }
   return { executionUserId, ...await checkedAgentDefinitionSkills(input.skills, owner, credentials, oldSkills, selection) };
 }

@@ -2,11 +2,11 @@ import { sdkGenericPanelReadResultShapes as sdkResults } from "../panel-operatio
 import {
   ADD_MODEL_ENTRY, AUDIT_LOG, CHECK_DATA_ADAPTER_SANDBOX_PERMISSION, DATA_ADAPTER_CONFIG,
   DELETE_MODEL_CONNECTION, DELETE_MODEL_ENTRY, DISCOVER_MODEL_CONNECTION, GENERAL_SETTINGS,
-  MODEL_CONNECTION, MODEL_ENTRY, MODEL_OPTION, MODEL_USAGE, PAUSE_VECTOR_REBUILD, REBUILD_VECTORS,
+  MODEL_CONNECTION, MODEL_ENTRY, MODEL_USAGE, PAUSE_VECTOR_REBUILD, REBUILD_VECTORS,
   SAVE_DATA_ADAPTER_ROUTING, TEST_DATA_ADAPTER_CONNECTION, TEST_MODEL_CONNECTION,
 } from "../platform-object-identifiers";
 import {
-  describeType, metadataList, modelReads, referenceReads, type OwnerObjectDeclaration,
+  describeType, metadataList, modelReads, type OwnerObjectDeclaration,
 } from "../platform-read-declarations";
 
 export const auditAndSettingsTypes: Readonly<Record<string, OwnerObjectDeclaration>> = {
@@ -26,7 +26,6 @@ export const auditAndSettingsTypes: Readonly<Record<string, OwnerObjectDeclarati
     ...describeType("generalSettings"), reads: { ...metadataList, record: modelReads.record, form: modelReads.form },
     operations: [`${GENERAL_SETTINGS}.save`],
   },
-  [MODEL_OPTION]: { ...describeType("modelOption"), reads: referenceReads },
 };
 
 export const modelSettingsTypes: Readonly<Record<string, OwnerObjectDeclaration>> = {

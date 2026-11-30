@@ -25,7 +25,7 @@ Fields in an agent definition.
 | `icon` | string or `null` | Icon key. |
 | `enabled` | boolean | Available in conversations. |
 | `systemPrompt` | string | The agent's own prompt. |
-| `modelSelection` | `{"modelId": string\|null}` | A `ref` from `models`; `{"modelId":null}` follows the domain default. |
+| `modelSelection` | `{"modelId": string\|null, "reasoningLevel"?: string}` | A `ref` from `models`; `{"modelId":null}` follows the domain default model and its reasoning level. `reasoningLevel` is one of that model's `levels` from `models`; leave it out to send no reasoning parameters. |
 | `skills` | array of `{namespace, name}` | The whole selection: copy entries from `skills` unchanged, or send `[]` to clear it. Omit it on update to keep the agent's stored skills. |
 | `classNames` | string array | Ontology classes it may query; empty means unrestricted. |
 | `enabledMcpServiceIds` | UUID array | External MCP services. Keep the current IDs unless the user selects services on the page. |
