@@ -9,7 +9,8 @@ import type { PageHeaderDraft, PageHeaderLabels } from "./page-header-types";
  * back link, single-line title (plain text or a projection-bound component in `#title`), optional description, flexible
  * right-side actions/controls (`#actions` or default slot), and an optional Save/Discard draft group (`draft`).
  *
- * A nested panel keeps its actions and leaves the page heading to the outer panel.
+ * A nested panel keeps its header slots mounted (so projections placed in `#title` stay active) while hiding the heading
+ * by default via `.nested`; an embedding panel can reveal the heading with CSS on the published style parts.
  */
 const props = withDefaults(
   defineProps<{
@@ -106,18 +107,17 @@ function handleSave() {
 
 <template>
   <header
-    v-if="!nested || $slots.actions || $slots.default || $slots.draft || draft"
+    v-if="$slots.leading || backLabel || $slots.title || resolvedTitle || $slots.description || description || $slots.actions || $slots.default || $slots.draft || draft"
     class="sdk-page-header"
     :class="{
+      nested,
+      'nested-no-actions': nested && !($slots.actions || $slots.default || $slots.draft || draft),
       compact: effectiveDensity === 'compact' || effectiveDensity === 'bar',
       bar: effectiveDensity === 'bar',
     }"
   >
-    <div
-      v-if="nested || $slots.leading || backLabel || $slots.title || resolvedTitle || $slots.description || description || $slots.actions || $slots.default || $slots.draft || draft"
-      class="sdk-page-header-row"
-    >
-      <div v-if="!nested && ($slots.leading || backLabel || $slots.title || resolvedTitle || $slots.description || description)" class="sdk-page-header-text">
+    <div class="sdk-page-header-row">
+      <div v-if="$slots.leading || backLabel || $slots.title || resolvedTitle || $slots.description || description" class="sdk-page-header-text">
         <div v-if="$slots.leading || backLabel || $slots.title || resolvedTitle" class="sdk-page-header-heading">
           <span v-if="$slots.leading" class="sdk-page-header-leading"><slot name="leading" /></span>
           <button v-if="backLabel" type="button" class="sdk-page-header-back" @click="emit('back')">
@@ -542,5 +542,19 @@ function handleSave() {
   .sdk-page-header-actions {
     flex: 1 1 100%;
   }
+}
+
+/* Nested panels keep header slots mounted while hiding the heading by default.
+   :where() keeps specificity minimal so an embedding panel can reveal the heading with ordinary part selectors. */
+:where(.sdk-page-header.nested) .sdk-page-header-text {
+  display: none;
+}
+
+:where(.nested-no-actions).sdk-page-header {
+  display: none;
+}
+
+:where(.nested:not(:has(.sdk-page-header-actions > *))).sdk-page-header {
+  display: none;
 }
 </style>
