@@ -55,6 +55,8 @@ A workspace is the application source tree. Business definitions remain in Java;
 
 ## Panels and application uses
 
+For conversations in an application, place the official `AgentChat` component, customize it with style overrides and slots, and request an enhancement to `AgentChat` if it lacks a capability the application needs.
+
 For an agent switcher, bind the official `AgentPicker` projection's `rows` to
 `AgentDefinition.conversationCandidates` and wire both `selected` ports to the chat's `agentTarget`.
 The `head` trigger fits the selected agent's name and chevron. Long names truncate to the available width. The menu shows each agent's avatar, name and description, with a check beside the current agent. Choosing an item updates the shared reference.

@@ -422,8 +422,8 @@ module with synchronous `setup()` for the component's own read, append consumpti
   official control. Handle preparation rejections and check the returned dispatch outcome before
   reporting a successful write or clearing input.
 
-Panel composition and cross-member operations belong to `panel.mjs`. See [custom conversation
-presentation](recipes/conversation-workbench.md#custom-conversation-presentation) for the history and reply sequence.
+Panel composition and cross-member operations belong to `panel.mjs`. See the [conversation workbench
+recipe](recipes/conversation-workbench.md) for official AgentChat placement and slots.
 
 ### usePanelOperation
 
