@@ -239,12 +239,27 @@ public class MetricViewServiceImpl implements MetricViewService {
     return new TransactionTemplate(transactionManager).execute(status -> persist(metric, WriteKind.WORKFLOW_PUBLICATION, lang, null, null));
   }
 
-  private enum WriteKind { SAVE, STATUS, IMPORT, ADOPTION, WORKFLOW_PUBLICATION }
+  @Override
+  public MetricView insertDomainConfig(MetricView metric, String brief, String vector, String lang) {
+    return persist(metric, WriteKind.DOMAIN_CONFIG, lang, null, null, new StoredBrief(brief, vector));
+  }
+
+  private enum WriteKind { SAVE, STATUS, IMPORT, ADOPTION, WORKFLOW_PUBLICATION, DOMAIN_CONFIG }
+
+  private record StoredBrief(String text, String vector) {}
 
   private MetricView persist(MetricView metric, WriteKind kind, String lang, SubjectContext actor, Selection publication) {
+    return persist(metric, kind, lang, actor, publication, null);
+  }
+
+  private MetricView persist(MetricView metric, WriteKind kind, String lang, SubjectContext actor,
+      Selection publication, StoredBrief storedBrief) {
     String domain = Objects.requireNonNull(metric.getDomainId(), "Current domain is required");
     MetricView previous = null;
-    if (metric.getId() != null) {
+    if (kind == WriteKind.DOMAIN_CONFIG) {
+      if (metricViewDao.exists(metric.getId()))
+        throw new IllegalArgumentException("MetricView ID is already in use");
+    } else if (metric.getId() != null) {
       if (kind != WriteKind.STATUS) metricViewDao.lock(metric.getId(), domain);
       previous = queryById(metric.getId(), domain);
       if (previous == null && (kind != WriteKind.IMPORT || metricViewDao.exists(metric.getId())))
@@ -259,7 +274,7 @@ public class MetricViewServiceImpl implements MetricViewService {
         && (previous.isPreviouslyPublished() || MetricView.STATUS_PUBLISHED.equals(previous.getStatus()));
     boolean firstPublish = actor != null && kind != WriteKind.IMPORT && published && !everPublished;
     if (firstPublish) firstPublication.requireSelection(publication);
-    metric.setPreviouslyPublished(everPublished || published);
+    if (kind != WriteKind.DOMAIN_CONFIG) metric.setPreviouslyPublished(everPublished || published);
     if (kind != WriteKind.WORKFLOW_PUBLICATION) {
       var source = previous == null ? null : previous.getWorkflowSource();
       if (previous != null && previous.isWorkflowPending())
@@ -319,6 +334,9 @@ public class MetricViewServiceImpl implements MetricViewService {
         validateBindings(function, other.getBindings(), false);
         validateSubjectReferences(function, other.getBindings(), false);
       }
+    if (kind == WriteKind.DOMAIN_CONFIG) {
+      return metricViewDao.insertDomainConfig(metric, storedBrief.text(), storedBrief.vector());
+    }
     metric.setOrigin(previous == null ? MetricView.ORIGIN_USER : previous.getOrigin());
     metric.setCreateTimestamp(previous == null ? null : previous.getCreateTimestamp());
     metric.setAdopted(kind == WriteKind.ADOPTION || previous != null && previous.isAdopted());

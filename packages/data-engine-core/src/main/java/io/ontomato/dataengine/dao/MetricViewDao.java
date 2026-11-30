@@ -64,15 +64,26 @@ public class MetricViewDao extends BaseDao {
 			metricView.setCreateTimestamp(now);
 		}
 		metricView.setModifyTimestamp(now);
-		Function function = metricView.getFunction();
-		String domainId = function.getDomainId();
-
-		String classNamesStr = buildClassNamesStr(function);
+		String domainId = metricView.getFunction().getDomainId();
 		String brief = buildBrief(metricView.getName(), metricView.getDescription(), metricView.getMatchQuestions());
-
 		retrievalGate.write(domainId, () -> {
-			PGvector pgVector = new PGvector(embeddingService.embedding(brief, domainId));
-			int changed = jdbcTemplate.update(
+			PGvector vector = new PGvector(embeddingService.embedding(brief, domainId));
+			writeMetric(metricView, brief, vector);
+			saveBindings(metricView);
+			return null;
+		});
+		return metricView;
+	}
+
+	public MetricView insertDomainConfig(MetricView metric, String brief, String vector) {
+		writeMetric(metric, brief, vector);
+		return metric;
+	}
+
+	private void writeMetric(MetricView metricView, String brief, Object vector) {
+		Function function = metricView.getFunction();
+		String classNamesStr = buildClassNamesStr(function);
+		int changed = jdbcTemplate.update(
 				"INSERT INTO " + TABLE_NAME + " (" + COLUMNS + ", brief, brief_vector) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::vector) "
 						+ "ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, origin = EXCLUDED.origin, type = EXCLUDED.type, "
 						+ "function_id = EXCLUDED.function_id, description = EXCLUDED.description, status = EXCLUDED.status, "
@@ -89,12 +100,8 @@ public class MetricViewDao extends BaseDao {
 				classNamesStr, metricView.getDomainId(), metricView.getCreateTimestamp(), metricView.getModifyTimestamp(),
 				metricView.getOriginCheckResult() == null ? null : JSON.toJSONString(metricView.getOriginCheckResult(), Feature.WriteMapNullValue),
 				metricView.getOriginQuestion(), metricView.getCreatedBy(), metricView.getReviewedBy(), metricView.isAdopted(), metricView.getWorkflowSource() == null ? null : JSON.toJSONString(metricView.getWorkflowSource()),
-                metricView.isPreviouslyPublished() || MetricView.STATUS_PUBLISHED.equals(metricView.getStatus()), brief, pgVector);
-            if (changed != 1) throw new IllegalArgumentException("MetricView not found");
-            saveBindings(metricView);
-            return null;
-		});
-		return metricView;
+				metricView.isPreviouslyPublished() || MetricView.STATUS_PUBLISHED.equals(metricView.getStatus()), brief, vector);
+		if (changed != 1) throw new IllegalArgumentException("MetricView not found");
 	}
 
 	private String buildClassNamesStr(Function function) {
