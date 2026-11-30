@@ -32,6 +32,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -448,6 +449,22 @@ class MetricViewBindingContractTest {
     var entries = List.of(new DomainConfigBinding(imported.getBindings().getFirst(), null, null));
 
     assertFieldRefusal("METRIC_VIEW_BINDING_NOT_FOUND", "/bindings/0/id", "target_unavailable",
+        () -> service.insertDomainConfig(imported, null, null, entries, "en"));
+  }
+
+  @Test
+  void domainRestoreLocatesAPresetRowRejectedByTheDatabase() {
+    var imported = metric("domain-a");
+    imported.setId("restored-metric");
+    var jdbc = mock(JdbcTemplate.class);
+    useJdbcMetricDao(jdbc, mock(EmbeddingService.class), imported.getId());
+    when(jdbc.update(startsWith("INSERT INTO metric_view ("), any(Object[].class))).thenReturn(1);
+    when(jdbc.update(startsWith("INSERT INTO metric_view_binding("), any(Object[].class)))
+        .thenReturn(1).thenThrow(new DataIntegrityViolationException("invalid vector"));
+    var entries = imported.getBindings().stream()
+        .map(binding -> new DomainConfigBinding(binding, null, null)).toList();
+
+    assertFieldRefusal("METRIC_VIEW_BINDING_INVALID", "/bindings/1", "invalid_object",
         () -> service.insertDomainConfig(imported, null, null, entries, "en"));
   }
 

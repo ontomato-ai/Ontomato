@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Component;
@@ -82,7 +83,13 @@ public class MetricViewDao extends BaseDao {
 		writeMetric(metric, brief, vector);
 		for (int i = 0; i < bindings.size(); i++) {
 			DomainConfigBinding entry = bindings.get(i);
-			writeBinding(metric.getId(), entry.binding(), entry.brief(), entry.vector(), "/bindings/" + i + "/id");
+			String field = "/bindings/" + i;
+			try {
+				writeBinding(metric.getId(), entry.binding(), entry.brief(), entry.vector(), field + "/id");
+			} catch (DataIntegrityViolationException refusal) {
+				throw new OwnerFieldRefusal("METRIC_VIEW_BINDING_INVALID", field, "invalid_object",
+						refusal.getMostSpecificCause().getMessage());
+			}
 		}
 		return metric;
 	}
