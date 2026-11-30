@@ -6,7 +6,8 @@
           "kind": "object",
           "objectType": "platform:Dashboard"
         },
-        "deepLink": true
+        "deepLink": true,
+        "external": true
       },
       "cardId": {
         "type": {
