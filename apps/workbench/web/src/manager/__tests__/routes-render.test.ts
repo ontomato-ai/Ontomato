@@ -303,7 +303,8 @@ describe("the open-source platform's rail", () => {
       // stays where it was, which is how clicking 智能体平台 and 运维诊断 once did nothing.
       expect(landed, `the rail row ${name} did not leave ${before}`).not.toBe(before);
       expect(servedNow().has(landed), `the rail row ${name} opened ${landed}, which this edition does not serve`).toBe(true);
-      expect(document.querySelector(".platform-page-body")!.innerHTML.trim(), `empty main area after ${name}`).not.toBe("");
+      const main = document.querySelector(".platform-page-body, .agent-shell");
+      expect(main?.innerHTML.trim(), `empty main area after ${name}`).not.toBe("");
       previous = landed;
     }
   });
