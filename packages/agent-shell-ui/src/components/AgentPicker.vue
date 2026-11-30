@@ -152,12 +152,13 @@ onBeforeUnmount(() => close());
 }
 .head .switch-trigger {
   width: fit-content;
-  gap: 4px;
+  gap: 6px;
   height: 36px;
   padding: 0 10px;
   border-radius: var(--radius-md);
-  font-size: var(--text-lg);
-  font-weight: var(--font-semibold);
+  font-size: var(--text-xl);
+  font-weight: var(--font-bold);
+  line-height: var(--leading-xl);
 }
 .head .switch-trigger:is(:hover, [aria-expanded="true"]) {
   background: var(--shell-panel-hover);

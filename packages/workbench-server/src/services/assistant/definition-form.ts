@@ -177,7 +177,8 @@ export function prepareAgentDefinitionFormFromFacts(
       if (checksModelSelection(modelSelection) && !z.boolean().parse(facts.reasoningAllowed))
         return render(facts, submitted, [{
           field: "/modelSelection", code: "invalid_option",
-          message: tForLocale(credentials.locale, "panels.modelSettings.usage.reasoningUnavailable"),
+          message: tForLocale(credentials.locale, modelSelection.modelId === null
+            ? "panels.modelSettings.usage.followLevelUnavailable" : "panels.modelSettings.usage.reasoningUnavailable"),
         }]);
       try {
         const skills = await checkedAgentDefinitionSkills(input.skills, owner, credentials, current.skills);

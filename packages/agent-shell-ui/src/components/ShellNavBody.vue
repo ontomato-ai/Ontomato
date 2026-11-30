@@ -196,20 +196,22 @@ onBeforeUnmount(() => {
 <template>
   <div ref="navRoot" class="shell-nav-body">
     <div class="nav-entries">
-    <!--
-      The head: the agent the conversation runs on, chosen here — the one place in the application that changes it — or,
-      for an application that runs on a single agent, its name.
-    -->
-    <AgentPicker
-      v-if="hasPicker"
-      :agents="agents"
-      :agent-id="agentId"
-      :current-agent="currentAgent"
-      :label="labels.agent"
-      @select="emit('selectAgent', $event)"
-    />
-    <div v-else-if="!$slots['agent-picker']" class="column-head">{{ title }}</div>
-    <slot name="agent-picker" />
+      <!--
+        The head: the agent the conversation runs on, chosen here — the one place in the application that changes it — or,
+        for an application that runs on a single agent, its name.
+      -->
+      <div class="nav-head">
+        <AgentPicker
+          v-if="hasPicker"
+          :agents="agents"
+          :agent-id="agentId"
+          :current-agent="currentAgent"
+          :label="labels.agent"
+          @select="emit('selectAgent', $event)"
+        />
+        <div v-else-if="!$slots['agent-picker']" class="column-head">{{ title }}</div>
+        <slot name="agent-picker" />
+      </div>
 
     <button
       v-if="conversations"
@@ -367,13 +369,22 @@ onBeforeUnmount(() => {
   min-height: 0;
   gap: 2px;
 }
+.nav-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nav-head {
+  margin-bottom: 10px;
+}
 .column-head {
   display: flex;
   align-items: center;
   min-height: 36px;
   padding: 0 10px;
-  font-size: var(--text-lg);
-  font-weight: var(--font-semibold);
+  font-size: var(--text-xl);
+  font-weight: var(--font-bold);
+  line-height: var(--leading-xl);
   color: var(--el-text-color-primary);
 }
 .nav-item {
@@ -407,8 +418,7 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-primary);
   font-weight: var(--font-semibold);
 }
-.nav-item.active svg,
-.nav-item.primary svg {
+.nav-item.active svg {
   color: var(--brand-link);
 }
 .nav-item.active:hover { background: var(--shell-panel-selected-hover); }

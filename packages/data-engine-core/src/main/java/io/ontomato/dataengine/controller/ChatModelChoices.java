@@ -12,13 +12,13 @@ import org.springframework.stereotype.Component;
 /**
  * The choices of one chat model selection ({@code {modelId, reasoningLevel?}}), offered wherever a domain default, a
  * background task or an agent picks its chat model: each configured chat model with the reasoning levels it supports,
- * the null choice (follow the domain default, or no default), in the owner's language.
+ * the null choice (follow the domain default's model and level together, or no default), in the owner's language.
  *
  * <p>Each choice is a select option whose value is the selection itself, grouped under its model when it has levels to
  * pick from. Leaving the level out and {@code "default"} both send no reasoning parameters for a named model, so the
  * choice takes whichever of the two the held selection uses. A held selection no longer offered (its model removed, or
- * its level unsupported) stays selected as it is: it is listed as an unavailable choice with the reason and reported,
- * never replaced, until someone chooses again.
+ * its level unsupported, or a level of its own while following the domain default) stays selected as it is: it is
+ * listed as an unavailable choice with the reason and reported, never replaced, until someone chooses again.
  */
 @Component
 final class ChatModelChoices {
@@ -80,24 +80,14 @@ final class ChatModelChoices {
         var choices = new Builder(held);
         String heldModel = held.getString("modelId");
         String heldLevel = held.getString("reasoningLevel");
-        String followGroup = null;
         if (!follows) {
             choices.add(null, text(language, "usage.noDefaultChat"), null, selection(null, null), heldModel == null);
         } else {
-            followGroup = library.defaultModel() == null ? text(language, "usage.followDefault")
-                    : text(language, "usage.followDefaultNamed").replace("{name}", library.defaultModel());
-            var levels = library.levels(library.defaultModel());
-            if (levels.isEmpty()) {
-                choices.add(null, followGroup, null, selection(null, null), heldModel == null && omits(heldLevel));
-            } else {
-                choices.add(followGroup, text(language, "usage.followDefaultLevel").replace("{level}", levelLabel(library.defaultLevel(), language)),
-                        null, selection(null, null), heldModel == null && heldLevel == null);
-                choices.add(followGroup, levelLabel(DEFAULT_LEVEL, language), null, selection(null, DEFAULT_LEVEL),
-                        heldModel == null && DEFAULT_LEVEL.equals(heldLevel));
-                for (String level : levels)
-                    choices.add(followGroup, levelLabel(level, language), null, selection(null, level),
-                            heldModel == null && level.equals(heldLevel));
-            }
+            // Following the domain default takes its model and its level together, named by what they are now.
+            String follow = library.defaultModel() == null ? text(language, "usage.followDefault")
+                    : text(language, "usage.followDefaultCurrent").replace("{name}", library.defaultModel())
+                            .replace("{level}", levelLabel(library.defaultLevel(), language));
+            choices.add(null, follow, null, selection(null, null), heldModel == null && heldLevel == null);
         }
         for (var model : library.models()) {
             String name = model.name();
@@ -112,17 +102,20 @@ final class ChatModelChoices {
         }
         if (choices.matched) return new Choices(choices.options, null);
 
-        if (heldModel != null && !library.has(heldModel)) {
+        if (heldModel == null) {
+            String reason = text(language, "usage.followLevelUnavailable");
+            choices.unavailable(null, text(language, "usage.followDefault") + " · " + levelLabel(heldLevel, language), reason);
+            return new Choices(choices.options, reason);
+        }
+        if (!library.has(heldModel)) {
             String label = text(language, "usage.unavailable").replace("{name}", heldModel);
             choices.unavailable(null, heldLevel == null ? label : label + " · " + levelLabel(heldLevel, language),
                     text(language, "usage.unavailableReason"));
             return new Choices(choices.options, text(language, "usage.missingWarning").replace("{name}", heldModel));
         }
         String reason = text(language, "usage.reasoningUnavailable");
-        boolean grouped = !library.levels(heldModel == null ? library.defaultModel() : heldModel).isEmpty();
-        String owner = heldModel == null ? followGroup : heldModel;
-        if (grouped) choices.unavailable(owner, levelLabel(heldLevel, language), reason);
-        else choices.unavailable(null, owner + " · " + levelLabel(heldLevel, language), reason);
+        if (library.levels(heldModel).isEmpty()) choices.unavailable(null, heldModel + " · " + levelLabel(heldLevel, language), reason);
+        else choices.unavailable(heldModel, levelLabel(heldLevel, language), reason);
         return new Choices(choices.options, reason);
     }
 

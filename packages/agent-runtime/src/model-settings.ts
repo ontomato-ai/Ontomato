@@ -110,8 +110,10 @@ export class RuntimeModelSettings {
   async checkChatSelections(domain: string, selections: readonly ChatModelSelectionInput[]) {
     const data = await this.read(domain);
     return selections.map(({ modelId, reasoningLevel }) => {
-      const model = configuredModel(data, modelId ?? data.defaultModel, "chat");
-      const modelAllowed = modelId === null || model !== undefined;
+      // Following the domain default takes its level too: only a named model takes a level of its own.
+      if (modelId === null) return { modelAllowed: true, reasoningAllowed: reasoningLevel === undefined };
+      const model = configuredModel(data, modelId, "chat");
+      const modelAllowed = model !== undefined;
       if (reasoningLevel === undefined || reasoningLevel === "default")
         return { modelAllowed, reasoningAllowed: true };
       if (!model) return { modelAllowed, reasoningAllowed: false };
@@ -184,8 +186,9 @@ export class RuntimeModelSettings {
     const model = configuredModel(data, chosen, kind);
     if (!model)
       throw new RuntimeError(422, "MODEL_NOT_CONFIGURED", `The selected ${kind} model is not configured`);
+    // Following the domain default model follows its reasoning level, whatever level the selection holds.
     return this.resolveConfigured(chosen!, model.connection, data.connections[model.connection]!, model,
-      selection ?? (name == null ? data.defaultReasoningLevel : undefined));
+      name == null ? data.defaultReasoningLevel : selection);
   }
   async testDraft(domain: string, body: unknown): Promise<{ config: ResolvedModel; prompt: string }> {
     const { connectionName, connection, model, prompt } = runtimeModelTestRequestSchema.parse(body);

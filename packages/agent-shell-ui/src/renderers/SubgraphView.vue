@@ -104,6 +104,7 @@ const DEFAULT_ROLES: Record<string, string> = {
 const text = computed(() => {
   const l = shell?.labels.value;
   return {
+    lineage: l?.datasetLineage ?? "Lineage",
     filters: l?.lineageFilters ?? "Filters",
     fields: l?.lineageFields ?? "Fields",
     operations: l?.lineageOperations ?? "Calculations",
@@ -114,6 +115,12 @@ const text = computed(() => {
     opKinds: l?.lineageOperationKinds ?? DEFAULT_OP_KINDS,
     roles: l?.lineageRoles ?? DEFAULT_ROLES,
   };
+});
+
+/** Unattached filters not already shown under their owning query summary at the bottom. */
+const orphanFilters = computed(() => {
+  const listed = new Set(model.value.queries.flatMap((q) => q.filters.map((f) => f.id)));
+  return model.value.unattachedFilters.filter((filter) => !listed.has(filter.id));
 });
 
 /** Show a raw expression subline when it adds non-JSON context beyond the human-readable label. */
@@ -297,7 +304,7 @@ function nodeSummaryAria(node: SubgraphClassNode) {
       </div>
     </div>
 
-    <div v-if="model.hasDetails" class="subgraph-details">
+    <div v-if="model.hasDetails" class="subgraph-details" :class="{ 'no-classes': !model.hasClasses }">
       <div v-if="model.operations.length" class="detail-group">
         <span class="detail-group-label">{{ text.operations }}</span>
         <ul class="op-list">
@@ -350,11 +357,11 @@ function nodeSummaryAria(node: SubgraphClassNode) {
         </ul>
       </div>
 
-      <div v-if="model.unattachedFilters.length" class="detail-group">
+      <div v-if="orphanFilters.length" class="detail-group">
         <span class="detail-group-label">{{ text.filters }}</span>
         <div class="unattached-filters">
           <span
-            v-for="filter in model.unattachedFilters"
+            v-for="filter in orphanFilters"
             :key="filter.id"
             class="op-filter-chip"
             :title="filter.expression"
@@ -363,6 +370,21 @@ function nodeSummaryAria(node: SubgraphClassNode) {
             {{ filter.label }}
           </span>
         </div>
+      </div>
+
+      <div v-if="model.queries.length" class="detail-group">
+        <span class="detail-group-label">{{ text.lineage }}</span>
+        <ul class="lineage-queries">
+          <li v-for="query in model.queries" :key="query.id">
+            <span class="lineage-query">{{ query.label }}</span>
+            <span
+              v-for="filter in query.filters"
+              :key="filter.id"
+              class="lineage-filter"
+              :title="filter.expression"
+            >{{ filter.label }}</span>
+          </li>
+        </ul>
       </div>
     </div>
   </div>
@@ -751,6 +773,11 @@ function nodeSummaryAria(node: SubgraphClassNode) {
   line-height: 1.5;
 }
 
+.subgraph-details.no-classes {
+  border-top: 0;
+  padding-top: 2px;
+}
+
 .detail-group {
   display: flex;
   align-items: baseline;
@@ -873,6 +900,37 @@ function nodeSummaryAria(node: SubgraphClassNode) {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+}
+
+.lineage-queries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.lineage-queries li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  color: var(--el-text-color-regular);
+  line-height: 1.5;
+}
+
+.lineage-query {
+  color: var(--el-text-color-primary);
+}
+
+.lineage-filter {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs, 4px);
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
 }
 
 @media (max-width: 560px) {

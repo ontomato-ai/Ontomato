@@ -21,16 +21,16 @@ product (see the end of this file).
 
 Choose the smallest set of files that produces one result table.
 
-- **DSL only.** Write one DSL object to `work/q.json`. Use this whenever
-  DSL can express the whole calculation. The platform runs it and derives the
-  column sources directly.
-- **Python with DSL.** Use Python for calculations DSL cannot express, such as
-  combining independent queries into a ratio. Write `work/main.py` and any
-  supporting Python or DSL JSON files under `work/`. Import and call
-  `query_runtime.query(dsl)` for the data. Pass every source file to `deliver`,
-  for example `deliver work/main.py work/queries/sales.json --meta @work/delivery.json --active`.
-  Supply any business input values using `--params @work/parameters.json` as
-  a JSON object. See [Function files](references/function-package.md).
+- **DSL only.** `work/q.json` is one DSL object (not an array). A plain DSL file is already a complete
+  package. Use this whenever the DSL can express the whole calculation: it runs in the database, its
+  source can be traced, and quality checks and later reuse read it directly.
+- **Python with DSL.** Only when one step cannot be expressed in the DSL, for example averaging an
+  age stored as text, or combining two independent queries into a ratio. Write `work/main.py` and any
+  supporting Python or DSL JSON files under `work/`, import and call `query_runtime.query(dsl)` for the
+  data, and pass every source file to `deliver` (for example
+  `deliver work/main.py work/queries/staff.json --meta @work/delivery.json --active`). Supply any
+  business input values using `--params @work/parameters.json` as a JSON object. The Python packages
+  section below shows the layout.
 
 ## Delivery inputs
 
@@ -75,3 +75,47 @@ does not expose a requested file field or a record has no file, state the limita
 fabricating a link.
 
 Outside the product, set ONTOMATO_ONTOLOGY_URL and ONTOMATO_TK (or ONTOMATO_API_KEY), optionally ONTOMATO_LANGUAGE and ONTOMATO_OUTPUT_DIR, omit `--active`, run `begin @work/question.json` with `{"question":"..."}` before delivering and `close` when done. Keep work/.retrieval-*.json and work/.dataset-*.json for external retrieval and output reconciliation.
+
+## Python packages
+
+Use a Python package only for the step the DSL cannot do, such as averaging an age stored as text or
+combining the results of separate queries. The data still comes from DSL queries; put `main.py` and
+all supporting files under `work/`, and list every source file in the delivery command. Paths sent to
+the service are relative to `work/`, and Python resolves file paths from the function's working
+directory.
+
+```text
+work/main.py
+work/queries/staff.json    one DSL object, exactly what execute-dsl accepts
+```
+
+Test a query on its own with `execute-dsl @work/queries/staff.json`, then deliver the files in one
+command:
+
+```sh
+node <this-skill>/scripts/dataset.mjs deliver work/main.py work/queries/staff.json --meta @work/delivery.json --active
+```
+
+`main.py`:
+
+```python
+# ontomato-python:2
+import json
+from pathlib import Path
+from query_runtime import query
+
+dsl = json.loads(Path("queries/staff.json").read_text(encoding="utf-8"))
+rows = query(dsl)
+ages = [float(row["age"]) for row in rows if row["age"] not in (None, "")]
+print(json.dumps({"answer": [{"average_age": round(sum(ages) / len(ages), 2)}]}, ensure_ascii=False))
+```
+
+- The first line `# ontomato-python:2` is required. Print exactly one JSON object, `{"answer": [rows]}`.
+- Each call to `query(dsl)` takes one nonempty DSL dictionary and returns the rows of that query,
+  keyed by its output `as` names.
+- Import `parameters` from `query_runtime` if you pass business input values with
+  `--params @work/parameters.json`.
+- The keys of the printed rows and `columnLabels` in `delivery.json` must be the same set.
+- The service supplies `query_runtime`, executes under the user's authorization, derives the column
+  source graph, and masks the final output before delivering the dataset. Keep nulls, zeroes, and the
+  meaning of any partial result.

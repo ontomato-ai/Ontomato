@@ -57,6 +57,8 @@ describe("persisted domain model settings and upgrade", () => {
     expect(JSON.stringify(options)).not.toContain("private");
     expect(read.models.main).toMatchObject({ responseMode: "complete" });
     const lease = litellmEntry(await models.resolve("directory"));
+    expect(litellmEntry(await models.resolve("directory", null, "chat", "high")).model_info.reasoning_plan)
+      .toEqual(lease.model_info.reasoning_plan);
     expect(lease.model_info).toMatchObject({
       response_mode: "complete",
       reasoning_plan: { "openai-chat-completions": { kind: "standard", actual: "none" } },

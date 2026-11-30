@@ -68,11 +68,6 @@ function displayDate(text: string | undefined): string | null {
   const precision = fraction.replace(/0+$/, "").replace(/\.$/, "");
   return time === "00:00:00" && !precision ? date! : `${date} ${time}${precision}`;
 }
-/** Each query of the source analysis as the file states it, with its conditions. */
-const lineage = computed(() => {
-  const graph = parsed.value.graph;
-  return graph?.queries.map((query) => ({ ...query, filters: graph.filters.filter((filter) => filter.queryId === query.id) })) ?? [];
-});
 /** The graph starts expanded in place so the lineage is visible by default; readers can collapse it. */
 const lineageOpen = ref(true);
 watch(() => props.artifact.id, () => {
@@ -100,15 +95,7 @@ watch(() => props.artifact.id, () => {
       </TablePreview>
       <section v-if="parsed.graph" class="lineage" :aria-label="labels.datasetLineage">
         <div class="lineage-bar">
-          <div class="lineage-summary">
-            <span class="lineage-title">{{ labels.datasetLineage }}</span>
-            <ul v-if="lineage.length" class="lineage-queries">
-              <li v-for="query in lineage" :key="query.id">
-                <span class="lineage-query">{{ query.label }}</span>
-                <span v-for="filter in query.filters" :key="filter.id" class="lineage-filter" :title="filter.expression">{{ filter.label }}</span>
-              </li>
-            </ul>
-          </div>
+          <span class="lineage-title">{{ labels.datasetLineage }}</span>
           <button type="button" class="lineage-toggle" :aria-expanded="lineageOpen" @click="lineageOpen = !lineageOpen">
             {{ lineageOpen ? labels.hideLineage : labels.showLineage }}
             <component :is="lineageOpen ? ChevronUp : ChevronDown" :size="14" aria-hidden="true" />
@@ -143,27 +130,19 @@ watch(() => props.artifact.id, () => {
 }
 .lineage-bar {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--spacing-sm);
-  padding: 8px var(--spacing-lg, 16px);
+  padding: 6px var(--spacing-lg, 16px);
   background: transparent;
 }
 .inline .lineage-graph {
-  max-height: 260px;
+  max-height: 360px;
   overflow-y: auto;
 }
 .panel .lineage-graph {
-  max-height: 440px;
+  max-height: 520px;
   overflow-y: auto;
-}
-.lineage-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  min-width: 0;
-  flex: 1 1 auto;
 }
 .lineage-title {
   flex-shrink: 0;
@@ -192,34 +171,6 @@ watch(() => props.artifact.id, () => {
   outline-offset: 1px;
 }
 .lineage-toggle:hover { background: var(--el-fill-color); }
-.lineage-queries {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-.lineage-queries li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
-  color: var(--el-text-color-regular);
-  font-size: var(--text-xs);
-  line-height: 1.5;
-}
-.lineage-query {
-  color: var(--el-text-color-primary);
-}
-.lineage-filter {
-  padding: 1px 6px;
-  border: 0;
-  border-radius: var(--radius-xs, 4px);
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-secondary);
-}
 .state {
   padding: 18px;
   color: var(--el-text-color-secondary);
