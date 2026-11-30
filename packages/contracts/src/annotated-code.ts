@@ -45,6 +45,8 @@ export type AnnotatedCodeDetail = z.infer<typeof annotatedCodeDetailSchema>;
 /** One hierarchical annotated segment covering a line range; nested child segments sit at any depth. */
 export type AnnotatedCodeSegment = {
   id: string;
+  /** Optional relative file path when the annotated code payload covers multiple files. */
+  file?: string;
   kind: string;
   /** Owner-supplied kind label in the reader's language. */
   kindLabel: string;
@@ -58,6 +60,7 @@ export type AnnotatedCodeSegment = {
 
 export const annotatedCodeSegmentSchema: z.ZodType<AnnotatedCodeSegment> = z.lazy(() => z.object({
   id: z.string().min(1),
+  file: z.string().min(1).optional(),
   kind: z.string().min(1),
   kindLabel: z.string().min(1),
   title: z.string().min(1),
@@ -67,6 +70,14 @@ export const annotatedCodeSegmentSchema: z.ZodType<AnnotatedCodeSegment> = z.laz
   details: z.array(annotatedCodeDetailSchema).optional(),
   children: z.array(annotatedCodeSegmentSchema).optional(),
 }).strict());
+
+/** One source file inside a multi-file annotated-code payload. */
+export const annotatedCodeFileSchema = z.object({
+  path: z.string().min(1),
+  content: z.string(),
+  language: z.string().min(1).optional(),
+}).strict();
+export type AnnotatedCodeFile = z.infer<typeof annotatedCodeFileSchema>;
 
 /** Visual tone for a bottom summary section. */
 export const annotatedCodeSummaryToneSchema = z.enum(["default", "warning"]);
@@ -85,6 +96,8 @@ export type AnnotatedCodeSummarySection = z.infer<typeof annotatedCodeSummarySec
 /** Complete annotated-code payload returned by an owner read for the `AnnotatedCode` component. */
 export const annotatedCodeSchema = z.object({
   code: z.string().optional(),
+  /** Optional ordered file list when annotating a multi-file bundle; single-file payloads may omit or supply 1 file. */
+  files: z.array(annotatedCodeFileSchema).min(1).optional(),
   /** Optional language identifier declared by the owner (for example `python`, `sql`, `json`, `typescript`). */
   language: z.string().min(1).optional(),
   segments: z.array(annotatedCodeSegmentSchema),

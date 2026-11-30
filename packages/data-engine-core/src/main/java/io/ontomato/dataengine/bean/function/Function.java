@@ -1,6 +1,9 @@
 package io.ontomato.dataengine.bean.function;
 
+import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
+import io.ontomato.dataengine.bean.action.BusinessMeaning;
+import io.ontomato.dataengine.service.FunctionPackage;
 
 import java.util.List;
 import java.util.Map;
@@ -17,6 +20,8 @@ public class Function {
 	public static final String ORIGIN_SYSTEM = "SYSTEM";
 	public static final String ORIGIN_USER = "USER";
 
+	public static final int EXPLANATION_VERSION = 2;
+
 	private String id;
 	private String name;
 	private String origin;
@@ -24,6 +29,12 @@ public class Function {
 	private String operation;
 	private List<Parameter> parameters;
 	private ReturnDef returnDef;
+	private List<FunctionFile> files;
+	private JSONArray codeSegments;
+	private BusinessMeaning businessMeaning;
+	private String codeHash;
+	private Integer explanationVersion;
+	// Transitional fields kept only until Wave 1 integration cutover removes legacy callers.
 	private String code;
 	private JSONObject queryPackage;
 	private JSONObject sourceArtifact;
@@ -42,6 +53,7 @@ public class Function {
         if (input.get("queryPackage") != null && !(input.get("queryPackage") instanceof Map<?, ?>))
             throw new IllegalArgumentException("Function.queryPackage: expected an object; supply the package manifest and files");
         if(input.get("sourceArtifact")!=null)throw new IllegalArgumentException("Product Function artifacts are registered by the publication service");
+        List<FunctionFile> parsedFiles = FunctionPackage.parseFilesInput(input.get("files"));
         Object parameters = input.get("parameters");
         if (parameters != null) {
             if (!(parameters instanceof List<?> list))
@@ -55,6 +67,7 @@ public class Function {
             }
         }
         Function function = input.to(Function.class);
+        if (parsedFiles != null) function.setFiles(parsedFiles);
         function.setCreatedBy(null);
         function.setPublished(true);
         return function;

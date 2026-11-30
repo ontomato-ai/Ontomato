@@ -173,6 +173,29 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     res.on("close", () => controller.abort());
     res.json(await runtime.gateway.discover(draft, controller.signal));
   }));
+  /** One direct tool-less chat completion using a configured domain model (e.g., fast column lineage). */
+  app.post("/v1/models/chat", route(async (req, res) => {
+    const ctx = scope(req);
+    const body = z.object({
+      model: z.string().min(1).nullish(),
+      systemPrompt: z.string().nullish(),
+      prompt: z.string().min(1),
+    }).strict().parse(req.body);
+    const config = await runtime.models.resolve(ctx.scope.domainId, body.model ?? null, "chat");
+    const controller = new AbortController();
+    res.on("close", () => controller.abort());
+    const lease = await runtime.gateway.lease({ [config.name]: litellmEntry(config) });
+    const messages: Array<{ role: "system" | "user"; content: string }> = [];
+    if (body.systemPrompt && body.systemPrompt.trim())
+      messages.push({ role: "system", content: body.systemPrompt });
+    messages.push({ role: "user", content: body.prompt });
+    try {
+      const result = await runtime.gateway.chatMessages(lease, config.name, messages, ctx.correlationId, controller.signal);
+      if (!controller.signal.aborted) res.json(result);
+    } finally {
+      await runtime.gateway.release(lease);
+    }
+  }));
   /** A vector rebuild has no session: its lease lasts the batch, and is revoked when the batch ends or is cancelled. */
   app.post("/v1/models/embeddings", route(async (req, res) => {
     const config = await runtime.models.resolve(scope(req).scope.domainId, null, "embedding");
