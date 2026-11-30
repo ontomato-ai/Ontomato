@@ -4,7 +4,7 @@ import { definePanel, type DirectPanelManifest } from "@ontomato/contracts/panel
 import { TRIGGER } from "@ontomato/contracts/platform-object-types";
 import type { ProductPanelReadResponse } from "@ontomato/contracts/panel-host";
 import type { DirectProjection } from "@ontomato/contracts/product-panels";
-import { createDirectPanelInstance, type PanelObserveHandlers } from "../../../../../packages/apps-sdk/src/panel/direct";
+import { createDirectPanelInstance, type PanelMemberReadRequest, type PanelObserveHandlers } from "../../../../../packages/apps-sdk/src/panel/direct";
 import { createPanelInstance } from "../../../../../packages/apps-sdk/src/panel/instance";
 import { createPanelText } from "../../../../../packages/apps-sdk/src/panel/text";
 import { noOperations } from "./panel-frame";
@@ -69,6 +69,7 @@ function observed() {
 
 it("replaces a direct member datum with whole continuous value frames and clears it on terminal refusal", async () => {
   const port = observed();
+  const read = vi.fn(async (_request: PanelMemberReadRequest): Promise<ProductPanelReadResponse> => ({ status: "empty" }));
   const instance = createDirectPanelInstance(manifest, {
     readComponentPackage: noOperations.readComponentPackage,
     pageKey: "metrics",
@@ -82,7 +83,7 @@ it("replaces a direct member datum with whole continuous value frames and clears
     nested: noOperations.nested,
     confirmOperation: async () => ({ decision: "cancel" }),
     readProjection: async () => projection,
-    read: async () => ({ status: "ready", value: { count: 1 } }),
+    read,
     observe: port.observe,
   });
   const placed = await instance.placing("metric");
@@ -90,13 +91,17 @@ it("replaces a direct member datum with whole continuous value frames and clears
   const scope = effectScope();
   const state = scope.run(() => placed.context.data.use("value"))!;
 
-  await vi.waitFor(() => expect(state.value).toEqual({ status: "ready", value: { count: 1 } }));
   expect(port.observe).toHaveBeenCalledOnce();
+  port.send({ status: "ready", value: { count: 1 } });
+  await vi.waitFor(() => expect(state.value).toEqual({ status: "ready", value: { count: 1 } }));
 
   port.send({ status: "ready", value: { count: 2 } });
   await vi.waitFor(() => expect(state.value).toEqual({ status: "ready", value: { count: 2 } }));
 
   port.end({ status: "forbidden", reason: "Metric access revoked" });
   await vi.waitFor(() => expect(state.value).toEqual({ status: "forbidden", reason: "Metric access revoked" }));
+  expect(port.stopped).toBe(true);
+  expect(port.observe).toHaveBeenCalledOnce();
+  expect(read.mock.calls.map(([request]) => request.dataName)).not.toContain("value");
   scope.stop();
 });
