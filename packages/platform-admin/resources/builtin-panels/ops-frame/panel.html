@@ -293,19 +293,14 @@
     overflow: visible;
   }
 
-  .ops-chat-pane.is-floating.is-folded {
-    display: none;
-  }
 
   .ops-chat-pane.is-floating > .ops-floating-card {
     width: min(760px, 100%);
     margin-inline: auto;
     pointer-events: auto;
-    border: 1px solid var(--sdk-border-color, #d4d7de);
-    border-radius: var(--radius-2xl, 18px);
-    background: var(--sdk-bg-color, #ffffff);
-    box-shadow: var(--elevation-composer, 0 8px 28px rgba(0, 0, 0, 0.1));
-    overflow: hidden;
+    border: 0;
+    background: transparent;
+    overflow: visible;
   }
 
   .ops-chat-pane:not(.is-floating) > .ops-floating-card {
@@ -314,40 +309,6 @@
     flex: 1;
     min-height: 0;
     min-width: 0;
-  }
-
-  .ops-floating-bar {
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    padding: 4px 8px;
-    border-bottom: 1px solid var(--sdk-border-color-lighter, #ebeef5);
-    background: var(--sdk-fill-color-light, #f5f7fa);
-  }
-
-  .ops-composer-unfold {
-    position: absolute;
-    right: var(--spacing-lg, 16px);
-    bottom: var(--shell-composer-foot, 16px);
-    z-index: 3;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--control-height-lg, 40px);
-    height: var(--control-height-lg, 40px);
-    padding: 0;
-    border: 1px solid var(--sdk-border-color, #dcdfe6);
-    border-radius: 9999px;
-    background: var(--sdk-bg-color, #ffffff);
-    color: var(--sdk-text-primary, #1f2329);
-    box-shadow: var(--elevation-composer, 0 8px 28px rgba(0, 0, 0, 0.1));
-    cursor: pointer;
-    transition: transform 120ms ease, border-color 120ms ease;
-  }
-
-  .ops-composer-unfold:hover {
-    border-color: var(--sdk-color-primary, #2563eb);
-    color: var(--sdk-color-primary, #2563eb);
   }
 
   /* Drag resize handle between chat and feature pane (State B) */
@@ -603,7 +564,6 @@
       class="ops-chat-pane"
       :class="{
         'is-floating': isFloating,
-        'is-folded': isFloating && composerFolded,
         'is-side-hidden-mobile': layoutMode === 'side' && narrow,
       }"
       data-ops-chat-pane
@@ -622,18 +582,6 @@
       </div>
 
       <div class="ops-floating-card">
-        <div v-if="isFloating" class="ops-floating-bar">
-          <button
-            type="button"
-            class="ops-icon-btn"
-            :title="t('composer.fold')"
-            :aria-label="t('composer.fold')"
-            data-ops-fold-composer
-            @click="composerFolded = true"
-          >
-            <component :is="appIcon('minus')" :size="16" aria-hidden="true" />
-          </button>
-        </div>
         <projection
           slot="chat"
           class="ops-chat-projection"
@@ -731,23 +679,12 @@
 
       <div
         class="ops-feature-body"
-        :class="{ 'has-floating-dock': isFloating && !composerFolded }"
+        :class="{ 'has-floating-dock': isFloating }"
         :style="floatingDockStyle"
       >
         <current-entry member="content" />
       </div>
     </section>
 
-    <button
-      v-if="isFloating && composerFolded"
-      type="button"
-      class="ops-composer-unfold"
-      :title="t('composer.unfold')"
-      :aria-label="t('composer.unfold')"
-      data-ops-unfold-composer
-      @click="composerFolded = false"
-    >
-      <component :is="appIcon('message-square')" :size="18" aria-hidden="true" />
-    </button>
   </div>
 </div>
