@@ -597,15 +597,21 @@ it("surfaces forbidden and error host read states on direct InstanceGraph withou
   };
 
   let response: ProductPanelReadResponse = { status: "forbidden" };
-  const { element } = mountDirect(manifest, { "capability-graph": graphProjection }, () => response);
+  const { instance, element, reads } = mountDirect(manifest, { "capability-graph": graphProjection }, () => response);
 
   await vi.waitFor(() => expect(element.querySelector("[data-graph-state='forbidden']")).not.toBeNull());
   expect(element.querySelector(".el-empty")).toBeNull();
+  expect(element.querySelector(".mock-g6-canvas")).toBeNull();
 
   response = { status: "error", message: "Ontology service failed" };
-  element.querySelector<HTMLButtonElement>('[data-graph-action="refresh"]')!.click();
+  await instance.refreshObjects();
   await vi.waitFor(() => expect(element.querySelector("[data-graph-state='error']")?.textContent).toContain("Ontology service failed"));
   expect(element.querySelector(".el-empty")).toBeNull();
+  expect(element.querySelector(".mock-g6-canvas")).toBeNull();
+
+  const readsBeforeRetry = reads.length;
+  element.querySelector<HTMLButtonElement>("[data-graph-state='error'] button")!.click();
+  await vi.waitFor(() => expect(reads.length).toBeGreaterThan(readsBeforeRetry));
 });
 
 it("drives direct ObjectRelations through useMemberData with complete identities and distinct access states", async () => {
