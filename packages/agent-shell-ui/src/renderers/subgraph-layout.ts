@@ -98,8 +98,15 @@ export interface SubgraphOutputItem {
   filters: SubgraphFilterItem[];
 }
 
+export interface SubgraphQuerySummary {
+  id: string;
+  label: string;
+  filters: SubgraphFilterItem[];
+}
+
 export interface SubgraphModel {
   bands: SubgraphQueryBand[];
+  queries: SubgraphQuerySummary[];
   operations: SubgraphOperationItem[];
   outputs: SubgraphOutputItem[];
   unattachedFilters: SubgraphFilterItem[];
@@ -648,12 +655,26 @@ export function buildSubgraphModel(graph: QuerySubgraph): SubgraphModel {
       };
     });
 
+  const queries: SubgraphQuerySummary[] = graph.queries.map((query) => ({
+    id: query.id,
+    label: query.label,
+    filters: graph.filters
+      .filter((filter) => filter.queryId === query.id)
+      .map((filter) => ({
+        id: filter.id,
+        label: filter.label,
+        expression: filter.expression,
+        targetFieldLabels: [],
+      })),
+  }));
+
   return {
     bands,
+    queries,
     operations,
     outputs,
     unattachedFilters,
     hasClasses: bands.length > 0,
-    hasDetails: operations.length > 0 || outputs.length > 0 || unattachedFilters.length > 0,
+    hasDetails: operations.length > 0 || outputs.length > 0 || unattachedFilters.length > 0 || queries.length > 0,
   };
 }

@@ -82,6 +82,16 @@ describe("buildSubgraphModel", () => {
       ["college", "College Name"],
       ["staff_count", "Staff Count"],
     ]);
+    expect(model.queries).toEqual([
+      {
+        id: "q1",
+        label: "Active staff count by college",
+        filters: [
+          { id: "flt_status", label: "Status = Active", expression: "s.status = 'active'", targetFieldLabels: [] },
+          { id: "flt_having", label: "Staff Count > 10", expression: "COUNT(s.id) > 10", targetFieldLabels: [] },
+        ],
+      },
+    ]);
   });
 
   it("keeps duplicate class occurrences in self-joins distinct and disambiguates their fields", () => {
