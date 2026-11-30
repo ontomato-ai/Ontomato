@@ -426,6 +426,19 @@ public class VectorResourceDao extends BaseDao {
 		return new File("conf/" + dirName + "/" + indexName + "/" + fileName);
 	}
 
+	/** Original filename recorded for a resource file, or {@code null} when absent/unreadable. */
+	public String storedFileName(String indexName, String fileName) {
+		if (!indexName.matches("vector-[^/\\\\]+") || !fileName.matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")) return null;
+		String id = fileName.substring(0, fileName.lastIndexOf('.'));
+		try {
+			List<String> names = jdbcTemplate.query("SELECT file_name FROM " + quotedTable(indexName) + " WHERE id = ?",
+					(rs, rowNum) -> VectorResource.normalizeName(rs.getString("file_name")), id);
+			return names.stream().filter(name -> name != null).findFirst().orElse(null);
+		} catch (Exception unreadable) {
+			return null;
+		}
+	}
+
 	/**
 	 * Delete one vector resource of this domain's class attribute: its vector table record and its file.
 	 *

@@ -13,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.io.File;
 import java.io.InputStream;
@@ -21,6 +22,8 @@ import java.util.ArrayList;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -188,16 +191,23 @@ public class VectorResourceController {
     }
 
 	@GetMapping("/vectorResource/resource/{indexName}/{fileName}")
-	public ResponseEntity<Resource> download(@PathVariable String indexName, @PathVariable String fileName) {
+	public ResponseEntity<Resource> download(@PathVariable String indexName, @PathVariable String fileName,
+			@RequestParam(value = "download", required = false) boolean download) {
 		File file = vectorResourceService.getFile(indexName, fileName);
 		Resource resource = file == null ? null : new FileSystemResource(file);
 		if (resource != null && resource.exists() && resource.isReadable()) {
-            return ResponseEntity.ok()
-                    .contentType(determineContentType(fileName))
-                    .body(resource);
-        } else {
-            return ResponseEntity.notFound().build();
-        }
+			String storedName = VectorResource.normalizeName(vectorResourceService.storedFileName(indexName, fileName));
+			String downloadName = storedName == null ? fileName : storedName;
+			ContentDisposition disposition = (download ? ContentDisposition.attachment() : ContentDisposition.inline())
+					.filename(downloadName, StandardCharsets.UTF_8)
+					.build();
+			return ResponseEntity.ok()
+					.contentType(determineContentType(fileName))
+					.header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+					.body(resource);
+		} else {
+			return ResponseEntity.notFound().build();
+		}
 	}
 	
 	private MediaType determineContentType(String filename) {

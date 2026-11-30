@@ -40,5 +40,8 @@ public interface VectorResourceService {
 	public void deleteAndDetach(String className, String attrName, String objectId, String path, String domainId);
 
 	public File getFile(String indexName, String fileName);
+
+	/** Original filename recorded for a resource file, or {@code null} when absent. */
+	public String storedFileName(String indexName, String fileName);
 	
 }

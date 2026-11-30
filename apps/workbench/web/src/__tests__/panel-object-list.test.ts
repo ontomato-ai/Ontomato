@@ -1358,7 +1358,14 @@ it("renders all 7 PanelRecordFieldValue types in ObjectList and ObjectSummary wi
   const unnamedLink = fileEntries[1]!.querySelector<HTMLAnchorElement>(".sdk-record-file-name")!;
   expect(unnamedLink.textContent?.trim()).toBe("Document 2 · TXT");
   expect(unnamedLink.href).toBe("https://files.example.test/vector/b.txt");
-  expect([...fileEntries[0]!.querySelectorAll<HTMLAnchorElement>(".sdk-record-file-action")].map((link) => link.textContent?.trim())).toEqual(["View", "Download"]);
+  const namedActions = [...fileEntries[0]!.querySelectorAll<HTMLAnchorElement>(".sdk-record-file-action")];
+  expect(namedActions.map((link) => link.textContent?.trim())).toEqual(["View", "Download"]);
+  expect(namedActions[0]!.href).toBe("https://files.example.test/vector/a.pdf");
+  expect(namedActions[1]!.href).toBe("https://files.example.test/vector/a.pdf?download=true");
+  expect(namedActions[1]!.download).toBe("A very long original paper file name that must stay readable.pdf");
+  const unnamedActions = [...fileEntries[1]!.querySelectorAll<HTMLAnchorElement>(".sdk-record-file-action")];
+  expect(unnamedActions[1]!.href).toBe("https://files.example.test/vector/b.txt?download=true");
+  expect(unnamedActions[1]!.download).toBe("Document 2 · TXT.txt");
 });
 
 it("resolves heterogeneous className row identity via panelRecordObjectRef and renders universal fields in compact list without [object Object]", async () => {

@@ -59,6 +59,30 @@ export function recordFileDisplayName(
   return extension ? `${base} · ${extension}` : base;
 }
 
+function fileUrlExtension(file: PanelRecordFile): string {
+  const source = file.url.split(/[?#]/, 1)[0] || "";
+  const segment = source.split("/").filter(Boolean).pop() ?? "";
+  const suffix = segment.includes(".") ? segment.split(".").pop() ?? "" : "";
+  return /^[a-z0-9]{1,12}$/i.test(suffix) ? suffix.toLowerCase() : "";
+}
+
+/** Download filename for one file entry, always carrying the resource suffix when one is known. */
+export function recordFileDownloadName(
+  file: PanelRecordFile,
+  index: number,
+  translate: (key: string) => string,
+): string {
+  const display = recordFileDisplayName(file, index, translate);
+  const extension = fileUrlExtension(file);
+  if (!extension || display.toLowerCase().endsWith(`.${extension}`)) return display;
+  return `${display}.${extension}`;
+}
+
+/** Resource URL that asks the vector-resource owner to store the response as a file. */
+export function recordFileDownloadUrl(file: PanelRecordFile): string {
+  return `${file.url}${file.url.includes("?") ? "&" : "?"}download=true`;
+}
+
 /** Extract the navigation payload carried by a reference field value. */
 export function toFieldReference(reference: PanelRecordReferenceFieldValue): PlatformFieldReference {
   return {
