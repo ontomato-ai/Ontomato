@@ -74,7 +74,11 @@ without adding a leading slash.
   `phrase` or `fuzzy`) and `boost` (the weight).
 - Vector `vector.properties` uses `operator: "logic"` and an `and` or `or`
   array. Each entry takes a vector `field`, a text `query` and optional
-  `topK` (1–50, default 20).
+  `topK` (1–50, default 20). It finds the `topK` files of that field nearest
+  to `query` across the whole class and keeps the objects that own them; an
+  object that owns several of those files counts once, so fewer than `topK`
+  objects can match. The search has no relevance threshold and returns no
+  score: the nearest files come back even when none is about the query.
 - Time-series `timeseries.properties` uses `operator: "logic"` and an
   `and` or `or` array. Each entry names a bucket `field` and gives a
   `time_range`, `conditions` and a nonempty `asserts` array. The range has
@@ -116,7 +120,9 @@ without adding a leading slash.
   declared type.
 - To return a vector field or a bucket, project it into a temporary table
   first. For vectors, the later projection may specify `query` and optional
-  `topK` to return matching files. A vector projection without `query`
+  `topK` to return matching files: it finds files the same way as a vector
+  condition, keeps only the rows whose object owns one of them, and lists
+  each row's matching files nearest first. A vector projection without `query`
   returns all files. Results with a query use similarity order unless sort
   is specified. A bucket projection may specify `time_range` and metric
   `conditions` as above; add `function` and `interval` to aggregate
