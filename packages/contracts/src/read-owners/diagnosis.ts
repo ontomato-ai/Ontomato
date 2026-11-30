@@ -4,7 +4,7 @@ import {
   DELETE_AUTOTEST_CASE_SET, DELETE_AUTOTEST_RUN, DELETE_TURN_EVIDENCE, DOWNLOAD_AUTOTEST_CASE_ARTIFACT,
   DOWNLOAD_AUTOTEST_RUN, DOWNLOAD_TURN_EVIDENCE, DSL_QUERY, EXECUTE_DSL_QUERY, EXPORT_FEEDBACK,
   FEEDBACK_RECORD, IMPORT_AUTOTEST_CASE_SET, KEEP_AUTOTEST_RUN, KEEP_TURN_EVIDENCE, OPS_KNOWLEDGE,
-  SERVICE_LOG,
+  SERVICE_LOG, START_AUTOTEST_RUN, STOP_AUTOTEST_RUN,
   REFRESH_TURN_EVIDENCE, TURN_EVIDENCE, UNKEEP_AUTOTEST_RUN, UNKEEP_TURN_EVIDENCE,
 } from "../platform-object-identifiers";
 import { parsedLogRecordSchema } from "../observe";
@@ -105,6 +105,18 @@ export const diagnosisTypes: Readonly<Record<string, OwnerObjectDeclaration>> = 
     childCollections: ["results"],
     reads: {
       list: { source: "type", parameterMode: "fixed", params: {}, result: sdkResults.panelRecordList },
+      createForm: {
+        source: "type", parameterMode: "fixed",
+        params: definitionFormParams,
+        result: sdkResults.panelFormDescription,
+      },
+      active: {
+        source: "type", parameterMode: "fixed", params: {}, result: sdkResults.panelRecord,
+        outputs: {
+          runId: { kind: "scalar", type: "string" },
+          active: { kind: "scalar", type: "boolean" },
+        },
+      },
       record: {
         source: "object", parameterMode: "fixed", params: {}, result: sdkResults.panelRecord,
         outputs: {
@@ -112,6 +124,20 @@ export const diagnosisTypes: Readonly<Record<string, OwnerObjectDeclaration>> = 
           active: { kind: "scalar", type: "boolean" },
           kept: { kind: "scalar", type: "boolean" },
         },
+      },
+      progress: {
+        source: "object", parameterMode: "fixed", delivery: "value", params: {}, result: sdkResults.panelRecord,
+        outputs: {
+          status: { kind: "scalar", type: "string" },
+          statusLabel: { kind: "scalar", type: "string" },
+          active: { kind: "scalar", type: "boolean" },
+          running: { kind: "scalar", type: "boolean" },
+          progressPercent: { kind: "scalar", type: "number" },
+          nextRunId: { kind: "scalar", type: "string" },
+        },
+      },
+      events: {
+        source: "object", parameterMode: "fixed", delivery: "append", params: {}, result: sdkResults.panelLogEntry,
       },
       results: {
         source: "object", parameterMode: "fixed",
@@ -121,6 +147,8 @@ export const diagnosisTypes: Readonly<Record<string, OwnerObjectDeclaration>> = 
       },
     },
     operations: [
+      START_AUTOTEST_RUN,
+      STOP_AUTOTEST_RUN,
       KEEP_AUTOTEST_RUN,
       UNKEEP_AUTOTEST_RUN,
       DOWNLOAD_AUTOTEST_RUN,

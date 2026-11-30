@@ -9,8 +9,8 @@ import {
 import { panelObjectRefSchema } from "./panel-object-ref";
 import {
   panelFieldToneSchema, panelFormDescriptionSchema, panelFormValuesSchema, panelGroupCountsSchema,
-  panelOperationTargetTypesSchema, panelOptionListSchema, panelRecordListSchema, panelRecordQuerySchema,
-  panelRecordSchema, type PanelOperationTargetTypes,
+  panelLogEntrySchema, panelOperationTargetTypesSchema, panelOptionListSchema, panelRecordListSchema,
+  panelRecordQuerySchema, panelRecordSchema, type PanelOperationTargetTypes,
 } from "./panel-read-values";
 import { panelReadResultReferenceSchema } from "./panel-read-results";
 export { panelOperationTargetTypesSchema, type PanelOperationTargetTypes };
@@ -96,7 +96,7 @@ export const panelReadOperationDescriptorSchema = panelOwnerOperationDescriptorS
   batch: z.literal(false),
 });
 
-/** The seven cross-business result protocols contributed by the SDK generic layer. */
+/** Cross-business result protocols contributed by the SDK generic layer. */
 export const sdkGenericPanelReadResultShapes = {
   panelRecord: {
     id: "panelRecord", schema: panelRecordSchema,
@@ -126,6 +126,10 @@ export const sdkGenericPanelReadResultShapes = {
   panelOptionList: {
     id: "panelOptionList", schema: panelOptionListSchema,
     meaning: "A page of owner-supplied selectable options with values, labels, unavailable reasons, optional total and diagnostics.",
+  },
+  panelLogEntry: {
+    id: "panelLogEntry", schema: panelLogEntrySchema,
+    meaning: "One append-delivered plain log line with optional millisecond timestamp, severity level and message text; terminal: true is the owner's read-level end-of-stream marker signaling the append read has finished, not an author styling flag.",
   },
 } as const;
 export type SdkGenericPanelReadResultId = keyof typeof sdkGenericPanelReadResultShapes;

@@ -2358,17 +2358,22 @@ test("a read-only trial carries the current draft and parameters without a write
   );
 });
 
-test("read result references keep the seven generic protocols, exact nominal pairing, and transparent binding semantics", async () => {
+test("read result references keep the generic protocols, exact nominal pairing, and transparent binding semantics", async () => {
   const { panelReadResultSchemas, sdkGenericPanelReadResultShapes } = await import("./panel-operations");
   const { sdkGenericPanelReadResultIds } = await import("./panel-operations");
+  const { panelLogEntrySchema } = await import("./panel-read-values");
   const {
     PANEL_RESULT_FROM_BINDING, panelComponentAcceptsResult, panelComponentResultsSchema,
     panelReadResultReferenceSchema,
   } = await import("./panel-read-results");
   assert.deepEqual([...sdkGenericPanelReadResultIds].sort(), [
-    "panelFormDescription", "panelGroupCounts", "panelOperationDescriptor", "panelOptionList",
+    "panelFormDescription", "panelGroupCounts", "panelLogEntry", "panelOperationDescriptor", "panelOptionList",
     "panelRecord", "panelRecordList", "panelRecordQuery",
   ]);
+  assert.equal(panelLogEntrySchema.safeParse({ message: "started" }).success, true);
+  assert.equal(panelLogEntrySchema.safeParse({ timestamp: 1700000000000, level: "info", message: "done", terminal: true }).success, true);
+  assert.equal(panelLogEntrySchema.safeParse({ time: "12:00:00", message: "legacy time rejected" }).success, false);
+  assert.equal(panelLogEntrySchema.safeParse({ message: "bad terminal", terminal: false }).success, false);
   assert.deepEqual(Object.keys(panelReadResultSchemas).sort(), [...sdkGenericPanelReadResultIds].sort());
   assert.deepEqual(Object.keys(sdkGenericPanelReadResultShapes).sort(), [...sdkGenericPanelReadResultIds].sort());
   for (const id of sdkGenericPanelReadResultIds) assert.equal(panelReadResultReferenceSchema.safeParse(id).success, true);

@@ -198,6 +198,11 @@ const props = withDefaults(defineProps<{
    * `"save-discard-cancel"` shows Save and switch / Discard changes / Cancel.
    */
   unsavedSwitchMode?: ObjectFormUnsavedSwitchMode;
+  /**
+   * Disables interactive editing, assistant `fill_form`, and form submission without reloading or clearing local
+   * values or drafts.
+   */
+  disabled?: boolean;
 }>(), {
   fixedFields: () => ({}),
   layout: "stacked",
@@ -217,6 +222,7 @@ const props = withDefaults(defineProps<{
   changeSummaryTitle: undefined,
   persistDraft: undefined,
   unsavedSwitchMode: undefined,
+  disabled: false,
 });
 const emit = defineEmits<{
   /** The owner saved the form: the object it saved, or the one it created (primaryKey is null when not reported). */
@@ -606,8 +612,9 @@ const dirtyFields = computed<ReadonlySet<string>>(() => {
 const changedCount = computed(() => (dirtyFields.value.size > 0 ? dirtyFields.value.size : (canSettle.value ? 1 : 0)));
 /** Whether the form is ready and currently able to submit unsaved edits. */
 const canSubmit = computed(() =>
-  !failure.value && !loading.value && description.value !== null && canSettle.value && !submitting.value && !asking.value && !saveUnavailable.value,
+  !props.disabled && !failure.value && !loading.value && description.value !== null && canSettle.value && !submitting.value && !asking.value && !saveUnavailable.value,
 );
+const controlsBusy = computed(() => saving.value || props.disabled);
 
 /** Whether this form component has mounted and performed its initial load. */
 let mounted = false;
@@ -1177,6 +1184,7 @@ function submitMode(field: PanelFormField) {
 }
 
 function setFromControl(path: string, value: RuntimeJsonValue) {
+  if (props.disabled) return;
   editFromControl(path, withValueAt(values.value, path, value));
 }
 
@@ -1257,6 +1265,7 @@ function set(path: string, value: RuntimeJsonValue) {
   edit(path, withValueAt(values.value, path, value), "user");
 }
 function remove(path: string) {
+  if (props.disabled) return;
   editFromControl(path, withoutValueAt(values.value, path));
 }
 
@@ -1461,6 +1470,7 @@ function askOwner(changedField: string, previousBranchKey: string | null = null)
  * row, which follow the row to its new index (one inside a removed row goes with it).
  */
 function reorder(path: string, order: readonly number[]) {
+  if (props.disabled) return;
   const rows = valueAt(values.value, path) as RuntimeJsonValue[];
   const moved = <T,>(byPath: Readonly<Record<string, T>>) => Object.fromEntries(Object.entries(byPath).flatMap(([at, message]) => {
     const next = movedPath(at, path, order);
@@ -1473,6 +1483,7 @@ function reorder(path: string, order: readonly number[]) {
 }
 
 function markInvalid(path: string, text: InvalidFormText | null) {
+  if (props.disabled) return;
   editGeneration += 1;
   if (text === null) {
     invalid.value = Object.fromEntries(
@@ -1678,9 +1689,9 @@ const claimedPaths = computed<ReadonlySet<string>>(() => {
 
 function resolveSliceField(path: string) {
   const topLevel = drawn.value.find((field) => field.path === path);
-  if (topLevel) return { field: topLevel, path, disabled: topLevel.readOnly };
+  if (topLevel) return { field: topLevel, path, disabled: props.disabled || topLevel.readOnly };
   const resolved = resolveActiveField(drawn.value, values.value, path);
-  return resolved && { field: resolved.field, path, disabled: resolved.readOnly };
+  return resolved && { field: resolved.field, path, disabled: props.disabled || resolved.readOnly };
 }
 
 provide(formFieldsContextKey, {
@@ -1745,7 +1756,7 @@ function buildFieldSlotProps(
     value: valueAt(values.value, absolutePath),
     error: allErrors.value[absolutePath],
     changed: changed.value.has(absolutePath),
-    disabled: Boolean(disabled) || field.readOnly || saving.value,
+    disabled: Boolean(disabled) || props.disabled || field.readOnly || saving.value,
     set: (value: RuntimeJsonValue) => setFromControl(absolutePath, value),
     remove: () => remove(absolutePath),
   };
@@ -1757,7 +1768,7 @@ provide(formControlsKey, {
   prunedValues,
   errors: allErrors,
   changed,
-  busy: saving,
+  busy: controlsBusy,
   layout: computed(() => props.layout),
   labelPosition: effectiveLabelPosition,
   showRequiredMark: computed(() => props.showRequiredMark),
@@ -1797,7 +1808,7 @@ provide(formControlsKey, {
     const exactSlot = slots[`array-item-footer-${dotPath}`] ?? slots[`array-item-footer-${arrayPath}`];
     const chosen = exactSlot ?? slots["array-item-footer"];
     if (!chosen) return undefined;
-    const slotProps = { arrayPath, item, index, key, disabled, readOnly };
+    const slotProps = { arrayPath, item, index, key, disabled: disabled || props.disabled, readOnly };
     if (!exactSlot) {
       const rendered = chosen(slotProps);
       if (!hasRenderedNodes(rendered)) return undefined;
@@ -1829,7 +1840,7 @@ useProjectionForm({
     values,
     errors,
     changed,
-    busy: saving,
+    busy: controlsBusy,
     dirty: computed(() => canSettle.value || autoPending.value),
     dirtyFields,
     submitting,
@@ -1867,6 +1878,13 @@ useProjectionForm({
         message: failure.value?.reason.message ?? "The form is not ready for editing.",
       };
     }
+    if (props.disabled) {
+      return {
+        ok: false,
+        reason: "form_not_ready",
+        message: "The form is currently disabled.",
+      };
+    }
     if (asking.value || askNext !== null) {
       await waitForOwnerAsk();
       if (options?.expectedFormInstanceId !== undefined && options.expectedFormInstanceId !== formInstanceId.value) {
@@ -1889,6 +1907,13 @@ useProjectionForm({
           ok: false,
           reason: "form_not_ready",
           message: postFailure?.reason.message ?? "The form is no longer ready for editing.",
+        };
+      }
+      if (props.disabled) {
+        return {
+          ok: false,
+          reason: "form_not_ready",
+          message: "The form is currently disabled.",
         };
       }
     }
@@ -2421,6 +2446,7 @@ async function write(
 ): Promise<unknown> {
   const into = target.value;
   if (!into) throw new Error("This form edits one object, and none is selected");
+  if (props.disabled) throw new Error("The form is currently disabled.");
   if (failure.value) throw failure.value.reason;
   if (saving.value || (autoPending.value && !options?.fieldValues)) throw new Error("The form is currently saving.");
   if (loading.value || asking.value) throw new Error(t("common.loading"));
@@ -2470,6 +2496,9 @@ async function write(
     }
     if (failure.value) {
       return { ok: false, message: failure.value.reason.message };
+    }
+    if (props.disabled) {
+      return { ok: false, message: "The form is currently disabled." };
     }
     if (loading.value || asking.value) {
       return { ok: false, message: "The form is currently busy loading." };
@@ -3031,12 +3060,12 @@ const slotScope = computed<ObjectFormSlotScope>(() => ({
             {{ t("platform.formChangedCount", { count: changedCount }, changedCount) }}
           </span>
           <template v-if="isCreate">
-            <el-button text :disabled="saving" @click="cancelCreate">{{ t("platform.cancel") }}</el-button>
-            <el-button type="primary" :disabled="asking || saveUnavailable" :loading="saving" @click="saveFromForm">{{ t("platform.create") }}</el-button>
+            <el-button text :disabled="props.disabled || saving" @click="cancelCreate">{{ t("platform.cancel") }}</el-button>
+            <el-button type="primary" :disabled="props.disabled || asking || saveUnavailable" :loading="saving" @click="saveFromForm">{{ t("platform.create") }}</el-button>
           </template>
           <template v-else>
-            <el-button :disabled="saving || !canSettle" @click="confirmDiscard">{{ t("platform.discard") }}</el-button>
-            <el-button type="primary" :disabled="!canSettle || asking || saveUnavailable" :loading="saving" @click="saveFromForm">{{ t("platform.save") }}</el-button>
+            <el-button :disabled="props.disabled || saving || !canSettle" @click="confirmDiscard">{{ t("platform.discard") }}</el-button>
+            <el-button type="primary" :disabled="props.disabled || !canSettle || asking || saveUnavailable" :loading="saving" @click="saveFromForm">{{ t("platform.save") }}</el-button>
           </template>
         </slot>
       </div>

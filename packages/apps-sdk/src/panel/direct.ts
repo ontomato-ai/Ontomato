@@ -1041,6 +1041,18 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
                 continuousValueEnded = true;
                 closeContinuousValue();
                 applyContinuousValue(result);
+                if (result.status === "ready") {
+                  const typeId = stateObject(sourceObject(entryData, inputs()))?.className
+                    ?? ("type" in entryData.source ? entryData.source.type.id : undefined);
+                  if (typeId) {
+                    const types = new Set([typeId]);
+                    for (const entry of operationReads) {
+                      if (shouldRereadOperations(entry.projection, entry.inputs(), types)) {
+                        entry.reread();
+                      }
+                    }
+                  }
+                }
               },
             });
           };

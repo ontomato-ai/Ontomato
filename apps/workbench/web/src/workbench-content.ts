@@ -51,7 +51,6 @@ export const workbenchContent: WorkbenchContent = {
       fileLoadFailed: "Failed to load file content",
       largeFilePreview: (loadedSize) =>
         `File is large, only the beginning ${loadedSize} was loaded; search only covers the current preview. The full content can be viewed by downloading the artifact.`,
-      restoredTestBatch: (runId) => `Restored test batch ${runId}`,
     },
   },
   dashboard: {

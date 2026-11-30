@@ -1,24 +1,17 @@
 import { platformRoutes as routes } from "@ontomato/platform-shell/routes";
-import type { RouteMeta, RouteRecordRaw, RouteRecordSingleView } from "vue-router";
-
-type PageComponent = NonNullable<RouteRecordSingleView["component"]>;
+import type { RouteMeta, RouteRecordRaw } from "vue-router";
 
 export interface ObserveRouteOptions {
   meta?: RouteMeta;
   props?: Record<string, unknown>;
 }
 
-const autotestPage: PageComponent = () =>
-  import("@ontomato/workbench-ui/features/diagnosis").then((module) => module.AutotestPage);
-
 /**
- * Native operations diagnosis routes still awaiting panel migration (`/ops/test`), plus
- * legacy parameterised detail redirects (`/ops/turn/:turnKey`, `/ops/autotest/runs/:runId/cases/:caseId`) and the
+ * Legacy parameterised detail redirects (`/ops/turn/:turnKey`, `/ops/autotest/runs/:runId/cases/:caseId`) and the
  * `/ops` root redirect to the frame-conversation entry (`/ops/diagnosis`).
- * Every route renders inside the dedicated operations application frame (`builtin-product-ops-frame`).
+ * Every operations diagnosis page renders through the dedicated operations application frame (`builtin-product-ops-frame`).
  */
-export function observePageRoutes(options: ObserveRouteOptions = {}): RouteRecordRaw[] {
-  const baseMeta: RouteMeta = { ...options.meta, ownHeader: true };
+export function observePageRoutes(_options: ObserveRouteOptions = {}): RouteRecordRaw[] {
   return [
     {
       ...routes.turnDetail,
@@ -28,11 +21,6 @@ export function observePageRoutes(options: ObserveRouteOptions = {}): RouteRecor
           ? { path: routes.turn.path, query: { ...to.query, selected: turnKey } }
           : { path: routes.turn.path };
       },
-    },
-    {
-      ...routes.test,
-      component: autotestPage,
-      meta: { ...baseMeta, page: routes.test.path, entryPath: routes.test.path },
     },
     {
       ...routes.caseDetail,
