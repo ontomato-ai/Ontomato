@@ -877,6 +877,54 @@ test("the built SDK's components.json is the catalogue its contract declares", (
     assert.match(relationsDoc, /`selected`: any ontology object/u);
     assert.match(relationsDoc, /`visibleRelationKinds`: a list of relation kind IDs or object references/u);
     assert.doesNotMatch(relationsDoc, /@any/u);
+
+    // First batch of official components publish this release's style parts in both components.json and per-component docs.
+    const expectedStyleParts = {
+      AgentChat: [
+        ".sdk-agent-chat",
+        ".sdk-agent-chat-header-actions > button.sdk-agent-chat-btn",
+        ".empty-inner",
+        ".user-turn .user-bubble",
+        ".response > .response-text",
+        "form.composer",
+        ".composer-actions button.composer-button.stop",
+      ],
+      ObjectList: [
+        ".sdk-object-list",
+        ".sdk-object-list-items",
+        ".sdk-object-list-row",
+        ".sdk-object-list-cards",
+        ".sdk-object-list-card",
+        ".sdk-object-list-footer",
+      ],
+      OperationButton: [
+        ".sdk-operation-button",
+        ".sdk-operation-button button",
+        ".sdk-operation-icon",
+      ],
+      AgentPicker: [
+        ".agent-switch",
+        ".switch-trigger",
+        ".agent-menu",
+        ".agent-option",
+      ],
+    };
+    for (const [componentId, requiredSelectors] of Object.entries(expectedStyleParts)) {
+      const entry = written.components.find((item) => item.componentId === componentId);
+      assert.ok(entry?.parts?.length, `components.json must publish style parts for ${componentId}`);
+      const publishedSelectors = new Set(entry.parts.map((part) => part.selector));
+      const doc = readFileSync(join(out, version, `docs/components/${componentId}.md`), "utf8");
+      assert.match(doc, /Style parts \(published in this release for panel CSS overrides/u);
+      for (const selector of requiredSelectors) {
+        assert.ok(publishedSelectors.has(selector), `components.json ${componentId}.parts must include ${selector}`);
+        assert.ok(doc.includes(`\`${selector}\``), `docs/components/${componentId}.md must list style part ${selector}`);
+      }
+      assert.equal(
+        JSON.stringify(entry.parts).match(/Element[\s-]?Plus|element-plus|--el-[a-z0-9-]+|\bel-[a-z][a-z0-9-]*\b|\bEl[A-Z][A-Za-z0-9]*\b/g),
+        null,
+        `${componentId}.parts must not leak third-party identifiers`,
+      );
+    }
     const referenceDoc = readFileSync(join(out, version, "docs/reference.md"), "utf8");
     assert.doesNotMatch(referenceDoc, /type PanelComponent = PanelComponent;/u);
     const readerSection = referenceDoc.split("### createAgentSessionReadState\n")[1]?.split("\n### ")[0];
