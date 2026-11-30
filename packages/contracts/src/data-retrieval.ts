@@ -99,6 +99,14 @@ export const datasetPayloadSchema = z
         message: "Dataset row, column and source keys must match exactly",
       });
   });
+export function datasetSourceClasses(payload: DatasetPayload): string[] {
+  if (payload.sourceAnalysis)
+    return payload.sourceAnalysis.nodes.flatMap(node => node.kind === "class" ? [node.className] : []);
+  if (payload.schema === "workbench.dataset.v1")
+    return (payload.outKeyRefs ?? []).flatMap(ref => ref.className ? [ref.className] : []);
+  return [];
+}
+
 export const retrievalInputSchema = z
   .object({
     question: z.string().trim().min(1),

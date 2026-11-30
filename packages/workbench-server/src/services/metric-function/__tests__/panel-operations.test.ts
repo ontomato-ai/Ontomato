@@ -120,12 +120,12 @@ describe("metric and function panel server operations", () => {
     expect(await write(`${METRIC_VIEW}.save`).execute(metric.host, metricTarget, { values: {} }))
       .toEqual({ kind: "refusal", code: "METRIC_VIEW_BINDING_INVALID", message: error.message, errors: [error] });
 
-    const packageError = { field: "/queryPackage", code: "invalid_object", message: "Convert this read Function to a query package before saving" };
+    const filesError = { field: "/files", code: "invalid_object", message: "Function.files must include main.py" };
     const fn = hostWith(() => Response.json({
-      success: false, code: "FUNCTION_QUERY_PACKAGE_INVALID", message: packageError.message, errors: [packageError],
+      success: false, code: "FUNCTION_FILES_INVALID", message: filesError.message, errors: [filesError],
     }));
     expect(await write(`${FUNCTION}.save`).execute(fn.host, { kind: "draft" }, { values: { name: "Revenue query" } }))
-      .toEqual({ kind: "refusal", code: "FUNCTION_QUERY_PACKAGE_INVALID", message: packageError.message, errors: [packageError] });
+      .toEqual({ kind: "refusal", code: "FUNCTION_FILES_INVALID", message: filesError.message, errors: [filesError] });
   });
 
   it("sends the fields a save submitted with its values, so the owner keeps every other saved value", async () => {

@@ -10,7 +10,7 @@ import {
   panelAddressState,
   type ProductPanelReadRequest,
 } from "@ontomato/contracts/panel-host";
-import { DELETE_FUNCTION, FUNCTION, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
+import { DELETE_FUNCTION, EXPLAIN_FUNCTION_DRAFT, FUNCTION, RE_EXPLAIN_FUNCTION, platformObjectTypes } from "@ontomato/contracts/platform-object-types";
 import { platformTypeTableEntrySchema } from "@ontomato/contracts/platform-type-table";
 import type { ProductProjection } from "@ontomato/contracts/product-panels";
 import { provideUnsavedChanges } from "@ontomato/platform-shell";
@@ -65,6 +65,22 @@ const functionTypeEntry = platformTypeTableEntrySchema.parse({
       batch: false,
       inputSchema: { type: "object" },
       target: { source: "draft" },
+    },
+    {
+      id: EXPLAIN_FUNCTION_DRAFT,
+      kind: "action",
+      effect: "read",
+      batch: false,
+      inputSchema: { type: "object" },
+      target: { source: "draft" },
+    },
+    {
+      id: RE_EXPLAIN_FUNCTION,
+      kind: "action",
+      effect: "write",
+      batch: false,
+      inputSchema: { type: "object" },
+      target: { source: "input", input: "function" },
     },
     {
       id: DELETE_FUNCTION,
@@ -147,8 +163,7 @@ interface FunctionFixture {
   operation: "OPERATION_READ" | "OPERATION_WRITE";
   operationLabel: string;
   logic: string;
-  queryPackage?: Record<string, unknown>;
-  code?: string;
+  files?: { path: string; content: string }[];
   deleteUnavailableReason?: string;
 }
 
@@ -160,7 +175,7 @@ const initialFunctions = (): FunctionFixture[] => [
     operation: "OPERATION_READ",
     operationLabel: "Read",
     logic: "Sum paid order totals by month",
-    queryPackage: { manifest: { version: 1 }, files: [] },
+    files: [{ path: "main.py", content: "# ontomato-python:2\nprint(42)\n" }],
   },
   {
     id: "fn-write-1",
@@ -169,11 +184,11 @@ const initialFunctions = (): FunctionFixture[] => [
     operation: "OPERATION_WRITE",
     operationLabel: "Write",
     logic: "Set order state to approved",
-    code: "# ontomato-python:2\ndef run(order_id):\n    return {'ok': True}\n",
+    files: [{ path: "main.py", content: "# ontomato-python:2\ndef run(order_id):\n    return {'ok': True}\n" }],
   },
 ];
 
-function ownerFieldsFor(fn: FunctionFixture, existing: boolean) {
+function ownerFieldsFor(existing: boolean) {
   const fields = [
     {
       path: "/name",
@@ -207,14 +222,14 @@ function ownerFieldsFor(fn: FunctionFixture, existing: boolean) {
       },
       refreshOnChange: true,
     },
-    ...(fn.operation === "OPERATION_WRITE" ? [{
-      path: "/code",
-      label: "Code",
+    {
+      path: "/files",
+      label: "Files",
       required: false,
       readOnly: false,
-      valueSchema: { type: "string" },
-      control: { kind: "text", multiline: true },
-    }] : []),
+      valueSchema: { type: "array", items: { type: "object" } },
+      control: { kind: "code-files" },
+    },
     {
       path: "/logic",
       label: "Logic",
@@ -243,6 +258,7 @@ function toFormValue(fn: FunctionFixture) {
     description: fn.description,
     operation: fn.operation,
     logic: fn.logic,
+    files: fn.files ?? [],
   };
 }
 
@@ -490,7 +506,7 @@ async function mountFunctionsApp(options: HarnessOptions = {}) {
         return Response.json({
           status: "ready",
           value: {
-            fields: ownerFieldsFor(fn, true),
+            fields: ownerFieldsFor(true),
             values: toFormValue(fn),
             errors: [],
             revision: 1,
@@ -509,14 +525,10 @@ async function mountFunctionsApp(options: HarnessOptions = {}) {
         };
         const checked = (body.runtimeParams?.values ?? {}) as Record<string, unknown>;
         const values = { ...toFormValue(draft), ...checked };
-        const shown: FunctionFixture = {
-          ...draft,
-          operation: values.operation === "OPERATION_WRITE" ? "OPERATION_WRITE" : "OPERATION_READ",
-        };
         return Response.json({
           status: "ready",
           value: {
-            fields: ownerFieldsFor(shown, false),
+            fields: ownerFieldsFor(false),
             values,
             errors: [],
             save: { method: "POST", path: "/function/save", bodySchema: {} },
@@ -745,7 +757,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
     }
   });
 
-  it("keeps common fields submitted when a create switches the refresh-on-change operation branch", async () => {
+  it("keeps common fields submitted when changing a draft operation refreshes the form", async () => {
     const app = await mountFunctionsApp({
       initialPath: panelAddress(DETAIL_PATH, { mode: "create" }),
     });
@@ -764,8 +776,13 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
         .find((radio) => radio.textContent?.trim() === "Write")!;
       writeRadio.click();
       await vi.waitFor(() => {
-        expect(app.element.querySelector('[data-field="/code"]')).not.toBeNull();
+        expect(sentPanelReadItems(app.sent).some(({ body }) => {
+          const read = body as ProductPanelReadRequest;
+          return "dataName" in read && read.dataName === "createForm"
+            && (read.runtimeParams?.values as { operation?: string } | undefined)?.operation === "OPERATION_WRITE";
+        })).toBe(true);
       });
+      expect(app.element.querySelector('[data-field="/files"]')).not.toBeNull();
       expect(input("/name").value).toBe("Branch switching function");
       expect(input("/description").value).toBe("Common fields survive the operation switch");
 

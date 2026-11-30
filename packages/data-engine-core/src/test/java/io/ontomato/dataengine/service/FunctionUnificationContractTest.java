@@ -294,6 +294,22 @@ class FunctionUnificationContractTest {
   }
 
   @Test
+  void offlineWriterRejectsMissingOrBlankIds() {
+    var dao = mock(FunctionDao.class);
+    var fn = new Function();
+    fn.setDomainId(DOMAIN);
+    fn.setOperation(Function.OPERATION_READ);
+    fn.setFiles(List.of(new FunctionFile("query.json", PURE_DSL)));
+    for (String id : new String[] {null, "", "  "}) {
+      fn.setId(id);
+      var refusal = assertThrows(IllegalArgumentException.class,
+          () -> FunctionDefinitionWriter.saveInPlace(dao, fn, classDefs(), "en"));
+      assertEquals("Function.id is required for saveInPlace", refusal.getMessage());
+    }
+    verifyNoInteractions(dao);
+  }
+
+  @Test
   void offlineWriterRejectsAnotherDomainAndKeepsUnmigratedSourceInTheBundle() {
     var dao = mock(FunctionDao.class);
     var other = new Function();

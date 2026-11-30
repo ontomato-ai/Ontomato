@@ -1118,10 +1118,10 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     if (function == null) throw new Exception("The draft has no function");
     if (explanationService != null) {
       var explained = explanationService.explainFunction(function, lang);
-      action.setCodeSegments(explained.codeSegments());
-      action.setBusinessMeaning(explained.businessMeaning());
-      action.setCodeHash(explained.codeHash());
-      action.setExplanationVersion(explained.explanationVersion());
+      function.setCodeSegments(explained.codeSegments());
+      function.setBusinessMeaning(explained.businessMeaning());
+      function.setCodeHash(explained.codeHash());
+      function.setExplanationVersion(explained.explanationVersion());
       return;
     }
     explainCode(
@@ -1131,8 +1131,8 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         lang,
         UUID.randomUUID().toString(),
         (explanation, segments, meaning) -> {
-          action.setCodeSegments(segments);
-          action.setBusinessMeaning(meaning);
+          function.setCodeSegments(segments);
+          function.setBusinessMeaning(meaning);
           return null;
         });
   }

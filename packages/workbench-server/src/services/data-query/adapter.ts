@@ -32,10 +32,10 @@ export interface Dataset extends QueryDatasetIdentity, Partial<ResultTruncation>
     files?: import("@ontomato/contracts/function-package").FunctionFile[];
     parameterValues?:Record<string,unknown>;
     sourceAnalysis?:import("@ontomato/contracts/query-subgraph").QuerySubgraph;
-    outKeyRefs:Array<{key:string;className?:string;attrName?:string;asGroupBy?:boolean;statCal?:boolean}>;
     parameters?:Array<{key:string;type?:string;value?:unknown}>;
   };
   sourceAnalysis?: import("@ontomato/contracts/query-subgraph").QuerySubgraph;
+  sourceClasses?: string[];
   subQuestion?: string;
   fieldDisplayPlan?: FieldDisplayPlan;
 }

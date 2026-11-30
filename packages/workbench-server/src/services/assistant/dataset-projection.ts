@@ -1,4 +1,4 @@
-import type { DatasetPayload } from "@ontomato/contracts/data-retrieval";
+import { datasetSourceClasses, type DatasetPayload } from "@ontomato/contracts/data-retrieval";
 import {
   datasetPlacement,
   type QueryRetrievalRef,
@@ -22,6 +22,7 @@ export function projectDataset(
     columns: payload.columns.map((c) => c.key),
     data: payload.rows,
     sourceAnalysis: payload.sourceAnalysis,
+    sourceClasses: datasetSourceClasses(payload),
     retrieval,
     ...(payload.recipe.kind === "dsl" ? { dsl: payload.recipe.dsl } : {}),
     ...(files ? {
@@ -29,7 +30,6 @@ export function projectDataset(
         title: payload.title,
         files,
         sourceAnalysis: payload.sourceAnalysis,
-        outKeyRefs: [],
         parameterValues: values,
         parameters: Object.entries(values).map(([key, value]) => ({ key, value })),
       },
@@ -38,7 +38,6 @@ export function projectDataset(
         title: payload.title,
         code,
         sourceAnalysis: payload.sourceAnalysis,
-        outKeyRefs: payload.outKeyRefs ?? [],
         parameterValues: values,
         parameters: [],
       },

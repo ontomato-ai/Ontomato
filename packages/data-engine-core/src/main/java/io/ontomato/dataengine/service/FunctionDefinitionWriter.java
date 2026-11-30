@@ -59,30 +59,31 @@ public final class FunctionDefinitionWriter {
   }
 
   /**
-   * Persist a Function in place (accepting an existing ID in the same domain via upsert) without
+   * Persist a Function in place using its supplied ID (upserting within the same domain) without
    * deleting the prior row and without starting any runtime services or background threads.
    */
   public static Function saveInPlace(
       FunctionDao dao, Function function, List<Map<String, Object>> classDefs, String lang) {
     Objects.requireNonNull(dao, "FunctionDao is required");
     Objects.requireNonNull(function, "Function is required");
+    String id = function.getId();
+    if (id == null || id.isBlank()) {
+      throw new IllegalArgumentException("Function.id is required for saveInPlace");
+    }
     String domainId = function.getDomainId();
     if (domainId == null || domainId.isBlank()) {
       throw new IllegalArgumentException("Function.domainId is required");
     }
     prepareForPersistence(function, classDefs, lang);
-    if (function.getId() != null && !function.getId().isBlank()) {
-      Function existing = dao.queryById(function.getId());
-      if (existing != null) {
-        if (!domainId.equals(existing.getDomainId())) {
-          throw new IllegalArgumentException(
-              "Function ID '" + function.getId() + "' belongs to another domain");
-        }
-        if (function.getOrigin() == null) function.setOrigin(existing.getOrigin());
-        if (function.getCreatedBy() == null) function.setCreatedBy(existing.getCreatedBy());
-        if (function.getCreateTimestamp() == null) {
-          function.setCreateTimestamp(existing.getCreateTimestamp());
-        }
+    Function existing = dao.queryById(id);
+    if (existing != null) {
+      if (!domainId.equals(existing.getDomainId())) {
+        throw new IllegalArgumentException("Function ID '" + id + "' belongs to another domain");
+      }
+      if (function.getOrigin() == null) function.setOrigin(existing.getOrigin());
+      if (function.getCreatedBy() == null) function.setCreatedBy(existing.getCreatedBy());
+      if (function.getCreateTimestamp() == null) {
+        function.setCreateTimestamp(existing.getCreateTimestamp());
       }
     }
     if (function.getOrigin() == null) function.setOrigin(Function.ORIGIN_USER);

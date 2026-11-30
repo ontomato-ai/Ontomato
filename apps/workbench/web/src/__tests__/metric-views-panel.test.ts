@@ -11,6 +11,8 @@ import { panelAddress, type ProductPanelReadRequest } from "@ontomato/contracts/
 import { definePanel } from "@ontomato/contracts/panel-manifest";
 import {
   DELETE_METRIC_VIEW,
+  EXPLAIN_FUNCTION_DRAFT,
+  FUNCTION,
   METRIC_VIEW,
   SET_METRIC_VIEW_STATUS,
   TEST_EXECUTE_METRIC_VIEW,
@@ -109,6 +111,18 @@ const metricViewTypeEntry = platformTypeTableEntrySchema.parse({
   ],
 });
 
+const functionTypeEntry = platformTypeTableEntrySchema.parse({
+  ...platformObjectTypes[FUNCTION],
+  operations: [{
+    id: EXPLAIN_FUNCTION_DRAFT,
+    kind: "action",
+    effect: "read",
+    batch: false,
+    inputSchema: { type: "object" },
+    target: { source: "draft" },
+  }],
+});
+
 const catalogue = components.map((component) =>
   appsSdkComponentCatalogEntrySchema.parse({
     ...component,
@@ -134,7 +148,7 @@ function buildPanel(
       if (!("component" in definition)) throw new Error(`Expected an authored projection for ${memberName}`);
       const { projection, placement } = expandPanelAuthoringMember(memberName, definition, {
         state: manifest.state,
-        typeTable: { objectTypes: { [METRIC_VIEW]: metricViewTypeEntry } },
+        typeTable: { objectTypes: { [METRIC_VIEW]: metricViewTypeEntry, [FUNCTION]: functionTypeEntry } },
         components: catalogue,
       });
       projections.set(definition.id!, {
@@ -270,14 +284,11 @@ function metricFormDescription(mode: "create" | "edit", key: string) {
       name: mode === "create" ? "" : `Metric ${key}`,
       status: mode === "create" ? "PENDING_REVIEW" : "PUBLISHED",
       function: {
-        queryPackage: {
-          manifest: {
-            parameterDefs: [
-              { name: "year", type: "number", value: 2025, description: "Target year" },
-              { name: "region", type: "string", value: "US", description: "Region code" },
-            ],
-          },
-        },
+        files: [{ path: "main.py", content: "# ontomato-python:2\nprint(42)\n" }],
+        parameters: [
+          { name: "year", type: "TYPE_NUMBER", value: 2025, description: "Target year" },
+          { name: "region", type: "TYPE_STRING", value: "US", description: "Region code" },
+        ],
       },
       bindings: [
         {

@@ -6,7 +6,6 @@ import static io.ontomato.dataengine.service.agent.OntologyAgentStore.uuid;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
-import com.alibaba.fastjson2.JSONWriter.Feature;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.bean.function.FunctionFile;
@@ -20,7 +19,6 @@ import io.ontomato.dataengine.service.ActionFunctionAdmission;
 import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.IdentityService;
 import io.ontomato.dataengine.service.LangService;
-import io.ontomato.dataengine.service.agent.ActionCreationService;
 import io.ontomato.dataengine.service.agent.AgentHttpException;
 import io.ontomato.dataengine.service.agent.AgentJson;
 import io.ontomato.dataengine.service.agent.AgentRuntimeClient;
@@ -139,14 +137,30 @@ public class ActionDraftService {
       return JSONObject.of("draftId", null, "noDraft", true);
     }
     JSONObject result = parse(resultText);
-    String sourcePath = result.getString("sourcePath");
-    if (sourcePath == null || !sourcePath.startsWith("outputs/") || !sourcePath.endsWith(".py"))
+    String name = result.getString("name");
+    String logic = result.getString("logic");
+    JSONArray classNames = result.getJSONArray("classNames");
+    JSONArray rawParameters = result.getJSONArray("parameters");
+    if (name == null || name.isBlank() || logic == null || classNames == null || classNames.isEmpty())
       throw new AgentHttpException(422, "INVALID_RESULT",
-          "result.json sourcePath must name a program under outputs/");
-    String code = file(owner.domainId(), sessionId, runId, sourcePath);
-    List<FunctionFile> files = FunctionPackage.normalize(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, code)));
+          "result.json must contain name, logic and a non-empty classNames array");
+    if (rawParameters == null)
+      throw new AgentHttpException(422, "INVALID_RESULT", "result.json must contain parameters");
+
+    List<Map<String, Object>> classDefs =
+        (List<Map<String, Object>>) admin.getJSONRule(owner.domainId()).get("classDef");
+    List<Parameter> parameters = DBSchemaUtil.buildParameters(rawParameters.toList(Map.class), classDefs);
+    Function function = new Function();
+    function.setOrigin(Function.ORIGIN_USER);
+    function.setOperation(Function.OPERATION_WRITE);
+    function.setDomainId(owner.domainId());
+    function.setName(name);
+    function.setParameters(parameters);
+    function.setFiles(deliverFiles(owner, sessionId, runId, result.getJSONArray("filePaths")));
+    ActionFunctionAdmission.requireSupported(function, langService, lang);
+    List<FunctionFile> files = function.getFiles();
     String codeHash = FunctionPackage.hash(files);
-    String draftHash = CodeHashUtil.sha256(code + "\n" + AgentJson.canonical(result));
+    String draftHash = draftHash(codeHash, result);
     // A chat turn that only refreshes the explanation leaves the code and result unchanged.
     // Reuse the already explained draft instead of starting another explain run.
     var existing =
@@ -161,26 +175,7 @@ public class ActionDraftService {
     if (!existing.isEmpty() && !existing.get(0).getBooleanValue("explanation_missing")) {
       return view(existing.get(0));
     }
-    String name = result.getString("name");
-    String logic = result.getString("logic");
-    JSONArray classNames = result.getJSONArray("classNames");
-    JSONArray parameterDefs = result.getJSONArray("parameterDefs");
-    if (name == null || name.isBlank() || logic == null || classNames == null || classNames.isEmpty())
-      throw new AgentHttpException(422, "INVALID_RESULT",
-          "result.json must contain name, logic and a non-empty classNames array");
-    if (parameterDefs == null)
-      throw new AgentHttpException(422, "INVALID_RESULT", "result.json must contain parameterDefs");
 
-    List<Map<String, Object>> classDefs =
-        (List<Map<String, Object>>) admin.getJSONRule(owner.domainId()).get("classDef");
-    List<Parameter> parameters = DBSchemaUtil.buildParameters(parameterDefs.toList(Map.class), classDefs);
-    Function function = new Function();
-    function.setOrigin(Function.ORIGIN_USER);
-    function.setOperation(Function.OPERATION_WRITE);
-    function.setDomainId(owner.domainId());
-    function.setName(name);
-    function.setParameters(parameters);
-    function.setFiles(files);
     function.setLogic(logic);
     ReturnDef returnDef = new ReturnDef();
     returnDef.setIsVoid(true);
@@ -205,8 +200,8 @@ public class ActionDraftService {
       log.warn("Draft explanation failed for action run {}: {}", runId, error.getMessage());
     }
     if (!explanationMissing) {
-      action.setCodeHash(codeHash);
-      action.setExplanationVersion(Function.EXPLANATION_VERSION);
+      function.setCodeHash(codeHash);
+      function.setExplanationVersion(Function.EXPLANATION_VERSION);
     }
     action.setDefinition(ActionDefinitionProjector.project(action));
 
@@ -222,7 +217,7 @@ public class ActionDraftService {
         uuid(runId),
         codeHash,
         draftHash,
-        code,
+        FunctionPackage.entryContent(files),
         AgentJson.json(parameters),
         AgentJson.json(returnDef),
         AgentJson.json(result),
@@ -254,8 +249,8 @@ public class ActionDraftService {
       throw new AgentHttpException(404, "NO_DRAFT", "No draft exists for this session");
     JSONObject row = rows.get(0);
     Action action = JSON.parseObject(row.getString("action"), Action.class);
-    if (action.getFunction() == null || action.getFunction().getFiles() == null || action.getFunction().getFiles().isEmpty())
-      throw new AgentHttpException(422, "INVALID_DRAFT", "The draft has no function files");
+    Function function = action.getFunction();
+    String codeHash = requireSnapshotCode(function, row, lang);
     try {
       // The explain tool is called with a generation grant, not a browser session. Set the
       // owner explicitly so the explain run can resolve its domain credential.
@@ -268,15 +263,11 @@ public class ActionDraftService {
     } catch (Exception error) {
       throw new AgentHttpException(422, "EXPLAIN_FAILED", error.getMessage());
     }
-    action.setCodeHash(FunctionPackage.hash(action.getFunction().getFiles()));
-    action.setExplanationVersion(Function.EXPLANATION_VERSION);
+    function.setCodeHash(codeHash);
+    function.setExplanationVersion(Function.EXPLANATION_VERSION);
     actionDao.validateDefinition(action);
     action.setDefinition(ActionDefinitionProjector.project(action));
-    String draftHash =
-        CodeHashUtil.sha256(
-            row.getString("program")
-                + "\n"
-                + AgentJson.canonical(JSON.parseObject(row.getString("result"))));
+    String draftHash = draftHash(codeHash, JSON.parseObject(row.getString("result")));
     String draftId = row.getString("id");
     store.update(
         "UPDATE action_drafts SET action=?::jsonb, definition=?::jsonb, draft_hash=?,"
@@ -313,15 +304,8 @@ public class ActionDraftService {
       throw new AgentHttpException(410, "DRAFT_EXPIRED", "This draft has expired");
 
     Action action = JSON.parseObject(row.getString("action"), Action.class);
-    String program = row.getString("program");
     Function function = action.getFunction();
-    if (function == null)
-      throw new AgentHttpException(422, "INVALID_DRAFT", "The draft has no function");
-    ActionFunctionAdmission.requireSupported(function, langService, lang);
-    String codeHash = FunctionPackage.hash(function.getFiles());
-    if (!program.equals(FunctionPackage.entryContent(function.getFiles()))
-        || !codeHash.equals(row.getString("code_hash")))
-      throw new AgentHttpException(409, "DRAFT_CHANGED", "The draft no longer matches its code");
+    requireSnapshotCode(function, row, lang);
     function.setDomainId(owner.domainId());
     action.setDomainId(owner.domainId());
     if (!FunctionPackage.isExplanationReady(function)) ActionServiceImpl.clearExplanation(action);
@@ -332,6 +316,20 @@ public class ActionDraftService {
     Action saved = actions.persistDraft(action, lang);
     store.update("UPDATE action_drafts SET consumed_at=now() WHERE id=?", uuid(draftId));
     return saved;
+  }
+
+  private String requireSnapshotCode(Function function, JSONObject row, String lang) {
+    if (function == null)
+      throw new AgentHttpException(422, "INVALID_DRAFT", "The draft has no function");
+    ActionFunctionAdmission.requireSupported(function, langService, lang);
+    String codeHash = FunctionPackage.hash(function.getFiles());
+    if (!codeHash.equals(row.getString("code_hash")))
+      throw new AgentHttpException(409, "DRAFT_CHANGED", "The draft no longer matches its code");
+    return codeHash;
+  }
+
+  private static String draftHash(String codeHash, JSONObject result) {
+    return CodeHashUtil.sha256(codeHash + "\n" + AgentJson.canonical(result));
   }
 
   /** Expired and consumed drafts are kept for a day so a late save gets a clear answer. */
@@ -354,6 +352,21 @@ public class ActionDraftService {
     } catch (Exception error) {
       throw new AgentHttpException(422, "INVALID_RESULT", "The agent result is not valid JSON");
     }
+  }
+
+  private List<FunctionFile> deliverFiles(Owner owner, String session, String run, JSONArray paths)
+      throws Exception {
+    String prefix = "outputs/";
+    if (paths == null || paths.isEmpty())
+      throw new AgentHttpException(422, "INVALID_RESULT", "filePaths must list files under outputs/");
+    List<FunctionFile> files = new ArrayList<>();
+    for (Object entry : paths) {
+      if (!(entry instanceof String path) || !path.startsWith(prefix))
+        throw new AgentHttpException(422, "INVALID_RESULT_PATH", "filePaths must list files under outputs/");
+      String relativePath = FunctionPackage.path(path.substring(prefix.length()));
+      files.add(new FunctionFile(relativePath, file(owner.domainId(), session, run, path)));
+    }
+    return files;
   }
 
   private String file(String domain, String session, String run, String path) throws Exception {

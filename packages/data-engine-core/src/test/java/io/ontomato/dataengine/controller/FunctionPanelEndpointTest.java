@@ -180,7 +180,7 @@ class FunctionPanelEndpointTest {
   void aDraftsFieldErrorsAreASuccessfulFormRead() throws Exception {
     when(functionService.form(any(), eq("en"), any(SubjectContext.class))).thenReturn(JSONObject.of(
         "fields", new JSONArray(), "values", JSONObject.of("name", ""),
-        "errors", List.of(FormFields.error("/queryPackage", "required", "queryPackage is required")),
+        "errors", List.of(FormFields.error("/files", "required", "files are required")),
         "save", JSONObject.of("path", "/function/save")));
 
     JSONObject body = perform("/function/form", """
@@ -189,27 +189,27 @@ class FunctionPanelEndpointTest {
     assertTrue(body.getBooleanValue("success"));
     JSONArray errors = body.getJSONObject("data").getJSONArray("errors");
     assertEquals(1, errors.size());
-    assertEquals("/queryPackage", errors.getJSONObject(0).getString("field"));
+    assertEquals("/files", errors.getJSONObject(0).getString("field"));
     assertEquals("required", errors.getJSONObject(0).getString("code"));
-    assertEquals("queryPackage is required", errors.getJSONObject(0).getString("message"));
+    assertEquals("files are required", errors.getJSONObject(0).getString("message"));
   }
 
   @Test
   void aSaveRefusedAtAFieldCarriesTheFieldError() throws Exception {
     when(functionService.save(any(), eq("en"))).thenThrow(new OwnerFieldRefusal(
-        "FUNCTION_QUERY_PACKAGE_INVALID", "/queryPackage", "invalid_object", "manifest.parameterDefs: expected an array"));
+        "FUNCTION_FILES_INVALID", "/files", "invalid_object", "Function.files must include main.py"));
 
     JSONObject body = perform("/function/save", """
         {"name":"Revenue query","operation":"OPERATION_READ"}""");
 
     assertFalse(body.getBooleanValue("success"));
-    assertEquals("FUNCTION_QUERY_PACKAGE_INVALID", body.getString("code"));
-    assertEquals("manifest.parameterDefs: expected an array", body.getString("message"));
+    assertEquals("FUNCTION_FILES_INVALID", body.getString("code"));
+    assertEquals("Function.files must include main.py", body.getString("message"));
     JSONArray errors = body.getJSONArray("errors");
     assertEquals(1, errors.size());
-    assertEquals("/queryPackage", errors.getJSONObject(0).getString("field"));
+    assertEquals("/files", errors.getJSONObject(0).getString("field"));
     assertEquals("invalid_object", errors.getJSONObject(0).getString("code"));
-    assertEquals("manifest.parameterDefs: expected an array", errors.getJSONObject(0).getString("message"));
+    assertEquals("Function.files must include main.py", errors.getJSONObject(0).getString("message"));
   }
 
   private Function function(String id, String name, String operation) {

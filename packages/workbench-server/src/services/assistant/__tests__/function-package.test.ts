@@ -30,7 +30,10 @@ describe("function files at the dataset boundary", () => {
   it("reads immutable v1 snapshots but only accepts file submissions", () => {
     const legacy = { ...common, schema: "workbench.dataset.v1", recipe: { kind: "python", code: "old exact source", sha256: "old" },
       outKeyRefs: [{ key: "total", className: "/Employee", attrName: "salary", asGroupBy: false, statCal: true }] };
-    expect(datasetPayloadSchema.parse(legacy)).toEqual(legacy);
+    const historical = datasetPayloadSchema.parse(legacy);
+    expect(historical).toEqual(legacy);
+    expect(projectDataset("old", historical, { retrievalId: "r", runtimeSessionId: "s", runtimeRunId: "u" }).sourceClasses)
+      .toEqual(["/Employee"]);
     expect(prepareDatasetSchema.safeParse({ ...legacy, selfCheck: check }).success).toBe(false);
     expect(prepareDatasetSchema.parse({ recipe: { kind: "files", files, parameters: {}, columnLabels: { total: "Total" } },
       title: "Total", assumptions: [], selfCheck: check }).recipe.kind).toBe("files");

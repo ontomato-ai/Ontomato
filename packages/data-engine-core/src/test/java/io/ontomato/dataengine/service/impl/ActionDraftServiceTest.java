@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.action.Action;
@@ -12,20 +13,23 @@ import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.dao.ActionDao;
-import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.service.AdminService;
 import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.IdentityService;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.agent.AgentHttpException;
+import io.ontomato.dataengine.service.agent.AgentJson;
 import io.ontomato.dataengine.service.agent.AgentRuntimeClient;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
+import io.ontomato.dataengine.util.CodeHashUtil;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 /** Saving uses the snapshot without waiting on the code explainer. */
 class ActionDraftServiceTest {
@@ -35,10 +39,12 @@ class ActionDraftServiceTest {
   ActionServiceImpl actions;
   LangService lang;
   IdentityService identity;
-  FunctionDao functions;
   ActionDao actionDao;
   ActionDraftService service;
-  final String code = "# ontomato-python:2\nprint('ok')\n";
+  final String code = "# ontomato-python:2\nfrom helpers.calc import value\nprint(value)\n";
+  final String helper = "value = 'ok'\n";
+  final List<FunctionFile> files = FunctionPackage.normalize(List.of(
+      new FunctionFile("main.py", code), new FunctionFile("helpers/calc.py", helper)));
 
   @BeforeEach
   void setup() {
@@ -49,7 +55,6 @@ class ActionDraftServiceTest {
     actions = mock(ActionServiceImpl.class);
     lang = mock(LangService.class);
     identity = mock(IdentityService.class);
-    functions = mock(FunctionDao.class);
     actionDao = mock(ActionDao.class);
     service =
         new ActionDraftService(store, runtime, admin, actions, lang, identity, actionDao);
@@ -60,11 +65,10 @@ class ActionDraftServiceTest {
     when(identity.getCurrentUser()).thenReturn(user);
   }
 
-  private Action actionWith(String source) {
+  private Action actionWith() {
     Function function = new Function();
     function.setName("ship order");
     function.setOperation(Function.OPERATION_WRITE);
-    List<FunctionFile> files = List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, source));
     function.setFiles(files);
     Action action = new Action();
     action.setName("ship order");
@@ -78,40 +82,41 @@ class ActionDraftServiceTest {
     return action;
   }
 
-  private JSONObject row(Action action, String program, String expiresAt, String consumedAt) {
+  private JSONObject row(Action action, String expiresAt, String consumedAt) {
     return JSONObject.of(
         "id", UUID.randomUUID().toString(),
         "action", action,
-        "program", program,
-        "code_hash", FunctionPackage.hash(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, program))),
+        "program", code,
+        "code_hash", FunctionPackage.hash(files),
         "expires_at", expiresAt,
         "consumed_at", consumedAt);
   }
 
   @Test
   void saveUsesTheStoredSnapshotWithoutExplainingAgain() throws Exception {
-    Action action = actionWith(code);
+    Action action = actionWith();
     var target = new io.ontomato.dataengine.bean.action.ActionTarget("Order", "order_id");
     action.setTarget(target);
-    JSONObject row = row(action, code, Instant.now().plusSeconds(3600).toString(), null);
+    JSONObject row = row(action, Instant.now().plusSeconds(3600).toString(), null);
     when(store.one(anyString(), any(), any(), any())).thenReturn(row);
     when(actions.persistDraft(any(), anyString())).thenAnswer(call -> call.getArgument(0));
 
     Action saved = service.save(UUID.randomUUID().toString(), "en");
 
     assertEquals(target, saved.getTarget());
+    assertEquals(files, saved.getFunction().getFiles());
     verify(actions, never()).explainForDraft(any(), any());
     verify(actions).persistDraft(any(), eq("en"));
   }
 
   @Test
   void savesTheSnapshotWhenExplanationFailed() throws Exception {
-    Action action = actionWith(code);
+    Action action = actionWith();
     action.setCodeSegments(null);
     action.setCodeHash(null);
     action.setExplanationVersion(null);
     when(store.one(anyString(), any(), any(), any())).thenReturn(
-        row(action, code, Instant.now().plusSeconds(3600).toString(), null));
+        row(action, Instant.now().plusSeconds(3600).toString(), null));
     when(actions.persistDraft(any(), anyString())).thenAnswer(call -> call.getArgument(0));
 
     Action saved = service.save(UUID.randomUUID().toString(), "en");
@@ -123,22 +128,22 @@ class ActionDraftServiceTest {
 
   @Test
   void saveRejectsAReadFunctionBeforeWritingTheSnapshot() {
-    Action action = actionWith(code);
+    Action action = actionWith();
     action.getFunction().setOperation(Function.OPERATION_READ);
     when(store.one(anyString(), any(), any(), any())).thenReturn(
-        row(action, code, Instant.now().plusSeconds(3600).toString(), null));
+        row(action, Instant.now().plusSeconds(3600).toString(), null));
     when(lang.get("en", "Action.unsupportedFunction")).thenReturn("Action requires a write Function");
     var error = assertThrows(IllegalArgumentException.class,
         () -> service.save(UUID.randomUUID().toString(), "en"));
     assertEquals("Function.operation=OPERATION_READ: Action requires a write Function", error.getMessage());
-    verifyNoInteractions(functions, actionDao);
+    verifyNoInteractions(actions, actionDao);
   }
 
   @Test
   void saveRejectsAConsumedDraft() {
-    Action action = actionWith(code);
+    Action action = actionWith();
     JSONObject row =
-        row(action, code, Instant.now().plusSeconds(3600).toString(), Instant.now().toString());
+        row(action, Instant.now().plusSeconds(3600).toString(), Instant.now().toString());
     when(store.one(anyString(), any(), any(), any())).thenReturn(row);
 
     AgentHttpException error =
@@ -148,8 +153,8 @@ class ActionDraftServiceTest {
 
   @Test
   void saveRejectsAnExpiredDraft() {
-    Action action = actionWith(code);
-    JSONObject row = row(action, code, Instant.now().minusSeconds(1).toString(), null);
+    Action action = actionWith();
+    JSONObject row = row(action, Instant.now().minusSeconds(1).toString(), null);
     when(store.one(anyString(), any(), any(), any())).thenReturn(row);
 
     AgentHttpException error =
@@ -158,16 +163,17 @@ class ActionDraftServiceTest {
   }
 
   @Test
-  void saveRejectsAProgramThatNoLongerMatchesTheDraftCode() throws Exception {
-    Action action = actionWith(code);
-    JSONObject row =
-        row(action, code + "# changed\n", Instant.now().plusSeconds(3600).toString(), null);
+  void saveRejectsAnEditedHelperEvenIfTheEntryPointIsUnchanged() {
+    Action action = actionWith();
+    action.getFunction().setFiles(List.of(
+        new FunctionFile("main.py", code), new FunctionFile("helpers/calc.py", "value = 'changed'\n")));
+    JSONObject row = row(action, Instant.now().plusSeconds(3600).toString(), null);
     when(store.one(anyString(), any(), any(), any())).thenReturn(row);
 
     AgentHttpException error =
         assertThrows(AgentHttpException.class, () -> service.save(UUID.randomUUID().toString(), "en"));
     assertEquals("DRAFT_CHANGED", error.code());
-    verify(actions, never()).explainForDraft(any(), any());
+    verifyNoInteractions(actions);
   }
 
   @Test
@@ -188,34 +194,82 @@ class ActionDraftServiceTest {
   }
 
   @Test
-  void explainLatestReplacesTheNewestDraftDefinition() throws Exception {
-    Action action = actionWith(code);
-    action.setCodeSegments(new JSONArray());
-    String draftId = UUID.randomUUID().toString();
-    JSONObject row =
-        JSONObject.of(
-            "id", draftId,
-            "program", code,
-            "result", JSONObject.of("name", "fixture"),
-            "action", action,
-            "definition", JSONObject.of("version", 1),
-            "explanation_missing", true);
-    when(store.rows(anyString(), any(), any(), any())).thenReturn(List.of(row));
-    when(store.update(anyString(), any(), any(), any(), any())).thenReturn(1);
+  void createsRefreshesAndSavesTheSameMultiFileSnapshot() throws Exception {
+    String session = UUID.randomUUID().toString();
+    String run = UUID.randomUUID().toString();
+    var owner = new OntologyAgentStore.Owner("fixture-user", "fixture-domain");
+    var delivered = JSONObject.of(
+        "name", "Ship order",
+        "logic", "Print order",
+        "classNames", List.of("Order"),
+        "filePaths", List.of("outputs/main.py", "outputs/helpers/calc.py"),
+        "parameters", List.of(JSONObject.of("name", "order", "type", "TYPE_STRING", "value", "0001")));
+    when(admin.getJSONRule(owner.domainId())).thenReturn(JSONObject.of("classDef", List.of()));
+    when(runtime.run(owner.domainId(), run))
+        .thenReturn(JSONObject.of("run", JSONObject.of("status", "stopped")));
+    artifact(owner, session, run, "outputs%2Fresult.json", "result", delivered.toJSONString());
+    artifact(owner, session, run, "outputs%2Fmain.py", "main", code);
+    artifact(owner, session, run, "outputs%2Fhelpers%2Fcalc.py", "helper", helper);
+    var segments = JSONArray.of(JSONObject.of("id", "helper", "file", "helpers/calc.py",
+        "kind", "COMPUTE", "title", "Read value", "codeRange", JSONObject.of("start", 1, "end", 1)));
+    doThrow(new IllegalStateException("Explain unavailable")).doAnswer(call -> {
+      Action action = call.getArgument(0);
+      action.getFunction().setCodeSegments(segments);
+      return null;
+    }).when(actions).explainForDraft(any(), eq("en"));
 
-    JSONObject result =
-        service.explainLatest(
-            UUID.randomUUID().toString(),
-            "en",
-            new OntologyAgentStore.Owner("fixture-user", "fixture-domain"));
+    JSONObject created = service.create(session, run, "en");
 
-    assertEquals(draftId, result.getString("draftId"));
-    verify(actions).explainForDraft(any(), eq("en"));
+    var draftId = created.getString("draftId");
+    var action = created.getObject("action", Action.class);
+    assertTrue(created.getBooleanValue("explanationMissing"));
+    assertEquals(files, action.getFunction().getFiles());
+    assertEquals("order", action.getFunction().getParameters().getFirst().getName());
+    String codeHash = FunctionPackage.hash(files);
+    String draftHash = CodeHashUtil.sha256(codeHash + "\n" + AgentJson.canonical(delivered));
+    var storedAction = ArgumentCaptor.forClass(String.class);
+    verify(store).update(startsWith("INSERT INTO action_drafts"), eq(UUID.fromString(draftId)),
+        eq(owner.domainId()), eq(owner.userId()), eq(UUID.fromString(session)), eq(UUID.fromString(run)),
+        eq(codeHash), eq(draftHash), eq(code), any(), any(), any(), storedAction.capture(), any(), eq(true), any());
+    var row = row(action, Instant.now().plusSeconds(3600).toString(), null);
+    row.put("id", draftId);
+    row.put("result", delivered);
+    row.put("action", storedAction.getValue());
+    when(store.rows(startsWith("SELECT * FROM action_drafts WHERE session_id="), any(), any(), any()))
+        .thenReturn(List.of(row));
+    var refreshedAction = ArgumentCaptor.forClass(String.class);
+
+    JSONObject refreshed = service.explainLatest(session, "en", owner);
+
+    assertEquals(draftId, refreshed.getString("draftId"));
+    assertFalse(refreshed.getBooleanValue("explanationMissing"));
+    verify(store).update(startsWith("UPDATE action_drafts SET action"), refreshedAction.capture(),
+        any(), eq(draftHash), eq(UUID.fromString(draftId)));
+    Function refreshedFunction = JSON.parseObject(refreshedAction.getValue(), Action.class).getFunction();
+    assertEquals(files, refreshedFunction.getFiles());
+    assertEquals(codeHash, refreshedFunction.getCodeHash());
+    assertEquals(Function.EXPLANATION_VERSION, refreshedFunction.getExplanationVersion());
+    assertEquals(segments, refreshedFunction.getCodeSegments());
+
+    row.put("action", refreshedAction.getValue());
+    when(store.one(anyString(), any(), any(), any())).thenReturn(row);
+    when(actions.persistDraft(any(), eq("en"))).thenAnswer(call -> call.getArgument(0));
+
+    assertEquals(files, service.save(draftId, "en").getFunction().getFiles());
+    verify(actions, times(2)).explainForDraft(any(), eq("en"));
+  }
+
+  private void artifact(OntologyAgentStore.Owner owner, String session, String run,
+      String path, String id, String content) throws Exception {
+    when(runtime.json(eq(owner.domainId()), eq(run), endsWith("?path=" + path), eq("GET"), isNull(), isNull()))
+        .thenReturn(JSONObject.of("artifacts", List.of(JSONObject.of("id", id, "runId", run, "sessionId", session))));
+    when(runtime.bytes(owner.domainId(), run, "/v1/artifacts/" + id + "/content"))
+        .thenReturn(content.getBytes(StandardCharsets.UTF_8));
   }
 
   @Test
   void targetRequiresAnExistingClassWithOneKeyAndAStringParameter() {
-    var action = actionWith(code);
+    var action = actionWith();
     var parameter = new io.ontomato.dataengine.bean.function.Parameter();
     parameter.setName("doc"); parameter.setType("TYPE_STRING");
     action.getFunction().setParameters(List.of(parameter));

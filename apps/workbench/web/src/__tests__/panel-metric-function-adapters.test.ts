@@ -188,12 +188,12 @@ describe("metric and function resource adapters", () => {
   it("turns a function save the owner refuses at a field into a typed refusal with its field pointers", async () => {
     const message = "Convert this read Function to a query package before saving";
     const { requests } = fake(() => ({
-      success: false, code: "FUNCTION_QUERY_PACKAGE_INVALID", message, errors: [{ field: "/queryPackage", code: "invalid_object", message }],
+      success: false, code: "FUNCTION_FILES_INVALID", message, errors: [{ field: "/files", code: "invalid_object", message }],
     }));
     const [adapter] = functionAdapters(requests);
 
     await expect(adapter!.forms!.save({ kind: "draft" }, { values: { name: "Revenue query" } }))
-      .rejects.toMatchObject({ name: "PlatformObjectRefusal", message, fields: { "/queryPackage": message } });
+      .rejects.toMatchObject({ name: "PlatformObjectRefusal", message, fields: { "/files": message } });
   });
 
   it("registers both adapters in the SDK's resource map", async () => {
