@@ -38,7 +38,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Long-path options in dropdowns (e.g. organization/position paths) wrap instead of clipping. */
+/* Long-path options in fixed-width (multiple) dropdowns wrap instead of clipping. */
 .sdk-form-select-option-wrap {
   height: auto;
   min-height: var(--control-height);
@@ -50,4 +50,14 @@
   display: block;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+/* Plain single-select dropdowns grow to fit their option labels on one line instead of wrapping mid-word. */
+.sdk-form-select-option-single {
+  white-space: nowrap;
+}
+.sdk-form-select-option-single-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

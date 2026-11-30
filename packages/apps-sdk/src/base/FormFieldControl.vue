@@ -135,6 +135,17 @@ const arrayReorderable = computed(() => {
 const arrayVisibleColumns = computed(() => (
   control.value.kind === "object-array" ? drawn(control.value.itemFields, false) : []
 ));
+const inlineRowGridColumns = computed(() => {
+  const columns = arrayVisibleColumns.value;
+  if (!columns.length) return undefined;
+  const hasManyColumns = columns.length >= 3;
+  const tracks: string[] = columns.map((column) => {
+    if (column.control.kind === "select") return "minmax(148px, 1.25fr)";
+    return hasManyColumns ? "minmax(96px, 1fr)" : "minmax(0, 1fr)";
+  });
+  if (!off.value && !arrayFixedRows.value) tracks.push("auto");
+  return tracks.join(" ");
+});
 /**
  * A local time as HH:mm (the time zone is the owner's own field). Cleared, it is null where the owner's value schema
  * admits null, and otherwise the empty text, which the owner refuses as it refuses any time it does not accept.
@@ -365,7 +376,10 @@ function setFrequency(next: FrequencyDraft) {
         :key="rowKey(row, index)"
         class="sdk-form-inline-row"
         :class="{ 'has-remove': !off && !arrayFixedRows }"
-        :style="{ '--sdk-inline-cols': String(Math.max(1, arrayVisibleColumns.length)) }"
+        :style="{
+          '--sdk-inline-cols': String(Math.max(1, arrayVisibleColumns.length)),
+          ...(inlineRowGridColumns ? { gridTemplateColumns: inlineRowGridColumns } : {}),
+        }"
         :data-row="path + '/' + index"
       >
         <form-row-field
@@ -408,7 +422,7 @@ function setFrequency(next: FrequencyDraft) {
         </thead>
         <tbody>
           <tr v-for="(row, index) in rows" :key="rowKey(row, index)" :data-row="path + '/' + index">
-            <td v-for="col in arrayVisibleColumns" :key="col.path">
+            <td v-for="col in arrayVisibleColumns" :key="col.path" :class="{ 'is-select-col': col.control.kind === 'select' }">
               <form-row-field
                 :field="col"
                 :path="path"
@@ -692,7 +706,11 @@ function setFrequency(next: FrequencyDraft) {
   color: var(--el-text-color-secondary);
   font-size: var(--text-xs);
 }
-/* Compact inline single-row object-array grid (for example HTTP headers: name | value | delete). */
+/* Compact inline single-row object-array grid (for example HTTP headers or parameter definitions). */
+.sdk-form-inline-rows {
+  overflow-x: auto;
+  padding: 1px;
+}
 .sdk-form-inline-row {
   display: grid;
   grid-template-columns: repeat(var(--sdk-inline-cols, 2), minmax(0, 1fr));
@@ -760,6 +778,9 @@ function setFrequency(next: FrequencyDraft) {
 .sdk-form-table td :deep(.sdk-form-field) {
   min-width: 0;
   margin-bottom: 0;
+}
+.sdk-form-table td.is-select-col {
+  min-width: 148px;
 }
 .sdk-form-table td :deep(.el-form-item__label) {
   position: absolute;

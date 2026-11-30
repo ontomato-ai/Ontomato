@@ -289,7 +289,7 @@ public final class FunctionForm {
         PanelFormFields.field(
             "/type",
             text(langService, lang, "PanelForm.parameter.type"),
-            PanelFormFields.select(parameterTypeOptions(allowed)),
+            PanelFormFields.select(parameterTypeOptions(allowed, lang, langService)),
             JSONObject.of("type", "string", "enum", JSONArray.of(allowed.toArray())),
             false,
             readOnlyReason != null,
@@ -352,11 +352,25 @@ public final class FunctionForm {
     return options;
   }
 
-  private static JSONArray parameterTypeOptions(List<String> types) {
+  private static JSONArray parameterTypeOptions(List<String> types, String lang, LangService langService) {
     JSONArray options = new JSONArray();
     for (String type : types)
-      options.add(PanelFormFields.option(type, type));
+      options.add(PanelFormFields.option(type, parameterTypeLabel(type, lang, langService)));
     return options;
+  }
+
+  private static String parameterTypeLabel(String type, String lang, LangService langService) {
+    String key = switch (type) {
+      case Parameter.TYPE_STRING -> "PanelForm.parameter.type.string";
+      case Parameter.TYPE_NUMBER -> "PanelForm.parameter.type.number";
+      case Parameter.TYPE_TIME -> "PanelForm.parameter.type.time";
+      case Parameter.TYPE_STRING_ARRAY -> "PanelForm.parameter.type.stringArray";
+      case Parameter.TYPE_NUMBER_ARRAY -> "PanelForm.parameter.type.numberArray";
+      case Parameter.TYPE_TIME_ARRAY -> "PanelForm.parameter.type.timeArray";
+      case Parameter.TYPE_FILE -> "PanelForm.parameter.type.file";
+      default -> null;
+    };
+    return key == null ? type : text(langService, lang, key);
   }
 
   /**

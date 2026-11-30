@@ -68,6 +68,26 @@ class MetricViewFormTest {
     JSONObject parameters = field(form, "/function/parameters");
     assertEquals("object-array", parameters.getJSONObject("control").getString("kind"));
     assertTrue(parameters.getBooleanValue("refreshOnChange"));
+    JSONArray parameterTypeOptions = field(parameters.getJSONObject("control").getJSONArray("itemFields"), "/type")
+        .getJSONObject("control").getJSONArray("options");
+    assertEquals(
+        List.of(
+            Parameter.TYPE_STRING,
+            Parameter.TYPE_NUMBER,
+            Parameter.TYPE_TIME,
+            Parameter.TYPE_STRING_ARRAY,
+            Parameter.TYPE_NUMBER_ARRAY,
+            Parameter.TYPE_TIME_ARRAY),
+        parameterTypeOptions.stream().map(opt -> ((JSONObject) opt).getString("value")).toList());
+    assertEquals(
+        List.of(
+            "PanelForm.parameter.type.string",
+            "PanelForm.parameter.type.number",
+            "PanelForm.parameter.type.time",
+            "PanelForm.parameter.type.stringArray",
+            "PanelForm.parameter.type.numberArray",
+            "PanelForm.parameter.type.timeArray"),
+        parameterTypeOptions.stream().map(opt -> ((JSONObject) opt).getString("label")).toList());
     assertEquals("code", field(form, "/function/returnDef/columnLabels").getJSONObject("control").getString("kind"));
 
     JSONObject bindings = field(form, "/bindings");

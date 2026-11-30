@@ -228,6 +228,27 @@ class FunctionFormTest {
     assertEquals("", control.getJSONObject("defaultItem").getString("value"));
     assertTrue(control.getJSONObject("defaultItem").getJSONArray("classNames").isEmpty());
     assertEquals("select", field(control.getJSONArray("itemFields"), "/type").getJSONObject("control").getString("kind"));
+    JSONArray typeOptions = field(control.getJSONArray("itemFields"), "/type").getJSONObject("control").getJSONArray("options");
+    assertEquals(
+        List.of(
+            Parameter.TYPE_STRING,
+            Parameter.TYPE_NUMBER,
+            Parameter.TYPE_TIME,
+            Parameter.TYPE_STRING_ARRAY,
+            Parameter.TYPE_NUMBER_ARRAY,
+            Parameter.TYPE_TIME_ARRAY,
+            Parameter.TYPE_FILE),
+        typeOptions.stream().map(opt -> ((JSONObject) opt).getString("value")).toList());
+    assertEquals(
+        List.of(
+            "PanelForm.parameter.type.string",
+            "PanelForm.parameter.type.number",
+            "PanelForm.parameter.type.time",
+            "PanelForm.parameter.type.stringArray",
+            "PanelForm.parameter.type.numberArray",
+            "PanelForm.parameter.type.timeArray",
+            "PanelForm.parameter.type.file"),
+        typeOptions.stream().map(opt -> ((JSONObject) opt).getString("label")).toList());
     assertEquals("string-array", field(control.getJSONArray("itemFields"), "/classNames").getJSONObject("control").getString("kind"));
     assertEquals("string-array", field(form, "/returnDef/classNames").getJSONObject("control").getString("kind"));
     JSONObject files = field(form, "/files");
