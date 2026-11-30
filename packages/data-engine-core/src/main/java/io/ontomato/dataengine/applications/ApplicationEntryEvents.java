@@ -19,6 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Component
 public record ApplicationEntryEvents(JdbcTemplate db) implements DataEngineMigration {
     private static final String TYPE = "application.entry-roots.changed";
+    private static final String PLATFORM_CONVERSATION_PANEL_ID = "builtin-product-agents-conversation";
 
     public record BoundPanelRoot(String panelId, Map<String, Map<String, Object>> inputs, boolean alsoUnbound) {}
     public record Roots(List<String> panelIds, List<String> agentIds,
@@ -64,10 +65,11 @@ public record ApplicationEntryEvents(JdbcTemplate db) implements DataEngineMigra
         var result = new LinkedHashMap<String, Roots>();
         for (var entry : entries) {
             var panels = new LinkedHashSet<String>();
-            if (entry.panelEntry()) panels.add(entry.panelId());
-            if (entry.panelEntry() || entry.frameConversationEntry()) {
-                panels.add(framePanelId);
+            if (entry.panelEntry()) {
+                panels.add(entry.panelId());
+                if (framePanelId != null) panels.add(framePanelId);
             }
+            if (entry.frameConversationEntry()) panels.add(PLATFORM_CONVERSATION_PANEL_ID);
             var agents = entry.defaultAgent() != null && "id".equals(entry.defaultAgent().kind())
                     ? List.of(entry.defaultAgent().id()) : List.<String>of();
             if (!panels.isEmpty() || !agents.isEmpty()) {
