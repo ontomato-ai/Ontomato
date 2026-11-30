@@ -47,6 +47,7 @@ Include exact structured detail fields when applicable (consumed directly by Act
     - `attrName`: canonical enabled attribute name on `className`
     - `use`: `"detail"` (per-row value), `"group"` (grouping key), or `"aggregate"` (aggregated value)
     - When Python aggregates across rows returned by a detail query (such as `len(rows)`, sum, average, min, max, ratio, median, or distribution), set `"use": "aggregate"` on the emitted column's sources rather than `"detail"`. For row counts such as `len(rows)`, trace only to the counted entity's identifier/primary key (or the specific counted column) with `"use": "aggregate"`, not every queried column.
+    - Only use `"aggregate"` when multiple rows are collapsed into a summary value. When the output is per-row (each output row corresponds to an individual record), any detail field used to compute, compare, or rank that row remains `"detail"`—even if the formula subtracts, divides by, or compares against a summary/aggregate (such as value minus mean, per-row share of total, deviation from group mean, or per-row rank).
     - Use `[]` only when the column value is completely independent of ontology data (e.g., fixed constant).
   - `transform`: clear description of how the column is derived (retaining lineage across renames, joins, ratios, formulas, and post-processing).
 
