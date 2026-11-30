@@ -106,19 +106,80 @@ const LEGACY_DEFAULT_AGENT_DESCRIPTION_HASHES = new Set([
   "f5385034b0a20ba3bdbbbaefa19abad4eaf18df820e4eb0f056297d0df6f6817",
 ]);
 
-// SHA-256 digests of shipped v4.1.9 stage prompt templates (EN + Enterprise zh-CN).
+// SHA-256 digests of shipped v4.1.9 stage prompt templates (EN + Enterprise zh-CN,
+// both raw `{{language}}` templates and rendered with all 8 v4.1.9 locale language names).
 const LEGACY_DEFAULT_ANALYSIS_DIMENSION_PROMPT_HASHES = new Set([
+  // OSS EN template (raw + 8 locales)
+  "210def3cafb6a608f70721aa6fa3789b4f55d1f074cc0f9e3b4ed48a1707a49b",
+  "2d6fa71fa0f5b292cdf8a1b1e1f9aeadefcada2596a290ea641398fec77c7da7",
+  "2e2973091a57e5a13908e6cb8a766b2f633a47936bbc15f60668d9f8c0bb5bad",
+  "5e20daffe759c0adc10618358f816bacd1529f4ba5385ce89e88f804c7cebc49",
+  "761f97fa1f9a26dd4a86ace17919a4a5d37741e9ba17bb07c02d55b697456d61",
+  "9253ce2bf598e424c65cde70158b0923dccf9b968739e8cce2a13c79df03e4b1",
+  "a74d90115b2a370ecabc42471fa012dac378ae17b0a0f17101f36c6a8bdb5c40",
+  "a9dead534345722c386611da131a3a15db611a23eb992a495806881573a11bcc",
   "ec83fa2b29cc9835f948653821da95d205351d53fdd2446e005e3d7c917752de",
+  // Enterprise zh-CN template (raw + 8 locales)
   "12db451e33c8258dbb2b8bbd3167cadc2dcb6feedadb3c363392e44c44e174e4",
+  "1a66e28e516eb5a941f9f375990429f8c8c6b30e44a61375f56585b1a23ee4da",
+  "2c68fc0c30c23248ff43f69dc3dd629e2121f96e298f1d3d26ac1201b9d6d0f4",
+  "37924b61ef225e84dbf2c55385009eb9481fa64fb318054c5f89d4b3ea9412b4",
+  "4be48582dac5a978f27577d4bfd3273c8e5446d808e13331686c353900081888",
+  "89fb5bee5b263f0029b024d2add44d8ac772bcf4d3090013f0493abe2a91b2eb",
+  "a1a80d0f136f0614146273f86fb5d2251ceb4413cb966885974ce9e986be21e7",
+  "b8b945248cf754c646ff4ac46349f3b69f10a1a23fc95dd7b1967c139363625b",
+  "fb53f0e4ee284bac10f56e85d162860a6dff792aa8eb6e4a2373111e50463b1f",
 ]);
 const LEGACY_DEFAULT_SUMMARIZER_PROMPT_HASHES = new Set([
+  // OSS EN template (raw + 8 locales)
+  "025a9a717ff57331d4a7b1a6fab42424c77742e0f6f85aa40a53ddc938ae63d7",
+  "2995c892362e13ea825ec411c14ddf9354d0c22d652e30f789ee781abbe8c73c",
+  "49201dc17405930e15309cafce3b57b67e6d5434997274d48800d77ab85b8960",
+  "67d69e97fe67608802f018bdc280ddb6a76131476a2bcbaaedcd864efc8558d2",
+  "6e51402c7198b59566984f3ce28ead8d0cd18449b57ab38a0fecf4cb31e07547",
+  "744d3a09ed4c69d7a6195c7c1660fc600d7c8b9fe90f5b4d7b814c2670e57cd2",
+  "91f4140bcf4c517812999cafe4ff39be4a2dad44707b71c8c9e80e9c69903da1",
   "c490fa9213aa0f8b802c793103ff61362d33b229e4aacbccfa7c7da1f38a0e24",
+  "ef5de4d1849440e4f9bab6f6de407d546174bd614a82f64ce32ead1f89c81eeb",
+  // Enterprise zh-CN template (raw + 8 locales)
+  "1d2308de2ef66bd91ccdf0a44147c2b2c47b341dcdbd870cda7bec9e1eb8d34d",
+  "2f472bb8bf31fe1dc637fd10d7b9591622384ca797f907abd811e1cbbdf11256",
+  "754254cfc19af205fc6019b21be13a6d70dbcdb140b60b4826f7ac2f9fd5d3cb",
+  "9b175eaaf6cb3d6c4c7c8e7e67db671332fc782bf181c47667c54ce5164649a4",
+  "abc3a43f3b7f7143b78507db55c3308c2fecff2b50a418a961e8efdff99b80cf",
+  "bfaf441c27deb1e171df5dea3c932c8fdb6473a381c7e3b1af8f25d58a2640a1",
+  "cb8dce44e38876907275863f08b6c212582cd10f446f2b60dd16aa33eac5309d",
   "db3597b190e14768df1edd5a5551b0ab3f4a790843332fe684da8b0e8e4e5cd4",
+  "e73d63e2b6d9c64e9ebcc418168abe4cc311c4bfdcc06b3f92fafb6ee8dee7ac",
 ]);
 const LEGACY_DEFAULT_CONCLUSION_MAKER_PROMPT_HASHES = new Set([
+  // OSS EN template (raw + 8 locales)
+  "2311edf74d898fde3a20a2eb18ea80e0bf32b645f70b2bd0301415d502e74f21",
+  "3486873b524f9829dcec8f4d3c37c0420ef491cd9d26523270d1b129701a00b4",
+  "52908254943d3722f69bbf28c1b204203a9e35a23b6b9c30b97e37efa75dfe67",
+  "69be9242f84e402d3278d0023c1900026b10209a8cce725b5105790b407647bf",
+  "6e171f26fd9a913aa988a7fe13c73c6183fefa48f79f28b356f6fd12ad9fd4ef",
   "78c0ccb9567cb372c26fc983e4947cfd459ccb2c4074b0fa2fd4beb11305bb9b",
+  "9179080f8f7d106f40e04889b00322b7ba8d1b391078c8954383b8f84f30b033",
+  "a0e2d5562d550d2d1d16442e0f051796262185db3251bf7c446aab972de0605a",
+  "c42bf96ee6df3782b411f0e75530b09d983f74b316f69939f8ea4a6203c4b2d9",
+  // Enterprise zh-CN template (raw + 8 locales)
+  "1489cb0598d2a4d5690d127b4b10c448ce79e9650a3164dc622b7970b4296ef5",
+  "1d3f28021ff96803f03d0aa6af65629db3dc6cb44e8fb7aa4251856599b0b1d3",
+  "47462e4bc67ce2fce3bcb519d625f976b54d9c2a1464706b25afc1e6d1fdc85f",
+  "5269df1b45365a1bb0422176c07f3ec5981e6f785adc647db919ac2cde783004",
   "5c292510211dfb87dd71747b295b1d35a3c3c956aa189a8ab9a217c7f5c8612f",
+  "6ae64a3c881002581d742f82cc2d6714aafe89b0b448a240feb63003fc1ff2c7",
+  "a38da29968ce8009bbb74a950694a2a7232317af2c706df6091d310189caf4e8",
+  "a9b9a209c33b3523f796ba11eea51729ff1f6b62fdf64b8158e03aa0f28aaa03",
+  "ae2158b38188a7541bfdfd9eb3c6c2f74f6016817755d6ab881a08ae3c72b396",
 ]);
+
+// v4.1.9 renderPrompt() unconditionally appended a dynamic server-time reference
+// (`## Current server time` / `## 当前服务器时间`) and trailing language instruction
+// when seeding default agent prompts. Strip that generated trailer before comparing
+// against shipped templates or merging into 5.0 system prompts.
+const LEGACY_RENDERED_TIME_TRAILER_RE = /\n+## (?:Current [Ss]erver [Tt]ime|\u5f53\u524d\u670d\u52a1\u5668\u65f6\u95f4)\n[\s\S]*$/;
 
 const uuidSchema = z.string().uuid();
 
@@ -272,6 +333,10 @@ interface DiscoveredLegacyPackage {
 
 function normalizePromptText(text: string): string {
   return text.replace(/\r\n/g, "\n").trim();
+}
+
+function stripLegacyRenderedPromptTrailer(text: string): string {
+  return normalizePromptText(text).replace(LEGACY_RENDERED_TIME_TRAILER_RE, "").trim();
 }
 
 function normalizedSha256(text: string): string {
@@ -1032,13 +1097,13 @@ function isUnmodifiedLegacyDefaultAgent(agent: LegacyAnalysisAgentInput): boolea
   if (agent.is_enabled !== true) return false;
   if (agent.report_deliverable_enabled === false) return false;
 
-  const dimPrompt = normalizePromptText(agent.analysis_dimension_prompt ?? "");
+  const dimPrompt = stripLegacyRenderedPromptTrailer(agent.analysis_dimension_prompt ?? "");
   if (dimPrompt && !LEGACY_DEFAULT_ANALYSIS_DIMENSION_PROMPT_HASHES.has(normalizedSha256(dimPrompt))) return false;
 
-  const sumPrompt = normalizePromptText(agent.summarizer_prompt ?? "");
+  const sumPrompt = stripLegacyRenderedPromptTrailer(agent.summarizer_prompt ?? "");
   if (sumPrompt && !LEGACY_DEFAULT_SUMMARIZER_PROMPT_HASHES.has(normalizedSha256(sumPrompt))) return false;
 
-  const conPrompt = normalizePromptText(agent.conclusion_maker_prompt ?? "");
+  const conPrompt = stripLegacyRenderedPromptTrailer(agent.conclusion_maker_prompt ?? "");
   if (conPrompt && !LEGACY_DEFAULT_CONCLUSION_MAKER_PROMPT_HASHES.has(normalizedSha256(conPrompt))) return false;
 
   if ((agent.dimensions ?? []).length > 0) return false;
@@ -1078,9 +1143,9 @@ function buildSystemPrompt(
     };
   }
 
-  const dimPrompt = normalizePromptText(agent.analysis_dimension_prompt ?? "");
-  const sumPrompt = normalizePromptText(agent.summarizer_prompt ?? "");
-  const conPrompt = normalizePromptText(agent.conclusion_maker_prompt ?? "");
+  const dimPrompt = stripLegacyRenderedPromptTrailer(agent.analysis_dimension_prompt ?? "");
+  const sumPrompt = stripLegacyRenderedPromptTrailer(agent.summarizer_prompt ?? "");
+  const conPrompt = stripLegacyRenderedPromptTrailer(agent.conclusion_maker_prompt ?? "");
 
   const customDimPrompt = dimPrompt && !LEGACY_DEFAULT_ANALYSIS_DIMENSION_PROMPT_HASHES.has(normalizedSha256(dimPrompt))
     ? dimPrompt
