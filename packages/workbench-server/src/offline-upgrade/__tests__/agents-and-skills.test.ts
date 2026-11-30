@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -715,5 +716,168 @@ describe("runOfflineAgentsAndSkillsUpgrade", () => {
     expect(second.agents.find((a) => a.sourceId === existingCustomId)?.status).toBe("preserved");
     expect(second.presetAgents.every((p) => p.status === "preserved")).toBe(true);
     expect(db.agents.find((a) => a.id === existingCustomId)?.name).toBe("人工修改后的名称");
+  });
+
+  it("matches v4.1.9 default agent seeded via renderPrompt with dynamic server-time trailer and strips stale trailer from custom prompts", async () => {
+    const db = new FakePostgresClient();
+    const seededDefaultId = "99999999-9999-4999-8999-999999999991";
+    const customWithTrailerId = "99999999-9999-4999-8999-999999999992";
+    const serverTimeTrailer = [
+      "## Current server time",
+      "- Current server time: 2026/10/23 10:47:43",
+      "- Current date: 2026-10-23",
+      "- Time zone: Asia/Shanghai",
+      "- ISO time: 2026-10-23T02:47:43.859Z",
+      "",
+      "IMPORTANT: Write the entire report in English.",
+    ].join("\n");
+
+    const renderedEnDim = [
+      "# Analysis Expert Guidance",
+      "",
+      "You are a **senior data analysis expert**, skilled at breaking down complex business questions into concrete, executable data query requirements.",
+      "",
+      "## Core Principles",
+      "",
+      "1. **Data boundary principle**: all entities, attributes, and associations involved in the questions must genuinely exist in the dataset definition; fabricating any data field is strictly forbidden.",
+      "2. **Executability principle**: each query question must be concrete, queryable, and de-duplicated, and can be directly handed to the query system for execution.",
+      "3. **Coverage principle**: analysis dimensions should comprehensively cover the core concerns of the user's question, without omitting important perspectives.",
+      "",
+      "## Breakdown Approach",
+      "",
+      "- Prefer classic analysis perspectives such as **time trend**, **structural proportion**, **ranking comparison**, **anomalous fluctuation**",
+      "- If the user's question explicitly specifies an analysis angle (e.g. \"by region\", \"by product line\"), follow it first",
+      "- If the user's question does not explicitly specify an angle, expand from **4 analysis aspects** by default",
+      "- Generate **4 to 6** query questions under each aspect",
+      "- Query questions should be expressed as professional technical requirements, clearly conveying what to query and which metrics to focus on",
+      "- Query questions use English",
+      "",
+      serverTimeTrailer,
+    ].join("\n");
+
+    const renderedEnSum = [
+      "1) Structure requirements (not rigid, but must cover the major chapters):",
+      "   - The report must include the following 6 level-1 chapter headings (any order allowed; each chapter may add arbitrary level-2/level-3 headings):",
+      "     A) Scope and boundaries",
+      "     B) Key findings",
+      "     C) Structural differences and concentration points",
+      "     D) Anomalies and risks",
+      "     E) Management implications and recommendations",
+      "     F) Data to supplement later",
+      "   - You may freely organize section headings and expression within each chapter; headings may state the object/time/region/metric clearly, but quota wording such as \"at least / no fewer than / N items\" is forbidden.",
+      "",
+      "2) Minimum content requirements within chapters (keep delivery strength, avoid padding with empty talk):",
+      "   - Key findings: recommend 3~7 items, each must be \"supported by a number excerpt\"",
+      "   - Anomalies and risks: at least 2 types; if it cannot be judged, the reason and risk must be stated",
+      "   - Management implications and recommendations: no fewer than 3 items, each clearly specifying \"action + target object + expected impact / verification method\"",
+      "   - Data to supplement later: no fewer than 3 items (state clearly \"what to supplement, why, and which judgment it verifies\")",
+      "",
+      "3) A single data-source comparison table must be provided at the end of the report (mandatory):",
+      "   | Analysis point | Corresponding analysis content | Data and key number excerpt | Chart location |",
+      "   - \"Data and key number excerpt\" must come directly from the material, or write an auditable calculation formula (e.g.: A-B, A/B)",
+      "   - \"Chart location\" writes \"see the chart immediately after this section's paragraph\" or \"no chart\"",
+      "",
+      "4) Output language: write the report using English.",
+      "",
+      serverTimeTrailer,
+    ].join("\n");
+
+    const renderedEnCon = [
+      "1) Structure requirements (not rigid, but must cover the major chapters):",
+      "   - The summary must include the following 5 level-1 chapter headings (any order allowed; each chapter may add arbitrary level-2/level-3 headings):",
+      "     A) Cross-dimension core judgments",
+      "     B) Commonalities and differences",
+      "     C) Risks and uncertainties",
+      "     D) Action recommendations",
+      "     E) Data to supplement or verify next",
+      "   - Headings may state the object/time/dimension clearly, but quota wording such as \"at least / no fewer than / N items\" is forbidden.",
+      "",
+      "2) Content strength (avoid empty talk):",
+      "   - Cross-dimension core judgments: recommend 3~5 items (no more than 5), each supported by a number excerpt",
+      "   - Risks and uncertainties: at least 3 items",
+      "   - Action recommendations: no fewer than 5 items (action executable, object clear, verifiable)",
+      "   - Data to supplement or verify next: at least 3 items",
+      "",
+      "3) A single unified data-source comparison table must be provided at the end (mandatory):",
+      "   | Analysis point | Summary content covered | Data and key number excerpt | Chart location |",
+      "   - Numbers and facts must come from the original text of each dimension report or a writable auditable calculation formula",
+      "   - Chart location writes \"see the chart immediately after this section's paragraph\" or \"no chart\"",
+      "",
+      "4) Output language: write the report using English.",
+      "",
+      serverTimeTrailer,
+    ].join("\n");
+
+    const result = await runOfflineAgentsAndSkillsUpgrade(db, {
+      domains: ["d1"],
+      domainSkillsRoot,
+      legacyAgents: [
+        {
+          id: seededDefaultId,
+          domain_id: "d1",
+          name: "Data Analysis Agent",
+          description: "An agent for business data analysis that automatically decomposes questions into analysis dimensions and generates professional reports",
+          execution_mode: "dimension",
+          analysis_dimension_prompt: renderedEnDim,
+          summarizer_prompt: renderedEnSum,
+          conclusion_maker_prompt: renderedEnCon,
+          enabled_visualization_skill_ids: ["echarts"],
+          is_enabled: true,
+          report_deliverable_enabled: true,
+          created_at: 1000,
+        },
+        {
+          id: customWithTrailerId,
+          domain_id: "d1",
+          name: "Custom Dimension Agent",
+          execution_mode: "dimension",
+          analysis_dimension_prompt: `Focus strictly on quarterly margin variance.\n\n## 当前服务器时间\n- 当前服务器时间：2026/10/23 10:47:43\n- 当前日期：2026-10-23`,
+          is_enabled: true,
+          created_at: 2000,
+        },
+      ],
+    });
+
+    // Seeded default agent with dynamic renderPrompt server-time trailer must merge into analysis preset.
+    expect(result.agents.find((a) => a.sourceId === seededDefaultId)).toMatchObject({
+      status: "matched-preset",
+      targetId: seededDefaultId,
+      targetKind: "analysis",
+    });
+    const analysisPreset = db.agents.find((a) => a.domain_id === "d1" && a.kind === "analysis")!;
+    expect(analysisPreset.id).toBe(seededDefaultId);
+    expect(db.agents.filter((a) => a.domain_id === "d1")).toHaveLength(6); // 5 presets + 1 custom
+
+    // Customized dimension prompt keeps user guidance while stripping stale server-time trailer.
+    const customRow = db.agents.find((a) => a.id === customWithTrailerId)!;
+    expect(customRow.system_prompt).toContain("Focus strictly on quarterly margin variance.");
+    expect(customRow.system_prompt).not.toContain("2026/10/23");
+  });
+
+  it("OSS offline-upgrade CLI installs runtime defaults before resolving Postgres connection", () => {
+    const repoRoot = path.resolve(import.meta.dirname, "../../../../..");
+    const tsxCli = path.join(repoRoot, "apps/workbench/node_modules/tsx/dist/cli.mjs");
+    const entry = path.join(repoRoot, "apps/workbench/src/offline-upgrade.ts");
+    const inputPath = path.join(tempRoot, "cli-input.json");
+    const outputPath = path.join(tempRoot, "cli-output.json");
+    writeFile(inputPath, JSON.stringify({ domains: [], domainSkillsRoot, legacyAgents: [] }));
+
+    const env = { ...process.env };
+    delete env.DATABASE_URL;
+    delete env.PG_CONNECTION_STRING;
+    env.POSTGRES_HOST = "127.0.0.1";
+    env.POSTGRES_PORT = "1";
+    env.POSTGRES_USER = "test";
+    env.POSTGRES_PASSWORD = "test";
+
+    const run = spawnSync(process.execPath, [tsxCli, entry, "--input", inputPath, "--output", outputPath], {
+      cwd: path.join(repoRoot, "apps/workbench"),
+      env,
+      encoding: "utf8",
+      timeout: 15000,
+    });
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).not.toContain("not installed");
+    expect(run.stderr).toMatch(/ECONNREFUSED|connect|socket|AggregateError/i);
   });
 });
