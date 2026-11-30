@@ -19,8 +19,8 @@ export function ossServicePages(app: App, router: Router) {
   const preferences = startShellPreferences(profile);
   const i18n = installServiceMessages(profile, { en: { messages: platformEn, element: en } });
   const credential = { type: "anonymous" } as const;
-  const onAuthFailure = (status: 401 | 402) => {
-    if (status === 401) stopPage(app, i18n.global.t("ontology.requestFailedStatus", { status }));
+  const onAuthFailure = (status: 401) => {
+    stopPage(app, i18n.global.t("ontology.requestFailedStatus", { status }));
   };
   const manager = createServiceManager({ profile, preferences, i18n, credential, onAuthFailure });
   manager.install(app);
@@ -31,7 +31,7 @@ export function ossServicePages(app: App, router: Router) {
     navigation, routes: [...managerRoutes(), ...sharedPageRoutes()], home: startPage(),
     themeProperties: profile.presentation.themeProperties,
     host: { access: catalogueEntryAccess(), api: platformApi(client), preferences, navigation: computed(() => navigation),
-      account: null, links: [], navigationHidden: computed(() => false), systemConfig: ossSystemConfig, separators: { detail: ": " } },
+      account: null, links: [], systemConfig: ossSystemConfig, separators: { detail: ": " } },
   });
   return [...area, ...managerStandaloneRoutes()];
 }

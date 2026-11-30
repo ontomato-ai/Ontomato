@@ -336,9 +336,9 @@ provide(pageAdmissionKey, async (address: string) => {
 provide(platformApplicationNameKey, (id: string) => declarations.value.find((app) => app.id === id)?.label ?? id);
 
 /**
- * Why the platform shows no applications, if it shows none: the edition's licence is not in force, or the account holds
- * no page at all. The decision is the host's — it knows about licences and permissions — and this layout only renders
- * the answer: no applications, no column, the account menu alone, and the reason in the page area.
+ * Why the platform shows no applications, if it shows none: the account holds no page at all.
+ * The decision is the host's — it owns permissions — and this layout only renders the answer:
+ * no applications, no column, the account menu alone, and the reason in the page area.
  */
 const blocked = computed(() => {
   const blocked = host.blocked?.value;

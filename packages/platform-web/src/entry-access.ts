@@ -64,7 +64,6 @@ export function catalogueEntryAccess(): PlatformAccess {
         return "allowed";
       } catch (error) {
         if (error instanceof ApiRequestError) {
-          if (error.status === 402) return "license-required";
           if (error.status === 403 || error.status === 404) return "denied";
         }
         throw error;

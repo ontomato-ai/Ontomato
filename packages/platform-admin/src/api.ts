@@ -15,8 +15,8 @@ export interface PlatformRequestContext {
   readonly credential: PlatformCredential | null;
   /** The page's current language, sent as Accept-Language. */
   readonly locale: () => string;
-  /** 401 means the session expired and 402 that the license check failed; the host decides what to do. */
-  readonly onAuthFailure?: (status: 401 | 402) => void;
+  /** 401 means the session expired; the host decides what to do. */
+  readonly onAuthFailure?: (status: 401) => void;
 }
 
 function credentialHeaders(credential: PlatformCredential): Record<string, string> {
@@ -90,7 +90,7 @@ export function createPlatformClient(context: PlatformRequestContext) {
         ...(init.headers as Record<string, string> | undefined),
       },
     });
-    if (response.status === 401 || response.status === 402) context.onAuthFailure?.(response.status);
+    if (response.status === 401) context.onAuthFailure?.(response.status);
     if (!response.ok) {
       const body = await response.json().catch(() => null);
       throw new PlatformHttpError(

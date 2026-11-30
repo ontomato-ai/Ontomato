@@ -71,8 +71,8 @@ const props = defineProps<{
   appTheme?: PanelThemeOverrides | null;
   /** The shown application draws its own frame in its area: no menu column, header or gutter of the platform's. */
   appFramed?: boolean;
-  /** The host shows no application at all (its licence is not in force, or the account holds no page). */
-  blocked?: { reason: "licence" | "no-pages"; message: string } | null;
+  /** The host shows no application at all (the account holds no page). */
+  blocked?: { reason: "no-pages"; message: string } | null;
 }>();
 
 const currentUser = computed<PanelCurrentUser | null>(() => {

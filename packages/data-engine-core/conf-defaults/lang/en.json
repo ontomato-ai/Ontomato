@@ -648,10 +648,6 @@
     "value": "ABC is temporarily unavailable"
   },
   {
-    "key": "Auth.register.success",
-    "value": "Authorization activated successfully"
-  },
-  {
     "key": "Data.query.error",
     "value": "Failed to query the data source"
   },

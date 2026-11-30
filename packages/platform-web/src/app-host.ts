@@ -183,7 +183,7 @@ export function installAppHost(options: {
   credential: AppHostCredential | null;
   preferences: PlatformPreferences;
   router: Router;
-  onAuthFailure(status: 401 | 402): void;
+  onAuthFailure(status: 401): void;
 }) {
   const { preferences } = options;
   hostRouter = options.router;

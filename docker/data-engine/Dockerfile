@@ -36,21 +36,12 @@ test -n "${APP_LIB_MODULES}"
 test -n "${EXCLUDE_ARTIFACT_IDS}"
 test -n "${MAVEN_SETTINGS}"
 test -f "${MAVEN_SETTINGS}"
-if test -n "${LICENSE_PROFILE}" && test "${LICENSE_PROFILE}" != "dev-override"; then
-  echo "LICENSE_PROFILE must be empty or dev-override" >&2
-  exit 1
-fi
-set --
-if test "${LICENSE_PROFILE}" = "dev-override"; then
-  set -- -Pdev-override
-fi
 reactor="/src/${REACTOR_DIR}"
 test -f "${reactor}/pom.xml"
 test -x /src/ontomato/mvnw
 mkdir -p /out/app/lib /out/runtime-lib
 /src/ontomato/mvnw -B -ntp -f "${reactor}/pom.xml" -s "${MAVEN_SETTINGS}" \
   -pl "${APP_MODULE}" -am -DskipTests \
-  "$@" \
   package dependency:copy-dependencies \
   -DincludeScope=runtime \
   -DexcludeArtifactIds="${EXCLUDE_ARTIFACT_IDS}" \
@@ -83,16 +74,7 @@ rt="${reactor}/${APP_MODULE}/target/runtime-lib"
 test -d "${rt}"
 cp -a "${rt}/." /out/runtime-lib/
 cp "${reactor}/${APP_MODULE}/target/generated-sources/license/maven-licenses.json" /out/maven-licenses.json
-rm -f /out/runtime-lib/*.dll /out/runtime-lib/*.dylib
-if test -n "${KEEP_NATIVE}"; then
-  find /out/runtime-lib -maxdepth 1 -name '*.so' ! -name "${KEEP_NATIVE}" -delete
-  if test ! -f "/out/runtime-lib/${KEEP_NATIVE}"; then
-    echo "missing native library ${KEEP_NATIVE}" >&2
-    exit 1
-  fi
-else
-  rm -f /out/runtime-lib/*.so
-fi
+rm -f /out/runtime-lib/*.dll /out/runtime-lib/*.dylib /out/runtime-lib/*.so
 for jar in /out/app/lib/*.jar; do
   if test -e "/out/runtime-lib/$(basename "${jar}")"; then
     echo "own jar in runtime-lib: $(basename "${jar}")" >&2
@@ -108,8 +90,6 @@ ARG REACTOR_DIR
 ARG APP_MODULE
 ARG APP_LIB_MODULES
 ARG EXCLUDE_ARTIFACT_IDS
-ARG KEEP_NATIVE=
-ARG LICENSE_PROFILE=
 ARG MVNW_REPOURL
 ARG CI_MAVEN_SETTINGS="<settings></settings>"
 RUN --mount=type=cache,target=/root/.m2 <<'EOF'

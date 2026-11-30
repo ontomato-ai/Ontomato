@@ -83,8 +83,8 @@ export interface AppHost {
   subscribePreferences(listener: (preferences: AppHostPreferences) => void): () => void;
   /** Opens a platform page in the shell: a route of the shell without the deployment prefix, e.g. `/ontology/objects`. */
   navigate(path: string): void;
-  /** A platform request answered 401 (sign-in expired) or 402 (license); the shell decides what follows. */
-  onAuthFailure(status: 401 | 402): void;
+  /** A platform request answered 401 (sign-in expired); the shell decides what follows. */
+  onAuthFailure(status: 401): void;
   /**
    * What the reader of one app frame looks at now. `source` is the calling page's own `window`, the same object as its
    * frame's `contentWindow` in the shell, so a shell page tells its frames apart by it. The shape is the app's own (its

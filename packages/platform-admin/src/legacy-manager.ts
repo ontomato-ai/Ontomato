@@ -21,7 +21,6 @@ const oldPages: Record<string, string> = {
   "/admin/model-config": routes.models.path,
   "/admin/system-config": routes.settings.path,
   "/admin/records": routes.records.path,
-  "/admin/license": routes.license.path,
   "/admin/system-monitor": routes.monitor.path,
   "/admin/audit-log": routes.audit.path,
   "/admin/permissions": routes.permissions.path,

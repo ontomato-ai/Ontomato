@@ -277,12 +277,12 @@ describe("stale responses and authentication failures", () => {
     await expect(result).resolves.toEqual([{ id: "wf-1" }]);
   });
 
-  it.each([401, 402] as const)("%i only notifies the host and leaves the supplied credential unchanged", async (status) => {
-    respond = async () => json({}, status);
+  it("401 only notifies the host and leaves the supplied credential unchanged", async () => {
+    respond = async () => json({}, 401);
     const { context, client, failures } = setup({ type: "token", token: "t" });
 
-    await expect(client.loadOntology()).rejects.toThrow(String(status));
-    expect(failures).toEqual([status]);
+    await expect(client.loadOntology()).rejects.toThrow("401");
+    expect(failures).toEqual([401]);
     expect(context.credential).toEqual({ type: "token", token: "t" });
   });
 

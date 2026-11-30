@@ -18,10 +18,6 @@ export interface PlatformPage {
   ownHeader?: boolean;
   /** Menu group this page belongs to; pages whose group is not visible are not listed. */
   group: string;
-  /**
-   * The license page can display the recovery form when the service requires license activation.
-   */
-  licenseRecovery?: boolean;
 }
 
 /**
@@ -53,7 +49,7 @@ export interface PlatformGroup {
   titleKey: string;
 }
 
-export type EntryAdmission = "allowed" | "denied" | "license-required";
+export type EntryAdmission = "allowed" | "denied";
 
 /** Entry projections for navigation and a fresh admission check when a page opens. */
 export interface PlatformAccess {

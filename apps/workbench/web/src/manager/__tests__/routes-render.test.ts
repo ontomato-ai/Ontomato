@@ -157,8 +157,6 @@ const pagePaths = [
       .flatMap((app) => [...app.sections.flatMap((section) => "paths" in section ? section.paths : section.pages.map(page => page.id)), ...(app.foot ? [app.foot] : [])])
       // The addresses are route patterns; the ones with parameters are covered by their own page tests.
       .filter((path) => !path.includes(":"))
-      // The licence is the enterprise edition's page: this edition's navigation holds no such page, so no column lists it.
-      .filter((path) => path !== platformRoutes.license.path)
       // Shared layouts may reference enterprise administration pages; OSS does not register those routes.
       .filter((path) => !path.startsWith("/permissions/"))
   ),
@@ -318,7 +316,7 @@ describe("the built-in applications' panel entries", () => {
   it("stand where the native menu tables list them, and no listed address is both a native page and an entry, or neither", async () => {
     await open(platformRoutes.home.path);
     // As above: the enterprise edition's own pages are its run's to check, this edition registers none of them.
-    const own = (path: string) => path !== platformRoutes.license.path && !path.startsWith("/permissions/");
+    const own = (path: string) => !path.startsWith("/permissions/");
     expect(nativeEntryConflicts(served, builtinApplications(), own)).toEqual([]);
   });
 });

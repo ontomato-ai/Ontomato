@@ -51,7 +51,7 @@ export interface ManagerOptions {
   translate: (key: string, params?: TextParams) => string;
   dataFallbacks: ManagerDataFallbacks;
   presentation: ManagerPresentation;
-  /** 401/402 from a Manager request; the page decides what to do. */
+  /** 401 from a Manager request; the page decides what to do. */
   onAuthFailure: (status: ManagerAuthFailureStatus) => void;
 }
 
