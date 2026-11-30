@@ -16,6 +16,7 @@ import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.QueryAccessService.GrantUser;
 import io.ontomato.dataengine.service.SessionRegistryService;
+import io.ontomato.dataengine.service.agent.AgentHttpException;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import io.ontomato.dataengine.dao.AuditLogDao;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Decision;
@@ -236,6 +237,7 @@ class FunctionReExplainJobServiceTest {
       assertEquals(1, state.getIntValue("failed"));
       assertEquals("FUNCTION_EXPLANATION_SOURCE_INVALID",
           state.getJSONArray("failures").getJSONObject(0).getString("code"));
+      assertEquals("completed_with_failures", state.getString("status"));
       verifyNoInteractions(capabilities);
       verify(explanations).explainFunction(invalid, "en");
       verify(explanations, never()).explainFunction(eq(ready), anyString());
@@ -458,6 +460,50 @@ class FunctionReExplainJobServiceTest {
       releaseModel.countDown();
       worker.stop();
       reader.stop();
+    }
+  }
+
+  @Test
+  void repeatedDomainModelFailureIsReportedOnceWithoutCallingTheRemainingFunctions() throws Exception {
+    var store = jobStore();
+    var dao = mock(FunctionDao.class);
+    var explanations = mock(FunctionCodeExplanationService.class);
+    var audit = mock(AuditLogDao.class);
+    var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class), dao,
+        explanations, mock(CapabilityDefinitions.class), audit);
+    try {
+      var first = function("first");
+      var second = function("second");
+      var untouched = function("untouched");
+      when(dao.queryExecutableByDomain("domain")).thenReturn(List.of(first, second, untouched));
+      when(dao.queryById("first")).thenReturn(first);
+      when(dao.queryById("second")).thenReturn(second);
+      when(explanations.hasConfiguredModel("domain")).thenReturn(true);
+      var noModel = new AgentHttpException(404, "MODEL_CHAT_FAILED", "Model not exist.");
+      when(explanations.explainFunction(first, "en")).thenThrow(noModel);
+      when(explanations.explainFunction(second, "en")).thenThrow(noModel);
+      when(store.transaction(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
+      var terminal = new CompletableFuture<JSONObject>();
+      when(store.update(startsWith("UPDATE function_reexplain_jobs SET state="), any(), any())).thenAnswer(call -> {
+        JSONObject state = JSONObject.parseObject(call.getArgument(1, String.class));
+        if (!"running".equals(state.getString("status"))) terminal.complete(state);
+        return 1;
+      });
+
+      jobs.startBackfill(List.of("domain"), "superAdmin", "Operator", "en");
+      var state = terminal.get(5, TimeUnit.SECONDS);
+      assertEquals("model_unavailable", state.getString("status"));
+      assertEquals(1, state.getIntValue("unprocessed"));
+      assertEquals(2, state.getIntValue("failed"));
+      assertTrue(state.getJSONArray("failures").isEmpty());
+      assertEquals("MODEL_PROVIDER_NOT_FOUND", state.getJSONObject("modelFailure").getString("code"));
+      assertEquals(2, state.getJSONObject("modelFailure").getIntValue("attempts"));
+      verify(dao, never()).queryById("untouched");
+      verify(explanations, never()).explainFunction(eq(untouched), anyString());
+      verify(audit).save(argThat(event -> "model_unavailable".equals(
+          JSONObject.parseObject(event.getParamter()).getString("outcome"))), eq("domain"));
+    } finally {
+      jobs.stop();
     }
   }
 
