@@ -176,16 +176,20 @@ For each input parameter identified in step 1, form a parameter definition (used
 - `description`: the parameter explanation
 - `value`: the sample value of the parameter, used to fill in the parameter during the ontology-generation `generation.mjs test outputs/main.py --parameters @parameters.json` command; for "association/query" type parameters, take a value that really exists in the sandbox test data you prepared, and for "add" type parameters it can be a reasonable sample value
 - `classNames`: the full names of the object classes associated with this parameter. Omit it when no classes apply.
-For a `TYPE_VECTOR` parameter, its `value` is an object describing one vector file to attach to an object's vector attribute:
+For a `TYPE_FILE` parameter, the panel user uploads a file at execution time (up to 10MB per file). In the runtime workspace, the host places the uploaded file at `_uploads/<param>/<filename>` and populates `params["<name>"]` with:
 ```json
 {
-  "className": "the class of the vector attribute",
-  "attrName": "the vector attribute name",
-  "fileId": "the file id (last path segment), only needed for update/delete",
-  "text": "the vector content used for embedding"
+  "path": "_uploads/<param>/<filename>",
+  "name": "<filename>",
+  "mime": "<content-type>",
+  "size": 12345
 }
 ```
-`className` and `attrName` are required; `fileId` may be empty when the parameter is used by `appendVector`; `text` may be empty when used by `deleteVector`. The `fileBase64` (absolute path of the uploaded file) is filled in automatically by the system at execution time, so it does not need to be provided here. The object the vector file attaches to is decided by the program code (not this parameter): the code usually gets the object id from another parameter or a query, then passes it as the `objectId` argument to the vector primitive. The parameter definition’s `classNames` includes `value.className`.
+If the parameter is optional and no file is uploaded, `params["<name>"]` is `None`.
+In Python, read the uploaded file bytes with `from pathlib import Path; raw = Path(file_info["path"]).read_bytes()`. Never expect `uploadFilePath` or host filesystem paths.
+- To parse a document and return structured results to the panel, print a JSON object to stdout (`print(json.dumps({...}, ensure_ascii=False))`).
+- To attach the uploaded file to an object's vector attribute, encode the bytes with `base64.b64encode(raw).decode("ascii")` and pass `fileBase64=...`, `fileName=file_info["name"]`, `objectId=...`, `className=...`, `attrName=...` to `appendVector` / `updateVector`. The target object id is obtained from another parameter or query.
+- During authoring tests in the sandbox (`generation.mjs test`), set `value` to `null` (or test the parsing/vector helper with a small sample payload when no upload is attached); real file upload execution is verified in the saved Action's sandbox trial (`/action/trial`).
 
 For example:
 ```json

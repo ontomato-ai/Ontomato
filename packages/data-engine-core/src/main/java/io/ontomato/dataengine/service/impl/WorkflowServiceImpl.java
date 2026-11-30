@@ -3,6 +3,8 @@ package io.ontomato.dataengine.service.impl;
 import io.ontomato.dataengine.util.DslUtil;
 import io.ontomato.dataengine.bean.workflow.GrantScope;
 import io.ontomato.dataengine.bean.action.Action;
+import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.Parameter;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -10,6 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionOperations;
@@ -22,6 +25,7 @@ import io.ontomato.dataengine.bean.workflow.Workflow;
 import io.ontomato.dataengine.bean.workflow.WorkflowDirectoryEntry;
 import io.ontomato.dataengine.bean.workflow.WorkflowStep;
 import io.ontomato.dataengine.dao.ActionDao;
+import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.dao.WorkflowDao;
 import io.ontomato.dataengine.service.AdminService;
 import io.ontomato.dataengine.service.CapabilityGrantLookup;
@@ -50,6 +54,8 @@ public class WorkflowServiceImpl implements WorkflowService {
     private final WorkflowMetricGenerator metricGenerator;
     private final TransactionOperations transactions;
     private final CapabilityDefinitions definitions;
+    @Autowired(required = false)
+    private FunctionDao functionDao;
 
     public WorkflowServiceImpl(
             WorkflowDao workflows,
@@ -231,9 +237,17 @@ public class WorkflowServiceImpl implements WorkflowService {
                     Action action = row == null ? null : (Action) row[0];
                     if (action == null || !domainId.equals(action.getDomainId()))
                         problems.add(where + " names an unknown action: " + step.getActionId());
-                    else if (activating && !Action.STATUS_PUBLISHED.equals(action.getStatus()))
-                        problems.add(where + " requires a published action: " + step.getActionId());
-                    else validateTarget(step, action, workflow, problems);
+                    else {
+                        Function function = action.getFunction();
+                        if (function == null && functionDao != null && row.length > 1 && row[1] instanceof String functionId) {
+                            function = functionDao.queryById(functionId);
+                        }
+                        if (function != null && Parameter.hasFileParameter(function.getParameters()))
+                            problems.add(where + " cannot bind an action with TYPE_FILE parameters: " + step.getActionId());
+                        else if (activating && !Action.STATUS_PUBLISHED.equals(action.getStatus()))
+                            problems.add(where + " requires a published action: " + step.getActionId());
+                        else validateTarget(step, action, workflow, problems);
+                    }
                 }
                 if (step.getActionType() != null && !WorkflowStep.actionTypes().contains(step.getActionType())) {
                     problems.add(where + " has an unknown action type: " + step.getActionType());

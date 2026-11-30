@@ -281,7 +281,7 @@ public final class MetricViewForm {
           JSONObject.of("type", JSONArray.of("array", "null"), "items", PanelFormFields.schema("string"));
       case Parameter.TYPE_NUMBER_ARRAY ->
           JSONObject.of("type", JSONArray.of("array", "null"), "items", PanelFormFields.schema("number"));
-      case Parameter.TYPE_ONTOOBJ, Parameter.TYPE_VECTOR ->
+      case Parameter.TYPE_ONTOOBJ ->
           JSONObject.of("type", JSONArray.of("object", "null"));
       case Parameter.TYPE_DATASET ->
           JSONObject.of("type", JSONArray.of("array", "null"), "items", PanelFormFields.schema("object"));

@@ -175,6 +175,7 @@ public class FunctionServiceImpl implements FunctionService {
     @Override
     public Function insertDomainConfig(Function function, String lang) {
         requireEditableOperation(function);
+        FunctionForm.requireValidParametersForOperation(function, "");
         if (functionDao.queryByIds(java.util.Set.of(function.getId())).containsKey(function.getId()))
             throw new IllegalArgumentException("Function ID is already in use");
         FunctionDefinitionWriter.prepareForPersistence(function, domainClassDefs(function.getDomainId()), lang);
@@ -188,6 +189,7 @@ public class FunctionServiceImpl implements FunctionService {
 
     @SuppressWarnings("unchecked")
     private Function saveUserFunction(Function function, Function stored, String explanationRef, Owner owner, String lang) throws Exception {
+        FunctionForm.requireValidParametersForOperation(function, "");
         JSONObject requestedLabels = function.getReturnDef() == null ? null : function.getReturnDef().getColumnLabels();
         // Normal saves never trust explanation or lineage fields submitted in the request body.
         FunctionDefinitionWriter.clearExplanation(function);

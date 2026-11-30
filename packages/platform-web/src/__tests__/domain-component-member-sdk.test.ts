@@ -485,7 +485,7 @@ it("reads and writes only the bound member and passes the history seed unchanged
       kind: "action", effect: "write", batch: name === "batch" || name === "denied", handlerRef, label: name,
       target: name === "targetless" ? { source: "none" } : { source: "input", input: "sessionTarget" },
       ...(name === "denied" && { unavailable: { reason: "Owner refused this operation" } }),
-      ...(name === "upload" && { upload: { input: "file", accept: "any", maxBytes: 1024 } }),
+      ...(name === "upload" && { uploads: [{ input: "/file", accept: "any", maxBytes: 1024 }] }),
       inputSchema: { type: "object", properties }, resultSchema: { type: "object" },
     }];
   }));

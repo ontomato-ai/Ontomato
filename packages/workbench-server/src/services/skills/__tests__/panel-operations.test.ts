@@ -50,7 +50,7 @@ installContentLayout({ runtimeRoot: root, prompts: [], knowledgeRoot: root, runt
 const { skillServerOperations, skillExportOperation } = await import("../panel-operations");
 const deleteOp = skillServerOperations.find((op): op is Extract<typeof op, { targetInput: string }> => op.handlerRef === DELETE_SKILL)!;
 if (deleteOp.kind !== "action") throw new Error("Expected action operation");
-const importOp = skillServerOperations.find((op): op is Extract<typeof op, { upload: object }> => op.handlerRef === IMPORT_SKILL)!;
+const importOp = skillServerOperations.find((op): op is Extract<typeof op, { uploads: readonly object[] }> => op.handlerRef === IMPORT_SKILL)!;
 
 const domain = "skill-ops-domain";
 const actor = { owner: { domainId: domain, userId: "operator" }, credentials: { token: "op-token", locale: "en" } };
@@ -259,7 +259,7 @@ describe("skill panel server operations", () => {
     it("takes a staged skill ZIP of at most 20 MB and acts on no selected skill", () => {
       expect(importOp).toMatchObject({
         kind: "action", effect: "write", batch: false, targetType: SKILL,
-        upload: { input: "file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024 },
+        uploads: [{ input: "/file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024 }],
       });
       expect("targetInput" in importOp).toBe(false);
       expect(importOp.targetSchema.safeParse(null).success).toBe(true);

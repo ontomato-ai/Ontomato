@@ -63,6 +63,9 @@ class TriggerCapabilities {
       throw missing();
     var function = action.getFunction();
     if (function == null || !domain.equals(function.getDomainId())) throw missing();
+    if (Parameter.hasFileParameter(function.getParameters()))
+      throw new ScheduleException(422, "TARGET_UNAVAILABLE",
+          "Actions with file upload parameters cannot be run by triggers");
     String unavailable = PythonProgramProtocol.unavailableReason(FunctionPackage.entryContent(function.getFiles()), locale);
     if (unavailable != null) throw new ScheduleException(422, "TARGET_UNAVAILABLE", unavailable);
     for (var name : definition.content().path("runStartParameters")) {
@@ -104,6 +107,7 @@ class TriggerCapabilities {
   JsonNode targets(SubjectContext subject) {
     String domain = subject.identity().domainId();
     return object("actions", actions.queryList(Action.STATUS_PUBLISHED, null, null, domain).stream()
+        .filter(action -> action.getFunction() == null || !Parameter.hasFileParameter(action.getFunction().getParameters()))
         .filter(action -> actionAccess.standalone(subject, action, ExecutionTarget.LIVE).admitted())
         .map(action -> object("id", action.getId(), "name", action.getName(), "description", action.getDescription())).toList(),
         "workflows", workflows.queryList(Workflow.STATUS_ACTIVE, domain).stream()

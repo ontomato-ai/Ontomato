@@ -51,6 +51,14 @@ public class PythonExecuteServiceImpl implements PythonExecuteService {
   public PythonExecuteResult executeFiles(
       String sessionId, List<FunctionFile> inputFiles, int timeoutMinutes, String lang,
       PythonAuthority authority, JSONObject parameters) throws Exception {
+    return executeFiles(sessionId, inputFiles, timeoutMinutes, lang, authority, parameters, List.of());
+  }
+
+  @Override
+  public PythonExecuteResult executeFiles(
+      String sessionId, List<FunctionFile> inputFiles, int timeoutMinutes, String lang,
+      PythonAuthority authority, JSONObject parameters,
+      List<ActionExecutionFiles.UploadedFile> uploadedFiles) throws Exception {
     if (authority.domainId() == null)
       throw new ProgramExecutionException(ProgramExecutionException.Reason.DOMAIN_REQUIRED, lang);
     var bundle = FunctionPackage.normalize(inputFiles);
@@ -68,6 +76,16 @@ public class PythonExecuteServiceImpl implements PythonExecuteService {
     String token = authority.purpose() == null ? null : grants.issueExecution(authority, id, started + timeout);
     List<Map<String, String>> files = new ArrayList<>();
     for (var file : bundle) files.add(Map.of("path", file.getPath(), "content", file.getContent()));
+    if (uploadedFiles != null) {
+      for (var uploaded : uploadedFiles) {
+        if (uploaded == null || uploaded.path() == null
+            || !uploaded.path().startsWith(FunctionPackage.UPLOADS_PREFIX)
+            || uploaded.base64Content() == null) {
+          throw new IllegalArgumentException("Uploaded runtime files must be staged under " + FunctionPackage.UPLOADS_PREFIX);
+        }
+        files.add(Map.of("path", uploaded.path(), "content", uploaded.base64Content(), "encoding", "base64"));
+      }
+    }
     files.add(Map.of("path", "query_runtime.py", "content", runtime.pythonHelper()));
     files.add(
         Map.of(

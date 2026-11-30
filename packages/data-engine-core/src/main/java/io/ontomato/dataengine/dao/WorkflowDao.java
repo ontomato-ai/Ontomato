@@ -354,6 +354,23 @@ public class WorkflowDao {
 		jdbcTemplate.update("DELETE FROM " + EVENT_TABLE + " WHERE workflow_id = ?", workflowId);
 	}
 
+	/** Whether any editable workflow draft or published workflow version in this domain references the given action. */
+	public boolean referencesAction(String domainId, String actionId) {
+		if (domainId == null || actionId == null || actionId.isBlank()) return false;
+		Boolean referenced = jdbcTemplate.queryForObject("""
+				SELECT EXISTS (
+					SELECT 1 FROM workflow w,
+						LATERAL jsonb_array_elements(NULLIF(BTRIM(w.steps), '')::jsonb) AS step(value)
+					WHERE w.domain_id = ? AND NULLIF(BTRIM(step.value ->> 'actionId'), '') = ?
+					UNION ALL
+					SELECT 1 FROM workflow_version v,
+						LATERAL jsonb_array_elements(NULLIF(BTRIM(v.steps), '')::jsonb) AS step(value)
+					WHERE v.domain_id = ? AND NULLIF(BTRIM(step.value ->> 'actionId'), '') = ?
+				)
+				""", Boolean.class, domainId, actionId, domainId, actionId);
+		return Boolean.TRUE.equals(referenced);
+	}
+
 	/**
 	 * The revisions currently in force in a domain, keyed by workflow id.
 	 *

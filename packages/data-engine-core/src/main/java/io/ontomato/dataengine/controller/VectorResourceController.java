@@ -103,6 +103,8 @@ public class VectorResourceController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "content, className, attrName and objectId are required");
         target.requireClasses(List.of(className));
         if (file != null && file.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Uploaded file cannot be empty");
+        if (file != null && file.getSize() > 10L * 1024L * 1024L)
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "Uploaded file exceeds 10MB limit");
         try (InputStream stream = file == null ? null : file.getInputStream()) {
             VectorResource saved;
             if (target.testing()) {

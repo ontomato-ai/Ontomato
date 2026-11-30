@@ -26,7 +26,7 @@ import { resolvePinnedInputs } from "./input-wiring";
 import type { JavaPanelReadResult } from "./java-panel-reads";
 import { resolvePanelMemberPath, type ResolvedPanelPathStep } from "./member-path";
 import {
-  bindingRefusal, placedObject, planAvailability, readDirectInputSchema, resolvePinnedBoundParams, rowParamBinding,
+  bindingRefusal, placedObject, planAvailability, readDirect, resolvePinnedBoundParams, rowParamBinding,
   rowTargetBinding, type AvailabilityCall,
 } from "./operation-availability";
 import { allowsOperationDraft, boundProjectionOperations, isCreateFormRead, type BoundProjectionOperation } from "./operation-bindings";
@@ -179,8 +179,10 @@ async function admitBoundOperation(
   const admitted = admitPlatformOperation(placement, bound, selection, pinnedInputs, actor.credentials.locale);
   if (admitted) return {
     ...admitted,
-    describe: (inputSchema?: PanelOwnerOperationDescriptor["inputSchema"]) =>
-      describeServerOperation(admitted.handler, actor.credentials.locale, placement.slot, admitted.descriptor, inputSchema),
+    describe: (
+      inputSchema?: PanelOwnerOperationDescriptor["inputSchema"],
+      uploads?: PanelOwnerOperationDescriptor["uploads"],
+    ) => describeServerOperation(admitted.handler, actor.credentials.locale, placement.slot, admitted.descriptor, inputSchema, uploads),
   };
 }
 
@@ -244,7 +246,7 @@ function admitPlatformOperation(
   };
 }
 
-const actionDescriptionFields = storedObjectActionSchema.pick({ id: true, name: true, target: true, function: true });
+const actionDescriptionFields = storedObjectActionSchema.pick({ id: true, name: true, target: true, maxFileBytes: true, function: true });
 const actionDescriptionResult = z.discriminatedUnion("status", [
   z.object({ status: z.literal("ready"), payload: storedObjectActionSchema }),
   z.object({ status: z.literal("forbidden"), code: z.string().nullish(), error: z.string(), payload: actionDescriptionFields.optional() }),
@@ -283,22 +285,39 @@ export function factsContext({ owner, credentials }: PanelOperationActor): Panel
   return { owner, credentials, locale: credentials.locale };
 }
 
+function inputFormReads(
+  form: PanelServerOperation["inputForm"],
+  target: PlacedOperationTarget | null | undefined,
+): readonly RegisteredDataReadItem[] {
+  if (!form) return [];
+  if (form.reads.length) return form.reads;
+  if (form.readsForTarget && target?.kind === "object") return form.readsForTarget(target);
+  return [];
+}
+
 /** An operation's description with the facts it needs: its availability for the calls and its input form. */
 export async function planDescription(
   context: PanelOperationFactsContext, handler: PanelServerOperation, calls: readonly AvailabilityCall[] | undefined,
   describe: (inputSchema?: PanelOwnerOperationDescriptor["inputSchema"]) =>
     PanelOwnerOperationDescriptor | Promise<PanelOwnerOperationDescriptor>,
 ) {
-  const availability = calls && await planAvailability(handler.availability!, context,
-    { from: "targets", targets: calls.map(({ target }) => target) });
+  const availability = handler.availability && calls
+    ? await planAvailability(handler.availability, context, { from: "targets", targets: calls.map(({ target }) => target) })
+    : undefined;
   const form = handler.inputForm;
+  const selectedTarget = calls?.length === 1 ? calls[0]!.target : undefined;
+  const formReads = inputFormReads(form, selectedTarget);
   const count = availability?.reads.length ?? 0;
   return {
-    reads: [...availability?.reads ?? [], ...form?.reads ?? []] as readonly RegisteredDataReadItem[],
+    reads: [...availability?.reads ?? [], ...formReads] as readonly RegisteredDataReadItem[],
     async present(results: readonly JavaPanelReadResult[]): Promise<PanelOwnerOperationDescriptor> {
-      const descriptor = await describe(form?.schema(results.slice(count), context.locale));
+      const formResults = results.slice(count);
+      const hasFormFacts = Boolean(form && formReads.length > 0);
+      const descriptor = await describe(hasFormFacts ? form!.schema(formResults, context.locale) : undefined);
+      const formUploads = hasFormFacts ? form!.uploads?.(formResults) : undefined;
+      const withUploads = formUploads?.length ? { ...descriptor, uploads: formUploads } : descriptor;
       const refusal = availability && bindingRefusal(await availability.refuse(results.slice(0, count), calls!));
-      return refusal ? { ...descriptor, unavailable: panelOperationUnavailableSchema.parse(refusal) } : descriptor;
+      return refusal ? { ...withUploads, unavailable: panelOperationUnavailableSchema.parse(refusal) } : withUploads;
     },
   };
 }
@@ -330,7 +349,7 @@ function availabilityCalls(
   pinnedInputs: ReadonlyMap<string, unknown>,
 ): AvailabilityCall[] | undefined {
   const { binding } = bound;
-  if (!handler.availability || rowTargetBinding(binding) || rowParamBinding(binding)) return;
+  if ((!handler.availability && !handler.inputForm?.readsForTarget) || rowTargetBinding(binding) || rowParamBinding(binding)) return;
   const known = new Map([...Object.entries(inputs), ...pinnedInputs]);
   if (selected?.kind === "object" || (selected === null && binding.target === undefined))
     return [{ target: selected, params: resolvePinnedBoundParams(binding, known, selected) }];
@@ -473,7 +492,14 @@ async function resolvePlacedOperation(
   if (!admitted) throw new HttpError(400, `Select an eligible target for operation '${id}'`, "PANEL_SELECTION_REQUIRED");
   const { describe, action, ...current } = admitted;
   const form = current.handler.inputForm;
-  const descriptor = await describe(form && await readDirectInputSchema(form, factsContext({ owner, credentials })));
+  const formReads = inputFormReads(form, target ?? current.selected);
+  const formResults = formReads.length
+    ? (await readDirect(factsContext({ owner, credentials }), [{ reads: formReads }]))[0]!
+    : undefined;
+  const descriptor = await describe(
+    form && formResults ? form.schema(formResults, credentials.locale) : undefined,
+    form && formResults ? form.uploads?.(formResults) : undefined,
+  );
   if (current.effect === "read") return { ...current, descriptor, boundParams };
   const operation = panelWriteOperationSnapshotSchema.parse({
     ...descriptor, ...placement.nested, id, slot: placement.slot, ...(action && { action }),

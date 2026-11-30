@@ -13,14 +13,22 @@ public interface ABCProgramService {
 
     /** Execution facts supplied by the trusted caller, outside business parameters. */
     record ExecutionContext(java.util.UUID executionId, com.alibaba.fastjson2.JSONObject identity,
-            ExecutionTarget target, ActionRuntimeGrant action, String callerToken) {
+            ExecutionTarget target, ActionRuntimeGrant action, String callerToken,
+            java.util.List<ActionExecutionFiles.UploadedFile> uploadedFiles) {
+        public ExecutionContext {
+            uploadedFiles = uploadedFiles == null ? java.util.List.of() : java.util.List.copyOf(uploadedFiles);
+        }
+        public ExecutionContext(java.util.UUID executionId, com.alibaba.fastjson2.JSONObject identity,
+                ExecutionTarget target, ActionRuntimeGrant action, String callerToken) {
+            this(executionId, identity, target, action, callerToken, java.util.List.of());
+        }
         public ExecutionContext(java.util.UUID executionId, com.alibaba.fastjson2.JSONObject identity,
                 ExecutionTarget target, ActionRuntimeGrant action) {
-            this(executionId, identity, target, action, null);
+            this(executionId, identity, target, action, null, java.util.List.of());
         }
         public ExecutionContext(java.util.UUID executionId, com.alibaba.fastjson2.JSONObject identity,
                 ExecutionTarget target) {
-            this(executionId, identity, target, null, null);
+            this(executionId, identity, target, null, null, java.util.List.of());
         }
     }
 

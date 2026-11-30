@@ -341,10 +341,10 @@ export function clientSends(bindings: Iterable<string>, method: string, service:
   for (const binding of bindings) {
     if (clientRequests[binding]?.some(matches)) return true;
     // A published operation can read its owner's executable description. The server checks the actual use and operation.
-    if ((binding.startsWith("PlatformOperation:") || binding.startsWith("PlatformObjectType:"))
+    if ((binding.startsWith("PlatformOperation:") || binding.startsWith("PlatformObjectType:") || binding.startsWith("Action:"))
       && (matches(panelOperationDescriptorRead) || matches(createPanelHumanOperationIntentRequest)))
       return true;
-    if (binding.startsWith("PlatformOperation:") && matches(panelUploadRequest)) return true;
+    if ((binding.startsWith("PlatformOperation:") || binding.startsWith("Action:")) && matches(panelUploadRequest)) return true;
     const metricId = boundMetricId(binding);
     if (metricId && metricViewReads.some(request => {
       if (request.method !== method || request.service !== service || !request.path.test(path)) return false;

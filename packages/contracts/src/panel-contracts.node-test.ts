@@ -2229,31 +2229,42 @@ test("a panel download validates the same basename and media type for the file a
   assert.equal(panelReadOperationResultSchema.safeParse({ kind: "file", name: pdf.suggestedName, mime: pdf.mime }).success, true);
 });
 
-test("an upload declaration names a file input whose value is a staged upload, and the confirmation names the file", async () => {
+test("an upload declaration names JSON Pointer file inputs whose values are staged uploads, and the confirmation names the files", async () => {
   const {
-    PANEL_UPLOAD_MAX_BYTES, panelFileInputSchema, panelUploadAccepted, panelUploadDeclarationSchema, panelUploadExtensions,
-    panelUploadReceiptSchema,
+    PANEL_UPLOAD_MAX_BYTES, panelFileInputSchema, panelUploadAccepted, panelUploadDeclarationSchema,
+    panelUploadDeclarationsSchema, panelUploadExtensions, panelUploadPointer, panelUploadReceiptSchema,
+    readPanelUploadInput, writePanelUploadInput,
   } = await import("./panel-upload");
   const { panelHumanOperationConfirmationSchema, panelUploadRequestSchema } = await import("./panel-agent");
   const { panelOperationDeclarationSchema, describePanelOperationFromDeclaration } = await import("./panel-operations");
-  const declaration = { input: "file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024 };
+  const declaration = { input: "/file", accept: [{ mime: "application/zip", extension: ".zip" }], maxBytes: 20 * 1024 * 1024 };
   assert.deepEqual(panelUploadDeclarationSchema.parse(declaration), declaration);
+  const optionalAccept = { input: "/values/doc", maxBytes: 10 * 1024 * 1024 };
+  assert.deepEqual(panelUploadDeclarationSchema.parse(optionalAccept), optionalAccept);
+  assert.equal(panelUploadAccepted(optionalAccept, "notes.pdf")?.mime, "application/octet-stream");
+  assert.deepEqual(panelUploadExtensions(optionalAccept), []);
   for (const invalid of [
-    { maxBytes: PANEL_UPLOAD_MAX_BYTES + 1 }, { accept: [] }, { accept: undefined },
+    { input: "file" }, { input: "" }, { input: "/values/~2bad" },
+    { maxBytes: PANEL_UPLOAD_MAX_BYTES + 1 }, { accept: [] },
     { accept: [{ mime: "application/zip", extension: "zip" }] },
   ])
     assert.equal(panelUploadDeclarationSchema.safeParse({ ...declaration, ...invalid }).success, false);
+  assert.equal(panelUploadDeclarationsSchema.safeParse([]).success, false);
+  assert.equal(panelUploadDeclarationsSchema.safeParse([optionalAccept, optionalAccept]).success, false);
   assert.equal(panelUploadAccepted(declaration, "Report.ZIP")?.mime, "application/zip");
   assert.equal(panelUploadAccepted(declaration, "report.zip.exe"), undefined);
+  assert.equal(panelUploadPointer(["values", "a/b~c"]), "/values/a~1b~0c");
+  const nested = writePanelUploadInput({}, "/values/a~1b~0c", { kind: "upload", uploadId: "00000000-0000-4000-8000-000000000001" });
+  assert.deepEqual(readPanelUploadInput(nested, "/values/a~1b~0c"), { kind: "upload", uploadId: "00000000-0000-4000-8000-000000000001" });
   const stage = panelOperationDeclarationSchema.parse({
     id: "agentSessions.stageFile", kind: "action", effect: "write", batch: false,
     target: { source: "input", input: "session" }, inputSchema: { type: "object" },
-    upload: { input: "file", accept: "any", maxBytes: PANEL_UPLOAD_MAX_BYTES },
+    uploads: [{ input: "/file", accept: "any", maxBytes: PANEL_UPLOAD_MAX_BYTES }],
   });
   const descriptor = describePanelOperationFromDeclaration(stage, { label: "Stage file", resultSchema: {} });
   assert.deepEqual(descriptor.target, { source: "input", input: "session" });
-  assert.equal(panelUploadAccepted(descriptor.upload!, "README")?.mime, "application/octet-stream");
-  assert.deepEqual(panelUploadExtensions(descriptor.upload!), []);
+  assert.equal(panelUploadAccepted(descriptor.uploads![0]!, "README")?.mime, "application/octet-stream");
+  assert.deepEqual(panelUploadExtensions(descriptor.uploads![0]!), []);
 
   const uploadId = "00000000-0000-4000-8000-000000000001";
   assert.deepEqual(panelFileInputSchema.parse({ kind: "upload", uploadId }), { kind: "upload", uploadId });
@@ -2267,13 +2278,48 @@ test("an upload declaration names a file input whose value is a staged upload, a
 
   const operation = { applicationId: "skills", useId: "library", operationId: "list.import" };
   assert.deepEqual(panelUploadRequestSchema.parse({ operation }), { operation });
+  const targetedRequest = {
+    operation, input: "/values/doc",
+    target: { kind: "object", objectType: "/Invoice", primaryKey: "inv-1" },
+  };
+  assert.deepEqual(panelUploadRequestSchema.parse(targetedRequest), targetedRequest);
   const { uploadId: _id, ...file } = receipt;
   const confirmation = {
-    kind: "impact", upload: file,
+    kind: "impact", uploads: [file],
     impact: { summary: "Overwrites skill Alpha", total: 1, objects: [{ target: { objectType: "skill", primaryKey: "alpha" }, label: "Alpha" }] },
   };
   assert.deepEqual(panelHumanOperationConfirmationSchema.parse(confirmation), confirmation);
-  assert.equal(panelHumanOperationConfirmationSchema.safeParse({ ...confirmation, upload: receipt }).success, false);
+  assert.equal(panelHumanOperationConfirmationSchema.safeParse({ ...confirmation, uploads: [receipt] }).success, false);
+  assert.equal(panelHumanOperationConfirmationSchema.safeParse({ ...confirmation, uploads: [] }).success, false);
+  assert.equal(clientSends(["Action:act-1"], "POST", "", "/panel-operations/uploads"), true);
+  assert.equal(clientSends(["PlatformOperation:skills.import"], "POST", "", "/panel-operations/uploads"), true);
+
+  const { codeExecutionRequestSchema } = await import("./agent-runtime-code");
+  const { functionFilePathSchema, functionParameterSchema } = await import("./function-package");
+  const baseCodeExec = {
+    language: "python" as const,
+    locale: "en",
+    files: [
+      { path: "main.py", content: "# ontomato-python:2\nprint('ok')" },
+      { path: "_uploads/doc/sample.pdf", content: Buffer.from("%PDF-1.4").toString("base64"), encoding: "base64" as const },
+    ],
+    entry: "main.py",
+    arguments: [],
+    outputPaths: [],
+    environment: { values: {}, secrets: {} },
+    libraries: [],
+    limits: {},
+  };
+  assert.equal(codeExecutionRequestSchema.safeParse(baseCodeExec).success, true);
+  assert.equal(codeExecutionRequestSchema.safeParse({
+    ...baseCodeExec,
+    files: [{ path: "main.py", content: Buffer.from("print(1)").toString("base64"), encoding: "base64" }],
+  }).success, false);
+  for (const bad of ["_uploads", "_uploads/doc/file.pdf", "query_runtime.py"]) {
+    assert.equal(functionFilePathSchema.safeParse(bad).success, false);
+  }
+  assert.equal(functionParameterSchema.safeParse({ name: "doc", type: "TYPE_FILE", value: null }).success, true);
+  assert.equal(functionParameterSchema.safeParse({ name: "doc", type: "TYPE_VECTOR", value: null }).success, false);
 });
 
 test("a read-only trial carries the current draft and parameters without a write intent", () => {

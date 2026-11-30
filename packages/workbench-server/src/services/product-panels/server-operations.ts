@@ -11,7 +11,7 @@ import {
 } from "@ontomato/contracts/panel-operations";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { isPlatformFormSaveOperation } from "@ontomato/contracts/platform-object-types";
-import type { PanelUploadDeclaration } from "@ontomato/contracts/panel-upload";
+import { panelUploadInputTokens, type PanelUploadDeclaration } from "@ontomato/contracts/panel-upload";
 import type { JavaPanelReadResult } from "./java-panel-reads";
 import type { RegisteredDataReadItem } from "./registered-data-read";
 import type { AssistantSkillView } from "../assistant/skills";
@@ -116,10 +116,12 @@ export interface PanelOperationAvailability<Shared = unknown, Facts = unknown> {
   }): PanelOperationRefusal | undefined;
 }
 
-/** An input schema that depends on owner facts: read items plus the schema their results give. */
+/** An input schema (and optional dynamic upload slots) derived from owner facts. */
 export interface PanelOperationInputForm {
   reads: readonly RegisteredDataReadItem[];
+  readsForTarget?(target: PanelRecordTarget): readonly RegisteredDataReadItem[];
   schema(results: readonly JavaPanelReadResult[], locale?: string): PanelOwnerOperationDescriptor["inputSchema"];
+  uploads?(results: readonly JavaPanelReadResult[]): PanelOwnerOperationDescriptor["uploads"];
 }
 interface OperationInputDescription {
   secretFields?: readonly string[];
@@ -173,8 +175,8 @@ export type PanelWriteServerOperation = ServerOperation & (
        */
       done?(host: PanelOperationHost, name: string): string;
     } & (
-      { batch: false; upload?: PanelUploadDeclaration } |
-      { batch: true; upload?: undefined; executeBatch(host: PanelOperationHost, calls: readonly PanelBatchCalls[number][], intentId: string): Promise<PanelOperationOutcome> }
+      { batch: false; uploads?: readonly PanelUploadDeclaration[] } |
+      { batch: true; uploads?: undefined; executeBatch(host: PanelOperationHost, calls: readonly PanelBatchCalls[number][], intentId: string): Promise<PanelOperationOutcome> }
     )) |
     UntargetedExecution & {
       /** An action that acts on no selected object, such as creating one from a file. */
@@ -182,8 +184,8 @@ export type PanelWriteServerOperation = ServerOperation & (
       targetLabel?: undefined;
       done?: undefined;
       batch: false;
-      /** The input that is a file the person stages before the call. */
-      upload?: PanelUploadDeclaration;
+      /** The inputs that accept files the person stages before the call. */
+      uploads?: readonly PanelUploadDeclaration[];
     }
   ))
 );
@@ -243,7 +245,7 @@ const runtimeJsonSchema = (schema: z.ZodTypeAny) => cachedZodToRuntimeJsonSchema
 const declarationCache = new WeakMap<PanelServerOperation, PanelOperationDeclaration>();
 const operations = new Map(registrations.map(operation => {
   requirePanelOperationLabelKey(operation);
-  if (panelOperationUpload(operation)) operationDeclaration(operation);
+  if (panelOperationUploads(operation)?.length) operationDeclaration(operation);
   requirePlatformFormSaveAgreement(operation);
   return [operation.handlerRef, operation];
 }));
@@ -256,24 +258,41 @@ function requirePlatformFormSaveAgreement(handler: PanelServerOperation) {
   }
 }
 
-function requireDeclaredUploadInput(handler: PanelServerOperation) {
-  const upload = panelOperationUpload(handler);
-  if (upload && handler.batch)
-    throw new Error(`Owner operation '${handler.handlerRef}' cannot declare an upload for a batch`);
-  const properties = upload && (jsonSchema(handler.inputSchema) as { properties?: Record<string, unknown> }).properties;
-  if (upload && !properties?.[upload.input])
-    throw new Error(`Owner operation '${handler.handlerRef}' declares upload input '${upload.input}' outside its input schema`);
+function schemaHasPointer(schema: unknown, pointer: string): boolean {
+  let current: unknown = schema;
+  for (const token of panelUploadInputTokens(pointer)) {
+    if (current === null || typeof current !== "object") return false;
+    const properties = (current as { properties?: Record<string, unknown> }).properties;
+    if (!properties || !Object.hasOwn(properties, token)) return false;
+    current = properties[token];
+  }
+  return true;
 }
 
-/** The declared file input of a single write action. */
-export function panelOperationUpload(handler: PanelServerOperation) {
-  return handler.effect === "write" && handler.kind === "action" ? handler.upload : undefined;
+function requireDeclaredUploadInputs(handler: PanelServerOperation) {
+  const uploads = panelOperationUploads(handler);
+  if (!uploads?.length) return;
+  if (handler.batch)
+    throw new Error(`Owner operation '${handler.handlerRef}' cannot declare an upload for a batch`);
+  const rootSchema = jsonSchema(handler.inputSchema);
+  for (const upload of uploads) {
+    if (!schemaHasPointer(rootSchema, upload.input))
+      throw new Error(`Owner operation '${handler.handlerRef}' declares upload input '${upload.input}' outside its input schema`);
+  }
+}
+
+/** The declared file inputs of a single write action. */
+export function panelOperationUploads(handler: PanelServerOperation): readonly PanelUploadDeclaration[] | undefined {
+  return handler.effect === "write" && handler.kind === "action" && handler.uploads?.length
+    ? handler.uploads
+    : undefined;
 }
 
 export function operationDeclaration(handler: PanelServerOperation): PanelOperationDeclaration {
   const cached = declarationCache.get(handler);
   if (cached) return cached;
-  requireDeclaredUploadInput(handler);
+  requireDeclaredUploadInputs(handler);
+  const uploads = panelOperationUploads(handler);
   const declaration = deepFreeze(panelOperationDeclarationSchema.parse({
     id: handler.handlerRef,
     kind: handler.kind,
@@ -286,7 +305,7 @@ export function operationDeclaration(handler: PanelServerOperation): PanelOperat
     ...("targetTypes" in handler && handler.targetTypes && { targetTypes: handler.targetTypes }),
     inputSchema: jsonSchema(handler.inputSchema),
     ...(handler.secretFields && { secretFields: handler.secretFields }),
-    ...(panelOperationUpload(handler) && { upload: panelOperationUpload(handler) }),
+    ...(uploads && { uploads }),
   }));
   declarationCache.set(handler, declaration);
   return declaration;
@@ -312,12 +331,14 @@ export function panelServerOperationLabel(handler: PanelServerOperation, locale?
 export async function describeServerOperation(handler: PanelServerOperation, locale: string | undefined, slot?: string,
   target?: PanelOwnerOperationDescriptor["target"],
   inputSchema?: PanelOwnerOperationDescriptor["inputSchema"],
+  uploads?: PanelOwnerOperationDescriptor["uploads"],
 ) {
-  if (handler.inputForm && inputSchema === undefined)
+  if (handler.inputForm && handler.inputForm.reads.length > 0 && inputSchema === undefined)
     throw new HttpError(422, `Operation '${handler.handlerRef}' needs owner input-schema facts`, "PANEL_OPERATION_READ_UNAVAILABLE");
   return describePanelOperationFromDeclaration(operationDeclaration(handler), {
     label: panelServerOperationLabel(handler, locale), slot, target,
     inputSchema: inputSchema ?? handler.describeLocalInputSchema?.(locale),
+    ...(uploads !== undefined && { uploads }),
     resultSchema: runtimeJsonSchema(handler.resultSchema),
     ...(handler.effect === "read" && handler.describeResultSections && {
       resultSections: await handler.describeResultSections(locale),

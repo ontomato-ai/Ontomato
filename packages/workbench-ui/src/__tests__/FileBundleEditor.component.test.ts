@@ -54,7 +54,7 @@ describe("FileBundleEditor", () => {
     const input = wrapper.get("[data-file-path-input]");
     const confirm = wrapper.get("[data-file-path-confirm]");
 
-    for (const bad of ["../escape.py", "/abs.py", "a\\b.py", "query_runtime.py", "parameters.json", "query.json", "main.py"]) {
+    for (const bad of ["../escape.py", "/abs.py", "a\\b.py", "query_runtime.py", "parameters.json", "_uploads", "_uploads/doc.pdf", "query.json", "main.py"]) {
       await input.setValue(bad);
       await confirm.trigger("click");
       expect(wrapper.find('[role="alert"]').exists()).toBe(true);

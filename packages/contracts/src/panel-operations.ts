@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { runtimeJsonObjectSchema, runtimeJsonValueSchema, runtimeKeySchema } from "./agent-runtime-values";
 import { panelDownloadReceiptSchema } from "./panel-download";
-import { panelUploadDeclarationSchema } from "./panel-upload";
+import { panelUploadDeclarationsSchema } from "./panel-upload";
 import {
   panelFormTargetSchema, panelObjectIdentitySchema, panelOperationCallSchema, panelOperationIdSchema,
   panelOperationUnavailableSchema,
@@ -42,8 +42,8 @@ export const panelOperationDeclarationSchema = z.object({
   batch: z.boolean(),
   /** Secret paths are relative to form values for a save, or to the operation input for an action. */
   secretFields: z.array(z.string().min(1)).readonly().optional(),
-  /** A single write action whose named input is a file the person stages first (see `panel-upload`). */
-  upload: panelUploadDeclarationSchema.optional(),
+  /** Write actions whose declared JSON Pointer inputs accept files the person stages first (see `panel-upload`). */
+  uploads: panelUploadDeclarationsSchema.optional(),
 }).strict();
 export type PanelOperationDeclaration = z.infer<typeof panelOperationDeclarationSchema>;
 
@@ -76,17 +76,19 @@ export type PanelOwnerOperationDescriptor = z.infer<typeof panelOwnerOperationDe
 
 /** Combine the same declaration shown to authors with facts of the admitted runtime operation. */
 export function describePanelOperationFromDeclaration(
-  { id, target, inputSchema: declaredInputSchema, ...staticFields }: PanelOperationDeclaration,
-  { handlerRef = id, slot, target: placedTarget, inputSchema = declaredInputSchema, ...runtime }: Pick<PanelOwnerOperationDescriptor, "label" | "resultSchema" | "inspectImpact" | "unavailable"> & {
+  { id, target, inputSchema: declaredInputSchema, uploads: declaredUploads, ...staticFields }: PanelOperationDeclaration,
+  { handlerRef = id, slot, target: placedTarget, inputSchema = declaredInputSchema, uploads = declaredUploads, ...runtime }: Pick<PanelOwnerOperationDescriptor, "label" | "resultSchema" | "inspectImpact" | "unavailable"> & {
     resultSections?: readonly PanelReadOperationSectionDeclaration[];
     handlerRef?: string;
     slot?: string;
     target?: PanelOwnerOperationDescriptor["target"];
     inputSchema?: PanelOwnerOperationDescriptor["inputSchema"];
+    uploads?: PanelOwnerOperationDescriptor["uploads"];
   },
 ): PanelOwnerOperationDescriptor {
   return panelOwnerOperationDescriptorSchema.parse({
     ...staticFields, ...runtime, handlerRef, inputSchema,
+    ...(uploads !== undefined && { uploads }),
     target: placedTarget ?? (target.source === "draft" ? { ...target, slot } : target),
   });
 }

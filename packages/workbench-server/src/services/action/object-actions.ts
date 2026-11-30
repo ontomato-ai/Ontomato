@@ -6,6 +6,9 @@ import type { PanelObjectIdentity } from "@ontomato/contracts/panel-manifest";
 import {
   describePanelOperationFromDeclaration, type PanelOperationDeclaration,
 } from "@ontomato/contracts/panel-operations";
+import {
+  panelFileInputSchema, panelUploadInputTokens, panelUploadPointer, type PanelUploadDeclaration,
+} from "@ontomato/contracts/panel-upload";
 import { HttpError } from "../../utils/errors";
 import { cachedZodToRuntimeJsonSchema } from "../../utils/zod-json-schema";
 import { readCustomerRecord } from "../ontology-model/customer-reads";
@@ -15,6 +18,7 @@ import {
 import type {
   PanelOperationHost, PanelWriteServerOperation, SinglePanelOperationOutcome,
 } from "../product-panels/server-operations";
+import type { PanelUploadedFile } from "../product-panels/upload-store";
 
 /*
  * A published business Action executed on one customer object. Every Action shares the `actions.execute` handler; the
@@ -67,6 +71,7 @@ export const storedObjectActionSchema = z.object({
   name: z.string().regex(/\S/, "The action has no name"),
   codeHash: z.string().min(1),
   target: z.object({ className: z.string().min(1), keyParameter: z.string().min(1) }).passthrough().nullable(),
+  maxFileBytes: z.number().int().positive().optional(),
   definition: z.object({
     affects: z.array(z.string().min(1)).optional(),
   }).passthrough().nullish(),
@@ -80,6 +85,11 @@ type StoredObjectAction = z.infer<typeof storedObjectActionSchema>;
 
 /** Parameter types the owner's form takes as typed text rather than as JSON. */
 const TEXT_PARAMETER_TYPES = new Set(["TYPE_STRING", "TYPE_TIME"]);
+const FILE_PARAMETER_TYPE = "TYPE_FILE";
+const panelFileInputJsonSchema = cachedZodToRuntimeJsonSchema(
+  panelFileInputSchema,
+  { effectStrategy: "input" },
+);
 const executedSchema = z.object({
   result: z.string().nullable(),
   affects: z.array(z.string()),
@@ -93,7 +103,6 @@ const objectActionResultJsonSchema = cachedZodToRuntimeJsonSchema(
   objectActionResultSchema,
   { effectStrategy: "input" },
 );
-const objectActionInputSchema = z.object({ values: z.record(z.string(), z.string()) }).strict();
 
 /**
  * Serializes a server-bound parameter value (literal, pinned input, or row key) into the string form
@@ -238,29 +247,49 @@ export async function resolveObjectAction(host: Host, selection: ObjectActionSel
  * the code; the owner judges the values when they are submitted.
  */
 export function objectActionDeclaration(
-  action: Pick<StoredObjectAction, "id" | "function" | "target">,
+  action: Pick<StoredObjectAction, "id" | "function" | "target" | "maxFileBytes">,
   fieldLabels: ReadonlyMap<string, string> = new Map(),
 ): PanelOperationDeclaration {
   const parameters = action.target === null
     ? action.function.parameters
     : action.function.parameters.filter(parameter => parameter.name !== action.target!.keyParameter);
+  const fileParameters = parameters.filter(parameter => parameter.type === FILE_PARAMETER_TYPE);
+  let uploads: [PanelUploadDeclaration, ...PanelUploadDeclaration[]] | undefined;
+  if (fileParameters.length > 0) {
+    if (action.maxFileBytes === undefined) {
+      throw new HttpError(502, "The action owner did not declare maxFileBytes for file parameters", "OWNER_RESPONSE_INVALID");
+    }
+    const maxBytes = action.maxFileBytes;
+    const list = fileParameters.map(parameter => ({
+      input: panelUploadPointer(["values", parameter.name]),
+      maxBytes,
+    }));
+    uploads = [list[0]!, ...list.slice(1)];
+  }
   return {
     id: action.id,
     kind: "action",
     effect: "write",
     target: action.target === null ? { source: "none" } : { source: "input", input: OBJECT_ACTION_TARGET },
     batch: false,
+    ...(uploads && { uploads }),
     inputSchema: {
       type: "object",
       properties: {
         values: {
           type: "object",
-          properties: Object.fromEntries(parameters.map(parameter => [parameter.name, {
-            type: "string",
-            title: fieldLabels.get(parameter.name) ?? parameter.name,
-            ...(parameter.description ? { description: parameter.description } : {}),
-            ...(TEXT_PARAMETER_TYPES.has(parameter.type) ? {} : { contentMediaType: "application/json" }),
-          }])),
+          properties: Object.fromEntries(parameters.map(parameter => [parameter.name, parameter.type === FILE_PARAMETER_TYPE
+            ? {
+                anyOf: [panelFileInputJsonSchema, { type: "null" }],
+                title: fieldLabels.get(parameter.name) ?? parameter.name,
+                ...(parameter.description ? { description: parameter.description } : {}),
+              }
+            : {
+                type: "string",
+                title: fieldLabels.get(parameter.name) ?? parameter.name,
+                ...(parameter.description ? { description: parameter.description } : {}),
+                ...(TEXT_PARAMETER_TYPES.has(parameter.type) ? {} : { contentMediaType: "application/json" }),
+              }])),
           additionalProperties: false,
         },
       },
@@ -278,8 +307,37 @@ export function describeObjectAction(resolved: Pick<ResolvedObjectAction, "decla
   });
 }
 
-async function execute(host: Host, resolved: ResolvedObjectAction, values: Record<string, string>): Promise<SinglePanelOperationOutcome> {
-  const checked = await actionForm(host, resolved, values);
+function isUploadedFile(value: unknown): value is PanelUploadedFile {
+  return isPlainRecord(value)
+    && typeof value.name === "string"
+    && typeof value.mime === "string"
+    && typeof value.size === "number"
+    && Buffer.isBuffer(value.bytes);
+}
+
+async function execute(
+  host: Host,
+  resolved: ResolvedObjectAction,
+  values: Record<string, unknown>,
+): Promise<SinglePanelOperationOutcome> {
+  const fileParams = new Set(
+    (resolved.declaration.uploads ?? []).map(upload => panelUploadInputTokens(upload.input)[1]!),
+  );
+  const formValues: Record<string, string> = {};
+  const stagedFiles: Array<{ name: string; file: PanelUploadedFile }> = [];
+  for (const [key, value] of Object.entries(values)) {
+    if (fileParams.has(key)) {
+      if (isUploadedFile(value)) {
+        formValues[key] = JSON.stringify({ name: value.name, size: value.size, mime: value.mime });
+        stagedFiles.push({ name: key, file: value });
+      } else {
+        formValues[key] = "";
+      }
+    } else if (typeof value === "string") {
+      formValues[key] = value;
+    }
+  }
+  const checked = await actionForm(host, resolved, formValues);
   if (!checked.success) return ownerWriteFailure(checked, "ACTION_EXECUTE_FAILED", "The owner could not check the values");
   const form = actionFormSchema.parse(checked.data);
   if (form.errors.length)
@@ -289,6 +347,14 @@ async function execute(host: Host, resolved: ResolvedObjectAction, values: Recor
   const body = new FormData();
   body.set("id", resolved.actionId);
   body.set("param", JSON.stringify(form.parameters));
+  if (stagedFiles.length > 0) {
+    const fileMap: Record<string, number> = {};
+    stagedFiles.forEach(({ name, file }, index) => {
+      fileMap[name] = index;
+      body.append("file", new Blob([new Uint8Array(file.bytes)], { type: file.mime }), file.name);
+    });
+    body.set("fileMap", JSON.stringify(fileMap));
+  }
   const response = await host.request(`${DATA_QUERY_GATEWAY}/action/execute`, { method: "POST", body });
   // 403 and 422 (a preview's Action never runs) carry the owner's own refusal envelope, shown as it answered.
   if (!response.ok && response.status !== 403 && response.status !== 422)
@@ -322,14 +388,17 @@ type ObjectActionOperationFor<T extends ResolvedObjectAction> =
 
 export function objectActionOperation<T extends ResolvedObjectAction>(resolved: T): ObjectActionOperationFor<T> {
   const values = resolved.declaration.inputSchema.properties as { values: { properties: Record<string, unknown> } };
-  const parameters = new Set(Object.keys(values.values.properties));
-  const inputSchema = objectActionInputSchema.superRefine(({ values }, ctx) => {
-    for (const name of Object.keys(values)) {
-      if (!parameters.has(name)) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["values", name], message: "Unknown Action parameter" });
-      }
-    }
-  });
+  const fileParams = new Set(
+    (resolved.declaration.uploads ?? []).map(upload => panelUploadInputTokens(upload.input)[1]!),
+  );
+  const valueShape = Object.fromEntries(
+    Object.keys(values.values.properties).map(name => [
+      name,
+      fileParams.has(name) ? z.union([panelFileInputSchema, z.null()]).optional() : z.string().optional(),
+    ]),
+  );
+  const inputSchema = z.object({ values: z.object(valueShape).strict() }).strict();
+  const uploads = resolved.declaration.uploads;
   if (resolved.object === null) {
     const operation = {
       handlerRef: ACTIONS_EXECUTE,
@@ -337,11 +406,12 @@ export function objectActionOperation<T extends ResolvedObjectAction>(resolved: 
       kind: "action",
       effect: "write",
       batch: false,
+      ...(uploads && { uploads }),
       targetSchema: z.null(),
       inputSchema,
       resultSchema: objectActionResultSchema,
       execute: (host: PanelOperationHost, _target: null, input: Record<string, unknown>) =>
-        execute(host, resolved, (input as z.infer<typeof objectActionInputSchema>).values),
+        execute(host, resolved, (input as { values: Record<string, unknown> }).values),
     } satisfies UntargetedObjectActionOperation;
     return operation as unknown as ObjectActionOperationFor<T>;
   }
@@ -352,6 +422,7 @@ export function objectActionOperation<T extends ResolvedObjectAction>(resolved: 
     kind: "action",
     effect: "write",
     batch: false,
+    ...(uploads && { uploads }),
     targetType: objectType,
     targetInput: OBJECT_ACTION_TARGET,
     targetSchema: z.object({
@@ -366,7 +437,7 @@ export function objectActionOperation<T extends ResolvedObjectAction>(resolved: 
       return result.record.label;
     },
     execute: (host: PanelOperationHost, _target: { kind: "object"; objectType: string; primaryKey: string }, input: Record<string, unknown>) =>
-      execute(host, resolved, (input as z.infer<typeof objectActionInputSchema>).values),
+      execute(host, resolved, (input as { values: Record<string, unknown> }).values),
   } satisfies TargetedObjectActionOperation;
   return operation as unknown as ObjectActionOperationFor<T>;
 }

@@ -14,4 +14,13 @@ public interface PythonExecuteService {
         String lang, PythonAuthority authority, JSONObject parameters) throws Exception {
         throw new UnsupportedOperationException("executeFiles must be implemented");
     }
+
+    default PythonExecuteResult executeFiles(String sessionId, List<FunctionFile> files, int timeoutMinutes,
+        String lang, PythonAuthority authority, JSONObject parameters,
+        List<ActionExecutionFiles.UploadedFile> uploadedFiles) throws Exception {
+        if (uploadedFiles == null || uploadedFiles.isEmpty()) {
+            return executeFiles(sessionId, files, timeoutMinutes, lang, authority, parameters);
+        }
+        throw new UnsupportedOperationException("executeFiles with uploadedFiles must be implemented");
+    }
 }

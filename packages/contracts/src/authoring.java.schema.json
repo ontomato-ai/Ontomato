@@ -560,7 +560,7 @@
                   "TYPE_TIME_ARRAY",
                   "TYPE_ONTOOBJ",
                   "TYPE_DATASET",
-                  "TYPE_VECTOR"
+                  "TYPE_FILE"
                 ]
               },
               "value": {
@@ -658,7 +658,7 @@
                   "TYPE_TIME_ARRAY",
                   "TYPE_ONTOOBJ",
                   "TYPE_DATASET",
-                  "TYPE_VECTOR"
+                  "TYPE_FILE"
                 ]
               },
               "value": {
@@ -794,7 +794,7 @@
                   "TYPE_TIME_ARRAY",
                   "TYPE_ONTOOBJ",
                   "TYPE_DATASET",
-                  "TYPE_VECTOR"
+                  "TYPE_FILE"
                 ]
               },
               "value": {
@@ -892,7 +892,7 @@
                   "TYPE_TIME_ARRAY",
                   "TYPE_ONTOOBJ",
                   "TYPE_DATASET",
-                  "TYPE_VECTOR"
+                  "TYPE_FILE"
                 ]
               },
               "value": {
@@ -1199,7 +1199,7 @@
                   "TYPE_TIME_ARRAY",
                   "TYPE_ONTOOBJ",
                   "TYPE_DATASET",
-                  "TYPE_VECTOR"
+                  "TYPE_FILE"
                 ]
               },
               "value": {
@@ -1297,7 +1297,7 @@
                   "TYPE_TIME_ARRAY",
                   "TYPE_ONTOOBJ",
                   "TYPE_DATASET",
-                  "TYPE_VECTOR"
+                  "TYPE_FILE"
                 ]
               },
               "value": {

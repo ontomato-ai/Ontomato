@@ -9,6 +9,14 @@ export const FUNCTION_RESERVED_PATHS = new Set([
   "identity.json",
   "query-status.json",
 ]);
+export const FUNCTION_RESERVED_PREFIXES = ["_uploads"] as const;
+
+export function isReservedFunctionFilePath(filePath: string): boolean {
+  if (FUNCTION_RESERVED_PATHS.has(filePath)) return true;
+  return FUNCTION_RESERVED_PREFIXES.some(
+    (prefix) => filePath === prefix || filePath.startsWith(`${prefix}/`),
+  );
+}
 
 /** Single canonical main.py generated for parameterless single-DSL functions. */
 export const STANDARD_PURE_DSL_MAIN_PY =
@@ -34,7 +42,7 @@ export const functionFilePathSchema = z.string().min(1).refine(
     !filePath.includes(":") &&
     !hasControlChar(filePath) &&
     !filePath.split("/").some((part) => !part || part === "." || part === "..") &&
-    !FUNCTION_RESERVED_PATHS.has(filePath),
+    !isReservedFunctionFilePath(filePath),
   "Expected a valid package-relative file path (non-reserved)",
 );
 
@@ -65,7 +73,7 @@ export const functionParameterSchema = z.object({
   type: z.enum([
     "TYPE_STRING", "TYPE_NUMBER", "TYPE_TIME",
     "TYPE_STRING_ARRAY", "TYPE_NUMBER_ARRAY", "TYPE_TIME_ARRAY",
-    "TYPE_ONTOOBJ", "TYPE_DATASET", "TYPE_VECTOR",
+    "TYPE_ONTOOBJ", "TYPE_DATASET", "TYPE_FILE",
   ]),
   value: runtimeJsonValueSchema,
   description: z.string().nullable().optional(),
