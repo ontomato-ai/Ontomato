@@ -47,7 +47,7 @@ class OntologyAgentDefinitionsTest {
         List.of(
             "SKILL.md",
             "scripts/dataset.mjs",
-            "references/query-package.md"),
+            "references/function-package.md"),
         paths);
   }
 

@@ -27,8 +27,9 @@ export interface Dataset extends QueryDatasetIdentity, Partial<ResultTruncation>
   data: Record<string, unknown>[];
   dsl?: unknown;
   abcProgram?: {
-    title:string;code:string;
-    queryPackage?:import("@ontomato/contracts/query-package").QueryPackage;
+    title: string;
+    code?: string;
+    files?: import("@ontomato/contracts/function-package").FunctionFile[];
     parameterValues?:Record<string,unknown>;
     sourceAnalysis?:import("@ontomato/contracts/query-subgraph").QuerySubgraph;
     outKeyRefs:Array<{key:string;className?:string;attrName?:string;asGroupBy?:boolean;statCal?:boolean}>;

@@ -1,4 +1,4 @@
-import { packagePathSchema, packageRecipeSchema, queryPackageSchema } from "./query-package";
+import { functionPackageRecipeSchema } from "./function-package";
 import { runtimeStopReasonSchema } from "./agent-runtime-values";
 import { z } from "zod";
 import { querySubgraphSchema } from "./query-subgraph";
@@ -24,22 +24,9 @@ export const truncationSchema = z
     truncationHint: z.string().min(1),
   })
   .strict();
-/** Opaque saved Python source at the legacy Function read boundary, never a new package. */
-const legacySourceSchema = z.object({
-  manifest: z.object({
-    schema: z.literal("ontomato.query-source.legacy"),
-    entry: z.object({ kind: z.literal("python"), path: packagePathSchema }).strict(),
-    queries: z.record(packagePathSchema), modules: z.array(packagePathSchema),
-    parameterDefs: z.array(runtimeJsonObjectSchema), parameterBindings: z.array(runtimeJsonObjectSchema),
-  }).strict(),
-  files: z.array(z.object({ path: packagePathSchema, content: z.string() }).strict()),
-}).strict();
-const metricRecipeSchema = z.object({
+const metricRecipeSchema = functionPackageRecipeSchema.extend({
   kind: z.literal("metric"), metricId: z.string(), bindingId: z.string().optional(), revision: z.string(),
-  parameters: runtimeJsonObjectSchema, package: queryPackageSchema.optional(),
-  legacySource: legacySourceSchema.optional(),
-  packageSha256: z.string().optional(), executionInputSha256: z.string().optional(),
-  columnLabels: z.record(z.string()).optional(), sha256: z.string().optional(),
+  columnLabels: functionPackageRecipeSchema.shape.columnLabels.optional(),
 }).strict();
 // Only immutable v1 snapshots may carry the former source-text field.
 const historicalRecipeSchema = z.union([
@@ -50,7 +37,7 @@ const historicalRecipeSchema = z.union([
     revision: z.string(), parameters: runtimeJsonObjectSchema,
     executedCode: z.string().optional(), sha256: z.string().optional() }).strict(),
 ]);
-export const recipeSchema = z.union([packageRecipeSchema, metricRecipeSchema, historicalRecipeSchema]);
+export const recipeSchema = z.union([functionPackageRecipeSchema, metricRecipeSchema, historicalRecipeSchema]);
 export const selfCheckSchema = z
   .object({
     scope: z.string(),
@@ -87,21 +74,11 @@ export const datasetPayloadSchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
-    const legacy = data.recipe.kind === "dsl" || data.recipe.kind === "python";
-    if (data.schema === "workbench.dataset.v2" && "executedCode" in data.recipe)
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Source-text recipes are historical v1 data only" });
-    if (data.schema === "workbench.dataset.v1" && data.recipe.kind === "package" ||
-        data.schema === "workbench.dataset.v2" && legacy)
+    const hasFiles = "files" in data.recipe;
+    if ((data.schema === "workbench.dataset.v2") !== hasFiles)
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Recipe does not match the dataset version" });
-    if (data.schema === "workbench.dataset.v2" && data.recipe.kind === "metric") {
-      const hasPackage = "package" in data.recipe && !!data.recipe.package;
-      const hasLegacy = "legacySource" in data.recipe && !!data.recipe.legacySource;
-      if (hasPackage === hasLegacy)
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Metric datasets require exactly one frozen source" });
-    }
-    if (data.schema === "workbench.dataset.v2" && data.recipe.kind === "package" &&
-        (!data.sourceAnalysis || !data.recipe.packageSha256 || !data.recipe.executionInputSha256))
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Package datasets require sources and execution digests" });
+    if (hasFiles && !data.sourceAnalysis)
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "File recipes require source analysis" });
     const keys = data.columns.map((c) => c.key).sort(),
       sources = data.sourceAnalysis ? data.sourceAnalysis.nodes.filter((n) => n.kind === "output").map((n) => n.key).sort() : (data.outKeyRefs ?? []).map((c) => c.key).sort();
     if (
@@ -173,7 +150,7 @@ export const retrievalAnswersSchema = z
   })
   .strict();
 /** The retriever submits its own query logic; a metric delivery is a separate host entrance. */
-export const submissionRecipeSchema = packageRecipeSchema.omit({ packageSha256: true, executionInputSha256: true });
+export const submissionRecipeSchema = functionPackageRecipeSchema.omit({ filesSha256: true, executionInputSha256: true });
 export const prepareDatasetSchema = z
   .object({
     recipe: submissionRecipeSchema,
@@ -185,7 +162,7 @@ export const prepareDatasetSchema = z
     decisionIds: z.array(id).optional(),
   })
   .strict().superRefine((data, context) => {
-    if (data.sourceAnalysis) context.addIssue({ code: z.ZodIssueCode.custom, message: "Sources are derived from the query package" });
+    if (data.sourceAnalysis) context.addIssue({ code: z.ZodIssueCode.custom, message: "Sources are derived from the query files" });
   });
 export type DatasetPayload = z.infer<typeof datasetPayloadSchema>;
 /**

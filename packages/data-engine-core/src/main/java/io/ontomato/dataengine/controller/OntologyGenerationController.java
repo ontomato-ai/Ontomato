@@ -8,7 +8,6 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONWriter;
 import io.ontomato.dataengine.config.ControllerConst;
-import io.ontomato.dataengine.service.QueryAccessService;
 import io.ontomato.dataengine.service.QueryGrantService;
 import io.ontomato.dataengine.service.agent.*;
 import io.ontomato.dataengine.service.impl.ActionDraftService;
@@ -52,7 +51,7 @@ public class OntologyGenerationController {
   }
 
   private static JSONObject body(Map<String, Object> input) {
-    // Preserve explicit null fields (such as DSL queryPackage.manifest.computation) when converting Spring's request map.
+    // Preserve explicit null parameter values when converting Spring's request map.
     return input == null
         ? new JSONObject()
         : JSON.parseObject(JSON.toJSONString(input, JSONWriter.Feature.WriteMapNullValue));
@@ -73,7 +72,7 @@ public class OntologyGenerationController {
         if (!(body.get("run") instanceof Map<?, ?>) || !(body.get("input") instanceof Map<?, ?>))
           throw AgentHttpException.invalid("run and input must be objects");
         AuthoringContract.validate("hostRun", body.getJSONObject("run"));
-        validateOperation(kind, operation, body.getJSONObject("input"));
+        AuthoringContract.validateOperation(kind, operation, body.getJSONObject("input"));
       }
     }
     return platform.operate(kind, operation, PlatformAuthoringService.Run.parse(body.getJSONObject("run")),
@@ -96,14 +95,8 @@ public class OntologyGenerationController {
       HttpServletRequest request) throws Exception {
     access.authenticated(request);
     var body = body(input);
-    validateOperation(kind, operation, body);
+    AuthoringContract.validateOperation(kind, operation, body);
     return platform.operateExternal(AgentJson.id(run), kind, operation, body, access.current(request));
-  }
-
-  private static void validateOperation(String kind, String operation, JSONObject body) {
-    if ("test".equals(operation)) GenerationOperations.validateFileTest(kind, body);
-    else if ("explain-draft".equals(operation)) GenerationOperations.validateExplainDraft(body);
-    else AuthoringContract.validateOperation(kind, operation, body);
   }
 
   @GetMapping("/{run}/helpers")

@@ -53,8 +53,7 @@ public class OntologyAgentDefinitions {
   }
 
   private void sourceContract(List<Map<String, String>> files) throws Exception {
-    files.add(Map.of("path", "references/query-package.md", "content", resource("ontology-contracts/query-package.md")));
-    files.add(Map.of("path", "references/query-package.schema.json", "content", resource("ontology-contracts/query-package.schema.json")));
+    files.add(Map.of("path", "references/function-package.md", "content", resource("ontology-contracts/function-package.md")));
     files.add(Map.of("path", "references/query-subgraph.md", "content", resource("ontology-contracts/query-subgraph.md")));
     files.add(Map.of("path", "references/query-subgraphs.json", "content", resource("ontology-contracts/examples/query-subgraphs.json")));
     files.add(Map.of("path", "references/query-subgraph.schema.json", "content", resource("ontology-contracts/query-subgraph.schema.json")));
@@ -63,7 +62,7 @@ public class OntologyAgentDefinitions {
   public List<SkillVersion> publish() throws Exception {
     var files = new ArrayList<Map<String, String>>();
     // The retriever reads its own guide to Python packages; the developer contract stays with the generators.
-    for (String path : List.of("SKILL.md", "scripts/dataset.mjs", "references/query-package.md"))
+    for (String path : List.of("SKILL.md", "scripts/dataset.mjs", "references/function-package.md"))
       files.add(
           Map.of("path", path, "content", resource("ontology-skills/data-retrieval/" + path)));
     var dataset = runtime.publishSkill("ontology-retrieval-skills", DATASET_SKILL, files);

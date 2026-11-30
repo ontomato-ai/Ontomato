@@ -78,8 +78,11 @@ runtime host. A check that cannot be admitted does not change the finished reply
 Provider `ontology` publishes analyst and data-retrieval. The retriever mounts
 only data-retrieval, whose package also carries the query commands. New delivery uses
 `node skills/data-retrieval/scripts/dataset.mjs deliver @work/q.json --meta @work/delivery.json`.
-[Query packages](query-package.md) owns the file manifest, parameter bindings and
-Python computation fragment. A plain DSL JSON is the one-file shorthand.
+Submit `recipe.kind = "files"` with `files`, parameter values and column labels.
+Pass one DSL JSON file for a parameterless query, or list the Python entrypoint
+and the files it uses. See [Function files](function-package.md). Delivery freezes
+the accepted files with `filesSha256` and `executionInputSha256`. Metric
+recipes also carry the frozen `files` and actual parameters.
 
 `POST /ontology/retrievals/:id/runs/:runId/outputs` takes existing
 `prepareDatasetSchema` and UUID Idempotency-Key; returns 202 `{id}`.
@@ -217,10 +220,9 @@ MetricView remodeling, general MCP, knowledge governance, stored-data conversion
 and artifact retention stay outside this cutover.
 
 Source analysis is the shared [query subgraph](query-subgraph.md). Java derives
-DSL graphs from the frozen package, then composes the declared Python computation
-fragment. Model metadata supplies only output labels, business self-checks and
-metric-use explanations. The host supplies the admitted question and confirmed
-decision IDs. Legacy stored sources remain read-boundary compatibility.
-`dataset.mjs preview @query.json --meta @delivery.json` executes under the same
-permissions; identical preview/delivery inputs reuse their execution key. No
-preview or extra model round is required before deliver.
+pure DSL sources directly and resolves Python output columns from the executed
+DSL queries and returned keys before masking the final rows. The retriever
+supplies labels and business self-checks. The host supplies the admitted
+question and confirmed decision IDs. Immutable v1 recipes remain readable.
+`dataset.mjs preview work/query.json --meta @work/delivery.json` executes under
+the same permissions. Identical preview and delivery inputs reuse their execution key.
