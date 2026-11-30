@@ -138,7 +138,7 @@ RUN node -e 'import("/tmp/runtime-layout.mjs").then(m => m.checkNoBrokenSymlinks
 LABEL org.opencontainers.image.source="https://github.com/ontomato-ai/Ontomato"
 WORKDIR /app/apps/agent-runtime
 # Import the assembled production graph without starting the service or contacting PostgreSQL.
-RUN node --import tsx --input-type=module -e 'await import("@ontomato/agent-runtime"); await import("@ontomato/agent-runtime/model-reasoning")' \
+RUN node --import tsx --input-type=module -e 'await import("@ontomato/agent-runtime"); await import("@ontomato/agent-runtime/model-reasoning"); await import("@ontomato/agent-runtime/offline-upgrade")' \
  && python -c "import requests, numpy, pandas, sympy, litellm" \
  && ! command -v chromium && ! command -v chromium-browser
 # Root is the supervisor only; worker-launch.py drops each worker to a distinct non-root UID.
