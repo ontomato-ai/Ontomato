@@ -33,6 +33,7 @@ it("renders ABC class path cards, relation pills, popover details on click, and 
   const app = createApp({ render: () => h(SubgraphView, { graph: sampleGraph }) });
   app.provide(shellContextKey, {
     labels: ref({
+      datasetLineage: "Lineage",
       lineageFilters: "Filters",
       lineageFields: "Fields",
       lineageOperations: "Calculations",
@@ -53,7 +54,17 @@ it("renders ABC class path cards, relation pills, popover details on click, and 
     expect(cards[1]!.textContent).toContain("1 fields");
     expect(root.querySelector(".relation-pill")?.textContent?.trim()).toBe("has staff");
     expect(root.querySelectorAll("svg path.relation-path")).toHaveLength(1);
-    expect(root.querySelector(".subgraph-details")?.textContent).toContain("Staff Count");
+    const details = root.querySelector(".subgraph-details")!;
+    expect(details.textContent).toContain("Staff Count");
+    const groups = [...details.querySelectorAll(".detail-group")];
+    expect(groups.map((g) => g.querySelector(".detail-group-label")?.textContent?.trim())).toEqual([
+      "Calculations",
+      "Result columns",
+      "Lineage",
+    ]);
+    const lastGroup = groups.at(-1)!;
+    expect(lastGroup.querySelector(".lineage-query")?.textContent).toBe("Active staff by college");
+    expect(lastGroup.querySelector(".lineage-filter")?.textContent).toBe("Status = Active");
 
     // Clicking the filtered class node opens its popover with filter and field details.
     cards[1]!.click();

@@ -1,9 +1,7 @@
 import { createApp, h, nextTick, ref } from "vue";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import TableRenderer from "../renderers/TableRenderer.vue";
 import { shellContextKey, type ShellContext } from "../context";
-
-vi.mock("../renderers/SubgraphView.vue", () => ({ default: { template: '<div class="test-graph">Lineage graph</div>' } }));
 
 const labels = {
   datasetLineage: "Lineage", showLineage: "Show graph", hideLineage: "Hide graph",
@@ -12,9 +10,9 @@ const labels = {
   filterColumn: (column: string) => `Filter ${column}`, filterSearch: "Search", filterAll: "All", filterEmpty: "(Empty)",
 };
 
-// Readers could not see how a dataset was obtained without switching its card to another tab: the queries and their
-// Conditions and truncation that affect interpretation appear before the rows.
-it("states a dataset's queries and conditions under its table and opens the graph in place", async () => {
+// Readers see a single header row under the table with the lineage graph open by default and query summaries tucked
+// at the bottom of the graph; collapsing hides the graph and its query/filter details together.
+it("keeps a single lineage header under the table and collapses the graph with its query summary", async () => {
   const root = document.createElement("div");
   document.body.append(root);
   const dataset = {
@@ -51,15 +49,23 @@ it("states a dataset's queries and conditions under its table and opens the grap
     const notes = [...root.querySelectorAll(".partial")];
     expect(notes.map(note => note.textContent?.trim())).toEqual(["First 500 rows only"]);
     expect(notes[0].compareDocumentPosition(root.querySelector("table")!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(root.querySelector(".lineage-queries")?.textContent).toContain("Staff by college");
-    expect(root.querySelector(".lineage-filter")?.textContent).toBe("Status = active");
-    expect(root.querySelector(".test-graph")).not.toBeNull();
+    const bar = root.querySelector(".lineage-bar")!;
+    expect(bar.textContent).toContain("Lineage");
+    expect(bar.querySelector(".lineage-queries")).toBeNull();
+    expect(bar.textContent).not.toContain("Staff by college");
+    const graph = root.querySelector(".lineage-graph")!;
+    expect(graph.querySelector(".lineage-queries")?.textContent).toContain("Staff by college");
+    expect(graph.querySelector(".lineage-filter")?.textContent).toBe("Status = active");
+    expect(graph.querySelectorAll(".lineage-filter")).toHaveLength(1);
+    expect(graph.querySelector(".unattached-filters")).toBeNull();
     root.querySelector<HTMLButtonElement>(".lineage-toggle")!.click();
     await nextTick();
-    expect(root.querySelector(".test-graph")).toBeNull();
+    expect(root.querySelector(".lineage-graph")).toBeNull();
+    expect(root.querySelector(".lineage-queries")).toBeNull();
+    expect(root.querySelector(".lineage-bar")?.textContent).toContain("Show graph");
     root.querySelector<HTMLButtonElement>(".lineage-toggle")!.click();
     await nextTick();
-    expect(root.querySelector(".test-graph")).not.toBeNull();
+    expect(root.querySelector(".lineage-graph .lineage-queries")?.textContent).toContain("Staff by college");
     expect(root.querySelector("table")).not.toBeNull();
   } finally {
     app.unmount();
