@@ -65,6 +65,14 @@ describe("persisted domain model settings and upgrade", () => {
       additional_request_parameters: model.additionalRequestParameters,
     });
     expect(lease.litellm_params.extra_headers).toEqual(model.extraHeaders);
+    const lowest = litellmEntry(await models.resolveChat("directory", "main", null, true));
+    expect(lowest.model_info.reasoning_plan).toEqual({
+      "openai-chat-completions": { kind: "standard", selected: "none", actual: "none", levels: ["none", "low", "high", "max"] },
+    });
+    const explicitHigh = litellmEntry(await models.resolveChat("directory", "main", "high", true));
+    expect(explicitHigh.model_info.reasoning_plan).toEqual({
+      "openai-chat-completions": { kind: "standard", selected: "high", actual: "high", levels: ["none", "low", "high", "max"] },
+    });
     await expect(models.resolve("directory", "stale")).rejects.toMatchObject({ code: "MODEL_REASONING_WIRE_UNAVAILABLE" });
   });
   it("shows the saved DeepSeek capability override and keeps incompatible Kimi levels visible in preview", async () => {

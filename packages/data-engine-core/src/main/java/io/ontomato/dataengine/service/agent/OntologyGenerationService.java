@@ -391,6 +391,12 @@ public class OntologyGenerationService {
     long deadline=Instant.parse(row.getString("deadline")).toEpochMilli();
     if(context.expiresAt()!=null) deadline=Math.min(deadline,context.expiresAt());
     var definition=kind.equals("metric")?definitions.metricView(context.owner().domainId(),prompt,context.language(),deadline-System.currentTimeMillis(),skills):definitions.generation(context.owner().domainId(),kind,prompt,context.language(),deadline-System.currentTimeMillis(),skills);
+    if ("explain".equals(kind)) {
+      String level = definition.getString("reasoningLevel");
+      if (level == null || "default".equals(level)) {
+        applyLowestReasoningDefault(context.owner().domainId(), run, definition);
+      }
+    }
     String token=grants.issueForTarget("ontology-generation", run, deadline, context.access(),
         JSONObject.of("executionUserId", context.executionUserId(), "initiatorUserId", context.owner().userId()));
     store.transaction(() -> store.gate(session,run,context.owner()));
@@ -419,6 +425,35 @@ public class OntologyGenerationService {
   public void cancelProvider(String session,String run,Owner owner) {
     store.closeRun(session,run,owner);active.remove(run);
     reconcileCancellation(session,run,owner,false);
+  }
+
+  /** Defaults explain background runs to the target chat model's lowest supported reasoning level when unset. */
+  private void applyLowestReasoningDefault(String domain, String correlation, JSONObject definition) {
+    try {
+      JSONObject options = runtime.json(domain, correlation, "/v1/models/options", "GET", null, null);
+      if (options == null) return;
+      String targetModel = definition.getString("modelId");
+      if (targetModel == null || targetModel.isBlank()) targetModel = options.getString("defaultModel");
+      if (targetModel == null || targetModel.isBlank()) return;
+      JSONArray models = options.getJSONArray("models");
+      if (models == null) return;
+      for (Object item : models) {
+        JSONObject entry = JSONObject.from(item);
+        if (!targetModel.equals(entry.getString("name")) || !"chat".equals(entry.getString("type"))) continue;
+        JSONArray levels = entry.getJSONArray("levels");
+        if (levels == null) return;
+        for (Object levelObj : levels) {
+          if (levelObj instanceof String level && !level.isBlank() && !"default".equals(level)) {
+            definition.put("modelId", targetModel);
+            definition.put("reasoningLevel", level);
+            return;
+          }
+        }
+        return;
+      }
+    } catch (Exception ignored) {
+      // If options cannot be queried (e.g. unit stubs), proceed with the existing definition.
+    }
   }
 
   public static String packageOutputPath(Object entry) {

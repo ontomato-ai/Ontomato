@@ -226,10 +226,28 @@ public class AgentRuntimeClient {
   /** Single-shot tool-less chat completion via agent-runtime without sandbox or session overhead. */
   public String chat(String domain, String correlation, String systemPrompt, String prompt, String model)
       throws Exception {
+    return chat(domain, correlation, systemPrompt, prompt, model, null, false);
+  }
+
+  /**
+   * Single-shot tool-less chat completion via agent-runtime with optional reasoning level and
+   * lowest-reasoning fallback (used for deterministic extraction tasks like column lineage).
+   */
+  public String chat(
+      String domain,
+      String correlation,
+      String systemPrompt,
+      String prompt,
+      String model,
+      String reasoningLevel,
+      boolean preferLowestReasoning)
+      throws Exception {
     JSONObject body = new JSONObject();
     body.put("prompt", prompt);
     if (systemPrompt != null && !systemPrompt.isBlank()) body.put("systemPrompt", systemPrompt);
     if (model != null && !model.isBlank()) body.put("model", model);
+    if (reasoningLevel != null && !reasoningLevel.isBlank()) body.put("reasoningLevel", reasoningLevel);
+    if (preferLowestReasoning) body.put("preferLowestReasoning", true);
     var result = json(domain, correlation, "/v1/models/chat", "POST", body, null);
     return result.getString("content");
   }
