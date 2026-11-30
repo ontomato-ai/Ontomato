@@ -232,6 +232,10 @@
     "value": "Follow domain default · {name}"
   },
   {
+    "key": "panels.modelSettings.usage.followDefaultCurrent",
+    "value": "Current: {level}"
+  },
+  {
     "key": "panels.modelSettings.usage.reasoningDefault",
     "value": "Default (omit)"
   },

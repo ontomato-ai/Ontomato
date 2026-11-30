@@ -90,7 +90,8 @@ final class ChatModelChoices {
             if (levels.isEmpty()) {
                 choices.add(null, followGroup, null, selection(null, null), heldModel == null && omits(heldLevel));
             } else {
-                choices.add(followGroup, levelLabel(library.defaultLevel(), language), text(language, "usage.followDefault"),
+                choices.add(followGroup, text(language, "usage.followDefault"),
+                        text(language, "usage.followDefaultCurrent").replace("{level}", levelLabel(library.defaultLevel(), language)),
                         selection(null, null), heldModel == null && heldLevel == null);
                 choices.add(followGroup, levelLabel(DEFAULT_LEVEL, language), null, selection(null, DEFAULT_LEVEL),
                         heldModel == null && DEFAULT_LEVEL.equals(heldLevel));
