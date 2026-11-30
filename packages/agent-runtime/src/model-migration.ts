@@ -59,26 +59,26 @@ export function durationMs(value: string): number {
   return Math.round((Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0)) * 1000);
 }
 
-const normalizedHeaders = (headers: Record<string, string> = {}) => Object.fromEntries(
+export const normalizedHeaders = (headers: Record<string, string> = {}) => Object.fromEntries(
   Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]).sort(([a], [b]) => a!.localeCompare(b!)),
 );
 
 /** Keep the upstream ID where available, then qualify the name within its connection. */
-function publicName(models: Record<string, ModelEntry>, preferred: string, connection: string): string {
+export function publicName(models: Record<string, ModelEntry>, preferred: string, connection: string): string {
   if (!models[preferred]) return preferred;
   let qualified = `${preferred} (${connection})`;
   for (let suffix = 2; models[qualified]; suffix++) qualified = `${preferred} (${connection}-${suffix})`;
   return qualified;
 }
 
-interface ConnectionSource {
+export interface ConnectionSource {
   provider: ModelProvider;
   apiBase?: string;
   apiKey: string;
 }
 
 /** Reuse a connection with the same upstream, or take a free name derived from its host. */
-function connectionFor(settings: ModelSettingsConfiguration, source: ConnectionSource): string {
+export function connectionFor(settings: ModelSettingsConfiguration, source: ConnectionSource): string {
   const equal = (connection: ConnectionSource) => connection.provider === source.provider
     && connection.apiBase === source.apiBase && connection.apiKey === source.apiKey;
   const found = Object.entries(settings.connections).find(([, connection]) => equal(connection));
