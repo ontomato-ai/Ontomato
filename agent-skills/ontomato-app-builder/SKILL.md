@@ -70,7 +70,7 @@ Start here: pick the row for your task and read only that recipe or component pa
 | Lay out a page, `<page-header>`, split panes, button roles, and container responsiveness | [Layout & page header](references/panel-authoring/recipes/layout-and-page-header.md) · `sdk read docs/components/PageHeader.md` · `TwoPaneLayout.md` |
 | Use `<sdk-*>` dialogs, drawers, notifications, theme tokens, and CSS appearance overrides | [Controls & guardrails](references/panel-authoring/recipes/controls-and-guardrails.md) · `sdk read docs/components/ui-primitives.md` · `sdk read docs/components/theme-tokens.md` |
 | Navigate between entries with flat named URL parameters (`deepLink`, `panelAddress`) | [Flat URL parameters](references/panel-authoring/recipes/url-parameters.md) |
-| Decide between official defaults, `config`, Vue slots, or a custom component | [Component vs. panel responsibility](references/panel-authoring/recipes/component-vs-panel-responsibility.md) |
+| Decide between official defaults, CSS style overrides, `config`, Vue slots, or a custom component | [Component vs. panel responsibility](references/panel-authoring/recipes/component-vs-panel-responsibility.md) |
 | Read projection outputs (`usePanelOutput`) or wire one member's output to another | [Projection outputs](references/panel-authoring/recipes/projection-outputs.md) |
 | Show a list, table, card grid, tabs, or grouped grid | `sdk read docs/components/ObjectList.md` · `sdk read docs/components/GroupedGrid.md` |
 | Filter or sort a list by field/status, or bind read parameters & component events | [Bind read parameters & events](references/panel-authoring/recipes/bind-read-parameters-and-events.md) · `sdk read docs/components/ObjectList.md` |
