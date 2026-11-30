@@ -625,6 +625,10 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
             var refusal = systemDeletionRefusal(previous, lang);
             if (refusal != null) throw refusal;
           }
+          Object rawStatus = json.get("status");
+          if (!(rawStatus instanceof String status) || !ActionForm.isStoredStatus(status))
+            throw new OwnerFieldRefusal("ACTION_STATUS_INVALID", "/status", "invalid_option",
+                INVALID_STORED_STATUS + ", received " + JSON.toJSONString(rawStatus));
           if (!(json.get("function") instanceof JSONObject rawFunction)) throw new IllegalArgumentException("Action.function: expected an embedded Function object");
           Function parsedFunction = Function.fromInput(rawFunction);
           Action action = json.to(Action.class);
