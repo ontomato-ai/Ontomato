@@ -213,8 +213,12 @@ The agents list is the same shape with `platform:AgentDefinition.conversationCan
 ## Template wiring
 
 A conversation workbench normally gives the chat column a definite height. `<projection>` renders inside the platform's
-`.sdk-panel-member` wrapper, so size that wrapper in the panel CSS when the chat or preview must fill its cell; do not
-write rules inside the component and do not rely on the member box to infer the cell height.
+`.sdk-panel-member` wrapper, so size that wrapper in the panel CSS when the chat or preview must fill its cell — the
+component inside cannot infer the cell height for you. To adjust the visual appearance of `AgentChat`, `ObjectList`, or
+`AgentPicker` (such as hiding a built-in header button, changing card height, or adjusting colors and spacing), write
+scoped panel CSS under a container class or `[data-member="<slot>"]` using the part names published for this release in
+`docs/components/<Name>.md`; reserve `config` for behavior and data. See
+[Override official component appearance with panel CSS](controls-and-guardrails.md#override-official-component-appearance-with-panel-css).
 
 ```css
 .workbench {

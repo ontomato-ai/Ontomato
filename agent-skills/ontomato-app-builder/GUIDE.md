@@ -79,11 +79,18 @@ full-width detail), read the [management page wiring recipes](references/managem
 2. **Respect boundaries and lookup order.**
    - **Hierarchy**: platform sidebar → default app menu or a [frame for shared state](references/templates/app-frame/README.md) →
      current entry panel → nested panels, projections, and data-free SDK UI primitives.
-   - **Components first**: follow the four-step order — (1) official defaults, (2) `config` (`ObjectList` `columns` /
+   - **Components first, CSS for appearance, `config` for behavior and data**: follow the lookup order — (1) official
+     defaults, (2) panel CSS and `--sdk-*` theme tokens for appearance (size, spacing, colors, arrangement, showing or
+     hiding a built-in part — never request a platform config option for visual styling; prefer the part class names
+     published for this release in `docs/components/<Name>.md` and `components.json`, while unlisted internal classes
+     may also be styled as implementation details), (3) `config` for behavior and data (`ObjectList` `columns` /
      `valueMap` / `rowActions`, `ObjectSummary`, `ObjectHeader`, `ObjectForm` `presentation` / `groups` / `actions`,
-     `OperationButton` `hideWhenUnavailable`), (3) standard Vue slots (`#cell-<key>`, `#actions`, `#row-detail`,
-     `#field-<dotPath>`) with a slot-only domain component in `manifest.components` or nested `<projection :inputs="{ target: ref }">`,
-     (4) a dedicated domain component only as a last resort.
+     `OperationButton` `hideWhenUnavailable` — hiding a button is appearance, making a disallowed action clickable is
+     not), (4) standard Vue slots (`#cell-<key>`, `#actions`, `#row-detail`, `#field-<dotPath>`) with a slot-only domain
+     component in `manifest.components` or nested `<projection :inputs="{ target: ref }">`, (5) a dedicated domain
+     component only as a last resort. See
+     [Controls & guardrails](references/panel-authoring/recipes/controls-and-guardrails.md#override-official-component-appearance-with-panel-css)
+     for examples (hiding a built-in button, adjusting card height, changing the primary color).
    - **Panels lay out and wire**: write layout in normal HTML, CSS (`@container`), and Vue, and reuse SDK layout tags
      such as `<two-pane-layout>` when they match the interaction. Place
      `<page-header>` at the top of `panel.html` when needed and wire edit Save/Discard with `usePanelFormDraft("form")`.
@@ -101,7 +108,7 @@ registered `target.projectionId`.
 | Command | Result |
 | --- | --- |
 | `sdk read docs/components.md` | Compact grouped overview of panel-usable components (one line each, linking to per-component single pages) |
-| `sdk read docs/components/<Name>.md` | Full single-page reference for one component (data ports, configuration, expanded types, outputs, slots, events) |
+| `sdk read docs/components/<Name>.md` | Full single-page reference for one component (data ports, configuration, expanded types, outputs, slots, events, and this release's published style parts) |
 | `sdk read docs/components/ui-primitives.md`, `docs/components/theme-tokens.md` | `<sdk-*>` UI primitives, `v-sdk-*` directives, and `--sdk-*` theme tokens |
 | `sdk read components.json` | The same current SDK's machine-readable component, UI primitive (`uiPrimitives`, `uiDirectives`) and theme token (`themeTokens`) catalogue |
 | `sdk icons` | Icon choices for applications from the current SDK |

@@ -8,10 +8,15 @@
   `window.innerWidth` or viewport units (`vh`/`vw`/`dvh`) so the same code works full-page, embedded in another panel,
   and beside a conversation. When the container has no definite height, grow naturally with content; when it has a
   definite height, either grow and let the outer container scroll or fill the container and scroll the needed sub-region.
-- **Projection member boxes.** Every `<projection>` renders inside the platform's `.sdk-panel-member` wrapper. That
-  wrapper is part of the panel's own layout: when a member must fill a definite-height grid or flex cell, constrain the
-  wrapper explicitly (for example `.chat-column > .sdk-panel-member { height: 100%; min-height: 0; }`). Without that
-  declaration the member box grows with its content; the component inside cannot infer the cell height for you.
+- **Projection member boxes & component appearance.** Every `<projection>` renders inside the platform's
+  `.sdk-panel-member[data-member="<slot>"]` wrapper. That wrapper is part of the panel's own layout: when a member must
+  fill a definite-height grid or flex cell, constrain the wrapper explicitly (for example
+  `.chat-column > .sdk-panel-member { height: 100%; min-height: 0; }`). Without that declaration the member box grows
+  with its content; the component inside cannot infer the cell height for you. To adjust an official component's visual
+  appearance (size, spacing, colors, arrangement, or hiding a built-in part), write scoped panel CSS targeting
+  `[data-member="<slot>"]` and the component's published part names from `docs/components/<Name>.md` (or override
+  `--sdk-*` theme tokens) rather than asking for appearance `config` options; see
+  [Override official component appearance with panel CSS](controls-and-guardrails.md#override-official-component-appearance-with-panel-css).
 - **Reuse SDK layout components when they fit.** Use `<two-pane-layout>` (`sdk read docs/components/TwoPaneLayout.md`)
   for master-detail split panes with built-in narrow-screen detail switching and back handling (or `<workbench-layout>`
   for workbench shells); use normal HTML, CSS grid/flex, and Vue for other layouts. Start from a matching

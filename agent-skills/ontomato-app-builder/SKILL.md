@@ -68,7 +68,7 @@ Start here: pick the row for your task and read only that recipe or component pa
 | Pick a starter page layout (catalog + detail, split editor, modal edit, app frame) | [Page templates](references/templates/README.md) · [Panel authoring guide](references/panel-authoring/SKILL.md) |
 | Move an existing page into the product layer | [Migrate an existing page](references/migrate-existing-page.md) · [App decomposition](references/app-standard/SKILL.md) |
 | Lay out a page, `<page-header>`, split panes, button roles, and container responsiveness | [Layout & page header](references/panel-authoring/recipes/layout-and-page-header.md) · `sdk read docs/components/PageHeader.md` · `TwoPaneLayout.md` |
-| Use `<sdk-*>` dialogs, drawers, notifications, and scoped CSS rules | [Controls & guardrails](references/panel-authoring/recipes/controls-and-guardrails.md) · `sdk read docs/components/ui-primitives.md` |
+| Use `<sdk-*>` dialogs, drawers, notifications, theme tokens, and CSS appearance overrides | [Controls & guardrails](references/panel-authoring/recipes/controls-and-guardrails.md) · `sdk read docs/components/ui-primitives.md` · `sdk read docs/components/theme-tokens.md` |
 | Navigate between entries with flat named URL parameters (`deepLink`, `panelAddress`) | [Flat URL parameters](references/panel-authoring/recipes/url-parameters.md) |
 | Decide between official defaults, `config`, Vue slots, or a custom component | [Component vs. panel responsibility](references/panel-authoring/recipes/component-vs-panel-responsibility.md) |
 | Read projection outputs (`usePanelOutput`) or wire one member's output to another | [Projection outputs](references/panel-authoring/recipes/projection-outputs.md) |
@@ -107,8 +107,16 @@ machine checks cannot enforce:
    Actions, or owner reads. Use `usePanelOutput` only for wiring, visibility/equality/zero checks, or text-only slots;
    never present loaded row counts as a paged `total`.
 4. **No automatic writes on display.** Writes happen only on explicit user action or an explicit agent `page_action`.
-5. **Reuse first, follow lookup order.** Check existing components/panels first, advancing only when needed: official
-   defaults → `config` → official Vue slots → custom domain component as last resort. Official components are not split
+5. **Reuse first, style overrides for appearance, `config` for behavior and data.** Check existing components/panels
+   first, advancing only when needed: (1) official defaults → (2) panel CSS overrides and `--sdk-*` theme tokens for
+   appearance (size, spacing, colors, arrangement, showing or hiding a built-in part — never request a platform config
+   knob for appearance) → (3) `config` for behavior and data only (what clicking does, which data/fields/operations to
+   read or invoke, who can act; hiding a button is appearance, whereas making a disallowed action clickable is not) →
+   (4) official Vue slots → (5) custom domain component as last resort. When styling inside an official component,
+   prefer the part class names published for this SDK release in `docs/components/<Name>.md` and `components.json`
+   (unlisted internal classes may also be styled as implementation details); see
+   [Controls & guardrails](references/panel-authoring/recipes/controls-and-guardrails.md) for concrete CSS examples
+   (hiding a built-in button, adjusting card height, changing the primary color). Official components are not split
    into platform-only and application-usable tiers: when a generic page-building block is missing, report the gap for
    the platform to fill rather than changing product code. Escalate missing business reads or Actions to the owner.
    Give each `ObjectList` column an explicit `labelKey` in `content.messages`.
