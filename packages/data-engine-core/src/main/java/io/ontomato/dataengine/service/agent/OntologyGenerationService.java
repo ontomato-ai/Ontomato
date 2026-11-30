@@ -117,6 +117,14 @@ public class OntologyGenerationService {
 
   /** Captures the initiating request context before handing background generation off the servlet thread. */
   public OntologyAgentAccess.Context captureContext(Owner owner, String lang) {
+    return captureContext(owner, lang, Instant.now().plusSeconds(deadlineSeconds("explain")).toEpochMilli());
+  }
+
+  public OntologyAgentAccess.Context captureBatchContext(Owner owner, String lang) {
+    return captureContext(owner, lang, Long.MAX_VALUE);
+  }
+
+  private OntologyAgentAccess.Context captureContext(Owner owner, String lang, long deadline) {
     var existing = CURRENT_CONTEXT.get();
     if (existing != null) {
       return lang == null ? existing : new OntologyAgentAccess.Context(
@@ -127,7 +135,6 @@ public class OntologyGenerationService {
     if (!(request instanceof org.springframework.web.context.request.ServletRequestAttributes)) {
       return null;
     }
-    long deadline = Instant.now().plusSeconds(deadlineSeconds("explain")).toEpochMilli();
     var captured = asOwner(
         new QueryAccessService.GrantUser(owner.userId(), owner.domainId()),
         () -> callers.getObject().ownerContext(
@@ -167,7 +174,7 @@ public class OntologyGenerationService {
         permissions.getDataPermission(actor.userId(), domain), null, null, null);
   }
 
-  private Owner owner(String domain) {
+  public Owner owner(String domain) {
     var owner = CURRENT.get();
     if (owner == null) {
       User user = SystemUtils.getCurUser();
@@ -575,6 +582,18 @@ public class OntologyGenerationService {
                   && (!row.getJSONObject("request").getBooleanValue("agentChannel") || row.getJSONObject("observed_state")!=null && "stopped".equals(row.getJSONObject("observed_state").getString("status")))))
           && cleanupRetries.due(run))
         close(row.getString("session_id"), run, OntologyAgentStore.owner(row));
+    }
+  }
+
+  /** Records trusted Java output under the same evidence contract as a completed model run. */
+  public String recordDeterministicExplanation(Owner owner, String source, String digest, int version,
+      JSONObject acceptedResult) {
+    var ids = open("explain", UUID.randomUUID().toString(), source, owner, false);
+    String run = ids.getString("runId");
+    try (var delivery = new Generation(ids.getString("sessionId"), run, owner)) {
+      store.update("UPDATE ontology_agent_runs SET open=false,observed_state=?::jsonb WHERE id=?",
+          AgentJson.json(JSONObject.of("status", "stopped", "stopReason", "stop")), uuid(run));
+      return delivery.settle(() -> delivery.acceptExplanation(digest, version, acceptedResult));
     }
   }
 
