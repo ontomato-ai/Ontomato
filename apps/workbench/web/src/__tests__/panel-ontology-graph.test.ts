@@ -579,3 +579,50 @@ it("fits the view when the canvas first appears, so a graph shown after an empty
   await vi.waitFor(() => expect(document.querySelector(".mock-g6-canvas")).not.toBeNull());
   await vi.waitFor(() => expect(canvasRecorder.fitCalls).toBeGreaterThan(0));
 });
+
+
+it.each(["forbidden", "error"] as const)("replaces an unreadable initial graph with its %s state and restores the canvas on retry", async (status) => {
+  const projection = graphProjection("unreadable-graph");
+  const manifest = definePanel({
+    state: {},
+    members: { graph: { target: { projectionId: projection.id } } },
+  });
+  const panel = panelRecord("panel-unreadable-graph", "Capability Map", manifest);
+  panel.content.html = `<div id="app"><Projection slot="graph"></Projection></div>`;
+  const use = panelUse("use-unreadable-graph", "unreadable-graph", panel.id, "/ontology/assets/capability-map");
+  let readable = false;
+  installPlatform(hostWith({ [projection.id]: projection }, (request) => {
+    const read = frameDatum(request, "graph", projection);
+    if (!read) return;
+    if (read.dataName === "counts") return read.ready({ counts: [] });
+    if (read.dataName === "start") {
+      if (!readable) return Response.json(status === "forbidden"
+        ? { status: "forbidden" }
+        : { status: "error", message: "Unavailable" });
+      return read.ready({ node: { className: USER, primaryKey: "u-retry", label: "Restored", layer: "governance" } });
+    }
+    if (read.dataName === "neighbors") {
+      return read.ready({
+        node: { className: USER, primaryKey: "u-retry", label: "Restored", layer: "governance" },
+        neighbors: [], edges: [], relations: [],
+      });
+    }
+  }));
+  const frame = panelFrame();
+  platformPanelHost("app-test", use, ignoreChanges).frame(frame, registered("app-test", use, panel), true);
+  writePanelDocument(registered("app-test", use, panel), use.path, { mode: "instance" });
+  inside(frame);
+  const { mountPanel } = await import("../../../../../packages/apps-sdk/src/panel/mount");
+  const mounted = await mountPanel({});
+
+  await vi.waitFor(() => expect(document.querySelector(`[data-graph-state="${status}"]`)).not.toBeNull());
+  expect(document.querySelector(".mock-g6-canvas")).toBeNull();
+  readable = true;
+  if (status === "error") {
+    document.querySelector<HTMLButtonElement>('[data-graph-state="error"] button')!.click();
+  } else {
+    await mounted.context.instance.refreshObjects();
+  }
+  await vi.waitFor(() => expect(document.querySelector(".mock-g6-canvas")).not.toBeNull());
+  expect(document.querySelector(`[data-graph-state="${status}"]`)).toBeNull();
+});

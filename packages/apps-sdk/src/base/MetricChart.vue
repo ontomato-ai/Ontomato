@@ -342,7 +342,7 @@ defineExpose({
       </button>
     </div>
 
-    <DataState :result="result" :labels="labels">
+    <DataState :result="result" :labels="labels" fill>
       <template #default="{ value }">
         <div v-if="activeViewMode === 'table'" class="sdk-metric-chart-table-overlay" data-testid="metric-chart-data-overlay">
           <div class="sdk-metric-chart-table-body">

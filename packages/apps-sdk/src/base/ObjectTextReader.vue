@@ -287,7 +287,7 @@ const labels = useDataStateLabels(props.emptyText ? () => panel.t(props.emptyTex
 <template>
   <div class="sdk-object-text-reader">
     <template v-if="recordData">
-      <data-state :result="recordData as DataStateResult" :labels="labels">
+      <data-state :result="recordData as DataStateResult" :labels="labels" fill>
         <div
           v-if="renderMode === 'markdown' && markdownSections"
           class="sdk-object-text-reader-markdown"

@@ -332,6 +332,7 @@ defineExpose({ fit, zoomIn, zoomOut, actualSize, scale });
       :result="graphState"
       :labels="dataStateLabels"
       :empty-hint="emptyDescription"
+      fill
     >
     <template #default>
       <div
@@ -528,6 +529,10 @@ defineExpose({ fit, zoomIn, zoomOut, actualSize, scale });
 
 <style scoped>
 .sdk-product-asset-graph-host {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   min-width: 0;
   max-width: 100%;
 }

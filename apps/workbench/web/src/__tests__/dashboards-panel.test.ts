@@ -834,7 +834,7 @@ describe("builtin-product-dashboards panel", () => {
     // Clicking Parameters on the chart card opens ObjectForm with the card name in the dialog title.
     chartCardEl.querySelector<HTMLButtonElement>('[data-action="card-parameters"]')!.click();
     await vi.waitFor(() => {
-      expect(document.body.textContent).toContain("Revenue by Region · Edit parameters");
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Revenue by Region");
       expect(document.body.textContent).toContain("Fiscal year");
     });
 

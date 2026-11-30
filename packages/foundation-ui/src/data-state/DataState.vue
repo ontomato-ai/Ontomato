@@ -17,6 +17,8 @@ const props = defineProps<{
   labels: DataStateLabels;
   /** Optional secondary hint shown beneath the empty message when `result` is un-narrowed `empty`. */
   emptyHint?: string;
+  /** Center a replacement state within the available height of a content region. */
+  fill?: boolean;
 }>();
 defineSlots<{
   /** The datum's value, once the owner answered with one. */
@@ -36,16 +38,17 @@ const forbiddenText = computed(() => {
 
 <template>
   <slot v-if="result.status === 'ready'" :value="result.value"></slot>
-  <div v-else-if="result.status === 'loading'" class="fui-data-state" aria-busy="true">
+  <div v-else-if="result.status === 'loading'" class="fui-data-state" :class="{ 'fui-data-state-fill': fill }" aria-busy="true">
     <el-skeleton :rows="3" animated></el-skeleton>
   </div>
-  <div v-else-if="result.status === 'error'" class="fui-data-state fui-data-state-error">
+  <div v-else-if="result.status === 'error'" class="fui-data-state fui-data-state-error" :class="{ 'fui-data-state-fill': fill }">
     <p role="alert">{{ result.message }}</p>
     <el-button v-if="result.retry" text type="primary" size="small" @click="result.retry()">{{ labels.retry }}</el-button>
   </div>
   <div
     v-else-if="result.status === 'empty'"
     class="fui-data-state fui-data-state-empty"
+    :class="{ 'fui-data-state-fill': fill }"
     data-state="empty"
     :data-empty="result.narrowed ? 'no-match' : 'none'"
     role="status"
@@ -73,13 +76,14 @@ const forbiddenText = computed(() => {
   <div
     v-else-if="result.status === 'forbidden'"
     class="fui-data-state fui-data-state-forbidden"
+    :class="{ 'fui-data-state-fill': fill }"
     data-state="forbidden"
     role="status"
   ><svg
     class="fui-data-state-icon" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
   ><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg><p class="fui-data-state-message">{{ forbiddenText }}</p></div>
-  <p v-else class="fui-data-state" :data-state="result.status" role="status">{{ labels[result.status] }}</p>
+  <p v-else class="fui-data-state" :class="{ 'fui-data-state-fill': fill }" :data-state="result.status" role="status">{{ labels[result.status] }}</p>
 </template>
 
 <style scoped>
@@ -120,5 +124,18 @@ const forbiddenText = computed(() => {
 .fui-data-state-icon {
   flex: none;
   color: var(--el-text-color-placeholder);
+}
+.fui-data-state-fill {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--spacing-lg, 16px);
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 </style>
