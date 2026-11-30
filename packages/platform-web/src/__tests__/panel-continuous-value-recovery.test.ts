@@ -85,6 +85,7 @@ async function mountValueDatum(hasObserve = true) {
       return () => { observation.stopped = true; };
     } }),
     requests: { request() { throw new Error("Unexpected request"); } },
+    confirmOperation() { throw new Error("Unexpected operation"); },
     expandPageComposer: () => false, async navigate() {}, nested() { throw new Error("Unexpected nested read"); },
     use: { applicationId: "fixture", useId: "task-value" }, messages: {}, locale: ref("en"), defaultLocale: "en",
   });
