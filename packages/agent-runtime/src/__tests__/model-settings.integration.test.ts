@@ -69,7 +69,39 @@ describe("persisted domain model settings and upgrade", () => {
     expect(explicitHigh.model_info.reasoning_plan).toEqual({
       "openai-chat-completions": { kind: "standard", selected: "high", actual: "high", levels: ["none", "low", "high", "max"] },
     });
+    const preferLowestDefault = litellmEntry(await models.resolveChat("directory", null, null, true));
+    expect(preferLowestDefault.model_info.reasoning_plan).toEqual({
+      "openai-chat-completions": { kind: "standard", selected: "none", actual: "none", levels: ["none", "low", "high", "max"] },
+    });
+    const explicitDefaultOverride = litellmEntry(await models.resolveChat("directory", "main", "default", true));
+    expect(explicitDefaultOverride.model_info.reasoning_plan).toEqual({
+      "openai-chat-completions": { kind: "omit" },
+    });
+    const explicitHighOverride = litellmEntry(await models.resolveChat("directory", "main", "high", true));
+    expect(explicitHighOverride.model_info.reasoning_plan).toEqual({
+      "openai-chat-completions": { kind: "standard", selected: "high", actual: "high", levels: ["none", "low", "high", "max"] },
+    });
+    const hiddenLowest = litellmEntry(await models.resolveChat("directory", "hidden", null, true));
+    expect(hiddenLowest.model_info.reasoning_plan).toEqual({
+      "openai-chat-completions": { kind: "omit" },
+    });
     await expect(models.resolve("directory", "stale")).rejects.toMatchObject({ code: "MODEL_REASONING_WIRE_UNAVAILABLE" });
+  });
+  it("resolves lowest reasoning for unset one-shot chat even when domain default reasoning is high", async () => {
+    const model = { type: "chat" as const, model: "deepseek-flash", connection: "official" };
+    await models.save("lowest-default-override", {
+      ...emptyModelSettings(),
+      connections: { official: { provider: "deepseek" as const, apiKey: "private-key" } },
+      models: { main: model },
+      defaultModel: "main",
+      defaultReasoningLevel: "high",
+    });
+    expect(litellmEntry(await models.resolveChat("lowest-default-override", null, null, false)).model_info.reasoning_plan).toEqual({
+      "openai-chat-completions": { kind: "standard", selected: "high", actual: "high", levels: ["none", "low", "high", "max"] },
+    });
+    expect(litellmEntry(await models.resolveChat("lowest-default-override", null, null, true)).model_info.reasoning_plan).toEqual({
+      "openai-chat-completions": { kind: "standard", selected: "none", actual: "none", levels: ["none", "low", "high", "max"] },
+    });
   });
   it("shows the saved DeepSeek capability override and keeps incompatible Kimi levels visible in preview", async () => {
     const moonshot = describeModelReasoning("moonshot", undefined, "kimi-k3");

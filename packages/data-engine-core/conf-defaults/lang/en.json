@@ -281,7 +281,7 @@
   },
   {
     "key": "panels.modelSettings.usage.tasks.explain.help",
-    "value": "Explains ontology action code and parameters for reviewers."
+    "value": "Explains function and action code. When left unset, ad-hoc query explanations use the model's lowest reasoning level for speed while saved function explanations use the model default; if summary columns are wrongly masked after switching models, raise the level here."
   },
   {
     "key": "panels.modelSettings.usage.tasks.metric.label",
