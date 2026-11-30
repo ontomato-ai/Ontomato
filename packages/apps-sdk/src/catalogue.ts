@@ -817,8 +817,26 @@ const components: readonly ComponentMetadata[] = [
     role: "presentation",
     group: "layout",
     meaning:
-      "Draws a page header \u2014 a back link, an optional leading visual, a title, a description and right-side actions, with the page's own draft controls; use at the top of a panel's content.\n\n- The title is plain text, a locale map or a projection-bound component, so a header can name the record the page follows without the page assembling it.\n- It asks nothing of the platform host and lays itself out by its own width, so a panel places it and a narrow column still reads.\n- The back button only emits `back`; on a detail entry wire `@back` to `usePanelContext().navigateBack(catalogPath)` so the host steps back to the in-platform previous page or falls back to the catalog, and use `usePanelBack` for panel-local views.\n- Save and Discard appear only when the page hands it a draft; a header without one is a title bar.\n- When another panel embeds it, only the actions and the draft controls are drawn, in one compact row, and a header with neither draws nothing.",
+      "Draws a page header \u2014 a back link, an optional leading visual, a title, a description and right-side actions, with the page's own draft controls; use at the top of a panel's content.\n\n- The title is plain text, a locale map or a projection-bound component, so a header can name the record the page follows without the page assembling it.\n- It asks nothing of the platform host and lays itself out by its own width, so a panel places it and a narrow column still reads.\n- The back button only emits `back`; on a detail entry wire `@back` to `usePanelContext().navigateBack(catalogPath)` so the host steps back to the in-platform previous page or falls back to the catalog, and use `usePanelBack` for panel-local views.\n- Save and Discard appear only when the page hands it a draft; a header without one is a title bar.\n- When another panel embeds it, the header adds `.nested`, keeps `#title` and other slots mounted so record projections stay active, and hides the heading block by default (and collapses the whole header when no actions are present). An embedding panel can reveal the heading with CSS on the published style parts.",
     configProps: ["title", "description", "backLabel", "density", "draft", "labels"],
+    parts: [
+      {
+        selector: ".sdk-page-header",
+        description: "Page header root element; carries `.nested` when rendered inside another panel (defaulting to hidden when nested without visible actions).",
+      },
+      {
+        selector: ".sdk-page-header-text",
+        description: "Heading block holding leading media, back button, title slot or heading, and description (hidden by default inside a nested panel).",
+      },
+      {
+        selector: ".sdk-page-header-back",
+        description: "Back button rendered inside the heading block when `backLabel` is provided.",
+      },
+      {
+        selector: ".sdk-page-header-actions",
+        description: "Right-side container for action buttons, controls, and Save/Discard draft actions.",
+      },
+    ],
   }),
   defineComponentMeta({
     componentId: "AppMenu",

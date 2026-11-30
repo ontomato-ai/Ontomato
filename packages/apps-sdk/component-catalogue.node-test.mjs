@@ -908,6 +908,12 @@ test("the built SDK's components.json is the catalogue its contract declares", (
         ".agent-menu",
         ".agent-option",
       ],
+      PageHeader: [
+        ".sdk-page-header",
+        ".sdk-page-header-text",
+        ".sdk-page-header-back",
+        ".sdk-page-header-actions",
+      ],
     };
     for (const [componentId, requiredSelectors] of Object.entries(expectedStyleParts)) {
       const entry = written.components.find((item) => item.componentId === componentId);
