@@ -60,7 +60,8 @@ class ApplicationCatalogEntryMenuTest {
         var authorization = EntryAuthorizationFixture.allowEntries();
         var grants = mock(IdentityPrincipalDirectory.class);
         var user = new QueryAccessService.GrantUser("reader", "domain-a");
-        var conversation = new ApplicationPanelUse("ops-diagnosis", "ops-diagnosis", null, "/ops/diagnosis", null, Map.of("en", "New chat"), null, null, null, null,
+        var conversation = new ApplicationPanelUse("ops-diagnosis", "ops-diagnosis", null, "/ops/diagnosis",
+            new DefaultAgentTarget("preset", null, "ops-diagnosis"), Map.of("en", "New chat"), null, null, null, null,
             ApplicationPanelUse.FRAME_CONVERSATION_KIND, null);
         var grouped = new ApplicationPanelUse("ops-results", "ops-results", "builtin-product-ops-results", "/ops/results", null, Map.of("en", "Test results"), null, null, "autotest", null, null, null);
         var detail = hiddenUse("ops-case-detail");
@@ -72,7 +73,6 @@ class ApplicationCatalogEntryMenuTest {
             "entry", JSONObject.of("path", "/ops", "renderer", "operations"),
             "names", Map.of("en", "Operations diagnosis"),
             "groups", List.of(autotestGroup, unusedGroup),
-            "panelSettings", JSONObject.of("framePanelId", "builtin-product-ops-frame"),
             "panelUses", List.of(conversation, grouped, detail));
 
 

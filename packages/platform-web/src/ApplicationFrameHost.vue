@@ -20,6 +20,7 @@ import { localizedApplicationText } from "@ontomato/contracts/application-metada
 import type { PanelManifest } from "@ontomato/contracts/panel-manifest";
 import {
   isBuiltinProductId,
+  isFrameConversationEntry,
   isNativeApplicationEntry,
   type ApplicationEntryMenu,
   type ApplicationOpenResponse,
@@ -36,7 +37,7 @@ import {
 } from "./panel-host";
 import { usePanelConversationDisplay } from "./panel-conversation-display";
 import { usePanelSessionRuns } from "./panel-session-runs";
-import { useApplicationCatalog } from "./catalog";
+import { builtinApplicationForPath, panelEntryApplication, useApplicationCatalog } from "./catalog";
 import {
   applicationFrameHostKey,
   frameAddressState,
@@ -44,6 +45,7 @@ import {
   type PanelFrameRegistration,
 } from "./application-frame-context";
 import { routeEntryPath, routeOpenedEntry } from "./panel-entries";
+import FrameConversationApplicationHost from "./FrameConversationApplicationHost.vue";
 
 export interface ApplicationFrameSpec {
   applicationId: string;
@@ -139,8 +141,64 @@ const routeOpened = computed<ApplicationOpenResponse | null>(() =>
   props.openedEntry ?? routeOpenedEntry(route, routeEntryPath(route)),
 );
 
+/** The application this route belongs to, even when that application has no outer frame panel. */
+const routeApplicationId = computed(() =>
+  props.frame?.applicationId
+  ?? matchingPanelEntry.value?.applicationId
+  ?? routeOpened.value?.applicationId
+  ?? builtinApplicationForPath(route.path)?.id
+  ?? panelEntryApplication(route.path)
+  ?? null,
+);
+
+watch(
+  () => {
+    const applicationId = routeApplicationId.value;
+    if (!applicationId) return null;
+    const registeredMenu = matchingPanelEntry.value?.applicationId === applicationId
+      ? matchingPanelEntry.value.menu
+      : routeOpened.value?.applicationId === applicationId
+        ? routeOpened.value.menu
+        : null;
+    return registeredMenu?.panelUses.some(isFrameConversationEntry) ? applicationId : null;
+  },
+  (applicationId) => {
+    if (!applicationId) return;
+    const app = catalog.applicationById(applicationId);
+    if (!app || app.panelUses === undefined) {
+      void catalog.ensureApplication(applicationId).catch(error => console.error(error));
+    }
+  },
+  { immediate: true },
+);
+
+/** An application that registers a frame conversation is hosted by the standard conversation shell, not a frame panel. */
+const conversationHost = computed(() => {
+  const applicationId = routeApplicationId.value;
+  if (!applicationId || props.blocked) return null;
+  const registeredMenu = matchingPanelEntry.value?.applicationId === applicationId
+    ? matchingPanelEntry.value.menu
+    : routeOpened.value?.applicationId === applicationId
+      ? routeOpened.value.menu
+      : null;
+  const app = catalog.applicationById(applicationId);
+  const panelUses = registeredMenu?.panelUses ?? app?.panelUses;
+  const conversationEntry = panelUses?.find(isFrameConversationEntry);
+  if (!conversationEntry) return null;
+  return {
+    applicationId,
+    conversationEntry,
+    menu: registeredMenu ?? {
+      names: app?.names,
+      singleEntry: app?.singleEntry ?? false,
+      groups: app?.groups ?? [],
+      panelUses: panelUses ?? [],
+    },
+  };
+});
+
 const effectiveFrame = computed<EffectiveFrame | null>(() => {
-  if (props.blocked) return null;
+  if (props.blocked || conversationHost.value) return null;
   const hostFrame = props.frame;
   const panel = matchingPanelEntry.value;
 
@@ -199,7 +257,9 @@ const frameKey = computed(() =>
 const catalogApp = computed(() =>
   effectiveFrame.value
     ? catalog.applicationById(effectiveFrame.value.applicationId)
-    : null,
+    : routeApplicationId.value
+      ? catalog.applicationById(routeApplicationId.value)
+      : null,
 );
 
 const matchingOpenedEntry = computed<ApplicationOpenResponse | null>(() => {
@@ -545,6 +605,14 @@ provide(applicationFrameHostKey, {
 
 <template>
   <div class="application-frame-host">
+    <FrameConversationApplicationHost
+      v-if="conversationHost"
+      :key="conversationHost.applicationId"
+      :application-id="conversationHost.applicationId"
+      :menu="conversationHost.menu"
+      :conversation-entry="conversationHost.conversationEntry"
+    />
+    <template v-else>
     <PanelHost
       v-if="effectiveFrame && port && !frameFailed"
       v-show="frameSurfaceReady"
@@ -573,6 +641,7 @@ provide(applicationFrameHostKey, {
         <slot />
       </div>
     </div>
+    </template>
   </div>
 </template>
 

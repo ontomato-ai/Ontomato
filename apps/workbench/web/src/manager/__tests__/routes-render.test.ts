@@ -246,12 +246,14 @@ describe("the open-source platform's conversations", () => {
     ).not.toBeNull());
   });
 
-  // Operations diagnosis conversation is owned by builtin-product-ops-frame as a frame-conversation entry.
-  it("/ops/diagnosis is declared as a frame-conversation entry on builtin-product-ops-frame", () => {
+  // Operations diagnosis is a conversation application: its registered conversation entry is hosted by the platform shell.
+  it("/ops/diagnosis is declared as a frame-conversation entry without an ops frame panel", () => {
     const operations = catalogFixture().find((app) => app.id === "operations");
-    expect(operations?.framePanelId).toBe("builtin-product-ops-frame");
+    expect(operations?.framePanelId).toBeUndefined();
     const diagnosisUse = operations?.panelUses?.find((use) => use.path === "/ops/diagnosis");
     expect(diagnosisUse && "kind" in diagnosisUse ? diagnosisUse.kind : undefined).toBe("frame-conversation");
+    expect(diagnosisUse && "defaultAgent" in diagnosisUse ? diagnosisUse.defaultAgent : undefined)
+      .toEqual({ kind: "preset", agentKind: "ops-diagnosis" });
     expect(operations?.groups?.map((group) => group.key)).toContain("autotest");
   });
 });
@@ -299,7 +301,8 @@ describe("the open-source platform's rail", () => {
       // stays where it was, which is how clicking 智能体平台 and 运维诊断 once did nothing.
       expect(landed, `the rail row ${name} did not leave ${before}`).not.toBe(before);
       expect(servedNow().has(landed), `the rail row ${name} opened ${landed}, which this edition does not serve`).toBe(true);
-      expect(document.querySelector(".platform-page-body")!.innerHTML.trim(), `empty main area after ${name}`).not.toBe("");
+      const main = document.querySelector(".platform-page-body, .agent-shell");
+      expect(main?.innerHTML.trim(), `empty main area after ${name}`).not.toBe("");
       previous = landed;
     }
   });

@@ -56,6 +56,8 @@ const visibilityListeners = new Set<(visible: boolean) => void>();
 let isDocVisible = true;
 
 vi.mock("../catalog", () => ({
+  builtinApplicationForPath: () => null,
+  panelEntryApplication: () => null,
   useApplicationCatalog: () => ({
     applications: catalogApplications,
     loading: ref(false),

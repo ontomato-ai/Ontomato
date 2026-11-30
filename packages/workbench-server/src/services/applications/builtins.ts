@@ -144,7 +144,10 @@ export const workbenchApplications: BuiltinApplication[] = [
         "pageKey": "agents",
         "path": "/agents/chat",
         "panelId": "builtin-product-agents-conversation",
-        "inputs": { "diagnosisPath": { "literal": opsDiagnosisPath } },
+        "inputs": {
+          "diagnosisPath": { "literal": opsDiagnosisPath },
+          "sessionApplicationId": { "literal": "agents" },
+        },
         "pageComposer": "none",
         "names": agentPlatformNames,
       }, {
@@ -288,11 +291,10 @@ export const workbenchApplications: BuiltinApplication[] = [
       "entryKey": "operations",
       "path": "/ops",
       "renderer": "operations",
-      "home": "/ops/turn"
+      "home": "/ops/diagnosis"
     },
     "scheduleAdapter": "workbench:operations",
     "allowStandalone": false,
-    "framePanelId": "builtin-product-ops-frame",
     "declaration": {
       "names": {
         "en": "Operations diagnosis",
@@ -339,6 +341,7 @@ export const workbenchApplications: BuiltinApplication[] = [
           "ar": "محادثة جديدة"
         },
         "kind": "frame-conversation",
+        "defaultAgent": { "kind": "preset", "agentKind": "ops-diagnosis" },
         "path": opsDiagnosisPath,
       }, {
         "id": "ops-turn-evidence",

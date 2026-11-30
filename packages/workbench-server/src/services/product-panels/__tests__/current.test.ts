@@ -471,7 +471,7 @@ it("batches USE for the unique declared roots and frame before checking their st
 });
 
 it("requires pageComposer: 'none' on any application entry mounting an AgentChat projection (direct or nested)", async () => {
-  const file = new URL("../../../../../platform-admin/resources/builtin-panels/ops-frame/projections.json", import.meta.url);
+  const file = new URL("../../../../../workbench-ui/resources/builtin-panels/agents-conversation/projections.json", import.meta.url);
   const [chat] = JSON.parse(await readFile(file, "utf8"));
   const { manifest } = JSON.parse(await readFile(new URL("panel.json", file), "utf8"));
   const chatManifest = panelManifestSchema.parse({

@@ -45,6 +45,12 @@ const featureIcons: Record<string, Component> = {
   report: FileText,
   feedback: ThumbsUp,
   diagnosis: ScanEye,
+  "file-search": FileSearch,
+  "flask-conical": FlaskConical,
+  activity: Activity,
+  "square-terminal": SquareTerminal,
+  "book-open": BookOpen,
+  "thumbs-up": ThumbsUp,
 };
 
 export function featureIcon(name: string): Component {

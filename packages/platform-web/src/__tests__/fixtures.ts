@@ -132,6 +132,8 @@ export function nativeEntryConflicts(
     const listed = [...layout.sections.flatMap((section) => "paths" in section ? section.paths : []), ...(layout.foot ? [layout.foot] : [])]
       .filter((path) => !path.includes(":"));
     const uses = application.declaration.panelUses ?? [];
+    // A conversation application's shell column reads the same entry table directly; it has no legacy native menu table.
+    if (uses.some(use => "kind" in use && use.kind === "frame-conversation")) continue;
     for (const use of uses) {
       if (use.inMenu !== false && !listed.includes(use.path)) conflicts.push(`${application.id}: ${use.path} is enabled for the menu but absent from its menu table`);
     }
