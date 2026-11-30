@@ -476,6 +476,32 @@ button.process-toggle:focus-visible {
   gap: var(--spacing-xs);
   margin-left: -6px;
 }
+/* Message-action slots use the same button styles as the reply's own controls. */
+.actions :deep(.shell-message-action) {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--el-text-color-tertiary);
+  cursor: pointer;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+}
+.actions :deep(.shell-message-action:hover) {
+  background: var(--el-fill-color);
+  color: var(--el-text-color-regular);
+}
+.actions :deep(.shell-message-action.on) {
+  color: var(--brand-link);
+}
+.actions :deep(.shell-message-action:focus-visible) {
+  outline: 2px solid var(--el-color-primary);
+}
 .response-meta {
   display: inline-flex;
   align-items: center;

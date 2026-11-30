@@ -247,7 +247,7 @@ async function mountRegisteredChat(options: {
       @update:sessionId="sessionChanged" @update:agentId="agentChanged" @update:artifact="artifactChanged" @expand="expanded" @entry-triggered="entryTriggered">
       <template #composer-context><span data-registered-composer-context /></template>
       <template #header-actions="scope"><span data-registered-header>{{scope.sessionId}}|{{scope.agentId}}|{{scope.title}}|{{scope.hasInitialInstruction}}</span></template>
-      <template #message-actions="scope"><span :data-reply-id="scope.messageId">{{scope.runId}}|{{scope.text}}</span></template>
+      <template #message-actions="scope"><button type="button" class="shell-message-action" :data-reply-id="scope.messageId">{{scope.runId}}|{{scope.text}}</button></template>
       </projection>${options.peer ? '<projection slot="peer" />' : ''}`,
     manifest: { state: {
       agent: { type: objectInput(AGENT_DEFINITION), personal: false, deepLink: true, external: false },
@@ -930,11 +930,22 @@ describe("AgentChat registered member", () => {
     for (const explicit of [false, true]) {
       const host = makeFeedback(), prop = makeFeedback();
       const chat = await mountRegisteredChat({ sessionId: registeredSession, history, feedback: host, ...(explicit && { explicitFeedback: prop }) });
-      await vi.waitFor(() => expect(chat.member().querySelector(selector)).toBeTruthy());
-      chat.member().querySelector<HTMLButtonElement>(selector)!.click();
+      const row = await vi.waitFor(() => {
+        const actions = chat.member().querySelector(".response-footer .actions");
+        expect(actions?.querySelectorAll("button.shell-message-action")).toHaveLength(4);
+        return actions!;
+      });
+      expect(row.closest(".agent-shell")).toBeNull();
+      expect(row.querySelector(`button.shell-message-action[data-reply-id="${oldMessage}"]`)).not.toBeNull();
+      const like = row.querySelector<HTMLButtonElement>(selector)!;
+      like.click();
       await vi.waitFor(() => expect((explicit ? prop : host).submit).toHaveBeenCalledWith(
         { sessionId: registeredSession, runId: oldRun, messageId: oldMessage }, { rating: "like", reason: "" },
       ));
+      await vi.waitFor(() => {
+        expect(like.classList.contains("on")).toBe(true);
+        expect(like.getAttribute("aria-pressed")).toBe("true");
+      });
       if (explicit) expect(host.submit).not.toHaveBeenCalled();
     }
     const authHost = createPanelChatHost("app-1");

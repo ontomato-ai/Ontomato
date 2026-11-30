@@ -24,33 +24,6 @@
   height: var(--pane-dock-space, 0px);
 }
 
-/* Message actions are shared with host-provided slot buttons, which scoped component CSS cannot reach. */
-.agent-shell .shell-message-action {
-  appearance: none;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  flex-shrink: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--el-text-color-tertiary);
-  cursor: pointer;
-  transition: color var(--transition-fast), background-color var(--transition-fast);
-}
-.agent-shell .shell-message-action:hover {
-  background: var(--el-fill-color);
-  color: var(--el-text-color-regular);
-}
-.agent-shell .shell-message-action.on {
-  color: var(--brand-link);
-}
-.agent-shell .shell-message-action:focus-visible {
-  outline: 2px solid var(--el-color-primary);
-}
-
 /*
  * Message rhythm. The foundation MarkdownView draws the text, its typography and its theme; in a conversation the
  * renderer slots own the spacing between blocks, artifacts included (DESIGN.md "Conversation").
