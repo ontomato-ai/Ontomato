@@ -295,11 +295,11 @@ public class WriteFunctionOperationServiceImpl implements WriteFunctionOperation
 	}
 	
 	@Override
-	public void appendVector(String className, String attrName, String objectId, String content, InputStream is, String suffix, String sandboxId, String domainId) throws Exception {
-        appendVectorAndReturn(className,attrName,objectId,content,is,suffix,sandboxId,domainId);
+	public void appendVector(String className, String attrName, String objectId, String content, InputStream is, String suffix, String fileName, String sandboxId, String domainId) throws Exception {
+        appendVectorAndReturn(className,attrName,objectId,content,is,suffix,fileName,sandboxId,domainId);
     }
     @Override
-    public VectorResource appendVectorAndReturn(String className,String attrName,String objectId,String content,InputStream is,String suffix,String sandboxId,String domainId) throws Exception {
+    public VectorResource appendVectorAndReturn(String className,String attrName,String objectId,String content,InputStream is,String suffix,String fileName,String sandboxId,String domainId) throws Exception {
 
 		Map<String, Object> classDef = getClassDefByClassName(className, domainId);
 		if (classDef == null) {
@@ -316,6 +316,7 @@ public class WriteFunctionOperationServiceImpl implements WriteFunctionOperation
 		resource.setAttrName(attrName);
 		resource.setObjectId(prefixObjectId);
 		resource.setContent(content);
+		resource.setName(VectorResource.normalizeName(fileName));
 		VectorResource saved = sandbox
 			? vectorResourceDao.insert(resource, is, suffix, domainId, null, adapter.sandboxVectorTable(prefixClassName, attrName))
 			: vectorResourceDao.insert(resource, is, suffix, domainId);
@@ -337,6 +338,10 @@ public class WriteFunctionOperationServiceImpl implements WriteFunctionOperation
 			JSONObject newItem = new JSONObject();
 			newItem.put("path", saved.getPath());
 			newItem.put("text", content);
+			String originalName = VectorResource.normalizeName(saved.getName());
+			if (originalName != null) {
+				newItem.put("name", originalName);
+			}
 			updated.add(newItem);
 		}
 		writeVectorAttr(adapter, classDef, attrName, objectId, sandboxId, updated);

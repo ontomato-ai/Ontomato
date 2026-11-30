@@ -81,6 +81,62 @@ class VectorResourceServiceImplTest {
 	}
 
 	@Test
+	void uploadWithOriginalFileNameAttachesNameAndBlankNameOmitsIt() throws Exception {
+		InputStream file = new ByteArrayInputStream(new byte[] {1});
+		when(vectorResourceDao.insert(any(), eq(file), eq("pdf"), eq("d1"), isNull())).thenAnswer(call -> {
+			VectorResource saved = call.getArgument(0);
+			saved.setPath("idx/doc.pdf");
+			saved.setContent("cleaned");
+			return saved;
+		});
+
+		VectorResource named = resource("quarterly report");
+		named.setName("dir/Q1 Report.pdf");
+		service.saveAndAttach(named, file, "pdf", "d1");
+
+		JSONObject[] update = capturedUpdate();
+		assertEquals(JSON.parseArray("[{\"path\":\"idx/old.png\",\"text\":\"old\"},{\"path\":\"idx/doc.pdf\",\"text\":\"quarterly report\",\"name\":\"Q1 Report.pdf\"}]"),
+				update[0].getJSONArray("photos"));
+		assertEquals(where("code", "P1"), update[1]);
+	}
+
+	@Test
+	void batchUploadPreservesOptionalNamePerItem() throws Exception {
+		var embeddingService = mock(io.ontomato.dataengine.service.ai.EmbeddingService.class);
+		var retrievalGate = mock(io.ontomato.dataengine.service.vector.VectorRetrievalGate.class);
+		ReflectionTestUtils.setField(service, "embeddingService", embeddingService);
+		ReflectionTestUtils.setField(service, "retrievalGate", retrievalGate);
+		when(retrievalGate.write(eq("d1"), any())).thenAnswer(call -> call.<java.util.function.Supplier<?>>getArgument(1).get());
+		when(vectorResourceDao.replace(any())).thenAnswer(call -> call.getArgument(0));
+		when(embeddingService.embedAll(eq(List.of("first text", "second text")), eq("d1")))
+				.thenReturn(List.of(new float[] {1f}, new float[] {2f}));
+		when(vectorResourceDao.insert(any(), isNull(), isNull(), eq("d1"), any())).thenAnswer(call -> {
+			VectorResource saved = call.getArgument(0);
+			String normalized = VectorResource.normalizeName(saved.getName());
+			saved.setName(normalized);
+			saved.setPath("idx/" + (normalized == null ? "unnamed.txt" : "named.txt"));
+			return saved;
+		});
+
+		VectorResource first = resource("first text");
+		first.setName("notes.txt");
+		VectorResource second = resource("second text");
+		second.setName("   ");
+
+		List<JSONObject> results = service.saveAndAttachAll(List.of(first, second), "d1");
+		assertEquals(2, results.size());
+		assertTrue(results.get(0).getBooleanValue("success"));
+		assertTrue(results.get(1).getBooleanValue("success"));
+
+		ArgumentCaptor<JSONObject> setValues = ArgumentCaptor.forClass(JSONObject.class);
+		verify(adapter, org.mockito.Mockito.times(2)).updateObjects(eq(null), eq(PRODUCT), setValues.capture(), any());
+		assertEquals(JSON.parseArray("[{\"path\":\"idx/old.png\",\"text\":\"old\"},{\"path\":\"idx/named.txt\",\"text\":\"first text\",\"name\":\"notes.txt\"}]"),
+				setValues.getAllValues().get(0).getJSONArray("photos"));
+		assertEquals(JSON.parseArray("[{\"path\":\"idx/old.png\",\"text\":\"old\"},{\"path\":\"idx/unnamed.txt\",\"text\":\"second text\"}]"),
+				setValues.getAllValues().get(1).getJSONArray("photos"));
+	}
+
+	@Test
 	void deleteDropsTheEntryUnderTheModelPrimaryKey() throws Exception {
 		service.deleteAndDetach("/Product", "photos", "P1", "idx/old.png", "d1");
 

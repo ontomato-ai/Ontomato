@@ -8,6 +8,18 @@ public class VectorResource {
 	private String className;
 	private String attrName;
 	private String objectId;
+	private String name;
+
+	/** Normalize an original filename to its trimmed basename, or {@code null} when absent/blank. */
+	public static String normalizeName(String raw) {
+		if (raw == null) {
+			return null;
+		}
+		String trimmed = raw.trim();
+		int slash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+		String base = slash >= 0 ? trimmed.substring(slash + 1).trim() : trimmed;
+		return base.isEmpty() ? null : base;
+	}
 	
 	public String getId() {
 		return id;
@@ -44,6 +56,12 @@ public class VectorResource {
 	}
 	public void setObjectId(String objectId) {
 		this.objectId = objectId;
+	}
+	public String getName() {
+		return name;
+	}
+	public void setName(String name) {
+		this.name = name;
 	}
 	
 }

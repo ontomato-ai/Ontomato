@@ -509,6 +509,23 @@ test("panel records carry optional className and strongly typed field values", a
   }).success, false);
   assert.equal(panelRecordFieldValueSchema.safeParse({ kind: "json", value: { ok: true }, extra: 1 }).success, false);
   assert.equal(panelRecordFieldValueSchema.safeParse({ kind: "json", value: Number.POSITIVE_INFINITY }).success, false);
+  assert.equal(panelRecordFieldValueSchema.safeParse({
+    kind: "files",
+    files: [{ name: "paper.pdf", url: "https://example.test/paper.pdf", excerpt: "opening" }],
+  }).success, true);
+  assert.equal(panelRecordFieldValueSchema.safeParse({
+    kind: "files",
+    files: [{ url: "https://example.test/paper.pdf" }],
+  }).success, true);
+  assert.equal(panelRecordFieldValueSchema.safeParse({ kind: "files", files: [] }).success, false);
+  assert.equal(panelRecordFieldValueSchema.safeParse({
+    kind: "files",
+    files: [{ name: "", url: "https://example.test/paper.pdf" }],
+  }).success, false);
+  assert.equal(panelRecordFieldValueSchema.safeParse({
+    kind: "files",
+    files: [{ url: "https://example.test/paper.pdf", mime: "application/pdf" }],
+  }).success, false);
   assert.equal(panelRecordFieldValueSchema.safeParse([{ kind: "localized", values: { en: "nested" } }]).success, false);
   assert.equal(panelRecordFieldValueSchema.safeParse([{ kind: "json", value: {} }]).success, false);
   assert.equal(panelRecordFieldValueSchema.safeParse([null]).success, false);
@@ -619,6 +636,26 @@ test("panelRecordFieldText formats scalars, localized maps, references, arrays a
     "core, 3, true, SQL, sk-2",
   );
   assert.equal(panelRecordFieldText([]), "");
+
+  // File lists use owner-supplied names for text extraction; unnamed entries become a count instead of exposing URLs.
+  assert.equal(
+    panelRecordFieldText({ kind: "files", files: [
+      { name: "paper one.pdf", url: "https://example.test/1.pdf" },
+      { name: "paper two.pdf", url: "https://example.test/2.pdf" },
+    ] }),
+    "paper one.pdf, paper two.pdf",
+  );
+  assert.equal(
+    panelRecordFieldText({ kind: "files", files: [
+      { url: "https://example.test/1.pdf" },
+      { url: "https://example.test/2.pdf" },
+    ] }, "zh-CN"),
+    "2 份文档",
+  );
+  assert.equal(
+    panelRecordFieldText({ kind: "files", files: [{ url: "https://example.test/1.pdf" }] }, "en"),
+    "1 document",
+  );
 
   // Structured JSON payloads: scalar to string, null to empty string, object/array via JSON.stringify.
   assert.equal(panelRecordFieldText({ kind: "json", value: null }), "");

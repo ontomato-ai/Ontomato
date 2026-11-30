@@ -174,6 +174,51 @@ class HttpRequestUtilVectorTest {
 		assertResourceUrls(List.of("a.png"), run(SELECT_DSL, STORED).paths());
 	}
 
+	@Test
+	void vectorOutputCarriesSavedFileNameAndOmitsItWhenAbsent() throws Exception {
+		String storedWithNames = "[{\"path\":\"idx/a.png\",\"text\":\"red car\",\"name\":\"car.png\"},"
+				+ "{\"path\":\"idx/b.png\",\"text\":\"blue boat\",\"name\":\"   \"}]";
+		Run whereRun = run(WHERE_DSL, storedWithNames);
+		JSONArray wherePhotos = whereRun.photoEntries();
+		assertEquals(2, wherePhotos.size());
+		assertEquals("car.png", wherePhotos.getJSONObject(0).getString("name"));
+		assertEquals(false, wherePhotos.getJSONObject(1).containsKey("name"));
+
+		// Even if a stored entry lacks name, a vector search hit carrying the saved filename supplies it.
+		Run searchEnriched = run(SELECT_DSL, STORED, "search-hit.png");
+		JSONArray selectPhotos = searchEnriched.photoEntries();
+		assertEquals(1, selectPhotos.size());
+		assertEquals("search-hit.png", selectPhotos.getJSONObject(0).getString("name"));
+
+		// Without a saved filename in either store, name stays absent.
+		Run unnamed = run(SELECT_DSL, STORED, null);
+		assertEquals(false, unnamed.photoEntries().getJSONObject(0).containsKey("name"));
+	}
+
+	@Test
+	void plainVectorProjectionPreservesStoredFileName() throws Exception {
+		String plainVectorDsl = """
+				[{"problem":"","answer":{"steps":[{
+				  "graph":{"patterns":[{"objects":[{"variable":"p","class":"/Product"}]}]},
+				  "output":{"fields":[{"variable":"p","field":"photos","as":"photos"}]}}]}}]""";
+		DataAdapter adapter = mock(DataAdapter.class);
+		String stored = "[{\"path\":\"idx/a.pdf\",\"text\":\"summary\",\"name\":\"contract.pdf\"},{\"path\":\"idx/b.txt\",\"text\":\"legacy\"}]";
+		when(adapter.executeDsl(anyString(), anyString(), any(), any()))
+				.thenReturn(JSON.toJSONString(List.of(JSONObject.of("answer", List.of(JSONObject.of("photos", stored))))));
+		DataRagConfig dataRagConfig = new DataRagConfig();
+		dataRagConfig.setCardBaseUrl("http://card");
+		DslExecutionResult[] results = HttpRequestUtil.executeDsl(dataRagConfig, adapter, plainVectorDsl, "s1", true,
+				Map.of("classDef", List.of(PRODUCT)), mock(VectorResourceDao.class),
+				mock(UserDataPermission.class), DslExecutionMode.OPTIMIZED, "d1");
+		JSONArray photos = results[1].data().getJSONArray("data").getJSONObject(0)
+				.getJSONArray("answer").getJSONObject(0).getJSONArray("photos");
+		assertEquals(2, photos.size());
+		assertEquals("http://card/vectorResource/resource/idx/a.pdf", photos.getJSONObject(0).getString("path"));
+		assertEquals("contract.pdf", photos.getJSONObject(0).getString("name"));
+		assertEquals("http://card/vectorResource/resource/idx/b.txt", photos.getJSONObject(1).getString("path"));
+		assertEquals(false, photos.getJSONObject(1).containsKey("name"));
+	}
+
 	/** The attribute value is a URL under the configured card base URL that names the stored file. */
 	private static void assertResourceUrls(List<String> files, List<String> paths) {
 		assertEquals(files, paths.stream().map(path -> path.substring(path.lastIndexOf('/') + 1)).toList(),
@@ -189,18 +234,26 @@ class HttpRequestUtilVectorTest {
 			return object.getJSONObject("conditions").getJSONObject("properties").getJSONArray("and").getJSONObject(0);
 		}
 
-		List<String> paths() {
-			JSONArray photos = result.data().getJSONArray("data").getJSONObject(0)
+		JSONArray photoEntries() {
+			return result.data().getJSONArray("data").getJSONObject(0)
 					.getJSONArray("answer").getJSONObject(0).getJSONArray("photos");
-			return photos.stream().map(row -> ((JSONObject) row).getString("path")).toList();
+		}
+
+		List<String> paths() {
+			return photoEntries().stream().map(row -> ((JSONObject) row).getString("path")).toList();
 		}
 	}
 
 	/** Run one query whose adapter answers the photos column with {@code stored}. */
 	private Run run(String dsl, Object stored) throws Exception {
+		return run(dsl, stored, null);
+	}
+
+	private Run run(String dsl, Object stored, String hitName) throws Exception {
 		VectorResource hit = new VectorResource();
 		hit.setObjectId("P'1");
 		hit.setPath("idx/a.png");
+		hit.setName(hitName);
 		VectorResourceDao vectorResourceDao = mock(VectorResourceDao.class);
 		when(vectorResourceDao.find(eq("red"), anyInt(), eq("/Product"), eq("photos"), eq("d1"))).thenReturn(List.of(hit));
 

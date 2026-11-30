@@ -5,6 +5,7 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONWriter.Feature;
 import io.ontomato.dataengine.bean.DslExecutionResult;
+import io.ontomato.dataengine.bean.VectorResource;
 import io.ontomato.dataengine.config.DataRagConfig;
 import io.ontomato.dataengine.dao.VectorResourceDao;
 import io.ontomato.dataengine.dataAdapter.DataAdapter;
@@ -76,16 +77,17 @@ public class HttpRequestUtil {
 		JSONObject vectorDsl = (JSONObject)dsl_selectAsFilePathsMap_vectorResourceAsSet[0];
 		Map<String, List<String>> selectAsFilePathsMap = (Map<String, List<String>>)dsl_selectAsFilePathsMap_vectorResourceAsSet[1];
 		Set<String> vectorResourceAsSet = (Set<String>)dsl_selectAsFilePathsMap_vectorResourceAsSet[2];
+		Map<String, String> vectorPathNames = (Map<String, String>)dsl_selectAsFilePathsMap_vectorResourceAsSet[3];
 
 		Object[] rowPermissionDslResult = DslPermissionUtil.addRowPermission("[" + JSON.toJSONString(vectorDsl, Feature.WriteMapNullValue) + "]", classDefs, permission);
 		JSONObject rowPermissionDsl = rowPermissionDslResult[0] == null ? null : (JSONObject)rowPermissionDslResult[0];
 		boolean addPermission = rowPermissionDslResult[1] == null ? false : (boolean)rowPermissionDslResult[1];
         
-        DslExecutionResult rowPermissionResult = executeOne(dataRagConfig, adapter, rowPermissionDsl, sessionId, selectAsFilePathsMap, vectorResourceAsSet, mode);
+        DslExecutionResult rowPermissionResult = executeOne(dataRagConfig, adapter, rowPermissionDsl, sessionId, selectAsFilePathsMap, vectorResourceAsSet, vectorPathNames, mode);
         DslExecutionResult result = DslExecutionResult.success(new JSONObject());
         if (!onlySearchPermissionData) { // when data without permission is needed
         	if (addPermission) { // the DSL after adding row permission differs from the DSL without permission
-				result = executeOne(dataRagConfig, adapter, originDsl, sessionId, selectAsFilePathsMap, vectorResourceAsSet, mode);
+				result = executeOne(dataRagConfig, adapter, originDsl, sessionId, selectAsFilePathsMap, vectorResourceAsSet, vectorPathNames, mode);
         	} else { // no difference
 				result = rowPermissionResult.copy();
         	}
@@ -160,6 +162,7 @@ public class HttpRequestUtil {
     		String sessionId, 
     		Map<String, List<String>> selectAsFilePathsMap, 
     		Set<String> vectorResourceAsSet,
+			Map<String, String> vectorPathNames,
     		DslExecutionMode mode) {
     	
         long started = System.nanoTime();
@@ -206,8 +209,7 @@ public class HttpRequestUtil {
 										for (JSONObject row : matched) {
 											int rank = paths.indexOf(row.getString("path"));
 											rowRanks.merge(mapAnswer, rank, Math::min);
-											row.put("path", dataRagConfig.getCardBaseUrl() + "/vectorResource/resource/" + row.getString("path"));
-											newArray.add(row);
+											newArray.add(formatVectorEntry(row, dataRagConfig, vectorPathNames));
 										}
                             			mapAnswer.put(as, newArray);
                             		} catch (Exception e) {}
@@ -217,9 +219,7 @@ public class HttpRequestUtil {
                             			JSONArray newArray = new JSONArray();
                             			for (int i = 0; i < array.size(); i++) {
                                             JSONObject row = array.getJSONObject(i);
-                            				String path = row.getString("path");
-                            				row.put("path", dataRagConfig.getCardBaseUrl() + "/vectorResource/resource/" + path);
-                            				newArray.add(row);
+											newArray.add(formatVectorEntry(row, dataRagConfig, vectorPathNames));
                             			}
                             			mapAnswer.put(as, newArray);
                             		} catch (Exception e) {}
@@ -273,6 +273,21 @@ public class HttpRequestUtil {
 		} finally {
             io.ontomato.dataengine.logging.ServiceLogEvents.downstream("data-query", adapter.getClass().getSimpleName(), started, outcome);
         }
+    }
+
+    private static JSONObject formatVectorEntry(JSONObject row, DataRagConfig dataRagConfig, Map<String, String> vectorPathNames) {
+		String rawPath = row.getString("path");
+		String name = VectorResource.normalizeName(row.getString("name"));
+		if (name == null && vectorPathNames != null && rawPath != null) {
+			name = vectorPathNames.get(rawPath);
+		}
+		if (name != null) {
+			row.put("name", name);
+		} else {
+			row.remove("name");
+		}
+		row.put("path", dataRagConfig.getCardBaseUrl() + "/vectorResource/resource/" + rawPath);
+		return row;
     }
 
     /** Whether the step that produces the result names its own {@code sort}. */

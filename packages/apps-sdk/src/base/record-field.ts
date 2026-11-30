@@ -4,6 +4,8 @@ import {
   type PanelRecordFieldArrayItem,
   type PanelRecordFieldScalar,
   type PanelRecordFieldValue,
+  type PanelRecordFile,
+  type PanelRecordFilesFieldValue,
   type PanelRecordReferenceFieldValue,
   type PanelRecordTagFieldValue,
 } from "@ontomato/contracts/panel-projection";
@@ -28,6 +30,33 @@ export function isRecordTag(
   value: PanelRecordFieldValue | PanelRecordFieldArrayItem | undefined,
 ): value is PanelRecordTagFieldValue {
   return typeof value === "object" && value !== null && !Array.isArray(value) && value.kind === "tag";
+}
+
+/** Type guard for an owner-declared file list stored in `PlatformObjectRecord.fields`. */
+export function isRecordFiles(
+  value: PanelRecordFieldValue | PanelRecordFieldArrayItem | undefined,
+): value is PanelRecordFilesFieldValue {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && value.kind === "files";
+}
+
+function fileExtension(file: PanelRecordFile): string {
+  const source = file.name || file.url.split(/[?#]/, 1)[0] || "";
+  const segment = source.split("/").filter(Boolean).pop() ?? "";
+  const suffix = segment.includes(".") ? segment.split(".").pop() ?? "" : "";
+  return /^[a-z0-9]{1,12}$/i.test(suffix) ? suffix.toUpperCase() : "";
+}
+
+/** Display label for one file entry, falling back to a neutral ordinal label when no original name exists. */
+export function recordFileDisplayName(
+  file: PanelRecordFile,
+  index: number,
+  translate: (key: string) => string,
+): string {
+  const name = file.name?.trim();
+  if (name) return name;
+  const extension = fileExtension(file);
+  const base = `${translate("platform.recordFileDocument")} ${index + 1}`;
+  return extension ? `${base} · ${extension}` : base;
 }
 
 /** Extract the navigation payload carried by a reference field value. */

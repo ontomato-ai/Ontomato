@@ -12,6 +12,7 @@ import {
   childReferenceDisplayLabel,
   displayFieldText,
   isRecordChildReference,
+  isRecordFiles,
   isRecordReference,
   isRecordTag,
   recordFieldArrayItems,
@@ -21,6 +22,7 @@ import {
   toChildFieldReference,
   toFieldReference,
 } from "./record-field";
+import RecordFileList from "./RecordFileList.vue";
 import { extractSummaryKeyValueEntries, type SummaryKeyValueEntry } from "./summary-key-value";
 import { textHighlightSegments } from "./text-highlight";
 import { useDataStateLabels } from "./data-state-labels";
@@ -387,7 +389,8 @@ function navigateToChild(reference: PlatformChildFieldReference, fieldName: stri
             <template v-for="name in articleExtraFields" :key="name">
               <dt>{{ current.fieldLabels?.[name] ?? name }}</dt>
               <dd>
-                <span v-if="isCopyableField(name) && resolvedFieldText(current, name) !== ''" class="sdk-object-summary-copyable">
+                <RecordFileList v-if="isRecordFiles(current.fields[name])" :files="current.fields[name].files" />
+                <span v-else-if="isCopyableField(name) && resolvedFieldText(current, name) !== ''" class="sdk-object-summary-copyable">
                   <span class="sdk-object-summary-text sdk-object-summary-copyable-value">{{ resolvedFieldText(current, name) }}</span>
                   <button
                     type="button"
@@ -434,8 +437,9 @@ function navigateToChild(reference: PlatformChildFieldReference, fieldName: stri
             <template v-for="name in shown" :key="name">
               <dt>{{ current.fieldLabels?.[name] ?? name }}</dt>
               <dd>
+                <RecordFileList v-if="isRecordFiles(current.fields[name])" :files="current.fields[name].files" />
                 <button
-                  v-if="isRecordChildReference(current.fields[name])"
+                  v-else-if="isRecordChildReference(current.fields[name])"
                   type="button"
                   class="sdk-object-ref-link"
                   @click="navigateToChild(toChildFieldReference(current.fields[name]!), name)"

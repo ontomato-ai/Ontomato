@@ -91,7 +91,7 @@ class PreviewBusinessWriteBoundaryTest {
     var deleting = preview(LIVE);
     assertRefused(() -> vectorEntry.delete(vector(), deleting));
     var uploading = preview(LIVE);
-    assertRefused(() -> vectorEntry.upload(null, "text", "person", "photo", "p", null, null, uploading));
+    assertRefused(() -> vectorEntry.upload(null, "text", "person", "photo", "p", null, null, null, uploading));
     verifyNoInteractions(writes, vectors);
   }
 

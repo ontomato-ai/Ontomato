@@ -85,6 +85,23 @@ export const panelRecordJsonFieldValueSchema = z.object({
 
 export type PanelRecordJsonFieldValue = z.infer<typeof panelRecordJsonFieldValueSchema>;
 
+/** One owner-declared file entry in a record field. `name` is omitted when the owner has no original file name. */
+export const panelRecordFileSchema = z.object({
+  name: z.string().min(1).optional(),
+  url: z.string().min(1),
+  excerpt: z.string().optional(),
+}).strict();
+
+export type PanelRecordFile = z.infer<typeof panelRecordFileSchema>;
+
+/** A list of owner-declared files carried directly as a record field value. */
+export const panelRecordFilesFieldValueSchema = z.object({
+  kind: z.literal("files"),
+  files: z.array(panelRecordFileSchema).min(1),
+}).strict();
+
+export type PanelRecordFilesFieldValue = z.infer<typeof panelRecordFilesFieldValueSchema>;
+
 /** Tagged display value carrying its own semantic tone (and optional platform icon), usable as a field value or array item. */
 export const panelRecordTagFieldValueSchema = z.object({
   kind: z.literal("tag"),
@@ -115,6 +132,7 @@ export const panelRecordFieldValueSchema = z.union([
   panelRecordReferenceFieldValueSchema,
   panelRecordChildReferenceFieldValueSchema,
   panelRecordJsonFieldValueSchema,
+  panelRecordFilesFieldValueSchema,
   panelRecordTagFieldValueSchema,
   z.array(panelRecordFieldArrayItemSchema),
 ]);
