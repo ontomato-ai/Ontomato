@@ -17,6 +17,7 @@
       "requestedAgentId": { "type": { "kind": "scalar", "type": "string" } },
       "requestedAgentKind": { "type": { "kind": "scalar", "type": "string" } },
       "contextSuffix": { "type": { "kind": "json" } },
+      "selectedAgentDisplay": { "type": { "kind": "json" } },
       "agentId": {
         "type": {
           "kind": "scalar",
@@ -72,7 +73,10 @@
       "agentPicker": {
         "target": { "panelId": "builtin-product-agents-picker" },
         "inputs": { "agentTarget": { "state": "agentTarget" } },
-        "outputs": { "agentTarget": { "state": "agentTarget" } }
+        "outputs": {
+          "agentTarget": { "state": "agentTarget" },
+          "selectedAgentDisplay": { "state": "selectedAgentDisplay" }
+        }
       },
       "chat": {
         "target": {

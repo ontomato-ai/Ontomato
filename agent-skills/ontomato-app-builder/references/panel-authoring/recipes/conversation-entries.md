@@ -51,3 +51,5 @@ Inside a registered panel, choose between two official projection members:
 ```
 
 For an entry that places a full AgentChat, bind the optional `draft` input and output to one nonpersistent string state field. An application can write link text there to prefill the composer. For a Stop control elsewhere on that page, pass the chat's read-only `cancelRunId` to its registered `cancel` operation when the output has a value. [Conversation workbench](conversation-workbench.md#draft-text-and-an-external-stop-button)
+
+A page that shows the current conversation agent in its own header can read the registered `AgentPicker` member's read-only `selectedAgentDisplay`. Use the name and icon only when its ID matches the current conversation's selected agent. Clear the display when the output is null. Keep page-specific candidates and the `agentTarget` reference in their existing bindings. [Conversation workbench](conversation-workbench.md#composition)

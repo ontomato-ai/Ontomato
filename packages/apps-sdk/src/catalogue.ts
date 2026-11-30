@@ -196,11 +196,12 @@ const components: readonly ComponentMetadata[] = [
     role: "control",
     group: "conversation",
     meaning:
-      "Displays the current agent and lets the reader choose another. A projection can bind rows to AgentDefinition.conversationCandidates and bind selected in both directions to the conversation’s agentTarget state. Selecting an option publishes that agent reference. The conversation chooses its default. A template can also supply agents, agentId and label directly, including inside ConversationEntry’s #agent-picker slot.",
+      "Displays the current agent and lets the reader choose another. A projection can bind rows to AgentDefinition.conversationCandidates and bind selected in both directions to the conversation’s agentTarget state. Selecting an option publishes that agent reference. The read-only selectedAgentDisplay supplies { id, name, icon } for the selected authorized row, or null. It is suitable for a secondary heading while another chooser filters its own candidates. The conversation chooses its default. A template can also supply agents, agentId and label directly, including inside ConversationEntry’s #agent-picker slot.",
     bindsElement: ["PlatformObjectType:platform:AgentDefinition"],
     data: { rows: { results: ["panelRecordList"], required: false } },
     inputs: { selected: { kind: "object", objectType: "platform:AgentDefinition" } },
     outputs: { selected: { kind: "object", objectType: "platform:AgentDefinition" } },
+    readOnlyOutputs: { selectedAgentDisplay: { kind: "json" } },
     configProps: ["agents", "agentId", "currentAgent", "label", "variant"],
   }),
   defineComponentMeta({

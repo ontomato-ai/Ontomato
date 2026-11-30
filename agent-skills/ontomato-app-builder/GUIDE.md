@@ -58,6 +58,7 @@ A workspace is the application source tree. Business definitions remain in Java;
 For an agent switcher, bind the official `AgentPicker` projection's `rows` to
 `AgentDefinition.conversationCandidates` and wire both `selected` ports to the chat's `agentTarget`.
 The `head` variant renders the selected agent's avatar and name; choosing a menu item updates the shared reference.
+For a separate heading, read `selectedAgentDisplay` for the active conversation's matching agent. This read-only output carries `{ id, name, icon }` for the selected authorized row or `null`. Keep the chooser's menu bound to its own candidates.
 See the [conversation workbench recipe](references/panel-authoring/recipes/conversation-workbench.md).
 
 For a management page, pick a [page template](references/templates/README.md) (prefer
