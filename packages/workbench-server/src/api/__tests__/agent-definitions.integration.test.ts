@@ -44,6 +44,11 @@ vi.mock("../../services/assistant/skills", () => ({
   visibleAssistantSkillRefs: state.visibleSkills,
 }));
 vi.mock("../../services/skills/operations", () => ({ withDomainSkills: async (_domain: string, work: () => Promise<unknown>) => work() }));
+// The model settings owner's choices for the form's model field come from the data engine, which this suite does not run.
+vi.mock("../../services/assistant/model-panel-form", async original => ({
+  ...await original<typeof import("../../services/assistant/model-panel-form")>(),
+  readModelChoices: async () => ({ options: [] }),
+}));
 import { configureI18n } from "../../i18n";
 import { en, enLocaleMeta } from "../../i18n/locales/en";
 import { installWorkbenchIdentity } from "../../identity/installed";
