@@ -87,8 +87,32 @@ public abstract class AbsJdbcBaseDao<E extends Entity, C extends Condition> impl
         Date date = new Date();
         tableDesc.setCreateTime(e, date);
         tableDesc.setModifyTime(e, date);
-        jdbcTemplate.update(tableDesc.insertSql, extract(e).toArray());
-        return e.getId();
+        return insertStored(e);
+    }
+
+    /** Insert a complete stored row, including its existing ID and timestamps. */
+    protected final String insertStored(E row) {
+        jdbcTemplate.update(tableDesc.insertSql, extract(row).toArray());
+        return row.getId();
+    }
+
+    /** Replace the stored fields of an existing row by ID, including explicit nulls. */
+    protected final String updateStored(E row) {
+        List<Object> values = extract(row);
+        List<String> assignments = new ArrayList<>();
+        List<Object> params = new ArrayList<>();
+        for (int i = 0; i < tableDesc.columns.size(); i++) {
+            String column = tableDesc.columns.get(i).columnName();
+            if (!"id".equals(column)) {
+                assignments.add(column + " = ?");
+                params.add(values.get(i));
+            }
+        }
+        String id = row.getId();
+        params.add(id);
+        String sql = "UPDATE " + tableDesc.tableName + " SET " + String.join(", ", assignments) + " WHERE id = ?";
+        jdbcTemplate.update(sql, params.toArray());
+        return id;
     }
 
     @Override
@@ -268,7 +292,7 @@ public abstract class AbsJdbcBaseDao<E extends Entity, C extends Condition> impl
         tableDesc.columns.forEach(c -> {
             try {
                 Object val = c.field().get(entity);
-                if (val instanceof Date dt) {
+                if (val instanceof Date dt && !(dt instanceof Timestamp)) {
                     val = new Timestamp(dt.getTime());
                 }
                 r.add(val);
