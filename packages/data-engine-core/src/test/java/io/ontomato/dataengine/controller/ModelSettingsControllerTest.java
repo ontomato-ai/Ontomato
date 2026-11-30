@@ -114,13 +114,12 @@ class ModelSettingsControllerTest {
     assertNull(task.getString("warning"));
     assertTrue(options(task).stream().anyMatch(option ->
         JSONObject.of("modelId", "chat", "reasoningLevel", "default").equals(option.get("value"))));
-    // Following the draft default offers its levels, beginning with the domain default level itself.
+    // Following the domain default is one choice of the first column, with no levels of its own.
     var follow = options(task).stream().filter(option -> option.getJSONObject("value").get("modelId") == null).toList();
-    // Keeping the domain's own level names that level, apart from the explicit "Default (omit)" below it.
-    assertEquals("panels.modelSettings.usage.followDefaultLevel", follow.getFirst().getString("label"));
-    assertNull(follow.getFirst().get("description"));
-    assertEquals(List.of(JSONObject.of("modelId", null), JSONObject.of("modelId", null, "reasoningLevel", "default"),
-        JSONObject.of("modelId", null, "reasoningLevel", "low")), follow.stream().map(option -> option.get("value")).toList());
+    assertEquals(1, follow.size());
+    assertEquals(JSONObject.of("modelId", null), follow.getFirst().get("value"));
+    assertNull(follow.getFirst().get("groupPath"));
+    assertEquals("panels.modelSettings.usage.followDefaultCurrent", follow.getFirst().getString("label"));
 
     var invalid = assertThrows(io.ontomato.dataengine.service.OwnerRefusal.class,
         () -> controller.modelUsagePanelForm(panel).handler().read(subject,
@@ -138,10 +137,14 @@ class ModelSettingsControllerTest {
     assertTrue(last.getBooleanValue("disabled"));
     assertEquals(JSONObject.of("modelId", "gone", "reasoningLevel", "low"), last.get("value"));
     assertNull(last.get("groupPath"));
-    // A default model with no levels is followed as one choice, holding the stored "default" as it is.
+    // A level held while following the domain default stays selected, unavailable, with why.
     var follow = choices.choices(library, true, JSONObject.of("modelId", null, "reasoningLevel", "default"), "en");
-    assertNull(follow.warning());
-    assertEquals(JSONObject.of("modelId", null, "reasoningLevel", "default"), follow.options().getFirst().get("value"));
+    assertEquals("panels.modelSettings.usage.followLevelUnavailable", follow.warning());
+    assertEquals(JSONObject.of("modelId", null), follow.options().getFirst().get("value"));
+    var held = follow.options().getLast();
+    assertTrue(held.getBooleanValue("disabled"));
+    assertEquals("panels.modelSettings.usage.followLevelUnavailable", held.getString("disabledReason"));
+    assertEquals(JSONObject.of("modelId", null, "reasoningLevel", "default"), held.get("value"));
   }
 
   @Test void modelLibraryReadsReturnRecordsFromRuntimeFacts() throws Exception {
@@ -194,8 +197,7 @@ class ModelSettingsControllerTest {
     var initial = Map.<String, Object>of("modelSelection", JSONObject.of("modelId", null));
     var created = (JSONObject) create.handler().read(admin, initial);
     assertTrue(created.getBooleanValue("canSetExecutionUser"));
-    assertEquals(List.of(JSONObject.of("modelId", null), JSONObject.of("modelId", null, "reasoningLevel", "default"),
-        JSONObject.of("modelId", null, "reasoningLevel", "low"), JSONObject.of("modelId", "owner-model"),
+    assertEquals(List.of(JSONObject.of("modelId", null), JSONObject.of("modelId", "owner-model"),
         JSONObject.of("modelId", "owner-model", "reasoningLevel", "low")), choiceValues(created));
     assertEquals("Creation revoked",
         assertThrows(AgentHttpException.class, () -> create.handler().read(admin, initial)).getMessage());

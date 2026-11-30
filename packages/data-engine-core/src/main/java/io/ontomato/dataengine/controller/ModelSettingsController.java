@@ -360,7 +360,7 @@ public class ModelSettingsController {
       facts.put("executionError", refusal.getMessage());
       return;
     }
-    if (modelId != null || level != null && !"default".equals(level)) {
+    if (modelId != null || level != null) {
       var checked = panelRuntimeFacts(() -> runtime.checkChatModelSelection(subject.identity().domainId(), modelId, level));
       facts.put("modelAllowed", checked.modelAllowed());
       facts.put("reasoningAllowed", checked.reasoningAllowed());

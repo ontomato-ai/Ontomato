@@ -37,16 +37,26 @@ it("checks chat selection in the caller's domain and preserves the default model
     { modelId: "chat" },
     { modelId: "embedding" },
     { modelId: "deleted" },
+    { modelId: "chat", reasoningLevel: "low" },
+    { modelId: "chat", reasoningLevel: "minimal" },
+    { modelId: null },
     { modelId: null, reasoningLevel: "low" },
-    { modelId: null, reasoningLevel: "minimal" },
+    { modelId: null, reasoningLevel: "default" },
   ])).resolves.toEqual([
     { modelAllowed: true, reasoningAllowed: true },
     { modelAllowed: false, reasoningAllowed: true },
     { modelAllowed: false, reasoningAllowed: true },
     { modelAllowed: true, reasoningAllowed: true },
     { modelAllowed: true, reasoningAllowed: false },
+    // Following the domain default takes its level too: a level of its own is refused, even "default".
+    { modelAllowed: true, reasoningAllowed: true },
+    { modelAllowed: true, reasoningAllowed: false },
+    { modelAllowed: true, reasoningAllowed: false },
   ]);
   expect(query.mock.calls.filter(([sql]) => sql.startsWith("SELECT settings"))).toHaveLength(1);
+  // A run following the domain default runs at the domain level (none set here), not a level its selection holds.
+  expect((await settings.resolve("owner", null, "chat", "high")).reasoningPlan[chat]).toEqual({ kind: "omit" });
+  expect((await settings.resolve("owner", "chat", "chat", "high")).reasoningPlan[chat]).toMatchObject({ actual: "high" });
   await expect(settings.checkChatSelections("other", [{ modelId: "chat" }])).resolves.toEqual([
     { modelAllowed: false, reasoningAllowed: true },
   ]);
