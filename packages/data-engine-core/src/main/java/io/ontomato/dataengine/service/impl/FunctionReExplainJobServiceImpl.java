@@ -177,8 +177,13 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
         finish(job, state, "skipped");
         return;
       }
-      process(job, state, selected, lang);
-      finish(job, state, Thread.currentThread().isInterrupted() ? "interrupted" : "completed");
+      boolean modelUnavailable = process(job, state, selected, lang);
+      String status;
+      if (Thread.currentThread().isInterrupted()) status = "interrupted";
+      else if (modelUnavailable) status = "model_unavailable";
+      else if (job.backfill() && state.getIntValue("failed") > 0) status = "completed_with_failures";
+      else status = "completed";
+      finish(job, state, status);
     } catch (Exception error) {
       LOG.error("Function re-explanation job {} failed", job.id(), error);
       state.put("reason", failureCode(error));
@@ -202,20 +207,24 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
     });
   }
 
-  private void process(Job job, JSONObject state, List<Function> selected, String lang) {
+  private boolean process(Job job, JSONObject state, List<Function> selected, String lang) {
     boolean missingOnly = state.getBooleanValue("missingOnly");
+    String previousModelFailure = null;
+    int consecutiveModelFailures = 0;
     for (var candidate : selected) {
-      if (Thread.currentThread().isInterrupted()) return;
+      if (Thread.currentThread().isInterrupted()) return false;
       try {
         var next = AgentJson.copy(state);
         var function = requireCurrent(candidate.getId(), job.domain());
         requireEdit(job, function);
         if (missingOnly && FunctionPackage.isExplanationReady(function)) {
-          if (!advance(job.id(), next, "skipped")) return;
+          if (!advance(job.id(), next, "skipped")) return false;
           state.putAll(next);
           continue;
         }
         var explanation = explanations.explainFunction(function, lang);
+        previousModelFailure = null;
+        consecutiveModelFailures = 0;
         boolean recorded = store.transaction(() -> {
           if (!lockRunning(job.id())) return false;
           ExplanationWrite result = update(function, explanation, job, missingOnly);
@@ -223,24 +232,54 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
           if (warning != null) next.getJSONArray("warnings").add(warning);
           return advance(job.id(), next, result.saved() ? "succeeded" : "skipped");
         });
-        if (!recorded) return;
+        if (!recorded) return false;
         state.putAll(next);
       } catch (Exception error) {
-        if (Thread.currentThread().isInterrupted()) return;
-        String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
-        String code = failureCode(error);
+        if (Thread.currentThread().isInterrupted()) return false;
+        String modelFailure = job.backfill() ? modelFailureCode(error) : null;
+        if (modelFailure == null) consecutiveModelFailures = 0;
+        else if (modelFailure.equals(previousModelFailure)) consecutiveModelFailures++;
+        else consecutiveModelFailures = 1;
+        previousModelFailure = modelFailure;
+        boolean stopDomain = consecutiveModelFailures >= 2;
         var next = AgentJson.copy(state);
         boolean recorded = store.transaction(() -> {
           if (!lockRunning(job.id())) return false;
-          next.getJSONArray("failures").add(JSONObject.of("id", candidate.getId(), "name", candidate.getName(),
-              "operation", candidate.getOperation(), "code", code, "message", message));
-          if (job.backfill()) audit(job, "failed", JSONObject.of("functionId", candidate.getId(), "code", code));
+          if (modelFailure == null) {
+            String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+            String code = failureCode(error);
+            next.getJSONArray("failures").add(JSONObject.of("id", candidate.getId(), "name", candidate.getName(),
+                "operation", candidate.getOperation(), "code", code, "message", message));
+            if (job.backfill()) audit(job, "failed", JSONObject.of("functionId", candidate.getId(), "code", code));
+          } else {
+            var previous = next.getJSONObject("modelFailure");
+            int attempts = previous == null ? 1 : previous.getIntValue("attempts") + 1;
+            next.put("modelFailure", JSONObject.of("code", modelFailure, "attempts", attempts));
+            if (stopDomain) {
+              next.put("reason", "MODEL_UNAVAILABLE");
+              next.put("unprocessed", next.getIntValue("total") - next.getIntValue("processed") - 1);
+            }
+          }
           return advance(job.id(), next, "failed");
         });
-        if (!recorded) return;
+        if (!recorded) return false;
         state.putAll(next);
+        if (stopDomain) return true;
       }
     }
+    return false;
+  }
+
+  private static String modelFailureCode(Exception error) {
+    if (!(error instanceof AgentHttpException agent)) return null;
+    if ("MODEL_NOT_CONFIGURED".equals(agent.code()) || "MODEL_REASONING_WIRE_UNAVAILABLE".equals(agent.code()))
+      return agent.code();
+    if (!"MODEL_CHAT_FAILED".equals(agent.code())) return null;
+    return switch (agent.status()) {
+      case 401, 403 -> "MODEL_PROVIDER_AUTH_REJECTED";
+      case 404 -> "MODEL_PROVIDER_NOT_FOUND";
+      default -> null;
+    };
   }
 
   private boolean lockRunning(UUID id) {
@@ -334,7 +373,8 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
     store.transaction(() -> {
       if (save(job.id(), state) && job.backfill()) audit(job, status, JSONObject.of("reason", state.getString("reason"),
           "succeeded", state.getIntValue("succeeded"), "skipped", state.getIntValue("skipped"),
-          "failed", state.getIntValue("failed")));
+          "failed", state.getIntValue("failed"), "modelFailure", state.getJSONObject("modelFailure"),
+          "unprocessed", state.getInteger("unprocessed")));
       return null;
     });
   }
