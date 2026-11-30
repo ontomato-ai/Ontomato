@@ -5,7 +5,7 @@
         "type": { "kind": "object", "objectType": "platform:AgentDefinition" },
         "external": true
       },
-      "selectedAgentDisplay": { "type": { "kind": "json" } }
+      "selectedAgentDisplay": { "type": { "kind": "json" }, "external": true }
     },
     "members": {
       "picker": {
