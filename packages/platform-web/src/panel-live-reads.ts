@@ -192,8 +192,11 @@ function liveReadsIn(execution: ExecutionKind) {
       });
     } catch (error) {
       if (opening !== version || controller.signal.aborted) return;
-      if (error && typeof error === "object" && typeof (error as { status?: unknown }).status === "number") {
-        endObserved(observed, responseError(errorMessage(error), "PANEL_LIVE_READ_OPEN_REFUSED"));
+      const status = error && typeof error === "object" && "status" in error ? error.status : undefined;
+      if (typeof status === "number") {
+        const message = errorMessage(error);
+        endObserved(observed, status === 403 ? { status: "forbidden", reason: message }
+          : responseError(message, "PANEL_LIVE_READ_OPEN_REFUSED"));
         return;
       }
       scheduleReconnect(opening);

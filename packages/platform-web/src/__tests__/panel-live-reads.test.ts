@@ -190,16 +190,14 @@ it("keeps the peer on the same connection when a refused member's end callback t
   expect(reportError.mock.calls).toEqual([[endFailure]]);
 });
 
-it("ends an HTTP refusal without retrying to open the page stream", async () => {
+it("ends an HTTP 403 as forbidden without retrying to open the page stream", async () => {
   request.mockRejectedValueOnce(Object.assign(new Error("Access denied"), { status: 403 }));
   const observer = observe(member("private", "lines"));
 
   await vi.advanceTimersByTimeAsync(sseReconnectDelay(0));
 
   expect(observer.end).toHaveBeenCalledTimes(1);
-  expect(observer.end).toHaveBeenCalledWith(expect.objectContaining({
-    status: "error", code: "PANEL_LIVE_READ_OPEN_REFUSED",
-  }));
+  expect(observer.end).toHaveBeenCalledWith({ status: "forbidden", reason: "Access denied" });
   expect(request).toHaveBeenCalledTimes(1);
 });
 
