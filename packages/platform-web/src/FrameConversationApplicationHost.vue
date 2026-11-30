@@ -18,7 +18,14 @@ const props = defineProps<{
   conversationEntry: FrameConversationEntry;
 }>();
 
-const { locale } = useI18n();
+const i18n = (() => {
+  try {
+    return useI18n();
+  } catch {
+    return null;
+  }
+})();
+const locale = computed(() => i18n?.locale.value ?? "en");
 
 const title = computed(() =>
   localizedApplicationText(props.menu.names, locale.value) ?? props.applicationId,

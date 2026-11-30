@@ -65,8 +65,8 @@ const props = withDefaults(
     usePlatformAppearance?: boolean;
     /** Whether the column foot offers the agent platform's settings entry. */
     showAgentSettings?: boolean;
-    /** Explicitly override whether the column heads with an agent picker. */
-    agentPicker?: boolean;
+    /** Explicitly override whether the column heads with an agent picker; null keeps the host's usual rule. */
+    agentPicker?: boolean | null;
   }>(),
   {
     features: () => [],
@@ -74,6 +74,7 @@ const props = withDefaults(
     workbenchId: "business",
     usePlatformAppearance: true,
     showAgentSettings: true,
+    agentPicker: null,
   },
 );
 
