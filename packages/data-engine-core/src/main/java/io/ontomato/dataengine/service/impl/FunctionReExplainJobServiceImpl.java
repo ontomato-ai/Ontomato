@@ -10,6 +10,7 @@ import io.ontomato.dataengine.dao.AuditLogDao;
 import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.service.FunctionCodeExplanationService;
 import io.ontomato.dataengine.service.FunctionPackage;
+import io.ontomato.dataengine.service.FunctionPackage.ExplanationWrite;
 import io.ontomato.dataengine.service.FunctionReExplainJobService;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.SessionRegistryService;
@@ -135,7 +136,7 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
     var initial = JSONObject.of("jobId", id.toString(), "domainId", job.domain(), "status", "running",
         "missingOnly", missingOnly, "total", selected.size() + failures.size(), "processed", failures.size(), "succeeded", 0,
         "skipped", 0, "failed", failures.size(), "startedAt", Instant.now().toString(), "finishedAt", null,
-        "failures", failures);
+        "failures", failures, "warnings", new JSONArray());
     if (job.backfill()) initial.put("mode", BACKFILL);
     var running = AgentJson.copy(initial);
     activeJobs.add(id);
@@ -190,12 +191,14 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
       try {
         var function = requireCurrent(candidate.getId(), job.domain());
         requireEdit(job, function);
-        if (missingOnly && explanationReady(job, function)) {
+        if (missingOnly && FunctionPackage.isExplanationReady(function)) {
           outcome = "skipped";
         } else {
           var explanation = explanations.explainFunction(function, lang);
-          boolean updated = store.transaction(() -> update(function, explanation, job, missingOnly));
-          outcome = updated ? "succeeded" : "skipped";
+          ExplanationWrite result = store.transaction(() -> update(function, explanation, job, missingOnly));
+          var warning = result.warning(candidate.getId());
+          if (warning != null) state.getJSONArray("warnings").add(warning);
+          outcome = result.saved() ? "succeeded" : "skipped";
         }
       } catch (Exception error) {
         if (Thread.currentThread().isInterrupted()) return;
@@ -233,21 +236,23 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
       capabilities.require(capabilities.subject(job.domainEditor()), CapabilityDefinitions.access(function, Verb.EDIT));
   }
 
-  private boolean explanationReady(Job job, Function function) {
-    return job.backfill() ? FunctionPackage.isExplanationReady(function) : FunctionCodeExplanationValidator.ready(function);
-  }
-
-  private boolean update(Function original, FunctionCodeExplanationService.ExplainedFunction explanation, Job job,
+  private ExplanationWrite update(Function original, FunctionCodeExplanationService.ExplainedFunction explanation, Job job,
       boolean missingOnly) {
     String id = original.getId(), domain = job.domain();
     functions.lock(id);
     var current = requireCurrent(id, domain);
     requireEdit(job, current);
-    if (missingOnly && explanationReady(job, current)) return false;
+    if (missingOnly && explanation.codeSegments() != null && FunctionPackage.isExplanationReady(current))
+      return ExplanationWrite.SKIPPED;
     if (!Objects.equals(original.getOperation(), current.getOperation())
         || !Objects.equals(original.getParameters(), current.getParameters())
         || !explanation.codeHash().equals(FunctionPackage.hash(current.getFiles())))
       throw new OwnerRefusal("FUNCTION_EXPLANATION_INPUT_CHANGED", "Function source or parameters changed during explanation");
+    if (FunctionPackage.keepExistingExplanation(current, explanation.codeHash(), explanation.codeSegments())) {
+      if (job.backfill()) audit(job, "skipped", JSONObject.of("functionId", id,
+          "warning", ExplanationWrite.PRESERVED.warning(id)));
+      return ExplanationWrite.PRESERVED;
+    }
     ReturnDef returns = current.getReturnDef() == null ? new ReturnDef() : current.getReturnDef();
     var graph = explanation.sourceAnalysis();
     if (graph != null) {
@@ -271,8 +276,9 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
         returns, FunctionDao.buildClassNamesStr(current.getParameters(), returns),
         explanation.codeHash(), explanation.explanationVersion()) != 1)
       throw functionMissing();
-    if (job.backfill()) audit(job, "applied", JSONObject.of("functionId", id));
-    return true;
+    var result = explanation.codeSegments() == null ? ExplanationWrite.SAVED_WITHOUT_SEGMENTS : ExplanationWrite.SAVED;
+    if (job.backfill()) audit(job, "applied", JSONObject.of("functionId", id, "warning", result.warning(id)));
+    return result;
   }
 
   private Function requireCurrent(String id, String domain) {

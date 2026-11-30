@@ -530,22 +530,54 @@ public final class FunctionPackage {
     return new DeterministicExplanation(segs, meaning, graph, hash(canonical), Function.EXPLANATION_VERSION);
   }
 
+  public enum ExplanationWrite {
+    SAVED(true, null),
+    SAVED_WITHOUT_SEGMENTS(true, "saved_without_segments"),
+    PRESERVED(false, "preserved_previous"),
+    SKIPPED(false, null);
+
+    private final boolean saved;
+    private final String segmentOutcome;
+
+    ExplanationWrite(boolean saved, String segmentOutcome) {
+      this.saved = saved;
+      this.segmentOutcome = segmentOutcome;
+    }
+
+    public boolean saved() {
+      return saved;
+    }
+
+    public JSONObject warning(String id) {
+      return segmentOutcome == null ? null : JSONObject.of("id", id,
+          "code", "FUNCTION_EXPLANATION_SEGMENTS_INVALID", "outcome", segmentOutcome);
+    }
+  }
+
+  public static boolean keepExistingExplanation(Function current, String codeHash, JSONArray newSegments) {
+    return newSegments == null && isExplanationReady(current) && codeHash.equals(current.getCodeHash());
+  }
+
   public static boolean isExplanationReady(Function function) {
     if (function == null || function.getFiles() == null || function.getFiles().isEmpty()) return false;
-    if (function.getCodeSegments() == null || function.getCodeSegments().isEmpty()) return false;
+    // Earlier v2 explanations stored validated empty business meaning as SQL NULL.
+    if (function.getBusinessMeaning() == null
+        && (function.getCodeSegments() == null || function.getCodeSegments().isEmpty())) return false;
     if (!Integer.valueOf(Function.EXPLANATION_VERSION).equals(function.getExplanationVersion())) return false;
     try {
       if (!Objects.equals(hash(function.getFiles()), function.getCodeHash())) return false;
     } catch (IllegalArgumentException invalid) {
       return false;
     }
-    if (Function.OPERATION_READ.equals(function.getOperation())) {
-      if (function.getReturnDef() == null || function.getReturnDef().getSourceAnalysis() == null) return false;
-      try {
-        QuerySubgraphContract.validate(function.getReturnDef().getSourceAnalysis());
-      } catch (IllegalArgumentException invalid) {
-        return false;
-      }
+    boolean read = Function.OPERATION_READ.equals(function.getOperation());
+    var returns = function.getReturnDef();
+    var graph = returns == null ? null : returns.getSourceAnalysis();
+    if (graph == null) return !read;
+    try {
+      QuerySubgraphContract.validate(graph);
+      if (read && QuerySourceAnalysis.outputKeys(graph).isEmpty()) return false;
+    } catch (IllegalArgumentException invalid) {
+      return false;
     }
     return true;
   }

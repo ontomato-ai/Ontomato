@@ -165,7 +165,7 @@ class FunctionUnificationContractTest {
     when(explainer.loadVerifiedExplanation(eq("ref-ok"), eq(Function.OPERATION_READ), eq(files), isNull(), eq(new Owner("u1", DOMAIN))))
         .thenReturn(new FunctionCodeExplanationService.ExplainedFunction(
             "ref-ok",
-            JSONArray.of(JSONObject.of("id", "s1", "file", "main.py", "kind", "QUERY", "title", "Run", "codeRange", JSONObject.of("start", 1, "end", 2))),
+            null,
             new BusinessMeaning(),
             graph,
             FunctionPackage.hash(files),
@@ -173,6 +173,22 @@ class FunctionUnificationContractTest {
     Function published = service.save(fn, "ref-ok", "en", null);
     assertTrue(published.isPublished());
     assertTrue(FunctionPackage.isExplanationReady(published));
+    assertNull(published.getCodeSegments());
+    assertEquals(List.of("total_salary"), QuerySourceAnalysis.outputKeys(published.getReturnDef().getSourceAnalysis()));
+
+    var ontology = mock(OntologyQueryService.class);
+    when(ontology.rule(any())).thenReturn(Map.of("classDef", classDefs()));
+    var python = mock(PythonExecuteService.class);
+    var execution = new PythonExecuteResult();
+    execution.setResult("{\"answer\":[{\"total_salary\":1}]}");
+    when(python.executeFiles(anyString(), anyList(), anyInt(), anyString(), any(), any())).thenReturn(execution);
+    var permission = new UserDataPermission();
+    permission.setFullData(true);
+    var access = new QueryAccessService.Access(new QueryAccessService.GrantUser("u1", DOMAIN),
+        permission, null, null, null);
+    var result = FunctionPackageExecution.executeSaved("run", published, new JSONObject(), access,
+        "en", 1, ontology, python, null, null);
+    assertEquals(1, result.rows().getJSONObject(0).getIntValue("total_salary"));
   }
 
   @Test

@@ -27,21 +27,37 @@ public final class FunctionCodeExplanationValidator {
       JSONObject columnLabels, List<Map<String, Object>> classDefs) {
     requireOperation(operation);
     if (result == null) throw new IllegalArgumentException("Expected a function explanation object");
-    JSONArray segments;
+    JSONObject graph;
     try {
-      segments = segments(files, result.get("segs"));
+      var columns = result.get("outputColumns");
+      boolean read = Function.OPERATION_READ.equals(operation);
+      var output = columns == null && !read ? new JSONArray() : array(columns, "outputColumns");
+      graph = output.isEmpty() && !read ? null : sourceAnalysis(output, columnLabels, classDefs);
     } catch (IllegalArgumentException invalid) {
-      throw new OwnerRefusal("FUNCTION_EXPLANATION_SEGMENTS_INVALID", invalid.getMessage());
+      throw new OwnerRefusal("FUNCTION_EXPLANATION_SOURCE_INVALID", invalid.getMessage());
     }
-    var meaning = ActionCodeExplanationValidator.businessMeaning(result);
-    var columns = result.get("outputColumns");
-    JSONObject graph = null;
-    if (columns != null || Function.OPERATION_READ.equals(operation)) {
-      var output = array(columns, "outputColumns");
-      if (!output.isEmpty() || Function.OPERATION_READ.equals(operation))
-        graph = sourceAnalysis(output, columnLabels, classDefs);
+    BusinessMeaning meaning;
+    try {
+      if (result.get("operations") == null || result.get("negativeEffect") == null)
+        throw new IllegalArgumentException("operations and negativeEffect are required");
+      meaning = ActionCodeExplanationValidator.businessMeaning(result);
+      if (meaning == null) {
+        meaning = new BusinessMeaning();
+        meaning.setOperations(List.of());
+        meaning.setNegativeEffect("");
+      }
+    } catch (IllegalArgumentException invalid) {
+      throw new OwnerRefusal("FUNCTION_EXPLANATION_BUSINESS_MEANING_INVALID", invalid.getMessage());
     }
-    return new Accepted(segments, meaning, graph);
+    return new Accepted(verifiedSegments(files, result.get("segs")), meaning, graph);
+  }
+
+  public static JSONArray verifiedSegments(List<FunctionFile> files, Object value) {
+    try {
+      return segments(files, value);
+    } catch (IllegalArgumentException invalid) {
+      return null;
+    }
   }
 
   static JSONObject sourceAnalysis(JSONArray output, JSONObject labels, List<Map<String, Object>> classDefs) {
@@ -62,19 +78,12 @@ public final class FunctionCodeExplanationValidator {
   }
 
   public static boolean ready(Function function) {
-    if (!FunctionPackage.isExplanationReady(function)) return false;
-    try {
-      segments(function.getFiles(), function.getCodeSegments());
-      return true;
-    } catch (IllegalArgumentException invalid) {
-      return false;
-    }
+    return FunctionPackage.isExplanationReady(function);
   }
 
   public static void requireReady(Function function, List<Map<String, Object>> classDefs) {
     FunctionPackage.requireExplanationReady(function, null);
     try {
-      segments(function.getFiles(), function.getCodeSegments());
       var returns = function.getReturnDef();
       if (returns != null && returns.getSourceAnalysis() != null)
         FunctionPackage.validateSourcesExistInSchema(returns.getSourceAnalysis(), classDefs);

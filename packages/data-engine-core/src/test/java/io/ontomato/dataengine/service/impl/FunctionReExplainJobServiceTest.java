@@ -35,7 +35,7 @@ import org.mockito.ArgumentCaptor;
 
 class FunctionReExplainJobServiceTest {
   @Test
-  void domainWideJobSkipsUneditableFunctionsAndReexplainsInvalidSegments() throws Exception {
+  void domainWideJobSkipsUneditableFunctionsAndReexplainsStaleVersion() throws Exception {
     var store = mock(OntologyAgentStore.class);
     var dao = mock(FunctionDao.class);
     var explanations = mock(FunctionCodeExplanationService.class);
@@ -58,7 +58,7 @@ class FunctionReExplainJobServiceTest {
       succeeds.setReturnDef(returns);
       succeeds.setCodeSegments(JSONArray.of(segment("main.py", 99)));
       succeeds.setCodeHash(FunctionPackage.hash(FILES));
-      succeeds.setExplanationVersion(Function.EXPLANATION_VERSION);
+      succeeds.setExplanationVersion(Function.EXPLANATION_VERSION - 1);
       var candidates = List.of(ready, forbidden, failed, succeeds);
       when(dao.queryExecutableByDomain("domain")).thenReturn(candidates);
       for (var function : candidates) when(dao.queryById(function.getId())).thenReturn(function);
@@ -186,6 +186,10 @@ class FunctionReExplainJobServiceTest {
       var graph = FunctionPackage.toSourceAnalysis(JSONArray.of(column("avg", "salary")), null, SCHEMA);
       var accepted = new ExplainedFunction(null, JSONArray.of(segment("main.py", 2)), null, graph,
           FunctionPackage.hash(FILES), Function.EXPLANATION_VERSION);
+      var meaning = new io.ontomato.dataengine.bean.action.BusinessMeaning();
+      meaning.setOperations(List.of());
+      meaning.setNegativeEffect("");
+      var partial = new ExplainedFunction(null, null, meaning, graph, accepted.codeHash(), accepted.explanationVersion());
       var ready = function("ready");
       ready.setCodeSegments(accepted.codeSegments());
       ready.setCodeHash(accepted.codeHash());
@@ -197,7 +201,7 @@ class FunctionReExplainJobServiceTest {
       old.setCodeSegments(accepted.codeSegments());
       old.setExplanationVersion(Function.EXPLANATION_VERSION - 1);
       var concurrent = function("concurrent");
-      var invalid = function("invalid-segments");
+      var invalid = function("invalid-sources");
       var concurrentReady = function("concurrent");
       concurrentReady.setCodeSegments(accepted.codeSegments());
       concurrentReady.setCodeHash(accepted.codeHash());
@@ -206,14 +210,14 @@ class FunctionReExplainJobServiceTest {
       when(dao.queryExecutableByDomain("domain")).thenReturn(List.of(ready, old, concurrent, invalid));
       when(dao.queryById("ready")).thenReturn(ready);
       when(dao.queryById("old")).thenReturn(old);
-      when(dao.queryById("invalid-segments")).thenReturn(invalid);
+      when(dao.queryById("invalid-sources")).thenReturn(invalid);
       when(dao.queryById("concurrent")).thenReturn(concurrent, concurrentReady);
       when(explanations.hasConfiguredModel("domain")).thenReturn(true);
-      when(explanations.explainFunction(old, "en")).thenReturn(accepted);
-      when(explanations.explainFunction(concurrent, "en")).thenReturn(accepted);
+      when(explanations.explainFunction(old, "en")).thenReturn(partial);
+      when(explanations.explainFunction(concurrent, "en")).thenReturn(partial);
       when(explanations.explainFunction(invalid, "en")).thenThrow(
-          new OwnerRefusal("FUNCTION_EXPLANATION_SEGMENTS_INVALID", "segs[0].codeRange: invalid range"));
-      when(dao.updateExplanation(eq("old"), eq("domain"), any(), isNull(), any(), anyString(), anyString(), anyInt()))
+          new OwnerRefusal("FUNCTION_EXPLANATION_SOURCE_INVALID", "Unknown source field"));
+      when(dao.updateExplanation(eq("old"), eq("domain"), isNull(), eq(meaning), any(), anyString(), anyString(), anyInt()))
           .thenReturn(1);
       when(store.transaction(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
       var completed = new CompletableFuture<JSONObject>();
@@ -228,7 +232,7 @@ class FunctionReExplainJobServiceTest {
       assertEquals(1, state.getIntValue("succeeded"));
       assertEquals(2, state.getIntValue("skipped"));
       assertEquals(1, state.getIntValue("failed"));
-      assertEquals("FUNCTION_EXPLANATION_SEGMENTS_INVALID",
+      assertEquals("FUNCTION_EXPLANATION_SOURCE_INVALID",
           state.getJSONArray("failures").getJSONObject(0).getString("code"));
       verifyNoInteractions(capabilities);
       verify(explanations).explainFunction(invalid, "en");
@@ -236,11 +240,18 @@ class FunctionReExplainJobServiceTest {
       verify(dao, never()).updateExplanation(eq("concurrent"), anyString(), any(), any(), any(),
           anyString(), anyString(), anyInt());
       var writes = inOrder(dao, audit);
-      writes.verify(dao).updateExplanation(eq("old"), eq("domain"), any(), isNull(), any(), anyString(),
+      writes.verify(dao).updateExplanation(eq("old"), eq("domain"), isNull(), eq(meaning), any(), anyString(),
           anyString(), anyInt());
       writes.verify(audit).save(argThat(event -> "superAdmin".equals(event.getUserId())
           && "applied".equals(JSONObject.parseObject(event.getParamter()).getString("outcome"))), eq("domain"));
-      verify(audit).save(argThat(event -> "FUNCTION_EXPLANATION_SEGMENTS_INVALID".equals(
+      var warnings = state.getJSONArray("warnings");
+      assertEquals("saved_without_segments", warnings.getJSONObject(0).getString("outcome"));
+      assertEquals("preserved_previous", warnings.getJSONObject(1).getString("outcome"));
+      verify(audit).save(argThat(event -> {
+        var warning = JSONObject.parseObject(event.getParamter()).getJSONObject("warning");
+        return warning != null && "preserved_previous".equals(warning.getString("outcome"));
+      }), eq("domain"));
+      verify(audit).save(argThat(event -> "FUNCTION_EXPLANATION_SOURCE_INVALID".equals(
           JSONObject.parseObject(event.getParamter()).getString("code"))), eq("domain"));
     } finally {
       jobs.stop();
@@ -271,6 +282,58 @@ class FunctionReExplainJobServiceTest {
       assertEquals(1, state.getIntValue("skipped"));
       verify(explanations, never()).explainFunction(any(), anyString());
       verify(dao, never()).queryById(anyString());
+    } finally {
+      jobs.stop();
+    }
+  }
+
+  @Test
+  void jobSavesPartialResultsOnlyWhenNoValidExplanationExists() throws Exception {
+    var store = mock(OntologyAgentStore.class);
+    var dao = mock(FunctionDao.class);
+    var explanations = mock(FunctionCodeExplanationService.class);
+    var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class), dao, explanations,
+        mock(CapabilityDefinitions.class), mock(AuditLogDao.class));
+    try {
+      var missing = function("missing");
+      var keep = function("keep");
+      var invalid = function("invalid");
+      var graph = FunctionPackage.toSourceAnalysis(JSONArray.of(column("avg", "salary")), null, SCHEMA);
+      var returns = new ReturnDef();
+      returns.setSourceAnalysis(graph);
+      keep.setReturnDef(returns);
+      keep.setCodeHash(FunctionPackage.hash(FILES));
+      keep.setExplanationVersion(Function.EXPLANATION_VERSION);
+      keep.setCodeSegments(JSONArray.of(segment("main.py", 2)));
+      var meaning = new io.ontomato.dataengine.bean.action.BusinessMeaning();
+      meaning.setOperations(List.of());
+      meaning.setNegativeEffect("");
+      var partial = new ExplainedFunction(null, null, meaning, graph, FunctionPackage.hash(FILES),
+          Function.EXPLANATION_VERSION);
+      for (var candidate : List.of(missing, keep, invalid)) when(dao.queryById(candidate.getId())).thenReturn(candidate);
+      when(explanations.explainFunction(missing, "en")).thenReturn(partial);
+      when(explanations.explainFunction(keep, "en")).thenReturn(partial);
+      when(explanations.explainFunction(invalid, "en")).thenThrow(
+          new OwnerRefusal("FUNCTION_EXPLANATION_SOURCE_INVALID", "Unknown source field"));
+      when(dao.updateExplanation(eq("missing"), eq("domain"), isNull(), eq(meaning), any(), anyString(),
+          eq(partial.codeHash()), eq(partial.explanationVersion()))).thenReturn(1);
+      when(store.transaction(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
+      var completed = new CompletableFuture<JSONObject>();
+      when(store.update(startsWith("UPDATE function_reexplain_jobs SET state="), any(), any())).thenAnswer(call -> {
+        JSONObject state = JSONObject.parseObject(call.getArgument(1, String.class));
+        if (!"running".equals(state.getString("status"))) completed.complete(state);
+        return 1;
+      });
+
+      jobs.start(List.of("missing", "keep", "invalid"), false, new GrantUser("author", "domain"), "en");
+      var state = completed.get(5, TimeUnit.SECONDS);
+      assertEquals(1, state.getIntValue("succeeded"));
+      assertEquals(1, state.getIntValue("skipped"));
+      assertEquals(1, state.getIntValue("failed"));
+      assertEquals("saved_without_segments", state.getJSONArray("warnings").getJSONObject(0).getString("outcome"));
+      assertEquals("preserved_previous", state.getJSONArray("warnings").getJSONObject(1).getString("outcome"));
+      assertEquals("FUNCTION_EXPLANATION_SOURCE_INVALID", state.getJSONArray("failures").getJSONObject(0).getString("code"));
+      verify(dao, times(1)).updateExplanation(anyString(), anyString(), any(), any(), any(), anyString(), anyString(), anyInt());
     } finally {
       jobs.stop();
     }

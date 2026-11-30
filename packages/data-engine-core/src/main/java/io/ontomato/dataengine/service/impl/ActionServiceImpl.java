@@ -43,6 +43,7 @@ import io.ontomato.dataengine.service.ActionTrialStore;
 import io.ontomato.dataengine.service.CapabilityGrantLookup;
 import io.ontomato.dataengine.service.FunctionCodeExplanationService;
 import io.ontomato.dataengine.service.FunctionPackage;
+import io.ontomato.dataengine.service.FunctionPackage.ExplanationWrite;
 import io.ontomato.dataengine.service.FunctionDefinitionWriter;
 import io.ontomato.dataengine.service.FunctionReExplainJobService;
 import io.ontomato.dataengine.service.IdentitySnapshotLookup;
@@ -295,7 +296,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       if (!persistence) actionDao.validateDefinition(action);
       if (explanationService != null) {
         var explained = explanationService.explainFunction(function, lang);
-        setExplanation(action, explained.codeHash(), explained.codeSegments(), explained.businessMeaning());
+        setExplanation(action, explained.codeHash(), explained.codeSegments(), explained.businessMeaning(), explained.sourceAnalysis());
       }
       action.setDefinition(ActionDefinitionProjector.project(action));
       return generation.settle(
@@ -361,7 +362,8 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
           try {
             var explained = explanationService.loadVerifiedExplanation(
                 explanationRef, Function.OPERATION_WRITE, function.getFiles(), null, owner);
-            setExplanation(action, explained.codeHash(), explained.codeSegments(), explained.businessMeaning());
+            applyVerifiedExplanation(action, previous, explained.codeHash(), explained.codeSegments(),
+                explained.businessMeaning(), explained.sourceAnalysis());
           } catch (OwnerFieldRefusal refusal) {
             throw refusal;
           } catch (OwnerRefusal refusal) {
@@ -379,11 +381,11 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
               || accepted == null || !Function.OPERATION_WRITE.equals(accepted.getString("operation")))
             throw new OwnerFieldRefusal("ACTION_EXPLANATION_MISMATCH", "/explanationRef", "invalid_object",
                 "The explanation belongs to other code or an older version. Explain the current code again.");
-          setExplanation(action, newHash, accepted.getJSONArray("codeSegments"),
-              accepted.getObject("businessMeaning", BusinessMeaning.class));
+          applyVerifiedExplanation(action, previous, newHash, accepted.getJSONArray("codeSegments"),
+              accepted.getObject("businessMeaning", BusinessMeaning.class), accepted.getJSONObject("sourceAnalysis"));
         }
       } else if (sameFiles && FunctionPackage.isExplanationReady(previous.getFunction())) {
-        setExplanation(action, previous.getCodeHash(), previous.getCodeSegments(), previous.getBusinessMeaning());
+        copyExplanation(action, previous);
       }
       action.setStatus(previous == null ? Action.STATUS_PENDING_REVIEW : previous.getStatus());
       return persistDraft(action, lang);
@@ -432,23 +434,26 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     Thread.startVirtualThread(() -> {
       try {
         var explained = explanationService.explainFunction(function, lang);
-        writeExplanation(id, domain, codeHash, explained.codeSegments(), explained.businessMeaning());
+        writeExplanation(id, domain, codeHash, explained.codeSegments(), explained.businessMeaning(), explained.sourceAnalysis());
       } catch (Exception error) {
         log.warn("Could not explain action {}", id, error);
       }
     });
   }
 
-  private boolean writeExplanation(String id, String domain, String codeHash, JSONArray segments, BusinessMeaning meaning) {
+  private ExplanationWrite writeExplanation(String id, String domain, String codeHash, JSONArray segments,
+      BusinessMeaning meaning, JSONObject graph) {
     return store.transaction(() -> {
       actionDao.lock(id, domain);
       Action current = queryById(id);
       if (current == null || !domain.equals(current.getDomainId())
           || current.getFunction() == null
-          || !codeHash.equals(FunctionPackage.hash(current.getFunction().getFiles()))) return false;
-      setExplanation(current, codeHash, segments, meaning);
+          || !codeHash.equals(FunctionPackage.hash(current.getFunction().getFiles()))) return ExplanationWrite.SKIPPED;
+      if (FunctionPackage.keepExistingExplanation(current.getFunction(), codeHash, segments))
+        return ExplanationWrite.PRESERVED;
+      setExplanation(current, codeHash, segments, meaning, graph);
       actionDao.updateExplanation(current);
-      return true;
+      return segments == null ? ExplanationWrite.SAVED_WITHOUT_SEGMENTS : ExplanationWrite.SAVED;
     });
   }
 
@@ -461,11 +466,29 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       action.getFunction().getReturnDef().setSourceAnalysis(null);
   }
 
-  private static void setExplanation(Action action, String codeHash, JSONArray segments, BusinessMeaning meaning) {
+  private static void applyVerifiedExplanation(Action action, Action previous, String hash, JSONArray segments,
+      BusinessMeaning meaning, JSONObject graph) {
+    if (previous != null && FunctionPackage.keepExistingExplanation(previous.getFunction(), hash, segments))
+      copyExplanation(action, previous);
+    else
+      setExplanation(action, hash, segments, meaning, graph);
+  }
+
+  private static void copyExplanation(Action action, Action previous) {
+    var returns = previous.getFunction().getReturnDef();
+    setExplanation(action, previous.getCodeHash(), previous.getCodeSegments(), previous.getBusinessMeaning(),
+        returns == null ? null : returns.getSourceAnalysis());
+  }
+
+  private static void setExplanation(Action action, String codeHash, JSONArray segments, BusinessMeaning meaning,
+      JSONObject graph) {
     action.setCodeSegments(segments);
     action.setBusinessMeaning(meaning);
     action.setCodeHash(codeHash);
     action.setExplanationVersion(Function.EXPLANATION_VERSION);
+    var function = action.getFunction();
+    if (function.getReturnDef() == null && graph != null) function.setReturnDef(new ReturnDef());
+    if (function.getReturnDef() != null) function.getReturnDef().setSourceAnalysis(graph);
   }
 
   private void requireActionFunction(Function function, String lang) {
@@ -726,6 +749,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     }
     int successCount = 0;
     int skippedCount = 0;
+    var warnings = new JSONArray();
     for (Action action : actions) {
       String id = action.getId();
       try {
@@ -740,14 +764,18 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
           continue;
         }
         var explained = explanationService.explainFunction(function, lang);
-        boolean written = writeExplanation(id, action.getDomainId(), codeHash, explained.codeSegments(), explained.businessMeaning());
-        if (written) successCount++;
+        var written = writeExplanation(id, action.getDomainId(), codeHash, explained.codeSegments(),
+            explained.businessMeaning(), explained.sourceAnalysis());
+        var warning = written.warning(id);
+        if (warning != null) warnings.add(warning);
+        if (written.saved()) successCount++;
         else skippedCount++;
       } catch (Exception e) {
         log.error("Failed to re-explain action {}: {}", id, e.getMessage(), e);
         JSONObject failure = new JSONObject();
         failure.put("id", id);
         failure.put("message", e.getMessage());
+        if (e instanceof OwnerRefusal refusal) failure.put("code", refusal.code());
         failures.add(failure);
       }
     }
@@ -755,6 +783,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     ret.put("success", failures.isEmpty());
     ret.put("successCount", successCount);
     ret.put("skippedCount", skippedCount);
+    ret.put("warnings", warnings);
     ret.put("failureCount", failures.size());
     ret.put("failures", failures);
     return ret;
@@ -1088,6 +1117,6 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     if (function == null) throw new IllegalArgumentException("The draft has no function");
     if (explanationService == null) return;
     var explained = explanationService.explainFunction(function, lang);
-    setExplanation(action, explained.codeHash(), explained.codeSegments(), explained.businessMeaning());
+    setExplanation(action, explained.codeHash(), explained.codeSegments(), explained.businessMeaning(), explained.sourceAnalysis());
   }
 }

@@ -60,6 +60,7 @@ class ActionExplanationReuseTest {
     ReflectionTestUtils.setField(service, "authorization", mock(ActionAuthorization.class));
     ReflectionTestUtils.setField(service, "actionDao", actions);
     ReflectionTestUtils.setField(service, "generationService", generation);
+    ReflectionTestUtils.setField(service, "scheduledReferences", mock(OntologyScheduleReferences.class));
     ReflectionTestUtils.setField(service, "langService", mock(LangService.class));
   }
 
@@ -106,6 +107,33 @@ class ActionExplanationReuseTest {
     verify(generation, never()).generate(anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
   }
 
+  @Test
+  void aPartialDraftExplanationKeepsTheExistingExplanationForTheSameActionCode() throws Exception {
+    Action previous = draft();
+    previous.setId("a1");
+    previous.getFunction().setId("f1");
+    previous.setCodeSegments(segments);
+    previous.setCodeHash(hash(CODE));
+    previous.setExplanationVersion(Function.EXPLANATION_VERSION);
+    var functions = mock(FunctionDao.class);
+    ReflectionTestUtils.setField(service, "functionDao", functions);
+    when(actions.queryById("a1")).thenReturn(new Object[] {previous, "f1"});
+    when(functions.queryById("f1")).thenReturn(previous.getFunction());
+    when(actions.saveDraft(any(), anyString())).thenAnswer(call -> call.getArgument(0));
+    JSONObject partial = evidence(hash(CODE), Function.EXPLANATION_VERSION);
+    partial.getJSONObject("acceptedResult").remove("codeSegments");
+    when(generation.explanationEvidence("run-1", owner)).thenReturn(partial);
+    var submitted = draft();
+    submitted.setId("a1");
+    submitted.getFunction().setId("f1");
+
+    Action saved = service.save(submitted, "run-1", owner, "en");
+
+    assertEquals(segments, saved.getCodeSegments());
+    assertEquals(hash(CODE), saved.getCodeHash());
+    assertEquals(previous.getBusinessMeaning(), saved.getBusinessMeaning());
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void backgroundExplanationUsesATransactionAndWritesOnlyForMatchingCode(boolean changedAgain) throws Exception {
@@ -118,7 +146,6 @@ class ActionExplanationReuseTest {
     var current = new AtomicReference<>(previous);
     var functions = mock(FunctionDao.class);
     ReflectionTestUtils.setField(service, "functionDao", functions);
-    ReflectionTestUtils.setField(service, "scheduledReferences", mock(OntologyScheduleReferences.class));
     doAnswer(call -> {
       assertTrue(inTransaction.get());
       return null;
@@ -144,7 +171,7 @@ class ActionExplanationReuseTest {
       inTransaction.set(true);
       try {
         Object result = call.<Supplier<?>>getArgument(0).get();
-        if (result instanceof Boolean written) completed.complete(written);
+        if (result instanceof FunctionPackage.ExplanationWrite written) completed.complete(written.saved());
         return result;
       } catch (AssertionError error) {
         completed.completeExceptionally(error);
