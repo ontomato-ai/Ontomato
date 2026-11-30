@@ -700,7 +700,28 @@ describe("metric and function panel server operations", () => {
       columnLabels: { revenue: "Revenue" },
     });
 
-    // 3. Rejects non-draft direct shapes at both the registered inputSchema and execute()
+    // 3. Explicit unknown operation is forwarded unchanged so Java validates it instead of silently coercing
+    const customOpHost = hostWith(() => Response.json({
+      success: true,
+      data: { explanationRef: "ref-custom", codeHash: "ghi", explanationVersion: 2, codeSegments: [] },
+    }));
+    await explainDraft.execute(customOpHost.host, {
+      target: functionTarget,
+      input: explainDraft.inputSchema.parse({
+        draft: {
+          operation: "OPERATION_PRODUCT",
+          files: [{ path: "main.py", content: "# ontomato-python:2\nprint(1)" }],
+        },
+        parameters: {},
+      }),
+    });
+    expect(JSON.parse(String(customOpHost.sent[0]?.init.body))).toEqual({
+      operation: "OPERATION_PRODUCT",
+      files: [{ path: "main.py", content: "# ontomato-python:2\nprint(1)" }],
+      parameters: [],
+    });
+
+    // 4. Rejects non-draft direct shapes at both the registered inputSchema and execute()
     const directInput = {
       operation: "OPERATION_READ",
       files: [{ path: "main.py", content: "# ontomato-python:2" }],

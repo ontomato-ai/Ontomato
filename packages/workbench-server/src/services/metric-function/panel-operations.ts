@@ -191,8 +191,9 @@ function explainDraftBody(call: z.infer<typeof panelReadOperationCallSchema>) {
   const embedded = draft && typeof draft.function === "object" && draft.function !== null && !Array.isArray(draft.function)
     ? draft.function as Record<string, unknown>
     : draft;
-  const rawOperation = typeof embedded?.operation === "string" ? embedded.operation : "OPERATION_READ";
-  const operation = rawOperation === "OPERATION_WRITE" ? "OPERATION_WRITE" : "OPERATION_READ";
+  const operation = typeof embedded?.operation === "string" && embedded.operation.trim().length > 0
+    ? embedded.operation
+    : "OPERATION_READ";
   const validatedFiles = z.array(explainDraftFileSchema).min(1).safeParse(embedded?.files);
   if (!validatedFiles.success) {
     throw new HttpError(400, "Function files are required to explain a draft", "FUNCTION_FILES_REQUIRED");
