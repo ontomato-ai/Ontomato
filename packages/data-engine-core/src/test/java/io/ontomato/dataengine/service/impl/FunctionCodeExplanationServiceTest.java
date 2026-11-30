@@ -177,7 +177,7 @@ class FunctionCodeExplanationServiceTest {
   }
 
   @Test
-  void aModelSegmentOutsideItsFileGetsAnExplicitFailureCode() throws Exception {
+  void invalidSegmentsLeaveValidBusinessMeaningAndSourceAnalysisAvailable() throws Exception {
     when(languages.get("en", "lang")).thenReturn("English");
     var function = new Function();
     function.setOperation(Function.OPERATION_READ);
@@ -186,14 +186,32 @@ class FunctionCodeExplanationServiceTest {
     function.setParameters(List.of());
     var output = JSONObject.of("segs", JSONArray.of(JSONObject.of("id", "s1", "file", "main.py",
         "kind", "COMPUTE", "title", "Compute", "narrative", "Compute",
-        "codeRange", JSONObject.of("start", 1, "end", 100))));
+        "codeRange", JSONObject.of("start", 1, "end", 100))), "operations", new JSONArray(),
+        "negativeEffect", "", "outputColumns", JSONArray.of(column("avg", "salary")));
     when(runtime.chat(eq(owner.domainId()), anyString(), anyString(), anyString(), isNull(), isNull()))
         .thenReturn(output.toJSONString());
 
-    var refusal = assertThrows(OwnerRefusal.class, () -> explanations.explainFunction(function, "en"));
+    var explained = explanations.explainFunction(function, "en");
+    assertNull(explained.codeSegments());
+    assertEquals(List.of(), explained.businessMeaning().getOperations());
+    assertEquals(List.of("avg"), QuerySourceAnalysis.outputKeys(explained.sourceAnalysis()));
+    verifyNoInteractions(generations);
+  }
 
-    assertEquals("FUNCTION_EXPLANATION_SEGMENTS_INVALID", refusal.code());
-    verify(runtime).chat(eq(owner.domainId()), anyString(), anyString(), anyString(), isNull(), isNull());
+  @Test
+  void invalidSourceAndBusinessMeaningRejectTheWholeDraftWithDistinctCodes() throws Exception {
+    when(languages.get("en", "lang")).thenReturn("English");
+    var invalidSource = JSONObject.of("operations", new JSONArray(), "negativeEffect", "",
+        "outputColumns", JSONArray.of(column("avg", "unknown")));
+    var invalidMeaning = JSONObject.of("operations", "invalid", "negativeEffect", "",
+        "outputColumns", JSONArray.of(column("avg", "salary")));
+    when(runtime.chat(eq(owner.domainId()), anyString(), anyString(), anyString(), isNull(), isNull()))
+        .thenReturn(invalidSource.toJSONString(), invalidMeaning.toJSONString());
+
+    assertEquals("FUNCTION_EXPLANATION_SOURCE_INVALID", assertThrows(OwnerRefusal.class,
+        () -> explanations.explainDraft(Function.OPERATION_READ, FILES, List.of(), null, owner, "en")).code());
+    assertEquals("FUNCTION_EXPLANATION_BUSINESS_MEANING_INVALID", assertThrows(OwnerRefusal.class,
+        () -> explanations.explainDraft(Function.OPERATION_READ, FILES, List.of(), null, owner, "en")).code());
     verifyNoInteractions(generations);
   }
 

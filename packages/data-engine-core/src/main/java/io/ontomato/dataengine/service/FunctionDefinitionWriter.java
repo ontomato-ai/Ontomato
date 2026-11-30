@@ -46,6 +46,8 @@ public final class FunctionDefinitionWriter {
       return function;
     }
 
+    function.setCodeSegments(FunctionCodeExplanationValidator.verifiedSegments(
+        function.getFiles(), function.getCodeSegments()));
     try {
       FunctionCodeExplanationValidator.requireReady(
           function, classDefs == null ? List.of() : classDefs);
