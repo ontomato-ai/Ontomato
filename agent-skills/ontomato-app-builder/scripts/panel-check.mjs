@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, readdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -296,7 +296,7 @@ async function workspaceDefinition(
       checks,
     });
 
-    return { definition: result.data, inline: expanded.inline, charts: expanded.charts, descriptorFile, document, source };
+    return { definition: result.data, directory, inline: expanded.inline, charts: expanded.charts, descriptorFile, document, source };
   }
 
   const diagnostics = result.error.issues.map(issue => {
@@ -575,6 +575,65 @@ async function readApplicationWorkspace(directory, checks) {
   return { application, workspaces, records: new Map([["panel", panels], ["projection", projections]]) };
 }
 
+async function collectWorkspaceAssets(rootDirectory, checks) {
+  const assetPaths = new Set();
+  const allFileSizes = [];
+
+  async function walk(currentDir, prefix) {
+    const entries = await readdir(currentDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name === ".git") continue;
+      const relPath = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const fullPath = resolve(currentDir, entry.name);
+      const stat = await lstat(fullPath);
+      if (stat.isSymbolicLink()) {
+        if (relPath === checks.APPLICATION_ASSET_ROOT || checks.isApplicationAssetSourcePath(relPath)) {
+          throw new Error(`${fullPath}: symbolic links are not allowed in application assets`);
+        }
+        continue;
+      }
+      if (stat.isDirectory()) {
+        await walk(fullPath, relPath);
+        continue;
+      }
+      if (!stat.isFile()) continue;
+      allFileSizes.push({ path: relPath, size: stat.size });
+      if (checks.isApplicationAssetSourcePath(relPath)) {
+        const bytes = await readFile(fullPath);
+        const checked = checks.validateApplicationAssetBytes(relPath, bytes);
+        if (!checked.ok) {
+          throw new Error(`${fullPath}: ${checked.message}`);
+        }
+        assetPaths.add(checked.path);
+      }
+    }
+  }
+
+  await walk(rootDirectory, "");
+  const totalCheck = checks.validateApplicationSourceTotalSize(allFileSizes);
+  if (!totalCheck.ok) {
+    throw new Error(`${rootDirectory}: ${totalCheck.message}`);
+  }
+  return assetPaths;
+}
+
+function checkPanelAssetReferences(workspace, rootDirectory, assetPaths, checks) {
+  const panelDir = workspace.directory ?? rootDirectory;
+  const content = workspace.definition.content;
+  const { all } = checks.scanPanelContentAssetReferences(
+    { html: content.html, ...(content.style !== undefined && { style: content.style }) },
+    { html: resolve(panelDir, "panel.html"), style: resolve(panelDir, "panel.css") },
+  );
+  for (const ref of all) {
+    if (!ref.valid) {
+      throw new Error(`${ref.file}:${ref.line}:${ref.column}: invalid asset reference '${ref.raw}': ${ref.reason}`);
+    }
+    if (!assetPaths.has(ref.assetPath)) {
+      throw new Error(`${ref.file}:${ref.line}:${ref.column}: referenced asset '${ref.assetPath}' was not found in ${resolve(rootDirectory, checks.APPLICATION_ASSET_ROOT)}`);
+    }
+  }
+}
+
 export async function checkPanelWorkspace(directory, options) {
   const { checks, catalogue, version, digest, typeTable, lookup, materialPath, loadPackage, loadDomainComponent } = options;
   if (catalogue.version !== version) {
@@ -584,10 +643,12 @@ export async function checkPanelWorkspace(directory, options) {
   if ((await readdir(directory)).includes("application.json")) {
     if (materialPath !== undefined) throw new Error("--material is only for legacy panel directories");
     const { application, workspaces, records } = await readApplicationWorkspace(directory, checks);
+    const assetPaths = await collectWorkspaceAssets(directory, checks);
     const applications = [{ id: directory, input: application }];
     await checkFrameBindings(applications, records, lookup, unchecked);
     for (const workspace of workspaces) {
       await checkWorkspacePanel(workspace, applications, records, options, unchecked);
+      checkPanelAssetReferences(workspace, directory, assetPaths, checks);
     }
     const references = [
       ["panel", new Set([application.framePanelId, ...application.panelUses.map(use => use.panelId), ...application.delivery?.panels ?? []])],
@@ -607,6 +668,7 @@ export async function checkPanelWorkspace(directory, options) {
   const workspace = await readPanelWorkspace(
     directory, checks, materialPath, loadAuthoring, loadPackage, loadDomainComponent,
   );
+  const assetPaths = await collectWorkspaceAssets(directory, checks);
   const material = workspace.panel ? await workspaceRegistration(workspace) : workspace.material;
   const records = new Map(
     panelRegistrationRecords(material, checks).map(([kind, items]) => [
@@ -616,6 +678,7 @@ export async function checkPanelWorkspace(directory, options) {
   const applications = material.applications ?? [];
   await checkFrameBindings(applications, records, lookup, unchecked);
   await checkWorkspacePanel(workspace, applications, records, options, unchecked);
+  checkPanelAssetReferences(workspace, directory, assetPaths, checks);
   return { status: "valid", version, ...(digest && { digest }), typeTableChecked: Boolean(typeTable), unchecked };
 }
 

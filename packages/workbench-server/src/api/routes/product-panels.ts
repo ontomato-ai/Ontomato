@@ -61,6 +61,8 @@ import { authorizeDefinitionStream, requirePanelDefinitions, snapshotPanelDefini
 import type { createChartProjectionService } from "../../services/product-panels/chart-sources";
 import { readRegisteredPanelEntry } from "../../services/product-panels/application-use";
 import { openApplicationDefinitions } from "../../services/product-panels/open-entry";
+import { applicationAssetsStore } from "../../services/application-assets/store";
+import { scanPanelContentAssetReferences, type ApplicationAssetManifest } from "@ontomato/contracts/application-assets";
 import { panelConfirmation } from "../../services/product-panels/confirmation";
 import { runForOwner } from "../../services/assistant/execution";
 import { RuntimeClient } from "../../infrastructure/agent-runtime/client";
@@ -84,6 +86,7 @@ function renderProjectionFields(
 function renderPanelJson(
   panel: ProductPanel, projections: ProductPanelResponse["projections"],
   domainComponents: ProductPanelResponse["domainComponents"],
+  applicationAssets?: ApplicationAssetManifest,
 ) {
   const fields = [`"panel":${renderDefinitionJson(panel)}`];
   if (projections !== undefined) {
@@ -96,6 +99,9 @@ function renderPanelJson(
     fields.push(`"projections":{${entries.join(",")}}`);
   }
   if (domainComponents !== undefined) fields.push(`"domainComponents":${JSON.stringify(domainComponents)}`);
+  if (applicationAssets !== undefined && Object.keys(applicationAssets).length > 0) {
+    fields.push(`"applicationAssets":${JSON.stringify(applicationAssets)}`);
+  }
   return `{${fields.join(",")}}`;
 }
 
@@ -119,7 +125,7 @@ export const productPanelOpeningRouter = Router();
 productPanelOpeningRouter.get(APPLICATION_OPEN_PATH.slice("/product-panels".length), wrap(async (req, res) => {
   const ref = applicationEntryResolutionQuerySchema.parse(req.query);
   const credentials = { token: getTokenFromRequest(req), apiKey: getApiKeyFromRequest(req), locale: resolveLocale(getLocaleFromRequest(req)) };
-  const { owner, entry, frame, content, projections, componentUsable } = await openApplicationDefinitions(ref, credentials);
+  const { owner, entry, frame, content, projections, componentUsable, applicationAssets } = await openApplicationDefinitions(ref, credentials);
   await runWithLogContext(owner, async () => {
     const render = async (root: typeof content) => {
       if (!root) return "null";
@@ -128,7 +134,7 @@ productPanelOpeningRouter.get(APPLICATION_OPEN_PATH.slice("/product-panels".leng
         readBundledPanelProjections(owner, credentials, projectionIds, { records: projections, componentUsable }),
         readPanelDomainComponents({ domainId: panel.domainId, credentials, componentUsable }, panel.manifest.components),
       ]);
-      return renderPanelJson(panel, bundled, components);
+      return renderPanelJson(panel, bundled, components, applicationAssets);
     };
     const [frameJson, contentJson] = await Promise.all([render(frame), render(content)]);
     res.set("Cache-Control", "no-store").type("json")
@@ -173,12 +179,14 @@ productPanelsRouter.get("/:id", wrap(async (req, res) => {
   const use = placement?.use;
   if (use && (!isApplicationPanelUse(use) || use.panelId !== id))
     throw new HttpError(404, "This entry does not use the requested panel", "PANEL_ENTRY_UNAVAILABLE");
-  const [projections, domainComponents] = await Promise.all([
+  const needsAssets = "source" in query && scanPanelContentAssetReferences(panel.content).all.length > 0;
+  const [projections, domainComponents, applicationAssets] = await Promise.all([
     query.includeProjections === "1"
       ? readBundledPanelProjections(owner, credentials, bundledPanelProjectionIds(panel, use?.inputs)) : undefined,
     panel.manifest?.components ? readPanelDomainComponents({ domainId: panel.domainId, credentials }, panel.manifest.components) : undefined,
+    needsAssets ? applicationAssetsStore.listManifest(owner.domainId, query.applicationId) : undefined,
   ]);
-  res.type("json").send(renderPanelJson(panel, projections, domainComponents));
+  res.type("json").send(renderPanelJson(panel, projections, domainComponents, applicationAssets));
 }));
 productPanelsRouter.put("/:id", wrap(async (req, res) => {
   const c = context(req), { id } = domainProductIdParamsSchema.parse(req.params);

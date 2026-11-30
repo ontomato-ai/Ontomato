@@ -245,7 +245,7 @@ describe("the panel host's addresses", () => {
       await vi.waitFor(() => expect(requested.length).toBe(5));
       expect(requested.map((one) => `${one.method} ${one.url}`)).toEqual([
         "GET /api/product-panels/application-entry?path=%2Fapplications%2Fapp-a%2Ftasks",
-        "GET /api/product-panels/panel-a?includeProjections=1&view=1",
+        "GET /api/product-panels/panel-a?includeProjections=1&view=1&source=registered&applicationId=app-a&useId=use-a",
         "GET /api/product-panels/panel-a/snapshot",
         "POST /api/product-panels/definition-stream",
         "GET /api/workspaces/7c9e6679-7425-40de-944b-e07fc1f90ae7/panel-candidate?ref=working",
@@ -1734,6 +1734,142 @@ describe("dynamic and nested member projection access verification", () => {
       expect(preloadSpy).toHaveBeenCalledWith(["ObjectCount", "ObjectList"]);
     } finally {
       preloadSpy.mockRestore();
+    }
+  });
+
+  it("remounts an open registered panel with rolled-back asset digest and refreshes cached panels without stale digests", async () => {
+    clearPanelDefinitionCache();
+    const digestV2 = "2".repeat(64);
+    const digestV1 = "1".repeat(64);
+    const use: ApplicationPanelUse = {
+      id: "use-media",
+      names: { en: "Media" },
+      pageKey: "media",
+      panelId: "panel-media-assets",
+      path: "/applications/app-media/media",
+    };
+    const mediaPanel = {
+      id: use.panelId,
+      name: "Media",
+      description: "",
+      revision: 1,
+      domainId: "domain-1",
+      ownerId: "user-1",
+      editable: false,
+      visibility: "domain" as const,
+      createdAt: "2026-11-30T00:00:00.000Z",
+      updatedAt: "2026-11-30T00:00:00.000Z",
+      content: {
+        html: `<div id="app"><img class="hero" src="app-asset:assets/hero.png" /></div>`,
+        module: `import { mountPanel } from "@ontomato/sdk/panel"; export default {};`,
+      },
+      manifest: definePanel({ state: {}, members: {} }),
+    };
+
+    let activeDigest = digestV2;
+    const requestedUrls: string[] = [];
+    const createdBlobs: string[] = [];
+    const revokedBlobs: string[] = [];
+    let blobSeq = 0;
+    const createSpy = vi.spyOn(URL, "createObjectURL").mockImplementation(() => {
+      const url = `blob:https://host/media-${++blobSeq}`;
+      createdBlobs.push(url);
+      return url;
+    });
+    const revokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation((url) => {
+      revokedBlobs.push(url);
+    });
+
+    vi.stubGlobal("fetch", async (input: string | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      requestedUrls.push(url.pathname + url.search);
+      if (url.pathname === panelHostPaths.panel(use.panelId)) {
+        return Response.json({
+          panel: mediaPanel,
+          projections: {},
+          applicationAssets: {
+            "assets/hero.png": { digest: activeDigest, mime: "image/png", size: 4 },
+          },
+        });
+      }
+      if (url.pathname === panelHostPaths.snapshot(use.panelId)) {
+        return Response.json({
+          panel: { id: mediaPanel.id, revision: mediaPanel.revision },
+          projections: [],
+          members: [],
+        });
+      }
+      if (url.pathname === `/api/application-assets/app-media`) {
+        return Response.json({
+          applicationId: "app-media",
+          assets: {
+            "assets/hero.png": { digest: activeDigest, mime: "image/png", size: 4 },
+          },
+        });
+      }
+      if (url.pathname.startsWith("/api/application-assets/app-media/")) {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
+      return Response.json({});
+    });
+
+    const hostLabels: PanelHostLabels = {
+      notStarted: "Not started",
+      failures: { fileUnavailable: "Unavailable", scriptThrew: "Threw", scriptRejected: "Rejected" },
+      content: { styleOutside: "Outside" },
+      refresh: "Refresh",
+    };
+
+    try {
+      // 1. Open panel loads v2 asset digest.
+      const shown = ref(true);
+      const scope = effectScope();
+      try {
+        const port = platformPanelHost("app-media", use, () => {});
+        const view = scope.run(() => usePanelInstance(port, {
+          labels: hostLabels,
+          label: () => "Media",
+          address: () => use.path,
+          initial: () => ({}),
+          shown: () => shown.value,
+        }))!;
+        await view.ready;
+        expect(requestedUrls).toContain(
+          `/api/product-panels/${use.panelId}?includeProjections=1&view=1&source=registered&applicationId=app-media&useId=use-media`,
+        );
+        expect(requestedUrls).toContain(`/api/application-assets/app-media/${digestV2}/assets/hero.png?use=use-media`);
+        expect(createdBlobs).toHaveLength(1);
+
+        // 2. Asset-only rollback (HTML and panel.revision unchanged): reopening the open panel fetches v1 and revokes v2 blob.
+        activeDigest = digestV1;
+        requestedUrls.length = 0;
+        shown.value = false;
+        await nextTick();
+        shown.value = true;
+        await vi.waitFor(() => {
+          expect(requestedUrls).toContain(`/api/application-assets/app-media/${digestV1}/assets/hero.png?use=use-media`);
+        });
+        expect(revokedBlobs).toContain(createdBlobs[0]);
+        expect(view.source.value?.applicationAssets?.["assets/hero.png"]?.digest).toBe(digestV1);
+      } finally {
+        scope.stop();
+      }
+
+      // 3. Cached panel path: warm cache re-entry after another digest change still gets fresh manifest (never stale v2).
+      activeDigest = digestV1;
+      requestedUrls.length = 0;
+      const warmPort = platformPanelHost("app-media", use, () => {});
+      const warmSource = await warmPort.source();
+      expect(requestedUrls).toContain(`/api/product-panels/${use.panelId}/snapshot`);
+      expect(requestedUrls).toContain(`/api/application-assets/app-media?use=use-media`);
+      expect(warmSource.applicationAssets?.["assets/hero.png"]?.digest).toBe(digestV1);
+    } finally {
+      createSpy.mockRestore();
+      revokeSpy.mockRestore();
+      clearPanelDefinitionCache();
     }
   });
 });

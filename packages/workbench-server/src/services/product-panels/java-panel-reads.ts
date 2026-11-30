@@ -165,8 +165,24 @@ async function requestJavaPanelReads<T>(
   return parsed.data;
 }
 
+const admitEntryReplySchema = z.object({
+  viewer: viewerSchema,
+  status: z.enum(["ready", "empty", "forbidden", "error"]),
+  code: z.string().optional(),
+  reason: z.string().optional(),
+});
+export type JavaAdmitEntryReply = z.infer<typeof admitEntryReplySchema>;
+
 export function openViaJava(entry: ApplicationEntryResolutionQuery, visibleKinds: readonly PanelReadVisibility[], credentials: AssistantCredentials) {
   return requestJavaPanelReads({ kind: "open", entry, visibleKinds }, credentials, openReplySchema);
+}
+
+export function admitEntryViaJava(entry: PanelUseRef, credentials: AssistantCredentials) {
+  return requestJavaPanelReads(
+    { kind: "admit-entry", applicationId: entry.applicationId, useId: entry.useId },
+    credentials,
+    admitEntryReplySchema,
+  );
 }
 
 export function locateViaJava(entries: readonly JavaPanelLocateRef[], credentials: AssistantCredentials) {

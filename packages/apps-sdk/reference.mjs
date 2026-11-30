@@ -443,6 +443,15 @@ export function componentPageMarkdown(version, component, typeDefinitions = new 
   const events = component.ports?.events?.filter(({ name }) => !name.startsWith("update:")) ?? [];
   if (events.length)
     lines.push("Events the page can listen to on `<projection>`:", "", ...events.map(({ name, description }) => `- \`${name}\`: ${description || "—"}`), "");
+  const parts = component.parts ?? [];
+  if (parts.length) {
+    lines.push(
+      "Style parts (published in this release for panel CSS overrides; scope rules under a panel container or `[data-member=\"<slot>\"]` — unlisted internal classes may also be styled as implementation details):",
+      "",
+      ...parts.map(({ selector, description }) => `- \`${selector}\`: ${description || "—"}`),
+      "",
+    );
+  }
   return lines.join("\n");
 }
 

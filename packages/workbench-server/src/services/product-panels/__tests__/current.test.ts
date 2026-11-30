@@ -54,6 +54,7 @@ let rows: Map<string, CurrentProductRow>;
 let dependencies: Map<string, EntryDependency[]>;
 let boundDependencies: Awaited<ReturnType<typeof readBoundEntryDependencies>>;
 let agentDomains: Map<string, string>;
+let applicationAssetRows: Map<string, Array<{ path: string; digest: string; mime: string; size: number }>>;
 const projectionInput = { name: "Task summary", description: "", visibility: "domain",
   componentId: "@ontomato/sdk:ObjectSummary", inputs: { task: { kind: "object", objectType: "platform:Trigger" } },
   data: { record: { source: { object: { input: "task" } }, read: "record", params: {} } }, outputs: {}, config: { fields: ["name"] } };
@@ -150,9 +151,14 @@ beforeEach(() => {
   dependencies = new Map();
   boundDependencies = new Map();
   agentDomains = new Map();
+  applicationAssetRows = new Map();
   mocks.decide.mockImplementation((request: ObjectDecisionRequest) =>
     "create" in request || request.verb !== "EDIT" || mocks.edits.includes(request.target.id));
   mocks.query.mockImplementation(async (sql: string, args: unknown[] = []) => {
+    if (sql.includes("FROM application_assets")) {
+      const [domainId, appId] = args as [string, string];
+      return { rows: applicationAssetRows.get(`${domainId}:${appId}`) ?? [] };
+    }
     if (sql.includes("FROM assistant_agents WHERE id=$1 AND domain_id=$2")) {
       const [id, domainId] = args as [string, string];
       return { rows: agentDomains.get(id) === domainId ? [{ id }] : [] };
@@ -652,4 +658,35 @@ it("reuses the current panel definition while checking the caller's grants and t
   mocks.edits = ["p"];
   await saveCurrentPanel(owner, credentials, "p", { ...input, name: "Updated tasks" }, first.revision);
   expect(await readCurrentPanel(owner, credentials, "p")).toMatchObject({ name: "Updated tasks", revision: 2 });
+});
+
+it("fails registration reference validation when a second application reuses a panel without matching assets", async () => {
+  await seedProjection();
+  const { revision, ...baseInput } = panel();
+  await saveCurrentPanel(owner, credentials, "shared-media-panel", {
+    ...baseInput,
+    content: {
+      ...baseInput.content,
+      html: `<div id="app"><img src="app-asset:assets/banner.png" /></div>`,
+    },
+  }, revision);
+
+  const requestFor = (applicationId: string) => ({
+    domainId: owner.domainId,
+    applicationId,
+    registrant: credentials,
+    uses: [{ id: "main", panelId: "shared-media-panel" }],
+    delivery: { panels: ["shared-media-panel"], projections: ["x"] },
+  });
+
+  await expect(validateApplicationPanelReferences(requestFor("app-second")))
+    .rejects.toMatchObject({ status: 400, code: "APPLICATION_ASSET_MISSING" });
+
+  applicationAssetRows.set(`${owner.domainId}:app-second`, [{
+    path: "assets/banner.png",
+    digest: "a".repeat(64),
+    mime: "image/png",
+    size: 128,
+  }]);
+  await expect(validateApplicationPanelReferences(requestFor("app-second"))).resolves.toBeUndefined();
 });

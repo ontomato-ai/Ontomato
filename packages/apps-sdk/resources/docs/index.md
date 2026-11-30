@@ -44,7 +44,26 @@ A panel is Vue page code — a template and scoped CSS (`panel.html`), a script 
 ### Boundaries
 
 - **Hierarchy**: platform sidebar → application menu / frame (use the platform's default application menu; do not hand-author custom frame panels yet) → current entry panel → nested panels and components.
-- **Display belongs to universal components**: choose official components and `config` from [the catalogue](components.md). Check first whether the owner's read matches an official component's data port, use default rendering or `config` next, and author a formal component only as a last resort.
+- **Display belongs to universal components; appearance overrides belong to panel CSS**: choose official components from [the catalogue](components.md). Follow the lookup order: (1) official defaults, (2) panel CSS overrides and theme tokens for appearance (size, spacing, colors, arrangement, showing or hiding a built-in part — never ask the platform for a new appearance config knob), (3) `config` for behavior and data only (what clicking does, which data/fields/operations to read or run, who can act), (4) official Vue slots, and (5) author a formal component only as a last resort.
+- **Component parts and scoped panel styles**: panel `<style>` / `panel.css` is native browser CSS scoped by the host to this panel instance (stopping at any nested panel boundary, never using `:deep` or `::v-deep`), so ordinary descendant selectors override official components inside this panel directly. Prefer the style part class names published for this release in `docs/components/<Name>.md` and `components.json` (each release documents the parts it provides; unlisted internal classes may also be styled as implementation details). Example overrides:
+
+```css
+/* 1. Hide a built-in button (e.g. built-in New chat in AgentChat header) */
+[data-member="chat"] .sdk-agent-chat-header-actions > .sdk-agent-chat-btn {
+  display: none;
+}
+
+/* 2. Adjust card height in an ObjectList */
+[data-member="history"] .sdk-object-list-card {
+  min-height: 0;
+  padding: 12px 16px;
+}
+
+/* 3. Override primary color locally (or set `--sdk-color-primary` in `application.json` / `panel.json` `theme`) */
+.brand-surface {
+  --sdk-color-primary: #5f4bff;
+}
+```
 - **Business logic belongs to the capability layer**: calculations, formatting rules, and judgments belong to MetricViews (reads), Actions (writes), or platform-owned reads — not panel scripts or templates.
 - **Projections only bind read and write functions**: the platform provides generic read functions parameterized by object class (list objects of a class, get one object by ID — exposed via `panel type <class>`), MetricViews for filtered/calculated reads, Actions for writes, and platform built-in reads/operations for `platform:*` types. Until generic display components bind MetricView results, calculated MetricView displays use `MetricChart` (registered from a dashboard card).
 - **Panels only lay out and wire**: panels read projection outputs (selection, counts, labels, draft status) to coordinate visibility, navigation, titles, or follow-up inputs. Panels do not read record fields directly or compute business values; unsaved form drafts do not count as ontology data.

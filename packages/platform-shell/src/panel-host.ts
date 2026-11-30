@@ -34,6 +34,7 @@ import {
 } from "@ontomato/contracts/panel-manifest";
 import type { PanelCompletedOperation, PanelOperationAffected } from "@ontomato/contracts/panel-operations";
 import { adoptPanelStyle, PanelStyleOutsideError, scopedPanelStyle, splitCodedPanelHtml } from "./panel-content";
+import { scanPanelContentAssetReferences, type ApplicationAssetManifest } from "@ontomato/contracts/application-assets";
 import type { PanelUseRef } from "@ontomato/contracts/panel-agent";
 import type { PanelDefinitionContent, ProductPanel } from "@ontomato/contracts/product-panels";
 import type { PanelBackHandlerRegistration } from "./panel-back";
@@ -63,6 +64,12 @@ import { randomId } from "@ontomato/contracts/random-id";
  * reader's use themselves — or an author's workspace candidate, which Node reads under the author's workspace access and
  * which has no panel ID, revision or use of its own.
  */
+/** A registered panel record paired with its owning application's current static asset manifest (if any). */
+export interface PanelHostPanelRead {
+  panel: ProductPanel;
+  applicationAssets?: ApplicationAssetManifest;
+}
+
 export interface PanelHostPort<Source extends HostedPanelSource = HostedPanelSource> {
   /** What this instance shows. A candidate is read again when the reader comes back to the page. */
   source(): Promise<Source>;
@@ -70,8 +77,15 @@ export interface PanelHostPort<Source extends HostedPanelSource = HostedPanelSou
   readonly pageKey: string;
   /** The application use this instance shows; a candidate preview has none. */
   readonly use: PanelUseRef | null;
-  /** A registered panel's current record, read again when its revision moves. */
-  panel(panelId: string): Promise<ProductPanel>;
+  /** A registered panel's current record and application asset manifest, read again when its revision moves. */
+  panel(panelId: string): Promise<PanelHostPanelRead>;
+  /** Current static asset manifest for the active registered application entry, checked on reopen/resume. */
+  applicationAssets?(): Promise<ApplicationAssetManifest | undefined>;
+  /**
+   * Resolves static `app-asset:assets/<path>` literals in the panel's HTML/CSS into in-memory `blob:` URLs
+   * before template compilation and stylesheet adoption, returning a `dispose()` callback called on unmount.
+   */
+  prepareAssets?(source: Source): Promise<{ html: string; style?: string; dispose(): void }>;
   /**
    * Starts a panel in the platform's own document: its module, run once for this instance, mounts its component into
    * `target.element` from `target.template`. Its instance reads what its members show through the platform as the reader;
@@ -465,6 +479,7 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   const notice = shallowRef("");
   /** Takes the drawn panel's CSS away again. */
   let dropStyle: (() => void) | undefined;
+  let dropAssets: (() => void) | undefined;
   let dropOverlay: (() => void) | undefined;
   const pageContext = shallowRef<PageContext | null>(null);
   const error = shallowRef("");
@@ -490,6 +505,8 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
   const pendingForbiddenProjections = new Set<string>();
   /** A candidate read again whose definition differs from the one shown; it waits like a changed record does. */
   let pendingCandidate: HostedPanelSource | null = null;
+  /** Latest application asset manifest observed while panel revision stayed unchanged; waits for unsaved forms. */
+  let pendingAssets: { manifest: ApplicationAssetManifest | undefined } | null = null;
   let pendingObjectRefresh = false;
   const shownToReader = options.shown ?? (() => true);
   let applying = Promise.resolve();
@@ -598,20 +615,49 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     const effectiveAddress = livePatch ? panelAddress(options.address(), deepLinkInitial, next.panel.manifest) : requestedAddress;
     adoptedExternalAddress = requestedAddress;
     if (!replaceDirect(next, deepLinkInitial, effectiveAddress)) return;
-    const { element, template, css } = codedPanelTarget(next.panel.content.html);
-    adoptStyle(css);
-    const overlay = createPanelOverlayRoot(instance, shownToReader, options.overlayContainer);
-    dropOverlay = overlay.dispose;
+    let preparedAssets: { html: string; style?: string; dispose(): void } | undefined;
+    if (port.prepareAssets) {
+      preparedAssets = await port.prepareAssets(next);
+      if (!active || source.value !== next) {
+        preparedAssets.dispose();
+        return;
+      }
+      dropAssets = preparedAssets.dispose;
+    }
+    const disposePreparedAssets = () => {
+      if (!preparedAssets) return;
+      preparedAssets.dispose();
+      if (dropAssets === preparedAssets.dispose) dropAssets = undefined;
+    };
+    let element: HTMLElement;
+    let overlay: ReturnType<typeof createPanelOverlayRoot> | undefined;
     let mount: DirectPanelMount;
     try {
-      mount = await port.coded(next, directRun(next, mergedInitial, overlay), { element, template });
+      const effectiveHtml = preparedAssets?.html ?? next.panel.content.html;
+      const effectiveStyle = preparedAssets !== undefined ? preparedAssets.style : next.panel.content.style;
+      const target = codedPanelTarget(effectiveHtml);
+      element = target.element;
+      const combinedCss = [target.css, effectiveStyle].filter(Boolean).join("\n");
+      adoptStyle(combinedCss || undefined);
+      overlay = createPanelOverlayRoot(instance, shownToReader, options.overlayContainer);
+      dropOverlay = overlay.dispose;
+      mount = await port.coded(next, directRun(next, mergedInitial, overlay), { element, template: target.template });
     } catch (failure) {
-      overlay.dispose();
+      overlay?.dispose();
+      if (overlay && dropOverlay === overlay.dispose) dropOverlay = undefined;
+      dropStyle?.();
+      dropStyle = undefined;
+      disposePreparedAssets();
       if (!active || source.value !== next) return;
       throw failure;
     }
     if (!active || source.value !== next) {
       mount.dispose();
+      overlay.dispose();
+      if (dropOverlay === overlay.dispose) dropOverlay = undefined;
+      dropStyle?.();
+      dropStyle = undefined;
+      disposePreparedAssets();
       return;
     }
     mount.activate(bridgeOpen);
@@ -703,6 +749,8 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     appliedExternalEntry = {};
     dropStyle?.();
     dropStyle = undefined;
+    dropAssets?.();
+    dropAssets = undefined;
     notice.value = "";
   }
 
@@ -713,7 +761,11 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
 
   /** What decides how a source is drawn: its content and declaration, not its revision or identity. */
   function definitionOf(shown: HostedPanelSource) {
-    return { content: shown.panel.content, manifest: shown.panel.manifest };
+    return {
+      content: shown.panel.content,
+      manifest: shown.panel.manifest,
+      ...(shown.applicationAssets && { applicationAssets: shown.applicationAssets }),
+    };
   }
 
   /**
@@ -744,10 +796,43 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     address.value = panelAddress(options.address(), next, source.value?.panel.manifest);
   }
 
+  function normalizedAssets(manifest: ApplicationAssetManifest | undefined): ApplicationAssetManifest | undefined {
+    return manifest && Object.keys(manifest).length > 0 ? manifest : undefined;
+  }
+
+  function panelUsesApplicationAssets(shown: HostedPanelSource): boolean {
+    return shown.applicationAssets !== undefined || scanPanelContentAssetReferences(shown.panel.content).all.length > 0;
+  }
+
+  function withReplacedAssets(
+    shown: Extract<HostedPanelSource, { kind: "registered" }>,
+    panel: ProductPanel,
+    assets: ApplicationAssetManifest | undefined,
+  ): HostedPanelSource {
+    const { applicationAssets: _previousAssets, ...base } = shown;
+    const nextAssets = normalizedAssets(assets);
+    return {
+      ...base,
+      panel,
+      ...(nextAssets ? { applicationAssets: nextAssets } : {}),
+    } as HostedPanelSource;
+  }
+
+  function queueChangedAssets(
+    shown: Extract<HostedPanelSource, { kind: "registered" }>,
+    manifest: ApplicationAssetManifest | undefined,
+  ): boolean {
+    const nextAssets = normalizedAssets(manifest);
+    const currentAssets = normalizedAssets(shown.applicationAssets);
+    if (JSON.stringify(nextAssets ?? null) === JSON.stringify(currentAssets ?? null)) return false;
+    pendingAssets = { manifest: nextAssets };
+    return true;
+  }
+
   /** The instance holds unsaved changes, or no longer does: a definition change waits for them. */
   function reportDirty(now: boolean) {
     dirty.value = now;
-    if (!now && (pending.size || pendingForbiddenProjections.size || pendingCandidate)) void applyPending();
+    if (!now && (pending.size || pendingForbiddenProjections.size || pendingCandidate || pendingAssets)) void applyPending();
   }
 
   function snapshotRevisions(snapshot: PanelDefinitionSnapshot): ProductDefinitionRevision[] {
@@ -803,13 +888,20 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
       if (shown.kind === "registered") {
         const key = `panel:${shown.panel.id}`;
         if ((pending.get(key)?.revision ?? 0) > shown.panel.revision) {
-          const record = await port.panel(shown.panel.id);
+          const loaded = await port.panel(shown.panel.id);
           if (!active || source.value !== shown || dirty.value) return;
-          if (record.revision < pending.get(key)!.revision) return;
+          if (loaded.panel.revision < pending.get(key)!.revision) return;
           pending.delete(key);
-          const next = { ...shown, panel: record } as HostedPanelSource;
+          pendingAssets = null;
+          const next = withReplacedAssets(shown, loaded.panel, loaded.applicationAssets);
           await adopt(next);
           author?.replace(targetsOf(next));
+          if (!active || !instanceReady || dirty.value || source.value !== next) return;
+        } else if (pendingAssets !== null) {
+          const nextAssets = pendingAssets.manifest;
+          pendingAssets = null;
+          const next = withReplacedAssets(shown, shown.panel, nextAssets);
+          await adopt(next);
           if (!active || !instanceReady || dirty.value || source.value !== next) return;
         }
       }
@@ -834,11 +926,17 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     return applying;
   }
 
-  /** A viewer coming back reconciles the registered panel's revisions with a short read. */
+  /** A viewer coming back reconciles the registered panel's revisions and current asset manifest with a short read. */
   async function restore(shown: Extract<HostedPanelSource, { kind: "registered" }>) {
     try {
-      const snapshot = await port.snapshot(shown.panel.id);
-      if (active) await reconcileSnapshot(snapshot);
+      const checkAssets = Boolean(port.applicationAssets && panelUsesApplicationAssets(shown));
+      const [snapshot, nextAssets] = await Promise.all([
+        port.snapshot(shown.panel.id),
+        checkAssets ? port.applicationAssets!() : Promise.resolve(undefined),
+      ]);
+      if (!active) return;
+      if (checkAssets) queueChangedAssets(shown, nextAssets);
+      await reconcileSnapshot(snapshot);
     } catch (failure) {
       if (active) reportPanelUnavailable(failure);
     }
@@ -853,7 +951,7 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
     try {
       const next = await port.source();
       if (!active) return;
-      if (candidateKey(next) !== candidateKey(shown) || JSON.stringify(next.panel) !== JSON.stringify(shown.panel)) {
+      if (candidateKey(next) !== candidateKey(shown) || JSON.stringify(definitionOf(next)) !== JSON.stringify(definitionOf(shown))) {
         pendingCandidate = next;
         await applyPending();
       }
@@ -902,18 +1000,23 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
       return;
     }
     try {
-      const [current, snapshot] = await Promise.all([
+      const checkAssets = Boolean(port.applicationAssets && panelUsesApplicationAssets(shown));
+      const [current, snapshot, nextAssets] = await Promise.all([
         port.current ? port.current() : true,
         port.mode.kind === "view" ? port.snapshot(shown.panel.id) : undefined,
+        checkAssets ? port.applicationAssets!() : Promise.resolve(undefined),
       ]);
       if (!active || !shownToReader()) return;
       if (!current) {
         options.withdrawn?.();
         return;
       }
+      const assetsChanged = checkAssets && queueChangedAssets(shown, nextAssets);
       // Recover a kept instance whose previous mount failed instead of leaving it permanently poisoned.
       if ((error.value !== "" || displayLoad.value.status === "error") && !direct.value) {
-        await adopt(shown);
+        const recovered = checkAssets ? withReplacedAssets(shown, shown.panel, nextAssets) : shown;
+        pendingAssets = null;
+        await adopt(recovered);
         if (!active || !shownToReader()) return;
       }
       openBridge(true);
@@ -921,6 +1024,7 @@ export function usePanelInstance(port: PanelHostPort, options: PanelInstanceOpti
       follow(shown);
       refresh(null);
       if (snapshot) await reconcileSnapshot(snapshot);
+      else if (assetsChanged) await applyPending();
     } catch (failure) {
       if (active) reportPanelUnavailable(failure);
     }

@@ -42,12 +42,14 @@ public final class WorkbenchPanelReadsController {
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
     @JsonSubTypes({@JsonSubTypes.Type(value = Open.class, name = "open"),
         @JsonSubTypes.Type(value = Locate.class, name = "locate"),
-        @JsonSubTypes.Type(value = Read.class, name = "read")})
-    public sealed interface Request permits Open, Locate, Read {}
+        @JsonSubTypes.Type(value = Read.class, name = "read"),
+        @JsonSubTypes.Type(value = AdmitEntry.class, name = "admit-entry")})
+    public sealed interface Request permits Open, Locate, Read, AdmitEntry {}
 
     public record Open(Entry entry, List<VisibleKind> visibleKinds) implements Request {}
     public record Locate(List<EntryKey> entries) implements Request {}
     public record Read(ViewerKey viewer, List<ReadItem> reads) implements Request {}
+    public record AdmitEntry(String applicationId, String useId) implements Request {}
     public record Entry(String path, String applicationId, String useId) {}
     public record EntryKey(String applicationId, String useId, SourceKind kind) {}
     public record VisibleKind(Kind kind, Set<Verb> verbs) {}
@@ -72,6 +74,8 @@ public final class WorkbenchPanelReadsController {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record LocatedEntry(String kind, PanelReadRegistration entry, Integer status, String code, String error) {}
     public record ReadResult(Viewer viewer, List<ItemResult> results) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record AdmitEntryResult(Viewer viewer, Status status, String code, String reason) {}
     public enum Status {
         @JsonProperty("ready") READY, @JsonProperty("empty") EMPTY,
         @JsonProperty("forbidden") FORBIDDEN, @JsonProperty("error") ERROR
@@ -118,6 +122,7 @@ public final class WorkbenchPanelReadsController {
         return switch (request) {
             case Locate locate -> reads.locate(locate, viewer);
             case Open open -> reads.open(open, subject(viewer), viewer);
+            case AdmitEntry admit -> reads.admitEntry(admit, subject(viewer), viewer);
             case Read read -> {
                 if (read.viewer() == null || blank(read.viewer().userId()) || blank(read.viewer().domainId()))
                     throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected viewer identity and domain are required");

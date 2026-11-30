@@ -118,7 +118,7 @@ describe("usePanelInstance currentUser propagation", () => {
       pageKey: "sample-direct",
       use: useRef,
       source: async () => ({ kind: "registered", applicationId: "app-sample", use, panel: samplePanel }),
-      panel: async () => samplePanel,
+      panel: async () => ({ panel: samplePanel }),
       snapshot: async () => ({ panel: { id: samplePanel.id, revision: 1 }, projections: [] }),
       coded: async (_source, run) => {
         seenRuns.push(run);

@@ -19,6 +19,9 @@ import { tForLocale } from "../../i18n";
 import type { ProductOwner } from "../product-governance/service-authentication";
 import type { ObjectPublicationAccess } from "@ontomato/contracts/object-publication";
 import { decideObjects, requireAllowed, requireObject, writeFirstPublication } from "../product-governance/authorization";
+import { applicationAssetsStore } from "../application-assets/store";
+import { assertPanelAssetReferencesExist, type PanelAssetCheckTarget } from "../application-assets/validate";
+import { scanPanelContentAssetReferences } from "@ontomato/contracts/application-assets";
 import { currentDefinition, currentDefinitionAccess, definitionKinds, definitionVisibleInRange, panelUseForbidden, requireCurrentDefinitionUse, requireCurrentUseAllowed, type ProductUseRanges } from "./access";
 import { notifyProductDefinitionChanged } from "./definition-stream";
 import { assistantStore } from "../assistant/store";
@@ -282,7 +285,7 @@ export async function validateApplicationPanelReferences(request: ApplicationRef
 async function validateApplicationReferences(client: PoolClient,
   request: ApplicationReferences, locale?: string) {
   const { domainId, framePanelId, uses, delivery } = request;
-  const panels = new Map<string, Pick<ProductPanel, "manifest">>();
+  const panels = new Map<string, Pick<ProductPanel, "manifest" | "content">>();
   const projections = new Set<string>();
   const pending = new Set(uses.map(use => use.panelId));
   if (framePanelId !== undefined) pending.add(framePanelId);
@@ -391,6 +394,29 @@ async function validateApplicationReferences(client: PoolClient,
     if (!panels.has(id)) throw new HttpError(400, `Panel '${id}' is not reachable from the application`, "INVALID_PANEL_DELIVERY");
   for (const id of delivery.projections)
     if (!projections.has(id)) throw new HttpError(400, `Projection '${id}' is not reachable from the application`, "INVALID_PANEL_DELIVERY");
+
+  const assetTargets: PanelAssetCheckTarget[] = [];
+  let hasAssetRefs = false;
+  for (const [panelId, panel] of panels) {
+    const scanned = scanPanelContentAssetReferences(
+      { html: panel.content.html, ...(panel.content.style !== undefined && { style: panel.content.style }) },
+      { html: `panel '${panelId}' (panel.html)`, style: `panel '${panelId}' (panel.css)` },
+    );
+    if (scanned.all.length > 0) hasAssetRefs = true;
+    assetTargets.push({
+      fileLabelHtml: `panel '${panelId}' (panel.html)`,
+      fileLabelStyle: `panel '${panelId}' (panel.css)`,
+      html: panel.content.html,
+      ...(panel.content.style !== undefined && { style: panel.content.style }),
+    });
+  }
+  if (hasAssetRefs) {
+    const manifest = domainId !== null && "applicationId" in request && request.applicationId
+      ? await applicationAssetsStore.listManifest(domainId, request.applicationId, client)
+      : {};
+    assertPanelAssetReferencesExist(assetTargets, new Set(Object.keys(manifest)));
+  }
+
   await compileRegisteredPanelRoots(client, domainId, pending);
 }
 

@@ -909,6 +909,8 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
           let sequence = 0;
           const entryData = projection.data[name]!;
           const declaration = directOwnerRead(projection, entryData);
+          const observeValue = declaration?.delivery === "value" ? options.observe : undefined;
+          const readKey = () => memberReadKey(projection, entryData, placement, inputs(), ownForDatum(), ignoreImplicitParams);
           const declaredReadOutputs = !scoped && declaration?.outputs ? Object.entries(declaration.outputs) : [];
           const isObjectDatum = "object" in entryData.source;
           const requiredParams = declaration?.parameterMode === "fixed" ? declaration.requiredParams ?? [] : [];
@@ -947,6 +949,8 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
             }, delayMs);
           };
           const reread = (): Promise<void> => {
+            // The live source sends its own initial and replacement values.
+            if (observeValue) return Promise.resolve();
             clearRereadTimer();
             // Unseen, the instance reads nothing; `lastTargetKey` stays on the last target read while active so
             // returning to a different target clears the stale record immediately.
@@ -1000,61 +1004,61 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
             });
           };
           const applyContinuousValue = (result: import("@ontomato/contracts/panel-host").ProductPanelReadResponse) => {
-            sequence += 1;
-            const nextTargetKey = datumTargetKeyOf();
-            lastTargetKey = nextTargetKey;
-            loadedTargetKey.value = nextTargetKey;
-            if (result.status === "ready") {
-              lastReady = snapshotReady(result);
-              state.value = result;
-              refresh.sourceTypes = declaration?.rereadOnObjectTypes ? result.sourceObjectTypes : undefined;
-              refresh.afterMs = result.rereadAfterMs;
-              if (result.rereadAfterMs !== undefined) scheduleReread(result.rereadAfterMs);
-              else clearRereadTimer();
-            } else if (result.status === "error") {
-              refresh.afterMs = undefined;
-              clearRereadTimer();
-              state.value = withMemberReadRetry(result, lastReady, () => { void reread(); });
-            } else {
-              refresh.afterMs = undefined;
-              clearRereadTimer();
-              lastReady = undefined;
-              state.value = result;
-            }
+            loadedTargetKey.value = datumTargetKeyOf();
+            if (result.status === "ready") lastReady = snapshotReady(result);
+            else if (result.status !== "error") lastReady = undefined;
+            const next = withMemberReadRetry(result, lastReady, () => {
+              if (state.value !== next || datumDisposed) return;
+              closeContinuousValue();
+              continuousValueEnded = false;
+              state.value = lastReady ? { status: "loading", previous: lastReady } : { status: "loading" };
+              openContinuousValue();
+            });
+            state.value = next;
           };
           let releaseContinuousValue: (() => void) | undefined;
           let continuousValueEnded = false;
           const closeContinuousValue = () => {
+            sequence += 1;
             releaseContinuousValue?.();
             releaseContinuousValue = undefined;
           };
           const openContinuousValue = () => {
-            if (datumDisposed || continuousValueEnded || !active || releaseContinuousValue || !options.observe) return;
+            if (datumDisposed || continuousValueEnded || !active || releaseContinuousValue || !observeValue) return;
             if (awaitsInputs(projection, entryData, placement, inputs(), ownForDatum(), ignoreImplicitParams)) return;
+            const key = readKey();
+            const opening = ++sequence;
+            const current = () => opening === sequence && key === readKey();
             const { runtime, authored } = readParams(projection, entryData, placement, inputs(), ownForDatum(), ignoreImplicitParams);
-            releaseContinuousValue = options.observe({
+            releaseContinuousValue = observeValue({
               memberPath: instance.memberPathOf(member), dataName: name, inputs: authored,
               ...(Object.keys(runtime).length ? { runtimeParams: runtime } : {}),
             }, {
               append: () => {},
-              value: result => applyContinuousValue(result),
+              value: result => { if (current()) applyContinuousValue(result); },
               end: result => {
+                if (!current()) return;
                 continuousValueEnded = true;
                 closeContinuousValue();
                 applyContinuousValue(result);
               },
             });
           };
-          const continuousValue = declaration?.delivery === "value" && options.observe
+          const continuousValue = observeValue
             ? { pause: closeContinuousValue, resume: openContinuousValue }
             : undefined;
           if (continuousValue) {
             continuous.add(continuousValue);
             watch(
-              () => memberReadKey(projection, entryData, placement, inputs(), ownForDatum(), ignoreImplicitParams),
+              readKey,
               () => {
                 closeContinuousValue();
                 continuousValueEnded = false;
+                lastReady = undefined;
+                loadedTargetKey.value = null;
+                state.value = awaitsInputs(projection, entryData, placement, inputs(), ownForDatum(), ignoreImplicitParams)
+                  ? { status: "awaiting" }
+                  : { status: "loading" };
                 openContinuousValue();
               },
               { immediate: true },
@@ -1091,11 +1095,13 @@ export function createDirectPanelInstance(direct: PanelManifest, options: Direct
             readers.set(name, namedReaders);
           }
           namedReaders.add(reread);
-          watch(() => memberReadKey(projection, entry.data, placement, inputs(), ownForDatum(), ignoreImplicitParams), () => {
-            clearRereadTimer();
-            if (!active) refresh.afterMs = undefined;
-            reread();
-          }, { immediate: true });
+          if (!continuousValue) {
+            watch(readKey, () => {
+              clearRereadTimer();
+              if (!active) refresh.afterMs = undefined;
+              reread();
+            }, { immediate: true });
+          }
           const effectiveState = computed<MemberDataState>(() => {
             if (addressPending.value && hasTarget) return { status: "loading" };
             const hasTargetData = state.value.status === "ready"

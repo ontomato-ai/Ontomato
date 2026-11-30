@@ -65,6 +65,7 @@ final class WorkbenchPanelReads {
     private record ReadKey(String type, String name) {}
     private record PlacementAdmissions(BiFunction<String, String, PanelReadRegistration> registrations,
                                        Map<ObjectTarget, Decision> entryDecisions) {}
+    private record EntryAdmission(PanelReadRegistration registration, ItemResult refusal) {}
 
     private final ApplicationCatalog applications;
     private final AuthorizationService authorization;
@@ -119,6 +120,18 @@ final class WorkbenchPanelReads {
             locations.add(new LocatedEntry("ready", entry, null, null, null));
         }
         return new LocateResult(viewer, locations);
+    }
+
+    /** Admits an entry using the same registration and entry-decision function as panel member reads. */
+    AdmitEntryResult admitEntry(AdmitEntry request, SubjectContext subject, Viewer viewer) {
+        if (blank(request.applicationId()) || blank(request.useId()))
+            throw badRequest("An applicationId and useId are required");
+        var placements = new PlacementAdmissions(applications.panelReadRegistrations(subject.identity().domainId()),
+            new ConcurrentHashMap<>());
+        var admission = admitEntryPlacement(subject, request.applicationId(), request.useId(), placements, false);
+        if (admission.refusal() != null)
+            return new AdmitEntryResult(viewer, admission.refusal().status(), admission.refusal().code(), admission.refusal().error());
+        return new AdmitEntryResult(viewer, Status.READY, null, null);
     }
 
     private WorkbenchReadRegistration registeredHandler(Call call) {
@@ -339,6 +352,23 @@ final class WorkbenchPanelReads {
         };
     }
 
+    private EntryAdmission admitEntryPlacement(SubjectContext subject, String applicationId, String useId,
+            PlacementAdmissions placements, boolean changedOnMissing) {
+        PanelReadRegistration current;
+        try {
+            current = placements.registrations().apply(applicationId, useId);
+        } catch (ResponseStatusException e) {
+            if (e.getStatusCode().value() != 404) throw e;
+            return new EntryAdmission(null, changedOnMissing
+                ? changed()
+                : failed(Status.EMPTY, "PANEL_ENTRY_NOT_FOUND", "Panel entry not found"));
+        }
+        var target = ApplicationCatalog.entryTarget(subject.identity().domainId(), current.applicationId(), current.use().id());
+        var entry = placements.entryDecisions().computeIfAbsent(target, key -> authorization.decide(subject, new Entry(key)));
+        if (!entry.allowed()) return new EntryAdmission(null, failed(Status.FORBIDDEN, entry.code(), entry.reason()));
+        return new EntryAdmission(current, null);
+    }
+
     private ItemResult admitPlacement(SubjectContext subject, ReadItem item,
             PlacementAdmissions placements) {
         var source = item.source();
@@ -347,19 +377,11 @@ final class WorkbenchPanelReads {
                 || prepared == null || blank(prepared.framePanelId())
                 || source.kind() == SourceKind.REGISTERED && blank(prepared.panelId()))
             throw badRequest("The registered source and its prepared entry facts are required");
-        PanelReadRegistration current;
-        try {
-            current = placements.registrations().apply(source.applicationId(), source.useId());
-        } catch (ResponseStatusException e) {
-            if (e.getStatusCode().value() != 404) throw e;
-            return changed();
-        }
+        var entryAdmission = admitEntryPlacement(subject, source.applicationId(), source.useId(), placements, true);
+        if (entryAdmission.refusal() != null) return entryAdmission.refusal();
+        var current = entryAdmission.registration();
         if (!Objects.equals(prepared.panelId(), current.use().panelId()) || !prepared.framePanelId().equals(current.framePanelId())
                 || !sameInputs(prepared.inputs(), current.use().inputs())) return changed();
-
-        var target = ApplicationCatalog.entryTarget(subject.identity().domainId(), current.applicationId(), current.use().id());
-        var entry = placements.entryDecisions().computeIfAbsent(target, key -> authorization.decide(subject, new Entry(key)));
-        if (!entry.allowed()) return failed(Status.FORBIDDEN, entry.code(), entry.reason());
 
         if (item.uses() == null) throw badRequest("A uses array is required");
         for (var use : item.uses()) {

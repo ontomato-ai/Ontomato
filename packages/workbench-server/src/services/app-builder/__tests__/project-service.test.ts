@@ -17,6 +17,8 @@ import { panelServerOperation, registeredPanelOperation, type PanelOperationHost
 import { ApplicationBuilderReadAdapter, applicationBuilderPanelDataReadRegistrations } from "../application-panel-reads";
 import { applicationBuilderServerOperations } from "../application-panel-operations";
 import { appBuilderProjectStore, type AppBuilderProjectRow, type AppBuilderReleaseRow, type OwnedResourceKind } from "../project-store";
+import { applicationAssetsStore, type ApplicationAssetRecord } from "../../application-assets/store";
+import { readApplicationPreviewDescriptor } from "../preview-service";
 import {
   authorizeBuilderProject, createDraftProject, deleteApplicationBuilderDraft, ensureMaterializedWorkspace, getBuilderProject,
   publishApplicationBuilderSource, readBuilderSourceFiles, rollbackApplicationBuilderRelease, syncApplicationBuilderSource,
@@ -98,6 +100,7 @@ const projects = new Map<string, AppBuilderProjectRow>();
 const claims = { panel: new Map<string, string>(), projection: new Map<string, string>() };
 const current = { panel: new Map<string, CurrentProductRow>(), projection: new Map<string, CurrentProductRow>() };
 const workspaces = new Map<string, { slot: string; name: string; commits: Map<string, WorkspaceFile[]>; head: string; working: WorkspaceFile[] }>();
+const appAssets = new Map<string, ApplicationAssetRecord[]>();
 const releases: AppBuilderReleaseRow[] = [];
 const timeline: string[] = [];
 let commitSequence = 0;
@@ -159,7 +162,7 @@ const request = vi.fn(async function (
 beforeEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
-  for (const map of [apps, projects, claims.panel, claims.projection, current.panel, current.projection, workspaces]) map.clear();
+  for (const map of [apps, projects, claims.panel, claims.projection, current.panel, current.projection, workspaces, appAssets]) map.clear();
   timeline.length = 0;
   releases.length = 0;
   commitSequence = 0;
@@ -205,6 +208,20 @@ beforeEach(() => {
     return release;
   });
   vi.spyOn(appBuilderProjectStore, "listReleases").mockImplementation(async (_domain, id) => releases.filter(r => r.appId === id));
+  vi.spyOn(applicationAssetsStore, "listAll").mockImplementation(async (_domain, id) => [...(appAssets.get(id) ?? [])]);
+  vi.spyOn(applicationAssetsStore, "listManifest").mockImplementation(async (_domain, id) => {
+    const manifest: Record<string, { digest: string; mime: ApplicationAssetRecord["mime"]; size: number }> = {};
+    for (const item of appAssets.get(id) ?? []) {
+      manifest[item.path] = { digest: item.digest, mime: item.mime, size: item.size };
+    }
+    return manifest;
+  });
+  vi.spyOn(applicationAssetsStore, "replaceAll").mockImplementation(async (_domain, id, items) => {
+    appAssets.set(id, [...items]);
+  });
+  vi.spyOn(applicationAssetsStore, "deleteAll").mockImplementation(async (_domain, id) => {
+    appAssets.delete(id);
+  });
   vi.spyOn(RuntimeClient.prototype, "request").mockImplementation(request);
   vi.spyOn(RuntimeClient.prototype, "bytes").mockImplementation(async function (this: RuntimeClient, resource) {
     const url = new URL(resource, "http://runtime.test");
@@ -394,6 +411,7 @@ it("publishes a derived source with identical application payload, panel, projec
   expect(parsed).toEqual({
     kind: "panel-app", application: storedApplication,
     panels: [{ id: panelId, input: originalPanel }], projections: [{ id: projectionId, input: projection }],
+    assets: [],
   });
   const republished = await publishApplicationBuilderSource(owner, credentials, "app-roundtrip", { commit: context.lastSyncedCommit! });
   expect(republished).not.toHaveProperty("openingAccess");
@@ -465,6 +483,155 @@ it("deletes a draft directly and a published app through catalogue deletion befo
   expect(assistantService.deleteWorkspaceSessions).toHaveBeenLastCalledWith(owner.domainId, project.workspaceId);
   expect(projects.has("app-delete")).toBe(false);
   expect(workspaces.has(project.workspaceId)).toBe(false);
+});
+
+it("publishes, rejects missing/invalid assets, rolls back old assets, and previews binary assets losslessly", async () => {
+  vi.mocked(saveCurrentPanel).mockImplementation(async (_owner, _credentials, id, input) => {
+    setResource("panel", id, input);
+    return {
+      ...input,
+      id,
+      domainId: owner.domainId,
+      ownerId: owner.userId,
+      revision: current.panel.get(id)!.revision,
+      createdAt: date.toISOString(),
+      updatedAt: date.toISOString(),
+      editable: true,
+    };
+  });
+  const pngV1 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0xff, 0xfe]);
+  const pngV2 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x02, 0xaa, 0xbb]);
+  published("app-assets");
+  const project = await ensureMaterializedWorkspace(owner, credentials, "app-assets");
+  const ws = workspaces.get(project.workspaceId)!;
+
+  // Commit 1: panel references assets/hero.png and includes pngV1.
+  const filesV1: WorkspaceFile[] = [
+    ...ws.working.map(file => file.path === panelPath
+      ? { ...file, encoding: "utf8" as const, content: `<div id="app"><img src="app-asset:assets/hero.png" /></div>\n` }
+      : file),
+    { path: "assets/hero.png", encoding: "base64", content: pngV1.toString("base64") },
+  ];
+  const commitV1 = nextCommit();
+  ws.commits.set(commitV1, filesV1);
+  ws.working = filesV1;
+  ws.head = commitV1;
+
+  // Working preview must preserve binary PNG bytes without UTF-8 corruption and emit applicationAssets.
+  const preview = await readApplicationPreviewDescriptor(owner, credentials, "app-assets", { ref: "working" });
+  expect(preview.kind).toBe("panel");
+  if (preview.kind === "panel") {
+    expect(preview.candidate.applicationAssets?.["assets/hero.png"]).toMatchObject({
+      mime: "image/png",
+      size: pngV1.byteLength,
+    });
+  }
+
+  const releaseV1 = await publishApplicationBuilderSource(owner, credentials, "app-assets", { commit: commitV1 });
+  expect(appAssets.get("app-assets")?.map(a => a.path)).toEqual(["assets/hero.png"]);
+  expect(appAssets.get("app-assets")![0]!.bytes.equals(pngV1)).toBe(true);
+
+  // Bad commit: panel references missing asset -> publish fails and leaves v1 assets intact.
+  const filesMissing: WorkspaceFile[] = filesV1.map(file => file.path === panelPath
+    ? { ...file, encoding: "utf8" as const, content: `<div id="app"><img src="app-asset:assets/missing.png" /></div>\n` }
+    : file);
+  const commitMissing = nextCommit();
+  ws.commits.set(commitMissing, filesMissing);
+  await expect(publishApplicationBuilderSource(owner, credentials, "app-assets", { commit: commitMissing }))
+    .rejects.toMatchObject({ status: 400, code: "APPLICATION_ASSET_MISSING" });
+  expect(appAssets.get("app-assets")![0]!.bytes.equals(pngV1)).toBe(true);
+
+  // Bad commit: SVG file under assets/ -> publish fails.
+  const filesSvg: WorkspaceFile[] = [
+    ...filesV1,
+    { path: "assets/icon.svg", encoding: "utf8", content: "<svg></svg>" },
+  ];
+  const commitSvg = nextCommit();
+  ws.commits.set(commitSvg, filesSvg);
+  await expect(publishApplicationBuilderSource(owner, credentials, "app-assets", { commit: commitSvg }))
+    .rejects.toMatchObject({ status: 400, code: "UNSUPPORTED_ASSET_TYPE" });
+
+  // Commit 2: replace assets/hero.png with pngV2 and publish.
+  const filesV2: WorkspaceFile[] = filesV1.map(file => file.path === "assets/hero.png"
+    ? { ...file, content: pngV2.toString("base64") }
+    : file);
+  const commitV2 = nextCommit();
+  ws.commits.set(commitV2, filesV2);
+  ws.working = filesV2;
+  ws.head = commitV2;
+  await publishApplicationBuilderSource(owner, credentials, "app-assets", { commit: commitV2 });
+  expect(appAssets.get("app-assets")![0]!.bytes.equals(pngV2)).toBe(true);
+
+  // Rollback to releaseV1 restores pngV1 through the exact same publish pipeline.
+  await rollbackApplicationBuilderRelease(owner, credentials, "app-assets", releaseV1.releaseId);
+  expect(appAssets.get("app-assets")![0]!.bytes.equals(pngV1)).toBe(true);
+});
+
+it("fails publish before writing any current definitions when an external panel reachable only via placement state misses an asset", async () => {
+  published("app-placement-assets");
+  const project = await ensureMaterializedWorkspace(owner, credentials, "app-placement-assets");
+  const ws = workspaces.get(project.workspaceId)!;
+
+  setResource("panel", "ext-placement-candidate", {
+    ...originalPanel,
+    manifest: { components: {}, state: {}, members: {} },
+    content: { html: `<div id="app"><img src="app-asset:assets/candidate-only.png" /></div>` },
+  });
+  setResource("panel", "ext-placement-default", {
+    ...originalPanel,
+    manifest: { components: {}, state: {}, members: {} },
+    content: { html: `<div id="app"><img src="app-asset:assets/default-only.png" /></div>` },
+  });
+
+  const panelDescriptorPath = `panels/${panelId}/panel.json`;
+  const commitWithPlacement = (state: ProductPanelInput["manifest"]["state"]) => {
+    const nextFiles = ws.working.map(file => {
+      if (file.path === panelPath) {
+        return { ...file, encoding: "utf8" as const, content: "<section>Changed before publish</section>\n" };
+      }
+      if (file.path === panelDescriptorPath) {
+        const descriptor = JSON.parse(decodeFileText(file));
+        descriptor.manifest.state = state;
+        return { ...file, encoding: "utf8" as const, content: JSON.stringify(descriptor, null, 2) };
+      }
+      return file;
+    });
+    const commit = nextCommit();
+    ws.commits.set(commit, nextFiles);
+    return commit;
+  };
+
+  vi.mocked(saveCurrentPanel).mockClear();
+  vi.mocked(saveCurrentProjection).mockClear();
+
+  // Reachable only through placement state candidates.panelIds
+  const candidateCommit = commitWithPlacement({
+    slotView: {
+      type: { kind: "placement", candidates: { panelIds: ["ext-placement-candidate"] } },
+      personal: false,
+      deepLink: false,
+      external: false,
+    },
+  });
+  await expect(publishApplicationBuilderSource(owner, credentials, "app-placement-assets", { commit: candidateCommit }))
+    .rejects.toMatchObject({ status: 400, code: "APPLICATION_ASSET_MISSING" });
+  expect(saveCurrentPanel).not.toHaveBeenCalled();
+  expect(saveCurrentProjection).not.toHaveBeenCalled();
+
+  // Reachable only through placement state default target (with { rule: "usable" } candidates)
+  const defaultCommit = commitWithPlacement({
+    slotView: {
+      type: { kind: "placement", candidates: { rule: "usable" } },
+      default: { id: "default-slot", target: { panelId: "ext-placement-default" } },
+      personal: false,
+      deepLink: false,
+      external: false,
+    },
+  });
+  await expect(publishApplicationBuilderSource(owner, credentials, "app-placement-assets", { commit: defaultCommit }))
+    .rejects.toMatchObject({ status: 400, code: "APPLICATION_ASSET_MISSING" });
+  expect(saveCurrentPanel).not.toHaveBeenCalled();
+  expect(saveCurrentProjection).not.toHaveBeenCalled();
 });
 
 it("registers every builder write on the application type so the action directory can describe it", () => {

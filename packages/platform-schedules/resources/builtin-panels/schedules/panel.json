@@ -21,7 +21,8 @@
           "kind": "object",
           "objectType": "platform:Trigger"
         },
-        "deepLink": true
+        "deepLink": true,
+        "external": true
       },
       "runId": {
         "type": {

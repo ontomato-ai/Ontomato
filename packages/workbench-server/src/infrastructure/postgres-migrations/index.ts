@@ -5,6 +5,7 @@ import { ensureAgentExecutionSchema } from "./20261117-agent-execution/schema";
 import { ensureBusinessDefinitionsSchema } from "./20261119-business-definitions/schema";
 import { ensureProductPanelsSchema } from "./20261118-product-panels/schema";
 import { ensureAppBuilderProjectsSchema } from "./20261125-app-builder-projects/schema";
+import { ensureApplicationAssetsSchema } from "./20261130-application-assets/schema";
 import { ensureWorkspacesSchema } from "./20261109-workspaces/schema";
 import { ensurePlatformHomeSchema } from "./20261111-platform-home/schema";
 import {
@@ -210,6 +211,7 @@ export const POSTGRES_MIGRATION_REGISTRY: MigrationRegistration[] = [
   { directory: "20261117-agent-execution", ensureSchema: ensureAgentExecutionSchema },
   { directory: "20261109-workspaces", ensureSchema: ensureWorkspacesSchema },
   { directory: "20261125-app-builder-projects", ensureSchema: ensureAppBuilderProjectsSchema },
+  { directory: "20261130-application-assets", ensureSchema: ensureApplicationAssetsSchema },
   { directory: "20261111-platform-home", ensureSchema: ensurePlatformHomeSchema },
   {
     directory: "20261125-platform-home-favorites",

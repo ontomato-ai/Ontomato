@@ -65,17 +65,21 @@
 
 ---
 
-## 5. 选组件的四步顺序
+## 5. 选组件与调外观的顺序
 
 每搬一块界面，严格按下面顺序走，前一步接得住就不要跳到下一步：
 
 1. **官方组件默认外观**：先放 `<projection>` 接好 `data`、`target` 和 `state`，看默认效果是否已经够用。
-2. **官方组件 `config` 配置**：配列宽/类型/精确 `valueMap`、`ObjectList` 的 `config.rowActions`（内置行操作列与更多菜单）、`ObjectSummary` 的 `fields`/`copyableFields`、`ObjectForm` 的 `presentation`（`cards` / `tabs` / `steps`）与 `groups`、`OperationButton` 的 `label`/`type`/`hideWhenUnavailable: true`。
-3. **官方组件 Vue 插槽**：只有某一格、某一展开行或某一个表单字段配不出来时，才在 `#cell-<key>`、`#actions`、`#row-detail`、`#field-<dotPath>` 里放其他组件：
+2. **外观差异直接用面板样式与主题变量复写**：大小、间距、颜色、圆角、排列、某个内置部件显示不显示，直接在面板 `<style>` / `panel.css` 或 `theme` 里用普通后代选择器和 `--sdk-*` 变量复写（宿主用原生 `@scope` 自动限在本面板实例，不要写 `:deep` / `::v-deep`），**不找平台加外观配置项，也不因此自写组件**。优先使用本版组件单页文档（`sdk read docs/components/<Name>.md`）和 `components.json` 公布的部件名（未列出的内部类也可盖，属当前版本实现细节）。
+   - 隐藏内置按钮例：`[data-member="chat"] .sdk-agent-chat-header-actions > .sdk-agent-chat-btn { display: none; }`
+   - 调卡片高度例：`[data-member="history"] .sdk-object-list-card { min-height: 0; padding: 12px 16px; }`
+   - 换主色例：在 `application.json` / `panel.json` 的 `theme.light` / `theme.dark` 设置 `"--sdk-color-primary": "#5f4bff"`，或在局部容器 CSS 中覆写 `--sdk-color-primary`。
+3. **官方组件 `config` 配置（只管行为和数据）**：配置点了做什么、读哪条数据、显示哪些字段和操作——如列字段/精确 `valueMap`、`ObjectList` 的 `config.rowActions`（内置行操作列与更多菜单）、`ObjectSummary` 的 `fields`/`copyableFields`、`ObjectForm` 的 `presentation`（`cards` / `tabs` / `steps`）与 `groups`、`OperationButton` 的 `label`/`type`/`hideWhenUnavailable: true`。注意：隐藏一个按钮算外观，让本来不许点或不可用的操作能点不算外观（仍由属主与操作声明裁决）。
+4. **官方组件 Vue 插槽**：只有某一格、某一展开行或某一个表单字段配不出来时，才在 `#cell-<key>`、`#actions`、`#row-detail`、`#field-<dotPath>` 里放其他组件：
    - 只展示官方组件传入的 `value`/`displayText`/`tone` 的小部件：用 `component register` 登记后在 `manifest.components` 声明，不登记投影；
    - 需要另外读取本体数据的区域（例如展开行详情）：放成投影成员（`target: { fromSlot: true }`），在插槽里通过 `<projection slot="rowDetail" :inputs="{ target: ref }">` 接入；
    - 注意：`ObjectList` 插槽绝不传整行原始记录，不要在模板里读记录字段或做计算。
-4. **自写整块组件并登记（最后手段）**：前 3 步都接不住时，才写一个独立域内组件并用 `node "$SKILL/scripts/ontomato.mjs" component register <目录>` 登记，写清 `meaning`、数据口、配置、输入输出与操作。绝不要把整张页面包成一个大组件。
+5. **自写整块组件并登记（最后手段）**：前 4 步都接不住时，才写一个独立域内组件并用 `node "$SKILL/scripts/ontomato.mjs" component register <目录>` 登记，写清 `meaning`、数据口、配置、输入输出与操作。绝不要把整张页面包成一个大组件。
 
 ---
 

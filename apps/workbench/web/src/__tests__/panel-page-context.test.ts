@@ -85,7 +85,13 @@ it("obtains the current page placement on opening and reads the definition and i
   const { app: page, router, sent, skills } = await openApplication(tasks.path);
   try {
     await vi.waitFor(() => expect(skills).toEqual([member(tasks)]));
-    expect(Object.fromEntries(new URLSearchParams(panelReads(sent, p.id)[0]!.search))).toEqual({ includeProjections: "1", view: "1" });
+    expect(Object.fromEntries(new URLSearchParams(panelReads(sent, p.id)[0]!.search))).toEqual({
+      includeProjections: "1",
+      view: "1",
+      source: "registered",
+      applicationId: app,
+      useId: tasks.id,
+    });
     expect(openings(sent).map(request => new URLSearchParams(request.search).get("path"))).toEqual([tasks.path]);
 
     await router.push(summary.path);

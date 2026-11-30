@@ -92,9 +92,12 @@ without adding a leading slash.
 
 - `output.fields` is a list. Project a field with `variable`, `field` and
   `as` (its output name). `to_user: true` returns the result.
-- One object can aggregate, group or deduplicate in the same step. For
-  multiple objects, first join and project detail rows with `to_user: false`
-  and `save_table`, then calculate from that table in the next step. Name the
+- Only a step with a single object and no relationship can aggregate, group
+  or deduplicate. A step with two or more objects cannot use `function`,
+  `distinct` or `group_by` at all, not even for a single total count or a quick
+  check: first join and project detail rows with `to_user: false` and
+  `save_table`, then calculate from that table in the next step. Joined detail
+  rows without any calculation can be returned in one step. Name the
   temporary table beginning with a letter, for example `temp01`. In the
   later step, use the exact `save_table` name as `class` and its projected
   `as` names as fields. The table lives for one execution of this DSL. Put

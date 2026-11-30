@@ -98,7 +98,7 @@ function platform(input: { applicationId?: string; panels: Map<string, ProductPa
     port(useId: string): PanelHostPort {
       const use = input.uses.find(candidate => candidate.id === useId)!;
       return {
-        source: async () => ({ kind: "registered", applicationId: input.applicationId ?? "app-a", use, panel: await stand.panel(use.panelId) }),
+        source: async () => ({ kind: "registered", applicationId: input.applicationId ?? "app-a", use, ...(await stand.panel(use.panelId)) }),
         pageKey: use.pageKey,
         use: { applicationId: input.applicationId ?? "app-a", useId: use.id },
         panel: stand.panel,
@@ -136,7 +136,7 @@ function platform(input: { applicationId?: string; panels: Map<string, ProductPa
         mode: stand.mode,
       };
     },
-    panel: async (panelId: string) => input.panels.get(panelId)!,
+    panel: async (panelId: string) => ({ panel: input.panels.get(panelId)! }),
     snapshot: async (id: string) => ({ panel: { id, revision: input.panels.get(id)!.revision }, projections: [] }),
     mode: {
       kind: "author" as const,
@@ -902,5 +902,193 @@ describe("the panel host", () => {
       selectedTask: { className: SCHEDULED_TASK, primaryKey: "task-2" },
     });
     scope.stop();
+  });
+
+  it("prepares assets before template compilation and stylesheet adoption, and disposes blob URLs on unmount or failure", async () => {
+    const mediaPanel = {
+      ...record("panel-media", "Media", panelP),
+      content: {
+        html: `<div id="app"><img src="app-asset:assets/hero.png" /></div><style>.hero { background: url("app-asset:assets/hero.png"); }</style>`,
+        style: `.extra { background: url("app-asset:assets/bg.png"); }`,
+        module: `import {mountPanel} from "@ontomato/sdk/panel";`,
+      },
+    };
+    const panels = new Map([["panel-media", mediaPanel]]);
+    const port = platform({ panels, uses: [useRelation("use-media", "media", "panel-media", "/a/media")] });
+    const basePort = port.port("use-media");
+    const disposed = vi.fn();
+    let seenTemplate = "";
+    const wrappedPort: typeof basePort = {
+      ...basePort,
+      async prepareAssets(source) {
+        return {
+          html: source.panel.content.html.replaceAll("app-asset:assets/hero.png", "blob:https://host/hero"),
+          style: source.panel.content.style?.replaceAll("app-asset:assets/bg.png", "blob:https://host/bg"),
+          dispose: disposed,
+        };
+      },
+      async coded(source, run, target) {
+        seenTemplate = target.template;
+        return basePort.coded(source, run, target);
+      },
+    };
+
+    const scope = effectScope();
+    const instance = scope.run(() =>
+      usePanelInstance(wrappedPort, {
+        labels,
+        label: () => "Media",
+        address: () => "/applications/app-a/a/media",
+        initial: () => ({}),
+      }),
+    )!;
+    await instance.ready;
+
+    expect(seenTemplate).toContain("blob:https://host/hero");
+    expect(seenTemplate).not.toContain("app-asset:");
+    const adoptedCss = document.adoptedStyleSheets
+      .flatMap(sheet => Array.from(sheet.cssRules, rule => rule.cssText))
+      .join("\n");
+    expect(adoptedCss).toContain("blob:https://host/hero");
+    expect(adoptedCss).toContain("blob:https://host/bg");
+    expect(disposed).not.toHaveBeenCalled();
+
+    scope.stop();
+    expect(disposed).toHaveBeenCalledTimes(1);
+
+    // Also verifies disposal when mount fails after prepareAssets.
+    const failedDispose = vi.fn();
+    const failingScope = effectScope();
+    const failingInstance = failingScope.run(() =>
+      usePanelInstance({
+        ...basePort,
+        async prepareAssets(source) {
+          return { html: source.panel.content.html, dispose: failedDispose };
+        },
+        async coded() {
+          throw new Error("module crashed");
+        },
+      }, {
+        labels,
+        label: () => "Media",
+        address: () => "/applications/app-a/a/media",
+        initial: () => ({}),
+      }),
+    )!;
+    await failingInstance.ready;
+    expect(failedDispose).toHaveBeenCalledTimes(1);
+    failingScope.stop();
+
+    // Also verifies immediate disposal when adoptStyle() throws before entering port.coded().
+    const styleThrowDispose = vi.fn();
+    const styleThrowCodedSpy = vi.fn();
+    const replaceSpy = vi.spyOn(CSSStyleSheet.prototype, "replaceSync").mockImplementationOnce(() => {
+      throw new Error("stylesheet compilation failed");
+    });
+    const styleThrowScope = effectScope();
+    try {
+      const styleThrowInstance = styleThrowScope.run(() =>
+        usePanelInstance({
+          ...basePort,
+          async prepareAssets(source) {
+            return { html: source.panel.content.html, style: ".hero { color: red; }", dispose: styleThrowDispose };
+          },
+          coded: styleThrowCodedSpy,
+        }, {
+          labels,
+          label: () => "Media",
+          address: () => "/applications/app-a/a/media",
+          initial: () => ({}),
+        }),
+      )!;
+      await styleThrowInstance.ready;
+      expect(styleThrowDispose).toHaveBeenCalledTimes(1);
+      expect(styleThrowCodedSpy).not.toHaveBeenCalled();
+    } finally {
+      replaceSpy.mockRestore();
+      styleThrowScope.stop();
+    }
+  });
+
+  it("remounts an open panel and replaces/clears applicationAssets on asset digest rollback or removal without HTML changes", async () => {
+    const digestV2 = "2".repeat(64);
+    const digestV1 = "1".repeat(64);
+    const mediaPanel = {
+      ...record("panel-media", "Media", panelP),
+      content: {
+        html: `<div id="app"><img src="app-asset:assets/hero.png" /></div>`,
+        module: `import {mountPanel} from "@ontomato/sdk/panel";`,
+      },
+    };
+    const panels = new Map([["panel-media", mediaPanel]]);
+    const stand = platform({ panels, uses: [useRelation("use-media", "media", "panel-media", "/a/media")] });
+    const basePort = stand.port("use-media");
+    let currentAssets: Record<string, { digest: string; mime: "image/png"; size: number }> | undefined = {
+      "assets/hero.png": { digest: digestV2, mime: "image/png", size: 12 },
+    };
+    const preparedDigests: Array<string | undefined> = [];
+    const disposedDigests: Array<string | undefined> = [];
+    const shown = ref(true);
+
+    const port: PanelHostPort = {
+      ...basePort,
+      async source() {
+        const base = await basePort.source();
+        return { ...base, ...(currentAssets ? { applicationAssets: currentAssets } : {}) };
+      },
+      async panel(panelId) {
+        const base = await basePort.panel(panelId);
+        return { ...base, ...(currentAssets ? { applicationAssets: currentAssets } : {}) };
+      },
+      async applicationAssets() {
+        return currentAssets;
+      },
+      async prepareAssets(source) {
+        const digest = source.applicationAssets?.["assets/hero.png"]?.digest;
+        preparedDigests.push(digest);
+        return {
+          html: source.panel.content.html.replaceAll("app-asset:assets/hero.png", `blob:https://host/${digest ?? "none"}`),
+          dispose() {
+            disposedDigests.push(digest);
+          },
+        };
+      },
+    };
+
+    const scope = effectScope();
+    const instance = scope.run(() =>
+      usePanelInstance(port, {
+        labels,
+        label: () => "Media",
+        address: () => "/applications/app-a/a/media",
+        initial: () => ({}),
+        shown: () => shown.value,
+      }),
+    )!;
+    await instance.ready;
+    expect(preparedDigests).toEqual([digestV2]);
+    expect(disposedDigests).toEqual([]);
+
+    // 1. Asset-only rollback (HTML and panel.revision unchanged) detected on reopen: disposes v2 and mounts v1.
+    currentAssets = { "assets/hero.png": { digest: digestV1, mime: "image/png", size: 10 } };
+    shown.value = false;
+    await nextTick();
+    shown.value = true;
+    await flushPromises();
+    expect(preparedDigests).toEqual([digestV2, digestV1]);
+    expect(disposedDigests).toEqual([digestV2]);
+    expect(instance.source.value?.applicationAssets).toEqual(currentAssets);
+
+    // 2. Revision move where assets are removed: old manifest must NOT be retained on next source.
+    currentAssets = undefined;
+    panels.set("panel-media", { ...mediaPanel, revision: 2 });
+    stand.changed({ kind: "panel", id: "panel-media", revision: 2 });
+    await flushPromises();
+    expect(preparedDigests).toEqual([digestV2, digestV1, undefined]);
+    expect(disposedDigests).toEqual([digestV2, digestV1]);
+    expect(instance.source.value?.applicationAssets).toBeUndefined();
+
+    scope.stop();
+    expect(disposedDigests).toEqual([digestV2, digestV1, undefined]);
   });
 });

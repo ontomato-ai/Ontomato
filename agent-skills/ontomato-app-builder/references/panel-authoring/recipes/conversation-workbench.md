@@ -213,8 +213,12 @@ The agents list is the same shape with `platform:AgentDefinition.conversationCan
 ## Template wiring
 
 A conversation workbench normally gives the chat column a definite height. `<projection>` renders inside the platform's
-`.sdk-panel-member` wrapper, so size that wrapper in the panel CSS when the chat or preview must fill its cell; do not
-write rules inside the component and do not rely on the member box to infer the cell height.
+`.sdk-panel-member` wrapper, so size that wrapper in the panel CSS when the chat or preview must fill its cell — the
+component inside cannot infer the cell height for you. To adjust the visual appearance of `AgentChat`, `ObjectList`, or
+`AgentPicker` (such as hiding a built-in header button, changing card height, or adjusting colors and spacing), write
+scoped panel CSS under a container class or `[data-member="<slot>"]` using the part names published for this release in
+`docs/components/<Name>.md`; reserve `config` for behavior and data. See
+[Override official component appearance with panel CSS](controls-and-guardrails.md#override-official-component-appearance-with-panel-css).
 
 ```css
 .workbench {
@@ -337,143 +341,180 @@ Use a standalone `ObjectForm` only when the page needs a materially different cr
 
 ## Custom conversation presentation
 
-Use a domain component with `component.mjs` when you need a custom conversation layout. Declare
-`history` as a value datum with runtime parameter `before` and `reply` as an append datum with
-runtime parameter `position`. Bind both to the same `sessionTarget` object input. Bind the local
-operations `send`, `answer`, and `cancel` to `agentSessions.send`, `agentSessions.answer`, and
-`agentSessions.cancel` on that input. A template alone can render what it receives. The component
-module owns its member reads, live state, and event handlers.
+Use a domain component with `component.mjs` when you need a custom conversation layout.
+The registered projection member needs these bindings before calling `useAgentSessionReader()`
+in synchronous `setup()`:
 
-Create `const readHistory = useMemberRead("history")` in `setup()`, then call `await readHistory({})`
-for the tail. Runtime
-selects its window using user and assistant messages. In a long tail it looks back for at least
-50 of those messages spanning at least two runs and cuts at a user message, subject to a ceiling
-of 500 such messages. Shorter sessions can fit in one page. The returned list can also contain
-other public facts, so its length does not predict paging. Offer “load earlier” only when
-`page.olderCursor` is present. Pass it unchanged as `{ before: page.olderCursor }` and merge that
-page by message identity into the same session. `olderCursor` exists when an earlier non-system
-message exists before the first returned message.
+- Declare `inputs.sessionTarget` as an object of type `platform:AgentSession` and supply the
+  selected session to it.
+- Declare `data.history` and `data.reply` on that same object input, using the
+  `platform:AgentSession` reads `history` and `reply` respectively. The helper reports a
+  missing input or datum by name during setup.
+- For the task cards below, bind `taskSnapshot` and `taskProcess` to the same object input.
 
-For each selected session, stop its previous observation and discard any in-flight result for
-the former selection. Render the new history and use its running cut to open the reply. This
-example runs with a Vue effect scope for the selected session, kept in the component's `setup()`.
+Bind the projection's local `send`, `answer`, and `cancel` operations to `agentSessions.send`,
+`agentSessions.answer`, and `agentSessions.cancel` on that input. These are the bindings that
+`useMemberOperation` resolves. The domain component's `declaration.operations` array advertises
+component capabilities as `{ name, handlerRef }` descriptors. Use `"operations": []` when the
+component only calls operations supplied by the projection.
 
-For a pagination check, use a conversation you own with at least 26 completed turns, each with a user message and a final assistant message. Use the returned cursor to load earlier messages while the existing reply observation stays open.
-
-Keep each read’s error and retry UI with the datum that produced it. When a live value such as `taskSnapshot` returns to `ready`, render its new value and clear that datum’s error. A successful reply snapshot cannot settle a separate history or artifact request. Handle each explicit read’s result at its call site.
+The reader exposes `history` and `reply` as typed values. The reply value is an
+`AgentSessionReplyValue`. Use `historyState` and `replyState` for the respective datum's
+loading and errors. Calls within the same member share the reader and its observation.
+Pass the original successful `PanelWriteResult` to `refreshTail(receipt)`. Call
+`refreshTail()` without arguments for a manual reread of the current tail.
 
 ```js
-import { effectScope, shallowRef, watch } from "vue";
-import { observeMemberData, useMember, useMemberRead } from "@ontomato/sdk/panel";
-import { createAgentSessionReadState } from "@ontomato/sdk/chat";
+import { effectScope, onScopeDispose, shallowRef, watch } from "vue";
+import { observeMemberData, useMember, useMemberData, useMemberOperation } from "@ontomato/sdk/panel";
+import { createAgentSessionReadState, useAgentSessionReader } from "@ontomato/sdk/chat";
 
 export default {
   setup() {
+    const reader = useAgentSessionReader();
     const member = useMember();
-    const readHistory = useMemberRead("history");
-    const observeReply = observeMemberData("reply");
-    const history = shallowRef(null);
-    const reply = shallowRef(null);
-    const historyError = shallowRef(null);
-    const replyError = shallowRef(null);
+    const sessionId = () => member.inputs.value.sessionTarget?.primaryKey;
+    const send = useMemberOperation("send");
+    const answer = useMemberOperation("answer");
+    const cancel = useMemberOperation("cancel");
+    const taskSnapshot = useMemberData("taskSnapshot");
+    const tasks = useExpandedTaskProcess(sessionId);
+    const draft = shallowRef("");
+    const writeError = shallowRef(null);
 
-    watch(() => member.inputs.value.sessionTarget?.primaryKey, async (sessionId, _previous, onCleanup) => {
-      const selection = effectScope();
-      onCleanup(() => selection.stop());
-      history.value = null;
-      reply.value = null;
-      historyError.value = null;
-      replyError.value = null;
-      if (!sessionId) return;
-
-      let result;
+    async function write(operation, input) {
+      const selected = sessionId();
+      writeError.value = null;
       try {
-        result = await readHistory({});
+        const receipt = await operation.run(input);
+        if (receipt.decision === "cancel") return null;
+        const { response } = receipt;
+        if (response.kind === "not-dispatched") throw new Error(response.message);
+        const { outcome } = response;
+        if (outcome?.kind !== "success") {
+          throw new Error(outcome?.message ?? "The operation returned no success receipt.");
+        }
+        await reader.refreshTail(receipt);
+        return sessionId() === selected ? outcome.data : null;
       } catch (error) {
-        if (selection.active) historyError.value = String(error);
-        return;
+        if (sessionId() === selected) writeError.value = error instanceof Error ? error.message : String(error);
+        return null;
       }
-      if (!selection.active) return;
-      if (result.status !== "ready") {
-        historyError.value = result.message ?? result.reason ?? null;
-        return;
-      }
+    }
 
-      history.value = result.value;
-      const { latestRun, messages, replyPosition } = result.value;
-      if (!latestRun || replyPosition === null) return;
-      const reader = createAgentSessionReadState(latestRun, messages);
-      reply.value = reader.value;
-      const stop = selection.run(() => observeReply(items => {
-        for (const item of items) reader.apply(item);
-        reply.value = reader.value;
-        replyError.value = null;
-        if (reader.value.run.status === "stopped") queueMicrotask(stop);
-      }, {
-        fixedParams: { position: replyPosition },
-        onEnd(result) {
-          if (result.status === "forbidden") reply.value = null;
-          replyError.value = result.message ?? result.reason ?? null;
-        },
-      }));
-    }, { immediate: true });
+    async function sendMessage() {
+      const message = draft.value;
+      if (message.trim() && await write(send, { message }) && draft.value === message) draft.value = "";
+    }
 
-    return { history, reply, historyError, replyError };
+    return {
+      ...reader, ...tasks, draft, taskSnapshot, writeError, sendMessage,
+      sendState: send.state, answerState: answer.state, cancelState: cancel.state,
+      answerQuestion: (message, replyTo, selectedOption) =>
+        write(answer, { message, replyTo, ...(selectedOption === undefined ? {} : { selectedOption }) }),
+      stopRun: runId => write(cancel, { runId }),
+    };
   },
 };
-```
 
-Pass `replyPosition` unchanged, independently of the history paging cursor. It is absent as a
-usable position on older pages or when the latest run is stopped or unavailable. Use the reducer
-for both events and replacement snapshots. A temporary disconnect or hidden tab leaves the same
-observation's last consumed position with the host. Let the host resume that observation.
-An explicit stop ends it. A separately selected session starts from its own history.
-
-Create `const send = useMemberOperation("send")` in `setup()`. Use its `state` to show whether
-the owner offers the operation. On the reader's action, call `await send.run({ message })`.
-Use `answer.run({ message, replyTo, selectedOption })` for the question's request ID and optional
-zero-based option index. Use `cancel.run({ runId })` for the running operation. If
-`decision === "cancel"`, keep the draft. Otherwise check `response.kind` and the dispatched
-`outcome` before clearing it. Show refusal or preparation errors to the reader. A successful
-answer with `delivery.delivery === "receipt"` starts no new run. A successful cancel receipt
-means the request was accepted. Continue reading until the run's stopped state is consumed.
-When a delivery starts a new run, read the tail again and use the new run's `replyPosition`.
-If the receipt belongs to the run you already observe, keep that observation.
-
-Create one handle per local operation in the same `setup()`. This receipt handler reports errors
-to a ref. It returns the owner's data only after a confirmed, successful dispatch.
-
-```js
-import { shallowRef } from "vue";
-import { useMemberOperation } from "@ontomato/sdk/panel";
-
-// In setup().
-const writeError = shallowRef(null);
-const send = useMemberOperation("send");
-const answer = useMemberOperation("answer");
-const cancel = useMemberOperation("cancel");
-
-async function write(operation, input) {
-  writeError.value = null;
-  try {
-    const receipt = await operation.run(input);
-    if (receipt.decision === "cancel") return null;
-    const { response } = receipt;
-    if (response.kind === "not-dispatched") {
-      writeError.value = response.message;
-      return null;
-    }
-    const { outcome } = response;
-    if (outcome?.kind === "success") return outcome.data;
-    writeError.value = outcome?.message ?? "The operation returned no success receipt.";
-  } catch (error) {
-    writeError.value = String(error);
+function useExpandedTaskProcess(sessionId) {
+  const observe = observeMemberData("taskProcess");
+  const taskProcess = shallowRef(null);
+  const taskProcessError = shallowRef(null);
+  let open = null;
+  function collapseTask() {
+    const previous = open;
+    open = null;
+    previous?.stop();
   }
-  return null;
-}
+  watch(sessionId, () => {
+    collapseTask();
+    taskProcess.value = null;
+    taskProcessError.value = null;
+  });
+  onScopeDispose(collapseTask);
 
-// In the corresponding UI handlers:
-// await write(send, { message });
-// await write(answer, { message, replyTo, selectedOption });
-// await write(cancel, { runId });
+  function expandTask(task) {
+    collapseTask();
+    taskProcess.value = null;
+    taskProcessError.value = null;
+    if (task.kind !== "agent" || task.process.mode !== "inline" || task.root.sessionId !== sessionId()) return;
+    const scope = effectScope(true);
+    const observation = open = { stop: () => scope.stop() };
+    const selected = sessionId();
+    const isCurrent = () => open === observation && sessionId() === selected;
+    let child;
+    scope.run(() => observe(items => {
+      if (!isCurrent()) return;
+      for (const item of items) {
+        if (child) child.apply(item);
+        else {
+          if (item.type !== "snapshot") throw new Error("Expected a task process snapshot first.");
+          child = createAgentSessionReadState(item.snapshot);
+        }
+      }
+      if (!child) return;
+      taskProcess.value = child.value;
+      if (child.value.run.status === "stopped") queueMicrotask(() => {
+        if (isCurrent()) collapseTask();
+      });
+    }, {
+      fixedParams: { taskId: task.id },
+      onEnd(result) {
+        if (!isCurrent()) return;
+        if (result.status === "forbidden") taskProcess.value = null;
+        taskProcessError.value = result.message ?? result.reason ?? null;
+        collapseTask();
+      },
+    }));
+  }
+  return { taskProcess, taskProcessError, expandTask, collapseTask };
+}
 ```
+
+Use each operation handle's `state` to decide whether it is offered. For an answer, pass the
+question's request ID as `replyTo` and its optional zero-based option index as `selectedOption`.
+Keep the answer draft until `answerQuestion` returns the owner's success data. A confirmation
+cancellation leaves input and observation in place. A `not-dispatched` response shows its
+message. Refusal, failure, and an absent outcome also leave input in place.
+
+| Successful receipt | Reply behavior |
+| --- | --- |
+| `run` | Follow the new run from the owner's tail and `replyPosition`. A queued run can acquire its cut on run start. |
+| `steer` | Preserve a live observer of the same run and stream. After it ends, the owner can still supply a usable new position in the tail. |
+| `receipt` | Read updated history and questions. The receipt itself creates no run. |
+| `cancel` accepted | Refresh the tail and consume the run's stopped state. The accepted request is separate from the eventual stopped state. |
+
+The reader consumes the entire terminal batch before releasing its observer and rereads the
+formal tail once. It ignores a late operation receipt for a session the reader has left.
+
+For lower-level readers, use `useMemberRead("history")({})` for the authoritative tail and pass
+its `replyPosition` unchanged to `observeMemberData("reply")` as `fixedParams.position`.
+Apply events and replacement snapshots with `createAgentSessionReadState`. The active
+observation retains its acknowledged position through transport interruption. Track the
+release handle per selection, apply a newer tail cut to the same reader, and reread once after
+consuming a terminal batch.
+
+Runtime selects history's window using user and assistant messages. A long tail looks back for
+at least 50 such messages spanning at least two runs, up to 500, and cuts at a user message. For
+earlier pages pass `{ before: page.olderCursor }` unchanged and merge by message identity into
+the same session. Keep the existing reply observation while paging. A stopped run or an older
+page has no usable `replyPosition`.
+
+Render the current `taskSnapshot` as a whole value. For `kind: "agent"`, show `agentName`,
+`title`, `status`, and any `error`. Open an inline task with its own fixed `taskId` and fold
+its initial snapshot, later events, and replacement snapshots through the task overload of
+`createAgentSessionReadState`. Render the child reader's messages and process. On collapse,
+release the observation. On terminal delivery, consume the whole batch before releasing it
+and keep the resulting child view available. Expanding again can read a fresh initial snapshot.
+For a `page` process, render the owner's `process.href`.
+
+For `kind: "quality"`, use a localized “Quality review” label. Display `status`, any `error`,
+and the datasets under `checks.datasets` using each dataset's `title` or its `id` if title is
+null. Once `result` is present, use its `score`, `summary` when present, `conclusion`, and
+`fittedQuestion`. This card's display comes from the task snapshot.
+
+For a pagination check, use an owned conversation with at least 26 completed turns with a user
+message and final assistant message each. Load earlier pages with the returned cursor while
+the existing reply observation stays open. Keep each datum's error and retry UI with the read
+that produced it.
