@@ -171,6 +171,16 @@ class UnifiedQueryEntryContractTest {
   }
 
   @Test
+  void oneShotPythonReceivesMaskedRestrictedDetailRows() throws Exception {
+    stubSalaries(false);
+    var id = UUID.randomUUID().toString();
+    var authority = PythonAuthority.oneShotRead(USER, DOMAIN).forExecution(id);
+    var result = executeFiles(FunctionPackage.fromDsl(query(EMPLOYEE, "salary")), authority);
+    var rows = PythonRows.parse(result.getResult(), result.getError());
+    assertEquals("****", rows.getJSONObject(0).getString("salary"));
+  }
+
+  @Test
   void readGrantOnlyAdmitsQueryAndDistinctAndCannotDelegate() throws Exception {
     long expiry = System.currentTimeMillis() + 60_000;
     var authority = PythonAuthority.read(USER, DOMAIN);
@@ -187,6 +197,13 @@ class UnifiedQueryEntryContractTest {
     var child = authority.withParent(new PythonAuthority.ParentGrant(token, "read-run", expiry));
     assertEquals(403, assertThrows(ResponseStatusException.class,
         () -> grants.issueExecution(child, "child", expiry)).getStatusCode().value());
+    var oneShot = PythonAuthority.oneShotRead(USER, DOMAIN);
+    String once = grants.issueExecution(oneShot, "oneshot-run", expiry);
+    assertEquals(Set.of("DATA_QUERY", "DATA_DISTINCT"), Set.copyOf(
+        grants.verifyRequest(once, "oneshot-run", "POST", QUERY).getList("operations", String.class)));
+    assertEquals(403, assertThrows(ResponseStatusException.class, () -> grants.issueExecution(
+        oneShot.withParent(new PythonAuthority.ParentGrant(once, "oneshot-run", expiry)), "nested", expiry))
+        .getStatusCode().value());
   }
 
   @Test
@@ -196,7 +213,10 @@ class UnifiedQueryEntryContractTest {
     var claim = JSONObject.of("purpose", "action-execution", "operations", List.of("DATA_QUERY"),
         "classNames", List.of(EMPLOYEE), "expiresAt", Long.MAX_VALUE);
     var live = new QueryAccessService.Access(user, permission, claim, null, null);
-    assertEquals(100, datum(ontology.execute(dsl, live)).getJSONArray("answer").getJSONObject(0).getIntValue("salary"));
+    assertEquals("****", datum(ontology.execute(dsl, live)).getJSONArray("answer").getJSONObject(0).get("salary"));
+    var savedRead = new QueryAccessService.Access(user, permission, JSONObject.of("purpose", "user-read",
+        "operations", List.of("DATA_QUERY"), "classNames", List.of(EMPLOYEE), "expiresAt", Long.MAX_VALUE), null, null);
+    assertEquals(100, datum(ontology.execute(dsl, savedRead)).getJSONArray("answer").getJSONObject(0).getIntValue("salary"));
     verifyNoInteractions(writes);
     var sandbox = live.withTarget(ExecutionTarget.actionTrial("sample", List.of(EMPLOYEE), Long.MAX_VALUE));
     when(writes.query(eq(dsl), eq("sample"), eq(DOMAIN), any())).thenAnswer(call -> {
@@ -204,7 +224,7 @@ class UnifiedQueryEntryContractTest {
       assertEquals(permission.getRowPermissionMQLByClassName(EMPLOYEE), admitted.getRowPermissionMQLByClassName(EMPLOYEE));
       return JSONObject.of("data", JSONArray.of(JSONObject.of("answer", JSONArray.of(JSONObject.of("salary", 70)))));
     });
-    assertEquals(70, datum(ontology.execute(dsl, sandbox)).getJSONArray("answer").getJSONObject(0).getIntValue("salary"));
+    assertEquals("****", datum(ontology.execute(dsl, sandbox)).getJSONArray("answer").getJSONObject(0).get("salary"));
   }
 
   @Test
@@ -271,6 +291,11 @@ class UnifiedQueryEntryContractTest {
   }
 
   private PythonExecuteResult executeFiles(List<FunctionFile> files, String runId) throws Exception {
+    return executeFiles(files, PythonAuthority.read(USER, DOMAIN).forExecution(runId));
+  }
+
+  private PythonExecuteResult executeFiles(List<FunctionFile> files, PythonAuthority authority) throws Exception {
+    String runId = authority.executionId();
     var runtime = mock(RuntimeCodeClient.class);
     when(runtime.pythonHelper()).thenReturn(helper());
     HttpServer bridge = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -334,7 +359,7 @@ class UnifiedQueryEntryContractTest {
       when(runtime.output(eq(DOMAIN), eq(runId), anyString())).thenAnswer(
           call -> Files.readString(scratch.resolve(call.<String>getArgument(2))));
       return new PythonExecuteServiceImpl(runtime, grants).executeFiles(runId, files, 1, "en",
-          PythonAuthority.read(USER, DOMAIN).forExecution(runId).withIdentity(JSONObject.of("userId", USER)),
+          authority.withIdentity(JSONObject.of("userId", USER)),
           JSONObject.of("value", 1));
     } finally {
       bridge.stop(0);

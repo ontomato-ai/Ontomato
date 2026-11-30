@@ -1,5 +1,6 @@
 package io.ontomato.dataengine.controller;
 
+import io.ontomato.dataengine.service.OwnerRefusal;
 import java.util.Map;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.ResponseEntity;
@@ -12,6 +13,22 @@ import org.springframework.web.server.ResponseStatusException;
 public class OntologyQueryErrors {
   @ExceptionHandler(Exception.class)
   public ResponseEntity<?> failure(Exception error) {
+    if (error instanceof OwnerRefusal refusal) {
+      String code =
+          refusal.code() == null || refusal.code().isBlank()
+              ? "ONTOLOGY_QUERY_FAILED"
+              : refusal.code();
+      String message = refusal.getMessage();
+      return ResponseEntity.status(422)
+          .body(
+              Map.of(
+                  "error",
+                  Map.of(
+                      "code",
+                      code,
+                      "message",
+                      message == null ? refusal.getClass().getSimpleName() : message)));
+    }
     int status =
         error instanceof ResponseStatusException e
             ? e.getStatusCode().value()

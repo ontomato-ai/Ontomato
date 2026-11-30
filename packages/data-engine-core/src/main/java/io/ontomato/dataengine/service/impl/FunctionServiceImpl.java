@@ -14,12 +14,12 @@ import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONWriter.Feature;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.bean.function.FunctionFile;
-import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.dao.MetricViewDao;
 import io.ontomato.dataengine.service.FunctionCodeExplanationService;
 import io.ontomato.dataengine.service.FunctionPackage;
+import io.ontomato.dataengine.service.FunctionDefinitionWriter;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
 import io.ontomato.dataengine.service.scheduling.OntologyScheduleReferences;
 import java.util.Objects;
@@ -171,14 +171,11 @@ public class FunctionServiceImpl implements FunctionService {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public Function insertDomainConfig(Function function, String lang) {
         requireEditableOperation(function);
         if (functionDao.queryByIds(java.util.Set.of(function.getId())).containsKey(function.getId()))
             throw new IllegalArgumentException("Function ID is already in use");
-        List<FunctionFile> files = FunctionPackage.accept(function.getFiles(), function.getParameters(), lang);
-        function.setFiles(files);
-        validateImportedExplanation(function, lang);
+        FunctionDefinitionWriter.prepareForPersistence(function, domainClassDefs(function.getDomainId()), lang);
         return functionDao.save(function, lang);
     }
 
@@ -191,7 +188,7 @@ public class FunctionServiceImpl implements FunctionService {
     private Function saveUserFunction(Function function, Function stored, String explanationRef, Owner owner, String lang) throws Exception {
         JSONObject requestedLabels = function.getReturnDef() == null ? null : function.getReturnDef().getColumnLabels();
         // Normal saves never trust explanation or lineage fields submitted in the request body.
-        clearExplanation(function);
+        FunctionDefinitionWriter.clearExplanation(function);
         List<FunctionFile> files;
         try {
             files = FunctionPackage.accept(function.getFiles(), function.getParameters(), lang);
@@ -217,7 +214,7 @@ public class FunctionServiceImpl implements FunctionService {
                         throw new OwnerFieldRefusal("FUNCTION_COLUMN_LABELS_INVALID", "/returnDef/columnLabels", "invalid_object", error.getMessage());
                     }
                 }
-                applyReadSourceAnalysis(function, graph);
+                FunctionDefinitionWriter.applyReadSourceAnalysis(function, graph);
             }
         } else if (read && FunctionPackage.isPureDsl(files, function.getParameters())) {
             List<Map<String, Object>> classDefs = domainClassDefs(function.getDomainId());
@@ -227,7 +224,7 @@ public class FunctionServiceImpl implements FunctionService {
                 function.setBusinessMeaning(det.businessMeaning());
                 function.setCodeHash(det.codeHash());
                 function.setExplanationVersion(det.explanationVersion());
-                applyReadSourceAnalysis(function, det.sourceAnalysis());
+                FunctionDefinitionWriter.applyReadSourceAnalysis(function, det.sourceAnalysis());
             } catch (IllegalArgumentException error) {
                 throw new OwnerFieldRefusal("FUNCTION_FILES_INVALID", "/files", "invalid_object", error.getMessage());
             }
@@ -242,7 +239,7 @@ public class FunctionServiceImpl implements FunctionService {
             function.setCodeHash(explained.codeHash());
             function.setExplanationVersion(explained.explanationVersion());
             if (read) {
-                applyReadSourceAnalysis(function, explained.sourceAnalysis());
+                FunctionDefinitionWriter.applyReadSourceAnalysis(function, explained.sourceAnalysis());
             }
         } else if (function.isPublished()) {
             String message = langService.get(lang, "Function.publishedNeedsExplanation");
@@ -255,66 +252,11 @@ public class FunctionServiceImpl implements FunctionService {
     }
 
     @SuppressWarnings("unchecked")
-    private void validateImportedExplanation(Function function, String lang) {
-        boolean read = Function.OPERATION_READ.equals(function.getOperation());
-        boolean hasAny = (function.getCodeSegments() != null && !function.getCodeSegments().isEmpty())
-                || function.getBusinessMeaning() != null
-                || (function.getCodeHash() != null && !function.getCodeHash().isBlank())
-                || function.getExplanationVersion() != null
-                || (function.getReturnDef() != null && function.getReturnDef().getSourceAnalysis() != null);
-        if (!hasAny) {
-            if (read && FunctionPackage.isPureDsl(function.getFiles(), function.getParameters())) {
-                JSONObject labels = function.getReturnDef() == null ? null : function.getReturnDef().getColumnLabels();
-                var det = FunctionPackage.buildPureDslExplanation(
-                        function.getFiles(), labels, domainClassDefs(function.getDomainId()), lang);
-                function.setCodeSegments(det.codeSegments());
-                function.setBusinessMeaning(det.businessMeaning());
-                function.setCodeHash(det.codeHash());
-                function.setExplanationVersion(det.explanationVersion());
-                applyReadSourceAnalysis(function, det.sourceAnalysis());
-            } else {
-                clearExplanation(function);
-            }
-            return;
-        }
-        List<Map<String, Object>> classDefs = domainClassDefs(function.getDomainId());
-        try {
-            FunctionCodeExplanationValidator.requireReady(function, classDefs);
-        } catch (OwnerRefusal refusal) {
-            throw new IllegalArgumentException(refusal.getMessage(), refusal);
-        }
-        if (read) {
-            applyReadSourceAnalysis(function, function.getReturnDef().getSourceAnalysis());
-        }
-    }
-
-    @SuppressWarnings("unchecked")
     private List<Map<String, Object>> domainClassDefs(String domainId) {
         Map<String, Object> rule = adminService == null ? null : adminService.getJSONRule(domainId);
         return rule == null ? List.of() : (List<Map<String, Object>>) rule.get("classDef");
     }
 
-    private static void clearExplanation(Function function) {
-        function.setCodeSegments(null);
-        function.setBusinessMeaning(null);
-        function.setCodeHash(null);
-        function.setExplanationVersion(null);
-        if (function.getReturnDef() != null) {
-            function.getReturnDef().setSourceAnalysis(null);
-        }
-    }
-
-    private static void applyReadSourceAnalysis(Function function, JSONObject graph) {
-        ReturnDef returnDef = function.getReturnDef();
-        if (returnDef == null) {
-            returnDef = new ReturnDef();
-            function.setReturnDef(returnDef);
-        }
-        returnDef.setIsVoid(false);
-        returnDef.setSourceAnalysis(graph);
-        returnDef.setColumnLabels(FunctionPackage.extractLabels(graph));
-        returnDef.setClassNames(FunctionPackage.sourceClasses(graph));
-    }
 
 	private void isReferenced(String functionId, String lang) throws Exception {
 		String reason = referenceReason(functionId, lang);

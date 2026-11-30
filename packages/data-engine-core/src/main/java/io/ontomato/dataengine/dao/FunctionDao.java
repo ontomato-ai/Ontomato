@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -39,6 +40,22 @@ public class FunctionDao {
 
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
+
+	public FunctionDao() {}
+
+	public FunctionDao(JdbcTemplate jdbcTemplate) {
+		this.jdbcTemplate = Objects.requireNonNull(jdbcTemplate, "jdbcTemplate is required");
+	}
+
+	/** Standalone offline handle over a raw JdbcTemplate (no Spring runtime or background threads). */
+	public static FunctionDao fromJdbc(JdbcTemplate jdbcTemplate) {
+		return new FunctionDao(jdbcTemplate);
+	}
+
+	/** Idempotently ensure the unified function table and columns exist without starting Spring services. */
+	public static void ensureSchema(JdbcTemplate jdbcTemplate) {
+		fromJdbc(jdbcTemplate).initIndex();
+	}
 
 	private static final String TABLE_NAME = "function";
 
@@ -104,7 +121,7 @@ public class FunctionDao {
 
 		String classNamesStr = buildClassNamesStr(function);
 
-		jdbcTemplate.update(
+		int updated = jdbcTemplate.update(
 				"INSERT INTO " + TABLE_NAME + " (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?) "
 						+ "ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, origin = EXCLUDED.origin, "
 						+ "description = EXCLUDED.description, operation = EXCLUDED.operation, "
@@ -114,7 +131,8 @@ public class FunctionDao {
 						+ "explanation_version = EXCLUDED.explanation_version, "
 						+ "logic = EXCLUDED.logic, class_names = EXCLUDED.class_names, "
 						+ "create_timestamp = EXCLUDED.create_timestamp, modify_timestamp = EXCLUDED.modify_timestamp, "
-						+ "domain_id = EXCLUDED.domain_id, source_artifact = EXCLUDED.source_artifact, published = EXCLUDED.published",
+						+ "domain_id = EXCLUDED.domain_id, source_artifact = EXCLUDED.source_artifact, published = EXCLUDED.published "
+						+ "WHERE function.domain_id IS NOT DISTINCT FROM EXCLUDED.domain_id",
 				function.getId(), function.getName(), function.getOrigin(), function.getDescription(),
 				function.getOperation(),
 				JSON.toJSONString(function.getParameters(), Feature.WriteMapNullValue),
@@ -127,6 +145,8 @@ public class FunctionDao {
 				function.getLogic(), classNamesStr,
 				function.getCreateTimestamp(), function.getModifyTimestamp(), function.getDomainId(),
                 JSON.toJSONString(function.getSourceArtifact()), function.getCreatedBy(), function.isPublished());
+		if (updated == 0)
+			throw new IllegalArgumentException("Function ID '" + function.getId() + "' belongs to another domain");
 		return function;
 	}
 
@@ -138,14 +158,29 @@ public class FunctionDao {
 			ReturnDef returnDef,
 			String codeHash,
 			Integer explanationVersion) {
+		return updateExplanation(
+				id, domainId, codeSegments, businessMeaning, returnDef, null, codeHash, explanationVersion);
+	}
+
+	public int updateExplanation(
+			String id,
+			String domainId,
+			JSONArray codeSegments,
+			BusinessMeaning businessMeaning,
+			ReturnDef returnDef,
+			String classNames,
+			String codeHash,
+			Integer explanationVersion) {
 		return jdbcTemplate.update(
 				"UPDATE " + TABLE_NAME
 						+ " SET code_segments = ?, business_meaning = ?, return_def = COALESCE(?, return_def), "
+						+ "class_names = COALESCE(?, class_names), "
 						+ "code_hash = ?, explanation_version = ?, modify_timestamp = ? "
 						+ "WHERE id = ? AND domain_id = ?",
 				codeSegments == null ? null : JSON.toJSONString(codeSegments, Feature.WriteMapNullValue),
 				businessMeaning == null ? null : JSON.toJSONString(businessMeaning, Feature.WriteMapNullValue),
 				returnDef == null ? null : JSON.toJSONString(returnDef, Feature.WriteMapNullValue),
+				classNames,
 				codeHash,
 				explanationVersion,
 				System.currentTimeMillis(),
@@ -164,8 +199,11 @@ public class FunctionDao {
 	}
 
 	private String buildClassNamesStr(Function function) {
+		return buildClassNamesStr(function.getParameters(), function.getReturnDef());
+	}
+
+	public static String buildClassNamesStr(List<Parameter> parameters, ReturnDef returnDef) {
 		Set<String> classNames = new HashSet<String>();
-		List<Parameter> parameters = function.getParameters();
 		if (parameters != null) {
 			for (Parameter parameter : parameters) {
 				if (parameter.getClassNames() != null && parameter.getClassNames().size() > 0) {
@@ -173,7 +211,6 @@ public class FunctionDao {
 				}
 			}
 		}
-		ReturnDef returnDef = function.getReturnDef();
 		if (returnDef != null && returnDef.getClassNames() != null) {
 			classNames.addAll(returnDef.getClassNames());
 		}

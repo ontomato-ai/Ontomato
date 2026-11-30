@@ -304,7 +304,8 @@ def query(dsl):
 def _query_rows(result):
     data = result.get("data")
     if (not isinstance(data, list) or len(data) != 1
-            or not isinstance(data[0], dict) or not isinstance(data[0].get("answer"), list)):
+            or not isinstance(data[0], dict) or not isinstance(data[0].get("answer"), list)
+            or not all(isinstance(row, dict) for row in data[0]["answer"])):
         raise RuntimeError("Invalid ontology DSL result")
     datum = data[0]
     if datum.get("truncated") is True:

@@ -43,6 +43,7 @@ class FunctionProtocolSaveTest {
       assertEquals(error.reason().message("zh"), error.getMessage());
     }
     verifyNoInteractions(jdbc);
+    when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
     function.setOperation(Function.OPERATION_WRITE);
     function.setFiles(List.of(new FunctionFile("main.py", "# ontomato-python:2\nprint('current')")));
     assertSame(function, dao.save(function, "en"));

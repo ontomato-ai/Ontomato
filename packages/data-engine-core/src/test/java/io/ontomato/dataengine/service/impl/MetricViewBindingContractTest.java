@@ -394,6 +394,30 @@ class MetricViewBindingContractTest {
   }
 
   @Test
+  void trialsWithUnchangedFilesUseOnlyTheStoredExplanation() throws Exception {
+    var stored = saveExplained(metric("domain-a"));
+    var draft = copy(stored, MetricView.class);
+    var function = draft.getFunction();
+    function.setCodeHash("forged");
+    function.setExplanationVersion(99);
+    function.setCodeSegments(new JSONArray());
+    function.getReturnDef().setSourceAnalysis(JSONObject.of("forged", true));
+
+    service.test(draft, "en", user, new UserDataPermission(), 1);
+    service.testExecute(draft, stored.getBindings().getFirst().getId(), new JSONObject(), "en", user,
+        new UserDataPermission(), 1);
+
+    var executed = ArgumentCaptor.forClass(Function.class);
+    verify(execution, times(2)).execute(anyString(), executed.capture(), anyString(), any(), isNull(),
+        anyString(), anyInt(), anyString(), any(ABCProgramService.ExecutionContext.class));
+    for (var fn : executed.getAllValues()) {
+      assertTrue(FunctionCodeExplanationValidator.ready(fn));
+      assertEquals(stored.getFunction().getReturnDef().getSourceAnalysis(), fn.getReturnDef().getSourceAnalysis());
+    }
+    verify(explainer, never()).explainOneShotColumns(anyList(), anyList(), anySet(), any(), anyString(), anyString(), anyString());
+  }
+
+  @Test
   void testExecuteRefusesAMetricTheCallerCannotEdit() {
     var candidate = metric("domain-a");
     candidate.setStatus(MetricView.STATUS_PENDING_REVIEW);

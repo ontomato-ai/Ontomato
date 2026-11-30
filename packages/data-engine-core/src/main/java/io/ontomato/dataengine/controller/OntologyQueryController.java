@@ -66,7 +66,23 @@ public class OntologyQueryController {
   public Object executeDsl(@RequestBody JSONObject body, HttpServletRequest request) {
     if (body.size() != 1 || !(body.get("dsl") instanceof Map<?, ?> dsl) || dsl.isEmpty())
       throw new IllegalArgumentException("Expected a single non-empty DSL object in the dsl property");
-    return ontology.execute(body.getJSONObject("dsl"), access(request));
+    var result = ontology.execute(body.getJSONObject("dsl"), access(request));
+    validateSingleTableResult(result);
+    return result;
+  }
+
+  private static void validateSingleTableResult(Map<String, Object> result) {
+    Object rawData = result == null ? null : result.get("data");
+    if (!(rawData instanceof java.util.List<?> data) || data.size() != 1
+        || !(data.get(0) instanceof Map<?, ?> datum)
+        || !(datum.get("answer") instanceof java.util.List<?> rows)) {
+      throw new IllegalArgumentException("Ontology DSL query must return a single table");
+    }
+    for (Object row : rows) {
+      if (!(row instanceof Map<?, ?>)) {
+        throw new IllegalArgumentException("Ontology DSL result rows must be objects");
+      }
+    }
   }
   @PostMapping("/ontology/query/metrics/search")
   public Object metrics(@RequestBody JSONObject body, HttpServletRequest request) {

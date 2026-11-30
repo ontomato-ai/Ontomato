@@ -41,6 +41,7 @@ import io.ontomato.dataengine.service.ActionTrialStore;
 import io.ontomato.dataengine.service.CapabilityGrantLookup;
 import io.ontomato.dataengine.service.FunctionCodeExplanationService;
 import io.ontomato.dataengine.service.FunctionPackage;
+import io.ontomato.dataengine.service.FunctionDefinitionWriter;
 import io.ontomato.dataengine.service.FunctionReExplainJobService;
 import io.ontomato.dataengine.service.IdentitySnapshotLookup;
 import io.ontomato.dataengine.service.ActionFunctionAdmission;
@@ -72,6 +73,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -456,6 +458,8 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     action.setBusinessMeaning(null);
     action.setCodeHash(null);
     action.setExplanationVersion(null);
+    if (action.getFunction() != null && action.getFunction().getReturnDef() != null)
+      action.getFunction().getReturnDef().setSourceAnalysis(null);
   }
 
   private static void setExplanation(Action action, String codeHash, JSONArray segments, BusinessMeaning meaning) {
@@ -610,56 +614,58 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
         if (!(array.get(i) instanceof JSONObject)) throw new IllegalArgumentException("items[" + i + "]: expected an Action object; replace this item with a complete definition");
         JSONObject json = array.getJSONObject(i);
         actionId = json.getString("id");
-        Action previous = actionId == null ? null : queryById(actionId);
-        if (previous == null) authorization.requireCreate(subject);
-        else {
-          if (!domainId.equals(previous.getDomainId()))
-            throw new OwnerRefusal("ACTION_NOT_FOUND", langService.get(lang, "Action.notFound"));
-          authorization.requireEdit(subject, previous);
-          var refusal = systemDeletionRefusal(previous, lang);
-          if (refusal != null) throw refusal;
-        }
-        if (!(json.get("function") instanceof JSONObject rawFunction)) throw new IllegalArgumentException("Action.function: expected an embedded Function object");
-        Function parsedFunction = Function.fromInput(rawFunction);
-        Action action = json.to(Action.class);
-        // Copy top-level projected explanation fields into the Function if the export carried them on Action.
-        if (parsedFunction.getCodeSegments() == null && json.get("codeSegments") != null)
-          parsedFunction.setCodeSegments(json.getJSONArray("codeSegments"));
-        if (parsedFunction.getBusinessMeaning() == null && json.get("businessMeaning") != null)
-          parsedFunction.setBusinessMeaning(json.getObject("businessMeaning", BusinessMeaning.class));
-        if (parsedFunction.getCodeHash() == null && json.get("codeHash") != null)
-          parsedFunction.setCodeHash(json.getString("codeHash"));
-        if (parsedFunction.getExplanationVersion() == null && json.get("explanationVersion") != null)
-          parsedFunction.setExplanationVersion(json.getInteger("explanationVersion"));
-        action.setFunction(parsedFunction);
-        Function function = action.getFunction();
-        if (function == null || function.getId() == null) {
-          throw new Exception("Action " + actionId + " has no embedded function");
-        }
-        ActionFunctionAdmission.requireSupported(function, langService, lang);
-        if (previous != null && Action.STATUS_PUBLISHED.equals(previous.getStatus())
-            && !Objects.equals(FunctionPackage.hash(previous.getFunction().getFiles()),
-                FunctionPackage.hash(function.getFiles())))
-          throw new OwnerRefusal("ACTION_PUBLISHED_FROZEN", langService.get(lang, "Action.publishedIsFrozen"));
-        function.setId(previous == null ? null : previous.getFunction().getId());
-        action.setDomainId(domainId);
-        function.setDomainId(domainId);
-        boolean hasAnyExplanation = (function.getCodeSegments() != null && !function.getCodeSegments().isEmpty())
-            || function.getBusinessMeaning() != null
-            || (function.getCodeHash() != null && !function.getCodeHash().isBlank())
-            || function.getExplanationVersion() != null;
-        if (hasAnyExplanation) {
-          @SuppressWarnings("unchecked")
-          List<Map<String, Object>> classDefs = adminService == null
-              ? List.of() : (List<Map<String, Object>>) adminService.getJSONRule(domainId).get("classDef");
-          FunctionCodeExplanationValidator.requireReady(function, classDefs);
-        }
-        action.setAdopted(true);
-        // A domain transfer preserves the asset's status and records the importer as its reviewer.
-        action.setCreatedBy(previous == null ? importer : previous.getCreatedBy());
-        action.setCoauthorIds(null);
-        action.setReviewedBy(importer);
-        actionDao.saveWithFunction(action, lang);
+        String id = actionId;
+        Supplier<Action> work = () -> {
+          if (id != null) actionDao.lock(id, domainId);
+          Action previous = id == null ? null : queryById(id);
+          if (previous == null) authorization.requireCreate(subject);
+          else {
+            if (!domainId.equals(previous.getDomainId()))
+              throw new OwnerRefusal("ACTION_NOT_FOUND", langService.get(lang, "Action.notFound"));
+            authorization.requireEdit(subject, previous);
+            var refusal = systemDeletionRefusal(previous, lang);
+            if (refusal != null) throw refusal;
+          }
+          if (!(json.get("function") instanceof JSONObject rawFunction)) throw new IllegalArgumentException("Action.function: expected an embedded Function object");
+          Function parsedFunction = Function.fromInput(rawFunction);
+          Action action = json.to(Action.class);
+          // Copy top-level projected explanation fields into the Function if the export carried them on Action.
+          if (parsedFunction.getCodeSegments() == null && json.get("codeSegments") != null)
+            parsedFunction.setCodeSegments(json.getJSONArray("codeSegments"));
+          if (parsedFunction.getBusinessMeaning() == null && json.get("businessMeaning") != null)
+            parsedFunction.setBusinessMeaning(json.getObject("businessMeaning", BusinessMeaning.class));
+          if (parsedFunction.getCodeHash() == null && json.get("codeHash") != null)
+            parsedFunction.setCodeHash(json.getString("codeHash"));
+          if (parsedFunction.getExplanationVersion() == null && json.get("explanationVersion") != null)
+            parsedFunction.setExplanationVersion(json.getInteger("explanationVersion"));
+          action.setFunction(parsedFunction);
+          Function function = action.getFunction();
+          if (function == null || function.getId() == null) {
+            throw new IllegalArgumentException("Action " + id + " has no embedded function");
+          }
+          ActionFunctionAdmission.requireSupported(function, langService, lang);
+          if (previous != null && Action.STATUS_PUBLISHED.equals(previous.getStatus())
+              && !Objects.equals(FunctionPackage.hash(previous.getFunction().getFiles()),
+                  FunctionPackage.hash(function.getFiles())))
+            throw new OwnerRefusal("ACTION_PUBLISHED_FROZEN", langService.get(lang, "Action.publishedIsFrozen"));
+          function.setId(previous == null ? null : previous.getFunction().getId());
+          action.setDomainId(domainId);
+          function.setDomainId(domainId);
+          if (FunctionDefinitionWriter.hasAnyExplanation(function)) {
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> classDefs = adminService == null
+                ? List.of() : (List<Map<String, Object>>) adminService.getJSONRule(domainId).get("classDef");
+            FunctionCodeExplanationValidator.requireReady(function, classDefs);
+          }
+          action.setAdopted(true);
+          // A domain transfer preserves the asset's status and records the importer as its reviewer.
+          action.setCreatedBy(previous == null ? importer : previous.getCreatedBy());
+          action.setCoauthorIds(null);
+          action.setReviewedBy(importer);
+          return actionDao.saveWithFunction(action, lang);
+        };
+        if (store == null) work.get();
+        else store.transaction(work);
         successCount++;
       } catch (ActionAuthorization.Denied denied) {
         throw denied;

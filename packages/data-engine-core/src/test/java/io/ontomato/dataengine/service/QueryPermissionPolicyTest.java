@@ -227,9 +227,10 @@ class QueryPermissionPolicyTest {
   private io.ontomato.dataengine.bean.metricView.MetricView storedMetric(String id, boolean complete) {
     var ref = new io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgramOutKeyRef();
     ref.setKey("total"); ref.setClassName("/Employee"); ref.setAttrName("salary");
-    if (complete) { ref.setAsGroupBy(false); ref.setStatCal(true); }
+    ref.setAsGroupBy(false); ref.setStatCal(true);
     var returns = new io.ontomato.dataengine.bean.function.ReturnDef();
     returns.setOutKeyRefs(List.of(ref));
+    if (complete) returns.setSourceAnalysis(QuerySourceAnalysis.fromStoredSources(List.of(ref)));
     var function = new io.ontomato.dataengine.bean.function.Function();
     function.setDomainId("domain"); function.setOperation(io.ontomato.dataengine.bean.function.Function.OPERATION_READ);
     function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nprint('{}')")));
@@ -244,7 +245,9 @@ class QueryPermissionPolicyTest {
   void metricSearchSkipsIncompleteSourcesAndOutputRequiresSourceAnalysis() {
     var broken = storedMetric("broken", false);
     var unknown = storedMetric("unknown", true);
-    unknown.getFunction().getReturnDef().getOutKeyRefs().get(0).setAttrName("missing");
+    var unknownReturn = unknown.getFunction().getReturnDef();
+    unknownReturn.getOutKeyRefs().get(0).setAttrName("missing");
+    unknownReturn.setSourceAnalysis(QuerySourceAnalysis.fromStoredSources(unknownReturn.getOutKeyRefs()));
     var valid = storedMetric("valid", true);
     var metrics = mock(MetricViewService.class);
     when(metrics.queryForRetrieval(eq("domain"), eq(""), isNull(), isNull(), anyInt()))
@@ -268,17 +271,24 @@ class QueryPermissionPolicyTest {
   }
 
   @Test
-  void incompleteStoredFunctionAndProgramRejectBeforeExecution() {
+  void unexplainedSavedFunctionIsRefusedAndProgramLineageComesFromServer() throws Exception {
     var function = storedMetric("broken", false).getFunction();
     var program = new io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgram();
+    program.setFiles(FunctionPackage.fromDsl(query("", "total")));
     program.setOutKeyRefs(function.getReturnDef().getOutKeyRefs());
+    program.setSourceAnalysis(JSONObject.of("client", "forged"));
     var python = mock(PythonExecuteService.class);
+    var ontology = mock(OntologyQueryService.class);
+    when(ontology.rule(any())).thenReturn(Map.of("classDef", definitions()));
+    when(ontology.execute(any(), any())).thenReturn(JSONObject.of("data",
+        JSONArray.of(JSONObject.of("answer", JSONArray.of(JSONObject.of("total", 100))))));
     var programs = new io.ontomato.dataengine.service.impl.ABCProgramServiceImpl();
     org.springframework.test.util.ReflectionTestUtils.setField(programs, "pythonExecuteService", python);
+    org.springframework.test.util.ReflectionTestUtils.setField(programs, "ontology", ontology);
     assertEquals("FUNCTION_EXPLANATION_REQUIRED", assertThrows(OwnerRefusal.class,
         () -> programs.execute("run", function, "user", permission(), null, "en", 1, "domain")).code());
-    assertEquals("Incomplete stored source declaration", assertThrows(IllegalArgumentException.class,
-        () -> programs.execute("run", program, "user", permission(), "en", 1, "domain")).getMessage());
+    var rows = (JSONArray) programs.execute("run", program, "user", permission(), "en", 1, "domain")[0];
+    assertEquals("****", rows.getJSONObject(0).getString("total"));
     verifyNoInteractions(python);
   }
 

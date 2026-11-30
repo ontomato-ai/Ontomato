@@ -17,15 +17,18 @@ import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.QueryAccessService.GrantUser;
+import io.ontomato.dataengine.service.QueryPermissions;
 import io.ontomato.dataengine.service.QuerySourceAnalysis;
 import io.ontomato.dataengine.service.agent.AgentJson;
 import io.ontomato.dataengine.service.agent.AgentRuntimeClient;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
 import io.ontomato.dataengine.service.agent.OntologyGenerationPrompts;
 import io.ontomato.dataengine.service.agent.OntologyGenerationService;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -132,38 +135,68 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
       throws Exception {
     Set<String> expected = returnedKeys.isEmpty() && columnLabels != null
         ? new LinkedHashSet<>(columnLabels.keySet()) : new LinkedHashSet<>(returnedKeys);
+    record Field(String className, String attrName) {}
     var classNames = new HashSet<String>();
-    for (var execution : executedQueries)
-      classNames.addAll(FunctionPackage.sourceClasses(execution.sourceAnalysis()));
+    var queriedFields = new HashSet<Field>();
+    var queries = new JSONArray();
+    for (int i = 0; i < executedQueries.size(); i++) {
+      var graph = executedQueries.get(i).sourceAnalysis();
+      var columns = new JSONArray();
+      QueryPermissions.sources(graph).forEach((key, sources) -> {
+        var lineage = new JSONArray();
+        for (var source : sources) {
+          queriedFields.add(new Field(source.className(), source.attrName()));
+          lineage.add(JSONObject.of("className", source.className(), "attrName", source.attrName(),
+              "use", source.use().name().toLowerCase(Locale.ROOT)));
+        }
+        columns.add(JSONObject.of("key", key, "sources", lineage));
+      });
+      queries.add(JSONObject.of("queryIndex", i, "outputColumns", columns));
+
+      var nodes = new HashMap<String, JSONObject>();
+      for (Object item : graph.getJSONArray("nodes")) {
+        var node = JSONObject.from(item);
+        nodes.put(node.getString("id"), node);
+      }
+      for (Object item : graph.getJSONArray("edges")) {
+        var edge = JSONObject.from(item);
+        if ("contains".equals(edge.getString("kind"))) {
+          queriedFields.add(new Field(nodes.get(edge.getString("source")).getString("className"),
+              nodes.get(edge.getString("target")).getString("attrName")));
+        }
+      }
+      classNames.addAll(FunctionPackage.sourceClasses(graph));
+    }
     var definitions = classDefs(schemas.query(domainId)).stream()
         .filter(definition -> classNames.contains(definition.get("className"))).toList();
     String system = OntologyGenerationPrompts.oneShotColumnExplanation(lang);
-    String input = AgentJson.json(JSONObject.of("files", files, "executedQueries", executedQueries,
+    String input = AgentJson.json(JSONObject.of("files", files, "executedQueries", queries,
         "returnedKeys", expected, "classDef", definitions));
-    String prompt = input;
-    for (int attempt = 0; ; attempt++) {
-      String response = runtime.chat(domainId, correlationId, system, prompt, null);
-      try {
-        var output = parseModelOutput(response);
-        if (!output.keySet().equals(Set.of("outputColumns"))
-            || !(output.get("outputColumns") instanceof JSONArray columns))
-          throw new IllegalArgumentException("Expected a JSON object containing only an outputColumns array");
-        var graph = FunctionCodeExplanationValidator.sourceAnalysis(columns, columnLabels, definitions);
-        var actual = new LinkedHashSet<>(QuerySourceAnalysis.outputKeys(graph));
-        if (!expected.equals(actual)) {
-          var missing = new LinkedHashSet<>(expected);
-          missing.removeAll(actual);
-          var extra = new LinkedHashSet<>(actual);
-          extra.removeAll(expected);
-          throw new IllegalArgumentException("outputColumns keys do not match returnedKeys: missing " + missing
-              + ", unexpected " + extra);
-        }
-        return graph;
-      } catch (IllegalArgumentException invalid) {
-        if (attempt == 1) throw invalid;
-        prompt = input + "\nCorrect the previous output. Validation error: " + invalid.getMessage();
+    var output = parseModelOutput(runtime.chat(domainId, correlationId, system, input, null));
+    if (!output.keySet().equals(Set.of("outputColumns"))
+        || !(output.get("outputColumns") instanceof JSONArray columns))
+      throw new IllegalArgumentException("Expected a JSON object containing only an outputColumns array");
+    var graph = FunctionCodeExplanationValidator.sourceAnalysis(columns, columnLabels, definitions);
+    for (Object item : columns) {
+      var column = JSONObject.from(item);
+      for (Object value : column.getJSONArray("sources")) {
+        var source = JSONObject.from(value);
+        var field = new Field(source.getString("className"), source.getString("attrName"));
+        if (!queriedFields.contains(field))
+          throw new IllegalArgumentException(
+              "Output source was not queried: " + field.className() + "." + field.attrName());
       }
     }
+    var actual = new LinkedHashSet<>(QuerySourceAnalysis.outputKeys(graph));
+    if (!expected.equals(actual)) {
+      var missing = new LinkedHashSet<>(expected);
+      missing.removeAll(actual);
+      var extra = new LinkedHashSet<>(actual);
+      extra.removeAll(expected);
+      throw new IllegalArgumentException("outputColumns keys do not match returnedKeys: missing " + missing
+          + ", unexpected " + extra);
+    }
+    return graph;
   }
 
   private static JSONObject parseModelOutput(String response) {

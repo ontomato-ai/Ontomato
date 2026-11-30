@@ -87,6 +87,9 @@ public record PythonAuthority(String domainId, String userId, String purpose, St
   public static PythonAuthority read(String user, String domain) {
     return new PythonAuthority(domain, user, "user-read", null, List.of(), null, null);
   }
+  public static PythonAuthority oneShotRead(String user, String domain) {
+    return new PythonAuthority(domain, user, "user-read-oneshot", null, List.of(), null, null);
+  }
   public static PythonAuthority exploration(String user, String domain) {
     return new PythonAuthority(domain, user, "retrieval-exploration", null, List.of(), null, null);
   }

@@ -206,7 +206,7 @@ public class FunctionController {
 				throw new IllegalStateException("FunctionReExplainJobService is not configured");
 			}
 			User user = SystemUtils.getCurUser();
-			ret.put("data", reExplainJobService.latest(user.getDomainId()));
+			ret.put("data", reExplainJobService.latest(user));
 			ret.put("success", true);
 		} catch (OwnerRefusal e) {
 			e.writeTo(ret);
@@ -229,7 +229,7 @@ public class FunctionController {
 				throw new IllegalStateException("FunctionReExplainJobService is not configured");
 			}
 			User user = SystemUtils.getCurUser();
-			ret.put("data", reExplainJobService.status(jobId, user.getDomainId()));
+			ret.put("data", reExplainJobService.status(jobId, user));
 			ret.put("success", true);
 		} catch (OwnerRefusal e) {
 			e.writeTo(ret);

@@ -94,7 +94,7 @@ class RuntimePythonClientTest {
         executor, "workbenchInternalUrl", "http://data-agent:3000/");
     var result = executor.execute(
         "session",
-        "# ontomato-python:2\nfrom query_runtime import execute_dsl",
+        "# ontomato-python:2\nfrom query_runtime import query",
         1,
         "en",
         PythonAuthority.read("user", "domain").withCallerToken("caller-session-token"),
@@ -155,7 +155,7 @@ class RuntimePythonClientTest {
 """,
             io.ontomato.dataengine.bean.function.Function.class);
     function.setDomainId("domain");
-    var files = java.util.List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nfrom query_runtime import execute_dsl, parameters"));
+    var files = java.util.List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nfrom query_runtime import query, parameters"));
     function.setFiles(files);
     function.getReturnDef().setSourceAnalysis(QuerySourceAnalysis.fromStoredSources(function.getReturnDef().getOutKeyRefs()));
     function.setCodeSegments(com.alibaba.fastjson2.JSONArray.of(JSONObject.of("id", "s1", "file", "main.py", "kind", "QUERY", "title", "Run", "codeRange", JSONObject.of("start", 1, "end", 2))));

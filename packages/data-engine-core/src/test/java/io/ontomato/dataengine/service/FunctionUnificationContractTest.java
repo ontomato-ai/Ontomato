@@ -217,6 +217,108 @@ class FunctionUnificationContractTest {
   }
 
   @Test
+  void oneShotCannotRelabelRestrictedDetailAsAggregateGroupOrConstant() throws Exception {
+    var ontology = mock(OntologyQueryService.class);
+    var python = mock(PythonExecuteService.class);
+    var explainer = mock(FunctionCodeExplanationService.class);
+    var tracker = new ExecutedQueryTracker();
+    when(ontology.rule(any())).thenReturn(Map.of("classDef", classDefs()));
+    var files = List.of(new FunctionFile("main.py", "# ontomato-python:2\nprint('{}')"));
+    var permission = new UserDataPermission();
+    var fields = new FieldPermission("Employee");
+    fields.getGroupableColumns().add("salary");
+    permission.addFieldPermission(fields);
+    var access = new QueryAccessService.Access(
+        new QueryAccessService.GrantUser("u1", DOMAIN), permission, null, null, null);
+    var model = JSONArray.of(
+        JSONObject.of("key", "claimed_sum", "transform", "Sum", "sources", JSONArray.of(
+            JSONObject.of("className", "Employee", "attrName", "salary", "use", "aggregate"))),
+        JSONObject.of("key", "claimed_group", "transform", "Group", "sources", JSONArray.of(
+            JSONObject.of("className", "Employee", "attrName", "salary", "use", "group"))),
+        JSONObject.of("key", "claimed_constant", "transform", "Constant", "sources", new JSONArray()));
+    when(explainer.explainOneShotColumns(anyList(), argThat(queries -> queries.size() == 1),
+        anySet(), isNull(), eq(DOMAIN), anyString(), eq("en")))
+        .thenAnswer(call -> FunctionPackage.toSourceAnalysis(model, null, classDefs()));
+
+    for (boolean aggregatedInDsl : List.of(false, true)) {
+      var dsl = JSONObject.parseObject(PURE_DSL);
+      if (!aggregatedInDsl) {
+        dsl.getJSONObject("answer").getJSONArray("steps").getJSONObject(0)
+            .getJSONObject("output").getJSONArray("fields").getJSONObject(0).remove("function");
+      }
+      String id = java.util.UUID.randomUUID().toString();
+      when(python.executeFiles(eq(id), eq(files), eq(1), eq("en"), any(), any())).thenAnswer(call -> {
+        PythonAuthority authority = call.getArgument(4);
+        assertEquals("user-read-oneshot", authority.purpose());
+        tracker.record(authority.executionId(), dsl, QuerySourceAnalysis.fromDsl(dsl, classDefs()));
+        var execution = new PythonExecuteResult();
+        execution.setResult("{\"answer\":[{\"claimed_sum\":100,\"claimed_group\":100,\"claimed_constant\":100}]}");
+        return execution;
+      });
+
+      var result = FunctionPackageExecution.executeOneShot(
+          id, files, new JSONObject(), null, access, "en", 1, ontology, python, tracker, explainer);
+      var row = result.rows().getJSONObject(0);
+      for (String key : row.keySet()) assertEquals(aggregatedInDsl ? 100 : "****", row.get(key));
+      if (!aggregatedInDsl)
+        QueryPermissions.sources(result.analysis()).values().forEach(sources -> assertEquals(
+            Set.of(new QueryPermissions.Source("Employee", "salary", QueryPermissions.Use.DETAIL)), sources));
+    }
+  }
+
+  @Test
+  void offlineWriterUpsertsTheExistingIdAndExplainsPureDsl() {
+    var dao = mock(FunctionDao.class);
+    var old = new Function();
+    old.setDomainId(DOMAIN);
+    old.setOrigin(Function.ORIGIN_SYSTEM);
+    old.setCreatedBy("existing-author");
+    old.setCreateTimestamp(123L);
+    var fn = new Function();
+    fn.setId("same-id");
+    fn.setDomainId(DOMAIN);
+    fn.setOperation(Function.OPERATION_READ);
+    fn.setFiles(List.of(new FunctionFile("custom.json", PURE_DSL)));
+    when(dao.queryById("same-id")).thenReturn(old);
+    when(dao.save(fn, "en")).thenReturn(fn);
+
+    assertSame(fn, FunctionDefinitionWriter.saveInPlace(dao, fn, classDefs(), "en"));
+    assertEquals("same-id", fn.getId());
+    assertEquals(Function.ORIGIN_SYSTEM, fn.getOrigin());
+    assertEquals("existing-author", fn.getCreatedBy());
+    assertEquals(123L, fn.getCreateTimestamp());
+    assertTrue(FunctionPackage.isExplanationReady(fn));
+    assertEquals(List.of("total_salary"), QuerySourceAnalysis.outputKeys(fn.getReturnDef().getSourceAnalysis()));
+    verify(dao).save(fn, "en");
+    verify(dao, never()).delete(anyString());
+  }
+
+  @Test
+  void offlineWriterRejectsAnotherDomainAndKeepsUnmigratedSourceInTheBundle() {
+    var dao = mock(FunctionDao.class);
+    var other = new Function();
+    other.setDomainId("other-domain");
+    var fn = new Function();
+    fn.setId("legacy-id");
+    fn.setDomainId(DOMAIN);
+    fn.setOperation(Function.OPERATION_READ);
+    var files = List.of(new FunctionFile("legacy/original.py", "def legacy(): pass"),
+        new FunctionFile("main.py", "# ontomato-python:2\nraise RuntimeError('Legacy function requires migration')"));
+    fn.setFiles(files);
+
+    when(dao.queryById("legacy-id")).thenReturn(other);
+    assertThrows(IllegalArgumentException.class,
+        () -> FunctionDefinitionWriter.saveInPlace(dao, fn, classDefs(), "en"));
+    verify(dao, never()).save(any(), anyString());
+
+    when(dao.queryById("legacy-id")).thenReturn(null);
+    when(dao.save(fn, "en")).thenReturn(fn);
+    assertSame(fn, FunctionDefinitionWriter.saveInPlace(dao, fn, classDefs(), "en"));
+    assertEquals(files, fn.getFiles());
+    assertFalse(FunctionDefinitionWriter.hasAnyExplanation(fn));
+  }
+
+  @Test
   void actionProjectsExplanationLiveFromFunctionAndPresentsFilesAndOutputColumns() {
     Function fn = new Function();
     var files = FunctionPackage.normalize(List.of(
@@ -280,8 +382,8 @@ class FunctionUnificationContractTest {
             "run-99", JSONArray.of(JSONObject.of("id", "s1")), null, null, "h".repeat(64), Function.EXPLANATION_VERSION));
     when(jobs.start(eq(List.of("f1")), eq(false), eq(user), eq("en")))
         .thenReturn(JSONObject.of("jobId", "job-1", "status", "running"));
-    when(jobs.status("job-1", DOMAIN)).thenReturn(JSONObject.of("jobId", "job-1", "status", "completed"));
-    when(jobs.latest(DOMAIN)).thenReturn(JSONObject.of("jobId", "job-1", "status", "completed"));
+    when(jobs.status("job-1", user)).thenReturn(JSONObject.of("jobId", "job-1", "status", "completed"));
+    when(jobs.latest(user)).thenReturn(JSONObject.of("jobId", "job-1", "status", "completed"));
 
     var mvc = MockMvcBuilders.standaloneSetup(controller)
         .setMessageConverters(new MappingJackson2HttpMessageConverter()).build();

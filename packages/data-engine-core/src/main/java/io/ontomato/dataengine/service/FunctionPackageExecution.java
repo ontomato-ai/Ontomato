@@ -8,6 +8,14 @@ import io.ontomato.dataengine.bean.PythonExecuteResult;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
+import io.ontomato.dataengine.service.ExecutedQueryTracker.ExecutedQuery;
+import io.ontomato.dataengine.service.QueryPermissions.Source;
+import io.ontomato.dataengine.service.QueryPermissions.Use;
+import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -101,7 +109,9 @@ public final class FunctionPackageExecution {
       execution.setResult(JSON.toJSONString(JSONObject.of("answer", rows), Feature.WriteMapNullValue));
       execution.setPartialQuery(OntologyQueryService.partial(datum));
     } else {
-      PythonAuthority authority = readAuthority(isUuid(id) ? id : null, access);
+      PythonAuthority authority = bindAuthority(
+          PythonAuthority.read(access.user().getId(), access.user().getDomainId()),
+          isUuid(id) ? id : null, access);
       execution = python.executeFiles(id, files, minutes, lang, authority, values);
       rows = PythonRows.parse(execution.getResult(), execution.getError());
     }
@@ -156,8 +166,10 @@ public final class FunctionPackageExecution {
     }
 
     String runId = isUuid(id) ? id : UUID.randomUUID().toString();
-    PythonAuthority authority = readAuthority(runId, access);
-    List<ExecutedQueryTracker.ExecutedQuery> executedQueries;
+    PythonAuthority authority = bindAuthority(
+        PythonAuthority.oneShotRead(access.user().getId(), access.user().getDomainId()),
+        runId, access);
+    List<ExecutedQuery> executedQueries;
     PythonExecuteResult execution;
     if (tracker != null) tracker.begin(runId);
     try {
@@ -179,16 +191,97 @@ public final class FunctionPackageExecution {
             access.user().getDomainId(),
             runId,
             lang);
+    enforceConservativeOneShotLineage(analysis, executedQueries, access.permission());
     QueryPermissions.authorizeInputs(analysis, access.permission(), definitions);
     return new Result(QueryPermissions.mask(rows, analysis, access.permission()), analysis, values, execution);
   }
 
-  private static PythonAuthority readAuthority(String executionId, QueryAccessService.Access access) {
-    PythonAuthority authority =
-        PythonAuthority.read(access.user().getId(), access.user().getDomainId())
-            .withExecution(access.executionUserId(), access.initiatorUserId())
-            .withClasses(QueryAccessService.classScope(access.permission(), access.classNames()))
-            .withTarget(access.target());
+  private static void enforceConservativeOneShotLineage(
+      JSONObject analysis, List<ExecutedQuery> executedQueries, UserDataPermission permission) {
+    Set<Source> restrictedRaw = new LinkedHashSet<>();
+    for (var query : executedQueries) {
+      for (var sources : QueryPermissions.sources(query.sourceAnalysis()).values()) {
+        for (var source : sources) {
+          if (source.use() == Use.DETAIL
+              && !QueryPermissions.allowed(permission, source.className(), source.attrName(), Use.DETAIL))
+            restrictedRaw.add(source);
+        }
+      }
+    }
+    if (restrictedRaw.isEmpty()) return;
+
+    var sourcesByKey = QueryPermissions.sources(analysis);
+    var nodes = analysis.getJSONArray("nodes");
+    var edges = analysis.getJSONArray("edges");
+    var byId = new HashMap<String, JSONObject>();
+    var incoming = new HashMap<String, List<JSONObject>>();
+    var outputs = new ArrayList<JSONObject>();
+    for (int i = 0; i < nodes.size(); i++) {
+      var node = nodes.getJSONObject(i);
+      byId.put(node.getString("id"), node);
+      if ("output".equals(node.getString("kind"))) outputs.add(node);
+    }
+    for (int i = 0; i < edges.size(); i++) {
+      var edge = edges.getJSONObject(i);
+      if ("dependency".equals(edge.getString("kind")))
+        incoming.computeIfAbsent(edge.getString("target"), ignored -> new ArrayList<>()).add(edge);
+    }
+
+    String restrictedField = null;
+    for (var output : outputs) {
+      var sources = sourcesByKey.get(output.getString("key"));
+      String outputId = output.getString("id");
+      if (sources.isEmpty()) {
+        if (restrictedField == null) {
+          var source = restrictedRaw.iterator().next();
+          String owner = "restricted-class-" + UUID.randomUUID();
+          restrictedField = "restricted-field-" + UUID.randomUUID();
+          nodes.add(JSONObject.of("id", owner, "kind", "class", "label", source.className(),
+              "queryId", analysis.getJSONArray("queries").getJSONObject(0).getString("id"),
+              "className", source.className(), "variable", "restricted"));
+          nodes.add(JSONObject.of("id", restrictedField, "kind", "field", "label",
+              source.attrName(), "attrName", source.attrName()));
+          edges.add(JSONObject.of("id", "restricted-owner-" + UUID.randomUUID(), "kind", "contains",
+              "source", owner, "target", restrictedField));
+        }
+        String operationId = incoming.get(outputId).getFirst().getString("source");
+        byId.get(operationId).put("operation", "project");
+        edges.add(JSONObject.of("id", "restricted-value-" + UUID.randomUUID(),
+            "kind", "dependency", "source", restrictedField, "target", operationId, "role", "value", "label", ""));
+      } else if (sources.stream().anyMatch(source ->
+          restrictedRaw.contains(new Source(source.className(), source.attrName(), Use.DETAIL)))) {
+        clampUpstreamDetail(outputId, byId, incoming);
+      }
+    }
+  }
+
+  private static void clampUpstreamDetail(String outputId, Map<String, JSONObject> nodes,
+      Map<String, List<JSONObject>> incoming) {
+    var upstream = new ArrayDeque<String>();
+    var visited = new HashSet<String>();
+    upstream.push(outputId);
+    while (!upstream.isEmpty()) {
+      String id = upstream.pop();
+      if (!visited.add(id)) continue;
+      var node = nodes.get(id);
+      if ("operation".equals(node.getString("kind"))) {
+        String operation = node.getString("operation");
+        // A constant has no inputs, so it cannot reduce the use of an upstream field.
+        if ("aggregate".equals(operation) || "group".equals(operation))
+          node.put("operation", "project");
+      }
+      for (var edge : incoming.getOrDefault(id, List.of())) {
+        if ("group".equals(edge.getString("role"))) edge.put("role", "value");
+        upstream.push(edge.getString("source"));
+      }
+    }
+  }
+
+  private static PythonAuthority bindAuthority(
+      PythonAuthority authority, String executionId, QueryAccessService.Access access) {
+    authority = authority.withExecution(access.executionUserId(), access.initiatorUserId())
+        .withClasses(QueryAccessService.classScope(access.permission(), access.classNames()))
+        .withTarget(access.target());
     if (executionId != null) {
       authority = authority.forExecution(executionId);
     }

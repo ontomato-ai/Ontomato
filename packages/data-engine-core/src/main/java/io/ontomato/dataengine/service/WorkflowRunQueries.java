@@ -18,7 +18,7 @@ public final class WorkflowRunQueries {
             "# ontomato-python:2\n"
                     + "import json\n"
                     + "from pathlib import Path\n"
-                    + "from query_runtime import query\n\n"
+                    + "from query_runtime import parameters, query\n\n"
                     + "dsl = json.loads(Path(\"query.json\").read_text(encoding=\"utf-8\"))\n"
                     + "dsl[\"answer\"][\"steps\"][0][\"graph\"][\"patterns\"][0][\"objects\"][0][\"conditions\"][\"properties\"][\"value\"] = parameters[\"runId\"]\n"
                     + "print(json.dumps({\"answer\": query(dsl)}, ensure_ascii=False))\n";

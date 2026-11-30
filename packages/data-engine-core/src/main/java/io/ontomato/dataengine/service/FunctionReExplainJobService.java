@@ -11,7 +11,7 @@ import java.util.List;
 public interface FunctionReExplainJobService {
   JSONObject start(List<String> ids, boolean missingOnly, User user, String lang);
 
-  JSONObject status(String jobId, String domainId);
+  JSONObject status(String jobId, User user);
 
-  JSONObject latest(String domainId);
+  JSONObject latest(User user);
 }

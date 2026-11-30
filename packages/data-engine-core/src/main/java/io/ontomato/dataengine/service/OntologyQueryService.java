@@ -230,8 +230,7 @@ public class OntologyQueryService {
     validateQuery(query, access);
     var grant = access.grant();
     String purpose = grant == null ? null : grant.getString("purpose");
-    boolean internal = "user-read".equals(purpose) || "action-execution".equals(purpose)
-        || "sandbox-write".equals(purpose);
+    boolean internal = "user-read".equals(purpose);
     if (access.target().mode() == ExecutionTarget.Mode.SANDBOX) {
       var definitions = classes(access);
       var analysis = QuerySourceAnalysis.fromDsl(query, definitions);
@@ -434,9 +433,10 @@ public class OntologyQueryService {
   }
 
   private JSONObject metricAnalysis(MetricView metric) {
-    var returns = metric.getFunction().getReturnDef();
-    return returns.getSourceAnalysis() != null ? returns.getSourceAnalysis()
-        : QuerySourceAnalysis.fromStoredSources(returns.getOutKeyRefs());
+    var returns = metric.getFunction() == null ? null : metric.getFunction().getReturnDef();
+    if (returns == null || returns.getSourceAnalysis() == null)
+      throw new IllegalArgumentException("MetricView read Function requires returnDef.sourceAnalysis");
+    return QuerySubgraphContract.validate(returns.getSourceAnalysis());
   }
 
   /**
@@ -553,16 +553,18 @@ public class OntologyQueryService {
       var function = metric.getFunction();
       spec.put("sourceAnalysis", sourceAnalysis);
       Set<String> involved = involvedClasses(metric, sourceAnalysis);
-      if (function.getReturnDef() != null && function.getReturnDef().getOutKeyRefs() != null)
-        for (var ref : function.getReturnDef().getOutKeyRefs())
+      QueryPermissions.sources(sourceAnalysis).forEach((outputKey, sources) -> {
+        for (var source : sources) {
           fields.add(
               JSONObject.of(
                   "className",
-                  ref.getClassName(),
+                  source.className(),
                   "attribute",
-                  ref.getAttrName(),
+                  source.attrName(),
                   "outputKey",
-                  ref.getKey()));
+                  outputKey));
+        }
+      });
       if (function.getParameters() != null)
         for (var parameter : function.getParameters()) {
           JSONObject field = JSONObject.of("parameter", parameter.getName());

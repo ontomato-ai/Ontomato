@@ -10,7 +10,7 @@ import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -91,7 +91,9 @@ public final class FunctionPackage {
         throw new IllegalArgumentException("Function.files exceeds maximum total size (" + MAX_TOTAL_BYTES + " bytes)");
       normalized.add(new FunctionFile(cleanPath, item.getContent()));
     }
-    normalized.sort(Comparator.comparing(FunctionFile::getPath));
+    normalized.sort((a, b) -> Arrays.compareUnsigned(
+        a.getPath().getBytes(StandardCharsets.UTF_8),
+        b.getPath().getBytes(StandardCharsets.UTF_8)));
     return List.copyOf(normalized);
   }
 

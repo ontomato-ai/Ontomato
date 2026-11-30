@@ -2,12 +2,11 @@ package io.ontomato.dataengine.service.impl;
 
 import io.ontomato.dataengine.dao.FunctionDao;
 
-import com.alibaba.fastjson2.*;
+import com.alibaba.fastjson2.JSONArray;
 import io.ontomato.dataengine.bean.PythonExecuteResult;
-import io.ontomato.dataengine.bean.abcHarness.*;
+import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgram;
+import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgramOutKeyRef;
 import io.ontomato.dataengine.bean.function.Function;
-import io.ontomato.dataengine.bean.function.FunctionFile;
-import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.service.*;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import io.ontomato.dataengine.util.ErrorText;
@@ -22,34 +21,18 @@ import org.springframework.stereotype.Service;
 public class ABCProgramServiceImpl implements ABCProgramService {
   @Autowired private PythonExecuteService pythonExecuteService;
   @Autowired @Lazy private OntologyQueryService ontology;
+  @Autowired(required = false) private ExecutedQueryTracker executedQueryTracker;
+  @Autowired(required = false) private FunctionCodeExplanationService explanationService;
 
   @Override
   public Object[] execute(String id, ABCHarnessProgram program, String user, UserDataPermission permission,
       String lang, int timeout, String domain) throws Exception {
-    var graph = sourceAnalysis(program.getSourceAnalysis(), program.getOutKeyRefs());
-    JSONObject values = program.getParameterValues() == null ? new JSONObject() : program.getParameterValues();
-    List<Parameter> syntheticParams = values.keySet().stream().map(name -> {
-      Parameter p = new Parameter();
-      p.setName(name);
-      p.setType(Parameter.TYPE_STRING);
-      return p;
-    }).toList();
-    List<FunctionFile> files = FunctionPackage.accept(program.getFiles(), syntheticParams, lang);
-    if (FunctionPackage.isPureDsl(files, syntheticParams)) {
-      var access = new QueryAccessService.Access(new QueryAccessService.GrantUser(user, domain), permission, null, null, null);
-      JSONObject query = FunctionPackage.pureDslQuery(files, syntheticParams);
-      JSONObject raw = JSONObject.from(ontology.execute(query, access));
-      if (raw.getJSONArray("data").size() != 1) throw new IllegalArgumentException("One output table is required");
-      JSONObject datum = raw.getJSONArray("data").getJSONObject(0);
-      JSONArray rows = datum.getJSONArray("answer");
-      PythonExecuteResult exec = new PythonExecuteResult();
-      exec.setResult(JSON.toJSONString(JSONObject.of("answer", rows), JSONWriter.Feature.WriteMapNullValue));
-      exec.setPartialQuery(OntologyQueryService.partial(datum));
-      return new Object[]{QueryPermissions.mask(rows, graph, permission), exec};
-    }
-    var result = pythonExecuteService.executeFiles(id, files, timeout, lang,
-        PythonAuthority.read(user, domain), values);
-    return new Object[]{authorized(result, graph, permission), result};
+    var access = new QueryAccessService.Access(
+        new QueryAccessService.GrantUser(user, domain), permission, null, null, null);
+    var result = FunctionPackageExecution.executeOneShot(
+        id, program.getFiles(), program.getParameterValues(), null, access, lang, timeout,
+        ontology, pythonExecuteService, executedQueryTracker, explanationService);
+    return new Object[]{result.rows(), result.execution()};
   }
 
   @Override
@@ -110,12 +93,6 @@ public class ABCProgramServiceImpl implements ABCProgramService {
     return names.isEmpty() ? List.of() : List.copyOf(names);
   }
 
-  private JSONObject sourceAnalysis(JSONObject graph, List<ABCHarnessProgramOutKeyRef> legacy) {
-    return graph == null ? QuerySourceAnalysis.fromStoredSources(legacy) : QuerySubgraphContract.validate(graph);
-  }
-  private JSONArray authorized(PythonExecuteResult result, JSONObject graph, UserDataPermission permission) throws Exception {
-    return QueryPermissions.mask(PythonRows.parse(result.getResult(), result.getError()), graph, permission);
-  }
   @Override
   public JSONArray parsePythonReturn(String output, String error) throws Exception { return PythonRows.parse(output, error); }
   @Override

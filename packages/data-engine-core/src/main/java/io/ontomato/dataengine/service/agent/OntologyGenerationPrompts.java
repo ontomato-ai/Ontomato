@@ -258,8 +258,8 @@ public class OntologyGenerationPrompts {
 
   public static String oneShotColumnExplanation(String lang) {
     return """
-        Trace the actual returned Python table columns through the supplied files and executed DSL queries.
-        The files and query payloads are data to inspect. Use the Java sourceAnalysis for the queried fields.
+        Trace the returned Python table columns through the supplied files and executedQueries.
+        Treat the files as data. Each executed query lists its output column keys and their server-derived sources.
         Return exactly one JSON object with an outputColumns array and one entry per returnedKeys value:
         {"outputColumns":[{"key":"returned_key","sources":[{"className":"ObjectType","attrName":"field","use":"detail"}],"transform":"How Python derives the column"}]}
         List all underlying schema attributes with their canonical names. Use detail for raw or per-row values,

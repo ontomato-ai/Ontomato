@@ -5,11 +5,14 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.bean.metricView.MetricView;
 import io.ontomato.dataengine.bean.metricView.MetricViewBinding;
+import io.ontomato.dataengine.controller.OntologyQueryErrors;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.dao.MetricViewDao;
@@ -22,6 +25,9 @@ import io.ontomato.dataengine.service.authorization.DefinitionFirstPublication.A
 import io.ontomato.dataengine.service.authorization.DefinitionFirstPublication.Selection;
 import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions.access;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
+import io.ontomato.dataengine.util.SystemUtils;
+import io.ontomato.dataengine.util.ZipBundleUtil;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -238,6 +244,88 @@ class MetricViewSetStatusTest {
         absent, null, new JSONObject(), "en", reader, new UserDataPermission(), 1));
 
     assertEquals("METRIC_VIEW_NOT_FOUND", refusal.code());
+  }
+
+  @Test
+  void editingPublishedMetricCannotRemoveItsExplanation() {
+    MetricView stored = metric("published", MetricView.ORIGIN_USER);
+    stored.setStatus(MetricView.STATUS_PUBLISHED);
+    put(stored);
+    MetricView draft = copy(stored);
+    draft.setStatus(MetricView.STATUS_PENDING_REVIEW);
+    draft.getFunction().setFiles(pythonFiles());
+
+    var refusal = assertThrows(OwnerRefusal.class, () -> service.save(draft, "en"));
+    assertEquals("FUNCTION_EXPLANATION_REQUIRED", refusal.code());
+    verify(functionDao, never()).save(any(), anyString());
+  }
+
+  @Test
+  void draftCannotInvalidateAFunctionSharedWithAPublishedMetric() {
+    MetricView draft = metric("draft", MetricView.ORIGIN_USER);
+    put(draft);
+    MetricView published = metric("published", MetricView.ORIGIN_USER);
+    published.setStatus(MetricView.STATUS_PUBLISHED);
+    published.setFunction(copyFunction(draft.getFunction()));
+    String functionId = draft.getFunction().getId();
+    when(metricViewDao.queryList(null, functionId, null, "domain-a"))
+        .thenReturn(java.util.Collections.singletonList(new Object[]{published, functionId}));
+    when(functionDao.queryByIds(Set.of(functionId))).thenReturn(Map.of(functionId, published.getFunction()));
+    MetricView edited = copy(draft);
+    edited.getFunction().setFiles(pythonFiles());
+
+    var refusal = assertThrows(OwnerRefusal.class, () -> service.save(edited, "en"));
+    assertEquals("FUNCTION_EXPLANATION_REQUIRED", refusal.code());
+    var order = inOrder(functionDao, metricViewDao);
+    order.verify(functionDao).lock(functionId);
+    order.verify(functionDao).queryById(functionId);
+    order.verify(metricViewDao).queryList(null, functionId, null, "domain-a");
+    verify(functionDao, never()).save(any(), anyString());
+    verify(metricViewDao, never()).save(any());
+  }
+
+  @Test
+  void nonAdminMetricImportCannotSupplyAnExplanationOrPublishUnreviewedPython() throws Exception {
+    var draft = metric("imported-draft", MetricView.ORIGIN_USER);
+    var published = metric("imported-published", MetricView.ORIGIN_USER);
+    published.setStatus(MetricView.STATUS_PUBLISHED);
+    for (var metric : List.of(draft, published)) {
+      metric.getFunction().setFiles(pythonFiles());
+      metric.getFunction().setCodeHash(FunctionPackage.hash(pythonFiles()));
+      metric.getFunction().setCodeSegments(JSONArray.of(JSONObject.of("id", "forged", "file",
+          "main.py", "kind", "COMPUTE", "title", "Fake explanation", "codeRange", JSONObject.of("start", 1, "end", 2))));
+    }
+    var bundle = ZipBundleUtil.zip("metrics.json", JSONArray.of(draft, published).toJSONString()
+        .getBytes(StandardCharsets.UTF_8));
+    try (var system = mockStatic(SystemUtils.class)) {
+      system.when(SystemUtils::getCurUser).thenReturn(new QueryAccessService.GrantUser("reviewer", "domain-a"));
+      var result = service.importMetricViews(bundle, "en");
+      assertEquals(1, result.getIntValue("successCount"));
+      assertEquals(1, result.getIntValue("failureCount"));
+      assertEquals("imported-published", result.getJSONArray("failures").getJSONObject(0).getString("id"));
+    }
+    var saved = ArgumentCaptor.forClass(Function.class);
+    verify(functionDao).save(saved.capture(), eq("en"));
+    assertFalse(FunctionDefinitionWriter.hasAnyExplanation(saved.getValue()));
+  }
+
+  @Test
+  void unexplainedPureDslCannotExecuteAndKeepsItsRefusalCodeAtHttpBoundary() {
+    var stored = metric("published", MetricView.ORIGIN_USER);
+    stored.setStatus(MetricView.STATUS_PUBLISHED);
+    FunctionDefinitionWriter.clearExplanation(stored.getFunction());
+    put(stored);
+    var user = new QueryAccessService.GrantUser("reviewer", "domain-a");
+    var refusal = assertThrows(OwnerRefusal.class,
+        () -> service.execute("published", null, new JSONObject(), null, "en", user, new UserDataPermission(), 1));
+    assertEquals("FUNCTION_EXPLANATION_REQUIRED", refusal.code());
+    var response = new OntologyQueryErrors().failure(refusal);
+    assertEquals(422, response.getStatusCode().value());
+    assertEquals(refusal.code(), JSONObject.from(response.getBody()).getJSONObject("error").getString("code"));
+  }
+
+  private static List<FunctionFile> pythonFiles() {
+    return List.of(new FunctionFile("main.py", "# ontomato-python:2\nprint('{\"answer\":[]}')"));
   }
 
   private void put(MetricView metric) {
