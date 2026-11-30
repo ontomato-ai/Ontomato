@@ -178,13 +178,22 @@ class RuntimePythonClientTest {
     assertNull(rows.getJSONObject(0).get("region"));
     assertEquals(false, rows.getJSONObject(0).get("valid"));
     permission.setFullData(false);
+    assertThrows(
+        org.springframework.web.server.ResponseStatusException.class,
+        () -> service.execute("function-session-denied", function, "user", permission, null, "en", 1, "domain"));
+    var fields = new io.ontomato.dataengine.service.sys.bean.permission.FieldPermission("/sales");
+    fields.getGroupableColumns().addAll(java.util.List.of("count", "region", "valid"));
+    permission.addFieldPermission(fields);
     rows =
         (com.alibaba.fastjson2.JSONArray)
             service
                 .execute(
                     "function-session-2", function, "user", permission, null, "en", 1, "domain")[0];
-    assertEquals("****", rows.getJSONObject(0).getString("count"));
-    verify(grants, times(2)).issueExecution(argThat(a -> a.userId().equals("user") && a.domainId().equals("domain") && a.purpose().equals("user-read") && a.classNames().isEmpty() && a.sandboxId()==null), anyString(), anyLong());
+    assertEquals(0, rows.getJSONObject(0).getIntValue("count"));
+    assertNull(rows.getJSONObject(0).get("region"));
+    assertEquals("****", rows.getJSONObject(0).getString("valid"));
+    verify(grants, times(1)).issueExecution(argThat(a -> a.userId().equals("user") && a.domainId().equals("domain") && a.purpose().equals("user-read") && a.classNames().isEmpty() && a.sandboxId()==null), anyString(), anyLong());
+    verify(grants, times(1)).issueExecution(argThat(a -> a.userId().equals("user") && a.domainId().equals("domain") && a.purpose().equals("user-read") && a.classNames().equals(java.util.List.of("/sales")) && a.sandboxId()==null), anyString(), anyLong());
     function.setFiles(java.util.List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "print('old protocol')")));
     assertThrows(
         IllegalArgumentException.class,

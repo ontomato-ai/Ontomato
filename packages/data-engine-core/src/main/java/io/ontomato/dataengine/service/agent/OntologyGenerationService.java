@@ -345,22 +345,22 @@ public class OntologyGenerationService {
             throw AgentHttpException.invalid("Metric reuse requires parameter values");
           reuse = true;
         } else if ("create".equals(outcome)) {
-          AgentJson.fields(result, "kind", "packagePath", "columnLabels", "name", "logic");
+          AgentJson.fields(result, "kind", "filePaths", "parameters", "columnLabels", "name", "logic");
           if (!(result.get("columnLabels") instanceof JSONObject))
             throw AgentHttpException.invalid("Metric creation requires output labels");
         } else throw AgentHttpException.invalid("Metric settlement must reuse or create");
       }
       if (!reuse && (kind.equals("action") || kind.equals("metric"))) {
-        if (result.containsKey("code")) throw AgentHttpException.invalid("Use a source file path");
-        if (kind.equals("action")) {
-          String code = file(domain, session, run, AgentJson.text(result, "sourcePath"));
-          operations.requireActionTest(run, domain, code, result.getJSONArray("parameterDefs"));
-          result.put("code", code);
-        } else {
-          var bundle = packageFile(domain, session, run, AgentJson.text(result, "packagePath"));
-          operations.requirePackageTest(run, kind, bundle);
-          result.put("queryPackage", bundle);
-        }
+        if (result.containsKey("code") || result.containsKey("queryPackage"))
+          throw AgentHttpException.invalid("Deliver package files through filePaths under outputs/");
+        var rawParams = result.containsKey("parameters") ? result.getJSONArray("parameters") : result.getJSONArray("parameterDefs");
+        var parameters = rawParams == null ? List.<io.ontomato.dataengine.bean.function.Parameter>of()
+            : operations.actionParameters(domain, rawParams);
+        var files = deliverFiles(domain, session, run, result.getJSONArray("filePaths"), parameters, lang);
+        operations.requireFileTest(run, kind, domain, files, parameters);
+        var delivered = new JSONArray();
+        for (var file : files) delivered.add(JSONObject.of("path", file.getPath(), "content", file.getContent()));
+        result.put("files", delivered);
       }
       delivery.result = result;
       return delivery;
@@ -421,20 +421,20 @@ public class OntologyGenerationService {
     reconcileCancellation(session,run,owner,false);
   }
 
-  private JSONObject packageFile(String domain, String session, String run, String path) throws Exception {
-    String text = file(domain, session, run, path);
-    var manifest = JSON.parseObject(text);
-    if (!"ontomato.query-package.v1".equals(manifest.getString("schema")))
-      return QueryPackage.accept(QueryPackage.fromDsl(text));
-    String root = path.substring(0, path.lastIndexOf('/') + 1);
-    var paths = new ArrayList<String>();
-    manifest.getJSONObject("queries").values().forEach(v -> paths.add((String) v));
-    paths.addAll(manifest.getList("modules", String.class));
-    if ("python".equals(manifest.getJSONObject("entry").getString("kind")))
-      paths.add(manifest.getJSONObject("entry").getString("path"));
-    var files = new JSONArray();
-    for (String name : paths) files.add(JSONObject.of("path", QueryPackage.path(name), "content", file(domain, session, run, root + name)));
-    return QueryPackage.accept(JSONObject.of("manifest", manifest, "files", files));
+  private List<io.ontomato.dataengine.bean.function.FunctionFile> deliverFiles(
+      String domain, String session, String run, JSONArray filePaths,
+      List<io.ontomato.dataengine.bean.function.Parameter> parameters, String lang) throws Exception {
+    if (filePaths == null || filePaths.isEmpty())
+      throw AgentHttpException.invalid("filePaths must be a non-empty array of outputs/ file paths");
+    var delivered = new ArrayList<io.ontomato.dataengine.bean.function.FunctionFile>();
+    for (int i = 0; i < filePaths.size(); i++) {
+      Object entry = filePaths.get(i);
+      if (!(entry instanceof String path) || path.isBlank())
+        throw AgentHttpException.invalid("filePaths[" + i + "] must be a non-empty string");
+      String packagePath = path.startsWith("outputs/") ? path.substring("outputs/".length()) : path;
+      delivered.add(new io.ontomato.dataengine.bean.function.FunctionFile(packagePath, file(domain, session, run, path)));
+    }
+    return FunctionPackage.accept(delivered, parameters, lang);
   }
 
   private String file(String domain, String session, String run, String path) throws Exception {

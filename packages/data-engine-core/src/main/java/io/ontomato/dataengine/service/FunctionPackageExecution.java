@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Shared execution engine for unified Function file bundles: saved read functions / metrics
@@ -100,7 +101,7 @@ public final class FunctionPackageExecution {
       execution.setResult(JSON.toJSONString(JSONObject.of("answer", rows), Feature.WriteMapNullValue));
       execution.setPartialQuery(OntologyQueryService.partial(datum));
     } else {
-      PythonAuthority authority = readAuthority(id, access);
+      PythonAuthority authority = readAuthority(isUuid(id) ? id : null, access);
       execution = python.executeFiles(id, files, minutes, lang, authority, values);
       rows = PythonRows.parse(execution.getResult(), execution.getError());
     }
@@ -154,14 +155,15 @@ public final class FunctionPackageExecution {
       return new Result(QueryPermissions.mask(rows, analysis, access.permission()), analysis, values, execution);
     }
 
-    PythonAuthority authority = readAuthority(id, access);
+    String runId = isUuid(id) ? id : UUID.randomUUID().toString();
+    PythonAuthority authority = readAuthority(runId, access);
     List<ExecutedQueryTracker.ExecutedQuery> executedQueries;
     PythonExecuteResult execution;
-    if (tracker != null) tracker.begin(id);
+    if (tracker != null) tracker.begin(runId);
     try {
       execution = python.executeFiles(id, files, minutes, lang, authority, values);
     } finally {
-      executedQueries = tracker == null ? List.of() : tracker.finish(id);
+      executedQueries = tracker == null ? List.of() : tracker.finish(runId);
     }
     JSONArray rows = PythonRows.parse(execution.getResult(), execution.getError());
     Set<String> returnedKeys = collectReturnedKeys(rows, columnLabels);
@@ -175,19 +177,21 @@ public final class FunctionPackageExecution {
             returnedKeys,
             columnLabels,
             access.user().getDomainId(),
-            id,
+            runId,
             lang);
     QueryPermissions.authorizeInputs(analysis, access.permission(), definitions);
     return new Result(QueryPermissions.mask(rows, analysis, access.permission()), analysis, values, execution);
   }
 
-  private static PythonAuthority readAuthority(String id, QueryAccessService.Access access) {
+  private static PythonAuthority readAuthority(String executionId, QueryAccessService.Access access) {
     PythonAuthority authority =
         PythonAuthority.read(access.user().getId(), access.user().getDomainId())
             .withExecution(access.executionUserId(), access.initiatorUserId())
             .withClasses(QueryAccessService.classScope(access.permission(), access.classNames()))
-            .withTarget(access.target())
-            .forExecution(id);
+            .withTarget(access.target());
+    if (executionId != null) {
+      authority = authority.forExecution(executionId);
+    }
     if (access.grant() != null) {
       authority =
           authority.withParent(
@@ -197,6 +201,16 @@ public final class FunctionPackageExecution {
                   access.grant().getLongValue("expiresAt")));
     }
     return authority;
+  }
+
+  private static boolean isUuid(String value) {
+    if (value == null || value.isBlank()) return false;
+    try {
+      UUID.fromString(value);
+      return true;
+    } catch (IllegalArgumentException ignored) {
+      return false;
+    }
   }
 
   private static List<Parameter> syntheticParameters(JSONObject values) {

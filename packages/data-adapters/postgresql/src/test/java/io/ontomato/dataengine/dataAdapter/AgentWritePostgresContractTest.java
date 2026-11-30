@@ -255,7 +255,7 @@ class AgentWritePostgresContractTest {
         assertEquals(21, jdbc.queryForObject("SELECT age FROM contract_person WHERE id='contract-person-1'", Integer.class));
       }
       String functionId = jdbc.queryForObject("SELECT function_id FROM action WHERE id=?", String.class, asset.getString("id"));
-      python(endpoint, functions.queryById(functionId).getCode());
+      python(endpoint, io.ontomato.dataengine.service.FunctionPackage.entryContent(functions.queryById(functionId).getFiles()));
       assertEquals(99, jdbc.queryForObject("SELECT age FROM contract_person WHERE id='contract-person-1'", Integer.class));
       python(endpoint, "from query_runtime import delete\ndelete('contract_person', " + fixture("valid-where.json") + ")");
       assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM contract_person", Integer.class));

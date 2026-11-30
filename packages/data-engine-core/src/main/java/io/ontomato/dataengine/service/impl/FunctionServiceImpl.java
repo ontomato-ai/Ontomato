@@ -277,19 +277,14 @@ public class FunctionServiceImpl implements FunctionService {
             }
             return;
         }
-        String expectedHash = FunctionPackage.hash(function.getFiles());
-        if (!expectedHash.equals(function.getCodeHash()))
-            throw new IllegalArgumentException("Function.codeHash does not match Function.files");
-        if (!Integer.valueOf(Function.EXPLANATION_VERSION).equals(function.getExplanationVersion()))
-            throw new IllegalArgumentException("Function.explanationVersion must be " + Function.EXPLANATION_VERSION);
-        if (function.getCodeSegments() == null || function.getCodeSegments().isEmpty())
-            throw new IllegalArgumentException("Function.codeSegments must not be empty");
+        List<Map<String, Object>> classDefs = domainClassDefs(function.getDomainId());
+        try {
+            FunctionCodeExplanationValidator.requireReady(function, classDefs);
+        } catch (OwnerRefusal refusal) {
+            throw new IllegalArgumentException(refusal.getMessage(), refusal);
+        }
         if (read) {
-            if (function.getReturnDef() == null || function.getReturnDef().getSourceAnalysis() == null)
-                throw new IllegalArgumentException("Read Function explanation requires returnDef.sourceAnalysis");
-            JSONObject graph = function.getReturnDef().getSourceAnalysis();
-            FunctionPackage.validateSourcesExistInSchema(graph, domainClassDefs(function.getDomainId()));
-            applyReadSourceAnalysis(function, graph);
+            applyReadSourceAnalysis(function, function.getReturnDef().getSourceAnalysis());
         }
     }
 

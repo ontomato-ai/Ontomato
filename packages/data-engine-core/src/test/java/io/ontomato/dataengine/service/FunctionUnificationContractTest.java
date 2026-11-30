@@ -183,9 +183,10 @@ class FunctionUnificationContractTest {
     var python = mock(PythonExecuteService.class);
     when(ontology.rule(any())).thenReturn(Map.of("classDef", classDefs()));
 
+    String execId = java.util.UUID.randomUUID().toString();
     var files = List.of(new FunctionFile("main.py", "# ontomato-python:2\nprint('{\"answer\":[{\"secret_salary\":5000,\"emp_name\":\"Alice\"}]}')"));
-    when(python.executeFiles(eq("exec-1"), eq(files), eq(1), eq("en"), any(), any())).thenAnswer(call -> {
-      tracker.record("exec-1", JSON.parseObject(PURE_DSL), QuerySourceAnalysis.fromDsl(JSON.parseObject(PURE_DSL), classDefs()));
+    when(python.executeFiles(eq(execId), eq(files), eq(1), eq("en"), any(), any())).thenAnswer(call -> {
+      tracker.record(execId, JSON.parseObject(PURE_DSL), QuerySourceAnalysis.fromDsl(JSON.parseObject(PURE_DSL), classDefs()));
       var exec = new PythonExecuteResult();
       exec.setResult("{\"answer\":[{\"secret_salary\":5000,\"emp_name\":\"Alice\"}]}");
       return exec;
@@ -197,7 +198,7 @@ class FunctionUnificationContractTest {
         JSONObject.of("key", "emp_name", "label", "Name", "transform", "Employee name",
             "sources", JSONArray.of(JSONObject.of("className", "Employee", "attrName", "name", "use", "detail"))));
     JSONObject analysis = FunctionPackage.toSourceAnalysis(outputColumns, null, classDefs());
-    when(explainer.explainOneShotColumns(eq(files), argThat(list -> list.size() == 1), eq(Set.of("secret_salary", "emp_name")), isNull(), eq(DOMAIN), eq("exec-1"), eq("en")))
+    when(explainer.explainOneShotColumns(eq(files), argThat(list -> list.size() == 1), eq(Set.of("secret_salary", "emp_name")), isNull(), eq(DOMAIN), eq(execId), eq("en")))
         .thenReturn(analysis);
 
     UserDataPermission permission = new UserDataPermission();
@@ -208,7 +209,7 @@ class FunctionUnificationContractTest {
     var access = new QueryAccessService.Access(new QueryAccessService.GrantUser("u1", DOMAIN), permission, null, null, null);
 
     var result = FunctionPackageExecution.executeOneShot(
-        "exec-1", files, new JSONObject(), null, access, "en", 1, ontology, python, tracker, explainer);
+        execId, files, new JSONObject(), null, access, "en", 1, ontology, python, tracker, explainer);
 
     assertEquals("Alice", result.rows().getJSONObject(0).getString("emp_name"));
     assertEquals("****", result.rows().getJSONObject(0).getString("secret_salary"));

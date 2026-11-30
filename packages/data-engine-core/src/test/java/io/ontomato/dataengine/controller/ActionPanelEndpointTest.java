@@ -261,7 +261,7 @@ class ActionPanelEndpointTest {
     assertEquals("open", action.getSubmissionCriteria().getJSONArray("conditions").getJSONObject(0).getString("value"));
     assertEquals(1_700_000_000_000L, action.getCreateTimestamp());
     assertEquals("f1", action.getFunction().getId());
-    assertEquals("# ontomato-python:2\nprint(1)", action.getFunction().getCode());
+    assertEquals("# ontomato-python:2\nprint(1)", io.ontomato.dataengine.service.FunctionPackage.entryContent(action.getFunction().getFiles()));
   }
 
   @Test
@@ -376,7 +376,7 @@ class ActionPanelEndpointTest {
     var loop = segments.at("/1/branchArms/0/segs/0");
     assertEquals("ActionSegment.kind.LOOP", loop.path("kindLabel").asText());
     assertEquals("ActionSegment.kind.QUERY", loop.at("/segs/0/kindLabel").asText());
-    assertEquals(function.getCode(), explanation.path("code").asText());
+    assertEquals(io.ontomato.dataengine.service.FunctionPackage.entryContent(function.getFiles()), explanation.path("code").asText());
     assertEquals(action.getCodeHash(), explanation.path("codeHash").asText());
     assertEquals(3, explanation.path("explanationVersion").asInt());
     assertEquals(meaning.getOperations().getFirst(), explanation.at("/businessMeaning/operations/0").asText());
@@ -514,7 +514,7 @@ class ActionPanelEndpointTest {
     assertEquals(orderReference, conditions.at("/2/fields/detail/1"));
 
     var annotated = (JsonNode) controller.actionPanelAnnotatedExplanation().handler().read(reader, target);
-    assertEquals(function.getCode(), annotated.path("code").asText());
+    assertEquals(io.ontomato.dataengine.service.FunctionPackage.entryContent(function.getFiles()), annotated.path("code").asText());
     assertEquals("python", annotated.path("language").asText());
     var root = annotated.at("/segments/0");
     assertEquals("Guard the write", root.path("note").asText());

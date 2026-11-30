@@ -381,9 +381,8 @@ public class OntologyQueryService {
     JSONObject definition = JSONObject.of(
             "id",
             metric.getId(),
-            "queryPackage", function.getQueryPackage(),
-            "code",
-            function.getCode(),
+            "files",
+            function.getFiles() == null ? null : FunctionPackage.normalize(function.getFiles()),
             "parameters",
             function.getParameters(),
             "returnDef",

@@ -6,7 +6,7 @@ import static org.mockito.Mockito.*;
 
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.function.Function;
-import io.ontomato.dataengine.service.QueryPackage;
+import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.agent.*;
 import io.ontomato.dataengine.service.impl.ActionDraftService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -16,24 +16,11 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class OntologyGenerationControllerTest {
-  private static Map<String, Object> dslQueryPackage() {
-    var manifest = new LinkedHashMap<String, Object>();
-    manifest.put("schema", "ontomato.query-package.v1");
-    manifest.put("entry", Map.of("kind", "dsl", "query", "main"));
-    manifest.put("queries", Map.of("main", "queries/main.json"));
-    manifest.put("modules", List.of());
-    manifest.put("parameterDefs", List.of());
-    manifest.put("parameterBindings", List.of());
-    manifest.put("computation", null);
-
+  private static List<Map<String, Object>> dslFiles() {
     var file = new LinkedHashMap<String, Object>();
-    file.put("path", "queries/main.json");
-    file.put("content", "{\"answer\":{\"steps\":[]}}");
-
-    var bundle = new LinkedHashMap<String, Object>();
-    bundle.put("manifest", manifest);
-    bundle.put("files", List.of(file));
-    return bundle;
+    file.put("path", "query.json");
+    file.put("content", "{\"answer\":{\"steps\":[{\"graph\":{\"patterns\":[]},\"output\":{\"to_user\":true,\"fields\":[]}}]}}");
+    return List.of(file);
   }
 
   private static Map<String, Object> historicalRun() {
@@ -56,7 +43,7 @@ class OntologyGenerationControllerTest {
   }
 
   @Test
-  void authoringAdoptPreservesNullComputationInDslQueryPackage() throws Exception {
+  void authoringAdoptAcceptsUnifiedFunctionFilesAndAutoWrapsPureDsl() throws Exception {
     var access = mock(OntologyAgentAccess.class);
     var platform = mock(PlatformAuthoringService.class);
     var controller = new OntologyGenerationController(
@@ -71,7 +58,7 @@ class OntologyGenerationControllerTest {
     var fn = new LinkedHashMap<String, Object>();
     fn.put("name", "Headcount");
     fn.put("operation", Function.OPERATION_READ);
-    fn.put("queryPackage", dslQueryPackage());
+    fn.put("files", dslFiles());
     fn.put("sourceArtifact", null);
 
     var definition = new LinkedHashMap<String, Object>();
@@ -92,20 +79,15 @@ class OntologyGenerationControllerTest {
     var inputCaptor = ArgumentCaptor.forClass(JSONObject.class);
     verify(platform).operate(eq("metric-view"), eq("adopt"), any(), inputCaptor.capture(), eq("zh-CN"));
     JSONObject receivedDefinition = inputCaptor.getValue().getJSONObject("definition");
-    JSONObject receivedManifest = receivedDefinition
-        .getJSONObject("function")
-        .getJSONObject("queryPackage")
-        .getJSONObject("manifest");
-    assertTrue(receivedManifest.containsKey("computation"));
-    assertNull(receivedManifest.get("computation"));
 
-    // Confirm the exact downstream conversion & validation used by PlatformAuthoringService.adoptDefinition passes.
     Function parsed = Function.fromAsset(receivedDefinition);
-    assertDoesNotThrow(() -> QueryPackage.accept(parsed.getQueryPackage()));
+    var accepted = FunctionPackage.accept(parsed.getFiles(), parsed.getParameters(), "zh-CN");
+    assertTrue(FunctionPackage.isPureDsl(accepted, parsed.getParameters()));
+    assertEquals(2, accepted.size());
   }
 
   @Test
-  void authoringAndExternalTestPreserveNullComputationInDslQueryPackage() throws Exception {
+  void authoringAndExternalTestAcceptUnifiedFilesAndColumnLabels() throws Exception {
     var access = mock(OntologyAgentAccess.class);
     var platform = mock(PlatformAuthoringService.class);
     var caller = mock(OntologyAgentAccess.Context.class);
@@ -121,7 +103,7 @@ class OntologyGenerationControllerTest {
     ReflectionTestUtils.setField(controller, "platform", platform);
 
     var testInput = new LinkedHashMap<String, Object>();
-    testInput.put("queryPackage", dslQueryPackage());
+    testInput.put("files", dslFiles());
     testInput.put("columnLabels", Map.of("count", "Count"));
 
     var platformBody = new LinkedHashMap<String, Object>();
@@ -139,20 +121,12 @@ class OntologyGenerationControllerTest {
 
     var platformCaptor = ArgumentCaptor.forClass(JSONObject.class);
     verify(platform).operate(eq("metric-view"), eq("test"), any(), platformCaptor.capture(), eq("en"));
-    JSONObject platformManifest = platformCaptor.getValue()
-        .getJSONObject("queryPackage")
-        .getJSONObject("manifest");
-    assertTrue(platformManifest.containsKey("computation"));
-    assertNull(platformManifest.get("computation"));
+    assertEquals("query.json", platformCaptor.getValue().getJSONArray("files").getJSONObject(0).getString("path"));
 
     var externalCaptor = ArgumentCaptor.forClass(JSONObject.class);
     verify(platform).operateExternal(
         eq("22222222-2222-2222-2222-222222222222"), eq("metric-view"), eq("test"), externalCaptor.capture(), eq(caller));
-    JSONObject externalManifest = externalCaptor.getValue()
-        .getJSONObject("queryPackage")
-        .getJSONObject("manifest");
-    assertTrue(externalManifest.containsKey("computation"));
-    assertNull(externalManifest.get("computation"));
+    assertEquals("query.json", externalCaptor.getValue().getJSONArray("files").getJSONObject(0).getString("path"));
   }
 
   @Test

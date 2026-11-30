@@ -13,7 +13,7 @@ class PanelFormFieldsTest {
     return JSONObject.of(
         "name", "Revenue", "description", "Monthly", "matchQuestions", JSONArray.of("revenue"),
         "function", JSONObject.of("name", "revenue_query", "logic", "Sum the amounts",
-            "queryPackage", JSONObject.of("manifest", JSONObject.of("parameterDefs", new JSONArray()))),
+            "files", JSONArray.of(JSONObject.of("path", "main.py", "content", "# ontomato-python:2\nprint('{}')\n"))),
         "bindings", JSONArray.of(JSONObject.of("id", "b1", "name", "First"), JSONObject.of("id", "b2", "name", "Second")));
   }
 
@@ -27,7 +27,7 @@ class PanelFormFieldsTest {
     assertEquals("Weekly", merged.getString("description"));
     assertEquals("Count", merged.getJSONObject("function").getString("logic"));
     assertEquals("revenue_query", merged.getJSONObject("function").getString("name"));
-    assertNotNull(merged.getJSONObject("function").getJSONObject("queryPackage"));
+    assertNotNull(merged.getJSONObject("function").getJSONArray("files"));
     assertEquals(List.of("revenue"), merged.getJSONArray("matchQuestions").toJavaList(String.class));
     assertEquals(2, merged.getJSONArray("bindings").size());
   }

@@ -2,8 +2,6 @@ package io.ontomato.dataengine.bean.function;
 
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
-import com.alibaba.fastjson2.annotation.JSONField;
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.ontomato.dataengine.bean.action.BusinessMeaning;
 import io.ontomato.dataengine.service.FunctionPackage;
 
@@ -73,28 +71,6 @@ public class Function {
         function.setCreatedBy(null);
         function.setPublished(true);
         return function;
-    }
-
-    /**
-     * Transitional compile stub for parallel W1-B/W1-C branches only (OntologyQueryService, PlatformAuthoringService).
-     * Never serialized to JSON; remove after Wave 1 three-way merge.
-     */
-    @Deprecated
-    @JsonIgnore
-    @JSONField(serialize = false, deserialize = false)
-    public String getCode() {
-        return FunctionPackage.entryContent(files);
-    }
-
-    /**
-     * Transitional compile stub for parallel W1-B/W1-C branches only (OntologyQueryService, PlatformAuthoringService).
-     * Never serialized to JSON; remove after Wave 1 three-way merge.
-     */
-    @Deprecated
-    @JsonIgnore
-    @JSONField(serialize = false, deserialize = false)
-    public JSONObject getQueryPackage() {
-        return null;
     }
 
 	private String logic;

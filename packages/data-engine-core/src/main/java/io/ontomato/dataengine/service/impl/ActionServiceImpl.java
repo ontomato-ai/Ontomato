@@ -249,22 +249,20 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
     try (var generation =
         generationService.generate("action", businessId, prompt, lang, domainId)) {
       JSONObject envelope = generation.result();
-      if (!(envelope.get("code") instanceof String)) throw new IllegalArgumentException("code: expected String; supply this field with its declared JSON type");
+      if (!(envelope.get("files") instanceof List<?>)) throw new IllegalArgumentException("files: expected JSONArray of {path, content}; supply this field with its declared JSON type");
       if (!(envelope.get("name") instanceof String)) throw new IllegalArgumentException("name: expected String; supply this field with its declared JSON type");
       if (!(envelope.get("logic") instanceof String)) throw new IllegalArgumentException("logic: expected String; supply this field with its declared JSON type");
       if (!(envelope.get("classNames") instanceof JSONArray)) throw new IllegalArgumentException("classNames: expected JSONArray; supply this field with its declared JSON type");
-      if (!(envelope.get("parameterDefs") instanceof JSONArray)) throw new IllegalArgumentException("parameterDefs: expected JSONArray; supply this field with its declared JSON type");
-      String code = envelope.getString("code");
+      Object rawParams = envelope.containsKey("parameters") ? envelope.get("parameters") : envelope.get("parameterDefs");
+      if (!(rawParams instanceof JSONArray defsArray)) throw new IllegalArgumentException("parameters: expected JSONArray; supply this field with its declared JSON type");
+      List<FunctionFile> rawFiles = FunctionPackage.parseFilesInput(envelope.get("files"));
       String name = envelope.getString("name");
       String logic = envelope.getString("logic");
       JSONArray classNamesArray = envelope.getJSONArray("classNames");
-      if (code == null || code.isBlank()) throw new IllegalArgumentException("code: expected a nonempty Python program with # ontomato-python:2");
       if (name == null || name.isBlank()) throw new IllegalArgumentException("name: expected a nonempty string");
       if (logic == null || logic.isBlank()) throw new IllegalArgumentException("logic: expected a nonempty string explaining the program");
       if (classNamesArray == null || classNamesArray.isEmpty()) throw new IllegalArgumentException("classNames: expected a nonempty array of class names");
       List<String> classNames = classNamesArray.toList(String.class);
-      JSONArray defsArray = envelope.getJSONArray("parameterDefs");
-      if (defsArray == null) throw new IllegalArgumentException("parameterDefs: expected an array; use [] for no parameters");
       List<Parameter> parameterDefs =
           DBSchemaUtil.buildParameters(defsArray.toList(Map.class), classDefs);
       Function function = new Function();
@@ -273,7 +271,7 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
       function.setDomainId(domainId);
       function.setName(name);
       function.setParameters(parameterDefs);
-      function.setFiles(FunctionPackage.accept(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, code)), parameterDefs, lang));
+      function.setFiles(FunctionPackage.accept(rawFiles, parameterDefs, lang));
       function.setLogic(logic);
 
       ReturnDef returnDef = new ReturnDef();
@@ -651,7 +649,10 @@ public class ActionServiceImpl implements ActionService, ActionRuntimeGrant.Owne
             || (function.getCodeHash() != null && !function.getCodeHash().isBlank())
             || function.getExplanationVersion() != null;
         if (hasAnyExplanation) {
-          ActionCodeExplanationValidator.requireReady(action);
+          @SuppressWarnings("unchecked")
+          List<Map<String, Object>> classDefs = adminService == null
+              ? List.of() : (List<Map<String, Object>>) adminService.getJSONRule(domainId).get("classDef");
+          FunctionCodeExplanationValidator.requireReady(function, classDefs);
         }
         action.setAdopted(true);
         // A domain transfer preserves the asset's status and records the importer as its reviewer.

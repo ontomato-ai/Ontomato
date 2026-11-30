@@ -6,6 +6,7 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.metricView.MetricView;
 import io.ontomato.dataengine.bean.metricView.MetricViewBinding;
 import io.ontomato.dataengine.dao.ActionDao;
@@ -104,13 +105,12 @@ public class PlatformAuthoringService {
         yield operations.storeSamples(window(run, kind, access), samples);
       }
       case "explain-draft" -> {
-        requireAction(kind);
         register(run);
-        var explained = explain(input, access, run.owner(), language);
+        var explained = explain(kind, input, access, run.owner(), language);
         requireActive(run);
         store.transaction(() -> {
           open(run);
-          generation.attachAuthoringExplanation(explained.explanationRef(), run.owner(), run.id());
+          generation.attachAuthoringExplanation(explained.getString("explanationRef"), run.owner(), run.id());
           return null;
         });
         yield explained;
@@ -150,8 +150,7 @@ public class PlatformAuthoringService {
         yield operations.storeSamples(window, samples);
       }
       case "explain-draft" -> {
-        requireAction(kind);
-        var explained = explain(input, window.access(), owner, caller.language());
+        var explained = explain(kind, input, window.access(), owner, caller.language());
         window.recheck().run();
         store.transaction(window.gate());
         yield explained;
@@ -196,11 +195,37 @@ public class PlatformAuthoringService {
     return response;
   }
 
-  private ActionService.ExplainedDraft explain(JSONObject input, QueryAccessService.Access access,
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private FunctionCodeExplanationService explanations;
+
+  private JSONObject explain(String kind, JSONObject input, QueryAccessService.Access access,
       Owner owner, String language) {
-    String source = AgentJson.text(input, "code");
-    var parameters = operations.actionParameters(owner.domainId(), input.getJSONArray("parameterDefs"));
-    return OntologyGenerationService.asOwner(access, () -> actions.explainDraft(source, parameters, owner, language));
+    List<FunctionFile> files = FunctionPackage.parseFilesInput(input.get("files"));
+    if (files == null) throw AgentHttpException.invalid("files are required");
+    String requestedOp = input.getString("operation");
+    final String operation = (requestedOp == null || requestedOp.isBlank())
+        ? ("action".equals(kind) ? Function.OPERATION_WRITE : Function.OPERATION_READ)
+        : requestedOp;
+    var defs = input.getJSONArray(input.containsKey("parameters") ? "parameters" : "parameterDefs");
+    var parameters = defs == null ? List.<io.ontomato.dataengine.bean.function.Parameter>of()
+        : operations.actionParameters(owner.domainId(), defs);
+    var columnLabels = input.getJSONObject("columnLabels");
+    if (explanations != null) {
+      var explained = OntologyGenerationService.asOwner(access, () ->
+          explanations.explainDraft(operation, files, parameters, columnLabels, owner, language));
+      JSONObject out = new JSONObject();
+      out.put("explanationRef", explained.explanationRef());
+      out.put("codeHash", explained.codeHash());
+      out.put("explanationVersion", explained.explanationVersion());
+      out.put("codeSegments", explained.codeSegments());
+      out.put("businessMeaning", explained.businessMeaning());
+      out.put("sourceAnalysis", explained.sourceAnalysis());
+      return out;
+    }
+    String source = FunctionPackage.entryContent(files);
+    var explained = OntologyGenerationService.asOwner(access, () -> actions.explainDraft(source, parameters, owner, language));
+    return JSONObject.of("explanationRef", explained.explanationRef(), "codeSegments", explained.codeSegments(),
+        "businessMeaning", explained.businessMeaning());
   }
 
   private JSONObject adopt(Run run, String kind, JSONObject definition, String language) {
@@ -226,18 +251,10 @@ public class PlatformAuthoringService {
     return store.transaction(() -> {
       gate.get();
       if (kind.equals("action")) {
-        String digest;
-        if (function.getFiles() != null) {
-          if (!Function.OPERATION_WRITE.equals(function.getOperation()))
-            throw AgentHttpException.invalid("Action requires a write Function");
-          var files = FunctionPackage.accept(function.getFiles(), function.getParameters(), language);
-          digest = operations.actionFileDigest(owner.domainId(), files, function.getParameters());
-        } else {
-          ActionFunctionAdmission.requireSupported(function, messages, language);
-          digest = operations.actionDigest(owner.domainId(),
-              AgentJson.text(definition.getJSONObject("function"), "code"),
-              definition.getJSONObject("function").getJSONArray("parameters"));
-        }
+        if (!Function.OPERATION_WRITE.equals(function.getOperation()))
+          throw AgentHttpException.invalid("Action requires a write Function");
+        var files = FunctionPackage.accept(function.getFiles(), function.getParameters(), language);
+        String digest = operations.actionFileDigest(owner.domainId(), files, function.getParameters());
         if (id != null) requireCurrentAction(id, owner);
         var test = operations.latestTest(run, kind, digest, evidenceScope);
         return JSONObject.of("definition", definition, "executionId", test == null ? null : test.executionId(),
@@ -286,31 +303,15 @@ public class PlatformAuthoringService {
   private record DefinitionDigests(String primary, Set<String> cases) {}
 
   private static DefinitionDigests metricDigests(Function function, List<MetricViewBinding> bindings, String language) {
-    if (function.getFiles() != null) {
-      var files = FunctionPackage.accept(function.getFiles(), function.getParameters(), language);
-      var parameters = function.getParameters();
-      var values = MetricViewBindings.values(function);
-      String primary = GenerationOperations.readFileDigest(files, parameters, values);
-      var digests = new LinkedHashSet<String>();
-      digests.add(primary);
-      MetricViewBindings.validate(function, bindings);
-      for (var binding : bindings)
-        digests.add(GenerationOperations.readFileDigest(files, parameters, binding.getParameters()));
-      return new DefinitionDigests(primary, digests);
-    }
-    var bundle = QueryPackage.accept(function.getQueryPackage());
-    String primary = GenerationOperations.packageTestDigest("metric", bundle);
+    var files = FunctionPackage.accept(function.getFiles(), function.getParameters(), language);
+    var parameters = function.getParameters();
+    var values = MetricViewBindings.values(function);
+    String primary = GenerationOperations.readFileDigest(files, parameters, values);
     var digests = new LinkedHashSet<String>();
     digests.add(primary);
     MetricViewBindings.validate(function, bindings);
-    for (var binding : bindings) {
-      var executable = QueryPackage.copy(bundle);
-      for (Object raw : executable.getJSONObject("manifest").getJSONArray("parameterDefs")) {
-        var parameter = (JSONObject) raw;
-        parameter.put("value", binding.getParameters().get(parameter.getString("name")));
-      }
-      digests.add(GenerationOperations.packageTestDigest("metric", executable));
-    }
+    for (var binding : bindings)
+      digests.add(GenerationOperations.readFileDigest(files, parameters, binding.getParameters()));
     return new DefinitionDigests(primary, digests);
   }
 

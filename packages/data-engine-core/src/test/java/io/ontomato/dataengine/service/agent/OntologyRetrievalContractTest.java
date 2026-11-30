@@ -467,8 +467,9 @@ class OntologyRetrievalContractTest {
     // Output deliberately reauthorizes the whole admitted scope. Returning a partial result would change its meaning.
     executorPermission = visibleClasses("person");
     String output = id();
-    var preparation = JSONObject.of("title", "Organizations", "recipe", JSONObject.of("kind", "package",
-        "package", QueryPackage.fromDsl("{\"answer\":{\"steps\":[{}]}}"), "parameters", new JSONObject(),
+    var preparation = JSONObject.of("title", "Organizations", "recipe", JSONObject.of("kind", "files",
+        "files", JSONArray.of(JSONObject.of("path", "query.json", "content", "{\"answer\":{\"steps\":[{}]}}")),
+        "parameters", new JSONObject(),
         "columnLabels", JSONObject.of("value", "Value")), "assumptions", List.of(),
         "selfCheck", JSONObject.of("scope", "", "filters", "", "grain", "", "denominator", "", "nullGroups", ""));
     var response = http.perform(post("/ontology/retrievals/" + session + "/runs/" + run + "/outputs")
@@ -730,14 +731,12 @@ class OntologyRetrievalContractTest {
     }
     var example = JSON.parseObject(reference.split("```json\\R", 2)[1].split("```", 2)[0]);
     var labels = example.remove("columnLabels");
-    example.put("recipe", JSONObject.of("kind", "package", "package", QueryPackage.fromDsl("{\"answer\":{\"steps\":[{}]}}"),
+    example.put("recipe", JSONObject.of("kind", "files",
+        "files", JSONArray.of(JSONObject.of("path", "query.json", "content", "{\"answer\":{\"steps\":[{}]}}")),
         "parameters", new JSONObject(), "columnLabels", labels));
     example.put("question", "Count?"); example.put("decisionIds", new JSONArray());
-    example.getJSONObject("recipe").getJSONObject("package").getJSONObject("manifest").getJSONArray("parameterDefs")
-        .add(JSONObject.of("name", "limit", "type", "TYPE_NUMBER", "value", "25"));
     DatasetFileContract.preparation(example);
-    assertInstanceOf(Number.class, example.getJSONObject("recipe").getJSONObject("package")
-        .getJSONObject("manifest").getJSONArray("parameterDefs").getJSONObject(0).get("value"));
+    assertEquals(2, example.getJSONObject("recipe").getJSONArray("files").size());
     var wrongCheck = AgentJson.copy(example);
     wrongCheck.getJSONObject("selfCheck").put("filters", new JSONArray());
     var wrongSource = AgentJson.copy(example);
@@ -885,8 +884,9 @@ class OntologyRetrievalContractTest {
     var ontology = new OntologyQueryService(admin, engine, null, null);
     org.springframework.test.util.ReflectionTestUtils.setField(ontology, "grants", grants);
     org.springframework.test.util.ReflectionTestUtils.setField(retrieval, "outputs", new QueryOutputService(null, null, ontology, null, new io.ontomato.dataengine.service.SubjectValueResolver(org.mockito.Mockito.mock(io.ontomato.dataengine.service.SubjectAttributeLookup.class))));
-    var preparation = JSONObject.of("title", "Sales", "question", "Sales?", "recipe", JSONObject.of("kind", "package",
-        "package", QueryPackage.fromDsl(query.toJSONString()), "parameters", new JSONObject(), "columnLabels", JSONObject.of("value", "Value")),
+    var preparation = JSONObject.of("title", "Sales", "question", "Sales?", "recipe", JSONObject.of("kind", "files",
+        "files", JSONArray.of(JSONObject.of("path", "query.json", "content", query.toJSONString())),
+        "parameters", new JSONObject(), "columnLabels", JSONObject.of("value", "Value")),
         "assumptions", new JSONArray(), "decisionIds", new JSONArray(),
         "selfCheck", JSONObject.of("scope", "", "filters", "", "grain", "", "denominator", "", "nullGroups", ""));
     String output = id();
@@ -986,7 +986,8 @@ class OntologyRetrievalContractTest {
     String route = "/ontology/retrievals/" + session + "/runs/" + run + "/outputs";
     var query = JSON.parseObject("{\"answer\":{\"steps\":[{\"graph\":{\"patterns\":[{\"objects\":[{\"idx\":0,\"variable\":\"s\",\"class\":\"/sales\"}]}]},\"output\":{\"to_user\":true,\"fields\":[{\"variable\":\"s\",\"field\":\"value\",\"as\":\"value\"}]}}]}}");
     var preparation = JSONObject.of("title", "Sales", "question", "V private question", "decisionIds", JSONArray.of(vDecision),
-        "recipe", JSONObject.of("kind", "package", "package", QueryPackage.fromDsl(query.toJSONString()),
+        "recipe", JSONObject.of("kind", "files",
+            "files", JSONArray.of(JSONObject.of("path", "query.json", "content", query.toJSONString())),
             "parameters", new JSONObject(), "columnLabels", JSONObject.of("value", "Value")),
         "assumptions", new JSONArray(), "selfCheck", JSONObject.of("scope", "", "filters", "", "grain", "", "denominator", "", "nullGroups", ""));
     http.perform(post(route).header("tk", grant).header("X-Ontomato-Run-Id", run).header("X-Ontomato-Session-Id", session)

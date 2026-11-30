@@ -1992,10 +1992,6 @@
     "value": "parameterDefs are required"
   },
   {
-    "key": "Authoring.queryPackageNotTested",
-    "value": "This definition does not test query packages"
-  },
-  {
     "key": "Authoring.businessTestRequired",
     "value": "The exact source and parameters must pass a business test"
   },

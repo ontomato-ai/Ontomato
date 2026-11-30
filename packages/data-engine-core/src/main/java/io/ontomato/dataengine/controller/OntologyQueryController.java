@@ -109,10 +109,17 @@ public class OntologyQueryController {
       throw new ResponseStatusException(
           HttpStatus.FORBIDDEN, "Final output requires the end user credential");
     String id = body.getString("submissionId"), lang = language(request);
-    if (!java.util.Set.of("package", "metric").contains(body.getJSONObject("recipe").getString("kind")))
-      throw new IllegalArgumentException("New outputs require a query package or metric reference");
-    if ("package".equals(body.getJSONObject("recipe").getString("kind")))
-      body.getJSONObject("recipe").put("package", QueryPackage.accept(body.getJSONObject("recipe").getJSONObject("package")));
+    String kind = body.getJSONObject("recipe").getString("kind");
+    if (!java.util.Set.of("files", "metric").contains(kind))
+      throw new IllegalArgumentException("New outputs require a files bundle or metric reference");
+    if ("files".equals(kind)) {
+      var recipe = body.getJSONObject("recipe");
+      var accepted = FunctionPackage.accept(FunctionPackage.parseFilesInput(recipe.get("files")), java.util.List.of(), lang);
+      var normalized = new com.alibaba.fastjson2.JSONArray();
+      for (var file : accepted)
+        normalized.add(JSONObject.of("path", file.getPath(), "content", file.getContent()));
+      recipe.put("files", normalized);
+    }
     return jobs.start(
         id,
         access.user(),

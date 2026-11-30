@@ -95,7 +95,8 @@ class TriggerExecutionTest {
 
     var refused = assertThrows(ScheduleException.class, () -> capabilities.start(execution, actor));
     assertEquals("TARGET_UNAVAILABLE", refused.code);
-    assertEquals(io.ontomato.dataengine.service.PythonProgramProtocol.unavailableReason(function.getCode(), "en"),
+    assertEquals(io.ontomato.dataengine.service.PythonProgramProtocol.unavailableReason(
+        io.ontomato.dataengine.service.FunctionPackage.entryContent(function.getFiles()), "en"),
         refused.getReason());
     verify(actions, never()).executeScheduled(any(), any(), any(), any(), any(), anyInt(), any());
   }

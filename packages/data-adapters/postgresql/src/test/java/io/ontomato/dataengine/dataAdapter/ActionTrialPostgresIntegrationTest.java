@@ -297,33 +297,73 @@ class ActionTrialPostgresIntegrationTest {
       var metricAuthorization = new AuthorizationService(metricSubjects, metricPolicies,
           new ManagementOperations(List.of()), mock(CapabilityGrantLookup.class), mock(DataPermissionLookup.class));
       ReflectionTestUtils.setField(metrics, "definitions", new CapabilityDefinitions(metricAuthorization, identity));
-      var dsl=QueryPackage.fromDsl(query.toJSONString());
-      var read=QueryPackageExecution.execute(UUID.randomUUID().toString(),dsl,new JSONObject(),JSONObject.of("age","Age"),access,"en",1,ontology,python);
-      assertTrue(read.rows().stream().anyMatch(value->JSONObject.from(value).getIntValue("age")==99));
-      var pkg=JSON.parseObject(Files.readString(root.resolve("packages/contracts/examples/query-packages.json"))).getJSONObject("pythonAggregate");
-      pkg.getJSONArray("files").getJSONObject(0).put("content",query.toJSONString());
-      pkg.getJSONObject("manifest").put("parameterBindings",new JSONArray());
-      pkg.getJSONObject("manifest").getJSONObject("computation").getJSONArray("operations").getJSONObject(0).put("expression","SUM(employees.age)");
-      pkg.getJSONObject("manifest").getJSONObject("computation").getJSONArray("operations").getJSONObject(0).getJSONArray("inputs").getJSONObject(0).put("key","age");
-      pkg.getJSONArray("files").getJSONObject(1).put("content","# ontomato-python:2\nimport json\nfrom pathlib import Path\nfrom query_runtime import query\nrows=query(json.loads(Path('package/queries/employees.json').read_text(encoding='utf-8')))\nprint(json.dumps({'answer':[{'total':sum(row['age'] for row in rows)}]}))\n");
-      read=QueryPackageExecution.execute(UUID.randomUUID().toString(),pkg,JSONObject.of("threshold",20),JSONObject.of("total","Total"),access,"en",1,ontology,python);
-      assertEquals(144,read.rows().getJSONObject(0).getIntValue("total"));
-      for(var readPackage:List.of(dsl,pkg)) {
-        var readFunction=new Function();readFunction.setDomainId("contract");readFunction.setOperation(Function.OPERATION_READ);readFunction.setQueryPackage(readPackage);
-        readFunction.setParameters(QueryPackage.definitions(readPackage));
-        var returns=new io.ontomato.dataengine.bean.function.ReturnDef();returns.setColumnLabels(readPackage==dsl?JSONObject.of("age","Age"):JSONObject.of("total","Total"));readFunction.setReturnDef(returns);
-        var metric=new io.ontomato.dataengine.bean.metricView.MetricView();metric.setId("metric-test");metric.setDomainId("contract");metric.setStatus(io.ontomato.dataengine.bean.metricView.MetricView.STATUS_PUBLISHED);metric.setFunction(readFunction);metric.setBindings(new ArrayList<>());
+      @SuppressWarnings("unchecked")
+      var classDefs = (List<Map<String, Object>>) ontology.rule(access).get("classDef");
+      var dslFiles = FunctionPackage.accept(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("query.json", query.toJSONString())), List.of(), "en");
+      var read = FunctionPackageExecution.executeOneShot(UUID.randomUUID().toString(), dslFiles, new JSONObject(), JSONObject.of("age", "Age"), access, "en", 1, ontology, python, null, null);
+      assertTrue(read.rows().stream().anyMatch(value -> JSONObject.from(value).getIntValue("age") == 99));
+      var pyFiles = FunctionPackage.accept(List.of(
+          new io.ontomato.dataengine.bean.function.FunctionFile("queries/employees.json", query.toJSONString()),
+          new io.ontomato.dataengine.bean.function.FunctionFile("main.py",
+              "# ontomato-python:2\nimport json\nfrom pathlib import Path\nfrom query_runtime import query\nrows=query(json.loads(Path('queries/employees.json').read_text(encoding='utf-8')))\nprint(json.dumps({'answer':[{'total':sum(row['age'] for row in rows)}]}))\n")),
+          List.of(), "en");
+      var threshold = new io.ontomato.dataengine.bean.function.Parameter();
+      threshold.setName("threshold");
+      threshold.setType(io.ontomato.dataengine.bean.function.Parameter.TYPE_NUMBER);
+      threshold.setValue(20);
+      var dslFn = new Function();
+      dslFn.setDomainId("contract");
+      dslFn.setOperation(Function.OPERATION_READ);
+      dslFn.setFiles(dslFiles);
+      dslFn.setParameters(List.of());
+      var dslExp = FunctionPackage.buildPureDslExplanation(dslFiles, JSONObject.of("age", "Age"), classDefs, "en");
+      dslFn.setCodeSegments(dslExp.codeSegments());
+      dslFn.setBusinessMeaning(dslExp.businessMeaning());
+      dslFn.setCodeHash(dslExp.codeHash());
+      dslFn.setExplanationVersion(dslExp.explanationVersion());
+      var dslReturns = new io.ontomato.dataengine.bean.function.ReturnDef();
+      dslReturns.setColumnLabels(JSONObject.of("age", "Age"));
+      dslReturns.setSourceAnalysis(dslExp.sourceAnalysis());
+      dslFn.setReturnDef(dslReturns);
+
+      var pyFn = new Function();
+      pyFn.setDomainId("contract");
+      pyFn.setOperation(Function.OPERATION_READ);
+      pyFn.setFiles(pyFiles);
+      pyFn.setParameters(List.of(threshold));
+      pyFn.setCodeSegments(JSONArray.of(JSONObject.of("id", "s1", "file", "main.py", "kind", "QUERY", "title", "Sum ages", "codeRange", JSONObject.of("start", 1, "end", 6))));
+      pyFn.setCodeHash(FunctionPackage.hash(pyFiles));
+      pyFn.setExplanationVersion(Function.EXPLANATION_VERSION);
+      var pyReturns = new io.ontomato.dataengine.bean.function.ReturnDef();
+      pyReturns.setColumnLabels(JSONObject.of("total", "Total"));
+      pyReturns.setSourceAnalysis(FunctionPackage.toSourceAnalysis(JSONArray.of(JSONObject.of(
+          "key", "total", "transform", "SUM(age)", "sources",
+          JSONArray.of(JSONObject.of("className", "contract_person", "attrName", "age", "use", "aggregate")))),
+          JSONObject.of("total", "Total"), classDefs));
+      pyFn.setReturnDef(pyReturns);
+
+      read = FunctionPackageExecution.executeSaved(UUID.randomUUID().toString(), pyFn, JSONObject.of("threshold", 20), access, "en", 1, ontology, python);
+      assertEquals(144, read.rows().getJSONObject(0).getIntValue("total"));
+      for (var readFunction : List.of(dslFn, pyFn)) {
+        var metric = new io.ontomato.dataengine.bean.metricView.MetricView();
+        metric.setId("metric-test");
+        metric.setDomainId("contract");
+        metric.setStatus(io.ontomato.dataengine.bean.metricView.MetricView.STATUS_PUBLISHED);
+        metric.setFunction(readFunction);
+        metric.setBindings(new ArrayList<>());
         metric.setCreatedBy(owner.getId());
-        doReturn(metric).when(metrics).queryById("metric-test","contract");
-        var values=QueryPackage.parameters(readPackage,null);
-        assertNotNull(metrics.testExecute(metric,null,values,"en",owner,permission,1,target)[0]);
-        assertNotNull(metrics.execute("metric-test",null,values,null,"en",owner,permission,1,target)[0]);
+        doReturn(metric).when(metrics).queryById("metric-test", "contract");
+        var values = MetricViewBindings.values(readFunction);
+        assertNotNull(metrics.testExecute(metric, null, values, "en", owner, permission, 1, target)[0]);
+        assertNotNull(metrics.execute("metric-test", null, values, null, "en", owner, permission, 1, target)[0]);
       }
-      function.getReturnDef().setClassNames(List.of("contract_person","contract_group"));
-      function.setCode("# ontomato-python:2\nfrom query_runtime import deleteEdge, createEdge\ndeleteEdge('person_group','contract_person','contract-person-1','contract_group','contract-group-1')\ncreateEdge('person_group','contract_person','contract-person-1','contract_group','contract-group-1')\n");
-      result=actions.execute(action.getId(),JSONObject.of("id","contract-person-1","age",99),"en",owner,permission,1,target);assertNull(result.getError());
-      assertEquals("contract-group-1",jdbc.queryForObject("SELECT group_id FROM "+sandboxes.resolveTarget(id).classTable("contract_person")+" WHERE id='contract-person-1'",String.class));
-      function.setCode("# ontomato-python:2\nfrom query_runtime import delete\ndelete('contract_person',{'field':'id','operator':'=','value':'contract-person-1'})\n");
+      function.getReturnDef().setClassNames(List.of("contract_person", "contract_group"));
+      function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py",
+          "# ontomato-python:2\nfrom query_runtime import deleteEdge, createEdge\ndeleteEdge('person_group','contract_person','contract-person-1','contract_group','contract-group-1')\ncreateEdge('person_group','contract_person','contract-person-1','contract_group','contract-group-1')\n")));
+      result = actions.execute(action.getId(), JSONObject.of("id", "contract-person-1", "age", 99), "en", owner, permission, 1, target); assertNull(result.getError());
+      assertEquals("contract-group-1", jdbc.queryForObject("SELECT group_id FROM " + sandboxes.resolveTarget(id).classTable("contract_person") + " WHERE id='contract-person-1'", String.class));
+      function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py",
+          "# ontomato-python:2\nfrom query_runtime import delete\ndelete('contract_person',{'field':'id','operator':'=','value':'contract-person-1'})\n")));
       result=actions.execute(action.getId(),JSONObject.of("id","contract-person-1","age",99),"en",owner,permission,1,target);assertNull(result.getError());
       assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM "+sandboxes.resolveTarget(id).classTable("contract_person")+"",Integer.class));
       var afterDelete=(JSONArray)metrics.execute("metric-test",null,JSONObject.of("threshold",20),null,"en",owner,permission,1,target)[0];

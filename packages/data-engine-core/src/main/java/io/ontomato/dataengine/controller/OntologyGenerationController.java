@@ -101,8 +101,8 @@ public class OntologyGenerationController {
   }
 
   private static void validateOperation(String kind, String operation, JSONObject body) {
-    if ("test".equals(operation) && body.containsKey("files") && !"metric".equals(kind))
-      GenerationOperations.validateFileTest(kind, body);
+    if ("test".equals(operation)) GenerationOperations.validateFileTest(kind, body);
+    else if ("explain-draft".equals(operation)) GenerationOperations.validateExplainDraft(body);
     else AuthoringContract.validateOperation(kind, operation, body);
   }
 
@@ -187,7 +187,7 @@ public class OntologyGenerationController {
       @PathVariable String run, @RequestBody Map<String, Object> input, HttpServletRequest request)
       throws Exception {
     var body = body(input);
-    AgentJson.fields(body, "code", "sourceAnalysis", "parameterDefs", "queryPackage", "columnLabels", "files", "parameters");
+    AgentJson.fields(body, "files", "parameters", "parameterDefs", "columnLabels");
     return operations.test(run, owner(run, request), body);
   }
 
