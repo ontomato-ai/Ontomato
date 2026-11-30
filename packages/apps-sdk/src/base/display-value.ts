@@ -14,7 +14,7 @@ import { readerDataState, type PanelMemberContext } from "../panel/member";
 import type { PlatformObjectRecord } from "../panel/platform-objects";
 import type { PanelText } from "../panel/text";
 import { resolveLocalizedText } from "./localized-text";
-import { isRecordChildReference, isRecordReference, isRecordTag } from "./record-field";
+import { isRecordChildReference, isRecordFiles, isRecordReference, isRecordTag } from "./record-field";
 
 /** Supported display modes for `TypedValue` and `RecordTemplate` field formatting. */
 export type TypedValueKind =
@@ -280,6 +280,7 @@ export function inferValueKind(
     return "reference";
   }
   if (isRecordTag(value as PanelRecordFieldValue | undefined)) return "tag";
+  if (isRecordFiles(value as PanelRecordFieldValue | undefined)) return "text";
   if (isLocalizedField(value)) return "localized";
   if (Array.isArray(value)) return "list";
   if (typeof value === "boolean") return "boolean";

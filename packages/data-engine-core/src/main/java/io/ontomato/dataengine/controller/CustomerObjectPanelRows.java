@@ -1,6 +1,7 @@
 package io.ontomato.dataengine.controller;
 
 import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONException;
 import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONWriter;
 import io.ontomato.dataengine.service.OntologyModelException;
@@ -11,17 +12,21 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 final class CustomerObjectPanelRows {
     private static final Set<String> NUMERIC_TYPES = Set.of("int", "integer", "bigint", "long",
             "smallint", "tinyint", "float", "double", "decimal", "numeric", "number");
     private static final Set<String> ARRAY_TYPES = Set.of("array", "string[]", "list");
+    private static final Pattern WHITESPACE = Pattern.compile("[\\s\\u00A0\\u3000]+");
+    private static final int MAX_EXCERPT_LENGTH = 240;
 
     private final String className;
     private final List<AttributeView> attributes;
@@ -80,13 +85,13 @@ final class CustomerObjectPanelRows {
 
     private Map<String, Object> record(JSONObject row) {
         var identity = reference(row);
-        var fields = new LinkedHashMap<String, String>();
+        var fields = new LinkedHashMap<String, Object>();
         var labels = new LinkedHashMap<String, String>();
         var tones = new LinkedHashMap<String, String>();
         var valueLabels = new LinkedHashMap<String, String>();
         row.forEach((name, value) -> {
             var attribute = attributesByName.get(name);
-            fields.put(name, displayText(value));
+            fields.put(name, fieldValue(attribute, value));
             labels.put(name, attribute == null ? name : attribute.showName());
             if (attribute != null && value != null) {
                 var option = option(attribute, value);
@@ -148,6 +153,73 @@ final class CustomerObjectPanelRows {
             if (base != 0) return new BigInteger(text.substring(2), base).doubleValue();
         }
         return new BigDecimal(text).doubleValue();
+    }
+
+    private static Object fieldValue(AttributeView attribute, Object value) {
+        if (attribute != null && attribute.type() != null && "vector".equalsIgnoreCase(attribute.type().trim())) {
+            var files = vectorFilesValue(value);
+            if (files != null) return files;
+        }
+        return displayText(value);
+    }
+
+    private static Map<String, Object> vectorFilesValue(Object value) {
+        List<?> entries;
+        if (value instanceof List<?> list) {
+            entries = list;
+        } else if (value instanceof String text) {
+            String trimmed = text.trim();
+            if (!trimmed.startsWith("[")) return null;
+            Object parsed;
+            try {
+                parsed = JSON.parse(trimmed);
+            } catch (JSONException malformed) {
+                return null;
+            }
+            if (!(parsed instanceof List<?> list)) return null;
+            entries = list;
+        } else {
+            return null;
+        }
+        if (entries.isEmpty()) return null;
+
+        var files = new ArrayList<Map<String, Object>>(entries.size());
+        for (Object item : entries) {
+            if (!(item instanceof Map<?, ?> map)) return null;
+            Object rawPath = map.get("path");
+            if (!(rawPath instanceof String path) || path.isBlank()) return null;
+            Object rawName = map.get("name");
+            if (rawName != null && !(rawName instanceof String)) return null;
+            Object rawText = map.get("text");
+            if (rawText != null && !(rawText instanceof String)) return null;
+
+            var file = new LinkedHashMap<String, Object>();
+            if (rawName instanceof String name) {
+                String normalized = name.trim();
+                if (!normalized.isEmpty()) file.put("name", normalized);
+            }
+            file.put("url", path.trim());
+            if (rawText instanceof String text) {
+                String excerpt = excerpt(text);
+                if (excerpt != null) file.put("excerpt", excerpt);
+            }
+            files.add(file);
+        }
+        var result = new LinkedHashMap<String, Object>();
+        result.put("kind", "files");
+        result.put("files", files);
+        return result;
+    }
+
+    private static String excerpt(String raw) {
+        String collapsed = WHITESPACE.matcher(raw).replaceAll(" ").trim();
+        if (collapsed.isEmpty()) return null;
+        if (collapsed.length() <= MAX_EXCERPT_LENGTH) return collapsed;
+        int end = MAX_EXCERPT_LENGTH;
+        if (Character.isHighSurrogate(collapsed.charAt(end - 1))) {
+            end--;
+        }
+        return collapsed.substring(0, end);
     }
 
     private static String displayText(Object value) {

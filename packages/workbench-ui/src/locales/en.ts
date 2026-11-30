@@ -279,6 +279,7 @@ export default {
     "clearFilters": "Clear filters",
     "booleanTrue": "Yes",
     "booleanFalse": "No",
+    "recordFileDocument": "Document",
     "readerMore": "More",
     "readerClose": "Close",
     "readerEmpty": "No content available",

@@ -720,8 +720,10 @@ public class DataSandboxService {
                 String file = vectorData.getString("file");
                 byte[] bytes = file == null ? text.getBytes(StandardCharsets.UTF_8) : attachments.get(file);
                 String suffix = file == null ? "txt" : file.substring(file.lastIndexOf('.') + 1);
+                String fileName = io.ontomato.dataengine.bean.VectorResource.normalizeName(
+                    vectorData.getString("name") != null ? vectorData.getString("name") : file);
                 writes.appendVector(className, attrName, objectId, text,
-                    new ByteArrayInputStream(bytes), suffix, sandboxId, domainId);
+                    new ByteArrayInputStream(bytes), suffix, fileName, sandboxId, domainId);
               }
             }
     }

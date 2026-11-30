@@ -448,6 +448,7 @@ public class EnvServiceImpl implements EnvService {
 									vi.put("attrName", attrName);
 									vi.put("path", item.getString("path"));
 									vi.put("text", item.getString("text"));
+									vi.put("name", item.getString("name"));
 									vectorItems.add(vi);
 								}
 							}
@@ -465,11 +466,13 @@ public class EnvServiceImpl implements EnvService {
 					String attrName = (String) vi.get("attrName");
 					String path = (String) vi.get("path");
 					String text = (String) vi.get("text");
+					String name = (String) vi.get("name");
 					VectorResource vr = new VectorResource();
 					vr.setClassName(className);
 					vr.setAttrName(attrName);
 					vr.setObjectId(objectId);
 					vr.setContent(text);
+					vr.setName(VectorResource.normalizeName(name != null ? name : path));
 					try (InputStream fis = Files.newInputStream(tempDir.resolve(path))) {
 						vectorResourceService.saveAndAttach(vr, fis, extractSuffix(path), domainId);
 					}

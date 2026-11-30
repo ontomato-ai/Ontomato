@@ -32,6 +32,7 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONWriter;
 import com.alibaba.fastjson2.JSONWriter.Feature;
+import io.ontomato.dataengine.bean.VectorResource;
 import io.ontomato.dataengine.service.WriteFunctionOperationService;
 
 import lombok.extern.slf4j.Slf4j;
@@ -187,7 +188,8 @@ public class WriteFunctionOperationController {
         byte[] bytes=vectorBytes(body);
         try(var input=new ByteArrayInputStream(bytes)) {
             checkClasses(requiredText(body, "className"));
-            writeFunctionOperationService.appendVector(requiredText(body, "className"),requiredText(body, "attrName"),requiredText(body, "objectId"),body.getString("text"),input,getSuffix(body.getString("fileName")),grant().getString("sandboxId"),grant().getString("domainId"));
+            String rawFileName = optionalText(body, "fileName");
+            writeFunctionOperationService.appendVector(requiredText(body, "className"),requiredText(body, "attrName"),requiredText(body, "objectId"),body.getString("text"),input,getSuffix(rawFileName),VectorResource.normalizeName(rawFileName),grant().getString("sandboxId"),grant().getString("domainId"));
         }
         return JSONObject.of("success",true);
     }
@@ -204,6 +206,14 @@ public class WriteFunctionOperationController {
     private static String requiredText(JSONObject body, String field) {
         if (!(body.get(field) instanceof String value) || value.isBlank())
             throw new IllegalArgumentException(field + ": expected a nonempty string; supply this field as text");
+        return value;
+    }
+
+    private static String optionalText(JSONObject body, String field) {
+        Object raw = body.get(field);
+        if (raw == null) return null;
+        if (!(raw instanceof String value))
+            throw new IllegalArgumentException(field + ": expected a string; supply this field as text");
         return value;
     }
 

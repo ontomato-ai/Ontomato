@@ -481,7 +481,8 @@ Type maps differ by dialect and are part of the contract, not an implementation 
 
 ### Vectors
 
-A vector attribute is a text column holding `[{"path":"...","text":"..."},...]`. The ordinary
+A vector attribute is a text column holding `[{"path":"...","text":"...","name":"..."},...]`
+(`name` is present when an original filename was saved and omitted otherwise). The ordinary
 insert/update path does not write it; `appendVector`/`updateVector`/`deleteVector` call
 `queryVectorAttr` and write the text back. Keep the JSON array format exact; null/blank reads as
 an empty array.

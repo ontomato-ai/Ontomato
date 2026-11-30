@@ -585,6 +585,7 @@ public class DslUtil {
 
 		// Handle the vector of where
 		Map<String, Set<String>> whereClassIdsMap = new HashMap<String, Set<String>>();
+		Map<String, String> vectorPathNames = new HashMap<String, String>();
 		JSONObject firstStep = steps.getJSONObject(0);
 		JSONArray objects = firstStep.getJSONObject("graph").getJSONArray("patterns").getJSONObject(0).getJSONArray("objects");
 		for (int i = 0; i < objects.size(); i++) {
@@ -624,6 +625,7 @@ public class DslUtil {
 								Set<String> objIds = new HashSet<String>();
 								for (VectorResource vectorResource : vectorResources) {
 									objIds.add(vectorResource.getObjectId());
+									recordVectorName(vectorPathNames, vectorResource);
 								}
 								objIdsList.add(objIds);
 							}
@@ -680,6 +682,7 @@ public class DslUtil {
 						for (VectorResource vectorResource : vectorResources) {
 							objIds.add(vectorResource.getObjectId());
 							filePaths.add(vectorResource.getPath());
+							recordVectorName(vectorPathNames, vectorResource);
 						}
 						
 						Set<String> ids = selectClassIdsMap.get(className);
@@ -750,7 +753,17 @@ public class DslUtil {
 			}
 			log.info("vector-dsl:" + JSON.toJSONString(dsl, JSONWriter.Feature.WriteNulls) + "    " + selectAsFilePathsMap + "    " + vectorResourceAsSet);
 			
-			return new Object[] {dsl, selectAsFilePathsMap, vectorResourceAsSet};
+			return new Object[] {dsl, selectAsFilePathsMap, vectorResourceAsSet, vectorPathNames};
+	}
+
+	private static void recordVectorName(Map<String, String> vectorPathNames, VectorResource resource) {
+		if (resource == null || resource.getPath() == null) {
+			return;
+		}
+		String name = VectorResource.normalizeName(resource.getName());
+		if (name != null) {
+			vectorPathNames.putIfAbsent(resource.getPath(), name);
+		}
 	}
 
 	/**
@@ -779,8 +792,9 @@ public class DslUtil {
 	 * Parse a vector attribute value into a JSON array.
 	 *
 	 * <p>A vector attribute is stored as a text column holding the JSON array string
-	 * {@code [{"path":"...","text":"..."},...]}. Accepts a {@link JSONArray}, a JSON array
-	 * string, or {@code null}; anything else (or an unparseable string) yields an empty array.</p>
+	 * {@code [{"path":"...","text":"...","name":"..."},...]} (with {@code name} omitted when
+	 * absent). Accepts a {@link JSONArray}, a JSON array string, or {@code null}; anything else
+	 * (or an unparseable string) yields an empty array.</p>
 	 */
 	public static JSONArray parseVectorAttr(Object value) {
 		JSONArray result = new JSONArray();

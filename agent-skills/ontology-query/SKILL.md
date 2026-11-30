@@ -123,7 +123,8 @@ without adding a leading slash.
   `topK` to return matching files: it finds files the same way as a vector
   condition, keeps only the rows whose object owns one of them, and lists
   each row's matching files nearest first. A vector projection without `query`
-  returns all files. Results with a query use similarity order unless sort
+  returns all files; each returned file entry carries `path`, `text`, and
+  optional `name` when an original filename was saved. Results with a query use similarity order unless sort
   is specified. A bucket projection may specify `time_range` and metric
   `conditions` as above; add `function` and `interval` to aggregate
   within the bucket. Output includes the timestamp, metric name, value and

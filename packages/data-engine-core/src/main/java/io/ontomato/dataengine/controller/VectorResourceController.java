@@ -89,13 +89,14 @@ public class VectorResourceController {
 			@RequestParam(value = "attrName", required = false) String attrName,
 			@RequestParam(value = "objectId", required = false) String objectId,
 			@RequestParam(value = "suffix", required = false) String suffix,
+			@RequestParam(value = "name", required = false) String name,
 			@RequestParam(value = "items", required = false) String items, HttpServletRequest request) throws Exception {
         var execution = vectorWrite(request);
         PreviewExecution.refuseLiveWrite(request, execution::target);
         var target = execution.target();
         if (items != null) {
             if (target.testing()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only single-resource uploads are supported in a sandbox");
-            if (file != null || content != null || className != null || attrName != null || objectId != null || suffix != null)
+            if (file != null || content != null || className != null || attrName != null || objectId != null || suffix != null || name != null)
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Batch uploads accept only items");
             return uploadAll(items, execution);
         }
@@ -105,17 +106,22 @@ public class VectorResourceController {
         if (file != null && file.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Uploaded file cannot be empty");
         if (file != null && file.getSize() > 10L * 1024L * 1024L)
             throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "Uploaded file exceeds 10MB limit");
+        String originalName = VectorResource.normalizeName(name);
+        if (originalName == null && file != null) {
+            originalName = VectorResource.normalizeName(file.getOriginalFilename());
+        }
         try (InputStream stream = file == null ? null : file.getInputStream()) {
             VectorResource saved;
             if (target.testing()) {
                 saved = writes.appendVectorAndReturn(className, attrName, objectId, content, stream, suffix,
-                        target.sandboxId(), execution.domainId());
+                        originalName, target.sandboxId(), execution.domainId());
             } else {
                 var resource = new VectorResource();
                 resource.setContent(content);
                 resource.setClassName(className);
                 resource.setAttrName(attrName);
                 resource.setObjectId(objectId);
+                resource.setName(originalName);
                 saved = vectorResourceService.saveAndAttach(resource, stream, suffix, execution.domainId());
             }
             return JSONObject.of("success", true, "data", saved);
@@ -138,7 +144,7 @@ public class VectorResourceController {
 
 	/**
 	 * The batch form of {@code /vectorResource/upload}: {@code items} is a JSON array of text-only
-	 * resources {@code {content, className, attrName, objectId}}. Each one succeeds or fails on its
+	 * resources {@code {content, className, attrName, objectId, name?}}. Each one succeeds or fails on its
 	 * own; {@code data} lists one result per item in order and {@code failed} counts the failures.
 	 */
     private JSONObject uploadAll(String items, VectorWrite execution) {
@@ -160,6 +166,7 @@ public class VectorResourceController {
             resource.setClassName(requiredText(item, "className"));
             resource.setAttrName(requiredText(item, "attrName"));
             resource.setObjectId(requiredText(item, "objectId"));
+            resource.setName(optionalName(item, "name"));
             execution.target().requireClasses(List.of(resource.getClassName()));
             resources.add(resource);
         }
@@ -171,6 +178,13 @@ public class VectorResourceController {
     private String requiredText(JSONObject body,String key) {
       if(!(body.get(key) instanceof String value) || value.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, key + ": expected a nonempty string");
       return value;
+    }
+
+    private String optionalName(JSONObject body, String key) {
+      Object raw = body.get(key);
+      if (raw == null) return null;
+      if (!(raw instanceof String value)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, key + ": expected a string");
+      return VectorResource.normalizeName(value);
     }
 
 	@GetMapping("/vectorResource/resource/{indexName}/{fileName}")
