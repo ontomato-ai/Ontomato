@@ -2,7 +2,6 @@ package io.ontomato.dataengine.service.authorization;
 
 import static io.ontomato.dataengine.service.authorization.AuthorizationTypes.*;
 import static org.hamcrest.Matchers.containsInAnyOrder;
-import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -68,6 +67,7 @@ class AuthorizationPolicyGovernanceControllerTest {
     private final User user = mock(User.class);
     private MockMvc http;
     private AuthorizationService authorization;
+    private AuthorizationPolicies policies;
     private PolicyEntryRoots entryRoots;
     private AuthorizationPolicyGovernanceController controller;
 
@@ -76,7 +76,7 @@ class AuthorizationPolicyGovernanceControllerTest {
         var operations = new ManagementOperations(List.of(new AuthorizationPolicies.Operations()));
         var grants = mock(CapabilityGrantLookup.class);
         authorization = new AuthorizationService(subjects, store, operations, grants, mock(DataPermissionLookup.class));
-        var policies = new AuthorizationPolicies(store, operations, authorization, actions, admin, null, null, null);
+        policies = new AuthorizationPolicies(store, operations, authorization, actions, admin, null, null, null);
         var inspector = new AuthorizationAccessInspector(authorization, store, subjects, policies, workflows, grants, actions);
         entryRoots = new PolicyEntryRoots(authorization, policies, inspector, catalog, subjects, store, actions);
         controller = new AuthorizationPolicyGovernanceController(new WorkbenchServiceAuthentication("workbench"),
@@ -256,23 +256,10 @@ class AuthorizationPolicyGovernanceControllerTest {
     }
 
     @Test
-    void checksSnapshotGrantsWithoutTreatingSnapshotDefinitionsAsRegisteredTargets() throws Exception {
-        var grant = JSONObject.of("policyId", "selected", "kind", "ACTION", "key", "snapshot-approve",
-                "verb", "EXECUTE", "scope", JSONObject.of("kind", "assigned_to_self", "className", "Order", "field", "assignee"));
-        var action = JSONObject.of("id", "snapshot-approve", "status", Action.STATUS_PUBLISHED,
-                "target", JSONObject.of("className", "Order", "keyParameter", "orderId").toJSONString());
-        var selected = JSONObject.of("id", "selected", "type", PolicyTypes.OBJECT);
-        var management = JSONObject.of("policyId", "management", "operationId", AuthorizationPolicies.READ);
-        var snapshot = JSONObject.of("grants", List.of(grant), "actions", List.of(action),
-                "policies", List.of(selected, JSONObject.of("id", "management", "type", PolicyTypes.MANAGEMENT),
-                        JSONObject.of("id", "data", "type", PolicyTypes.BUSINESS_DATA)),
-                "policyLinks", List.of(JSONObject.of("policyId", "selected", "type", PolicyTypes.OBJECT)),
-                "managementGrants", List.of(management), "businessDataPolicyIds", List.of("data"),
-                "ontologyRule", JSONObject.of("classDef", List.of(JSONObject.of("className", "Order",
-                        "attrs", List.of(JSONObject.of("name", "assignee", "enable", true))))).toJSONString());
+    void checksOnlyCurrentRegistrationsInTheAuthenticatedDomain() throws Exception {
         var input = JSONObject.of("targets", List.of(
                 JSONObject.of("kind", "ENTRY", "key", "app/main"),
-                JSONObject.of("kind", "APPLICATION", "key", "foreign")), "snapshot", snapshot);
+                JSONObject.of("kind", "APPLICATION", "key", "foreign")));
         http.perform(post(PREFIX + "registered-targets/check").contentType(MediaType.APPLICATION_JSON).content(input.toJSONString()))
                 .andExpect(status().isForbidden());
         permissions(true, false);
@@ -286,46 +273,33 @@ class AuthorizationPolicyGovernanceControllerTest {
         verify(catalog).registeredEntryIds("domain", Set.of("app/main"));
         verify(catalog).registeredApplicationIds("domain", Set.of("foreign"));
 
-        snapshot.put("businessDataPolicyIds", List.of("selected"));
-        http.perform(post(PREFIX + "registered-targets/check").contentType(MediaType.APPLICATION_JSON).content(input.toJSONString()))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message", containsString("Snapshot policy selected requires policy type " + PolicyTypes.BUSINESS_DATA)));
-        snapshot.put("businessDataPolicyIds", List.of("data"));
-        management.put("policyId", "data");
-        http.perform(post(PREFIX + "registered-targets/check").contentType(MediaType.APPLICATION_JSON).content(input.toJSONString()))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message", containsString("Snapshot policy data requires policy type " + PolicyTypes.MANAGEMENT)));
-        management.put("policyId", "management");
-        grant.put("policyId", "data");
-        http.perform(post(PREFIX + "registered-targets/check").contentType(MediaType.APPLICATION_JSON).content(input.toJSONString()))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message", containsString("Snapshot policy data requires policy type " + PolicyTypes.OBJECT)));
-        grant.put("policyId", "selected");
-        snapshot.put("policyLinks", List.of(JSONObject.of("policyId", "selected", "type", PolicyTypes.BUSINESS_DATA)));
-        http.perform(post(PREFIX + "registered-targets/check").contentType(MediaType.APPLICATION_JSON).content(input.toJSONString()))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message", containsString("Snapshot policy selected requires policy type " + PolicyTypes.BUSINESS_DATA)));
-        snapshot.put("policyLinks", List.of(JSONObject.of("policyId", "selected", "type", PolicyTypes.OBJECT)));
-
-        for (var kind : List.of("PANEL", "SKILL")) {
-            snapshot.put("grants", List.of(JSONObject.of("policyId", "selected", "kind", kind,
-                    "key", "unapproved", "verb", "VIEW")));
-            http.perform(post(PREFIX + "registered-targets/check").contentType(MediaType.APPLICATION_JSON).content(input.toJSONString()))
-                    .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.message", containsString("policy selected, " + kind + ", key unapproved")));
-        }
-        snapshot.put("grants", List.of(grant));
-        for (var scope : List.of(JSONObject.of("kind", "made_up"),
-                JSONObject.of("kind", "all", "field", "assignee"),
-                JSONObject.of("kind", "assigned_to_self", "className", "Order", "field", 5),
-                JSONObject.of("kind", "assigned_to_self", "className", "Order", "field", "unknown"))) {
-            grant.put("scope", scope);
-            http.perform(post(PREFIX + "registered-targets/check").contentType(MediaType.APPLICATION_JSON).content(input.toJSONString()))
-                    .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.message", containsString("policy selected, ACTION, key snapshot-approve")));
-        }
         verifyNoMoreInteractions(catalog);
         verifyNoInteractions(actions, admin);
+        verify(store, never()).grantObject(any());
+    }
+
+    @Test
+    void restoreOwnerValidatesGrantShapePolicyTypeAndSavedActionScope() {
+        var domain = "domain";
+        var target = new ObjectTarget(domain, Kind.ACTION, "snapshot-approve");
+        var scope = new GrantScope(GrantScope.Kind.assigned_to_self, "Order", "assignee");
+        var grant = new ObjectGrant("selected", target, Verb.EXECUTE, scope);
+        policies.validateRestoredObjectGrant(grant, PolicyTypes.OBJECT);
+        assertThrows(ResponseStatusException.class, () -> policies.validateRestoredObjectGrant(grant, PolicyTypes.BUSINESS_DATA));
+        assertThrows(ResponseStatusException.class, () -> policies.validateRestoredManagementOperation(AuthorizationPolicies.READ, PolicyTypes.BUSINESS_DATA));
+        assertThrows(IllegalArgumentException.class, () -> policies.validateRestoredManagementOperation("unregistered", PolicyTypes.MANAGEMENT));
+        for (Kind kind : List.of(Kind.PANEL, Kind.SKILL)) {
+            var invalid = new ObjectGrant("selected", new ObjectTarget(domain, kind, "unapproved"), Verb.VIEW, null);
+            assertThrows(ResponseStatusException.class, () -> policies.validateRestoredObjectGrant(invalid, PolicyTypes.OBJECT));
+        }
+        assertThrows(IllegalArgumentException.class, () -> new GrantScope(GrantScope.Kind.all, null, "assignee"));
+        when(actions.queryById(target.id())).thenReturn(new Object[]{action(target.id(), Action.STATUS_PUBLISHED), null});
+        when(admin.getJSONRule(domain)).thenReturn(Map.of("classDef",
+                List.of(Map.of("className", "Order", "attrs", List.of(Map.of("name", "assignee"))))));
+        policies.validateRestoredObjectTarget(grant);
+        var badScope = new GrantScope(GrantScope.Kind.assigned_to_self, "Order", "unknown");
+        assertThrows(IllegalArgumentException.class, () ->
+                policies.validateRestoredObjectTarget(new ObjectGrant("selected", target, Verb.EXECUTE, badScope)));
         verify(store, never()).grantObject(any());
     }
 

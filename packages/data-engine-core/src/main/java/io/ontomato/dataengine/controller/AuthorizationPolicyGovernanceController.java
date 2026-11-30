@@ -7,17 +7,7 @@ import static io.ontomato.dataengine.service.authorization.AuthorizationService.
 import static io.ontomato.dataengine.service.authorization.AuthorizationTypes.*;
 
 import com.alibaba.fastjson2.JSONObject;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.MapperFeature;
-import com.fasterxml.jackson.databind.cfg.CoercionAction;
-import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
-import com.fasterxml.jackson.databind.json.JsonMapper;
-import com.fasterxml.jackson.databind.type.LogicalType;
 import io.ontomato.dataengine.applications.ApplicationCatalog;
-import io.ontomato.dataengine.bean.action.ActionTarget;
 import io.ontomato.dataengine.bean.workflow.GrantScope;
 import io.ontomato.dataengine.bean.workflow.Workflow;
 import io.ontomato.dataengine.dao.WorkflowDao;
@@ -33,17 +23,12 @@ import io.ontomato.dataengine.service.authorization.AuthorizationAccessInspector
 import io.ontomato.dataengine.service.authorization.AuthorizationAccessInspector.InspectResult;
 import io.ontomato.dataengine.service.authorization.AuthorizationPolicies;
 import io.ontomato.dataengine.service.authorization.ManagementEndpoint;
-import io.ontomato.dataengine.service.authorization.ManagementOperations;
 import io.ontomato.dataengine.service.authorization.PolicyEntryRoots;
-import io.ontomato.dataengine.service.authorization.PolicyTypes;
 import io.ontomato.dataengine.service.authorization.AuthorizationService;
 import io.ontomato.dataengine.service.authorization.AuthorizationStore;
 import jakarta.servlet.http.HttpServletRequest;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
-import java.util.Objects;
 import java.util.stream.Collectors;
 import java.util.List;
 import java.util.Locale;
@@ -202,27 +187,7 @@ public class AuthorizationPolicyGovernanceController {
     }
 
     public record RegistrationTarget(Kind kind, String key) {}
-    public record RegistrationRequest(List<RegistrationTarget> targets, JsonNode snapshot) {}
-
-    private record GrantSnapshot(List<SnapshotPolicy> policies, List<SnapshotPolicyLink> policyLinks,
-                                 List<SnapshotManagementGrant> managementGrants, List<String> businessDataPolicyIds,
-                                 List<JsonNode> grants, List<JsonNode> actions, String ontologyRule) {}
-    private record SnapshotPolicy(String id, Integer type) {}
-    private record SnapshotPolicyLink(String policyId, Integer type) {}
-    private record SnapshotManagementGrant(String policyId, String operationId) {}
-    private record SnapshotGrant(String policyId, Kind kind, String key, Verb verb, GrantScope scope) {}
-    private record SnapshotAction(String id, String status, String target) {}
-
-    private static final JsonMapper SNAPSHOT_JSON = JsonMapper.builder()
-            .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
-            .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
-            .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, DeserializationFeature.FAIL_ON_NUMBERS_FOR_ENUMS,
-                    DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-            .withCoercionConfig(LogicalType.Textual, coercions -> coercions
-                    .setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
-                    .setCoercion(CoercionInputShape.Float, CoercionAction.Fail)
-                    .setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail))
-            .build();
+    public record RegistrationRequest(List<RegistrationTarget> targets) {}
 
     @ManagementEndpoint(AuthorizationPolicies.READ)
     @PostMapping("/registered-targets/check")
@@ -230,7 +195,6 @@ public class AuthorizationPolicyGovernanceController {
         if (input.targets() == null || input.targets().stream()
                 .anyMatch(target -> target == null || target.kind() == null || blank(target.key())))
             throw badRequest("Each target requires a kind and a stable key");
-        if (input.snapshot() != null && !input.snapshot().isNull()) validateSnapshot(input.snapshot());
         var keysByKind = input.targets().stream().collect(Collectors.groupingBy(RegistrationTarget::kind,
                 Collectors.mapping(RegistrationTarget::key, Collectors.toSet())));
         var domainId = identity.getCurrentUser().getDomainId();
@@ -249,97 +213,6 @@ public class AuthorizationPolicyGovernanceController {
             registered.forEach(key -> matches.add(new RegistrationTarget(group.getKey(), key)));
         }
         return R.ok(matches);
-    }
-
-    private void validateSnapshot(JsonNode body) {
-        GrantSnapshot snapshot;
-        try {
-            snapshot = SNAPSHOT_JSON.treeToValue(body, GrantSnapshot.class);
-        } catch (JsonProcessingException invalid) {
-            throw badRequest("Invalid policy snapshot");
-        }
-        if (snapshot.grants() == null || snapshot.actions() == null || snapshot.policies() == null
-                || snapshot.policyLinks() == null || snapshot.managementGrants() == null || snapshot.businessDataPolicyIds() == null)
-            throw badRequest("Policy snapshot requires policies, role links, management grants, business data policies, grants and actions");
-        var policyTypes = validateSnapshotPolicies(snapshot);
-        var actionsById = snapshot.actions().stream().collect(Collectors.groupingBy(action -> action.path("id").asText()));
-        Map<String, Object> rule = null;
-        for (var input : snapshot.grants()) {
-            String location = "policy " + input.path("policyId").asText() + ", " + input.path("kind").asText()
-                    + ", key " + input.path("key").asText();
-            try {
-                var grant = SNAPSHOT_JSON.treeToValue(input, SnapshotGrant.class);
-                if (grant == null || blank(grant.policyId())) throw badRequest("A policy ID is required");
-                requireSnapshotPolicyType(policyTypes, grant.policyId(), PolicyTypes.OBJECT);
-                SnapshotAction action = null;
-                ActionTarget target = null;
-                if (grant.kind() == Kind.ACTION && grant.verb() == Verb.EXECUTE) {
-                    var candidates = actionsById.getOrDefault(grant.key(), List.of());
-                    if (candidates.size() != 1) throw badRequest("The snapshot must contain exactly one matching Action");
-                    action = SNAPSHOT_JSON.treeToValue(candidates.getFirst(), SnapshotAction.class);
-                    if (action.target() != null) {
-                        target = SNAPSHOT_JSON.readValue(action.target(), ActionTarget.class);
-                        if (target == null || blank(target.className()) || blank(target.keyParameter()))
-                            throw badRequest("The snapshot Action target requires a class and key parameter");
-                        if (rule == null) rule = snapshotRule(snapshot.ontologyRule());
-                    }
-                }
-                policies.validateSnapshotGrant(grant.kind(), grant.key(), grant.verb(), grant.scope(),
-                        action == null ? null : action.status(), target, rule);
-            } catch (JsonProcessingException invalid) {
-                throw badRequest("Invalid grant, scope or Action in " + location + ": " + invalid.getOriginalMessage());
-            } catch (ResponseStatusException invalid) {
-                throw badRequest(location + ": " + invalid.getReason());
-            } catch (IllegalArgumentException invalid) {
-                throw badRequest(location + ": " + invalid.getMessage());
-            }
-        }
-    }
-
-    private Map<String, Integer> validateSnapshotPolicies(GrantSnapshot snapshot) {
-        Map<String, Integer> types = new HashMap<>();
-        var knownTypes = Set.of(PolicyTypes.MANAGEMENT, PolicyTypes.BUSINESS_DATA, PolicyTypes.OBJECT);
-        for (var policy : snapshot.policies()) {
-            if (policy == null || blank(policy.id()) || policy.type() == null || !knownTypes.contains(policy.type()))
-                throw badRequest("Invalid snapshot policy: " + policy);
-            if (types.putIfAbsent(policy.id(), policy.type()) != null)
-                throw badRequest("Duplicate snapshot policy: " + policy.id());
-        }
-        for (var link : snapshot.policyLinks()) {
-            if (link == null || link.type() == null) throw badRequest("A role link requires a policy and its type: " + link);
-            requireSnapshotPolicyType(types, link.policyId(), link.type());
-        }
-        var operationIds = policies.managementCatalog().stream()
-                .map(ManagementOperations.Operation::id).collect(Collectors.toSet());
-        for (var grant : snapshot.managementGrants()) {
-            if (grant == null || !operationIds.contains(grant.operationId()))
-                throw badRequest("Unknown snapshot management operation: " + grant);
-            requireSnapshotPolicyType(types, grant.policyId(), PolicyTypes.MANAGEMENT);
-        }
-        for (var policyId : snapshot.businessDataPolicyIds()) requireSnapshotPolicyType(types, policyId, PolicyTypes.BUSINESS_DATA);
-        return types;
-    }
-
-    private static void requireSnapshotPolicyType(Map<String, Integer> types, String policyId, int expected) {
-        if (!Objects.equals(types.get(policyId), expected))
-            throw badRequest("Snapshot policy " + policyId + " requires policy type " + expected);
-    }
-
-    private static Map<String, Object> snapshotRule(String content) throws JsonProcessingException {
-        if (content == null) throw badRequest("The snapshot ontology rule is required");
-        var rule = SNAPSHOT_JSON.readTree(content);
-        if (rule == null || !rule.isObject() || !rule.path("classDef").isArray())
-            throw badRequest("The snapshot ontology rule requires a classDef array");
-        for (var definition : rule.path("classDef")) {
-            if (!definition.path("className").isTextual() || !definition.path("attrs").isArray())
-                throw badRequest("Each snapshot class requires a className and attrs");
-            for (var attribute : definition.path("attrs")) {
-                var enable = attribute.get("enable");
-                if (!attribute.path("name").isTextual() || enable != null && !enable.isNull() && !enable.isBoolean())
-                    throw badRequest("Each snapshot attribute requires a name and a boolean enable when specified");
-            }
-        }
-        return SNAPSHOT_JSON.convertValue(rule, new TypeReference<Map<String, Object>>() {});
     }
 
     @PostMapping("/graph-facts")

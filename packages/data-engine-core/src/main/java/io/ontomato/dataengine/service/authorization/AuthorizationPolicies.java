@@ -20,6 +20,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -379,6 +380,12 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
         applyManagementOperations(domainId, policyId, desired);
     }
 
+    public void validateRestoredManagementOperation(String operationId, Integer policyType) {
+        if (!Objects.equals(policyType, PolicyTypes.MANAGEMENT))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Management operations require a management policy.");
+        operations.require(operationId);
+    }
+
     private void applyManagementOperations(String domainId, String policyId, Set<String> desired) {
         var current = store.managementOperations(domainId, Set.of(policyId));
         for (var operationId : current) {
@@ -409,16 +416,25 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
         applyObjectGrants(domainId, policyId, desired, store::revokeObject);
     }
 
-    /** Validates a mapped grant before the caller resolves its target registration or retained-asset existence. */
-    public void validateRestoredObjectGrant(ObjectGrant grant) {
+    /** Validate the package policy and grant shape before looking up the target. */
+    public void validateRestoredObjectGrant(ObjectGrant grant, Integer policyType) {
         requireObjectGrantShape(grant);
+        if (!Objects.equals(policyType, PolicyTypes.OBJECT))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Policy " + grant.policyId()
+                    + " requires policy type " + PolicyTypes.OBJECT);
+    }
+
+    public void validateRestoredObjectPolicy(ObjectGrant grant) {
         store.validateObjectPolicyGrant(grant);
+    }
+
+    public void validateRestoredObjectTarget(ObjectGrant grant) {
+        requireActionScope(grant);
     }
 
     /**
      * Restores a policy's complete accepted grant set in the caller's transaction.
-     * The caller validates each input with validateRestoredObjectGrant and checks target registration before applying it.
-     * The local Action and ontology facts must have been saved before this call.
+     * The caller validates each input with validateRestoredObjectGrant and validates each accepted target before applying it.
      */
     public void restoreObjectGrants(String domainId, String policyId, List<ObjectGrant> grants) {
         store.requireObjectPolicy(domainId, policyId);
@@ -426,7 +442,6 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
         for (ObjectGrant grant : grants) {
             if (!domainId.equals(grant.target().domainId()) || !policyId.equals(grant.policyId()))
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid domain_id or policy_id in " + grant);
-            requireActionScope(grant);
             if (!desired.add(grant))
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Duplicate object grant: " + grant);
         }
@@ -613,12 +628,6 @@ public class AuthorizationPolicies implements DefinitionFirstPublication {
         Action action = (Action) row[0];
         requirePublishedActionScope(action.getStatus(), action.getTarget(),
                 () -> admin.getJSONRule(target.domainId()), grant.scope());
-    }
-
-    public void validateSnapshotGrant(Kind kind, String key, Verb verb, GrantScope scope,
-            String actionStatus, ActionTarget target, Map<String, Object> rule) {
-        requireGrant(kind, key, verb, scope, false);
-        if (verb == Verb.EXECUTE) requirePublishedActionScope(actionStatus, target, () -> rule, scope);
     }
 
     private static void requirePublishedActionScope(String status, ActionTarget target,
