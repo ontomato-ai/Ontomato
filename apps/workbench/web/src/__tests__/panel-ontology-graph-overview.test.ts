@@ -1026,3 +1026,26 @@ it("syncs applied neighborFilter bidirectionally without revision and keeps unap
     offset: 0,
   });
 });
+
+
+it.each(["forbidden", "error"] as const)("shows the initial %s state in place of the graph canvas", async (status) => {
+  const projection = overviewProjection();
+  let readable = false;
+  const { instance, element } = mountDirect(overviewManifest(), { [projection.id]: projection }, (request) => {
+    if (request.dataName !== "overview") return { status: "empty" };
+    if (readable) return { status: "ready", value: readyOverviewPayload() };
+    return status === "forbidden" ? { status } : { status, message: "Unavailable" };
+  });
+  const state = `[data-graph-state="${status}"]`;
+  await vi.waitFor(() => expect(element.querySelector(state)).not.toBeNull());
+  expect(element.querySelector(".mock-g6-canvas")).toBeNull();
+
+  readable = true;
+  if (status === "error") {
+    element.querySelector<HTMLButtonElement>(`${state} button`)!.click();
+  } else {
+    await instance.refreshObjects();
+  }
+  await vi.waitFor(() => expect(element.querySelector(".mock-g6-canvas")).not.toBeNull());
+  expect(element.querySelector(state)).toBeNull();
+});

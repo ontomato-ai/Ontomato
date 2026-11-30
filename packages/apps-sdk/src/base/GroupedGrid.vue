@@ -1497,7 +1497,7 @@ const gridCssVars = computed(() => ({
       <slot name="empty"></slot>
     </div>
 
-    <DataState v-else :result="gridDataResult" :labels="dataStateLabels">
+    <DataState v-else :result="gridDataResult" :labels="dataStateLabels" fill>
       <div class="sdk-grouped-grid-groups">
         <section
           v-for="(group, groupIndex) in renderedGroups"
@@ -1735,6 +1735,8 @@ const gridCssVars = computed(() => ({
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .sdk-grouped-grid-groups {

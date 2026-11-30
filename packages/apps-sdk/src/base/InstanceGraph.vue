@@ -8,6 +8,8 @@ import { ElPopover } from "element-plus/es/components/popover/index";
 import { ElOption, ElSelect } from "element-plus/es/components/select/index";
 import { ElSkeleton } from "element-plus/es/components/skeleton/index";
 import { ElSwitch } from "element-plus/es/components/switch/index";
+import { DataState } from "@ontomato/foundation-ui/data-state";
+import { useDataStateLabels } from "./data-state-labels";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { matchesObjectType, type PanelObjectRef } from "@ontomato/contracts/panel-manifest";
 import { directReadDeclaration } from "@ontomato/contracts/panel-projection";
@@ -214,6 +216,7 @@ function isVersionChangedError(reason: unknown): boolean {
 }
 
 const { t, te } = useI18n();
+const dataStateLabels = useDataStateLabels();
 const panel = usePanelContext();
 const member = useMember();
 
@@ -2153,10 +2156,10 @@ onBeforeUnmount(() => {
         {{ t("platform.graphRefresh") }}
       </button>
     </div>
-    <div v-if="forbidden" class="sdk-ontology-graph-notice is-warning" role="status" data-graph-state="forbidden">
+    <div v-if="forbidden && drawnNodeCount > 0" class="sdk-ontology-graph-notice is-warning" role="status" data-graph-state="forbidden">
       {{ t("platform.dataForbidden") }}
     </div>
-    <div v-else-if="errorMessage" class="sdk-ontology-graph-notice is-error" role="alert" data-graph-state="error">
+    <div v-else-if="errorMessage && drawnNodeCount > 0" class="sdk-ontology-graph-notice is-error" role="alert" data-graph-state="error">
       {{ errorMessage }}
     </div>
     <div
@@ -2194,7 +2197,14 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
-    <el-skeleton v-if="loading && drawnNodeCount === 0" :rows="6" animated class="sdk-ontology-graph-skeleton" />
+    <DataState
+      v-if="drawnNodeCount === 0 && (forbidden || errorMessage)"
+      :result="forbidden ? { status: 'forbidden' } : { status: 'error', message: errorMessage ?? '', retry: reload }"
+      :labels="dataStateLabels"
+      :data-graph-state="forbidden ? 'forbidden' : 'error'"
+      fill
+    />
+    <el-skeleton v-else-if="loading && drawnNodeCount === 0" :rows="6" animated class="sdk-ontology-graph-skeleton" />
     <div
       v-else-if="activeMode === 'overview' && overviewData?.status === 'GENERATING'"
       class="sdk-ontology-graph-notice is-info is-actionable"
@@ -2812,6 +2822,14 @@ onBeforeUnmount(() => {
 
 .sdk-ontology-graph-skeleton {
   padding: var(--spacing-lg);
+}
+.sdk-ontology-graph > :is(.el-empty, .sdk-ontology-graph-skeleton) {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
 }
 
 .sdk-ontology-graph-frame {

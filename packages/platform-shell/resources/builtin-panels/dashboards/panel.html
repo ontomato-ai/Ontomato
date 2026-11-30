@@ -38,6 +38,14 @@
     padding: var(--spacing-lg, 16px) var(--page-gutter, 20px) calc(var(--spacing-xl, 24px) + var(--pane-dock-space, 0px));
     box-sizing: border-box;
   }
+  /* Card selection routes editing actions; it should not frame the chart in the reading view. */
+  .db-canvas .sdk-grouped-grid-item.is-selected:not(.is-resizing) {
+    border-color: var(--sdk-border-color);
+    box-shadow: var(--shadow-card, none);
+  }
+  .db-canvas .sdk-grouped-grid-item.is-selected:not(.is-resizing):hover {
+    border-color: var(--sdk-border-color-dark, var(--sdk-border-color));
+  }
   .db-no-boards {
     flex: 1 1 auto;
     display: flex;

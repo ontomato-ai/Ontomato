@@ -1115,6 +1115,17 @@ async function download() {
   background-image: radial-gradient(var(--el-border-color) 1px, transparent 1px);
   background-size: 20px 20px;
 }
+.sdk-object-graph-canvas-stage > :is(.el-empty, .el-skeleton, .sdk-object-graph-canvas-error) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  padding: var(--spacing-lg, 16px);
+  box-sizing: border-box;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
 .sdk-object-graph-canvas-error {
   margin: 0;
   color: var(--el-color-danger-text);

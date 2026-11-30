@@ -24,10 +24,24 @@ function retry() {
 </script>
 
 <template>
-  <section v-if="message !== null">
+  <section v-if="message !== null" class="entry-resolution-failure">
     <PlatformPageHeader :title="t('platform.entryReadFailed')" />
-    <div class="platform-page-gutter">
-      <DataState :result="{ status: 'error', message, retry }" :labels="labels" />
+    <div class="entry-resolution-failure-body platform-page-gutter">
+      <DataState :result="{ status: 'error', message, retry }" :labels="labels" fill />
     </div>
   </section>
 </template>
+
+<style scoped>
+.entry-resolution-failure,
+.entry-resolution-failure-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.entry-resolution-failure {
+  height: 100%;
+}
+</style>
