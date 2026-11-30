@@ -286,7 +286,7 @@ defineExpose({ ...view, operations });
   height: 0;
 }
 [data-panel-overlay-root] .el-dialog:not(.is-fullscreen) {
-  max-width: calc(100% - 32px);
+  --dialog-available-width: calc(100% - var(--dialog-edge-gap));
 }
 [data-panel-overlay-root] .el-drawer:is(.ltr, .rtl) {
   max-width: 100%;

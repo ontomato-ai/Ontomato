@@ -268,7 +268,7 @@ async function onFileChange(event: Event) {
   background: var(--el-bg-color);
   border: 1px solid var(--el-border-color);
   border-radius: var(--radius-md, 8px);
-  max-width: 480px;
+  max-width: var(--dialog-min-width, 560px);
   padding: 16px 20px;
   width: 100%;
 }

@@ -227,6 +227,14 @@
     flex-direction: column;
     gap: var(--spacing-md);
   }
+  .vm-relation-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: var(--spacing-md);
+  }
+  .vm-relation-fields .sdk-object-form-fields {
+    min-width: 0;
+  }
   .vm-relation-ends {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -511,7 +519,7 @@
   <sdk-dialog
     :model-value="relationDialog"
     :title="t('visualModeling.createRelationTitle')"
-    :width="narrow ? '94%' : '400px'"
+    width="680px"
     :before-close="handleDialogClose"
     append-to-body
     destroy-on-close
@@ -524,14 +532,23 @@
         @saved="onRelationCreated"
         @discarded="closeDialog"
         @cancel="closeDialog"
-      ></projection>
+      >
+        <template #default>
+          <object-form-fields :fields="['/relationship']"></object-form-fields>
+          <div class="vm-relation-fields">
+            <object-form-fields :fields="['/fromclass', '/fromField']"></object-form-fields>
+            <object-form-fields :fields="['/toclass', '/toField']"></object-form-fields>
+          </div>
+          <object-form-fields rest></object-form-fields>
+        </template>
+      </projection>
     </div>
   </sdk-dialog>
 
   <sdk-dialog
     :model-value="editRelationDialog"
     :title="t('visualModeling.editRelationTitle')"
-    :width="narrow ? '94%' : '400px'"
+    width="680px"
     :before-close="handleDialogClose"
     append-to-body
     destroy-on-close

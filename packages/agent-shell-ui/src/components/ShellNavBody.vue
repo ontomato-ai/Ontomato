@@ -505,7 +505,8 @@ onBeforeUnmount(() => {
 .session-rename { display: flex; align-items: center; gap: 4px; width: 100%; padding: 4px; box-sizing: border-box; }
 .session-rename input { width: 100%; min-width: 0; height: 28px; box-sizing: border-box; border: 1px solid var(--el-color-primary); border-radius: var(--radius-sm); background: var(--el-bg-color); color: var(--el-text-color-primary); font: inherit; }
 .session-rename button { flex: 0 0 24px; display: grid; place-items: center; border: 0; background: transparent; color: var(--el-text-color-secondary); }
-.rename-dialog { position: fixed; inset: 0; box-sizing: border-box; width: min(420px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: auto; border: 1px solid var(--el-border-color-light); border-radius: var(--radius-lg); background: var(--el-bg-color-overlay); color: var(--el-text-color-primary); box-shadow: var(--elevation-modal); }
+.rename-dialog { position: fixed; inset: 0; box-sizing: border-box; width: min(var(--dialog-min-width, 560px), calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: auto; border: 1px solid var(--el-border-color-light); border-radius: var(--radius-lg); background: var(--el-bg-color-overlay); color: var(--el-text-color-primary); box-shadow: var(--elevation-modal); }
+.delete-dialog { width: min(420px, calc(100vw - 32px)); }
 .rename-dialog::backdrop { background: var(--el-overlay-color-lighter); }
 .rename-form header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--el-border-color-lighter); }
 .rename-form h2 { margin: 0; font-size: var(--text-title); line-height: var(--leading-title); font-weight: var(--font-semibold); }

@@ -47,6 +47,8 @@
 
   /* Shared component rhythm; page frames retain their own layout. */
   --dialog-padding: var(--spacing-lg-xl);
+  --dialog-min-width: 560px;
+  --dialog-edge-gap: 32px;
   --component-gap: var(--spacing-sm);
   --surface-padding: var(--spacing-lg);
   --conversation-message-gap: var(--spacing-xl);

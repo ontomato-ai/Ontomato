@@ -68,7 +68,12 @@ html.dark .el-loading-mask {
 
 .el-dialog {
   padding: 0;
-  max-width: calc(100vw - 32px);
+}
+
+.el-dialog:not(.is-fullscreen) {
+  --dialog-available-width: calc(100vw - var(--dialog-edge-gap));
+  min-width: min(var(--dialog-min-width), var(--dialog-available-width));
+  max-width: var(--dialog-available-width);
 }
 
 .el-drawer {
