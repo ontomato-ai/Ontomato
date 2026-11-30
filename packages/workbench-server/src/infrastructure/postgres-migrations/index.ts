@@ -81,9 +81,6 @@ import {
   CHAT_SNAPSHOT_FACT_RETIREMENT_VERSION,
   migrateChatSnapshotFactRetirement,
 } from "./20260901-chat-snapshot-fact-retirement/migration.js";
-import { ensureReportDeliverableToggleSchema } from "./20260901-report-deliverable-toggle/schema.js";
-import { ensureAnalysisReportSummaryPositionSchema } from "./20260918-analysis-report-summary-position/schema.js";
-import { ensureAnalysisAgentHotReportSchema } from "./20260929-analysis-agent-hot-report/schema.js";
 import {
   QUERY_RUN_BACKEND_SESSIONS_NAME,
   QUERY_RUN_BACKEND_SESSIONS_VERSION,
@@ -319,18 +316,6 @@ export const POSTGRES_MIGRATION_REGISTRY: MigrationRegistration[] = [
   {
     directory: "20260827-core-schema-baseline",
     ensureSchema: ensureCoreSchemaBaseline,
-  },
-  {
-    directory: "20260901-report-deliverable-toggle",
-    ensureSchema: ensureReportDeliverableToggleSchema,
-  },
-  {
-    directory: "20260918-analysis-report-summary-position",
-    ensureSchema: ensureAnalysisReportSummaryPositionSchema,
-  },
-  {
-    directory: "20260929-analysis-agent-hot-report",
-    ensureSchema: ensureAnalysisAgentHotReportSchema,
   },
   {
     directory: "20260625-business-storage-v1",
