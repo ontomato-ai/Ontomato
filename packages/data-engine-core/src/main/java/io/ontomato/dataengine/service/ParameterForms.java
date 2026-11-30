@@ -65,7 +65,9 @@ public final class ParameterForms {
           Parameter.TYPE_TIME_ARRAY,
           Parameter.TYPE_ONTOOBJ,
           Parameter.TYPE_DATASET,
-          Parameter.TYPE_VECTOR);
+          Parameter.TYPE_FILE);
+
+  private static final long MAX_FILE_METADATA_BYTES = 10L * 1024L * 1024L;
 
   private static final ObjectReader JSON_VALUE =
       JSON.readerFor(Object.class)
@@ -73,7 +75,7 @@ public final class ParameterForms {
               DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS,
               DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
-  /** Whether a context takes parameters of a type: an Action form every type, a scheduled task no object, dataset or vector. */
+  /** Whether a context takes parameters of a type: an Action form every type, a scheduled task no object, dataset or file. */
   public static boolean supports(String type, Context context) {
     return SCHEDULED_TYPES.contains(type)
         || context == Context.INTERACTIVE && CONTAINERS.contains(type);
@@ -115,8 +117,11 @@ public final class ParameterForms {
           zh ? "JSON 数组，如 [\"2026-11-09\"]" : "A JSON array, e.g. [\"2026-11-09\"]";
       case Parameter.TYPE_DATASET ->
           zh ? "由对象组成的 JSON 数组，如 [{\"id\": 1}]" : "A JSON array of objects, e.g. [{\"id\": 1}]";
-      case Parameter.TYPE_ONTOOBJ, Parameter.TYPE_VECTOR ->
+      case Parameter.TYPE_ONTOOBJ ->
           zh ? "JSON 对象，如 {\"id\": 1}" : "A JSON object, e.g. {\"id\": 1}";
+      case Parameter.TYPE_FILE ->
+          zh ? "文件元信息 JSON，如 {\"name\": \"doc.pdf\", \"size\": 1024, \"mime\": \"application/pdf\"}"
+              : "File metadata JSON, e.g. {\"name\": \"doc.pdf\", \"size\": 1024, \"mime\": \"application/pdf\"}";
       default -> parameter.getDescription();
     };
   }
@@ -155,7 +160,15 @@ public final class ParameterForms {
       String text = texts.path(name).asText();
       if (text.length() > Context.INTERACTIVE.textMax) errors.add(tooLong(field, zh));
       else if (Parameter.TYPE_STRING.equals(type) || Parameter.TYPE_TIME.equals(type)) values.put(name, text);
-      else {
+      else if (Parameter.TYPE_FILE.equals(type)) {
+        if (text.isBlank() || text.strip().equals("null")) {
+          values.put(name, null);
+        } else {
+          Object value = json(text);
+          if (validFileMetadata(value)) values.put(name, value);
+          else errors.add(invalid(field, type, Context.INTERACTIVE, name, zh));
+        }
+      } else {
         Object value = json(text);
         if (text.strip().equals("null") || value != null && MetricViewBindings.accepts(type, value) && finite(value)) values.put(name, value);
         else errors.add(invalid(field, type, Context.INTERACTIVE, name, zh));
@@ -256,6 +269,19 @@ public final class ParameterForms {
     return true;
   }
 
+  private static boolean validFileMetadata(Object value) {
+    if (!(value instanceof Map<?, ?> map)) return false;
+    Object name = map.get("name");
+    Object size = map.get("size");
+    Object mime = map.get("mime");
+    if (!(name instanceof String fileName) || fileName.isBlank()) return false;
+    if (!(size instanceof Number bytes) || !finite(bytes)) return false;
+    long length = bytes.longValue();
+    if (length <= 0 || length > MAX_FILE_METADATA_BYTES) return false;
+    if (mime != null && (!(mime instanceof String mimeText) || mimeText.isBlank())) return false;
+    return !map.containsKey("path") && !map.containsKey("uploadFilePath");
+  }
+
   private static String code(String type, Context context) {
     if (context == Context.SCHEDULED)
       return type.contains("TIME")
@@ -263,7 +289,7 @@ public final class ParameterForms {
           : type.contains("NUMBER") ? "invalid_number" : "invalid_array";
     return switch (type) {
       case Parameter.TYPE_NUMBER -> "invalid_number";
-      case Parameter.TYPE_ONTOOBJ, Parameter.TYPE_VECTOR -> "invalid_object";
+      case Parameter.TYPE_ONTOOBJ, Parameter.TYPE_FILE -> "invalid_object";
       default -> "invalid_array";
     };
   }

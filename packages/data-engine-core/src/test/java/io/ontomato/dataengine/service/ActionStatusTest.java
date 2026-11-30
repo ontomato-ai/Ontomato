@@ -136,7 +136,7 @@ class ActionStatusTest {
     stored.setCodeSegments(null);
     var parameter = new Parameter();
     parameter.setName("values");
-    parameter.setType(Parameter.TYPE_VECTOR);
+    parameter.setType(Parameter.TYPE_FILE);
     stored.getFunction().setParameters(List.of(parameter));
     String brief = "Imported search text";
     String vector = "[0.25,0.75]";

@@ -288,12 +288,19 @@ public class MetricViewController {
 		}
 	}
 
+	private static final long MAX_IMPORT_FILE_BYTES = 10L * 1024L * 1024L;
+
 	@PostMapping("/metricView/import")
 	@ResponseBody
 	public JSONObject importMetricViews(@RequestHeader(value = ControllerConst.LANG_HEADER_KEY, required = false) String lang,
 			@RequestParam("file") MultipartFile file) {
 		JSONObject ret = new JSONObject();
 		try {
+			if (file.getSize() > MAX_IMPORT_FILE_BYTES) {
+				ret.put("success", false);
+				ret.put("message", "File size exceeds 10MB limit");
+				return ret;
+			}
 			ret = metricViewService.importMetricViews(file.getBytes(), lang);
 		} catch (org.springframework.web.server.ResponseStatusException e) {
             throw e;

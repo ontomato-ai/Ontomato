@@ -67,6 +67,8 @@ public final class MetricViewBindings {
         Parameter p = function.getParameters().get(i);
         if (p.getName() == null || p.getName().isBlank())
           throw new IllegalArgumentException("Function.parameters[" + i + "].name: expected a nonempty parameter name");
+        if (!Function.OPERATION_WRITE.equals(function.getOperation()) && Parameter.TYPE_FILE.equals(p.getType()))
+          throw new IllegalArgumentException("Parameter '" + p.getName() + "': TYPE_FILE is only supported on write Actions");
         if (!names.add(p.getName()))
           throw new IllegalArgumentException("Function.parameters[" + i + "].name: duplicate parameter '" + p.getName() + "'");
         if (!values.containsKey(p.getName()))
@@ -100,7 +102,7 @@ public final class MetricViewBindings {
           value instanceof List<?> list && list.stream().allMatch(v -> v instanceof String);
       case Parameter.TYPE_NUMBER_ARRAY ->
           value instanceof List<?> list && list.stream().allMatch(v -> v instanceof Number);
-      case Parameter.TYPE_ONTOOBJ, Parameter.TYPE_VECTOR -> value instanceof Map<?, ?>;
+      case Parameter.TYPE_ONTOOBJ, Parameter.TYPE_FILE -> value instanceof Map<?, ?>;
       case Parameter.TYPE_DATASET ->
           value instanceof List<?> list && list.stream().allMatch(v -> v instanceof Map<?, ?>);
       default -> throw new IllegalArgumentException("Unknown parameter type: " + type);

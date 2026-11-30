@@ -856,12 +856,19 @@ public class ActionController {
 		}
 	}
 
+	private static final long MAX_IMPORT_FILE_BYTES = 10L * 1024L * 1024L;
+
 	@PostMapping("/action/import")
 	@ResponseBody
 	public JSONObject importActions(@RequestHeader(value = ControllerConst.LANG_HEADER_KEY, required = false) String lang,
 			@RequestParam("file") MultipartFile file) {
 		JSONObject ret = new JSONObject();
 		try {
+			if (file.getSize() > MAX_IMPORT_FILE_BYTES) {
+				ret.put("success", false);
+				ret.put("message", "File size exceeds 10MB limit");
+				return ret;
+			}
 			ret = actionService.importActions(file.getBytes(), lang);
 		} catch (Exception e) {
             if (e instanceof ActionAuthorization.Denied denied) throw denied;
