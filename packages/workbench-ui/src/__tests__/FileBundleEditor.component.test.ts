@@ -119,7 +119,7 @@ describe("FileBundleEditor", () => {
       { path: "query.json", content: "" },
     ]);
 
-    // 4. Deleting main.py in a multi-file Python bundle is still blocked even when empty.
+    // 4. Deleting main.py in a multi-file Python bundle or with uppercase .JSON is blocked (Java requires lowercase .json).
     const pythonBundle = mountEditor({
       modelValue: [
         { path: "main.py", content: "" },
@@ -127,6 +127,24 @@ describe("FileBundleEditor", () => {
       ],
     });
     expect(pythonBundle.find('[data-file-path="main.py"] [data-file-action="delete"]').exists()).toBe(false);
+
+    const uppercaseJson = mountEditor({
+      modelValue: [
+        { path: "main.py", content: "" },
+        { path: "query.JSON", content: "{\"answer\":{\"steps\":[]}}" },
+      ],
+    });
+    expect(uppercaseJson.find('[data-file-path="main.py"] [data-file-action="delete"]').exists()).toBe(false);
+
+    // 5. Preserves exact legal path characters (no trimming of leading/trailing spaces).
+    await pythonBundle.get('[data-file-action="add"]').trigger("click");
+    await pythonBundle.get("[data-file-path-input]").setValue(" padded.py ");
+    await pythonBundle.get("[data-file-path-confirm]").trigger("click");
+    expect(pythonBundle.emitted("update:modelValue")?.[0]?.[0]).toEqual([
+      { path: "main.py", content: "" },
+      { path: "helper.py", content: "def f(): return 1" },
+      { path: " padded.py ", content: "" },
+    ]);
   });
 
   it("renames and deletes non-entry files and hides mutating controls in readOnly or disabled mode", async () => {

@@ -185,43 +185,30 @@ function withParameterValues(draft: Record<string, unknown>, parameters: Record<
 }
 
 const explainDraftFileSchema = z.object({ path: z.string().min(1), content: z.string() }).strict();
-const explainDraftInputSchema = z.object({
-  draft: runtimeJsonObjectSchema.optional(),
-  operation: z.enum(["OPERATION_READ", "OPERATION_WRITE"]).optional(),
-  files: z.array(explainDraftFileSchema).min(1).optional(),
-  // Accept both the SDK read-operation envelope (`parameters: {}`) and direct function parameter definition arrays.
-  parameters: z.union([z.array(runtimeJsonObjectSchema), runtimeJsonObjectSchema]).optional(),
-  columnLabels: runtimeJsonObjectSchema.nullish(),
-  bindingId: z.string().min(1).optional(),
-}).strict();
 
 function explainDraftBody(call: z.infer<typeof panelReadOperationCallSchema>) {
-  const parsed = explainDraftInputSchema.parse(call.input);
-  const rawDraft = parsed.draft;
-  const embedded = rawDraft && typeof rawDraft.function === "object" && rawDraft.function !== null && !Array.isArray(rawDraft.function)
-    ? rawDraft.function as Record<string, unknown>
-    : rawDraft;
-  const operation = parsed.operation
-    ?? (typeof embedded?.operation === "string" ? embedded.operation : "OPERATION_READ");
-  const candidateFiles = parsed.files ?? (Array.isArray(embedded?.files) ? embedded.files : undefined);
-  const validatedFiles = z.array(explainDraftFileSchema).min(1).safeParse(candidateFiles);
+  const { draft } = trialInput(call);
+  const embedded = draft && typeof draft.function === "object" && draft.function !== null && !Array.isArray(draft.function)
+    ? draft.function as Record<string, unknown>
+    : draft;
+  const rawOperation = typeof embedded?.operation === "string" ? embedded.operation : "OPERATION_READ";
+  const operation = rawOperation === "OPERATION_WRITE" ? "OPERATION_WRITE" : "OPERATION_READ";
+  const validatedFiles = z.array(explainDraftFileSchema).min(1).safeParse(embedded?.files);
   if (!validatedFiles.success) {
     throw new HttpError(400, "Function files are required to explain a draft", "FUNCTION_FILES_REQUIRED");
   }
-  const parameters = Array.isArray(parsed.parameters)
-    ? parsed.parameters
-    : (Array.isArray(embedded?.parameters) ? embedded.parameters : []);
+  const parameters = Array.isArray(embedded?.parameters) ? embedded.parameters : [];
   const returnDef = embedded?.returnDef && typeof embedded.returnDef === "object" && !Array.isArray(embedded.returnDef)
     ? embedded.returnDef as Record<string, unknown>
     : null;
-  const columnLabels = parsed.columnLabels ?? (returnDef?.columnLabels && typeof returnDef.columnLabels === "object" && !Array.isArray(returnDef.columnLabels)
+  const columnLabels = returnDef?.columnLabels && typeof returnDef.columnLabels === "object" && !Array.isArray(returnDef.columnLabels)
     ? returnDef.columnLabels
-    : undefined);
+    : undefined;
   return {
     operation,
     files: validatedFiles.data,
     parameters,
-    ...(columnLabels !== undefined && columnLabels !== null ? { columnLabels } : {}),
+    ...(columnLabels !== undefined ? { columnLabels } : {}),
   };
 }
 
@@ -423,18 +410,18 @@ export const m5ServerOperations = [
       const failures = job.failures ?? [];
       const targetFailure = failures.find((entry) => entry.id === target.primaryKey) ?? failures[0];
       if (targetFailure || (job.failed ?? 0) > 0 || job.status === "failed") {
-        throw new HttpError(
-          422,
-          targetFailure?.message || "The owner failed to re-explain the function",
-          "FUNCTION_REEXPLAIN_FAILED",
-        );
+        return {
+          kind: "failure",
+          code: "FUNCTION_REEXPLAIN_FAILED",
+          message: targetFailure?.message || "The owner failed to re-explain the function",
+        };
       }
       if (job.status === "interrupted" && (job.succeeded ?? 0) === 0) {
-        throw new HttpError(
-          409,
-          "Function re-explanation was interrupted before completion",
-          "FUNCTION_REEXPLAIN_INTERRUPTED",
-        );
+        return {
+          kind: "failure",
+          code: "FUNCTION_REEXPLAIN_INTERRUPTED",
+          message: "Function re-explanation was interrupted before completion",
+        };
       }
       const data = runtimeJsonObjectSchema.parse(job);
       return {

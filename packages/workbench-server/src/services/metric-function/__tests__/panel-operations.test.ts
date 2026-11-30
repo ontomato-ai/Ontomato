@@ -575,7 +575,7 @@ describe("metric and function panel server operations", () => {
       ]);
       expect(JSON.parse(String(reHost.sent[0]?.init.body))).toEqual({ ids: ["f1"], missingOnly: false });
 
-      // (b) completed with per-function failure throws 422 with exact failure message
+      // (b) completed with per-function failure returns a confirmed failure outcome with exact message
       const failingHost = hostWith((path, init) => {
         if (path === "/api/data-query/function/reExplain" && init.method === "POST") {
           return Response.json({
@@ -597,13 +597,13 @@ describe("metric and function panel server operations", () => {
           },
         });
       });
-      await expect(reExplain.execute(failingHost.host, functionTarget, {})).rejects.toMatchObject({
-        status: 422,
+      await expect(reExplain.execute(failingHost.host, functionTarget, {})).resolves.toEqual({
+        kind: "failure",
         code: "FUNCTION_REEXPLAIN_FAILED",
         message: "Missing query_runtime import",
       });
 
-      // (c) interrupted job with 0 succeeded throws 409
+      // (c) interrupted job with 0 succeeded returns a confirmed failure outcome
       const interruptedHost = hostWith((path, init) => {
         if (path === "/api/data-query/function/reExplain" && init.method === "POST") {
           return Response.json({
@@ -616,16 +616,17 @@ describe("metric and function panel server operations", () => {
           data: { jobId: "job-3", status: "interrupted", total: 1, processed: 0, succeeded: 0, skipped: 0, failed: 0, failures: [] },
         });
       });
-      await expect(reExplain.execute(interruptedHost.host, functionTarget, {})).rejects.toMatchObject({
-        status: 409,
+      await expect(reExplain.execute(interruptedHost.host, functionTarget, {})).resolves.toEqual({
+        kind: "failure",
         code: "FUNCTION_REEXPLAIN_INTERRUPTED",
+        message: "Function re-explanation was interrupted before completion",
       });
     } finally {
       reExplainPollOptions.intervalMs = prevInterval;
     }
   });
 
-  it("explains unsaved function and metric-view drafts in the exact SDK { draft, parameters: {} } envelope and direct shape", async () => {
+  it("explains unsaved function and metric-view drafts using only the single registered { draft, parameters } schema", async () => {
     const explainDraft = read(EXPLAIN_FUNCTION_DRAFT);
 
     // 1. Exact SDK panel request shape for function-detail: { draft, parameters: {} }
@@ -638,14 +639,14 @@ describe("metric and function panel server operations", () => {
       },
       parameters: {},
     };
-    expect(explainDraft.inputSchema.safeParse(fnSdkInput).success).toBe(true);
+    const parsedFnInput = explainDraft.inputSchema.parse(fnSdkInput);
     const fnDraftHost = hostWith(() => Response.json({
       success: true,
       data: { explanationRef: "ref-fn-1", codeHash: "abc", explanationVersion: 2, codeSegments: [] },
     }));
     const fnDraftResult = await explainDraft.execute(fnDraftHost.host, {
       target: functionTarget,
-      input: fnSdkInput,
+      input: parsedFnInput,
     });
     expect(fnDraftResult).toEqual({
       kind: "json",
@@ -676,14 +677,14 @@ describe("metric and function panel server operations", () => {
       },
       parameters: {},
     };
-    expect(explainDraft.inputSchema.safeParse(mvSdkInput).success).toBe(true);
+    const parsedMvInput = explainDraft.inputSchema.parse(mvSdkInput);
     const mvDraftHost = hostWith(() => Response.json({
       success: true,
       data: { explanationRef: "ref-mv-2", codeHash: "def", explanationVersion: 2, codeSegments: [] },
     }));
     const mvDraftResult = await explainDraft.execute(mvDraftHost.host, {
       target: metricTarget,
-      input: mvSdkInput,
+      input: parsedMvInput,
     });
     expect(mvDraftResult).toEqual({
       kind: "json",
@@ -699,29 +700,14 @@ describe("metric and function panel server operations", () => {
       columnLabels: { revenue: "Revenue" },
     });
 
-    // 3. Direct call shape without draft wrapper
-    const directHost = hostWith(() => Response.json({
-      success: true,
-      data: { explanationRef: "ref-direct-3", codeHash: "ghi", explanationVersion: 2, codeSegments: [] },
-    }));
-    const directResult = await explainDraft.execute(directHost.host, {
-      input: {
-        operation: "OPERATION_READ",
-        files: [{ path: "main.py", content: "# ontomato-python:2" }],
-        parameters: [{ name: "dept", type: "TYPE_STRING" }],
-        columnLabels: { cnt: "Count" },
-      },
-    });
-    expect(directResult).toEqual({
-      kind: "json",
-      value: { explanationRef: "ref-direct-3", codeHash: "ghi", explanationVersion: 2, codeSegments: [] },
-    });
-    expect(JSON.parse(String(directHost.sent[0]?.init.body))).toEqual({
+    // 3. Rejects non-draft direct shapes at both the registered inputSchema and execute()
+    const directInput = {
       operation: "OPERATION_READ",
       files: [{ path: "main.py", content: "# ontomato-python:2" }],
       parameters: [{ name: "dept", type: "TYPE_STRING" }],
-      columnLabels: { cnt: "Count" },
-    });
+    };
+    expect(explainDraft.inputSchema.safeParse(directInput).success).toBe(false);
+    await expect(explainDraft.execute(mvDraftHost.host, { input: directInput })).rejects.toThrow();
   });
 
   it("declares each operation with its effect, result and target", () => {

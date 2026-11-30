@@ -148,33 +148,32 @@ function canRenameFile(file: CodeBundleFile): boolean {
 function canDeleteFile(file: CodeBundleFile): boolean {
   if (isReadOnly.value || normalizedFiles.value.length <= 1) return false;
   if (file.path !== props.entryPath) return true;
-  // Allow removing an empty main.py only when doing so leaves a single .json file (pure-DSL convenience submission).
+  // Allow removing an empty main.py only when doing so leaves a single lowercase .json file (matching Java pure-DSL acceptance).
   if (file.content.trim().length > 0) return false;
   const remaining = normalizedFiles.value.filter((item) => item.path !== props.entryPath);
-  return remaining.length === 1 && remaining[0]!.path.toLowerCase().endsWith(".json");
+  return remaining.length === 1 && remaining[0]!.path.endsWith(".json");
 }
 
 function validateFilePath(candidate: string, ignorePath?: string): string | null {
-  const trimmed = candidate.trim();
-  if (!trimmed) return t("platform.fileBundlePathRequired");
+  if (!candidate.trim()) return t("platform.fileBundlePathRequired");
   if (
-    trimmed.startsWith("/")
-    || trimmed.endsWith("/")
-    || trimmed.includes("\\")
-    || trimmed.includes(":")
-    || /[\u0000-\u001F\u007F]/u.test(trimmed)
+    candidate.startsWith("/")
+    || candidate.endsWith("/")
+    || candidate.includes("\\")
+    || candidate.includes(":")
+    || /[\u0000-\u001F\u007F]/u.test(candidate)
   ) {
     return t("platform.fileBundlePathInvalid");
   }
-  const segments = trimmed.split("/");
+  const segments = candidate.split("/");
   if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
     return t("platform.fileBundlePathInvalid");
   }
-  if (RESERVED_PATHS.has(trimmed)) {
-    return t("platform.fileBundlePathReserved", { path: trimmed });
+  if (RESERVED_PATHS.has(candidate)) {
+    return t("platform.fileBundlePathReserved", { path: candidate });
   }
-  if (normalizedFiles.value.some((file) => file.path === trimmed && file.path !== ignorePath)) {
-    return t("platform.fileBundlePathDuplicate", { path: trimmed });
+  if (normalizedFiles.value.some((file) => file.path === candidate && file.path !== ignorePath)) {
+    return t("platform.fileBundlePathDuplicate", { path: candidate });
   }
   return null;
 }
@@ -209,24 +208,24 @@ function cancelPathEditor() {
 
 function confirmPathEditor() {
   if (isReadOnly.value || !pathMode.value) return;
-  const trimmed = pathDraft.value.trim();
+  const candidate = pathDraft.value;
   const ignore = pathMode.value === "rename" ? renameSourcePath.value : undefined;
-  const error = validateFilePath(trimmed, ignore);
+  const error = validateFilePath(candidate, ignore);
   if (error) {
     pathError.value = error;
     return;
   }
   const next = cloneFiles();
   if (pathMode.value === "add") {
-    const initialContent = trimmed.toLowerCase().endsWith(".json") ? "{\n}\n" : "";
-    next.push({ path: trimmed, content: initialContent });
-    activePath.value = trimmed;
+    const initialContent = candidate.endsWith(".json") ? "{\n}\n" : "";
+    next.push({ path: candidate, content: initialContent });
+    activePath.value = candidate;
     emit("update:modelValue", next);
   } else {
     const source = renameSourcePath.value;
-    if (trimmed !== source) {
-      const updated = next.map((file) => (file.path === source ? { ...file, path: trimmed } : file));
-      if (activePath.value === source) activePath.value = trimmed;
+    if (candidate !== source) {
+      const updated = next.map((file) => (file.path === source ? { ...file, path: candidate } : file));
+      if (activePath.value === source) activePath.value = candidate;
       emit("update:modelValue", updated);
     }
   }

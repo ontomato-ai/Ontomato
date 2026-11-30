@@ -509,6 +509,12 @@ function mountMetricViewsApp(initialAddress: string = CATALOG_PATH) {
           truncation: { rowLimit: 20000, hint: "Narrow the date filter" },
         });
       }
+      if (body.operationId === "explainDraft.explainDraft") {
+        return Response.json({
+          kind: "json",
+          value: { explanationRef: "mv-explain-ref-1", codeHash: "h1", explanationVersion: 2, codeSegments: [] },
+        });
+      }
       return Response.json({ kind: "json", value: {} });
     }
 
@@ -613,6 +619,23 @@ function mountMetricViewsApp(initialAddress: string = CATALOG_PATH) {
                 resultSchema: {},
                 batch: false,
                 ...(deleteUnavailable ? { unavailable: deleteUnavailable } : {}),
+              },
+            },
+          });
+        }
+        if (member === "explainDraft") {
+          return Response.json({
+            status: "ready",
+            value: {
+              explainDraft: {
+                kind: "action",
+                handlerRef: EXPLAIN_FUNCTION_DRAFT,
+                label: "Explain draft",
+                effect: "read",
+                target: { source: "draft", slot: "definition" },
+                inputSchema: {},
+                resultSchema: {},
+                batch: false,
               },
             },
           });
@@ -1234,6 +1257,55 @@ describe("metric-views two-entry builtin panels", () => {
           && (harness.context()?.state?.testParameters as Record<string, unknown> | undefined)?.year === 2030,
         "explicit agent testParameters patch overrides when switching from binding",
       );
+    } finally {
+      mounted.app.unmount();
+    }
+  });
+
+  it("explains the current metric-view draft by sending { draft, parameters: {} } and attaching explanationRef", async () => {
+    const harness = mountMetricViewsApp(panelAddress(DETAIL_PATH, { selected: "mv-1" }));
+    const mounted = await harness.open();
+    try {
+      await waitFor(
+        () => mounted.element.querySelector(".mv-draft-explain-bar button") !== null,
+        "explain draft button rendered on metric-view detail",
+      );
+      const explainBtn = mounted.element.querySelector<HTMLButtonElement>(".mv-draft-explain-bar button")!;
+      explainBtn.click();
+      await waitFor(
+        () => harness.readOperations.includes("explainDraft.explainDraft")
+          && mounted.element.querySelector(".mv-draft-explain-bar.is-ready") !== null,
+        "metric-view explain draft completes and marks ready",
+      );
+      expect(harness.readCalls.at(-1)).toMatchObject({
+        operationId: "explainDraft.explainDraft",
+        input: {
+          draft: {
+            function: {
+              files: expect.arrayContaining([expect.objectContaining({ path: "main.py" })]),
+            },
+          },
+          parameters: {},
+        },
+      });
+
+      // Agent-invoked explainDraft also assembles { draft, parameters: {} } and attaches explanationRef.
+      const agentRes = await harness.controller()!.executeAction!({
+        operation: "explainDraft.explainDraft",
+        agentRun: AGENT_RUN,
+      });
+      expect(agentRes).toMatchObject({ ok: true });
+      expect(harness.readCalls.at(-1)).toMatchObject({
+        operationId: "explainDraft.explainDraft",
+        input: {
+          draft: {
+            function: {
+              files: expect.arrayContaining([expect.objectContaining({ path: "main.py" })]),
+            },
+          },
+          parameters: {},
+        },
+      });
     } finally {
       mounted.app.unmount();
     }

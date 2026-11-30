@@ -266,12 +266,14 @@ const resolvedLanguage = computed<string | null>(() => {
   return null;
 });
 
+const hasExplicitFiles = computed(() => Array.isArray(annotated.value?.files) && annotated.value!.files!.length > 0);
+
 const activeFileLanguage = computed<string | null>(() => {
   const file = activeFile.value;
   if (isMultiFile.value && file) {
     return file.language ?? inferLanguageFromPath(file.path) ?? resolvedLanguage.value;
   }
-  return resolvedLanguage.value ?? file?.language ?? inferLanguageFromPath(file?.path);
+  return resolvedLanguage.value ?? file?.language ?? (hasExplicitFiles.value ? inferLanguageFromPath(file?.path) : null);
 });
 
 const normalizedLanguage = computed(() => normalizeCodeLanguage(activeFileLanguage.value));

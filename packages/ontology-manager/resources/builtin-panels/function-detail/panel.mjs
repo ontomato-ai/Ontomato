@@ -130,13 +130,6 @@ await mountPanel({
 
     const explainDraftOp = usePanelOperation("explainDraft", "explainDraft", {
       available: () => canExplainDraft.value,
-      prepareInput: (provided) => {
-        pendingExplainSnapshot = {
-          token: formContextToken,
-          signature: explainSnapshotSignature.value,
-        };
-        return provided;
-      },
       onSettled: (result) => {
         const snapshot = pendingExplainSnapshot;
         pendingExplainSnapshot = null;
@@ -164,13 +157,21 @@ await mountPanel({
     });
     const explainDraftRunning = explainDraftOp.running;
 
+    watch(
+      explainDraftRunning,
+      (running) => {
+        if (!running) return;
+        explainDraftError.value = "";
+        pendingExplainSnapshot = {
+          token: formContextToken,
+          signature: explainSnapshotSignature.value,
+        };
+      },
+      { flush: "sync" },
+    );
+
     function runExplainDraft() {
       if (explainDraftRunning.value || !canExplainDraft.value) return;
-      explainDraftError.value = "";
-      pendingExplainSnapshot = {
-        token: formContextToken,
-        signature: explainSnapshotSignature.value,
-      };
       void explainDraftOp.run();
     }
 

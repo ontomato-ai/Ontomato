@@ -997,12 +997,12 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
 
   it("enables explain draft on create & edit, clears stale explanationRef on file edit, and ignores stale in-flight explain results", async () => {
     let resolveExplain: ((response: Response) => void) | null = null;
-    let explainCalls = 0;
+    const explainBodies: Record<string, unknown>[] = [];
     const app = await mountFunctionsApp({
       initialPath: panelAddress(DETAIL_PATH, { selected: "fn-read-1" }),
       askUnsaved: async () => true,
-      onExplainDraft: () => {
-        explainCalls += 1;
+      onExplainDraft: (body) => {
+        explainBodies.push(body);
         return new Promise<Response>((resolve) => {
           resolveExplain = resolve;
         });
@@ -1016,11 +1016,22 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
         expect(explainBtn).toBeDefined();
       });
 
-      // Click Explain draft and resolve it -> ready state appears and Save enables with explanationRef attached.
+      // Click Explain draft and assert the actual SDK request body includes { draft, parameters: {} } with current files.
       explainBtn!.click();
       await vi.waitFor(() => {
-        expect(explainCalls).toBe(1);
+        expect(explainBodies).toHaveLength(1);
         expect(resolveExplain).not.toBeNull();
+      });
+      expect(explainBodies[0]).toMatchObject({
+        call: {
+          input: {
+            draft: {
+              operation: "OPERATION_READ",
+              files: [{ path: "main.py" }],
+            },
+            parameters: {},
+          },
+        },
       });
       resolveExplain!(Response.json({
         kind: "json",
@@ -1042,12 +1053,25 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
         expect(app.element.querySelector(".fn-draft-explain-bar.is-ready")).toBeNull();
       });
 
-      // Trigger explain #2, then edit /files again BEFORE it resolves -> stale response is ignored.
+      // Trigger explain #2, assert updated draft includes helper.py, then edit /files again BEFORE it resolves -> stale response is ignored.
       explainBtn = app.element.querySelector<HTMLButtonElement>(".fn-draft-explain-bar button")!;
       explainBtn.click();
       await vi.waitFor(() => {
-        expect(explainCalls).toBe(2);
+        expect(explainBodies).toHaveLength(2);
         expect(resolveExplain).not.toBeNull();
+      });
+      expect(explainBodies[1]).toMatchObject({
+        call: {
+          input: {
+            draft: {
+              files: expect.arrayContaining([
+                expect.objectContaining({ path: "main.py" }),
+                expect.objectContaining({ path: "helper.py" }),
+              ]),
+            },
+            parameters: {},
+          },
+        },
       });
       app.element.querySelector<HTMLButtonElement>('[data-file-path="helper.py"] [data-file-action="delete"]')!.click();
       await nextTick();
@@ -1067,7 +1091,7 @@ describe("Functions two-entry panels (catalog -> detail)", () => {
       });
       explainBtn!.click();
       await vi.waitFor(() => {
-        expect(explainCalls).toBe(3);
+        expect(explainBodies).toHaveLength(3);
         expect(resolveExplain).not.toBeNull();
       });
       await app.router.push(panelAddress(DETAIL_PATH, { selected: "fn-write-1" }));
