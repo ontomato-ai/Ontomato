@@ -23,16 +23,30 @@ public final class MetricViewBindings {
 
   public static void validate(Function function, List<MetricViewBinding> bindings) {
     Set<String> ids = new HashSet<>();
-    for (MetricViewBinding binding : bindings) {
+    for (int i = 0; i < bindings.size(); i++) {
+      MetricViewBinding binding = bindings.get(i);
       if (binding.getId() != null && !ids.add(binding.getId()))
-        throw new IllegalArgumentException("Duplicate binding ID: " + binding.getId());
+        throw new InvalidBinding(i, "id", "Duplicate binding ID: " + binding.getId());
       if (binding.getName() == null || binding.getName().isBlank())
-        throw new IllegalArgumentException("Binding name is required");
+        throw new InvalidBinding(i, "name", "Binding name is required");
       try {
         validateDeclaredValues(function, binding.getParameters());
       } catch (IllegalArgumentException error) {
-        throw new IllegalArgumentException("Binding '" + binding.getName() + "': " + error.getMessage());
+        throw new InvalidBinding(i, "parameters", "Binding '" + binding.getName() + "': " + error.getMessage());
       }
+    }
+  }
+
+  public static final class InvalidBinding extends IllegalArgumentException {
+    private final String field;
+
+    private InvalidBinding(int index, String property, String message) {
+      super(message);
+      this.field = "/bindings/" + index + "/" + property;
+    }
+
+    public String field() {
+      return field;
     }
   }
 

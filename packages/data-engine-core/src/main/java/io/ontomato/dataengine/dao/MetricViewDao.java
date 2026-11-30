@@ -29,6 +29,8 @@ import io.ontomato.dataengine.bean.metricView.MetricView;
 import io.ontomato.dataengine.bean.metricView.MetricViewBinding;
 import io.ontomato.dataengine.bean.metricView.OriginCheckResult;
 import io.ontomato.dataengine.service.MetricRecall;
+import io.ontomato.dataengine.service.MetricViewService.DomainConfigBinding;
+import io.ontomato.dataengine.service.OwnerFieldRefusal;
 import io.ontomato.dataengine.service.ai.EmbeddingService;
 import io.ontomato.dataengine.service.vector.VectorRetrievalGate;
 import io.ontomato.dataengine.util.AutoKMeansClusteringUtil;
@@ -75,8 +77,13 @@ public class MetricViewDao extends BaseDao {
 		return metricView;
 	}
 
-	public MetricView insertDomainConfig(MetricView metric, String brief, String vector) {
+	public MetricView insertDomainConfig(MetricView metric, String brief, String vector,
+			List<DomainConfigBinding> bindings) {
 		writeMetric(metric, brief, vector);
+		for (int i = 0; i < bindings.size(); i++) {
+			DomainConfigBinding entry = bindings.get(i);
+			writeBinding(metric.getId(), entry.binding(), entry.brief(), entry.vector(), "/bindings/" + i + "/id");
+		}
 		return metric;
 	}
 
@@ -448,15 +455,24 @@ public class MetricViewDao extends BaseDao {
             retained.add(binding.getId());
             String brief = buildBrief(binding.getName(), binding.getDescription(), binding.getMatchQuestions());
             PGvector vector = new PGvector(embeddingService.embedding(brief, metric.getDomainId()));
-            int changed = jdbcTemplate.update("INSERT INTO metric_view_binding(id,metric_view_id,name,description,parameters,match_questions,brief,brief_vector) "
-                + "VALUES(?,?,?,?,?::jsonb,?,?,?::vector) ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,description=EXCLUDED.description,"
-                + "parameters=EXCLUDED.parameters,match_questions=EXCLUDED.match_questions,brief=EXCLUDED.brief,brief_vector=EXCLUDED.brief_vector "
-                + "WHERE metric_view_binding.metric_view_id=EXCLUDED.metric_view_id", binding.getId(), metric.getId(), binding.getName(), binding.getDescription(),
-                JSON.toJSONString(binding.getParameters(), Feature.WriteMapNullValue), JSON.toJSONString(binding.getMatchQuestions()), brief, vector);
-            if (changed != 1) throw new IllegalArgumentException("Binding belongs to another metric");
+            writeBinding(metric.getId(), binding, brief, vector, null);
         }
         for (String id : jdbcTemplate.queryForList("SELECT id FROM metric_view_binding WHERE metric_view_id=?", String.class, metric.getId()))
             if (!retained.contains(id)) jdbcTemplate.update("DELETE FROM metric_view_binding WHERE id=? AND metric_view_id=?", id, metric.getId());
+    }
+
+    private void writeBinding(String metricId, MetricViewBinding binding, String brief, Object vector, String collisionField) {
+        int changed = jdbcTemplate.update("INSERT INTO metric_view_binding(id,metric_view_id,name,description,parameters,match_questions,brief,brief_vector) "
+            + "VALUES(?,?,?,?,?::jsonb,?,?,?::vector) ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,description=EXCLUDED.description,"
+            + "parameters=EXCLUDED.parameters,match_questions=EXCLUDED.match_questions,brief=EXCLUDED.brief,brief_vector=EXCLUDED.brief_vector "
+            + "WHERE metric_view_binding.metric_view_id=EXCLUDED.metric_view_id", binding.getId(), metricId, binding.getName(), binding.getDescription(),
+            JSON.toJSONString(binding.getParameters(), Feature.WriteMapNullValue), JSON.toJSONString(binding.getMatchQuestions()), brief, vector);
+        if (changed != 1) {
+            String message = "Binding belongs to another metric";
+            if (collisionField != null)
+                throw new OwnerFieldRefusal("METRIC_VIEW_BINDING_NOT_FOUND", collisionField, "target_unavailable", message);
+            throw new IllegalArgumentException(message);
+        }
     }
 
     /**

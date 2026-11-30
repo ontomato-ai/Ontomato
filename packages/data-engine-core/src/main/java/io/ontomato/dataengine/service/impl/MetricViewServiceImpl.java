@@ -289,20 +289,24 @@ public class MetricViewServiceImpl implements MetricViewService {
   }
 
   @Override
-  public MetricView insertDomainConfig(MetricView metric, String brief, String vector, String lang) {
-    return persist(metric, WriteKind.DOMAIN_CONFIG, lang, null, null, new StoredBrief(brief, vector), null);
+  public MetricView insertDomainConfig(MetricView metric, String brief, String vector,
+      List<DomainConfigBinding> bindings, String lang) {
+    metric.setBindings(bindings.stream().map(DomainConfigBinding::binding).toList());
+    return persist(metric, WriteKind.DOMAIN_CONFIG, lang, null, null, new DomainConfigData(brief, vector, bindings), null);
   }
 
   private enum WriteKind { SAVE, STATUS, IMPORT, ADOPTION, WORKFLOW_PUBLICATION, DOMAIN_CONFIG }
 
-  private record StoredBrief(String text, String vector) {}
+  private enum BindingErrorField { NONE, COLLECTION, ITEM }
+
+  private record DomainConfigData(String brief, String vector, List<DomainConfigBinding> bindings) {}
 
   private MetricView persist(MetricView metric, WriteKind kind, String lang, SubjectContext actor, Selection publication) {
     return persist(metric, kind, lang, actor, publication, null, null);
   }
 
   private MetricView persist(MetricView metric, WriteKind kind, String lang, SubjectContext actor,
-      Selection publication, StoredBrief storedBrief, String explanationRef) {
+      Selection publication, DomainConfigData domainConfig, String explanationRef) {
     String domain = Objects.requireNonNull(metric.getDomainId(), "Current domain is required");
     MetricView previous = null;
     if (kind == WriteKind.DOMAIN_CONFIG) {
@@ -334,7 +338,7 @@ public class MetricViewServiceImpl implements MetricViewService {
     }
     if (metric.getBindings() == null)
       metric.setBindings(previous == null ? new ArrayList<>() : previous.getBindings());
-    if (kind != WriteKind.IMPORT) {
+    if (kind != WriteKind.IMPORT && kind != WriteKind.DOMAIN_CONFIG) {
       Set<String> owned = new HashSet<>();
       if (previous != null) for (var binding : previous.getBindings()) owned.add(binding.getId());
       List<MetricViewBinding> bindings = metric.getBindings();
@@ -378,16 +382,17 @@ public class MetricViewServiceImpl implements MetricViewService {
     prepareMetricFunctionExplanation(function, storedFunction, kind, explanationRequiredForPublish,
         explanationRef, actor, domain, lang);
     if (function.getOrigin() == null) function.setOrigin(Function.ORIGIN_USER);
-    validateBindings(function, metric.getBindings(), true);
+    validateBindings(function, metric.getBindings(),
+        kind == WriteKind.DOMAIN_CONFIG ? BindingErrorField.ITEM : BindingErrorField.COLLECTION);
     validateSubjectReferences(function, metric.getBindings(), true);
     for (MetricView other : sharing)
       if (!Objects.equals(other.getId(), metric.getId())) {
         if (actor != null && kind != WriteKind.STATUS) definitions.require(actor, access(other, Verb.EDIT));
-        validateBindings(function, other.getBindings(), false);
+        validateBindings(function, other.getBindings(), BindingErrorField.NONE);
         validateSubjectReferences(function, other.getBindings(), false);
       }
     if (kind == WriteKind.DOMAIN_CONFIG) {
-      return metricViewDao.insertDomainConfig(metric, storedBrief.text(), storedBrief.vector());
+      return metricViewDao.insertDomainConfig(metric, domainConfig.brief(), domainConfig.vector(), domainConfig.bindings());
     }
     metric.setOrigin(previous == null ? MetricView.ORIGIN_USER : previous.getOrigin());
     metric.setCreateTimestamp(previous == null ? null : previous.getCreateTimestamp());
@@ -441,16 +446,16 @@ public class MetricViewServiceImpl implements MetricViewService {
     }
   }
 
-  /**
-   * The binding rules as this owner's refusal; {@link MetricViewBindings} stays the single judge. {@code atField} names
-   * the saved metric's bindings, a field of its form where the draft check reports the same rule; another metric sharing
-   * the Function, an appended binding and a trial have no field to mark.
-   */
-  private static void validateBindings(Function function, List<MetricViewBinding> bindings, boolean atField) {
+  private static void validateBindings(Function function, List<MetricViewBinding> bindings, BindingErrorField location) {
     try {
       MetricViewBindings.validate(function, bindings);
-    } catch (IllegalArgumentException error) {
-      throw refusal("METRIC_VIEW_BINDING_INVALID", atField ? "/bindings" : null, error.getMessage());
+    } catch (MetricViewBindings.InvalidBinding error) {
+      String field = switch (location) {
+        case NONE -> null;
+        case COLLECTION -> "/bindings";
+        case ITEM -> error.field();
+      };
+      throw refusal("METRIC_VIEW_BINDING_INVALID", field, error.getMessage());
     }
   }
 
@@ -963,7 +968,7 @@ private MetricViewContent generateContent(JSONArray rows, PythonExecuteResult ex
     String domain = user.getDomainId();
     Function storedFunction = stored != null ? stored.getFunction()
         : function.getId() == null ? null : functionDao.queryById(function.getId());
-    if (resolveBindings) validateBindings(function, metric.getBindings(), false);
+    if (resolveBindings) validateBindings(function, metric.getBindings(), BindingErrorField.NONE);
     JSONObject values = resolveBindings ? subjectValues.metricParameters(metric, bindingId, param, user)
         : subjectValues.resolveValues(MetricViewBindings.values(function), user);
     MetricViewBindings.validateValues(function, values);
@@ -1001,7 +1006,7 @@ private MetricViewContent generateContent(JSONArray rows, PythonExecuteResult ex
     Function function = metric.getFunction();
     function.setFiles(FunctionPackage.accept(function.getFiles(), function.getParameters(), lang));
     FunctionCodeExplanationValidator.requireReady(function, domainClassDefs(user.getDomainId()));
-    validateBindings(function, metric.getBindings(), false);
+    validateBindings(function, metric.getBindings(), BindingErrorField.NONE);
     JSONObject values = subjectValues.metricParameters(metric, bindingId, param, user);
     Function execution = MetricViewBindings.executionFunction(function, values);
     return abcProgramService.execute(UUID.randomUUID().toString(), execution, user.getId(), permission, target.sandboxId(), lang, timeoutMinutes, user.getDomainId(), new ABCProgramService.ExecutionContext(null, null, target));

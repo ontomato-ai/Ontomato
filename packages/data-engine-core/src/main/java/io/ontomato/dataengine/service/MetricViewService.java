@@ -44,8 +44,19 @@ public interface MetricViewService {
 
     MetricView save(MetricView metricView, String explanationRef, String lang, Selection publication) throws Exception;
 
-    /** Insert a domain package metric and its stored brief and vector in the replacement transaction. */
-    MetricView insertDomainConfig(MetricView metric, String brief, String vector, String lang);
+    /** Temporary entry for the pre-preset enterprise importer. Remove with its call at package cutover. */
+    default MetricView insertDomainConfig(MetricView metric, String brief, String vector, String lang) {
+        return insertDomainConfig(metric, brief, vector, List.of(), lang);
+    }
+
+    /**
+     * Insert a metric and its complete preset list in the caller's replacement transaction.
+     * Preset IDs are already assigned, and binding error pointers use indices into this list.
+     */
+    MetricView insertDomainConfig(MetricView metric, String brief, String vector,
+                                  List<DomainConfigBinding> bindings, String lang);
+
+    record DomainConfigBinding(MetricViewBinding binding, String brief, String vector) {}
 
     MetricView saveAdoptedCandidate(MetricView metric, User user, String lang);
 

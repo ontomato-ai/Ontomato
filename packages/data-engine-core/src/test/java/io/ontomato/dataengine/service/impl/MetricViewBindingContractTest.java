@@ -22,6 +22,9 @@ import io.ontomato.dataengine.bean.metricView.*;
 import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.dao.*;
 import io.ontomato.dataengine.service.*;
+import io.ontomato.dataengine.service.MetricViewService.DomainConfigBinding;
+import io.ontomato.dataengine.service.ai.EmbeddingService;
+import io.ontomato.dataengine.service.authorization.DefinitionFirstPublication;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import io.ontomato.dataengine.util.ZipBundleUtil;
 import java.util.*;
@@ -29,6 +32,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.mockito.ArgumentCaptor;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
@@ -370,6 +374,90 @@ class MetricViewBindingContractTest {
 
     assertFieldRefusal("METRIC_VIEW_PARAMETER_INVALID", "/bindings/0/parameters", "invalid_object",
         () -> saveExplained(definition));
+  }
+
+  @Test
+  void domainImportWritesAssignedPresetIdsAndStoredRecallData() {
+    var imported = saveExplained(metric("domain-a"));
+    imported.setId("mapped-metric");
+    imported.setCreateTimestamp(2300L);
+    imported.setModifyTimestamp(4700L);
+    var first = imported.getBindings().get(0);
+    var second = imported.getBindings().get(1);
+    first.setId("mapped-preset");
+    second.setId("original-preset");
+    var entries = List.of(
+        new DomainConfigBinding(first, "stored first brief", "[1,2]"),
+        new DomainConfigBinding(second, "stored second brief", "[3,4]"));
+    var jdbc = mock(JdbcTemplate.class);
+    var embedding = mock(EmbeddingService.class);
+    useJdbcMetricDao(jdbc, embedding, imported.getId());
+    when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+    var publication = (DefinitionFirstPublication) ReflectionTestUtils.getField(service, "firstPublication");
+    clearInvocations(publication, explainer);
+
+    service.insertDomainConfig(imported, "stored metric brief", "[5,6]", entries, "en");
+
+    var writes = ArgumentCaptor.forClass(Object[].class);
+    verify(jdbc, atLeastOnce()).update(anyString(), writes.capture());
+    var rows = writes.getAllValues().stream().map(Arrays::asList).toList();
+    assertTrue(rows.stream().anyMatch(row ->
+        row.containsAll(List.of("mapped-metric", "stored metric brief", "[5,6]", 2300L, 4700L))));
+    String parameters = JSON.toJSONString(first.getParameters(), JSONWriter.Feature.WriteMapNullValue);
+    assertTrue(rows.stream().anyMatch(row ->
+        row.containsAll(List.of("mapped-metric", "mapped-preset", "stored first brief", "[1,2]", parameters))));
+    assertTrue(rows.stream().anyMatch(row ->
+        row.containsAll(List.of("mapped-metric", "original-preset", "stored second brief", "[3,4]"))));
+    verifyNoInteractions(embedding, publication, explainer);
+  }
+
+  @Test
+  void domainImportLocatesInvalidPresetValuesAndDuplicateIds() {
+    var stored = saveExplained(metric("domain-a"));
+    var imported = copy(stored, MetricView.class);
+    imported.setId("restored-metric");
+    var first = imported.getBindings().get(0);
+    var second = imported.getBindings().get(1);
+    var entries = List.of(new DomainConfigBinding(first, null, null),
+        new DomainConfigBinding(second, null, null));
+    Executable restore = () -> service.insertDomainConfig(imported, null, null, entries, "en");
+
+    second.getParameters().put("amount", "not a number");
+    assertFieldRefusal("METRIC_VIEW_BINDING_INVALID", "/bindings/1/parameters", "invalid_object", restore);
+    stored.getBindings().get(1).getParameters().put("amount", "not a number");
+    assertFieldRefusal("METRIC_VIEW_BINDING_INVALID", "/bindings", "invalid_object", () -> saveExplained(stored));
+
+    second.getParameters().put("amount", 12);
+    second.getParameters().put("optional", "{{acount.id}}");
+    assertFieldRefusal("METRIC_VIEW_PARAMETER_INVALID", "/bindings/1/parameters", "invalid_object", restore);
+
+    second.getParameters().put("optional", null);
+    second.setId(first.getId());
+    assertFieldRefusal("METRIC_VIEW_BINDING_INVALID", "/bindings/1/id", "invalid_object", restore);
+    verify(dao, never()).insertDomainConfig(any(), any(), any(), anyList());
+  }
+
+  @Test
+  void domainImportReportsThePresetWhoseIdBelongsToAnotherMetric() {
+    var imported = saveExplained(metric("domain-a"));
+    imported.setId("restored-metric");
+    var jdbc = mock(JdbcTemplate.class);
+    useJdbcMetricDao(jdbc, mock(EmbeddingService.class), imported.getId());
+    when(jdbc.update(startsWith("INSERT INTO metric_view ("), any(Object[].class))).thenReturn(1);
+    when(jdbc.update(startsWith("INSERT INTO metric_view_binding("), any(Object[].class))).thenReturn(0);
+    var entries = List.of(new DomainConfigBinding(imported.getBindings().getFirst(), null, null));
+
+    assertFieldRefusal("METRIC_VIEW_BINDING_NOT_FOUND", "/bindings/0/id", "target_unavailable",
+        () -> service.insertDomainConfig(imported, null, null, entries, "en"));
+  }
+
+  private void useJdbcMetricDao(JdbcTemplate jdbc, EmbeddingService embedding, String metricId) {
+    var jdbcDao = new MetricViewDao();
+    ReflectionTestUtils.setField(jdbcDao, "jdbcTemplate", jdbc);
+    ReflectionTestUtils.setField(jdbcDao, "assetLookupPolicy", mock(AssetLookupPolicy.class));
+    ReflectionTestUtils.setField(jdbcDao, "embeddingService", embedding);
+    ReflectionTestUtils.setField(service, "metricViewDao", jdbcDao);
+    when(jdbc.queryForObject(anyString(), eq(Integer.class), eq(metricId))).thenReturn(0);
   }
 
   @Test
