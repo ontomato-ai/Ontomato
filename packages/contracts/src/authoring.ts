@@ -2,7 +2,7 @@ import { z } from "zod";
 import { sandboxCapabilitySchema } from "./data-adapters";
 import { runtimeArtifactSchema, runtimeFileMetadataSchema } from "./agent-runtime-artifacts";
 import { runtimeIdSchema, runtimeJsonObjectSchema, runtimeJsonValueSchema, runtimeKeySchema, runtimeSequenceSchema } from "./agent-runtime-values";
-import { packageRecipeSchema, queryPackageSchema, queryParameterSchema } from "./query-package";
+import { functionFilesSchema, functionParameterSchema } from "./function-package";
 import { querySubgraphSchema } from "./query-subgraph";
 
 export const authoringKindSchema = z.enum(["action", "metric-view"]);
@@ -61,23 +61,27 @@ export const authoringResetResponseSchema = z.object({ reset: z.literal(true) })
 export const authoringQuerySandboxRequestSchema = z.object({ dsl: runtimeJsonObjectSchema }).strict();
 export const authoringQuerySandboxResponseSchema = runtimeJsonObjectSchema;
 
-const authoringCodeSchema = z.string().regex(/\S/u, "Source code is required");
-/** Action authoring carries the asset parameter shape and the shared function parameter types. */
-export const actionAuthoringParameterDefsSchema = z.array(queryParameterSchema.partial({ value: true }));
+const parameterDefsSchema = z.array(functionParameterSchema.partial({ value: true }));
+
+const functionTestInput = {
+  files: functionFilesSchema,
+  parameters: parameterDefsSchema.optional(),
+  parameterDefs: parameterDefsSchema.optional(),
+  columnLabels: z.record(z.string().min(1)).optional(),
+};
+
+function hasOneParameterList(input: { parameters?: unknown; parameterDefs?: unknown }) {
+  return input.parameters === undefined || input.parameterDefs === undefined;
+}
 
 export const authoringExplainDraftRequestSchema = z.object({
-  code: authoringCodeSchema,
-  parameterDefs: actionAuthoringParameterDefsSchema,
-}).strict();
+  ...functionTestInput,
+  operation: z.enum(["OPERATION_READ", "OPERATION_WRITE"]).optional(),
+}).strict().refine(hasOneParameterList, "Supply either parameters or parameterDefs");
 
-export const actionAuthoringTestRequestSchema = authoringExplainDraftRequestSchema.extend({
-  sourceAnalysis: querySubgraphSchema.optional(),
-});
-
-export const metricViewAuthoringTestRequestSchema = z.object({
-  queryPackage: queryPackageSchema,
-  columnLabels: packageRecipeSchema.shape.columnLabels.optional(),
-}).strict();
+export const actionAuthoringTestRequestSchema = z.object(functionTestInput)
+  .strict().refine(hasOneParameterList, "Supply either parameters or parameterDefs");
+export const metricViewAuthoringTestRequestSchema = actionAuthoringTestRequestSchema;
 
 export const authoringReadTestParamsSchema = z.object({ executionId: runtimeIdSchema }).strict();
 export const authoringReadTestRequestSchema = z.object({
@@ -110,6 +114,9 @@ const acceptedActionExplanationSchema = z.object({
 
 export const authoringExplainDraftResponseSchema = acceptedActionExplanationSchema.extend({
   explanationRef: actionExplanationRefSchema,
+  codeHash: runtimeFileMetadataSchema.shape.sha256.optional(),
+  explanationVersion: z.number().int().positive().optional(),
+  sourceAnalysis: querySubgraphSchema.optional(),
 });
 
 /** The accepted JSON and its evidence are retained on the same immutable explanation business run. */
@@ -160,6 +167,7 @@ export const authoringOperations = {
     context: { method: "GET", path: "/metric-view/context", response: authoringContextSchema },
     test: { method: "POST", path: "/metric-view/test", body: metricViewAuthoringTestRequestSchema, response: authoringTestRecordSchema },
     "read-test": { method: "GET", path: "/metric-view/tests/:executionId", params: authoringReadTestParamsSchema, response: authoringTestRecordSchema },
+    "explain-draft": { method: "POST", path: "/metric-view/explain-draft", body: authoringExplainDraftRequestSchema, response: authoringExplainDraftResponseSchema },
   },
 } as const;
 

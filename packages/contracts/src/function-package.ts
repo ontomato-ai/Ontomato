@@ -20,6 +20,7 @@ export const STANDARD_PURE_DSL_MAIN_PY =
 
 export const functionFilePathSchema = z.string().min(1).refine(
   (filePath) =>
+    filePath.trim().length > 0 &&
     !filePath.startsWith("/") &&
     !filePath.includes("\\") &&
     !filePath.includes(":") &&
@@ -85,7 +86,7 @@ export const functionPackageRecipeSchema = z.object({
   files: functionFilesSchema,
   parameters: runtimeJsonObjectSchema,
   columnLabels: z.record(z.string().min(1)),
-  packageSha256: z.string().optional(),
+  filesSha256: z.string().optional(),
   executionInputSha256: z.string().optional(),
 }).strict();
 export type FunctionPackageRecipe = z.infer<typeof functionPackageRecipeSchema>;

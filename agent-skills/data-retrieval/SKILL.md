@@ -11,7 +11,7 @@ permissions, records where the data came from and writes the file. One command d
 the workspace root, where `<this-skill>` is the directory this SKILL.md is in:
 
 ```sh
-node <this-skill>/scripts/dataset.mjs deliver @work/q.json --meta @work/delivery.json --active [--out outputs/name.dataset.json]
+node <this-skill>/scripts/dataset.mjs deliver work/q.json --meta @work/delivery.json --active [--out outputs/name.dataset.json]
 ```
 
 `--active` delivers into the retrieval the platform started for you; leave it out only outside the
@@ -19,16 +19,18 @@ product (see the end of this file).
 
 ## The query logic package
 
-What you deliver is a query logic package. It has one of two shapes, delivered the same way:
+Choose the smallest set of files that produces one result table.
 
-- **DSL only.** `work/q.json` is one DSL object (not an array). A plain DSL file is already a complete
-  package. Use this whenever the DSL can express the whole calculation: it runs in the database, its
-  source can be traced, and quality checks and later reuse read it directly.
-- **Python with its DSL.** Only when one step cannot be expressed in the DSL, for example averaging an
-  age stored as text, or combining two independent queries into a ratio. The Python does that step and
-  nothing else; the data still comes from DSL declared in the package, and the Python may change only
-  their parameter values. Read [query packages](references/query-package.md) for the manifest; paths
-  inside a package are relative to the manifest's directory.
+- **DSL only.** Write one DSL object to `work/q.json`. Use this whenever
+  DSL can express the whole calculation. The platform runs it and derives the
+  column sources directly.
+- **Python with DSL.** Use Python for calculations DSL cannot express, such as
+  combining independent queries into a ratio. Write `work/main.py` and any
+  supporting Python or DSL JSON files under `work/`. Import and call
+  `query_runtime.query(dsl)` for the data. Pass every source file to `deliver`,
+  for example `deliver work/main.py work/queries/sales.json --meta @work/delivery.json --active`.
+  Supply any business input values using `--params @work/parameters.json` as
+  a JSON object. See [Function files](references/function-package.md).
 
 ## Delivery inputs
 

@@ -5,35 +5,28 @@ description: Generate one reusable MetricView query logic package from a natural
 
 # MetricView generation
 
-Read the task's business rules and [query packages](references/query-package.md).
-Use ordinary read/write/edit/bash tools and ontology-query for permitted schema,
-relationships and values. Follow the DSL section of the ontology-query skill when writing queries.
+Read the task's business rules and [Function files](references/function-package.md).
+Use ontology-query for permitted schema, relationships and values. Follow its
+DSL section and use DSL for every calculation it supports.
 
-Write the DSL and any necessary Python calculation under outputs/. Prefer DSL
-where it supports the calculation. Python uses `execute_dsl_file`, parameters
-from query_runtime, and the existing answer array protocol. It can execute only
-DSL files declared in the package; only parameter values may vary. Never run
-query code in local Python or put identity, credentials, URLs or host paths in
-business parameters. Java injects the helper and internal execution authority.
+Write final files under `outputs/`. For a parameterless DSL query, submit one
+DSL JSON file. When you need reusable inputs or additional calculation, write
+`outputs/main.py` with `# ontomato-python:2` and include its supporting files.
+Load DSL JSON, fill in business inputs from `query_runtime.parameters` and call
+`query_runtime.query(dsl)`. Use the returned rows to produce one `answer` array.
+Java supplies the query helper and runs the business test under the caller's authority.
 
 ```sh
-node <this-skill>/scripts/generation.mjs test-package outputs/package.json labels.json
+node <this-skill>/scripts/generation.mjs test outputs/query.json --column-labels @labels.json
+node <this-skill>/scripts/generation.mjs test outputs/main.py outputs/queries/sales.json --parameters @parameters.json --column-labels @labels.json
 ```
 
-A plain DSL entry is accepted instead of a manifest. labels.json maps each final
-output key to a readable label in the user's language. This command tests the
-whole package with manifest parameter values. Read operations cannot obtain
-write authority. Java derives DSL provenance; declare only additional Python
-computation paths, never another full sourceAnalysis. Reusable parameter bindings
-must not freeze test values in the saved filter description.
-
-Write outputs/result.json as one JSON object:
-`{packagePath:"outputs/package.json",columnLabels:{...},name:"...",logic:"..."}`.
-Parameter definitions live in the manifest; do not copy them into this result.
-Preserve output keys and test the final package after execution changes. The host
-collects all files from this run and checks the exact package test; a model claim,
-bash success or inherited artifact is not a receipt. Java owns saving, publication,
-binding consistency and permissions. End with a brief description.
+`parameters.json` is an array of typed definitions with test values.
+`labels.json` maps each final output key to a label in the reader's language.
+Write one JSON object to `outputs/result.json` with `filePaths`, `parameters`,
+`columnLabels`, `name` and `logic`. Use an empty parameter array for a
+parameterless query. Retest the exact files and values after execution changes.
+Java owns source analysis, publication, binding consistency and permissions.
 
 ## Dataset settlement
 
@@ -46,7 +39,7 @@ current revision and parameter definitions. If equivalent, write
 Do not create a package for this outcome. Preserve declared subject references.
 
 Otherwise generate and business-test the final package as above, and write
-`{kind:"create",packagePath:"outputs/package.json",columnLabels:{...},name:"...",logic:"..."}`.
+`kind: "create"` alongside the same `filePaths`, `parameters`, `columnLabels`, `name` and `logic` fields.
 Include the requested grouping, aggregation, pivot and chart statistics in this
 package; a card only selects output fields and renders them. Its display sorting,
 row count, formatting and style do not belong in the calculation unless they

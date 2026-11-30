@@ -183,11 +183,9 @@ public class PlatformAuthoringService {
     var classes = ((List<?>) rule.get("classDef")).stream()
         .map(item -> ((Map<?, ?>) item).get("className").toString()).toList();
     var lookup = JSONObject.of("query", kind + " " + String.join(" ", classes), "limit", 10);
-    String helpers = PythonHelperDocs.markdown();
-    if (kind.equals("metric")) {
-      try (var guide = PlatformAuthoringService.class.getResourceAsStream("/ontology-contracts/query-package.md")) {
-        helpers = new String(guide.readAllBytes(), StandardCharsets.UTF_8) + "\n\n" + helpers;
-      }
+    String helpers;
+    try (var guide = PlatformAuthoringService.class.getResourceAsStream("/ontology-contracts/function-package.md")) {
+      helpers = new String(guide.readAllBytes(), StandardCharsets.UTF_8) + "\n\n" + PythonHelperDocs.markdown();
     }
     var response = JSONObject.of("ontology", rule, "knowledge", ontology.knowledge(lookup, access),
         "helpers", JSONObject.of("markdown", helpers));
@@ -195,7 +193,7 @@ public class PlatformAuthoringService {
     return response;
   }
 
-  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  @org.springframework.beans.factory.annotation.Autowired
   private FunctionCodeExplanationService explanations;
 
   private JSONObject explain(String kind, JSONObject input, QueryAccessService.Access access,
@@ -210,22 +208,13 @@ public class PlatformAuthoringService {
     var parameters = defs == null ? List.<io.ontomato.dataengine.bean.function.Parameter>of()
         : operations.actionParameters(owner.domainId(), defs);
     var columnLabels = input.getJSONObject("columnLabels");
-    if (explanations != null) {
-      var explained = OntologyGenerationService.asOwner(access, () ->
-          explanations.explainDraft(operation, files, parameters, columnLabels, owner, language));
-      JSONObject out = new JSONObject();
-      out.put("explanationRef", explained.explanationRef());
-      out.put("codeHash", explained.codeHash());
-      out.put("explanationVersion", explained.explanationVersion());
-      out.put("codeSegments", explained.codeSegments());
-      out.put("businessMeaning", explained.businessMeaning());
-      out.put("sourceAnalysis", explained.sourceAnalysis());
-      return out;
-    }
-    String source = FunctionPackage.entryContent(files);
-    var explained = OntologyGenerationService.asOwner(access, () -> actions.explainDraft(source, parameters, owner, language));
-    return JSONObject.of("explanationRef", explained.explanationRef(), "codeSegments", explained.codeSegments(),
+    var explained = OntologyGenerationService.asOwner(access, () ->
+        explanations.explainDraft(operation, files, parameters, columnLabels, owner, language));
+    var response = JSONObject.of("explanationRef", explained.explanationRef(), "codeHash", explained.codeHash(),
+        "explanationVersion", explained.explanationVersion(), "codeSegments", explained.codeSegments(),
         "businessMeaning", explained.businessMeaning());
+    if (explained.sourceAnalysis() != null) response.put("sourceAnalysis", explained.sourceAnalysis());
+    return response;
   }
 
   private JSONObject adopt(Run run, String kind, JSONObject definition, String language) {

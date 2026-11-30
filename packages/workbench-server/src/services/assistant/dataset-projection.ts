@@ -11,12 +11,9 @@ export function projectDataset(
   payload: DatasetPayload,
   retrieval: QueryRetrievalRef,
 ): Dataset {
-  const bundle = "package" in payload.recipe ? payload.recipe.package : undefined;
+  const files = "files" in payload.recipe ? payload.recipe.files : undefined;
   const values = "parameters" in payload.recipe ? payload.recipe.parameters : {};
-  const legacySource = "legacySource" in payload.recipe ? payload.recipe.legacySource : undefined;
-  const code = legacySource
-    ? legacySource.files.find((file) => file.path === legacySource.manifest.entry.path)?.content
-    : historicalCode(payload);
+  const code = historicalCode(payload);
   return {
     id,
     name: payload.title,
@@ -27,23 +24,25 @@ export function projectDataset(
     sourceAnalysis: payload.sourceAnalysis,
     retrieval,
     ...(payload.recipe.kind === "dsl" ? { dsl: payload.recipe.dsl } : {}),
-    ...(bundle ? { abcProgram: {
-      title: payload.title, code: "", queryPackage: bundle, parameterValues: values,
-      sourceAnalysis: payload.sourceAnalysis, outKeyRefs: [],
-      parameters: bundle.manifest.parameterDefs.map((p) => ({ key: String(p.name),
-        type: typeof p.type === "string" ? p.type.replace(/^TYPE_/, "") : undefined, value: values[String(p.name)] })),
-    } } : code
-      ? {
-          abcProgram: {
-            title: payload.title,
-            code,
-            sourceAnalysis: payload.sourceAnalysis,
-            outKeyRefs: payload.outKeyRefs ?? [],
-            parameterValues: values,
-            parameters: [],
-          },
-        }
-      : {}),
+    ...(files ? {
+      abcProgram: {
+        title: payload.title,
+        files,
+        sourceAnalysis: payload.sourceAnalysis,
+        outKeyRefs: [],
+        parameterValues: values,
+        parameters: Object.entries(values).map(([key, value]) => ({ key, value })),
+      },
+    } : code ? {
+      abcProgram: {
+        title: payload.title,
+        code,
+        sourceAnalysis: payload.sourceAnalysis,
+        outKeyRefs: payload.outKeyRefs ?? [],
+        parameterValues: values,
+        parameters: [],
+      },
+    } : {}),
     ...(payload.truncation ?? {}),
   };
 }

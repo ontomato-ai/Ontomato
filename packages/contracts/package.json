@@ -13,7 +13,6 @@
     "generate:authoring": "node --import tsx scripts/authoring-schema.mjs",
     "generate:panel-authoring-reference": "node --import tsx scripts/panel-authoring-reference.mjs",
     "generate:panel-runtime-reference": "node --import tsx scripts/panel-runtime-reference.mjs",
-    "generate:query-package": "node --import tsx scripts/query-package-schema.mjs",
     "generate:query-subgraph": "node scripts/query-subgraph-schema.mjs",
     "check:query-subgraph": "node scripts/check-query-subgraph.mjs",
     "check:platform-schedules": "node --import tsx --test scripts/platform-schedules.node-test.mjs"

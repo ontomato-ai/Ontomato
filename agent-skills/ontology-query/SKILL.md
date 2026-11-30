@@ -262,8 +262,8 @@ names from your schema.
 
 Run `execute-dsl @query.json`. The Java endpoint takes one DSL object and gets
 the identity and domain from credentials. Read rows at `data[0].answer`. Each
-row is keyed by its output `as` names. Inside a query package,
-`execute_dsl_file` already returns those rows. Preserve nulls and source
+row is keyed by its output `as` names. A Python Function calls
+`query_runtime.query(dsl)` with the DSL dictionary to get the same row array. Preserve nulls and source
 limits. A capped response can include `truncated: true`, `rowLimit` and
 `truncationHint` in `data[0]`. An empty partial result does not establish that
 no matching objects exist.

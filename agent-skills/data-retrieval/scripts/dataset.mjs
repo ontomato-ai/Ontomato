@@ -5,17 +5,18 @@ import { readFile as readFile2, writeFile, mkdir, rename, rm } from "node:fs/pro
 import { randomUUID, createHash } from "node:crypto";
 import path2 from "node:path";
 
-// packages/agent-skill-scripts/src/shared/query-package.mjs
-import { readFile, lstat } from "node:fs/promises";
+// packages/agent-skill-scripts/src/shared/function-files.mjs
+import { lstat, readFile } from "node:fs/promises";
+import path from "node:path";
 
 // packages/agent-skill-scripts/src/shared/json-input.mjs
 var WINDOW = 60;
-function parseJsonText(text, source2) {
+function parseJsonText(text, source) {
   try {
     return JSON.parse(text);
   } catch (error) {
     const position = Number(/position (\d+)/.exec(error.message)?.[1]);
-    if (!Number.isInteger(position)) throw new Error(`${source2}: ${error.message}`, { cause: error });
+    if (!Number.isInteger(position)) throw new Error(`${source}: ${error.message}`, { cause: error });
     const lineStart = text.lastIndexOf("\n", position - 1) + 1;
     const lineEnd = text.indexOf("\n", position);
     const line = text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd);
@@ -23,78 +24,60 @@ function parseJsonText(text, source2) {
     const from = Math.max(0, column - WINDOW), to = Math.min(line.length, column + WINDOW);
     const excerpt = (from > 0 ? "\u2026" : "") + line.slice(from, to) + (to < line.length ? "\u2026" : "");
     const caret = " ".repeat(column - from + (from > 0 ? 1 : 0)) + "^";
-    throw new Error(`${source2}: ${error.message}
+    throw new Error(`${source}: ${error.message}
 ${excerpt}
 ${caret}`, { cause: error });
   }
 }
 
-// packages/agent-skill-scripts/src/shared/query-package.mjs
-import path from "node:path";
-function packagePath(name) {
-  if (typeof name !== "string" || !name || name.startsWith("/") || /[\\:]/.test(name) || name.split("/").some((part) => !part || part === "." || part === ".."))
-    throw new Error("Expected a package-relative file path: " + name);
-  return name;
+// packages/agent-skill-scripts/src/shared/function-files.mjs
+async function readJsonFile(filename) {
+  const name = filename.replace(/^@/, "");
+  return parseJsonText(await readFile(name, "utf8"), name);
 }
-async function source(root, name) {
-  packagePath(name);
-  let target2 = root;
-  for (const part of name.split("/")) {
-    target2 = path.join(target2, part);
-    const stat = await lstat(target2).catch((error) => {
-      if (error.code !== "ENOENT") throw error;
-      throw new Error(`Package file ${name} not found at ${path.join(root, name)}; paths are relative to the manifest's directory`);
-    });
-    if (stat.isSymbolicLink()) throw new Error("Package links are not allowed: " + name);
+function fileArguments(args2, allowedOptions) {
+  const firstOption = args2.findIndex((arg) => arg.startsWith("--"));
+  const files2 = firstOption < 0 ? args2 : args2.slice(0, firstOption);
+  const options2 = {};
+  for (let i = files2.length; i < args2.length; i += 2) {
+    const name = args2[i], value = args2[i + 1];
+    if (!allowedOptions.includes(name) || !value || value.startsWith("--") || options2[name])
+      throw new Error("Invalid or duplicate option: " + name);
+    options2[name] = value;
   }
-  if (!(await lstat(target2)).isFile()) throw new Error("Expected a package file: " + name);
-  return { path: name, content: await readFile(target2, "utf8") };
+  return { files: files2, options: options2 };
 }
-async function collectPackage(filename) {
-  const absolute = path.resolve(filename.replace(/^@/, ""));
-  if ((await lstat(absolute)).isSymbolicLink()) throw new Error("Package links are not allowed");
-  const text = await readFile(absolute, "utf8"), value = parseJsonText(text, filename.replace(/^@/, ""));
-  if (value.schema !== "ontomato.query-package.v1") {
-    if (!value.answer?.steps) throw new Error('Expected one DSL object, {"problem": "...", "answer": {"steps": [...]}} (not an array), or a query-package manifest with "schema": "ontomato.query-package.v1"');
-    return dslPackage(text);
-  }
-  const manifest = value;
-  const paths = [
-    ...Object.values(manifest.queries),
-    ...manifest.modules,
-    ...manifest.entry.kind === "python" ? [manifest.entry.path] : []
-  ];
-  if (new Set(paths).size !== paths.length) throw new Error("Duplicate package paths");
-  const files = await Promise.all(paths.map((name) => source(path.dirname(absolute), name)));
-  return { manifest, files };
-}
-function dslPackage(text) {
-  return { manifest: {
-    schema: "ontomato.query-package.v1",
-    entry: { kind: "dsl", query: "main" },
-    queries: { main: "query.json" },
-    modules: [],
-    parameterDefs: [],
-    parameterBindings: [],
-    computation: null
-  }, files: [{ path: "query.json", content: text }] };
+async function collectFunctionFiles(filenames, directory) {
+  if (!filenames.length) throw new Error("List the files to submit under " + directory + "/");
+  const root = path.resolve(directory);
+  const files2 = filenames.map((filename) => path.relative(root, path.resolve(filename.replace(/^@/, ""))));
+  if (new Set(files2).size !== files2.length) throw new Error("Duplicate function file paths");
+  files2.sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
+  return Promise.all(files2.map(async (name) => {
+    if (!name || name === ".." || name.startsWith(".." + path.sep) || path.isAbsolute(name))
+      throw new Error("Function files must be under " + directory + "/: " + name);
+    const parts = name.split(path.sep);
+    let target2 = root;
+    let stat;
+    for (const part of parts) {
+      target2 = path.join(target2, part);
+      stat = await lstat(target2);
+      if (stat.isSymbolicLink()) throw new Error("Function file links are not allowed: " + name);
+    }
+    if (!stat.isFile()) throw new Error("Expected a function file: " + name);
+    return { path: parts.join("/"), content: await readFile(target2, "utf8") };
+  }));
 }
 
 // packages/agent-skill-scripts/src/entries/data-retrieval-dataset.mjs
 var base = process.env.ONTOMATO_ONTOLOGY_URL?.replace(/\/$/, "");
 if (!base) throw new Error("Set ONTOMATO_ONTOLOGY_URL (see SKILL.md)");
-var [command, entry, ...flags] = process.argv.slice(2);
+var [command, ...flags] = process.argv.slice(2);
 var active = flags.includes("--active");
 var args = flags.filter((flag) => flag !== "--active");
 if (!["deliver", "preview", "begin", "close"].includes(command))
-  throw new Error("Use deliver @query with --meta @delivery.json [--out outputs/result.dataset.json]");
-var json = async (file) => parseJsonText(await readFile2(file.replace(/^@/, ""), "utf8"), file.replace(/^@/, ""));
-var options = {};
-for (let i = 0; i < args.length; i += 2) {
-  if (!["--meta", "--params", "--out"].includes(args[i]) || !args[i + 1] || options[args[i]])
-    throw new Error("Invalid or duplicate delivery option: " + args[i]);
-  options[args[i]] = args[i + 1];
-}
+  throw new Error("Use deliver work/query.json --meta @delivery.json [--out outputs/result.dataset.json]");
+var { files, options } = fileArguments(args, ["--meta", "--params", "--out"]);
 var headers = {
   ...process.env.ONTOMATO_EXECUTION_CALLBACK ? { "X-Ontomato-Callback-Credential": process.env.ONTOMATO_EXECUTION_CALLBACK } : {},
   "content-type": "application/json",
@@ -106,15 +89,15 @@ var headers = {
   ...process.env.ONTOMATO_SESSION_ID ? { "X-Ontomato-Session-Id": process.env.ONTOMATO_SESSION_ID } : {}
 };
 var input = {};
-if (command === "begin") input = await json(entry);
+if (command === "begin") input = await readJsonFile(files[0]);
 else if (command !== "close") {
   if (!options["--meta"]) throw new Error("--meta @delivery.json is required");
-  const { columnLabels, ...description } = await json(options["--meta"]);
-  const queryPackage = await collectPackage(entry);
+  const { columnLabels, ...description } = await readJsonFile(options["--meta"]);
+  const sourceFiles = await collectFunctionFiles(files, "work");
   input = { ...description, recipe: {
-    kind: "package",
-    package: queryPackage,
-    parameters: options["--params"] ? await json(options["--params"]) : {},
+    kind: "files",
+    files: sourceFiles,
+    parameters: options["--params"] ? await readJsonFile(options["--params"]) : {},
     columnLabels
   } };
 }
@@ -152,7 +135,7 @@ if (active) {
   state = await response.json();
 } else {
   try {
-    state = await json("work/.retrieval-run.json");
+    state = await readJsonFile("work/.retrieval-run.json");
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
@@ -162,7 +145,7 @@ if (!active && (command === "begin" || !state)) {
   const body = { question: input.question, ...state?.id ? { retrievalId: state.id } : {} };
   let key2 = randomUUID();
   try {
-    const pending = await json("work/.retrieval-begin.json");
+    const pending = await readJsonFile("work/.retrieval-begin.json");
     if (JSON.stringify(pending.body) !== JSON.stringify(body)) throw new Error("A different begin intent is unresolved");
     key2 = pending.key;
   } catch (error) {
@@ -191,7 +174,7 @@ if (!target.endsWith(".dataset.json") || !output.startsWith(outRoot + path2.sep)
 var keyFile = `work/.dataset-${hash}.json`;
 var key;
 try {
-  key = (await json(keyFile)).key;
+  key = (await readJsonFile(keyFile)).key;
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
   key = randomUUID();
@@ -220,5 +203,5 @@ console.log(JSON.stringify({
   truncation: result.dataset.truncation,
   receiptId: result.dataset.execution.receiptId,
   ...result.dataset.rows.length <= 10 ? { rows: result.dataset.rows } : {},
-  packageSha256: result.dataset.recipe.packageSha256
+  filesSha256: result.dataset.recipe.filesSha256
 }));
