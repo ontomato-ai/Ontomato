@@ -1242,8 +1242,12 @@ async function parseUsageDraft(
       });
       continue;
     }
-    const usesNewDefault = selection.modelId === null && next.defaultModel !== null && next.defaultModel !== settings.defaultModel;
-    if ((updated || usesNewDefault) && unsupportedReasoning(selection.reasoningLevel, levelsFor(selection.modelId ?? next.defaultModel))) {
+    // Following the domain default takes its level too; only a named model takes a level of its own.
+    if (updated && selection.modelId === null && selection.reasoningLevel !== undefined) {
+      errors.push({ field: path, code: "invalid_option", message: tForLocale(locale, "panels.modelSettings.usage.followLevelUnavailable") });
+      continue;
+    }
+    if (updated && selection.modelId !== null && unsupportedReasoning(selection.reasoningLevel, levelsFor(selection.modelId))) {
       errors.push(reasoningError(path, locale));
       continue;
     }

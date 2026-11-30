@@ -228,12 +228,8 @@
     "value": "Follow domain default"
   },
   {
-    "key": "panels.modelSettings.usage.followDefaultNamed",
-    "value": "Follow domain default · {name}"
-  },
-  {
-    "key": "panels.modelSettings.usage.followDefaultLevel",
-    "value": "Domain default level: {level}"
+    "key": "panels.modelSettings.usage.followDefaultCurrent",
+    "value": "Follow domain default ({name} · {level})"
   },
   {
     "key": "panels.modelSettings.usage.reasoningDefault",
@@ -242,6 +238,10 @@
   {
     "key": "panels.modelSettings.usage.reasoningUnavailable",
     "value": "This reasoning level is unavailable for the selected model. Choose another level."
+  },
+  {
+    "key": "panels.modelSettings.usage.followLevelUnavailable",
+    "value": "Following the domain default takes its reasoning level too. Choose a model to set a level."
   },
   {
     "key": "panels.modelSettings.usage.sections.ontologyAgents",
