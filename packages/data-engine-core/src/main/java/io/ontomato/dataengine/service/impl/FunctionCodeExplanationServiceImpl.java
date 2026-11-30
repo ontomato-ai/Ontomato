@@ -107,11 +107,18 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
 
     String system = OntologyGenerationPrompts.functionCodeExplainer(operation, parameters,
         context.structure(), lang, languages);
-    var result = parseModelOutput(chatForExplain(context.domainId(), UUID.randomUUID().toString(), system,
-        AgentJson.json(JSONObject.of("files", canonical))));
-    var accepted = FunctionCodeExplanationValidator.validate(operation, canonical, result, labels, context.classes());
-    return new ExplainedFunction(null, accepted.codeSegments(), accepted.businessMeaning(), accepted.sourceAnalysis(),
-        FunctionPackage.hash(canonical), Function.EXPLANATION_VERSION);
+    String content = chatForExplain(context.domainId(), UUID.randomUUID().toString(), system,
+        AgentJson.json(JSONObject.of("files", canonical)));
+    try {
+      var accepted = FunctionCodeExplanationValidator.validate(operation, canonical, parseModelOutput(content),
+          labels, context.classes());
+      return new ExplainedFunction(null, accepted.codeSegments(), accepted.businessMeaning(), accepted.sourceAnalysis(),
+          FunctionPackage.hash(canonical), Function.EXPLANATION_VERSION);
+    } catch (OwnerRefusal refusal) {
+      throw refusal;
+    } catch (IllegalArgumentException invalid) {
+      throw new OwnerRefusal("FUNCTION_EXPLANATION_OUTPUT_INVALID", invalid.getMessage());
+    }
   }
 
   private static JSONObject payload(String operation, JSONArray segments, BusinessMeaning meaning, JSONObject graph) {

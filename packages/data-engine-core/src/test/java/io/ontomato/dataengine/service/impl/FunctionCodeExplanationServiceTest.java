@@ -176,6 +176,27 @@ class FunctionCodeExplanationServiceTest {
     verifyNoInteractions(generations);
   }
 
+  @Test
+  void aModelSegmentOutsideItsFileGetsAnExplicitFailureCode() throws Exception {
+    when(languages.get("en", "lang")).thenReturn("English");
+    var function = new Function();
+    function.setOperation(Function.OPERATION_READ);
+    function.setDomainId(owner.domainId());
+    function.setFiles(FILES);
+    function.setParameters(List.of());
+    var output = JSONObject.of("segs", JSONArray.of(JSONObject.of("id", "s1", "file", "main.py",
+        "kind", "COMPUTE", "title", "Compute", "narrative", "Compute",
+        "codeRange", JSONObject.of("start", 1, "end", 100))));
+    when(runtime.chat(eq(owner.domainId()), anyString(), anyString(), anyString(), isNull(), isNull()))
+        .thenReturn(output.toJSONString());
+
+    var refusal = assertThrows(OwnerRefusal.class, () -> explanations.explainFunction(function, "en"));
+
+    assertEquals("FUNCTION_EXPLANATION_SEGMENTS_INVALID", refusal.code());
+    verify(runtime).chat(eq(owner.domainId()), anyString(), anyString(), anyString(), isNull(), isNull());
+    verifyNoInteractions(generations);
+  }
+
   private static String columns(String key) {
     return JSONObject.of("outputColumns", JSONArray.of(column(key, "salary"))).toJSONString();
   }

@@ -174,7 +174,7 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
       finish(job, state, Thread.currentThread().isInterrupted() ? "interrupted" : "completed");
     } catch (Exception error) {
       LOG.error("Function re-explanation job {} failed", job.id(), error);
-      state.put("reason", error instanceof AgentHttpException agentError ? agentError.code() : "JOB_FAILED");
+      state.put("reason", failureCode(error));
       finish(job, state, "failed");
     } finally {
       activeJobs.remove(job.id());
@@ -186,6 +186,7 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
     for (var candidate : selected) {
       if (Thread.currentThread().isInterrupted()) return;
       String outcome;
+      String failureCode = null;
       try {
         var function = requireCurrent(candidate.getId(), job.domain());
         requireEdit(job, function);
@@ -199,14 +200,32 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
       } catch (Exception error) {
         if (Thread.currentThread().isInterrupted()) return;
         String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+        failureCode = failureCode(error);
         state.getJSONArray("failures").add(JSONObject.of("id", candidate.getId(), "name", candidate.getName(),
-            "operation", candidate.getOperation(), "message", message));
+            "operation", candidate.getOperation(), "code", failureCode, "message", message));
         outcome = "failed";
       }
       state.put(outcome, state.getIntValue(outcome) + 1);
       state.put("processed", state.getIntValue("processed") + 1);
-      save(job.id(), state);
+      if (job.backfill() && failureCode != null) {
+        var details = JSONObject.of("functionId", candidate.getId(), "code", failureCode);
+        store.transaction(() -> {
+          audit(job, "failed", details);
+          save(job.id(), state);
+          return null;
+        });
+      } else {
+        save(job.id(), state);
+      }
     }
+  }
+
+  private static String failureCode(Exception error) {
+    return switch (error) {
+      case OwnerRefusal owner -> owner.code();
+      case AgentHttpException agent -> agent.code();
+      default -> "FUNCTION_EXPLANATION_FAILED";
+    };
   }
 
   private void requireEdit(Job job, Function function) {
@@ -228,7 +247,7 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
     if (!Objects.equals(original.getOperation(), current.getOperation())
         || !Objects.equals(original.getParameters(), current.getParameters())
         || !explanation.codeHash().equals(FunctionPackage.hash(current.getFiles())))
-      throw new IllegalArgumentException("Function source or parameters changed during explanation");
+      throw new OwnerRefusal("FUNCTION_EXPLANATION_INPUT_CHANGED", "Function source or parameters changed during explanation");
     ReturnDef returns = current.getReturnDef() == null ? new ReturnDef() : current.getReturnDef();
     var graph = explanation.sourceAnalysis();
     if (graph != null) {

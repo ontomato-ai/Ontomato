@@ -13,6 +13,7 @@ import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.service.FunctionCodeExplanationService;
 import io.ontomato.dataengine.service.FunctionCodeExplanationService.ExplainedFunction;
 import io.ontomato.dataengine.service.FunctionPackage;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.QueryAccessService.GrantUser;
 import io.ontomato.dataengine.service.SessionRegistryService;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
@@ -196,18 +197,22 @@ class FunctionReExplainJobServiceTest {
       old.setCodeSegments(accepted.codeSegments());
       old.setExplanationVersion(Function.EXPLANATION_VERSION - 1);
       var concurrent = function("concurrent");
+      var invalid = function("invalid-segments");
       var concurrentReady = function("concurrent");
       concurrentReady.setCodeSegments(accepted.codeSegments());
       concurrentReady.setCodeHash(accepted.codeHash());
       concurrentReady.setExplanationVersion(accepted.explanationVersion());
       concurrentReady.setReturnDef(returns);
-      when(dao.queryExecutableByDomain("domain")).thenReturn(List.of(ready, old, concurrent));
+      when(dao.queryExecutableByDomain("domain")).thenReturn(List.of(ready, old, concurrent, invalid));
       when(dao.queryById("ready")).thenReturn(ready);
       when(dao.queryById("old")).thenReturn(old);
+      when(dao.queryById("invalid-segments")).thenReturn(invalid);
       when(dao.queryById("concurrent")).thenReturn(concurrent, concurrentReady);
       when(explanations.hasConfiguredModel("domain")).thenReturn(true);
       when(explanations.explainFunction(old, "en")).thenReturn(accepted);
       when(explanations.explainFunction(concurrent, "en")).thenReturn(accepted);
+      when(explanations.explainFunction(invalid, "en")).thenThrow(
+          new OwnerRefusal("FUNCTION_EXPLANATION_SEGMENTS_INVALID", "segs[0].codeRange: invalid range"));
       when(dao.updateExplanation(eq("old"), eq("domain"), any(), isNull(), any(), anyString(), anyString(), anyInt()))
           .thenReturn(1);
       when(store.transaction(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
@@ -222,7 +227,11 @@ class FunctionReExplainJobServiceTest {
       var state = completed.get(5, TimeUnit.SECONDS);
       assertEquals(1, state.getIntValue("succeeded"));
       assertEquals(2, state.getIntValue("skipped"));
+      assertEquals(1, state.getIntValue("failed"));
+      assertEquals("FUNCTION_EXPLANATION_SEGMENTS_INVALID",
+          state.getJSONArray("failures").getJSONObject(0).getString("code"));
       verifyNoInteractions(capabilities);
+      verify(explanations).explainFunction(invalid, "en");
       verify(explanations, never()).explainFunction(eq(ready), anyString());
       verify(dao, never()).updateExplanation(eq("concurrent"), anyString(), any(), any(), any(),
           anyString(), anyString(), anyInt());
@@ -231,6 +240,8 @@ class FunctionReExplainJobServiceTest {
           anyString(), anyInt());
       writes.verify(audit).save(argThat(event -> "superAdmin".equals(event.getUserId())
           && "applied".equals(JSONObject.parseObject(event.getParamter()).getString("outcome"))), eq("domain"));
+      verify(audit).save(argThat(event -> "FUNCTION_EXPLANATION_SEGMENTS_INVALID".equals(
+          JSONObject.parseObject(event.getParamter()).getString("code"))), eq("domain"));
     } finally {
       jobs.stop();
     }
