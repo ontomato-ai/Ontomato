@@ -112,32 +112,60 @@ public class KnowledgeDao extends BaseDao {
         return ids.stream().map(statuses::get).toList();
     }
 
+    public boolean exists(String knowledgeId) {
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM " + TABLE_NAME + " WHERE knowledge_id = ?)",
+                Boolean.class, knowledgeId));
+    }
+
     public void insertKnowledge(String knowledgeid, String domainId,
                                 String knowledgeTitle, String knowledgeText,
                                 List<String> knowledgeTags, int creatorType, int status,
                                 Date modifyTime) {
-        String tagsJson = (knowledgeTags != null && !knowledgeTags.isEmpty())
-                ? JSON.toJSONString(knowledgeTags) : "[]";
-
         Timestamp modifyTimestamp = modifyTime != null
                 ? new Timestamp(modifyTime.getTime())
                 : new Timestamp(System.currentTimeMillis());
 
         int saved = retrievalGate.write(domainId, () -> {
             float[] embededVector = embeddingService.embedding(knowledgeText, domainId);
-            return jdbcTemplate.update(
+            return writeKnowledge(knowledgeid, domainId, knowledgeTitle, knowledgeText,
+                    knowledgeTags, creatorType, status, modifyTimestamp, new PGvector(embededVector));
+        });
+        if (saved == 0) {
+            throw new IllegalArgumentException("Business knowledge not found in the current domain");
+        }
+    }
+
+    /**
+     * Writes a packaged entry with its stored timestamp and vector through the shared write core,
+     * without calling embeddings or re-entering retrievalGate under the package import table lock.
+     */
+    public void insertDomainConfig(String knowledgeId, String domainId,
+                                   String knowledgeTitle, String knowledgeText,
+                                   List<String> knowledgeTags, int creatorType, int status,
+                                   Timestamp modifyTime, String vector) {
+        int saved = writeKnowledge(knowledgeId, domainId, knowledgeTitle, knowledgeText,
+                knowledgeTags, creatorType, status, modifyTime, vector);
+        if (saved == 0) {
+            throw new IllegalArgumentException("knowledge_id '" + knowledgeId + "' belongs to another domain");
+        }
+    }
+
+    private int writeKnowledge(String knowledgeId, String domainId,
+                               String knowledgeTitle, String knowledgeText,
+                               List<String> knowledgeTags, int creatorType, int status,
+                               Timestamp modifyTimestamp, Object vector) {
+        String tagsJson = (knowledgeTags != null && !knowledgeTags.isEmpty())
+                ? JSON.toJSONString(knowledgeTags) : "[]";
+        return jdbcTemplate.update(
                 "INSERT INTO " + TABLE_NAME + " (" + COLUMNS + ", knowledge_vector) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::vector) "
                         + "ON CONFLICT (knowledge_id) DO UPDATE SET knowledge_title = EXCLUDED.knowledge_title, "
                         + "knowledge_text = EXCLUDED.knowledge_text, knowledge_tags = EXCLUDED.knowledge_tags, "
                         + "creator_type = EXCLUDED.creator_type, status = EXCLUDED.status, "
                         + "modify_time = EXCLUDED.modify_time, "
                         + "knowledge_vector = EXCLUDED.knowledge_vector WHERE " + TABLE_NAME + ".domain_id = EXCLUDED.domain_id",
-                knowledgeid, knowledgeTitle, knowledgeText, tagsJson, creatorType, status,
-                modifyTimestamp, domainId, new PGvector(embededVector));
-        });
-        if (saved == 0) {
-            throw new IllegalArgumentException("Business knowledge not found in the current domain");
-        }
+                knowledgeId, knowledgeTitle, knowledgeText, tagsJson, creatorType, status,
+                modifyTimestamp, domainId, vector);
     }
 
     public void requireKnowledgeInDomain(String knowledgeid, String domainId) {

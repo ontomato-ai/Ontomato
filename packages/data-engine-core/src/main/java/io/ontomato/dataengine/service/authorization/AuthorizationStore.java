@@ -47,6 +47,14 @@ public interface AuthorizationStore {
         return new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "Ordinary object policies are not available");
     }
 
+    /** Snapshot restore needs policy-type checks even for policies whose grant set is empty. */
+    default void requireObjectPolicy(String domainId, String policyId) { throw unsupportedObjectPolicies(); }
+    default void requireManagementPolicy(String domainId, String policyId) { throw unsupportedObjectPolicies(); }
+    default void validateObjectPolicyGrant(ObjectGrant grant) { throw unsupportedObjectPolicies(); }
+
+    /** Removes only the grant row. Pending proposals remain owned by the retained policy. */
+    default void removeObjectGrantForRestore(ObjectGrant grant) { throw unsupportedObjectPolicies(); }
+
     void grantObject(ObjectGrant grant);
     void revokeObject(ObjectGrant grant);
     default void retireObject(ObjectTarget target) { throw unsupportedObjectPolicies(); }
