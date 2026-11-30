@@ -122,9 +122,9 @@ public class KnowledgeDao extends BaseDao {
                                 String knowledgeTitle, String knowledgeText,
                                 List<String> knowledgeTags, int creatorType, int status,
                                 Date modifyTime) {
-        Timestamp modifyTimestamp = modifyTime instanceof Timestamp timestamp
-                ? timestamp
-                : modifyTime != null ? new Timestamp(modifyTime.getTime()) : new Timestamp(System.currentTimeMillis());
+        Timestamp modifyTimestamp = modifyTime != null
+                ? new Timestamp(modifyTime.getTime())
+                : new Timestamp(System.currentTimeMillis());
 
         int saved = retrievalGate.write(domainId, () -> {
             float[] embededVector = embeddingService.embedding(knowledgeText, domainId);
