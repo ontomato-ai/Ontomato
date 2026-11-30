@@ -7,6 +7,11 @@ import type { QueryableClient } from "../helpers";
 export const SKILL_ENABLE_RETIREMENT_VERSION = "20261112_skill_enable_retirement_v1";
 export const SKILL_ENABLE_RETIREMENT_NAME = "skill enablement retirement";
 
+// Note: The 4.1.9 -> 5.0 offline release upgrade applies the same enablement retirement
+// rules and records SKILL_ENABLE_RETIREMENT_VERSION in schema_migrations inside its own
+// transaction before removing skill-states.json, so first startup does not strip migrated
+// skills. Keep any changes to this migration aligned with src/offline-upgrade/agents-and-skills.ts.
+
 /*
  * A snapshot of the rule retired on 2026-11-12, as it was: each domain kept `skill-states.json` in its directory under
  * the domain skills root (the directory named by the encoded domain ID), a skill was off when that file listed it as

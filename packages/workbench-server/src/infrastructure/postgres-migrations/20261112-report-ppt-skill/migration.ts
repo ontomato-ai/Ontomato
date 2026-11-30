@@ -4,6 +4,11 @@ import type { QueryableClient } from "../helpers";
 export const REPORT_PPT_SKILL_VERSION = "20261112_report_ppt_skill_v1";
 export const REPORT_PPT_SKILL_NAME = "report presentation skill replacement";
 
+// Note: The 4.1.9 -> 5.0 offline release upgrade maps effectively enabled legacy
+// generate-ppt/ppt-generation selections to workbench:assistant-report and records
+// REPORT_PPT_SKILL_VERSION in schema_migrations inside its own transaction. Keep any
+// changes to this migration aligned with src/offline-upgrade/agents-and-skills.ts.
+
 /** Run after skill-enable-retirement: only still-selected workbench PPT skills become the report skill. */
 export async function migrateReportPptSkill(client: QueryableClient): Promise<{ agents: number }> {
   const { qualifiedTable: t } = await import("../../postgres");
