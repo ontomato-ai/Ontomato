@@ -169,6 +169,8 @@ panels/
     recipes.md    # optional
 projections/
   <projectionId>.json
+assets/
+  <image-or-video-files>
 ```
 
 - `application.json` contains the complete application definition. `declaration` contains localized `names`
@@ -188,6 +190,30 @@ projections/
   panel's ID in `panelUses`. A panel that consumes a shared projection uses its registered projection ID.
   Keep shared source files in the owner application's tree so its commits govern changes.
 
+### Application static assets
+
+Put images and video clips owned by the application under `assets/` at the application source root. There is no
+second asset manifest: the files in that directory are the manifest. This first version accepts only PNG, JPEG,
+WebP, GIF and WebM; SVG remains inline markup, and other types such as MP4 or fonts are added only when a real
+application needs them. Files must be non-empty, match their extension and bytes, and stay within the workspace
+limits of 8 MiB per file and 20 MiB per application source.
+
+Reference an asset only as a literal `app-asset:assets/<path>` in static markup or CSS:
+
+- HTML `src` and `poster` attributes;
+- HTML `srcset` entries;
+- `url(...)` in an inline `style` attribute, a `<style>` element in `panel.html`, or the separate `panel.css`.
+
+Do not construct the address in panel script at runtime: this version does not support dynamically concatenated
+references. The publish-time checker and the panel runtime use the same scanner. A reference to a missing file,
+an unsupported type, or oversized content fails publication with the file and reference location. When another
+application reuses the panel, that consuming application must provide the same `assets/<path>` file or its
+registration check fails.
+
+Publishing and rollback replace the application's asset set as one release unit. The panel host resolves the
+literal before mounting the panel and releases the in-memory object URL when the panel unmounts. Asset bytes are
+read under the same application entry admission as the panel; do not link to their API path directly.
+
 Each panel use has `id`, `pageKey`, `panelId` and `path`. Keep `id` stable when renaming or moving an entry
 and keep the page key unique in the domain. Give every use localized `names`: it is the entry's name wherever the platform shows it — the menu, the page title, and permission policies. Set `inMenu: false` on a use that should not appear in the application menu, such as a detail page. On first publication, set
 `initialOpenEntryIds` to the IDs that domain members should be able to enter. An empty array starts the application
@@ -195,7 +221,8 @@ with restricted entries. Choose the icon with `sdk icons`. For legacy single-pan
 
 ### Check, preview, and publish
 
-Run `panel check <application-root>` to check the source and its bindings. The checker resolves owned
+Run `panel check <application-root>` to check the source and its bindings, including static asset paths, types,
+sizes and references. The checker resolves owned
 definitions from the tree and shared references under the author's platform access. With `--sdk-dir` it
 checks offline and reports references it could not resolve in `unchecked`. Use `--type-table` to also check
 operations against the owner's declarations. The component page's **Configuration** section and the component's
