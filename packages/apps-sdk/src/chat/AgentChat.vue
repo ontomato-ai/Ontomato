@@ -36,6 +36,8 @@ const props = withDefaults(
   defineProps<{
     /** Show the built-in header bar (session/agent title, header actions and New chat action). */
     showHeader?: boolean;
+    /** Show the built-in New chat button in the header. */
+    showNewSession?: boolean;
     /** Optional panel message key (`content.messages`) overriding the input placeholder. */
     placeholderKey?: string;
     /** Active conversation session ID; bind via `state: { sessionId: "..." }` to persist or deep-link a session. */
@@ -69,6 +71,7 @@ const props = withDefaults(
   }>(),
   {
     showHeader: true,
+    showNewSession: true,
     collapsed: false,
     placeholderKey: undefined,
     sessionId: null,
@@ -618,6 +621,7 @@ defineExpose({
             :initial-instruction="readInitialInstruction"
           />
           <button
+            v-if="showNewSession"
             type="button"
             class="sdk-agent-chat-btn"
             :disabled="!currentSessionId || innerBusy"

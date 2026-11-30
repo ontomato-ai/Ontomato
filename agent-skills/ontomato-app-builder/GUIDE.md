@@ -55,6 +55,8 @@ A workspace is the application source tree. Business definitions remain in Java;
 
 ## Panels and application uses
 
+When the application already provides a New chat action, set `showNewSession: false` in the `AgentChat` projection config. The header title and actions in `#header-actions` remain available. The button is shown by default.
+
 For an agent switcher, bind the official `AgentPicker` projection's `rows` to
 `AgentDefinition.conversationCandidates` and wire both `selected` ports to the chat's `agentTarget`.
 The `head` variant renders the selected agent's avatar and name; choosing a menu item updates the shared reference.

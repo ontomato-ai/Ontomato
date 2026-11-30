@@ -298,6 +298,7 @@ Read `sdk read docs/components/AgentChat.md` and `AgentArtifactPreview.md` befor
 - `#artifact-link` customizes Markdown artifact cards and `#artifact` customizes the rendered body. Render `<component :is="scope.fallback.component" v-bind="scope.fallback.props" />` for artifacts using the platform rendering. `#artifact-actions` adds controls and receives `{ artifact, title, caption? }`.
 - On `AgentChat`, `customInput(text) => boolean` selects which user messages use `#input`. The slot receives `{ inputId, text, queued, run, preparationFailed }`. `inlineArtifactAlreadyShown(runId, path)` can reduce a Markdown artifact link to its label when the application already renders that artifact inline.
 - Both components accept `artifactRenderers` for body renderer overrides by path pattern or extension. Pass these overrides and the chat predicates through the placement's runtime `:values`. `AgentArtifactPreview` also accepts an optional `continueConversation(message): Promise<void>` callback through `:values` for renderers that request continuation. Back that callback with the application's declared session operation.
+- If your page already has a New chat button, use `"config": { "showHeader": true, "showNewSession": false }` on the `AgentChat` projection. Its title and your header actions stay visible. Omitting `showNewSession` keeps the built-in button.
 - `#header-actions` exposes the current session ID, agent ID, title, origin, whether an initial instruction exists, and the initial-instruction reader.
 
 ## Message feedback

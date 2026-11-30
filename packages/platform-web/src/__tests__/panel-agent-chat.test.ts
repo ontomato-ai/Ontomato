@@ -187,10 +187,11 @@ function makeArtifactPort() {
   };
 }
 
-function registeredProjection(target: PanelConversationEntry["target"]): ProductProjection {
+function registeredProjection(target: PanelConversationEntry["target"], config: ProductProjection["config"] = {}): ProductProjection {
   const forSession = (read: string) => ({ source: { object: { input: "sessionTarget" } }, read, params: {} });
   return {
     ...makeProjection(target),
+    config,
     inputs: { agentTarget: objectInput(AGENT_DEFINITION), sessionTarget: objectInput(AGENT_SESSION) },
     outputs: { agentTarget: objectInput(AGENT_DEFINITION), sessionTarget: objectInput(AGENT_SESSION),
       sessionId: { kind: "scalar", type: "string" }, agentId: { kind: "scalar", type: "string" } },
@@ -208,6 +209,7 @@ function emptyTaskSnapshot(sessionId: string): AgentSessionTaskSnapshot {
 }
 
 async function mountRegisteredChat(options: {
+  config?: ProductProjection["config"];
   sessionId?: string; peer?: boolean; agentId?: string | null; agents?: AgentHostAgent[]; props?: Record<string, unknown>;
   target?: PanelConversationEntry["target"]; defaultAgent?: PanelChatHost["defaultAgent"];
   display?: () => ConversationDisplay;
@@ -223,7 +225,7 @@ async function mountRegisteredChat(options: {
   explicitFeedback?: ShellFeedbackPort;
   feedback?: ShellFeedbackPort;
 } = {}) {
-  const projection = registeredProjection(options.target ?? { kind: "id", id: DEPT_AGENT.id });
+  const projection = registeredProjection(options.target ?? { kind: "id", id: DEPT_AGENT.id }, options.config);
   const reads: PanelMemberReadRequest[] = [];
   const observed: ChatObserve[] = [];
   const calls: Array<{ name: OperationKey; call: RegisteredCall }> = [];
@@ -555,6 +557,17 @@ describe("AgentChat registered member", () => {
     await vi.waitFor(() => expect(blocked.member().textContent).toContain(en.assistant.agentUnavailable));
     expect(blocked.member().querySelector("textarea")).toBeNull();
     expect(blocked.calls).toEqual([]);
+  });
+
+  it.each([undefined, false] as const)("keeps the title and header actions with showNewSession=%s", async (showNewSession) => {
+    const chat = await mountRegisteredChat({
+      sessionId: registeredSession,
+      config: showNewSession === undefined ? {} : { showNewSession },
+    });
+    const find = (selector: string) => chat.member().querySelector(selector);
+    await vi.waitFor(() => expect(find(".sdk-agent-chat-title")?.textContent).toBe("Registered conversation"));
+    expect(find("[data-registered-header]")?.textContent).toContain(registeredSession);
+    expect(Boolean(find(".sdk-agent-chat-header .sdk-agent-chat-btn"))).toBe(showNewSession !== false);
   });
 
   it("uses the registered conversation for an artifact action, the header, and the selected artifact", async () => {
