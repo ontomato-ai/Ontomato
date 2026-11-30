@@ -5,9 +5,7 @@ import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.service.FunctionCodeExplanationService;
 import io.ontomato.dataengine.service.FunctionDefinitionWriter;
 import io.ontomato.dataengine.service.FunctionPackage;
-import io.ontomato.dataengine.service.QueryAccessService.GrantUser;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
-import io.ontomato.dataengine.service.agent.OntologyGenerationService;
 import java.util.Objects;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,14 +19,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 class FunctionDraftExplanation {
   private final FunctionDao functions;
-  private final OntologyGenerationService generations;
   private final TransactionTemplate transaction;
   @Autowired(required = false) private FunctionCodeExplanationService explanations;
 
-  FunctionDraftExplanation(FunctionDao functions, OntologyGenerationService generations,
-      PlatformTransactionManager transactionManager) {
+  FunctionDraftExplanation(FunctionDao functions, PlatformTransactionManager transactionManager) {
     this.functions = functions;
-    this.generations = generations;
     this.transaction = new TransactionTemplate(transactionManager);
   }
 
@@ -50,28 +45,14 @@ class FunctionDraftExplanation {
   }
 
   private void start(Function draft, String expectedHash, Owner owner, String lang) {
-    try {
-      var context = generations.captureContext(owner, lang);
-      String sourceRun = context != null && (context.token() != null || context.apiKey() != null)
-          ? null : OntologyGenerationService.sourceRun();
-      Thread.startVirtualThread(() -> {
-        try {
-          OntologyGenerationService.Work<Void> explain = () -> {
-            var explained = explanations.explainFunction(draft, lang);
-            transaction.executeWithoutResult(status -> write(draft, expectedHash, owner, explained));
-            return null;
-          };
-          OntologyGenerationService.Work<Void> run = sourceRun == null
-              ? explain : () -> OntologyGenerationService.asSourceRun(sourceRun, explain);
-          if (context == null) OntologyGenerationService.asOwner(new GrantUser(owner.userId(), owner.domainId()), run);
-          else OntologyGenerationService.asContext(context, run);
-        } catch (Exception error) {
-          log.warn("Could not explain draft function {}", draft.getId(), error);
-        }
-      });
-    } catch (RuntimeException error) {
-      log.warn("Could not schedule explanation of draft function {}", draft.getId(), error);
-    }
+    Thread.startVirtualThread(() -> {
+      try {
+        var explained = explanations.explainFunction(draft, lang);
+        transaction.executeWithoutResult(status -> write(draft, expectedHash, owner, explained));
+      } catch (Exception error) {
+        log.warn("Could not explain draft function {}", draft.getId(), error);
+      }
+    });
   }
 
   private void write(Function draft, String expectedHash, Owner owner,

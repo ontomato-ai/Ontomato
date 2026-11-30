@@ -13,10 +13,11 @@ import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.service.FunctionCodeExplanationService;
 import io.ontomato.dataengine.service.FunctionCodeExplanationService.ExplainedFunction;
 import io.ontomato.dataengine.service.FunctionPackage;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.service.QueryAccessService.GrantUser;
 import io.ontomato.dataengine.service.SessionRegistryService;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
-import io.ontomato.dataengine.service.agent.OntologyGenerationService;
+import io.ontomato.dataengine.dao.AuditLogDao;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.Decision;
 import io.ontomato.dataengine.service.authorization.AuthorizationService.SubjectContext;
 import io.ontomato.dataengine.service.authorization.AuthorizationTypes.RoleResolution;
@@ -40,7 +41,7 @@ class FunctionReExplainJobServiceTest {
     var explanations = mock(FunctionCodeExplanationService.class);
     var capabilities = mock(CapabilityDefinitions.class);
     var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class), dao, explanations,
-        capabilities, mock(OntologyGenerationService.class));
+        capabilities, mock(AuditLogDao.class));
     try {
       var ready = function("already-ready");
       var forbidden = function("forbidden");
@@ -111,9 +112,9 @@ class FunctionReExplainJobServiceTest {
     var store = mock(OntologyAgentStore.class);
     var functions = mock(FunctionDao.class);
     var capabilities = mock(CapabilityDefinitions.class);
-    var generations = mock(OntologyGenerationService.class);
+    var audit = mock(AuditLogDao.class);
     var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class),
-        functions, mock(FunctionCodeExplanationService.class), capabilities, generations);
+        functions, mock(FunctionCodeExplanationService.class), capabilities, audit);
     try {
       var forbidden = function("forbidden");
       var user = new GrantUser("author", "domain");
@@ -125,7 +126,7 @@ class FunctionReExplainJobServiceTest {
       var error = assertThrows(CapabilityDefinitions.Denied.class,
           () -> jobs.start(List.of("forbidden"), false, user, "en"));
       assertEquals(403, error.getStatusCode().value());
-      verifyNoInteractions(store, generations);
+      verifyNoInteractions(store, audit);
     } finally {
       jobs.stop();
     }
@@ -138,7 +139,7 @@ class FunctionReExplainJobServiceTest {
     var sessions = mock(SessionRegistryService.class);
     when(sessions.getNodeId()).thenReturn("local");
     var jobs = new FunctionReExplainJobServiceImpl(store, sessions, mock(FunctionDao.class),
-        mock(FunctionCodeExplanationService.class), capabilities, mock(OntologyGenerationService.class));
+        mock(FunctionCodeExplanationService.class), capabilities, mock(AuditLogDao.class));
     try {
       jobs.initialize();
       verify(store).update(contains("ADD COLUMN IF NOT EXISTS updated_at"));
@@ -150,11 +151,11 @@ class FunctionReExplainJobServiceTest {
           new RoleResolution(null, null, null, null, null, true), null, null, null));
       var id = UUID.randomUUID();
       var completed = JSONObject.of("status", "completed");
-      when(store.one(contains("job_id=? AND domain_id=? AND user_id=?"), eq(id), eq("domain"), eq("author")))
+      when(store.one(contains("job_id=? AND state->>'mode' IS DISTINCT FROM 'system-backfill' AND domain_id=? AND user_id=?"), eq(id), eq("domain"), eq("author")))
           .thenReturn(JSONObject.of("state", completed));
       when(store.one(contains("domain_id=? AND user_id=? ORDER BY"), eq("domain"), eq("author")))
           .thenReturn(JSONObject.of("state", completed));
-      when(store.one(contains("job_id=? AND domain_id=?"), eq(id), eq("domain")))
+      when(store.one(contains("job_id=? AND state->>'mode' IS DISTINCT FROM 'system-backfill' AND domain_id=?"), eq(id), eq("domain")))
           .thenReturn(JSONObject.of("job_id", id.toString(), "owner_node", "local",
               "state", JSONObject.of("status", "running")));
       when(store.update(contains("state=state ||"), anyString(), eq(id))).thenReturn(1);
@@ -167,6 +168,109 @@ class FunctionReExplainJobServiceTest {
       assertEquals("interrupted", reconciled.getString("status"));
       assertNotNull(reconciled.getString("finishedAt"));
       assertEquals(completed, jobs.latest(admin));
+    } finally {
+      jobs.stop();
+    }
+  }
+
+  @Test
+  void backfillUsesTheExecutionGateAndRechecksUnderLock() throws Exception {
+    var store = mock(OntologyAgentStore.class);
+    var dao = mock(FunctionDao.class);
+    var explanations = mock(FunctionCodeExplanationService.class);
+    var audit = mock(AuditLogDao.class);
+    var capabilities = mock(CapabilityDefinitions.class);
+    var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class),
+        dao, explanations, capabilities, audit);
+    try {
+      var graph = FunctionPackage.toSourceAnalysis(JSONArray.of(column("avg", "salary")), null, SCHEMA);
+      var accepted = new ExplainedFunction(null, JSONArray.of(segment("main.py", 2)), null, graph,
+          FunctionPackage.hash(FILES), Function.EXPLANATION_VERSION);
+      var ready = function("ready");
+      ready.setCodeSegments(accepted.codeSegments());
+      ready.setCodeHash(accepted.codeHash());
+      ready.setExplanationVersion(accepted.explanationVersion());
+      var returns = new ReturnDef();
+      returns.setSourceAnalysis(graph);
+      ready.setReturnDef(returns);
+      var old = function("old");
+      old.setCodeSegments(accepted.codeSegments());
+      old.setExplanationVersion(Function.EXPLANATION_VERSION - 1);
+      var concurrent = function("concurrent");
+      var invalid = function("invalid-segments");
+      var concurrentReady = function("concurrent");
+      concurrentReady.setCodeSegments(accepted.codeSegments());
+      concurrentReady.setCodeHash(accepted.codeHash());
+      concurrentReady.setExplanationVersion(accepted.explanationVersion());
+      concurrentReady.setReturnDef(returns);
+      when(dao.queryExecutableByDomain("domain")).thenReturn(List.of(ready, old, concurrent, invalid));
+      when(dao.queryById("ready")).thenReturn(ready);
+      when(dao.queryById("old")).thenReturn(old);
+      when(dao.queryById("invalid-segments")).thenReturn(invalid);
+      when(dao.queryById("concurrent")).thenReturn(concurrent, concurrentReady);
+      when(explanations.hasConfiguredModel("domain")).thenReturn(true);
+      when(explanations.explainFunction(old, "en")).thenReturn(accepted);
+      when(explanations.explainFunction(concurrent, "en")).thenReturn(accepted);
+      when(explanations.explainFunction(invalid, "en")).thenThrow(
+          new OwnerRefusal("FUNCTION_EXPLANATION_SEGMENTS_INVALID", "segs[0].codeRange: invalid range"));
+      when(dao.updateExplanation(eq("old"), eq("domain"), any(), isNull(), any(), anyString(), anyString(), anyInt()))
+          .thenReturn(1);
+      when(store.transaction(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
+      var completed = new CompletableFuture<JSONObject>();
+      when(store.update(startsWith("UPDATE function_reexplain_jobs SET state="), any(), any())).thenAnswer(call -> {
+        JSONObject state = JSONObject.parseObject(call.getArgument(1, String.class));
+        if (!"running".equals(state.getString("status"))) completed.complete(state);
+        return 1;
+      });
+      jobs.startBackfill(List.of("domain"), "superAdmin", "Operator", "en");
+
+      var state = completed.get(5, TimeUnit.SECONDS);
+      assertEquals(1, state.getIntValue("succeeded"));
+      assertEquals(2, state.getIntValue("skipped"));
+      assertEquals(1, state.getIntValue("failed"));
+      assertEquals("FUNCTION_EXPLANATION_SEGMENTS_INVALID",
+          state.getJSONArray("failures").getJSONObject(0).getString("code"));
+      verifyNoInteractions(capabilities);
+      verify(explanations).explainFunction(invalid, "en");
+      verify(explanations, never()).explainFunction(eq(ready), anyString());
+      verify(dao, never()).updateExplanation(eq("concurrent"), anyString(), any(), any(), any(),
+          anyString(), anyString(), anyInt());
+      var writes = inOrder(dao, audit);
+      writes.verify(dao).updateExplanation(eq("old"), eq("domain"), any(), isNull(), any(), anyString(),
+          anyString(), anyInt());
+      writes.verify(audit).save(argThat(event -> "superAdmin".equals(event.getUserId())
+          && "applied".equals(JSONObject.parseObject(event.getParamter()).getString("outcome"))), eq("domain"));
+      verify(audit).save(argThat(event -> "FUNCTION_EXPLANATION_SEGMENTS_INVALID".equals(
+          JSONObject.parseObject(event.getParamter()).getString("code"))), eq("domain"));
+    } finally {
+      jobs.stop();
+    }
+  }
+
+  @Test
+  void backfillReportsUnconfiguredDomainWithoutExplainingItsFunctions() throws Exception {
+    var store = mock(OntologyAgentStore.class);
+    var dao = mock(FunctionDao.class);
+    var explanations = mock(FunctionCodeExplanationService.class);
+    var audit = mock(AuditLogDao.class);
+    var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class),
+        dao, explanations, mock(CapabilityDefinitions.class), audit);
+    try {
+      when(dao.queryExecutableByDomain("domain")).thenReturn(List.of(function("missing")));
+      when(store.transaction(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
+      var completed = new CompletableFuture<JSONObject>();
+      when(store.update(startsWith("UPDATE function_reexplain_jobs SET state="), any(), any())).thenAnswer(call -> {
+        completed.complete(JSONObject.parseObject(call.getArgument(1, String.class)));
+        return 1;
+      });
+      jobs.startBackfill(List.of("domain"), "superAdmin", "Operator", "en");
+
+      var state = completed.get(5, TimeUnit.SECONDS);
+      assertEquals("skipped", state.getString("status"));
+      assertEquals("MODEL_NOT_CONFIGURED", state.getString("reason"));
+      assertEquals(1, state.getIntValue("skipped"));
+      verify(explanations, never()).explainFunction(any(), anyString());
+      verify(dao, never()).queryById(anyString());
     } finally {
       jobs.stop();
     }

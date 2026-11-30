@@ -34,6 +34,8 @@ public interface FunctionCodeExplanationService {
       Owner owner,
       String lang) throws Exception;
 
+  boolean hasConfiguredModel(String domainId) throws Exception;
+
   /** Run explanation for an existing persisted Function and return accepted fields. */
   ExplainedFunction explainFunction(Function function, String lang) throws Exception;
 
@@ -70,7 +72,6 @@ public interface FunctionCodeExplanationService {
   default JSONArray explainOneShotFiles(
       List<FunctionFile> files,
       JSONObject columnLabels,
-      List<Map<String, Object>> classDefs,
       String domainId,
       String correlationId,
       String lang) throws Exception {

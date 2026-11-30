@@ -313,7 +313,7 @@ class FunctionUnificationContractTest {
     var rawColumns = JSONArray.of(JSONObject.of("key", "avg_salary", "transform", "Average salary",
         "sources", JSONArray.of(JSONObject.of("className", "Employee", "attrName", "salary", "use", "aggregate"))));
     var graph = FunctionPackage.toSourceAnalysis(rawColumns, null, classDefs());
-    when(explainer.explainOneShotFiles(eq(files), isNull(), anyList(), eq(DOMAIN), anyString(), eq("en")))
+    when(explainer.explainOneShotFiles(eq(files), isNull(), eq(DOMAIN), anyString(), eq("en")))
         .thenAnswer(call -> {
           bothStarted.countDown();
           assertTrue(bothStarted.await(5, java.util.concurrent.TimeUnit.SECONDS),
@@ -506,6 +506,7 @@ class FunctionUnificationContractTest {
     ctx.registerBean(IdentityService.class, () -> identity);
     ctx.refresh();
     new SpringBeanUtil().setApplicationContext(ctx);
+    ReflectionTestUtils.setField(controller, "definitions", mock(io.ontomato.dataengine.service.authorization.CapabilityDefinitions.class));
     ReflectionTestUtils.setField(controller, "explanationService", explainer);
     ReflectionTestUtils.setField(controller, "reExplainJobService", jobs);
     ReflectionTestUtils.setField(controller, "objectMapper", new ObjectMapper());
@@ -525,7 +526,7 @@ class FunctionUnificationContractTest {
             .header("Accept-Language", "en")
             .contentType(MediaType.APPLICATION_JSON)
             .content("""
-                {"operation":"OPERATION_WRITE","files":[{"path":"main.py","content":"# ontomato-python:2\\nprint(1)"}]}"""))
+                {"target":{"kind":"function"},"operation":"OPERATION_WRITE","files":[{"path":"main.py","content":"# ontomato-python:2\\nprint(1)"}]}"""))
         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
     assertTrue(draftResp.getBooleanValue("success"));
     assertEquals("run-99", draftResp.getJSONObject("data").getString("explanationRef"));

@@ -63,8 +63,10 @@ export class ModelGatewayClient {
   ) {
     const body = await this.reply(await this.call(lease, "/v1/chat/completions",
       { model, messages }, correlationId, signal), code) as {
-      choices?: { message?: { content?: string | null } }[];
+      choices?: { finish_reason?: string; message?: { content?: string | null } }[];
     };
+    if (body.choices?.some(choice => choice.finish_reason === "length"))
+      throw new RuntimeError(422, "MODEL_OUTPUT_TOO_LONG", "Model output reached its length limit");
     return { type: "chat" as const, content: body.choices?.map(choice => choice.message?.content ?? "").join("\n") ?? "" };
   }
 

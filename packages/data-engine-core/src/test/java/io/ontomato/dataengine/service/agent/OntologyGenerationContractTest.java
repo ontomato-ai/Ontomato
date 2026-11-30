@@ -309,7 +309,7 @@ class OntologyGenerationContractTest {
   void readsIndividualPackageFilesAndPreservesSingleTextSource() {
     var packageSource = JSONArray.of(JSONObject.of("path", "main.py", "content", source),
         JSONObject.of("path", "helpers.py", "content", "X = 1\n"));
-    String run = generation.open("explain", UUID.randomUUID().toString(), packageSource.toJSONString(), owner, true)
+    String run = generation.open("describe", UUID.randomUUID().toString(), packageSource.toJSONString(), owner, true)
         .getString("runId");
     var helper = operations.source(run, owner, "helpers.py");
     assertEquals("X = 1\n", helper.getString("source"));
@@ -317,14 +317,14 @@ class OntologyGenerationContractTest {
     assertEquals(packageSource, JSON.parseArray(operations.source(run, owner, null).getString("source")));
     assertEquals(404, assertThrows(AgentHttpException.class, () -> operations.source(run, owner, "no.py")).status());
 
-    String legacy = generation.open("explain", UUID.randomUUID().toString(), source, owner, true).getString("runId");
+    String legacy = generation.open("describe", UUID.randomUUID().toString(), source, owner, true).getString("runId");
     assertEquals(source, operations.source(legacy, owner, null).getString("source"));
   }
 
   @Test
   void deterministicEvidenceUsesTheOwnerBoundSettledGenerationContract() {
     var payload = JSONObject.of("codeSegments", JSONArray.of(JSONObject.of("file", "main.py")));
-    String reference = generation.recordDeterministicExplanation(owner, "[]", "digest", 2, payload);
+    String reference = generation.recordAcceptedExplanation(owner, "digest", 2, payload);
     assertEquals(payload, generation.explanationEvidence(reference, owner).getJSONObject("acceptedResult"));
     assertEquals(404, assertThrows(AgentHttpException.class,
         () -> generation.explanationEvidence(reference, new Owner("someone-else", owner.domainId()))).status());

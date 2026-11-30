@@ -7,10 +7,7 @@ import com.alibaba.fastjson2.JSONWriter;
 import com.alibaba.fastjson2.JSONWriter.Feature;
 import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgram;
 import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgramDescription;
-import io.ontomato.dataengine.bean.function.Function;
-import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
-import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.dao.*;
 import io.ontomato.dataengine.service.BusinessConfigService;
 import io.ontomato.dataengine.service.LangService;
@@ -224,15 +221,7 @@ public class OntologyGenerationPrompts {
     return prompt;
   }
 
-  public static String getActionCodeExplainerUserMessage(
-      List<Parameter> parameters,
-      Map<String, Object> jsonRule,
-      String lang,
-      LangService langService) {
-    return functionCodeExplainer(Function.OPERATION_WRITE, null, parameters, jsonRule, lang, langService);
-  }
-
-  public static String functionCodeExplainer(String operation, List<FunctionFile> files, List<Parameter> parameters,
+  public static String functionCodeExplainer(String operation, List<Parameter> parameters,
       Map<String, Object> rule, String lang, LangService langService) {
     var params = new JSONArray();
     if (parameters != null) {
@@ -242,15 +231,8 @@ public class OntologyGenerationPrompts {
             "classNames", parameter.getClassNames()));
       }
     }
-    String source = files == null
-        ? "Read the single Action source with the ontology-generation source command. Use main.py for its file field."
-        : "Read the complete package once with the ontology-generation source command. "
-            + "Its JSON string contains an array of {path, content} objects. File list and line counts: "
-            + AgentJson.json(files.stream().map(file -> Map.of("path", file.getPath(),
-                "lines", FunctionPackage.countLines(file.getContent()))).toList());
     return template(FUNCTION_CODE_EXPLAINER_PROMPT, lang)
         .replace("{{OPERATION}}", operation)
-        .replace("{{SOURCE}}", source)
         .replace("{{SCHEMA}}", AgentJson.json(rule))
         .replace(PARAMETERS, AgentJson.json(params))
         .replace(LANG, langService.get(lang, "lang"));

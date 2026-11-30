@@ -654,6 +654,7 @@ describe("metric and function panel server operations", () => {
     });
     expect(fnDraftHost.sent[0]?.path).toBe("/api/data-query/function/explainDraft");
     expect(JSON.parse(String(fnDraftHost.sent[0]?.init.body))).toEqual({
+      target: { kind: "function", id: "f1" },
       operation: "OPERATION_WRITE",
       files: [{ path: "main.py", content: "# ontomato-python:2\ndef run(x): return x" }],
       parameters: [{ name: "x", type: "TYPE_STRING" }],
@@ -691,6 +692,7 @@ describe("metric and function panel server operations", () => {
       value: { explanationRef: "ref-mv-2", codeHash: "def", explanationVersion: 2, codeSegments: [] },
     });
     expect(JSON.parse(String(mvDraftHost.sent[0]?.init.body))).toEqual({
+      target: { kind: "metric", id: "m1" },
       operation: "OPERATION_READ",
       files: [
         { path: "main.py", content: "# ontomato-python:2\nprint(1)" },
@@ -716,6 +718,7 @@ describe("metric and function panel server operations", () => {
       }),
     });
     expect(JSON.parse(String(customOpHost.sent[0]?.init.body))).toEqual({
+      target: { kind: "function", id: "f1" },
       operation: "OPERATION_PRODUCT",
       files: [{ path: "main.py", content: "# ontomato-python:2\nprint(1)" }],
       parameters: [],

@@ -184,7 +184,7 @@ class ActionExplanationReuseTest {
       finish.countDown();
     }
     assertEquals(!changedAgain, completed.get(5, TimeUnit.SECONDS));
-    verify(generation).captureContext(owner, "en");
+    verifyNoInteractions(generation);
     if (changedAgain) verify(actions, never()).updateExplanation(any());
     else verify(actions).updateExplanation(argThat(item -> FunctionPackage.hash(
         item.getFunction().getFiles()).equals(item.getCodeHash())));

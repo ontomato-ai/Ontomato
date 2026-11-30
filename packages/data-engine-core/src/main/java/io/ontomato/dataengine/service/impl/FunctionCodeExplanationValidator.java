@@ -27,7 +27,12 @@ public final class FunctionCodeExplanationValidator {
       JSONObject columnLabels, List<Map<String, Object>> classDefs) {
     requireOperation(operation);
     if (result == null) throw new IllegalArgumentException("Expected a function explanation object");
-    var segments = segments(files, result.get("segs"));
+    JSONArray segments;
+    try {
+      segments = segments(files, result.get("segs"));
+    } catch (IllegalArgumentException invalid) {
+      throw new OwnerRefusal("FUNCTION_EXPLANATION_SEGMENTS_INVALID", invalid.getMessage());
+    }
     var meaning = ActionCodeExplanationValidator.businessMeaning(result);
     var columns = result.get("outputColumns");
     JSONObject graph = null;

@@ -35,7 +35,10 @@ const server = createServer(async (req, res) => {
     embeddings = body;
     return json(res, 200, { data: [{ index: 1, embedding: [3, 4] }, { index: 0, embedding: [1, 2] }] });
   }
-  if (req.url === "/v1/chat/completions") return json(res, 200, { choices: [{ message: { content: "ok" } }] });
+  if (req.url === "/v1/chat/completions") {
+    const finish_reason = body.model === "limited" ? "length" : "stop";
+    return json(res, 200, { choices: [{ finish_reason, message: { content: "ok" } }] });
+  }
   json(res, 404, { error: { message: "no such route" } });
 });
 beforeAll(async () => {
@@ -95,4 +98,10 @@ it("lists a connection's models through the gateway", async () => {
   discovery = await client().discover({ connectionName: "qwen", connection: { ...connection, apiKey: "upstream-key" } },
     new AbortController().signal);
   expect(discovery).toEqual({ models: [{ id: "qwen-chat" }, { id: "qwen-embed" }] });
+});
+
+it("rejects a completion at the output length limit", async () => {
+  await expect(client().chatMessages({ id: "l", token: "t", url: base }, "limited",
+    [{ role: "user", content: "whole package" }], "correlation", new AbortController().signal))
+    .rejects.toMatchObject({ code: "MODEL_OUTPUT_TOO_LONG" });
 });
