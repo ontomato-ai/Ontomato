@@ -337,34 +337,32 @@ Use a standalone `ObjectForm` only when the page needs a materially different cr
 
 ## Custom conversation presentation
 
-Use a domain component with `component.mjs` when you need a custom conversation layout. Declare
-`history` as a value datum with runtime parameter `before` and `reply` as an append datum with
-runtime parameter `position`. Bind both to the same `sessionTarget` object input. Bind the local
-operations `send`, `answer`, and `cancel` to `agentSessions.send`, `agentSessions.answer`, and
-`agentSessions.cancel` on that input. A template alone can render what it receives. The component
-module owns its member reads, live state, and event handlers.
+Use a domain component with `component.mjs` when you need a custom conversation layout. On the
+projection, bind `history`, `reply`, `taskSnapshot`, and `taskProcess` to the same
+`sessionTarget` object input. Bind the projection's local `send`, `answer`, and `cancel`
+operations to `agentSessions.send`, `agentSessions.answer`, and `agentSessions.cancel` on that
+input. These are the bindings that `useMemberOperation` resolves. The domain component's
+`declaration.operations` array advertises component capabilities as `{ name, handlerRef }`
+descriptors. Use `"operations": []` when the component only calls operations supplied by the
+projection. The projection's operation binding supplies both the platform operation and its target.
 
-Create `const readHistory = useMemberRead("history")` in `setup()`, then call `await readHistory({})`
-for the tail. Runtime
-selects its window using user and assistant messages. In a long tail it looks back for at least
-50 of those messages spanning at least two runs and cuts at a user message, subject to a ceiling
-of 500 such messages. Shorter sessions can fit in one page. The returned list can also contain
-other public facts, so its length does not predict paging. Offer “load earlier” only when
-`page.olderCursor` is present. Pass it unchanged as `{ before: page.olderCursor }` and merge that
-page by message identity into the same session. `olderCursor` exists when an earlier non-system
-message exists before the first returned message.
+Read `history` with `{}` for the authoritative tail. Runtime selects its window using user and
+assistant messages. In a long tail it looks back for at least 50 of those messages spanning at least
+two runs and cuts at a user message, up to 500 such messages. Other public facts can also appear in
+the page. Offer “load earlier” when `page.olderCursor` is present and pass it unchanged as
+`{ before: page.olderCursor }`. Merge earlier pages by message identity under the same selection.
+Open reply observations from the tail's `replyPosition` unchanged. A stopped run or an older page
+has no usable reply position.
 
-For each selected session, stop its previous observation and discard any in-flight result for
-the former selection. Render the new history and use its running cut to open the reply. This
-example runs with a Vue effect scope for the selected session, kept in the component's `setup()`.
-
-For a pagination check, use a conversation you own with at least 26 completed turns, each with a user message and a final assistant message. Use the returned cursor to load earlier messages while the existing reply observation stays open.
-
-Keep each read’s error and retry UI with the datum that produced it. When a live value such as `taskSnapshot` returns to `ready`, render its new value and clear that datum’s error. A successful reply snapshot cannot settle a separate history or artifact request. Handle each explicit read’s result at its call site.
+In the example below, the same tail reader handles initial selection, accepted operations, and the
+final history reread. A live observation of the same run and stream stays open and owns its
+acknowledged position through transport interruption. Once the observation ends, a later tail read
+can open that same stream from the owner's current position. Each expanded inline task has its own
+child reader. The example shows one open card at a time.
 
 ```js
 import { effectScope, shallowRef, watch } from "vue";
-import { observeMemberData, useMember, useMemberRead } from "@ontomato/sdk/panel";
+import { observeMemberData, useMember, useMemberData, useMemberOperation, useMemberRead } from "@ontomato/sdk/panel";
 import { createAgentSessionReadState } from "@ontomato/sdk/chat";
 
 export default {
@@ -372,108 +370,260 @@ export default {
     const member = useMember();
     const readHistory = useMemberRead("history");
     const observeReply = observeMemberData("reply");
+    const observeTaskProcess = observeMemberData("taskProcess");
+    const taskSnapshot = useMemberData("taskSnapshot");
+    const send = useMemberOperation("send");
+    const answer = useMemberOperation("answer");
+    const cancel = useMemberOperation("cancel");
+    const draft = shallowRef("");
     const history = shallowRef(null);
     const reply = shallowRef(null);
+    const taskProcess = shallowRef(null);
     const historyError = shallowRef(null);
     const replyError = shallowRef(null);
+    const taskProcessError = shallowRef(null);
+    const writeError = shallowRef(null);
+    let current = null;
+    let expandedTask = null;
 
-    watch(() => member.inputs.value.sessionTarget?.primaryKey, async (sessionId, _previous, onCleanup) => {
-      const selection = effectScope();
-      onCleanup(() => selection.stop());
-      history.value = null;
-      reply.value = null;
-      historyError.value = null;
+    function closeReply(selection) {
+      const observation = selection.observation;
+      selection.observation = null;
+      observation?.release?.();
+    }
+
+    function followTail(selection, page) {
+      const { latestRun, messages, replyPosition } = page;
+      if (!latestRun) {
+        closeReply(selection);
+        selection.reader = null;
+        reply.value = null;
+        return;
+      }
+      let reader = selection.reader;
+      const cut = latestRun.cursor;
+      const previous = reader?.value.cursor;
+      if (!previous || previous.runId !== cut.runId || previous.streamId !== cut.streamId) {
+        closeReply(selection);
+        reader = selection.reader = createAgentSessionReadState(latestRun, messages);
+      } else if (cut.seq > previous.seq) {
+        reader.applyHistoryCut(latestRun);
+      }
+      const process = page.runs.find(run => run.id === cut.runId)?.process ?? [];
+      reply.value = reader.mergeHistory(messages, process);
+      if (reader.value.run.status === "stopped") {
+        closeReply(selection);
+        return;
+      }
+      if (selection.observation || replyPosition === null) return;
+
+      const observation = selection.observation = { release: null };
+      const isCurrent = () => current === selection && selection.observation === observation;
       replyError.value = null;
-      if (!sessionId) return;
-
-      let result;
-      try {
-        result = await readHistory({});
-      } catch (error) {
-        if (selection.active) historyError.value = String(error);
-        return;
-      }
-      if (!selection.active) return;
-      if (result.status !== "ready") {
-        historyError.value = result.message ?? result.reason ?? null;
-        return;
-      }
-
-      history.value = result.value;
-      const { latestRun, messages, replyPosition } = result.value;
-      if (!latestRun || replyPosition === null) return;
-      const reader = createAgentSessionReadState(latestRun, messages);
-      reply.value = reader.value;
-      const stop = selection.run(() => observeReply(items => {
+      observation.release = selection.scope.run(() => observeReply(items => {
+        if (!isCurrent()) return;
         for (const item of items) reader.apply(item);
         reply.value = reader.value;
         replyError.value = null;
-        if (reader.value.run.status === "stopped") queueMicrotask(stop);
+        if (reader.value.run.status === "stopped") queueMicrotask(() => {
+          if (!isCurrent()) return;
+          closeReply(selection);
+          void refreshTail(selection);
+        });
       }, {
         fixedParams: { position: replyPosition },
         onEnd(result) {
-          if (result.status === "forbidden") reply.value = null;
+          if (!isCurrent()) return;
+          closeReply(selection);
+          if (result.status === "forbidden") {
+            selection.readVersion++;
+            selection.reader = null;
+            history.value = null;
+            reply.value = null;
+            collapseTask();
+          }
           replyError.value = result.message ?? result.reason ?? null;
         },
       }));
+    }
+
+    async function refreshTail(selection = current) {
+      if (!selection || current !== selection) return;
+      const version = ++selection.readVersion;
+      const isCurrent = () => current === selection && selection.readVersion === version;
+      try {
+        const result = await readHistory({});
+        if (!isCurrent()) return;
+        if (result.status !== "ready") {
+          if (result.status === "forbidden") {
+            closeReply(selection);
+            selection.reader = null;
+            history.value = null;
+            reply.value = null;
+            collapseTask();
+          }
+          historyError.value = result.message ?? result.reason ?? "Could not read history.";
+          return;
+        }
+        historyError.value = null;
+        const page = result.value;
+        history.value = page;
+        if (selection.awaitingRun === page.latestRun?.run.id) selection.awaitingRun = null;
+        followTail(selection, page);
+      } catch (error) {
+        if (isCurrent()) historyError.value = String(error);
+      }
+    }
+
+    async function write(operation, input) {
+      const selection = current;
+      if (!selection) return null;
+      writeError.value = null;
+      try {
+        const receipt = await operation.run(input);
+        if (current !== selection || receipt.decision === "cancel") return null;
+        const { response } = receipt;
+        if (response.kind === "not-dispatched") {
+          writeError.value = response.message;
+          return null;
+        }
+        const { outcome } = response;
+        if (outcome?.kind !== "success") {
+          writeError.value = outcome?.message ?? "The operation returned no success receipt.";
+          return null;
+        }
+        const data = outcome.data;
+        const delivery = data.delivery;
+        if (delivery?.delivery === "run" || (delivery?.delivery === "steer" && delivery.status === "starting")) {
+          selection.awaitingRun = delivery.runId;
+        }
+        await refreshTail(selection);
+        return current === selection ? data : null;
+      } catch (error) {
+        if (current === selection) writeError.value = String(error);
+        return null;
+      }
+    }
+
+    async function sendMessage() {
+      const message = draft.value;
+      if (!message.trim()) return;
+      if (await write(send, { message }) && draft.value === message) draft.value = "";
+    }
+
+    function answerQuestion(message, replyTo, selectedOption) {
+      return write(answer, { message, replyTo, ...(selectedOption === undefined ? {} : { selectedOption }) });
+    }
+
+    function stopRun(runId) {
+      return write(cancel, { runId });
+    }
+
+    function collapseTask() {
+      const observation = expandedTask;
+      expandedTask = null;
+      observation?.release?.();
+    }
+
+    function expandTask(task) {
+      collapseTask();
+      taskProcess.value = null;
+      taskProcessError.value = null;
+      const selection = current;
+      if (!selection || task.root.sessionId !== selection.id || task.kind !== "agent" || task.process.mode !== "inline") return;
+      let reader;
+      const observation = expandedTask = { release: null };
+      const isCurrent = () => current === selection && expandedTask === observation;
+      observation.release = selection.scope.run(() => observeTaskProcess(items => {
+        if (!isCurrent()) return;
+        for (const item of items) {
+          if (reader) reader.apply(item);
+          else {
+            if (item.type !== "snapshot") throw new Error("Expected a task process snapshot first.");
+            reader = createAgentSessionReadState(item.snapshot);
+          }
+        }
+        if (reader) {
+          taskProcess.value = reader.value;
+          if (reader.value.run.status === "stopped") queueMicrotask(() => {
+            if (isCurrent()) collapseTask();
+          });
+        }
+      }, {
+        fixedParams: { taskId: task.id },
+        onEnd(result) {
+          if (!isCurrent()) return;
+          if (result.status === "forbidden") taskProcess.value = null;
+          taskProcessError.value = result.message ?? result.reason ?? null;
+          collapseTask();
+        },
+      }));
+    }
+
+    watch(() => member.inputs.value.sessionTarget?.primaryKey, (sessionId, _previous, onCleanup) => {
+      history.value = null;
+      reply.value = null;
+      taskProcess.value = null;
+      historyError.value = null;
+      replyError.value = null;
+      taskProcessError.value = null;
+      writeError.value = null;
+      if (!sessionId) return;
+      const selection = current = {
+        id: sessionId, scope: effectScope(), reader: null, observation: null, readVersion: 0, awaitingRun: null,
+      };
+      onCleanup(() => {
+        current = null;
+        closeReply(selection);
+        collapseTask();
+        selection.scope.stop();
+      });
+      void refreshTail(selection);
     }, { immediate: true });
 
-    return { history, reply, historyError, replyError };
+    watch(taskSnapshot, result => {
+      if (!current?.awaitingRun || result.status !== "ready" || result.refreshing || result.value.sessionId !== current.id) return;
+      if (result.value.preparationFailures.some(item => item.runId === current.awaitingRun)) current.awaitingRun = null;
+      void refreshTail(current);
+    });
+
+    return {
+      draft, history, reply, taskSnapshot, taskProcess, historyError, replyError, taskProcessError, writeError,
+      sendState: send.state, answerState: answer.state, cancelState: cancel.state,
+      refreshTail, sendMessage, answerQuestion, stopRun, expandTask, collapseTask,
+    };
   },
 };
 ```
 
-Pass `replyPosition` unchanged, independently of the history paging cursor. It is absent as a
-usable position on older pages or when the latest run is stopped or unavailable. Use the reducer
-for both events and replacement snapshots. A temporary disconnect or hidden tab leaves the same
-observation's last consumed position with the host. Let the host resume that observation.
-An explicit stop ends it. A separately selected session starts from its own history.
+Use each handle's `state` to decide whether it is offered. For an answer, pass the question's
+request ID as `replyTo` and its optional zero-based option index as `selectedOption`. Keep the
+answer draft until `answerQuestion` returns the owner's success data. Confirmed, dispatched
+success is the gate for clearing input. A confirmation cancellation leaves input and observation
+in place. A `not-dispatched` response shows its message. Refusal, failure, and an absent outcome
+also leave input in place.
 
-Create `const send = useMemberOperation("send")` in `setup()`. Use its `state` to show whether
-the owner offers the operation. On the reader's action, call `await send.run({ message })`.
-Use `answer.run({ message, replyTo, selectedOption })` for the question's request ID and optional
-zero-based option index. Use `cancel.run({ runId })` for the running operation. If
-`decision === "cancel"`, keep the draft. Otherwise check `response.kind` and the dispatched
-`outcome` before clearing it. Show refusal or preparation errors to the reader. A successful
-answer with `delivery.delivery === "receipt"` starts no new run. A successful cancel receipt
-means the request was accepted. Continue reading until the run's stopped state is consumed.
-When a delivery starts a new run, read the tail again and use the new run's `replyPosition`.
-If the receipt belongs to the run you already observe, keep that observation.
+| Successful receipt | Reply behavior |
+| --- | --- |
+| `run` | Read the tail to find the new run. If it is still queued, use task snapshot changes to reread until the owner supplies its running cut or a preparation failure. |
+| `steer` | Reconcile the existing run from the tail. Preserve its live observer. If that observer ended, open from the latest usable owner position. |
+| `receipt` | Read updated history and questions. The receipt itself creates no run. |
+| `cancel` accepted | Reread the tail and consume the run's stopped state. An accepted stop alone does not settle the reply. |
 
-Create one handle per local operation in the same `setup()`. This receipt handler reports errors
-to a ref. It returns the owner's data only after a confirmed, successful dispatch.
+Render the current `taskSnapshot` as a whole value. For `kind: "agent"`, show `agentName`,
+`title`, `status`, and any `error`. Open an inline task with its own fixed `taskId` and fold
+its initial snapshot, later events, and replacement snapshots through the task overload of
+`createAgentSessionReadState`. Render the child reader's messages and process. On collapse,
+release the observation. On terminal delivery, consume the whole batch before releasing it
+and keep the resulting child view available. Expanding again can read a fresh initial snapshot.
+For a `page` process, render the owner's `process.href`.
 
-```js
-import { shallowRef } from "vue";
-import { useMemberOperation } from "@ontomato/sdk/panel";
+For `kind: "quality"`, use a localized “Quality review” label. Display `status`, any `error`,
+and the datasets under `checks.datasets` using each dataset's `title` or its `id` if title is
+null. Once `result` is present, use its `score`, `summary` when present, `conclusion`, and
+`fittedQuestion`. This card's display comes from the task snapshot.
 
-// In setup().
-const writeError = shallowRef(null);
-const send = useMemberOperation("send");
-const answer = useMemberOperation("answer");
-const cancel = useMemberOperation("cancel");
-
-async function write(operation, input) {
-  writeError.value = null;
-  try {
-    const receipt = await operation.run(input);
-    if (receipt.decision === "cancel") return null;
-    const { response } = receipt;
-    if (response.kind === "not-dispatched") {
-      writeError.value = response.message;
-      return null;
-    }
-    const { outcome } = response;
-    if (outcome?.kind === "success") return outcome.data;
-    writeError.value = outcome?.message ?? "The operation returned no success receipt.";
-  } catch (error) {
-    writeError.value = String(error);
-  }
-  return null;
-}
-
-// In the corresponding UI handlers:
-// await write(send, { message });
-// await write(answer, { message, replyTo, selectedOption });
-// await write(cancel, { runId });
-```
+For a pagination check, use an owned conversation with at least 26 completed turns with a user
+message and final assistant message each. Load earlier pages with the returned cursor while
+the existing reply observation stays open. Keep each datum's error and retry UI with the read
+that produced it.
