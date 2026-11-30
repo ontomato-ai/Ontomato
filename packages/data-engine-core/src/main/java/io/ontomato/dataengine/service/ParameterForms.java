@@ -67,7 +67,7 @@ public final class ParameterForms {
           Parameter.TYPE_DATASET,
           Parameter.TYPE_FILE);
 
-  private static final long MAX_FILE_METADATA_BYTES = 10L * 1024L * 1024L;
+  private static final long MAX_FILE_METADATA_BYTES = ActionExecutionFiles.MAX_FILE_BYTES;
 
   private static final ObjectReader JSON_VALUE =
       JSON.readerFor(Object.class)

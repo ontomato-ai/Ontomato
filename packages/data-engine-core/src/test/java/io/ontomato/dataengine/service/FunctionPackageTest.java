@@ -63,6 +63,8 @@ class FunctionPackageTest {
   void rejectsReservedRuntimeFilenamesAndPathTraversal() {
     assertThrows(IllegalArgumentException.class, () -> FunctionPackage.path("query_runtime.py"));
     assertThrows(IllegalArgumentException.class, () -> FunctionPackage.path("parameters.json"));
+    assertThrows(IllegalArgumentException.class, () -> FunctionPackage.path("_uploads"));
+    assertThrows(IllegalArgumentException.class, () -> FunctionPackage.path("_uploads/doc.pdf"));
     assertThrows(IllegalArgumentException.class, () -> FunctionPackage.path("../escape.py"));
     assertThrows(IllegalArgumentException.class, () -> FunctionPackage.path("/abs.py"));
   }

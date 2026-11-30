@@ -58,6 +58,8 @@ public class ABCProgramServiceImpl implements ABCProgramService {
     FunctionDao.requireSupported(function, lang);
     var parameters = MetricViewBindings.values(function);
     if (read) {
+      if (!context.uploadedFiles().isEmpty())
+        throw new IllegalArgumentException("Read functions do not accept uploaded files");
       var access = new QueryAccessService.Access(new QueryAccessService.GrantUser(user, domain), permission, null, null, null).withTarget(target);
       var result = FunctionPackageExecution.executeSaved(id, function, parameters, access, lang, timeout, ontology, pythonExecuteService, null, executedQueryTracker);
       return new Object[]{result.rows(), result.execution()};
@@ -72,7 +74,9 @@ public class ABCProgramServiceImpl implements ABCProgramService {
     if (context.callerToken() != null) authority = authority.withCallerToken(context.callerToken());
     PythonExecuteResult result;
     try {
-      result = pythonExecuteService.executeFiles(id, function.getFiles(), timeout, lang, authority, parameters);
+      result = context.uploadedFiles().isEmpty()
+          ? pythonExecuteService.executeFiles(id, function.getFiles(), timeout, lang, authority, parameters)
+          : pythonExecuteService.executeFiles(id, function.getFiles(), timeout, lang, authority, parameters, context.uploadedFiles());
     } catch (Exception error) {
       SessionCancelledException.throwIfCancelled(error);
       if (error instanceof InterruptedException) throw error;
