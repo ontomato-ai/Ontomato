@@ -15,6 +15,7 @@
         "sessionId": { "kind": "scalar", "type": "string" },
         "agentId": { "kind": "scalar", "type": "string" },
         "agentKind": { "kind": "scalar", "type": "string" },
+        "sessionApplicationId": { "kind": "scalar", "type": "string" },
         "artifact": { "kind": "json" },
         "draft": {
           "kind": "scalar",
@@ -151,8 +152,7 @@
         }
       },
       "config": {
-        "showHeader": false,
-        "sessionApplicationId": "agents"
+        "showHeader": false
       },
       "conversationEntry": {
         "target": {

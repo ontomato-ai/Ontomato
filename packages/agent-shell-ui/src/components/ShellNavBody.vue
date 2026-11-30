@@ -153,6 +153,11 @@ function saveRename(id: string) {
 
 
 /** The open conversation's panel-operation choice, on its own row; a delegated conversation has none of its own. */
+function startsGroup(index: number): boolean {
+  const feature = listedFeatures.value[index];
+  return Boolean(feature?.group) && feature.group !== listedFeatures.value[index - 1]?.group;
+}
+
 function panelChoice(session: AgentHostSession) {
   const choice = props.panelConfirmation;
   return choice?.sessionId === session.id && session.origin !== "delegated" ? choice : null;
@@ -224,7 +229,8 @@ onBeforeUnmount(() => {
       <span class="nav-label">{{ labels.newConversation }}</span>
     </button>
 
-    <template v-for="feature in listedFeatures" :key="feature.id">
+    <template v-for="(feature, index) in listedFeatures" :key="feature.id">
+      <div v-if="startsGroup(index)" class="nav-group">{{ feature.group }}</div>
       <a v-if="feature.availability === 'link'" class="nav-item" :href="feature.href" target="_blank" rel="noopener">
         <component :is="featureIcon(feature.icon)" :size="16" aria-hidden="true" />
         <span class="nav-label">{{ feature.label }}</span>
@@ -386,6 +392,13 @@ onBeforeUnmount(() => {
   font-weight: var(--font-bold);
   line-height: var(--leading-xl);
   color: var(--el-text-color-primary);
+}
+.nav-group {
+  padding: 12px 10px 4px;
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  line-height: var(--leading-xs);
+  color: var(--el-text-color-tertiary);
 }
 .nav-item {
   display: flex;

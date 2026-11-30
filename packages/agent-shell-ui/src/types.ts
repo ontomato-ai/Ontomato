@@ -195,6 +195,8 @@ export interface ShellFeatureDeclaration {
    * The page's own skill context: an agent is a candidate for this page's composer when its effective skills carry it.
    */
   pageSkill?: PageSkillContext;
+  /** Optional section label under which the application's column groups this entry. */
+  group?: string;
 }
 
 /**

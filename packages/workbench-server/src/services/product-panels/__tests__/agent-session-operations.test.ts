@@ -322,7 +322,7 @@ it.each(["accepted", "refused"])("keeps the same diagnosis and first turn on rep
   vi.spyOn(assistantStore, "readableSessions").mockResolvedValue(new Set([sessionId]));
   vi.spyOn(await import("../application-use"), "requirePanelEntry").mockResolvedValue({
     applicationId: "operations", framePanelId: "ops-frame", menu: { singleEntry: true, groups: [], panelUses: [] },
-    use: { id: "ops-diagnosis", pageKey: "ops-diagnosis", names: { en: "New chat" }, path: "/ops/diagnosis", kind: "frame-conversation" },
+    use: { id: "ops-diagnosis", pageKey: "ops-diagnosis", names: { en: "New chat" }, path: "/ops/diagnosis", kind: "frame-conversation", defaultAgent: { kind: "preset", agentKind: "ops-diagnosis" } },
   });
   const { workbenchApplications } = await import("../../applications/builtins");
   const ops = workbenchApplications.find(app => app.id === "operations")!;

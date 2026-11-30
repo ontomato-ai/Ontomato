@@ -11,6 +11,8 @@ export interface AgentNavOptions {
   setAgentId(agentId: string | null): void;
   sessionId: () => string | null;
   setSessionId(sessionId: string | null): void;
+  /** Chooses the initially selected agent from the host's list; defaults to the first enabled agent. */
+  chooseInitialAgent?(agents: AgentHostAgent[]): string | null;
   /** Called when the selection moves away from a conversation (new conversation, another agent). */
   onLeaveConversation?(): void;
   /** The mounted panel already owns the ordinary chooser. Page skills still have their own directory. */
@@ -91,7 +93,7 @@ export function useAgentNav(options: AgentNavOptions) {
     retainedAgent.value = null;
     const selected = options.agentId();
     if (!agents.value.some((agent) => agent.id === selected))
-      options.setAgentId((agents.value.find((agent) => agent.enabled) ?? agents.value[0])?.id ?? null);
+      options.setAgentId(options.chooseInitialAgent?.(agents.value) ?? (agents.value.find((agent) => agent.enabled) ?? agents.value[0])?.id ?? null);
     // Let the selection watcher run once with the flag still down, then treat later changes as the reader's.
     await nextTick();
     initialAgentLoaded = true;

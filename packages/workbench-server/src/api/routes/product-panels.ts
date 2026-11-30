@@ -26,7 +26,7 @@ import {
   APPLICATION_OPEN_PATH, APPLICATION_REGISTRANT_HEADER, applicationEntryResolutionQuerySchema,
   applicationIconValidationRequestSchema, applicationPanelReferencesRequestSchema,
   chartProjectionLookupResponseSchema, chartProjectionTemplateSchema, METRIC_CHART_COMPONENT,
-  isApplicationPanelUse,
+  isApplicationPanelUse, isFrameConversationEntry, PLATFORM_CONVERSATION_PANEL_ID,
   PROJECTION_REUSE_PANEL_HEADER,
   productCurrentIdParamsSchema, productPanelGetQuerySchema, productPanelReadQuerySchema,
   type ProductPanel, type ProductPanelResponse, type ProductProjection, type ProductPanelReadQuery,
@@ -177,12 +177,13 @@ productPanelsRouter.get("/:id", wrap(async (req, res) => {
     "source" in query && query.source === "registered" ? readRegisteredPanelEntry(credentials, query, owner) : undefined,
   ]);
   const use = placement?.use;
-  if (use && (!isApplicationPanelUse(use) || use.panelId !== id))
+  const frameConversation = use && isFrameConversationEntry(use) && id === PLATFORM_CONVERSATION_PANEL_ID;
+  if (use && !frameConversation && (!isApplicationPanelUse(use) || use.panelId !== id))
     throw new HttpError(404, "This entry does not use the requested panel", "PANEL_ENTRY_UNAVAILABLE");
   const needsAssets = "source" in query && scanPanelContentAssetReferences(panel.content).all.length > 0;
   const [projections, domainComponents, applicationAssets] = await Promise.all([
     query.includeProjections === "1"
-      ? readBundledPanelProjections(owner, credentials, bundledPanelProjectionIds(panel, use?.inputs)) : undefined,
+      ? readBundledPanelProjections(owner, credentials, bundledPanelProjectionIds(panel, use && isApplicationPanelUse(use) ? use.inputs : undefined)) : undefined,
     panel.manifest?.components ? readPanelDomainComponents({ domainId: panel.domainId, credentials }, panel.manifest.components) : undefined,
     needsAssets ? applicationAssetsStore.listManifest(owner.domainId, query.applicationId) : undefined,
   ]);

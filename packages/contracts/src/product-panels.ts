@@ -285,6 +285,9 @@ export function isFrameConversationEntry(entry: ApplicationMenuEntry): entry is 
   return "kind" in entry && entry.kind === "frame-conversation";
 }
 
+/** The platform's one standard conversation implementation mounted for an application's frame-conversation entry. */
+export const PLATFORM_CONVERSATION_PANEL_ID = "builtin-product-agents-conversation";
+
 export function isApplicationPanelUse(entry: ApplicationMenuEntry): entry is ApplicationPanelUse {
   return "panelId" in entry;
 }

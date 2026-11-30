@@ -132,6 +132,7 @@ const opsDiagnosisUse: ApplicationOpenResponse["use"] = {
   names: { en: "ops-diagnosis" },
   pageKey: "ops-diagnosis",
   kind: "frame-conversation",
+  defaultAgent: { kind: "preset", agentKind: "ops-diagnosis" },
   path: "/ops/diagnosis",
 };
 const opsTestNativeUse: ApplicationOpenResponse["use"] = {

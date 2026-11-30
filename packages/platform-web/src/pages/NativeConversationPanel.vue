@@ -5,7 +5,12 @@ import { useRoute } from "vue-router";
 import { usePageCounter, type ConversationDisplay, type PanelChatHost, type ServePageComposer } from "@ontomato/agent-shell-ui";
 import type { DirectPanelMount } from "@ontomato/apps-sdk/direct";
 import type { RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
-import { isApplicationPanelUse, type ApplicationPanelUse } from "@ontomato/contracts/product-panels";
+import {
+  PLATFORM_CONVERSATION_PANEL_ID,
+  isApplicationPanelUse,
+  type ApplicationPanelUse,
+  type FrameConversationEntry,
+} from "@ontomato/contracts/product-panels";
 import { PanelHost, type PanelHostLabels, type PanelInstanceView } from "@ontomato/platform-shell";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { applicationFrameHostKey } from "../application-frame-context";
@@ -18,6 +23,9 @@ const props = defineProps<{
   display: ConversationDisplay;
   feed: PanelSessionFeed;
   chat: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers">;
+  /** The application whose frame conversation this panel serves; absent, the agent platform's registered entry. */
+  applicationId?: string;
+  conversationEntry?: FrameConversationEntry;
 }>();
 const emit = defineEmits<{
   state: [values: Readonly<Record<string, RuntimeJsonValue>>];
@@ -69,9 +77,30 @@ const serveNativeComposer: ServePageComposer = expand => watch(
   { immediate: true, flush: "sync" },
 );
 
-// The route guard already admitted this exact entry for this navigation, including the bundled content.
+// The route guard already admitted the agent platform's exact entry, including the bundled content. An application's
+// frame-conversation entry instead uses the platform's one standard conversation panel for that entry.
 const placement = shallowRef<{ use: ApplicationPanelUse; port: ReturnType<typeof platformPanelHost> } | null>(null);
-watch(() => routeOpenedEntry(route, platformRoutes.chat.path), opened => {
+watch(() => [props.applicationId, props.conversationEntry, routeOpenedEntry(route, platformRoutes.chat.path)] as const, () => {
+  if (props.conversationEntry && props.applicationId) {
+    const entry = props.conversationEntry;
+    const use: ApplicationPanelUse = {
+      id: entry.id,
+      pageKey: entry.pageKey,
+      panelId: PLATFORM_CONVERSATION_PANEL_ID,
+      path: entry.path,
+      names: entry.names,
+      inputs: { sessionApplicationId: { literal: props.applicationId } },
+      defaultAgent: entry.defaultAgent,
+      pageComposer: "none",
+    };
+    placement.value = {
+      use,
+      port: platformPanelHost(props.applicationId, use, changed, undefined, undefined, pageCounter,
+        undefined, undefined, () => props.display, props.feed, null, props.chat, serveNativeComposer),
+    };
+    return;
+  }
+  const opened = routeOpenedEntry(route, platformRoutes.chat.path);
   if (!opened || opened.applicationId !== "agents" || opened.use.id !== "agents" || !isApplicationPanelUse(opened.use)) {
     placement.value = null;
     return;
@@ -103,7 +132,7 @@ const language = computed(() => ({ locale: locale.value, fallback: String(fallba
     ref="host"
     class="native-conversation-panel"
     :port="placement.port"
-    :address="platformRoutes.chat.path"
+    :address="placement.use.path"
     :labels="labels"
     :language="language"
     @context="emit('state', $event.state ?? {})"

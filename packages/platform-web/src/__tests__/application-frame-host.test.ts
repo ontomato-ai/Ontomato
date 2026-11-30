@@ -46,7 +46,7 @@ const appBHomeUse: ApplicationPanelUse = {
 };
 
 const conversationUse: ApplicationOpenResponse["use"] = {
-  kind: "frame-conversation", id: "chat", names: { en: "chat" }, pageKey: "chat", path: "/applications/app-b/chat",
+  kind: "frame-conversation", defaultAgent: { kind: "preset", agentKind: "ops-diagnosis" }, id: "chat", names: { en: "chat" }, pageKey: "chat", path: "/applications/app-b/chat",
 };
 const runFeed = vi.hoisted(() => ({ subscribe: vi.fn(), detach: vi.fn() }));
 vi.mock("@ontomato/workbench-ui/features/workbench/assistant-host", async (importOriginal) => ({
@@ -408,7 +408,7 @@ describe("ApplicationFrameHost single persistent outer frame", () => {
     const { router, wrapper } = await mountPlatformShell(conversationUse.path);
     await flushPromises();
     const frame = mountedHosts.find(host => host.kind === "frame")!;
-    expect(frame.currentEntry?.entry.value).toMatchObject({ kind: "frame-conversation" });
+    expect(frame.currentEntry?.entry.value).toMatchObject({ kind: "frame-conversation", defaultAgent: { kind: "preset", agentKind: "ops-diagnosis" } });
     expect(frame.currentEntry?.entry.value.panelId).toBeUndefined();
     expect(mountedHosts.some(host => host.kind === "content")).toBe(false);
     const display = frameDisplay!();

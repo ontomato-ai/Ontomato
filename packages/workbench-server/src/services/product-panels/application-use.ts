@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { PanelUseRef } from "@ontomato/contracts/panel-agent";
 import {
-  applicationEntryResolutionSchema, isApplicationPanelUse, panelApplicationEntryUseSchema,
+  applicationEntryResolutionSchema, applicationMenuEntrySchema, isApplicationPanelUse,
   type ApplicationEntryResolution, type ApplicationEntryResolutionQuery,
 } from "@ontomato/contracts/product-panels";
 import { config } from "../../config/application";
@@ -15,7 +15,7 @@ const responseSchema = z.object({ success: z.literal(true), data: applicationEnt
 const registeredResponseSchema = z.object({
   success: z.literal(true),
   data: applicationEntryResolutionSchema.pick({ applicationId: true, framePanelId: true })
-    .extend({ use: panelApplicationEntryUseSchema }),
+    .extend({ use: applicationMenuEntrySchema }),
 });
 
 export function withPanelReadRegistration<T extends Pick<ApplicationEntryResolution, "use" | "framePanelId">>(entry: T) {
