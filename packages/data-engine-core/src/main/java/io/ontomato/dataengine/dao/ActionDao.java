@@ -135,6 +135,13 @@ public class ActionDao extends BaseDao {
 		return persist(action, buildBrief(action.getName(), action.getDescription()), null, true);
 	}
 
+	public Action insertDomainConfig(Action action, String brief, String vector) {
+		if (insert(action, brief, vector, "ON CONFLICT (id) DO NOTHING") == 0)
+			throw new OwnerFieldRefusal("ACTION_ID_CONFLICT", "/id", "invalid_option",
+					"Action ID is already in use");
+		return action;
+	}
+
 	private Action persist(Action action, String brief, PGvector vector, boolean preserveVector) {
 		if (action.getId() == null) {
 			action.setId(UUID.randomUUID().toString());
@@ -144,12 +151,8 @@ public class ActionDao extends BaseDao {
 			action.setCreateTimestamp(now);
 		}
 		action.setModifyTimestamp(now);
-		Function function = action.getFunction();
-		String classNamesStr = buildClassNamesStr(function);
-
-		jdbcTemplate.update(
-				"INSERT INTO " + TABLE_NAME + " (" + COLUMNS + ", brief, brief_vector) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector) "
-						+ "ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, "
+		insert(action, brief, vector,
+				"ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, "
 						+ "origin = EXCLUDED.origin, function_id = EXCLUDED.function_id, "
 						+ "status = EXCLUDED.status, class_names = EXCLUDED.class_names, domain_id = EXCLUDED.domain_id, submission_criteria = EXCLUDED.submission_criteria, target = EXCLUDED.target, "
 						+ "create_timestamp = EXCLUDED.create_timestamp, modify_timestamp = EXCLUDED.modify_timestamp, "
@@ -159,14 +162,23 @@ public class ActionDao extends BaseDao {
 						// An update that omits approvalMode must not silently open the gate.
 						+ "approval_mode = COALESCE(EXCLUDED.approval_mode, action.approval_mode), "
 						+ "adopted = action.adopted OR EXCLUDED.adopted, coauthor_ids = COALESCE(EXCLUDED.coauthor_ids, action.coauthor_ids), "
-						+ "brief = EXCLUDED.brief, brief_vector = CASE WHEN ? AND action.brief = EXCLUDED.brief "
-						+ "THEN action.brief_vector ELSE EXCLUDED.brief_vector END",
+						+ "brief = EXCLUDED.brief, brief_vector = "
+						+ (preserveVector ? "CASE WHEN action.brief = EXCLUDED.brief "
+								+ "THEN action.brief_vector ELSE EXCLUDED.brief_vector END" : "EXCLUDED.brief_vector"));
+		return action;
+	}
+
+	private int insert(Action action, String brief, Object vector, String onConflict) {
+		Function function = action.getFunction();
+		String classNamesStr = buildClassNamesStr(function);
+		return jdbcTemplate.update(
+				"INSERT INTO " + TABLE_NAME + " (" + COLUMNS + ", brief, brief_vector) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector) "
+						+ onConflict,
 				action.getId(), action.getName(), action.getDescription(), action.getOrigin(),
 				function.getId(),
 				action.getStatus(), classNamesStr, action.getDomainId(), JSON.toJSONString(action.getSubmissionCriteria(), Feature.WriteMapNullValue),
 				action.getTarget() == null ? null : JSON.toJSONString(action.getTarget()), action.getCreateTimestamp(), action.getModifyTimestamp(),
-				action.getCreatedBy(), action.getReviewedBy(), action.getApprovalMode(), action.isAdopted(), action.getCoauthorIds() == null ? null : JSON.toJSONString(action.getCoauthorIds()), brief, vector, preserveVector);
-		return action;
+				action.getCreatedBy(), action.getReviewedBy(), action.getApprovalMode(), action.isAdopted(), action.getCoauthorIds() == null ? null : JSON.toJSONString(action.getCoauthorIds()), brief, vector);
 	}
 
 	private String buildClassNamesStr(Function function) {
