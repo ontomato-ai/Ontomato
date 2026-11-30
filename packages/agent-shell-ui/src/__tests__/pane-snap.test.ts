@@ -38,6 +38,24 @@ it("offers only the layout switch that applies to the current view", async () =>
   expect(root.querySelector('button[aria-label="Expand page"]')).not.toBeNull();
 });
 
+
+it("names the page in its default header", async () => {
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  app = createApp({ render: () => h(ShellPagePane, {
+    feature: { id: "panel", label: "Workspace", icon: "pages", availability: "page", withConversation: true },
+    view: "side",
+    busy: false,
+    sending: false,
+    disabled: false,
+  }) });
+  app.provide(shellContextKey, { labels: ref({ expand: "Expand", close: "Close" }) } as unknown as ShellContext);
+  app.mount(root);
+  await nextTick();
+
+  expect(root.querySelector(".pane-title")?.textContent).toBe("Workspace");
+});
+
 /** A page beside the conversation, with the window at happy-dom's 1024px: the side is 430px, at most 717px, at least 360px. */
 async function sidePane() {
   const root = document.createElement("div");

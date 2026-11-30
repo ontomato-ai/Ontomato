@@ -18,19 +18,27 @@ const registeredResponseSchema = z.object({
     .extend({ use: applicationMenuEntrySchema }),
 });
 
-export function withPanelReadRegistration<T extends Pick<ApplicationEntryResolution, "applicationId" | "use" | "framePanelId">>(entry: T) {
-  const use = isApplicationPanelUse(entry.use) ? entry.use : null;
-  const conversation = isFrameConversationEntry(entry.use) ? entry.use : null;
+export function frameConversationPanelUse<T extends Pick<ApplicationEntryResolution, "applicationId" | "use">>(entry: T) {
+  if (!isFrameConversationEntry(entry.use)) return null;
+  const conversation = entry.use;
   return {
-    ...entry,
-    registration: conversation
-      ? {
-          panelId: PLATFORM_CONVERSATION_PANEL_ID,
-          framePanelId: entry.framePanelId ?? null,
-          inputs: { sessionApplicationId: { literal: entry.applicationId } },
-        }
-      : { panelId: use?.panelId ?? null, framePanelId: entry.framePanelId ?? null, inputs: use?.inputs },
+    id: conversation.id,
+    pageKey: conversation.pageKey,
+    panelId: PLATFORM_CONVERSATION_PANEL_ID,
+    path: conversation.path,
+    defaultAgent: conversation.defaultAgent,
+    names: conversation.names,
+    ...(conversation.inMenu !== undefined ? { inMenu: conversation.inMenu } : {}),
+    ...(conversation.descriptions !== undefined ? { descriptions: conversation.descriptions } : {}),
+    ...(conversation.icon !== undefined ? { icon: conversation.icon } : {}),
+    ...(conversation.groupKey !== undefined ? { groupKey: conversation.groupKey } : {}),
+    inputs: { sessionApplicationId: { literal: entry.applicationId } },
   };
+}
+
+export function withPanelReadRegistration<T extends Pick<ApplicationEntryResolution, "applicationId" | "use" | "framePanelId">>(entry: T) {
+  const use = isApplicationPanelUse(entry.use) ? entry.use : frameConversationPanelUse(entry);
+  return { ...entry, registration: { panelId: use?.panelId ?? null, framePanelId: entry.framePanelId ?? null, inputs: use?.inputs } };
 }
 
 export async function personalEntry<T extends Pick<ApplicationEntryResolution, "applicationId" | "use">>(entry: T, owner?: PlatformHomeOwner): Promise<T> {
@@ -89,9 +97,10 @@ export async function requirePanelUseEntry(
   owner?: PlatformHomeOwner,
 ) {
   const entry = await requirePanelEntry(credentials, ref, owner);
-  if (!isApplicationPanelUse(entry.use))
+  const use = isApplicationPanelUse(entry.use) ? entry.use : frameConversationPanelUse(entry);
+  if (!use)
     throw new HttpError(404, "This entry has no content panel", "PANEL_ENTRY_UNAVAILABLE");
-  return { ...entry, use: entry.use };
+  return { ...entry, use };
 }
 
 export async function requirePanelUse(
