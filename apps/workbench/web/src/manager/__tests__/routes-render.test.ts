@@ -248,12 +248,14 @@ describe("the open-source platform's conversations", () => {
     ).not.toBeNull());
   });
 
-  // Operations diagnosis conversation is owned by builtin-product-ops-frame as a frame-conversation entry.
-  it("/ops/diagnosis is declared as a frame-conversation entry on builtin-product-ops-frame", () => {
+  // Operations diagnosis is a conversation application: its registered conversation entry is hosted by the platform shell.
+  it("/ops/diagnosis is declared as a frame-conversation entry without an ops frame panel", () => {
     const operations = catalogFixture().find((app) => app.id === "operations");
-    expect(operations?.framePanelId).toBe("builtin-product-ops-frame");
+    expect(operations?.framePanelId).toBeUndefined();
     const diagnosisUse = operations?.panelUses?.find((use) => use.path === "/ops/diagnosis");
     expect(diagnosisUse && "kind" in diagnosisUse ? diagnosisUse.kind : undefined).toBe("frame-conversation");
+    expect(diagnosisUse && "defaultAgent" in diagnosisUse ? diagnosisUse.defaultAgent : undefined)
+      .toEqual({ kind: "preset", agentKind: "ops-diagnosis" });
     expect(operations?.groups?.map((group) => group.key)).toContain("autotest");
   });
 });

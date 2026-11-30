@@ -9,7 +9,6 @@ export interface ObserveRouteOptions {
 /**
  * Legacy parameterised detail redirects (`/ops/turn/:turnKey`, `/ops/autotest/runs/:runId/cases/:caseId`) and the
  * `/ops` root redirect to the frame-conversation entry (`/ops/diagnosis`).
- * Every operations diagnosis page renders through the dedicated operations application frame (`builtin-product-ops-frame`).
  */
 export function observePageRoutes(_options: ObserveRouteOptions = {}): RouteRecordRaw[] {
   return [

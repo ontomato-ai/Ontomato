@@ -228,6 +228,7 @@ const ConversationAgentPicker: FunctionalComponent = () => conversationPanelHost
 const conversationPanelState = shallowRef<Readonly<Record<string, RuntimeJsonValue>>>({});
 const conversationPanelMounted = ref(false);
 const panelChoosesAgents = computed(() => Boolean(props.conversationPanel));
+const conversationAgentPickerShown = computed(() => panelChoosesAgents.value && props.agentPicker !== false);
 let pendingPrefill: string | null = null;
 function writeConversationDraft(value: string) {
   if (!conversationPanelMounted.value || !conversationPanelHost.value) {
@@ -863,7 +864,7 @@ function appearanceSaved(value: WorkbenchAppearance) {
     @feature-action="emit('featureAction', $event)"
     @open-bottom="openSettings"
   >
-    <template v-if="panelChoosesAgents" #agent-picker>
+    <template v-if="conversationAgentPickerShown" #agent-picker>
       <div v-show="!display.pageSkill.value" data-agent-picker-placement><ConversationAgentPicker /></div>
     </template>
     <template v-if="conversationPanel" #conversation>

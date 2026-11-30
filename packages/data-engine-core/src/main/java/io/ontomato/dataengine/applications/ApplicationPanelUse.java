@@ -173,8 +173,12 @@ public record ApplicationPanelUse(String id, String pageKey, String panelId, Str
                     throw ApplicationCatalog.bad("Native entries are allowed only on built-in applications: " + use.pageKey());
                 if (!use.nativeEntry() && !use.frameConversationEntry())
                     throw ApplicationCatalog.bad("Invalid entry kind: " + use.kind());
-                if (use.panelId() != null || use.inputs() != null || use.defaultAgent() != null || use.pageComposer() != null)
+                if (use.nativeEntry() && (use.panelId() != null || use.inputs() != null || use.defaultAgent() != null || use.pageComposer() != null))
                     throw ApplicationCatalog.bad(use.kind() + " entry " + use.pageKey() + " cannot declare panelId, inputs, defaultAgent, or pageComposer");
+                if (use.frameConversationEntry() && (use.panelId() != null || use.inputs() != null || use.pageComposer() != null))
+                    throw ApplicationCatalog.bad(use.kind() + " entry " + use.pageKey() + " cannot declare panelId, inputs, or pageComposer");
+                if (use.frameConversationEntry() && use.defaultAgent() == null)
+                    throw ApplicationCatalog.bad(use.kind() + " entry " + use.pageKey() + " requires defaultAgent");
             } else if (use.panelId() == null || use.panelId().isBlank()) {
                 throw ApplicationCatalog.bad("Invalid or duplicate panel use");
             }
