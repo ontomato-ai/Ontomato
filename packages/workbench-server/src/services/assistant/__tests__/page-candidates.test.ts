@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { beforeEach, expect, it, vi } from "vitest";
 import { installContentLayout } from "../../../content/layout";
+import { configureI18n } from "../../../i18n";
+import { en, enLocaleMeta } from "../../../i18n/locales/en";
 import type { RuntimeSkillRef } from "@ontomato/contracts/agent-runtime-skills";
 import { RETRIEVAL_AGENT_ID } from "@ontomato/contracts/product-governance";
 import { PAGE_OPERATOR_SKILL } from "../page-operator";
@@ -12,13 +14,16 @@ const mocks = vi.hoisted(() => ({
   channelAgents: vi.fn(),
   allowedAgents: vi.fn(),
   requirePanelEntry: vi.fn(),
+  locateViaJava: vi.fn(),
 }));
 
 
 vi.mock("../store", () => ({ assistantStore: { channelAgents: mocks.channelAgents } }));
 vi.mock("../authorization", () => ({ allowedAgents: mocks.allowedAgents }));
 vi.mock("../../product-panels/application-use", () => ({ requirePanelEntry: mocks.requirePanelEntry }));
+vi.mock("../../product-panels/java-panel-reads", () => ({ locateViaJava: mocks.locateViaJava }));
 
+configureI18n({ defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false, packs: { en: { messages: en, ...enLocaleMeta } } });
 installContentLayout({ runtimeRoot: fs.mkdtempSync(path.join(os.tmpdir(), "page-candidates-runtime-")), prompts: [], publicSkillsRoot: fs.mkdtempSync(path.join(os.tmpdir(), "page-candidates-public-")), knowledgeRoot: process.cwd(), runtimeResources: [] });
 const { listAssistantAgents } = await import("../agents");
 
@@ -52,13 +57,15 @@ const custom = row("44444444-4444-4444-8444-444444444444", "custom", [PAGE_OPERA
 const disabled = row("55555555-5555-4555-8555-555555555555", "custom", [PAGE_OPERATOR_SKILL], false);
 const withoutOperator = row("66666666-6666-4666-8666-666666666666", "custom", [skill("assistant-report")]);
 const appBuilder = row("77777777-7777-4777-8777-777777777777", "app-builder", [PAGE_OPERATOR_SKILL], true, "app-builder");
+const opsDiagnosis = row("88888888-8888-4888-8888-888888888888", "ops-diagnosis", [PAGE_OPERATOR_SKILL], true, "operations");
 const retrieval = row(RETRIEVAL_AGENT_ID, "retrieval", [PAGE_OPERATOR_SKILL], true, null);
-const rows = [regular, analysis, governance, custom, disabled, withoutOperator, appBuilder, retrieval];
+const rows = [regular, analysis, governance, custom, disabled, withoutOperator, appBuilder, opsDiagnosis, retrieval];
 
-function entry(defaultAgent?: unknown) {
+function entry(defaultAgent?: unknown, includePlatformAgentsInChat: boolean | null = null) {
   mocks.requirePanelEntry.mockResolvedValue({
     use: { id: "entry", pageKey: "page", ...(defaultAgent ? { defaultAgent } : {}) },
   });
+  mocks.locateViaJava.mockResolvedValue({ entries: [{ kind: "ready", entry: { includePlatformAgentsInChat } }] });
 }
 
 beforeEach(() => {
@@ -78,12 +85,13 @@ it("offers only enabled agents that explicitly carry the page operator and falls
   expect(result.defaultAgentId).toBe(regular.id);
 });
 
-it("keeps application-owned and system-level agents out of the page composer even at their application entrance", async () => {
+it("offers the host application's own agents beside platform agents unless the application narrows chat", async () => {
   const result = await listAssistantAgents(owner, credentials, {
     applicationId: "app-builder", entryKey: "entry", pageKey: "page",
   });
 
-  expect(result.agents.map(agent => agent.id)).toEqual([regular.id, governance.id, custom.id]);
+  expect(result.agents.map(agent => agent.id)).toEqual([regular.id, governance.id, custom.id, appBuilder.id]);
+  expect(result.agents.map(agent => agent.id)).not.toContain(retrieval.id);
 });
 
 it("keeps the existing application host working until its candidate binding is migrated", async () => {
@@ -92,6 +100,19 @@ it("keeps the existing application host working until its candidate binding is m
   expect(result.agents.map(agent => agent.id)).toEqual([
     regular.id, analysis.id, governance.id, custom.id, disabled.id, withoutOperator.id, appBuilder.id,
   ]);
+});
+
+
+it("narrows page candidates to the host application's agents when chat excludes platform agents", async () => {
+  entry({ kind: "preset", agentKind: "ops-diagnosis" }, false);
+
+  const result = await listAssistantAgents(owner, credentials, {
+    applicationId: "operations", entryKey: "entry", pageKey: "page",
+  });
+
+  expect(result.agents.map(agent => agent.id)).toEqual([opsDiagnosis.id]);
+  expect(result.defaultAgentId).toBe(opsDiagnosis.id);
+  expect(mocks.locateViaJava).toHaveBeenCalledWith([{ applicationId: "operations", useId: "entry" }], credentials);
 });
 
 it("uses the entry's registered preset default when that preset is a valid candidate", async () => {
