@@ -31,12 +31,13 @@ const groupLabels = computed(() => new Map(
 /** The application's pages are feature entries of the one shell; the conversation entry itself is the shell's home. */
 const features = computed<ShellFeatureDeclaration[]>(() =>
   props.menu.panelUses
-    .filter(entry => entry.id !== props.conversationEntry.id && entry.inMenu !== false)
+    .filter(entry => entry.id !== props.conversationEntry.id)
     .map(entry => ({
       id: entry.id,
       label: localizedApplicationText(entry.names, locale.value) ?? entry.id,
       icon: entry.icon ?? "diagnosis",
       availability: "page",
+      listed: entry.inMenu !== false,
       withConversation: true,
       scrollsItself: true,
       address: entry.path,

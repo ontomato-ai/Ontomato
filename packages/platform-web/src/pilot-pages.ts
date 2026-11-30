@@ -1,11 +1,9 @@
 import { isNativeChatPath } from "./panel-entries";
 import type { PilotPage, PilotPageResolver } from "@ontomato/platform-shell";
 import PanelApplicationRoute from "./pages/PanelApplicationRoute.vue";
-import NativeEntryPilotPage from "./pages/NativeEntryPilotPage.vue";
 import { platformRoutes } from "@ontomato/platform-shell/routes";
 import { DETAIL_SELECTIONS, detailSelectionAddress, type DetailSelection } from "./detail-selection";
 import { builtinApplicationForPath, panelEntryApplication } from "./catalog";
-import { isNativeApplicationEntry } from "@ontomato/contracts/product-panels";
 
 /**
  * The pages this assembly mounts beside a conversation (DESIGN.md "Applications and shells"). A page's own address is
@@ -24,9 +22,7 @@ import { isNativeApplicationEntry } from "@ontomato/contracts/product-panels";
  * page over, with its object selected, by the same conversion the router makes (`detail-selection.ts`).
  */
 export function pilotPageResolver(
-  setPage: (address: string) => void,
-  selections: readonly DetailSelection[] = DETAIL_SELECTIONS,
-  nativeRouteExists: (address: string) => boolean = () => false,
+  setPage: (address: string) => void, selections: readonly DetailSelection[] = DETAIL_SELECTIONS,
 ): PilotPageResolver {
   return (asked) => {
     const address = detailSelectionAddress(selections, asked) ?? asked;
@@ -46,15 +42,6 @@ export function pilotPageResolver(
         component: PanelApplicationRoute,
         instance: path,
         props: { applicationId: entry, address, navigate: setPage },
-      } satisfies PilotPage;
-    }
-    const nativeRegistered = owner?.panelUses?.some(use => isNativeApplicationEntry(use) && use.path === path) === true;
-    if (nativeRegistered && nativeRouteExists(address)) {
-      return {
-        id: `native-entry:${path}`,
-        component: NativeEntryPilotPage,
-        instance: path,
-        props: { address, navigate: setPage },
       } satisfies PilotPage;
     }
     // A panel application's page: a use relation's full path under `/applications/<application>`, shown by the same

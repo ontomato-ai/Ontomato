@@ -264,11 +264,7 @@ const appTheme = provideApplicationTheme();
  * The pages the platform's assembly can mount beside a conversation: the conversation application asks for one by
  * address and hands over its own navigation, so it never imports another application's page.
  */
-provide(pilotPageKey, (setPage) => resolvePilotPages(setPage, undefined, (address) => {
-  const resolved = router.resolve(address);
-  const leaf = resolved.matched.at(-1);
-  return Boolean(leaf && !leaf.redirect && leaf.components?.default);
-}));
+provide(pilotPageKey, resolvePilotPages);
 
 
 /** The one counter a page at its own address sends its message to. */
