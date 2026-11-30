@@ -259,7 +259,7 @@ class OntologyGenerationContractTest {
     assertThrows(IllegalStateException.class, this::generate);
     inherited = false;
     failedTest = true;
-    assertThrows(IllegalStateException.class, this::generate);
+    assertThrows(AgentHttpException.class, this::generate);
   }
 
   @Test

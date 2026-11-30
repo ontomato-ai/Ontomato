@@ -18,13 +18,21 @@ export const STANDARD_PURE_DSL_MAIN_PY =
   "from query_runtime import query\n\n" +
   'print(json.dumps({"answer": query(json.loads(Path("query.json").read_text(encoding="utf-8")))}, ensure_ascii=False))\n';
 
+function hasControlChar(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 export const functionFilePathSchema = z.string().min(1).refine(
   (filePath) =>
     filePath.trim().length > 0 &&
     !filePath.startsWith("/") &&
     !filePath.includes("\\") &&
     !filePath.includes(":") &&
-    !/[\u0000-\u001f\u007f]/.test(filePath) &&
+    !hasControlChar(filePath) &&
     !filePath.split("/").some((part) => !part || part === "." || part === "..") &&
     !FUNCTION_RESERVED_PATHS.has(filePath),
   "Expected a valid package-relative file path (non-reserved)",

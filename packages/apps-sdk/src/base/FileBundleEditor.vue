@@ -154,6 +154,14 @@ function canDeleteFile(file: CodeBundleFile): boolean {
   return remaining.length === 1 && remaining[0]!.path.endsWith(".json");
 }
 
+function hasControlChar(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function validateFilePath(candidate: string, ignorePath?: string): string | null {
   if (!candidate.trim()) return t("platform.fileBundlePathRequired");
   if (
@@ -161,7 +169,7 @@ function validateFilePath(candidate: string, ignorePath?: string): string | null
     || candidate.endsWith("/")
     || candidate.includes("\\")
     || candidate.includes(":")
-    || /[\u0000-\u001F\u007F]/u.test(candidate)
+    || hasControlChar(candidate)
   ) {
     return t("platform.fileBundlePathInvalid");
   }

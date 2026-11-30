@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir, rename, rm } from "node:fs/promises";
+import { writeFile, mkdir, rename, rm } from "node:fs/promises";
 import { randomUUID, createHash } from "node:crypto";
 import path from "node:path";
 import { collectFunctionFiles, fileArguments, readJsonFile as json } from "../shared/function-files.mjs";
