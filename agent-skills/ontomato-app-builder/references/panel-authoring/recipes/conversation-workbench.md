@@ -488,12 +488,15 @@ message. Refusal, failure, and an absent outcome also leave input in place.
 The reader consumes the entire terminal batch before releasing its observer and rereads the
 formal tail once. It ignores a late operation receipt for a session the reader has left.
 
-For lower-level readers, use `useMemberRead("history")({})` for the authoritative tail and pass
-its `replyPosition` unchanged to `observeMemberData("reply")` as `fixedParams.position`.
-Apply events and replacement snapshots with `createAgentSessionReadState`. The active
-observation retains its acknowledged position through transport interruption. Track the
-release handle per selection, apply a newer tail cut to the same reader, and reread once after
-consuming a terminal batch.
+Use `useAgentSessionReader()` from the example above to display assistant text while a run
+is in progress. With a hand-written reader, `message_content_changed` events can arrive
+while the assistant message appears only in the terminal snapshot. Receiving events through
+the lower-level APIs alone does not guarantee incremental display.
+
+For reference, `useMemberRead("history")({})` returns the authoritative tail. Its
+`replyPosition` is the cut for `observeMemberData("reply")` (`fixedParams.position`).
+`createAgentSessionReadState` merges events and replacement snapshots. The active
+observation retains its acknowledged position through a transport interruption.
 
 Runtime selects history's window using user and assistant messages. A long tail looks back for
 at least 50 such messages spanning at least two runs, up to 500, and cuts at a user message. For
