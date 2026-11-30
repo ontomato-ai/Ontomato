@@ -14,10 +14,15 @@ public record ActionTargetScopeMigration(JdbcTemplate jdbc) implements DataEngin
     @Override public String id() { return "20261111-scope-1-definitions"; }
 
     @Override public void run() {
+        List<String> criteriaQueries = new ArrayList<>();
+        if (hasColumn("action", "submission_criteria")) {
+            criteriaQueries.add("SELECT domain_id, id, submission_criteria AS criteria FROM action WHERE submission_criteria IS NOT NULL");
+        }
+        if (hasTable("action_drafts")) {
+            criteriaQueries.add("SELECT domain_id, id, action->>'submissionCriteria' AS criteria FROM action_drafts WHERE consumed_at IS NULL AND expires_at > now()");
+        }
         List<String> unresolved = new ArrayList<>();
-        for (String query : List.of(
-                "SELECT domain_id, id, submission_criteria AS criteria FROM action WHERE submission_criteria IS NOT NULL",
-                "SELECT domain_id, id, action->>'submissionCriteria' AS criteria FROM action_drafts WHERE consumed_at IS NULL AND expires_at > now()")) {
+        for (String query : criteriaQueries) {
             jdbc.query(query, (org.springframework.jdbc.core.RowCallbackHandler) row -> {
                 try { ActionPreconditionService.requireBusinessConditions(JSON.parseObject(row.getString("criteria"))); }
                 catch (IllegalArgumentException e) { unresolved.add(row.getString("domain_id") + "/" + row.getString("id") + ": " + e.getMessage()); }
@@ -26,6 +31,7 @@ public record ActionTargetScopeMigration(JdbcTemplate jdbc) implements DataEngin
         if (!unresolved.isEmpty()) throw new IllegalStateException("Actions/drafts requiring explicit role and target migration: " + unresolved);
         jdbc.execute("ALTER TABLE action ADD COLUMN IF NOT EXISTS target TEXT");
         for (String table : List.of("workflow", "workflow_version")) {
+            if (!hasTable(table)) continue;
             for (var row : jdbc.queryForList("SELECT id, domain_id, version, steps FROM " + table + " WHERE steps IS NOT NULL")) {
                 JSONArray steps = JSON.parseArray((String) row.get("steps"));
                 boolean changed = false;
@@ -47,5 +53,18 @@ public record ActionTargetScopeMigration(JdbcTemplate jdbc) implements DataEngin
                 if (changed) jdbc.update("UPDATE " + table + " SET steps=? WHERE id=?", steps.toJSONString(), row.get("id"));
             }
         }
+    }
+
+    private boolean hasTable(String table) {
+        return jdbc.queryForObject("SELECT to_regclass(?) IS NOT NULL", Boolean.class, table);
+    }
+
+    private boolean hasColumn(String table, String column) {
+        return jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM pg_attribute
+                    WHERE attrelid = to_regclass(?) AND attname = ? AND NOT attisdropped
+                )
+                """, Boolean.class, table, column);
     }
 }
