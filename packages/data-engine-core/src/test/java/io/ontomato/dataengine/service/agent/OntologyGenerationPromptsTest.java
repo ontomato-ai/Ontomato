@@ -17,22 +17,20 @@ import org.junit.jupiter.api.Test;
 class OntologyGenerationPromptsTest {
   @Test
   void describerReceivesAllBlindFiles() throws Exception {
-    JSONObject bundle;
-    try (var in = getClass().getResourceAsStream("/ontology-contracts/examples/query-packages.json")) {
-      bundle = JSON.parseObject(in.readAllBytes()).getJSONObject("pythonAggregate");
-    }
-    bundle.getJSONObject("manifest").getJSONArray("modules").add("helper.py");
-    bundle.getJSONArray("files").add(JSONObject.of("path", "helper.py", "content", "# AUTHOR_HINT\nhelper_value = 7\n"));
-    var dslFile = bundle.getJSONArray("files").getJSONObject(0);
-    var dsl = JSON.parseObject(dslFile.getString("content")); dsl.put("problem", "AUTHOR_HINT");
-    dslFile.put("content", dsl.toJSONString());
-    var program = new ABCHarnessProgram(); program.setQueryPackage(bundle); program.setQuestion("USER_WORDS");
+    var dsl = JSONObject.of("problem", "AUTHOR_HINT",
+        "answer", JSONObject.of("steps", JSONArray.of(JSONObject.of("graph", JSONObject.of("patterns", new JSONArray())))));
+    var program = new ABCHarnessProgram();
+    program.setFiles(List.of(
+        new io.ontomato.dataengine.bean.function.FunctionFile("queries/employees.json", dsl.toJSONString()),
+        new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\n# AUTHOR_HINT\nimport helper\nprint(helper.helper_value)\n"),
+        new io.ontomato.dataengine.bean.function.FunctionFile("helper.py", "# AUTHOR_HINT\nhelper_value = 7\n")));
+    program.setQuestion("USER_WORDS");
     program.setParameterValues(JSONObject.of("threshold", 25));
     var lang = mock(LangService.class); when(lang.get(anyString(), anyString())).thenReturn("English");
     Map<String, Object> rule = Map.of("datasetdesc", "Dataset", "classDef", List.of(), "relationship_rule", Map.of());
     String blind = OntologyGenerationPrompts.getABCProgramDescriberUserMessage(program, "en", lang, List.of(), rule);
     assertTrue(blind.contains("helper.py")); assertTrue(blind.contains("helper_value = 7"));
-    assertTrue(blind.contains("queries/employees.json")); assertTrue(blind.contains("calculate.py"));
+    assertTrue(blind.contains("queries/employees.json")); assertTrue(blind.contains("main.py"));
     assertFalse(blind.contains("AUTHOR_HINT")); assertFalse(blind.contains("USER_WORDS"));
   }
 

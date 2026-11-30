@@ -15,7 +15,9 @@ import static io.ontomato.dataengine.service.authorization.CapabilityDefinitions
 import io.ontomato.dataengine.service.QueryAccessService;
 import io.ontomato.dataengine.service.WorkflowPendingQuery;
 import io.ontomato.dataengine.service.ExecutionTarget;
-import io.ontomato.dataengine.service.QueryPackage;
+import io.ontomato.dataengine.service.FunctionCodeExplanationService;
+import io.ontomato.dataengine.service.FunctionPackage;
+import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
@@ -24,6 +26,7 @@ import com.alibaba.fastjson2.JSONWriter.Feature;
 import io.ontomato.dataengine.bean.PythonExecuteResult;
 import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgramOutKeyRef;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.bean.metricView.MetricView;
@@ -97,6 +100,7 @@ public class MetricViewServiceImpl implements MetricViewService {
   @Autowired private KnowledgeDao knowledgeDao;
 
   @Autowired private AdminService adminService;
+  @Autowired(required = false) private FunctionCodeExplanationService explanationService;
 
   @Autowired private ABCProgramService abcProgramService;
 
@@ -167,26 +171,35 @@ public class MetricViewServiceImpl implements MetricViewService {
     try (var generation =
         generationService.generateMetricView(sessionId, userMessage, lang, domainId)) {
       JSONObject envelope = generation.result();
-      if (!(envelope.get("queryPackage") instanceof JSONObject)) throw new IllegalArgumentException("queryPackage: expected JSONObject; supply this field with its declared JSON type");
+      if (!(envelope.get("files") instanceof List<?>)) throw new IllegalArgumentException("files: expected JSONArray of {path, content}; supply this field with its declared JSON type");
       if (!(envelope.get("name") instanceof String)) throw new IllegalArgumentException("name: expected String; supply this field with its declared JSON type");
       if (!(envelope.get("logic") instanceof String)) throw new IllegalArgumentException("logic: expected String; supply this field with its declared JSON type");
-      JSONObject bundle = envelope.getJSONObject("queryPackage");
+      List<FunctionFile> files = FunctionPackage.parseFilesInput(envelope.get("files"));
+      List<Parameter> parameters = envelope.get("parameters") == null
+          ? new ArrayList<>() : envelope.getList("parameters", Parameter.class);
       String name = envelope.getString("name");
       String logic = envelope.getString("logic");
+      String explanationRef = envelope.getString("explanationRef");
 
       Function function = new Function();
       function.setOrigin(Function.ORIGIN_USER);
       function.setOperation(Function.OPERATION_READ);
       function.setDomainId(domainId);
       function.setName(name);
-      function.setQueryPackage(bundle);
+      function.setParameters(parameters);
+      function.setFiles(FunctionPackage.accept(files, parameters, lang));
       function.setLogic(logic);
 
       ReturnDef returnDef = new ReturnDef();
       returnDef.setIsVoid(false);
       returnDef.setColumnLabels(envelope.getJSONObject("columnLabels"));
       function.setReturnDef(returnDef);
-      QueryPackage.prepareReadFunction(function, classDefs);
+
+      if (FunctionPackage.isPureDsl(function.getFiles(), function.getParameters())) {
+        var det = FunctionPackage.buildPureDslExplanation(
+            function.getFiles(), returnDef.getColumnLabels(), classDefs, lang);
+        applyDeterministicExplanation(function, det);
+      }
 
       MetricView metricView = generateFromFunction(function);
       metricView.setStatus(MetricView.STATUS_PUBLISHED);
@@ -196,7 +209,7 @@ public class MetricViewServiceImpl implements MetricViewService {
       return generation.settle(
           () -> {
             if (persistence) {
-              return save(metricView, lang, publication);
+              return save(metricView, explanationRef, lang, publication);
             }
             return metricView;
           });
@@ -217,13 +230,18 @@ public class MetricViewServiceImpl implements MetricViewService {
 
   @Override
   public MetricView save(MetricView metric, String lang) {
-    return save(metric, lang, null);
+    return save(metric, null, lang, null);
   }
 
   @Override
   public MetricView save(MetricView metric, String lang, Selection publication) {
+    return save(metric, null, lang, publication);
+  }
+
+  @Override
+  public MetricView save(MetricView metric, String explanationRef, String lang, Selection publication) {
     return new TransactionTemplate(transactionManager).execute(status ->
-        persist(metric, WriteKind.SAVE, lang, definitions.current(), publication));
+        persist(metric, WriteKind.SAVE, lang, definitions.current(), publication, null, explanationRef));
   }
 
   @Override
@@ -231,17 +249,17 @@ public class MetricViewServiceImpl implements MetricViewService {
     metric.setDomainId(user.getDomainId());
     metric.setCreatedBy(user.getId());
     metric.setStatus(MetricView.STATUS_PENDING_REVIEW);
-    return new TransactionTemplate(transactionManager).execute(status -> persist(metric, WriteKind.ADOPTION, lang, definitions.subject(user), null));
+    return new TransactionTemplate(transactionManager).execute(status -> persist(metric, WriteKind.ADOPTION, lang, definitions.subject(user), null, null, null));
   }
 
   @Override
   public MetricView publishWorkflowMetric(MetricView metric, String lang) {
-    return new TransactionTemplate(transactionManager).execute(status -> persist(metric, WriteKind.WORKFLOW_PUBLICATION, lang, null, null));
+    return new TransactionTemplate(transactionManager).execute(status -> persist(metric, WriteKind.WORKFLOW_PUBLICATION, lang, null, null, null, null));
   }
 
   @Override
   public MetricView insertDomainConfig(MetricView metric, String brief, String vector, String lang) {
-    return persist(metric, WriteKind.DOMAIN_CONFIG, lang, null, null, new StoredBrief(brief, vector));
+    return persist(metric, WriteKind.DOMAIN_CONFIG, lang, null, null, new StoredBrief(brief, vector), null);
   }
 
   private enum WriteKind { SAVE, STATUS, IMPORT, ADOPTION, WORKFLOW_PUBLICATION, DOMAIN_CONFIG }
@@ -249,11 +267,11 @@ public class MetricViewServiceImpl implements MetricViewService {
   private record StoredBrief(String text, String vector) {}
 
   private MetricView persist(MetricView metric, WriteKind kind, String lang, SubjectContext actor, Selection publication) {
-    return persist(metric, kind, lang, actor, publication, null);
+    return persist(metric, kind, lang, actor, publication, null, null);
   }
 
   private MetricView persist(MetricView metric, WriteKind kind, String lang, SubjectContext actor,
-      Selection publication, StoredBrief storedBrief) {
+      Selection publication, StoredBrief storedBrief, String explanationRef) {
     String domain = Objects.requireNonNull(metric.getDomainId(), "Current domain is required");
     MetricView previous = null;
     if (kind == WriteKind.DOMAIN_CONFIG) {
@@ -297,19 +315,20 @@ public class MetricViewServiceImpl implements MetricViewService {
     Function function = Objects.requireNonNull(metric.getFunction(), "Function is required");
     if (!Function.OPERATION_READ.equals(function.getOperation()))
       throw new OwnerRefusal("METRIC_VIEW_FUNCTION_INVALID", "MetricView requires a read Function");
+    Function storedFunction = null;
     if (function.getId() != null) {
-      Function stored = functionDao.queryById(function.getId());
-      if (stored == null && kind != WriteKind.IMPORT)
+      storedFunction = functionDao.queryById(function.getId());
+      if (storedFunction == null && kind != WriteKind.IMPORT)
         throw new OwnerRefusal("METRIC_VIEW_FUNCTION_INVALID", "Function not found");
-      if (stored != null && (!domain.equals(stored.getDomainId()) || !Function.OPERATION_READ.equals(stored.getOperation())))
+      if (storedFunction != null && (!domain.equals(storedFunction.getDomainId()) || !Function.OPERATION_READ.equals(storedFunction.getOperation())))
         throw new OwnerRefusal("METRIC_VIEW_FUNCTION_INVALID", "Read Function not found");
-      if (stored != null) {
-        if (actor != null && (previous == null || !stored.getId().equals(previous.getFunction().getId())))
-          definitions.require(actor, access(stored, Verb.EDIT));
-        function.setCreatedBy(stored.getCreatedBy());
-        function.setPublished(stored.isPublished());
-        function.setOrigin(stored.getOrigin());
-        function.setCreateTimestamp(stored.getCreateTimestamp());
+      if (storedFunction != null) {
+        if (actor != null && (previous == null || !storedFunction.getId().equals(previous.getFunction().getId())))
+          definitions.require(actor, access(storedFunction, Verb.EDIT));
+        function.setCreatedBy(storedFunction.getCreatedBy());
+        function.setPublished(storedFunction.isPublished());
+        function.setOrigin(storedFunction.getOrigin());
+        function.setCreateTimestamp(storedFunction.getCreateTimestamp());
       }
     }
     if (function.getId() == null) {
@@ -318,12 +337,7 @@ public class MetricViewServiceImpl implements MetricViewService {
       function.setPublished(false);
     }
     function.setDomainId(domain);
-    try {
-      QueryPackage.prepareReadFunction(function,
-          (List<Map<String, Object>>) adminService.getJSONRule(domain).get("classDef"));
-    } catch (IllegalArgumentException error) {
-      throw new OwnerFieldRefusal("METRIC_VIEW_QUERY_PACKAGE_INVALID", QUERY_PACKAGE, "invalid_object", error.getMessage());
-    }
+    prepareMetricFunctionExplanation(function, storedFunction, kind, published, explanationRef, actor, domain, lang);
     if (function.getOrigin() == null) function.setOrigin(Function.ORIGIN_USER);
     validateBindings(function, metric.getBindings(), true);
     validateSubjectReferences(function, metric.getBindings(), true);
@@ -369,7 +383,7 @@ public class MetricViewServiceImpl implements MetricViewService {
         try {
           subjectValues.validate(parameter.getValue());
         } catch (IllegalArgumentException error) {
-          throw refusal("METRIC_VIEW_PARAMETER_INVALID", atField ? QUERY_PACKAGE : null,
+          throw refusal("METRIC_VIEW_PARAMETER_INVALID", atField ? FUNCTION_PARAMETERS : null,
               "Parameter '" + parameter.getName() + "': " + error.getMessage());
         }
       }
@@ -398,8 +412,164 @@ public class MetricViewServiceImpl implements MetricViewService {
     }
   }
 
-  /** The metric form's pointer to the definition a saved Function's rules judge. */
-  private static final String QUERY_PACKAGE = "/function/queryPackage";
+  /** The metric form's pointers to the embedded Function fields judged by save rules. */
+  private static final String FUNCTION_FILES = "/function/files";
+  private static final String FUNCTION_PARAMETERS = "/function/parameters";
+
+  @SuppressWarnings("unchecked")
+  private void prepareMetricFunctionExplanation(Function function, Function storedFunction, WriteKind kind,
+      boolean published, String explanationRef, SubjectContext actor, String domain, String lang) {
+    if (kind == WriteKind.STATUS) {
+      if (published) {
+        FunctionPackage.requireExplanationReady(function, explanationMessage(lang, "Function.publishedNeedsExplanation"));
+      }
+      return;
+    }
+    if (kind == WriteKind.WORKFLOW_PUBLICATION) {
+      List<FunctionFile> files;
+      try {
+        files = FunctionPackage.accept(function.getFiles(), function.getParameters(), lang);
+      } catch (IllegalArgumentException error) {
+        throw new OwnerFieldRefusal("METRIC_VIEW_FILES_INVALID", FUNCTION_FILES, "invalid_object", error.getMessage());
+      }
+      function.setFiles(files);
+      FunctionPackage.requireExplanationReady(function, explanationMessage(lang, "Function.publishedNeedsExplanation"));
+      return;
+    }
+    if (kind == WriteKind.DOMAIN_CONFIG || kind == WriteKind.IMPORT) {
+      List<FunctionFile> files = FunctionPackage.accept(function.getFiles(), function.getParameters(), lang);
+      function.setFiles(files);
+      boolean hasAny = (function.getCodeSegments() != null && !function.getCodeSegments().isEmpty())
+          || function.getBusinessMeaning() != null
+          || (function.getCodeHash() != null && !function.getCodeHash().isBlank())
+          || function.getExplanationVersion() != null
+          || (function.getReturnDef() != null && function.getReturnDef().getSourceAnalysis() != null);
+      if (!hasAny) {
+        if (FunctionPackage.isPureDsl(files, function.getParameters())) {
+          JSONObject labels = function.getReturnDef() == null ? null : function.getReturnDef().getColumnLabels();
+          var det = FunctionPackage.buildPureDslExplanation(files, labels, domainClassDefs(domain), lang);
+          applyDeterministicExplanation(function, det);
+        } else {
+          clearExplanation(function);
+        }
+        return;
+      }
+      String expectedHash = FunctionPackage.hash(files);
+      if (!expectedHash.equals(function.getCodeHash()))
+        throw new IllegalArgumentException("Function.codeHash does not match Function.files");
+      if (!Integer.valueOf(Function.EXPLANATION_VERSION).equals(function.getExplanationVersion()))
+        throw new IllegalArgumentException("Function.explanationVersion must be " + Function.EXPLANATION_VERSION);
+      if (function.getCodeSegments() == null || function.getCodeSegments().isEmpty())
+        throw new IllegalArgumentException("Function.codeSegments must not be empty");
+      if (function.getReturnDef() == null || function.getReturnDef().getSourceAnalysis() == null)
+        throw new IllegalArgumentException("Read Function explanation requires returnDef.sourceAnalysis");
+      JSONObject graph = function.getReturnDef().getSourceAnalysis();
+      FunctionPackage.validateSourcesExistInSchema(graph, domainClassDefs(domain));
+      applyReadSourceAnalysis(function, graph);
+      return;
+    }
+
+    // Normal SAVE / ADOPTION: ignore any untrusted explanation fields from the save request body.
+    JSONObject requestedLabels = function.getReturnDef() == null ? null : function.getReturnDef().getColumnLabels();
+    clearExplanation(function);
+    List<FunctionFile> files;
+    try {
+      files = FunctionPackage.accept(function.getFiles(), function.getParameters(), lang);
+    } catch (IllegalArgumentException error) {
+      throw new OwnerFieldRefusal("METRIC_VIEW_FILES_INVALID", FUNCTION_FILES, "invalid_object", error.getMessage());
+    }
+    function.setFiles(files);
+    String newHash = FunctionPackage.hash(files);
+
+    if (storedFunction != null && Objects.equals(storedFunction.getCodeHash(), newHash)
+        && FunctionPackage.isExplanationReady(storedFunction)) {
+      function.setCodeSegments(storedFunction.getCodeSegments());
+      function.setBusinessMeaning(storedFunction.getBusinessMeaning());
+      function.setCodeHash(storedFunction.getCodeHash());
+      function.setExplanationVersion(storedFunction.getExplanationVersion());
+      JSONObject graph = JSON.parseObject(JSON.toJSONString(
+          storedFunction.getReturnDef().getSourceAnalysis(), Feature.WriteMapNullValue));
+      if (requestedLabels != null && !requestedLabels.isEmpty()) {
+        try {
+          FunctionPackage.applyLabels(graph, requestedLabels);
+        } catch (IllegalArgumentException error) {
+          throw new OwnerFieldRefusal("METRIC_VIEW_COLUMN_LABELS_INVALID", "/function/returnDef/columnLabels", "invalid_object", error.getMessage());
+        }
+      }
+      applyReadSourceAnalysis(function, graph);
+    } else if (FunctionPackage.isPureDsl(files, function.getParameters())) {
+      try {
+        var det = FunctionPackage.buildPureDslExplanation(files, requestedLabels, domainClassDefs(domain), lang);
+        applyDeterministicExplanation(function, det);
+      } catch (IllegalArgumentException error) {
+        throw new OwnerFieldRefusal("METRIC_VIEW_FILES_INVALID", FUNCTION_FILES, "invalid_object", error.getMessage());
+      }
+    } else if (explanationRef != null && !explanationRef.isBlank()) {
+      if (explanationService == null) {
+        throw new IllegalStateException("FunctionCodeExplanationService is not configured");
+      }
+      Owner owner = new Owner(actor == null ? function.getCreatedBy() : actor.identity().userId(), domain);
+      try {
+        var explained = explanationService.loadVerifiedExplanation(
+            explanationRef, Function.OPERATION_READ, files, requestedLabels, owner);
+        function.setCodeSegments(explained.codeSegments());
+        function.setBusinessMeaning(explained.businessMeaning());
+        function.setCodeHash(explained.codeHash());
+        function.setExplanationVersion(explained.explanationVersion());
+        applyReadSourceAnalysis(function, explained.sourceAnalysis());
+      } catch (RuntimeException error) {
+        throw error;
+      } catch (Exception error) {
+        throw new IllegalStateException(error.getMessage(), error);
+      }
+    } else if (published) {
+      throw new OwnerRefusal("FUNCTION_EXPLANATION_REQUIRED", explanationMessage(lang, "Function.publishedNeedsExplanation"));
+    }
+  }
+
+  private String explanationMessage(String lang, String key) {
+    String message = langService == null ? null : langService.get(lang, key);
+    if (message == null || message.isBlank() || key.equals(message)) {
+      return "Function has not been explained for its current files and cannot be published or executed.";
+    }
+    return message;
+  }
+
+  @SuppressWarnings("unchecked")
+  private List<Map<String, Object>> domainClassDefs(String domain) {
+    Map<String, Object> rule = adminService == null ? null : adminService.getJSONRule(domain);
+    return rule == null ? List.of() : (List<Map<String, Object>>) rule.get("classDef");
+  }
+
+  private static void clearExplanation(Function function) {
+    function.setCodeSegments(null);
+    function.setBusinessMeaning(null);
+    function.setCodeHash(null);
+    function.setExplanationVersion(null);
+    if (function.getReturnDef() != null) {
+      function.getReturnDef().setSourceAnalysis(null);
+    }
+  }
+
+  private static void applyDeterministicExplanation(Function function, FunctionPackage.DeterministicExplanation det) {
+    function.setCodeSegments(det.codeSegments());
+    function.setBusinessMeaning(det.businessMeaning());
+    function.setCodeHash(det.codeHash());
+    function.setExplanationVersion(det.explanationVersion());
+    applyReadSourceAnalysis(function, det.sourceAnalysis());
+  }
+
+  private static void applyReadSourceAnalysis(Function function, JSONObject graph) {
+    ReturnDef returnDef = function.getReturnDef();
+    if (returnDef == null) {
+      returnDef = new ReturnDef();
+      function.setReturnDef(returnDef);
+    }
+    returnDef.setIsVoid(false);
+    returnDef.setSourceAnalysis(graph);
+    returnDef.setColumnLabels(FunctionPackage.extractLabels(graph));
+    returnDef.setClassNames(FunctionPackage.sourceClasses(graph));
+  }
 
   private static OwnerRefusal refusal(String code, String field, String message) {
     return field == null ? new OwnerRefusal(code, message) : new OwnerFieldRefusal(code, field, "invalid_object", message);
@@ -560,9 +730,6 @@ public class MetricViewServiceImpl implements MetricViewService {
       metric = queryById(primaryKey, domainId);
       if (metric == null) throw new OwnerRefusal("METRIC_VIEW_NOT_FOUND", langService.get(lang, "MetricView.notFound"));
       definitions.requireRead(subject, access(metric, Verb.USE));
-      if (metric.getFunction().getQueryPackage() == null)
-        throw new OwnerFieldRefusal("METRIC_VIEW_QUERY_PACKAGE_INVALID", QUERY_PACKAGE, "required",
-            "Stored MetricView requires a Function with a query package");
       existing = true;
     } else if ("draft".equals(kind)) {
       definitions.require(subject, new Create(Kind.METRIC));
@@ -800,11 +967,18 @@ private MetricViewContent generateContent(JSONArray rows, PythonExecuteResult ex
   private Object[] executeDefinition(MetricView metric, String bindingId, JSONObject param, String lang, User user,
                                      UserDataPermission permission, int timeoutMinutes, ExecutionTarget target) throws Exception {
     if (metric.isWorkflowPending()) return executePending(metric, bindingId, param, lang, user, permission, target);
-    QueryPackage.prepareReadFunction(metric.getFunction(),
-        (List<Map<String, Object>>) adminService.getJSONRule(user.getDomainId()).get("classDef"));
-    validateBindings(metric.getFunction(), metric.getBindings(), false);
+    Function function = metric.getFunction();
+    function.setFiles(FunctionPackage.accept(function.getFiles(), function.getParameters(), lang));
+    if (!FunctionPackage.isExplanationReady(function)
+        && FunctionPackage.isPureDsl(function.getFiles(), function.getParameters())) {
+      JSONObject labels = function.getReturnDef() == null ? null : function.getReturnDef().getColumnLabels();
+      applyDeterministicExplanation(function,
+          FunctionPackage.buildPureDslExplanation(function.getFiles(), labels, domainClassDefs(user.getDomainId()), lang));
+    }
+    FunctionPackage.requireExplanationReady(function, explanationMessage(lang, "Function.explanationRequired"));
+    validateBindings(function, metric.getBindings(), false);
     JSONObject values = subjectValues.metricParameters(metric, bindingId, param, user);
-    Function execution = MetricViewBindings.executionFunction(metric.getFunction(), values);
+    Function execution = MetricViewBindings.executionFunction(function, values);
     return abcProgramService.execute(UUID.randomUUID().toString(), execution, user.getId(), permission, target.sandboxId(), lang, timeoutMinutes, user.getDomainId(), new ABCProgramService.ExecutionContext(null, null, target));
   }
 

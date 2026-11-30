@@ -103,7 +103,7 @@ public class ActionTrialService {
     } catch (IllegalArgumentException error) {
       throw invalid(error.getMessage());
     }
-    String digest = trials.digest(domain, function.getCode(), target, function.getParameters());
+    String digest = trials.digest(domain, function.getFiles(), target, function.getParameters());
     String trialId = UUID.randomUUID().toString();
     long expiresAt = System.currentTimeMillis() + timeoutMinutes * 60000L;
     String sandboxId = null;

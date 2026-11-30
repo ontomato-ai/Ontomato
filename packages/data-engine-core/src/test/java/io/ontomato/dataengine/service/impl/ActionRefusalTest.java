@@ -10,9 +10,11 @@ import com.alibaba.fastjson2.JSONObject;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.dao.FunctionDao;
+import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OwnerFieldRefusal;
 import io.ontomato.dataengine.service.OwnerRefusal;
@@ -82,8 +84,8 @@ class ActionRefusalTest {
   void renamingAPublishedActionPreservesItsPublicationAndExplanation() throws Exception {
     Action stored = action("a1", Action.ORIGIN_USER, Action.STATUS_PUBLISHED);
     stored.setCodeSegments(JSONArray.of(JSONObject.of("id", "compute")));
-    stored.setCodeHash(CodeHashUtil.sha256(CODE));
-    stored.setExplanationVersion(Action.EXPLANATION_VERSION);
+    stored.setCodeHash(FunctionPackage.hash(stored.getFunction().getFiles()));
+    stored.setExplanationVersion(Function.EXPLANATION_VERSION);
     stored.setReviewedBy("reviewer");
     when(actionDao.queryById("a1")).thenReturn(new Object[] {stored, "f-a1"});
     when(functionDao.queryById("f-a1")).thenReturn(stored.getFunction());
@@ -103,18 +105,18 @@ class ActionRefusalTest {
   @Test
   void refusesToChangeTheCodeOfAPublishedAction() {
     Action stored = action("a1", Action.ORIGIN_USER, Action.STATUS_PUBLISHED);
-    stored.getFunction().setCode("# ontomato-python:2\nprint('old')");
+    stored.getFunction().setFiles(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, "# ontomato-python:2\nprint('old')")));
     when(actionDao.queryById("a1")).thenReturn(new Object[] {stored, "f-a1"});
     when(functionDao.queryById("f-a1")).thenReturn(stored.getFunction());
     Action submitted = action("a1", Action.ORIGIN_USER, Action.STATUS_PENDING_REVIEW);
-    submitted.getFunction().setCode("# ontomato-python:2\nprint('new')");
+    submitted.getFunction().setFiles(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, "# ontomato-python:2\nprint('new')")));
 
     OwnerFieldRefusal error = assertThrows(OwnerFieldRefusal.class,
         () -> service.save(submitted, null, new io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner("author", "domain-a"), "en"));
 
     assertEquals("ACTION_PUBLISHED_FROZEN", error.code());
     assertEquals("Action.publishedIsFrozen", error.getMessage());
-    assertEquals("/function/code", error.errors().get(0).get("field").asText());
+    assertEquals("/function/files", error.errors().get(0).get("field").asText());
     assertEquals("invalid_object", error.errors().get(0).get("code").asText());
     JSONObject envelope = new JSONObject();
     error.writeTo(envelope);
@@ -122,7 +124,7 @@ class ActionRefusalTest {
     assertEquals("ACTION_PUBLISHED_FROZEN", envelope.getString("code"));
     @SuppressWarnings("unchecked")
     List<ObjectNode> envelopeErrors = (List<ObjectNode>) envelope.get("errors");
-    assertEquals("/function/code", envelopeErrors.get(0).get("field").asText());
+    assertEquals("/function/files", envelopeErrors.get(0).get("field").asText());
   }
 
   @Test
@@ -197,7 +199,7 @@ class ActionRefusalTest {
     function.setOrigin(Function.ORIGIN_USER);
     function.setOperation(Function.OPERATION_WRITE);
     function.setDomainId("domain-a");
-    function.setCode(CODE);
+    function.setFiles(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, CODE)));
     function.setParameters(new ArrayList<>());
     ReturnDef returnDef = new ReturnDef();
     returnDef.setIsVoid(true);

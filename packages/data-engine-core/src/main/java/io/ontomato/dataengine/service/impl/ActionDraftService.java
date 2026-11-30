@@ -9,6 +9,7 @@ import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONWriter.Feature;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.core.bean.SimpleUser;
@@ -16,6 +17,7 @@ import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.service.AdminService;
 import io.ontomato.dataengine.service.ActionFunctionAdmission;
+import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.IdentityService;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.agent.ActionCreationService;
@@ -142,7 +144,8 @@ public class ActionDraftService {
       throw new AgentHttpException(422, "INVALID_RESULT",
           "result.json sourcePath must name a program under outputs/");
     String code = file(owner.domainId(), sessionId, runId, sourcePath);
-    String codeHash = CodeHashUtil.sha256(code);
+    List<FunctionFile> files = FunctionPackage.normalize(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, code)));
+    String codeHash = FunctionPackage.hash(files);
     String draftHash = CodeHashUtil.sha256(code + "\n" + AgentJson.canonical(result));
     // A chat turn that only refreshes the explanation leaves the code and result unchanged.
     // Reuse the already explained draft instead of starting another explain run.
@@ -177,7 +180,7 @@ public class ActionDraftService {
     function.setDomainId(owner.domainId());
     function.setName(name);
     function.setParameters(parameters);
-    function.setCode(code);
+    function.setFiles(files);
     function.setLogic(logic);
     ReturnDef returnDef = new ReturnDef();
     returnDef.setIsVoid(true);
@@ -203,7 +206,7 @@ public class ActionDraftService {
     }
     if (!explanationMissing) {
       action.setCodeHash(codeHash);
-      action.setExplanationVersion(Action.EXPLANATION_VERSION);
+      action.setExplanationVersion(Function.EXPLANATION_VERSION);
     }
     action.setDefinition(ActionDefinitionProjector.project(action));
 
@@ -251,8 +254,8 @@ public class ActionDraftService {
       throw new AgentHttpException(404, "NO_DRAFT", "No draft exists for this session");
     JSONObject row = rows.get(0);
     Action action = JSON.parseObject(row.getString("action"), Action.class);
-    if (action.getFunction() == null || action.getFunction().getCode() == null)
-      throw new AgentHttpException(422, "INVALID_DRAFT", "The draft has no function code");
+    if (action.getFunction() == null || action.getFunction().getFiles() == null || action.getFunction().getFiles().isEmpty())
+      throw new AgentHttpException(422, "INVALID_DRAFT", "The draft has no function files");
     try {
       // The explain tool is called with a generation grant, not a browser session. Set the
       // owner explicitly so the explain run can resolve its domain credential.
@@ -265,8 +268,8 @@ public class ActionDraftService {
     } catch (Exception error) {
       throw new AgentHttpException(422, "EXPLAIN_FAILED", error.getMessage());
     }
-    action.setCodeHash(CodeHashUtil.sha256(action.getFunction().getCode()));
-    action.setExplanationVersion(Action.EXPLANATION_VERSION);
+    action.setCodeHash(FunctionPackage.hash(action.getFunction().getFiles()));
+    action.setExplanationVersion(Function.EXPLANATION_VERSION);
     actionDao.validateDefinition(action);
     action.setDefinition(ActionDefinitionProjector.project(action));
     String draftHash =
@@ -311,17 +314,17 @@ public class ActionDraftService {
 
     Action action = JSON.parseObject(row.getString("action"), Action.class);
     String program = row.getString("program");
-    String codeHash = CodeHashUtil.sha256(program);
     Function function = action.getFunction();
     if (function == null)
       throw new AgentHttpException(422, "INVALID_DRAFT", "The draft has no function");
     ActionFunctionAdmission.requireSupported(function, langService, lang);
-    if (!program.equals(function.getCode())
+    String codeHash = FunctionPackage.hash(function.getFiles());
+    if (!program.equals(FunctionPackage.entryContent(function.getFiles()))
         || !codeHash.equals(row.getString("code_hash")))
       throw new AgentHttpException(409, "DRAFT_CHANGED", "The draft no longer matches its code");
     function.setDomainId(owner.domainId());
     action.setDomainId(owner.domainId());
-    if (!ActionCodeExplanationValidator.ready(action)) ActionServiceImpl.clearExplanation(action);
+    if (!FunctionPackage.isExplanationReady(function)) ActionServiceImpl.clearExplanation(action);
     action.setCreatedBy(owner.userId());
     action.setCoauthorIds(null);
     action.setReviewedBy(null);

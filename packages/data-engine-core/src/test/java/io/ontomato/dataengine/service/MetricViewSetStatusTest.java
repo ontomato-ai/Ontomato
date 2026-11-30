@@ -251,8 +251,19 @@ class MetricViewSetStatusTest {
     function.setOrigin(Function.ORIGIN_USER);
     function.setOperation(Function.OPERATION_READ);
     function.setDomainId("domain-a");
-    function.setQueryPackage(QueryPackage.fromDsl(DSL));
+    var files = FunctionPackage.fromDsl(DSL);
+    function.setFiles(files);
+    var det = FunctionPackage.buildPureDslExplanation(
+        files,
+        JSONObject.of("code", "Code"),
+        List.of(Map.of("className", "/Employee", "attrs", List.of(Map.of("name", "salary")))),
+        "en");
+    function.setCodeSegments(det.codeSegments());
+    function.setBusinessMeaning(det.businessMeaning());
+    function.setCodeHash(det.codeHash());
+    function.setExplanationVersion(det.explanationVersion());
     ReturnDef returnDef = new ReturnDef();
+    returnDef.setSourceAnalysis(det.sourceAnalysis());
     returnDef.setColumnLabels(JSONObject.of("code", "Code"));
     function.setReturnDef(returnDef);
     MetricView metric = new MetricView();

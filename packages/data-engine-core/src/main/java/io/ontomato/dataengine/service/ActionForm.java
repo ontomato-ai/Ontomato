@@ -35,7 +35,7 @@ public final class ActionForm {
                 "operation", Function.OPERATION_WRITE,
                 "parameters", new JSONArray(),
                 "returnDef", JSONObject.of("isVoid", true, "classNames", new JSONArray()),
-                "code", "",
+                "files", JSONArray.of(JSONObject.of("path", FunctionPackage.ENTRY_PATH, "content", "")),
                 "logic", ""));
   }
 
@@ -136,11 +136,11 @@ public final class ActionForm {
             false));
     fields.add(
         PanelFormFields.field(
-            "/function/code",
-            text(langService, lang, "PanelForm.code"),
-            PanelFormFields.code("python"),
-            PanelFormFields.schema("string"),
-            false,
+            "/function/files",
+            text(langService, lang, "PanelForm.files"),
+            PanelFormFields.codeFiles(),
+            PanelFormFields.arraySchema(PanelFormFields.schema("object")),
+            true,
             codeReason != null,
             codeReason,
             null,
@@ -168,6 +168,7 @@ public final class ActionForm {
       JSONObject returnDef = errors.objectField(function, "returnDef", "/function/returnDef");
       if (returnDef != null)
         errors.stringArray(returnDef, "classNames", "/function/returnDef/classNames");
+      FunctionForm.checkFiles(function.get("files"), errors, "/function");
       FunctionForm.checkParameters(function.get("parameters"), errors, "/function");
     }
     if (!errors.isEmpty()) return errors.list();

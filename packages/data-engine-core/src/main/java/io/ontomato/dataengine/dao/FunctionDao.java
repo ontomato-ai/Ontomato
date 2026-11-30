@@ -3,7 +3,6 @@ package io.ontomato.dataengine.dao;
 import static io.ontomato.dataengine.service.OntologyNeighborFacts.ID_PADDING;
 
 import io.ontomato.dataengine.service.MetricViewBindings;
-import io.ontomato.dataengine.service.QueryPackage;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 
@@ -30,7 +29,6 @@ import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.service.FunctionPackage;
-import io.ontomato.dataengine.service.PythonProgramProtocol;
 
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
@@ -44,7 +42,7 @@ public class FunctionDao {
 
 	private static final String TABLE_NAME = "function";
 
-	private static final String COLUMNS = "id, name, origin, description, operation, parameters, return_def, files, code_segments, business_meaning, code_hash, explanation_version, code, logic, class_names, create_timestamp, modify_timestamp, domain_id, query_package, source_artifact, created_by, published";
+	private static final String COLUMNS = "id, name, origin, description, operation, parameters, return_def, files, code_segments, business_meaning, code_hash, explanation_version, logic, class_names, create_timestamp, modify_timestamp, domain_id, source_artifact, created_by, published";
 
 	@PostConstruct
 	public void initIndex() {
@@ -61,7 +59,6 @@ public class FunctionDao {
 				+ "business_meaning TEXT, "
 				+ "code_hash VARCHAR(64), "
 				+ "explanation_version INTEGER, "
-				+ "code TEXT, "
 				+ "logic TEXT, "
 				+ "class_names TEXT, "
 				+ "create_timestamp BIGINT, "
@@ -73,7 +70,6 @@ public class FunctionDao {
 		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS business_meaning TEXT");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS code_hash VARCHAR(64)");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS explanation_version INTEGER");
-		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS query_package TEXT");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS source_artifact JSONB");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS created_by VARCHAR(64)");
 		jdbcTemplate.execute("ALTER TABLE " + TABLE_NAME + " ADD COLUMN IF NOT EXISTS published BOOLEAN NOT NULL DEFAULT TRUE");
@@ -84,11 +80,7 @@ public class FunctionDao {
     public static void requireSupported(Function function, String lang) {
         if (!Function.OPERATION_READ.equals(function.getOperation()) && !Function.OPERATION_WRITE.equals(function.getOperation()))
             throw new IllegalArgumentException("Function.operation: expected OPERATION_READ or OPERATION_WRITE");
-        if (function.getFiles() != null && !function.getFiles().isEmpty()) {
-            function.setFiles(FunctionPackage.accept(function.getFiles(), function.getParameters(), lang));
-        } else if (Function.OPERATION_READ.equals(function.getOperation()) && function.getQueryPackage() != null) {
-            QueryPackage.validate(function.getQueryPackage());
-        }
+        function.setFiles(FunctionPackage.accept(function.getFiles(), function.getParameters(), lang));
         if (function.getParameters() != null) {
             for (var parameter : function.getParameters())
                 if (parameter.getType() == null || !Parameter.TYPES.contains(parameter.getType()))
@@ -97,9 +89,6 @@ public class FunctionDao {
             if (Function.OPERATION_READ.equals(function.getOperation())) MetricViewBindings.validateDeclaredValues(function, values);
             else MetricViewBindings.validateValues(function, values);
         }
-        if ((function.getFiles() == null || function.getFiles().isEmpty())
-                && !(Function.OPERATION_READ.equals(function.getOperation()) && function.getQueryPackage() != null))
-            PythonProgramProtocol.requireSupported(function.getCode(), lang);
     }
 
     public Function save(Function function, String lang) {
@@ -116,28 +105,28 @@ public class FunctionDao {
 		String classNamesStr = buildClassNamesStr(function);
 
 		jdbcTemplate.update(
-				"INSERT INTO " + TABLE_NAME + " (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?) "
+				"INSERT INTO " + TABLE_NAME + " (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?) "
 						+ "ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, origin = EXCLUDED.origin, "
 						+ "description = EXCLUDED.description, operation = EXCLUDED.operation, "
 						+ "parameters = EXCLUDED.parameters, return_def = EXCLUDED.return_def, "
 						+ "files = EXCLUDED.files, code_segments = EXCLUDED.code_segments, "
 						+ "business_meaning = EXCLUDED.business_meaning, code_hash = EXCLUDED.code_hash, "
 						+ "explanation_version = EXCLUDED.explanation_version, "
-						+ "code = EXCLUDED.code, logic = EXCLUDED.logic, class_names = EXCLUDED.class_names, "
+						+ "logic = EXCLUDED.logic, class_names = EXCLUDED.class_names, "
 						+ "create_timestamp = EXCLUDED.create_timestamp, modify_timestamp = EXCLUDED.modify_timestamp, "
-				+ "domain_id = EXCLUDED.domain_id, query_package = EXCLUDED.query_package, source_artifact = EXCLUDED.source_artifact, published = EXCLUDED.published",
+						+ "domain_id = EXCLUDED.domain_id, source_artifact = EXCLUDED.source_artifact, published = EXCLUDED.published",
 				function.getId(), function.getName(), function.getOrigin(), function.getDescription(),
 				function.getOperation(),
-				function.getQueryPackage() == null ? JSON.toJSONString(function.getParameters(), Feature.WriteMapNullValue) : null,
+				JSON.toJSONString(function.getParameters(), Feature.WriteMapNullValue),
 				JSON.toJSONString(function.getReturnDef(), Feature.WriteMapNullValue),
 				function.getFiles() == null ? null : JSON.toJSONString(function.getFiles(), Feature.WriteMapNullValue),
 				function.getCodeSegments() == null ? null : JSON.toJSONString(function.getCodeSegments(), Feature.WriteMapNullValue),
 				function.getBusinessMeaning() == null ? null : JSON.toJSONString(function.getBusinessMeaning(), Feature.WriteMapNullValue),
 				function.getCodeHash(),
 				function.getExplanationVersion(),
-				function.getCode(), function.getLogic(), classNamesStr,
+				function.getLogic(), classNamesStr,
 				function.getCreateTimestamp(), function.getModifyTimestamp(), function.getDomainId(),
-                JSON.toJSONString(function.getQueryPackage(), Feature.WriteMapNullValue),JSON.toJSONString(function.getSourceArtifact()), function.getCreatedBy(), function.isPublished());
+                JSON.toJSONString(function.getSourceArtifact()), function.getCreatedBy(), function.isPublished());
 		return function;
 	}
 
@@ -284,7 +273,6 @@ public class FunctionDao {
 	}
 
 	public List<ObjectTypeReferences> objectTypeReferences(String domainId, String centerId, boolean outgoing) {
-		// Match the parameters exposed by Function.getParameters(), including query-package manifests.
 		var sql = """
 				SELECT id, name, operation, domain_id, created_by, published, refs.class_ids
 				FROM function
@@ -292,9 +280,7 @@ public class FunctionDao {
 					SELECT ARRAY(
 						SELECT btrim(ref, ?) FROM jsonb_array_elements_text(jsonb_path_query_array(
 							jsonb_build_array(return_def::jsonb) ||
-								CASE WHEN query_package IS NULL OR query_package::jsonb = 'null'::jsonb
-									THEN COALESCE(NULLIF(parameters::jsonb, 'null'::jsonb), '[]'::jsonb)
-									ELSE query_package::jsonb #> '{manifest,parameterDefs}' END,
+								COALESCE(NULLIF(parameters::jsonb, 'null'::jsonb), '[]'::jsonb),
 							'$[*].classNames[*] ? (@.type() == "string")'
 						)) AS names(ref)
 					) AS class_ids
@@ -342,8 +328,6 @@ public class FunctionDao {
 		function.setBusinessMeaning(businessMeaning == null ? null : JSONObject.parseObject(businessMeaning, BusinessMeaning.class));
 		function.setCodeHash(rs.getString("code_hash"));
 		function.setExplanationVersion(rs.getObject("explanation_version") == null ? null : rs.getInt("explanation_version"));
-		function.setCode(rs.getString("code"));
-        function.setQueryPackage(JSON.parseObject(rs.getString("query_package")));
         function.setSourceArtifact(JSON.parseObject(rs.getString("source_artifact")));
 		function.setLogic(rs.getString("logic"));
 		function.setCreateTimestamp(rs.getObject("create_timestamp") == null ? null : rs.getLong("create_timestamp"));

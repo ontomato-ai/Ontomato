@@ -34,7 +34,7 @@ public final class FunctionForm {
                 "outKeyRefs", new JSONArray(),
                 "value", new JSONObject(),
                 "classNames", new JSONArray()),
-        "code", "",
+        "files", JSONArray.of(JSONObject.of("path", FunctionPackage.ENTRY_PATH, "content", "")),
         "logic", "");
   }
 
@@ -102,7 +102,18 @@ public final class FunctionForm {
               readOnlyReason,
               null,
               false));
-    } else if (write) {
+    } else {
+      fields.add(
+          PanelFormFields.field(
+              "/files",
+              text(langService, lang, "PanelForm.files"),
+              PanelFormFields.codeFiles(),
+              PanelFormFields.arraySchema(PanelFormFields.schema("object")),
+              true,
+              readOnlyReason != null,
+              readOnlyReason,
+              null,
+              false));
       JSONObject parametersControl =
           PanelFormFields.objectArray(parameterFields(lang, langService, readOnlyReason), defaultParameter(), null);
       parametersControl.put("presentation", "inline");
@@ -117,42 +128,31 @@ public final class FunctionForm {
               readOnlyReason,
               null,
               false));
-      fields.add(
-          PanelFormFields.field(
-              "/returnDef/classNames",
-              text(langService, lang, "PanelForm.returnClassNames"),
-              PanelFormFields.stringArray(),
-              PanelFormFields.arraySchema(PanelFormFields.schema("string")),
-              false,
-              readOnlyReason != null,
-              readOnlyReason,
-              null,
-              false));
-    } else {
-      fields.add(
-          PanelFormFields.field(
-              "/queryPackage",
-              text(langService, lang, "PanelForm.queryPackage"),
-              PanelFormFields.code("json"),
-              PanelFormFields.schema("object"),
-              true,
-              readOnlyReason != null,
-              readOnlyReason,
-              null,
-              false));
-      fields.add(
-          PanelFormFields.field(
-              "/returnDef/columnLabels",
-              text(langService, lang, "PanelForm.columnLabels"),
-              PanelFormFields.code("json"),
-              PanelFormFields.schema("object"),
-              false,
-              readOnlyReason != null,
-              readOnlyReason,
-              null,
-              false));
-    }
-    if (!product) {
+      if (write) {
+        fields.add(
+            PanelFormFields.field(
+                "/returnDef/classNames",
+                text(langService, lang, "PanelForm.returnClassNames"),
+                PanelFormFields.stringArray(),
+                PanelFormFields.arraySchema(PanelFormFields.schema("string")),
+                false,
+                readOnlyReason != null,
+                readOnlyReason,
+                null,
+                false));
+      } else {
+        fields.add(
+            PanelFormFields.field(
+                "/returnDef/columnLabels",
+                text(langService, lang, "PanelForm.columnLabels"),
+                PanelFormFields.code("json"),
+                PanelFormFields.schema("object"),
+                false,
+                readOnlyReason != null,
+                readOnlyReason,
+                null,
+                false));
+      }
       fields.add(
           PanelFormFields.field(
               "/logic",
@@ -165,18 +165,6 @@ public final class FunctionForm {
               null,
               false));
     }
-    if (write)
-      fields.add(
-          PanelFormFields.field(
-              "/code",
-              text(langService, lang, "PanelForm.code"),
-              PanelFormFields.code("python"),
-              PanelFormFields.schema("string"),
-              false,
-              readOnlyReason != null,
-              readOnlyReason,
-              null,
-              false));
     return JSONObject.of("fields", fields, "values", values, "errors", errors, "save", save());
   }
 
@@ -194,13 +182,13 @@ public final class FunctionForm {
       if (!(Function.OPERATION_READ.equals(text) || Function.OPERATION_WRITE.equals(text)))
         errors.invalidOption("/operation", "expected OPERATION_READ or OPERATION_WRITE");
     }
+    checkFiles(values.get("files"), errors, "");
+    checkParameters(values.get("parameters"), errors, "");
     JSONObject returnDef = errors.objectField(values, "returnDef", "/returnDef");
     if (Function.OPERATION_READ.equals(operation)) {
-      errors.requiredObject(values, "queryPackage", "/queryPackage");
       if (returnDef != null) errors.objectField(returnDef, "columnLabels", "/returnDef/columnLabels");
     } else if (Function.OPERATION_WRITE.equals(operation)) {
       if (returnDef != null) errors.stringArray(returnDef, "classNames", "/returnDef/classNames");
-      checkParameters(values.get("parameters"), errors, "");
     }
     if (!errors.isEmpty()) return errors.list();
     try {
@@ -210,6 +198,19 @@ public final class FunctionForm {
       errors.invalidObject("/", error);
     }
     return errors.list();
+  }
+
+  public static void checkFiles(Object raw, PanelFormErrors errors, String prefix) {
+    String path = prefix + "/files";
+    if (raw == null) {
+      errors.required(path, "files is required");
+      return;
+    }
+    try {
+      FunctionPackage.normalize(FunctionPackage.parseFilesInput(raw));
+    } catch (IllegalArgumentException error) {
+      errors.invalidObject(path, error.getMessage());
+    }
   }
 
   public static void checkParameters(Object raw, PanelFormErrors errors, String prefix) {
@@ -357,11 +358,11 @@ public final class FunctionForm {
     properties.put(
         "operation",
         JSONObject.of("type", "string", "enum", JSONArray.of(Function.OPERATION_READ, Function.OPERATION_WRITE)));
-    properties.put("queryPackage", PanelFormFields.schema("object"));
+    properties.put("files", PanelFormFields.arraySchema(PanelFormFields.schema("object")));
     properties.put("returnDef", PanelFormFields.schema("object"));
     properties.put("parameters", PanelFormFields.arraySchema(PanelFormFields.schema("object")));
-    properties.put("code", PanelFormFields.schema("string"));
     properties.put("logic", PanelFormFields.schema("string"));
+    properties.put("explanationRef", PanelFormFields.schema("string"));
     return JSONObject.of(
         "method", "POST",
         "path", "/function/save",

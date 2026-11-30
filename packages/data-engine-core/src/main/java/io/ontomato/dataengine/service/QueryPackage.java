@@ -8,6 +8,8 @@ import io.ontomato.dataengine.util.JsonSchemaError;
 import java.util.*;
 
 /** A closed query source bundle. DSL provenance is derived; Python computation is declared. */
+/** Transitional compile stub for parallel W1-B/W1-C branches only; delete after Wave 1 three-way merge. */
+@Deprecated
 public final class QueryPackage {
   private QueryPackage() {}
   private static final JSONObject SCHEMA_JSON;
@@ -248,32 +250,6 @@ public final class QueryPackage {
       if ("output".equals(node.getString("kind"))) result.put(node.getString("key"), node.getString("label"));
     }
     return result;
-  }
-
-  public static void prepareReadFunction(Function function, List<Map<String, Object>> definitions) {
-    if (!Function.OPERATION_READ.equals(function.getOperation())) return;
-    if (function.getQueryPackage() == null)
-      throw new IllegalArgumentException("Convert this read Function to a query package before saving");
-    if (function.getCode() != null && !function.getCode().isBlank())
-      throw new IllegalArgumentException("Read Functions have one query package, not a second code definition");
-    var bundle = accept(function.getQueryPackage());
-    function.setQueryPackage(bundle);
-    var returns = function.getReturnDef();
-    if (returns == null) returns = new io.ontomato.dataengine.bean.function.ReturnDef();
-    var labels = returns.getColumnLabels();
-    if (labels == null && returns.getSourceAnalysis() != null) labels = labels(returns.getSourceAnalysis());
-    var symbolic = new JSONObject();
-    for (var parameter : definitions(bundle)) symbolic.put(parameter.getName(), "${" + parameter.getName() + "}");
-    var graph = analysis(bundle, symbolic, labels, definitions);
-    returns.setColumnLabels(labels);
-    returns.setSourceAnalysis(graph);
-    returns.setOutKeyRefs(null);
-    returns.setIsVoid(false);
-    returns.setClassNames(graph.getJSONArray("nodes").stream().map(JSONObject::from)
-        .filter(n -> "class".equals(n.getString("kind"))).map(n -> n.getString("className")).distinct().toList());
-    function.setReturnDef(returns);
-    function.setCode(null);
-    function.setParameters(null);
   }
 
   public static String launcher(JSONObject value) {

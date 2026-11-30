@@ -43,6 +43,10 @@ public final class PanelFormFields {
     return JSONObject.of("kind", "code", "language", language);
   }
 
+  public static JSONObject codeFiles() {
+    return JSONObject.of("kind", "code-files");
+  }
+
   public static JSONObject stringArray() {
     return JSONObject.of("kind", "string-array");
   }

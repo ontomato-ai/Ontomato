@@ -7,6 +7,7 @@ import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.function.Function;
 
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 @Data
 public class Action {
@@ -23,22 +24,26 @@ public class Action {
 	public static final String APPROVAL_HUMAN = "human";
 	public static final String APPROVAL_TWO_KEYS = "twoKeys";
 
-	public static final int EXPLANATION_VERSION = 1;
+	public static final int EXPLANATION_VERSION = Function.EXPLANATION_VERSION;
 
 	private String id;
 	private String name;
 	private String description;
 	private String origin;
 	private Function function;
-	private JSONArray codeSegments;
-	private BusinessMeaning businessMeaning;
+	/**
+	 * Live projections from the associated Function (never persisted on the action table).
+	 * Fallback fields are only used transiently before {@code function} is attached (e.g. JSON deserialization).
+	 */
+	@EqualsAndHashCode.Exclude private JSONArray codeSegments;
+	@EqualsAndHashCode.Exclude private BusinessMeaning businessMeaning;
 	/** Derived, read-only structured projection; never an execution definition. */
 	private JSONObject definition;
 	/** Authored or generation-time submission criteria; null for legacy actions. */
 	private JSONObject submissionCriteria;
 	private ActionTarget target;
-	private String codeHash;
-	private Integer explanationVersion;
+	@EqualsAndHashCode.Exclude private String codeHash;
+	@EqualsAndHashCode.Exclude private Integer explanationVersion;
 	private String status;
 	private boolean adopted;
 	/**
@@ -65,5 +70,41 @@ public class Action {
 	 * value rather than clearing it.
 	 */
 	private String reviewedBy;
+
+	public JSONArray getCodeSegments() {
+		return function != null ? function.getCodeSegments() : codeSegments;
+	}
+
+	public void setCodeSegments(JSONArray codeSegments) {
+		this.codeSegments = codeSegments;
+		if (function != null) function.setCodeSegments(codeSegments);
+	}
+
+	public BusinessMeaning getBusinessMeaning() {
+		return function != null ? function.getBusinessMeaning() : businessMeaning;
+	}
+
+	public void setBusinessMeaning(BusinessMeaning businessMeaning) {
+		this.businessMeaning = businessMeaning;
+		if (function != null) function.setBusinessMeaning(businessMeaning);
+	}
+
+	public String getCodeHash() {
+		return function != null ? function.getCodeHash() : codeHash;
+	}
+
+	public void setCodeHash(String codeHash) {
+		this.codeHash = codeHash;
+		if (function != null) function.setCodeHash(codeHash);
+	}
+
+	public Integer getExplanationVersion() {
+		return function != null ? function.getExplanationVersion() : explanationVersion;
+	}
+
+	public void setExplanationVersion(Integer explanationVersion) {
+		this.explanationVersion = explanationVersion;
+		if (function != null) function.setExplanationVersion(explanationVersion);
+	}
 	
 }

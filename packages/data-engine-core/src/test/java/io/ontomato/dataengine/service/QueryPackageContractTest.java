@@ -197,23 +197,25 @@ class QueryPackageContractTest {
   }
 
   @Test
-  void functionHasOneDefinitionAndBindingsDoNotMutateIt() throws Exception {
-    var function = new Function(); function.setOperation(Function.OPERATION_READ); function.setQueryPackage(bundle());
-    var returns = new ReturnDef(); returns.setColumnLabels(JSONObject.of("total", "Total")); function.setReturnDef(returns);
-    QueryPackage.prepareReadFunction(function, definitions());
-    var before = OntologyQueryService.digest(function.getQueryPackage());
+  void functionHasOneDefinitionAndBindingsDoNotMutateIt() {
+    var function = new Function();
+    function.setOperation(Function.OPERATION_READ);
+    var p = new io.ontomato.dataengine.bean.function.Parameter();
+    p.setName("threshold");
+    p.setType(io.ontomato.dataengine.bean.function.Parameter.TYPE_NUMBER);
+    p.setValue(20);
+    function.setParameters(List.of(p));
+    function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nprint('{}')")));
+    var before = FunctionPackage.hash(function.getFiles());
     var execution = MetricViewBindings.executionFunction(function, JSONObject.of("threshold", 40));
     assertEquals(40, execution.getParameters().get(0).getValue());
     assertEquals(20, function.getParameters().get(0).getValue());
-    assertEquals(before, OntologyQueryService.digest(function.getQueryPackage()));
-    var metric = new io.ontomato.dataengine.bean.metricView.MetricView(); metric.setFunction(function);
+    assertEquals(before, FunctionPackage.hash(function.getFiles()));
+    var metric = new io.ontomato.dataengine.bean.metricView.MetricView();
+    metric.setFunction(function);
     String revision = OntologyQueryService.revision(metric);
-    var file = function.getQueryPackage().getJSONArray("files").getJSONObject(0);
-    file.put("content", file.getString("content") + " ");
+    function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nprint('{}') ")));
     assertNotEquals(revision, OntologyQueryService.revision(metric));
-    assertTrue(function.getReturnDef().getSourceAnalysis().toJSONString().contains("${threshold}"));
-    function.setCode("a second definition");
-    assertThrows(IllegalArgumentException.class, () -> QueryPackage.prepareReadFunction(function, definitions()));
   }
 
   @Test

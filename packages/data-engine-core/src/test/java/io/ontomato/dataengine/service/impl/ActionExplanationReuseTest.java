@@ -9,9 +9,11 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.dao.ActionDao;
 import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.service.AdminService;
+import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.scheduling.OntologyScheduleReferences;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OwnerFieldRefusal;
@@ -19,7 +21,6 @@ import io.ontomato.dataengine.service.agent.OntologyAgentStore.Owner;
 import io.ontomato.dataengine.service.agent.OntologyGenerationService;
 import io.ontomato.dataengine.service.agent.OntologyAgentStore;
 import java.util.function.Supplier;
-import io.ontomato.dataengine.util.CodeHashUtil;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -63,11 +64,15 @@ class ActionExplanationReuseTest {
     ReflectionTestUtils.setField(service, "langService", mock(LangService.class));
   }
 
+  private static String hash(String code) {
+    return FunctionPackage.hash(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, code)));
+  }
+
   private Action draft() {
     var function = new Function();
     function.setOperation(Function.OPERATION_WRITE);
     function.setDomainId("domain-a");
-    function.setCode(CODE);
+    function.setFiles(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, CODE)));
     var action = new Action();
     action.setDomainId("domain-a");
     action.setStatus(Action.STATUS_PENDING_REVIEW);
@@ -88,7 +93,7 @@ class ActionExplanationReuseTest {
   @Test
   void reusesTheExplanationAcceptedForThisCode() throws Exception {
     when(generation.explanationEvidence("run-1", owner))
-        .thenReturn(evidence(CodeHashUtil.sha256(CODE), Action.EXPLANATION_VERSION));
+        .thenReturn(evidence(hash(CODE), Function.EXPLANATION_VERSION));
     when(actions.saveDraft(any(), anyString())).thenAnswer(call -> call.getArgument(0));
 
     Action saved = service.save(draft(), "run-1", owner, "en");
@@ -96,8 +101,8 @@ class ActionExplanationReuseTest {
     assertEquals(Action.STATUS_PENDING_REVIEW, saved.getStatus());
     assertEquals(segments, saved.getCodeSegments());
     assertEquals(List.of("Approve the expense"), saved.getBusinessMeaning().getOperations());
-    assertEquals(CodeHashUtil.sha256(CODE), saved.getCodeHash());
-    assertEquals(Action.EXPLANATION_VERSION, saved.getExplanationVersion());
+    assertEquals(hash(CODE), saved.getCodeHash());
+    assertEquals(Function.EXPLANATION_VERSION, saved.getExplanationVersion());
     verify(generation, never()).generate(anyString(), anyString(), anyString(), anyString(), anyString(), anyString());
   }
 
@@ -108,8 +113,8 @@ class ActionExplanationReuseTest {
     previous.setId("a1");
     previous.getFunction().setId("f1");
     previous.setCodeSegments(segments);
-    previous.setCodeHash(CodeHashUtil.sha256(CODE));
-    previous.setExplanationVersion(Action.EXPLANATION_VERSION);
+    previous.setCodeHash(hash(CODE));
+    previous.setExplanationVersion(Function.EXPLANATION_VERSION);
     var current = new AtomicReference<>(previous);
     var functions = mock(FunctionDao.class);
     ReflectionTestUtils.setField(service, "functionDao", functions);
@@ -166,7 +171,7 @@ class ActionExplanationReuseTest {
     Action edited = draft();
     edited.setId("a1");
     edited.getFunction().setId("f1");
-    edited.getFunction().setCode("# ontomato-python:2\nprint('edited')");
+    edited.getFunction().setFiles(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, "# ontomato-python:2\nprint('edited')")));
     edited.setCodeSegments(segments);
     try {
       Action saved = service.save(edited, null, owner, "en");
@@ -177,7 +182,7 @@ class ActionExplanationReuseTest {
       assertNull(saved.getExplanationVersion());
       if (changedAgain) {
         Action newer = draft();
-        newer.getFunction().setCode("# ontomato-python:2\nprint('newer')");
+        newer.getFunction().setFiles(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, "# ontomato-python:2\nprint('newer')")));
         current.set(newer);
       }
     } finally {
@@ -186,14 +191,14 @@ class ActionExplanationReuseTest {
     assertEquals(!changedAgain, completed.get(5, TimeUnit.SECONDS));
     verify(generation).captureContext(owner, "en");
     if (changedAgain) verify(actions, never()).updateExplanation(any());
-    else verify(actions).updateExplanation(argThat(item -> CodeHashUtil.sha256(
-        item.getFunction().getCode()).equals(item.getCodeHash())));
+    else verify(actions).updateExplanation(argThat(item -> FunctionPackage.hash(
+        item.getFunction().getFiles()).equals(item.getCodeHash())));
   }
 
   @Test
   void refusesAnExplanationAcceptedForOtherCode() {
     when(generation.explanationEvidence("run-1", owner))
-        .thenReturn(evidence(CodeHashUtil.sha256("# ontomato-python:2\nprint('other')"), Action.EXPLANATION_VERSION));
+        .thenReturn(evidence(hash("# ontomato-python:2\nprint('other')"), Function.EXPLANATION_VERSION));
 
     assertThrows(OwnerFieldRefusal.class, () -> service.save(draft(), "run-1", owner, "en"));
     verify(actions, never()).saveDraft(any(), anyString());
@@ -202,7 +207,7 @@ class ActionExplanationReuseTest {
   @Test
   void refusesAnExplanationOfAnOlderVersion() {
     when(generation.explanationEvidence("run-1", owner))
-        .thenReturn(evidence(CodeHashUtil.sha256(CODE), Action.EXPLANATION_VERSION - 1));
+        .thenReturn(evidence(hash(CODE), Function.EXPLANATION_VERSION - 1));
 
     assertThrows(OwnerFieldRefusal.class, () -> service.save(draft(), "run-1", owner, "en"));
     verify(actions, never()).saveDraft(any(), anyString());

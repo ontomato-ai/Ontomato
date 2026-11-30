@@ -6,11 +6,10 @@ import io.ontomato.dataengine.bean.PythonExecuteResult;
 import io.ontomato.dataengine.bean.action.Action;
 import io.ontomato.dataengine.bean.action.ActionTarget;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.dao.JSONRuleDao;
 import io.ontomato.dataengine.service.agent.AgentJson;
-import io.ontomato.dataengine.service.impl.ActionCodeExplanationValidator;
-import io.ontomato.dataengine.util.CodeHashUtil;
 import io.ontomato.dataengine.util.DBSchemaUtil;
 import jakarta.annotation.PostConstruct;
 import java.sql.ResultSet;
@@ -71,8 +70,15 @@ public class ActionTrialStore {
         """);
   }
 
+  public String digest(String domainId, List<FunctionFile> files, ActionTarget target, List<Parameter> parameters) {
+    return digest(domainId, files, target, parameters, classes(domainId));
+  }
+
+  /** Transitional overload for parallel W1-C authoring callers; hashes a single main.py file bundle. */
+  @Deprecated
   public String digest(String domainId, String code, ActionTarget target, List<Parameter> parameters) {
-    return digest(domainId, code, target, parameters, classes(domainId));
+    return digest(domainId, List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, code == null ? "" : code)),
+        target, parameters, classes(domainId));
   }
 
   @SuppressWarnings("unchecked")
@@ -80,7 +86,7 @@ public class ActionTrialStore {
     return (List<Map<String, Object>>) schemas.query(domainId).get("classDef");
   }
 
-  private String digest(String domainId, String code, ActionTarget target, List<Parameter> parameters,
+  private String digest(String domainId, List<FunctionFile> files, ActionTarget target, List<Parameter> parameters,
       List<Map<String, Object>> classes) {
     var declared = (parameters == null ? List.<Parameter>of() : parameters).stream()
         .map(parameter -> JSONObject.of("name", parameter.getName(), "type", parameter.getType(),
@@ -89,14 +95,17 @@ public class ActionTrialStore {
         .toList();
     var normalizedTarget = target == null ? null : JSONObject.of(
         "className", DBSchemaUtil.normalizeClassName(target.className(), classes), "keyParameter", target.keyParameter());
-    return AgentJson.hash(JSONObject.of("domainId", domainId, "codeHash", CodeHashUtil.sha256(code == null ? "" : code),
+    String filesHash = files == null || files.isEmpty()
+        ? FunctionPackage.hash(List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, "")))
+        : FunctionPackage.hash(files);
+    return AgentJson.hash(JSONObject.of("domainId", domainId, "codeHash", filesHash,
         "target", normalizedTarget, "parameters", declared));
   }
 
   public TrialSummary latest(Action action) {
     if (action == null || action.getFunction() == null) return null;
     Function function = action.getFunction();
-    String digest = digest(action.getDomainId(), function.getCode(), action.getTarget(), function.getParameters());
+    String digest = digest(action.getDomainId(), function.getFiles(), action.getTarget(), function.getParameters());
     var rows = jdbc.query("""
         SELECT id, status, result_json, error_message, spend_time_ms, created_at
         FROM action_trials WHERE domain_id=? AND digest=? AND (action_id=? OR action_id IS NULL)
@@ -110,7 +119,7 @@ public class ActionTrialStore {
     if (executable.isEmpty()) return Map.of();
     var classes = classes(domainId);
     var candidates = executable.stream().map(action -> JSONObject.of("action_id", action.getId(), "digest",
-        digest(domainId, action.getFunction().getCode(), action.getTarget(), action.getFunction().getParameters(), classes)))
+        digest(domainId, action.getFunction().getFiles(), action.getTarget(), action.getFunction().getParameters(), classes)))
         .toList();
     var latest = new HashMap<String, TrialSummary>();
     jdbc.query("""
@@ -148,7 +157,7 @@ public class ActionTrialStore {
   }
 
   private PublishBlock publicationRequirements(Action action, Supplier<TrialSummary> lookup, String lang) {
-    if (!ActionCodeExplanationValidator.ready(action))
+    if (!FunctionPackage.isExplanationReady(action.getFunction()))
       return new PublishBlock("ACTION_EXPLANATION_REQUIRED", messages.get(lang, "Action.explanationRequired"));
     TrialSummary latest = lookup.get();
     if (latest == null)

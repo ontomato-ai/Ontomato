@@ -1,6 +1,8 @@
 package io.ontomato.dataengine.service;
 
+import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
+import com.alibaba.fastjson2.JSONWriter;
 import io.ontomato.dataengine.bean.metricView.MetricView;
 import io.ontomato.dataengine.schedules.ScheduleJson;
 import java.util.List;
@@ -39,7 +41,7 @@ public class MetricParameterForms {
     for (String name : readOnly(metric))
       if (texts.containsKey(name)) throw new IllegalArgumentException("Subject parameter is read-only: " + name);
     var parsed = ParameterForms.interactive(edited, ScheduleJson.JSON.valueToTree(texts), Map.of(), List.of(), lang);
-    var values = QueryPackage.copy(parameters);
+    var values = JSON.parseObject(JSON.toJSONString(parameters, JSONWriter.Feature.WriteMapNullValue));
     if (parsed.errors().isEmpty()) {
       values.putAll(parsed.values());
       validate(metric, values);

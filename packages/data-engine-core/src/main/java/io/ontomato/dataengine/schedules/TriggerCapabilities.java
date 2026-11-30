@@ -11,6 +11,7 @@ import io.ontomato.dataengine.core.bean.User;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.service.ActionService;
 import io.ontomato.dataengine.service.ExecutionTarget;
+import io.ontomato.dataengine.service.FunctionPackage;
 import io.ontomato.dataengine.service.PythonProgramProtocol;
 import io.ontomato.dataengine.service.WorkflowService;
 import io.ontomato.dataengine.service.authorization.ActionAuthorization;
@@ -62,7 +63,7 @@ class TriggerCapabilities {
       throw missing();
     var function = action.getFunction();
     if (function == null || !domain.equals(function.getDomainId())) throw missing();
-    String unavailable = PythonProgramProtocol.unavailableReason(function.getCode(), locale);
+    String unavailable = PythonProgramProtocol.unavailableReason(FunctionPackage.entryContent(function.getFiles()), locale);
     if (unavailable != null) throw new ScheduleException(422, "TARGET_UNAVAILABLE", unavailable);
     for (var name : definition.content().path("runStartParameters")) {
       if (function.getParameters().stream().noneMatch(parameter ->
