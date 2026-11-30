@@ -101,7 +101,7 @@ export async function prepareAnalystRun({ a, session, turn, input, inputId, onto
       engine: assistantAgentDefinitionSchema.shape.engine.parse(a.engine),
       ...runDefinition(
         instructions + "\n\n" + artifactInstructions + "\n" + ASSISTANT_INTERACTION_CONTEXT,
-        a.model_selection.modelId,
+        a.model_selection,
         skills,
         credentials.locale,
         a.enabled_mcp_service_ids.map(id => ({ id })),

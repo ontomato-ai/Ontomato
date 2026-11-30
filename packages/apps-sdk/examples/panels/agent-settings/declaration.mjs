@@ -5,8 +5,8 @@
  *
  * `selectedAgent` is the agent shown; `mode` says whether the instance is choosing one (`list`), creating one (`create`)
  * or editing the selected one (`edit`). Both may travel in the address. The form's values, its unsaved state and its
- * errors never do: the `definition` member holds them, and the model, skill, executor and data scope members edit that
- * same form through their field ports.
+ * errors never do: the `definition` member holds them, and the skill, executor and data scope members edit that same
+ * form through their field ports. The model and its reasoning level are the form's own field.
  */
 const agent = { kind: "object", objectType: "platform:AgentDefinition" };
 const shown = { agent: { state: "selectedAgent" } };
@@ -20,7 +20,6 @@ export default {
     agents: { target: { projectionId: "agent-list" }, outputs: { selected: { state: "selectedAgent" } } },
     summary: { target: { projectionId: "agent-summary" }, inputs: shown },
     definition: { target: { projectionId: "agent-definition-form" }, inputs: shown },
-    model: { target: { projectionId: "agent-model-choice" } },
     skills: {
       target: { projectionId: "agent-skill-choice" },
       inputs: { agentTarget: { state: "selectedAgent", field: "primaryKey" } },

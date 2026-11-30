@@ -415,7 +415,6 @@ it("registers the shipped ontology catalogues with addressable creation, preview
     operations: { save: { operation: { id: "platform:AgentDefinition.save" } } },
   });
   for (const [slot, slotName, ownerType] of [
-    ["model", "#field-modelSelection.modelId", "platform:ModelOption"],
     ["skills", "#field-skills", "platform:Skill"],
     ["tools", "#field-enabledMcpServiceIds", "platform:ExternalMcpService"],
     ["executor", "#field-executionUserId", "platform:User"],
@@ -432,6 +431,9 @@ it("registers the shipped ontology catalogues with addressable creation, preview
       },
     });
   }
+  // The model and its reasoning level are the owner form's own cascade field, with no picker beside it.
+  expect(agentDetail.manifest.members.model).toBeUndefined();
+  expect(agentDetail.content.html).not.toContain("#field-modelSelection");
   const scope = agentDetail.manifest.members.scope;
   expect(agentDetail.content.html).toContain("#field-classNames");
   if (!scope || !("projectionId" in scope.target)) throw new Error("Expected a data-scope projection");

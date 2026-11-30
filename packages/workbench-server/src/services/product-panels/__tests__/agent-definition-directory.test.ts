@@ -49,7 +49,7 @@ const presetId = "22222222-2222-4222-8222-222222222222";
 const customId = "33333333-3333-4333-8333-333333333333";
 const retrievalId = RETRIEVAL_AGENT_ID;
 const systemIds = [builderId, DIAGNOSIS_AGENT_ID, retrievalId];
-const modelSelection = { modelId: "chat-model" };
+const modelSelection = { modelId: "chat-model", reasoningLevel: "low" } as const;
 const retrieval = { id: retrievalId, kind: "retrieval", name: "Data retrieval", applicationId: null, modelSelection };
 const builder = { id: builderId, domain_id: owner.domainId, owner_id: null, kind: "app-builder", application_id: "app-builder", model_selection: modelSelection };
 const diagnosis = { id: DIAGNOSIS_AGENT_ID, domain_id: owner.domainId, owner_id: null, kind: "ops-diagnosis", application_id: "operations", model_selection: modelSelection };
@@ -345,8 +345,12 @@ async function readSystemAgentForm(id: string, facts: JavaPanelReadResult) {
   return panelFormDescriptionSchema.parse(await plan.present([facts], context));
 }
 
+const modelChoices = { options: [{
+  value: { modelId: null }, label: "Follow domain default", description: null, disabled: false, disabledReason: null,
+}] };
+
 function systemFormFacts(id: string, editable: boolean): JavaPanelReadResult {
-  return { status: "ready", payload: id === retrievalId ? { retriever: { ...retrieval, editable } } : { editable } };
+  return { status: "ready", payload: id === retrievalId ? { retriever: { ...retrieval, editable }, modelChoices } : { editable, modelChoices } };
 }
 
 it.each(systemIds)("checks view and edit separately for system agent %s", async id => {
@@ -366,11 +370,11 @@ it.each(systemIds)("checks view and edit separately for system agent %s", async 
   expect(record.fields?.domainShared).toBeUndefined();
   expect(rpcBodies("agent-access")).toEqual([]);
   const form = await readSystemAgentForm(id, systemFormFacts(id, false));
-  expect(form.fields.find(field => field.path === "/modelSelection/modelId")).toMatchObject({
+  expect(form.fields.find(field => field.path === "/modelSelection")).toMatchObject({
     readOnly: true, readOnlyReason: expect.any(String),
   });
   const host = operationHost(requester);
-  const input = { values: { modelSelection }, submittedFields: ["/modelSelection/modelId"] };
+  const input = { values: { modelSelection }, submittedFields: ["/modelSelection"] };
   const saveCode = id === retrievalId ? "FORBIDDEN" : "OBJECT_FORBIDDEN";
   await expect(save.execute(host, target(id), input, "intent")).resolves.toMatchObject({ kind: "refusal", code: saveCode });
   await expect(grant.execute(host, target(id), { ...policy, verb: "edit" })).resolves.toMatchObject({ kind: "refusal", code: "FORBIDDEN" });
@@ -404,9 +408,9 @@ it.each(systemIds)("exposes only the model as an editable field for %s", async i
   const form = await readSystemAgentForm(id, systemFormFacts(id, true));
   expect(form.sections?.map(section => section.key)).toEqual(["basics", "model"]);
   expect(form.fields.map(field => [field.path, field.readOnly, field.section])).toEqual([
-    ["/name", true, "basics"], ["/description", true, "basics"], ["/modelSelection/modelId", false, "model"],
+    ["/name", true, "basics"], ["/description", true, "basics"], ["/modelSelection", false, "model"],
   ]);
-  expect(form.fields[2].control).toMatchObject({ kind: "reference", objectType: "platform:ModelOption" });
+  expect(form.fields[2].control).toEqual({ kind: "select", presentation: "cascade", options: modelChoices.options });
   const host = operationHost(requester);
   expect(await deleteRefusal(id)).toEqual({ reason: cannotDeleteSystemAgent });
   await expect(remove.execute(host, target(id))).resolves.toEqual({
@@ -416,7 +420,7 @@ it.each(systemIds)("exposes only the model as an editable field for %s", async i
 
 it("routes model saves to the three owners with the initiator's credentials", async () => {
   const host = operationHost(requester, undefined, { owner, credentials: { token: "executor-token" } });
-  const input = { values: { name: "Read-only name", modelSelection }, submittedFields: ["/modelSelection/modelId"] };
+  const input = { values: { name: "Read-only name", modelSelection }, submittedFields: ["/modelSelection"] };
   for (const id of [builderId, DIAGNOSIS_AGENT_ID, retrievalId]) {
     expect(save.draftInput(input, target(id))).toEqual({ modelSelection });
     await expect(save.execute(host, target(id), input, "intent")).resolves.toMatchObject({

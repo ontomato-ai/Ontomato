@@ -124,14 +124,6 @@
     "value": "Default role"
   },
   {
-    "key": "panels.agentOptions.domainDefault",
-    "value": "Use the domain default"
-  },
-  {
-    "key": "panels.agentOptions.domainDefaultModel",
-    "value": "Domain default ({model})"
-  },
-  {
     "key": "panels.agentDefinition.retrievalName",
     "value": "Data retrieval"
   },
@@ -237,23 +229,15 @@
   },
   {
     "key": "panels.modelSettings.usage.followDefaultNamed",
-    "value": "Follow domain default (current: {name})"
+    "value": "Follow domain default · {name}"
   },
   {
-    "key": "panels.modelSettings.usage.reasoningLevel",
-    "value": "Reasoning level"
+    "key": "panels.modelSettings.usage.followDefaultLevel",
+    "value": "Domain default level: {level}"
   },
   {
     "key": "panels.modelSettings.usage.reasoningDefault",
     "value": "Default (omit)"
-  },
-  {
-    "key": "panels.modelSettings.usage.reasoningFollowDomain",
-    "value": "Follow domain default · {level}"
-  },
-  {
-    "key": "panels.modelSettings.usage.reasoningFollowModel",
-    "value": "Use model default (omit)"
   },
   {
     "key": "panels.modelSettings.usage.reasoningUnavailable",

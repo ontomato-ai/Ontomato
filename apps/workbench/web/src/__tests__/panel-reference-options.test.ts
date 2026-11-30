@@ -1,26 +1,12 @@
 import { expect, it, vi } from "vitest";
 import { ATTRIBUTE, OBJECT_TYPE, RELATIONSHIP } from "@ontomato/contracts/platform-object-types";
 import { externalMcpServiceAdapters } from "../../../../../packages/apps-sdk/src/panel/external-mcp-service";
-import { modelOptionAdapters } from "../../../../../packages/apps-sdk/src/panel/model-option";
 import { ontologyMetadataAdapters } from "../../../../../packages/apps-sdk/src/panel/ontology-metadata";
 import { userAdapters } from "../../../../../packages/apps-sdk/src/panel/user";
 import type { PlatformRequests } from "../../../../../packages/apps-sdk/src/panel/platform-objects";
 import { platformResources } from "../../../../../packages/apps-sdk/src/resources";
 
 const json = (body: unknown): PlatformRequests => ({ request: async () => Response.json(body) });
-
-it("resolves nullable model choices in input order, including missing and repeated values", async () => {
-  const [adapter] = modelOptionAdapters(json({ data: {
-    models: [{ name: "chat", type: "chat" }],
-    defaultModel: "chat", embeddingModel: null,
-  } }));
-  const values = [null, "retired", "chat", null, "chat"];
-  const resolved = await adapter!.options!.resolve(values);
-  expect(resolved.map(option => option.value)).toEqual(values);
-  expect(resolved[0]).toMatchObject({ label: "agents.useDomainDefault" });
-  expect(resolved[1]).toMatchObject({ unavailable: { reason: "assistant.unavailable" } });
-  expect(resolved[2]).toMatchObject({ label: "chat" });
-});
 
 it("resolves each user choice and keeps the owner's reason for an unavailable member", async () => {
   const request = vi.fn(async (path: string) => {

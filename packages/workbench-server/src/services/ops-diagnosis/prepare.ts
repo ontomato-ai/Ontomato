@@ -57,7 +57,7 @@ export async function prepareOpsDiagnosisRun({
   ].join("\n\n");
   const definition = runDefinition(
     instructions,
-    a.model_selection.modelId,
+    a.model_selection,
     skills,
     language,
     [],

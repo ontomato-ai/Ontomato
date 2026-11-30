@@ -15,7 +15,6 @@ export const platformOntologyEn = {
   "platformOntology.types.generalSettings": "General settings",
   "platformOntology.types.dataAdapterConfig": "Data adapter configuration",
   "platformOntology.types.scheduledTask": "Task trigger",
-  "platformOntology.types.modelOption": "Model",
   "platformOntology.types.externalMcpService": "External MCP service",
   "platformOntology.types.objectType": "Object type",
   "platformOntology.types.attribute": "Attribute",

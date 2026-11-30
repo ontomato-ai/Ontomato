@@ -11,7 +11,6 @@ import {
   modelEntrySchema,
   modelNameSchema,
   modelSelectionSchema,
-  reasoningSelectionSchema,
   modelProviderSchema,
   modelSettingsSchema,
   modelSettingsWriteSchema,
@@ -57,7 +56,6 @@ import {
   DISCOVER_MODEL_CONNECTION,
   MODEL_CONNECTION,
   MODEL_ENTRY,
-  MODEL_OPTION,
   MODEL_USAGE,
   PAUSE_VECTOR_REBUILD,
   REBUILD_VECTORS,
@@ -98,7 +96,6 @@ const SAVE_MODEL_OP = `${MODEL_ENTRY}.save`;
 const SAVE_USAGE_OP = `${MODEL_USAGE}.save`;
 const BACKGROUND_TASK_KINDS = ["quality", "describe", "explain", "metric"] as const;
 type BackgroundTaskKind = (typeof BACKGROUND_TASK_KINDS)[number];
-const FOLLOW_DOMAIN_DEFAULT = "@default";
 const NO_MODEL_SELECTED = "@none";
 
 function isBackgroundTaskKind(kind: string): kind is BackgroundTaskKind {
@@ -179,11 +176,9 @@ const modelFormValuesSchema = z.object({
 type ModelFormValues = z.infer<typeof modelFormValuesSchema>;
 
 const usageFormValuesSchema = z.object({
-  defaultModel: z.string().nullable().optional(),
-  defaultReasoningLevel: reasoningSelectionSchema.nullable().optional(),
+  defaultSelection: modelSelectionSchema.optional(),
   embeddingModel: z.string().nullable().optional(),
-  taskModels: z.record(z.string().min(1)).optional(),
-  taskReasoningLevels: z.record(reasoningSelectionSchema.nullable()).optional(),
+  taskSelections: z.record(modelSelectionSchema).optional(),
 }).strict();
 
 const saveInputSchema = panelFormSaveInputSchema.omit({ revision: true }).strict();
@@ -1148,13 +1143,12 @@ function usageFormValues(
   agents: readonly OntologyAgentModel[],
 ): z.infer<typeof usageFormValuesSchema> {
   return {
-    defaultModel: settings.defaultModel ?? NO_MODEL_SELECTED,
-    ...(settings.defaultReasoningLevel !== undefined && { defaultReasoningLevel: settings.defaultReasoningLevel }),
+    defaultSelection: {
+      modelId: settings.defaultModel,
+      ...(settings.defaultReasoningLevel !== undefined && { reasoningLevel: settings.defaultReasoningLevel }),
+    },
     embeddingModel: settings.embeddingModel ?? NO_MODEL_SELECTED,
-    taskModels: Object.fromEntries(agents.map(({ kind, modelSelection }) =>
-      [kind, modelSelection.modelId ?? FOLLOW_DOMAIN_DEFAULT])),
-    taskReasoningLevels: Object.fromEntries(agents.flatMap(({ kind, modelSelection }) =>
-      modelSelection.reasoningLevel === undefined ? [] : [[kind, modelSelection.reasoningLevel]])),
+    taskSelections: Object.fromEntries(agents.map(({ kind, modelSelection }) => [kind, modelSelection])),
   };
 }
 
@@ -1164,6 +1158,13 @@ function unsupportedReasoning(level: unknown, levels: readonly ReasoningSelectio
 
 function reasoningError(field: string, locale?: string): FormFieldError {
   return { field, code: "invalid_option", message: tForLocale(locale, "panels.modelSettings.usage.reasoningUnavailable") };
+}
+
+/** The usage form field a settings or selection issue belongs to: each chat selection is one field. */
+function usageField(path: readonly (string | number)[]) {
+  if (path[0] === "taskSelections") return `/taskSelections/${path[1]}`;
+  if (path[0] === "defaultModel" || path[0] === "defaultReasoningLevel") return "/defaultSelection";
+  return `/${path[0]}`;
 }
 
 async function parseUsageDraft(
@@ -1178,93 +1179,75 @@ async function parseUsageDraft(
   taskUpdates: Array<{ agent: OntologyAgentModel; selection: ModelSelection }>;
   errors: FormFieldError[];
 }> {
+  const taskUpdates: Array<{ agent: OntologyAgentModel; selection: ModelSelection }> = [];
+  const form = usageFormValuesSchema.safeParse(raw);
+  if (!form.success) {
+    return {
+      taskUpdates,
+      errors: form.error.issues.map(issue => ({ field: usageField(issue.path), code: "invalid_option", message: issue.message })),
+    };
+  }
   const submitted = (field: string, parent?: string) => submittedFields === undefined
     || submittedFields.includes(field) || (parent !== undefined && submittedFields.includes(parent));
-  const defaultReasoningLevel = submitted("/defaultReasoningLevel")
-    && (submittedFields !== undefined || Object.hasOwn(raw, "defaultReasoningLevel"))
-    ? raw.defaultReasoningLevel ?? undefined
-    : settings.defaultReasoningLevel;
+  const { defaultSelection, embeddingModel, taskSelections } = form.data;
+  // A submitted selection left out of the values was cleared: no default model, or following the domain default.
+  const chat = submitted("/defaultSelection")
+    ? defaultSelection ?? { modelId: null }
+    : { modelId: settings.defaultModel, reasoningLevel: settings.defaultReasoningLevel };
   const checked = modelSettingsWriteSchema.safeParse({
     ...settingsWriteFromData(settings),
-    defaultModel: submitted("/defaultModel") ? decodeOptionalModelSelection(raw.defaultModel) : settings.defaultModel,
-    defaultReasoningLevel,
-    embeddingModel: submitted("/embeddingModel") ? decodeOptionalModelSelection(raw.embeddingModel) : settings.embeddingModel,
+    defaultModel: chat.modelId,
+    defaultReasoningLevel: chat.modelId === null ? undefined : chat.reasoningLevel,
+    embeddingModel: submitted("/embeddingModel") ? decodeOptionalModelSelection(embeddingModel) : settings.embeddingModel,
   });
-  const errors: FormFieldError[] = checked.success
-    ? []
-    : checked.error.issues.map(issue => ({
-      field: `/${issue.path.join("/")}`,
-      code: issue.code === z.ZodIssueCode.custom ? "invalid_option" : issueCode(issue),
-      message: issue.message,
-    }));
-  const taskUpdates: Array<{ agent: OntologyAgentModel; selection: ModelSelection }> = [];
-  if (!checked.success) return { taskUpdates, errors };
+  if (!checked.success) {
+    return {
+      taskUpdates,
+      errors: checked.error.issues.map(issue => ({
+        field: usageField(issue.path),
+        code: issue.code === z.ZodIssueCode.custom ? "invalid_option" : issueCode(issue),
+        message: issue.message,
+      })),
+    };
+  }
 
+  const errors: FormFieldError[] = [];
   const next = checked.data;
   const levelsFor = (name: string | null) => name === null ? [] : settings.descriptions?.[name]?.levels ?? [];
-  if ((next.defaultModel !== null || next.defaultReasoningLevel !== settings.defaultReasoningLevel)
-    && (next.defaultModel !== settings.defaultModel || next.defaultReasoningLevel !== settings.defaultReasoningLevel)
+  if ((next.defaultModel !== settings.defaultModel || next.defaultReasoningLevel !== settings.defaultReasoningLevel)
     && unsupportedReasoning(next.defaultReasoningLevel, levelsFor(next.defaultModel))) {
-    errors.push(reasoningError("/defaultReasoningLevel", locale));
+    errors.push(reasoningError("/defaultSelection", locale));
   }
 
-  const taskMaps = usageFormValuesSchema.pick({ taskModels: true, taskReasoningLevels: true }).safeParse({
-    taskModels: raw.taskModels,
-    taskReasoningLevels: raw.taskReasoningLevels,
-  });
-  if (!taskMaps.success) {
-    errors.push(...taskMaps.error.issues.map(issue => ({
-      field: `/${issue.path.join("/")}`, code: "invalid_option" as const, message: issue.message,
-    })));
-    return { next, taskUpdates, errors };
-  }
-  const { taskModels, taskReasoningLevels: taskLevels } = taskMaps.data;
   const drafts = agents.map(agent => {
-    const { kind, modelSelection: previous } = agent;
-    const modelPath = `/taskModels/${kind}`;
-    const levelPath = `/taskReasoningLevels/${kind}`;
-    const incomingModel = submitted(modelPath, "/taskModels") ? taskModels?.[kind] : undefined;
-    const modelId = incomingModel === FOLLOW_DOMAIN_DEFAULT ? null
-      : incomingModel === undefined ? previous.modelId : incomingModel;
-    const reasoningLevel = submitted(levelPath, "/taskReasoningLevels")
-      && (submittedFields !== undefined || (taskLevels !== undefined && Object.hasOwn(taskLevels, kind)))
-      ? taskLevels?.[kind] ?? undefined : previous.reasoningLevel;
-    const parsed = modelSelectionSchema.safeParse({ modelId, reasoningLevel });
-    return { agent, previous, parsed, modelPath, levelPath };
+    const path = `/taskSelections/${agent.kind}`;
+    const incoming = submittedFields === undefined ? taskSelections?.[agent.kind]
+      : submitted(path, "/taskSelections") ? taskSelections?.[agent.kind] ?? { modelId: null } : undefined;
+    return { agent, previous: agent.modelSelection, selection: incoming ?? agent.modelSelection, path };
   });
-  const explicit = [...new Set(drafts.flatMap(({ parsed, previous }) =>
-    parsed.success && parsed.data.modelId !== null
-      && (parsed.data.modelId !== previous.modelId || parsed.data.reasoningLevel !== previous.reasoningLevel)
-      ? [parsed.data.modelId] : []))];
+  const changed = (selection: ModelSelection, previous: ModelSelection) =>
+    selection.modelId !== previous.modelId || selection.reasoningLevel !== previous.reasoningLevel;
+  const explicit = [...new Set(drafts.flatMap(({ selection, previous }) =>
+    selection.modelId !== null && changed(selection, previous) ? [selection.modelId] : []))];
   const checks = explicit.length === 0 ? []
     : await runtime.checkChatModelSelections(explicit.map(modelId => ({ modelId })));
   const allowed = new Map(explicit.map((modelId, index) => [modelId, checks[index]!.modelAllowed]));
-  for (const { agent, previous, parsed, modelPath, levelPath } of drafts) {
-    if (!parsed.success) {
-      for (const issue of parsed.error.issues) {
-        errors.push(issue.path[0] === "reasoningLevel" ? reasoningError(levelPath, locale) : {
-          field: modelPath, code: "invalid_option",
-          message: tForLocale(locale, "panels.modelSettings.usage.unavailableReason"),
-        });
-      }
-      continue;
-    }
-    const selection = parsed.data;
-    const changed = selection.modelId !== previous.modelId || selection.reasoningLevel !== previous.reasoningLevel;
-    if (changed && selection.modelId !== null && !allowed.get(selection.modelId)) {
+  for (const { agent, previous, selection, path } of drafts) {
+    const updated = changed(selection, previous);
+    if (updated && selection.modelId !== null && !allowed.get(selection.modelId)) {
       errors.push({
-        field: modelPath,
+        field: path,
         code: "invalid_option",
         message: tForLocale(locale, "panels.modelSettings.usage.missingWarning", { name: selection.modelId }),
       });
       continue;
     }
     const usesNewDefault = selection.modelId === null && next.defaultModel !== null && next.defaultModel !== settings.defaultModel;
-    if ((changed || usesNewDefault) && unsupportedReasoning(selection.reasoningLevel, levelsFor(selection.modelId ?? next.defaultModel))) {
-      errors.push(reasoningError(levelPath, locale));
+    if ((updated || usesNewDefault) && unsupportedReasoning(selection.reasoningLevel, levelsFor(selection.modelId ?? next.defaultModel))) {
+      errors.push(reasoningError(path, locale));
       continue;
     }
-    if (changed) taskUpdates.push({ agent, selection });
+    if (updated) taskUpdates.push({ agent, selection });
   }
 
   return { next, taskUpdates, errors };
@@ -1515,7 +1498,7 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
         kind: "success",
         data: { id: evaluated.connectionName },
         ...(creating && { created: { objectType: MODEL_CONNECTION, primaryKey: evaluated.connectionName } }),
-        affected: affected(MODEL_CONNECTION, evaluated.connectionName, [MODEL_CONNECTION, MODEL_ENTRY, MODEL_USAGE, MODEL_OPTION]),
+        affected: affected(MODEL_CONNECTION, evaluated.connectionName, [MODEL_CONNECTION, MODEL_ENTRY, MODEL_USAGE]),
       };
     },
   },
@@ -1556,7 +1539,7 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
         kind: "success",
         data: {},
         affected: {
-          ...affected(MODEL_CONNECTION, target.primaryKey, [MODEL_CONNECTION, MODEL_ENTRY, MODEL_USAGE, MODEL_OPTION]),
+          ...affected(MODEL_CONNECTION, target.primaryKey, [MODEL_CONNECTION, MODEL_ENTRY, MODEL_USAGE]),
           removed: [{ objectType: MODEL_CONNECTION, primaryKey: target.primaryKey }],
         },
       };
@@ -1667,7 +1650,7 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
         kind: "success",
         data: { id: evaluated.modelName },
         created: { objectType: MODEL_ENTRY, primaryKey: evaluated.modelName },
-        affected: affected(MODEL_CONNECTION, target.primaryKey, [MODEL_CONNECTION, MODEL_ENTRY, MODEL_USAGE, MODEL_OPTION]),
+        affected: affected(MODEL_CONNECTION, target.primaryKey, [MODEL_CONNECTION, MODEL_ENTRY, MODEL_USAGE]),
       };
     },
   },
@@ -1722,7 +1705,7 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
       return {
         kind: "success",
         data: { id: evaluated.modelName },
-        affected: affected(MODEL_ENTRY, evaluated.modelName, [MODEL_CONNECTION, MODEL_ENTRY, MODEL_USAGE, MODEL_OPTION]),
+        affected: affected(MODEL_ENTRY, evaluated.modelName, [MODEL_CONNECTION, MODEL_ENTRY, MODEL_USAGE]),
       };
     },
   },
@@ -1756,7 +1739,7 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
         kind: "success",
         data: {},
         affected: {
-          ...affected(MODEL_ENTRY, target.primaryKey, [MODEL_CONNECTION, MODEL_ENTRY, MODEL_USAGE, MODEL_OPTION]),
+          ...affected(MODEL_ENTRY, target.primaryKey, [MODEL_CONNECTION, MODEL_ENTRY, MODEL_USAGE]),
           removed: [{ objectType: MODEL_ENTRY, primaryKey: target.primaryKey }],
         },
       };
@@ -1809,7 +1792,7 @@ export const modelSettingsServerOperations: readonly PanelServerOperation[] = [
       return {
         kind: "success",
         data: usageFormValues(savedSettings, [...updatedAgents.values()]),
-        affected: affected(MODEL_USAGE, DOMAIN_KEY, [MODEL_USAGE, MODEL_CONNECTION, MODEL_OPTION]),
+        affected: affected(MODEL_USAGE, DOMAIN_KEY, [MODEL_USAGE, MODEL_CONNECTION]),
       };
     },
   },

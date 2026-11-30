@@ -617,36 +617,23 @@ describe("built-in model panels", () => {
           return Response.json({
             status: "ready",
             value: {
-              values: { defaultModel: "gpt-4o", defaultReasoningLevel: "low", embeddingModel: "embed-3" },
+              values: { defaultSelection: { modelId: "gpt-4o", reasoningLevel: "low" }, embeddingModel: "embed-3" },
               sections: [{ key: "defaults", title: "Domain defaults" }],
               fields: [
                 {
-                  path: "/defaultModel",
+                  path: "/defaultSelection",
                   section: "defaults",
                   label: "Domain default chat model",
                   required: false,
                   readOnly: false,
-                  valueSchema: { type: "string" },
+                  valueSchema: { type: "object" },
                   control: {
                     kind: "select",
+                    presentation: "cascade",
                     options: [
-                      { value: "@none", label: "No default", description: null, disabled: false, disabledReason: null },
-                      { value: "gpt-4o", label: "gpt-4o", description: null, disabled: false, disabledReason: null },
-                    ],
-                  },
-                },
-                {
-                  path: "/defaultReasoningLevel",
-                  section: "defaults",
-                  label: "Reasoning level",
-                  required: false,
-                  readOnly: false,
-                  valueSchema: { type: "string" },
-                  control: {
-                    kind: "select",
-                    options: [
-                      { value: "default", label: "Default (omit)", description: null, disabled: false, disabledReason: null },
-                      { value: "low", label: "Low", description: null, disabled: false, disabledReason: null },
+                      { value: { modelId: null }, label: "No default", description: null, disabled: false, disabledReason: null },
+                      { value: { modelId: "gpt-4o" }, label: "Default (omit)", groupPath: ["gpt-4o"], description: null, disabled: false, disabledReason: null },
+                      { value: { modelId: "gpt-4o", reasoningLevel: "low" }, label: "Low", groupPath: ["gpt-4o"], description: null, disabled: false, disabledReason: null },
                     ],
                   },
                 },
@@ -702,8 +689,10 @@ describe("built-in model panels", () => {
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain("Embedding configuration changed; rebuild vectors (0/10).");
       const form = document.querySelector(".mu-form-wrap");
-      expect(form?.querySelector('[data-field="/defaultModel"]'), form?.textContent?.trim()).toBeTruthy();
-      expect(form?.querySelector('[data-field="/defaultReasoningLevel"]')).toBeTruthy();
+      // The model and its reasoning level are one field, closed on "model · level".
+      expect(form?.querySelector('[data-field="/defaultSelection"] .sdk-form-cascade-value')?.textContent?.trim(),
+        form?.textContent?.trim()).toBe("gpt-4o · Low");
+      expect(form?.querySelector('[data-field="/defaultReasoningLevel"]')).toBeNull();
     });
     const rebuildBtn = [...document.querySelectorAll<HTMLButtonElement>("button")]
       .find((button) => button.textContent?.trim() === "Rebuild vectors");

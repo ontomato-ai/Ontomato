@@ -11,7 +11,7 @@ import { errorHandler } from "../../middleware/error-handler";
 import { HttpError } from "../../../utils/errors";
 
 const mocks = vi.hoisted(() => ({ model: vi.fn(), skills: vi.fn(), references: vi.fn(),
-  grant: vi.fn(), canEdit: vi.fn(), setting: vi.fn(), options: vi.fn(), skillView: vi.fn(), hiddenSkills: vi.fn(), visibleSkills: vi.fn(), prepare: vi.fn(), agent: vi.fn(), pool: vi.fn() }));
+  grant: vi.fn(), canEdit: vi.fn(), setting: vi.fn(), options: vi.fn(), skillView: vi.fn(), hiddenSkills: vi.fn(), visibleSkills: vi.fn(), prepare: vi.fn(), agent: vi.fn(), pool: vi.fn(), choices: vi.fn() }));
 vi.mock("../../../platform/agent-runtime/model-selection", () => ({ validateModelSelection: mocks.model }));
 vi.mock("../../../services/assistant/skills", () => ({
   readAssistantSkillView: mocks.skillView,
@@ -22,6 +22,9 @@ vi.mock("../../../services/assistant/skills", () => ({
 vi.mock("../../../services/assistant/skill-references", () => ({ resolveAssistantSkillReferences: mocks.references }));
 vi.mock("../../../services/assistant/execution-setting", () => ({ validateExecutionSetting: mocks.setting, prepareExecutionSetting: mocks.prepare, readExecutionOptions: mocks.options }));
 vi.mock("../../../services/assistant/store", () => ({ assistantStore: { agent: mocks.agent } }));
+vi.mock("../../../services/assistant/model-panel-form", async original => ({
+  ...await original<typeof import("../../../services/assistant/model-panel-form")>(), readModelChoices: mocks.choices,
+}));
 vi.mock("../../../infrastructure/postgres", () => ({ getPostgresPool: mocks.pool }));
 vi.mock("../../../services/skills/operations", () => ({ withDomainSkills: async (_domain: string, work: () => Promise<unknown>) => work() }));
 vi.mock("../../../services/assistant/authorization", () => ({
@@ -34,7 +37,9 @@ vi.mock("../../../services/assistant/authorization", () => ({
 import assistantRouter from "../assistant";
 
 configureI18n({ defaultLocale: "en", appTextLocale: "en", languageSwitchEnabled: false, packs: { en: { messages: en, ...enLocaleMeta } } });
+const followChoice = { value: { modelId: null }, label: "Follow domain default", description: null, disabled: false, disabledReason: null };
 beforeEach(() => {
+  mocks.choices.mockResolvedValue({ options: [followChoice] });
   mocks.skillView.mockResolvedValue({});
   mocks.canEdit.mockResolvedValue(true);
   mocks.hiddenSkills.mockReturnValue(false);
@@ -132,6 +137,10 @@ it("opens a create form in preview without validating empty values", async () =>
     path: "/enabledMcpServiceIds", control: { kind: "reference", objectType: "platform:ExternalMcpService", multiple: true },
   }));
   expect(opened.fields).toContainEqual(expect.objectContaining({ path: "/icon", control: { kind: "avatar" } }));
+  expect(opened.fields).toContainEqual(expect.objectContaining({
+    path: "/modelSelection", control: { kind: "select", presentation: "cascade", options: [followChoice] },
+  }));
+  expect(mocks.choices).toHaveBeenCalledWith({ domainId: "domain", userId: "alice" }, expect.objectContaining({ token: "original" }), { modelId: null });
   expect(opened.fields).toContainEqual(expect.objectContaining({ path: "/executionUserId", readOnly: true }));
   expect(mocks.setting).not.toHaveBeenCalled();
   expect(mocks.pool).not.toHaveBeenCalled();

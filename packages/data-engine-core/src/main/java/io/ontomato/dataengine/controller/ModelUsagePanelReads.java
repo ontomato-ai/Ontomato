@@ -3,20 +3,15 @@ package io.ontomato.dataengine.controller;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.service.LangService;
 import io.ontomato.dataengine.service.OwnerRefusal;
-import io.ontomato.dataengine.service.agent.AgentRuntimeClient.ChatModelSelection;
-import io.ontomato.dataengine.service.agent.AgentRuntimeClient.ChatModelSelectionCheck;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Function;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 
@@ -24,16 +19,15 @@ import org.springframework.stereotype.Component;
 final class ModelUsagePanelReads {
     private static final Set<String> BACKGROUND_TASKS = Set.of("quality", "describe", "explain", "metric");
     private static final String MODEL_SETTINGS = "panels.modelSettings.";
-    private static final String FOLLOW_DEFAULT = "@default";
     private static final String NO_MODEL = "@none";
     private static final List<String> LEVELS = reasoningLevels();
-    private static final Pattern MODEL_NAME_EDGE_WHITESPACE =
-            Pattern.compile("^[\\s\\p{Zs}\\x{2028}\\x{2029}\\x{FEFF}]|[\\s\\p{Zs}\\x{2028}\\x{2029}\\x{FEFF}]$");
 
     private final LangService messages;
+    private final ChatModelChoices choices;
 
-    ModelUsagePanelReads(LangService messages) {
+    ModelUsagePanelReads(LangService messages, ChatModelChoices choices) {
         this.messages = messages;
+        this.choices = choices;
     }
 
     List<Map<String, Object>> connectionUsages(String connection, JSONObject settings, JSONObject agentModels, String language) {
@@ -75,66 +69,42 @@ final class ModelUsagePanelReads {
                 "fieldLabels", fieldLabels);
     }
 
-    JSONObject form(JSONObject settings, JSONObject agents, boolean retrieverEditable,
-            Object drafts, String language, Function<List<ChatModelSelection>, List<ChatModelSelectionCheck>> check) {
+    JSONObject form(JSONObject settings, JSONObject agents, boolean retrieverEditable, Object drafts, String language) {
         var visibleAgents = agents.getJSONArray("agents").stream().map(JSONObject.class::cast).toList();
         var values = values(settings, visibleAgents, drafts);
-        var selected = values.getJSONObject("taskModels");
-        var taskLevels = values.getJSONObject("taskReasoningLevels");
-        var defaultModel = selectedModel(values.get("defaultModel"));
-        var embeddingModel = selectedModel(values.get("embeddingModel"));
-        var explicit = new LinkedHashSet<String>();
-        if (defaultModel != null) explicit.add(defaultModel);
-        for (var agent : visibleAgents) {
-            String name = selected.getString(agent.getString("kind"));
-            if (!FOLLOW_DEFAULT.equals(name)) explicit.add(name);
-        }
-        var requests = explicit.stream().filter(name -> !name.isEmpty() && !MODEL_NAME_EDGE_WHITESPACE.matcher(name).find())
-                .map(name -> new ChatModelSelection(name, null)).toList();
-        var allowed = new LinkedHashSet<String>();
-        if (!requests.isEmpty()) {
-            var decisions = check.apply(requests);
-            for (int index = 0; index < requests.size(); index++) {
-                if (decisions.get(index).modelAllowed()) allowed.add(requests.get(index).modelId());
-            }
-        }
+        var tasks = values.getJSONObject("taskSelections");
+        var defaultSelection = values.getJSONObject("defaultSelection");
+        var library = ChatModelChoices.Library.fromSettings(settings, defaultSelection.getString("modelId"),
+                defaultSelection.getString("reasoningLevel"));
+        String embeddingModel = selectedModel(values.get("embeddingModel"));
 
-        var levels = new LinkedHashMap<String, List<String>>();
-        var descriptions = settings.getJSONObject("descriptions");
-        for (var name : descriptions.keySet()) {
-            levels.put(name, descriptions.getJSONObject(name).getJSONArray("levels").toJavaList(String.class));
-        }
-        var models = settings.getJSONObject("models");
-        var chat = new ArrayList<JSONObject>();
+        var fields = new ArrayList<JSONObject>();
+        var chat = choices.choices(library, false, defaultSelection, language);
+        var chatField = field("/defaultSelection", "defaults", text(language, "fields.defaultModel"), false, false,
+                schema(selectionSchema()), cascade(chat.options()));
+        chatField.put("help", text(language, "fields.defaultModelHelp"));
+        if (chat.warning() != null) chatField.put("warning", chat.warning());
+        else if (library.defaultModel() == null) chatField.put("warning", text(language, "usage.defaultChatUnset"));
+        fields.add(chatField);
+
         var embeddings = new ArrayList<JSONObject>();
+        var models = settings.getJSONObject("models");
         for (String name : models.keySet()) {
             var model = models.getJSONObject(name);
-            String description = model.getString("connection") + " · " + model.getString("model");
-            if ("chat".equals(model.getString("type"))) {
-                chat.add(option(name, name, description, null));
-            } else {
-                String dimensions = text(language, "specs.dimensions").replace("{n}", model.getString("dimensions"));
-                embeddings.add(option(name, name + " · " + dimensions, description, null));
-            }
+            if ("chat".equals(model.getString("type"))) continue;
+            String dimensions = text(language, "specs.dimensions").replace("{n}", model.getString("dimensions"));
+            embeddings.add(option(name, name + " · " + dimensions, model.getString("connection") + " · " + model.getString("model"), null));
         }
-        boolean chatMissing = defaultModel != null && !allowed.contains(defaultModel);
         boolean embeddingMissing = embeddingModel != null && embeddings.stream()
                 .noneMatch(option -> embeddingModel.equals(option.getString("value")));
-        var fields = new ArrayList<JSONObject>();
-        var defaultChoices = choices(NO_MODEL, text(language, "usage.noDefaultChat"), chat, chatMissing ? defaultModel : null, language);
-        var chatField = field("/defaultModel", "defaults", text(language, "fields.defaultModel"), false, false,
-                true, schema(JSONObject.of("type", "string")), defaultChoices, text(language, "usage.noDefaultChat"));
-        chatField.put("help", text(language, "fields.defaultModelHelp"));
-        if (chatMissing) chatField.put("warning", missing(defaultModel, language));
-        else if (defaultModel == null) chatField.put("warning", text(language, "usage.defaultChatUnset"));
-        fields.add(chatField);
-        fields.add(reasoningField("/defaultReasoningLevel", "defaults", levels.get(defaultModel), values.get("defaultReasoningLevel"),
-                levelLabel(null, language), false, language));
-
-        var embeddingChoices = choices(NO_MODEL, text(language, "usage.noEmbedding"), embeddings,
-                embeddingMissing ? embeddingModel : null, language);
+        var embeddingOptions = new ArrayList<JSONObject>();
+        embeddingOptions.add(option(NO_MODEL, text(language, "usage.noEmbedding"), null, null));
+        embeddingOptions.addAll(embeddings);
+        if (embeddingMissing) embeddingOptions.add(option(embeddingModel, text(language, "usage.unavailable").replace("{name}", embeddingModel),
+                null, text(language, "usage.unavailableReason")));
+        var select = JSONObject.of("kind", "select", "options", embeddingOptions, "placeholder", text(language, "usage.noEmbedding"));
         var embeddingField = field("/embeddingModel", "defaults", text(language, "fields.embeddingModel"), false, false,
-                true, schema(JSONObject.of("type", "string")), embeddingChoices, text(language, "usage.noEmbedding"));
+                schema(JSONObject.of("type", "string")), select);
         String embeddingHelp = text(language, "fields.embeddingModelHelp");
         if (embeddingModel != null && !embeddingMissing) embeddingHelp += " " + text(language, "fields.embeddingRebuildHint");
         embeddingField.put("help", embeddingHelp);
@@ -150,28 +120,17 @@ final class ModelUsagePanelReads {
         if (visibleAgents.stream().anyMatch(agent -> !BACKGROUND_TASKS.contains(agent.getString("kind")))) {
             sections.add(JSONObject.of("key", "ontologyAgents", "title", text(language, "usage.sections.ontologyAgents")));
         }
-        String followDefaultLabel = defaultModel == null ? text(language, "usage.followDefault")
-                : text(language, "usage.followDefaultNamed").replace("{name}", defaultModel);
         for (var agent : visibleAgents) {
             String kind = agent.getString("kind");
             boolean background = BACKGROUND_TASKS.contains(kind);
-            String section = background ? "backgroundTasks" : "ontologyAgents";
             boolean readOnly = "retrieval".equals(kind) && !retrieverEditable;
-            String model = selected.getString(kind);
-            boolean following = FOLLOW_DEFAULT.equals(model);
-            boolean unavailable = !following && !allowed.contains(model);
-            var options = choices(FOLLOW_DEFAULT, followDefaultLabel, chat, unavailable ? model : null, language);
-            var taskField = field("/taskModels/" + kind, section, agentLabel(kind, language), true, readOnly,
-                    true, schema(JSONObject.of("type", "string", "minLength", 1)), options, null);
-            taskField.put("defaultValue", FOLLOW_DEFAULT);
+            var task = choices.choices(library, true, tasks.getJSONObject(kind), language);
+            var taskField = field("/taskSelections/" + kind, background ? "backgroundTasks" : "ontologyAgents",
+                    agentLabel(kind, language), true, readOnly, schema(selectionSchema()), cascade(task.options()));
+            taskField.put("defaultValue", JSONObject.of("modelId", null));
             if (background) taskField.put("help", text(language, "usage.tasks." + kind + ".help"));
-            if (unavailable) taskField.put("warning", missing(model, language));
+            if (task.warning() != null) taskField.put("warning", task.warning());
             fields.add(taskField);
-            String placeholder = following
-                    ? text(language, "usage.reasoningFollowDomain").replace("{level}", levelLabel(values.get("defaultReasoningLevel"), language))
-                    : text(language, "usage.reasoningFollowModel");
-            fields.add(reasoningField("/taskReasoningLevels/" + kind, section, levels.get(following ? defaultModel : model),
-                    taskLevels == null ? null : taskLevels.get(kind), placeholder, readOnly, language));
         }
 
         return JSONObject.of("sections", sections, "values", values, "fields", fields, "errors", List.of(),
@@ -180,65 +139,36 @@ final class ModelUsagePanelReads {
 
     private static JSONObject values(JSONObject settings, List<JSONObject> agents, Object draft) {
         var tasks = new JSONObject();
-        var levels = new JSONObject();
-        for (var agent : agents) {
-            String kind = agent.getString("kind");
-            var selection = agent.getJSONObject("modelSelection");
-            tasks.put(kind, Objects.requireNonNullElse(selection.getString("modelId"), FOLLOW_DEFAULT));
-            if (selection.containsKey("reasoningLevel")) levels.put(kind, selection.get("reasoningLevel"));
-        }
+        for (var agent : agents) tasks.put(agent.getString("kind"), new JSONObject(agent.getJSONObject("modelSelection")));
         if (draft instanceof Map<?, ?> fields) {
             var values = JSONObject.from(fields);
-            if (values.containsKey("taskModels")) {
-                if (!(values.get("taskModels") instanceof Map<?, ?> draftTasks)
-                        || draftTasks.values().stream().anyMatch(model -> !(model instanceof String))) {
-                    throw new OwnerRefusal("PANEL_READ_OWNER_RESPONSE_INVALID", "Task models must be an object of model names");
+            if (values.containsKey("taskSelections")) {
+                if (!(values.get("taskSelections") instanceof Map<?, ?> draftTasks)
+                        || draftTasks.values().stream().anyMatch(selection -> !(selection instanceof Map<?, ?>))) {
+                    throw new OwnerRefusal("PANEL_READ_OWNER_RESPONSE_INVALID", "Task selections must be an object of model selections");
                 }
                 tasks.putAll(JSONObject.from(draftTasks));
             }
-            if (values.containsKey("taskReasoningLevels") && !(values.get("taskReasoningLevels") instanceof Map<?, ?>)) {
-                throw new OwnerRefusal("PANEL_READ_OWNER_RESPONSE_INVALID", "Task reasoning levels must be an object");
+            if (!(values.get("defaultSelection") instanceof Map<?, ?>)) {
+                throw new OwnerRefusal("PANEL_READ_OWNER_RESPONSE_INVALID", "The default selection must be a model selection");
             }
-            values.put("taskModels", tasks);
+            values.put("taskSelections", tasks);
             return values;
         }
-        var values = JSONObject.of(
-                "defaultModel", Objects.requireNonNullElse(settings.getString("defaultModel"), NO_MODEL),
+        var defaultSelection = new JSONObject(new LinkedHashMap<>());
+        defaultSelection.put("modelId", settings.getString("defaultModel"));
+        if (settings.containsKey("defaultReasoningLevel")) defaultSelection.put("reasoningLevel", settings.get("defaultReasoningLevel"));
+        return JSONObject.of("defaultSelection", defaultSelection,
                 "embeddingModel", Objects.requireNonNullElse(settings.getString("embeddingModel"), NO_MODEL),
-                "taskModels", tasks, "taskReasoningLevels", levels);
-        if (settings.containsKey("defaultReasoningLevel")) values.put("defaultReasoningLevel", settings.get("defaultReasoningLevel"));
-        return values;
+                "taskSelections", tasks);
     }
 
     private static String selectedModel(Object value) {
         return value instanceof String text && !text.isEmpty() && !NO_MODEL.equals(text) ? text : null;
     }
 
-    private JSONObject reasoningField(String path, String section, List<String> supported, Object selected,
-            String placeholder, boolean readOnly, String language) {
-        var options = new LinkedHashSet<String>();
-        options.add("default");
-        if (supported != null) options.addAll(supported);
-        boolean unavailable = selected != null && !options.contains(selected);
-        var field = field(path, section, text(language, "usage.reasoningLevel"), false, readOnly,
-                "/defaultReasoningLevel".equals(path) || unavailable, schema(levelSchema()),
-                options.stream().map(level -> option(level, levelLabel(level, language), null, null)).toList(), placeholder);
-        if (unavailable) field.put("warning", text(language, "usage.reasoningUnavailable"));
-        return field;
-    }
-
-    private String levelLabel(Object level, String language) {
-        return level == null || "default".equals(level) ? text(language, "usage.reasoningDefault")
-                : text(language, "reasoning." + level);
-    }
-
-    private List<JSONObject> choices(String empty, String emptyLabel, List<JSONObject> models, String unavailable, String language) {
-        var options = new ArrayList<JSONObject>();
-        options.add(option(empty, emptyLabel, null, null));
-        options.addAll(models);
-        if (unavailable != null) options.add(option(unavailable, text(language, "usage.unavailable").replace("{name}", unavailable),
-                null, text(language, "usage.unavailableReason")));
-        return options;
+    private static JSONObject cascade(List<JSONObject> options) {
+        return JSONObject.of("kind", "select", "presentation", "cascade", "options", options);
     }
 
     private static JSONObject option(String value, String label, String description, String disabledReason) {
@@ -247,15 +177,16 @@ final class ModelUsagePanelReads {
     }
 
     private static JSONObject field(String path, String section, String label, boolean required, boolean readOnly,
-            boolean refresh, JSONObject schema, List<JSONObject> options, String placeholder) {
-        var control = JSONObject.of("kind", "select", "options", options);
-        if (placeholder != null) control.put("placeholder", placeholder);
+            JSONObject schema, JSONObject control) {
         return JSONObject.of("path", path, "section", section, "label", label, "required", required, "readOnly", readOnly,
-                "refreshOnChange", refresh, "valueSchema", schema, "control", control);
+                "refreshOnChange", true, "valueSchema", schema, "control", control);
     }
 
-    private static JSONObject levelSchema() {
-        return JSONObject.of("type", "string", "enum", LEVELS);
+    /** A fresh schema each time it is used: a shared instance would be written as a JSON reference. */
+    private static JSONObject selectionSchema() {
+        return JSONObject.of("type", "object", "additionalProperties", false, "required", List.of("modelId"), "properties",
+                JSONObject.of("modelId", JSONObject.of("type", List.of("string", "null")),
+                        "reasoningLevel", JSONObject.of("type", "string", "enum", LEVELS)));
     }
 
     private static List<String> reasoningLevels() {
@@ -272,14 +203,9 @@ final class ModelUsagePanelReads {
     }
 
     private static JSONObject bodySchema() {
-        var nullableText = JSONObject.of("type", List.of("string", "null"));
-        var nullableLevel = JSONObject.of("anyOf", List.of(levelSchema(), JSONObject.of("type", "null")));
-        var taskLevel = JSONObject.of("anyOf", List.of(
-                JSONObject.of("$ref", "#/properties/defaultReasoningLevel/anyOf/0"), JSONObject.of("type", "null")));
         return schema(JSONObject.of("type", "object", "additionalProperties", false, "properties", JSONObject.of(
-                "defaultModel", nullableText, "defaultReasoningLevel", nullableLevel, "embeddingModel", nullableText,
-                "taskModels", JSONObject.of("type", "object", "additionalProperties", JSONObject.of("type", "string", "minLength", 1)),
-                "taskReasoningLevels", JSONObject.of("type", "object", "additionalProperties", taskLevel))));
+                "defaultSelection", selectionSchema(), "embeddingModel", JSONObject.of("type", List.of("string", "null")),
+                "taskSelections", JSONObject.of("type", "object", "additionalProperties", selectionSchema()))));
     }
 
     private String missing(String model, String language) {

@@ -9,7 +9,7 @@ import {
   DELETE_ACTION, DELETE_AGENT, DELETE_ATTRIBUTE, DELETE_AUTOTEST_RUN, DELETE_FUNCTION, DELETE_METRIC_VIEW, DELETE_ORG_UNIT,
   DELETE_ORG_POSITION, DELETE_PERMISSION_POLICY, DELETE_ROLE, DELETE_SKILL, DELETE_WORKFLOW, DOWNLOAD_AUTOTEST_CASE_ARTIFACT, EXPORT_SKILL, DOWNLOAD_TURN_EVIDENCE, DSL_QUERY,
   EXTERNAL_MCP_SERVICE, FAVORITE, FEEDBACK_RECORD, FUNCTION, GENERAL_SETTINGS, GENERATE_USER_API_KEY, KEEP_AUTOTEST_RUN,
-  KEEP_TURN_EVIDENCE, METRIC_VIEW, MODEL_CONNECTION, MODEL_ENTRY, MODEL_OPTION, MODEL_USAGE, OBJECT_TYPE,
+  KEEP_TURN_EVIDENCE, METRIC_VIEW, MODEL_CONNECTION, MODEL_ENTRY, MODEL_USAGE, OBJECT_TYPE,
   ONTOLOGY_RELATION_KIND, ONTOLOGY_TYPE, OPS_KNOWLEDGE, ORG_MEMBERSHIP, ORG_POSITION, ORG_UNIT,
   PERMISSION_POLICY, PRODUCT_PANEL, PRODUCT_PROJECTION, PUBLISHED_MCP_SERVICE, RECENT_VISIT, REGENERATE_USER_API_KEY,
   RELATIONSHIP, REMOVE_ORG_MEMBERSHIP, REMOVE_ROLE_MEMBERS, REMOVE_ROLE_POLICIES, REMOVE_USER, RESET_USER_PASSWORD, REVOKE_USER_API_KEY, ROLE, SDK_COMPONENT, SET_ACTION_STATUS,
@@ -1460,17 +1460,20 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
     }, changedField: null } : {};
     mocks.prepare.mockResolvedValueOnce({ declaration: { result: "panelFormDescription" }, selection, params });
   }
+  const modelChoices = { options: [{
+    value: { modelId: null }, label: "Follow domain default", description: null, disabled: false, disabledReason: null,
+  }] };
   mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: { editable: false, canSetExecutionUser: false } },
+    { status: "ready", payload: { editable: false, canSetExecutionUser: false, modelChoices } },
     { status: "ready", payload: { retriever: {
       id: RETRIEVAL_AGENT_ID, kind: "retrieval", name: "retriever", applicationId: null, modelSelection: { modelId: null }, editable: false,
-    } } },
-    { status: "ready", payload: { canSetExecutionUser: true } },
+    }, modelChoices } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelChoices } },
     { status: "forbidden", error: "View revoked" },
     { status: "forbidden", error: "Create revoked" },
-    { status: "ready", payload: { canSetExecutionUser: true } },
-    { status: "ready", payload: { canSetExecutionUser: true, modelAllowed: false } },
-    { status: "ready", payload: { canSetExecutionUser: true, modelAllowed: true } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelChoices } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelChoices, modelAllowed: false, reasoningAllowed: true } },
+    { status: "ready", payload: { canSetExecutionUser: true, modelChoices, modelAllowed: true, reasoningAllowed: true } },
   ] });
   try {
     const prepared = await prepareRegisteredDataReads(credentials, selections.map(() => request));
@@ -1483,7 +1486,7 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
       { status: "forbidden", reason: "Create revoked" },
       { status: "ready", value: { values: { name: "New analyst", executionUserId: "member" }, errors: [] } },
       { status: "ready", value: { errors: [{
-        field: "/modelSelection/modelId", code: "target_unavailable", message: "The selected model does not exist in this domain",
+        field: "/modelSelection", code: "target_unavailable", message: "The selected model does not exist in this domain",
       }] } },
       { status: "ready", value: { values: { modelSelection: { modelId: "explicit" } }, errors: [] } },
     ]);
@@ -1492,21 +1495,24 @@ it("reads AgentDefinition form and createForm from one admitted second batch", a
     expect(form.value).toMatchObject({ fields: expect.arrayContaining([
       { path: "/name", readOnly: true, readOnlyReason: expect.any(String) },
       { path: "/executionUserId", readOnly: true, readOnlyReason: expect.any(String) },
+      { path: "/modelSelection", control: { kind: "select", presentation: "cascade", options: modelChoices.options } },
     ].map(field => expect.objectContaining(field))) });
+    const follow = { modelId: null };
+    const explicit = { modelId: "explicit" };
     expect(mocks.read.mock.lastCall?.[1].map(({ call }: JavaPanelRead) => call)).toEqual([
-      { type: AGENT_DEFINITION, name: "form", parameters: { primaryKey, ownerId: "stored-owner" } },
+      { type: AGENT_DEFINITION, name: "form", parameters: { primaryKey, ownerId: "stored-owner", modelSelection: follow } },
       { type: AGENT_DEFINITION, name: "form", parameters: { primaryKey: RETRIEVAL_AGENT_ID } },
-      { type: AGENT_DEFINITION, name: "createForm", parameters: {} },
-      { type: AGENT_DEFINITION, name: "form", parameters: { primaryKey, ownerId: "stored-owner" } },
-      { type: AGENT_DEFINITION, name: "createForm", parameters: {} },
-      { type: AGENT_DEFINITION, name: "createForm", parameters: {
-        validation: { oldExecutionUserId: null, executionUserId: "member", modelId: null },
+      { type: AGENT_DEFINITION, name: "createForm", parameters: { modelSelection: follow } },
+      { type: AGENT_DEFINITION, name: "form", parameters: { primaryKey, ownerId: "stored-owner", modelSelection: follow } },
+      { type: AGENT_DEFINITION, name: "createForm", parameters: { modelSelection: follow } },
+      { type: AGENT_DEFINITION, name: "createForm", parameters: { modelSelection: follow,
+        validation: { oldExecutionUserId: null, executionUserId: "member", modelSelection: follow },
       } },
-      { type: AGENT_DEFINITION, name: "createForm", parameters: {
-        validation: { oldExecutionUserId: null, executionUserId: "member", modelId: "explicit" },
+      { type: AGENT_DEFINITION, name: "createForm", parameters: { modelSelection: explicit,
+        validation: { oldExecutionUserId: null, executionUserId: "member", modelSelection: explicit },
       } },
-      { type: AGENT_DEFINITION, name: "createForm", parameters: {
-        validation: { oldExecutionUserId: null, executionUserId: "member", modelId: "explicit" },
+      { type: AGENT_DEFINITION, name: "createForm", parameters: { modelSelection: explicit,
+        validation: { oldExecutionUserId: null, executionUserId: "member", modelSelection: explicit },
       } },
     ]);
     expect(mocks.read).toHaveBeenCalledOnce();
@@ -2046,7 +2052,7 @@ it("forwards Java model usages and the usage draft after admission", async () =>
   const agentId = "a723a336-5953-44c9-aace-6c1d81e50812";
   const usages = { typeId: MODEL_CONNECTION, method: "usages", primaryKey: "primary" };
   const form = { typeId: MODEL_USAGE, method: "form", primaryKey: "domain" };
-  const values = { defaultModel: "@none", taskModels: { quality: "@default" } };
+  const values = { defaultSelection: { modelId: null }, taskSelections: { quality: { modelId: null } } };
   const inputs = [
     { selection: usages, result: "panelRecordList" },
     { selection: form, result: "panelFormDescription", params: { values } },
@@ -2070,8 +2076,8 @@ it("forwards Java model usages and the usage draft after admission", async () =>
       { primaryKey: `agent:${agentId}`, label: "Quality", fields: { model: "chat" } },
     ] },
     { status: "ready", payload: { values, errors: [],
-      fields: [{ path: "/taskModels/quality", label: "Quality", required: true, readOnly: false,
-        valueSchema: { type: "string" }, control: { kind: "select", options: [] } }],
+      fields: [{ path: "/taskSelections/quality", label: "Quality", required: true, readOnly: false,
+        valueSchema: { type: "object" }, control: { kind: "select", presentation: "cascade", options: [] } }],
       save: { method: "POST", path: "/api/data-query/model-settings/save", bodySchema: {} },
     } },
     { status: "error", code: "NOT_FOUND", error: "Connection 'missing' not found" },
@@ -2092,7 +2098,7 @@ it("forwards Java model usages and the usage draft after admission", async () =>
     ] },
     { status: "ready", value: {
       values, errors: [],
-      fields: expect.arrayContaining([expect.objectContaining({ path: "/taskModels/quality" })]),
+      fields: expect.arrayContaining([expect.objectContaining({ path: "/taskSelections/quality" })]),
     } },
     { status: "error", code: "NOT_FOUND" },
     { status: "error", code: "NOT_FOUND" },
@@ -4644,45 +4650,6 @@ it("presents masked adapter facts without coupling the connection form to the on
     { type: DATA_ADAPTER_CONFIG, name: "routingForm", parameters: { primaryKey: "domain" } },
     { type: DATA_ADAPTER_CONFIG, name: "routingForm", parameters: { primaryKey: "domain" } },
     undefined,
-  ]);
-  expect(fetch).not.toHaveBeenCalled();
-});
-
-it("presents registered model options and resolves the selected references in their original order", async () => {
-  const values = ["gone", "chat-b", null, "chat-a", "chat-b"];
-  const declaration = { result: "panelOptionList" };
-  const options = { declaration, selection: { kind: "platform", typeId: MODEL_OPTION, method: "options" }, params: {} };
-  const resolve = { ...options, selection: { ...options.selection, method: "resolve" }, params: { values } };
-  const fetch = vi.fn();
-  vi.stubGlobal("fetch", fetch);
-  mocks.locate.mockResolvedValueOnce({ viewer, entries: [{ kind: "ready", entry }] });
-  for (const plan of [options, resolve, options]) {
-    mocks.resolve.mockResolvedValueOnce({ inputs: {}, projection: {} });
-    mocks.prepare.mockResolvedValueOnce(plan);
-  }
-  const defaultOption = { primaryKey: "@default", value: null, label: "Domain default (chat-b)" };
-  const chatA = { primaryKey: "chat-a", value: "chat-a", label: "chat-a" };
-  const chatB = { primaryKey: "chat-b", value: "chat-b", label: "chat-b" };
-  const unavailable = { primaryKey: "gone", value: "gone", label: "gone", unavailable: { reason: "This option is no longer available." } };
-  mocks.read.mockResolvedValueOnce({ viewer, results: [
-    { status: "ready", payload: { options: [defaultOption, chatA, chatB] } },
-    { status: "ready", payload: { options: [unavailable, chatB, defaultOption, chatA, chatB] } },
-    { status: "ready", payload: { options: [{ ...chatA, apiKeys: ["unexpected"] }] } },
-  ] });
-
-  const prepared = await prepareRegisteredDataReads(credentials, [request, request, request]);
-  expect(await runPreparedDataReads(credentials, prepared)).toMatchObject([
-    { status: "ready", value: { options: [defaultOption, chatA, chatB] } },
-    { status: "ready", value: { options: [
-      { primaryKey: "gone", value: "gone", label: "gone", unavailable: { reason: "This option is no longer available." } },
-      chatB, defaultOption, chatA, chatB,
-    ] } },
-    { status: "error", code: "PANEL_READ_OWNER_RESPONSE_INVALID" },
-  ]);
-  expect(mocks.read.mock.lastCall?.[1].map((item: { call?: unknown }) => item.call)).toEqual([
-    { type: MODEL_OPTION, name: "options", parameters: {} },
-    { type: MODEL_OPTION, name: "resolve", parameters: { values } },
-    { type: MODEL_OPTION, name: "options", parameters: {} },
   ]);
   expect(fetch).not.toHaveBeenCalled();
 });
