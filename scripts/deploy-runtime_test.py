@@ -25,12 +25,45 @@ class RuntimeDeployment(unittest.TestCase):
             self.assertRegex(written, r"AGENT_RUNTIME_SERVICE_TOKEN=[A-Za-z0-9_-]{43}\n")
             self.assertRegex(written, r"PRAXIS_ADMIN_TOKEN=[A-Za-z0-9_-]{43}\n")
             self.assertRegex(written, r"PRAXIS_SECRET_KEY=[A-Za-z0-9_-]{43}\n")
+            self.assertRegex(written, r"SA_TOKEN_JWT_SECRET=[A-Za-z0-9_-]{43}\n")
+            self.assertRegex(written, r"ONTOMATO_AUTH_SALT=[A-Za-z0-9_-]{43}\n")
+            self.assertNotIn("ONTOMATO_INITIAL_SUPER_ADMIN_PASSWORD=", written)
             self.assertEqual(env.stat().st_mode & 0o777, 0o600)
             prepare.prepare(env)
             self.assertEqual(env.read_text(), written)
+            # Explicitly provided ONTOMATO_INITIAL_SUPER_ADMIN_PASSWORD is preserved untouched.
+            with_super_admin = written + "ONTOMATO_INITIAL_SUPER_ADMIN_PASSWORD=operator-chosen-pass\n"
+            env.write_text(with_super_admin)
+            prepare.prepare(env)
+            self.assertEqual(env.read_text(), with_super_admin)
             env.write_text(written + "AGENT_RUNTIME_SERVICE_TOKEN=duplicate\n")
             with self.assertRaisesRegex(ValueError, "Duplicate"):
                 prepare.prepare(env)
+
+    def test_auth_salt_file_imports_from_env_or_raw_file_and_rejects_conflict(self):
+        with tempfile.TemporaryDirectory() as temp:
+            env = Path(temp) / ".env"
+            env.write_text("POSTGRES_PASSWORD=keep-pg\n")
+            salt_env = Path(temp) / "legacy-salt.env"
+            salt_env.write_text("# private salt\nONTOMATO_AUTH_SALT=fixture-legacy-salt-1\n")
+            prepare.prepare(env, auth_salt_file=salt_env)
+            written = env.read_text()
+            self.assertIn("ONTOMATO_AUTH_SALT=fixture-legacy-salt-1\n", written)
+            self.assertRegex(written, r"SA_TOKEN_JWT_SECRET=[A-Za-z0-9_-]{43}\n")
+            self.assertEqual(env.stat().st_mode & 0o777, 0o600)
+            # Re-importing the exact same salt via raw single-line file is idempotent.
+            raw_same = Path(temp) / "raw-same.txt"
+            raw_same.write_text("fixture-legacy-salt-1\n")
+            prepare.prepare(env, auth_salt_file=raw_same)
+            self.assertEqual(env.read_text(), written)
+            # A conflicting salt file is rejected without echoing the salt value.
+            raw_conflict = Path(temp) / "raw-conflict.txt"
+            raw_conflict.write_text("different-fixture-salt\n")
+            with self.assertRaises(ValueError) as ctx:
+                prepare.prepare(env, auth_salt_file=raw_conflict)
+            self.assertIn("does not match --auth-salt-file", str(ctx.exception))
+            self.assertNotIn("fixture-legacy-salt-1", str(ctx.exception))
+            self.assertNotIn("different-fixture-salt", str(ctx.exception))
 
     def test_compose_templates_share_credential_and_isolate_runtime_storage(self):
         root, workbench, database, overlay = ROOT, "ontomato", "ontomato", "ghcr"

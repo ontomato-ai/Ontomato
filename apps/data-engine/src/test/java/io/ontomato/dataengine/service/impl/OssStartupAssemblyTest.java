@@ -190,7 +190,7 @@ class OssStartupAssemblyTest {
 
             DomainSvc domains = ctx.getBean(DomainSvc.class);
             assertEquals("1", domains.list().get(0).getId());
-            assertThrows(UnsupportedOperationException.class, () -> domains.create("n", "d", "a"));
+            assertThrows(UnsupportedOperationException.class, () -> domains.create("n", "d", "a", "p"));
             assertThrows(UnsupportedOperationException.class, () -> domains.update("1", "n", "d"));
             assertThrows(UnsupportedOperationException.class, () -> domains.delete("1"));
 

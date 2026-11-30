@@ -105,6 +105,7 @@ class GatewayRoutingTest(unittest.TestCase):
                     ("/api", "/api", "node"),
                     ("/mcp/analysis-agents", "/mcp/analysis-agents", "node"),
                     ("/config.js", "/config.js", "node"),
+                    ("/api/auth/publicKey", "/sso/publicKey", "java"),
                     ("/api/auth/verifyTicket", "/sso/verifyTicket", "java"),
                 ]:
                     for params in ["", query]:

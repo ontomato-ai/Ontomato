@@ -17,6 +17,13 @@ test("dev shares a persistent credential and keeps data in the calling checkout"
   assert.equal(first.AGENT_RUNTIME_SERVICE_TOKEN, second.AGENT_RUNTIME_SERVICE_TOKEN);
   assert.ok(first.ONTOMATO_MODEL_RUNTIME_TOKEN);
   assert.equal(first.ONTOMATO_MODEL_RUNTIME_TOKEN, second.ONTOMATO_MODEL_RUNTIME_TOKEN);
+  assert.ok(first.SA_TOKEN_JWT_SECRET);
+  assert.equal(first.SA_TOKEN_JWT_SECRET, second.SA_TOKEN_JWT_SECRET);
+  assert.ok(first.ONTOMATO_AUTH_SALT);
+  assert.equal(first.ONTOMATO_AUTH_SALT, second.ONTOMATO_AUTH_SALT);
+  assert.ok(first.ONTOMATO_INITIAL_SUPER_ADMIN_PASSWORD);
+  assert.equal(first.ONTOMATO_INITIAL_SUPER_ADMIN_PASSWORD, second.ONTOMATO_INITIAL_SUPER_ADMIN_PASSWORD);
+  assert.equal(statSync(join(root, ".secrets/enterprise-auth.env")).mode & 0o777, 0o600);
   assert.equal(configuration("server", product, first).env.ONTOMATO_MODEL_RUNTIME_TOKEN,
     second.ONTOMATO_MODEL_RUNTIME_TOKEN);
   assert.equal(JSON.parse(first.AGENT_RUNTIME_HOSTS)[0].token, first.AGENT_RUNTIME_SERVICE_TOKEN);

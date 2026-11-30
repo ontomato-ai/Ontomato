@@ -109,6 +109,9 @@ class StartupContextProbe {
                     "--ONTOMATO_QUERY_SIGNING_KEY=startup-signing-fixture",
                     "--ONTOMATO_QUERY_SERVICE_TOKEN=startup-query-fixture",
                     "--AGENT_RUNTIME_ONTOLOGY_TOKEN=startup-runtime-fixture",
+                    "--SA_TOKEN_JWT_SECRET=startup-jwt-fixture",
+                    "--ONTOMATO_AUTH_SALT=startup-auth-salt-fixture",
+                    "--ONTOMATO_INITIAL_SUPER_ADMIN_PASSWORD=startup-superadmin-fixture",
                     "--AGENT_RUNTIME_URL=http://127.0.0.1:" + runtime.getAddress().getPort())) {
           if (context.getEnvironment().getActiveProfiles().length != 0)
             throw new AssertionError(

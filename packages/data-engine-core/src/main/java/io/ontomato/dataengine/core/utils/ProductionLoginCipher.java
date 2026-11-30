@@ -7,17 +7,24 @@ import cn.hutool.crypto.asymmetric.KeyType;
 import cn.hutool.crypto.asymmetric.RSA;
 
 /**
- * Public-key encryption for the production-environment login request.
- * The private key is not available here; a null private key must not be sent through a helper that substitutes a default key pair.
+ * Public-key encryption for outbound login requests using a target instance's RSA public key.
+ * A null private key must not be sent through a helper that substitutes a default key pair.
  */
 public final class ProductionLoginCipher {
 
     private ProductionLoginCipher() {
     }
 
-    public static String encrypt(String source) {
+    public static String encrypt(String source, String publicKey) {
+        if (publicKey == null || publicKey.isBlank()) {
+            throw new ServiceException("Login public key is required");
+        }
         try {
-            RSA rsa = new RSA(null, Constants.ADMIN_PUBLIC_KEY);
+            String normalized = publicKey
+                    .replace("-----BEGIN PUBLIC KEY-----", "")
+                    .replace("-----END PUBLIC KEY-----", "")
+                    .replaceAll("\\s+", "");
+            RSA rsa = new RSA(null, normalized);
             return rsa.encryptBase64(source, CharsetUtil.CHARSET_UTF_8, KeyType.PublicKey);
         } catch (Exception e) {
             throw new ServiceException("Invalid username or password!");

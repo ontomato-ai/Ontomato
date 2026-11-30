@@ -18,7 +18,7 @@ public class SingleDomainSvc implements DomainSvc {
     private static final SysDomain DEFAULT_DOMAIN = new SysDomain(DEFAULT_DOMAIN_ID, "Default domain", "");
 
     @Override
-    public SysDomain create(String domainName, String domainDesc, String adminLoginCode) {
+    public SysDomain create(String domainName, String domainDesc, String adminLoginCode, String adminPassword) {
         throw new UnsupportedOperationException("The open-source edition does not support creating domains");
     }
 

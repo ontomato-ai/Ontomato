@@ -49,13 +49,34 @@ for (let index = 0; index < RAW_ARGV.length; index += 1) {
   ARGV.push(RAW_ARGV[index]);
 }
 
-const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCsOA/mrmUxn+DSC3mDclnCTQQXqbbsXJcopSXYjHR4U9BW14/CaKLkezS+AdNLPrtF135Jn4zVhSCzRcVYNruutqzpPZEdgGB4vJw16+LsOjGSG0Np7CLZg1YRP2vfCKYEtyrY5/jfts7DRbPf5FJljhO3w79xxo0dd0Sb1n1fEwIDAQAB
------END PUBLIC KEY-----`;
+function toPublicKeyPem(key) {
+  const trimmed = String(key || '').trim();
+  return trimmed.includes('BEGIN PUBLIC KEY')
+    ? trimmed
+    : `-----BEGIN PUBLIC KEY-----\n${trimmed}\n-----END PUBLIC KEY-----`;
+}
 
-function enc(text) {
+async function fetchPublicKey(url = `${AUTH}/publicKey`) {
+  const response = await fetch(url).catch((e) =>
+    die(`连不上登录公钥接口 ${url}（${e.cause ? e.cause.code || e.cause.message : e.message}）`),
+  );
+  const text = await response.text();
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    die(`/publicKey 返回非 JSON（HTTP ${response.status}）`, text.slice(0, 300));
+  }
+  const publicKey = json?.data?.publicKey;
+  if (!response.ok || json?.success === false || !publicKey) {
+    die('获取登录公钥失败', json);
+  }
+  return toPublicKeyPem(publicKey);
+}
+
+function enc(text, publicKeyPem) {
   return crypto
-    .publicEncrypt({ key: PUBLIC_KEY, padding: crypto.constants.RSA_PKCS1_PADDING }, Buffer.from(text, 'utf8'))
+    .publicEncrypt({ key: publicKeyPem, padding: crypto.constants.RSA_PKCS1_PADDING }, Buffer.from(text, 'utf8'))
     .toString('base64');
 }
 
@@ -134,15 +155,20 @@ async function login() {
     return cachedToken;
   }
   if (!DOMAIN) die('用户名+密码模式缺域 id：设置 OA_DOMAIN 或 --domain');
-  const r = await fetch(`${AUTH}/doLogin`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ loginCode: enc(CODE), password: enc(PASS), domainId: DOMAIN }),
-  }).catch((e) => die(`连不上登录接口 ${AUTH}（${e.cause ? e.cause.code || e.cause.message : e.message}）`));
-  const j = await r.json();
-  if (!j.success || !j.data || !j.data.tk) die('登录失败（检查 OA_CODE/OA_PASS/OA_DOMAIN）', j);
-  cachedToken = j.data.tk;
-  return cachedToken;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const publicKeyPem = await fetchPublicKey(`${AUTH}/publicKey`);
+    const r = await fetch(`${AUTH}/doLogin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ loginCode: enc(CODE, publicKeyPem), password: enc(PASS, publicKeyPem), domainId: DOMAIN }),
+    }).catch((e) => die(`连不上登录接口 ${AUTH}（${e.cause ? e.cause.code || e.cause.message : e.message}）`));
+    const j = await r.json();
+    if (j.success === false && j.data === 'AUTH_KEY_EXPIRED' && attempt === 0) continue;
+    if (!j.success || !j.data || !j.data.tk) die('登录失败（检查 OA_CODE/OA_PASS/OA_DOMAIN）', j);
+    cachedToken = j.data.tk;
+    return cachedToken;
+  }
+  die('登录失败：刷新公钥重试后仍失败');
 }
 
 async function post(backendPath, body) {
@@ -290,9 +316,39 @@ if (cmd === 'login') {
 } else if (cmd === 'domains') {
   console.log(JSON.stringify(await post('/domain/list', {}), null, 2));
 } else if (cmd === 'domain-create') {
-  const body = readJsonArg(requireArg(args, 0, 'domain-create <json>{domainName,domainDesc,adminLoginCode}'));
-  const data = await post('/domain/create', body);
-  console.log(JSON.stringify({ ...data, note: '域管理员初始密码由平台设为 admin' }, null, 2));
+  const body = readJsonArg(requireArg(args, 0, 'domain-create <json>{domainName,domainDesc,adminLoginCode,adminPassword}'));
+  if (!body.adminPassword || !String(body.adminPassword).trim()) die('建域必须提供 adminPassword');
+  const plainPasswd = body.adminPasswordEncrypted ? null : String(body.adminPassword);
+  delete body.adminPasswordEncrypted;
+  if (plainPasswd && !DRY) {
+    await login();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const publicKeyPem = await fetchPublicKey(`${BASE}/sso/publicKey`);
+      const payload = { ...body, adminPassword: enc(plainPasswd, publicKeyPem) };
+      const r = await fetch(`${BASE}/domain/create`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify(payload),
+      }).catch((e) => die(`连不上后端 ${BASE}（${e.cause ? e.cause.code || e.cause.message : e.message}）`));
+      const text = await r.text();
+      let json;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        die(`/domain/create 返回非 JSON（HTTP ${r.status}）`, text.slice(0, 500));
+      }
+      if (json.success === false && json.data === 'AUTH_KEY_EXPIRED' && attempt === 0) continue;
+      if (json.success === false) {
+        die(json.code ? `/domain/create 失败 (${json.code})` : '/domain/create 失败', json.message || json);
+      }
+      const data = json.data !== undefined ? json.data : json;
+      console.log(JSON.stringify(data, null, 2));
+      break;
+    }
+  } else {
+    const data = await post('/domain/create', body);
+    console.log(JSON.stringify(data, null, 2));
+  }
 } else if (cmd === 'subjects') {
   console.log(JSON.stringify(await post('/workflow/subjects', {}), null, 2));
 } else if (cmd === 'roles') {
@@ -351,10 +407,36 @@ if (cmd === 'login') {
 } else if (cmd === 'user-save') {
   const body = readJsonArg(requireArg(args, 0, 'user-save <json>{id?,loginCode,userName,loginPasswd?,roles?,permissionAttributes?}'));
   if (!body.id && !body.loginPasswd) die('新建用户必须提供 loginPasswd');
-  // 平台在 UserSvcImpl.pwd 里用私钥 decrypt，所以这里必须是 RSA 加密后的密文，不是明文。
-  if (body.loginPasswd && !body.loginPasswdEncrypted) body.loginPasswd = enc(body.loginPasswd);
+  // Encrypt plaintext loginPasswd with the target instance's RSA public key; retry once on key rotation.
+  const plainPasswd = body.loginPasswd && !body.loginPasswdEncrypted ? body.loginPasswd : null;
   delete body.loginPasswdEncrypted;
-  console.log(JSON.stringify(await post('/user/saveOrUpdate', body), null, 2));
+  if (plainPasswd && !DRY) {
+    await login();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const publicKeyPem = await fetchPublicKey(`${BASE}/sso/publicKey`);
+      const payload = { ...body, loginPasswd: enc(plainPasswd, publicKeyPem) };
+      const r = await fetch(`${BASE}/user/saveOrUpdate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify(payload),
+      }).catch((e) => die(`连不上后端 ${BASE}（${e.cause ? e.cause.code || e.cause.message : e.message}）`));
+      const text = await r.text();
+      let json;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        die(`/user/saveOrUpdate 返回非 JSON（HTTP ${r.status}）`, text.slice(0, 500));
+      }
+      if (json.success === false && json.data === 'AUTH_KEY_EXPIRED' && attempt === 0) continue;
+      if (json.success === false) {
+        die(json.code ? `/user/saveOrUpdate 失败 (${json.code})` : '/user/saveOrUpdate 失败', json.message || json);
+      }
+      console.log(JSON.stringify(json.data !== undefined ? json.data : json, null, 2));
+      break;
+    }
+  } else {
+    console.log(JSON.stringify(await post('/user/saveOrUpdate', body), null, 2));
+  }
 } else if (cmd === 'user-delete') {
   const ids = requireArg(args, 0, 'user-delete <userId1,userId2>').split(',').map((s) => s.trim()).filter(Boolean);
   await post('/user/deleteByIds', ids);
