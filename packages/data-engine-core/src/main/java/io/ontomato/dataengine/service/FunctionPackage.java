@@ -524,6 +524,34 @@ public final class FunctionPackage {
     return new DeterministicExplanation(segs, meaning, graph, hash(canonical), Function.EXPLANATION_VERSION);
   }
 
+  public static boolean isExplanationReady(Function function) {
+    if (function == null || function.getFiles() == null || function.getFiles().isEmpty()) return false;
+    if (function.getCodeSegments() == null || function.getCodeSegments().isEmpty()) return false;
+    if (!Integer.valueOf(Function.EXPLANATION_VERSION).equals(function.getExplanationVersion())) return false;
+    try {
+      if (!Objects.equals(hash(function.getFiles()), function.getCodeHash())) return false;
+    } catch (IllegalArgumentException invalid) {
+      return false;
+    }
+    if (Function.OPERATION_READ.equals(function.getOperation())) {
+      if (function.getReturnDef() == null || function.getReturnDef().getSourceAnalysis() == null) return false;
+      try {
+        QuerySubgraphContract.validate(function.getReturnDef().getSourceAnalysis());
+      } catch (IllegalArgumentException invalid) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  public static void requireExplanationReady(Function function, String message) {
+    if (!isExplanationReady(function))
+      throw new OwnerRefusal("FUNCTION_EXPLANATION_REQUIRED",
+          message == null || message.isBlank()
+              ? "Function has not been explained for its current files and cannot be published or executed."
+              : message);
+  }
+
   public static int countLines(String content) {
     if (content == null || content.isEmpty()) return 1;
     int lines = 1;
