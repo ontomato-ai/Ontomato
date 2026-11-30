@@ -28,7 +28,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -36,7 +38,7 @@ import org.mockito.ArgumentCaptor;
 class FunctionReExplainJobServiceTest {
   @Test
   void domainWideJobSkipsUneditableFunctionsAndReexplainsStaleVersion() throws Exception {
-    var store = mock(OntologyAgentStore.class);
+    var store = jobStore();
     var dao = mock(FunctionDao.class);
     var explanations = mock(FunctionCodeExplanationService.class);
     var capabilities = mock(CapabilityDefinitions.class);
@@ -109,7 +111,7 @@ class FunctionReExplainJobServiceTest {
 
   @Test
   void explicitIdsRequireEditBeforeCreatingAnyJob() {
-    var store = mock(OntologyAgentStore.class);
+    var store = jobStore();
     var functions = mock(FunctionDao.class);
     var capabilities = mock(CapabilityDefinitions.class);
     var audit = mock(AuditLogDao.class);
@@ -134,7 +136,7 @@ class FunctionReExplainJobServiceTest {
 
   @Test
   void statusAndLatestScopeByUserAndDomainAndReconcileAbandonedLocalJobs() {
-    var store = mock(OntologyAgentStore.class);
+    var store = jobStore();
     var capabilities = mock(CapabilityDefinitions.class);
     var sessions = mock(SessionRegistryService.class);
     when(sessions.getNodeId()).thenReturn("local");
@@ -175,7 +177,7 @@ class FunctionReExplainJobServiceTest {
 
   @Test
   void backfillUsesTheExecutionGateAndRechecksUnderLock() throws Exception {
-    var store = mock(OntologyAgentStore.class);
+    var store = jobStore();
     var dao = mock(FunctionDao.class);
     var explanations = mock(FunctionCodeExplanationService.class);
     var audit = mock(AuditLogDao.class);
@@ -260,7 +262,7 @@ class FunctionReExplainJobServiceTest {
 
   @Test
   void backfillReportsUnconfiguredDomainWithoutExplainingItsFunctions() throws Exception {
-    var store = mock(OntologyAgentStore.class);
+    var store = jobStore();
     var dao = mock(FunctionDao.class);
     var explanations = mock(FunctionCodeExplanationService.class);
     var audit = mock(AuditLogDao.class);
@@ -289,7 +291,7 @@ class FunctionReExplainJobServiceTest {
 
   @Test
   void jobSavesPartialResultsOnlyWhenNoValidExplanationExists() throws Exception {
-    var store = mock(OntologyAgentStore.class);
+    var store = jobStore();
     var dao = mock(FunctionDao.class);
     var explanations = mock(FunctionCodeExplanationService.class);
     var jobs = new FunctionReExplainJobServiceImpl(store, mock(SessionRegistryService.class), dao, explanations,
@@ -337,6 +339,135 @@ class FunctionReExplainJobServiceTest {
     } finally {
       jobs.stop();
     }
+  }
+
+  @Test
+  void anActiveLocalJobStillStartsAndCompletesAfterWaitingPastTheStaleThreshold() throws Exception {
+    var store = jobStore();
+    var dao = mock(FunctionDao.class);
+    var explanations = mock(FunctionCodeExplanationService.class);
+    var sessions = mock(SessionRegistryService.class);
+    when(sessions.getNodeId()).thenReturn("local");
+    var holdWorker = new CountDownLatch(1);
+    var checkStarted = new CountDownLatch(1);
+    var jobs = new FunctionReExplainJobServiceImpl(store, sessions, dao, explanations,
+        mock(CapabilityDefinitions.class), mock(AuditLogDao.class));
+    try {
+      when(dao.queryExecutableByDomain("first")).thenReturn(List.of());
+      when(explanations.hasConfiguredModel("first")).thenAnswer(call -> {
+        checkStarted.countDown();
+        assertTrue(holdWorker.await(5, TimeUnit.SECONDS));
+        return false;
+      });
+      var waiting = function("waiting");
+      waiting.setDomainId("second");
+      when(dao.queryExecutableByDomain("second")).thenReturn(List.of(waiting));
+      when(dao.queryById("waiting")).thenReturn(waiting);
+      when(explanations.hasConfiguredModel("second")).thenReturn(true);
+      var graph = FunctionPackage.toSourceAnalysis(JSONArray.of(column("avg", "salary")), null, SCHEMA);
+      when(explanations.explainFunction(waiting, "en")).thenReturn(new ExplainedFunction(
+          null, JSONArray.of(segment("main.py", 2)), null, graph, FunctionPackage.hash(FILES), Function.EXPLANATION_VERSION));
+      when(dao.updateExplanation(eq("waiting"), eq("second"), any(), isNull(), any(), anyString(),
+          anyString(), anyInt())).thenReturn(1);
+      when(store.transaction(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
+      var terminal = new CompletableFuture<JSONObject>();
+      when(store.update(startsWith("UPDATE function_reexplain_jobs SET state="), any(), any())).thenAnswer(call -> {
+        var state = JSONObject.parseObject(call.getArgument(1, String.class));
+        if ("second".equals(state.getString("domainId")) && "completed".equals(state.getString("status")))
+          terminal.complete(state);
+        return 1;
+      });
+
+      var started = jobs.startBackfill(List.of("first", "second"), "superAdmin", "Operator", "en");
+      assertTrue(checkStarted.await(5, TimeUnit.SECONDS));
+      var queued = started.get(1);
+      var id = UUID.fromString(queued.getString("jobId"));
+      when(store.one(contains("state->>'mode'='system-backfill'"), eq(id), eq("superAdmin")))
+          .thenReturn(JSONObject.of("job_id", id.toString(), "owner_node", "local", "stale", true, "state", queued));
+      assertEquals("queued", jobs.backfillStatus(id.toString(), "superAdmin").getString("status"));
+      assertNull(queued.getString("startedAt"));
+      assertNotNull(queued.getString("queuedAt"));
+      verify(explanations, never()).explainFunction(any(), anyString());
+
+      holdWorker.countDown();
+      var completed = terminal.get(5, TimeUnit.SECONDS);
+      assertEquals("completed", completed.getString("status"));
+      assertEquals(1, completed.getIntValue("succeeded"));
+      assertNotNull(completed.getString("startedAt"));
+      verify(explanations).explainFunction(waiting, "en");
+    } finally {
+      holdWorker.countDown();
+      jobs.stop();
+    }
+  }
+
+  @Test
+  void staleRemoteJobMarkedInterruptedCannotWriteThePendingResult() throws Exception {
+    var store = jobStore();
+    var dao = mock(FunctionDao.class);
+    var explanations = mock(FunctionCodeExplanationService.class);
+    var ownerNode = mock(SessionRegistryService.class);
+    when(ownerNode.getNodeId()).thenReturn("owner");
+    var otherNode = mock(SessionRegistryService.class);
+    when(otherNode.getNodeId()).thenReturn("other");
+    var capabilities = mock(CapabilityDefinitions.class);
+    var audit = mock(AuditLogDao.class);
+    var worker = new FunctionReExplainJobServiceImpl(store, ownerNode, dao, explanations, capabilities, audit);
+    var reader = new FunctionReExplainJobServiceImpl(store, otherNode, dao, explanations, capabilities, audit);
+    var enteredModel = new CountDownLatch(1);
+    var releaseModel = new CountDownLatch(1);
+    var interrupted = new AtomicBoolean();
+    try {
+      var pending = function("pending");
+      when(dao.queryExecutableByDomain("domain")).thenReturn(List.of(pending));
+      when(dao.queryById("pending")).thenReturn(pending);
+      when(explanations.hasConfiguredModel("domain")).thenReturn(true);
+      when(explanations.explainFunction(pending, "en")).thenAnswer(call -> {
+        enteredModel.countDown();
+        assertTrue(releaseModel.await(5, TimeUnit.SECONDS));
+        return new ExplainedFunction(null, null, null, null, FunctionPackage.hash(FILES), Function.EXPLANATION_VERSION);
+      });
+      when(store.rows(startsWith("SELECT job_id FROM function_reexplain_jobs WHERE job_id=?"), any()))
+          .thenAnswer(call -> interrupted.get() ? List.of() : List.of(JSONObject.of("job_id", call.getArgument(1))));
+      when(store.transaction(any())).thenAnswer(call -> call.<Supplier<?>>getArgument(0).get());
+      var workerStopped = new CompletableFuture<Boolean>();
+      when(store.update(startsWith("UPDATE function_reexplain_jobs SET state=?"), any(), any())).thenAnswer(call -> {
+        if (interrupted.get()) {
+          workerStopped.complete(true);
+          return 0;
+        }
+        return 1;
+      });
+      when(store.update(startsWith("UPDATE function_reexplain_jobs SET state=state ||"), any(), any())).thenAnswer(call -> {
+        interrupted.set(true);
+        return 1;
+      });
+
+      var start = worker.startBackfill(List.of("domain"), "superAdmin", "Operator", "en").getFirst();
+      assertTrue(enteredModel.await(5, TimeUnit.SECONDS));
+      var id = UUID.fromString(start.getString("jobId"));
+      when(store.one(contains("state->>'mode'='system-backfill'"), eq(id), eq("superAdmin")))
+          .thenReturn(JSONObject.of("job_id", id.toString(), "owner_node", "owner", "stale", true,
+              "state", JSONObject.of("status", "running")));
+      assertEquals("interrupted", reader.backfillStatus(id.toString(), "superAdmin").getString("status"));
+
+      releaseModel.countDown();
+      assertTrue(workerStopped.get(5, TimeUnit.SECONDS));
+      verify(dao, never()).updateExplanation(anyString(), anyString(), any(), any(), any(), anyString(), anyString(), anyInt());
+    } finally {
+      releaseModel.countDown();
+      worker.stop();
+      reader.stop();
+    }
+  }
+
+  private OntologyAgentStore jobStore() {
+    var store = mock(OntologyAgentStore.class);
+    when(store.rows(startsWith("SELECT job_id FROM function_reexplain_jobs WHERE job_id=?"), any()))
+        .thenReturn(List.of(new JSONObject()));
+    when(store.update(startsWith("UPDATE function_reexplain_jobs SET updated_at=now(), state="), any(), any()))
+        .thenReturn(1);
+    return store;
   }
 
   private static Function function(String id) {

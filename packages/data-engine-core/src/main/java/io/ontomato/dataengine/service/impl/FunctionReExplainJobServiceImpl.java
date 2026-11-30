@@ -86,7 +86,7 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
         """);
     store.update("""
         UPDATE function_reexplain_jobs SET state=state || ?::jsonb, updated_at=now()
-        WHERE state->>'status'='running' AND (owner_node=? OR updated_at < now() - interval '30 minutes')
+        WHERE state->>'status' IN ('queued','running') AND (owner_node=? OR updated_at < now() - interval '30 minutes')
         """, AgentJson.json(interrupted()), sessions.getNodeId());
   }
 
@@ -133,11 +133,16 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
 
   private JSONObject start(Job job, List<Function> selected, JSONArray failures, boolean missingOnly, String lang) {
     UUID id = job.id();
-    var initial = JSONObject.of("jobId", id.toString(), "domainId", job.domain(), "status", "running",
+    String now = Instant.now().toString();
+    var initial = JSONObject.of("jobId", id.toString(), "domainId", job.domain(),
+        "status", job.backfill() ? "queued" : "running",
         "missingOnly", missingOnly, "total", selected.size() + failures.size(), "processed", failures.size(), "succeeded", 0,
-        "skipped", 0, "failed", failures.size(), "startedAt", Instant.now().toString(), "finishedAt", null,
+        "skipped", 0, "failed", failures.size(), "startedAt", job.backfill() ? null : now, "finishedAt", null,
         "failures", failures, "warnings", new JSONArray());
-    if (job.backfill()) initial.put("mode", BACKFILL);
+    if (job.backfill()) {
+      initial.put("mode", BACKFILL);
+      initial.put("queuedAt", now);
+    }
     var running = AgentJson.copy(initial);
     activeJobs.add(id);
     try {
@@ -146,7 +151,7 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
             INSERT INTO function_reexplain_jobs(job_id,domain_id,user_id,owner_node,state)
             VALUES(?,?,?,?,?::jsonb)
             """, id, job.domain(), job.actorId(), sessions.getNodeId(), AgentJson.json(initial));
-        if (job.backfill()) audit(job, "started", JSONObject.of("total", initial.getIntValue("total")));
+        if (job.backfill()) audit(job, "queued", JSONObject.of("total", initial.getIntValue("total")));
         return null;
       });
       try {
@@ -164,6 +169,7 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
 
   private void run(Job job, JSONObject state, List<Function> selected, String lang) {
     try {
+      if (job.backfill() && !beginBackfill(job, state)) return;
       if (job.backfill() && !explanations.hasConfiguredModel(job.domain())) {
         state.put("reason", "MODEL_NOT_CONFIGURED");
         state.put("skipped", selected.size());
@@ -182,45 +188,71 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
     }
   }
 
+  private boolean beginBackfill(Job job, JSONObject state) {
+    state.put("status", "running");
+    state.put("startedAt", Instant.now().toString());
+    return store.transaction(() -> {
+      int changed = store.update("""
+          UPDATE function_reexplain_jobs SET updated_at=now(), state=?::jsonb
+          WHERE job_id=? AND state->>'status'='queued'
+          """, AgentJson.json(state), job.id());
+      if (changed == 0) return false;
+      audit(job, "started", JSONObject.of("total", state.getIntValue("total")));
+      return true;
+    });
+  }
+
   private void process(Job job, JSONObject state, List<Function> selected, String lang) {
     boolean missingOnly = state.getBooleanValue("missingOnly");
     for (var candidate : selected) {
       if (Thread.currentThread().isInterrupted()) return;
-      String outcome;
-      String failureCode = null;
       try {
+        var next = AgentJson.copy(state);
         var function = requireCurrent(candidate.getId(), job.domain());
         requireEdit(job, function);
         if (missingOnly && FunctionPackage.isExplanationReady(function)) {
-          outcome = "skipped";
-        } else {
-          var explanation = explanations.explainFunction(function, lang);
-          ExplanationWrite result = store.transaction(() -> update(function, explanation, job, missingOnly));
-          var warning = result.warning(candidate.getId());
-          if (warning != null) state.getJSONArray("warnings").add(warning);
-          outcome = result.saved() ? "succeeded" : "skipped";
+          if (!advance(job.id(), next, "skipped")) return;
+          state.putAll(next);
+          continue;
         }
+        var explanation = explanations.explainFunction(function, lang);
+        boolean recorded = store.transaction(() -> {
+          if (!lockRunning(job.id())) return false;
+          ExplanationWrite result = update(function, explanation, job, missingOnly);
+          var warning = result.warning(candidate.getId());
+          if (warning != null) next.getJSONArray("warnings").add(warning);
+          return advance(job.id(), next, result.saved() ? "succeeded" : "skipped");
+        });
+        if (!recorded) return;
+        state.putAll(next);
       } catch (Exception error) {
         if (Thread.currentThread().isInterrupted()) return;
         String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
-        failureCode = failureCode(error);
-        state.getJSONArray("failures").add(JSONObject.of("id", candidate.getId(), "name", candidate.getName(),
-            "operation", candidate.getOperation(), "code", failureCode, "message", message));
-        outcome = "failed";
-      }
-      state.put(outcome, state.getIntValue(outcome) + 1);
-      state.put("processed", state.getIntValue("processed") + 1);
-      if (job.backfill() && failureCode != null) {
-        var details = JSONObject.of("functionId", candidate.getId(), "code", failureCode);
-        store.transaction(() -> {
-          audit(job, "failed", details);
-          save(job.id(), state);
-          return null;
+        String code = failureCode(error);
+        var next = AgentJson.copy(state);
+        boolean recorded = store.transaction(() -> {
+          if (!lockRunning(job.id())) return false;
+          next.getJSONArray("failures").add(JSONObject.of("id", candidate.getId(), "name", candidate.getName(),
+              "operation", candidate.getOperation(), "code", code, "message", message));
+          if (job.backfill()) audit(job, "failed", JSONObject.of("functionId", candidate.getId(), "code", code));
+          return advance(job.id(), next, "failed");
         });
-      } else {
-        save(job.id(), state);
+        if (!recorded) return;
+        state.putAll(next);
       }
     }
+  }
+
+  private boolean lockRunning(UUID id) {
+    return !store.rows("""
+        SELECT job_id FROM function_reexplain_jobs WHERE job_id=? AND state->>'status'='running' FOR UPDATE
+        """, id).isEmpty();
+  }
+
+  private boolean advance(UUID id, JSONObject state, String outcome) {
+    state.put(outcome, state.getIntValue(outcome) + 1);
+    state.put("processed", state.getIntValue("processed") + 1);
+    return save(id, state);
   }
 
   private static String failureCode(Exception error) {
@@ -300,8 +332,7 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
     state.put("status", status);
     state.put("finishedAt", Instant.now().toString());
     store.transaction(() -> {
-      save(job.id(), state);
-      if (job.backfill()) audit(job, status, JSONObject.of("reason", state.getString("reason"),
+      if (save(job.id(), state) && job.backfill()) audit(job, status, JSONObject.of("reason", state.getString("reason"),
           "succeeded", state.getIntValue("succeeded"), "skipped", state.getIntValue("skipped"),
           "failed", state.getIntValue("failed")));
       return null;
@@ -325,11 +356,11 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
     audit.save(event, job.domain());
   }
 
-  private void save(UUID id, JSONObject state) {
-    store.update("""
+  private boolean save(UUID id, JSONObject state) {
+    return store.update("""
         UPDATE function_reexplain_jobs SET state=?::jsonb, updated_at=now()
-        WHERE job_id=? AND state->>'status'='running'
-        """, AgentJson.json(state), id);
+        WHERE job_id=? AND state->>'status' IN ('queued','running')
+        """, AgentJson.json(state), id) == 1;
   }
 
   @Override
@@ -367,16 +398,16 @@ public class FunctionReExplainJobServiceImpl implements FunctionReExplainJobServ
   private JSONObject readState(String sql, Object... values) {
     var row = store.one(sql, values);
     var state = row.getJSONObject("state");
-    if (!"running".equals(state.getString("status"))) return state;
+    String status = state.getString("status");
+    if (!"queued".equals(status) && !"running".equals(status)) return state;
     UUID id = UUID.fromString(row.getString("job_id"));
-    boolean abandoned = Objects.equals(sessions.getNodeId(), row.getString("owner_node"))
-        && !activeJobs.contains(id);
-    if (!abandoned && !row.getBooleanValue("stale")) return state;
+    boolean local = Objects.equals(sessions.getNodeId(), row.getString("owner_node"));
+    if (local ? activeJobs.contains(id) : !row.getBooleanValue("stale")) return state;
     var interrupted = interrupted();
-    String staleOnly = abandoned ? "" : " AND updated_at < now() - interval '30 minutes'";
+    String staleOnly = local ? "" : " AND updated_at < now() - interval '30 minutes'";
     int changed = store.update("""
         UPDATE function_reexplain_jobs SET state=state || ?::jsonb, updated_at=now()
-        WHERE job_id=? AND state->>'status'='running'
+        WHERE job_id=? AND state->>'status' IN ('queued','running')
         """ + staleOnly, AgentJson.json(interrupted), id);
     if (changed == 0) return store.one(sql, values).getJSONObject("state");
     state.putAll(interrupted);
