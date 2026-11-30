@@ -17,7 +17,7 @@ type TaskEvent = Extract<AgentSessionTaskProcessItem, { type: "event" }>["envelo
 type ProcessEvent = Extract<ReplyEvent | TaskEvent, { type: "process_started" | "process_changed" }>;
 type AssistantMessage = Extract<AgentSessionMessage, { role: "assistant" }>;
 
-type DisplaySnapshot = Omit<AgentSessionRunSnapshotValue, "run"> & { run: AgentSessionRunValue & { usage?: AgentSessionUsage } };
+export type AgentSessionReplyValue = Omit<AgentSessionRunSnapshotValue, "run"> & { run: AgentSessionRunValue & { usage?: AgentSessionUsage } };
 
 function hasTokens(counts: AgentSessionUsageCount): boolean {
   return Boolean(counts.totalTokens || counts.input || counts.output || counts.cacheRead || counts.cacheWrite || counts.reasoning);
@@ -200,10 +200,10 @@ interface SessionReader<Snapshot, Item> {
   apply(item: Item): Snapshot;
 }
 
-interface ReplyReader extends SessionReader<DisplaySnapshot, AgentSessionReplyItem> {
+interface ReplyReader extends SessionReader<AgentSessionReplyValue, AgentSessionReplyItem> {
   /** Refresh from a paged history cut. A snapshot delivered to apply covers the whole run. */
-  applyHistoryCut(cut: AgentSessionRunSnapshotValue): DisplaySnapshot;
-  mergeHistory(messages: readonly AgentSessionMessageRecord[], process: readonly AgentSessionProcessEntry[]): DisplaySnapshot;
+  applyHistoryCut(cut: AgentSessionRunSnapshotValue): AgentSessionReplyValue;
+  mergeHistory(messages: readonly AgentSessionMessageRecord[], process: readonly AgentSessionProcessEntry[]): AgentSessionReplyValue;
 }
 
 /** Each task card consumes only its child run's display projection. */
@@ -217,7 +217,7 @@ export function createAgentSessionReadState(initial: AgentSessionRunSnapshotValu
 export function createAgentSessionReadState(
   initial: AgentSessionRunSnapshotValue | AgentSessionTaskProcessSnapshot,
   historyMessages: readonly AgentSessionMessageRecord[] = [],
-): SessionReader<DisplaySnapshot | AgentSessionTaskProcessSnapshot, AgentSessionReplyItem | AgentSessionTaskProcessItem> {
+): SessionReader<AgentSessionReplyValue | AgentSessionTaskProcessSnapshot, AgentSessionReplyItem | AgentSessionTaskProcessItem> {
   const history = new Map(historyMessages.map(row => [row.id, row]));
   const settled = new Map<string, AgentSessionMessageRecord>();
   let hasFullReplySnapshot = false;
@@ -226,7 +226,7 @@ export function createAgentSessionReadState(
     const messages = hasFullReplySnapshot ? [...settled.values()] : [...history.values(), ...settled.values()];
     return agentSessionRunUsage(run, messages);
   }
-  function fromSnapshot(cut: AgentSessionRunSnapshotValue | AgentSessionTaskProcessSnapshot): DisplaySnapshot | AgentSessionTaskProcessSnapshot {
+  function fromSnapshot(cut: AgentSessionRunSnapshotValue | AgentSessionTaskProcessSnapshot): AgentSessionReplyValue | AgentSessionTaskProcessSnapshot {
     if (!("pendingQuestions" in cut)) return { ...cut, messages: orderedSessionRecords(cut.messages) };
     for (const row of cut.messages) settled.set(row.id, row);
     return { ...cut, messages: orderedSessionRecords(cut.messages),
@@ -242,7 +242,7 @@ export function createAgentSessionReadState(
       && (entry.kind !== "note" || entry.messageId !== value.run.answerMessageId));
     return orderAgentSessionProcess([...prefix, ...live], [...records.values()], value.pendingMessages);
   }
-  function display(process = displayProcess()): DisplaySnapshot | AgentSessionTaskProcessSnapshot {
+  function display(process = displayProcess()): AgentSessionReplyValue | AgentSessionTaskProcessSnapshot {
     const snapshot = { ...value };
     snapshot.run = { ...snapshot.run, process };
     return snapshot;
@@ -275,7 +275,7 @@ export function createAgentSessionReadState(
   function applyHistoryCut(cut: AgentSessionRunSnapshotValue) {
     return applySnapshot(cut, false);
   }
-  function apply(item: AgentSessionReplyItem | AgentSessionTaskProcessItem): DisplaySnapshot | AgentSessionTaskProcessSnapshot {
+  function apply(item: AgentSessionReplyItem | AgentSessionTaskProcessItem): AgentSessionReplyValue | AgentSessionTaskProcessSnapshot {
     if (item.type === "snapshot") return applySnapshot(item.snapshot, true);
     const { cursor, event, timestamp } = item.envelope;
     if (cursor.runId !== value.cursor.runId || cursor.streamId !== value.cursor.streamId) {
