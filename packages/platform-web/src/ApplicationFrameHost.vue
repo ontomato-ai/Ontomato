@@ -152,7 +152,16 @@ const routeApplicationId = computed(() =>
 );
 
 watch(
-  () => routeApplicationId.value,
+  () => {
+    const applicationId = routeApplicationId.value;
+    if (!applicationId) return null;
+    const registeredMenu = matchingPanelEntry.value?.applicationId === applicationId
+      ? matchingPanelEntry.value.menu
+      : routeOpened.value?.applicationId === applicationId
+        ? routeOpened.value.menu
+        : null;
+    return registeredMenu?.panelUses.some(isFrameConversationEntry) ? applicationId : null;
+  },
   (applicationId) => {
     if (!applicationId) return;
     const app = catalog.applicationById(applicationId);
