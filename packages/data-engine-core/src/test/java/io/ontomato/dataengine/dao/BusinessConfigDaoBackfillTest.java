@@ -41,7 +41,7 @@ class BusinessConfigDaoBackfillTest {
           "dataSources":[{"id":"s1","adapterType":"postgresql","connection":{"password":"routepw"}}]},
          "other":{"extension":true}}
         """;
-    var upgrade = upgrade(Map.of("d1", config, "d2", "{bad"));
+    var upgrade = upgrade(Map.of("d1", config, "d2", "{bad", "d3", "{\"unclosed\""));
 
     var check = upgrade.check();
     assertFalse(check.blocked());
@@ -49,6 +49,7 @@ class BusinessConfigDaoBackfillTest {
     assertEquals("converted", check.domains().get(0).outcome());
     assertEquals("preserved", check.domains().get(0).routes());
     assertEquals("invalid-business-config-json", check.domains().get(1).reason());
+    assertEquals("invalid-business-config-json", check.domains().get(2).reason());
     verify(jdbc, never()).update(anyString(), any(), any());
 
     assertTrue(upgrade.apply().applied());

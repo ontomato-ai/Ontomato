@@ -53,7 +53,8 @@ public class BusinessConfigConnectionUpgrade {
     JSONObject stored;
     try {
       stored = JSON.parseObject(content);
-    } catch (JSONException malformed) {
+    } catch (JSONException | ArrayIndexOutOfBoundsException malformed) {
+      // Fastjson also throws an array bounds exception for a truncated ASCII field name.
       stored = null;
     }
     if (stored == null) {
