@@ -278,10 +278,13 @@ async function conversationFixture(wholeWorkbench = false) {
       const { reads } = request.body as { reads: ProductPanelLiveReadItem[] };
       return new Response(new ReadableStream({ start(controller) {
         const index = reads.findIndex(read => read.dataName === "taskSnapshot");
-        if (index >= 0) publishTasks = () => {
+        if (index < 0) return;
+        expect(reads[index]!.inputs?.sessionTarget).toEqual(session);
+        publishTasks = () => {
           const frame = { kind: "value", index, response: { status: "ready", value: tasks() } };
           controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(frame) + "\n\n"));
         };
+        publishTasks();
       } }), { headers: { "content-type": "text/event-stream" } });
     }
     if (request.path === "/api/panel-operations/intents") {
