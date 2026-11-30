@@ -199,6 +199,7 @@
                                 <include>**/RuntimePythonClientTest.java</include>
                                 <include>**/AgentWritePostgresContractTest.java</include>
                                 <include>**/ActionTrialPostgresIntegrationTest.java</include>
+                                <include>**/ActionTargetScopeMigrationPostgresTest.java</include>
                                 <include>**/InternalDomainControllerTest.java</include>
                                 <include>**/PostgreWriteWhereTest.java</include>
                                 <include>**/MysqlWriteWhereTest.java</include>
