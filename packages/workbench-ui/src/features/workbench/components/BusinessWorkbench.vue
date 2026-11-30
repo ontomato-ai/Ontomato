@@ -98,7 +98,7 @@ const editingBrand = ref(false);
 const queryText = (value: unknown) => (typeof value === "string" ? value : null);
 const requestedAgent = () => queryText(route.query.agentId);
 const requestedAgentKind = () => queryText(route.query.agentKind);
-const agentId = ref<string | null>(readRememberedAgent());
+const agentId = ref<string | null>(props.applicationId === "agents" ? readRememberedAgent() : null);
 
 /**
  * What sits beside the conversation is this application's display (`useConversationDisplay`): the one controller its
