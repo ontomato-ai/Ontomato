@@ -42,18 +42,7 @@ public final class OfflineDataEngineMigration {
               + "(<migration-id>=<bean-name>... | connections <check|apply> <report.json>"
               + " | functions <input.jsonl> <report.jsonl>)");
     }
-    Class<?> application = Class.forName(args[0]);
-    try (var context = new AnnotationConfigApplicationContext()) {
-      ConfigDataEnvironmentPostProcessor.applyTo(context.getEnvironment());
-      context.register(application);
-      context.addBeanFactoryPostProcessor(factory -> {
-        // Offline assembly needs selected beans and their dependencies, irrespective of how
-        // eagerly each definition is configured for a normal server start.
-        for (String name : factory.getBeanDefinitionNames()) {
-          factory.getBeanDefinition(name).setLazyInit(true);
-        }
-        context.removeBeanDefinition(TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME);
-      });
+    try (var context = offlineContext(args[0])) {
       context.refresh();
       if (args[1].equals("connections")) {
         runConnections(context, args);
@@ -68,6 +57,22 @@ public final class OfflineDataEngineMigration {
       }
       return Arrays.stream(context.getBeanFactory().getSingletonNames()).sorted().toList();
     }
+  }
+
+  /** The caller refreshes and closes this context around exactly the offline beans it needs. */
+  public static AnnotationConfigApplicationContext offlineContext(String applicationClass)
+      throws ClassNotFoundException {
+    Class<?> application = Class.forName(applicationClass);
+    var context = new AnnotationConfigApplicationContext();
+    ConfigDataEnvironmentPostProcessor.applyTo(context.getEnvironment());
+    context.register(application);
+    context.addBeanFactoryPostProcessor(factory -> {
+      for (String name : factory.getBeanDefinitionNames()) {
+        factory.getBeanDefinition(name).setLazyInit(true);
+      }
+      context.removeBeanDefinition(TaskManagementConfigUtils.SCHEDULED_ANNOTATION_PROCESSOR_BEAN_NAME);
+    });
+    return context;
   }
 
   private static void runMigrations(AnnotationConfigApplicationContext context, String[] args) {
