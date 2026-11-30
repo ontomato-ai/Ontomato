@@ -15,6 +15,14 @@
     background: var(--sdk-bg-color);
     container: agent-detail-page / inline-size;
   }
+  /* Agent detail's header carries back navigation, record identity, and the chat action; keep it visible when nested. */
+  .agent-detail-page > .sdk-page-header.nested,
+  .agent-detail-page > .sdk-page-header.nested .sdk-page-header-text {
+    display: flex;
+  }
+  .agent-detail-page > .sdk-page-header.nested .sdk-page-header-actions:not(:has(*)) {
+    display: none;
+  }
   .agent-detail-title {
     margin: 0;
     min-width: 0;

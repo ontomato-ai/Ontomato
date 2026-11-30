@@ -97,13 +97,15 @@ it("keeps nested #title slot content mounted while hidden by default", () => {
   }
 });
 
-it("reveals a nested heading and #title when an embedding panel styles the published parts", async () => {
+it("reveals a nested heading and #title when the panel placing PageHeader styles the published parts", async () => {
   const host = document.createElement("div");
-  host.className = "embed-reveals-header";
+  host.className = "nested-panel-root";
   const style = document.createElement("style");
   style.textContent = `
-    .embed-reveals-header .sdk-page-header { display: flex; }
-    .embed-reveals-header .sdk-page-header-text { display: flex; }
+    .nested-panel-root .sdk-page-header.nested,
+    .nested-panel-root .sdk-page-header.nested .sdk-page-header-text {
+      display: flex;
+    }
   `;
   document.head.appendChild(style);
   document.body.appendChild(host);

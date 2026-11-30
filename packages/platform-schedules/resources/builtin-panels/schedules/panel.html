@@ -7,6 +7,14 @@
     min-height: 100%;
     container: schedules-page / inline-size;
   }
+  /* Embedded schedules compute inline titles for view/create/edit; keep this panel's own page header visible when nested. */
+  .schedules-shell > .sdk-page-header.nested,
+  .schedules-shell > .sdk-page-header.nested .sdk-page-header-text {
+    display: flex;
+  }
+  .schedules-shell > .sdk-page-header.nested .sdk-page-header-actions:not(:has(*)) {
+    display: none;
+  }
   .schedules {
     display: flex;
     flex-direction: column;
