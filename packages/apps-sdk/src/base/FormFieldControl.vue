@@ -135,16 +135,22 @@ const arrayReorderable = computed(() => {
 const arrayVisibleColumns = computed(() => (
   control.value.kind === "object-array" ? drawn(control.value.itemFields, false) : []
 ));
-const inlineRowGridColumns = computed(() => {
+const inlineRowHasManyColumns = computed(() => arrayVisibleColumns.value.length >= 3);
+const isWideInlineColumn = (column: PanelFormField) => (
+  column.fullWidth === true
+  || column.control.kind === "string-array"
+  || column.control.kind === "object"
+  || column.control.kind === "object-array"
+  || column.control.kind === "code"
+  || column.control.kind === "code-files"
+  || (column.control.kind === "text" && column.control.multiline === true)
+);
+const inlineRowFieldGridColumns = computed(() => {
   const columns = arrayVisibleColumns.value;
   if (!columns.length) return undefined;
-  const hasManyColumns = columns.length >= 3;
-  const tracks: string[] = columns.map((column) => {
-    if (column.control.kind === "select") return "minmax(148px, 1.25fr)";
-    return hasManyColumns ? "minmax(96px, 1fr)" : "minmax(0, 1fr)";
-  });
-  if (!off.value && !arrayFixedRows.value) tracks.push("auto");
-  return tracks.join(" ");
+  return columns.map((column) => (
+    column.control.kind === "select" ? "minmax(120px, 1.15fr)" : "minmax(0, 1fr)"
+  )).join(" ");
 });
 /**
  * A local time as HH:mm (the time zone is the owner's own field). Cleared, it is null where the owner's value schema
@@ -375,21 +381,27 @@ function setFrequency(next: FrequencyDraft) {
         v-for="(row, index) in rows"
         :key="rowKey(row, index)"
         class="sdk-form-inline-row"
-        :class="{ 'has-remove': !off && !arrayFixedRows }"
+        :class="{
+          'has-remove': !off && !arrayFixedRows,
+          'is-multi-col': inlineRowHasManyColumns,
+        }"
         :style="{
           '--sdk-inline-cols': String(Math.max(1, arrayVisibleColumns.length)),
-          ...(inlineRowGridColumns ? { gridTemplateColumns: inlineRowGridColumns } : {}),
+          ...(inlineRowFieldGridColumns ? { '--sdk-inline-template': inlineRowFieldGridColumns } : {}),
         }"
         :data-row="path + '/' + index"
       >
-        <form-row-field
-          v-for="child in arrayVisibleColumns"
-          :key="child.path"
-          :field="child"
-          :path="path"
-          :index="index"
-          :disabled="off"
-        ></form-row-field>
+        <div class="sdk-form-inline-row-fields">
+          <form-row-field
+            v-for="child in arrayVisibleColumns"
+            :key="child.path"
+            :class="{ 'is-inline-wide': inlineRowHasManyColumns && isWideInlineColumn(child) }"
+            :field="child"
+            :path="path"
+            :index="index"
+            :disabled="off"
+          ></form-row-field>
+        </div>
         <el-button
           v-if="!off && !arrayFixedRows"
           text
@@ -706,19 +718,25 @@ function setFrequency(next: FrequencyDraft) {
   color: var(--el-text-color-secondary);
   font-size: var(--text-xs);
 }
-/* Compact inline single-row object-array grid (for example HTTP headers or parameter definitions). */
+/* Compact inline object-array grid: 2-column pairs stay single-line; 3+ column rows wrap cleanly inside narrow cards without horizontal scrolling. */
 .sdk-form-inline-rows {
-  overflow-x: auto;
-  padding: 1px;
+  container: sdk-form-inline / inline-size;
 }
 .sdk-form-inline-row {
   display: grid;
-  grid-template-columns: repeat(var(--sdk-inline-cols, 2), minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-sm);
   align-items: start;
 }
 .sdk-form-inline-row.has-remove {
-  grid-template-columns: repeat(var(--sdk-inline-cols, 2), minmax(0, 1fr)) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.sdk-form-inline-row-fields {
+  display: grid;
+  grid-template-columns: var(--sdk-inline-template, repeat(var(--sdk-inline-cols, 2), minmax(0, 1fr)));
+  gap: var(--spacing-sm);
+  align-items: start;
+  min-width: 0;
 }
 .sdk-form-inline-row :deep(.sdk-form-field) {
   min-width: 0;
@@ -740,6 +758,48 @@ function setFrequency(next: FrequencyDraft) {
 }
 .sdk-form-add-inline {
   padding-inline: 0;
+}
+@container sdk-form-inline (max-width: 640px) {
+  .sdk-form-inline-row.is-multi-col {
+    padding: var(--spacing-sm);
+    border: 1px solid var(--ui-divider);
+    border-radius: var(--radius-md);
+    background: var(--el-fill-color-lighter);
+  }
+  .sdk-form-inline-row.is-multi-col > .sdk-form-inline-row-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--spacing-xs) var(--spacing-sm);
+  }
+  .sdk-form-inline-row.is-multi-col > .sdk-form-inline-row-fields > :deep(.is-inline-wide) {
+    grid-column: 1 / -1;
+  }
+  .sdk-form-inline-row.is-multi-col :deep(.sdk-form-field-frame) {
+    display: block;
+  }
+  .sdk-form-inline-row.is-multi-col :deep(.el-form-item__label) {
+    position: static;
+    display: block;
+    width: auto;
+    min-height: 0;
+    height: auto;
+    padding: 0;
+    margin: 0 0 4px;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+    text-align: left;
+    font-size: var(--text-xs);
+    line-height: 1.3;
+    color: var(--el-text-color-secondary);
+  }
+  .sdk-form-inline-row.is-multi-col > .sdk-form-inline-remove {
+    margin-top: 20px;
+  }
+}
+@container sdk-form-inline (max-width: 300px) {
+  .sdk-form-inline-row.is-multi-col > .sdk-form-inline-row-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 /* Compact bordered table editor for object-array fields (fixed-row routing matrices, etc.). */
 .sdk-form-table-wrap {
@@ -780,7 +840,7 @@ function setFrequency(next: FrequencyDraft) {
   margin-bottom: 0;
 }
 .sdk-form-table td.is-select-col {
-  min-width: 148px;
+  min-width: 120px;
 }
 .sdk-form-table td :deep(.el-form-item__label) {
   position: absolute;
