@@ -4,6 +4,7 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.bean.function.FunctionFile;
+import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.dao.FunctionDao;
 import io.ontomato.dataengine.dao.MetricViewStatusWriter;
 import io.ontomato.dataengine.dataAdapter.DslContractViolationException;
@@ -76,6 +77,9 @@ final class OfflineFunctionUpgrade {
           QuerySourceAnalysis.fromDsl(dsl, definitions);
         }
         stored.setFiles(FunctionPackage.parseFilesInput(request.getJSONArray("files")));
+        if (request.containsKey("parameters")) {
+          stored.setParameters(request.getList("parameters", Parameter.class));
+        }
         FunctionDefinitionWriter.clearExplanation(stored);
         var saved = FunctionDefinitionWriter.saveInPlace(functions, stored, definitions, "zh");
         result.put("status", "converted");
@@ -86,10 +90,15 @@ final class OfflineFunctionUpgrade {
         result.put("diagnostic", unsupported.getMessage());
       }
     }
-    stored.setFiles(List.of(
+    var files = new ArrayList<>(List.of(
         new FunctionFile("main.py", "# ontomato-python:2\nraise RuntimeError("
             + JSON.toJSONString("由 4.1.9 升级而来，原脚本未能转换：" + reason) + ")\n"),
         new FunctionFile("legacy/original.py", request.getString("originalCode"))));
+    if (request.containsKey("placeholderParameters")) {
+      stored.setParameters(request.getList("placeholderParameters", Parameter.class));
+      files.add(new FunctionFile("legacy/parameters.json", request.getString("originalParametersJson")));
+    }
+    stored.setFiles(files);
     stored.setPublished(false);
     FunctionDefinitionWriter.clearExplanation(stored);
     FunctionDefinitionWriter.saveInPlace(functions, stored, definitions, "zh");

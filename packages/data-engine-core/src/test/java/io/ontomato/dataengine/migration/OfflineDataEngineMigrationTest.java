@@ -18,6 +18,7 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.bean.metricView.MetricView;
 import io.ontomato.dataengine.dao.BusinessConfigConnectionUpgrade;
 import io.ontomato.dataengine.dao.BusinessConfigDao;
@@ -139,6 +140,10 @@ class OfflineDataEngineMigrationTest {
   void placeholderPreservesTheOriginalFileAndWithdrawsItsMetric() {
     JdbcTemplate jdbc = mock(JdbcTemplate.class);
     var original = function("legacy", "domain-a");
+    var retired = new Parameter();
+    retired.setName("upload");
+    retired.setType("TYPE_VECTOR");
+    original.setParameters(List.of(retired));
     when(jdbc.query(startsWith("SELECT id,"), ArgumentMatchers.<RowMapper<Function>>any(), eq("legacy")))
         .thenReturn(List.of(original));
     when(jdbc.update(startsWith("INSERT INTO function"), any(Object[].class))).thenReturn(1);
@@ -148,21 +153,48 @@ class OfflineDataEngineMigrationTest {
         eq(MetricView.STATUS_UNUSED), anyLong(), isNull(), eq(MetricView.STATUS_PUBLISHED),
         eq(false), eq("metric"), eq("domain-a"))).thenReturn(true);
     String script = "print('legacy output')\n";
+    String originalParameters = "[{\"name\":\"upload\",\"type\":\"TYPE_VECTOR\"}]";
 
     var result = new OfflineFunctionUpgrade(jdbc, new Application().transactions()).apply(
         JSONObject.of("id", "legacy", "domainId", "domain-a", "reason", "无法确认旧取数调用",
-            "originalCode", script, "classDefs", new JSONArray(), "metricIds", JSONArray.of("metric")));
+            "originalCode", script, "classDefs", new JSONArray(), "metricIds", JSONArray.of("metric"),
+            "placeholderParameters", new JSONArray(), "originalParametersJson", originalParameters));
 
     assertEquals("placeholder", result.getString("status"));
     assertEquals(MetricView.STATUS_UNUSED, result.getJSONArray("metrics").getJSONObject(0).getString("status"));
     assertFalse(original.isPublished());
     assertFalse(FunctionPackage.isExplanationReady(original));
     assertEquals(script, FunctionPackage.findFile(original.getFiles(), "legacy/original.py").getContent());
+    assertTrue(original.getParameters().isEmpty());
+    assertEquals(originalParameters, FunctionPackage.findFile(original.getFiles(), "legacy/parameters.json").getContent());
     assertTrue(FunctionPackage.entryContent(original.getFiles()).startsWith("# ontomato-python:2\nraise RuntimeError"));
     assertFalse(FunctionPackage.entryContent(original.getFiles()).contains("legacy/original.py"));
     verify(jdbc).queryForObject(startsWith("UPDATE metric_view"), eq(Boolean.class),
         eq(MetricView.STATUS_UNUSED), anyLong(), isNull(), eq(MetricView.STATUS_PUBLISHED),
         eq(false), eq("metric"), eq("domain-a"));
+  }
+
+  @Test
+  void convertedFileDefinitionUsesTheOwnerWriter() {
+    JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    var original = function("file-action", "domain-a");
+    original.setOperation(Function.OPERATION_WRITE);
+    var retired = new Parameter();
+    retired.setName("upload");
+    retired.setType("TYPE_VECTOR");
+    original.setParameters(List.of(retired));
+    when(jdbc.query(startsWith("SELECT id,"), ArgumentMatchers.<RowMapper<Function>>any(), eq("file-action")))
+        .thenReturn(List.of(original));
+    when(jdbc.update(startsWith("INSERT INTO function"), any(Object[].class))).thenReturn(1);
+
+    var result = new OfflineFunctionUpgrade(jdbc, new Application().transactions()).apply(
+        JSONObject.of("id", "file-action", "domainId", "domain-a", "classDefs", new JSONArray(),
+            "queries", new JSONArray(), "files", JSONArray.of(JSONObject.of(
+                "path", "main.py", "content", "# ontomato-python:2\nprint(parameters['upload']['path'])\n")),
+            "parameters", JSONArray.of(JSONObject.of("name", "upload", "type", Parameter.TYPE_FILE))));
+
+    assertEquals("converted", result.getString("status"));
+    assertEquals(Parameter.TYPE_FILE, original.getParameters().getFirst().getType());
   }
 
   private static Function function(String id, String domain) {
