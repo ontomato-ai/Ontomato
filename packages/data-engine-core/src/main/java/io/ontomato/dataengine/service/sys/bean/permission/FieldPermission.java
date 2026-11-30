@@ -6,8 +6,9 @@ import java.util.LinkedHashMap;
 import java.util.Set;
 
 import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONException;
 import com.alibaba.fastjson2.JSONObject;
-import io.ontomato.dataengine.core.exception.ServiceException;
+import io.ontomato.dataengine.service.OwnerRefusal;
 import io.ontomato.dataengine.util.SystemUtils;
 
 import lombok.AllArgsConstructor;
@@ -57,11 +58,18 @@ public class FieldPermission {
      * Validation before writing. Shares {@link #parse} with {@link #mergePermission}, ensuring that whatever can be stored can definitely be read back.
      */
     public static void validate(String className, String permission) {
+        Map<String, Integer> levels;
         try {
-            parse(permission);
-        } catch (Exception error) {
-            throw new ServiceException("Field permission is not a valid JSON object: className=" + className, error);
+            levels = parse(permission);
+        } catch (JSONException | IllegalArgumentException error) {
+            throw new OwnerRefusal("FIELD_PERMISSION_INVALID",
+                    "Field permission is not a valid JSON object: className=" + className);
         }
+        levels.forEach((field, level) -> {
+            if (level < 0 || level > 2)
+                throw new OwnerRefusal("FIELD_PERMISSION_INVALID", "Invalid field permission level " + level
+                        + " for " + className + "." + field + ", expected 0, 1 or 2");
+        });
     }
 
     /**
