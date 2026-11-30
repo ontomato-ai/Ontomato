@@ -11,6 +11,11 @@ const componentPropSchema = componentPortSchema.extend({
   default: z.string().optional(),
 });
 export const componentConfigSchema = z.array(componentPropSchema);
+export const componentStylePartSchema = z.object({
+  selector: name,
+  description: z.string(),
+}).strict();
+export type ComponentStylePart = z.infer<typeof componentStylePartSchema>;
 /** Use named entries, or a single optional "*" entry for all datum names declared by a projection. */
 export const componentDataSchema = <Result extends z.ZodTypeAny>(result: Result) => z.record(name, z.object({
   results: result,
@@ -46,6 +51,8 @@ export const componentDeclarationBase = <Data extends z.ZodTypeAny, Input extend
   outputs: z.record(name, output).optional(),
   /** Read-only outputs exposed to the panel without requiring writable public state (read via usePanelOutput / outputs). */
   readOnlyOutputs: z.record(name, output).optional(),
+  /** CSS style part selectors published in this release for panel appearance overrides. */
+  parts: z.array(componentStylePartSchema).optional(),
   ports: z.object({
     props: componentConfigSchema,
     events: z.array(componentPortSchema),
