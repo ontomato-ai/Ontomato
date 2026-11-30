@@ -557,9 +557,8 @@ describe("AutotestRun live panel reads, operations, and ops-test-run panel", () 
     expect(mod).not.toContain("setInterval");
     expect(html).not.toContain("<el-");
     expect(html).not.toContain("--el-");
-    expect(desc.manifest.members.runForm.config).toMatchObject({
+    expect(desc.manifest.members.runForm.config).toEqual({
       actions: "none",
-      persistDraft: true,
     });
     expect(desc.manifest.members.runTerminal.component).toBe("LogTerminal");
     expect(desc.manifest.members.progressCard.component).toBe("MetricCard");

@@ -22,8 +22,7 @@
           "createForm": "createForm"
         },
         "config": {
-          "actions": "none",
-          "persistDraft": true
+          "actions": "none"
         },
         "name": "Test run configuration",
         "description": "Configure concurrency, rounds, per-case timeout, mode, case set, or temporary test inputs",
