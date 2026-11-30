@@ -249,4 +249,9 @@ public class VectorResourceServiceImpl implements VectorResourceService {
 		return vectorResourceDao.getFile(indexName, fileName);
 	}
 
+	@Override
+	public String storedFileName(String indexName, String fileName) {
+		return vectorResourceDao.storedFileName(indexName, fileName);
+	}
+
 }

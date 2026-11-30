@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
 import type { PanelRecordFile } from "@ontomato/contracts/panel-projection";
-import { recordFileDisplayName } from "./record-field";
+import { recordFileDisplayName, recordFileDownloadName, recordFileDownloadUrl } from "./record-field";
 
 /** Owner-declared files in a record field, shown as compact entries with open/download affordances. */
 defineProps<{
@@ -30,8 +30,8 @@ const { t } = useI18n();
         >{{ t("common.view") }}</a>
         <a
           class="sdk-record-file-action"
-          :href="file.url"
-          :download="recordFileDisplayName(file, fileIndex, t)"
+          :href="recordFileDownloadUrl(file)"
+          :download="recordFileDownloadName(file, fileIndex, t)"
         >{{ t("common.download") }}</a>
       </div>
       <div v-if="file.excerpt" class="sdk-record-file-excerpt">{{ file.excerpt }}</div>

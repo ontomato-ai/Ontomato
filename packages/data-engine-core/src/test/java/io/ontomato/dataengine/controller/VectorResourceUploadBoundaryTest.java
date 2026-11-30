@@ -198,4 +198,32 @@ class VectorResourceUploadBoundaryTest {
 		assertEquals(JSON.parseArray("[{\"path\":\"sb_1_v01/sandbox.pdf\",\"text\":\"sandbox text\",\"name\":\"sandbox.pdf\"}]"),
 				sandboxUpdate.getValue().getJSONArray("files"));
 	}
+
+	@Test
+	void resourceDownloadNamesInlineAndAttachmentResponses() throws Exception {
+		var controller = new VectorResourceController();
+		var vectors = mock(VectorResourceService.class);
+		ReflectionTestUtils.setField(controller, "vectorResourceService", vectors);
+		java.io.File file = java.nio.file.Files.createTempFile("vector-resource", ".pdf").toFile();
+		java.nio.file.Files.writeString(file.toPath(), "pdf bytes", StandardCharsets.UTF_8);
+		when(vectors.getFile("vector-x", "u1.pdf")).thenReturn(file);
+		when(vectors.storedFileName("vector-x", "u1.pdf")).thenReturn("年度报告 中文.pdf");
+
+		var inline = controller.download("vector-x", "u1.pdf", false);
+		var attachment = controller.download("vector-x", "u1.pdf", true);
+		assertEquals(org.springframework.http.MediaType.APPLICATION_PDF, inline.getHeaders().getContentType());
+		String inlineDisposition = inline.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION);
+		String attachmentDisposition = attachment.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION);
+		assertTrue(inlineDisposition.startsWith("inline;"));
+		assertTrue(attachmentDisposition.startsWith("attachment;"));
+		assertTrue(inlineDisposition.contains("filename*=UTF-8''"));
+		assertTrue(inlineDisposition.contains("%E4%B8%AD%E6%96%87"));
+		assertTrue(attachmentDisposition.contains("%E5%B9%B4%E5%BA%A6%E6%8A%A5%E5%91%8A"));
+
+		when(vectors.storedFileName("vector-x", "u1.pdf")).thenReturn(null);
+		var fallback = controller.download("vector-x", "u1.pdf", true);
+		String fallbackDisposition = fallback.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION);
+		assertTrue(fallbackDisposition.startsWith("attachment;"));
+		assertTrue(fallbackDisposition.contains("u1.pdf"));
+	}
 }
