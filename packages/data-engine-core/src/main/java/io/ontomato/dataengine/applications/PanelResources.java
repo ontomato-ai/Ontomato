@@ -77,12 +77,6 @@ public class PanelResources {
         if (icon != null) submit(new IconReference("icon", domain, icon), List.of(), new HttpHeaders(), locale, Void.class);
     }
 
-    public List<EntryContentCandidates> requireUsableRegistration(String domain, String framePanelId, List<ApplicationPanelUse> uses,
-            ApplicationCatalog.Delivery delivery, JsonNode theme, String icon, Locale locale,
-            List<InitialEntryRoot> initialOpenEntries) {
-        return requireUsableRegistration(domain, null, framePanelId, uses, delivery, theme, icon, locale, initialOpenEntries);
-    }
-
     /** Requires the current Java registrant to be able to use each declared root and the application frame. */
     public List<EntryContentCandidates> requireUsableRegistration(String domain, String applicationId, String framePanelId, List<ApplicationPanelUse> uses,
             ApplicationCatalog.Delivery delivery, JsonNode theme, String icon, Locale locale,
