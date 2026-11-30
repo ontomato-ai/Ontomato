@@ -555,6 +555,18 @@ describe("PI 1.4.0 RPC plugin", () => {
     await resumed.close();
   });
 
+  it("keeps PI tool guidance with the custom role and excludes PI documentation", async () => {
+    const requests = await configure(() => ({ status: "answer", text: "Done" }));
+    const session = await open();
+    expect((await turn(session, host(), input("start", "Use your tools"))).stopReason).toBe("stop");
+    const system = requests[0]!.messages[0]!.content;
+    expect(system).toMatch(/^Only use platform resources\./);
+    expect(system).toMatch(/<tools>\n- read:/);
+    expect(system).toMatch(/<rules>[\s\S]*Use read to examine files[\s\S]*<\/rules>/);
+    expect(system).not.toMatch(/<docs>|Pi documentation/);
+    await session.close();
+  });
+
   it("discovers only the mounted skills and passes the explicit system prompt", async () => {
     const requests = await configure(() => ({ status: "answer", text: "Done" }));
     const selected = join(root, "selected", "selected-probe");

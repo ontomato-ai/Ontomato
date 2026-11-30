@@ -102,6 +102,16 @@ export default function (pi) {
     ]) pi.registerTool({ ...tool, executionMode: "sequential" });
   }
 
+  pi.on("before_agent_start", event => {
+    const options = event.systemPromptOptions;
+    const { customPrompt } = options;
+    options.customPrompt = undefined;
+    const nativePrompt = event.systemPrompt;
+    options.customPrompt = customPrompt;
+    const [, tools, rules] = nativePrompt.match(/^<tools>\n([\s\S]*?)\n<\/tools>\n\n<rules>\n([\s\S]*?)\n<\/rules>$/m);
+    Object.assign(options.sections, { tools, rules });
+  });
+
   const pendingInputs = new Set();
   pi.on("input", async (event, ctx) => {
     if (event.source !== "rpc") return;
