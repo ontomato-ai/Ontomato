@@ -116,6 +116,28 @@ class ActionFormTest {
     JSONObject parametersControl = field(form, "/function/parameters").getJSONObject("control");
     assertEquals("object-array", parametersControl.getString("kind"));
     assertEquals("inline", parametersControl.getString("presentation"));
+    JSONArray parameterTypeOptions = field(parametersControl.getJSONArray("itemFields"), "/type")
+        .getJSONObject("control").getJSONArray("options");
+    assertEquals(
+        List.of(
+            Parameter.TYPE_STRING,
+            Parameter.TYPE_NUMBER,
+            Parameter.TYPE_TIME,
+            Parameter.TYPE_STRING_ARRAY,
+            Parameter.TYPE_NUMBER_ARRAY,
+            Parameter.TYPE_TIME_ARRAY,
+            Parameter.TYPE_FILE),
+        parameterTypeOptions.stream().map(opt -> ((JSONObject) opt).getString("value")).toList());
+    assertEquals(
+        List.of(
+            "PanelForm.parameter.type.string",
+            "PanelForm.parameter.type.number",
+            "PanelForm.parameter.type.time",
+            "PanelForm.parameter.type.stringArray",
+            "PanelForm.parameter.type.numberArray",
+            "PanelForm.parameter.type.timeArray",
+            "PanelForm.parameter.type.file"),
+        parameterTypeOptions.stream().map(opt -> ((JSONObject) opt).getString("label")).toList());
   }
 
   @Test

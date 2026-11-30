@@ -1736,6 +1736,34 @@
     "value": "Type"
   },
   {
+    "key": "PanelForm.parameter.type.string",
+    "value": "String"
+  },
+  {
+    "key": "PanelForm.parameter.type.number",
+    "value": "Number"
+  },
+  {
+    "key": "PanelForm.parameter.type.time",
+    "value": "Time"
+  },
+  {
+    "key": "PanelForm.parameter.type.stringArray",
+    "value": "String array"
+  },
+  {
+    "key": "PanelForm.parameter.type.numberArray",
+    "value": "Number array"
+  },
+  {
+    "key": "PanelForm.parameter.type.timeArray",
+    "value": "Time array"
+  },
+  {
+    "key": "PanelForm.parameter.type.file",
+    "value": "File"
+  },
+  {
     "key": "PanelForm.parameter.description",
     "value": "Description"
   },

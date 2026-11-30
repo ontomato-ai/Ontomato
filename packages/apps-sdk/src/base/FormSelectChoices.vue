@@ -36,6 +36,7 @@ const helpIcon = curatedIcon("circle-help");
 const isList = computed(() => props.control.presentation === "checklist" || props.control.presentation === "tree");
 const isCheckbox = computed(() => props.control.presentation === "checkbox");
 const hasDescribedOptions = computed(() => props.control.options.some(optionNote));
+const fitDropdownToInput = computed(() => hasDescribedOptions.value || Boolean(props.control.multiple));
 const dropdownFilterable = computed(() => Boolean(props.control.filterable || props.control.allowCreate));
 const dropdownClearable = computed(() => props.control.clearable ?? (!props.required && !props.control.multiple));
 const dropdownCollapseTags = computed(() => Boolean(props.control.multiple && props.control.collapseTags));
@@ -251,7 +252,7 @@ const tagEntry = computed(() => {
       :collapse-tags-tooltip="dropdownCollapseTags"
       :value-on-clear="() => undefined"
       :default-first-option="control.allowCreate"
-      :fit-input-width="hasDescribedOptions || control.multiple"
+      :fit-input-width="fitDropdownToInput"
       :placeholder="control.placeholder ?? undefined"
       :aria-label="label"
       :disabled="disabled"
@@ -266,10 +267,10 @@ const tagEntry = computed(() => {
         :value="optionKey(option, index)"
         :label="option.label"
         :disabled="option.disabled"
-        :title="optionNote(option) || undefined"
-        :class="optionNote(option) ? 'sdk-reference-option-described' : 'sdk-form-select-option-wrap'"
+        :title="optionNote(option) || option.label"
+        :class="optionNote(option) ? 'sdk-reference-option-described' : (fitDropdownToInput ? 'sdk-form-select-option-wrap' : 'sdk-form-select-option-single')"
       >
-        <span :class="optionNote(option) ? 'sdk-reference-option-label' : 'sdk-form-select-option-label'">{{ option.label }}</span>
+        <span :class="optionNote(option) ? 'sdk-reference-option-label' : (fitDropdownToInput ? 'sdk-form-select-option-label' : 'sdk-form-select-option-single-label')">{{ option.label }}</span>
         <span v-if="optionNote(option)" class="sdk-reference-option-description">{{ optionNote(option) }}</span>
       </el-option>
       <el-option

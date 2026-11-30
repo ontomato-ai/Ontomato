@@ -290,6 +290,46 @@ describe("group E pack 1 form control enhancements", () => {
     expect(wrapper.get(".sdk-form-object").classes()).toContain("is-panel");
     expect(wrapper.get(".sdk-form-object").classes()).toContain("is-multi-col");
   });
+
+  it("allocates readable width for select columns in multi-column inline object-arrays and keeps plain single-select options single-line", () => {
+    const plainTypeOptions = [
+      { value: "TYPE_STRING", label: "字符串", description: null, disabled: false, disabledReason: null },
+      { value: "TYPE_STRING_ARRAY", label: "字符串数组", description: null, disabled: false, disabledReason: null },
+      { value: "TYPE_FILE", label: "文件", description: null, disabled: false, disabledReason: null },
+    ];
+    const { wrapper } = draw({
+      kind: "object-array",
+      presentation: "inline",
+      itemFields: [
+        { path: "/name", label: "Name", required: false, readOnly: false, valueSchema: {}, control: { kind: "text" } },
+        { path: "/type", label: "Type", required: false, readOnly: false, valueSchema: {}, control: { kind: "select", options: plainTypeOptions } },
+        { path: "/description", label: "Description", required: false, readOnly: false, valueSchema: {}, control: { kind: "text" } },
+        { path: "/sample", label: "Sample", required: false, readOnly: false, valueSchema: {}, control: { kind: "text" } },
+        { path: "/classNames", label: "Classes", required: false, readOnly: false, valueSchema: {}, control: { kind: "string-array" } },
+      ],
+    }, [{ name: "doc", type: "TYPE_FILE", description: "", sample: "", classNames: [] }]);
+
+    const row = wrapper.get(".sdk-form-inline-row");
+    expect(row.attributes("style")).toContain(
+      "grid-template-columns: minmax(96px, 1fr) minmax(148px, 1.25fr) minmax(96px, 1fr) minmax(96px, 1fr) minmax(96px, 1fr) auto",
+    );
+    const selectCmp = wrapper.getComponent({ name: "ElSelect" });
+    expect(selectCmp.props("fitInputWidth")).toBe(false);
+    const options = wrapper.findAllComponents(ElOption);
+    expect(options).toHaveLength(3);
+    for (const option of options) {
+      expect(option.classes()).toContain("sdk-form-select-option-single");
+      expect(option.classes()).not.toContain("sdk-form-select-option-wrap");
+      expect(option.find(".sdk-form-select-option-single-label").exists()).toBe(true);
+    }
+
+    const multi = draw({ kind: "select", multiple: true, options: plainTypeOptions }, ["TYPE_STRING"]);
+    expect(multi.wrapper.getComponent({ name: "ElSelect" }).props("fitInputWidth")).toBe(true);
+    for (const option of multi.wrapper.findAllComponents(ElOption)) {
+      expect(option.classes()).toContain("sdk-form-select-option-wrap");
+      expect(option.find(".sdk-form-select-option-label").exists()).toBe(true);
+    }
+  });
 });
 
 describe("owner form number placeholder", () => {
