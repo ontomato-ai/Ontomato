@@ -558,8 +558,7 @@ export async function readBuilderSourceFiles(ctx: AuthorizedProjectContext, comm
     });
   }
   if (ctx.live) {
-    const assets = await applicationAssetsStore.listAll(ctx.domainId, ctx.appId);
-    const derived = serializeApplicationSource({ ...ctx.live.snapshot, assets });
+    const derived = serializeApplicationSource({ ...ctx.live.snapshot, assets: [] });
     return derived.map(file => ({ path: file.path, size: decodeWorkspaceFileBytes(file).byteLength }));
   }
   return [];
@@ -572,8 +571,7 @@ export async function readBuilderSourceFile(ctx: AuthorizedProjectContext, fileP
     return { path: filePath, bytes };
   }
   if (ctx.live) {
-    const assets = await applicationAssetsStore.listAll(ctx.domainId, ctx.appId);
-    const derived = serializeApplicationSource({ ...ctx.live.snapshot, assets });
+    const derived = serializeApplicationSource({ ...ctx.live.snapshot, assets: [] });
     const match = derived.find(file => file.path === filePath);
     if (!match) throw new HttpError(404, `File '${filePath}' not found`, "NOT_FOUND");
     return { path: filePath, bytes: decodeWorkspaceFileBytes(match) };
