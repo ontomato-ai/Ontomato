@@ -41,8 +41,18 @@ public final class ActionDerivedPanelPresentation {
   public ActionDerivedPanelPresentation(ObjectNode action, Function<String, String> translate) {
     this.action = action;
     this.definition = action.path("definition");
-    this.primaryKey = action.get("id").textValue();
+    this.primaryKey = action.path("id").asText("");
     this.translate = translate;
+  }
+
+  /** Present a standalone Function (or a MetricView's embedded read Function) as AnnotatedCode. */
+  public static ObjectNode forFunction(ObjectNode functionNode, Function<String, String> translate) {
+    var wrapper = JSON.objectNode();
+    wrapper.put("id", functionNode.path("id").asText(""));
+    wrapper.set("function", functionNode);
+    if (functionNode.has("codeSegments")) wrapper.set("codeSegments", functionNode.get("codeSegments"));
+    if (functionNode.has("businessMeaning")) wrapper.set("businessMeaning", functionNode.get("businessMeaning"));
+    return new ActionDerivedPanelPresentation(wrapper, translate).annotatedExplanation();
   }
 
   public ObjectNode derivedSummary() {
@@ -173,9 +183,53 @@ public final class ActionDerivedPanelPresentation {
     var pattern = parameterPattern();
     var result = JSON.objectNode().put("language", "python");
     var function = action.path("function");
-    if (function.hasNonNull("code")) result.set("code", function.get("code"));
+    var rawFiles = function.path("files");
+    if (rawFiles.isArray() && !rawFiles.isEmpty()) {
+      var filesArray = result.putArray("files");
+      String singleCode = null;
+      for (JsonNode file : rawFiles) {
+        String path = file.path("path").asText(FunctionPackage.ENTRY_PATH);
+        String content = file.path("content").asText("");
+        filesArray.addObject()
+            .put("path", path)
+            .put("content", content)
+            .put("language", fileLanguage(path));
+        if (rawFiles.size() == 1 || FunctionPackage.ENTRY_PATH.equals(path)) {
+          singleCode = content;
+        }
+      }
+      if (rawFiles.size() == 1 && singleCode != null) {
+        result.put("code", singleCode);
+      }
+    }
     var segments = result.putArray("segments");
     for (JsonNode segment : action.path("codeSegments")) segments.add(annotatedSegment(segment, pattern));
+    var sourceAnalysis = function.path("returnDef").path("sourceAnalysis");
+    if (sourceAnalysis.isObject()) {
+      var projected = FunctionPackage.projectOutputColumns(
+          com.alibaba.fastjson2.JSON.parseObject(sourceAnalysis.toString()));
+      if (!projected.isEmpty()) {
+        var columns = result.putArray("outputColumns");
+        for (int i = 0; i < projected.size(); i++) {
+          var col = projected.getJSONObject(i);
+          var out = columns.addObject()
+              .put("key", col.getString("key"))
+              .put("label", col.getString("label"))
+              .put("transform", col.getString("transform"));
+          var sources = out.putArray("sources");
+          var rawSources = col.getJSONArray("sources");
+          if (rawSources != null) {
+            for (int j = 0; j < rawSources.size(); j++) {
+              var src = rawSources.getJSONObject(j);
+              sources.addObject()
+                  .put("className", src.getString("className"))
+                  .put("attrName", src.getString("attrName"))
+                  .put("use", src.getString("use"));
+            }
+          }
+        }
+      }
+    }
     var meaning = action.path("businessMeaning");
     var operations = meaning.path("operations");
     var negativeEffect = meaning.path("negativeEffect");
@@ -189,6 +243,14 @@ public final class ActionDerivedPanelPresentation {
     }
     if (!summary.isEmpty()) result.set("summary", summary);
     return result;
+  }
+
+  private static String fileLanguage(String path) {
+    if (path == null) return "python";
+    String lower = path.toLowerCase(Locale.ROOT);
+    if (lower.endsWith(".json")) return "json";
+    if (lower.endsWith(".py")) return "python";
+    return "text";
   }
 
   private static String effectGroup(String kind) {
@@ -349,8 +411,13 @@ public final class ActionDerivedPanelPresentation {
 
   private ObjectNode annotatedSegment(JsonNode segment, Pattern pattern) {
     var kind = segment.get("kind").textValue();
-    var result = JSON.objectNode().put("id", segment.get("id").textValue()).put("kind", kind)
-        .put("kindLabel", segment.get("kindLabel").textValue()).put("title", segment.get("title").textValue())
+    var file = segment.path("file").asText(FunctionPackage.ENTRY_PATH);
+    if (file.isBlank()) file = FunctionPackage.ENTRY_PATH;
+    var kindLabel = segment.hasNonNull("kindLabel") && !segment.get("kindLabel").asText("").isBlank()
+        ? segment.get("kindLabel").asText()
+        : translate.apply("ActionSegment.kind." + kind);
+    var result = JSON.objectNode().put("id", segment.get("id").textValue()).put("file", file).put("kind", kind)
+        .put("kindLabel", kindLabel).put("title", segment.get("title").textValue())
         .put("tone", segmentTone(kind));
     result.set("lineRange", lineRange(segment));
     var note = segment.path("narrative").asText("");

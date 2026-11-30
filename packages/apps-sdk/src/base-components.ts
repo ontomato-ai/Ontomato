@@ -36,6 +36,7 @@ export const baseComponents = {
   // The platform's interface components a panel draws its own parts with, as template tags (never imported by a panel).
   MarkdownView: () => import("@ontomato/foundation-ui/markdown").then(module => module.MarkdownView),
   CodeEditor: () => import("@ontomato/foundation-ui/code").then(module => module.CodeEditor),
+  FileBundleEditor: () => import("./base/FileBundleEditor.vue").then(module => module.default),
   EChart: () => import("@ontomato/foundation-ui/chart").then(module => module.EChart),
   FormFields: () => import("@ontomato/foundation-ui/form").then(module => module.FormFields),
   TablePreview: () => import("@ontomato/foundation-ui/preview").then(module => module.TablePreview),

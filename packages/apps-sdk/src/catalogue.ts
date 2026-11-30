@@ -1063,7 +1063,7 @@ const components: readonly ComponentMetadata[] = [
     role: "presentation",
     group: "content",
     meaning:
-      "Draws line-numbered source code beside the annotation segments that explain it, with the two panes kept in step; use to show why an action or query reads as it does.\n\n- Highlighting is token-based and only where the language is known; nothing is executed and nothing is inferred from the code's meaning.\n- A segment and a line select each other: a choice in one pane scrolls and marks the other, and clearing the choice clears both.\n- Code that no longer matches what is annotated is said so in place rather than silently reconciled.\n- A reference inside an annotation is handed to the page as a selection; it is not navigated from here.",
+      "Draws line-numbered source code beside the annotation segments that explain it, with the two panes kept in step; supports single-file payloads, multi-file bundles with file tabs, and optional output column lineage (`outputColumns`).\n\n- Highlighting is token-based and only where the language is known; nothing is executed and nothing is inferred from the code's meaning.\n- Single-file payloads keep the clean two-pane view with no extra file switcher; multi-file payloads add a file tab bar above the code pane and switch files automatically when a segment in another file is chosen.\n- A segment and a line select each other: a choice in one pane scrolls and marks the other, and clearing the choice clears both.\n- Code or file bundles that no longer match what is annotated are marked outdated in place rather than silently reconciled.\n- A reference inside an annotation is handed to the page as a selection; it is not navigated from here.",
     effects: "Reads the bound object's annotatedCode datum as the reader; writes only the panel's own segment selection state and read-only outputs.",
     bindsElement: ["PlatformObjectType:*"],
     data: {
@@ -1071,6 +1071,7 @@ const components: readonly ComponentMetadata[] = [
     },
     inputs: {
       currentCode: { kind: "scalar", type: "string" },
+      currentFiles: { kind: "json" },
       activeSegmentId: { kind: "scalar", type: "string" },
       language: { kind: "scalar", type: "string" },
     },
@@ -1281,6 +1282,16 @@ const components: readonly ComponentMetadata[] = [
       },
     },
     configProps: [],
+  }),
+  defineComponentMeta({
+    componentId: "FileBundleEditor",
+    module: "@ontomato/sdk/base",
+    exportName: "FileBundleEditor",
+    role: "control",
+    group: "content",
+    meaning:
+      "Edits an ordered multi-file code bundle (`Array<{ path, content }>`) with a file tab bar and syntax-highlighted editor; pins the entry file (`main.py`) first, protects it from rename or deletion, validates added or renamed `.py`/`.json` relative paths, and switches cleanly to read-only presentation. In a panel, write `<file-bundle-editor>` in the template without an import, or receive it automatically from an owner form field with control `{ kind: \"code-files\" }`.",
+    configProps: ["modelValue", "disabled", "readOnly", "entryPath", "minHeight"],
   }),
 ];
 

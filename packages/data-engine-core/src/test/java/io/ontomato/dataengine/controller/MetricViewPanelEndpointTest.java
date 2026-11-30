@@ -351,8 +351,8 @@ class MetricViewPanelEndpointTest {
     LangService langService = mock(LangService.class);
     when(langService.get(anyString(), anyString())).thenAnswer(call -> call.getArgument(1));
     JSONObject values = MetricViewForm.defaults();
-    values.getJSONObject("function").put("queryPackage", JSONObject.of("manifest", JSONObject.of(
-        "parameterDefs", JSONArray.of(JSONObject.of("name", "amount", "type", "TYPE_NUMBER")))));
+    values.getJSONObject("function").put("parameters",
+        JSONArray.of(JSONObject.of("name", "amount", "type", "TYPE_NUMBER")));
     JSONObject description = MetricViewForm.describe(values, List.of(), null, "en", langService);
     when(metricViewService.form(any(), eq("en"), any(SubjectContext.class))).thenReturn(description);
 

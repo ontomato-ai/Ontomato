@@ -5,18 +5,14 @@
 dataset execution receipt and exact recipe. The same graph supplies permission
 dependencies and the renderer; there is no second display graph or permission verdict from an agent.
 
-The contract is introduced before the producer cutover. New datasets will always
-carry it; existing stored datasets may omit it and must not be reverse-engineered
-by the UI. Initial class scope remains `classNames`, unrelated to this result graph.
+Current dataset outputs carry this graph. Historical snapshots may omit it.
+Initial class scope remains `classNames`.
 
 ## Rendering and identity
 
-- `queries` identifies declared DSL occurrences in a [query package](query-package.md).
-  Java derives each DSL graph and composes the model's Python computation fragment
-  by stable query/output-key references. Intermediate DSL outputs become project
-  nodes before composition. The Python fragment remains a declaration, not a
-  runtime taint proof or static lineage analysis. Reusable Function filters retain
-  symbolic parameter expressions.
+- `queries` identifies DSL query occurrences when the graph is derived from DSL.
+  For a Python [Function](function-package.md), Java converts accepted output
+  column sources and transformations into fields, operations and output nodes.
 - `nodes` contains class occurrences (query, class and variable), extracted fields,
   operations and final output columns. Repeated classes/self joins have different
   IDs. Node/edge/filter/query IDs are unique within the graph, not ontology IDs.
@@ -48,17 +44,16 @@ ownership, hop-range, unique-output and dependency-cycle checks run in both
 Java reads the graph only through that structural and reference validation: it does not
 resolve ontology references, derive execution provenance or apply user permissions from it.
 
-The preparation/Function cutover will replace single-source `outKeyRefs` as the
-live permission input. Legacy stored declarations are handled at their read
-boundary, never as a second set of editable graph facts.
+New saved read Functions keep the accepted subgraph in
+`returnDef.sourceAnalysis`. Java uses it to mask final columns and verify their
+keys against the actual rows.
 
 `examples/query-subgraphs.json` contains `singleDsl` (relation, filter, grouping,
 aggregation) and `pythonMerge` (two queries, join and derived output). Both are
 invented examples; labels are already prepared for display.
 
-Persisted outKeyRefs are converted only to evaluate permissions at the read boundary.
-The conversion is not written back or published as a complete display subgraph.
-Legacy metric results retain their declared keys as labels and may omit sourceAnalysis.
-New package datasets require explicit output labels, but no model-written DSL
-source graph. Java derives DSL sources and composes only the Python computation
-fragment. Java does not infer or improve labels.
+Historical v1 datasets can retain their declared output keys and omit source
+analysis. For current outputs Java derives pure DSL sources directly. For
+one-shot Python deliveries it validates output sources using the files, the
+DSL queries actually executed and the returned column keys. Delivery authors
+supply column labels in the reader's language.

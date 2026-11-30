@@ -63,12 +63,26 @@ public class OntologyQueryController {
     return ontology.distinct(body, access(request));
   }
   @PostMapping("/ontology/query/execute-dsl")
-  public Object execute(@RequestBody JSONObject body, HttpServletRequest request) {
-    if (body.keySet().equals(java.util.Set.of("queryRef")))
-      return ontology.executePackage(body.getJSONObject("queryRef"), access(request));
-    if (!body.keySet().equals(java.util.Set.of("dsl")))
-      throw new IllegalArgumentException("Only dsl is accepted; identity comes from credentials");
-    return ontology.execute(body.getJSONObject("dsl"), access(request));
+  public Object executeDsl(@RequestBody JSONObject body, HttpServletRequest request) {
+    if (body.size() != 1 || !(body.get("dsl") instanceof Map<?, ?> dsl) || dsl.isEmpty())
+      throw new IllegalArgumentException("Expected a single non-empty DSL object in the dsl property");
+    var result = ontology.execute(body.getJSONObject("dsl"), access(request));
+    validateSingleTableResult(result);
+    return result;
+  }
+
+  private static void validateSingleTableResult(Map<String, Object> result) {
+    Object rawData = result == null ? null : result.get("data");
+    if (!(rawData instanceof java.util.List<?> data) || data.size() != 1
+        || !(data.get(0) instanceof Map<?, ?> datum)
+        || !(datum.get("answer") instanceof java.util.List<?> rows)) {
+      throw new IllegalArgumentException("Ontology DSL query must return a single table");
+    }
+    for (Object row : rows) {
+      if (!(row instanceof Map<?, ?>)) {
+        throw new IllegalArgumentException("Ontology DSL result rows must be objects");
+      }
+    }
   }
   @PostMapping("/ontology/query/metrics/search")
   public Object metrics(@RequestBody JSONObject body, HttpServletRequest request) {
@@ -111,10 +125,17 @@ public class OntologyQueryController {
       throw new ResponseStatusException(
           HttpStatus.FORBIDDEN, "Final output requires the end user credential");
     String id = body.getString("submissionId"), lang = language(request);
-    if (!java.util.Set.of("package", "metric").contains(body.getJSONObject("recipe").getString("kind")))
-      throw new IllegalArgumentException("New outputs require a query package or metric reference");
-    if ("package".equals(body.getJSONObject("recipe").getString("kind")))
-      body.getJSONObject("recipe").put("package", QueryPackage.accept(body.getJSONObject("recipe").getJSONObject("package")));
+    String kind = body.getJSONObject("recipe").getString("kind");
+    if (!java.util.Set.of("files", "metric").contains(kind))
+      throw new IllegalArgumentException("New outputs require a files bundle or metric reference");
+    if ("files".equals(kind)) {
+      var recipe = body.getJSONObject("recipe");
+      var accepted = FunctionPackage.accept(FunctionPackage.parseFilesInput(recipe.get("files")), java.util.List.of(), lang);
+      var normalized = new com.alibaba.fastjson2.JSONArray();
+      for (var file : accepted)
+        normalized.add(JSONObject.of("path", file.getPath(), "content", file.getContent()));
+      recipe.put("files", normalized);
+    }
     return jobs.start(
         id,
         access.user(),

@@ -1,23 +1,16 @@
-import { readFile, writeFile, mkdir, rename, rm } from "node:fs/promises";
+import { writeFile, mkdir, rename, rm } from "node:fs/promises";
 import { randomUUID, createHash } from "node:crypto";
 import path from "node:path";
-import { collectPackage } from "../shared/query-package.mjs";
-import { parseJsonText } from "../shared/json-input.mjs";
+import { collectFunctionFiles, fileArguments, readJsonFile as json } from "../shared/function-files.mjs";
 
 const base = process.env.ONTOMATO_ONTOLOGY_URL?.replace(/\/$/, "");
 if (!base) throw new Error("Set ONTOMATO_ONTOLOGY_URL (see SKILL.md)");
-const [command, entry, ...flags] = process.argv.slice(2);
+const [command, ...flags] = process.argv.slice(2);
 const active = flags.includes("--active");
 const args = flags.filter(flag => flag !== "--active");
 if (!["deliver", "preview", "begin", "close"].includes(command))
-  throw new Error("Use deliver @query with --meta @delivery.json [--out outputs/result.dataset.json]");
-const json = async (file) => parseJsonText(await readFile(file.replace(/^@/, ""), "utf8"), file.replace(/^@/, ""));
-const options = {};
-for (let i = 0; i < args.length; i += 2) {
-  if (!["--meta", "--params", "--out"].includes(args[i]) || !args[i + 1] || options[args[i]])
-    throw new Error("Invalid or duplicate delivery option: " + args[i]);
-  options[args[i]] = args[i + 1];
-}
+  throw new Error("Use deliver work/query.json --meta @delivery.json [--out outputs/result.dataset.json]");
+const { files, options } = fileArguments(args, ["--meta", "--params", "--out"]);
 const headers = {
   ...(process.env.ONTOMATO_EXECUTION_CALLBACK ? { "X-Ontomato-Callback-Credential": process.env.ONTOMATO_EXECUTION_CALLBACK } : {}),
   "content-type": "application/json", tk: process.env.ONTOMATO_TK ?? "",
@@ -28,13 +21,13 @@ const headers = {
   ...(process.env.ONTOMATO_SESSION_ID ? { "X-Ontomato-Session-Id": process.env.ONTOMATO_SESSION_ID } : {}),
 };
 let input = {};
-if (command === "begin") input = await json(entry);
+if (command === "begin") input = await json(files[0]);
 else if (command !== "close") {
   if (!options["--meta"]) throw new Error("--meta @delivery.json is required");
   const { columnLabels, ...description } = await json(options["--meta"]);
-  const queryPackage = await collectPackage(entry);
+  const sourceFiles = await collectFunctionFiles(files, "work");
   input = { ...description, recipe: {
-    kind: "package", package: queryPackage,
+    kind: "files", files: sourceFiles,
     parameters: options["--params"] ? await json(options["--params"]) : {}, columnLabels,
   } };
 }
@@ -119,4 +112,4 @@ await rename(temporary, output);
 console.log(JSON.stringify({ path: target, rowCount: result.dataset.rows.length, columns: result.dataset.columns,
   truncation: result.dataset.truncation, receiptId: result.dataset.execution.receiptId,
   ...(result.dataset.rows.length <= 10 ? { rows: result.dataset.rows } : {}),
-  packageSha256: result.dataset.recipe.packageSha256 }));
+  filesSha256: result.dataset.recipe.filesSha256 }));

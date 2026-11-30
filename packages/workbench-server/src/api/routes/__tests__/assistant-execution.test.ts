@@ -137,7 +137,6 @@ it("marks every callback request of a preview run", async () => {
    "workbench/api/workspaces/8f5df4a4-e30b-48cb-831a-33b759144f76", "ontology/ontology/ai/sessions/8f5df4a4-e30b-48cb-831a-33b759144f76"])
    expect(await marked(entry, "DELETE"), entry).toBe('preview');
  // Reads, definition writes and platform writes carry it too; their owners judge permission as they do live.
- expect(await marked("ontology/writeFunctionOperation/query")).toBe('preview');
  expect(await marked("ontology/ontology/query/execute-dsl")).toBe('preview');
  expect(await marked("ontology/function/save")).toBe('preview');
  expect(await marked("ontology/action/setStatus")).toBe('preview');

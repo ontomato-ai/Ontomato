@@ -11,7 +11,7 @@ permissions, records where the data came from and writes the file. One command d
 the workspace root, where `<this-skill>` is the directory this SKILL.md is in:
 
 ```sh
-node <this-skill>/scripts/dataset.mjs deliver @work/q.json --meta @work/delivery.json --active [--out outputs/name.dataset.json]
+node <this-skill>/scripts/dataset.mjs deliver work/q.json --meta @work/delivery.json --active [--out outputs/name.dataset.json]
 ```
 
 `--active` delivers into the retrieval the platform started for you; leave it out only outside the
@@ -19,16 +19,18 @@ product (see the end of this file).
 
 ## The query logic package
 
-What you deliver is a query logic package. It has one of two shapes, delivered the same way:
+Choose the smallest set of files that produces one result table.
 
 - **DSL only.** `work/q.json` is one DSL object (not an array). A plain DSL file is already a complete
   package. Use this whenever the DSL can express the whole calculation: it runs in the database, its
   source can be traced, and quality checks and later reuse read it directly.
-- **Python with its DSL.** Only when one step cannot be expressed in the DSL, for example averaging an
-  age stored as text, or combining two independent queries into a ratio. The Python does that step and
-  nothing else; the data still comes from DSL declared in the package, and the Python may change only
-  their parameter values. The Python packages section below shows the layout; paths
-  inside a package are relative to the manifest's directory.
+- **Python with DSL.** Only when one step cannot be expressed in the DSL, for example averaging an
+  age stored as text, or combining two independent queries into a ratio. Write `work/main.py` and any
+  supporting Python or DSL JSON files under `work/`, import and call `query_runtime.query(dsl)` for the
+  data, and pass every source file to `deliver` (for example
+  `deliver work/main.py work/queries/staff.json --meta @work/delivery.json --active`). Supply any
+  business input values using `--params @work/parameters.json` as a JSON object. The Python packages
+  section below shows the layout.
 
 ## Delivery inputs
 
@@ -77,63 +79,43 @@ Outside the product, set ONTOMATO_ONTOLOGY_URL and ONTOMATO_TK (or ONTOMATO_API_
 ## Python packages
 
 Use a Python package only for the step the DSL cannot do, such as averaging an age stored as text or
-combining the results of separate queries. The data still comes from DSL files; the Python only
-computes on their rows, and may run only the queries the manifest declares.
-
-Lay the package out in one directory; every path in it is relative to the manifest:
+combining the results of separate queries. The data still comes from DSL queries; put `main.py` and
+all supporting files under `work/`, and list every source file in the delivery command. Paths sent to
+the service are relative to `work/`, and Python resolves file paths from the function's working
+directory.
 
 ```text
-work/pkg/manifest.json
-work/pkg/queries/staff.json    one DSL object, exactly what execute-dsl accepts
-work/pkg/calculate.py
+work/main.py
+work/queries/staff.json    one DSL object, exactly what execute-dsl accepts
 ```
 
-Test a query on its own with `execute-dsl @work/pkg/queries/staff.json`, then deliver the package
-in one command:
+Test a query on its own with `execute-dsl @work/queries/staff.json`, then deliver the files in one
+command:
 
 ```sh
-node <this-skill>/scripts/dataset.mjs deliver @work/pkg/manifest.json --meta @work/delivery.json --active
+node <this-skill>/scripts/dataset.mjs deliver work/main.py work/queries/staff.json --meta @work/delivery.json --active
 ```
 
-`manifest.json`:
-
-```json
-{
-  "schema": "ontomato.query-package.v1",
-  "entry": {"kind": "python", "path": "calculate.py"},
-  "queries": {"staff": "queries/staff.json"},
-  "modules": [],
-  "parameterDefs": [],
-  "parameterBindings": [],
-  "computation": {
-    "operations": [
-      {"id": "avg_age", "operation": "aggregate", "expression": "AVG(staff.age)",
-       "inputs": [{"query": "staff", "key": "age", "role": "value"}]}
-    ],
-    "outputs": [{"key": "average_age", "from": "avg_age"}]
-  }
-}
-```
-
-`calculate.py`:
+`main.py`:
 
 ```python
 # ontomato-python:2
 import json
-from query_runtime import execute_dsl_file
-rows = execute_dsl_file("queries/staff.json")
+from pathlib import Path
+from query_runtime import query
+
+dsl = json.loads(Path("queries/staff.json").read_text(encoding="utf-8"))
+rows = query(dsl)
 ages = [float(row["age"]) for row in rows if row["age"] not in (None, "")]
-print(json.dumps({"answer": [{"average_age": round(sum(ages) / len(ages), 2)}]}))
+print(json.dumps({"answer": [{"average_age": round(sum(ages) / len(ages), 2)}]}, ensure_ascii=False))
 ```
 
 - The first line `# ontomato-python:2` is required. Print exactly one JSON object, `{"answer": [rows]}`.
-- `execute_dsl_file(path)` returns the rows of that declared query, keyed by its output `as` names.
-- `computation` tells the host what the Python does with the query outputs, so it can trace where each
-  result column comes from. Declare one operation per step: `aggregate`, `calculate`, `group`,
-  `filter`, `join`, `project` or `constant`, with an `expression` written plainly (`AVG(staff.age)`,
-  `active.n / total.n`) and `inputs` naming `{"query", "key", "role"}` or `{"operation", "role"}`,
-  where role is `value`, `group`, `filter` or `join`. The expressions are declarations; only the
-  Python is executed.
-- The keys of the printed rows, the `outputs` keys and the `columnLabels` in delivery.json must be
-  the same set.
-- Leave `parameterDefs` and `parameterBindings` empty unless the question itself has a parameter.
+- Each call to `query(dsl)` takes one nonempty DSL dictionary and returns the rows of that query,
+  keyed by its output `as` names.
+- Import `parameters` from `query_runtime` if you pass business input values with
+  `--params @work/parameters.json`.
+- The keys of the printed rows and `columnLabels` in `delivery.json` must be the same set.
+- The service supplies `query_runtime`, executes under the user's authorization, derives the column
+  source graph, and masks the final output before delivering the dataset. Keep nulls, zeroes, and the
+  meaning of any partial result.

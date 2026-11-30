@@ -53,8 +53,7 @@ public class OntologyAgentDefinitions {
   }
 
   private void sourceContract(List<Map<String, String>> files) throws Exception {
-    files.add(Map.of("path", "references/query-package.md", "content", resource("ontology-contracts/query-package.md")));
-    files.add(Map.of("path", "references/query-package.schema.json", "content", resource("ontology-contracts/query-package.schema.json")));
+    files.add(Map.of("path", "references/function-package.md", "content", resource("ontology-contracts/function-package.md")));
     files.add(Map.of("path", "references/query-subgraph.md", "content", resource("ontology-contracts/query-subgraph.md")));
     files.add(Map.of("path", "references/query-subgraphs.json", "content", resource("ontology-contracts/examples/query-subgraphs.json")));
     files.add(Map.of("path", "references/query-subgraph.schema.json", "content", resource("ontology-contracts/query-subgraph.schema.json")));
@@ -136,12 +135,9 @@ public class OntologyAgentDefinitions {
     definition.put("toolCallPolicy", TOOL_LOOP_POLICY);
     definition.put("agentId", OntologyGenerationService.agentId(kind));
     definition.putAll(models.selection(domain, OntologyGenerationService.agentId(kind)));
-    definition.put(
-        "systemPrompt",
-        prompt
-            + "\n\n"
-            + JSON.parseObject(
-                resource("ontology-contracts/agent-artifact-markdown-prompt.json"), String.class));
+    definition.put("systemPrompt", "explain".equals(kind) ? prompt
+        : prompt + "\n\n" + JSON.parseObject(
+            resource("ontology-contracts/agent-artifact-markdown-prompt.json"), String.class));
     return definition;
   }
 

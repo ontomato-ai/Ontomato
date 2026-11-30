@@ -57,9 +57,9 @@ public class AgentRuntimeClient {
     if (userId != null) builder.setHeader(ServiceLogContext.header("hostVerifiedUserId"), userId);
     if (!stream) {
       Duration timeout = Duration.ofSeconds(30);
-      if (path.equals("/v1/models/embeddings")) {
+      if (path.equals("/v1/models/embeddings") || path.equals("/v1/models/chat")) {
         // The runtime owns request timeouts and retries; a shorter host deadline would truncate them.
-        timeout = null;
+        timeout = path.equals("/v1/models/chat") ? Duration.ofSeconds(120) : null;
       } else if ((path.equals("/v1/models/test") || path.equals("/v1/models/discover")) && body != null) {
         // One attempt lasts the draft model's timeout, and the gateway may retry it as that model configures.
         var model = JSONObject.from(body).getJSONObject("model");
@@ -222,6 +222,17 @@ public class AgentRuntimeClient {
         .getJSONObject("run");
   }
 
+
+  /** Single-shot tool-less chat completion via agent-runtime without sandbox or session overhead. */
+  public String chat(String domain, String correlation, String systemPrompt, String prompt, String model)
+      throws Exception {
+    JSONObject body = new JSONObject();
+    body.put("prompt", prompt);
+    if (systemPrompt != null && !systemPrompt.isBlank()) body.put("systemPrompt", systemPrompt);
+    if (model != null && !model.isBlank()) body.put("model", model);
+    var result = json(domain, correlation, "/v1/models/chat", "POST", body, null);
+    return result.getString("content");
+  }
 
   /**
    * One short completion with the domain default model. Used for lightweight guidance text,

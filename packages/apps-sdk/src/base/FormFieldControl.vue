@@ -16,6 +16,7 @@ import { agentAvatar, avatarIconOptions, darkAvatarColorOptions, lightAvatarColo
 import { useDarkMode } from "@ontomato/foundation-ui/theme";
 import { useFormControls } from "./form-controls";
 import FormCodeField from "./FormCodeField.vue";
+import FileBundleEditor, { type CodeBundleFile } from "./FileBundleEditor.vue";
 import FormLocalizedText from "./FormLocalizedText.vue";
 import FormAdvancedSection from "./FormAdvancedSection.vue";
 import FormFieldFrame from "./FormFieldFrame.vue";
@@ -58,6 +59,17 @@ const markdown = computed(() => control.value.kind === "text" && control.value.p
 const set = (next: RuntimeJsonValue) => controls.set(props.path, next);
 const text = computed(() => (typeof value.value === "string" ? value.value : ""));
 const rows = computed<RuntimeJsonValue[]>(() => (Array.isArray(value.value) ? value.value : []));
+const codeFiles = computed<CodeBundleFile[]>(() => {
+  if (!Array.isArray(value.value)) return [];
+  return value.value
+    .filter((item): item is { path: string; content: string } =>
+      item !== null && typeof item === "object" && !Array.isArray(item)
+      && typeof (item as Record<string, unknown>).path === "string"
+      && typeof (item as Record<string, unknown>).content === "string",
+    )
+    .map((item) => ({ path: item.path, content: item.content }));
+});
+const setCodeFiles = (next: CodeBundleFile[]) => set(next as unknown as RuntimeJsonValue);
 const object = computed(() => (value.value !== null && typeof value.value === "object" && !Array.isArray(value.value) ? value.value : null));
 
 const textInput = useTemplateRef<InstanceType<typeof ElInput>>("textInput");
@@ -272,6 +284,14 @@ function setFrequency(next: FrequencyDraft) {
       @update:model-value="setNumber"
     ></el-input>
     <form-code-field v-else-if="control.kind === 'code'" :field="field" :path="path" :disabled="off"></form-code-field>
+    <file-bundle-editor
+      v-else-if="control.kind === 'code-files'"
+      class="sdk-form-code-files"
+      :model-value="codeFiles"
+      :disabled="off"
+      :read-only="field.readOnly"
+      @update:model-value="setCodeFiles"
+    ></file-bundle-editor>
     <form-localized-text v-else-if="control.kind === 'localized-text'" :field="field" :path="path" :disabled="off"></form-localized-text>
     <application-icon-picker
       v-else-if="control.kind === 'application-icon'"

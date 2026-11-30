@@ -290,34 +290,22 @@ def praxis_case_close(run_id):
     return _praxis_call("POST", "/runs/" + quote(str(run_id), safe="") + "/case/close", body={})
 
 
-def execute_dsl_file(path, parameter_values=None):
-    """Execute a declared query file from the immutable Java-owned package.
+def query(dsl):
+    """Execute one non-empty ontology DSL object against the current execution target.
 
-    Only declared parameter values may change. The server resolves the original
-    file; this process never uploads or replaces the DSL definition.
+    Returns one result table as a list of rows. A truncated response also
+    records its row limit and hint in query-status.json.
     """
-    reference = {"path": path}
-    if parameter_values is not None:
-        reference["parameters"] = parameter_values
-    return _query_rows(_call("/ontology/query/execute-dsl", {"queryRef": reference}))
-
-
-def execute_dsl(dsl):
-    """Execute one read-only DSL object outside the write sandbox.
-
-    Args:
-        dsl: a single ontology DSL object. It is the query plan itself, not a
-            class name. See the DSL section of the ontology-query skill.
-
-    Returns:
-        A list of result rows.
-    """
+    if not isinstance(dsl, dict) or len(dsl) == 0:
+        raise ValueError("Expected a single non-empty DSL object")
     return _query_rows(_call("/ontology/query/execute-dsl", {"dsl": dsl}))
 
 
 def _query_rows(result):
-    data = result["data"]
-    if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0].get("answer"), list):
+    data = result.get("data")
+    if (not isinstance(data, list) or len(data) != 1
+            or not isinstance(data[0], dict) or not isinstance(data[0].get("answer"), list)
+            or not all(isinstance(row, dict) for row in data[0]["answer"])):
         raise RuntimeError("Invalid ontology DSL result")
     datum = data[0]
     if datum.get("truncated") is True:
@@ -331,22 +319,9 @@ def _query_rows(result):
 
 def write_operation(operation, **arguments):
     """Low-level writeFunctionOperation dispatcher; prefer the named helpers."""
-    if operation not in ("query", "insert", "update", "delete", "createEdge", "deleteEdge", "appendVector", "updateVector", "deleteVector"):
+    if operation not in ("insert", "update", "delete", "createEdge", "deleteEdge", "appendVector", "updateVector", "deleteVector"):
         raise ValueError("Unsupported write operation")
     return _call("/writeFunctionOperation/" + operation, arguments)
-
-
-def query(dsl):
-    """Run one read-only query in the write sandbox.
-
-    Args:
-        dsl: a single ontology DSL object. It is the query plan itself, not a
-            class name. See the DSL section of the ontology-query skill.
-
-    Returns:
-        A list of result rows.
-    """
-    return write_operation("query", dsl=dsl)["data"][0]["answer"]
 
 
 def insert(className, objs):

@@ -1137,10 +1137,13 @@ test("process-admin and workflow-maker clients call single POST /action/trial an
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
 
-test("standalone MetricView authoring closes its window when a bound query package fails", async () => {
+test("standalone MetricView authoring closes its window when the function test fails with binding values", async () => {
   const runId = "11111111-1111-4111-8111-111111111111";
   const definition = {
-    function: { queryPackage: { manifest: { parameterDefs: [{ name: "count", value: 1 }] } } },
+    function: {
+      files: [{ path: "main.py", content: "# ontomato-python:2\nprint(1)\n" }],
+      parameters: [{ name: "count", type: "TYPE_NUMBER", value: 1 }],
+    },
     bindings: [{ parameters: { count: 2 } }],
   };
   const requests = [];
@@ -1154,7 +1157,7 @@ test("standalone MetricView authoring closes its window when a bound query packa
     if (request.url.endsWith("/gates")) response.end(JSON.stringify({ runId }));
     else if (request.url.endsWith("/close")) response.end(JSON.stringify({ closed: true }));
     else if (request.url.endsWith("/test")) {
-      const count = body.queryPackage.manifest.parameterDefs[0].value;
+      const count = body.parameters[0].value;
       response.end(JSON.stringify({ result: { error: count === 2 ? "Sample query failed" : null } }));
     } else response.end(JSON.stringify({ success: false, message: "Unexpected request" }));
   });
@@ -1171,8 +1174,10 @@ test("standalone MetricView authoring closes its window when a bound query packa
     const trial = `${root}/${runId}/authoring/metric-view/test`;
     assert.deepEqual(requests, [
       { path: root + "/gates", method: "POST", context: undefined, body: { kind: "metric" } },
-      { path: trial, method: "POST", context: undefined, body: { queryPackage: definition.function.queryPackage } },
-      { path: trial, method: "POST", context: undefined, body: { queryPackage: { manifest: { parameterDefs: [{ name: "count", value: 2 }] } } } },
+      { path: trial, method: "POST", context: undefined, body: definition.function },
+      { path: trial, method: "POST", context: undefined, body: {
+        files: definition.function.files, parameters: [{ ...definition.function.parameters[0], value: 2 }],
+      } },
       { path: `${root}/${runId}/close`, method: "POST", context: undefined, body: {} },
     ]);
   } finally { await new Promise(resolve => server.close(resolve)); }

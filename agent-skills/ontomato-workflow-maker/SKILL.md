@@ -149,7 +149,7 @@ node wf-client.mjs dsl '{"problem":"查类是否存在","answer":{"steps":[{"gra
       {"name": "run_id", "type": "TYPE_STRING", "description": "运行对象主键", "sample": "X001", "classNames": ["<类名>"]}
     ],
     "returnDef": {"isVoid": true, "classNames": ["<类名>"]},
-    "code": "# ontomato-python:2\nfrom query_runtime import parameters, update\nresult = update(\"<类名>\", {\"status\": \"已完成\"}, {\"field\": \"id\", \"operator\": \"=\", \"value\": parameters[\"run_id\"]})",
+    "files": [{"path": "main.py", "content": "# ontomato-python:2\nfrom query_runtime import parameters, update\nresult = update(\"<类名>\", {\"status\": \"已完成\"}, {\"field\": \"id\", \"operator\": \"=\", \"value\": parameters[\"run_id\"]})"}],
     "logic": "人话版逻辑，供解释与审阅"
   }
 }
@@ -161,10 +161,10 @@ node wf-client.mjs dsl '{"problem":"查类是否存在","answer":{"steps":[{"gra
 
 | 约束 | 出处行为 |
 | --- | --- |
-| `code` 第一行必须是 `# ontomato-python:2` | 运行时版本标记 |
+| `function.files` 中 `main.py` 的第一行必须是 `# ontomato-python:2` | 运行时版本标记 |
 | `function.operation` 只能是 `OPERATION_WRITE` | 保存时强制，否则 `Function.notWrite` |
 | `status` 用 `PUBLISHED` 才算可执行 | Action 草稿用 `PENDING_REVIEW`，此时执行报 `Action.notPublished` |
-| 已发布就**冻结** | `PUBLISHED` 后改 `code` 报 `Action.publishedIsFrozen`；要改就新建动作 |
+| 已发布就**冻结** | `PUBLISHED` 后改 `function.files` 报 `Action.publishedIsFrozen`；要改就新建动作 |
 | 每个动作必须有内嵌 `function` | 保存报 `Function.cannotBeEmpty` |
 | 参数类型目前用 `TYPE_STRING` | 其余类型在本部署未验证 |
 
@@ -192,7 +192,7 @@ def run():
 result = run()
 ```
 
-`query_runtime` 可用的写原语：`insert / update / delete / createEdge / deleteEdge / appendVector / updateVector / deleteVector`，读用 `query(dsl)` 或 `execute_dsl(dsl)`。参数从 `parameters as params` 取。
+`query_runtime` 可用的写原语：`insert / update / delete / createEdge / deleteEdge / appendVector / updateVector / deleteVector`，读用 `query_runtime.query(dsl)`。参数从 `parameters as params` 取。
 
 如果 Action 要在同一事务式业务流程里启动或推进 Praxis，用 `query_runtime` 的
 `praxis_start_run`、`praxis_get_run`、`praxis_assign_step`、`praxis_decide_step`、

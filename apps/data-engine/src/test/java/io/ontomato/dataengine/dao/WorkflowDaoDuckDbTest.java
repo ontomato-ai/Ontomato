@@ -421,10 +421,12 @@ class WorkflowDaoDuckDbTest {
             io.ontomato.dataengine.bean.metricView.MetricView.WorkflowSource.Purpose.pending));
         metric.setStatus("PUBLISHED"); metric.setBindings(List.of());
         var fn = new io.ontomato.dataengine.bean.function.Function(); fn.setOperation("OPERATION_READ"); fn.setDomainId("domain");
-        fn.setQueryPackage(io.ontomato.dataengine.service.WorkflowRunQueries.pendingPackage(contract));
+        fn.setFiles(io.ontomato.dataengine.service.WorkflowRunQueries.pendingFiles(contract));
         var returns = new io.ontomato.dataengine.bean.function.ReturnDef(); returns.setColumnLabels(JSONObject.of("id","ID","stage","Step","status","State"));
         fn.setReturnDef(returns); metric.setFunction(fn);
-        io.ontomato.dataengine.service.QueryPackage.prepareReadFunction(fn, List.of(rule.getJSONArray("classDef").getJSONObject(0)));
+        io.ontomato.dataengine.service.FunctionDefinitionWriter.applyDeterministicExplanation(
+            fn, io.ontomato.dataengine.service.FunctionPackage.buildPureDslExplanation(
+                fn.getFiles(), returns.getColumnLabels(), List.of(rule.getJSONArray("classDef").getJSONObject(0)), "en"));
         doReturn(metric).when(manager).queryById("metric","domain");
         var accessUser = new QueryAccessService.GrantUser("user","domain");
         var permission = new UserDataPermission(); var fp = new FieldPermission("docs");
@@ -437,7 +439,7 @@ class WorkflowDaoDuckDbTest {
         var rows = outputs.execute("agent", recipe, null, access,"en").getJSONArray("rows");
         assertEquals(List.of("A","C"), rows.stream().map(JSONObject::from).map(r -> r.getString("id")).sorted().toList());
         assertEquals(rows, manager.execute("metric",null,new JSONObject(),null,"en",accessUser,permission,1)[0]);
-        assertFalse(recipe.getJSONObject("package").toJSONString().contains("my-org"));
+        assertFalse(recipe.getJSONArray("files").toJSONString().contains("my-org"));
         when(lookup.stepAdmissions("user","domain","w1",1)).thenReturn(Map.of());
         assertTrue(outputs.execute("none",recipe,null,access,"en").getJSONArray("rows").isEmpty());
         when(lookup.stepAdmissions("user","domain","w1",1)).thenThrow(new IllegalStateException("roles unavailable"));

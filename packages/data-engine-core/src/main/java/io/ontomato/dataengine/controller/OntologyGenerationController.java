@@ -8,7 +8,6 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONWriter;
 import io.ontomato.dataengine.config.ControllerConst;
-import io.ontomato.dataengine.service.QueryAccessService;
 import io.ontomato.dataengine.service.QueryGrantService;
 import io.ontomato.dataengine.service.agent.*;
 import io.ontomato.dataengine.service.impl.ActionDraftService;
@@ -52,7 +51,7 @@ public class OntologyGenerationController {
   }
 
   private static JSONObject body(Map<String, Object> input) {
-    // Preserve explicit null fields (such as DSL queryPackage.manifest.computation) when converting Spring's request map.
+    // Preserve explicit null parameter values when converting Spring's request map.
     return input == null
         ? new JSONObject()
         : JSON.parseObject(JSON.toJSONString(input, JSONWriter.Feature.WriteMapNullValue));
@@ -154,8 +153,9 @@ public class OntologyGenerationController {
   }
 
   @GetMapping("/{run}/source")
-  public Object source(@PathVariable String run, HttpServletRequest request) throws Exception {
-    return JSONObject.of("source", operations.source(run, owner(run, request)));
+  public Object source(@PathVariable String run, @RequestParam(required = false) String file,
+      HttpServletRequest request) throws Exception {
+    return operations.source(run, owner(run, request), file);
   }
 
   /**
@@ -177,9 +177,10 @@ public class OntologyGenerationController {
 
   @PostMapping("/{run}/test")
   public Object test(
-      @PathVariable String run, @RequestBody JSONObject body, HttpServletRequest request)
+      @PathVariable String run, @RequestBody Map<String, Object> input, HttpServletRequest request)
       throws Exception {
-    AgentJson.fields(body, "code", "sourceAnalysis", "parameterDefs", "queryPackage", "columnLabels");
+    var body = body(input);
+    AgentJson.fields(body, "files", "parameters", "parameterDefs", "columnLabels");
     return operations.test(run, owner(run, request), body);
   }
 

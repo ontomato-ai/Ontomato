@@ -138,6 +138,8 @@ const detailFixture = buildPanelFixture(detailSource.manifest);
 
 const SAVED_CODE = "def run(ctx):\n    return 'saved'\n";
 const EDITED_CODE = "def run(ctx):\n    return 'edited'\n";
+const SAVED_HELPER = "def helper():\n    return 'v1'\n";
+const EDITED_HELPER = "def helper():\n    return 'v2'\n";
 
 const catalogRows = [
   {
@@ -189,7 +191,10 @@ const catalogRows = [
   },
 ];
 
-function actionFormDescription(values: { name: string; code: string }, isCreate: boolean): PanelFormDescription {
+function actionFormDescription(
+  values: { name: string; files: Array<{ path: string; content: string }> },
+  isCreate: boolean,
+): PanelFormDescription {
   return {
     fields: [
       {
@@ -209,17 +214,17 @@ function actionFormDescription(values: { name: string; code: string }, isCreate:
         control: { kind: "text" },
       },
       {
-        path: "/function/code",
-        label: "Code",
+        path: "/function/files",
+        label: "Files",
         required: true,
         readOnly: false,
-        valueSchema: { type: "string" },
-        control: { kind: "code", language: "python" },
+        valueSchema: { type: "array", items: { type: "object" } },
+        control: { kind: "code-files" },
       },
     ],
     values: {
       name: values.name,
-      function: { name: "approve_order", code: values.code },
+      function: { name: "approve_order", files: values.files },
     },
     errors: [],
     revision: 1,
@@ -365,6 +370,7 @@ interface MountDetailOptions {
   locale?: "en" | "zh-CN";
   headerResponse?: ProductPanelReadResponse | (() => Promise<ProductPanelReadResponse>);
   removeUnavailable?: { reason: string } | null;
+  formFiles?: Array<{ path: string; content: string }>;
   derivedData?: {
     summary?: unknown;
     effects?: unknown[];
@@ -565,11 +571,14 @@ async function mountDetailPanel(options: MountDetailOptions = {}) {
       }
       if (member === "form") {
         if (request.dataName === "createForm") {
-          return { status: "ready", value: actionFormDescription({ name: "", code: "" }, true) as never };
+          return { status: "ready", value: actionFormDescription({ name: "", files: [{ path: "main.py", content: "" }] }, true) as never };
         }
         return {
           status: "ready",
-          value: actionFormDescription({ name: "Approve order", code: SAVED_CODE }, false) as never,
+          value: actionFormDescription({
+            name: "Approve order",
+            files: options.formFiles ?? [{ path: "main.py", content: SAVED_CODE }],
+          }, false) as never,
         };
       }
       if (member === "derivedSummary") {
@@ -593,13 +602,16 @@ async function mountDetailPanel(options: MountDetailOptions = {}) {
         return { status: "ready", value: (options.derivedData?.conditions ?? []) as never };
       }
       if (member === "explanation") {
+        const savedFiles = options.formFiles ?? [{ path: "main.py", content: SAVED_CODE }];
         return {
           status: "ready",
           value: (options.derivedData?.explanation ?? {
             code: SAVED_CODE,
+            files: savedFiles.map((file) => ({ ...file, language: "python" })),
             segments: [
               {
                 id: "seg-1",
+                file: "main.py",
                 lineRange: { start: 1, end: 2 },
                 kind: "write",
                 kindLabel: "Write",
@@ -774,8 +786,8 @@ describe("builtin action-detail panel (action-detail)", () => {
       expect(element.querySelector(".sdk-page-header-unsaved")).toBeNull();
     });
 
-    // Edit code in form -> header Save enables and live draft sync survives switching tabs.
-    formHandle.set("/function/code", EDITED_CODE);
+    // Edit files in form -> header Save enables and live draft sync survives switching tabs.
+    formHandle.set("/function/files", [{ path: "main.py", content: EDITED_CODE }]);
     await vi.waitFor(() => {
       expect(formHandle.dirty.value).toBe(true);
       expect(saveButton?.disabled).toBe(false);
@@ -815,6 +827,45 @@ describe("builtin action-detail panel (action-detail)", () => {
     await vi.waitFor(() => {
       expect(confirmLeaveUnsaved).toHaveBeenCalledTimes(2);
       expect(navigated).toEqual(["/ontology/assets/actions"]);
+    });
+  });
+
+  it("marks code explanation stale when editing a helper file in /function/files", async () => {
+    const multiFiles = [
+      { path: "main.py", content: SAVED_CODE },
+      { path: "helper.py", content: SAVED_HELPER },
+    ];
+    const { mount, element } = await mountDetailPanel({
+      initial: {
+        selected: { className: ACTION, primaryKey: "approve-order" },
+      },
+      formFiles: multiFiles,
+    });
+    const { instance } = mount;
+
+    await vi.waitFor(() => {
+      expect(instance.forms.handle("form")).toBeDefined();
+    });
+
+    const formHandle = instance.forms.handle("form")!;
+    const tabs = [...element.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const codeTab = tabs.find((tab) => tab.textContent?.trim() === "Code explanation")!;
+
+    // Unmodified multi-file bundle: explanation is fresh.
+    codeTab.click();
+    await vi.waitFor(() => {
+      expect(instance.state.values.value.activeTab).toBe("code");
+      expect(element.querySelector(".sdk-annotated-code")).not.toBeNull();
+    });
+    expect(element.textContent).not.toContain("Explanation may be outdated");
+
+    // Editing only helper.py while leaving main.py unchanged triggers the stale notice.
+    formHandle.set("/function/files", [
+      { path: "main.py", content: SAVED_CODE },
+      { path: "helper.py", content: EDITED_HELPER },
+    ]);
+    await vi.waitFor(() => {
+      expect(element.textContent).toContain("Explanation may be outdated");
     });
   });
 
@@ -874,7 +925,7 @@ describe("builtin action-detail panel (action-detail)", () => {
 
     const formHandle = instance.forms.handle("form")!;
     formHandle.set("/name", "Created action");
-    formHandle.set("/function/code", SAVED_CODE);
+    formHandle.set("/function/files", [{ path: "main.py", content: SAVED_CODE }]);
     await nextTick();
 
     // Save the created action -> transitions to edit mode (`creating: false`, `selected` populated) with header/remove mounted.
@@ -888,7 +939,7 @@ describe("builtin action-detail panel (action-detail)", () => {
 
     // Dirty the edit form before deleting to verify delete unmounts the dirty form and navigates back without prompt.
     const editForm = instance.forms.handle("form")!;
-    editForm.set("/function/code", EDITED_CODE);
+    editForm.set("/function/files", [{ path: "main.py", content: EDITED_CODE }]);
     await vi.waitFor(() => {
       expect(editForm.dirty.value).toBe(true);
     });

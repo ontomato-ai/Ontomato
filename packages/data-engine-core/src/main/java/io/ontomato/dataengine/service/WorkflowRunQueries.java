@@ -2,17 +2,44 @@ package io.ontomato.dataengine.service;
 
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
+import com.alibaba.fastjson2.JSONWriter.Feature;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.workflow.RunContract;
 import io.ontomato.dataengine.util.DslPermissionUtil;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 /** The stored projections of a workflow run; the pending projection alone is inert without an actor. */
 public final class WorkflowRunQueries {
     private WorkflowRunQueries() {}
-    public static JSONObject pendingPackage(RunContract contract) {
-        return QueryPackage.fromDsl(dsl(contract, JSONArray.of(DslPermissionUtil.alwaysFalse(contract.getIdField())), false)
-                .toJSONString(com.alibaba.fastjson2.JSONWriter.Feature.WriteMapNullValue));
+
+    public static final String DETAIL_MAIN_PY =
+            "# ontomato-python:2\n"
+                    + "import json\n"
+                    + "from pathlib import Path\n"
+                    + "from query_runtime import parameters, query\n\n"
+                    + "dsl = json.loads(Path(\"query.json\").read_text(encoding=\"utf-8\"))\n"
+                    + "dsl[\"answer\"][\"steps\"][0][\"graph\"][\"patterns\"][0][\"objects\"][0][\"conditions\"][\"properties\"][\"value\"] = parameters[\"runId\"]\n"
+                    + "print(json.dumps({\"answer\": query(dsl)}, ensure_ascii=False))\n";
+
+    public static JSONObject pendingDsl(RunContract contract) {
+        return dsl(contract, JSONArray.of(DslPermissionUtil.alwaysFalse(contract.getIdField())), false);
+    }
+
+    public static List<FunctionFile> pendingFiles(RunContract contract) {
+        return FunctionPackage.fromDsl(pendingDsl(contract));
+    }
+
+    public static JSONObject detailDsl(RunContract contract) {
+        return dsl(contract, JSONArray.of(JSONObject.of(
+                "field", contract.getIdField(), "operator", "=", "value", "{{runId}}")), true);
+    }
+
+    public static List<FunctionFile> detailFiles(RunContract contract) {
+        return FunctionPackage.normalize(List.of(
+                new FunctionFile(FunctionPackage.ENTRY_PATH, DETAIL_MAIN_PY),
+                new FunctionFile(FunctionPackage.PURE_DSL_QUERY_PATH, detailDsl(contract).toJSONString(Feature.WriteMapNullValue))));
     }
 
     public static JSONObject dsl(RunContract contract, JSONArray conditions, boolean includeAssignee) {

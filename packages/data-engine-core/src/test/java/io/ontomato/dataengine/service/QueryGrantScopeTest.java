@@ -81,6 +81,30 @@ class QueryGrantScopeTest {
     rejected(HttpStatus.UNAUTHORIZED, () -> grants.verifyRequest(token, "child", "POST", QUERY));
   }
 
+  @Test void userReadGrantAllowsOnlyDslAndDistinctAndRejectsOverviewMetricsKnowledgeAndWrites() {
+    String token = grants.issue("user", "domain", "user-read", "run", deadline, List.of("Order"), null);
+    assertDoesNotThrow(() -> grants.verifyRequest(token, "run", "POST", QUERY));
+    assertDoesNotThrow(() -> grants.verifyRequest(token, "run", "POST", "/ontology/query/distinct-values"));
+    rejected(HttpStatus.FORBIDDEN, () -> grants.verifyRequest(token, "run", "GET", "/ontology/query/overview"));
+    rejected(HttpStatus.FORBIDDEN, () -> grants.verifyRequest(token, "run", "POST", "/ontology/query/schema"));
+    rejected(HttpStatus.FORBIDDEN, () -> grants.verifyRequest(token, "run", "POST", "/ontology/query/metrics/execute"));
+    rejected(HttpStatus.FORBIDDEN, () -> grants.verifyRequest(token, "run", "POST", "/ontology/query/metrics/describe"));
+    rejected(HttpStatus.FORBIDDEN, () -> grants.verifyRequest(token, "run", "POST", "/ontology/query/knowledge/search"));
+    for (String writePath : List.of(
+        "/writeFunctionOperation/insert",
+        "/writeFunctionOperation/update",
+        "/writeFunctionOperation/delete",
+        "/writeFunctionOperation/createEdge",
+        "/writeFunctionOperation/deleteEdge",
+        "/writeFunctionOperation/appendVector",
+        "/writeFunctionOperation/updateVector",
+        "/writeFunctionOperation/deleteVector",
+        "/vectorResource/upload",
+        "/action/save")) {
+      rejected(HttpStatus.FORBIDDEN, () -> grants.verifyRequest(token, "run", "POST", writePath));
+    }
+  }
+
   @Test void sandboxAuthoringParentIsInternalAndCannotDelegateToLiveOrAnotherSandbox() {
     var contexts = mock(DataSandboxService.class);
     ReflectionTestUtils.setField(grants, "contexts", contexts);

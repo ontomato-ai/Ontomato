@@ -49,8 +49,20 @@ export class ModelGatewayClient {
 
   /** One minimal Chat call; the answer is the model's reply text. */
   async chat(lease: ModelLease, model: string, prompt: string, correlationId: string, signal: AbortSignal) {
+    return this.chatMessages(lease, model, [{ role: "user", content: prompt }], correlationId, signal, "MODEL_TEST_FAILED");
+  }
+
+  /** One direct Chat completion without tools or session overhead. */
+  async chatMessages(
+    lease: ModelLease,
+    model: string,
+    messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
+    correlationId: string,
+    signal: AbortSignal,
+    code = "MODEL_CHAT_FAILED",
+  ) {
     const body = await this.reply(await this.call(lease, "/v1/chat/completions",
-      { model, messages: [{ role: "user", content: prompt }] }, correlationId, signal), "MODEL_TEST_FAILED") as {
+      { model, messages }, correlationId, signal), code) as {
       choices?: { message?: { content?: string | null } }[];
     };
     return { type: "chat" as const, content: body.choices?.map(choice => choice.message?.content ?? "").join("\n") ?? "" };

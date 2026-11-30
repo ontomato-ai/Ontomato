@@ -2,16 +2,15 @@ package io.ontomato.dataengine.service.impl;
 
 import io.ontomato.dataengine.dao.FunctionDao;
 
-import com.alibaba.fastjson2.*;
+import com.alibaba.fastjson2.JSONArray;
 import io.ontomato.dataengine.bean.PythonExecuteResult;
-import io.ontomato.dataengine.bean.abcHarness.*;
+import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgram;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.service.*;
 import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import io.ontomato.dataengine.util.ErrorText;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -21,16 +20,18 @@ import org.springframework.stereotype.Service;
 public class ABCProgramServiceImpl implements ABCProgramService {
   @Autowired private PythonExecuteService pythonExecuteService;
   @Autowired @Lazy private OntologyQueryService ontology;
+  @Autowired(required = false) private ExecutedQueryTracker executedQueryTracker;
+  @Autowired(required = false) private FunctionCodeExplanationService explanationService;
 
   @Override
   public Object[] execute(String id, ABCHarnessProgram program, String user, UserDataPermission permission,
       String lang, int timeout, String domain) throws Exception {
-    var graph = sourceAnalysis(program.getSourceAnalysis(), program.getOutKeyRefs());
-    if (program.getQueryPackage() != null)
-      return executePackage(id, program.getQueryPackage(), program.getParameterValues(), graph, user, permission, lang, timeout, domain);
-    var result = pythonExecuteService.execute(id, program.getCode(), timeout, lang,
-        PythonAuthority.read(user, domain), program.getParameterValues() == null ? new JSONObject() : program.getParameterValues(), Map.of());
-    return new Object[]{authorized(result, graph, permission), result};
+    var access = new QueryAccessService.Access(
+        new QueryAccessService.GrantUser(user, domain), permission, null, null, null);
+    var result = FunctionPackageExecution.executeOneShot(
+        id, program.getFiles(), program.getParameterValues(), null, access, lang, timeout,
+        ontology, pythonExecuteService, executedQueryTracker, explanationService);
+    return new Object[]{result.rows(), result.execution()};
   }
 
   @Override
@@ -56,29 +57,28 @@ public class ABCProgramServiceImpl implements ABCProgramService {
     if (!domain.equals(function.getDomainId())) throw new IllegalArgumentException("Function is outside the current domain");
     FunctionDao.requireSupported(function, lang);
     var parameters = MetricViewBindings.values(function);
-    if (read && function.getReturnDef() == null) throw new IllegalArgumentException("Stored program has no source declaration");
-    var graph = read ? sourceAnalysis(function.getReturnDef().getSourceAnalysis(), function.getReturnDef().getOutKeyRefs()) : null;
-    if (read && function.getQueryPackage() != null)
-      return executePackage(id, function.getQueryPackage(), parameters, graph, user, permission, lang, timeout, domain, target);
+    if (read) {
+      var access = new QueryAccessService.Access(new QueryAccessService.GrantUser(user, domain), permission, null, null, null).withTarget(target);
+      var result = FunctionPackageExecution.executeSaved(id, function, parameters, access, lang, timeout, ontology, pythonExecuteService, null, executedQueryTracker);
+      return new Object[]{result.rows(), result.execution()};
+    }
     // Action trials grant exactly the provisioned sandbox sample classes (so actions that read extra sample
     // classes or leave returnDef.classNames empty can run in sandbox, while empty samples stay denied for data calls).
     List<String> grantClasses = target.actionTrial() ? target.classNames() : writeScope;
-    var authority = read ? PythonAuthority.read(user, domain) : PythonAuthority.write(user, domain, sandbox)
-        .withClasses(grantClasses);
-    authority = authority.withTarget(target);
+    var authority = PythonAuthority.write(user, domain, sandbox).withClasses(grantClasses).withTarget(target);
     if (context.action() != null) authority = authority.withAction(context.action());
     if (context.executionId() != null) authority = authority.forExecution(context.executionId().toString());
     if (context.identity() != null) authority = authority.withIdentity(context.identity());
     if (context.callerToken() != null) authority = authority.withCallerToken(context.callerToken());
     PythonExecuteResult result;
     try {
-      result = pythonExecuteService.execute(id, function.getCode(), timeout, lang, authority, parameters, Map.of());
+      result = pythonExecuteService.executeFiles(id, function.getFiles(), timeout, lang, authority, parameters);
     } catch (Exception error) {
       SessionCancelledException.throwIfCancelled(error);
-      if (read || error instanceof InterruptedException) throw error;
+      if (error instanceof InterruptedException) throw error;
       throw new ProgramExecutionException(ErrorText.programFailure(error), lang, error);
     }
-    return new Object[]{read ? authorized(result, graph, permission) : null, result};
+    return new Object[]{null, result};
   }
 
   /** Classes a write program may touch, in declaration order; shared with the stored scope rows. */
@@ -92,29 +92,6 @@ public class ABCProgramServiceImpl implements ABCProgramService {
     return names.isEmpty() ? List.of() : List.copyOf(names);
   }
 
-  private Object[] executePackage(String id, JSONObject bundle, JSONObject values, JSONObject graph, String user,
-      UserDataPermission permission, String lang, int timeout, String domain) throws Exception {
-    return executePackage(id,bundle,values,graph,user,permission,lang,timeout,domain,ExecutionTarget.LIVE);
-  }
-  private Object[] executePackage(String id, JSONObject bundle, JSONObject values, JSONObject graph, String user,
-      UserDataPermission permission, String lang, int timeout, String domain, ExecutionTarget target) throws Exception {
-    var access = new QueryAccessService.Access(new QueryAccessService.GrantUser(user, domain), permission, null, null, null).withTarget(target);
-    var result = QueryPackageExecution.execute(id, bundle, values, QueryPackage.labels(graph), access,
-        lang, timeout, ontology, pythonExecuteService);
-    return new Object[]{result.rows(), result.execution()};
-  }
-
-  private JSONObject sourceAnalysis(JSONObject graph, List<ABCHarnessProgramOutKeyRef> legacy) {
-    return graph == null ? QuerySourceAnalysis.fromStoredSources(legacy) : QuerySubgraphContract.validate(graph);
-  }
-  private JSONArray authorized(PythonExecuteResult result, JSONObject graph, UserDataPermission permission) throws Exception {
-    return QueryPermissions.mask(PythonRows.parse(result.getResult(), result.getError()), graph, permission);
-  }
   @Override
   public JSONArray parsePythonReturn(String output, String error) throws Exception { return PythonRows.parse(output, error); }
-  @Override
-  public JSONArray dealPythonReturn(String output, String error, List<ABCHarnessProgramOutKeyRef> refs,
-      UserDataPermission permission) throws Exception {
-    return QueryPermissions.mask(PythonRows.parse(output, error), QuerySourceAnalysis.fromStoredSources(refs), permission);
-  }
 }

@@ -1,57 +1,76 @@
 package io.ontomato.dataengine.service;
 
-import com.alibaba.fastjson2.*;
+import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONArray;
+import com.alibaba.fastjson2.JSONObject;
+import com.alibaba.fastjson2.JSONWriter;
 import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgram;
-import io.ontomato.dataengine.bean.function.Parameter;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import java.util.List;
 
-/** Normalize stored source formats only at the dataset and saved-program read boundaries. */
+/** Normalize stored source file bundles at dataset and saved-program read boundaries. */
 public final class QuerySourceSnapshot {
   private QuerySourceSnapshot() {}
 
-  public static JSONObject legacy(String code, List<Parameter> definitions) {
-    if (code == null || code.isBlank()) throw new IllegalArgumentException("Stored query source is missing");
-    return JSONObject.of("manifest", JSONObject.of("schema", "ontomato.query-source.legacy",
-        "entry", JSONObject.of("kind", "python", "path", "legacy.py"),
-        "queries", new JSONObject(), "modules", new JSONArray(),
-        "parameterDefs", JSON.parseArray(JSON.toJSONString(definitions == null ? List.of() : definitions, JSONWriter.Feature.WriteMapNullValue)),
-        "parameterBindings", new JSONArray()),
-        "files", JSONArray.of(JSONObject.of("path", "legacy.py", "content", code)));
+  public static JSONArray filesJson(List<FunctionFile> files) {
+    if (files == null || files.isEmpty()) {
+      throw new IllegalArgumentException("Stored query files are missing");
+    }
+    List<FunctionFile> canonical = FunctionPackage.normalize(files);
+    JSONArray array = new JSONArray(canonical.size());
+    for (FunctionFile file : canonical) {
+      array.add(JSONObject.of("path", file.getPath(), "content", file.getContent()));
+    }
+    return array;
   }
 
-  public static JSONObject fromProgram(ABCHarnessProgram program) {
-    return program.getQueryPackage() != null ? QueryPackage.copy(program.getQueryPackage())
-        : legacy(program.getCode(), List.of());
+  public static JSONArray fromProgram(ABCHarnessProgram program) {
+    return filesJson(program.getFiles());
   }
 
   public static JSONObject fromDataset(JSONObject dataset) {
-    var recipe = dataset.getJSONObject("recipe");
-    JSONObject source;
-    if ("workbench.dataset.v1".equals(dataset.getString("schema"))) {
-      source = readV1(recipe);
-    } else {
-      source = recipe.getJSONObject("package");
-      if (source == null) source = recipe.getJSONObject("legacySource");
-      if (source == null) throw new IllegalArgumentException("Dataset has no frozen query source");
+    JSONObject recipe = dataset.getJSONObject("recipe");
+    if (recipe == null) {
+      throw new IllegalArgumentException("Dataset has no frozen query recipe");
     }
-    return JSONObject.of("question", dataset.getString("question"),
-        "queryPackage", QueryPackage.copy(source),
-        "parameterValues", recipe.getJSONObject("parameters") == null ? new JSONObject() : QueryPackage.copy(recipe.getJSONObject("parameters")),
+    List<FunctionFile> files;
+    if ("workbench.dataset.v1".equals(dataset.getString("schema"))) {
+      files = readV1(recipe);
+    } else {
+      Object rawFiles = recipe.get("files");
+      if (rawFiles == null) {
+        throw new IllegalArgumentException("Dataset has no frozen query files");
+      }
+      files = FunctionPackage.normalize(FunctionPackage.parseFilesInput(rawFiles));
+    }
+    JSONObject params = recipe.getJSONObject("parameters");
+    return JSONObject.of(
+        "question", dataset.getString("question"),
+        "files", filesJson(files),
+        "parameterValues", params == null ? new JSONObject() : copyObject(params),
         "sourceAnalysis", dataset.get("sourceAnalysis"));
   }
 
-  private static JSONObject readV1(JSONObject recipe) {
+  private static List<FunctionFile> readV1(JSONObject recipe) {
     return switch (recipe.getString("kind")) {
-      case "dsl" -> QueryPackage.fromDsl(recipe.getJSONObject("dsl").toJSONString());
-      case "python" -> legacy(recipe.getString("code"), List.of());
-      case "metric" -> legacy(recipe.getString("executedCode"), List.of());
+      case "dsl" -> FunctionPackage.fromDsl(recipe.getJSONObject("dsl"));
+      case "python" -> List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, recipe.getString("code")));
+      case "metric" -> List.of(new FunctionFile(FunctionPackage.ENTRY_PATH, recipe.getString("executedCode")));
       default -> throw new IllegalArgumentException("Unknown historical recipe");
     };
   }
 
   public static JSONObject input(ABCHarnessProgram program) {
-    if (program.getQueryPackage() == null) throw new IllegalArgumentException("Complete query source is required");
-    return JSONObject.of("package", QueryPackage.copy(program.getQueryPackage()),
-        "parameters", program.getParameterValues() == null ? new JSONObject() : QueryPackage.copy(program.getParameterValues()));
+    if (program.getFiles() == null || program.getFiles().isEmpty()) {
+      throw new IllegalArgumentException("Complete query files are required");
+    }
+    JSONObject params = program.getParameterValues();
+    return JSONObject.of(
+        "files", filesJson(program.getFiles()),
+        "parameters", params == null ? new JSONObject() : copyObject(params));
+  }
+
+  private static JSONObject copyObject(JSONObject source) {
+    return JSON.parseObject(JSON.toJSONString(source, JSONWriter.Feature.WriteMapNullValue));
   }
 }

@@ -7,6 +7,8 @@ import static org.mockito.Mockito.*;
 
 import com.alibaba.fastjson2.*;
 import io.ontomato.dataengine.bean.PythonExecuteResult;
+import io.ontomato.dataengine.bean.function.FunctionFile;
+import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.service.*;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -19,20 +21,18 @@ import org.springframework.jdbc.datasource.*;
 
 /** Real PostgreSQL gates and receipts, with runtime and Python calls isolated from models/data. */
 class OntologyGenerationContractTest {
-  private static JSONObject sourceAnalysis() {
-    return JSONObject.of("schema", "ontomato.query-subgraph.v1", "queries", new JSONArray(),
-        "nodes", new JSONArray(), "edges", new JSONArray(), "filters", new JSONArray());
+  private static JSONArray filesPayload(String mainCode) {
+    return JSONArray.of(JSONObject.of("path", "main.py", "content", mainCode));
   }
-  private static JSONObject bundle(String source, JSONArray defs) {
-    return JSONObject.of("manifest", JSONObject.of("schema", "ontomato.query-package.v1",
-        "entry", JSONObject.of("kind", "python", "path", "program.py"), "queries", new JSONObject(),
-        "modules", new JSONArray(), "parameterDefs", defs, "parameterBindings", new JSONArray(),
-        "computation", JSONObject.of("operations", new JSONArray(), "outputs", new JSONArray())),
-        "files", JSONArray.of(JSONObject.of("path", "program.py", "content", source)));
+
+  private static List<FunctionFile> functionFiles(String mainCode) {
+    return List.of(new FunctionFile("main.py", mainCode));
   }
-  private JSONObject packageBody() {
-    return JSONObject.of("queryPackage", bundle(source, new JSONArray()), "columnLabels", new JSONObject());
+
+  private JSONObject testBody(String mainCode, JSONArray defs) {
+    return JSONObject.of("files", filesPayload(mainCode), "parameters", defs, "columnLabels", new JSONObject());
   }
+
   String schema, jdbcUrl, username, password, session, run;
   OntologyAgentStore store;
   QueryGrantService grants;
@@ -46,7 +46,8 @@ class OntologyGenerationContractTest {
   IdentityService identity;
   DataSandboxService sandboxService;
   PythonExecuteService python;
-  String stop = "stop", source = "# ontomato-python:2\nprint('ok')\n";
+  FunctionCodeExplanationService explanations;
+  String stop = "stop", source = "# ontomato-python:2\nprint('{\"answer\":[]}')\n";
   boolean inherited = false, failedTest = false;
   final Owner owner = new Owner("fixture-user", "fixture-domain");
   final QueryAccessService.GrantUser user =
@@ -84,8 +85,8 @@ class OntologyGenerationContractTest {
     sandboxService = mock(DataSandboxService.class);
     when(sandboxService.open(anyString(), anyString(), anyString(), anyLong(), anyList()))
         .thenAnswer(call -> java.util.UUID.randomUUID().toString());
-    when(sandboxService.validateSample(any(),any(),anyString())).thenAnswer(call->call.getArgument(0));
-    when(python.execute(anyString(), anyString(), anyInt(), anyString(), any(), any(), any()))
+    when(sandboxService.validateSample(any(), any(), anyString())).thenAnswer(call -> call.getArgument(0));
+    when(python.executeFiles(anyString(), anyList(), anyInt(), anyString(), any(), any()))
         .thenAnswer(
             call -> {
               var result = new PythonExecuteResult();
@@ -110,6 +111,12 @@ class OntologyGenerationContractTest {
     var ontology = mock(OntologyQueryService.class);
     when(ontology.rule(any())).thenReturn(Map.of("classDef", List.of()));
     org.springframework.test.util.ReflectionTestUtils.setField(operations, "ontology", ontology);
+    org.springframework.test.util.ReflectionTestUtils.setField(operations, "executedQueries", new ExecutedQueryTracker());
+    explanations = mock(FunctionCodeExplanationService.class);
+    when(explanations.explainOneShotColumns(anyList(), anyList(), anySet(), any(), eq(owner.domainId()), anyString(), eq("en")))
+        .thenReturn(JSONObject.of("schema", "ontomato.query-subgraph.v1", "queries", new JSONArray(),
+            "nodes", new JSONArray(), "edges", new JSONArray(), "filters", new JSONArray()));
+    org.springframework.test.util.ReflectionTestUtils.setField(operations, "explanations", explanations);
     org.springframework.test.util.ReflectionTestUtils.setField(operations, "actionAuthorization", actionAuthorization);
     runtime = mock(AgentRuntimeClient.class);
     when(runtime.ontologyUrl()).thenReturn("http://ontology.invalid");
@@ -120,12 +127,13 @@ class OntologyGenerationContractTest {
         call -> new AgentRuntimeClient.SkillVersion(call.getArgument(1), skillDigest));
     sessions = mock(SessionRegistryService.class);
     when(sessions.getNodeId()).thenReturn("fixture-node");
-    var callers=mock(AgentCaller.class);
-    var channel=mock(AgentChannelRuns.class);
-    when(callers.ownerContext(any(),any(),anyString(),anyLong())).thenAnswer(call->new OntologyAgentAccess.Context(call.getArgument(0),call.getArgument(1),null,null,call.getArgument(2),call.getArgument(3),null));
-    var admission=new org.springframework.beans.factory.support.DefaultListableBeanFactory();
-    admission.registerSingleton("callers",callers);
-    admission.registerSingleton("channel",channel);
+    var callers = mock(AgentCaller.class);
+    var channel = mock(AgentChannelRuns.class);
+    when(callers.ownerContext(any(), any(), anyString(), anyLong())).thenAnswer(call ->
+        new OntologyAgentAccess.Context(call.getArgument(0), call.getArgument(1), null, null, call.getArgument(2), call.getArgument(3), null));
+    var admission = new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+    admission.registerSingleton("callers", callers);
+    admission.registerSingleton("channel", channel);
     var models = mock(OntologyAgentModelSettings.class);
     when(models.selection(anyString(), anyString())).thenReturn(JSONObject.of("modelId", null));
     generation =
@@ -136,11 +144,11 @@ class OntologyGenerationContractTest {
             grants,
             sessions,
             operations,
-            code, permissionLookup,admission.getBeanProvider(AgentCaller.class),admission.getBeanProvider(AgentChannelRuns.class));
-    when(channel.send(anyString(),anyString(),anyString(),any(),any(),any(),nullable(String.class),eq(false),eq(false))).thenAnswer(call->{
-      String agent=call.getArgument(0),sid=call.getArgument(1),rid=call.getArgument(2);
-      var prepared=generation.prepare(sid,rid,OntologyGenerationService.kindForAgent(agent),call.getArgument(3),call.getArgument(4),call.getArgument(5));
-      return runtime.json(owner.domainId(),rid,"/v1/sessions/"+sid+"/runs","POST",prepared,rid);
+            code, permissionLookup, admission.getBeanProvider(AgentCaller.class), admission.getBeanProvider(AgentChannelRuns.class));
+    when(channel.send(anyString(), anyString(), anyString(), any(), any(), any(), nullable(String.class), eq(false), eq(false))).thenAnswer(call -> {
+      String agent = call.getArgument(0), sid = call.getArgument(1), rid = call.getArgument(2);
+      var prepared = generation.prepare(sid, rid, OntologyGenerationService.kindForAgent(agent), call.getArgument(3), call.getArgument(4), call.getArgument(5));
+      return runtime.json(owner.domainId(), rid, "/v1/sessions/" + sid + "/runs", "POST", prepared, rid);
     });
     when(runtime.json(any(), anyString(), anyString(), anyString(), any(), any()))
         .thenAnswer(
@@ -161,7 +169,7 @@ class OntologyGenerationContractTest {
                     grants
                         .verifyRequest(token, run, "GET", "/ontology/ai/generation/runtime-context")
                         .getString("domainId"));
-                operations.test(run, owner, packageBody());
+                operations.test(run, owner, testBody(source, new JSONArray()));
               }
               if (path.contains("/artifacts?")) {
                 String name =
@@ -171,8 +179,8 @@ class OntologyGenerationContractTest {
                 files.put(
                     id,
                     name.equals("outputs/result.json")
-                        ? "{\"packagePath\":\"outputs/package.json\",\"columnLabels\":{},\"name\":\"fixture\",\"logic\":\"fixture\"}"
-                        : name.equals("outputs/package.json") ? bundle(source, new JSONArray()).getJSONObject("manifest").toJSONString() : source);
+                        ? "{\"filePaths\":[\"outputs/main.py\"],\"parameters\":[],\"columnLabels\":{},\"name\":\"fixture\",\"logic\":\"fixture\"}"
+                        : source);
                 return JSONObject.of(
                     "artifacts",
                     List.of(
@@ -195,7 +203,6 @@ class OntologyGenerationContractTest {
                     "run",
                     JSONObject.of(
                         "id", run, "sessionId", session, "status", "stopped", "stopReason", stop)));
-    // The lifecycle view and the stop wait answer with the run part of the same snapshot.
     when(runtime.status(anyString(), anyString()))
         .thenAnswer(call -> runtime.run(call.getArgument(0), call.getArgument(1)).getJSONObject("run"));
     when(runtime.waitStopped(anyString(), anyString(), org.mockito.ArgumentMatchers.anyLong()))
@@ -228,7 +235,7 @@ class OntologyGenerationContractTest {
   @Test
   void consumesOnlyTheTestedImmutableSourceAndSettlesOnce() {
     try (var result = generate()) {
-      assertEquals(source, result.result().getJSONObject("queryPackage").getJSONArray("files").getJSONObject(0).getString("content"));
+      assertEquals(source, result.result().getJSONArray("files").getJSONObject(0).getString("content"));
       var writes = new AtomicInteger();
       assertEquals(1, result.settle(writes::incrementAndGet));
       assertThrows(AgentHttpException.class, () -> result.settle(writes::incrementAndGet));
@@ -252,7 +259,7 @@ class OntologyGenerationContractTest {
     assertThrows(IllegalStateException.class, this::generate);
     inherited = false;
     failedTest = true;
-    assertThrows(IllegalStateException.class, this::generate);
+    assertThrows(AgentHttpException.class, this::generate);
   }
 
   @Test
@@ -265,22 +272,24 @@ class OntologyGenerationContractTest {
   }
 
   @Test
-  void receiptBindsCodeParametersAndOperation() throws Exception {
+  void receiptBindsFilesParametersAndOperation() throws Exception {
     var ids = generation.open("metric", UUID.randomUUID().toString(), null, owner, true);
     String run = ids.getString("runId");
-    operations.test(run, owner, packageBody());
-    assertDoesNotThrow(() -> operations.requirePackageTest(run, "metric", bundle(source, new JSONArray())));
+    operations.test(run, owner, testBody(source, new JSONArray()));
+    assertDoesNotThrow(() -> operations.requireFileTest(run, "metric", owner.domainId(), functionFiles(source), List.of()));
     assertThrows(
         AgentHttpException.class,
-        () -> operations.requirePackageTest(run, "metric", bundle(source + "# changed", new JSONArray())));
+        () -> operations.requireFileTest(run, "metric", owner.domainId(), functionFiles(source + "# changed"), List.of()));
+    var extraParam = new Parameter();
+    extraParam.setName("different");
+    extraParam.setType(Parameter.TYPE_STRING);
+    extraParam.setValue("x");
     assertThrows(
         AgentHttpException.class,
-        () ->
-            operations.requirePackageTest(
-                run, "metric", bundle(source, JSONArray.of(JSONObject.of("name", "different", "type", "TYPE_STRING", "value", "x")))));
+        () -> operations.requireFileTest(run, "metric", owner.domainId(), functionFiles(source), List.of(extraParam)));
     assertThrows(
         AgentHttpException.class,
-        () -> operations.requirePackageTest(run, "action", bundle(source, new JSONArray())));
+        () -> operations.requireFileTest(run, "action", owner.domainId(), functionFiles(source), List.of()));
     assertThrows(
         AgentHttpException.class,
         () ->
@@ -292,21 +301,78 @@ class OntologyGenerationContractTest {
         AgentHttpException.class,
         () -> operations.source(run, new Owner("other", owner.domainId())));
     generation.close(ids.getString("sessionId"), run, owner);
-    assertThrows(AgentHttpException.class, () -> operations.test(run, owner, packageBody()));
+    assertThrows(AgentHttpException.class, () -> operations.test(run, owner, testBody(source, new JSONArray())));
     verify(code).closeIntent(eq(owner.domainId()), anyString());
+  }
+
+  @Test
+  void readsIndividualPackageFilesAndPreservesSingleTextSource() {
+    var packageSource = JSONArray.of(JSONObject.of("path", "main.py", "content", source),
+        JSONObject.of("path", "helpers.py", "content", "X = 1\n"));
+    String run = generation.open("explain", UUID.randomUUID().toString(), packageSource.toJSONString(), owner, true)
+        .getString("runId");
+    var helper = operations.source(run, owner, "helpers.py");
+    assertEquals("X = 1\n", helper.getString("source"));
+    assertEquals(1, helper.getJSONArray("files").getJSONObject(1).getIntValue("lines"));
+    assertEquals(packageSource, JSON.parseArray(operations.source(run, owner, null).getString("source")));
+    assertEquals(404, assertThrows(AgentHttpException.class, () -> operations.source(run, owner, "no.py")).status());
+
+    String legacy = generation.open("explain", UUID.randomUUID().toString(), source, owner, true).getString("runId");
+    assertEquals(source, operations.source(legacy, owner, null).getString("source"));
+  }
+
+  @Test
+  void deterministicEvidenceUsesTheOwnerBoundSettledGenerationContract() {
+    var payload = JSONObject.of("codeSegments", JSONArray.of(JSONObject.of("file", "main.py")));
+    String reference = generation.recordDeterministicExplanation(owner, "[]", "digest", 2, payload);
+    assertEquals(payload, generation.explanationEvidence(reference, owner).getJSONObject("acceptedResult"));
+    assertEquals(404, assertThrows(AgentHttpException.class,
+        () -> generation.explanationEvidence(reference, new Owner("someone-else", owner.domainId()))).status());
+    verifyNoInteractions(runtime);
+  }
+
+  @Test
+  void acceptsFileTestWithoutAManifestAndBindsReceiptToHelperContent() throws Exception {
+    when(explanations.explainOneShotColumns(anyList(), anyList(), eq(Set.of("value")), isNull(),
+        eq(owner.domainId()), anyString(), eq("en"))).thenReturn(
+        FunctionPackage.toSourceAnalysis(JSONArray.of(JSONObject.of(
+            "key", "value", "transform", "Return a constant", "sources", new JSONArray())), null, List.of()));
+    when(python.executeFiles(anyString(), anyList(), anyInt(), anyString(), any(), any())).thenAnswer(call -> {
+      var output = new PythonExecuteResult();
+      output.setResult("{\"answer\":[{\"value\":1}]}");
+      return output;
+    });
+    String run = generation.open("metric", UUID.randomUUID().toString(), null, owner, true).getString("runId");
+    var packageFiles = JSONArray.of(JSONObject.of("path", "main.py", "content", source),
+        JSONObject.of("path", "helpers.py", "content", "X = 1\n"));
+    var permission = new io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission();
+    permission.setFullData(true);
+    var window = operations.external(run, owner, "metric",
+        new QueryAccessService.Access(user, permission, null, null, null));
+    operations.test(window, JSONObject.of("files", packageFiles));
+    var testFiles = FunctionPackage.parseFilesInput(packageFiles);
+    var receipt = operations.requireTest(run, "metric",
+        GenerationOperations.readFileDigest(testFiles, List.of(), new JSONObject()), window.evidenceScope());
+    assertNotNull(receipt.executionId());
+
+    packageFiles.getJSONObject(1).put("content", "X = 2\n");
+    var changed = GenerationOperations.readFileDigest(FunctionPackage.parseFilesInput(packageFiles),
+        List.of(), new JSONObject());
+    assertThrows(AgentHttpException.class, () -> operations.requireTest(run, "metric", changed, window.evidenceScope()));
   }
 
   @Test
   void numericModelDefaultsPassTestingAndAdoptionWithoutAnotherModelRound() throws Exception {
     var ids = generation.open("metric", UUID.randomUUID().toString(), null, owner, true);
     String run = ids.getString("runId");
-    var raw = bundle(source, JSONArray.of(JSONObject.of("name", "limit", "type", "TYPE_NUMBER", "value", "25")));
-    operations.test(run, owner, JSONObject.of("queryPackage", raw, "columnLabels", new JSONObject()));
+    var defs = JSONArray.of(JSONObject.of("name", "limit", "type", "TYPE_NUMBER", "value", "25"));
+    operations.test(run, owner, testBody(source, defs));
     var values = org.mockito.ArgumentCaptor.forClass(JSONObject.class);
-    verify(python, times(1)).execute(anyString(), anyString(), anyInt(), anyString(), any(), values.capture(), any());
+    verify(python, times(1)).executeFiles(anyString(), anyList(), anyInt(), anyString(), any(), values.capture());
     assertInstanceOf(Number.class, values.getValue().get("limit"));
     assertEquals(25, values.getValue().getIntValue("limit"));
-    assertDoesNotThrow(() -> operations.requirePackageTest(run, "metric", QueryPackage.accept(raw)));
+    var normalized = operations.actionParameters(owner.domainId(), defs);
+    assertDoesNotThrow(() -> operations.requireFileTest(run, "metric", owner.domainId(), functionFiles(source), normalized));
     generation.close(ids.getString("sessionId"), run, owner);
   }
 
@@ -317,32 +383,26 @@ class OntologyGenerationContractTest {
     operations.test(
         run,
         owner,
-        JSONObject.of("queryPackage", bundle(source, JSONArray.of(
-                JSONObject.of("name", "limit", "type", "TYPE_NUMBER", "value", 10, "description", "size"))),
-            "columnLabels", new JSONObject()));
-    var described =
-        JSONObject.of(
-            "name", "limit", "type", "TYPE_NUMBER", "value", 10, "description", "maximum size");
+        testBody(source, JSONArray.of(
+            JSONObject.of("name", "limit", "type", "TYPE_NUMBER", "value", 10, "description", "size"))));
+    var described = operations.actionParameters(owner.domainId(), JSONArray.of(
+        JSONObject.of("name", "limit", "type", "TYPE_NUMBER", "value", 10, "description", "maximum size")));
     assertDoesNotThrow(
-        () -> operations.requirePackageTest(run, "metric", bundle(source, JSONArray.of(described))));
-    var changedValue =
-        JSONObject.of(
-            "name", "limit", "type", "TYPE_NUMBER", "value", 20, "description", "size");
+        () -> operations.requireFileTest(run, "metric", owner.domainId(), functionFiles(source), described));
+    var changedValue = operations.actionParameters(owner.domainId(), JSONArray.of(
+        JSONObject.of("name", "limit", "type", "TYPE_NUMBER", "value", 20, "description", "size")));
     assertThrows(
         AgentHttpException.class,
-        () -> operations.requirePackageTest(run, "metric", bundle(source, JSONArray.of(changedValue))));
-    var changedType =
-        JSONObject.of(
-            "name", "limit", "type", "TYPE_STRING", "value", 10, "description", "size");
+        () -> operations.requireFileTest(run, "metric", owner.domainId(), functionFiles(source), changedValue));
+    var changedType = operations.actionParameters(owner.domainId(), JSONArray.of(
+        JSONObject.of("name", "limit", "type", "TYPE_STRING", "value", "10", "description", "size")));
     assertThrows(
         AgentHttpException.class,
-        () -> operations.requirePackageTest(run, "metric", bundle(source, JSONArray.of(changedType))));
+        () -> operations.requireFileTest(run, "metric", owner.domainId(), functionFiles(source), changedType));
     var missing =
         assertThrows(
             AgentHttpException.class,
-            () ->
-                operations.requirePackageTest(
-                    run, "metric", bundle(source + "# untested", JSONArray.of(described))));
+            () -> operations.requireFileTest(run, "metric", owner.domainId(), functionFiles(source + "# untested"), described));
     assertEquals(400, missing.status());
     assertTrue(missing.getMessage().contains("business test"));
     generation.close(ids.getString("sessionId"), run, owner);
@@ -361,7 +421,7 @@ class OntologyGenerationContractTest {
     verifyNoInteractions(sandboxService);
     doThrow(denied).when(actionAuthorization).requireCreate(any());
     assertThrows(AgentHttpException.class, () -> operations.test(opened.getString("runId"), owner,
-        JSONObject.of("code", source, "parameterDefs", new JSONArray())));
+        testBody(source, new JSONArray())));
     verifyNoInteractions(python);
     generation.close(opened.getString("sessionId"), opened.getString("runId"), owner);
   }

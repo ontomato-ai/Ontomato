@@ -11,7 +11,8 @@ import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { type CreatePanelHumanOperationIntentRequest, type PanelOperationIntent } from "@ontomato/contracts/panel-agent";
 import { agentHostObjectChangedFrameSchema } from "@ontomato/contracts/agent-host";
 import type { PanelOperationCall } from "@ontomato/contracts/panel-manifest";
-import { AGENT_DEFINITION, APPROVE_KNOWLEDGE, BUSINESS_KNOWLEDGE } from "@ontomato/contracts/panel-client-requests";
+import { AGENT_DEFINITION, APPROVE_KNOWLEDGE, BUSINESS_KNOWLEDGE, EXPLAIN_FUNCTION_DRAFT } from "@ontomato/contracts/panel-client-requests";
+import { m5ServerOperations } from "../../metric-function/panel-operations";
 import { EXECUTION_CONTEXT_HEADER } from "@ontomato/contracts/execution-context";
 import { panelReadOperationInputSchema, panelReadOperationResultSchema } from "@ontomato/contracts/panel-operations";
 import { runtimeJsonObjectSchema } from "@ontomato/contracts/agent-runtime-values";
@@ -1589,4 +1590,105 @@ it("describes mixed scoped Action buttons in one owner item and displays caller 
   expect(Object.keys(result)).toEqual(["approve", "create", "denied"]);
   expect(unavailable).toHaveBeenCalledWith([null], { ...actor, locale: "en" }, undefined);
   expect(mocks.backend).toHaveBeenCalledTimes(1);
+});
+
+it("dispatches EXPLAIN_FUNCTION_DRAFT through readPanelOperation for function and metric drafts and rejects direct non-draft input", async () => {
+  const explainHandler = m5ServerOperations.find((entry) => entry.handlerRef === EXPLAIN_FUNCTION_DRAFT)!;
+  expect(explainHandler).toBeDefined();
+  mockRegisteredOperation(explainHandler);
+
+  const binding = { kind: "PlatformOperation" as const, id: EXPLAIN_FUNCTION_DRAFT };
+  mocks.projection.mockResolvedValue({ id: "explainDraft", name: "Explain draft", componentId: "explainDraft", binding, inputs: {} });
+  const panel = await mocks.panel();
+  panel.manifest.members.definition = panel.manifest.members.form;
+  panel.manifest.members.explainDraft = {
+    target: { projectionId: "explainDraft" },
+    inputs: {},
+    readOperationInputs: {
+      explainDraft: { draft: { slot: "definition" }, parameters: { fields: {} } },
+    },
+  };
+
+  const sentBodies: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    expect(url).toBe("http://owner.test/function/explainDraft");
+    sentBodies.push(JSON.parse(String(init.body)));
+    return Response.json({
+      success: true,
+      data: { explanationRef: `ref-${sentBodies.length}`, codeHash: "h1", explanationVersion: 2, codeSegments: [] },
+    });
+  }));
+
+  const fnRes = await readPanelOperation(owner, credentials, {
+    applicationId: "A",
+    useId: "tasks",
+    operationId: "explainDraft.explainDraft",
+    call: {
+      target: { kind: "object", objectType: "platform:Function", primaryKey: "fn-1" },
+      input: {
+        draft: {
+          operation: "OPERATION_WRITE",
+          files: [{ path: "main.py", content: "# ontomato-python:2\ndef run(): return 1" }],
+          parameters: [{ name: "x", type: "TYPE_STRING" }],
+        },
+        parameters: {},
+      },
+    },
+  });
+  expect(fnRes).toEqual({
+    kind: "json",
+    value: { explanationRef: "ref-1", codeHash: "h1", explanationVersion: 2, codeSegments: [] },
+  });
+
+  const mvRes = await readPanelOperation(owner, credentials, {
+    applicationId: "A",
+    useId: "tasks",
+    operationId: "explainDraft.explainDraft",
+    call: {
+      target: { kind: "draft" },
+      input: {
+        draft: {
+          name: "Revenue",
+          function: {
+            files: [{ path: "main.py", content: "# ontomato-python:2\nprint(1)" }],
+            parameters: [],
+            returnDef: { columnLabels: { total: "Total" } },
+          },
+        },
+        parameters: {},
+      },
+    },
+  });
+  expect(mvRes).toEqual({
+    kind: "json",
+    value: { explanationRef: "ref-2", codeHash: "h1", explanationVersion: 2, codeSegments: [] },
+  });
+
+  expect(sentBodies).toEqual([
+    {
+      operation: "OPERATION_WRITE",
+      files: [{ path: "main.py", content: "# ontomato-python:2\ndef run(): return 1" }],
+      parameters: [{ name: "x", type: "TYPE_STRING" }],
+    },
+    {
+      operation: "OPERATION_READ",
+      files: [{ path: "main.py", content: "# ontomato-python:2\nprint(1)" }],
+      parameters: [],
+      columnLabels: { total: "Total" },
+    },
+  ]);
+
+  await expect(readPanelOperation(owner, credentials, {
+    applicationId: "A",
+    useId: "tasks",
+    operationId: "explainDraft.explainDraft",
+    call: {
+      target: { kind: "object", objectType: "platform:Function", primaryKey: "fn-1" },
+      input: {
+        operation: "OPERATION_READ",
+        files: [{ path: "main.py", content: "# ontomato-python:2\nprint(1)" }],
+        parameters: [],
+      },
+    },
+  })).rejects.toThrow();
 });

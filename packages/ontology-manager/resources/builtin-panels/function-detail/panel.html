@@ -1,6 +1,6 @@
 <!--
-  Function detail panel: full-width editor for reading, creating, editing, and deleting a single
-  platform:Function. PageHeader owns the back button, object title, delete button, and Save/Discard
+  Function detail panel: full-width editor for reading, creating, editing, re-explaining, and deleting a single
+  platform:Function. PageHeader owns the back button, object title, re-explain/delete actions, and Save/Discard
   draft bar wired to the single owner-described ObjectForm (definition) where /name appears once.
 -->
 <style>
@@ -17,13 +17,71 @@
     margin: 0;
     min-width: 0;
   }
+  .fn-detail-header-actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--component-gap, var(--spacing-sm));
+  }
   .fn-detail-body {
     display: flex;
     flex-direction: column;
+    gap: var(--spacing-md);
     min-width: 0;
     padding: var(--page-content-gap) var(--page-gutter) calc(var(--page-content-gap) + var(--pane-dock-space, 0px));
   }
+  .fn-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-xs);
+    border-bottom: 1px solid var(--ui-divider);
+  }
+  .fn-tab {
+    padding: var(--spacing-xs) var(--spacing-sm);
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: none;
+    cursor: pointer;
+    color: var(--sdk-text-color-regular);
+    font: inherit;
+    font-size: var(--text-sm);
+  }
+  .fn-tab[aria-selected="true"] {
+    border-bottom-color: var(--sdk-color-primary);
+    color: var(--brand-link);
+    font-weight: var(--font-semibold);
+  }
+  .fn-draft-explain-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-xs) var(--spacing-sm);
+    border: 1px solid var(--ui-divider);
+    border-radius: var(--radius-sm);
+    background: var(--ui-fill-tertiary);
+    font-size: var(--text-xs);
+    color: var(--sdk-text-color-regular);
+  }
+  .fn-draft-explain-bar.is-ready {
+    border-color: var(--sdk-color-success-light-7, var(--ui-divider));
+    background: var(--sdk-color-success-light-9, var(--ui-fill-tertiary));
+    color: var(--sdk-color-success-text, var(--sdk-text-color-primary));
+  }
+  .fn-draft-explain-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .fn-draft-explain-error {
+    color: var(--sdk-color-danger-text);
+  }
   .fn-detail-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
     min-width: 0;
   }
   .fn-detail-form .sdk-owner-form,
@@ -33,17 +91,17 @@
   .fn-detail-form .sdk-owner-form-body {
     overflow: visible;
   }
-  .fn-detail-body [data-field="/queryPackage"] .sdk-form-code {
-    min-height: 360px !important;
+  .fn-detail-body [data-field="/files"] .sdk-form-code-files .sdk-form-code {
+    min-height: 300px !important;
   }
   .fn-detail-body [data-field="/returnDef/columnLabels"] .sdk-form-code {
     min-height: 88px !important;
   }
-  .fn-detail-body [data-field="/code"] .sdk-form-code {
-    min-height: 300px !important;
-  }
-  .fn-detail-body [data-field="/code"] .sdk-form-code.readonly-mode {
-    min-height: 180px !important;
+  .fn-detail-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    min-width: 0;
   }
   .fn-detail-state {
     display: flex;
@@ -87,14 +145,49 @@
       </template>
       <template #actions>
         <!-- Keep remove mounted with v-show so PageHeader slots stay active and @done still fires after letGo. -->
-        <div v-show="detailReady">
+        <div v-show="detailReady" class="fn-detail-header-actions">
+          <projection v-if="canShowCodeExplanation" slot="reExplain" @done="onReExplainDone"></projection>
           <projection slot="remove" @done="onRemoveDone"></projection>
         </div>
       </template>
     </page-header>
 
     <div v-if="formMounted" class="fn-detail-body">
-      <div class="fn-detail-form">
+      <div v-if="canShowCodeExplanation" class="fn-tabs" role="tablist">
+        <button
+          v-for="tab in tabs"
+          :key="tab.key"
+          type="button"
+          class="fn-tab"
+          role="tab"
+          :aria-selected="activeTab === tab.key"
+          @click="activeTab = tab.key"
+        >
+          {{ t(tab.label) }}
+        </button>
+      </div>
+
+      <div v-show="!canShowCodeExplanation || activeTab === 'definition'" class="fn-detail-form">
+        <div
+          v-if="canExplainDraft"
+          class="fn-draft-explain-bar"
+          :class="{ 'is-ready': draftExplanationReady }"
+          role="status"
+        >
+          <div class="fn-draft-explain-text">
+            <span>{{ draftExplanationReady ? t("draftExplain.ready") : t("draftExplain.hint") }}</span>
+            <span v-if="explainDraftError" class="fn-draft-explain-error" role="alert">{{ explainDraftError }}</span>
+          </div>
+          <sdk-button
+            size="small"
+            :loading="explainDraftRunning"
+            :disabled="explainDraftRunning"
+            @click="runExplainDraft"
+          >
+            {{ t("action.explainDraft") }}
+          </sdk-button>
+        </div>
+
         <projection
           slot="definition"
           @saved="onSaved"
@@ -102,6 +195,10 @@
           @cancel="onCancel"
         ></projection>
       </div>
+
+      <section v-if="canShowCodeExplanation && activeTab === 'code'" class="fn-detail-section">
+        <projection slot="explanation"></projection>
+      </section>
     </div>
     <div v-else-if="!selectedKey" class="fn-detail-state">
       <sdk-empty :description="t('detail.missing')"></sdk-empty>

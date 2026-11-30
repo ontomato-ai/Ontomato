@@ -667,8 +667,14 @@ public class ActionController {
 
 	private ObjectNode actionExplanation(ObjectNode action) {
 		var explanation = objectMapper.createObjectNode();
-		var code = action.path("function").path("code");
-		if (!code.isMissingNode() && !code.isNull()) explanation.set("code", code);
+		var function = action.path("function");
+		var files = function.path("files");
+		if (files.isArray() && !files.isEmpty()) {
+			explanation.set("files", files);
+			if (files.size() == 1 && files.get(0).hasNonNull("content")) {
+				explanation.set("code", files.get(0).get("content"));
+			}
+		}
 		for (String key : List.of("codeHash", "explanationVersion", "businessMeaning"))
 			if (action.hasNonNull(key)) explanation.set(key, action.get(key));
 		if (action.hasNonNull("codeSegments")) explanation.set("codeSegments", action.get("codeSegments"));

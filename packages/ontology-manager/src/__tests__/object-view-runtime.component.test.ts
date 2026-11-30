@@ -321,7 +321,7 @@ describe("configured object view interaction", () => {
     view.tabs[0].sections[0].widgets = [input, metric];
     const values: string[] = [];
     vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
-      if (_url.endsWith("queryById")) return new Response(JSON.stringify({ success: true, data: { function: { queryPackage: { manifest: { parameterDefs: [{ name: "page_offset", value: 0 }] } } } } }));
+      if (_url.endsWith("queryById")) return new Response(JSON.stringify({ success: true, data: { function: { parameters: [{ name: "page_offset", type: "TYPE_NUMBER", value: 0 }], files: [{ path: "main.py", content: "# ontomato-python:2\nprint(42)\n" }] } } }));
       if (_url.endsWith("/metrics/describe")) return new Response(JSON.stringify({ outputColumns: [{ key: "value" }] }));
       const body = JSON.parse(String(init.body)); values.push(body.param.filter);
       expect(body.param.page_offset).toBe(0);

@@ -204,7 +204,7 @@ class ActionTrialServiceTest {
     when(programs.execute(anyString(), any(Function.class), eq(USER), eq(permission), eq(SANDBOX),
         eq("en"), eq(1), eq(DOMAIN), any())).thenAnswer(call -> abc.execute(call.getArgument(0), call.getArgument(1),
             USER, permission, SANDBOX, "en", 1, DOMAIN, call.getArgument(8)));
-    when(python.execute(anyString(), eq(CODE), eq(1), eq("en"), any(), any(), eq(Map.of())))
+    when(python.executeFiles(anyString(), anyList(), eq(1), eq("en"), any(), any()))
         .thenAnswer(call -> {
           String run = call.getArgument(0);
           var authority = call.<PythonAuthority>getArgument(4);
@@ -322,8 +322,8 @@ class ActionTrialServiceTest {
     var passed = new ActionTrialStore.TrialSummary("passed", "PASSED", null, null, 12L, Instant.EPOCH);
     assertEquals("ACTION_EXPLANATION_REQUIRED", store.publishBlock(action, failed, "en").code());
     action.setCodeSegments(JSONArray.of(JSONObject.of("kind", "COMPUTE")));
-    action.setCodeHash(CodeHashUtil.sha256(CODE));
-    action.setExplanationVersion(Action.EXPLANATION_VERSION);
+    action.setCodeHash(FunctionPackage.hash(action.getFunction().getFiles()));
+    action.setExplanationVersion(Function.EXPLANATION_VERSION);
     assertEquals("ACTION_TRIAL_REQUIRED", store.publishBlock(action, null, "en").code());
     assertEquals("ACTION_TRIAL_FAILED", store.publishBlock(action, failed, "en").code());
     assertNull(store.publishBlock(action, passed, "en"));
@@ -381,7 +381,7 @@ class ActionTrialServiceTest {
     var python = mock(PythonExecuteService.class);
     var executed = new PythonExecuteResult();
     executed.setResult("{\"completed\":true}");
-    when(python.execute(anyString(), eq(CODE), eq(1), eq("en"), any(PythonAuthority.class), any(), anyMap()))
+    when(python.executeFiles(anyString(), anyList(), eq(1), eq("en"), any(PythonAuthority.class), any()))
         .thenReturn(executed);
     var abc = new io.ontomato.dataengine.service.impl.ABCProgramServiceImpl();
     org.springframework.test.util.ReflectionTestUtils.setField(abc, "pythonExecuteService", python);
@@ -390,14 +390,14 @@ class ActionTrialServiceTest {
     var withSample = ExecutionTarget.actionTrial(SANDBOX, List.of("Order", "Customer"), System.currentTimeMillis() + 60_000L);
     abc.execute("t-sample", function, USER, permission, SANDBOX, "en", 1, DOMAIN,
         new ABCProgramService.ExecutionContext(null, JSONObject.of(), withSample));
-    verify(python).execute(eq("t-sample"), eq(CODE), eq(1), eq("en"),
-        argThat(authority -> List.of("Order", "Customer").equals(authority.classNames())), any(), anyMap());
+    verify(python).executeFiles(eq("t-sample"), eq(function.getFiles()), eq(1), eq("en"),
+        argThat(authority -> List.of("Order", "Customer").equals(authority.classNames())), any());
 
     var emptySample = ExecutionTarget.actionTrial(SANDBOX, List.of(), System.currentTimeMillis() + 60_000L);
     abc.execute("t-empty", function, USER, permission, SANDBOX, "en", 1, DOMAIN,
         new ABCProgramService.ExecutionContext(null, JSONObject.of(), emptySample));
-    verify(python).execute(eq("t-empty"), eq(CODE), eq(1), eq("en"),
-        argThat(authority -> authority.classNames().isEmpty()), any(), anyMap());
+    verify(python).executeFiles(eq("t-empty"), eq(function.getFiles()), eq(1), eq("en"),
+        argThat(authority -> authority.classNames().isEmpty()), any());
   }
 
   private static ResultSet trialRow(String actionId, String id, String status) throws Exception {
@@ -422,7 +422,7 @@ class ActionTrialServiceTest {
     function.setDomainId(DOMAIN);
     function.setOperation(Function.OPERATION_WRITE);
     function.setParameters(List.of(parameters));
-    function.setCode(CODE);
+    function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", CODE)));
     action.setFunction(function);
     return action;
   }

@@ -10,6 +10,7 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.bean.metricView.MetricView;
@@ -61,11 +62,12 @@ class MetricViewFormTest {
     assertEquals(List.of("PENDING_REVIEW", "PUBLISHED", "UNUSED"),
         status.getJSONObject("control").getJSONArray("options").stream().map(option -> ((JSONObject) option).getString("value")).toList());
     assertEquals("string-array", field(form, "/matchQuestions").getJSONObject("control").getString("kind"));
-    JSONObject queryPackage = field(form, "/function/queryPackage");
-    assertEquals("code", queryPackage.getJSONObject("control").getString("kind"));
-    assertEquals("json", queryPackage.getJSONObject("control").getString("language"));
-    assertTrue(queryPackage.getBooleanValue("required"));
-    assertTrue(queryPackage.getBooleanValue("refreshOnChange"));
+    JSONObject files = field(form, "/function/files");
+    assertEquals("code-files", files.getJSONObject("control").getString("kind"));
+    assertTrue(files.getBooleanValue("required"));
+    JSONObject parameters = field(form, "/function/parameters");
+    assertEquals("object-array", parameters.getJSONObject("control").getString("kind"));
+    assertTrue(parameters.getBooleanValue("refreshOnChange"));
     assertEquals("code", field(form, "/function/returnDef/columnLabels").getJSONObject("control").getString("kind"));
 
     JSONObject bindings = field(form, "/bindings");
@@ -121,16 +123,16 @@ class MetricViewFormTest {
   }
 
   @Test
-  void refreshingTheQueryPackageRebuildsTheBindingParameterFields() {
+  void refreshingParametersRebuildsTheBindingParameterFields() {
     MetricView metric = metric();
     stubMetric(metric);
     JSONObject values = asset(metric);
     JSONObject function = values.getJSONObject("function");
-    JSONArray defs = function.getJSONObject("queryPackage").getJSONObject("manifest").getJSONArray("parameterDefs");
+    JSONArray defs = function.getJSONArray("parameters");
     defs.add(JSONObject.of("name", "region", "type", Parameter.TYPE_STRING, "description", "Region area"));
     JSONObject request = objectTarget("m1");
     request.put("values", values);
-    request.put("changedField", "/function/queryPackage");
+    request.put("changedField", "/function/parameters");
 
     JSONObject form = service.form(request, "en", subject("domain-a", "user-1"));
 
@@ -141,19 +143,6 @@ class MetricViewFormTest {
     assertEquals("Region area", region.getString("help"));
     assertEquals(List.of("string", "null"), region.getJSONObject("valueSchema").getJSONArray("type").toJavaList(String.class));
     assertTrue(bindings.getJSONObject("defaultItem").getJSONObject("parameters").containsKey("region"));
-  }
-
-  @Test
-  void refusesAStoredMetricWithoutAQueryPackage() {
-    MetricView metric = metric();
-    metric.getFunction().setQueryPackage(null);
-    metric.getFunction().setCode("# ontomato-python:2\nprint(1)");
-    metric.getFunction().setParameters(new ArrayList<>());
-    stubMetric(metric);
-
-    var refusal = assertThrows(OwnerFieldRefusal.class, () -> form(objectTarget("m1")));
-    assertEquals("METRIC_VIEW_QUERY_PACKAGE_INVALID", refusal.code());
-    assertEquals("/function/queryPackage", refusal.errors().getFirst().get("field").asText());
   }
 
   @Test
@@ -184,7 +173,6 @@ class MetricViewFormTest {
   void anIncomingDraftIsCheckedWithoutSaving() {
     JSONObject values = MetricViewForm.defaults();
     values.put("name", "New metric");
-    values.getJSONObject("function").put("queryPackage", JSONObject.of("manifest", JSONObject.of("parameterDefs", new JSONArray())));
     JSONObject request = JSONObject.of("target", JSONObject.of("kind", "draft"));
     request.put("values", values);
     request.put("changedField", null);
@@ -212,7 +200,7 @@ class MetricViewFormTest {
     assertEquals("Weekly revenue", values.getString("description"));
     assertEquals("Count orders", values.getJSONObject("function").getString("logic"));
     assertEquals("Revenue function", values.getJSONObject("function").getString("name"));
-    assertNotNull(values.getJSONObject("function").getJSONObject("queryPackage"));
+    assertNotNull(values.getJSONObject("function").getJSONArray("files"));
     assertEquals(1, values.getJSONArray("bindings").size());
   }
 
@@ -230,13 +218,13 @@ class MetricViewFormTest {
 
     values = MetricViewForm.defaults();
     values.put("name", "New metric");
-    values.getJSONObject("function").put("queryPackage", JSONObject.of("manifest", JSONObject.of("parameterDefs",
-        JSONArray.of("not a definition", JSONObject.of("name", "amount", "type", Parameter.TYPE_NUMBER)))));
+    values.getJSONObject("function").put("parameters",
+        JSONArray.of("not a definition", JSONObject.of("name", "amount", "type", Parameter.TYPE_NUMBER)));
     form = draft(values);
     JSONObject defaultItem = field(form, "/bindings").getJSONObject("control").getJSONObject("defaultItem");
     assertEquals(Set.of("amount"), defaultItem.getJSONObject("parameters").keySet());
 
-    values.getJSONObject("function").getJSONObject("queryPackage").getJSONObject("manifest").put("parameterDefs", "not an array");
+    values.getJSONObject("function").put("parameters", "not an array");
     form = draft(values);
     assertTrue(field(form, "/bindings").getJSONObject("control").getJSONObject("defaultItem").getJSONObject("parameters").isEmpty());
   }
@@ -245,29 +233,26 @@ class MetricViewFormTest {
   void rejectsADraftAtTheFieldThatFails() {
     JSONObject values = MetricViewForm.defaults();
     values.put("name", "New metric");
-    values.getJSONObject("function").put("queryPackage", JSONObject.of("manifest", JSONObject.of("parameterDefs", new JSONArray())));
     values.getJSONObject("function").getJSONObject("returnDef").put("columnLabels", "not an object");
     assertError(draftErrors(values), "/function/returnDef/columnLabels", "invalid_object");
 
     values = MetricViewForm.defaults();
     values.put("name", "New metric");
-    assertError(draftErrors(values), "/function/queryPackage", "required");
+    values.getJSONObject("function").put("files", new JSONArray());
+    assertError(draftErrors(values), "/function/files", "invalid_object");
 
     values = MetricViewForm.defaults();
     values.put("name", "New metric");
-    values.getJSONObject("function").put("queryPackage", JSONObject.of("manifest", JSONObject.of("parameterDefs", new JSONArray())));
     values.put("matchQuestions", "one question");
     assertError(draftErrors(values), "/matchQuestions", "invalid_array");
 
     values = MetricViewForm.defaults();
     values.put("name", "");
-    values.getJSONObject("function").put("queryPackage", JSONObject.of("manifest", JSONObject.of("parameterDefs", new JSONArray())));
     assertError(draftErrors(values), "/name", "required");
 
     values = MetricViewForm.defaults();
     values.put("name", "New metric");
     values.put("status", "DELETED");
-    values.getJSONObject("function").put("queryPackage", JSONObject.of("manifest", JSONObject.of("parameterDefs", new JSONArray())));
     assertError(draftErrors(values), "/status", "invalid_option");
   }
 
@@ -276,21 +261,22 @@ class MetricViewFormTest {
     JSONObject values = MetricViewForm.defaults();
     values.put("name", "");
     values.put("matchQuestions", "one question");
+    values.getJSONObject("function").put("files", new JSONArray());
 
     List<ObjectNode> errors = draftErrors(values);
 
     assertEquals(3, errors.size());
     assertTrue(errors.stream().anyMatch(error -> "/name".equals(error.get("field").asText())));
     assertTrue(errors.stream().anyMatch(error -> "/matchQuestions".equals(error.get("field").asText())));
-    assertTrue(errors.stream().anyMatch(error -> "/function/queryPackage".equals(error.get("field").asText())));
+    assertTrue(errors.stream().anyMatch(error -> "/function/files".equals(error.get("field").asText())));
   }
 
   @Test
   void reportsValidatorErrorsOnTheContainerTheyValidate() {
     JSONObject values = MetricViewForm.defaults();
     values.put("name", "New metric");
-    values.getJSONObject("function").put("queryPackage", JSONObject.of("manifest", JSONObject.of("parameterDefs",
-        JSONArray.of(JSONObject.of("name", "amount", "type", Parameter.TYPE_NUMBER)))));
+    values.getJSONObject("function").put("parameters",
+        JSONArray.of(JSONObject.of("name", "amount", "type", Parameter.TYPE_NUMBER)));
     JSONObject binding = JSONObject.of("name", "First", "description", "", "matchQuestions", new JSONArray(),
         "parameters", new JSONObject());
     values.put("bindings", JSONArray.of(binding));
@@ -353,9 +339,14 @@ class MetricViewFormTest {
     function.setOrigin(Function.ORIGIN_USER);
     function.setOperation(Function.OPERATION_READ);
     function.setDomainId("domain-a");
-    function.setQueryPackage(JSONObject.of("manifest", JSONObject.of("parameterDefs", JSONArray.of(
-        JSONObject.of("name", "amount", "type", Parameter.TYPE_NUMBER),
-        JSONObject.of("name", "labels", "type", Parameter.TYPE_STRING_ARRAY)))));
+    function.setFiles(List.of(new FunctionFile("main.py", "# ontomato-python:2\nprint('{\"answer\":[]}')")));
+    Parameter amountParam = new Parameter();
+    amountParam.setName("amount");
+    amountParam.setType(Parameter.TYPE_NUMBER);
+    Parameter labelsParam = new Parameter();
+    labelsParam.setName("labels");
+    labelsParam.setType(Parameter.TYPE_STRING_ARRAY);
+    function.setParameters(new ArrayList<>(List.of(amountParam, labelsParam)));
     ReturnDef returnDef = new ReturnDef();
     returnDef.setColumnLabels(JSONObject.of("amount", "Amount"));
     function.setReturnDef(returnDef);

@@ -25,18 +25,15 @@ class AgentContractBoundaryTest {
         AgentVisibilityPrompt.forReader(AgentVisibilityPrompt.Reader.DELEGATED));
   }
 
-  @Test void queryArraysAndSerializedObjectsNeverReachEitherQueryService() throws Exception {
-    var writes = new WriteFunctionOperationController();
+  @Test void queryArraysAndSerializedObjectsNeverReachTheProductionQueryService() throws Exception {
     var production = new ProductionEnvController();
     var env = mock(EnvService.class);
     ReflectionTestUtils.setField(production, "envService", env);
     for (Object raw : List.of(new JSONArray(), JSONArray.of(JSONObject.of("answer", 1)), "{}", 7)) {
       var body = JSONObject.of("dsl", raw);
-      var error = assertThrows(IllegalArgumentException.class, () -> writes.query(body));
-      assertTrue(error.getMessage().startsWith("dsl:"));
       var result = production.queryData(body);
       assertFalse(result.getBooleanValue("success"));
-      assertEquals(error.getMessage(), result.getString("message"));
+      assertTrue(result.getString("message").startsWith("dsl:"));
     }
     verifyNoInteractions(env);
   }

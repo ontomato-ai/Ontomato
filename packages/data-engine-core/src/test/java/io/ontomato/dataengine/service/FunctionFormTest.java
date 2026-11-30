@@ -11,6 +11,7 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Parameter;
 import io.ontomato.dataengine.bean.function.ReturnDef;
 import io.ontomato.dataengine.dao.ActionDao;
@@ -127,19 +128,19 @@ class FunctionFormTest {
   }
 
   @Test
-  void saveRefusesAQueryPackageAtItsField() {
+  void saveRefusesInvalidFilesAtItsField() {
     AdminService admin = mock(AdminService.class);
     when(admin.getJSONRule(anyString())).thenReturn(Map.of("classDef", List.of()));
     ReflectionTestUtils.setField(service, "adminService", admin);
     Function unconverted = readFunction();
     unconverted.setId(null);
-    unconverted.setQueryPackage(null);
+    unconverted.setFiles(null);
 
     OwnerFieldRefusal refusal = assertThrows(OwnerFieldRefusal.class, () -> service.save(unconverted, "en"));
 
-    assertEquals("FUNCTION_QUERY_PACKAGE_INVALID", refusal.code());
+    assertEquals("FUNCTION_FILES_INVALID", refusal.code());
     assertEquals(1, refusal.errors().size());
-    assertEquals("/queryPackage", refusal.errors().get(0).get("field").asText());
+    assertEquals("/files", refusal.errors().get(0).get("field").asText());
     assertEquals("invalid_object", refusal.errors().get(0).get("code").asText());
     assertEquals(refusal.getMessage(), refusal.errors().get(0).get("message").asText());
     verify(functionDao, never()).save(any(), anyString());
@@ -199,17 +200,18 @@ class FunctionFormTest {
     assertTrue(operation.getBooleanValue("refreshOnChange"));
     assertTrue(operation.getBooleanValue("readOnly"));
     assertEquals("PanelForm.readOnly.operation", operation.getString("readOnlyReason"));
-    JSONObject queryPackage = field(form, "/queryPackage");
-    assertEquals("code", queryPackage.getJSONObject("control").getString("kind"));
-    assertEquals("json", queryPackage.getJSONObject("control").getString("language"));
-    assertTrue(queryPackage.getBooleanValue("required"));
+    JSONObject files = field(form, "/files");
+    assertEquals("code-files", files.getJSONObject("control").getString("kind"));
+    assertTrue(files.getBooleanValue("required"));
+    assertEquals("object-array", field(form, "/parameters").getJSONObject("control").getString("kind"));
     assertEquals("code", field(form, "/returnDef/columnLabels").getJSONObject("control").getString("kind"));
-    assertNull(optionalField(form, "/parameters"));
+    assertNull(optionalField(form, "/queryPackage"));
+    assertNull(optionalField(form, "/code"));
     assertEquals("/function/save", form.getJSONObject("save").getString("path"));
   }
 
   @Test
-  void describesAWriteFunctionsParametersAndCode() {
+  void describesAWriteFunctionsParametersAndFiles() {
     Function function = writeFunction();
     when(functionDao.queryById("w1")).thenReturn(function);
 
@@ -228,11 +230,11 @@ class FunctionFormTest {
     assertEquals("select", field(control.getJSONArray("itemFields"), "/type").getJSONObject("control").getString("kind"));
     assertEquals("string-array", field(control.getJSONArray("itemFields"), "/classNames").getJSONObject("control").getString("kind"));
     assertEquals("string-array", field(form, "/returnDef/classNames").getJSONObject("control").getString("kind"));
-    JSONObject code = field(form, "/code");
-    assertEquals("code", code.getJSONObject("control").getString("kind"));
-    assertEquals("python", code.getJSONObject("control").getString("language"));
-    assertFalse(code.getBooleanValue("readOnly"));
+    JSONObject files = field(form, "/files");
+    assertEquals("code-files", files.getJSONObject("control").getString("kind"));
+    assertFalse(files.getBooleanValue("readOnly"));
     assertNull(optionalField(form, "/queryPackage"));
+    assertNull(optionalField(form, "/code"));
   }
 
   @Test
@@ -259,7 +261,7 @@ class FunctionFormTest {
     assertEquals("USER", values.getString("origin"));
     assertFalse(form.getJSONObject("values").containsKey("id"));
     assertFalse(field(form, "/operation").getBooleanValue("readOnly"));
-    assertEquals("code", field(form, "/queryPackage").getJSONObject("control").getString("kind"));
+    assertEquals("code-files", field(form, "/files").getJSONObject("control").getString("kind"));
   }
 
   @Test
@@ -300,22 +302,10 @@ class FunctionFormTest {
     JSONObject form = service.form(request, "en", subject("domain-a", "user-1"));
 
     assertCarries(values, form.getJSONObject("values"));
+    assertEquals("code-files", field(form, "/files").getJSONObject("control").getString("kind"));
     assertEquals("object-array", field(form, "/parameters").getJSONObject("control").getString("kind"));
     assertEquals("string-array", field(form, "/returnDef/classNames").getJSONObject("control").getString("kind"));
     assertNull(optionalField(form, "/queryPackage"));
-  }
-
-  @Test
-  void refusesAStoredReadFunctionWithoutAQueryPackage() {
-    Function function = readFunction();
-    function.setQueryPackage(null);
-    function.setCode("# ontomato-python:2\nprint(1)");
-    function.setParameters(new ArrayList<>());
-    when(functionDao.queryById("f1")).thenReturn(function);
-
-    var refusal = assertThrows(OwnerFieldRefusal.class, () -> form(objectTarget("f1")));
-    assertEquals("FUNCTION_QUERY_PACKAGE_INVALID", refusal.code());
-    assertEquals("/queryPackage", refusal.errors().getFirst().get("field").asText());
   }
 
   @Test
@@ -343,7 +333,6 @@ class FunctionFormTest {
   void anIncomingDraftIsCheckedWithoutSaving() {
     JSONObject values = FunctionForm.defaultValues();
     values.put("name", "New query");
-    values.put("queryPackage", JSONObject.of("manifest", JSONObject.of("parameterDefs", new JSONArray())));
     JSONObject request = JSONObject.of("target", JSONObject.of("kind", "draft"));
     request.put("values", values);
     request.put("changedField", null);
@@ -352,23 +341,23 @@ class FunctionFormTest {
 
     verify(functionDao, never()).save(any(), anyString());
     assertEquals("New query", form.getJSONObject("values").getString("name"));
+    assertEquals(List.of(), form.get("errors"));
   }
 
   @Test
   void rejectsADraftAtTheFieldThatFails() {
     JSONObject values = FunctionForm.defaultValues();
     values.put("name", "New query");
-    assertError(draftErrors(values), "/queryPackage", "required");
+    values.put("files", new JSONArray());
+    assertError(draftErrors(values), "/files", "invalid_object");
 
     values = FunctionForm.defaultValues();
     values.put("name", "New query");
-    values.put("queryPackage", JSONObject.of("manifest", JSONObject.of("parameterDefs", new JSONArray())));
     values.put("operation", "OPERATION_DELETE");
     assertError(draftErrors(values), "/operation", "invalid_option");
 
     values = FunctionForm.defaultValues();
     values.put("name", "");
-    values.put("queryPackage", JSONObject.of("manifest", JSONObject.of("parameterDefs", new JSONArray())));
     assertError(draftErrors(values), "/name", "required");
 
     values = FunctionForm.defaultValues();
@@ -390,6 +379,7 @@ class FunctionFormTest {
     values.put("name", "");
     values.put("description", 42);
     values.put("returnDef", "not an object");
+    values.put("files", new JSONArray());
 
     List<ObjectNode> errors = draftErrors(values);
 
@@ -397,14 +387,13 @@ class FunctionFormTest {
     assertTrue(errors.stream().anyMatch(error -> "/name".equals(error.get("field").asText())));
     assertTrue(errors.stream().anyMatch(error -> "/description".equals(error.get("field").asText())));
     assertTrue(errors.stream().anyMatch(error -> "/returnDef".equals(error.get("field").asText())));
-    assertTrue(errors.stream().anyMatch(error -> "/queryPackage".equals(error.get("field").asText())));
+    assertTrue(errors.stream().anyMatch(error -> "/files".equals(error.get("field").asText())));
   }
 
   @Test
   void reportsValidatorErrorsOnTheFunctionContainer() {
     JSONObject values = FunctionForm.defaultValues();
     values.put("name", "New query");
-    values.put("queryPackage", JSONObject.of("manifest", JSONObject.of("parameterDefs", new JSONArray())));
     values.put("sourceArtifact", new JSONObject());
 
     List<ObjectNode> errors = draftErrors(values);
@@ -456,7 +445,8 @@ class FunctionFormTest {
     function.setOrigin(Function.ORIGIN_USER);
     function.setOperation(Function.OPERATION_READ);
     function.setDomainId("domain-a");
-    function.setQueryPackage(JSONObject.of("manifest", JSONObject.of("parameterDefs", new JSONArray())));
+    function.setFiles(List.of(new FunctionFile("main.py", "# ontomato-python:2\nprint('{\"answer\":[]}')")));
+    function.setParameters(new ArrayList<>());
     ReturnDef returnDef = new ReturnDef();
     returnDef.setColumnLabels(JSONObject.of("amount", "Amount"));
     function.setReturnDef(returnDef);
@@ -482,7 +472,7 @@ class FunctionFormTest {
     returnDef.setClassNames(List.of("/Order"));
     function.setReturnDef(returnDef);
     function.setLogic("Write the order");
-    function.setCode("# ontomato-python:2\nprint(1)");
+    function.setFiles(List.of(new FunctionFile("main.py", "# ontomato-python:2\nprint(1)")));
     return function;
   }
 

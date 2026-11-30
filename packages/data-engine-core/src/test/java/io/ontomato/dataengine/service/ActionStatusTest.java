@@ -129,8 +129,8 @@ class ActionStatusTest {
     assertEquals("ACTION_TRIAL_REQUIRED", publish(action).refusal().code());
     action.setTarget(new ActionTarget("Order", "orderId"));
 
-    action.getFunction().setCode(CODE + "\nprint('changed')");
-    action.setCodeHash(CodeHashUtil.sha256(action.getFunction().getCode()));
+    action.getFunction().setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", CODE + "\nprint('changed')")));
+    action.setCodeHash(FunctionPackage.hash(action.getFunction().getFiles()));
     assertEquals("ACTION_TRIAL_REQUIRED", publish(action).refusal().code());
   }
 
@@ -140,7 +140,7 @@ class ActionStatusTest {
 
   private void seedTrial(Action action, String status) {
     var function = action.getFunction();
-    String digest = trials.digest(action.getDomainId(), function.getCode(), action.getTarget(), function.getParameters());
+    String digest = trials.digest(action.getDomainId(), function.getFiles(), action.getTarget(), function.getParameters());
     var trial = new ActionTrialStore.TrialSummary("trial", status, null, null, 2L, Instant.EPOCH);
     doReturn(List.of(trial)).when(jdbc).query(anyString(), any(RowMapper.class),
         eq(action.getDomainId()), eq(digest), eq(action.getId()));
@@ -251,7 +251,7 @@ class ActionStatusTest {
     ReturnDef returnDef = new ReturnDef();
     returnDef.setIsVoid(true);
     function.setReturnDef(returnDef);
-    function.setCode(CODE);
+    function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", CODE)));
     Action action = new Action();
     action.setId(id);
     action.setName("Approve order");
@@ -264,8 +264,8 @@ class ActionStatusTest {
     meaning.setOperations(List.of("Approve the order"));
     meaning.setNegativeEffect("");
     action.setBusinessMeaning(meaning);
-    action.setCodeHash(CodeHashUtil.sha256(CODE));
-    action.setExplanationVersion(Action.EXPLANATION_VERSION);
+    action.setCodeHash(FunctionPackage.hash(function.getFiles()));
+    action.setExplanationVersion(Function.EXPLANATION_VERSION);
     return action;
   }
 

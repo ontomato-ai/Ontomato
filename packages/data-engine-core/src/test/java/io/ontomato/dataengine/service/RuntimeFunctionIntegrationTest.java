@@ -8,6 +8,7 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.sun.net.httpserver.HttpServer;
 import io.ontomato.dataengine.bean.abcHarness.ABCHarnessProgram;
+import io.ontomato.dataengine.bean.function.FunctionFile;
 import io.ontomato.dataengine.bean.function.Function;
 import io.ontomato.dataengine.bean.metricView.MetricView;
 import io.ontomato.dataengine.config.BusinessConfig;
@@ -65,6 +66,8 @@ class RuntimeFunctionIntegrationTest {
       permission.setFullData(true);
       var grants = new QueryGrantService(jdbc, "fixture-signing", new io.ontomato.dataengine.service.WorkbenchServiceAuthentication("fixture-service"));
       grants.initialize();
+      var tracker = new ExecutedQueryTracker();
+      var trackedSources = new java.util.concurrent.atomic.AtomicReference<JSONObject>();
       var calls = new AtomicInteger();
       ontologyHttp = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
       ontologyHttp.createContext(
@@ -83,6 +86,7 @@ class RuntimeFunctionIntegrationTest {
               var request = JSON.parseObject(exchange.getRequestBody().readAllBytes());
               if (!request.keySet().equals(java.util.Set.of("dsl")))
                 throw new IllegalStateException("Identity appeared in DSL body");
+              tracker.record(claims.getString("runId"), request.getJSONObject("dsl"), trackedSources.get());
               calls.incrementAndGet();
               byte[] answer =
                   "{\"data\":[{\"answer\":[{\"count\":2,\"region\":null,\"valid\":false}]}]}"
@@ -196,27 +200,43 @@ class RuntimeFunctionIntegrationTest {
               Function.class);
       List<Map<String, Object>> definitions = List.of(JSONObject.of("className", "/sales", "attrs",
           JSONArray.of(JSONObject.of("name", "count"), JSONObject.of("name", "region"), JSONObject.of("name", "valid"))));
-      var source = QuerySourceAnalysis.fromDsl(JSON.parseObject("""
+      var query = JSON.parseObject("""
           {"problem":"Sales summary","answer":{"steps":[{
             "graph":{"patterns":[{"objects":[{"idx":0,"variable":"s","class":"/sales"}]}]},
-            "output":{"group_by":{"fields":[{"variable":"s","field":"region"}]},"fields":[
-              {"variable":"s","field":"count","function":"SUM","as":"count"},
+            "output":{"fields":[
+              {"variable":"s","field":"count","as":"count"},
               {"variable":"s","field":"region","as":"region"},
               {"variable":"s","field":"valid","as":"valid"}]}
           }]}}
-          """), definitions);
+          """);
+      var source = QuerySourceAnalysis.fromDsl(query, definitions);
       function.getReturnDef().setSourceAnalysis(source);
-      function.setCode(
+      var files = List.of(new FunctionFile("main.py",
           """
           # ontomato-python:2
           from __future__ import annotations
           import json
-          from query_runtime import execute_dsl, parameters
-          rows = execute_dsl({"problem":"fixture","answer":{"steps":[{}]}})
+          from pathlib import Path
+          from query_runtime import query, parameters
+          rows = query(json.loads(Path("query.json").read_text(encoding="utf-8")))
           for row in rows:
               row["count"] *= parameters["multiplier"]
           print(json.dumps({"answer":rows}))
-          """);
+          """), new FunctionFile("query.json", query.toJSONString()));
+      function.setFiles(files);
+      function.setCodeSegments(JSONArray.of(JSONObject.of("id", "s1", "file", "main.py", "kind", "QUERY", "title", "Run", "codeRange", JSONObject.of("start", 1, "end", 8))));
+      function.setCodeHash(FunctionPackage.hash(files));
+      function.setExplanationVersion(Function.EXPLANATION_VERSION);
+      var ontology = mock(OntologyQueryService.class);
+      when(ontology.rule(any())).thenReturn(Map.of("classDef", definitions));
+      ReflectionTestUtils.setField(programs, "ontology", ontology);
+      trackedSources.set(source);
+      var explainer = mock(FunctionCodeExplanationService.class);
+      when(explainer.explainOneShotColumns(anyList(), argThat(queries -> queries.size() == 1),
+          anySet(), isNull(), eq("domain-a"), anyString(), eq("en")))
+          .thenReturn(source);
+      ReflectionTestUtils.setField(programs, "executedQueryTracker", tracker);
+      ReflectionTestUtils.setField(programs, "explanationService", explainer);
       JSONArray rows =
           (JSONArray)
               programs
@@ -230,15 +250,13 @@ class RuntimeFunctionIntegrationTest {
       metric.setId("metric-a");
 
       metric.setFunction(function);
-      var ontology = mock(OntologyQueryService.class);
       when(ontology.metric(eq("metric-a"), eq("revision-a"), any())).thenReturn(metric);
-      when(ontology.rule(any())).thenReturn(Map.of("classDef", definitions));
       var config = mock(BusinessConfigService.class);
       var settings = new BusinessConfig();
       settings.setDslCookerTimeout(60000L);
       when(config.get("domain-a")).thenReturn(settings);
       function.setDomainId("domain-a");
-      String originalFunctionCode = function.getCode();
+      var originalFiles = function.getFiles();
       var output =
           new QueryOutputService(python, programs, ontology, config, new io.ontomato.dataengine.service.SubjectValueResolver(org.mockito.Mockito.mock(io.ontomato.dataengine.service.SubjectAttributeLookup.class)))
               .execute(
@@ -264,21 +282,23 @@ class RuntimeFunctionIntegrationTest {
       assertEquals(source, output.getJSONObject("sourceAnalysis"));
       assertFalse(output.containsKey("outKeyRefs"));
       var saved = new ABCHarnessProgram();
-      saved.setCode(output.getJSONObject("recipe").getJSONObject("legacySource").getJSONArray("files").getJSONObject(0).getString("content"));
+      saved.setFiles(FunctionPackage.parseFilesInput(output.getJSONObject("recipe").get("files")));
       saved.setParameterValues(output.getJSONObject("recipe").getJSONObject("parameters"));
-      saved.setSourceAnalysis(output.getJSONObject("sourceAnalysis"));
       rows =
           (JSONArray)
               programs.execute("saved", saved, "reader", permission, "en", 1, "domain-a")[0];
       assertEquals(8, rows.getJSONObject(0).getIntValue("count"));
       assertEquals(3, calls.get());
-      assertEquals(originalFunctionCode, metric.getFunction().getCode());
+      assertEquals(originalFiles, metric.getFunction().getFiles());
       permission.setFullData(false);
+      var fields = new io.ontomato.dataengine.service.sys.bean.permission.FieldPermission("/sales");
+      fields.getGroupableColumns().addAll(List.of("count", "region", "valid"));
+      permission.addFieldPermission(fields);
       rows =
           (JSONArray)
               programs.execute("masked", saved, "reader", permission, "en", 1, "domain-a")[0];
       assertEquals("****", rows.getJSONObject(0).get("count"));
-      function.setCode("print('retired protocol')");
+      function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "print('retired protocol')")));
       assertThrows(
           IllegalArgumentException.class,
           () ->

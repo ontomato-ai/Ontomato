@@ -271,7 +271,7 @@ For built-in panel checks, see [platform development](references/platform-develo
 
 Prefer an existing interface. To create one, read `context` for its kind and write the definition yourself.
 
-For a MetricView, embed an `OPERATION_READ` Function with a complete `queryPackage`. When editing, start from `metric-view get` and carry the actual bindings you intend to keep. Run `metric-view generate` with that definition so Java tests the query package and bindings; pass `--save` only when authorized to persist the accepted definition.
+For a MetricView, embed an `OPERATION_READ` Function with `files` and top-level `parameters`. When editing, start from `metric-view get` and carry the actual bindings you intend to keep. Run `metric-view generate` with that definition so Java tests the query package and bindings; pass `--save` only when authorized to persist the accepted definition.
 
 For an Action, embed an `OPERATION_WRITE` Function with the Python protocol and explicit typed parameters described by the owner, and follow the single three-step lifecycle (`save` → `trial` → `publish`):
 
@@ -305,7 +305,7 @@ Positional names, IDs, paths, questions and descriptions are strings. Arguments 
 | --- | --- |
 | `schema`, `relationships` | At least one class name, sent as `classNames: string[]`. |
 | `execute-dsl` | Required DSL JSON, using the DSL endpoint's documented syntax. |
-| `function list/get/save/delete` | list filter defaults to `{}`; get/delete require an ID. save requires a Function object; READ uses queryPackage, WRITE uses Python v2 code. Parameter names/types/descriptions must have their declared JSON types. No boolean parameter type is added. |
+| `function list/get/save/delete` | list filter defaults to `{}`; get/delete require an ID. save requires a Function object; READ and WRITE use `files` and top-level `parameters`. A read Function can submit a single parameterless DSL JSON file. Other Functions use a protocol-v2 `main.py`. Parameter names/types/descriptions must have their declared JSON types. No boolean parameter type is added. |
 | `metric-view generate` | Required authored MetricView definition JSON. Use `metric-view generate --save` to persist a tested MetricView. |
 | `action trial` | Required saved Action `<id>`, optional `--sample <JSON or @file>` (defaults to empty sample, pure computation only) and optional `--parameters <JSON or @file>`. Calls `POST /action/trial` and exits non-zero if `passed === false`. |
 | `action` / `metric-view` `find/get/save/publish/delete` | find requires a class, optional question defaults to omitted. get/publish/delete require ID. save takes the full definition object, with the embedded Function. Action save returns immediately as `PENDING_REVIEW` and generates its code explanation in the background; `action publish` requires both a current explanation (`ACTION_EXPLANATION_REQUIRED`) and a passed trial for the current digest (`ACTION_TRIAL_REQUIRED` / `ACTION_TRIAL_FAILED`). Confirm `codeSegments` and `trialStatus: "passed"` via `action get <id>` before publishing through `/action/setStatus`. MetricView publish retains its definition-save path. |

@@ -3,8 +3,6 @@ package io.ontomato.dataengine.controller;
 import io.ontomato.dataengine.service.authorization.ManagementRequestAccess.Owned;
 
 import io.ontomato.dataengine.dao.JSONRuleDao;
-import io.ontomato.dataengine.service.OntologyQueryService;
-import io.ontomato.dataengine.service.QueryAccessService;
 import io.ontomato.dataengine.service.PreviewExecution;
 import io.ontomato.dataengine.service.QueryGrantService;
 import io.ontomato.dataengine.util.WriteWhereValidator;
@@ -45,8 +43,6 @@ import lombok.extern.slf4j.Slf4j;
 public class WriteFunctionOperationController {
 
     @Autowired private HttpServletRequest request;
-    @Autowired private QueryAccessService accessService;
-    @Autowired private OntologyQueryService queries;
 
     @Autowired private JSONRuleDao jsonRuleDao;
 
@@ -186,15 +182,6 @@ public class WriteFunctionOperationController {
 		return ret;
     }
 	
-	@PostMapping("/writeFunctionOperation/query")
-    @ResponseBody
-    public Map<String, Object> query(@RequestBody JSONObject param) throws Exception {
-		JSONObject dsl = validDslJsonFormat(param);
-        grant();
-        return queries.execute(dsl, accessService.access(request));
-    }
-	
-
     @PostMapping("/writeFunctionOperation/appendVector")
     public JSONObject appendVector(@RequestBody JSONObject body) throws Exception {
 		previewRefusal();
@@ -280,10 +267,4 @@ public class WriteFunctionOperationController {
 		}
 		return "";
 	}
-	
-	private JSONObject validDslJsonFormat(JSONObject param) {
-        if (!(param.get("dsl") instanceof Map<?, ?> dsl) || dsl.isEmpty())
-            throw new IllegalArgumentException("dsl: expected one nonempty JSON object; send {\"dsl\":{...}}, not an array or JSON string");
-        return param.getJSONObject("dsl");
-    }	
 }

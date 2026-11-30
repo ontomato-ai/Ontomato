@@ -48,17 +48,19 @@ final class AuthoringContract {
       case "test" -> action ? "actionTestRequest" : "metricViewTestRequest";
       case "read-test" -> "readTestParams";
       case "adopt" -> "adoptionInput";
+      case "explain-draft" -> "explainDraftRequest";
       default -> {
         if (!action) throw AgentHttpException.missing();
         yield switch (operation) {
           case "prepare" -> "prepareRequest";
           case "reset" -> "resetRequest";
           case "query-sandbox" -> "querySandboxRequest";
-          case "explain-draft" -> "explainDraftRequest";
           default -> throw AgentHttpException.missing();
         };
       }
     };
     validate(name, input);
+    if (input.containsKey("parameters") && input.containsKey("parameterDefs"))
+      throw AgentHttpException.invalid("Supply either parameters or parameterDefs");
   }
 }

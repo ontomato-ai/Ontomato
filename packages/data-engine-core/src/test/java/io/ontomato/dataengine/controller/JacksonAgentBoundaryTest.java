@@ -362,7 +362,7 @@ class JacksonAgentBoundaryTest {
   void httpObjectsAndArraysReachFunctionAdmissionWithoutCoercingStrings() throws Exception {
     var input = new MockHttpInputMessage("""
         {"function":{"name":"Update name","operation":"OPERATION_WRITE",
-          "code":"# ontomato-python:2\\nprint('ok')",
+          "files":[{"path":"main.py","content":"# ontomato-python:2\\nprint('ok')"}],
           "parameters":[{"name":"id","type":"TYPE_STRING","value":"e2e-1"}]}}
         """.getBytes(StandardCharsets.UTF_8));
     input.getHeaders().setContentType(MediaType.APPLICATION_JSON);
@@ -400,21 +400,16 @@ class JacksonAgentBoundaryTest {
     var controller = new WriteFunctionOperationController();
     var writes = mock(WriteFunctionOperationService.class);
     var rules = mock(JSONRuleDao.class);
-    var queries = mock(OntologyQueryService.class);
     ReflectionTestUtils.setField(controller, "writeFunctionOperationService", writes);
     ReflectionTestUtils.setField(controller, "jsonRuleDao", rules);
-    ReflectionTestUtils.setField(controller, "queries", queries);
     ReflectionTestUtils.setField(controller, "request", new MockHttpServletRequest());
-    ReflectionTestUtils.setField(controller, "accessService", mock(QueryAccessService.class));
     when(rules.query("domain-a")).thenReturn(Map.of("classDef", List.of(Map.of(
         "className", "person", "attrs", List.of(Map.of("name", "id"), Map.of("name", "name"))))));
-    when(queries.execute(any(), any())).thenReturn(Map.of("data", List.of()));
     var mvc = MockMvcBuilders.standaloneSetup(controller).build();
     Map<String, String> bodies = Map.of(
         "insert", "{\"className\":\"person\",\"objs\":[{\"id\":\"e2e-1\",\"name\":\"Before\"}]}",
         "update", "{\"className\":\"person\",\"setValues\":{\"name\":\"After\"},\"where\":{\"operator\":\"logic\",\"and\":[{\"field\":\"id\",\"operator\":\"in\",\"value\":[\"e2e-1\"]}]}}",
-        "delete", "{\"className\":\"person\",\"where\":{\"field\":\"id\",\"operator\":\"=\",\"value\":\"e2e-1\"}}",
-        "query", "{\"dsl\":{\"answer\":{\"steps\":[]}}}");
+        "delete", "{\"className\":\"person\",\"where\":{\"field\":\"id\",\"operator\":\"=\",\"value\":\"e2e-1\"}}");
     for (var entry : bodies.entrySet()) {
       var response = mvc.perform(post("/writeFunctionOperation/" + entry.getKey())
           .requestAttr(QueryGrantService.ATTRIBUTE, JSONObject.of("domainId", "domain-a", "sandboxId", "sandbox-a"))
@@ -426,7 +421,6 @@ class JacksonAgentBoundaryTest {
     verify(writes).insert(eq("person"), any(), eq("sandbox-a"), eq("domain-a"));
     verify(writes).update(eq("person"), any(), any(), eq("sandbox-a"), eq("domain-a"));
     verify(writes).delete(eq("person"), any(), eq("sandbox-a"), eq("domain-a"));
-    verify(queries).execute(any(JSONObject.class), isNull());
   }
 
 }

@@ -42,7 +42,7 @@ opening line; the reader sends the message. The action starts with you:
 2. Open the detail entry in create mode via `present` at `/ontology/assets/actions/detail` with
    `{ state: { selected: null, creating: true, activeTab: "definition" } }`, read `form.createForm`, and fill the live
    `form` via `fill_form` using the individual field paths (`/name`, `/description`, `/target`,
-   `/function/name`, `/function/parameters`, `/function/returnDef/classNames`, `/function/logic`, `/function/code`).
+   `/function/name`, `/function/parameters`, `/function/returnDef/classNames`, `/function/logic`, `/function/files`).
    Do **not** pass a whole `function` object or `explanationRef`.
 3. Let the reader review and save in the header, or invoke `page_action` `form.save` when explicitly requested.
 

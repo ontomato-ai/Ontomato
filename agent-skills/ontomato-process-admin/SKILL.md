@@ -295,10 +295,9 @@ node client.mjs grant-save '{
 
 动作定义格式、Python 协议头、参数规则，沿用 `ontomato-workflow-maker` 的约定。本技能只强调与固定流程相关的硬约束：
 
-- `code` 第一行必须是 `# ontomato-python:2`。
+- 每个动作必须内嵌 `function`，代码以统一文件数组 `function.files`（`[{"path": "main.py", "content": "..."}]`，可含辅助 `.py`/`.json` 文件）提交，入口文件 `main.py` 第一行必须是 `# ontomato-python:2`。
 - `function.operation` 只能是 `OPERATION_WRITE`。
 - `status=PUBLISHED` 才可执行；`PUBLISHED` 后代码冻结，要改就新建动作。
-- 每个动作必须内嵌 `function`。
 - 参数类型目前用 `TYPE_STRING`。
 - 审批动作必须接受 `run_id`（业务对象 id）、`decision`（approved/rejected）、`comment`，并回写业务状态/当前节点/审批人。
 - `submissionCriteria` 是“现在是不是你的回合”的判定：状态、当前节点、负责人等。

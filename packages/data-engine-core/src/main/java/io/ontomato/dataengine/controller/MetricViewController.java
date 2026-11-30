@@ -152,6 +152,7 @@ public class MetricViewController {
 		}
 		JSONObject values = PanelFormFields.withSubmitted(saved, param, submitted);
 		if (id != null) values.put("id", id);
+		if (param.containsKey("explanationRef")) values.put("explanationRef", param.get("explanationRef"));
 		return values;
 	}
 
@@ -162,6 +163,7 @@ public class MetricViewController {
 		try {
 			User user = SystemUtils.getCurUser();
 			if (param.containsKey("type")) throw new OwnerRefusal("METRIC_VIEW_TYPE_RETIRED", "MetricView type is retired; edit parameter bindings on a dynamic metric");
+			String explanationRef = param.getString("explanationRef");
 			JSONObject values = submittedValues(param, user.getDomainId(), lang);
             var acceptedFunction = Function.fromAsset(values);
             MetricView metricView = values.to(MetricView.class);
@@ -172,8 +174,11 @@ public class MetricViewController {
 				metricView.getFunction().setDomainId(user.getDomainId());
 			}
 			Selection publication = objectMapper.convertValue(param.get("publicationAccess"), Selection.class);
-            MetricView saved = publication == null ? metricViewService.save(metricView, lang)
-                    : metricViewService.save(metricView, lang, publication);
+            MetricView saved = (explanationRef == null && publication == null)
+                    ? metricViewService.save(metricView, lang)
+                    : (explanationRef == null
+                            ? metricViewService.save(metricView, lang, publication)
+                            : metricViewService.save(metricView, explanationRef, lang, publication));
             ret.put("data", withDisplay(saved, subjectNames(user.getDomainId(), List.of(saved)), lang));
 			ret.put("success", true);
 		} catch (OwnerRefusal e) {
@@ -419,6 +424,17 @@ public class MetricViewController {
 	@Bean
 	WorkbenchPanelRead metricViewPanelCreateForm() {
 		return WorkbenchPanelRead.form("platform:MetricView", true, metricViewService::form);
+	}
+
+	@Bean
+	WorkbenchPanelRead metricViewPanelAnnotatedExplanation() {
+		return new WorkbenchPanelRead("platform:MetricView", "annotatedExplanation", (subject, parameters) -> {
+			String lang = LocaleContextHolder.getLocale().toLanguageTag();
+			MetricView metric = requireMetric((String) parameters.get("primaryKey"), lang, subject, null);
+			if (metric.getFunction() == null) return objectMapper.createObjectNode().set("segments", objectMapper.createArrayNode());
+			return io.ontomato.dataengine.service.ActionDerivedPanelPresentation.forFunction(
+					objectMapper.valueToTree(metric.getFunction()), key -> langService.get(lang, key));
+		});
 	}
 
 	private WorkbenchPanelRead metricViewCatalogueRead(String name, boolean paged) {

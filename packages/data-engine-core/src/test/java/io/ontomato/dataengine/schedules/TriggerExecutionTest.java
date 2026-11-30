@@ -56,7 +56,7 @@ class TriggerExecutionTest {
     action.setStatus(Action.STATUS_PUBLISHED);
     var function = new Function();
     function.setDomainId("domain");
-    function.setCode("# ontomato-python:2\nprint('done')");
+    function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "# ontomato-python:2\nprint('done')")));
     function.setParameters(List.of(date("first"), date("second")));
     action.setFunction(function);
     when(actions.queryById("post")).thenReturn(action);
@@ -85,7 +85,7 @@ class TriggerExecutionTest {
     action.setStatus(Action.STATUS_PUBLISHED);
     var function = new Function();
     function.setDomainId("domain");
-    function.setCode("print('retired')");
+    function.setFiles(List.of(new io.ontomato.dataengine.bean.function.FunctionFile("main.py", "print('retired')")));
     action.setFunction(function);
     when(actions.queryById("post")).thenReturn(action);
     var def = new TaskDefinition("Posting", null, object("parameters", object()), null,
@@ -95,7 +95,8 @@ class TriggerExecutionTest {
 
     var refused = assertThrows(ScheduleException.class, () -> capabilities.start(execution, actor));
     assertEquals("TARGET_UNAVAILABLE", refused.code);
-    assertEquals(io.ontomato.dataengine.service.PythonProgramProtocol.unavailableReason(function.getCode(), "en"),
+    assertEquals(io.ontomato.dataengine.service.PythonProgramProtocol.unavailableReason(
+        io.ontomato.dataengine.service.FunctionPackage.entryContent(function.getFiles()), "en"),
         refused.getReason());
     verify(actions, never()).executeScheduled(any(), any(), any(), any(), any(), anyInt(), any());
   }

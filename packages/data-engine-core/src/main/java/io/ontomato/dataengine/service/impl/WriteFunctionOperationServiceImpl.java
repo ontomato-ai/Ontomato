@@ -1,5 +1,6 @@
 package io.ontomato.dataengine.service.impl;
 
+import io.ontomato.dataengine.service.sys.bean.permission.UserDataPermission;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -264,10 +265,10 @@ public class WriteFunctionOperationServiceImpl implements WriteFunctionOperation
 	}
 
 	@Override
-	public Map<String, Object> query(JSONObject dsl, String sandboxId, String domainId) throws Exception {
+	public Map<String, Object> query(JSONObject dsl, String sandboxId, String domainId, UserDataPermission permission) throws Exception {
 		Map<String, Object> jsonRule = jsonRuleDao.query(domainId);
 		DataAdapter adapter = getDataAdapter(domainId, jsonRule, sandboxId);
-		return adapter.query(dsl, sandboxId, domainId, vectorResourceDao, dataRagConfig);
+		return adapter.query(dsl, sandboxId, domainId, vectorResourceDao, dataRagConfig, permission);
 	}
 	
 	private boolean inSandbox(String sandboxId) {

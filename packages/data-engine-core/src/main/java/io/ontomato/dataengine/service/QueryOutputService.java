@@ -1,7 +1,11 @@
 package io.ontomato.dataengine.service;
 
 import com.alibaba.fastjson2.*;
+import io.ontomato.dataengine.bean.function.Function;
+import io.ontomato.dataengine.bean.function.FunctionFile;
+import io.ontomato.dataengine.bean.function.Parameter;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /** Formal execution and result authorization belong to the ontology, not the code runner. */
@@ -12,7 +16,9 @@ public class QueryOutputService {
   private final OntologyQueryService ontology;
   private final BusinessConfigService config;
   private final SubjectValueResolver subjectValues;
-  @org.springframework.beans.factory.annotation.Autowired private WorkflowPendingQuery pending;
+  @Autowired private WorkflowPendingQuery pending;
+  @Autowired(required = false) private ExecutedQueryTracker executedQueryTracker;
+  @Autowired(required = false) private FunctionCodeExplanationService explanationService;
 
   public QueryOutputService(PythonExecuteService python, ABCProgramService programs,
       OntologyQueryService ontology, BusinessConfigService config, SubjectValueResolver subjectValues) {
@@ -32,84 +38,79 @@ public class QueryOutputService {
     return execute(UUID.randomUUID().toString(), recipe, null, access, lang);
   }
 
-  @SuppressWarnings("unchecked")
   public JSONObject execute(String id, JSONObject recipe, JSONObject analysis,
       QueryAccessService.Access access, String lang, List<String> classNames) throws Exception {
     String kind = recipe.getString("kind");
-    if ("package".equals(kind)) {
-      // The agent-facing path resolves subject references too: a definition executed here must mean the
-      // same thing it means everywhere else, or "mine" depends on which endpoint was called.
-      var packageValues = subjectValues.packageParameters(recipe.getJSONObject("package"), recipe.getJSONObject("parameters"), access.user());
-      return executeBundle(id, recipe, recipe.getJSONObject("package"), packageValues,
-          recipe.getJSONObject("columnLabels"), scoped(access, classNames), lang, null);
+    QueryAccessService.Access scopedAccess = scoped(access, classNames);
+    if ("files".equals(kind)) {
+      List<FunctionFile> rawFiles = FunctionPackage.parseFilesInput(recipe.get("files"));
+      JSONObject rawParams = recipe.getJSONObject("parameters");
+      JSONObject resolvedParams = subjectValues.resolveValues(rawParams == null ? new JSONObject() : rawParams, access.user());
+      List<Parameter> syntheticParams = syntheticParameters(resolvedParams);
+      List<FunctionFile> canonical = FunctionPackage.accept(rawFiles, syntheticParams, lang);
+      String digest = FunctionPackage.hash(canonical);
+      if (recipe.containsKey("filesSha256") && !digest.equals(recipe.getString("filesSha256")))
+        throw new IllegalArgumentException("Function files digest mismatch");
+      int minutes = FunctionPackage.isPureDsl(canonical, syntheticParams) ? 1 : timeoutMinutes(access);
+      JSONObject labels = recipe.getJSONObject("columnLabels");
+      FunctionPackageExecution.Result result = FunctionPackageExecution.executeOneShot(
+          id, canonical, resolvedParams, labels, scopedAccess, lang, minutes,
+          ontology, python, executedQueryTracker, explanationService);
+      JSONObject effectiveLabels = labels != null && !labels.isEmpty()
+          ? labels : FunctionPackage.extractLabels(result.analysis());
+      recipe.put("files", QuerySourceSnapshot.filesJson(canonical));
+      recipe.put("parameters", result.parameters());
+      recipe.put("columnLabels", effectiveLabels);
+      recipe.put("filesSha256", digest);
+      recipe.put("executionInputSha256",
+          OntologyQueryService.digest(JSONObject.of("filesSha256", digest, "parameters", result.parameters())));
+      return receipt(id, recipe, result);
     }
-    var selectedMetric = "metric".equals(kind)
-        ? ontology.metric(recipe.getString("metricId"), recipe.getString("revision"), access) : null;
-    if (selectedMetric != null && selectedMetric.isWorkflowPending() && selectedMetric.getFunction().getQueryPackage() == null)
-      throw new IllegalStateException("Pending query requires its published DSL package");
-    if (selectedMetric != null && selectedMetric.getFunction().getQueryPackage() != null) {
+    if ("metric".equals(kind)) {
+      var selectedMetric = ontology.metric(recipe.getString("metricId"), recipe.getString("revision"), access);
       String bindingId = recipe.getString("bindingId");
-      var values = subjectValues.metricParameters(selectedMetric, bindingId, recipe.getJSONObject("parameters"), access.user());
-      return executeBundle(id, recipe, selectedMetric.getFunction().getQueryPackage(), values,
-          QueryPackage.labels(selectedMetric.getFunction().getReturnDef().getSourceAnalysis()), scoped(access, classNames), lang, selectedMetric);
+      JSONObject values = subjectValues.metricParameters(selectedMetric, bindingId, recipe.getJSONObject("parameters"), access.user());
+      Function function = selectedMetric.getFunction();
+      List<FunctionFile> canonical = FunctionPackage.normalize(function.getFiles());
+      String digest = FunctionPackage.hash(canonical);
+      int minutes = FunctionPackage.isPureDsl(canonical, function.getParameters()) ? 1 : timeoutMinutes(access);
+      FunctionPackageExecution.Result result = selectedMetric.isWorkflowPending()
+          ? pending.execute(id, selectedMetric, values, scopedAccess, lang)
+          : FunctionPackageExecution.executeSaved(id, function, values, scopedAccess, lang, minutes, ontology, python, null, executedQueryTracker);
+      recipe.put("files", QuerySourceSnapshot.filesJson(canonical));
+      recipe.put("parameters", result.parameters());
+      recipe.put("columnLabels", FunctionPackage.extractLabels(result.analysis()));
+      recipe.put("filesSha256", digest);
+      recipe.put("executionInputSha256",
+          OntologyQueryService.digest(JSONObject.of("filesSha256", digest, "parameters", result.parameters())));
+      return receipt(id, recipe, result);
     }
-    JSONArray rows;
-    JSONObject truncation = null;
-    if ("dsl".equals(kind)) {
-      JSONObject declared = analysis;
-      var result = JSONObject.from(ontology.execute(recipe.getJSONObject("dsl"), access));
-      if (result.getJSONArray("data").size() != 1) throw new IllegalArgumentException("One output table is required");
-      var datum = result.getJSONArray("data").getJSONObject(0);
-      analysis = result.getJSONObject("sourceAnalysis");
-      QuerySourceAnalysis.outputLabels(analysis, declared, lang);
-      rows = datum.getJSONArray("answer");
-      truncation = OntologyQueryService.partial(datum);
-    } else {
-      String code;
-      JSONObject parameters = new JSONObject();
-      if ("python".equals(kind)) code = recipe.getString("code");
-      else if ("metric".equals(kind)) {
-        var metric = selectedMetric;
-        var function = metric.getFunction();
-        code = function.getCode();
-        if (code == null || !code.contains("# ontomato-python:2")) throw new IllegalArgumentException("Saved program requires Python protocol 2");
-        var returns = function.getReturnDef();
-        if (returns == null || returns.getSourceAnalysis() == null)
-          throw new IllegalArgumentException("Saved program requires sourceAnalysis");
-        analysis = JSON.parseObject(JSON.toJSONString(returns.getSourceAnalysis(), JSONWriter.Feature.WriteMapNullValue));
-        parameters = subjectValues.metricParameters(metric, recipe.getString("bindingId"), recipe.getJSONObject("parameters"), access.user());
-        recipe.put("parameters", parameters);
-        recipe.remove("package");
-        recipe.put("legacySource", QuerySourceSnapshot.legacy(code, function.getParameters()));
-      } else throw new IllegalArgumentException("Unknown output recipe");
-      if (code == null || !code.contains("# ontomato-python:2") || analysis == null)
-        throw new IllegalArgumentException("Python protocol 2 and sourceAnalysis are required");
-      recipe.put("sha256", hash(code));
-      var definitions = (List<Map<String, Object>>) ontology.rule(access).get("classDef");
-      QueryPermissions.authorizeInputs(analysis, access.permission(), definitions);
-      List<String> requested = classNames;
-      if (!access.classNames().isEmpty()) {
-        if (requested == null || requested.isEmpty()) requested = access.classNames();
-        else {
-          requested = requested.stream().filter(access.classNames()::contains).toList();
-          if (requested.isEmpty()) throw new IllegalArgumentException("No classes remain in the task scope");
-        }
-      }
-      var scope = QueryAccessService.classScope(access.permission(), requested);
-      var authority = PythonAuthority.read(access.user().getId(), access.user().getDomainId()).withExecution(access.executionUserId(),access.initiatorUserId()).withClasses(scope).withTarget(access.target()).forExecution(id);
-      if (access.grant() != null) authority = authority.withParent(new PythonAuthority.ParentGrant(
-          access.credential(), access.grant().getString("runId"), access.grant().getLongValue("expiresAt")));
-      int minutes = Math.max(1, (int) (config.get(access.user().getDomainId()).getDslCookerTimeout() / 60000));
-      var result = python.execute(id, code, minutes, lang, authority, parameters, Map.of());
-      rows = programs.parsePythonReturn(result.getResult(), result.getError());
-      rows = QueryPermissions.mask(rows, analysis, access.permission());
-      truncation = result.getPartialQuery();
-    }
+    throw new IllegalArgumentException("Unknown output recipe: " + kind);
+  }
+
+  private JSONObject receipt(String id, JSONObject recipe, FunctionPackageExecution.Result result) {
+    var analysis = result.analysis() == null ? QuerySourceAnalysis.empty() : result.analysis();
     var columns = analysis.getJSONArray("nodes").stream().map(JSONObject::from)
-        .filter(node -> "output".equals(node.getString("kind"))).map(node ->
-            JSONObject.of("key", node.getString("key"), "label", node.getString("label"), "type", null)).toList();
+        .filter(n -> "output".equals(n.getString("kind"))).map(n ->
+            JSONObject.of("key", n.getString("key"), "label", n.getString("label"), "type", null)).toList();
     return JSONObject.of("receiptId", id, "executedAt", java.time.Instant.now().toString(),
-        "recipe", recipe, "columns", columns, "rows", rows, "sourceAnalysis", analysis, "truncation", truncation);
+        "recipe", recipe, "columns", columns, "rows", result.rows(),
+        "sourceAnalysis", analysis, "truncation", result.execution().getPartialQuery());
+  }
+
+  private int timeoutMinutes(QueryAccessService.Access access) {
+    if (config == null) return 1;
+    return Math.max(1, (int) (config.get(access.user().getDomainId()).getDslCookerTimeout() / 60000));
+  }
+
+  private static List<Parameter> syntheticParameters(JSONObject values) {
+    if (values == null || values.isEmpty()) return List.of();
+    return values.keySet().stream().map(name -> {
+      Parameter p = new Parameter();
+      p.setName(name);
+      p.setType(Parameter.TYPE_STRING);
+      return p;
+    }).toList();
   }
 
   private QueryAccessService.Access scoped(QueryAccessService.Access access, List<String> classes) {
@@ -117,28 +118,6 @@ public class QueryOutputService {
     var selected = access.classNames().isEmpty() ? classes : classes.stream().filter(access.classNames()::contains).toList();
     if (selected.isEmpty()) throw new IllegalArgumentException("No classes remain in the task scope");
     return new QueryAccessService.Access(access.user(), access.permission(), access.grant(), access.credential(), access.expiresAt(), selected, access.target(),access.executionUserId(),access.initiatorUserId());
-  }
-
-  private JSONObject executeBundle(String id, JSONObject recipe, JSONObject bundle, JSONObject parameters,
-      JSONObject labels, QueryAccessService.Access access, String lang, io.ontomato.dataengine.bean.metricView.MetricView metric) throws Exception {
-    String digest = OntologyQueryService.digest(bundle);
-    if (recipe.containsKey("packageSha256") && !digest.equals(recipe.getString("packageSha256")))
-      throw new IllegalArgumentException("Query package digest mismatch");
-    int minutes = "dsl".equals(bundle.getJSONObject("manifest").getJSONObject("entry").getString("kind"))
-        ? 1 : Math.max(1, (int) (config.get(access.user().getDomainId()).getDslCookerTimeout() / 60000));
-    var result = metric != null && metric.isWorkflowPending()
-        ? pending.execute(id, metric, parameters, access, lang)
-        : QueryPackageExecution.execute(id, bundle, parameters, labels, access, lang, minutes, ontology, python);
-    recipe.put("package", QueryPackage.copy(bundle));
-    recipe.put("parameters", result.parameters());
-    recipe.put("columnLabels", labels);
-    recipe.put("packageSha256", digest);
-    recipe.put("executionInputSha256", OntologyQueryService.digest(JSONObject.of("packageSha256", digest, "parameters", result.parameters())));
-    var columns = result.analysis().getJSONArray("nodes").stream().map(JSONObject::from)
-        .filter(n -> "output".equals(n.getString("kind"))).map(n ->
-            JSONObject.of("key", n.getString("key"), "label", n.getString("label"), "type", null)).toList();
-    return JSONObject.of("receiptId", id, "executedAt", java.time.Instant.now().toString(), "recipe", recipe,
-        "columns", columns, "rows", result.rows(), "sourceAnalysis", result.analysis(), "truncation", result.execution().getPartialQuery());
   }
 
   public static String hash(String code) {

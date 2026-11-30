@@ -117,6 +117,14 @@ public class OntologyGenerationService {
 
   /** Captures the initiating request context before handing background generation off the servlet thread. */
   public OntologyAgentAccess.Context captureContext(Owner owner, String lang) {
+    return captureContext(owner, lang, Instant.now().plusSeconds(deadlineSeconds("explain")).toEpochMilli());
+  }
+
+  public OntologyAgentAccess.Context captureBatchContext(Owner owner, String lang) {
+    return captureContext(owner, lang, Long.MAX_VALUE);
+  }
+
+  private OntologyAgentAccess.Context captureContext(Owner owner, String lang, long deadline) {
     var existing = CURRENT_CONTEXT.get();
     if (existing != null) {
       return lang == null ? existing : new OntologyAgentAccess.Context(
@@ -127,7 +135,6 @@ public class OntologyGenerationService {
     if (!(request instanceof org.springframework.web.context.request.ServletRequestAttributes)) {
       return null;
     }
-    long deadline = Instant.now().plusSeconds(deadlineSeconds("explain")).toEpochMilli();
     var captured = asOwner(
         new QueryAccessService.GrantUser(owner.userId(), owner.domainId()),
         () -> callers.getObject().ownerContext(
@@ -167,7 +174,7 @@ public class OntologyGenerationService {
         permissions.getDataPermission(actor.userId(), domain), null, null, null);
   }
 
-  private Owner owner(String domain) {
+  public Owner owner(String domain) {
     var owner = CURRENT.get();
     if (owner == null) {
       User user = SystemUtils.getCurUser();
@@ -338,22 +345,22 @@ public class OntologyGenerationService {
             throw AgentHttpException.invalid("Metric reuse requires parameter values");
           reuse = true;
         } else if ("create".equals(outcome)) {
-          AgentJson.fields(result, "kind", "packagePath", "columnLabels", "name", "logic");
+          AgentJson.fields(result, "kind", "filePaths", "parameters", "columnLabels", "name", "logic");
           if (!(result.get("columnLabels") instanceof JSONObject))
             throw AgentHttpException.invalid("Metric creation requires output labels");
         } else throw AgentHttpException.invalid("Metric settlement must reuse or create");
       }
       if (!reuse && (kind.equals("action") || kind.equals("metric"))) {
-        if (result.containsKey("code")) throw AgentHttpException.invalid("Use a source file path");
-        if (kind.equals("action")) {
-          String code = file(domain, session, run, AgentJson.text(result, "sourcePath"));
-          operations.requireActionTest(run, domain, code, result.getJSONArray("parameterDefs"));
-          result.put("code", code);
-        } else {
-          var bundle = packageFile(domain, session, run, AgentJson.text(result, "packagePath"));
-          operations.requirePackageTest(run, kind, bundle);
-          result.put("queryPackage", bundle);
-        }
+        if (result.containsKey("code") || result.containsKey("queryPackage"))
+          throw AgentHttpException.invalid("Deliver package files through filePaths under outputs/");
+        var rawParams = result.containsKey("parameters") ? result.getJSONArray("parameters") : result.getJSONArray("parameterDefs");
+        var parameters = rawParams == null ? List.<io.ontomato.dataengine.bean.function.Parameter>of()
+            : operations.actionParameters(domain, rawParams);
+        var files = deliverFiles(domain, session, run, result.getJSONArray("filePaths"), parameters, lang);
+        operations.requireFileTest(run, kind, domain, files, parameters);
+        var delivered = new JSONArray();
+        for (var file : files) delivered.add(JSONObject.of("path", file.getPath(), "content", file.getContent()));
+        result.put("files", delivered);
       }
       delivery.result = result;
       return delivery;
@@ -414,20 +421,25 @@ public class OntologyGenerationService {
     reconcileCancellation(session,run,owner,false);
   }
 
-  private JSONObject packageFile(String domain, String session, String run, String path) throws Exception {
-    String text = file(domain, session, run, path);
-    var manifest = JSON.parseObject(text);
-    if (!"ontomato.query-package.v1".equals(manifest.getString("schema")))
-      return QueryPackage.accept(QueryPackage.fromDsl(text));
-    String root = path.substring(0, path.lastIndexOf('/') + 1);
-    var paths = new ArrayList<String>();
-    manifest.getJSONObject("queries").values().forEach(v -> paths.add((String) v));
-    paths.addAll(manifest.getList("modules", String.class));
-    if ("python".equals(manifest.getJSONObject("entry").getString("kind")))
-      paths.add(manifest.getJSONObject("entry").getString("path"));
-    var files = new JSONArray();
-    for (String name : paths) files.add(JSONObject.of("path", QueryPackage.path(name), "content", file(domain, session, run, root + name)));
-    return QueryPackage.accept(JSONObject.of("manifest", manifest, "files", files));
+  public static String packageOutputPath(Object entry) {
+    String prefix = "outputs/";
+    if (!(entry instanceof String path) || !path.startsWith(prefix))
+      throw new AgentHttpException(422, "INVALID_RESULT_PATH", "filePaths must list files under outputs/");
+    return FunctionPackage.path(path.substring(prefix.length()));
+  }
+
+  private List<io.ontomato.dataengine.bean.function.FunctionFile> deliverFiles(
+      String domain, String session, String run, JSONArray filePaths,
+      List<io.ontomato.dataengine.bean.function.Parameter> parameters, String lang) throws Exception {
+    if (filePaths == null || filePaths.isEmpty())
+      throw AgentHttpException.invalid("filePaths must be a non-empty array of outputs/ file paths");
+    var delivered = new ArrayList<io.ontomato.dataengine.bean.function.FunctionFile>();
+    for (Object entry : filePaths) {
+      String packagePath = packageOutputPath(entry);
+      delivered.add(new io.ontomato.dataengine.bean.function.FunctionFile(
+          packagePath, file(domain, session, run, (String) entry)));
+    }
+    return FunctionPackage.accept(delivered, parameters, lang);
   }
 
   private String file(String domain, String session, String run, String path) throws Exception {
@@ -575,6 +587,18 @@ public class OntologyGenerationService {
                   && (!row.getJSONObject("request").getBooleanValue("agentChannel") || row.getJSONObject("observed_state")!=null && "stopped".equals(row.getJSONObject("observed_state").getString("status")))))
           && cleanupRetries.due(run))
         close(row.getString("session_id"), run, OntologyAgentStore.owner(row));
+    }
+  }
+
+  /** Records trusted Java output under the same evidence contract as a completed model run. */
+  public String recordDeterministicExplanation(Owner owner, String source, String digest, int version,
+      JSONObject acceptedResult) {
+    var ids = open("explain", UUID.randomUUID().toString(), source, owner, false);
+    String run = ids.getString("runId");
+    try (var delivery = new Generation(ids.getString("sessionId"), run, owner)) {
+      store.update("UPDATE ontology_agent_runs SET open=false,observed_state=?::jsonb WHERE id=?",
+          AgentJson.json(JSONObject.of("status", "stopped", "stopReason", "stop")), uuid(run));
+      return delivery.settle(() -> delivery.acceptExplanation(digest, version, acceptedResult));
     }
   }
 

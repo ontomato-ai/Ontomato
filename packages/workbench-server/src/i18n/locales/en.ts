@@ -774,6 +774,8 @@ export const en = {
   "panels.metricView.operations.testExecute": "Test and return JSON",
   "panels.function.operations.save": "Save",
   "panels.function.operations.delete": "Delete",
+  "panels.function.operations.reExplain": "Re-explain",
+  "panels.function.operations.explainDraft": "Explain draft",
   "panels.function.deleted": "Function “{name}” deleted",
   "panels.skill.deleted": "Skill “{name}” deleted",
   "panels.ontologyModel.operations.saveObjectType": "Save object type",
