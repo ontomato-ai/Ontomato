@@ -452,7 +452,7 @@ const components: readonly ComponentMetadata[] = [
     configProps: [
       "fixedFields", "initialValues", "layout", "labelPosition", "labelWidth", "actions", "presentation", "groups", "cardColumns",
       "activeGroup", "allowStepJump", "unassignedFields", "showToc", "columns", "showChangeSummary", "emptyText",
-      "changeSummaryTitle", "persistDraft", "unsavedSwitchMode",
+      "changeSummaryTitle", "persistDraft", "unsavedSwitchMode", "disabled",
     ],
   }),
   defineComponentMeta({
@@ -1009,6 +1009,27 @@ const components: readonly ComponentMetadata[] = [
       },
     },
     configProps: ["source", "title", "subtitle", "icon"],
+  }),
+  defineComponentMeta({
+    componentId: "LogTerminal",
+    module: "@ontomato/sdk/base",
+    exportName: "LogTerminal",
+    role: "presentation",
+    group: "content",
+    meaning:
+      "Displays an owner's ordered append log stream in a monospace terminal with live indicator, clear, and scroll-to-bottom controls; it computes no statistics and writes no business data.",
+    effects: "Observes the bound object's append log lines as the reader through the page's continuous transport; it writes no business data.",
+    bindsElement: ["PlatformObjectType:*", "ObjectType:*"],
+    data: {
+      lines: {
+        results: ["panelLogEntry"],
+        required: true,
+        delivery: "append",
+      },
+    },
+    configProps: [
+      "title", "titleKey", "emptyTitle", "emptyTitleKey", "emptyHint", "emptyHintKey", "active", "maxLines",
+    ],
   }),
   defineComponentMeta({
     componentId: "ObjectTree",

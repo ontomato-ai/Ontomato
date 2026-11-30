@@ -8,7 +8,7 @@ import { EXECUTION_CONTEXT_HEADER, previewExecutionContextHeader } from "@ontoma
 
 const mocks = vi.hoisted(() => ({ startRun: vi.fn(), stopRun: vi.fn(), deleteRun: vi.fn(), listCaseSets: vi.fn(() => []) }));
 vi.mock("../runner/run-controller", () => ({
-  getActiveRun: () => null, isRunActive: () => false, startRun: mocks.startRun, stopRun: mocks.stopRun, subscribeRunEvents: vi.fn(),
+  getActiveRun: () => null, isRunActive: () => false, startRun: mocks.startRun, stopRun: mocks.stopRun,
 }));
 vi.mock("../results/store", async original => ({
   ...await original<typeof import("../results/store")>(), deleteRun: mocks.deleteRun,

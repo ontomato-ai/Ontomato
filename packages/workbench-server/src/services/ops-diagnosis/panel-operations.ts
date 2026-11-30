@@ -7,6 +7,7 @@ import { z } from "zod";
 import { runtimeIdSchema, type RuntimeJsonValue } from "@ontomato/contracts/agent-runtime-values";
 import { panelDownloadReceiptSchema } from "@ontomato/contracts/panel-download";
 import { panelFormTargetSchema } from "@ontomato/contracts/panel-manifest";
+import { panelFormSaveInputSchema } from "@ontomato/contracts/panel-projection";
 import {
   panelReadOperationInputSchema,
   panelReadOperationSectionsResultSchema,
@@ -17,6 +18,7 @@ import {
   AGENT_DEFINITION,
   DIAGNOSE_AGENT_SESSION_TURN,
   AUTOTEST_CASE_ARTIFACT,
+  AUTOTEST_CASE_SET,
   AUTOTEST_RUN,
   BUILD_TURN_EVIDENCE,
   DELETE_AUTOTEST_RUN,
@@ -29,6 +31,8 @@ import {
   KEEP_AUTOTEST_RUN,
   KEEP_TURN_EVIDENCE,
   REFRESH_TURN_EVIDENCE,
+  START_AUTOTEST_RUN,
+  STOP_AUTOTEST_RUN,
   TURN_EVIDENCE,
   UNKEEP_AUTOTEST_RUN,
   UNKEEP_TURN_EVIDENCE,
@@ -51,7 +55,8 @@ import {
   loadRunMeta,
   loadRunMetaForDomain,
 } from "../../platform/diagnosis/autotest/results/store";
-import { getActiveRun } from "../../platform/diagnosis/autotest/runner/run-controller";
+import { launchAutotestRun } from "../../platform/diagnosis/autotest/runner/launch-run";
+import { getActiveRun, isRunActive, stopRun } from "../../platform/diagnosis/autotest/runner/run-controller";
 import {
   clearArtifactRetentionBestEffort,
   getArtifactRetentionSnapshot,
@@ -88,7 +93,11 @@ import type {
   PanelServerOperation,
   SinglePanelOperationOutcome,
 } from "../product-panels/server-operations";
-import { parseAutotestCaseArtifactKey } from "./autotest-panel-reads";
+import {
+  defaultAutotestJudgment,
+  parseAutotestCaseArtifactKey,
+  validateAutotestRunDraft,
+} from "./autotest-panel-reads";
 import { requireDslQueryAccess } from "./panel-reads";
 import { autotestCaseSetServerOperations } from "./case-sets-panel";
 
@@ -111,6 +120,13 @@ const caseArtifactTargetSchema = z.object({
   kind: z.literal("object"),
   objectType: z.literal(AUTOTEST_CASE_ARTIFACT),
   primaryKey: z.string().min(1),
+}).strict();
+
+const startAutotestRunTargetSchema = panelFormTargetSchema.options[1];
+const startAutotestRunSaveInputSchema = panelFormSaveInputSchema.omit({ revision: true }).strict();
+const autotestRunActionResultSchema = z.object({
+  runId: z.string().min(1),
+  status: z.string().min(1),
 }).strict();
 
 const buildTurnInputSchema = z.object({
@@ -286,6 +302,31 @@ function runRetentionAvailability(wantKept: boolean): PanelOperationAvailability
     refuse: ({ facts: kept, locale }) => retentionUnavailableReason(locale, kept, wantKept),
   };
 }
+
+/** Starting a new test run is unavailable while another run or chained round is active. */
+const runStartAvailability: PanelOperationAvailability<string, boolean> = {
+  shared: managementGate(AUTOTEST_RUN, workbenchManagement.opsRunsRead),
+  local: targets => targets.map(() => isRunActive()),
+  refuse: ({ facts: active, locale }) =>
+    active ? { reason: tForLocale(locale, "panels.ops.testRun.errors.runAlreadyActive") } : undefined,
+};
+
+/** Stopping a run is available only while that run is actively running in the caller's domain. */
+const runStopAvailability: PanelOperationAvailability<string, boolean> = {
+  shared: managementGate(AUTOTEST_RUN, workbenchManagement.opsRunsRead),
+  local: (targets, { owner }) => targets.map((target) => {
+    const active = getActiveRun();
+    return Boolean(
+      target
+      && active
+      && active.runId === target.primaryKey
+      && active.domainId === owner.domainId
+      && active.status === "running",
+    );
+  }),
+  refuse: ({ facts: running, locale }) =>
+    running ? undefined : { reason: tForLocale(locale, "panels.ops.testRun.errors.notRunning") },
+};
 
 /** A run still running or writing artifacts cannot be deleted. */
 const runDeleteAvailability: PanelOperationAvailability<string, string> = {
@@ -578,6 +619,109 @@ export const opsDiagnosisWriteOperations = [
         };
       } catch (error) {
         return refusalFromError(error, "TURN_DELETE_REFUSED", tForLocale(host.locale, "panels.ops.errors.deleteFailed"));
+      }
+    },
+  },
+  {
+    handlerRef: START_AUTOTEST_RUN,
+    labelKey: "panels.ops.testRun.actions.start",
+    kind: "form.save",
+    binding: { kind: "PlatformOperation", id: START_AUTOTEST_RUN },
+    effect: "write",
+    batch: false,
+    create: true,
+    targetType: AUTOTEST_RUN,
+    targetSchema: startAutotestRunTargetSchema,
+    inputSchema: startAutotestRunSaveInputSchema,
+    resultSchema: autotestRunActionResultSchema,
+    draftInput: (input) => startAutotestRunSaveInputSchema.parse(input).values,
+    availability: runStartAvailability,
+    async execute(host: PanelOperationHost, _target: PanelOperationTarget, input: Record<string, unknown>): Promise<SinglePanelOperationOutcome> {
+      const { owner, credentials } = host.executor;
+      try {
+        await assertManagement(workbenchManagement.opsRunsStart, owner, credentials);
+        const { values } = startAutotestRunSaveInputSchema.parse(input);
+        const evaluated = validateAutotestRunDraft(values, host.locale, { requireRequiredInputs: true });
+        if (evaluated.errors.length > 0) {
+          return {
+            kind: "refusal",
+            code: "INVALID_AUTOTEST_RUN",
+            message: evaluated.errors[0]!.message,
+            errors: evaluated.errors,
+          };
+        }
+        const { draft } = evaluated;
+        const fallbackJudgment = defaultAutotestJudgment(host.locale);
+        const temporaryCases = draft.mode === "temporary"
+          ? Array.from({ length: draft.repeatCount }, (_, index) => ({
+              caseId: `temp-${index + 1}`,
+              question: draft.question,
+              ...(draft.expectedAnswer.trim() ? { expectedAnswer: draft.expectedAnswer.trim() } : {}),
+              ...(draft.expectedLogic.trim() ? { expectedLogic: draft.expectedLogic.trim() } : {}),
+              judgment: draft.judgment.trim() || fallbackJudgment,
+            }))
+          : undefined;
+
+        const meta = await launchAutotestRun({
+          domainId: owner.domainId,
+          userId: owner.userId,
+          token: credentials.token,
+          apiKey: credentials.apiKey,
+          locale: host.locale,
+          caseSetId: draft.mode === "caseset" ? draft.caseSetId : undefined,
+          temporaryCases,
+          concurrency: draft.concurrency,
+          rounds: draft.rounds,
+          caseTimeoutSeconds: draft.caseTimeoutSeconds,
+          assertImportAccess: () =>
+            assertManagement(workbenchManagement.opsCaseSetsImport, owner, credentials),
+        });
+
+        return {
+          kind: "success",
+          message: tForLocale(host.locale, "panels.ops.testRun.done.started", { id: meta.runId }),
+          data: { runId: meta.runId, status: meta.status },
+          created: { objectType: AUTOTEST_RUN, primaryKey: meta.runId },
+          affected: {
+            objects: [{ objectType: AUTOTEST_RUN, primaryKey: meta.runId }],
+            objectTypes: draft.mode === "temporary" ? [AUTOTEST_RUN, AUTOTEST_CASE_SET] : [AUTOTEST_RUN],
+          },
+        };
+      } catch (error) {
+        return refusalFromError(error, "START_RUN_REFUSED", tForLocale(host.locale, "panels.ops.testRun.errors.startFailed"));
+      }
+    },
+  },
+  {
+    handlerRef: STOP_AUTOTEST_RUN,
+    labelKey: "panels.ops.testRun.actions.stop",
+    kind: "action",
+    binding: { kind: "PlatformOperation", id: STOP_AUTOTEST_RUN },
+    effect: "write",
+    batch: false,
+    targetType: AUTOTEST_RUN,
+    targetInput: "run",
+    targetSchema: autotestRunTargetSchema,
+    inputSchema: emptyInputSchema,
+    resultSchema: autotestRunActionResultSchema,
+    targetLabel: runLabel,
+    done: (host, name) => tForLocale(host.locale, "panels.ops.testRun.done.stopped", { name }),
+    availability: runStopAvailability,
+    async execute(host: PanelOperationHost, target: PanelOperationTarget): Promise<SinglePanelOperationOutcome> {
+      if (target.kind !== "object") throw new Error("Stop acts on an active test run");
+      try {
+        await verifyOwnedRun(workbenchManagement.opsRunsStop, host, target.primaryKey);
+        const meta = stopRun(target.primaryKey);
+        return {
+          kind: "success",
+          data: { runId: meta.runId, status: meta.status },
+          affected: {
+            objects: [{ objectType: AUTOTEST_RUN, primaryKey: target.primaryKey }],
+            objectTypes: [AUTOTEST_RUN],
+          },
+        };
+      } catch (error) {
+        return refusalFromError(error, "STOP_RUN_REFUSED", tForLocale(host.locale, "panels.ops.testRun.errors.stopFailed"));
       }
     },
   },

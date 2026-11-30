@@ -202,6 +202,24 @@ export const panelOptionListSchema = z.object({
 
 export type PanelOptionList = z.infer<typeof panelOptionListSchema>;
 
+/** Severity level of one append-delivered log entry. */
+export const panelLogLevelSchema = z.enum(["debug", "info", "warn", "error"]);
+export type PanelLogLevel = z.infer<typeof panelLogLevelSchema>;
+
+/**
+ * One append-delivered plain log line rendered by generic log terminals.
+ * `timestamp` is a Unix epoch millisecond value formatted locally by the terminal.
+ * `terminal: true` is the owner's read-level end-of-stream marker signaling that no further items will arrive on this
+ * append read (not a per-line display or author styling attribute).
+ */
+export const panelLogEntrySchema = z.object({
+  timestamp: z.number().int().nonnegative().optional(),
+  level: panelLogLevelSchema.optional(),
+  message: z.string(),
+  terminal: z.literal(true).optional(),
+}).strict();
+export type PanelLogEntry = z.infer<typeof panelLogEntrySchema>;
+
 const simpleControls = [
   z.object({
     kind: z.literal("text"), multiline: z.boolean().optional(),

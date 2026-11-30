@@ -39,15 +39,40 @@ const MAX_RUN_ROUNDS = 20;
 let activeRun: ActiveRun | null = null;
 let runChain: RunChain | null = null;
 
+export interface SequencedRunEvent {
+  seq: number;
+  event: RunEvent;
+}
+
+export interface RunEventReplay {
+  entries: readonly SequencedRunEvent[];
+  gap: boolean;
+}
+
+export interface ActiveRunProgressSnapshot {
+  meta: RunMeta;
+  completedCount: number;
+  nextRunId: string | null;
+  terminal: boolean;
+}
+
 interface ActiveRun {
   meta: RunMeta;
   abortControllers: Map<string, AbortController>;
   /** Global abort for the entire run (used for stop). */
   globalAbort: AbortController;
-  /** SSE listeners waiting for run events. */
-  listeners: Set<(event: RunEvent) => void>;
-  /** Recent events replayed to subscribers that reconnect while the run is active. */
-  eventBuffer: RunEvent[];
+  /** Sequenced event listeners waiting for run events. */
+  listeners: Set<(entry: SequencedRunEvent) => void>;
+  /** Progress listeners notified on status/progress/finalization updates. */
+  progressListeners: Set<(snapshot: ActiveRunProgressSnapshot) => void>;
+  /** Recent sequenced events replayed to subscribers that reconnect while the run is active. */
+  eventBuffer: SequencedRunEvent[];
+  /** Next monotonic sequence number for this run's events (starts at 1). */
+  nextSeq: number;
+  /** Lowest sequence number currently retained in `eventBuffer`. */
+  firstRetainedSeq: number;
+  /** Completed case count updated monotonically as workers finish cases. */
+  completedCount: number;
 }
 
 interface RunChain {
@@ -68,28 +93,80 @@ export function isRunActive(): boolean {
   return activeRun !== null || hasPendingRunChain();
 }
 
+export function getActiveRunProgress(runId: string): ActiveRunProgressSnapshot | null {
+  if (!activeRun || activeRun.meta.runId !== runId) {
+    return null;
+  }
+  return {
+    meta: { ...activeRun.meta, summary: { ...activeRun.meta.summary } },
+    completedCount: activeRun.completedCount,
+    nextRunId: null,
+    terminal: false,
+  };
+}
+
 /**
- * Subscribe to run events. Returns an unsubscribe function.
+ * Subscribe to live progress snapshots for an active run.
+ * Returns null if `runId` is not currently active.
+ */
+export function subscribeRunProgress(
+  runId: string,
+  listener: (snapshot: ActiveRunProgressSnapshot) => void,
+): (() => void) | null {
+  if (!activeRun || activeRun.meta.runId !== runId) {
+    return null;
+  }
+  const targetRun = activeRun;
+  targetRun.progressListeners.add(listener);
+  return () => {
+    targetRun.progressListeners.delete(listener);
+  };
+}
+
+/**
+ * Subscribe to sequenced run events with optional `sinceSeq` continuation and gap detection.
+ * Returns null if `runId` is not currently active.
  */
 export function subscribeRunEvents(
   runId: string,
-  listener: (event: RunEvent) => void
+  listener: (entry: SequencedRunEvent) => void,
+  options?: {
+    sinceSeq?: number;
+    onReplay?: (replay: RunEventReplay) => void;
+  },
 ): (() => void) | null {
   if (!activeRun || activeRun.meta.runId !== runId) {
     return null;
   }
 
-  for (const event of activeRun.eventBuffer) {
+  const targetRun = activeRun;
+  const sinceSeq = typeof options?.sinceSeq === "number" && Number.isFinite(options.sinceSeq) && options.sinceSeq > 0
+    ? Math.floor(options.sinceSeq)
+    : 0;
+  const gap = sinceSeq > 0 && targetRun.eventBuffer.length > 0 && sinceSeq < targetRun.firstRetainedSeq - 1;
+  const replayEntries = sinceSeq > 0
+    ? targetRun.eventBuffer.filter((entry) => entry.seq > sinceSeq)
+    : [...targetRun.eventBuffer];
+
+  if (options?.onReplay) {
     try {
-      listener(event);
+      options.onReplay({ entries: replayEntries, gap });
     } catch {
       // Ignore replay listener errors
     }
+  } else {
+    for (const entry of replayEntries) {
+      try {
+        listener(entry);
+      } catch {
+        // Ignore replay listener errors
+      }
+    }
   }
 
-  activeRun.listeners.add(listener);
+  targetRun.listeners.add(listener);
   return () => {
-    activeRun?.listeners.delete(listener);
+    targetRun.listeners.delete(listener);
   };
 }
 
@@ -154,6 +231,7 @@ export function stopRun(runId: string): RunMeta {
     timestamp: Date.now(),
     data: { status: "stopping" },
   });
+  notifyProgress(activeRun, null, false);
 
   return activeRun.meta;
 }
@@ -202,7 +280,11 @@ function startSingleRun(runConfig: RunConfig): RunMeta {
     abortControllers: new Map(),
     globalAbort,
     listeners: new Set(),
+    progressListeners: new Set(),
     eventBuffer: [],
+    nextSeq: 1,
+    firstRetainedSeq: 1,
+    completedCount: 0,
   };
 
   logger.info("Run created", {
@@ -308,6 +390,9 @@ async function executeRun(runId: string, cases: TestCase[], runConfig: RunConfig
       // Persist result
       upsertCaseResult(runId, result);
       completedCount++;
+      if (activeRun && activeRun.meta.runId === runId) {
+        activeRun.completedCount = completedCount;
+      }
 
       broadcastEvent({
         type: "case_end",
@@ -338,6 +423,9 @@ async function executeRun(runId: string, cases: TestCase[], runConfig: RunConfig
           summary: activeRun?.meta.summary,
         },
       });
+      if (activeRun && activeRun.meta.runId === runId) {
+        notifyProgress(activeRun, null, false);
+      }
     }
   }
 
@@ -393,11 +481,13 @@ function finalizeRun(runId: string): void {
     finalStatus = "completed";
   }
 
-  activeRun.meta.status = finalStatus;
-  activeRun.meta.summary = summary;
-  activeRun.meta.updatedAt = new Date().toISOString();
-  activeRun.meta.completedAt = new Date().toISOString();
-  saveRunMeta(activeRun.meta);
+  const finishedRun = activeRun;
+  finishedRun.meta.status = finalStatus;
+  finishedRun.meta.summary = summary;
+  finishedRun.meta.updatedAt = new Date().toISOString();
+  finishedRun.meta.completedAt = new Date().toISOString();
+  finishedRun.completedCount = results.length;
+  saveRunMeta(finishedRun.meta);
 
   logger.info("Run finalized", {
     runId,
@@ -405,23 +495,26 @@ function finalizeRun(runId: string): void {
     summary,
   });
 
+  // Release active run and launch any chained round before emitting terminal notifications
+  // so listeners immediately observe `nextRunId` when the follow-up round is already live.
+  activeRun = null;
+  const nextRun = startNextChainedRun();
+
   broadcastEvent({
     type: "status_change",
     runId,
     timestamp: Date.now(),
     data: { status: finalStatus },
-  });
+  }, finishedRun);
 
   broadcastEvent({
     type: "run_complete",
     runId,
     timestamp: Date.now(),
-    data: { summary },
-  });
+    data: { summary, status: finalStatus },
+  }, finishedRun);
 
-  // Release active run
-  activeRun = null;
-  startNextChainedRun();
+  notifyProgress(finishedRun, nextRun?.runId ?? null, true);
 }
 
 function handleRunExecutionFailure(runId: string, error: unknown): void {
@@ -430,24 +523,29 @@ function handleRunExecutionFailure(runId: string, error: unknown): void {
     return;
   }
 
-  activeRun.meta.status = "failed";
-  activeRun.meta.updatedAt = new Date().toISOString();
-  activeRun.meta.completedAt = new Date().toISOString();
-  saveRunMeta(activeRun.meta);
+  const finishedRun = activeRun;
+  finishedRun.meta.status = "failed";
+  finishedRun.meta.updatedAt = new Date().toISOString();
+  finishedRun.meta.completedAt = new Date().toISOString();
+  saveRunMeta(finishedRun.meta);
+
+  activeRun = null;
+  const nextRun = startNextChainedRun();
+
   broadcastEvent({
     type: "run_complete",
     runId,
     timestamp: Date.now(),
-    data: { summary: activeRun.meta.summary, error: String(error) },
-  });
-  activeRun = null;
-  startNextChainedRun();
+    data: { summary: finishedRun.meta.summary, status: "failed", error: String(error) },
+  }, finishedRun);
+
+  notifyProgress(finishedRun, nextRun?.runId ?? null, true);
 }
 
-function startNextChainedRun(): void {
+function startNextChainedRun(): RunMeta | null {
   if (!runChain || runChain.cancelled || runChain.remainingRounds <= 0) {
     runChain = null;
-    return;
+    return null;
   }
 
   const chain = runChain;
@@ -457,12 +555,13 @@ function startNextChainedRun(): void {
   }
 
   try {
-    startSingleRun(chain.baseConfig);
+    return startSingleRun(chain.baseConfig);
   } catch (error) {
     runChain = null;
     logger.error("Failed to start chained autotest run", {
       error: error instanceof Error ? error.message : String(error),
     });
+    return null;
   }
 }
 
@@ -489,15 +588,33 @@ function normalizeRunRounds(rounds: unknown): number {
 /*  SSE broadcast                                                      */
 /* ------------------------------------------------------------------ */
 
-function broadcastEvent(event: RunEvent): void {
-  if (!activeRun) return;
-  activeRun.eventBuffer.push(event);
-  if (activeRun.eventBuffer.length > MAX_EVENT_BUFFER) {
-    activeRun.eventBuffer.splice(0, activeRun.eventBuffer.length - MAX_EVENT_BUFFER);
+function broadcastEvent(event: RunEvent, target: ActiveRun | null = activeRun): void {
+  if (!target) return;
+  const entry: SequencedRunEvent = { seq: target.nextSeq++, event };
+  target.eventBuffer.push(entry);
+  if (target.eventBuffer.length > MAX_EVENT_BUFFER) {
+    target.eventBuffer.splice(0, target.eventBuffer.length - MAX_EVENT_BUFFER);
+    target.firstRetainedSeq = target.eventBuffer[0]!.seq;
   }
-  for (const listener of activeRun.listeners) {
+  for (const listener of target.listeners) {
     try {
-      listener(event);
+      listener(entry);
+    } catch {
+      // Ignore listener errors
+    }
+  }
+}
+
+function notifyProgress(target: ActiveRun, nextRunId: string | null, terminal: boolean): void {
+  const snapshot: ActiveRunProgressSnapshot = {
+    meta: { ...target.meta, summary: { ...target.meta.summary } },
+    completedCount: target.completedCount,
+    nextRunId,
+    terminal,
+  };
+  for (const listener of target.progressListeners) {
+    try {
+      listener(snapshot);
     } catch {
       // Ignore listener errors
     }

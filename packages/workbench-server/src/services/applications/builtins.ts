@@ -363,7 +363,7 @@ export const workbenchApplications: BuiltinApplication[] = [
       }, {
         "id": "ops-test-run",
         "pageKey": "ops-test-run",
-        "kind": "native",
+        "panelId": "builtin-product-ops-test-run",
         "path": "/ops/test",
         "groupKey": "autotest",
         "icon": "flask-conical",

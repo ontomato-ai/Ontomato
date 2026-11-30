@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineComponent, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { computed, defineComponent, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ElButton } from "element-plus/es/components/button/index";
 import { ElInput, type InputEmits } from "element-plus/es/components/input/index";
@@ -10,12 +10,9 @@ import type { ServiceLogSourceRole } from "@ontomato/contracts/panel-projection"
 import { appIcon } from "@ontomato/platform-shell";
 import { observeMemberData, useMemberParam } from "../panel/member";
 import { usePanelContext } from "../panel/context";
+import { logLevelClass, useAppendLogBuffer, type BufferedLogLine } from "./use-append-log-buffer";
 
-const MAX_LINES = 5000;
-const TRIM_TO = 4000;
-const FLUSH_INTERVAL_MS = 100;
-
-type LogEntry = ParsedLogRecord & { key: number };
+type LogEntry = BufferedLogLine<ParsedLogRecord>;
 
 const props = withDefaults(defineProps<{
   /** Service role this column observes (`workbench` for the current edition or `backend` for ontology). */
@@ -43,11 +40,8 @@ const endMessage = ref("");
 const paused = ref(false);
 const filterLevel = ref("");
 const filterKeyword = ref("");
-const logs = reactive<LogEntry[]>([]);
-const pendingLogs: LogEntry[] = [];
 const container = ref<HTMLElement | null>(null);
-let nextLogKey = 0;
-let flushTimer: ReturnType<typeof setTimeout> | null = null;
+const { lines: logs, enqueue, clear: clearShown } = useAppendLogBuffer<ParsedLogRecord>({ container });
 
 const levelOptions = computed(() => [
   { label: t("common.all"), value: "" },
@@ -68,45 +62,12 @@ function applyKeywordOnEnter(event: Parameters<InputEmits["keydown"]>[0]) {
   if (event instanceof KeyboardEvent && !event.isComposing) applyKeyword(filterKeyword.value);
 }
 
-function isAtBottom() {
-  const view = container.value;
-  return !view || view.scrollHeight - view.scrollTop - view.clientHeight <= 2;
-}
-
-function flushLogs() {
-  if (!pendingLogs.length) return;
-  const follow = isAtBottom();
-  const batch = pendingLogs.splice(0);
-  logs.push(...batch);
-  if (logs.length > MAX_LINES) logs.splice(0, logs.length - TRIM_TO);
-  if (follow) void nextTick(() => {
-    if (container.value) container.value.scrollTop = container.value.scrollHeight;
-  });
-}
-
-function enqueue(entry: LogEntry) {
-  pendingLogs.push(entry);
-  if (pendingLogs.length > MAX_LINES) pendingLogs.splice(0, pendingLogs.length - TRIM_TO);
-  if (flushTimer !== null) return;
-  flushTimer = setTimeout(() => {
-    flushTimer = null;
-    flushLogs();
-  }, FLUSH_INTERVAL_MS);
-}
-
-function clearShown() {
-  if (flushTimer !== null) clearTimeout(flushTimer);
-  flushTimer = null;
-  pendingLogs.splice(0);
-  logs.splice(0);
-}
-
 const LogObservation = defineComponent({
   name: "ServiceLogObservation",
   setup() {
     observeMemberData("lines", (items) => {
       if (paused.value) return;
-      for (const item of items) enqueue({ ...(item as unknown as ParsedLogRecord), key: ++nextLogKey });
+      for (const item of items) enqueue(item as unknown as ParsedLogRecord);
     }, {
       onEnd: (state) => {
         connected.value = false;
@@ -136,14 +97,6 @@ function clearLogs() {
   clearShown();
 }
 
-function logLevelClass(level?: string): string {
-  const value = level?.toLowerCase();
-  if (value === "error") return "log-error";
-  if (value === "warn" || value === "warning") return "log-warn";
-  if (value === "debug") return "log-debug";
-  return "log-info";
-}
-
 function formatLogLine(entry: LogEntry): string {
   const parts: string[] = [];
   if (entry.time) parts.push(entry.time);
@@ -157,10 +110,6 @@ function formatLogLine(entry: LogEntry): string {
   if (entry.error) parts.push(entry.error);
   return parts.join(" ");
 }
-
-onBeforeUnmount(() => {
-  clearShown();
-});
 </script>
 
 <template>
