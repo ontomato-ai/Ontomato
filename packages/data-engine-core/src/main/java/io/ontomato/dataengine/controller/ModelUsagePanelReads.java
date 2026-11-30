@@ -127,14 +127,7 @@ final class ModelUsagePanelReads {
             var task = choices.choices(library, true, tasks.getJSONObject(kind), language);
             var taskField = field("/taskSelections/" + kind, background ? "backgroundTasks" : "ontologyAgents",
                     agentLabel(kind, language), true, readOnly, schema(selectionSchema()), cascade(task.options()));
-            JSONObject taskDefault = JSONObject.of("modelId", null);
-            if ("explain".equals(kind) && library.defaultModel() != null) {
-                var levels = library.levels(library.defaultModel());
-                if (!levels.isEmpty()) {
-                    taskDefault = JSONObject.of("modelId", library.defaultModel(), "reasoningLevel", levels.getFirst());
-                }
-            }
-            taskField.put("defaultValue", taskDefault);
+            taskField.put("defaultValue", JSONObject.of("modelId", null));
             if (background) taskField.put("help", text(language, "usage.tasks." + kind + ".help"));
             if (task.warning() != null) taskField.put("warning", task.warning());
             fields.add(taskField);

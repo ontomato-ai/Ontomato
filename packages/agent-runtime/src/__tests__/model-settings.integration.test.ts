@@ -65,11 +65,7 @@ describe("persisted domain model settings and upgrade", () => {
       additional_request_parameters: model.additionalRequestParameters,
     });
     expect(lease.litellm_params.extra_headers).toEqual(model.extraHeaders);
-    const lowest = litellmEntry(await models.resolveChat("directory", "main", null, true));
-    expect(lowest.model_info.reasoning_plan).toEqual({
-      "openai-chat-completions": { kind: "standard", selected: "none", actual: "none", levels: ["none", "low", "high", "max"] },
-    });
-    const explicitHigh = litellmEntry(await models.resolveChat("directory", "main", "high", true));
+    const explicitHigh = litellmEntry(await models.resolve("directory", "main", "chat", "high"));
     expect(explicitHigh.model_info.reasoning_plan).toEqual({
       "openai-chat-completions": { kind: "standard", selected: "high", actual: "high", levels: ["none", "low", "high", "max"] },
     });

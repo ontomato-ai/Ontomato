@@ -187,8 +187,7 @@ public class FunctionCodeExplanationServiceImpl implements FunctionCodeExplanati
         reasoningLevel = selection.getString("reasoningLevel");
       }
     }
-    boolean preferLowest = reasoningLevel == null || "default".equals(reasoningLevel);
-    return runtime.chat(domainId, correlationId, system, input, modelId, reasoningLevel, preferLowest);
+    return runtime.chat(domainId, correlationId, system, input, modelId, reasoningLevel);
   }
 
   @Override

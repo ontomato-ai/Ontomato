@@ -265,6 +265,11 @@ public class OntologyGenerationPrompts {
         List all underlying schema attributes with their canonical names. Use detail for raw or per-row values,
         group for grouping keys, and aggregate for values that are aggregated. An empty sources array is for a
         value independent of ontology data. Preserve lineage through renames, joins, calculations and aggregations.
+        Note that executedQueries reports each raw query column's use before Python post-processing: if main.py
+        aggregates across rows (such as count/len(rows), sum, average, min, max, ratio, median, or distribution),
+        set "use": "aggregate" on the emitted column's sources rather than copying "detail" from executedQueries.
+        For row counts such as len(rows), trace only to the counted entity's identifier/primary key (or the specific
+        column counted) with "use": "aggregate", not every queried column.
         Write transform in the requested language: %s.
         """.formatted(lang == null ? "en" : lang);
   }
@@ -279,7 +284,11 @@ public class OntologyGenerationPrompts {
         List all underlying schema attributes with their canonical className and attrName from classDef. Use detail for
         raw or per-row values, group for grouping keys, and aggregate for values that are aggregated. An empty sources
         array is for a constant independent of ontology data. Preserve lineage through renames, joins, calculations and
-        aggregations. Write transform in the requested language: %s.
+        aggregations. Note that staticQueries reports each raw query column's use before Python post-processing: if
+        main.py aggregates across rows (such as count/len(rows), sum, average, min, max, ratio, median, or distribution),
+        set "use": "aggregate" on the emitted column's sources rather than copying "detail" from staticQueries. For row
+        counts such as len(rows), trace only to the counted entity's identifier/primary key (or the specific column
+        counted) with "use": "aggregate", not every queried column. Write transform in the requested language: %s.
         """.formatted(lang == null ? "en" : lang);
   }
 

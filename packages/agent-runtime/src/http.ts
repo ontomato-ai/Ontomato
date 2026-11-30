@@ -199,15 +199,14 @@ export function createRuntimeHttp(runtime: AgentRuntime) {
     const body = z.object({
       model: z.string().min(1).nullish(),
       reasoningLevel: reasoningSelectionSchema.nullish(),
-      preferLowestReasoning: z.boolean().optional(),
       systemPrompt: z.string().nullish(),
       prompt: z.string().min(1),
     }).strict().parse(req.body);
-    const config = await runtime.models.resolveChat(
+    const config = await runtime.models.resolve(
       ctx.scope.domainId,
       body.model ?? null,
-      body.reasoningLevel ?? null,
-      body.preferLowestReasoning === true,
+      "chat",
+      body.reasoningLevel ?? undefined,
     );
     const controller = new AbortController();
     res.on("close", () => controller.abort());
