@@ -636,15 +636,8 @@ function passSkill(context: PageSkillContext | null) {
   shownSkill.value = context;
   emit("display-skill", context);
 }
-const conversationEntry = computed(() => {
-  const entries = [
-    ...(currentResolution.value?.menu?.panelUses ?? []),
-    ...(catalogApp.value?.panelUses ?? []),
-  ];
-  return entries.find(isFrameConversationEntry) ?? null;
-});
 const composerLabels = computed(() => ({
-  placeholder: localizedApplicationText(conversationEntry.value?.descriptions, locale.value) ?? t("assistant.placeholder"),
+  placeholder: t("assistant.placeholder"),
   send: t("assistant.send"),
   stop: t("assistant.stop"),
   agent: t("assistant.agent"),
