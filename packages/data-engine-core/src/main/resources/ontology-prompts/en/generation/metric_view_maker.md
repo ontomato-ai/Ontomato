@@ -36,6 +36,8 @@ Test a parameterless DSL with
 `generation.mjs test outputs/query.json --column-labels @labels.json`.
 For Python, list `outputs/main.py` and each supporting source file, and pass
 `--parameters @parameters.json --column-labels @labels.json`. Write
-`filePaths`, `parameters`, `columnLabels`, `name` and `logic` to
-`outputs/result.json`. Use an empty parameter array for a parameterless query.
-Deliver the same files and parameter values you tested. End briefly in {{LANG}}.
+`filePaths` (workspace paths under `outputs/`, for example `["outputs/query.json"]`
+or `["outputs/main.py", "outputs/queries/sales.json"]`), `parameters`,
+`columnLabels`, `name` and `logic` to `outputs/result.json`. Use an empty
+parameter array for a parameterless query. Deliver the same files and parameter
+values you tested. End briefly in {{LANG}}.

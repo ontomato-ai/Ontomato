@@ -48,8 +48,10 @@ runtime so the caller can report a partial result.
 Authoring tests and draft explanations take `files`, optionally `parameters`
 (or `parameterDefs`) and `columnLabels`. Draft explanations also accept
 `operation`. For generation, place the source files under `outputs/`, test
-the exact files and parameter values, then list them as `filePaths` in
-`outputs/result.json` alongside the top-level `parameters`.
+the exact files and parameter values, then list them with their `outputs/` prefix
+as `filePaths` in `outputs/result.json` (for example
+`["outputs/main.py", "outputs/queries/employees.json"]`) alongside the top-level
+`parameters`.
 
 Java orders the files by path and computes a SHA-256 over the canonical file
 array. Editing any file changes the hash. An accepted explanation identifies

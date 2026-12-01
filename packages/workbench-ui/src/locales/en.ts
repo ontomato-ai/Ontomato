@@ -807,7 +807,10 @@ export default {
       "INVALID_METRIC_RESPONSE": "The metric service returned an invalid response.",
       "INVALID_CARD_DATA": "This card's saved configuration is invalid.",
       "METRIC_REFERENCE_REQUIRED": "This chart names no metric. Make it from a published metric, then add it.",
-      "INVALID_CHART_FILE": "This chart file is not valid."
+      "INVALID_CHART_FILE": "This chart file is not valid.",
+      "CREATE_FORBIDDEN": "You do not have permission to create the metric required for this dashboard. Contact your administrator.",
+      "METRIC_SETTLEMENT_FAILED": "Failed to settle the metric from this dataset. Please try again later.",
+      "ADD_TO_DASHBOARD_FAILED": "Failed to add to the dashboard. Please try again later."
     }
   },
   "dataBrowser": {

@@ -23,7 +23,9 @@ node <this-skill>/scripts/generation.mjs test outputs/main.py outputs/queries/sa
 
 `parameters.json` is an array of typed definitions with test values.
 `labels.json` maps each final output key to a label in the reader's language.
-Write one JSON object to `outputs/result.json` with `filePaths`, `parameters`,
+Write one JSON object to `outputs/result.json` with `filePaths` (every tested
+file with its `outputs/` prefix, for example `["outputs/query.json"]` or
+`["outputs/main.py", "outputs/queries/sales.json"]`), `parameters`,
 `columnLabels`, `name` and `logic`. Use an empty parameter array for a
 parameterless query. Retest the exact files and values after execution changes.
 Java owns source analysis, publication, binding consistency and permissions.
@@ -39,7 +41,9 @@ current revision and parameter definitions. If equivalent, write
 Do not create a package for this outcome. Preserve declared subject references.
 
 Otherwise generate and business-test the final package as above, and write
-`kind: "create"` alongside the same `filePaths`, `parameters`, `columnLabels`, `name` and `logic` fields.
+`kind: "create"` alongside the same `filePaths` (using `outputs/...` paths, e.g.
+`["outputs/main.py", "outputs/queries/sales.json"]`), `parameters`, `columnLabels`,
+`name` and `logic` fields.
 Include the requested grouping, aggregation, pivot and chart statistics in this
 package; a card only selects output fields and renders them. Its display sorting,
 row count, formatting and style do not belong in the calculation unless they

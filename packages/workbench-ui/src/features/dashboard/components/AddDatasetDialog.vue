@@ -14,13 +14,13 @@ import {
   fetchDashboardGroups,
   fetchDashboardList,
 } from "../api";
-import { cardError, cardErrorHeadline, type CardError } from "./utils/metricCard";
+import { cardError, dialogErrorSummary, type CardError } from "./utils/metricCard";
 
 /** Puts a conversation dataset on a dashboard: into a group of an existing one, or as a new one. */
 const props = defineProps<{ sessionId: string; artifactId: string; title: string }>();
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ added: [dashboardId: string] }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const NEW = "__new__";
 const dashboards = ref<DashboardListItem[]>([]);
@@ -32,7 +32,7 @@ const saving = ref(false);
 const creating = computed(() => dashboardId.value === NEW);
 /** Adding settles a metric and plans the chart on the server, which takes a while; a failure stays with its reason. */
 const failure = ref<CardError | null>(null);
-const failureHeadline = computed(() => (failure.value ? cardErrorHeadline(failure.value, t) : null));
+const failureSummary = computed(() => (failure.value ? dialogErrorSummary(failure.value, t, locale.value) : null));
 
 watch(visible, async (open) => {
   if (!open) return;
@@ -97,9 +97,9 @@ async function confirm() {
       </el-form-item>
     </el-form>
     <p v-if="saving" class="processing" role="status">{{ t("assistant.addingToDashboard") }}</p>
-    <div v-if="failure" class="failure" role="alert">
-      <strong v-if="failureHeadline">{{ failureHeadline }}</strong>
-      <span>{{ failure.message }}</span>
+    <div v-if="failureSummary" class="failure" role="alert">
+      <strong>{{ failureSummary.headline }}</strong>
+      <span v-if="failureSummary.detail">{{ failureSummary.detail }}</span>
     </div>
     <template #footer>
       <el-button :disabled="saving" @click="visible = false">{{ t("common.cancel") }}</el-button>

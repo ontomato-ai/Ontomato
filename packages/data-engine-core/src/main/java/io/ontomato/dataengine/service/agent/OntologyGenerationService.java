@@ -364,11 +364,30 @@ public class OntologyGenerationService {
     reconcileCancellation(session,run,owner,false);
   }
 
-  public static String packageOutputPath(Object entry) {
-    String prefix = "outputs/";
-    if (!(entry instanceof String path) || !path.startsWith(prefix))
+  public record OutputFileRef(String packagePath, String artifactPath) {}
+
+  /**
+   * Resolves a model-delivered file path strictly within outputs/.
+   * Accepts both "outputs/<relative>" and package-relative "<relative>" paths, validates the
+   * relative path with FunctionPackage.path, and always pins artifact lookup under "outputs/".
+   */
+  public static OutputFileRef resolveOutputFile(Object entry) {
+    if (!(entry instanceof String raw) || raw.isBlank())
       throw new AgentHttpException(422, "INVALID_RESULT_PATH", "filePaths must list files under outputs/");
-    return FunctionPackage.path(path.substring(prefix.length()));
+    String trimmed = raw.trim();
+    String prefix = "outputs/";
+    String relative = trimmed.startsWith(prefix) ? trimmed.substring(prefix.length()) : trimmed;
+    final String packagePath;
+    try {
+      packagePath = FunctionPackage.path(relative);
+    } catch (IllegalArgumentException invalid) {
+      throw new AgentHttpException(422, "INVALID_RESULT_PATH", "filePaths must list files under outputs/");
+    }
+    return new OutputFileRef(packagePath, prefix + packagePath);
+  }
+
+  public static String packageOutputPath(Object entry) {
+    return resolveOutputFile(entry).packagePath();
   }
 
   private List<io.ontomato.dataengine.bean.function.FunctionFile> deliverFiles(
@@ -378,9 +397,9 @@ public class OntologyGenerationService {
       throw AgentHttpException.invalid("filePaths must be a non-empty array of outputs/ file paths");
     var delivered = new ArrayList<io.ontomato.dataengine.bean.function.FunctionFile>();
     for (Object entry : filePaths) {
-      String packagePath = packageOutputPath(entry);
+      OutputFileRef ref = resolveOutputFile(entry);
       delivered.add(new io.ontomato.dataengine.bean.function.FunctionFile(
-          packagePath, file(domain, session, run, (String) entry)));
+          ref.packagePath(), file(domain, session, run, ref.artifactPath())));
     }
     return FunctionPackage.accept(delivered, parameters, lang);
   }
@@ -402,7 +421,7 @@ public class OntologyGenerationService {
                 null)
             .getJSONArray("artifacts");
     if (artifacts == null || artifacts.isEmpty())
-      throw new IllegalStateException("Missing generation file: " + path);
+      throw new AgentHttpException(422, "MISSING_RESULT", "Missing generation file: " + path);
     var artifact = artifacts.getJSONObject(artifacts.size() - 1);
     if (!run.equals(artifact.getString("runId"))
         || !session.equals(artifact.getString("sessionId")))

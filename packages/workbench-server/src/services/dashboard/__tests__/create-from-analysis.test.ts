@@ -28,3 +28,16 @@ it.each(["unavailable", "parameter"])("never stores a dashboard when %s admissio
   await expect(createDashboardFromAnalysis("alice", "domain", source, { token: "alice" })).rejects.toMatchObject({ code: reason === "unavailable" ? "METRIC_UNAVAILABLE" : "INVALID_PRODUCT_PARAMETER" });
   expect(mocks.create).not.toHaveBeenCalled();
 });
+it.each([
+  ["dsl", { kind: "dsl", dsl: {} }],
+  ["empty files", { kind: "files", files: [] }],
+  ["blank python", { kind: "python", code: "   " }],
+  ["incomplete metric", { kind: "metric", metricId: "", revision: "r", parameters: {} }],
+])("fails fast before calling the planner model when a dataset recipe is %s", async (_label, recipe) => {
+  mocks.dataset.mockResolvedValue({ payload: { question: "Count", recipe, rows: [{ count: 1 }], columns: [{ key: "count" }] } });
+  await expect(createDashboardFromAnalysis("alice", "domain", source, { token: "alice" })).rejects.toMatchObject({
+    status: 400, code: "UNSUPPORTED_DATASET_RECIPE",
+  });
+  expect(mocks.plan).not.toHaveBeenCalled();
+  expect(mocks.create).not.toHaveBeenCalled();
+});
