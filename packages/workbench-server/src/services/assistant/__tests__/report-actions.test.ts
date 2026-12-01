@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { HttpError } from "../../../utils/errors";
 import { panelDownloadFileSchema } from "@ontomato/contracts/panel-download";
 
 const mocks = vi.hoisted(() => ({
@@ -127,4 +128,28 @@ it("accepts session-owned references produced by different delegated runs", asyn
   await expect(createDashboardFromResults("session", ["a", "b"], "Results", owner, {}))
     .resolves.toEqual({ id: "saved-board", name: "Results" });
   expect(mocks.datasets).toHaveBeenCalledWith("session", ["a", "b"], owner);
+});
+
+it("uses the reply dataset when a preview chart has no data reference", async () => {
+  const chart = { id: "preview", path: "outputs/preview.chart.json", runId: "run" };
+  const dataset = { id: "data", path: "outputs/data.dataset.json", runId: "run" };
+  mocks.artifact.mockResolvedValueOnce(chart).mockResolvedValueOnce(dataset);
+  mocks.chart.mockRejectedValueOnce(new HttpError(422, "Missing chart source", "METRIC_REFERENCE_REQUIRED"));
+  mocks.datasets.mockResolvedValue({ datasets: [{ datasetKey: dataset.id }] });
+  const groups = [{ id: "g", title: "Results", metrics: [{ id: "card" }], charts: [] }];
+  mocks.plan.mockResolvedValue({ groups });
+
+  await expect(createDashboardFromResults("session", [chart.id, dataset.id], "Results", owner, {}))
+    .resolves.toEqual({ id: "saved-board", name: "Results", skippedCharts: 1 });
+  expect(mocks.datasets).toHaveBeenCalledWith("session", [dataset.id], owner);
+  expect(mocks.validate).toHaveBeenCalledWith(groups, expect.anything());
+  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ groups }));
+});
+
+it("refuses a preview-only chart without saving a blank board", async () => {
+  mocks.artifact.mockResolvedValue({ id: "preview", path: "outputs/preview.chart.json", runId: "run" });
+  mocks.chart.mockRejectedValueOnce(new HttpError(422, "Missing chart source", "METRIC_REFERENCE_REQUIRED"));
+  await expect(createDashboardFromResults("session", ["preview"], "Results", owner, {}))
+    .rejects.toMatchObject({ status: 422, code: "METRIC_REFERENCE_REQUIRED" });
+  expect(mocks.create).not.toHaveBeenCalled();
 });

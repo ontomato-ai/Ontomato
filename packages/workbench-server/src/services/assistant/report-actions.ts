@@ -84,14 +84,22 @@ export async function createDashboardFromResults(
 
   const groups: DashboardGroup[] = [];
   const datasetIds: string[] = [];
+  let skippedCharts = 0;
   for (const source of sources.values()) {
     if (source.path.endsWith(".dataset.json")) {
       datasetIds.push(source.id);
       continue;
     }
-    const chart = await prepareChartImport(owner, credentials, {
-      sessionId, runId: source.runId, artifactId: source.id,
-    });
+    let chart: Awaited<ReturnType<typeof prepareChartImport>>;
+    try {
+      chart = await prepareChartImport(owner, credentials, {
+        sessionId, runId: source.runId, artifactId: source.id,
+      });
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.code !== "METRIC_REFERENCE_REQUIRED") throw error;
+      skippedCharts++;
+      continue;
+    }
     groups.push({
       id: randomUUID(),
       title: chart.metric.name,
@@ -106,6 +114,9 @@ export async function createDashboardFromResults(
       }],
     });
   }
+  if (skippedCharts && !groups.length && !datasetIds.length) {
+    throw new HttpError(422, "No chart has a reusable data source", "METRIC_REFERENCE_REQUIRED");
+  }
   const client = new DashboardMetricClient(owner.domainId, credentials);
   if (datasetIds.length) {
     const { datasets } = await resolveDashboardDatasets(sessionId, datasetIds, owner);
@@ -113,5 +124,5 @@ export async function createDashboardFromResults(
   }
   await validatePersonalDashboardMetrics(groups, client);
   const board = await createDashboard({ ownerId: owner.userId, domainId: owner.domainId, source: { sessionId, artifactId: artifactIds[0] }, name, groups });
-  return { id: board.id, name: board.name };
+  return { id: board.id, name: board.name, ...(skippedCharts && { skippedCharts }) };
 }

@@ -37,7 +37,8 @@ const files = computed(() => replyResultFiles(props.scope, props.artifacts, load
 const pending = ref(false);
 const failure = ref("");
 const dashboardId = ref<string | null>(null);
-const dashboardSources = computed(() => files.value.report ? [files.value.report] : files.value.data);
+const skippedCharts = ref(0);
+const dashboardSources = computed(() => files.value.report ? [files.value.report, ...files.value.data] : files.value.data);
 const dashboardParameters = computed(() => ({
   artifactId: dashboardSources.value[0]?.id,
   ...(dashboardSources.value.length > 1 ? { relatedArtifactIds: dashboardSources.value.slice(1).map(file => file.id) } : {}),
@@ -45,6 +46,7 @@ const dashboardParameters = computed(() => ({
 }));
 watch([() => props.scope.sessionId, () => props.scope.runId, () => props.scope.messageId], () => {
   dashboardId.value = null;
+  skippedCharts.value = 0;
   failure.value = "";
 });
 const visible = computed(() => Boolean(props.scope.sessionId && props.scope.text.trim()));
@@ -66,7 +68,11 @@ async function requestResult(kind: "ppt" | "pdf") {
 }
 function dashboardCreated(outcome: OperationOutcome) {
   if (outcome.kind === "success" && outcome.data && typeof outcome.data === "object"
-      && "id" in outcome.data && typeof outcome.data.id === "string") dashboardId.value = outcome.data.id;
+      && "id" in outcome.data && typeof outcome.data.id === "string") {
+    dashboardId.value = outcome.data.id;
+    skippedCharts.value = "skippedCharts" in outcome.data && typeof outcome.data.skippedCharts === "number"
+      ? outcome.data.skippedCharts : 0;
+  }
 }
 async function openDashboard() {
   if (!dashboardId.value) return;
@@ -106,7 +112,9 @@ async function openDashboard() {
         <component :is="appIcon('download')" :size="14" />{{ t('conversationResults.generatePdf') }}
       </button>
     </div>
-    <span v-if="dashboardId" role="status" aria-live="polite">{{ t('conversationResults.dashboardSaved') }}</span>
+    <span v-if="dashboardId" role="status" aria-live="polite">
+      {{ t(skippedCharts ? 'conversationResults.dashboardSavedWithoutSomeCharts' : 'conversationResults.dashboardSaved') }}
+    </span>
     <span v-if="pending" role="status" aria-live="polite">{{ t('conversationResults.submitting') }}</span>
     <span v-if="failure" class="failure" role="alert">{{ failure }}</span>
   </div>

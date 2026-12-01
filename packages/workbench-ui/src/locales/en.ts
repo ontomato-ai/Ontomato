@@ -16,6 +16,7 @@ export default {
     "requestFailed": "Could not start this action. Please try again.",
     "pptRequest": "Turn this report into a downloadable PowerPoint presentation, preserving its evidence and scope: {source}. Return a link to the generated .pptx file.",
     "dashboardSaved": "Saved to your dashboards.",
+    "dashboardSavedWithoutSomeCharts": "Dashboard saved. Charts without a data source were left out.",
     "dashboardNeedsData": "This reply has no data to save. Query data first.",
     "openDashboardFailed": "The dashboard was saved, but could not be opened. Open it from the dashboard page.",
 },

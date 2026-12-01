@@ -119,6 +119,16 @@ describe("reply delivery actions", () => {
     expect(wrapper.findAll("button")[0]!.attributes("disabled")).toBeDefined();
     wrapper.unmount();
   });
+  it("keeps the open action and reports when a preview chart could not be included", async () => {
+    const { wrapper } = setup();
+    wrapper.findComponent({ name: "OperationButton" }).vm.$emit("done", {
+      kind: "success", data: { id: "saved-board", name: "Saved", skippedCharts: 1 },
+    });
+    await flushPromises();
+    expect(wrapper.get('[role="status"]').text()).toBe(en.conversationResults.dashboardSavedWithoutSomeCharts);
+    expect(wrapper.findAll("button")[0]!.text()).toBe(en.conversationResults.openDashboard);
+    wrapper.unmount();
+  });
   it("does not turn a reply without data into a chat-only dashboard request", async () => {
     const { wrapper, request } = setup();
     await wrapper.setProps({ scope: { ...scope, text: "No data is available." }, artifacts: [] });

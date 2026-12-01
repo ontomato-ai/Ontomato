@@ -329,7 +329,7 @@ export const agentSessionServerOperations: readonly PanelServerOperation[] = [
     labelKey: "panels.agentSession.createReportDashboard",
     binding: { kind: "PlatformOperation", id: CREATE_REPORT_DASHBOARD },
     inputSchema: createReportDashboardInputSchema,
-    resultSchema: z.object({ id: runtimeIdSchema, name: z.string().min(1) }).strict(),
+    resultSchema: z.object({ id: runtimeIdSchema, name: z.string().min(1), skippedCharts: z.number().int().positive().optional() }).strict(),
     async execute({ executor: { owner, credentials } }: PanelOperationHost, target: PanelOperationTarget,
       input: Record<string, unknown>): Promise<SinglePanelOperationOutcome> {
       const { primaryKey: sessionId } = sessionTargetSchema.parse(target);
@@ -342,6 +342,9 @@ export const agentSessionServerOperations: readonly PanelServerOperation[] = [
       } catch (error) {
         if (error instanceof z.ZodError)
           return { kind: "refusal", code: "DATASET_SOURCE_UNAVAILABLE",
+            message: tForLocale(credentials.locale, "dashboard.datasetSourceUnavailable") };
+        if (error instanceof HttpError && error.code === "METRIC_REFERENCE_REQUIRED")
+          return { kind: "refusal", code: error.code,
             message: tForLocale(credentials.locale, "dashboard.datasetSourceUnavailable") };
         return refusedSessionWrite(error, "REPORT_DASHBOARD_REFUSED");
       }
