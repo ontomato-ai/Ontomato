@@ -17,7 +17,6 @@
   - `history.rows`：运行记录分页列表（`platform:Trigger.runRecords`，新到旧，`cursor` 取上一页的 `nextCursor`），每条区分 `executorId`（实际执行人）、`version`（运行版本）、`workflowRunId`（工作流运行 ID），且工作流启动成功显示「已启动流程」而非「完成」。有结果链接时，`resultLink` 是 `{ kind: "json", value: <resultLink> }` 形式的结构化结果链接；有结果对象时，`resultObject` 是 `{ kind: "reference", className, primaryKey, label }`。单条运行历史和 focus 嵌套详情的打开规则同 `chatPath`。
 - 状态 `runId`：定位到一条运行。`focus` 是嵌套面板 `builtin-product-scheduled-task-run-detail`，`runDetail` 是该运行的详细摘要（`platform:Trigger.runRecord`）。
 - 状态 `compose`：仅在嵌入式 Agent 工作区使用；`"new"` / `"edit"` 打开工作区表单，维护页会忽略它并保持只读。
-- 状态 `tab`：`"triggers"` 查看触发列表，`"scenarios"` 查看 9 个固定测试场景；`selectedScenario` 打开场景详情。
 
 打开某个状态的地址：使用扁平具名参数，例如 `/schedules?app=workflow`、`/schedules?selectedTask=<触发ID>`，或加 `&runId=<运行ID>` 打开某条运行；在本体管理器入口同理位于 `/ontology/assets/triggers`。
 

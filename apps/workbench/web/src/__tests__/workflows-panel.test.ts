@@ -453,7 +453,7 @@ describe("workflows builtin panel effective grants modal", () => {
     expect(html).toMatch(/\.wf-steps-summary\s*\{[^}]*max-width:\s*186px;/);
   });
 
-  it("renders a read-only workflow graph, opens node details, and exposes every fixed scenario", async () => {
+  it("renders a read-only workflow graph without exposing test scenarios in the product", async () => {
     const route = mountWorkflowsRoute((body) => {
       const member = body.memberPath[0]?.member;
       if (member === "catalog") {
@@ -533,12 +533,7 @@ describe("workflows builtin panel effective grants modal", () => {
       expect(document.body.querySelector("[data-workflow-node-detail]")).not.toBeNull();
     });
     expect(document.body.querySelector("[data-workflow-node-detail]")?.textContent).toContain("perUnit");
-
-    const scenariosTab = [...root.querySelectorAll<HTMLElement>(".el-tabs__item")]
-      .find(item => item.textContent?.trim() === "Test scenarios");
-    expect(scenariosTab).toBeDefined();
-    scenariosTab!.click();
-    await vi.waitFor(() => expect(root.querySelector("[data-workflow-scenarios]")).not.toBeNull());
-    expect(root.querySelectorAll("[data-scenario-id]")).toHaveLength(24);
+    expect(root.querySelector("[data-workflow-scenarios]")).toBeNull();
+    expect(root.textContent).not.toContain("Test scenarios");
   });
 });

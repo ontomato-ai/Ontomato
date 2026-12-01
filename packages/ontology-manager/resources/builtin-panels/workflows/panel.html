@@ -79,9 +79,6 @@
     color: var(--sdk-text-color-secondary);
     font-size: var(--text-xs);
   }
-  .wf-tabs {
-    margin-bottom: var(--spacing-sm);
-  }
   .wf-graph-shell {
     display: flex;
     flex-direction: column;
@@ -205,90 +202,7 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  .wf-scenario-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: end;
-    justify-content: space-between;
-    gap: var(--spacing-sm);
-  }
-  .wf-scenario-head h2 {
-    margin: 0;
-    font-size: var(--text-base);
-  }
-  .wf-scenario-head p {
-    margin: 4px 0 0;
-    color: var(--sdk-text-color-secondary);
-    font-size: var(--text-sm);
-  }
-  .wf-scenario-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--spacing-md);
-    margin-top: var(--spacing-md);
-  }
-  .wf-scenario-card {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-xs);
-    min-width: 0;
-    padding: var(--spacing-md);
-    border: 1px solid var(--sdk-border-color);
-    border-radius: var(--radius-sm);
-    background: var(--sdk-fill-color-blank);
-    color: inherit;
-    text-align: start;
-    cursor: pointer;
-  }
-  .wf-scenario-card:hover,
-  .wf-scenario-card:focus-visible {
-    border-color: var(--sdk-color-primary);
-    outline: none;
-  }
-  .wf-scenario-card-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-sm);
-  }
-  .wf-scenario-card h3 {
-    margin: 0;
-    color: var(--sdk-text-color-primary);
-    font-size: var(--text-sm);
-    line-height: 1.45;
-  }
-  .wf-scenario-card p {
-    margin: 0;
-    color: var(--sdk-text-color-secondary);
-    font-size: var(--text-xs);
-    line-height: 1.55;
-  }
-  .wf-scenario-path {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-    margin-top: var(--spacing-xs);
-  }
-  .wf-scenario-step {
-    padding: 2px 7px;
-    border-radius: 999px;
-    background: var(--sdk-fill-color-light);
-    color: var(--sdk-text-color-primary);
-    font-size: 11px;
-  }
-  .wf-scenario-arrow {
-    color: var(--sdk-text-color-placeholder);
-    font-size: 11px;
-  }
-  .wf-scenario-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--spacing-xs);
-    margin-top: var(--spacing-xs);
-  }
   @media (max-width: 900px) {
-    .wf-scenario-grid,
     .wf-node-grid {
       grid-template-columns: minmax(0, 1fr);
     }
@@ -355,12 +269,7 @@
     </page-header>
 
     <section class="wf-body">
-      <sdk-tabs v-model="tabModel" class="wf-tabs">
-        <sdk-tab-pane name="workflows" :label="t('tab.workflows')"></sdk-tab-pane>
-        <sdk-tab-pane name="scenarios" :label="t('tab.scenarios')"></sdk-tab-pane>
-      </sdk-tabs>
-
-      <div v-show="tabModel === 'workflows'" class="wf-catalog">
+      <div class="wf-catalog">
         <projection slot="catalog" @row-action="onRowAction">
           <template #cell-statusBadges="{ value, tone }">
             <span class="wf-status-badges">
@@ -392,44 +301,6 @@
         </projection>
       </div>
 
-      <section v-if="tabModel === 'scenarios'" class="wf-scenario-shell" data-workflow-scenarios>
-        <div class="wf-scenario-head">
-          <div>
-            <h2>{{ t('scenario.title') }}</h2>
-            <p>{{ t('scenario.description') }}</p>
-          </div>
-          <sdk-tag size="small" effect="plain">{{ scenarios.length }}</sdk-tag>
-        </div>
-        <div class="wf-scenario-grid">
-          <button
-            v-for="scenario in scenarios"
-            :key="scenario.id"
-            type="button"
-            class="wf-scenario-card"
-            :data-scenario-id="scenario.id"
-            @click="openScenario(scenario)"
-          >
-            <span class="wf-scenario-card-head">
-              <h3>{{ scenario.title }}</h3>
-              <sdk-tag size="small" effect="light" :type="scenario.kind === 'local' ? 'success' : 'info'">
-                {{ t(scenario.kind === 'local' ? 'scenario.local' : 'scenario.api') }}
-              </sdk-tag>
-            </span>
-            <p>{{ scenario.description }}</p>
-            <span class="wf-scenario-path" aria-hidden="true">
-              <template v-for="(step, index) in scenario.path" :key="`${scenario.id}-${step}`">
-                <span v-if="index > 0" class="wf-scenario-arrow">→</span>
-                <span class="wf-scenario-step">{{ step }}</span>
-              </template>
-            </span>
-            <span class="wf-scenario-meta">
-              <sdk-tag v-for="dimension in scenario.dimensions" :key="dimension" size="small" effect="plain">
-                {{ dimension }}
-              </sdk-tag>
-            </span>
-          </button>
-        </div>
-      </section>
     </section>
 
     <!-- Read-only workflow graph and definition modal -->
@@ -532,76 +403,6 @@
       <template #footer>
         <div class="wf-dialog-footer">
           <sdk-button @click="closeNode">{{ t('action.close') }}</sdk-button>
-        </div>
-      </template>
-    </sdk-dialog>
-
-    <!-- Test scenario modal -->
-    <sdk-dialog
-      v-model="scenarioDialogOpen"
-      :title="selectedScenario ? t('scenario.dialogTitle', { name: selectedScenario.title }) : t('scenario.title')"
-      width="min(900px, calc(100% - 2rem))"
-      append-to-body
-      destroy-on-close
-    >
-      <div v-if="selectedScenario" class="wf-graph-shell" data-workflow-scenario-detail>
-        <p class="wf-grants-desc">{{ selectedScenario.description }}</p>
-        <div class="wf-node-grid">
-          <div class="wf-node-field">
-            <span class="wf-node-field-label">{{ t('scenario.assertion') }}</span>
-            <span class="wf-node-field-value">{{ selectedScenario.assertion }}</span>
-          </div>
-          <div class="wf-node-field">
-            <span class="wf-node-field-label">{{ t('scenario.dimensions') }}</span>
-            <span class="wf-node-field-value">{{ selectedScenario.dimensions.join(' · ') }}</span>
-          </div>
-          <div class="wf-node-field">
-            <span class="wf-node-field-label">{{ t('scenario.source') }}</span>
-            <span class="wf-node-field-value">{{ selectedScenario.source }}</span>
-          </div>
-        </div>
-        <h3 class="wf-section-title">{{ t('scenario.steps') }}</h3>
-        <div v-if="scenarioGraphNodes.length" class="wf-graph-card">
-          <div
-            class="wf-graph-stage"
-            role="group"
-            :aria-label="selectedScenario.title"
-            :style="{ width: `${scenarioGraphWidth}px`, height: `${scenarioGraphHeight}px` }"
-          >
-            <svg class="wf-graph-lines" :width="scenarioGraphWidth" :height="scenarioGraphHeight" aria-hidden="true">
-              <defs>
-                <marker id="wf-scenario-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-                  <path d="M0,0 L8,4 L0,8 z" fill="var(--sdk-border-color)"></path>
-                </marker>
-              </defs>
-              <line
-                v-for="line in scenarioGraphLines"
-                :key="line.id"
-                :x1="line.x1"
-                :y1="line.y1"
-                :x2="line.x2"
-                :y2="line.y2"
-                style="marker-end: url(#wf-scenario-arrow)"
-              ></line>
-            </svg>
-            <div
-              v-for="node in scenarioGraphNodes"
-              :key="node.id"
-              class="wf-graph-node"
-              :class="{ 'is-start': node.id === selectedScenario.graph.startNode }"
-              :style="{ left: `${node.x}px`, top: `${node.y}px` }"
-            >
-              <span class="wf-graph-node-type">step</span>
-              <span class="wf-graph-node-name">{{ node.label }}</span>
-            </div>
-          </div>
-        </div>
-        <div v-else class="wf-graph-empty">{{ t('scenario.noSteps') }}</div>
-        <pre class="wf-code">{{ pretty(selectedScenario.detail) }}</pre>
-      </div>
-      <template #footer>
-        <div class="wf-dialog-footer">
-          <sdk-button @click="closeScenario">{{ t('action.close') }}</sdk-button>
         </div>
       </template>
     </sdk-dialog>

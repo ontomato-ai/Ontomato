@@ -1,6 +1,6 @@
 # Workflows (`/ontology/assets/workflows`)
 
-This panel presents domain workflows (`platform:Workflow`) as read-only graphs. It supports searching the catalog, inspecting canonical v2 nodes and transitions, auditing effective capability grants, and reading the fixed test-scenario catalog. The maintenance UI has no create, edit, lifecycle, or delete action.
+This panel presents domain workflows (`platform:Workflow`) as read-only graphs. It supports searching the catalog, inspecting canonical v2 nodes and transitions, and auditing effective capability grants. The maintenance UI has no create, edit, lifecycle, or delete action. Automated test scenarios are intentionally not exposed as product content.
 
 ## Rules from the owner (`platform:Workflow`)
 
@@ -25,7 +25,3 @@ Use `present` with `{ viewing: { className: "platform:Workflow", primaryKey: "<w
 ### Inspect effective capability grants
 
 Use `present` with `{ inspectingGrants: { className: "platform:Workflow", primaryKey: "<workflowId>" } }` to open the effective grants modal and inspect `grantCaseScopedSteps`, `grantInForce`, `grantSuperseded`, and `grantDirect`. Close it with `{ inspectingGrants: null }`.
-
-### Inspect fixed test scenarios
-
-Use `present` with `{ tab: "scenarios" }` to show the scenario catalog. The scenarios are static documentation generated from the fixed API and `univ_local` tests. Open one with `{ selectedScenario: "<scenarioId>" }` and close it with `{ selectedScenario: null }`.

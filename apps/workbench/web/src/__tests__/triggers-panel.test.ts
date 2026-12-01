@@ -437,7 +437,7 @@ describe("ontology triggers entry (shared builtin-product-scheduled-tasks panel)
     await waitForCards(2);
   });
 
-  it("shows the trigger scenario catalog and opens a scenario detail without write controls", async () => {
+  it("shows the trigger list without exposing test scenarios in the product", async () => {
     const rows = [
       triggerRow("tr-1", "Approval dispatch", {
         targetKind: "workflow",
@@ -463,20 +463,7 @@ describe("ontology triggers entry (shared builtin-product-scheduled-tasks panel)
     await vi.waitFor(() => expect(host.textContent).toContain("Approval dispatch"));
     expect(host.querySelector('[data-action="new-task"]')).toBeNull();
     expect(host.querySelector('[data-local-action="edit"]')).toBeNull();
-
-    const scenariosTab = [...host.querySelectorAll<HTMLElement>('.el-tabs__item')]
-      .find(item => item.textContent?.trim() === "Test scenarios");
-    expect(scenariosTab).toBeDefined();
-    scenariosTab!.click();
-    await vi.waitFor(() => {
-      expect(host.querySelector('[data-trigger-scenarios]')).not.toBeNull();
-    });
-    expect(host.querySelectorAll('[data-scenario-id]')).toHaveLength(9);
-
-    host.querySelector<HTMLButtonElement>('[data-scenario-id="queue"]')!.click();
-    await vi.waitFor(() => {
-      expect(document.body.querySelector('[data-trigger-scenario-detail]')).not.toBeNull();
-    });
-    expect(document.body.querySelector('[data-trigger-scenario-detail]')?.textContent).toContain("Queue");
+    expect(host.querySelector("[data-trigger-scenarios]")).toBeNull();
+    expect(host.textContent).not.toContain("Test scenarios");
   });
 });
