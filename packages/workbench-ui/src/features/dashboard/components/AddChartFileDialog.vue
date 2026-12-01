@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
+import { ElButton } from "element-plus/es/components/button/index";
+import { ElDialog } from "element-plus/es/components/dialog/index";
+import { ElForm, ElFormItem } from "element-plus/es/components/form/index";
+import { vLoading } from "element-plus/es/components/loading/index";
+import { ElOption, ElSelect } from "element-plus/es/components/select/index";
 import { useI18n } from "vue-i18n";
 import type { DashboardListItem } from "@ontomato/contracts/dashboard";
 import { addChartFileToDashboard, fetchDashboardGroups, fetchDashboardList } from "../api";

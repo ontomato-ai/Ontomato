@@ -22,7 +22,7 @@ import type { PanelSessionFeed } from "../panel-session-runs";
 const props = defineProps<{
   display: ConversationDisplay;
   feed: PanelSessionFeed;
-  chat: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers">;
+  chat: Pick<PanelChatHost, "feedback" | "panelOperations" | "pageLinks" | "artifactRenderers" | "artifactActions">;
   /** The application whose frame conversation this panel serves; absent, the agent platform's registered entry. */
   applicationId?: string;
   conversationEntry?: FrameConversationEntry;
