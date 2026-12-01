@@ -13,7 +13,7 @@ const exportDatasetSchema = datasetPayloadSchema.innerType().pick({ title: true,
 function datasetTable(columns: { key: string; label?: string | null }[], rows: Record<string, unknown>[]) {
   if (!columns.length) return "";
   const cell = (value: unknown) => (typeof value === "object" && value !== null ? JSON.stringify(value) : String(value ?? ""))
-    .replace(/&/g, "&amp;").replace(/[\\|`*_~<>\[\]]/g, character => `&#${character.charCodeAt(0)};`).replace(/[\r\n]+/g, " ");
+    .replace(/&/g, "&amp;").replace(/[\\|`*_~<>[\]]/g, character => `&#${character.charCodeAt(0)};`).replace(/[\r\n]+/g, " ");
   const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
   return [
     line(columns.map(column => cell(column.label || column.key))),
