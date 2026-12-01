@@ -31,6 +31,11 @@ const title = computed(() =>
   localizedApplicationText(props.menu.names, locale.value) ?? props.applicationId,
 );
 
+/** What the entry's composers ask about is the entry's own description; an entry without one keeps the generic line. */
+const composerPlaceholder = computed(() =>
+  localizedApplicationText(props.conversationEntry.descriptions, locale.value),
+);
+
 const groupLabels = computed(() => new Map(
   (props.menu.groups ?? []).map(group => [group.key, localizedApplicationText(group.names, locale.value) ?? group.key]),
 ));
@@ -65,6 +70,7 @@ const features = computed<ShellFeatureDeclaration[]>(() =>
       :workbench-id="applicationId"
       :conversation-path="conversationEntry.path"
       :default-agent="conversationEntry.defaultAgent"
+      :composer-placeholder="composerPlaceholder"
       :use-platform-appearance="false"
       :show-agent-settings="false"
       :agent-picker="false"

@@ -67,6 +67,11 @@ const props = withDefaults(
     showAgentSettings?: boolean;
     /** Explicitly override whether the column heads with an agent picker; null keeps the host's usual rule. */
     agentPicker?: boolean | null;
+    /**
+     * What a composer of this host asks about, when the host's conversation entry says it in its own descriptions;
+     * the agent platform keeps the generic line.
+     */
+    composerPlaceholder?: string;
   }>(),
   {
     features: () => [],
@@ -526,6 +531,10 @@ function selectionIn(page: DisplayPage, reported: PageContext | null): readonly 
 }
 
 const labels = useShellLabels();
+/** The shell's labels, with the host conversation entry's own line for its composers when the host names one. */
+const shellLabels = computed(() => props.composerPlaceholder
+  ? { ...labels.value, placeholder: props.composerPlaceholder }
+  : labels.value);
 const workbench = computed<ShellWorkbenchDeclaration>(() => ({
   id: props.workbenchId,
   label: appearance.value?.brand?.name || props.defaultBrandName,
@@ -858,7 +867,7 @@ function appearanceSaved(value: WorkbenchAppearance) {
     :conversation-sending="sendingFromPane"
     :conversation-busy="cancelRunId !== null"
     :continue-conversation="continueInConversation"
-    :labels="labels"
+    :labels="shellLabels"
     :nav="nav"
     :panel-operations="panelOperations"
     :artifact-renderers="artifactRenderers"
