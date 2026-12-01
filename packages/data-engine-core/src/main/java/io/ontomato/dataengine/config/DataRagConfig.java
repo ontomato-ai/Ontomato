@@ -1,5 +1,6 @@
 package io.ontomato.dataengine.config;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
@@ -75,12 +76,23 @@ public class DataRagConfig {
 
 	private String[] dslMightTimeFormats;
 
+	@Value("${ontomato.m3.timeConditionZone:}")
+	private String m3TimeConditionZone;
+
     public String[] getDslMightTimeFormats() {
 		return dslMightTimeFormats;
 	}
 
 	public void setDslMightTimeFormats(String[] dslMightTimeFormats) {
 		this.dslMightTimeFormats = dslMightTimeFormats;
+	}
+
+	public String getM3TimeConditionZone() {
+		return m3TimeConditionZone;
+	}
+
+	public void setM3TimeConditionZone(String m3TimeConditionZone) {
+		this.m3TimeConditionZone = m3TimeConditionZone;
 	}
 
     public String getCardBaseUrl() {

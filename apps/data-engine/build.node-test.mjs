@@ -3,6 +3,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { app } from "./build.mjs";
+import { readAdapterApiVersion } from "../../scripts/data-engine/build-images.mjs";
+
+test("data-engine image builder reads DataAdapterPluginApi.VERSION from single source of truth", () => {
+  const version = readAdapterApiVersion();
+  assert.match(version, /^[1-9]\d*$/);
+});
 
 // Maven silently skips absent resources, so check the image's source selection against its POM.
 test("public staging includes every ontology contract resource declared by the core POM", () => {
