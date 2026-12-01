@@ -519,7 +519,6 @@ export const workbenchApplications: BuiltinApplication[] = [
         "id": "user-feedback",
         "pageKey": "user-feedback",
         "panelId": "builtin-product-feedback",
-        "defaultAgent": { "kind": "preset", "agentKind": "knowledge-governance" },
         "path": "/ops/feedback",
         "icon": "thumbs-up",
         "names": {
