@@ -104,7 +104,7 @@ beforeEach(() => {
   });
   vi.spyOn(assistantStore, "turns").mockResolvedValue([{
     id: reviewRunId, session_id: sessionId, request_seq: 1, retrieval_scope_id: reviewScope, governance_record_id: null,
-    input_hash: "test", class_names: [], admitted: true, settled: true, created_at: new Date(createdAt),
+    input_hash: "test", class_names: [], admitted: true, settled: true, quality_pending: false, created_at: new Date(createdAt),
   }]);
   backendGet.mockImplementation(async (path, _url, { headers }) => {
     expect(path).toBe(`/ontology/retrieval-callers/${reviewScope}/quality`);

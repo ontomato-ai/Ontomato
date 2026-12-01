@@ -245,6 +245,8 @@ export const assistantService = {
       round.outputIds.add(source.outputId);
       rounds.set(key, round);
     }
+    if (!rounds.size) return;
+    await assistantStore.markQualityPending(id);
     for (const round of rounds.values())
       await new OntologyRetrievalClient(owner, round.scopeId).adoptQuality(round.retrievalId, round.runId, id, [...round.outputIds]);
   },
@@ -252,6 +254,8 @@ export const assistantService = {
   async qualityChanged(id: string, domainId: string) {
     const turn = await assistantStore.domainTurn(id, domainId);
     await new RuntimeClient(domainId, undefined, turn.userId).request(`/v1/channel/runs/${id}/changed`, "POST", { kind: "quality" });
+    if (turn.settled && turn.quality_pending && await this.qualitySettled(id, { domainId, userId: turn.userId }))
+      await assistantStore.clearQualityPending(id);
   },
   /** Whether this reply's checks and their candidate jobs have ended; until then it holds its credential chain. */
   async qualitySettled(id: string, owner: AssistantOwner) {
@@ -358,8 +362,34 @@ export const assistantService = {
     for (;;) {
       const page = await assistantStore.unsettled(RECONCILE_PAGE, after);
       for (const turn of page) await this.reconcileTurn(turn, now);
+      if (page.length < RECONCILE_PAGE) break;
+      after = { createdAt: page.at(-1)!.created_at, id: page.at(-1)!.id };
+    }
+    after = undefined;
+    for (;;) {
+      const page = await assistantStore.qualityPending(RECONCILE_PAGE, after);
+      for (const turn of page) await this.reconcileQuality(turn);
       if (page.length < RECONCILE_PAGE) return;
       after = { createdAt: page.at(-1)!.created_at, id: page.at(-1)!.id };
+    }
+  },
+  /** Converges settled replies waiting on quality checks even if backend quality-changed notices were lost. */
+  async reconcileQuality(turn: TurnRow & AssistantOwner) {
+    const owner = { domainId: turn.domainId, userId: turn.userId };
+    try {
+      if (!await this.qualitySettled(turn.id, owner)) return;
+      try {
+        await new RuntimeClient(owner.domainId, undefined, owner.userId).request(
+          `/v1/channel/runs/${turn.id}/changed`, "POST", { kind: "quality" });
+      } catch (e) {
+        if (!(e instanceof HttpError && e.status === 404)) throw e;
+      }
+      await assistantStore.clearQualityPending(turn.id);
+    } catch (e) {
+      logger.warn("Assistant quality reconciliation failed", {
+        runId: turn.id,
+        error: e instanceof Error ? e.message : String(e),
+      });
     }
   },
   async reconcileTurn(turn: TurnRow & AssistantOwner, now: number) {
