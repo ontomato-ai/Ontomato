@@ -184,7 +184,7 @@
           "minHeight": "100%",
           "allowZoom": false,
           "tableMaxRows": 500,
-          "pageSize": 20,
+          "pageSize": 50,
           "truncationDisplay": "none"
         },
         "name": "Table card",
